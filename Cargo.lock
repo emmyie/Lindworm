@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "arena"
-version = "0.1.0"
+version = "0.1.0-dev"
 dependencies = [
  "lindworm-run",
  "lindworm-sim",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "arena-app"
-version = "0.1.0"
+version = "0.1.0-dev"
 dependencies = [
  "arena",
  "lindworm-app",
@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-app"
-version = "0.1.0"
+version = "0.1.0-dev"
 dependencies = [
  "bytemuck",
  "console_error_panic_hook",
@@ -746,14 +746,14 @@ dependencies = [
 
 [[package]]
 name = "lindworm-run"
-version = "0.1.0"
+version = "0.1.0-dev"
 dependencies = [
  "lindworm-sim",
 ]
 
 [[package]]
 name = "lindworm-sim"
-version = "0.1.0"
+version = "0.1.0-dev"
 
 [[package]]
 name = "linux-raw-sys"

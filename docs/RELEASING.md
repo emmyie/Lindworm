@@ -1,30 +1,38 @@
 # Making a release
 
-Only the owner can release. A version tag builds a draft, and nothing is public until you publish that draft.
+A release is made when `main` has a version number that is not released yet. Only the owner can merge to `main`, so only the owner can release.
 
 ## Steps
 
-1. Set `version` in the root `Cargo.toml`. Run `cargo check` to update `Cargo.lock`, and commit both to `main`.
-2. Wait until the checks pass on `main`.
-3. Tag that commit and push the tag:
+1. Set `version` in the root `Cargo.toml`, for example to `0.1.0`.
+2. Run `cargo check`, which updates `Cargo.lock`.
+3. Commit both files to `main` with the message `Release 0.1.0`.
 
-   ```sh
-   git tag v0.1.0
-   git push origin v0.1.0
-   ```
+The [Release workflow](https://github.com/emmyie/Lindworm/actions/workflows/release.yml) does the rest:
 
-4. Wait for the [Release workflow](https://github.com/emmyie/Lindworm/actions/workflows/release.yml). It runs all checks again, builds the game for Linux, Windows and the web, and creates a draft.
-5. Open the draft under [Releases](https://github.com/emmyie/Lindworm/releases). Edit the notes, and try at least one download.
-6. Publish it. The `stable` branch then moves to the release by itself.
+1. It runs all checks. If one fails, nothing is released.
+2. It builds the game for Linux, Windows and the web.
+3. It tags the commit and publishes the release. The notes list every commit since the last release, so write commit messages that readers understand.
+4. It moves the `stable` branch to the release.
 
-A version with a suffix, such as `v0.2.0-beta.1`, becomes a preview and does not move `stable`.
+## Which version number?
 
-To rehearse without a tag, start the Release workflow by hand. It builds everything and creates no draft.
+| Version | What happens |
+|---|---|
+| `0.1.0` | A full release |
+| `0.2.0-beta.1` | A preview. `stable` does not move. |
+| `0.2.0-dev` | Nothing. Use it for work that is not ready. |
+
+Before 1.0, raise the middle number when games have to change their code, and the last number otherwise.
+
+## Rehearse
+
+Start the Release workflow by hand on any branch. It builds everything and publishes nothing. The files stay on the workflow page for 7 days.
 
 ## If something goes wrong
 
-- **Before publishing:** delete the draft and the tag, fix the problem on `main`, and start again.
-- **After publishing:** never reuse a version. Fix the problem on `main` and release the next patch version, such as `v0.1.1`.
+- **The workflow failed before publishing:** push a fix to `main`. As long as the version is not released, every push to `main` tries again.
+- **The release is broken:** never reuse a version. Fix the problem on `main` and release the next one, such as `0.1.1`.
 
 ## Check a download
 

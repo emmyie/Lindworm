@@ -48,7 +48,7 @@ done
    cargo test --workspace
    ```
 
-2. Open a pull request against `main`. Keep it small and about one thing. A bug fix needs a test that fails without it.
+2. Open a pull request against `main`. Keep it small and about one thing. A bug fix needs a test that fails without it. Leave the version number alone, because changing it makes a release.
 3. Wait for the owner to approve the automated checks. They also test your change on Windows and as WebAssembly.
 4. The owner reviews every pull request and is the only one who merges. Nothing merges by itself, even when all checks pass.
 
