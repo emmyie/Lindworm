@@ -1,0 +1,40 @@
+name: Bug
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can someone else see it?
+      description: Numbered steps, or the shortest code that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: replay
+    attributes:
+      label: Recording
+      description: >
+        If it happened while playing, attach `runs/arena-last.replay` or
+        `runs/arena-crash.replay`. A recording repeats the bug exactly. GitHub
+        only accepts known file types, so rename it to end in `.txt`.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where?
+      multiple: true
+      options: [Linux, Windows, Browser, Other]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: v0.1.0 or the output of git rev-parse HEAD
+    validations:
+      required: true

@@ -1,0 +1,17 @@
+# Headings for generated release notes. The first matching label wins.
+changelog:
+  exclude:
+    labels: [skip-notes]
+  categories:
+    - title: Breaking changes
+      labels: [breaking]
+    - title: New
+      labels: [enhancement]
+    - title: Fixed
+      labels: [bug]
+    - title: Documentation
+      labels: [documentation]
+    - title: Dependencies
+      labels: [dependencies]
+    - title: Other changes
+      labels: ["*"]

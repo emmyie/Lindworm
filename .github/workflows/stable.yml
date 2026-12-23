@@ -1,0 +1,36 @@
+# Moves the stable branch to a release when the owner publishes it. Previews
+# such as v0.2.0-beta.1 are skipped.
+name: Update stable
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+concurrency:
+  group: stable
+
+jobs:
+  move:
+    name: Point stable at the release
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # move the branch
+    steps:
+      - name: Move the branch, or create it the first time
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          refs="repos/$GITHUB_REPOSITORY/git/refs"
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          if gh api "repos/$GITHUB_REPOSITORY/branches/stable" --silent 2>/dev/null; then
+            # Without force, this fails if stable would lose commits.
+            gh api --method PATCH "$refs/heads/stable" -f sha="$commit" --silent
+          else
+            gh api --method POST "$refs" -f ref=refs/heads/stable -f sha="$commit" --silent
+          fi
+          echo "stable is now $TAG ($commit)"
