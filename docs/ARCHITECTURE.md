@@ -27,8 +27,10 @@ The price is that rules need their own math and random numbers. The [determinism
 | `lindworm-sim` | rules | Math, random numbers, entity storage and state hashing |
 | `lindworm-run` | outside | Recordings, crash reports and determinism checks, without a window |
 | `lindworm-app` | outside | Window or browser, timing, controls and drawing |
+| `lindworm-inspector` | outside | Development tool that pauses, rewinds and inspects a game |
 | `arena` | rules | The rules of the first game |
 | `arena-app` | outside | Drawing and controls for the arena, plus its command line |
+| `arena-inspector` | outside | The inspector for the arena. Not part of releases |
 
 Rules crates depend on nothing but `lindworm-sim`.
 
@@ -40,7 +42,9 @@ Rules crates depend on nothing but `lindworm-sim`.
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
 - **`Pool`** stores entities of one kind. Spawns and removals wait until `apply_changes`, so nothing changes in the middle of a loop.
 - **`Replay`** is a seed and every input of one run.
+- **`History`** is a run that can be looked at on any tick, and continued from there. It stores a snapshot every 60 ticks and repeats the inputs in between.
 - **`View`** connects a game to the window: controls in, shapes out.
+- **`Inspect`** tells the inspector what can be clicked in a game, and what counts as an event.
 
 ## What happens in one frame
 

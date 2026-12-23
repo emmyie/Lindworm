@@ -46,6 +46,20 @@ Save what tick 600 looked like, without opening a window:
 cargo run -p arena-app -- picture runs/arena-last.replay 600 tick-600.png
 ```
 
+## Look inside a run
+
+The inspector plays the arena or opens a recording. It is a tool for development, and not part of the releases.
+
+```sh
+cargo run --release -p arena-inspector
+cargo run --release -p arena-inspector -- runs/arena-last.replay
+```
+
+- **Tab** freezes the game. Pressing it again lets you play on from the tick you are looking at, as a new recording.
+- **Left and Right** step one tick, or ten with Shift. **Up and Down** jump between events such as hits and kills.
+- **Space** plays the recording. You can also drag the timeline.
+- **Click** the player, an enemy or a bullet to see its values. Yellow values changed during that tick.
+
 ## What works today
 
 - A recorded run gives the same state on every tick on Linux, on Windows and as WebAssembly. Tests compare it with stored hashes.

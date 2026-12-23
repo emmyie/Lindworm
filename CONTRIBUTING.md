@@ -15,7 +15,10 @@ Contributions are welcome. Lindworm is young and its API still changes a lot, so
 | State | Add the field, then add it to `hash_fields!`. Forgetting the second step does not compile. |
 | A rule | Write a system and add it to the `SYSTEMS` list. Its place in the list decides when it runs. |
 | An effect, such as sparks or sound | Put it in the view. The rules must not know about it. |
+| Something to click or an event in the inspector | Add it to `things` or `events` in `games/arena-inspector`. |
 | A new rules crate | Copy `clippy.toml` from `games/arena`, and add the crate to the last step of the lint job in `checks.yml`. |
+
+The repository holds four small games at most, each showing a large new concept. Please keep other games in repositories of their own.
 
 Changes to game rules must follow the [determinism rules](docs/DETERMINISM.md).
 
