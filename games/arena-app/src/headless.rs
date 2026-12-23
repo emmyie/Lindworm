@@ -2,11 +2,10 @@ use std::fs;
 use std::io::BufWriter;
 
 use arena::{Arena, bot_input};
+use arena_app::{ArenaView, VIEW_HALF};
 use lindworm_app::{View, render_picture};
 use lindworm_run::{Replay, play};
 use lindworm_sim::Sim;
-
-use crate::view::{ArenaView, VIEW_HALF};
 
 const PICTURE_WIDTH: u32 = 1280;
 

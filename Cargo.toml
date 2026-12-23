@@ -14,7 +14,9 @@ repository = "https://github.com/emmyie/Lindworm"
 lindworm-sim = { path = "crates/lindworm-sim" }
 lindworm-run = { path = "crates/lindworm-run" }
 lindworm-app = { path = "crates/lindworm-app" }
+lindworm-inspector = { path = "crates/lindworm-inspector" }
 arena = { path = "games/arena" }
+arena-app = { path = "games/arena-app" }
 
 [profile.release]
 # Integer overflow in game rules is a bug, in shipped games too.

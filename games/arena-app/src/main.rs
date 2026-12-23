@@ -1,8 +1,7 @@
 #[cfg(not(target_family = "wasm"))]
 mod headless;
-mod view;
 
-use view::ArenaView;
+use arena_app::ArenaView;
 
 #[cfg(target_family = "wasm")]
 fn main() {

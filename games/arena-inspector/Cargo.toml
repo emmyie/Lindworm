@@ -1,0 +1,15 @@
+[package]
+name = "arena-inspector"
+description = "The replay inspector for the arena. A development tool, not part of releases."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+arena.workspace = true
+arena-app.workspace = true
+lindworm-app.workspace = true
+lindworm-inspector.workspace = true
