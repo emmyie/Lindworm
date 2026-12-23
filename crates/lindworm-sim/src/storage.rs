@@ -1,6 +1,7 @@
 #![expect(clippy::disallowed_types, reason = "the only module that turns u32 indices into usize")]
 
 use alloc::vec::Vec;
+use core::fmt;
 
 use crate::{StateHash, StateHasher};
 
@@ -10,10 +11,17 @@ pub(crate) fn at<T>(items: &[T], index: u32) -> &T {
 
 /// Names one entity in a [`Pool`]. An ID stays invalid after its entity is
 /// removed, even when the slot is used again.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EntityId {
     index: u32,
     generation: u32,
+}
+
+impl fmt::Debug for EntityId {
+    /// The place in the pool, then how many entities used that place before.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{}.{}", self.index, self.generation)
+    }
 }
 
 crate::hash_fields!(EntityId { index, generation });
@@ -39,12 +47,18 @@ struct Slot<T> {
 /// enemies.apply_changes();
 /// assert!(!enemies.is_empty());
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Pool<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
     to_remove: Vec<EntityId>,
     to_spawn: Vec<T>,
+}
+
+impl<T: fmt::Debug> fmt::Debug for Pool<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
 }
 
 impl<T> Pool<T> {

@@ -1,3 +1,4 @@
+use core::fmt;
 use core::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
 
 use crate::Fx;
@@ -6,10 +7,16 @@ use crate::fx::narrow;
 /// A 2D position, offset or velocity. Positive `y` points up.
 ///
 /// Arithmetic panics on overflow, as it does for [`Fx`].
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Vec2 {
     pub x: Fx,
     pub y: Fx,
+}
+
+impl fmt::Debug for Vec2 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "({}, {})", self.x, self.y)
+    }
 }
 
 impl Vec2 {

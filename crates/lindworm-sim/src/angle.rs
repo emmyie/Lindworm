@@ -1,11 +1,21 @@
+use core::fmt;
+
 use crate::sine_table::QUARTER_SINE;
 use crate::storage::at;
 use crate::{Fx, Vec2};
 
 /// A direction, where 65,536 is a full turn. Zero points along positive `x`
 /// and angles grow counterclockwise. Adding past a full turn wraps around.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Angle(u16);
+
+impl fmt::Debug for Angle {
+    /// Degrees with one decimal, computed without floats.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let tenths = (u32::from(self.0) * 3600) >> 16;
+        write!(f, "{}.{} deg", tenths / 10, tenths % 10)
+    }
+}
 
 impl Angle {
     pub const fn from_raw(raw: u16) -> Angle {
