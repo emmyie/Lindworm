@@ -43,7 +43,7 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    pub(crate) fn new(view_half: [f32; 2]) -> Canvas {
+    pub fn new(view_half: [f32; 2]) -> Canvas {
         Canvas { view_half, camera: [0.0; 2], background: Color::hex(0), shapes: Vec::new() }
     }
 
@@ -55,14 +55,23 @@ impl Canvas {
         self.shape(center, half, color, 0.0);
     }
 
-    /// Writes blocky letters, digits and slashes, centered on `center`. Letters
-    /// become capitals, and other characters are left blank.
+    /// Writes blocky letters, digits and common signs, centered on `center`.
+    /// Letters become capitals, and other characters are left blank.
     pub fn text(&mut self, center: [f32; 2], height: f32, color: Color, text: &str) {
-        let pixel = height / font::HEIGHT as f32;
-        // One empty column between letters.
+        let left = center[0] - Canvas::text_width(height, text) / 2.0;
+        self.text_from([left, center[1]], height, color, text);
+    }
+
+    pub fn text_width(height: f32, text: &str) -> f32 {
         let columns: usize = text.chars().map(|letter| font::width(letter) + 1).sum();
-        let mut left = center[0] - (columns as f32 - 1.0) * pixel / 2.0;
-        let top = center[1] + height / 2.0;
+        columns.saturating_sub(1) as f32 * height / font::HEIGHT as f32
+    }
+
+    /// Like [`Canvas::text`], but `start` is the middle of the left edge.
+    pub fn text_from(&mut self, start: [f32; 2], height: f32, color: Color, text: &str) {
+        let pixel = height / font::HEIGHT as f32;
+        let mut left = start[0];
+        let top = start[1] + height / 2.0;
         for letter in text.chars() {
             for (column, row) in font::pixels(letter) {
                 let x = left + (column as f32 + 0.5) * pixel;

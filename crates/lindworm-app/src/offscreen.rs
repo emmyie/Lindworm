@@ -1,5 +1,9 @@
 use crate::canvas::Canvas;
 use crate::renderer::{ShapePainter, open_device};
+use crate::window::Layer;
+
+/// The graphics card copies rows in multiples of 256 bytes, or 64 pixels.
+const ROW_PIXELS: u32 = 64;
 
 /// An image as rows of red, green, blue and opacity bytes, from the top.
 pub struct Picture {
@@ -19,12 +23,22 @@ pub fn render_picture(
     width: u32,
     draw: impl FnOnce(&mut Canvas),
 ) -> Result<Picture, String> {
-    // The graphics card copies rows in multiples of 256 bytes, or 64 pixels.
-    let width = width.next_multiple_of(64);
+    let width = width.next_multiple_of(ROW_PIXELS);
     let height = (width as f32 * view_half[1] / view_half[0]).round() as u32;
     let mut canvas = Canvas::new(view_half);
     draw(&mut canvas);
+    let viewport = [0.0, 0.0, width as f32, height as f32];
+    render_layers([width, height], &[Layer { viewport, canvas }])
+}
 
+/// Draws layers as a window would, but into a picture. The width is rounded up
+/// to a multiple of 64.
+///
+/// # Errors
+///
+/// If there is no usable graphics card, or if it fails while drawing.
+pub fn render_layers(size: [u32; 2], layers: &[Layer]) -> Result<Picture, String> {
+    let [width, height] = [size[0].next_multiple_of(ROW_PIXELS), size[1]];
     let instance = wgpu::Instance::default();
     let (_, device, queue) = pollster::block_on(open_device(&instance, None))?;
     let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
@@ -40,9 +54,8 @@ pub fn render_picture(
         view_formats: &[],
         texture_binding_view_dimension: None,
     });
-    let viewport = [0.0, 0.0, width as f32, height as f32];
     let target = texture.create_view(&Default::default());
-    ShapePainter::new(&device, format).paint(&device, &queue, &target, viewport, &canvas);
+    ShapePainter::new(&device, format).paint(&device, &queue, &target, layers);
 
     let pixels = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("picture"),

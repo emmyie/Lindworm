@@ -4,6 +4,7 @@ use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 use crate::canvas::{Canvas, Shape};
+use crate::window::{Layer, Screen};
 
 /// Draws canvases to a texture of one format.
 pub(crate) struct ShapePainter {
@@ -52,17 +53,21 @@ impl ShapePainter {
         ShapePainter { pipeline, buffer, wants_linear }
     }
 
-    /// Draws into `viewport` (left, top, width, height) and leaves black bars
-    /// around it.
+    /// Draws each layer into its viewport, from back to front, and leaves the
+    /// rest black.
     pub fn paint(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target: &wgpu::TextureView,
-        viewport: [f32; 4],
-        canvas: &Canvas,
+        layers: &[Layer],
     ) {
-        let shapes = self.to_screen(canvas);
+        let mut shapes = Vec::new();
+        let mut ends = Vec::new();
+        for layer in layers {
+            shapes.extend(self.to_screen(&layer.canvas));
+            ends.push(shapes.len() as u32);
+        }
         if self.buffer.size() < size_of_val(&shapes[..]) as u64 {
             self.buffer = shape_buffer(device, shapes.len().next_power_of_two());
         }
@@ -85,11 +90,15 @@ impl ShapePainter {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        let [left, top, width, height] = viewport;
-        pass.set_viewport(left, top, width, height, 0.0, 1.0);
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        pass.draw(0..6, 0..shapes.len() as u32);
+        let mut start = 0;
+        for (layer, end) in layers.iter().zip(ends) {
+            let [left, top, width, height] = layer.viewport;
+            pass.set_viewport(left, top, width, height, 0.0, 1.0);
+            pass.draw(0..6, start..end);
+            start = end;
+        }
         drop(pass);
         queue.submit([encoder.finish()]);
     }
@@ -133,12 +142,13 @@ fn to_linear(value: f32) -> f32 {
     if value <= 0.040_45 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
 }
 
-/// The largest area with the view's proportions that fits in the window.
-pub(crate) fn fit_viewport(size: [u32; 2], view_half: [f32; 2]) -> [f32; 4] {
-    let [width, height] = size.map(|pixels| pixels as f32);
+/// The largest area with the view's proportions that fits in the middle of
+/// `area`. Both are left, top, width and height.
+pub fn fit_viewport(area: [f32; 4], view_half: [f32; 2]) -> [f32; 4] {
+    let [left, top, width, height] = area;
     let scale = (width / view_half[0]).min(height / view_half[1]);
     let fitted = [view_half[0] * scale, view_half[1] * scale];
-    [(width - fitted[0]) / 2.0, (height - fitted[1]) / 2.0, fitted[0], fitted[1]]
+    [left + (width - fitted[0]) / 2.0, top + (height - fitted[1]) / 2.0, fitted[0], fitted[1]]
 }
 
 /// Asks for no more than WebGL 2 offers, so that every platform behaves alike.
@@ -238,11 +248,12 @@ impl WindowRenderer {
         }
     }
 
-    pub fn viewport(&self, view_half: [f32; 2]) -> [f32; 4] {
-        fit_viewport([self.config.width, self.config.height], view_half)
+    pub fn screen(&self) -> Screen {
+        let size = [self.config.width as f32, self.config.height as f32];
+        Screen { size, scale: self.window.scale_factor() as f32 }
     }
 
-    pub fn draw(&mut self, canvas: &Canvas) {
+    pub fn draw(&mut self, layers: &[Layer]) {
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
         let frame = match self.surface.get_current_texture() {
             Success(frame) | Suboptimal(frame) => frame,
@@ -251,8 +262,7 @@ impl WindowRenderer {
             _ => return,
         };
         let target = frame.texture.create_view(&Default::default());
-        let viewport = self.viewport(canvas.view_half);
-        self.painter.paint(&self.device, &self.queue, &target, viewport, canvas);
+        self.painter.paint(&self.device, &self.queue, &target, layers);
         self.window.pre_present_notify();
         self.queue.present(frame);
     }

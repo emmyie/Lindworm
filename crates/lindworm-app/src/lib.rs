@@ -3,19 +3,22 @@
 //! This side may use floats and clocks. It reads the game state and never
 //! changes it, except by passing inputs to the rules.
 
-mod app;
 mod canvas;
 mod controls;
 mod font;
 #[cfg(not(target_family = "wasm"))]
 mod offscreen;
+mod play;
 mod renderer;
+mod window;
 
-pub use app::{View, run};
 pub use canvas::{Canvas, Color};
 pub use controls::Controls;
 #[cfg(not(target_family = "wasm"))]
-pub use offscreen::{Picture, render_picture};
+pub use offscreen::{Picture, render_layers, render_picture};
+pub use play::{LONGEST_CATCH_UP, View, new_seed, run};
+pub use renderer::fit_viewport;
+pub use window::{Layer, Program, Screen, open_window};
 pub use winit::event::MouseButton;
 pub use winit::keyboard::KeyCode;
 
