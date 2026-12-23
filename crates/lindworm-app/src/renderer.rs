@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 use crate::canvas::{Canvas, Shape};
@@ -160,6 +161,10 @@ pub(crate) async fn open_device(
     Ok((adapter, device, queue))
 }
 
+/// Graphics APIs in the order to try them. OpenGL is slower, but can work where
+/// the others fail.
+const BACKENDS: [wgpu::Backends; 2] = [wgpu::Backends::PRIMARY, wgpu::Backends::GL];
+
 /// A window and everything needed to draw in it.
 pub(crate) struct WindowRenderer {
     pub window: Arc<Window>,
@@ -171,10 +176,35 @@ pub(crate) struct WindowRenderer {
 }
 
 impl WindowRenderer {
-    pub async fn new(
-        instance: wgpu::Instance,
+    /// Uses the first graphics API that can draw in the window.
+    pub async fn open(
+        display: OwnedDisplayHandle,
         window: Arc<Window>,
     ) -> Result<WindowRenderer, String> {
+        let mut message =
+            "cannot draw on this computer. A newer graphics driver may help.".to_owned();
+        for backends in BACKENDS {
+            let backends = backends & wgpu::Instance::enabled_backend_features();
+            if backends.is_empty() {
+                continue;
+            }
+            match WindowRenderer::open_with(backends, display.clone(), window.clone()).await {
+                Ok(renderer) => return Ok(renderer),
+                Err(problem) => message += &format!("\n- {backends:?}: {problem}"),
+            }
+        }
+        Err(message)
+    }
+
+    async fn open_with(
+        backends: wgpu::Backends,
+        display: OwnedDisplayHandle,
+        window: Arc<Window>,
+    ) -> Result<WindowRenderer, String> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends,
+            ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display))
+        });
         let surface = instance
             .create_surface(window.clone())
             .map_err(|error| format!("cannot draw in the window: {error}"))?;
@@ -184,7 +214,16 @@ impl WindowRenderer {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("the graphics adapter cannot draw in this window")?;
         config.present_mode = wgpu::PresentMode::AutoVsync;
+
+        // An adapter can claim to support the window and still fail here.
+        // Without these scopes, that would be a panic.
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
         surface.configure(&device, &config);
+        let validation = validation.pop().await;
+        if let Some(error) = internal.pop().await.or(validation) {
+            return Err(format!("cannot set up the window: {error}"));
+        }
         let painter = ShapePainter::new(&device, config.format);
         Ok(WindowRenderer { window, surface, config, device, queue, painter })
     }

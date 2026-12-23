@@ -185,10 +185,7 @@ impl<V: View> ApplicationHandler<RendererResult> for App<V> {
             Ok(window) => Arc::new(window),
             Err(error) => return self.stop(event_loop, format!("cannot open a window: {error}")),
         };
-        let display = Box::new(event_loop.owned_display_handle());
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(display));
-        let renderer = WindowRenderer::new(instance, window);
+        let renderer = WindowRenderer::open(event_loop.owned_display_handle(), window);
         let ready = self.renderer_ready.clone();
         // Browsers only hand out a graphics device later, so both platforms
         // receive it as an event. Sending fails only after the loop has ended.
