@@ -15,6 +15,8 @@ The [Release workflow](https://github.com/emmyie/Lindworm/actions/workflows/rele
 3. It tags the commit and publishes the release. The notes list every commit since the last release, so write commit messages that readers understand.
 4. It moves the `stable` branch to the release.
 
+Do not push changes to `.github/workflows` until the release is out. GitHub would then refuse to let the workflow tag the older commit.
+
 ## Which version number?
 
 | Version | What happens |
