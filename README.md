@@ -6,11 +6,11 @@ Lindworm is an open-source 2D game engine where every bug replays exactly and ev
 
 ![The arena, a top-down shooter: a blue player surrounded by ten red enemies, between grey walls](docs/images/arena.png)
 
-**Status: early.** There is one small game and no release yet, and the API changes often.
+**Status: early.** There is one small game, the only releases are previews, and the API changes often.
 
 ## Play the arena
 
-You need a current stable version of [Rust](https://rustup.rs).
+Download the newest version for Linux or Windows from [Releases](https://github.com/emmyie/Lindworm/releases), or build it yourself with a current stable version of [Rust](https://rustup.rs):
 
 ```sh
 git clone https://github.com/emmyie/Lindworm.git
@@ -58,7 +58,7 @@ Lindworm tests these things. It does not prove them.
 ## Branches
 
 - `main` is where development happens. It passes all checks, but can change at any time.
-- `stable` will hold the latest release, starting with the first one.
+- `stable` will hold the latest full release, starting with the first one. Previews do not count.
 
 ## Find out more
 
