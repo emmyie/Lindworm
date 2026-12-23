@@ -58,7 +58,7 @@ Lindworm tests these things. It does not prove them.
 ## Branches
 
 - `main` is where development happens. It passes all checks, but can change at any time.
-- `stable` will hold the latest full release, starting with the first one. Previews do not count.
+- `stable` holds the latest full release. Until there is one, it holds the first preview.
 
 ## Find out more
 
