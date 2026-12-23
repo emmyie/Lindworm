@@ -5,8 +5,10 @@
 
 mod checks;
 mod crash;
+mod history;
 mod replay;
 
 pub use checks::{RunError, check_independent, check_rollback, compare, play};
 pub use crash::{Crash, running_system, step_or_crash};
+pub use history::History;
 pub use replay::{ParseError, Replay};

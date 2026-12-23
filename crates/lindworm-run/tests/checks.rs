@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lindworm_run::{Replay, RunError, check_independent, check_rollback, play};
+use lindworm_run::{History, Replay, RunError, check_independent, check_rollback, play};
 use lindworm_sim::{Game, Input, StateHash, StateHasher, System};
 
 #[derive(Clone, Copy, Default)]
@@ -93,6 +93,37 @@ fn hidden_global_state_is_caught() {
 fn a_crash_names_the_tick_and_system() {
     let error = play::<Counter<OVERFLOW>>(&recording()).unwrap_err();
     assert_eq!(error.to_string(), "the rules stopped at tick 3 in system `faulty`: planted");
+}
+
+#[test]
+fn history_finds_every_tick_and_branches_without_changing_the_past() {
+    // Long enough to cross several snapshots.
+    let mut replay = Replay::new::<Counter<CORRECT>>(7);
+    (0..200).for_each(|tick| replay.push(&[Add(tick)]));
+    let hashes = play::<Counter<CORRECT>>(&replay).unwrap();
+    let history = History::<Counter<CORRECT>>::load(&replay).unwrap();
+    for (tick, hash) in (0..).zip(&hashes) {
+        assert_eq!(history.at(tick).hash(), *hash, "tick {tick}");
+    }
+
+    for tick in [0, 59, 60, 61, 200] {
+        let mut branch = history.branch(tick);
+        (0..70).for_each(|_| branch.push(&[Add(1)]).unwrap());
+        assert_eq!(branch.at(tick).hash(), hashes[tick as usize]);
+        assert_eq!(branch.last_tick(), tick + 70);
+        let replayed = play::<Counter<CORRECT>>(branch.replay()).unwrap();
+        assert_eq!(replayed.last(), Some(&branch.at(tick + 70).hash()));
+    }
+    assert_eq!(history.replay(), &replay);
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn history_stops_before_a_crash() {
+    let mut history = History::<Counter<OVERFLOW>>::load(&recording()).unwrap();
+    assert_eq!((history.last_tick(), history.crash().unwrap().tick), (3, 3));
+    assert!(history.push(&[Add(1)]).is_err());
+    assert!(history.branch(2).crash().is_none());
 }
 
 #[test]

@@ -55,6 +55,17 @@ impl Replay {
         self.inputs.extend(inputs.iter().map(|input| input.to_bits()));
     }
 
+    /// The inputs that were given during one tick, or `None` after the end.
+    pub fn inputs_at<I: Input>(&self, tick: u32) -> Option<Vec<I>> {
+        let inputs = self.inputs.chunks_exact(self.players as usize).nth(tick as usize)?;
+        Some(inputs.iter().map(|bits| I::from_bits(*bits)).collect())
+    }
+
+    /// Keeps only the first `ticks` ticks.
+    pub fn truncate(&mut self, ticks: u32) {
+        self.inputs.truncate(ticks as usize * self.players as usize);
+    }
+
     /// The inputs of each tick, in order.
     pub fn ticks<I: Input>(&self) -> impl Iterator<Item = Vec<I>> {
         self.inputs
