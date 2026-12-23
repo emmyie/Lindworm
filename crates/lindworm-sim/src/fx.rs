@@ -1,0 +1,216 @@
+use core::fmt;
+use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
+
+/// A fixed-point number: 32 bits, 16 of them after the point.
+///
+/// Covers about -32,768 to 32,768 in steps of 1/65,536, and gives the same
+/// results on every platform.
+///
+/// # Panics
+///
+/// Arithmetic panics on overflow and on division by zero. It does so in
+/// release builds too, because wrapping around would hide a bug.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Fx(i32);
+
+impl Fx {
+    pub const ZERO: Fx = Fx(0);
+    pub const ONE: Fx = Fx(1 << 16);
+    pub const MIN: Fx = Fx(i32::MIN);
+    pub const MAX: Fx = Fx(i32::MAX);
+
+    /// Converts a whole number.
+    ///
+    /// # Panics
+    ///
+    /// If `value` is outside -32,768 to 32,767.
+    pub const fn int(value: i32) -> Fx {
+        Fx::ratio(value, 1)
+    }
+
+    /// `numerator / denominator`, rounded toward zero.
+    ///
+    /// Use it for constants, where a value that does not fit fails the build:
+    ///
+    /// ```
+    /// use lindworm_sim::Fx;
+    ///
+    /// const DRAG: Fx = Fx::ratio(3, 4);
+    /// assert_eq!(DRAG.to_string(), "0.75000");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If the result does not fit, or if `denominator` is 0.
+    pub const fn ratio(numerator: i32, denominator: i32) -> Fx {
+        let raw = ((numerator as i64) << 16) / denominator as i64;
+        if raw < i32::MIN as i64 || raw > i32::MAX as i64 {
+            panic!("this constant does not fit in Fx, which covers -32768 to 32768");
+        }
+        Fx(raw as i32)
+    }
+
+    /// The value in units of 1/65,536.
+    pub const fn raw(self) -> i32 {
+        self.0
+    }
+
+    pub const fn from_raw(raw: i32) -> Fx {
+        Fx(raw)
+    }
+
+    #[track_caller]
+    pub fn abs(self) -> Fx {
+        if self.0 < 0 { -self } else { self }
+    }
+}
+
+/// Fits a 64-bit intermediate result back into 32 bits.
+#[track_caller]
+pub(crate) fn narrow(raw: i64, operation: &str) -> Fx {
+    match i32::try_from(raw) {
+        Ok(raw) => Fx(raw),
+        Err(_) => panic!(
+            "Fx overflow in {operation}: the result is outside -32768 to 32768. \
+             Clamp the inputs, or measure the world in larger units."
+        ),
+    }
+}
+
+impl Add for Fx {
+    type Output = Fx;
+    #[track_caller]
+    fn add(self, other: Fx) -> Fx {
+        narrow(i64::from(self.0) + i64::from(other.0), "addition")
+    }
+}
+
+impl Sub for Fx {
+    type Output = Fx;
+    #[track_caller]
+    fn sub(self, other: Fx) -> Fx {
+        narrow(i64::from(self.0) - i64::from(other.0), "subtraction")
+    }
+}
+
+impl Mul for Fx {
+    type Output = Fx;
+    /// Rounds to nearest, with ties toward positive infinity.
+    #[track_caller]
+    fn mul(self, other: Fx) -> Fx {
+        let product = i64::from(self.0) * i64::from(other.0);
+        narrow((product + (1 << 15)) >> 16, "multiplication")
+    }
+}
+
+impl Div for Fx {
+    type Output = Fx;
+    /// Rounds toward zero.
+    #[track_caller]
+    fn div(self, other: Fx) -> Fx {
+        if other.0 == 0 {
+            panic!("Fx division by zero. Check the divisor before dividing.");
+        }
+        narrow((i64::from(self.0) << 16) / i64::from(other.0), "division")
+    }
+}
+
+impl Neg for Fx {
+    type Output = Fx;
+    #[track_caller]
+    fn neg(self) -> Fx {
+        narrow(-i64::from(self.0), "negation")
+    }
+}
+
+impl AddAssign for Fx {
+    #[track_caller]
+    fn add_assign(&mut self, other: Fx) {
+        *self = *self + other;
+    }
+}
+
+impl SubAssign for Fx {
+    #[track_caller]
+    fn sub_assign(&mut self, other: Fx) {
+        *self = *self - other;
+    }
+}
+
+impl fmt::Display for Fx {
+    /// Decimal with five digits, computed without floats.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sign = if self.0 < 0 { "-" } else { "" };
+        let raw = u64::from(self.0.unsigned_abs());
+        let fraction = ((raw & 0xFFFF) * 100_000) >> 16;
+        write!(f, "{sign}{}.{fraction:05}", raw >> 16)
+    }
+}
+
+impl fmt::Debug for Fx {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::string::ToString;
+
+    /// The smallest step, 1/65,536.
+    const STEP: Fx = Fx(1);
+
+    #[test]
+    fn whole_numbers_and_ratios() {
+        assert_eq!(Fx::int(-3).raw(), -3 * 65_536);
+        assert_eq!(Fx::ratio(3, 4).raw(), 49_152);
+        assert_eq!(Fx::ratio(-1, 3).raw(), -21_845, "rounds toward zero");
+    }
+
+    #[test]
+    fn multiplication_rounds_to_nearest_with_ties_up() {
+        let half = Fx::ratio(1, 2);
+        assert_eq!(Fx::ratio(3, 2) * Fx::int(-2), Fx::int(-3));
+        assert_eq!((STEP * half).raw(), 1);
+        assert_eq!((-STEP * half).raw(), 0);
+        assert_eq!((STEP * Fx::ratio(1, 4)).raw(), 0);
+        assert_eq!((-STEP * Fx::ratio(3, 4)).raw(), -1);
+    }
+
+    #[test]
+    fn division_rounds_toward_zero() {
+        assert_eq!(Fx::ONE / Fx::int(3), Fx::ratio(1, 3));
+        assert_eq!(-Fx::ONE / Fx::int(3), Fx::ratio(-1, 3));
+    }
+
+    #[test]
+    fn printing() {
+        assert_eq!(Fx::ratio(-5, 4).to_string(), "-1.25000");
+        assert_eq!(Fx::MIN.to_string(), "-32768.00000");
+    }
+
+    #[test]
+    #[should_panic(expected = "Fx overflow in addition")]
+    fn addition_overflow_panics() {
+        let _ = Fx::MAX + STEP;
+    }
+
+    #[test]
+    #[should_panic(expected = "Fx overflow in multiplication")]
+    fn multiplication_overflow_panics() {
+        let _ = Fx::int(200) * Fx::int(200);
+    }
+
+    #[test]
+    #[should_panic(expected = "Fx overflow in negation")]
+    fn negating_the_minimum_panics() {
+        let _ = -Fx::MIN;
+    }
+
+    #[test]
+    #[should_panic(expected = "Fx division by zero")]
+    fn division_by_zero_panics() {
+        let _ = Fx::ONE / Fx::ZERO;
+    }
+}

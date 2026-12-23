@@ -1,0 +1,48 @@
+# Local planning notes. Never commit these.
+/internal/
+*.internal.*
+*.private.*
+
+# Rust build output. Cargo.lock is committed on purpose.
+target/
+*.rs.bk
+*.pdb
+
+# Web build output
+/dist/
+/pkg/
+node_modules/
+
+# Local runs, fuzzing and profiling. Reference replays under tests/ are committed.
+/runs/
+**/fuzz/artifacts/
+**/fuzz/corpus/
+**/fuzz/coverage/
+*.profraw
+*.profdata
+perf.data*
+flamegraph.svg
+core.[0-9]*
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Personal agent settings. Shared ones (CLAUDE.md, .claude/settings.json) are committed.
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini

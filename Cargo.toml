@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "games/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+rust-version = "1.99"
+repository = "https://github.com/emmyie/Lindworm"
+
+[workspace.dependencies]
+lindworm-sim = { path = "crates/lindworm-sim" }
+lindworm-run = { path = "crates/lindworm-run" }
+lindworm-app = { path = "crates/lindworm-app" }
+arena = { path = "games/arena" }
+
+[profile.release]
+# Integer overflow in game rules is a bug, in shipped games too.
+overflow-checks = true
+
+[profile.dev.package."*"]
+# Graphics dependencies are too slow without optimisation.
+opt-level = 2

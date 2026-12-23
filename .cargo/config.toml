@@ -1,0 +1,3 @@
+# Lets `cargo test --target wasm32-wasip1` run the tests as WebAssembly in Node.
+[target.wasm32-wasip1]
+runner = "tools/run-wasm-test.mjs"

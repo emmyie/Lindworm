@@ -1,0 +1,12 @@
+[package]
+name = "lindworm-run"
+description = "Runs Lindworm games without a window: recordings, crash reports and determinism checks."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+lindworm-sim.workspace = true

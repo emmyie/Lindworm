@@ -1,0 +1,92 @@
+use crate::Fx;
+
+/// The multiplier from the reference implementation of PCG32.
+const MULTIPLIER: u64 = 6_364_136_223_846_793_005;
+
+/// A random number generator: PCG32, the XSH-RR 64/32 variant from
+/// <https://www.pcg-random.org>.
+///
+/// Keep one in the game state for each purpose, such as spawning or loot, and
+/// give each its own `stream`. Drawing one more number for loot then leaves
+/// spawning unchanged.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Rng {
+    pub(crate) state: u64,
+    pub(crate) increment: u64,
+}
+
+impl Rng {
+    pub fn new(seed: u64, stream: u64) -> Rng {
+        let mut rng = Rng { state: 0, increment: (stream << 1) | 1 };
+        rng.next_u32();
+        rng.state = rng.state.wrapping_add(seed);
+        rng.next_u32();
+        rng
+    }
+
+    pub fn next_u32(&mut self) -> u32 {
+        let old = self.state;
+        self.state = old.wrapping_mul(MULTIPLIER).wrapping_add(self.increment);
+        let mixed = (((old >> 18) ^ old) >> 27) as u32;
+        mixed.rotate_right((old >> 59) as u32)
+    }
+
+    /// A number from 0 up to, but not including, `limit`.
+    ///
+    /// It always draws exactly one number. Avoiding the tiny bias this causes
+    /// would sometimes need a second draw.
+    ///
+    /// # Panics
+    ///
+    /// If `limit` is 0.
+    #[track_caller]
+    pub fn below(&mut self, limit: u32) -> u32 {
+        assert!(
+            limit > 0,
+            "Rng::below(0) has no possible result. Check that the list is not empty."
+        );
+        ((u64::from(self.next_u32()) * u64::from(limit)) >> 32) as u32
+    }
+
+    /// A number from `low` up to, but not including, `high`.
+    ///
+    /// # Panics
+    ///
+    /// If `low` is not less than `high`.
+    #[track_caller]
+    pub fn between(&mut self, low: Fx, high: Fx) -> Fx {
+        assert!(low < high, "Rng::between needs low < high, but got {low} and {high}");
+        // Both casts are exact: the span of two i32 values fits in a u32.
+        let span = (i64::from(high.raw()) - i64::from(low.raw())) as u32;
+        Fx::from_raw((i64::from(low.raw()) + i64::from(self.below(span))) as i32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_the_published_reference_output() {
+        // From pcg32-demo in the author's C implementation: seed 42, stream 54.
+        let mut rng = Rng::new(42, 54);
+        let expected =
+            [0xa15c_02b7, 0x7b47_f409, 0xba1d_3330, 0x83d2_f293, 0xbfa4_784b, 0xcbed_606e];
+        assert_eq!(expected.map(|_| rng.next_u32()), expected);
+    }
+
+    #[test]
+    fn ranges_stay_in_bounds_and_cost_one_draw() {
+        let mut rng = Rng::new(1, 1);
+        let mut plain = rng.clone();
+        for _ in 0..1_000 {
+            assert!(rng.below(6) < 6);
+            let value = rng.between(Fx::int(-2), Fx::int(3));
+            assert!(value >= Fx::int(-2) && value < Fx::int(3));
+            plain.next_u32();
+            plain.next_u32();
+        }
+        assert_eq!(rng, plain);
+        rng.between(Fx::MIN, Fx::MAX);
+    }
+}

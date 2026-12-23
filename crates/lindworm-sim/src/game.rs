@@ -1,0 +1,101 @@
+use crate::{StateHash, StateHasher};
+
+/// What one player does during one tick.
+///
+/// It must fit in 64 bits, which keeps recordings small and easy to read.
+pub trait Input: Copy + Default + 'static {
+    fn to_bits(self) -> u64;
+    /// The reverse of [`Input::to_bits`]. It must accept any value, because a
+    /// recording may be damaged or written by hand.
+    fn from_bits(bits: u64) -> Self;
+}
+
+/// What a system may know about the current tick.
+pub struct Tick<'a, I> {
+    pub number: u32,
+    /// One input per player.
+    pub inputs: &'a [I],
+}
+
+/// One named step of the rules.
+pub struct System<G: Game> {
+    pub name: &'static str,
+    pub run: fn(&mut G, &Tick<'_, G::Input>),
+}
+
+/// The complete state of a game, and the rules that change it.
+pub trait Game: Clone + StateHash + 'static {
+    type Input: Input;
+
+    const NAME: &'static str;
+    const PLAYERS: u32;
+    /// Every rule, in the order it runs each tick.
+    const SYSTEMS: &'static [System<Self>];
+
+    /// The state before the first tick. It may depend on nothing but `seed`.
+    fn new(seed: u64) -> Self;
+}
+
+/// A running game: its state plus the tick number. Clone it for a snapshot.
+#[derive(Clone)]
+pub struct Sim<G> {
+    tick: u32,
+    game: G,
+}
+
+impl<G: Game> Sim<G> {
+    pub fn new(seed: u64) -> Sim<G> {
+        Sim { tick: 0, game: G::new(seed) }
+    }
+
+    /// How many ticks have been completed.
+    pub fn tick(&self) -> u32 {
+        self.tick
+    }
+
+    pub fn game(&self) -> &G {
+        &self.game
+    }
+
+    /// Advances the game by one tick.
+    ///
+    /// # Panics
+    ///
+    /// If `inputs` does not hold one input per player, or if a rule panics.
+    #[track_caller]
+    pub fn step(&mut self, inputs: &[G::Input]) {
+        self.step_observed(inputs, &mut |_| {});
+    }
+
+    /// Like [`Sim::step`], but reports the name of each system before it runs,
+    /// so that a panic can be traced to a system.
+    #[track_caller]
+    pub fn step_observed(
+        &mut self,
+        inputs: &[G::Input],
+        before_system: &mut dyn FnMut(&'static str),
+    ) {
+        assert!(
+            u32::try_from(inputs.len()) == Ok(G::PLAYERS),
+            "{} needs one input for each of its {} players, but got {}",
+            G::NAME,
+            G::PLAYERS,
+            inputs.len()
+        );
+        let tick = Tick { number: self.tick, inputs };
+        for system in G::SYSTEMS {
+            before_system(system.name);
+            (system.run)(&mut self.game, &tick);
+        }
+        self.tick += 1;
+    }
+
+    /// Sums up the tick number and the complete state. Two runs that have the
+    /// same hash after every tick are taken to be identical.
+    pub fn hash(&self) -> u64 {
+        let mut hasher = StateHasher::new();
+        self.tick.hash_into(&mut hasher);
+        self.game.hash_into(&mut hasher);
+        hasher.finish()
+    }
+}
