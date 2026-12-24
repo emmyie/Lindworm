@@ -3,6 +3,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::project::{Exporter, Folder, Platform, licenses_of_editor};
+use crate::upgrade;
 
 /// Prints the licenses of everything that this editor contains.
 ///
@@ -23,6 +24,9 @@ pub fn print_licenses() -> Result<(), String> {
 /// If this computer cannot export for one of them, or if an export fails.
 pub fn export(project: &Path, names: &[String]) -> Result<(), String> {
     let folder = Folder::open(project)?;
+    if let Some(note) = upgrade::note(&folder) {
+        eprintln!("{note}");
+    }
     let mut exporter = Exporter::new(folder);
     for name in names {
         exporter.start(platform(name)?)?;

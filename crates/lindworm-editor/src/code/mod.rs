@@ -8,3 +8,4 @@ pub mod uses;
 
 pub use files::{CodeFile, OpenCode, line_and_column};
 pub use highlight::TokenKind;
+pub use uses::rename_word;

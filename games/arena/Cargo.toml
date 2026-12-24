@@ -5,6 +5,10 @@ edition = "2024"
 license = "MIT"
 publish = false
 
+[package.metadata.lindworm]
+# The version of the editor that this project was last opened with.
+version = "0.1.4"
+
 [dependencies]
 # The editor corrects this path when it opens the project.
 lindworm = { path = "../../crates/lindworm" }

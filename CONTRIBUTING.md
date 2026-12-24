@@ -17,6 +17,7 @@ Contributions are welcome. Lindworm is young and its API still changes a lot, so
 | A built-in component | Add the struct to `lindworm-world/src/blocks.rs`, its table to `project!`, and its name to `TAKEN` in `lindworm-editor/src/names.rs`. Explain it in [the manual](docs/manual/objects.md). |
 | A key for games | Open an issue first. All 32 bits that an input of 64 has for keys are taken, and the mouse has the others. Another key means a wider input, or a coarser mouse: that changes `lindworm-world/src/keys.rs`, and what saved and stored runs mean. |
 | Something to do in the editor | Add it to `ACTIONS` in `lindworm-editor/src/actions.rs`. Menus, search and shortcuts follow from there. Add it to [the manual](docs/manual/editor.md#all-actions) too. |
+| Another name for something that games use, or its removal | Add it to `RENAMES` or `GONE` in `lindworm-editor/src/upgrade.rs`, so that old projects can follow. |
 | State to a rules crate | Add the field, then add it to `hash_fields!`. Forgetting the second step does not compile. |
 
 A test fails if the manual misses a built-in field or an action, or if its examples do not build.

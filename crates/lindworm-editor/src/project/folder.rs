@@ -46,7 +46,10 @@ impl Folder {
         }
         let engine = engine_path()?;
         let folder = Folder { root: root.to_owned() };
-        let cargo = CARGO.replace("{name}", &package).replace("{engine}", &engine);
+        let cargo = CARGO
+            .replace("{name}", &package)
+            .replace("{engine}", &engine)
+            .replace("{version}", env!("CARGO_PKG_VERSION"));
         let files = [
             ("Cargo.toml", cargo.as_str()),
             (MAIN_FILE, MAIN),
@@ -68,14 +71,7 @@ impl Folder {
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => not_a_project(&folder.root),
             _ => cargo_problem("read", &folder.root, &error),
         })?;
-        let engine = engine_path()?;
-        // Someone may have written it in another way, such as `../../crates/lindworm`.
-        let is_engine = |path: &str| {
-            let path = folder.root.join(path).canonicalize();
-            path.is_ok_and(|path| written(&path) == engine)
-        };
-        let correct = with_engine_path(&cargo, &engine, is_engine);
-        let correct = correct.ok_or_else(|| not_a_project(&folder.root))?;
+        let correct = folder.with_this_engine(&cargo)?;
         if !folder.path(SCENE_FILE).exists() {
             return Err(not_a_project(&folder.root));
         }
@@ -85,6 +81,21 @@ impl Folder {
         }
         folder.share_versions();
         Ok(folder)
+    }
+
+    /// A manifest with the path to the engine of this editor.
+    ///
+    /// # Errors
+    ///
+    /// If it does not use the engine, or the source of the engine is missing.
+    pub fn with_this_engine(&self, cargo: &str) -> Result<String, String> {
+        let engine = engine_path()?;
+        // Someone may have written it in another way, such as `../../crates/lindworm`.
+        let is_engine = |path: &str| {
+            let path = self.root.join(path).canonicalize();
+            path.is_ok_and(|path| written(&path) == engine)
+        };
+        with_engine_path(cargo, &engine, is_engine).ok_or_else(|| not_a_project(&self.root))
     }
 
     pub fn root(&self) -> &Path {

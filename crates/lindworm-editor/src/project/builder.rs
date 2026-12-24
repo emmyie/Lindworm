@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Deserialize;
 
 use super::Folder;
-use crate::programs;
+use crate::{programs, upgrade};
 
 const LOOK_FOR_CHANGES_EVERY: Duration = Duration::from_millis(300);
 
@@ -293,6 +293,7 @@ fn to_problem(message: Diagnostic) -> Option<Problem> {
             });
         }
     }
+    details.extend(upgrade::explanation(&message.message).map(str::to_owned));
     let primary = message.spans.into_iter().find(|span| span.is_primary);
     let span = primary.map(in_the_project);
     let length = span.as_ref().filter(|span| span.line_start == span.line_end);
