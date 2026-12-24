@@ -1,0 +1,19 @@
+lindworm-scene 1
+
+object 00000001 Chaser
+  place
+  sprite
+    order 2
+    picture chaser.png
+    size 1.2 1.2
+  animation
+    frames hop
+  collider
+    form Round
+    friction 0
+    size 0.9 0.9
+  body
+    gravity 0
+    upright true
+    weight 0.5
+  chaser

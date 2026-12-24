@@ -2,18 +2,17 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use lindworm_link::{CrashInfo, Moment, ObjectInfo};
-use lindworm_world::{Button, Input, Pad, Scene};
+use lindworm_world::{Button, Pad, Scene, TICKS_PER_SECOND};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::game::{Game, Lost, find, names_of};
-use super::overview::read_scene;
+use super::game::{Game, Lost, find, names_of, several};
+use super::overview::{read_scene, with_level};
 use super::tools::{count, read};
 use crate::project::{Folder, manual};
 use crate::runs::{Player, Runs, SavedRun, code_stamp};
 
-/// Ten minutes.
-const LONGEST_RUN: usize = 36_000;
+const LONGEST_RUN: usize = 10 * 60 * TICKS_PER_SECOND as usize;
 const MOST_LOG_LINES: usize = 60;
 pub const MOST_GAMES: u32 = 100;
 /// AI apps do not wait for an answer forever.
@@ -28,6 +27,7 @@ struct Arguments {
     until: Option<u32>,
     seed: Option<u64>,
     games: Option<u32>,
+    level: Option<String>,
     #[serde(default)]
     note: String,
 }
@@ -88,7 +88,7 @@ fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
 }
 
 pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { inputs: rows, run, until, seed, games, note } = read(arguments)?;
+    let Arguments { inputs: rows, run, until, seed, games, level, note } = read(arguments)?;
     if run.is_some() && seed.is_some() {
         return Err("A repeated run keeps its seed. Leave out `seed` or `run`.".to_owned());
     }
@@ -102,7 +102,15 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         return Err(format!("`games` can be 1 to {MOST_GAMES}."));
     }
     let runs = Runs::of(folder);
-    let earlier = run.map(|name| Ok::<_, String>((runs.load(&name)?, name))).transpose()?;
+    let earlier = match run {
+        Some(name) => Some((runs.load(&name)?, name)),
+        None => None,
+    };
+    if let (Some((run, name)), Some(until)) = (&earlier, until)
+        && until > run.ticks()
+    {
+        return Err(format!("{name} has no tick {until}. It ends after {}.", run.ticks()));
+    }
     let mut inputs = earlier.as_ref().map(|(run, _)| run.inputs()).unwrap_or_default();
     inputs.truncate(until.map_or(usize::MAX, |until| until as usize));
     let all = rows.iter().fold(inputs.len(), |sum, row| sum.saturating_add(row.ticks as usize));
@@ -119,10 +127,13 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let bots = game.bots.clone();
     let orders = rows.iter().map(|row| Order::new(row, &bots));
     let orders = orders.collect::<Result<Vec<_>, String>>()?;
-    let scene = read_scene(folder)?;
+    // A repeated run keeps its level.
+    let level = level.or_else(|| Scene::parse(&earlier.as_ref()?.0.scene).ok()?.level);
+    let (scene, warnings) = read_scene(folder)?;
+    let scene = with_level(scene, level)?;
     let seed = earlier.as_ref().map_or(seed.unwrap_or(1), |(run, _)| run.seed);
     if let Some(games) = games {
-        return Ok(play_many(&mut game, &scene, seed, games, &orders));
+        return Ok(warnings + &play_many(&mut game, &scene, seed, games, &orders));
     }
     let repeated = inputs.len();
     let scene_text = scene.write();
@@ -133,10 +144,16 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     saved.log = played.log;
     saved.crash = played.crash;
     saved.code = code_stamp(folder);
-    let name = runs.add(&saved).map_err(|error| format!("Cannot save the run: {error}"))?;
+    // The game was played. What came out of it is told even if it cannot be kept.
+    let saved_as = match runs.add(&saved) {
+        Ok(name) => format!("Saved as {name}:"),
+        Err(error) => format!("Cannot save the run: {error}. It had"),
+    };
 
-    let mut text = format!("Saved as {name}: {}", count(saved.ticks() as usize, "tick"));
-    let _ = writeln!(text, " ({:.1} s), seed {seed}.", saved.ticks() as f32 / 60.0);
+    let mut text = format!("{saved_as} {}", count(saved.ticks() as usize, "tick"));
+    let seconds = saved.ticks() as f32 / TICKS_PER_SECOND as f32;
+    let _ = writeln!(text, " ({seconds:.1} s), seed {seed}.");
+    text.push_str(&warnings);
     describe_crash(&mut text, saved.crash.as_ref());
     if let Some((earlier, earlier_name)) = &earlier {
         text.push_str(&compare(earlier, earlier_name, &saved, repeated as u32));
@@ -146,7 +163,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     describe_log(&mut text, &saved.log);
     let printed = game.printed.trim();
-    if !printed.is_empty() {
+    // A lost game takes its last lines along in its message.
+    let is_told = saved.lost().is_some_and(|crash| crash.message.ends_with(printed));
+    if !printed.is_empty() && !is_told {
         let _ = writeln!(text, "The game printed:\n{printed}");
     }
     if let Some(last) = &played.last {
@@ -259,6 +278,11 @@ impl Played {
 
     fn press(&mut self, game: &mut Game, ticks: u32, held: &[Button], mouse: Option<&Mouse>) {
         let mut is_found = false;
+        if let (Some(Mouse::Object(wanted)), Some(now)) = (mouse, &self.last)
+            && let Some(problem) = several(&find(&now.objects, wanted), wanted, &now.objects)
+        {
+            self.hints.push(format!("{problem} The mouse follows the first one that is drawn."));
+        }
         for _ in 0..ticks {
             let Some(last) = self.last.as_ref().filter(|_| self.crash.is_none()) else { return };
             let target = mouse.and_then(|mouse| place_of(last, mouse));
@@ -366,7 +390,7 @@ fn describe_objects(scene: &Scene, objects: &[ObjectInfo]) -> String {
         let _ = write!(text, " except {}", gone.join(", "));
     }
     if !added.is_empty() {
-        let _ = write!(text, ", and also {}", names_of(&added));
+        let _ = write!(text, ", and also {}", names_of(&added, objects));
     }
     text.push_str(".\n");
     text
@@ -374,7 +398,10 @@ fn describe_objects(scene: &Scene, objects: &[ObjectInfo]) -> String {
 
 /// The objects of the scene that are not there anymore.
 fn gone<'a>(scene: &'a Scene, objects: &[ObjectInfo]) -> Vec<&'a str> {
-    let is_there = |id: u32| objects.iter().any(|object| object.scene_id == Some(id));
+    // Copies and levels have the ids of their own scenes.
+    let is_there = |id: u32| {
+        objects.iter().any(|object| object.scene_id == Some(id) && object.part_of.is_none())
+    };
     let gone = scene.objects.iter().filter(|object| !is_there(object.id));
     gone.map(|object| object.name.as_str()).collect()
 }
@@ -417,8 +444,15 @@ fn compare(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: u32) -> Str
     let mut text = format!("Compared with {name}:");
     match (crash(earlier), crash(now)) {
         (None, None) => {}
-        (Some(old), Some(new)) if old.tick == new.tick && old.message == new.message => {
+        (Some(old), Some(new)) if old.tick == new.tick && is_same_crash(&old, &new) => {
             text.push_str(" it still crashes in the same way.");
+        }
+        (Some(old), Some(new)) if old.tick == new.tick => {
+            let _ = write!(
+                text,
+                " it crashed in tick {} before too, but with another message.",
+                old.tick
+            );
         }
         (Some(old), Some(new)) => {
             let _ = write!(
@@ -449,6 +483,16 @@ fn compare(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: u32) -> Str
     text
 }
 
+fn is_same_crash(old: &CrashInfo, new: &CrashInfo) -> bool {
+    // The first line says why a game was lost. What it printed comes after it, and
+    // is no part of that.
+    let why = |crash: &CrashInfo| match crash.system.is_empty() {
+        true => crash.message.lines().next().unwrap_or_default().to_owned(),
+        false => crash.message.clone(),
+    };
+    old.system == new.system && why(old) == why(new)
+}
+
 /// The first line of two logs that is not the same up to this tick.
 pub fn first_difference<'a>(
     old: &'a [(u32, String)],
@@ -474,6 +518,7 @@ pub fn first_difference<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runs::lost_message;
 
     #[test]
     fn the_first_difference_counts() {
@@ -485,6 +530,22 @@ mod tests {
         assert_eq!(first_difference(&old, &new, 20), Some((7, None, Some("missed"))));
         assert_eq!(first_difference(&old, &new, 5), None);
         assert_eq!(first_difference(&old, &old[..1], 20), Some((9, Some("hit"), None)));
+    }
+
+    #[test]
+    fn what_a_lost_game_printed_is_not_how_it_crashed() {
+        let run = |system: &str, message: &str| {
+            let mut run = SavedRun::new(Player::Ai, 0, "", &[0, 0]);
+            let (system, message) = (system.to_owned(), message.to_owned());
+            run.crash = Some(CrashInfo { tick: 2, system, message, place: None });
+            run
+        };
+        let compared = |old: &SavedRun, new: &SavedRun| compare(old, "ai-1", new, 2);
+        let lost = run("", &lost_message("Gone.", "one"));
+        let same = compared(&lost, &run("", "Gone."));
+        assert!(same.contains("it still crashes in the same way."), "{same}");
+        let other = compared(&run("walk", "left\n1"), &run("walk", "left\n2"));
+        assert!(other.contains("tick 2 before too, but with another message."), "{other}");
     }
 
     #[test]

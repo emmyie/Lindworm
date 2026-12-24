@@ -12,6 +12,7 @@ mod code;
 mod command;
 mod filing;
 mod findings;
+mod lock;
 mod marks;
 mod mcp;
 mod names;
@@ -21,11 +22,14 @@ mod project;
 mod run;
 mod runs;
 mod safety;
+mod scenes;
 mod settings;
 mod sheets;
 mod stage;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trial;
 mod view;
 mod workspace;
 

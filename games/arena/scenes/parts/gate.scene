@@ -1,0 +1,11 @@
+lindworm-scene 1
+
+object 00000001 Gate
+  place
+  sprite
+    order -1
+    picture gate.png
+    size 2.5 2.5
+  animation
+    frames swirl
+  gate

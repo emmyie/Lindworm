@@ -5,10 +5,11 @@ use std::sync::mpsc::{self, Receiver};
 use std::{process, thread};
 
 use lindworm_run::{History, message_of};
-use lindworm_world::{EntityId, Input, Pad, Project, Scene, Sim};
+use lindworm_world::{EntityId, Pad, Project, Scene, Sim};
 
 use crate::describe::point;
 use crate::framing::{self, Piece, Splitter};
+use crate::process::VERSION;
 use crate::{
     CrashInfo, FieldTrace, FromGame, IssueInfo, Moment, ObjectInfo, ToGame, Traces, Value,
     ValueName, Watched, describe, picture,
@@ -21,12 +22,12 @@ thread_local! {
     static PANIC_PLACE: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
 }
 
-/// Lets the editor run this game. It returns when the editor is done.
+/// Lets the editor run this game. The process ends when the editor is done with it.
+/// A program that something else started is told so, and this returns.
 ///
 /// # Errors
 ///
-/// If the program was started by something else than the editor, or if the
-/// connection broke.
+/// If the connection broke, or if the editor sent a scene that cannot be read.
 pub fn serve<W: Project>() -> io::Result<()> {
     if std::env::var_os(crate::process::MARK_OF_THE_EDITOR).is_none() {
         eprintln!("This game runs inside the Lindworm editor. Open its folder there.");
@@ -37,8 +38,19 @@ pub fn serve<W: Project>() -> io::Result<()> {
         let place = info.location().map(|place| (place.file().to_owned(), place.line()));
         PANIC_PLACE.set(place);
     }));
+    // Rules and bots are caught where they run. A panic anywhere else, such as while
+    // a past tick is repeated, ends the game, which then has to say why.
+    panic::catch_unwind(answer_the_editor::<W>).unwrap_or_else(|panic| {
+        // It may have happened while looking back, when nothing printed is shown.
+        let _ = send_past(false);
+        eprintln!("{}{}", message_of(&*panic), place_of_panic());
+        process::exit(101)
+    })
+}
+
+fn answer_the_editor<W: Project>() -> io::Result<()> {
     let messages = read_messages();
-    let engine = env!("CARGO_PKG_VERSION").to_owned();
+    let engine = VERSION.to_owned();
     let bots = W::BOTS.iter().map(|(name, _)| (*name).to_owned()).collect();
     send(&FromGame::Ready { engine, components: describe::<W>(), bots })?;
     let mut host = Host::<W>::new();
@@ -58,10 +70,14 @@ fn read_messages() -> Receiver<ToGame> {
         let mut input = io::stdin().lock();
         while let Ok(length @ 1..) = input.read(&mut buffer) {
             for piece in splitter.push(&buffer[..length]) {
-                if let Piece::Message(message) = piece
-                    && sender.send(message).is_err()
-                {
-                    return;
+                match piece {
+                    Piece::Message(message) => {
+                        if sender.send(message).is_err() {
+                            return;
+                        }
+                    }
+                    Piece::Unreadable => stop_at_unreadable(),
+                    Piece::Text(_) => {}
                 }
             }
         }
@@ -70,8 +86,39 @@ fn read_messages() -> Receiver<ToGame> {
     receiver
 }
 
+/// Going on would leave the editor waiting for an answer.
+fn stop_at_unreadable() -> ! {
+    eprintln!(
+        "The game cannot read a message of the editor. Both have to be built with the \
+         same version of the engine."
+    );
+    process::exit(1)
+}
+
+/// Where the last panic happened, to follow what it said.
+fn place_of_panic() -> String {
+    let place = PANIC_PLACE.take();
+    place.map(|(file, line)| format!(" ({file}:{line})")).unwrap_or_default()
+}
+
 fn send(message: &FromGame) -> io::Result<()> {
     framing::write(&mut io::stdout().lock(), message)
+}
+
+/// Does work that repeats ticks of the past, without showing again what they print.
+fn look_back<T>(work: impl FnOnce() -> T) -> io::Result<T> {
+    send_past(true)?;
+    let found = work();
+    send_past(false)?;
+    Ok(found)
+}
+
+/// The editor reads the two streams apart from each other, so both have to know.
+/// `println!` writes to one of them, and `eprintln!` and `dbg!` to the other.
+fn send_past(starts: bool) -> io::Result<()> {
+    let message = FromGame::Past(starts);
+    send(&message)?;
+    framing::write(&mut io::stderr().lock(), &message)
 }
 
 struct Host<W: Project> {
@@ -110,7 +157,8 @@ impl<W: Project> Host<W> {
             }
             ToGame::Show { tick } => self.show(tick),
             ToGame::Cut { tick } => {
-                self.history = self.history.branch(tick.min(self.history.last_tick()));
+                let end = tick.min(self.history.last_tick());
+                self.history = look_back(|| self.history.branch(end))?;
                 self.before_end = None;
                 self.crash = None;
                 self.show(tick)
@@ -120,40 +168,28 @@ impl<W: Project> Host<W> {
                 Ok(())
             }
             ToGame::Trace { object, fields } => {
-                send(&FromGame::Past(true))?;
-                let traces = self.trace(EntityId::from_bits(object), fields);
-                send(&FromGame::Past(false))?;
+                let traces = look_back(|| self.trace(EntityId::from_bits(object), fields))?;
                 send(&FromGame::Traces(traces))
             }
             ToGame::Values { tick } => {
-                send(&FromGame::Past(true))?;
-                let tick = tick.min(self.history.last_tick());
-                let now = self.history.at(tick);
-                let before = tick.checked_sub(1).map(|before| self.history.at(before));
-                let before = before.as_ref().map(|sim| sim.game());
-                let objects = now.game().blocks().objects;
-                let all = objects.iter().map(|(id, _)| values(now.game(), before, id)).collect();
-                send(&FromGame::Past(false))?;
+                let all = look_back(|| self.all_values(tick))?;
                 send(&FromGame::Values(all))
             }
             ToGame::History { values, first, last } => {
-                send(&FromGame::Past(true))?;
-                let history = self.values_over_time(&values, first, last);
-                send(&FromGame::Past(false))?;
+                let history = look_back(|| self.values_over_time(&values, first, last))?;
                 send(&FromGame::History(history))
             }
         }
     }
 
     fn run(&mut self, seed: u64, scene: &str, inputs: &[u64]) -> io::Result<()> {
-        // The editor only sends scenes that it could read itself.
-        let scene = Scene::parse(scene).unwrap_or_default();
-        let mut world = W::new(seed, &Scene::default());
-        let issues = lindworm_world::__private::load(&mut world, &scene);
+        let scene = Scene::parse(scene).map_err(io::Error::other)?;
+        let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
         self.before_end = None;
         self.crash = None;
         let issues = issues.into_iter().map(|issue| IssueInfo {
+            scene: issue.scene,
             object: issue.object,
             component: issue.component,
             field: issue.field,
@@ -206,10 +242,7 @@ impl<W: Project> Host<W> {
                 Ok(Some(pad)) => pad,
                 Ok(None) => break,
                 Err(panic) => {
-                    let place = PANIC_PLACE.take();
-                    let place = place.map(|(file, line)| format!(" ({file}:{line})"));
-                    let place = place.unwrap_or_default();
-                    return Ok(Some(format!("{}{place}", message_of(&*panic))));
+                    return Ok(Some(format!("{}{}", message_of(&*panic), place_of_panic())));
                 }
             };
             let input = pad.to_bits();
@@ -226,33 +259,66 @@ impl<W: Project> Host<W> {
     fn show(&self, tick: u32) -> io::Result<()> {
         let end = self.history.last_tick();
         let tick = tick.min(end);
-        send(&FromGame::Past(true))?;
-        let now = if tick == end { self.history.end().clone() } else { self.history.at(tick) };
-        let before = match &self.before_end {
-            Some(before) if tick == end => Some(before.clone()),
-            _ => tick.checked_sub(1).map(|before| self.history.at(before)),
+        let past;
+        let now = if tick == end {
+            self.history.end()
+        } else {
+            past = look_back(|| self.history.at(tick))?;
+            &past
         };
-        send(&FromGame::Past(false))?;
+        let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
+        let watched = match self.watched.filter(is_there) {
+            Some(id) => Some(self.watched_values(now, id)?),
+            None => None,
+        };
         let world = now.game();
         let blocks = world.blocks();
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
             id: id.to_bits(),
             scene_id: object.scene_id,
+            part_of: object.part_of.map(EntityId::to_bits),
             name: object.name.clone(),
             parent: object.parent.map(EntityId::to_bits),
         });
-        let watched = self.watched.filter(|id| blocks.objects.get(*id).is_some());
         send(&FromGame::Moment(Box::new(Moment {
             tick,
             end,
             objects: objects.collect(),
+            level: blocks.objects.level().map(EntityId::to_bits),
             scenery: picture(&world.picture()),
-            watched: watched.map(|id| values(world, before.as_ref().map(|sim| sim.game()), id)),
+            watched,
             log: blocks.log.lines().to_vec(),
             crash: self.crash.clone(),
         })))
     }
 
+    /// The values of one object in `now`, and what they were a tick earlier. Only
+    /// this needs that earlier state, which may take many ticks to repeat.
+    fn watched_values(&self, now: &Sim<W>, id: EntityId) -> io::Result<Watched> {
+        let replayed;
+        let before = match (&self.before_end, now.tick().checked_sub(1)) {
+            (Some(before), _) if now.tick() == self.history.last_tick() => Some(before),
+            (_, Some(earlier)) => {
+                replayed = look_back(|| self.history.at(earlier))?;
+                Some(&replayed)
+            }
+            (_, None) => None,
+        };
+        Ok(values(now.game(), before.map(Sim::game), id))
+    }
+
+    /// The values of all objects after `tick` ticks.
+    fn all_values(&self, tick: u32) -> Vec<Watched> {
+        let tick = tick.min(self.history.last_tick());
+        let now = self.history.at(tick);
+        let before = tick.checked_sub(1).map(|before| self.history.at(before));
+        let before = before.as_ref().map(|sim| sim.game());
+        let objects = now.game().blocks().objects;
+        objects.iter().map(|(id, _)| values(now.game(), before, id)).collect()
+    }
+
+    /// One row for every tick from `first` to `last`, as far as the run goes. It
+    /// stops there, so that a question about early ticks of a long run is quick.
     fn values_over_time(
         &self,
         wanted: &[ValueName],
@@ -260,10 +326,7 @@ impl<W: Project> Host<W> {
         last: u32,
     ) -> Vec<Vec<Option<String>>> {
         let mut rows = Vec::new();
-        self.history.walk(first.min(self.history.last_tick()), |sim| {
-            if sim.tick() > last {
-                return;
-            }
+        self.history.walk(first.min(self.history.last_tick()), last, |sim| {
             let world = sim.game();
             let tables = world.tables();
             let read = |wanted: &ValueName| {
@@ -281,7 +344,7 @@ impl<W: Project> Host<W> {
         let first = end.saturating_sub(LONGEST_TRACE);
         let mut path = Vec::new();
         let mut numbers: Vec<[Vec<Option<f32>>; 2]> = vec![Default::default(); fields.len()];
-        self.history.walk(first, |sim| {
+        self.history.walk(first, end, |sim| {
             let world = sim.game();
             let blocks = world.blocks();
             let place = blocks.place.get(id).map(|_| blocks.objects.place(blocks.place, id));

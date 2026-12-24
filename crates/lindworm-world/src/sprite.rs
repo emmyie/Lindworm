@@ -3,7 +3,7 @@ use alloc::format;
 use alloc::string::String;
 use core::ops::RangeInclusive;
 
-use lindworm_sim::{Fx, StateHash, StateHasher, Table, Vec2};
+use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2};
 
 use crate::{Clip, Color, Component, FieldValue, Kind, Objects, Sheet, TICKS_PER_SECOND};
 
@@ -46,14 +46,13 @@ pub struct Sprite {
     pub size: Vec2,
     /// Which frame is shown. They are counted from 0, from left to right and then
     /// from top to bottom.
-    #[range(0..=15)]
     pub frame: i32,
     /// Shows it as in a mirror, for example to look to the left.
     pub flip: bool,
     /// The picture is multiplied with this color, so white leaves it as it is.
     #[default(0xFFFFFF)]
     pub color: Color,
-    /// Sprites and shapes with a higher number are drawn on top.
+    /// Whatever has a higher number is drawn on top.
     pub order: i32,
 }
 
@@ -136,7 +135,8 @@ pub struct Animation {
     /// How many frames have passed since it started.
     #[hidden]
     pub time: Fx,
-    /// What `time` is too coarse for, so that nothing gets lost over many ticks.
+    /// The part of a frame that is too small for `time`, kept so that nothing gets
+    /// lost over many ticks.
     #[hidden]
     pub rest: i32,
     /// Whether the last frame was shown for its full time.
@@ -184,9 +184,10 @@ impl Animation {
         // How many of the smallest steps of `rest` are one of the smallest steps of
         // `time`.
         const WHOLE: i64 = Fx::ONE.raw() as i64 * TICKS_PER_SECOND as i64;
-        // Even nonsense from the rules must not stop the game.
-        let speed = clip.speed.clamp(Fx::ZERO, Fx::int(240));
-        let times = self.speed.clamp(Fx::ZERO, Fx::int(100));
+        // Even nonsense from the rules must not stop the game. A speed below zero
+        // counts as none, and the two highest numbers still have a product that fits.
+        let speed = clip.speed.max(Fx::ZERO);
+        let times = self.speed.max(Fx::ZERO);
         let count = Fx::int(frames_of(clip));
         let new = i64::from(speed.raw()) * i64::from(times.raw())
             + i64::from(self.rest).clamp(0, WHOLE - 1);
@@ -236,10 +237,12 @@ pub fn animate(world: Animated) {
     }
 }
 
-/// Shows the first frames, before the first tick.
-pub fn begin_animations(world: Animated, sheets: &[Sheet]) {
-    for (id, animation) in world.animations.iter() {
-        if let Some(sprite) = world.sprites.get_mut(id) {
+/// Shows the first frames of new objects, before their first tick.
+pub fn begin_animations(world: Animated, sheets: &[Sheet], new: &[EntityId]) {
+    for id in new.iter().copied() {
+        if let (Some(animation), Some(sprite)) =
+            (world.animations.get(id), world.sprites.get_mut(id))
+        {
             sprite.frame = animation.frame(&animation.clip(sheet_of(sheets, &sprite.picture)));
         }
     }
@@ -248,4 +251,30 @@ pub fn begin_animations(world: Animated, sheets: &[Sheet]) {
 /// How this picture is cut into frames, if it is.
 pub fn sheet_of<'a>(sheets: &'a [Sheet], picture: &PictureFile) -> Option<&'a Sheet> {
     sheets.iter().find(|sheet| sheet.picture == picture.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The frame that is reached after some ticks.
+    fn after(ticks: u32, per_second: Fx, times: Fx, clip: Clip) -> (i32, bool) {
+        let clip = Clip { speed: per_second, ..clip };
+        let mut animation = Animation { speed: times, ..Animation::default() };
+        for _ in 0..ticks {
+            animation.advance(&clip);
+        }
+        (animation.frame(&clip), animation.is_over())
+    }
+
+    #[test]
+    fn every_speed_is_taken_as_it_is() {
+        let clip = Clip::new("", 0, 999);
+        // Ten frames in every tick.
+        assert_eq!(after(3, Fx::int(600), Fx::ONE, clip.clone()), (30, false));
+        assert_eq!(after(3, Fx::int(3), Fx::int(200), clip.clone()), (30, false));
+        let once = Clip { repeat: false, ..clip.clone() };
+        assert_eq!(after(1, Fx::MAX, Fx::MAX, once), (999, true));
+        assert!(after(1000, Fx::MAX, Fx::MAX, clip).0 < 1000);
+    }
 }

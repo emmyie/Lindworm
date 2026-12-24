@@ -1,10 +1,12 @@
 use std::path::PathBuf;
 use std::{fs, io};
 
+use lindworm_document::write_file;
 use lindworm_ui::TextEdit;
 
 use super::highlight::{Token, highlight};
 use crate::project::Folder;
+use crate::project::files::moved;
 
 /// One open file.
 pub struct CodeFile {
@@ -34,13 +36,13 @@ impl CodeFile {
         self.edit.text().lines().nth(place) == self.saved.lines().nth(place)
     }
 
-    /// The colored parts of every line.
-    pub fn tokens(&mut self) -> &[Vec<Token>] {
+    /// The text, and the colored parts of every line of it.
+    pub fn highlighted(&mut self) -> (&str, &[Vec<Token>]) {
         if self.highlighted != self.edit.text() || self.tokens.is_empty() {
             self.edit.text().clone_into(&mut self.highlighted);
             self.tokens = highlight(&self.highlighted);
         }
-        &self.tokens
+        (self.edit.text(), &self.tokens)
     }
 
     /// Puts the cursor at a line and a column, both from 1.
@@ -56,14 +58,26 @@ impl CodeFile {
     }
 
     /// Nothing if the file is gone.
-    fn on_disk(&self) -> Option<String> {
-        Some(fs::read_to_string(&self.path).ok()?.replace("\r\n", "\n"))
+    ///
+    /// # Errors
+    ///
+    /// If it cannot be read, for example because it is no text.
+    fn on_disk(&self) -> Result<Option<String>, String> {
+        match fs::read_to_string(&self.path) {
+            Ok(text) => Ok(Some(text.replace("\r\n", "\n"))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("{}: {error}", self.name)),
+        }
     }
 
     /// Whether another program wrote something else since the file was opened or
     /// saved. A deleted file does not count, because saving loses nothing then.
     pub fn is_changed_elsewhere(&self) -> bool {
-        self.on_disk().is_some_and(|on_disk| on_disk != self.saved)
+        match self.on_disk() {
+            Ok(Some(on_disk)) => on_disk != self.saved,
+            Ok(None) => false,
+            Err(_) => true,
+        }
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -77,9 +91,7 @@ impl CodeFile {
     }
 
     fn write(&mut self) -> io::Result<()> {
-        // It may be gone together with the file.
-        fs::create_dir_all(self.path.parent().unwrap_or(&self.path))?;
-        fs::write(&self.path, self.edit.text())?;
+        write_file(&self.path, self.edit.text().as_bytes())?;
         self.edit.text().clone_into(&mut self.saved);
         Ok(())
     }
@@ -90,17 +102,18 @@ impl CodeFile {
     }
 
     /// Replaces the text with what another program wrote. It can be undone.
-    pub fn take_from_disk(&mut self) {
-        let Some(on_disk) = self.on_disk() else { return };
+    pub fn take_from_disk(&mut self) -> Result<(), String> {
+        let Some(on_disk) = self.on_disk()? else { return Ok(()) };
         self.edit.replace(0..self.edit.text().len(), &on_disk);
         self.edit.move_to(0, false);
         self.must_show_cursor = true;
         self.saved = on_disk;
+        Ok(())
     }
 
     /// Takes over what another program wrote, unless there are changes here.
     fn refresh(&mut self) {
-        let Some(on_disk) = self.on_disk() else { return };
+        let Ok(Some(on_disk)) = self.on_disk() else { return };
         if on_disk != self.saved && self.is_saved() {
             let cursor = self.edit.cursor();
             self.edit = TextEdit::new(on_disk.as_str());
@@ -110,14 +123,23 @@ impl CodeFile {
     }
 }
 
+/// The line and the column of a byte position, both from 1, as [`CodeFile::go_to`]
+/// takes them.
+pub fn line_and_column(text: &str, place: usize) -> (u32, u32) {
+    let before = &text[..place];
+    let line = before.matches('\n').count() as u32 + 1;
+    let column = before.rsplit('\n').next().unwrap_or_default().chars().count() as u32 + 1;
+    (line, column)
+}
+
 /// The open files, shown as tabs.
 #[derive(Default)]
-pub struct CodeFiles {
+pub struct OpenCode {
     pub open: Vec<CodeFile>,
     pub current: usize,
 }
 
-impl CodeFiles {
+impl OpenCode {
     pub fn current(&mut self) -> Option<&mut CodeFile> {
         self.open.get_mut(self.current)
     }
@@ -128,23 +150,37 @@ impl CodeFiles {
         self.current = match found {
             Some(place) => place,
             None => {
-                let path = folder.code_path(name);
-                let text = fs::read_to_string(&path).map_err(|error| format!("{name}: {error}"))?;
-                let text = text.replace("\r\n", "\n");
-                self.open.push(CodeFile {
-                    name: name.to_owned(),
-                    path,
-                    edit: TextEdit::new(text.as_str()),
-                    saved: text,
-                    highlighted: String::new(),
-                    tokens: Vec::new(),
-                    must_show_cursor: true,
-                    shift: 0.0,
-                });
+                let text = fs::read_to_string(folder.code_path(name));
+                let text = text.map_err(|error| format!("{name}: {error}"))?;
+                self.add(folder, name, text.replace("\r\n", "\n"));
                 self.open.len() - 1
             }
         };
         Ok(&mut self.open[self.current])
+    }
+
+    /// Shows a file with a text that is not saved. It does not matter whether the
+    /// file is there and can be read. Saving it asks first if something would be lost.
+    pub fn show_unsaved(&mut self, folder: &Folder, name: &str, text: &str) {
+        if self.show(folder, name).is_err() {
+            self.add(folder, name, String::new());
+            self.current = self.open.len() - 1;
+        }
+        let edit = &mut self.open[self.current].edit;
+        edit.replace(0..edit.text().len(), text);
+    }
+
+    fn add(&mut self, folder: &Folder, name: &str, text: String) {
+        self.open.push(CodeFile {
+            name: name.to_owned(),
+            path: folder.code_path(name),
+            edit: TextEdit::new(text.as_str()),
+            saved: text,
+            highlighted: String::new(),
+            tokens: Vec::new(),
+            must_show_cursor: true,
+            shift: 0.0,
+        });
     }
 
     pub fn close(&mut self, place: usize) {
@@ -168,12 +204,8 @@ impl CodeFiles {
     /// `src`.
     pub fn follow(&mut self, folder: &Folder, from: &str, to: &str) {
         for file in &mut self.open {
-            let rest = file.name.strip_prefix(from).filter(|rest| {
-                // Not "moth_2.rs" for "moth".
-                rest.is_empty() || rest.starts_with('/')
-            });
-            if let Some(rest) = rest {
-                file.name = format!("{to}{rest}");
+            if let Some(name) = moved(&file.name, from, to) {
+                file.name = name;
                 file.path = folder.code_path(&file.name);
             }
         }

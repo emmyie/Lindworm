@@ -1,0 +1,11 @@
+lindworm-scene 1
+
+object 00000001 Puff
+  place
+  sprite
+    order 3
+    picture puff.png
+    size 1.6 1.6
+  animation
+    frames vanish
+  puff

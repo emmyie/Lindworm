@@ -23,7 +23,7 @@ const TYPING: [(&str, &str); 6] = [
     ("More or less space in front", "Tab, Shift Tab"),
     ("Next or previous field", "Tab, Shift Tab"),
     ("Jump over words", "Ctrl Left, Ctrl Right"),
-    ("Next or last match", "Enter, Shift Enter"),
+    ("Next or previous match", "Enter, Shift Enter"),
 ];
 
 /// A page with all keys, made from the list of actions.

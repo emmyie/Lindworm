@@ -4,7 +4,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 
 | File | What it is |
 |---|---|
-| `scenes/main.scene` | The scene |
+| `scenes/*.scene` | The scenes, one in each file. `main.scene` is the one that every game starts with. |
 | `pictures/` | PNG files for [sprites](objects.md#sprite). They become part of exported games. |
 | `animations/` | How each picture is cut into frames, and the names of its animations. The editor writes these files, one for each picture that needs it. |
 | `src/main.rs` | The list of all components and systems |
@@ -12,7 +12,8 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `Cargo.toml` | The name of the game, and the libraries it uses |
 | `Cargo.lock` | The exact versions of those libraries |
 | `exports/` | Exported games. Git leaves them out. |
-| `.lindworm/`, `target/` | Built files and unsaved work. Git leaves them out, and you can delete them while the editor is closed. |
+| `.lindworm/` | What the editor keeps for itself: built programs, saved runs, which objects are hidden or locked, and work that is not saved yet. Git leaves it out. If you delete it, everything but the built programs is lost, so never do that while the editor is open. |
+| `target/` | Built files. Git leaves them out, and you can delete them while the editor is closed. |
 
 ## main.rs
 
@@ -37,9 +38,11 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-`basket: basket::Basket` makes the table `world.basket`. The last line starts the game with its scene, which becomes part of the program.
+`basket: basket::Basket` makes the table `world.basket`. The last line starts the game with the main scene. All scenes become part of an exported game.
 
-## The scene
+## Scenes
+
+The name of a scene is the path of its file below `scenes`, without `.scene`, such as `levels/cave`.
 
 ```
 lindworm-scene 1
@@ -53,13 +56,19 @@ object 3fa91c02 Lantern
 object 00c4e871 Glow
   in 3fa91c02
   place
+
+object 9b1e0c44 Way out
+  from portal
+  place
+    position -5 -1
 ```
 
 - Every object has a number that never changes, and a name.
-- `in` names the object that it is inside of.
+- `in` names the object that it is inside of. If there is no such object, or if the object would be inside of itself, the game reports it and puts the object on the outside.
+- `from` makes the object a copy of another scene, here `scenes/portal.scene`. It only lists the values that are its own.
 - Below that are the components, with the values that differ from their defaults.
 
-Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes the file while the editor has it open, the editor shows that at once, and **Undo** takes it back. If you have unsaved changes, it asks which version to keep when you save.
+Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes a scene file while the editor has it open, the editor shows that at once, and **Undo** takes it back. If you have unsaved changes, it asks which version to keep when you save.
 
 ## Cargo.toml
 

@@ -8,7 +8,7 @@ use lindworm_draw::{Atlas, Shape};
 use crate::window::{Layer, Screen};
 
 /// Draws canvases to a texture of one format.
-pub(crate) struct ShapePainter {
+struct ShapePainter {
     pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     /// Width and height of the target, for the shader.
@@ -16,6 +16,8 @@ pub(crate) struct ShapePainter {
     letters: wgpu::Texture,
     pictures: wgpu::Texture,
     bindings: wgpu::BindGroup,
+    /// It was said that the pictures are too large, which is enough once.
+    has_told_too_large: bool,
 }
 
 impl ShapePainter {
@@ -69,7 +71,16 @@ impl ShapePainter {
         let pictures = atlas_texture(device, 1, PICTURES);
         let bindings = bind(device, &pipeline, &target_size, &letters, &pictures);
         let buffer = shape_buffer(device, 1024);
-        ShapePainter { pipeline, buffer, target_size, letters, pictures, bindings }
+        let has_told_too_large = false;
+        ShapePainter {
+            pipeline,
+            buffer,
+            target_size,
+            letters,
+            pictures,
+            bindings,
+            has_told_too_large,
+        }
     }
 
     /// Draws each layer into its viewport, from back to front, and leaves the
@@ -124,11 +135,20 @@ impl ShapePainter {
         upload(queue, &self.letters, atlas);
     }
 
-    /// The same for the pictures.
+    /// Like [`load_letters`](Self::load_letters), but leaves out what the graphics
+    /// card cannot hold.
     pub fn load_pictures(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &mut Atlas) {
         // An old graphics card may only hold less. The pictures are missing then, but
         // everything else goes on.
-        if atlas.size() > device.limits().max_texture_dimension_2d {
+        let (size, most) = (atlas.size(), device.limits().max_texture_dimension_2d);
+        if size > most {
+            if !self.has_told_too_large {
+                eprintln!(
+                    "The pictures need {size} x {size} pixels, and this graphics card can \
+                     only hold {most} x {most}. Sprites are not shown right."
+                );
+                self.has_told_too_large = true;
+            }
             return;
         }
         if self.pictures.width() != atlas.size() {
@@ -256,13 +276,13 @@ fn bind(
 }
 
 /// Asks for no more than WebGL 2 offers, so that every platform behaves alike.
-pub(crate) async fn open_device(
+async fn open_device(
     instance: &wgpu::Instance,
-    surface: Option<&wgpu::Surface<'_>>,
+    surface: &wgpu::Surface<'_>,
 ) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: surface,
+            compatible_surface: Some(surface),
             ..Default::default()
         })
         .await
@@ -322,17 +342,16 @@ impl WindowRenderer {
         let surface = instance
             .create_surface(window.clone())
             .map_err(|error| format!("cannot draw in the window: {error}"))?;
-        let (adapter, device, queue) = open_device(&instance, Some(&surface)).await?;
+        let (adapter, device, queue) = open_device(&instance, &surface).await?;
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("the graphics adapter cannot draw in this window")?;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         // Colors then blend as they do in browsers and drawing programs.
-        config.format = config.format.remove_srgb_suffix();
-        let formats = surface.get_capabilities(&adapter).formats;
-        if !formats.contains(&config.format) {
-            config.format = formats[0];
+        let plain = config.format.remove_srgb_suffix();
+        if surface.get_capabilities(&adapter).formats.contains(&plain) {
+            config.format = plain;
         }
 
         // An adapter can claim to support the window and still fail here.
@@ -371,16 +390,21 @@ impl WindowRenderer {
         self.painter.load_pictures(&self.device, &self.queue, atlas);
     }
 
-    pub fn draw(&mut self, layers: &[Layer]) {
+    /// Returns whether the window shows a new picture now.
+    pub fn draw(&mut self, layers: &[Layer]) -> bool {
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
         let frame = match self.surface.get_current_texture() {
             Success(frame) | Suboptimal(frame) => frame,
-            Outdated | Lost => return self.surface.configure(&self.device, &self.config),
+            Outdated | Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return false;
+            }
             // Hidden or busy: skip this frame.
-            _ => return,
+            _ => return false,
         };
         self.painter.paint(&self.device, &self.queue, &frame.texture, layers);
         self.window.pre_present_notify();
         self.queue.present(frame);
+        true
     }
 }

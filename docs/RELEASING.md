@@ -11,7 +11,7 @@ A release is made when `main` has a version number that is not released yet. Onl
 The [Release workflow](https://github.com/emmyie/Lindworm/actions/workflows/release.yml) does the rest:
 
 1. It runs all checks. If one fails, nothing is released.
-2. It exports the arena for Linux, Windows and the web, and packs the editor for Linux and Windows. `tools/pack-editor.sh <folder>` does the same on your computer.
+2. It packs the editor for Linux and Windows. Each packed editor then exports the arena, for its own system, and on Linux for the web too. `tools/pack-editor.sh <folder>` packs the editor on your computer.
 3. It tags the commit and publishes the release. The notes list every commit since the last release, so write commit messages that readers understand.
 4. It moves the `stable` branch to the release.
 

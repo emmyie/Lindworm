@@ -121,11 +121,8 @@ fn show_finding(
             workspace.view.full_problem = (!is_open).then(|| finding.full.clone());
         }
     }
-    let place = match &finding.goal {
-        Goal::Code(file, line, _) => format!("{file}:{line}"),
-        _ => String::new(),
-    };
-    if !place.is_empty() {
+    if let Goal::Code(file, line, _) = &finding.goal {
+        let place = format!("{file}:{line}");
         inside.cut_right(8.0);
         let area = inside.cut_right(ui.text_width(&place, Style::SmallCode));
         ui.text(area, &place, Style::SmallCode, ui.theme.faint);
@@ -136,17 +133,17 @@ fn show_finding(
         match &finding.goal {
             Goal::Nowhere => {}
             Goal::Code(file, line, column) => workspace.show_code(file, Some((*line, *column))),
-            Goal::Objects(objects) => {
+            Goal::Objects(scene, objects) => {
+                workspace.show_scene(scene);
                 workspace.selection.clone_from(objects);
                 workspace.watch_selection();
-                workspace.screen = Screen::Scene;
             }
             Goal::Picture(picture) => show_picture(workspace, picture),
         }
     }
 
     let text_area = |row: Rect| Rect { left: row.left + 38.0, width: row.width - 48.0, ..row };
-    if is_open && !finding.full.is_empty() {
+    if is_open {
         let mut lines = finding.full.trim_end().lines();
         // The first line is above already.
         lines.next();
@@ -230,7 +227,7 @@ fn show_output(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect)
 
 pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     ui.fill(bar, ui.theme.bar);
-    // The color of time, over the whole width.
+    // A line in the color of the phase: live, frozen or watching.
     let phase = workspace.run.phase();
     let glow = ui.fade(Id::new("status glow"), phase != Phase::Stopped);
     ui.fill(Rect { height: 1.0, ..bar }, ui.accent.opacity(0.75 * glow));
@@ -298,12 +295,15 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
             let save = keys(Action::Save);
             return format!("{save} saves and builds. A running game goes on with the new code.");
         }
-        (Screen::Play, _) => "Click an object to follow its values. Space shows the run again.",
+        (Screen::Play, _) => return play_hint(workspace.run.phase()),
         (Screen::Scene, _) => match workspace.tool {
             Tool::Select if workspace.selection.is_empty() => {
+                let tools = [Action::ToolBox, Action::ToolRound, Action::ToolText];
+                let [draw_box, round, text] = tools.map(keys);
                 let find = keys(Action::Search);
                 return format!(
-                    "B draws a box, O a circle, T writes text. {find} finds everything."
+                    "{draw_box} draws a box, {round} a circle, {text} writes text. {find} finds \
+                     everything."
                 );
             }
             Tool::Select => {
@@ -314,4 +314,18 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
         },
     };
     text.to_owned()
+}
+
+/// What can be done with the game on the screen for it.
+fn play_hint(phase: Phase) -> String {
+    match phase {
+        Phase::Stopped => format!("{} plays the game.", keys(Action::PlayOrStop)),
+        Phase::Running => {
+            format!("{} freezes the game, to look at it.", keys(Action::FreezeOrPlayOn))
+        }
+        Phase::Frozen => {
+            let again = keys(Action::WatchAgain);
+            format!("Click an object to follow its values. {again} shows the run again.")
+        }
+    }
 }

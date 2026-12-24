@@ -4,36 +4,41 @@
 //! [`Component`]. The rules of a game must follow `docs/DETERMINISM.md`, so that
 //! every run can be repeated.
 
-#[cfg(feature = "window")]
 #[doc(hidden)]
-pub use lindworm_derive::{animations, pictures};
+pub use lindworm_derive::{animations, pictures, scenes};
 pub use lindworm_link::serve;
 #[cfg(feature = "window")]
 pub use lindworm_player::play;
 pub use lindworm_world::*;
 
-/// Runs a game. In the editor, the editor controls it and gives it the scene. A
-/// game that was exported plays the scene in a window of its own.
-///
-/// Give it the world, and the path from this file to the scene.
+/// Everything a game starts from, as a `Result<Scene, String>`: the main scene, all
+/// others in the folder `scenes`, and the animations of the pictures. Give it the
+/// path from this file to the main scene.
+#[macro_export]
+macro_rules! start_scene {
+    ($scene:literal) => {
+        $crate::Scene::gather(include_str!($scene), $crate::scenes!(), $crate::animations!())
+    };
+}
+
+// The same for an export. It is documented below, which is what code hints show.
 #[cfg(feature = "window")]
 #[macro_export]
 macro_rules! run {
     ($world:ty, $scene:literal) => {
         $crate::play::<$world>(
             env!("CARGO_PKG_NAME"),
-            include_str!($scene),
+            $crate::start_scene!($scene),
             $crate::pictures!(),
-            $crate::animations!(),
         )
     };
 }
 
-/// Runs a game. In the editor, the editor controls it and gives it the scene. A
-/// game that was exported plays the scene in a window of its own.
+/// Runs a game. In the editor, the editor controls it and gives it the scenes. A
+/// game that was exported plays them in a window of its own.
 ///
-/// Give it the world, and the path from this file to the scene.
-// The scene is left out here. Otherwise every change of it would build the game
+/// Give it the world, and the path from this file to the main scene.
+// The scenes are left out here. Otherwise every change of them would build the game
 // again.
 #[cfg(not(feature = "window"))]
 #[macro_export]
@@ -49,6 +54,7 @@ pub mod testing;
 pub mod prelude {
     pub use lindworm_world::{
         Angle, Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Form,
-        Frames, Fx, Hinge, Pad, Place, Project, STEP, Shape, Sprite, Text, Touch, Vec2, fx, vec2,
+        Frames, Fx, Hinge, Pad, Place, Project, STEP, SceneFile, Shape, Sprite, Text, Touch, Vec2,
+        fx, vec2,
     };
 }

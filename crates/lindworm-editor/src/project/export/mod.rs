@@ -2,6 +2,8 @@
 
 mod job;
 mod licenses;
+mod lock;
+mod manifest;
 mod toolchain;
 mod web;
 mod windows;
@@ -14,14 +16,13 @@ use std::{fs, io};
 use job::{Job, Message, Remote};
 use toolchain::Toolchain;
 
-use super::builder::read_output;
+use super::builder::{Problem, read_output};
 use super::folder::engine_root;
-use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, files};
+use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, SCENES, files};
 use crate::pictures::picture_name;
 use crate::{names, programs};
 
-/// Older projects start their game with this, which only works in the editor.
-const OLD_START: &str = "lindworm::serve::<World>()";
+/// How `main` starts a game that also runs without the editor.
 const START: &str = "lindworm::run!(World, \"../scenes/main.scene\")";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -177,17 +178,19 @@ pub fn licenses_of_editor() -> Result<String, String> {
     licenses::of_editor(&toolchain.host, &job)
 }
 
-/// Changes how the game starts, if it still does it in the old way.
+/// Makes sure that the game can start without the editor, and gives its manifest
+/// the feature that an export turns on.
 fn make_independent(folder: &Folder) -> Result<(), String> {
     let main = folder.read(MAIN_FILE).map_err(|error| format!("{MAIN_FILE}: {error}"))?;
-    if main.contains("lindworm::run!") {
-        return Ok(());
-    }
-    if !main.contains(OLD_START) {
+    if !main.contains("lindworm::run!") {
         return Err(format!("{MAIN_FILE} has to start the game with {START}."));
     }
-    let main = main.replace(OLD_START, START);
-    folder.write(MAIN_FILE, &main).map_err(|error| format!("{MAIN_FILE}: {error}"))
+    let cannot = |error: io::Error| format!("Cargo.toml: {error}");
+    let cargo = folder.read("Cargo.toml").map_err(cannot)?;
+    match manifest::with_export_feature(&cargo) {
+        Some(new) => folder.write("Cargo.toml", &new).map_err(cannot),
+        None => Ok(()),
+    }
 }
 
 fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> {
@@ -198,22 +201,28 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
         _ => &toolchain.host,
     };
     toolchain.add_target(target, platform.name(), job)?;
+    let program = compile(folder, platform, &toolchain, target, job)?;
+    job.say("Writing the files");
+    write_files(folder, platform, &program, target, job)
+}
 
+/// Builds the program that an export is made of.
+fn compile(
+    folder: &Folder,
+    platform: Platform,
+    toolchain: &Toolchain,
+    target: &str,
+    job: &Job,
+) -> Result<PathBuf, String> {
+    lock::use_tested_versions(folder.root(), &engine_root())
+        .map_err(|error| format!("Cargo.lock: {error}"))?;
     let mut cargo = programs::command("cargo");
     cargo
         .current_dir(folder.root())
         .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
-    cargo.args(["build", "--release", "--features", "lindworm/window", "--target", target]);
+    cargo.args(["build", "--release", "--features", "exported", "--target", target]);
     cargo.args(["--message-format=json", "--color=never"]);
-    // Makes cargo notice a new file. See `pictures` in `lindworm-derive`. The names
-    // themselves would be too long for a variable in a large project.
-    let files = folder.files();
-    let sheets = |file: &&FileEntry| files::is_inside(&file.path, ANIMATIONS);
-    let sheets = files.iter().filter(sheets).map(|file| file.path.as_str());
-    let pictures: Vec<&str> = files.iter().filter_map(picture_name).chain(sheets).collect();
-    let mut hasher = DefaultHasher::new();
-    pictures.hash(&mut hasher);
-    cargo.env("LINDWORM_PICTURES", hasher.finish().to_string());
+    cargo.env("LINDWORM_FILES", file_stamp(&folder.files()));
     // Integer overflow in game rules is a bug, in exported games too.
     cargo.env("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "true");
     cargo.env("CARGO_PROFILE_RELEASE_LTO", "thin");
@@ -221,20 +230,31 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
     let strip = if platform == Platform::Web { "none" } else { "symbols" };
     cargo.env("CARGO_PROFILE_RELEASE_STRIP", strip);
     if platform == Platform::Windows {
-        windows::prepare(&mut cargo, &toolchain, &folder.working_folder(), job)?;
+        windows::prepare(&mut cargo, toolchain, &folder.working_folder(), job)?;
     }
     let finished = read_output(&job.run(&mut cargo)?);
-    let Some(program) = finished.program else {
-        let error = finished.problems.iter().find(|problem| problem.is_error);
-        return Err(error.map_or("cargo made no program.".to_owned(), |error| {
-            let place = error.place.as_ref();
-            let place = place.map(|(file, line, _)| format!(" ({file}, line {line})"));
-            let details = error.details.join("\n");
-            format!("{}{}\n{details}", error.text, place.unwrap_or_default()).trim().to_owned()
-        }));
-    };
+    finished.program.ok_or_else(|| first_error(&finished.problems))
+}
 
-    job.say("Writing the files");
+/// Why the build failed, in the words of the compiler.
+fn first_error(problems: &[Problem]) -> String {
+    let Some(error) = problems.iter().find(|problem| problem.is_error) else {
+        return "cargo made no program.".to_owned();
+    };
+    let place = error.place.as_ref();
+    let place = place.map(|(file, line, _)| format!(" ({file}, line {line})"));
+    let details = error.details.join("\n");
+    format!("{}{}\n{details}", error.text, place.unwrap_or_default()).trim().to_owned()
+}
+
+/// Puts the game and its licenses into its folder in `exports`.
+fn write_files(
+    folder: &Folder,
+    platform: Platform,
+    program: &Path,
+    target: &str,
+    job: &Job,
+) -> Result<(), String> {
     let goal = goal(folder, platform);
     let exports = folder.path("exports");
     let place = goal.parent().unwrap_or(&exports);
@@ -245,11 +265,24 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
     let licenses = licenses::of_game(folder.root(), target, job)?;
     fs::write(place.join("Licenses.txt"), licenses).map_err(cannot_write)?;
     if platform == Platform::Web {
-        let page = web::page(&program, &names::title(&folder.package()))?;
+        let page = web::page(program, &names::title(&folder.package()))?;
         replace(&goal, |new| fs::write(new, &page)).map_err(cannot_write)
     } else {
-        replace(&goal, |new| fs::copy(&program, new).map(drop)).map_err(cannot_write)
+        replace(&goal, |new| fs::copy(program, new).map(drop)).map_err(cannot_write)
     }
+}
+
+/// Makes cargo notice a new file. See `list` in `lindworm-derive`. The names
+/// themselves would be too long for a variable in a large project.
+fn file_stamp(files: &[FileEntry]) -> String {
+    let is_built_in = |file: &&FileEntry| {
+        [ANIMATIONS, SCENES].iter().any(|folder| files::is_inside(&file.path, folder))
+    };
+    let others = files.iter().filter(is_built_in).map(|file| file.path.as_str());
+    let names: Vec<&str> = files.iter().filter_map(picture_name).chain(others).collect();
+    let mut hasher = DefaultHasher::new();
+    names.hash(&mut hasher);
+    hasher.finish().to_string()
 }
 
 /// Puts a new file in the place of an old one, which may be running.
@@ -265,16 +298,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_old_start_is_replaced_and_an_unknown_one_is_not() {
+    fn a_new_scene_builds_the_game_again() {
+        let file = |path: &str| FileEntry { path: path.to_owned(), is_folder: false };
+        let mut files = vec![file("scenes/main.scene"), file("src/main.rs")];
+        let before = file_stamp(&files);
+        files.push(file("src/wave.rs"));
+        assert_eq!(file_stamp(&files), before, "cargo notices code by itself");
+        files.push(file("scenes/levels/cave.scene"));
+        assert_ne!(file_stamp(&files), before);
+    }
+
+    #[test]
+    fn a_game_with_its_own_start_is_not_exported() {
         let root = std::env::temp_dir().join(format!("lindworm-start-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let folder = Folder::create(&root, "Night garden").unwrap();
         assert_eq!(folder.package(), "night-garden");
         let new = folder.read(MAIN_FILE).unwrap();
-        make_independent(&folder).unwrap();
-        assert_eq!(folder.read(MAIN_FILE).unwrap(), new);
-
-        folder.write(MAIN_FILE, &new.replace(START, OLD_START)).unwrap();
         make_independent(&folder).unwrap();
         assert_eq!(folder.read(MAIN_FILE).unwrap(), new);
 

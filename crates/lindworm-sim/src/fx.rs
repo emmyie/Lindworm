@@ -10,6 +10,9 @@ use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 ///
 /// Arithmetic panics on overflow and on division by zero. It does so in
 /// release builds too, because wrapping around would hide a bug.
+///
+/// The `saturating_` methods stop at the ends instead. They are for places
+/// that must go on with any numbers, such as drawing.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Fx(i32);
 
@@ -24,6 +27,7 @@ impl Fx {
     /// # Panics
     ///
     /// If `value` is outside -32,768 to 32,767.
+    #[track_caller]
     pub const fn int(value: i32) -> Fx {
         Fx::ratio(value, 1)
     }
@@ -42,10 +46,11 @@ impl Fx {
     /// # Panics
     ///
     /// If the result does not fit, or if `denominator` is 0.
+    #[track_caller]
     pub const fn ratio(numerator: i32, denominator: i32) -> Fx {
         let raw = ((numerator as i64) << 16) / denominator as i64;
         if raw < i32::MIN as i64 || raw > i32::MAX as i64 {
-            panic!("this constant does not fit in Fx, which covers -32768 to 32768");
+            panic!("this number does not fit in Fx, which covers -32768 to 32768");
         }
         Fx(raw as i32)
     }
@@ -63,6 +68,63 @@ impl Fx {
     pub fn abs(self) -> Fx {
         if self.0 < 0 { -self } else { self }
     }
+
+    /// `self + other`, stopping at [`Fx::MAX`] and `-Fx::MAX`.
+    ///
+    /// The other end is left out, so that [`Fx::abs`] and `-` work on every
+    /// result. This holds for all `saturating_` methods.
+    pub fn saturating_add(self, other: Fx) -> Fx {
+        saturate(self.sum(other))
+    }
+
+    /// `self - other`, stopping at the ends as [`Fx::saturating_add`] does.
+    pub fn saturating_sub(self, other: Fx) -> Fx {
+        saturate(self.difference(other))
+    }
+
+    /// `self * other`, rounded as `*` does, stopping at the ends.
+    pub fn saturating_mul(self, other: Fx) -> Fx {
+        saturate(self.product(other))
+    }
+
+    /// `self / other`, rounded as `/` does, stopping at the ends.
+    ///
+    /// # Panics
+    ///
+    /// If `other` is 0.
+    #[track_caller]
+    pub fn saturating_div(self, other: Fx) -> Fx {
+        saturate(self.quotient(other))
+    }
+
+    // The results in units of 1/65,536, before they are fitted into 32 bits.
+
+    fn sum(self, other: Fx) -> i64 {
+        i64::from(self.0) + i64::from(other.0)
+    }
+
+    fn difference(self, other: Fx) -> i64 {
+        i64::from(self.0) - i64::from(other.0)
+    }
+
+    /// Rounds to nearest, with ties toward positive infinity.
+    fn product(self, other: Fx) -> i64 {
+        (i64::from(self.0) * i64::from(other.0) + (1 << 15)) >> 16
+    }
+
+    /// Rounds toward zero.
+    #[track_caller]
+    fn quotient(self, other: Fx) -> i64 {
+        if other.0 == 0 {
+            panic!("Fx division by zero. Check the divisor before dividing.");
+        }
+        (i64::from(self.0) << 16) / i64::from(other.0)
+    }
+}
+
+fn saturate(raw: i64) -> Fx {
+    let most = i64::from(i32::MAX);
+    Fx(raw.clamp(-most, most) as i32)
 }
 
 /// Fits a 64-bit intermediate result back into 32 bits.
@@ -81,7 +143,7 @@ impl Add for Fx {
     type Output = Fx;
     #[track_caller]
     fn add(self, other: Fx) -> Fx {
-        narrow(i64::from(self.0) + i64::from(other.0), "addition")
+        narrow(self.sum(other), "addition")
     }
 }
 
@@ -89,7 +151,7 @@ impl Sub for Fx {
     type Output = Fx;
     #[track_caller]
     fn sub(self, other: Fx) -> Fx {
-        narrow(i64::from(self.0) - i64::from(other.0), "subtraction")
+        narrow(self.difference(other), "subtraction")
     }
 }
 
@@ -98,8 +160,7 @@ impl Mul for Fx {
     /// Rounds to nearest, with ties toward positive infinity.
     #[track_caller]
     fn mul(self, other: Fx) -> Fx {
-        let product = i64::from(self.0) * i64::from(other.0);
-        narrow((product + (1 << 15)) >> 16, "multiplication")
+        narrow(self.product(other), "multiplication")
     }
 }
 
@@ -108,10 +169,7 @@ impl Div for Fx {
     /// Rounds toward zero.
     #[track_caller]
     fn div(self, other: Fx) -> Fx {
-        if other.0 == 0 {
-            panic!("Fx division by zero. Check the divisor before dividing.");
-        }
-        narrow((i64::from(self.0) << 16) / i64::from(other.0), "division")
+        narrow(self.quotient(other), "division")
     }
 }
 
@@ -260,6 +318,12 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "does not fit in Fx")]
+    fn a_whole_number_that_is_too_large_panics() {
+        let _ = Fx::int(32_768);
+    }
+
+    #[test]
     #[should_panic(expected = "Fx overflow in addition")]
     fn addition_overflow_panics() {
         let _ = Fx::MAX + STEP;
@@ -281,6 +345,59 @@ mod tests {
     #[should_panic(expected = "Fx division by zero")]
     fn division_by_zero_panics() {
         let _ = Fx::ONE / Fx::ZERO;
+    }
+
+    #[test]
+    fn saturating_methods_stop_at_both_ends() {
+        let two = Fx::int(2);
+        assert_eq!(Fx::MAX.saturating_add(STEP), Fx::MAX);
+        assert_eq!(Fx::MIN.saturating_add(Fx::MIN), -Fx::MAX);
+        assert_eq!(Fx::MIN.saturating_sub(STEP), -Fx::MAX);
+        assert_eq!(Fx::ZERO.saturating_sub(Fx::MIN), Fx::MAX);
+        assert_eq!(Fx::MIN.saturating_mul(Fx::ONE), -Fx::MAX);
+        assert_eq!(Fx::MIN.saturating_mul(Fx::MIN), Fx::MAX);
+        assert_eq!(Fx::MAX.saturating_mul(-two), -Fx::MAX);
+        assert_eq!(Fx::MIN.saturating_div(-Fx::ONE), Fx::MAX);
+        assert_eq!(Fx::MAX.saturating_div(-STEP), -Fx::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "Fx division by zero")]
+    fn saturating_division_by_zero_panics() {
+        let _ = Fx::ONE.saturating_div(Fx::ZERO);
+    }
+
+    #[test]
+    fn saturating_methods_match_the_operators_in_range() {
+        let in_range = |raw: i64| raw.unsigned_abs() <= u64::from(i32::MAX.unsigned_abs());
+        let mut random = crate::Rng::new(1, 0);
+        // How often each operation was compared.
+        let mut compared = [0; 4];
+        for _ in 0..100_000 {
+            // Numbers of every size, so that many results fit.
+            let mut number = || {
+                let shift = random.below(32);
+                Fx::from_raw(random.next_u32().cast_signed() >> shift)
+            };
+            let (a, b) = (number(), number());
+            if in_range(a.sum(b)) {
+                assert_eq!(a.saturating_add(b), a + b);
+                compared[0] += 1;
+            }
+            if in_range(a.difference(b)) {
+                assert_eq!(a.saturating_sub(b), a - b);
+                compared[1] += 1;
+            }
+            if in_range(a.product(b)) {
+                assert_eq!(a.saturating_mul(b), a * b);
+                compared[2] += 1;
+            }
+            if b != Fx::ZERO && in_range(a.quotient(b)) {
+                assert_eq!(a.saturating_div(b), a / b);
+                compared[3] += 1;
+            }
+        }
+        assert!(compared.iter().all(|count| *count > 50_000), "{compared:?}");
     }
 
     #[test]

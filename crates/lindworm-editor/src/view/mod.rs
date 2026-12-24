@@ -34,11 +34,13 @@ use crate::workspace::{Focus, Screen, Workspace};
 use crate::{pictures, project};
 
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
-pub use find::FindBox;
+pub use files::folder_for_new;
+pub use find::{FindBox, open as open_find};
 pub use game::{has_controls, pad};
 pub use scene::object_below;
 pub use search::Search;
 pub use start::{StartRequest, StartScreen};
+pub use tree::find as find_object;
 
 const TOP_BAR: f32 = 42.0;
 const STATUS_BAR: f32 = 24.0;
@@ -62,7 +64,10 @@ pub struct ViewState {
     /// Starts anew with every click, so that each drag is undone at once.
     gesture: u64,
     tree: tree::TreeState,
-    renaming: Option<u32>,
+    /// The object that is renamed in the list.
+    pub renaming: Option<u32>,
+    /// The window was asked to close while something was typed.
+    pub wants_to_quit: bool,
     pub files: files::FilesState,
     pub inspector: inspector::InspectorState,
     picker: picker::Picker,
@@ -98,6 +103,7 @@ impl Default for ViewState {
             gesture: 0,
             tree: tree::TreeState::default(),
             renaming: None,
+            wants_to_quit: false,
             files: files::FilesState::default(),
             inspector: inspector::InspectorState::default(),
             picker: picker::Picker::default(),
@@ -116,20 +122,10 @@ impl Default for ViewState {
 }
 
 impl ViewState {
-    pub fn start_renaming(&mut self, id: u32) {
-        self.renaming = Some(id);
-    }
-
-    pub fn marked_file(&self) -> Option<String> {
-        self.files.marked.clone()
-    }
-
-    pub fn marked_component(&self) -> Option<String> {
-        self.inspector.marked.clone()
-    }
-
-    pub fn mark_component(&mut self, component: &str) {
-        self.inspector.marked = Some(component.to_owned());
+    /// Looks at another scene. One that was not open before is shown as a whole.
+    pub fn show_another_scene(&mut self, old: &str, new: &str) {
+        self.renaming = None;
+        self.zoom_to = (!self.scene.change(old, new)).then(Vec::new);
     }
 
     /// Where new objects appear.
@@ -147,12 +143,17 @@ impl ViewState {
     }
 
     pub fn show_runs(&mut self) {
-        self.bottom_tab = bottom::BottomTab::Runs;
-        self.bottom = self.bottom.max(140.0);
+        self.open_bottom(bottom::BottomTab::Runs);
     }
 
     fn show_problems(&mut self) {
-        self.bottom_tab = bottom::BottomTab::Problems;
+        self.open_bottom(bottom::BottomTab::Problems);
+    }
+
+    /// Shows a tab of the bottom panel, and makes the panel high enough to see
+    /// something in it.
+    fn open_bottom(&mut self, tab: bottom::BottomTab) {
+        self.bottom_tab = tab;
         self.bottom = self.bottom.max(140.0);
     }
 }
@@ -179,31 +180,16 @@ pub fn show_picture(workspace: &mut Workspace, picture: &str) {
     }
 }
 
-/// Starts to look for an object.
-pub fn find_object(workspace: &mut Workspace, ui: &mut Ui) {
-    tree::find(workspace, ui);
-}
-
-/// Starts to look for something in the open code, or in all of it.
-pub fn open_find(workspace: &mut Workspace, ui: &mut Ui, which: FindBox) {
-    find::open(workspace, ui, which);
-}
-
 pub fn open_find_everywhere(workspace: &mut Workspace, ui: &mut Ui) {
-    workspace.view.bottom_tab = bottom::BottomTab::Find;
-    workspace.view.bottom = workspace.view.bottom.max(140.0);
+    workspace.view.open_bottom(bottom::BottomTab::Find);
     find::open_everywhere(workspace, ui);
-}
-
-/// The themes to choose from.
-pub struct Themes {
-    pub names: Vec<String>,
-    pub current: String,
 }
 
 /// What the project knows about the rest of the editor.
 pub struct Around<'a> {
-    pub themes: &'a Themes,
+    /// The themes to choose from, and the one that is used.
+    pub themes: &'a [String],
+    pub theme: &'a str,
     /// The projects that were opened last, this one included.
     pub recent: &'a [PathBuf],
 }
@@ -214,7 +200,7 @@ pub fn show(
     ui: &mut Ui,
     controls: &Controls,
     around: &Around,
-    mut window: Rect,
+    window: Rect,
 ) -> Option<Request> {
     ui.accent = match workspace.run.phase() {
         Phase::Stopped => ui.theme.accent,
@@ -224,24 +210,47 @@ pub fn show(
     if ui.input.clicked {
         workspace.view.gesture = workspace.new_gesture();
     }
-    let mut request = None;
-    if workspace.view.dialogs.are_closed()
-        && let Some(action) = actions::pressed(workspace, ui, controls)
-    {
-        // What is still being typed belongs to what comes before the action.
-        ui.finish_typing();
-        request = actions::perform(workspace, ui, action);
+    let action = if std::mem::take(&mut workspace.view.wants_to_quit) {
+        Some(Action::Quit)
+    } else if workspace.view.dialogs.are_closed() {
+        actions::pressed(workspace, ui, controls)
+    } else {
+        None
+    };
+    if !controls.dropped_files.is_empty() {
+        if workspace.view.dialogs.are_closed() {
+            workspace.add_pictures(&controls.dropped_files);
+        } else {
+            workspace.complain("Close the dialog, then drop the files again.".to_owned());
+        }
     }
-    if !controls.dropped_files.is_empty() && workspace.view.dialogs.are_closed() {
-        workspace.add_pictures(&controls.dropped_files);
+    draw_and_perform(workspace, ui, around, window, action)
+}
+
+/// Draws the window, and does what a shortcut asked for only afterwards. By then,
+/// every field has handed over what was typed into it, so that saving includes it
+/// and hiding a panel does not lose it.
+fn draw_and_perform(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    around: &Around,
+    mut window: Rect,
+    action: Option<Action>,
+) -> Option<Request> {
+    if action.is_some() {
+        ui.finish_typing();
     }
 
     ui.fill(window, ui.theme.window);
     let top = window.cut_top(TOP_BAR);
-    request = top::show(workspace, ui, around, top).or(request);
     let status = window.cut_bottom(STATUS_BAR);
     bottom::status_bar(workspace, ui, status);
     show_columns(workspace, ui, window);
+    // After the panels, for the same reason: its buttons and menus act at once.
+    let mut request = top::show(workspace, ui, around, top);
+    if let Some(action) = action {
+        request = actions::perform(workspace, ui, action).or(request);
+    }
 
     toast::show(workspace, ui);
     dialogs::show(workspace, ui).or(request)
@@ -377,5 +386,60 @@ fn component_icon(name: &str) -> Icon {
         "hinge" => Icon::Hinge,
         "camera" => Icon::Camera,
         _ => Icon::Braces,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+    use std::{env, fs, process};
+
+    use lindworm_app::Screen as Window;
+    use lindworm_ui::Theme;
+
+    use super::*;
+    use crate::project::Builder;
+    use crate::project::{Folder, SCENE_FILE};
+
+    /// One frame of the whole window, with letters typed and an action pressed.
+    fn frame(workspace: &mut Workspace, ui: &mut Ui, text: &str, action: Option<Action>) {
+        let mut controls = Controls::default();
+        text.clone_into(&mut controls.text);
+        let screen = Window { size: [1440.0, 860.0], scale: 1.0 };
+        let window = ui.begin(&controls, screen, Duration::from_millis(16));
+        let around = Around { themes: &[], theme: "", recent: &[] };
+        draw_and_perform(workspace, ui, &around, window, action);
+        ui.end();
+    }
+
+    #[test]
+    fn an_action_waits_for_what_is_still_being_typed() {
+        let root = env::temp_dir().join(format!("lindworm-typing-action-{}", process::id()));
+        Folder::create(&root, "Typing").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut ui = Ui::new(Theme::default());
+        let id = workspace.add_object("First", None, [0.0; 2], Vec::new());
+        let name = |workspace: &Workspace| workspace.document.scene().get(id).unwrap().name.clone();
+
+        // Renaming in the tree, and saving.
+        workspace.view.renaming = Some(id);
+        frame(&mut workspace, &mut ui, "", None);
+        frame(&mut workspace, &mut ui, "Moon", None);
+        frame(&mut workspace, &mut ui, "", Some(Action::Save));
+        let saved = fs::read_to_string(root.join(SCENE_FILE)).unwrap();
+        assert!(saved.contains("Moon"), "{saved}");
+        assert!(workspace.is_saved());
+        frame(&mut workspace, &mut ui, "", None);
+        assert!(!ui.is_typing(), "the renaming is over");
+        assert_eq!(name(&workspace), "Moon");
+
+        // The name in the inspector, and an action that hides the inspector.
+        ui.type_in(Id::new(("name", id)), "Moon");
+        frame(&mut workspace, &mut ui, "", None);
+        frame(&mut workspace, &mut ui, "Sun", None);
+        frame(&mut workspace, &mut ui, "", Some(Action::ShowCode));
+        assert!(workspace.screen == Screen::Code);
+        assert_eq!(name(&workspace), "Sun");
+        fs::remove_dir_all(root).unwrap();
     }
 }

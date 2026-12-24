@@ -36,6 +36,7 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Color => FieldKind::Color,
         Kind::Text => FieldKind::Text,
         Kind::Picture => FieldKind::Picture,
+        Kind::Scene => FieldKind::Scene,
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),
@@ -77,14 +78,16 @@ pub fn picture(picture: &Picture) -> Scenery {
     }
 }
 
-pub(crate) fn number(value: Fx) -> f32 {
+/// A value of the rules as a float, for drawing. Rules never see a float.
+pub fn number(value: Fx) -> f32 {
     value.raw() as f32 / 65_536.0
 }
 
-pub(crate) fn point(value: Vec2) -> [f32; 2] {
+pub fn point(value: Vec2) -> [f32; 2] {
     [number(value.x), number(value.y)]
 }
 
-fn radians(angle: Angle) -> f32 {
+/// Counterclockwise.
+pub fn radians(angle: Angle) -> f32 {
     f32::from(angle.raw()) / 65_536.0 * std::f32::consts::TAU
 }

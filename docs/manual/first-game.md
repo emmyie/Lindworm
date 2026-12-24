@@ -6,7 +6,7 @@ You need [the editor and Rust](install.md). You don't need to know Rust well. Al
 
 ## 1. Start a project
 
-Start the editor. Type `Star catcher` as the name, and press **Create empty project**. A new project really is empty: there is no player and no floor, only a scene for you to fill.
+Start the editor. Type `Star catcher` as the name, and press **Create empty project**.
 
 ## 2. Draw the basket
 
@@ -15,7 +15,7 @@ Start the editor. Type `Star catcher` as the name, and press **Create empty proj
 3. Press **F2**, type `Basket`, and press Enter.
 4. Pick a color in the **Shape** section on the right.
 
-![The scene with a camera, the basket and a score](../images/scene.png)
+![The scene with a camera and the basket](../images/scene.png)
 
 Press **F5** to play, and F5 again to stop. Nothing moves yet, because nothing has a rule.
 
@@ -95,7 +95,7 @@ pub fn update(world: &mut World) {
 
 The basket can only catch things that it can touch. Select it, press **Add** and choose **Collider**. It takes on the size of the shape.
 
-There is no star in the scene, because the game adds them while it runs. So this time you make a component without an object. Press **Escape** to select nothing, press **New component in Rust** at the bottom left, and name it `Star`.
+There is no star in the scene, because the game adds them while it runs. So this time you make a component without an object. Press **Escape** to select nothing, press **+** above the files, choose **New component in Rust**, and name it `Star`.
 
 Replace the content of `src/star.rs`:
 
@@ -191,7 +191,7 @@ Press **F6** while you play. The game freezes, and the timeline shows the whole 
 
 - Drag along the timeline to go back to any moment. The white marks are the lines you wrote with `world.log.write`.
 - Click a star to see the path it fell along, all its values, and how they changed.
-- Press **Play on from here** to go on from that moment. This is good for trying a hard part again.
+- Press **Play on from here**, or F6, to go on from that moment. This is good for trying a hard part again.
 
 ## 8. Change the game while it runs
 
@@ -208,4 +208,4 @@ Press **Ctrl E** and choose what to export for. You get a program for Linux or W
 - Make the stars faster with every point, or add bombs that must not be caught.
 - [Objects and components](objects.md) shows everything that is built in.
 - [Writing code](code.md) has short answers to common questions.
-- The [arena](../../games/arena) is a larger game with enemies, waves and effects. Open its folder in the editor to look around.
+- The [arena](../../games/arena) is a larger game with a title screen, three levels, enemies, waves and effects. Open its folder in the editor to see how a game is put together from many scenes.

@@ -1,0 +1,40 @@
+lindworm-scene 1
+
+object 00000001 Room
+  place
+  sprite
+    order -3
+    picture floor.png
+    size 32 18
+
+object 00000021 Left edge
+  in 00000001
+  place
+    position -17 0
+  collider
+    friction 0
+    size 2 22
+
+object 00000022 Right edge
+  in 00000001
+  place
+    position 17 0
+  collider
+    friction 0
+    size 2 22
+
+object 00000023 Upper edge
+  in 00000001
+  place
+    position 0 10
+  collider
+    friction 0
+    size 36 2
+
+object 00000024 Lower edge
+  in 00000001
+  place
+    position 0 -10
+  collider
+    friction 0
+    size 36 2

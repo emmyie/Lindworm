@@ -66,7 +66,9 @@ pub(crate) struct Look {
 impl Line {
     /// The distance from the start to a place in the text, counted in bytes.
     pub fn position_of(&self, byte: usize) -> f32 {
-        let letter = self.letters.iter().find(|letter| byte < letter.end);
+        // Letters are in the order of the text. Searching from the start would take
+        // far too long for a very long line.
+        let letter = self.letters.get(self.letters.partition_point(|letter| letter.end <= byte));
         letter.map_or(self.width, |letter| {
             // A place inside a ligature is part of the way through it.
             let part = byte.saturating_sub(letter.start) as f32;
@@ -125,7 +127,6 @@ impl Letter {
     }
 }
 
-/// Reads the fonts.
 pub(crate) struct Letters {
     inter: FontRef<'static>,
     jetbrains_mono: FontRef<'static>,
@@ -224,6 +225,18 @@ mod tests {
         }
         assert!((width("eight888\tb") - 17.0 * letter).abs() < 0.01);
         assert_eq!(line("a\tb", Font::JetBrainsMono).position_of(2), 8.0 * letter);
+    }
+
+    /// A game can print a whole world in one line, which is shortened in every frame.
+    #[test]
+    fn a_very_long_line_is_searched_quickly() {
+        let text = "ab ".repeat(33_334);
+        let line = line(&text, Font::JetBrainsMono);
+        let start = std::time::Instant::now();
+        let place = line.byte_at(&text, line.position_of(600));
+        assert_eq!(place, 600);
+        // Searching from the start for every letter takes many seconds.
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 
     #[test]

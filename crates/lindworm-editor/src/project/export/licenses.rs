@@ -12,6 +12,7 @@ use crate::programs;
 use crate::project::folder::engine_root;
 
 const RUST: &str = include_str!("../../../template/rust-license.txt");
+const LINDWORM: &str = include_str!("../../../../../LICENSE");
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -55,7 +56,7 @@ struct Kind {
 
 /// For an exported game.
 pub fn of_game(project: &Path, target: &str, job: &Job) -> Result<String, String> {
-    let metadata = read(project, &["--features", "lindworm/window"], target, job)?;
+    let metadata = read(project, &["--features", "exported"], target, job)?;
     Ok(write(&metadata, project, &[]))
 }
 
@@ -92,16 +93,18 @@ fn write(metadata: &Metadata, project: &Path, others: &[(&str, &str)]) -> String
         add(text.trim().to_owned(), (*name).to_owned());
     }
     let used = used(&metadata.resolve);
-    let engine = engine_root();
-    let engine = engine.canonicalize().unwrap_or(engine);
+    // Cargo can name a folder in another way than it was opened, through a link or
+    // with `..` in it.
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let (project, engine) = (real(project), real(&engine_root()));
     for package in metadata.packages.iter().filter(|package| used.contains(package.id.as_str())) {
-        let folder = package.manifest_path.parent().unwrap_or(project);
+        let folder = package.manifest_path.parent().unwrap_or(&project);
         // The license of the game is up to its author.
-        if folder.starts_with(project) {
+        if real(folder).starts_with(&project) {
             continue;
         }
-        if folder.canonicalize().is_ok_and(|folder| folder.starts_with(&engine)) {
-            add(text(&engine.join("LICENSE")).unwrap_or_default(), "Lindworm".to_owned());
+        if real(folder).starts_with(&engine) {
+            add(LINDWORM.replace("\r\n", "\n").trim().to_owned(), "Lindworm".to_owned());
             continue;
         }
         let name = format!("{} {}", package.name, package.version);
@@ -182,6 +185,31 @@ mod tests {
         for license in ["(MIT OR Apache-2.0) AND Unicode-3.0", "Zlib", "Apache-2.0 OR MIT-0"] {
             assert!(!is_mit_enough(license), "{license}");
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_game_opened_through_a_link_has_no_license_of_its_own() {
+        let root = std::env::temp_dir().join(format!("lindworm-licenses-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("game")).unwrap();
+        std::os::unix::fs::symlink("game", root.join("link")).unwrap();
+        fs::write(root.join("game/Cargo.toml"), "").unwrap();
+        // Cargo names the real folder.
+        let manifest = root.join("game/Cargo.toml").canonicalize().unwrap();
+        let package = Package {
+            id: "game".to_owned(),
+            name: "moth".to_owned(),
+            version: "0.1.0".to_owned(),
+            license: None,
+            repository: None,
+            manifest_path: manifest,
+        };
+        let resolve = Resolve { root: "game".to_owned(), nodes: Vec::new() };
+        let metadata = Metadata { packages: vec![package], resolve };
+        let licenses = write(&metadata, &root.join("link"), &[]);
+        assert!(!licenses.contains("moth"), "{licenses}");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

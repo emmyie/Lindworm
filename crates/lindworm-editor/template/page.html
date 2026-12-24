@@ -25,9 +25,7 @@
       };
       const show = (problem) => {
         const place = document.getElementById("problem");
-        // Below the first line is only where it happened in the program.
-        const text = String(last ?? problem).split("\n\nStack:")[0];
-        place.textContent = "The game stopped.\n\n" + text;
+        place.textContent = "The game stopped.\n\n" + String(last ?? problem);
         place.hidden = false;
       };
       addEventListener("error", (event) => show(event.error ?? event.message));

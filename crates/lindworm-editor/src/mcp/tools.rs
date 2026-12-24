@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use lindworm_world::Button;
+use lindworm_world::{Button, Sheet};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -10,9 +10,9 @@ use crate::project::{Folder, manual};
 /// What an AI should know before it uses the tools.
 pub fn instructions() -> String {
     format!(
-        "Lindworm is an engine for 2D games. A game is a folder with a scene (scenes/main.scene) \
-and components written in Rust (src). Edit the code as files. Everything else is done with these \
-tools.\n\
+        "Lindworm is an engine for 2D games. A game is a folder with scenes (scenes/NAME.scene, of \
+which main is what every game starts with) and components written in Rust (src). Edit the code as \
+files. Everything else is done with these tools.\n\
 - Start with `project`. It lists what exists, and tells whether the code builds.\n\
 - Read {manual}/code.md before you write components, and {manual}/objects.md for scenes and \
 physics.\n\
@@ -21,8 +21,8 @@ run, so every run can be repeated and looked at tick by tick.\n\
 - To find a bug, look at a run where it happened, and follow the values with `history` and `look`. \
 The user's own runs are called you-1, you-2 and so on.\n\
 - After a fix, repeat that run with `play`. It uses the code and the scene as they are now.\n\
-- To get further than keys planned in advance can, let `play` use a bot: a function in the code of \
-the game that sees the world and chooses the keys in every tick. {manual}/code.md shows how to \
+- To react to what happens in the game, let `play` use a bot: a function in the code of the game \
+that sees the world and chooses the keys in every tick. {manual}/code.md shows how to \
 write one.\n\
 - Pictures are PNG files in the folder pictures. Put them there as files, and use `edit_scene` to \
 cut them into frames and to name their animations. Every picture has its own size and frames, so \
@@ -81,34 +81,40 @@ pub fn list() -> Value {
         tool(
             "project",
             "Look at the project",
-            "Builds the game and lists what it is made of: components with their fields, objects \
-in the scene, code files, pictures with their animations, saved runs, and what is wrong. Name components or \
-objects to get only those, with every field, its meaning and its value.",
+            "Builds the game and lists what it is made of: components with their fields, the \
+objects of all scenes, code files, pictures with their animations, saved runs, and what is wrong. \
+Name components or objects to get only those, with every field, its meaning and its value.",
             json!({
                 "components": texts("Components to describe in full, such as body."),
-                "objects": texts("Objects of the scene to show with all values, by name or id.")
+                "objects": texts("Objects of any scene to show with all values, by name or id.")
             }),
             &[],
         ),
         tool(
             "edit_scene",
-            "Change the scene",
-            "Adds, changes or removes objects of the scene, their components and values, and \
-the animations of pictures. The changes are made in order and saved together, or not at all if one of them does not fit.",
+            "Change the scenes",
+            "Adds, changes or removes objects of a scene, their components and values, whole \
+scenes, and the animations of pictures. The changes are made in order and saved together, or not at all if one of them does not fit.",
             json!({
+                "scene": { "type": "string", "description": "The scene that add, set and remove are about, such as levels/cave. Without it, main." },
                 "changes": {
                     "type": "array",
                     "items": {
                         "type": "object",
                         "properties": {
                             "op": {
-                                "enum": ["add", "set", "remove", "picture"],
-                                "description": "add: a new object with `name`. set: changes \
+                                "enum": ["add", "set", "remove", "picture", "new_scene", "rename_scene", "remove_scene"],
+                                "description": "add: a new object with `name`, or with `from` a copy of that \
+            scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
+            new_scene: makes the empty `scene`; only one with a single object at the top can be placed. \
+            rename_scene: gives `scene` the new `name`. remove_scene: deletes `scene`. set: changes \
             `object`, and adds components that it does not have yet. remove: removes `object` with everything \
             inside of it, or only its `components`. picture: says how `picture` is cut into frames, and which \
             of them are its `animations`. All objects with the picture share this."
                             },
                             "object": { "type": "string", "description": "Name or id. For set and remove." },
+                            "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
+                            "scene": { "type": "string", "description": "Only for new_scene, rename_scene and remove_scene." },
                             "name": { "type": "string", "description": "The name of a new object, or a new name." },
                             "parent": {
                                 "type": ["string", "null"],
@@ -118,8 +124,8 @@ the animations of pictures. The changes are made in order and saved together, or
                                 "anyOf": [values, texts("Only for remove: the names of components.")]
                             },
                             "picture": { "type": "string", "description": "Only for picture: the name of the file, such as player.png." },
-                            "columns": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Only for picture: how many frames are next to each other." },
-                            "rows": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Only for picture: how many rows of frames there are." },
+                            "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
+                            "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
                             "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
                             "animations": {
                                 "type": "object",
@@ -127,9 +133,9 @@ the animations of pictures. The changes are made in order and saved together, or
                                 "additionalProperties": {
                                     "type": ["object", "null"],
                                     "properties": {
-                                        "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "The first and the last frame. They are counted from 0, from left to right and then from top to bottom." },
-                                        "speed": { "type": "number", "minimum": 0, "description": "Frames per second. 8 if it is left out." },
-                                        "repeat": { "type": "boolean", "description": "Whether it starts over at the end. true if it is left out." }
+                                        "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "The first and the last frame. They are counted from 0, from left to right and then from top to bottom. A new animation that leaves it out has all frames." },
+                                        "speed": { "type": "number", "minimum": 0, "description": "Frames per second. If it is left out, a new animation has 8, and another keeps its speed." },
+                                        "repeat": { "type": "boolean", "description": "Whether it starts over at the end. If it is left out, a new animation does, and another stays as it is." }
                                     },
                                     "additionalProperties": false
                                 }
@@ -180,6 +186,7 @@ or first repeats a saved run. Give only `run` to see whether something changed s
                     }
                 },
                 "run": { "type": "string", "description": "A saved run to repeat before `inputs`." },
+                "level": { "type": "string", "description": "A scene to start in, as the level inside of main. Without it, that of `run`, or none." },
                 "until": { "type": "integer", "minimum": 0, "description": "Repeat `run` only up to this tick." },
                 "seed": { "type": "integer", "minimum": 0, "description": "For other random numbers. Not together with `run`." },
                 "games": {
@@ -200,8 +207,9 @@ or first repeats a saved run. Give only `run` to see whether something changed s
 logged. Name objects to see all their values, and what changed in this tick.",
             json!({
                 "run": run,
+                "scene": { "type": "string", "description": "Instead of a run: shows the start of a game with this scene as the level. main for no level." },
                 "tick": { "type": "integer", "minimum": 0, "description": "Without it, the last one." },
-                "objects": texts("Objects to show with all values, by name or id."),
+                "objects": texts("Objects to show with all values, by name, id or path such as cave/Way out/Sign."),
                 "components": texts("Only show these components.")
             }),
             &[],
@@ -219,7 +227,7 @@ tables skip ticks, so ask for a smaller range to see each one.",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "object": { "type": "string", "description": "Name or id." },
+                            "object": { "type": "string", "description": "Name, id or path." },
                             "component": { "type": "string" },
                             "field": { "type": "string", "description": "Without it, all fields." }
                         },
@@ -267,7 +275,12 @@ struct Opened {
 fn open(arguments: &Value, home: &Home) -> Result<Opened, String> {
     let mut rest = if arguments.is_null() { json!({}) } else { arguments.clone() };
     let given = rest.as_object_mut().and_then(|fields| fields.remove("project"));
-    let given = given.as_ref().and_then(Value::as_str).map(PathBuf::from);
+    let given = match given {
+        None | Some(Value::Null) => None,
+        Some(Value::String(path)) => Some(PathBuf::from(path)),
+        // Working on another project instead could change the wrong one.
+        Some(other) => return Err(format!("`project` is a folder as text, not {other}.")),
+    };
     let problem = match Folder::open(given.as_ref().unwrap_or(&home.folder)) {
         Ok(folder) => return Ok(Opened { folder, is_guessed: false, rest }),
         Err(problem) => problem,
@@ -298,6 +311,8 @@ mod tests {
     use std::{fs, process};
 
     use super::*;
+    use crate::pictures::tests::write;
+    use crate::runs::Runs;
 
     #[test]
     fn every_tool_in_the_list_can_be_called() {
@@ -326,9 +341,144 @@ mod tests {
         assert_eq!(found.rest, json!({ "tick": 3 }));
         let wrong = json!({ "project": opened()[0] });
         assert!(open(&wrong, &elsewhere).is_err(), "a named project is never replaced");
+        let list = json!({ "project": [opened()[0]] });
+        assert!(open(&list, &elsewhere).is_err(), "nor one that is named in a wrong way");
         let inside = Home { folder: root.clone(), recent: opened };
         assert!(!open(&Value::Null, &inside).unwrap().is_guessed);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn scenes_are_placed_played_and_looked_at() {
+        let root = std::env::temp_dir().join(format!("lindworm-scenes-ai-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        Folder::create(&root, "Caves").unwrap();
+        let home = Home { folder: root.clone(), recent: Vec::new };
+        let ask = |tool: &str, arguments: Value| call(tool, &arguments, &home).expect(tool);
+        let edit = |scene: &str, changes: Value| {
+            ask("edit_scene", json!({ "scene": scene, "changes": changes }))
+        };
+        let code = "use lindworm::prelude::*;\n\n#[derive(Component)]\npub struct Door {\n    \
+                    pub leads_to: SceneFile,\n}\n";
+        fs::write(root.join("src/door.rs"), code).unwrap();
+        let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        let main = main.replacen("components {", "components {\n        door: door::Door,", 1);
+        fs::write(root.join("src/main.rs"), format!("{main}\nmod door;\n")).unwrap();
+
+        let size = |value: Value| json!({ "place": {}, "shape": { "size": value } });
+        let portal = json!([
+            { "op": "new_scene", "scene": "portal" },
+            { "op": "add", "name": "Portal", "components": size(json!([2, 3])) },
+            { "op": "add", "name": "Glow", "parent": "Portal", "components": size(json!([1, 2])) }
+        ]);
+        edit("portal", portal).unwrap();
+        let cave = json!([
+            { "op": "new_scene", "scene": "levels/cave" },
+            { "op": "add", "from": "portal" },
+            { "op": "add", "from": "portal", "name": "Way on" },
+            // The default of a size, which the copy must keep as its own.
+            { "op": "set", "object": "Way on", "components": { "shape": { "size": [1, 1] } } }
+        ]);
+        let done = edit("levels/cave", cave).unwrap();
+        assert!(done.contains("as a copy of portal with place, shape"), "{done}");
+
+        let listed = ask("project", json!({})).unwrap();
+        assert!(listed.contains("\nlevels/cave:\n  Portal ("), "{listed}");
+        assert!(listed.contains("): portal scene, place, shape\n"), "{listed}");
+        assert!(!listed.contains("Problem"), "{listed}");
+        let shown = ask("project", json!({ "objects": ["Way on"] })).unwrap();
+        assert!(shown.contains("in the scene levels/cave, a copy of portal"), "{shown}");
+        assert!(shown.contains("size: 1 1"), "{shown}");
+
+        let remove = json!([{ "op": "remove", "object": "Way on", "components": ["body"] }]);
+        let problem = edit("levels/cave", remove).unwrap_err();
+        assert!(problem.contains("Way on has no `body` of its own"), "{problem}");
+        let problem = edit("caves", json!([{ "op": "add", "name": "Lamp" }])).unwrap_err();
+        assert!(problem.contains("There are: main, levels/cave, portal."), "{problem}");
+        let problem = edit("portal", json!([{ "op": "add", "from": "levels/cave" }])).unwrap_err();
+        assert!(problem.contains("levels/cave already has portal inside of it"), "{problem}");
+        let second = json!([{ "op": "add", "name": "Post" }]);
+        let problem = edit("portal", second).unwrap_err();
+        assert!(problem.contains("levels/cave: Way on: `portal` cannot be placed"), "{problem}");
+        let gone = json!([{ "op": "remove_scene", "scene": "portal" }]);
+        let problem = edit("main", gone).unwrap_err();
+        assert!(problem.contains("there is no scene called `portal`"), "{problem}");
+        let renamed = json!([{ "op": "rename_scene", "scene": "portal", "name": "doors/gate" }]);
+        let exit = json!([
+            { "op": "add", "name": "Exit", "components": { "door": { "leads_to": "portal" } } }
+        ]);
+        edit("main", exit).unwrap();
+        edit("main", renamed).unwrap();
+        let shown = ask("project", json!({ "objects": ["Exit"] })).unwrap();
+        assert!(shown.contains("leads_to: doors/gate"), "{shown}");
+        assert!(root.join("scenes/doors/gate.scene").exists());
+        pictures_keep_their_animations(&root, &ask);
+        assert!(!root.join("scenes/portal.scene").exists());
+
+        let start = ask("look", json!({ "scene": "levels/cave" })).unwrap();
+        assert!(start.contains("levels/cave/Way on/Glow (#"), "{start}");
+        let inside = json!({ "scene": "levels/cave", "objects": ["cave/way on/glow"] });
+        let inside = ask("look", inside).unwrap();
+        assert!(inside.contains("size: 1 2"), "{inside}");
+
+        let problem = ask("play", json!({ "level": "cave", "inputs": [{ "ticks": 2 }] }));
+        assert!(problem.unwrap_err().contains("There are: main, doors/gate, levels/cave."));
+        ask("play", json!({ "level": "levels/cave", "inputs": [{ "ticks": 2 }] })).unwrap();
+        // A run that does not go as it was saved is told, also with the same code.
+        let runs = Runs::of(&Folder::open(&root).unwrap());
+        let mut saved = runs.load("ai-1").unwrap();
+        let seen = ask("look", json!({ "run": "ai-1" })).unwrap();
+        assert!(!seen.contains("another log"), "{seen}");
+        saved.log.push((1, "never written".to_owned()));
+        runs.write("ai-1", &saved).unwrap();
+        let seen = ask("look", json!({ "run": "ai-1" })).unwrap();
+        assert!(
+            seen.contains("another log from tick 1 on") && seen.contains("newer engine"),
+            "{seen}"
+        );
+        assert!(!seen.contains("The code changed"), "{seen}");
+        ask("play", json!({ "run": "ai-1" })).unwrap();
+        let problem = ask("play", json!({ "run": "ai-1", "until": 3 })).unwrap_err();
+        assert!(problem.contains("ai-1 has no tick 3. It ends after 2."), "{problem}");
+        let values = |object: &str| json!({ "run": "ai-2", "values": [{ "object": object, "component": "shape" }] });
+        let problem = ask("history", values("Glow")).unwrap_err();
+        assert!(problem.contains("levels/cave/Way on/Glow (#"), "{problem}");
+        let table = ask("history", values("Way on/Glow")).unwrap();
+        assert!(table.contains("levels/cave/Way on/Glow (#"), "the level was kept: {table}");
+
+        // A file is in the way of the folder of the runs.
+        fs::remove_dir_all(root.join(".lindworm/runs")).unwrap();
+        fs::write(root.join(".lindworm/runs"), "").unwrap();
+        let played = ask("play", json!({ "inputs": [{ "ticks": 2 }] })).unwrap();
+        assert!(played.contains("Cannot save the run: ") && played.contains("2 ticks"), "{played}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Neither fewer frames nor a damaged file may cost an animation.
+    fn pictures_keep_their_animations(
+        root: &Path,
+        ask: &dyn Fn(&str, Value) -> Result<String, String>,
+    ) {
+        write(&Folder::open(root).unwrap(), "lamp.png", 32, 16);
+        let picture = |columns: u32, animations: Value| {
+            let mut change = json!({ "op": "picture", "picture": "lamp.png", "columns": columns });
+            change["animations"] = animations;
+            ask("edit_scene", json!({ "changes": [change] }))
+        };
+        let both = json!({ "glow": { "frames": [2, 3] }, "idle": { "frames": [0, 0] } });
+        picture(4, both).unwrap();
+        let problem = picture(2, json!({})).unwrap_err();
+        assert!(problem.contains("frames that do not exist: glow."), "{problem}");
+        picture(2, json!({ "glow": { "frames": [0, 1] } })).unwrap();
+
+        let file = root.join("animations/lamp.png.frames");
+        fs::write(&file, "half a file").unwrap();
+        let problem = picture(4, json!({})).unwrap_err();
+        assert!(problem.contains("animations/lamp.png.frames is damaged"), "{problem}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "half a file");
+        let played = ask("play", json!({ "games": 1, "inputs": [{ "ticks": 1 }] })).unwrap();
+        assert!(played.contains("lamp.png counts as a single frame"), "{played}");
+        fs::remove_file(file).unwrap();
     }
 
     #[test]

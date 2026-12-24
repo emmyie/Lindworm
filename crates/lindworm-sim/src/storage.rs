@@ -1,4 +1,4 @@
-#![expect(clippy::disallowed_types, reason = "the only module that turns u32 indices into usize")]
+#![expect(clippy::disallowed_types, reason = "turns u32 indices into usize")]
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -40,7 +40,7 @@ impl EntityId {
 
 crate::hash_fields!(EntityId { index, generation });
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct Slot<T> {
     generation: u32,
     /// The generation of the next entity here.
@@ -53,12 +53,6 @@ struct Slot<T> {
 pub struct Pool<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
-}
-
-impl<T: fmt::Debug> fmt::Debug for Pool<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_map().entries(self.iter()).finish()
-    }
 }
 
 impl<T> Pool<T> {
@@ -100,10 +94,14 @@ impl<T> Pool<T> {
             self.slots.push(Slot { generation: old.generation, next: old.next, value: None });
         }
         // The last one is used first.
-        let added = (0..).zip(&self.slots).skip(start).map(|(index, _)| index);
-        let mut added: Vec<u32> = added.collect();
-        added.reverse();
-        self.free.extend(added);
+        self.free.extend((start as u32..self.slots.len() as u32).rev());
+    }
+
+    /// How many entities there are. Unlike counting them one by one, it takes the
+    /// same short time for any number.
+    pub fn count(&self) -> u32 {
+        // Every place without an entity is in `free`.
+        (self.slots.len() - self.free.len()) as u32
     }
 
     pub fn get(&self, id: EntityId) -> Option<&T> {
@@ -335,6 +333,7 @@ mod tests {
         assert_eq!(pool.get_mut(old), None);
         let values: Vec<char> = pool.iter().map(|(_, value)| *value).collect();
         assert_eq!(values, ['b', 'c'], "removing twice frees the slot once");
+        assert_eq!(pool.count(), 2);
     }
 
     #[test]
@@ -353,7 +352,7 @@ mod tests {
         new.remove(first);
         let added = ['v', 'w', 'x', 'y', 'z'].map(|name| new.add(name));
         assert!(added.iter().all(|id| !used.contains(id)), "{added:?}");
-        assert_eq!(new.iter().count(), 5);
+        assert_eq!((new.iter().count(), new.count()), (5, 5));
     }
 
     #[test]

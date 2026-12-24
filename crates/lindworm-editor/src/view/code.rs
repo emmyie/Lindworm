@@ -70,9 +70,7 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
                 file.edit.move_to(place, false);
             }
         }
-        let [left, top] = ui.input.mouse;
-        workspace.view.code_menu = Rect::new(left, top, 0.0, 0.0);
-        ui.open(menu);
+        workspace.view.code_menu = ui.open_at_mouse(menu);
     }
     let anchor = workspace.view.code_menu;
     if let Some(action) = action_menu(workspace, ui, menu, anchor, &LIST) {
@@ -226,8 +224,7 @@ fn show_text(
     }
     let shift = file.shift;
     let selection = file.edit.selection();
-    let tokens = file.tokens().to_vec();
-    let text = file.edit.text();
+    let (text, tokens) = file.highlighted();
     ui.scroll(id, area, |ui, content| {
         let first = ((area.top - content.top) / LINE).max(0.0) as usize;
         let last = first + (area.height / LINE) as usize + 2;

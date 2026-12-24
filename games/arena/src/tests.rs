@@ -3,18 +3,19 @@
 
 use lindworm::prelude::*;
 use lindworm::testing::{Recording, check_independent, check_rollback};
-use lindworm::{Pad, Rng, Scene, Sim};
+use lindworm::{Game, Pad, Rng, Scene, Sim, Tick};
 
-use crate::World;
 use crate::bots::steer;
+use crate::{World, game};
 
-const SCENE: &str = include_str!("../scenes/main.scene");
 /// One run that is won and one that is lost, with the hash of every second.
 const RUNS: [(&str, Player, &str); 2] = [
     ("won", steer, include_str!("runs/won.txt")),
     ("lost", stand_still, include_str!("runs/lost.txt")),
 ];
-const SEED: u64 = 1;
+const ARENAS: [&str; 3] = ["arena1", "arena2", "arena3"];
+/// The bot wins with it.
+const SEED: u64 = 3;
 const SECOND: u32 = 60;
 /// How long the bot goes on after the game is over.
 const AFTER_THE_END: u32 = 2 * SECOND;
@@ -22,43 +23,70 @@ const AFTER_THE_END: u32 = 2 * SECOND;
 /// Decides what to press.
 type Player = fn(&World) -> Pad;
 
-fn stand_still(_: &World) -> Pad {
-    Pad::default()
+/// Leaves the title screen, and then does nothing.
+fn stand_still(world: &World) -> Pad {
+    if world.title.ids().is_empty() { Pad::default() } else { steer(world) }
+}
+
+fn scenes() -> Scene {
+    lindworm::start_scene!("../scenes/main.scene").unwrap()
+}
+
+/// The game without its title screen, as with "Play this scene" in the editor.
+fn scenes_at(level: &str) -> Scene {
+    Scene { level: Some(level.to_owned()), ..scenes() }
 }
 
 fn start(seed: u64) -> Sim<World> {
-    Sim::new(seed, &Scene::parse(SCENE).unwrap())
+    Sim::new(seed, &scenes())
 }
 
 fn is_over(world: &World) -> bool {
-    world.ending.iter().any(|(id, _)| world.place[id].position == Vec2::ZERO)
+    !world.ending.ids().is_empty()
 }
 
-/// Plays one game. Returns the recording, whether it was won, and the hash of
-/// every second.
-fn play(seed: u64, player: Player) -> (Recording<World>, bool, String) {
+struct Played {
+    recording: Recording<World>,
+    end: Sim<World>,
+    /// Every level that was open, in order.
+    levels: Vec<String>,
+    /// The hash of every second.
+    hashes: String,
+}
+
+fn play(seed: u64, player: Player) -> Played {
     let mut sim = start(seed);
-    let mut recording = Recording::new(seed, &Scene::parse(SCENE).unwrap());
+    let mut recording = Recording::new(seed, &scenes());
+    let mut levels: Vec<String> = Vec::new();
     let mut hashes = String::new();
     let mut left = AFTER_THE_END;
     while left > 0 {
-        assert!(sim.tick() < 5 * 60 * SECOND, "seed {seed} never ends");
+        assert!(sim.tick() < 10 * 60 * SECOND, "seed {seed} never ends");
         if sim.tick().is_multiple_of(SECOND) {
             hashes.push_str(&format!("{:016x}\n", sim.hash()));
         }
         let pad = player(sim.game());
         recording.push(&[pad]);
         sim.step(&[pad]);
+        if let Some(level) = sim.game().level()
+            && levels.last().is_none_or(|last| last != level)
+        {
+            levels.push(level.to_owned());
+        }
         left -= u32::from(is_over(sim.game()));
     }
-    (recording, !sim.game().player.ids().is_empty(), hashes)
+    Played { recording, end: sim, levels, hashes }
 }
 
 #[test]
-fn the_scene_fits_the_game() {
-    let (world, issues) = World::load(0, &Scene::parse(SCENE).unwrap());
-    assert_eq!(issues, []);
-    assert_eq!((world.player.ids().len(), world.gate.ids().len()), (1, 4));
+fn the_scenes_fit_the_game() {
+    assert_eq!(lindworm::check::<World>(&scenes()), []);
+    for arena in ARENAS {
+        let (world, _) = World::load(0, &scenes_at(arena));
+        let count = (world.player.ids().len(), world.portal.ids().len(), world.waves.ids().len());
+        assert_eq!(count, (1, 1, 1), "{arena}");
+        assert!(world.gate.ids().len() >= 4, "{arena}");
+    }
 }
 
 /// If this fails although the rules were changed on purpose, run
@@ -66,10 +94,11 @@ fn the_scene_fits_the_game() {
 #[test]
 fn runs_are_the_same_on_every_computer() {
     for (name, player, expected) in RUNS {
-        let (_, has_won, hashes) = play(SEED, player);
-        assert_eq!(has_won, name == "won");
-        let same = hashes.lines().zip(expected.lines()).take_while(|(a, b)| a == b).count();
-        assert!(hashes == expected, "the run `{name}` differs after {same} seconds");
+        let played = play(SEED, player);
+        assert_eq!(game::health(played.end.game()) > 0, name == "won");
+        let lines = played.hashes.lines().zip(expected.lines());
+        let same = lines.take_while(|(a, b)| a == b).count();
+        assert!(played.hashes == expected, "the run `{name}` differs after {same} seconds");
     }
 }
 
@@ -78,18 +107,26 @@ fn runs_are_the_same_on_every_computer() {
 fn store_runs() {
     for (name, player, _) in RUNS {
         let path = format!("{}/src/runs/{name}.txt", env!("CARGO_MANIFEST_DIR"));
-        std::fs::write(path, play(SEED, player).2).unwrap();
+        std::fs::write(path, play(SEED, player).hashes).unwrap();
     }
 }
 
 #[test]
+fn the_portals_lead_through_every_arena() {
+    let played = play(SEED, steer);
+    assert_eq!(played.levels, ["title", "arena1", "arena2", "arena3", "ending"]);
+    // The kills of all arenas are counted together: 30, 48 and 63 chasers.
+    assert_eq!(game::kills(played.end.game()), 141);
+}
+
+#[test]
 fn going_back_and_repeating_changes_nothing() {
-    let (recording, ..) = play(SEED, steer);
+    let recording = play(SEED, steer).recording;
     check_rollback(&recording, 8).unwrap();
     check_independent(&recording).unwrap();
 }
 
-/// No chaser gets stuck behind a wall.
+/// No chaser gets stuck behind a wall, and no bot in front of one.
 #[test]
 fn every_game_comes_to_an_end() {
     for seed in 1..=12 {
@@ -99,24 +136,70 @@ fn every_game_comes_to_an_end() {
 
 #[test]
 fn a_new_round_starts_with_everything() {
+    let press = |button| Pad::new([button].into_iter(), [0, 0]);
     let mut sim = start(SEED);
+    // Long enough to shoot some chasers.
+    while sim.tick() < 10 * SECOND {
+        sim.step(&[steer(sim.game())]);
+    }
+    assert!(game::kills(sim.game()) > 0);
     while !is_over(sim.game()) {
         sim.step(&[Pad::default()]);
     }
-    let press = |button| Pad::new([button].into_iter(), [0, 0]);
-    sim.step(&[press(Button::X)]);
-    sim.step(&[press(Button::R)]);
+    for pad in [press(Button::X), press(Button::R), Pad::default()] {
+        sim.step(&[pad]);
+    }
     let world = sim.game();
+    assert_eq!(world.level(), Some("title"));
     assert!(!is_over(world));
-    assert_eq!(world.chaser.ids(), []);
-    assert!(world.player.iter().all(|(_, player)| player.health == 5));
+    assert_eq!((game::health(world), game::kills(world), world.chaser.ids()), (5, 0, vec![]));
+
+    sim.step(&[press(Button::Enter)]);
+    assert_eq!((sim.game().level(), sim.game().player.ids().len()), (Some("arena1"), 1));
+}
+
+/// The walls are inside of the level, and what rules add is not.
+#[test]
+fn bullets_do_not_fly_through_walls() {
+    let mut sim = Sim::<World>::new(SEED, &scenes_at("arena1"));
+    let mut furthest = Fx::ZERO;
+    // No chaser can be in the way this early.
+    while sim.tick() < SECOND {
+        let world = sim.game();
+        let wall = vec2!(11, 0);
+        sim.step(&[world.press(&[Button::MouseLeft], wall)]);
+        for id in sim.game().bullet.ids() {
+            furthest = furthest.max(sim.game().place[id].position.x);
+        }
+    }
+    assert!(furthest > fx!(9) && furthest < fx!(11), "{furthest}");
+}
+
+/// If each took the shorter way, they would meet in the middle and stop.
+#[test]
+fn chasers_do_not_block_each_other_behind_a_wall() {
+    let (mut world, _) = World::load(SEED, &scenes_at("arena3"));
+    for id in world.waves.ids() {
+        world.waves.remove(id);
+    }
+    // Below the wall under the player, one on each side of its middle.
+    let places = [vec2!(-0.6, -5), vec2!(0.6, -5)];
+    let chasers = places.map(|place| world.add_scene("parts/chaser", place));
+    for number in 0..2 * SECOND {
+        for system in World::SYSTEMS {
+            (system.run)(&mut world, &Tick { number, inputs: &[Pad::default()] });
+        }
+    }
+    for id in chasers {
+        assert!(world.place[id].position.y > fx!(-4), "{:?}", world.place[id].position);
+    }
 }
 
 #[test]
 fn random_input_never_breaks_the_rules() {
-    for seed in 0..15 {
+    for (seed, arena) in (0..15).zip(ARENAS.iter().cycle()) {
         let mut random = Rng::new(seed, 99);
-        let mut sim = start(seed);
+        let mut sim = Sim::<World>::new(seed, &scenes_at(arena));
         let mut pad = Pad::default();
         while sim.tick() < 1_500 {
             // Holding keys for a while gets further than pure noise.
@@ -130,7 +213,7 @@ fn random_input_never_breaks_the_rules() {
             sim.step(&[pad]);
             let world = sim.game();
             for id in world.player.ids().into_iter().chain(world.chaser.ids()) {
-                let Vec2 { x, y } = world.place[id].position;
+                let Vec2 { x, y } = world.objects.place(&world.place, id).position;
                 let is_inside = x.abs() < fx!(16) && y.abs() < fx!(9);
                 assert!(is_inside, "seed {seed}, tick {}: {x} {y}", sim.tick());
             }

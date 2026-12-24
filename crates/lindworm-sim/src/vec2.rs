@@ -49,6 +49,9 @@ impl Vec2 {
     }
 
     /// The same direction with length 1, or `fallback` for a zero vector.
+    ///
+    /// A vector that is shorter than about a thousandth comes out longer than 1,
+    /// by up to 41 percent for the shortest, because its own length is rounded down.
     #[track_caller]
     pub fn normalized_or(self, fallback: Vec2) -> Vec2 {
         let length = self.length();
@@ -56,16 +59,6 @@ impl Vec2 {
             return fallback;
         }
         Vec2::new(self.x / length, self.y / length)
-    }
-
-    /// The same direction, at most `limit` long.
-    #[track_caller]
-    pub fn clamp_length(self, limit: Fx) -> Vec2 {
-        if self.is_within(limit, Vec2::ZERO) {
-            self
-        } else {
-            self.normalized_or(Vec2::ZERO) * limit
-        }
     }
 
     /// How far this vector goes in the direction of `other`, times the length of
@@ -89,12 +82,16 @@ impl Vec2 {
     pub fn angle(self) -> Angle {
         let (x, y) = (i64::from(self.x.raw()), i64::from(self.y.raw()));
         // Turn it into the first quarter, then halve the range that is left.
-        let (quarter, along, up) = match (x > 0, y > 0) {
-            (true, _) if y >= 0 => (0, x, y),
-            (_, true) => (1, y, -x),
-            (false, _) if x < 0 => (2, -x, -y),
-            _ if y < 0 => (3, -y, x),
-            _ => return Angle::default(),
+        let (quarter, along, up) = if x > 0 && y >= 0 {
+            (0, x, y)
+        } else if y > 0 {
+            (1, y, -x)
+        } else if x < 0 {
+            (2, -x, -y)
+        } else if y < 0 {
+            (3, -y, x)
+        } else {
+            return Angle::default();
         };
         let mut angle = 0_u16;
         for bit in (0..14).rev() {
@@ -198,12 +195,12 @@ mod tests {
     }
 
     #[test]
-    fn normalizing_and_clamping() {
+    fn normalizing() {
         let direction = Vec2::new(Fx::ratio(3, 5), Fx::ratio(4, 5));
         assert_eq!(vec2(30, 40).normalized_or(Vec2::ZERO), direction);
         assert_eq!(Vec2::ZERO.normalized_or(vec2(1, 0)), vec2(1, 0));
-        assert_eq!(vec2(1, 1).clamp_length(Fx::int(2)), vec2(1, 1));
-        assert_eq!(vec2(0, -9).clamp_length(Fx::int(2)), vec2(0, -2));
+        let shortest = Vec2::new(Fx::from_raw(1), Fx::from_raw(1));
+        assert_eq!(shortest.normalized_or(Vec2::ZERO), vec2(1, 1));
     }
 
     #[test]
@@ -220,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn turning_keeps_the_length() {
+    fn a_quarter_turn_is_exact() {
         let quarter = Angle::from_raw(0x4000);
         assert_eq!(
             Vec2::new(Fx::int(3), Fx::ONE).turned_by(quarter),

@@ -1,5 +1,4 @@
 use std::any::Any;
-use std::cell::Cell;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -23,10 +22,6 @@ impl fmt::Display for Crash {
     }
 }
 
-thread_local! {
-    static RUNNING: Cell<Option<(u32, &'static str)>> = const { Cell::new(None) };
-}
-
 /// Advances the game by one tick, and catches panics where the platform can.
 ///
 /// # Errors
@@ -35,11 +30,11 @@ thread_local! {
 /// instead of using it.
 pub fn step_or_crash<G: Game>(sim: &mut Sim<G>, inputs: &[G::Input]) -> Result<(), Crash> {
     let tick = sim.tick();
-    RUNNING.set(Some((tick, "setup")));
+    // What panics before the first system is part of setting up the tick.
+    let mut system = "setup";
     let result = catch_unwind(AssertUnwindSafe(|| {
-        sim.step_observed(inputs, &mut |system| RUNNING.set(Some((tick, system))));
+        sim.step_observed(inputs, &mut |running| system = running);
     }));
-    let (tick, system) = RUNNING.take().unwrap_or((tick, "setup"));
     result.map_err(|panic| Crash { tick, system, message: message_of(&*panic) })
 }
 

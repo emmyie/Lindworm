@@ -86,12 +86,20 @@ fn text(canvas: &mut Canvas, item: &Drawn, words: &str) {
 pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
     let mix = |from: f32, to: f32| from + (to - from) * part;
     let point = |from: [f32; 2], to: [f32; 2]| [mix(from[0], to[0]), mix(from[1], to[1])];
-    let mut old = before.items.iter().peekable();
+    let mut next = before.items.iter();
     let mut items = now.items.clone();
     for item in &mut items {
-        // Both lists are in the same order as long as nothing changes it.
+        // Both lists are in the same order apart from what came and went, so the
+        // search goes on where the last one ended.
         let same = |other: &&Drawn| other.object == item.object;
-        let found = old.next_if(same).or_else(|| before.items.iter().find(same));
+        let mut ahead = next.clone();
+        let found = match ahead.find(same) {
+            Some(found) => {
+                next = ahead;
+                Some(found)
+            }
+            None => before.items.iter().find(same),
+        };
         if let Some(from) = found {
             item.center = point(from.center, item.center);
             // The short way around.
@@ -127,6 +135,21 @@ mod tests {
         assert!(half.items[0].angle.abs() < 0.1, "it turns the short way");
         let new = between(&scenery(1, 0.0, 0.0), &scenery(2, 4.0, 1.0), 0.5);
         assert_eq!(new.items[0].center[0], 4.0, "a new object does not fly in");
+    }
+
+    #[test]
+    fn what_is_left_keeps_moving_from_its_own_place() {
+        let all = |items: &[(u64, f32)]| {
+            let mut all = scenery(0, 0.0, 0.0);
+            all.items = items.iter().flat_map(|&(id, x)| scenery(id, x, 0.0).items).collect();
+            all
+        };
+        // Object 2 has two things to draw, such as a shape and a text.
+        let before = all(&[(1, 0.0), (2, 10.0), (2, 20.0), (3, 30.0)]);
+        let now = all(&[(2, 12.0), (2, 22.0), (3, 32.0), (4, 40.0)]);
+        let half = between(&before, &now, 0.5);
+        let places: Vec<f32> = half.items.iter().map(|item| item.center[0]).collect();
+        assert_eq!(places, [11.0, 21.0, 31.0, 40.0]);
     }
 
     #[test]

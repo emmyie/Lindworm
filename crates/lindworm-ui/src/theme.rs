@@ -65,7 +65,7 @@ pub const THEMES: [(&str, &str); 4] = [
 impl Theme {
     /// Works out all colors from a few. A higher `contrast` moves them further
     /// apart, and 1 is normal.
-    pub fn from_base(base: Color, accent: Color, contrast: f32) -> Theme {
+    fn from_base(base: Color, accent: Color, contrast: f32) -> Theme {
         let is_dark = base.brightness() < 0.5;
         let (black, white) = (Color::hex(0), Color::hex(0xffffff));
         let ink = if is_dark { white } else { black };
@@ -115,7 +115,8 @@ impl Theme {
     ///
     /// # Errors
     ///
-    /// If something is missing or cannot be read. The message names the line.
+    /// If something is missing or cannot be read. For a line that cannot be read,
+    /// the message names it.
     pub fn parse(text: &str) -> Result<Theme, String> {
         let mut settings = Vec::new();
         for (number, line) in (1..).zip(text.lines()) {

@@ -32,6 +32,8 @@ pub enum Kind {
     Picture,
     /// The name of an animation that the picture of the object has.
     Frames,
+    /// The name of a scene, or empty.
+    Scene,
     /// Another object, or none.
     Object,
     /// One of these.
@@ -73,6 +75,7 @@ pub fn write_field<T: FieldValue>(
         Kind::Text => "a text",
         Kind::Picture => "the name of a picture",
         Kind::Frames => "the name of an animation",
+        Kind::Scene => "the name of a scene",
         Kind::Object => "an object in this scene",
         Kind::Choice(_) => "one of its choices",
         Kind::Hidden => "nothing",
@@ -82,7 +85,7 @@ pub fn write_field<T: FieldValue>(
 }
 
 /// Leaves out zeros at the end, which nobody would write.
-fn short(number: &str) -> &str {
+pub(crate) fn short(number: &str) -> &str {
     match number.split_once('.') {
         Some(_) => number.trim_end_matches('0').trim_end_matches('.'),
         None => number,
@@ -180,7 +183,7 @@ impl FieldValue for Option<EntityId> {
             return Some(None);
         }
         let id = u32::from_str_radix(text, 16).ok()?;
-        objects.from_scene(id).map(Some)
+        objects.known(id).map(Some)
     }
 }
 

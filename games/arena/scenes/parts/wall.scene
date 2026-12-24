@@ -1,0 +1,8 @@
+lindworm-scene 1
+
+object 00000001 Wall
+  place
+  sprite
+    picture wall-5x1.png
+  collider
+    friction 0

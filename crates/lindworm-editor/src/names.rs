@@ -31,7 +31,10 @@ const KEYWORDS: [&str; 51] = [
 ];
 
 /// Files that Windows does not allow, whatever they end with.
-const DEVICES: [&str; 4] = ["aux", "con", "nul", "prn"];
+const DEVICES: [&str; 22] = [
+    "aux", "con", "nul", "prn", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
 
 /// Names in the code of every component, and libraries that are always there.
 const IN_CODE: [&str; 20] = [
@@ -167,7 +170,9 @@ mod tests {
             assert_eq!((names.table.as_str(), names.type_name.as_str()), ("fire_fly", "FireFly"));
         }
         assert_eq!(ComponentNames::new("HP").unwrap().table, "hp");
-        for typed in ["", "2d", "body", "loop", "While", "World", "Fx", "Con", "Räv", "a/b"] {
+        for typed in
+            ["", "2d", "body", "loop", "While", "World", "Fx", "Con", "Com1", "lpt9", "Räv", "a/b"]
+        {
             assert!(ComponentNames::new(typed).is_err(), "{typed}");
         }
     }
@@ -184,7 +189,7 @@ mod tests {
     fn games_can_be_called_like_components() {
         assert_eq!(package("Camera").as_deref(), Ok("camera"));
         assert_eq!(package("Night garden").as_deref(), Ok("night-garden"));
-        for typed in ["Lindworm", "Build", "Match", "Nul"] {
+        for typed in ["Lindworm", "Build", "Match", "Nul", "COM3"] {
             assert!(package(typed).is_err(), "{typed}");
         }
     }

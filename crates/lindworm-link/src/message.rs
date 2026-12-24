@@ -95,8 +95,8 @@ pub enum FromGame {
         problem: Option<String>,
     },
     /// Whether ticks that were already done are now done again to look at them.
-    /// What they print was printed before. [`GameProcess`](crate::GameProcess)
-    /// takes care of this message.
+    /// What they print was printed before. It comes on standard output and on
+    /// standard error, and [`GameProcess`](crate::GameProcess) takes care of it.
     Past(bool),
     Moment(Box<Moment>),
     Traces(Traces),
@@ -113,6 +113,8 @@ pub struct Moment {
     /// The last tick of the run.
     pub end: u32,
     pub objects: Vec<ObjectInfo>,
+    /// The object that has the whole level inside of it.
+    pub level: Option<u64>,
     pub scenery: Scenery,
     pub watched: Option<Watched>,
     /// What the rules wrote during this tick.
@@ -124,12 +126,14 @@ pub struct Moment {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct ObjectInfo {
     pub id: u64,
+    /// See `Object` in `lindworm-world` for these two.
     pub scene_id: Option<u32>,
+    pub part_of: Option<u64>,
     pub name: String,
     pub parent: Option<u64>,
 }
 
-/// The values of the watched object.
+/// The values of one object after a tick.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Watched {
     pub object: u64,
@@ -149,15 +153,18 @@ pub struct Value {
 pub struct CrashInfo {
     /// The tick that could not be finished.
     pub tick: u32,
+    /// Empty if the editor made this itself, for a game that hung or was lost.
     pub system: String,
     pub message: String,
     /// The file and the line in the code.
     pub place: Option<(String, u32)>,
 }
 
-/// Something in the scene that the game could not use.
+/// Something in a scene that the game could not use.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct IssueInfo {
+    /// Empty for the main scene.
+    pub scene: String,
     pub object: u32,
     pub component: String,
     pub field: String,
@@ -254,6 +261,7 @@ pub enum FieldKind {
     Text,
     Picture,
     Frames,
+    Scene,
     Object,
     Choice(Vec<String>),
     Hidden,

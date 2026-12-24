@@ -1,14 +1,17 @@
 use std::collections::BTreeMap;
 
-use lindworm_document::{Change, Document, SceneFile};
+use lindworm_document::{Change, Damaged, Document, Files, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
-use lindworm_world::{Clip, Fx, Part, Scene, SceneObject, Sheet, is_clip_name};
+use lindworm_world::{Clip, Fx, MAIN, Part, Scene, SceneObject, Sheet, is_clip_name};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::game::Game;
-use super::overview::{find_component, find_in_scene, no_such_object};
+use super::overview::{
+    components_of, find_component, find_in_scene, no_such_object, no_such_scene, shown_fields,
+};
 use super::tools::read;
+use crate::filing::{checked_name, renaming_scenes};
 use crate::pictures::picture_name;
 use crate::project::Folder;
 
@@ -17,6 +20,8 @@ type Values = BTreeMap<String, BTreeMap<String, Value>>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Arguments {
+    /// The scene that objects are added to, changed in and removed from.
+    scene: Option<String>,
     changes: Vec<Edit>,
 }
 
@@ -24,7 +29,9 @@ struct Arguments {
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Edit {
     Add {
-        name: String,
+        name: Option<String>,
+        /// A scene to add a copy of.
+        from: Option<String>,
         parent: Option<String>,
         #[serde(default)]
         components: Values,
@@ -44,12 +51,18 @@ enum Edit {
         #[serde(default)]
         components: Vec<String>,
     },
+    #[serde(rename = "new_scene")]
+    NewScene { scene: String },
+    #[serde(rename = "rename_scene")]
+    RenameScene { scene: String, name: String },
+    #[serde(rename = "remove_scene")]
+    RemoveScene { scene: String },
     Picture {
         picture: String,
         columns: Option<i32>,
         rows: Option<i32>,
         smooth: Option<bool>,
-        /// Nothing removes one.
+        /// `None` removes the animation.
         #[serde(default)]
         animations: BTreeMap<String, Option<ClipEdit>>,
     },
@@ -71,43 +84,122 @@ fn given<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D
 }
 
 pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { changes } = read(arguments)?;
+    let Arguments { scene, changes } = read(arguments)?;
+    let target = scene.as_deref().unwrap_or(MAIN);
     let mut game = Game::build(folder)?;
-    let (mut file, mut document) = SceneFile::open(&folder.scene(), &folder.animations())?;
-    let known = issues(&mut game, document.scene())?;
+    let (mut file, mut document) = Files::open(&folder.scenes(), &folder.animations())?;
+    let mut known = issues(&mut game, document.all())?;
     let mut done = Vec::new();
     for (edit, number) in changes.into_iter().zip(1..) {
-        let result = apply(folder, &mut document, &game.components, edit);
+        let result = match edit {
+            Edit::NewScene { scene } => new_scene(&mut document, file.damaged(), &scene),
+            Edit::RenameScene { scene, name } => {
+                // What was wrong with it before still is, under its new name.
+                for issue in known.iter_mut().filter(|issue| issue.scene == scene) {
+                    issue.scene.clone_from(&name);
+                }
+                rename_scene(&mut document, file.damaged(), &game.components, scene, name)
+            }
+            Edit::RemoveScene { scene } => remove_scene(&mut document, scene),
+            Edit::Picture { ref picture, .. } => match file.damaged().sheets.get(picture) {
+                // Saving would replace a file that somebody may want to repair.
+                Some(problem) => Err(format!(
+                    "the file animations/{} is damaged ({problem}). Repair or delete it first",
+                    sheet_file(picture)
+                )),
+                None => apply(folder, &mut document, &game.components, edit),
+            },
+            // It may only just have been made.
+            _ if !document.open(target) => Err(no_such_scene(document.all(), target)),
+            _ => apply(folder, &mut document, &game.components, edit),
+        };
         done.push(result.map_err(|problem| {
             format!("Change {number} does not fit: {problem}\nNothing was saved.")
         })?);
     }
     // The game itself knows best which values it can read.
-    let new = issues(&mut game, document.scene())?;
+    let new = issues(&mut game, document.all())?;
     let new: Vec<String> = new
         .iter()
         .filter(|issue| !known.contains(issue))
-        .map(|issue| describe(issue, document.scene()))
+        .map(|issue| describe_issue(issue, document.all()))
         .collect();
     if !new.is_empty() {
         return Err(format!("The game cannot use this:\n{}\nNothing was saved.", new.join("\n")));
     }
     if document.revision() == 0 {
-        return Ok("The scene already was like this.".to_owned());
+        return Ok("The scenes already were like this.".to_owned());
     }
-    file.save(&document).map_err(|error| format!("Cannot save the scene: {error}"))?;
-    Ok(format!("Saved the scene.\n{}", done.join("\n")))
+    file.save(&document).map_err(|error| format!("Cannot save the scenes: {error}"))?;
+    Ok(format!("Saved.\n{}", done.join("\n")))
 }
 
 fn issues(game: &mut Game, scene: &Scene) -> Result<Vec<IssueInfo>, String> {
     Ok(game.run(0, &scene.write(), Vec::new())?.issues)
 }
 
-fn describe(issue: &IssueInfo, scene: &Scene) -> String {
-    let name = scene.get(issue.object).map_or("", |object| &object.name);
+/// Such as `cave: Lamp.place.position: ...`, without the name for the main scene.
+pub fn describe_issue(issue: &IssueInfo, all: &Scene) -> String {
+    let scene = if issue.scene.is_empty() { Some(all) } else { all.other(&issue.scene) };
+    let object = scene.and_then(|scene| scene.get(issue.object));
+    let name = object.map_or("", |object| &object.name);
     let place = [name, &issue.component, &issue.field];
     let place: Vec<&str> = place.into_iter().filter(|part| !part.is_empty()).collect();
-    format!("{}: {}", place.join("."), issue.problem)
+    let text = format!("{}: {}", place.join("."), issue.problem);
+    if issue.scene.is_empty() { text } else { format!("{}: {text}", issue.scene) }
+}
+
+/// A name that no scene has yet, and that can be the name of a file.
+fn free_scene_name(document: &Document, damaged: &Damaged, name: &str) -> Result<(), String> {
+    for part in name.split('/') {
+        if checked_name(part)? != part || part.ends_with(".scene") {
+            return Err(format!("`{name}` is no name for a scene. Use one such as levels/cave."));
+        }
+    }
+    let is_it = |other: &str| other.to_lowercase() == name.to_lowercase();
+    let mut damaged = damaged.scenes.keys();
+    if document.scenes().any(|(other, _)| is_it(other)) || damaged.any(|other| is_it(other)) {
+        return Err(format!("there already is a scene called {name}"));
+    }
+    Ok(())
+}
+
+fn new_scene(document: &mut Document, damaged: &Damaged, name: &str) -> Result<String, String> {
+    free_scene_name(document, damaged, name)?;
+    let change = Change::AddScene { name: name.to_owned(), scene: Scene::default() };
+    document.apply("New scene", [change]);
+    Ok(format!("Made the scene {name}"))
+}
+
+/// The main scene and those that do not exist cannot be renamed or removed.
+fn other_scene(document: &Document, name: &str) -> Result<(), String> {
+    if name == MAIN {
+        return Err("the main scene always stays".to_owned());
+    }
+    let found = document.get(name).map(drop);
+    found.ok_or_else(|| no_such_scene(document.all(), name))
+}
+
+fn rename_scene(
+    document: &mut Document,
+    damaged: &Damaged,
+    known: &[ComponentInfo],
+    scene: String,
+    name: String,
+) -> Result<String, String> {
+    other_scene(document, &scene)?;
+    free_scene_name(document, damaged, &name)?;
+    let done = format!("Renamed the scene {scene} to {name}. Names in the code stay as they are");
+    let changes = renaming_scenes(document, known, &[(scene, name)]);
+    document.apply("Rename scene", changes);
+    Ok(done)
+}
+
+fn remove_scene(document: &mut Document, name: String) -> Result<String, String> {
+    other_scene(document, &name)?;
+    let done = format!("Removed the scene {name}");
+    document.apply("Remove scene", [Change::RemoveScene { name }]);
+    Ok(done)
 }
 
 /// Returns what was done.
@@ -123,8 +215,9 @@ fn apply(
             if !folder.files().iter().any(|file| picture_name(file) == Some(&picture)) {
                 return Err(format!("there is no picture `{picture}` in the folder pictures"));
             }
-            let old = document.scene().sheet(&picture).cloned();
+            let old = document.all().sheet(&picture).cloned();
             let mut sheet = old.unwrap_or_else(|| Sheet::new(&picture));
+            let frames_before = sheet.count();
             sheet.columns = columns.unwrap_or(sheet.columns);
             sheet.rows = rows.unwrap_or(sheet.rows);
             sheet.smooth = smooth.unwrap_or(sheet.smooth);
@@ -134,19 +227,38 @@ fn apply(
             for (name, edit) in animations {
                 change_clip(&mut sheet, &name, edit)?;
             }
+            if sheet.count() < frames_before {
+                frames_are_there(&sheet)?;
+            }
             document.apply("Picture", [Change::SetSheet { picture, sheet: Some(sheet.clone()) }]);
             let names: Vec<&str> = sheet.clips.iter().map(|clip| clip.name.as_str()).collect();
             let has = if names.is_empty() { "no animations".to_owned() } else { names.join(", ") };
             Ok(format!("Changed {}: {} frames, {has}", sheet.picture, sheet.count()))
         }
-        Edit::Add { name, parent, components } => {
+        // They are about whole scenes, and done before.
+        Edit::NewScene { .. } | Edit::RenameScene { .. } | Edit::RemoveScene { .. } => {
+            unreachable!()
+        }
+        Edit::Add { name, from, parent, components } => {
+            let name = match (name, &from) {
+                (Some(name), _) => name,
+                (None, Some(from)) => {
+                    document.can_place(from)?;
+                    let top = document.get(from).and_then(Scene::top);
+                    document.free_name(top.map_or(from, |top| &top.name))
+                }
+                (None, None) => return Err("a new object needs a `name` or `from`".to_owned()),
+            };
+            if let Some(from) = &from {
+                document.can_place(from)?;
+            }
             let parent = parent.map(|parent| find(document.scene(), &parent)).transpose()?;
             let id = document.new_id();
             let place = document.scene().objects.len();
-            let object = SceneObject { id, name: name.clone(), parent, parts: Vec::new() };
+            let object = SceneObject { id, name: name.clone(), from, parent, parts: Vec::new() };
             document.apply("Add", [Change::Insert(vec![(place, object)])]);
             set(document, known, id, components)?;
-            Ok(format!("Added {name} ({id:08x}){}", with_parts(document.scene(), id)))
+            Ok(format!("Added {name} ({id:08x}){}", with_parts(document, id)))
         }
         Edit::Set { object, name, parent, components } => {
             let id = find(document.scene(), &object)?;
@@ -164,7 +276,7 @@ fn apply(
             }
             set(document, known, id, components)?;
             let name = document.scene().get(id).map_or(&object, |object| &object.name);
-            Ok(format!("Changed {name} ({id:08x}){}", with_parts(document.scene(), id)))
+            Ok(format!("Changed {name} ({id:08x}){}", with_parts(document, id)))
         }
         Edit::Remove { object, components } if components.is_empty() => {
             let id = find(document.scene(), &object)?;
@@ -179,15 +291,34 @@ fn apply(
         Edit::Remove { object, components } => {
             let id = find(document.scene(), &object)?;
             for component in &components {
-                let component = component.clone();
-                if !document.apply("Remove", [Change::RemovePart { object: id, component }]) {
-                    let has = with_parts(document.scene(), id);
-                    return Err(format!("{object} is{has}"));
+                let part = Change::RemovePart { object: id, component: component.clone() };
+                if !document.apply("Remove", [part]) {
+                    let has = with_parts(document, id);
+                    return Err(format!(
+                        "{object} has no `{component}` of its own to remove. It is{has}. A copy \
+only loses what it has of its own"
+                    ));
                 }
             }
             Ok(format!("Removed {} from {object} ({id:08x})", components.join(", ")))
         }
     }
+}
+
+/// Fails with the names of the animations that have frames which the picture does
+/// not have.
+fn frames_are_there(sheet: &Sheet) -> Result<(), String> {
+    let cut = sheet.clips.iter().filter(|clip| clip.last >= sheet.count());
+    let cut: Vec<&str> = cut.map(|clip| clip.name.as_str()).collect();
+    if cut.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "with {} frames, these animations have frames that do not exist: {}. Give them other \
+`frames` in the same change, or remove them with null",
+        sheet.count(),
+        cut.join(", ")
+    ))
 }
 
 fn change_clip(sheet: &mut Sheet, name: &str, edit: Option<ClipEdit>) -> Result<(), String> {
@@ -196,7 +327,10 @@ fn change_clip(sheet: &mut Sheet, name: &str, edit: Option<ClipEdit>) -> Result<
         return Ok(());
     };
     if !is_clip_name(name) {
-        return Err(format!("`{name}` is no name for an animation. It cannot start with a digit"));
+        return Err(format!(
+            "`{name}` is no name for an animation. It cannot be empty, start with a digit, have a \
+             space at an end, or have quotes or backslashes in it"
+        ));
     }
     let end = sheet.count() - 1;
     if sheet.clip(name).is_none() {
@@ -217,13 +351,15 @@ fn change_clip(sheet: &mut Sheet, name: &str, edit: Option<ClipEdit>) -> Result<
     Ok(())
 }
 
-fn with_parts(scene: &Scene, id: u32) -> String {
-    let parts = scene.get(id).map(|object| object.parts.as_slice()).unwrap_or_default();
-    if parts.is_empty() {
-        return " without components".to_owned();
+fn with_parts(document: &Document, id: u32) -> String {
+    let object = document.scene().get(id);
+    let names = object.map(|object| components_of(document.all(), object)).unwrap_or_default();
+    let from = object.and_then(|object| object.from.as_deref());
+    let copy = from.map(|from| format!(" as a copy of {from}")).unwrap_or_default();
+    if names.is_empty() {
+        return format!("{copy} without components");
     }
-    let names: Vec<&str> = parts.iter().map(|part| part.component.as_str()).collect();
-    format!(" with {}", names.join(", "))
+    format!("{copy} with {}", names.join(", "))
 }
 
 /// The one object that is meant.
@@ -254,22 +390,19 @@ fn set(
     for (component, fields) in components {
         let info = find_component(known, &component)?;
         let parts = document.scene().get(object).map_or(0, |object| object.parts.len());
-        let is_new =
-            document.scene().get(object).is_some_and(|object| object.part(&component).is_none());
-        if is_new {
-            let part = Part { component: component.clone(), fields: Vec::new() };
-            document.apply("Add", [Change::AddPart { object, place: parts, part }]);
-        }
+        // It does nothing if the object has the component already.
+        let part = Part { component: component.clone(), fields: Vec::new() };
+        document.apply("Add", [Change::AddPart { object, place: parts, part }]);
         for (field, value) in fields {
-            let found = info.fields.iter().find(|known| known.name == field);
-            let Some(found) = found.filter(|known| known.kind != FieldKind::Hidden) else {
-                let shown = info.fields.iter().filter(|known| known.kind != FieldKind::Hidden);
-                let names = shown.map(|known| known.name.as_str());
+            let Some(found) = shown_fields(info).find(|known| known.name == field) else {
+                let names = shown_fields(info).map(|known| known.name.as_str());
                 return Err(no_such_field(&component, &field, names));
             };
             let value = to_text(&value, &found.kind, document.scene())
                 .map_err(|problem| format!("{component}.{field}: {problem}"))?;
-            let value = value.filter(|value| *value != found.default);
+            // What a copy leaves out comes from its scene, not from the default.
+            let is_copy = document.scene().get(object).is_some_and(|object| object.from.is_some());
+            let value = value.filter(|value| is_copy || *value != found.default);
             let component = component.clone();
             document.apply("Set", [Change::SetField { object, component, field, value }]);
         }
@@ -309,7 +442,79 @@ fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<Stri
     {
         return Err(format!("`{text}` is not one of {}", names.join(", ")));
     }
-    // Only texts may contain spaces that matter.
-    let text = if *kind == FieldKind::Text { text } else { text.trim().replace(", ", " ") };
-    Ok(Some(text))
+    Ok(Some(match kind {
+        // Its spaces matter.
+        FieldKind::Text => text,
+        // It may be written as `1, 2`. A comma in a name is part of the name.
+        FieldKind::Vector => text.trim().replace(", ", " "),
+        _ => text.trim().to_owned(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use lindworm_link::FieldInfo;
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn values_are_set_and_objects_are_moved_and_removed() {
+        let root = env::temp_dir().join(format!("lindworm-edits-{}", process::id()));
+        let folder = Folder::create(&root, "Edits").unwrap();
+        let field = |name: &str, kind| FieldInfo {
+            name: name.to_owned(),
+            doc: String::new(),
+            kind,
+            range: None,
+            default: "1".to_owned(),
+        };
+        let fields = vec![
+            field("size", FieldKind::Number),
+            field("form", FieldKind::Choice(vec!["Box".to_owned(), "Round".to_owned()])),
+        ];
+        let known = [ComponentInfo { name: "shape".to_owned(), doc: String::new(), fields }];
+        let mut document = Document::new(Scene::default());
+        let mut edit = |change: Value| {
+            let done =
+                apply(&folder, &mut document, &known, serde_json::from_value(change).unwrap());
+            let scene = document.scene();
+            let written = |name: &str| scene.objects.iter().find(|object| object.name == name);
+            let inside = written("Lamp").and_then(|lamp| lamp.parent);
+            let size = written("Lamp").and_then(|lamp| lamp.part("shape")?.fields.first().cloned());
+            (done, inside, size, scene.objects.len())
+        };
+        edit(json!({ "op": "add", "name": "Post" })).0.unwrap();
+        let add = json!({ "op": "add", "name": "Lamp", "parent": "Post",
+            "components": { "shape": { "size": 3 } } });
+        let (done, inside, size, _) = edit(add);
+        done.unwrap();
+        assert!(inside.is_some() && size == Some(("size".to_owned(), "3".to_owned())));
+
+        let set = |fields: Value| json!({ "op": "set", "object": "Lamp", "components": fields });
+        // The default is not written down.
+        assert_eq!(edit(set(json!({ "shape": { "size": 1 } }))).2, None);
+        let problem = edit(set(json!({ "shape": { "form": "Star" } }))).0.unwrap_err();
+        assert!(problem.contains("`Star` is not one of Box, Round"), "{problem}");
+        let problem =
+            edit(json!({ "op": "set", "object": "Post", "parent": "Lamp" })).0.unwrap_err();
+        assert!(problem.contains("cannot be inside of itself"), "{problem}");
+        let (done, inside, ..) = edit(json!({ "op": "set", "object": "Lamp", "parent": null }));
+        assert!(done.is_ok() && inside.is_none());
+        let (done, .., left) = edit(json!({ "op": "remove", "object": "Post" }));
+        assert!(done.is_ok() && left == 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_vectors_lose_their_commas() {
+        let stored = |text: &str, kind| {
+            to_text(&Value::from(text), &kind, &Scene::default()).unwrap().unwrap()
+        };
+        assert_eq!(stored(" 1, 2 ", FieldKind::Vector), "1 2");
+        assert_eq!(stored(" go, stop ", FieldKind::Frames), "go, stop");
+        assert_eq!(stored(" go, stop ", FieldKind::Text), " go, stop ");
+    }
 }

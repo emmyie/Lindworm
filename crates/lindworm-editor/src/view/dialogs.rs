@@ -8,6 +8,7 @@ use super::{export, files, shortcuts};
 use crate::actions::{Action, Request, keys};
 use crate::filing::Deletion;
 use crate::names::{ComponentNames, time_since, title};
+use crate::project::SCENES;
 use crate::project::files::{is_inside, join, name};
 use crate::safety::Rescue;
 use crate::workspace::{Conflict, Focus, Keep, Workspace};
@@ -17,6 +18,7 @@ const LINE: f32 = 19.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NewKind {
+    Scene,
     Component,
     Code,
     Folder,
@@ -25,6 +27,7 @@ pub enum NewKind {
 impl NewKind {
     pub fn title(self) -> &'static str {
         match self {
+            NewKind::Scene => "New scene",
             NewKind::Component => "New component in Rust",
             NewKind::Code => "New Rust file",
             NewKind::Folder => "New folder",
@@ -33,6 +36,7 @@ impl NewKind {
 
     pub fn icon(self) -> Icon {
         match self {
+            NewKind::Scene => Icon::Layers,
             NewKind::Component => Icon::Braces,
             NewKind::Code => Icon::FileCode,
             NewKind::Folder => Icon::NewFolder,
@@ -99,8 +103,14 @@ pub struct NewFile {
 
 impl NewFile {
     pub fn new(kind: NewKind, folder: String) -> NewFile {
-        let is_source = folder == "src" || is_inside(&folder, "src");
-        let folder = if kind == NewKind::Folder || is_source { folder } else { "src".to_owned() };
+        // The game only finds each kind in its own folder.
+        let home = match kind {
+            NewKind::Scene => SCENES,
+            NewKind::Component | NewKind::Code => "src",
+            NewKind::Folder => "",
+        };
+        let is_home = folder == home || is_inside(&folder, home);
+        let folder = if is_home { folder } else { home.to_owned() };
         NewFile { kind, folder, name: String::new() }
     }
 
@@ -130,6 +140,16 @@ pub fn dialog<T>(
     })
 }
 
+/// The height of a dialog that shows these paragraphs above its buttons.
+fn height_for<'a>(ui: &mut Ui, texts: impl IntoIterator<Item = &'a String>) -> f32 {
+    // The paddings and the title of `dialog`, and the row of its buttons.
+    let mut height = 24.0 + 8.0 + 32.0 + 30.0 + 16.0;
+    for text in texts {
+        height += ui.wrap(text, Style::Body, WIDTH - 56.0).len() as f32 * LINE;
+    }
+    height
+}
+
 /// Buttons at the bottom right, the last one being the main one. Returns the
 /// place of the clicked one.
 pub fn buttons(ui: &mut Ui, area: Rect, names: &[&str]) -> Option<usize> {
@@ -149,12 +169,6 @@ fn buttons_with(ui: &mut Ui, mut area: Rect, names: &[&str], main: Button) -> Op
         row.cut_right(8.0);
     }
     clicked
-}
-
-fn paragraph(ui: &mut Ui, area: &mut Rect, text: &str, color: Color) {
-    for line in ui.wrap(text, Style::Body, area.width) {
-        ui.text(area.cut_top(LINE), &line, Style::Body, color);
-    }
 }
 
 /// Shows the last dialog that was opened. Returns what the window has to do now
@@ -203,16 +217,13 @@ fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) -> O
         "The editor stopped{since}, before this was saved: {}. There is a copy of it.",
         names.join(", ")
     );
-    let end = "Bringing it back does not change your files until you save.";
-    let mut height = 24.0 + 8.0 + 32.0 + 30.0 + 16.0;
-    for text in [&text, end] {
-        height += ui.wrap(text, Style::Body, WIDTH - 56.0).len() as f32 * LINE;
-    }
+    let end = "Bringing it back does not change your files until you save.".to_owned();
+    let height = height_for(ui, [&text, &end]);
     let answer = dialog(ui, "Bring back your work?", [WIDTH, height], |ui, mut area| {
-        paragraph(ui, &mut area, &text, ui.theme.muted);
+        ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
         area.cut_top(8.0);
-        paragraph(ui, &mut area, end, ui.theme.muted);
-        buttons(ui, area, &["Throw it away", "Bring it back"])
+        ui.paragraph(&mut area, &end, Style::Body, ui.theme.muted);
+        buttons(ui, area, &["Throw away", "Bring it back"])
     });
     match answer {
         None => return Some(Dialog::Rescue(rescue)),
@@ -239,11 +250,12 @@ fn ask_about_conflict(
         Conflict::Scene => "The scene",
         Conflict::Code(name) => name,
     };
+    // No Enter here: either answer gives up one of the two versions.
     let text = "Another program wrote to this file while it had unsaved changes here. If you take \
                 the other version, Undo brings yours back.";
     let heading = format!("{name} was changed elsewhere");
     let answer = dialog(ui, &heading, [WIDTH, 164.0], |ui, mut area| {
-        paragraph(ui, &mut area, text, ui.theme.muted);
+        ui.paragraph(&mut area, text, Style::Body, ui.theme.muted);
         buttons(ui, area, &["Cancel", "Take the other", "Keep mine"])
     });
     match answer {
@@ -265,6 +277,7 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
     let is_empty = |name: &str| name.trim().is_empty();
     let answer = dialog(ui, kind.title(), [WIDTH, 212.0], |ui, mut area| {
         let hint = match kind {
+            NewKind::Scene => "Name, such as cave",
             NewKind::Component => "Name, such as Lantern Light",
             NewKind::Code => "Name, such as Helpers",
             NewKind::Folder => "Name, such as pictures",
@@ -278,13 +291,17 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
         };
         let problem = match &names {
             _ if is_empty(&new.name) || kind == NewKind::Folder => None,
+            _ if kind == NewKind::Scene => workspace.free_scene_name(&new.name, &new.folder).err(),
             Ok(names) if is_taken(names) => Some("Something has this name already.".to_owned()),
             Ok(_) => None,
             Err(problem) => Some(problem.clone()),
         };
         let about = match (kind, &names) {
-            (NewKind::Folder, _) => "Folders keep things in order. The code does not \
-                notice when a file moves to another one."
+            (NewKind::Folder, _) => "The code does not notice when a file moves to \
+                another folder."
+                .to_owned(),
+            (NewKind::Scene, _) => "A level, or something that is placed more than once or \
+                added by the rules, such as a gate or a bullet."
                 .to_owned(),
             (_, Ok(names)) if !is_empty(&new.name) => {
                 let path = join(&new.folder, &format!("{}.rs", names.table));
@@ -300,12 +317,12 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
             }
         };
         match &problem {
-            Some(problem) => paragraph(ui, &mut area, problem, ui.theme.bad),
-            None => paragraph(ui, &mut area, &about, ui.theme.muted),
+            Some(problem) => ui.paragraph(&mut area, problem, Style::Body, ui.theme.bad),
+            None => ui.paragraph(&mut area, &about, Style::Body, ui.theme.muted),
         }
         if kind == NewKind::Component && !workspace.selection.is_empty() {
             let text = format!("Goes to {}.", workspace.selection_name());
-            paragraph(ui, &mut area, &text, ui.theme.muted);
+            ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
         }
         let clicked = buttons(ui, area, &["Cancel", "Create"]);
         let is_ready = problem.is_none() && !is_empty(&new.name);
@@ -324,6 +341,7 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
     }
     ui.finish_typing();
     let made = match kind {
+        NewKind::Scene => workspace.new_scene(&new.name, &new.folder).map(drop),
         NewKind::Component => workspace.new_component(&new.name, &new.folder),
         NewKind::Code => workspace.new_code_file(&new.name, &new.folder),
         NewKind::Folder => workspace.new_folder(&new.name, &new.folder).map(|path| {
@@ -343,7 +361,8 @@ fn ask_about_deleting(
     let count = |number: usize, one: &str| {
         if number == 1 { format!("1 {one}") } else { format!("{number} {one}s") }
     };
-    let Deletion { path, files, components, objects, uses, without_picture, can_undo } = &deletion;
+    let Deletion { path, files, components, objects, uses, without_picture, .. } = &deletion;
+    let Deletion { is_of_scenes, with_copies, leading_there, can_undo, .. } = &deletion;
     let mut effects = Vec::new();
     if !components.is_empty() {
         effects.push("takes it out of main.rs".to_owned());
@@ -359,50 +378,43 @@ fn ask_about_deleting(
             many => format!("leaves {many} objects without a picture"),
         });
     }
+    if !with_copies.is_empty() {
+        let scenes = with_copies.join(", ");
+        effects.push(format!("leaves the copies in {scenes} with nothing to show"));
+    }
+    if !leading_there.is_empty() {
+        let scenes = leading_there.join(", ");
+        effects.push(format!("leaves fields in {scenes} that lead to nothing"));
+    }
     for (file, lines) in uses {
         effects.push(format!("leaves {} in {file} for you to change", count(*lines, "line")));
     }
-    let intro = match (components.as_slice(), files) {
-        ([], None) if effects.is_empty() => String::new(),
-        ([], None) => "Deleting it:".to_owned(),
-        ([], Some(files)) => format!("There are {} inside.", count(*files, "file")),
-        ([one], None) => {
-            format!("This is the code of the component {}. Deleting it:", title(one))
-        }
-        (many, files) => {
-            let names: Vec<String> = many.iter().map(|name| title(name)).collect();
-            let inside = files.map_or(String::new(), |files| {
-                format!("There are {} inside. ", count(files, "file"))
-            });
-            format!("{inside}It has the code of {}. Deleting it:", names.join(", "))
-        }
-    };
+    let intro = before_effects(components, *files, !effects.is_empty());
     let what = if files.is_some() { "The folder" } else { "The file" };
     let undo = keys(Action::Undo);
-    let end = if *can_undo {
+    let end = if *is_of_scenes {
+        format!("{what} is removed, not put into your trash. {undo} brings everything back.")
+    } else if *can_undo {
         format!("{what} goes to your trash. {undo} brings everything back.")
     } else {
         format!("{what} goes to your trash. It is too large to come back with {undo}.")
     };
-    let mut height = 24.0 + 8.0 + 32.0 + 30.0 + 16.0;
-    for text in effects.iter().chain([&intro, &end]) {
-        height += ui.wrap(text, Style::Body, WIDTH - 56.0).len() as f32 * LINE;
-    }
+    let height = height_for(ui, effects.iter().chain([&intro, &end]));
     let heading = format!("Delete {}?", name(path));
     let answer = dialog(ui, &heading, [WIDTH, height], |ui, mut area| {
         if !intro.is_empty() {
-            paragraph(ui, &mut area, &intro, ui.theme.muted);
+            ui.paragraph(&mut area, &intro, Style::Body, ui.theme.muted);
         }
         for effect in &effects {
             let dot = Rect { height: LINE, ..area }.cut_left(14.0).middle(4.0, 4.0);
             ui.push(ui.shape(dot, ui.theme.muted).rounded(2.0));
             let mut text = area;
             text.cut_left(16.0);
-            paragraph(ui, &mut text, effect, ui.theme.text);
+            ui.paragraph(&mut text, effect, Style::Body, ui.theme.text);
             area.cut_top(text.top - area.top);
         }
         area.cut_top(8.0);
-        paragraph(ui, &mut area, &end, ui.theme.muted);
+        ui.paragraph(&mut area, &end, Style::Body, ui.theme.muted);
         let clicked = buttons_with(ui, area, &["Cancel", "Delete"], Button::Danger);
         clicked.or(ui.input.key(Key::Enter).then_some(1))
     });
@@ -419,12 +431,30 @@ fn ask_about_deleting(
     None
 }
 
+/// What is said before the list of what deleting does.
+fn before_effects(components: &[String], files: Option<usize>, has_effects: bool) -> String {
+    let inside = match files {
+        Some(1) => "There is 1 file inside.".to_owned(),
+        Some(files) => format!("There are {files} files inside."),
+        None => String::new(),
+    };
+    let names: Vec<String> = components.iter().map(|name| title(name)).collect();
+    let code = match (names.as_slice(), files) {
+        ([], _) => String::new(),
+        ([one], None) => format!("This is the code of the component {one}."),
+        (many, _) => format!("It has the code of {}.", many.join(", ")),
+    };
+    let deleting = if has_effects { "Deleting it:" } else { "" };
+    let parts = [inside.as_str(), &code, deleting];
+    parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 fn ask_about_closing(workspace: &mut Workspace, ui: &mut Ui, file: String) -> Option<Dialog> {
     let place = workspace.code.open.iter().position(|open| open.name == file)?;
     let heading = format!("Save {file} first?");
     let answer = dialog(ui, &heading, [WIDTH, 136.0], |ui, mut area| {
         let text = "It has changes that are only here. They would be lost.";
-        paragraph(ui, &mut area, text, ui.theme.muted);
+        ui.paragraph(&mut area, text, Style::Body, ui.theme.muted);
         let clicked = buttons(ui, area, &["Cancel", "Throw away", "Save"]);
         clicked.or(ui.input.key(Key::Enter).then_some(2))
     });
@@ -456,8 +486,9 @@ fn ask_about_unsaved(workspace: &mut Workspace, ui: &mut Ui) -> Option<bool> {
         ui.icon(area.cut_left(20.0).cut_top(19.0), Icon::Warning, 16.0, ui.theme.warning);
         area.cut_left(6.0);
         let text = format!("{} has changes that are not saved.", workspace.folder.name());
-        paragraph(ui, &mut area, &text, ui.theme.muted);
-        buttons(ui, area, &["Cancel", "Discard them", "Save"])
+        ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
+        let clicked = buttons(ui, area, &["Cancel", "Throw away", "Save"]);
+        clicked.or(ui.input.key(Key::Enter).then_some(2))
     });
     match clicked {
         Some(1) => {
@@ -477,6 +508,15 @@ fn ask_about_unsaved(workspace: &mut Workspace, ui: &mut Ui) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_delete_dialog_speaks_of_one_file_and_introduces_its_list() {
+        assert_eq!(before_effects(&[], Some(1), false), "There is 1 file inside.");
+        assert_eq!(before_effects(&[], Some(3), true), "There are 3 files inside. Deleting it:");
+        let one = before_effects(&["fire_fly".to_owned()], None, true);
+        assert_eq!(one, "This is the code of the component Fire fly. Deleting it:");
+        assert_eq!(before_effects(&[], None, false), "");
+    }
 
     #[test]
     fn what_opens_later_does_not_replace_the_rescue() {

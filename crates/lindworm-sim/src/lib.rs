@@ -11,19 +11,10 @@
 //! A game for one player, whose input adds to a total:
 //!
 //! ```
-//! use lindworm_sim::{Game, Input, Sim, System, hash_fields};
+//! use lindworm_sim::{Game, Sim, System, hash_fields};
 //!
-//! #[derive(Clone, Copy, Default)]
+//! #[derive(Clone, Copy)]
 //! struct Points(u8);
-//!
-//! impl Input for Points {
-//!     fn to_bits(self) -> u64 {
-//!         self.0.into()
-//!     }
-//!     fn from_bits(bits: u64) -> Points {
-//!         Points(bits as u8)
-//!     }
-//! }
 //!
 //! #[derive(Clone)]
 //! struct Tally {
@@ -73,7 +64,7 @@ mod vec2;
 
 pub use angle::Angle;
 pub use fx::Fx;
-pub use game::{Game, Input, Sim, System, Tick};
+pub use game::{Game, Sim, System, Tick};
 pub use hash::{StateHash, StateHasher};
 pub use rng::Rng;
 pub use storage::{EntityId, Pool, Table};

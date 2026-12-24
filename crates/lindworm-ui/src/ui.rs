@@ -94,7 +94,9 @@ pub struct Ui {
     pub(crate) open_area: Rect,
     /// Whether the user wants to leave the open menu in this frame.
     pub(crate) leaves_menu: bool,
-    pub(crate) scrolls: HashMap<Id, f32>,
+    /// What controls remember about themselves, such as how far a list is
+    /// scrolled, which tab was shown, or where a drag began.
+    pub(crate) numbers: HashMap<Id, f32>,
     fades: HashMap<Id, (f32, bool)>,
     tip: Option<(Id, f32)>,
     tip_text: Option<(Rect, String)>,
@@ -132,7 +134,7 @@ impl Ui {
             open_drawn: false,
             open_area: Rect::default(),
             leaves_menu: false,
-            scrolls: HashMap::new(),
+            numbers: HashMap::new(),
             fades: HashMap::new(),
             tip: None,
             tip_text: None,
@@ -216,7 +218,8 @@ impl Ui {
 
     // Reacting to the mouse
 
-    /// Whether the mouse points at `rect`, and nothing covers it.
+    /// Whether the mouse points at `rect`, and nothing covers it. While something
+    /// is dragged, it points at nothing.
     pub fn hovers(&self, rect: Rect) -> bool {
         let mouse = self.input.mouse;
         rect.overlap(self.clip).contains(mouse)
@@ -224,7 +227,6 @@ impl Ui {
             && (self.on_top || !self.covered.iter().any(|area| area.contains(mouse)))
     }
 
-    /// Whether `rect` was clicked.
     pub fn clicks(&self, rect: Rect) -> bool {
         self.input.clicked && self.hovers(rect)
     }
@@ -238,7 +240,7 @@ impl Ui {
         self.is_dragging(id)
     }
 
-    pub fn is_dragging(&self, id: Id) -> bool {
+    pub(crate) fn is_dragging(&self, id: Id) -> bool {
         self.drag.as_ref().is_some_and(|drag| drag.id == id)
     }
 
@@ -248,9 +250,11 @@ impl Ui {
         [0, 1].map(|axis| self.input.mouse[axis] - from[axis])
     }
 
-    /// Whether letters go to a text field, and are not shortcuts.
+    /// Whether letters go to a text field, and are not shortcuts. This lasts until
+    /// a field that was told to finish has handed over its text, so that nobody
+    /// starts the same field anew before that.
     pub fn is_typing(&self) -> bool {
-        self.typing.is_some()
+        self.typing.is_some() || self.finished.is_some()
     }
 
     /// Whether the keys of this frame belong to a text field, even if one of them
@@ -280,11 +284,17 @@ impl Ui {
         self.leaves_menu = false;
     }
 
+    /// Opens a menu where the mouse is, and returns that place as its anchor.
+    pub fn open_at_mouse(&mut self, id: Id) -> Rect {
+        self.open(id);
+        let [left, top] = self.input.mouse;
+        Rect::new(left, top, 0.0, 0.0)
+    }
+
     pub fn is_open(&self, id: Id) -> bool {
         self.open == Some(id)
     }
 
-    /// Whether any menu is open.
     pub fn has_menu(&self) -> bool {
         self.open.is_some()
     }
@@ -364,7 +374,7 @@ impl Ui {
     }
 
     /// The place of `rect` in pixels: left, top, width and height.
-    pub fn pixels(&self, rect: Rect) -> [f32; 4] {
+    fn pixels(&self, rect: Rect) -> [f32; 4] {
         [rect.left, rect.top, rect.width, rect.height].map(|value| value * self.scale)
     }
 
@@ -410,7 +420,7 @@ impl Ui {
         self.push(self.shape(rect, color).rounded(self.theme.corner));
     }
 
-    pub fn shadow(&mut self, rect: Rect, corner: f32) {
+    pub(crate) fn shadow(&mut self, rect: Rect, corner: f32) {
         let below = Rect { top: rect.top + 5.0, ..rect };
         let shape = self.shape(below, Color::hex(0).opacity(0.38)).rounded(corner);
         self.push(Shape { blur: 13.0, ..shape });
@@ -461,6 +471,14 @@ impl Ui {
             lines.push(line);
         }
         lines
+    }
+
+    /// Writes a text in as many lines as it needs, cut from the top of `area`.
+    pub fn paragraph(&mut self, area: &mut Rect, text: &str, style: Style, color: Color) {
+        let height = if style == Style::Small { 17.0 } else { 19.0 };
+        for line in self.wrap(text, style, area.width) {
+            self.text(area.cut_top(height), &line, style, color);
+        }
     }
 
     /// Lengths in the line are in pixels. See [`Ui::scale`].

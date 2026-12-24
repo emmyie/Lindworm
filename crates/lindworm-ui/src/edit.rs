@@ -22,6 +22,8 @@ struct Change {
     at: usize,
     removed: String,
     added: String,
+    /// Whether it was typed letter by letter, so that the next one belongs to it.
+    typed: bool,
 }
 
 /// A key that means something in a text.
@@ -70,10 +72,7 @@ impl TextEdit {
 
     /// Moves the cursor. `select` keeps the other end of the selection.
     pub fn move_to(&mut self, place: usize, select: bool) {
-        let mut place = place.min(self.text.len());
-        while !self.text.is_char_boundary(place) {
-            place -= 1;
-        }
+        let place = self.text.floor_char_boundary(place);
         self.cursor = place;
         if !select {
             self.anchor = place;
@@ -93,12 +92,8 @@ impl TextEdit {
     /// The letters around a place that belong together. Right behind a word, that
     /// is still the word.
     pub fn word_at(&self, place: usize) -> Range<usize> {
-        let mut place = place.min(self.text.len());
-        while !self.text.is_char_boundary(place) {
-            place -= 1;
-        }
-        let kind =
-            |letter: Option<char>| letter.map(|letter| letter.is_alphanumeric() || letter == '_');
+        let mut place = self.text.floor_char_boundary(place);
+        let kind = |letter: Option<char>| letter.map(is_word_letter);
         let mut after = kind(self.text[place..].chars().next());
         let last = self.text[..place].chars().next_back();
         if after != Some(true) && kind(last) == Some(true) {
@@ -136,16 +131,19 @@ impl TextEdit {
         self.text.replace_range(range.clone(), new);
         self.redo.clear();
         // Letters typed in a row are undone together, word by word.
+        let typed = removed.is_empty() && new.chars().count() == 1;
         let continues = self.undo.last_mut().filter(|last| {
-            removed.is_empty()
-                && last.removed.is_empty()
+            typed
+                && last.typed
                 && last.at + last.added.len() == range.start
-                && new.chars().count() == 1
                 && !(new.starts_with(char::is_whitespace) || last.added.ends_with('\n'))
         });
         match continues {
             Some(last) => last.added.push_str(new),
-            None => self.undo.push(Change { at: range.start, removed, added: new.to_owned() }),
+            None => {
+                let added = new.to_owned();
+                self.undo.push(Change { at: range.start, removed, added, typed });
+            }
         }
         self.move_to(range.start + new.len(), false);
     }
@@ -153,7 +151,7 @@ impl TextEdit {
     /// Returns whether there was something to undo.
     pub fn undo(&mut self) -> bool {
         let Some(change) = self.undo.pop() else { return false };
-        let Change { at, removed, added } = &change;
+        let Change { at, removed, added, .. } = &change;
         self.text.replace_range(*at..at + added.len(), removed);
         self.move_to(at + removed.len(), false);
         self.redo.push(change);
@@ -163,7 +161,7 @@ impl TextEdit {
     /// Returns whether there was something to redo.
     pub fn redo(&mut self) -> bool {
         let Some(change) = self.redo.pop() else { return false };
-        let Change { at, removed, added } = &change;
+        let Change { at, removed, added, .. } = &change;
         self.text.replace_range(*at..at + removed.len(), added);
         self.move_to(at + added.len(), false);
         self.undo.push(change);
@@ -230,9 +228,7 @@ impl TextEdit {
 
     /// Adds or removes a step of indentation on every selected line.
     fn indent_lines(&mut self, remove: bool) {
-        let selection = self.selection();
-        let range = self.line_at(selection.start).start..self.line_at(selection.end).end;
-        let change = |line: &str| {
+        self.change_lines(|line| {
             if remove {
                 let spaces = line.len() - line.trim_start_matches(' ').len();
                 line[spaces.min(INDENT.len())..].to_owned()
@@ -241,11 +237,24 @@ impl TextEdit {
             } else {
                 format!("{INDENT}{line}")
             }
-        };
-        let lines: Vec<String> = self.text[range.clone()].split('\n').map(change).collect();
-        let new = lines.join("\n");
+        });
+    }
+
+    /// Changes every selected line. A selection then holds all of them. A cursor
+    /// without one stays at its letter.
+    fn change_lines(&mut self, change: impl Fn(&str) -> String) {
+        let range = self.selected_lines();
+        let old = &self.text[range.clone()];
+        let new = old.split('\n').map(change).collect::<Vec<String>>().join("\n");
+        let has_selection = !self.selection().is_empty();
+        let moved = new.len() as isize - old.len() as isize;
+        let cursor = self.cursor;
         self.replace(range.clone(), &new);
-        self.anchor = range.start;
+        if has_selection {
+            self.select(range.start..range.start + new.len());
+        } else {
+            self.move_to(cursor.saturating_add_signed(moved).max(range.start), false);
+        }
     }
 
     /// From the start of the first selected line to the end of the last one. A
@@ -259,7 +268,8 @@ impl TextEdit {
         self.line_at(selection.start).start..self.line_at(end).end
     }
 
-    /// Replaces whole lines, and selects them again if something was selected.
+    /// Replaces a part of the text. The cursor and the other end of the selection
+    /// move along by `moved` bytes.
     fn replace_lines(&mut self, range: Range<usize>, new: &str, moved: isize) {
         let (cursor, anchor) = (self.cursor, self.anchor);
         self.replace(range, new);
@@ -272,13 +282,13 @@ impl TextEdit {
     /// them have it.
     pub fn comment_lines(&mut self, mark: &str) {
         let range = self.selected_lines();
-        let old = self.text[range.clone()].to_owned();
+        let old = self.text[range].to_owned();
         let has_text = |line: &&str| !line.trim().is_empty();
         let indent = |line: &str| line.len() - line.trim_start().len();
         let removes = old.lines().filter(has_text).all(|line| line.trim_start().starts_with(mark))
             && old.lines().any(|line| has_text(&line));
         let depth = old.lines().filter(has_text).map(indent).min().unwrap_or(0);
-        let change = |line: &str| {
+        self.change_lines(|line| {
             if line.trim().is_empty() {
                 return line.to_owned();
             }
@@ -288,17 +298,7 @@ impl TextEdit {
             let (spaces, rest) = line.split_at(indent(line));
             let rest = rest.strip_prefix(mark).unwrap_or(rest);
             format!("{spaces}{}", rest.strip_prefix(' ').unwrap_or(rest))
-        };
-        let new = old.split('\n').map(change).collect::<Vec<String>>().join("\n");
-        let has_selection = !self.selection().is_empty();
-        let moved = new.len() as isize - old.len() as isize;
-        let cursor = self.cursor;
-        self.replace(range.clone(), &new);
-        if has_selection {
-            self.select(range.start..range.start + new.len());
-        } else {
-            self.move_to(cursor.saturating_add_signed(moved).max(range.start), false);
-        }
+        });
     }
 
     /// Swaps the selected lines with the one above or below.
@@ -352,8 +352,7 @@ impl TextEdit {
         let text = &self.text[..self.cursor];
         if by_word {
             let trimmed = text.trim_end();
-            let word =
-                trimmed.trim_end_matches(|letter: char| letter.is_alphanumeric() || letter == '_');
+            let word = trimmed.trim_end_matches(is_word_letter);
             return if word.len() < trimmed.len() { word.len() } else { last_start(trimmed) };
         }
         last_start(text)
@@ -364,14 +363,18 @@ impl TextEdit {
         let next = |text: &str| text.chars().next().map_or(0, char::len_utf8);
         if by_word {
             let trimmed = text.trim_start();
-            let rest = trimmed
-                .trim_start_matches(|letter: char| letter.is_alphanumeric() || letter == '_');
+            let rest = trimmed.trim_start_matches(is_word_letter);
             let word = trimmed.len() - rest.len();
             let length = if word > 0 { word } else { next(trimmed) };
             return self.cursor + text.len() - trimmed.len() + length;
         }
         self.cursor + next(text)
     }
+}
+
+/// Whether a character belongs to a word, such as a name in code.
+fn is_word_letter(letter: char) -> bool {
+    letter.is_alphanumeric() || letter == '_'
 }
 
 /// Where the last character starts.
@@ -427,11 +430,7 @@ mod tests {
         assert_eq!(change("a\nb|", |edit| edit.shift_lines(true)), "b|\na");
         assert_eq!(change("a|\nblå\nc", |edit| edit.shift_lines(false)), "blå\na|\nc");
         assert_eq!(change("a\nb|c", |edit| edit.duplicate_lines()), "a\nbc\nb|c");
-        assert_eq!(shown(&at("|a")), {
-            let mut edit = at("|a");
-            edit.shift_lines(true);
-            shown(&edit)
-        });
+        assert_eq!(change("|a", |edit| edit.shift_lines(true)), "|a");
 
         // The last line is not meant if only its start is selected.
         let mut edit = TextEdit::new("  a\n\n    b\nc");
@@ -457,6 +456,11 @@ mod tests {
         edit.insert("!");
         assert!(!edit.redo(), "a new change forgets what was undone");
         assert_eq!(edit.text(), "one!");
+
+        edit.insert(" pasted");
+        edit.insert("s");
+        edit.undo();
+        assert_eq!(edit.text(), "one! pasted", "a paste is a step of its own");
     }
 
     #[test]
@@ -473,6 +477,17 @@ mod tests {
         assert_eq!(press("        a|", Key::Tab, true), "    a|");
         assert_eq!(press("    a|b", Key::Home, false), "    |ab");
         assert_eq!(press("    |ab", Key::Home, false), "|    ab");
+
+        // Without a selection, nothing gets selected.
+        let mut edit = at("        ab|c");
+        edit.press_in_lines(Key::Tab, true, false, 10);
+        assert_eq!((shown(&edit).as_str(), edit.selected()), ("    ab|c", ""));
+
+        // A line of which only the start is selected is not meant.
+        let mut edit = TextEdit::new("a\nb\nc");
+        edit.select(0..4);
+        edit.press_in_lines(Key::Tab, false, false, 10);
+        assert_eq!((edit.text(), edit.selected()), ("    a\n    b\nc", "    a\n    b"));
 
         let mut edit = TextEdit::new("a\n\n  b");
         edit.select_all();

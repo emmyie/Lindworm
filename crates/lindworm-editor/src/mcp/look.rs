@@ -5,12 +5,12 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::edits::no_such_field;
-use super::game::{Game, find, id_of, label, names_of};
-use super::overview::find_component;
+use super::game::{Game, Repeated, find, id_of, label, names_of, several};
+use super::overview::{find_component, read_scene, with_level};
 use super::play::{describe_crash, describe_log, first_difference};
 use super::tools::read;
 use crate::project::Folder;
-use crate::runs::{Runs, code_stamp};
+use crate::runs::{Runs, SavedRun, code_stamp};
 
 /// More objects are only counted.
 const MOST_OBJECTS: usize = 60;
@@ -24,6 +24,7 @@ const PLACES_TO_LOOK: u32 = 16;
 #[serde(deny_unknown_fields)]
 struct Look {
     run: Option<String>,
+    scene: Option<String>,
     tick: Option<u32>,
     #[serde(default)]
     objects: Vec<String>,
@@ -32,8 +33,14 @@ struct Look {
 }
 
 pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Look { run, tick, objects, components } = read(arguments)?;
-    let mut opened = Opened::new(folder, run)?;
+    let Look { run, scene, tick, objects, components } = read(arguments)?;
+    let mut opened = match scene {
+        Some(_) if run.is_some() => {
+            return Err("A run has its own scenes. Leave out `scene` or `run`.".to_owned());
+        }
+        Some(scene) => Opened::at_the_start(folder, scene)?,
+        None => Opened::new(folder, run)?,
+    };
     for name in &components {
         find_component(&opened.game.components, name)?;
     }
@@ -64,7 +71,7 @@ pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
             if found.is_empty() {
                 return Err(format!(
                     "There is no `{wanted}` at tick {tick}. There are: {}.",
-                    names_of(&moment.objects)
+                    names_of(&moment.objects, &moment.objects)
                 ));
             }
             shown.extend(found);
@@ -78,10 +85,10 @@ pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
     });
     let with_values: Vec<_> = with_values.collect();
     for (object, values) in with_values.iter().take(MOST_OBJECTS) {
-        let _ = write!(text, "\n{}", label(object));
+        let _ = write!(text, "\n{}", label(object, &moment.objects));
         let parent = moment.objects.iter().find(|other| Some(other.id) == object.parent);
         if let Some(parent) = parent {
-            let _ = write!(text, " inside {}", label(parent));
+            let _ = write!(text, " inside {}", label(parent, &moment.objects));
         }
         text.push('\n');
         if !values.parts.iter().any(|(name, _)| is_wanted(name)) {
@@ -113,10 +120,10 @@ fn list(text: &mut String, objects: &[ObjectInfo], values: &[Watched]) {
         let values = values.iter().find(|values| values.object == object.id);
         let parts = values.map(|values| values.parts.iter().map(|(name, _)| name.as_str()));
         let parts: Vec<&str> = parts.into_iter().flatten().collect();
-        let _ = writeln!(text, "  {}: {}", label(object), parts.join(", "));
+        let _ = writeln!(text, "  {}: {}", label(object, objects), parts.join(", "));
     }
     if objects.len() > MOST_OBJECTS {
-        let rest = names_of(&objects[MOST_OBJECTS..]);
+        let rest = names_of(&objects[MOST_OBJECTS..], objects);
         let _ = writeln!(text, "  ... and: {rest}. Name them to see more.");
     }
 }
@@ -152,7 +159,7 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
     let mut titles = Vec::new();
     let mut names = Vec::new();
     for wanted in values {
-        let object = opened.find_between(&wanted.object, first, last)?;
+        let (object, title) = opened.find_between(&wanted.object, first, last)?;
         let component = find_component(&opened.game.components, &wanted.component)?;
         let fields: Vec<&str> = match &wanted.field {
             Some(field) if component.fields.iter().any(|known| known.name == *field) => vec![field],
@@ -161,11 +168,6 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
                 return Err(no_such_field(&component.name, field, names));
             }
             None => component.fields.iter().map(|field| field.name.as_str()).collect(),
-        };
-        // Those that the rules added often share a name.
-        let title = match object.scene_id {
-            Some(_) => object.name.clone(),
-            None => label(&object),
         };
         for field in fields {
             titles.push(format!("{title}.{}.{field}", component.name));
@@ -185,11 +187,10 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
 
 /// Leaves out rows where nothing changed, and more if there are too many.
 fn table(titles: &[String], rows: &[Vec<Option<String>>], first: u32) -> String {
-    let changes =
-        |column: usize| rows.windows(2).filter(move |pair| pair[0][column] != pair[1][column]);
-    let is_rare: Vec<bool> =
-        (0..titles.len()).map(|column| changes(column).count() <= RARE).collect();
     let changed = |place: usize, column: usize| rows[place - 1][column] != rows[place][column];
+    let is_rare: Vec<bool> = (0..titles.len())
+        .map(|column| (1..rows.len()).filter(|place| changed(*place, column)).count() <= RARE)
+        .collect();
     let all = (1..rows.len()).filter(|place| rows[place - 1] != rows[*place]).count();
     let step = all.div_ceil(MOST_ROWS).max(1);
     // Round steps are easier to read.
@@ -242,25 +243,25 @@ impl Opened {
         let name = name.ok_or("There are no saved runs yet. `play` makes one.")?;
         let run = runs.load(&name)?;
         let mut game = Game::build(folder)?;
-        let mut inputs = run.inputs();
+        let inputs = run.inputs_to_show();
         let mut hint = String::new();
-        // It would hang or end here as well.
-        if let Some(crash) = run.crash.as_ref().filter(|crash| crash.system.is_empty()) {
-            inputs.truncate(crash.tick.saturating_sub(1) as usize);
-            describe_crash(&mut hint, Some(crash));
-        }
+        // The repeated run does not get that far, and cannot tell.
+        describe_crash(&mut hint, run.lost());
         let ticks = inputs.len() as u32;
         let repeated = game.run(run.seed, &run.scene, inputs)?;
-        if run.code != code_stamp(folder) {
-            hint.push_str(
-                "The code changed after this run was saved. It is shown as it goes with the code \
-of now.\n",
-            );
-            if let Some((tick, ..)) = first_difference(&run.log, &repeated.log, ticks) {
-                let _ = writeln!(hint, "That gives another log from tick {tick} on.");
-            }
-        }
+        let has_new_code = run.code != code_stamp(folder);
+        hint.push_str(&differences(&run, &repeated, ticks, has_new_code));
         Ok(Opened { name, game, moment: repeated.moment, hint })
+    }
+
+    /// The first tick of a game that starts with this scene as its level.
+    fn at_the_start(folder: &Folder, scene: String) -> Result<Opened, String> {
+        let (all, hint) = read_scene(folder)?;
+        let all = with_level(all, Some(scene.clone()))?;
+        let mut game = Game::build(folder)?;
+        let moment = game.run(1, &all.write(), Vec::new())?.moment;
+        let name = format!("The start with the scene {scene}");
+        Ok(Opened { name, game, moment, hint })
     }
 
     /// The tick that is meant. Without one, it is the last.
@@ -274,9 +275,14 @@ of now.\n",
         }
     }
 
-    /// An object that was there at some time. Of several with this name, the
-    /// first one.
-    fn find_between(&mut self, wanted: &str, first: u32, last: u32) -> Result<ObjectInfo, String> {
+    /// An object that was there at some time, with what to call it. Of several that
+    /// rules added with this name, the first one.
+    fn find_between(
+        &mut self,
+        wanted: &str,
+        first: u32,
+        last: u32,
+    ) -> Result<(ObjectInfo, String), String> {
         let mut seen = Vec::new();
         let mut ticks: Vec<u32> = (0..=PLACES_TO_LOOK)
             .rev()
@@ -285,8 +291,17 @@ of now.\n",
         ticks.dedup();
         for tick in ticks {
             let moment = self.game.show(tick)?;
-            if let [object, ..] = find(&moment.objects, wanted).as_slice() {
-                return Ok((*object).clone());
+            let found = find(&moment.objects, wanted);
+            if let Some(problem) = several(&found, wanted, &moment.objects) {
+                return Err(problem);
+            }
+            if let [object, ..] = found.as_slice() {
+                // Those that rules added or that came with a copy often share a name.
+                let title = match object.scene_id.filter(|_| object.part_of.is_none()) {
+                    Some(_) => object.name.clone(),
+                    None => label(object, &moment.objects),
+                };
+                return Ok(((*object).clone(), title));
             }
             for object in moment.objects {
                 if !seen.iter().any(|known: &ObjectInfo| id_of(known) == id_of(&object)) {
@@ -297,9 +312,46 @@ of now.\n",
         Err(format!(
             "No `{wanted}` was found from tick {first} to {last}. There are: {}. Something that \
 was only there for a short time can be found with `look`, which tells its id.",
-            names_of(&seen)
+            names_of(&seen, &seen)
         ))
     }
+}
+
+/// What the AI should know if the run, repeated up to `ticks`, may not be what was
+/// saved.
+fn differences(saved: &SavedRun, now: &Repeated, ticks: u32, has_new_code: bool) -> String {
+    let mut text = String::new();
+    if has_new_code {
+        text.push_str(
+            "The code changed after this run was saved. It is shown as it goes with the code \
+of now.\n",
+        );
+    }
+    // A lost game is not repeated up to where it was lost.
+    let crashed = saved.crash.as_ref().filter(|_| saved.lost().is_none());
+    let crashed = crashed.map(|crash| crash.tick);
+    let crashes = now.moment.crash.as_ref().map(|crash| crash.tick);
+    let log = first_difference(&saved.log, &now.log, ticks).map(|(tick, ..)| tick);
+    if crashed == crashes && log.is_none() {
+        return text;
+    }
+    if let Some(tick) = log {
+        let _ = writeln!(text, "Repeated now, it gives another log from tick {tick} on.");
+    }
+    if crashed != crashes {
+        let tick = |tick: Option<u32>| {
+            tick.map_or("no crash".to_owned(), |tick| format!("a crash in tick {tick}"))
+        };
+        let _ = writeln!(text, "It had {} then, and has {} now.", tick(crashed), tick(crashes));
+    }
+    if !has_new_code {
+        text.push_str(
+            "The files in src are as they were then. The cause can be a newer engine, another \
+version of a library, a build that was older than the files, or a rule that is not \
+deterministic.\n",
+        );
+    }
+    text
 }
 
 #[cfg(test)]

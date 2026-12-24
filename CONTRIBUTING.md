@@ -14,8 +14,8 @@ Contributions are welcome. Lindworm is young and its API still changes a lot, so
 
 | To add | Do this |
 |---|---|
-| A built-in component | Add the struct to `lindworm-world/src/blocks.rs` and its table to `project!`. Explain it in [the manual](docs/manual/objects.md). |
-| A key for games | Add it to the end of the list in `lindworm-world/src/keys.rs`. Inputs are 64 bits, so there is only room for a few. |
+| A built-in component | Add the struct to `lindworm-world/src/blocks.rs`, its table to `project!`, and its name to `TAKEN` in `lindworm-editor/src/names.rs`. Explain it in [the manual](docs/manual/objects.md). |
+| A key for games | Open an issue first. All 32 bits that an input of 64 has for keys are taken, and the mouse has the others. Another key means a wider input, or a coarser mouse: that changes `lindworm-world/src/keys.rs`, and what saved and stored runs mean. |
 | Something to do in the editor | Add it to `ACTIONS` in `lindworm-editor/src/actions.rs`. Menus, search and shortcuts follow from there. Add it to [the manual](docs/manual/editor.md#all-actions) too. |
 | State to a rules crate | Add the field, then add it to `hash_fields!`. Forgetting the second step does not compile. |
 
@@ -24,6 +24,16 @@ A test fails if the manual misses a built-in field or an action, or if its examp
 `games/arena` is a project of the editor with a workspace of its own. Open it in the editor, or run its tests in its folder. The repository holds four small games at most, each showing a large new concept. Please keep other games in repositories of their own.
 
 Changes to game rules must follow the [determinism rules](docs/DETERMINISM.md).
+
+### Look at the controls
+
+The buttons, fields, menus and icons of the editor are in `lindworm-ui`. Its gallery shows them in a window of their own, without a project. After you change a control or a theme, look at it there, in each theme:
+
+```sh
+cargo run -p lindworm-ui --example gallery Ember
+```
+
+The themes are Graphite, Viper, Ember and Paper. Without a name, it is Graphite.
 
 ### If the stored hashes change
 
@@ -56,7 +66,7 @@ The physics test in `lindworm-world/tests/physics.rs` has one more hash. Its mes
 
 2. Open a pull request against `main`. Keep it small and about one thing. A bug fix needs a test that fails without it. Leave the version number alone, because changing it makes a release.
 3. Wait for the owner to approve the automated checks. They also test your change on Windows and as WebAssembly.
-4. The owner reviews every pull request and is the only one who merges. Nothing merges by itself, even when all checks pass.
+4. The owner reviews every pull request and is the only one who merges.
 
 You may use AI tools. You are responsible for the result, so read it before you send it.
 

@@ -5,7 +5,7 @@ use lindworm_app::{Controls, KeyCode, Layer, Program, Screen, open_window};
 use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::Scenery;
 use lindworm_run::{Crash, step_or_crash};
-use lindworm_world::{Pad, Project, Scene, Sheet, Sim, TICKS_PER_SECOND};
+use lindworm_world::{Pad, Project, Scene, Sim, TICKS_PER_SECOND};
 use web_time::SystemTime;
 
 use crate::{Fit, Pictures, TOO_MANY, between, held_buttons};
@@ -15,8 +15,7 @@ use crate::{Fit, Pictures, TOO_MANY, between, held_buttons};
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 
 /// Plays a game in a window of its own, or in the whole page of a browser.
-/// `name` is the name of its package. The pictures are PNG files with their names,
-/// and the animations say how the pictures of these names are cut into frames.
+/// `name` is the name of its package. The pictures are PNG files with their names.
 ///
 /// # Errors
 ///
@@ -25,21 +24,12 @@ pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 /// as exceptions.
 pub fn play<W: Project>(
     name: &str,
-    scene: &str,
+    scene: Result<Scene, String>,
     files: &[(&str, &[u8])],
-    animations: &[(&str, &str)],
 ) -> io::Result<()> {
     #[cfg(target_family = "wasm")]
     lindworm_app::show_panics();
-    let mut scene = Scene::parse(scene).map_err(io::Error::other)?;
-    // Like the editor, which only looks into the folder.
-    scene.sheets.clear();
-    for (picture, text) in animations {
-        match Sheet::parse(picture, text) {
-            Ok(sheet) => scene.sheets.push(sheet),
-            Err(problem) => eprintln!("{picture}.frames: {problem}"),
-        }
-    }
+    let scene = scene.map_err(io::Error::other)?;
     let start = Sim::<W>::new(new_seed(), &scene);
     let mut pictures = Pictures::default();
     for (name, file) in files {
@@ -92,12 +82,7 @@ impl<W: Project> Program for Player<W> {
         self.title.clone()
     }
 
-    fn frame(
-        &mut self,
-        controls: &mut Controls,
-        screen: Screen,
-        elapsed: Duration,
-    ) -> Result<Vec<Layer>, String> {
+    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
         let is_full =
             controls.pressed(KeyCode::F11) || controls.alt() && controls.pressed(KeyCode::Enter);
         controls.full_screen ^= is_full;
@@ -108,7 +93,7 @@ impl<W: Project> Program for Player<W> {
             self.clock -= tick;
             self.before.clone_from(&self.now);
             let pad = Pad::new(held_buttons(controls), self.mouse);
-            if let Err(crash) = step_or_crash(&mut self.now, &[pad]) {
+            if let Err(crash) = step(&mut self.now, pad) {
                 eprintln!("{crash}");
                 // The last good state stays on the screen.
                 self.now.clone_from(&self.before);
@@ -126,12 +111,18 @@ impl<W: Project> Program for Player<W> {
             show_crash(&mut canvas, crash);
         }
         let viewport = [0.0, 0.0, screen.size[0], screen.size[1]];
-        Ok(vec![Layer { viewport, canvas }])
+        vec![Layer { viewport, canvas }]
     }
 
     fn pictures(&mut self) -> Option<&mut Atlas> {
         Some(self.pictures.atlas())
     }
+}
+
+/// Does one tick of the rules. A crash names that tick as the editor does, which
+/// counts the first one as 1.
+fn step<W: Project>(sim: &mut Sim<W>, pad: Pad) -> Result<(), Crash> {
+    step_or_crash(sim, &[pad]).map_err(|crash| Crash { tick: crash.tick + 1, ..crash })
 }
 
 fn scenery<W: Project>(sim: &Sim<W>) -> Scenery {
@@ -167,4 +158,28 @@ fn wrap(text: &str, letters: usize) -> Vec<String> {
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fails in its third tick.
+    fn fail(world: &mut World) {
+        assert!(world.tick < 3, "no further");
+    }
+
+    lindworm_world::project! {
+        components {}
+        systems { fail }
+    }
+
+    #[test]
+    fn a_crash_names_the_tick_that_could_not_be_done() {
+        let mut sim = Sim::<World>::new(0, &Scene::default());
+        assert!(step(&mut sim, Pad::default()).is_ok());
+        assert!(step(&mut sim, Pad::default()).is_ok());
+        let crash = step(&mut sim, Pad::default()).expect_err("the rule fails");
+        assert_eq!((crash.tick, crash.system), (3, "fail"));
+    }
 }

@@ -1,30 +1,50 @@
 //! Everything this game is made of. The editor adds new components here.
+//!
+//! What can be seen is in `scenes`. `main` stays for the whole game, with the camera
+//! and [`game::Game`]. One level at a time is open inside of it: `title`, `arena1` to
+//! `arena3`, and `ending`. The pieces of the levels are in `scenes/parts`. Something
+//! is a scene of its own if it is placed more than once, added by rules, or opened as
+//! a level.
 
 mod bots;
 mod bullet;
 mod chaser;
-mod display;
-mod effects;
+mod counter;
+mod ending;
+mod game;
+mod gate;
+mod heart;
 mod player;
+mod portal;
+mod puff;
+mod shake;
+mod spark;
 #[cfg(test)]
 mod tests;
+mod title;
 mod waves;
 
 lindworm::project! {
     components {
+        game: game::Game,
+        title: title::Title,
         player: player::Player,
         bullet: bullet::Bullet,
         chaser: chaser::Chaser,
         waves: waves::Waves,
-        gate: waves::Gate,
-        spark: effects::Spark,
-        shake: effects::Shake,
-        heart: display::Heart,
-        counter: display::Counter,
-        ending: display::Ending,
+        gate: gate::Gate,
+        portal: portal::Portal,
+        spark: spark::Spark,
+        puff: puff::Puff,
+        shake: shake::Shake,
+        heart: heart::Heart,
+        counter: counter::Counter,
+        ending: ending::Ending,
     }
     // They run one after the other, 60 times per second.
     systems {
+        game::open_first_level,
+        title::update,
         player::walk,
         player::shoot,
         waves::update,
@@ -32,11 +52,13 @@ lindworm::project! {
         lindworm::physics,
         bullet::update,
         player::get_hurt,
-        effects::fade_sparks,
-        effects::shake,
-        display::show_health,
-        display::count,
-        display::end,
+        portal::update,
+        spark::fade,
+        puff::update,
+        shake::update,
+        heart::update,
+        counter::update,
+        ending::update,
     }
     bots {
         bots::careful,

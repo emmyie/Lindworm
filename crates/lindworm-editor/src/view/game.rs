@@ -2,7 +2,7 @@ use lindworm_app::Controls;
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_player::{Fit, held_buttons};
 use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
-use lindworm_world::{Input as _, Pad};
+use lindworm_world::Pad;
 
 use super::{HEADER, focus_on_click, paint};
 use crate::actions::{Action, keys};
@@ -124,7 +124,10 @@ fn show_not_running(workspace: &Workspace, ui: &mut Ui, area: Rect) {
     let (title, text) = if let Some(failure) = workspace.run.failure() {
         ("There is no game to play", failure.to_owned())
     } else if workspace.builder.building_for().is_some() && !workspace.run.is_ready() {
-        let text = "The first build also builds the engine. Later ones only take a moment.";
+        let text = match workspace.builder.last {
+            None => "The first build also builds the engine. Later ones only take a moment.",
+            Some(_) => "It can be played as soon as it is built.",
+        };
         ("The game is being built", text.to_owned())
     } else if !workspace.run.is_ready() {
         ("The game does not build", "The problems are listed below.".to_owned())

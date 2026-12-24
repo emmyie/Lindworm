@@ -4,7 +4,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 **The promise.** The same build of the rules, given the same seed and inputs, produces the same state on every tick, on Linux, Windows and web.
 
-**The boundary.** `next_state = step(state, inputs)`. Everything inside `step` follows these rules. Rendering, audio, input devices and files live outside it, may use floats and clocks, and may read the state but never write it.
+**The boundary.** `next_state = step(state, inputs)`. Everything inside `step` follows these rules. Rendering, input devices and files live outside it, may use floats and clocks, and may read the state but never write it.
 
 ## Numbers
 
@@ -13,8 +13,10 @@ These rules apply to the rules of every game, and to the crates they are built o
 - Squared distances stay in unsigned 64-bit integers. Square roots are integer square roots, rounded down.
 - Angles are 16-bit, where 65,536 is a full turn. Sine and cosine come from an integer table stored in the source, never generated at build time.
 - Overflow and division by zero are bugs. They stop the run with the tick and system, in release builds too.
+- `saturating_add` and the like round as the operators do, and stop at about ±32,768 instead. They are for drawing and for the editor, which work outside of the systems, where nothing could report a panic. `Place` uses them, also inside the rules: what would be further away than numbers can say stays at the edge.
 - No floats. Basic float math is mostly reproducible in Rust, but `sin`, `cos` and similar functions are not guaranteed to match across platforms.
 - No `usize` in state. It is 32 bits on web and 64 bits on desktop.
+- Physics works with numbers of its own, `Fine`: 64-bit integers with 32 fractional bits, part of which is in the state. They are the exception to the rules above. A result that does not fit becomes the closest one that does, so that a wild collision does not end the game, and dividing by zero gives zero.
 
 ## Randomness
 
@@ -26,7 +28,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 - Systems run on one thread, in one explicit list.
 - Entities live in arrays and are visited by index. An ID is an index plus a generation number, and the list of free slots is part of the state.
-- New objects are there at once. Removed ones are gone after the system that removed them, in the order they were removed.
+- New objects are there at once. Removed ones are gone after the system that removed them: the last removed one first, then everything inside of it, then the one removed before. The order decides which slot is used again first.
 - Collision pairs are handled in ID order. Any sort must have a tie-breaker.
 - No `HashMap` or `HashSet`, because their iteration order varies.
 
@@ -44,7 +46,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 | Rule | Check |
 |---|---|
-| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, and Clippy denies the rest. One storage module may use `usize` for indexing. Games are not checked for this. |
+| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, and Clippy denies the rest. Two list modules may use `usize` for indexing. Games are not checked for this. |
 | Math and random numbers | Exact expected values, including edge cases, plus published PCG32 reference output. |
 | Same result everywhere | A bot plays the arena on Linux, on Windows and as WebAssembly, and the hash of every second is compared with stored ones. |
 | Snapshots are complete | Every tick, roll back 8 ticks, resimulate and compare hashes. |
@@ -52,7 +54,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 | Hash covers every field | `hash_fields!` does not compile if a field is left out. |
 | Rules hold under odd input | Random play from many seeds, with checks on the state after every tick. |
 
-The rules crates of the engine use no libraries from others.
+The rules crates of the engine use no libraries from others. `lindworm-derive` does, and runs only while a game is built.
 
 ## Changing the rules
 
@@ -61,6 +63,6 @@ An intended change to the rules can change the stored hashes. [Contributing](../
 ## Not promised
 
 - The same run after the rules or the engine changed.
-- Identical pixels or sound on different machines.
+- Identical pixels on different machines.
 
 **Known gap.** Tested with Clippy 0.1.99: it misses comparisons between bare float literals, such as `1.5 > 1.0`. Review has to catch those.

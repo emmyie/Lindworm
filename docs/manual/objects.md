@@ -2,13 +2,33 @@
 
 A scene is a list of objects. An object by itself is only a name. Its **components** say what it is and does: one gives it a place, another a shape, and those you write give it rules.
 
-There are no other kinds of objects. A player, a wall and a score are all put together from the same parts, so you can change any of them at any time.
+There are no other kinds of objects. A player, a wall and a score are all put together from the same parts.
 
 ## Objects inside of others
 
 Drag an object onto another one in the list to put it inside. It then moves, turns and grows together with the outer one, and its **Place** is relative to it. Removing the outer object also removes everything inside.
 
 A tank, for example, can be a box with a second box inside for the gun. Rules then only move the tank, and only turn the gun.
+
+## Scenes
+
+A game starts with its **main scene**. A small game needs no other. When it grows, make a scene of everything that you want to
+
+- place more than once, such as a gate or a wall,
+- add while the game runs, such as a bullet,
+- or swap, such as a level.
+
+All of them are the same kind of file. A level can hold rooms, a room can hold gates, and each of them is a scene that you can open, change and play.
+
+**Copies.** Drag a scene from **Files** into another one to place it. The copy stays connected: if you change the gate in its own scene, every gate in the game changes. A copy can also have values of its own, such as another color or the level that a portal leads to. These stay when the scene changes. Its position is always its own.
+
+Only the outermost object of a copy can have values of its own. What is inside of it is changed in its scene, for all copies.
+
+A scene can only be placed if one object holds all others, because that object stands for the whole copy. The main scene and levels can have as many as they like.
+
+**Levels.** The main scene stays for the whole game, and one level at a time is open inside of it. Put into the main scene what every level needs, such as the camera and the score. [Rules change the level](code.md#change-the-level), for example when the player walks through a portal. Everything that does not belong to the main scene is gone then.
+
+The [arena](../../games/arena) is put together like this.
 
 ## Units
 
@@ -44,7 +64,7 @@ Draws a box or a circle.
 | Corner | 0 | How round the corners of a box are, from 0 to 1 |
 | Border | 0 | The width of the line around the shape, from 0 to 1 |
 | Border color | 23262d | |
-| Order | 0 | Shapes with a higher number are drawn on top |
+| Order | 0 | Whatever has a higher number is drawn on top: shapes, sprites and texts |
 
 ### Sprite
 
@@ -67,13 +87,11 @@ Shows the frames of a **Sprite** one after the other while the game runs.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Frames | All frames | One of the animations of the picture, by its name |
+| Frames | All frames | One of the animations [of the picture](editor.md#pictures), by its name |
 | Speed | 1 | From 0 to 4. 1 is as fast as the picture says, and 2 twice as fast. |
 | Time | | Only in a running game: how many frames have passed since it started |
 | Rest | | Only in a running game: a part of a frame that is too small for **Time** |
 | Over | | Only in a running game: whether the last frame was shown. An animation that repeats is never over. |
-
-The names, the frames and how fast they change [belong to the picture](editor.md#pictures).
 
 [Rules can change the animation](code.md#change-the-animation), for example when someone starts to walk.
 

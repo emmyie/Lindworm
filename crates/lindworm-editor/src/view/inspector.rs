@@ -1,11 +1,12 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
-use lindworm_world::is_clip_name;
+use lindworm_world::{MAIN, SceneObject, is_clip_name};
 
-use super::tree::object_icon;
+use super::tree::{object_icon, went_far};
 use super::{HEADER, component_icon, focus_on_click, picker, picture, show_picture};
 use crate::actions::{self, Action, ActionInfo};
 use crate::findings::{Repair, hangs_on_itself};
@@ -13,7 +14,7 @@ use crate::names::title;
 use crate::pictures;
 use crate::run::Phase;
 use crate::stage::decimal;
-use crate::workspace::{Focus, Screen, Workspace};
+use crate::workspace::{Focus, Screen, Workspace, check};
 
 const LABEL_WIDTH: f32 = 96.0;
 
@@ -32,8 +33,9 @@ pub struct InspectorState {
     menu_at: Rect,
     /// Whether the pressed mouse button moves the marked component.
     is_dragging: bool,
-    /// Whether the component was marked before it was pressed.
-    was_marked: bool,
+    /// Whether letting go of the button folds the component: it was marked
+    /// already, or its arrow was pressed.
+    folds_on_release: bool,
     /// How far down each component was drawn the last time.
     tops: HashMap<String, f32>,
 }
@@ -64,10 +66,16 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         return show_nothing(workspace, ui, area);
     }
     show_title(workspace, ui, area.cut_top(44.0));
+    if show_source(workspace, ui, &mut area) {
+        return;
+    }
     let (shared, partial) = components(workspace);
     show_strip(workspace, ui, &mut area, &shared);
 
     let scroll = Id::new("inspector");
+    if workspace.view.inspector.is_dragging {
+        scroll_at_edges(ui, scroll, area);
+    }
     ui.scroll(scroll, area, |ui, content| {
         let mut rest = Rect { height: f32::MAX, ..content };
         let mut tops = HashMap::new();
@@ -79,7 +87,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         for (component, count) in &partial {
             show_partial(workspace, ui, &mut rest, component, *count);
         }
-        drag_component(workspace, ui, &shared, &tops, content.top, end);
+        drag_component(workspace, ui, &shared, &tops, content, end);
         workspace.view.inspector.tops = tops;
         rest.top - content.top + 12.0
     });
@@ -90,20 +98,12 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
 fn show_nothing(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let mut rest = area.inset(16.0, 14.0);
     let text = "Select an object to see and change what it is made of, or add one:";
-    for line in ui.wrap(text, Style::Body, rest.width) {
-        ui.text(rest.cut_top(19.0), &line, Style::Body, ui.theme.faint);
-    }
+    ui.paragraph(&mut rest, text, Style::Body, ui.theme.faint);
     rest.cut_top(10.0);
     for action in
         [Action::AddBox, Action::AddRound, Action::AddText, Action::AddCamera, Action::AddEmpty]
     {
-        let info = ActionInfo::of(action);
-        let entry = Entry {
-            icon: info.icon,
-            text: info.name.to_owned(),
-            hint: info.shortcut.text(),
-            ..Entry::default()
-        };
+        let entry = super::entry_for(workspace, ActionInfo::of(action));
         if ui.entry(rest.cut_top(ROW + 2.0).inset(-8.0, 0.0), &entry, false) {
             actions::perform(workspace, ui, action);
         }
@@ -167,20 +167,16 @@ fn is_marked(workspace: &Workspace, component: &str) -> bool {
 
 fn mark(workspace: &mut Workspace, component: &str) {
     workspace.focus = Focus::Component;
-    workspace.view.mark_component(component);
+    workspace.view.inspector.marked = Some(component.to_owned());
 }
 
 fn open_component_menu(workspace: &mut Workspace, ui: &mut Ui) {
-    let [left, top] = ui.input.mouse;
-    workspace.view.inspector.menu_at = Rect::new(left, top, 0.0, 0.0);
-    ui.open(Id::new("component menu"));
+    workspace.view.inspector.menu_at = ui.open_at_mouse(Id::new("component menu"));
 }
 
 fn show_hint(ui: &mut Ui, area: Rect, text: &str) {
     let mut lines = area.inset(16.0, 14.0);
-    for line in ui.wrap(text, Style::Body, lines.width) {
-        ui.text(lines.cut_top(19.0), &line, Style::Body, ui.theme.faint);
-    }
+    ui.paragraph(&mut lines, text, Style::Body, ui.theme.faint);
 }
 
 fn show_title(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
@@ -200,12 +196,37 @@ fn show_title(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     }
 }
 
+/// The scene of a copy, with the way to it. Returns whether that was taken.
+fn show_source(workspace: &mut Workspace, ui: &mut Ui, area: &mut Rect) -> bool {
+    let &[id] = workspace.selection.as_slice() else { return false };
+    let object = workspace.document.scene().get(id);
+    let Some(from) = object.and_then(|object| object.from.clone()) else { return false };
+    let mut row = area.cut_top(32.0).inset(12.0, 0.0);
+    row.cut_bottom(8.0);
+    if workspace.document.get(&from).is_none() {
+        let text = format!("There is no scene called {from}");
+        ui.text(row, &text, Style::Body, ui.theme.warning);
+        return false;
+    }
+    let width = ui.text_width("Open scene", Style::Body) + 16.0;
+    let button = row.cut_right(width).middle(width, 24.0);
+    let is_asked = ui.button(button, Button::Raised, None, "Open scene");
+    row.cut_right(6.0);
+    ui.icon(row.cut_left(16.0), Icon::Layers, 14.0, ui.theme.muted);
+    row.cut_left(6.0);
+    ui.text(row, &format!("Copy of {from}"), Style::Body, ui.theme.muted);
+    ui.tip(row, "Its values come from that scene, unless they are changed here");
+    if is_asked {
+        workspace.show_scene(&from);
+    }
+    is_asked
+}
+
 /// The components that all selected objects have, in the order of the first
 /// object, and those that only some have, with how many.
 fn components(workspace: &Workspace) -> (Vec<String>, Vec<(String, usize)>) {
-    let scene = workspace.document.scene();
     let mut found: Vec<(String, usize)> = Vec::new();
-    for object in workspace.selection.iter().filter_map(|id| scene.get(*id)) {
+    for object in workspace.selected_whole() {
         for part in &object.parts {
             match found.iter_mut().find(|(name, _)| *name == part.component) {
                 Some((_, count)) => *count += 1,
@@ -233,7 +254,9 @@ fn show_partial(
     ui.icon(row.cut_left(16.0), component_icon(component), 15.0, ui.theme.faint);
     row.cut_left(8.0);
     let remove = row.cut_right(24.0).middle(24.0, 24.0);
-    if ui.icon_button(remove, Icon::Close, "Remove from all", false) {
+    if can_remove(workspace, component)
+        && ui.icon_button(remove, Icon::Close, "Remove from all", false)
+    {
         workspace.remove_component(component);
     }
     let width = ui.text_width("Add to all", Style::Body) + 16.0;
@@ -285,11 +308,15 @@ fn show_section(
     if can_edit {
         let remove = row.cut_right(24.0).middle(24.0, 24.0);
         let more = row.cut_right(24.0).middle(24.0, 24.0);
-        let tip = format!("Remove from {}", workspace.selection_name());
-        let shows_remove = hovered || is_marked(workspace, component);
-        if shows_remove && ui.icon_button(remove, Icon::Close, &tip, false) {
-            workspace.remove_component(component);
-            return false;
+        if !can_remove(workspace, component) {
+            ui.icon(remove, Icon::Layers, 13.0, ui.theme.faint);
+            ui.tip(remove, "It comes from the scene, so the copy keeps it");
+        } else if hovered || is_marked(workspace, component) {
+            let tip = format!("Remove from {}", workspace.selection_name());
+            if ui.icon_button(remove, Icon::Close, &tip, false) {
+                workspace.remove_component(component);
+                return false;
+            }
         }
         if ui.icon_button(more, Icon::More, "", false) || hovered && ui.input.right_clicked {
             mark(workspace, component);
@@ -321,18 +348,32 @@ fn show_section(
     // The first click marks it, and the next one closes or opens it.
     if ui.clicks(grip) {
         let is_ready = is_marked(workspace, component) || arrow.contains(ui.input.mouse);
-        workspace.view.inspector.was_marked = is_ready;
+        workspace.view.inspector.folds_on_release = is_ready;
         mark(workspace, component);
     }
     if ui.drags(Id::new(("component", component)), grip) {
-        let [x, y] = ui.drag_distance();
         let state = &mut workspace.view.inspector;
-        state.is_dragging |= x.hypot(y) > 5.0;
-        if !ui.input.held && !state.is_dragging && state.was_marked {
+        state.is_dragging |= went_far(ui);
+        if !ui.input.held && !state.is_dragging && state.folds_on_release {
             fold(workspace, component);
         }
     }
     !is_closed
+}
+
+/// Whether any selected object can lose the component. A copy keeps what its
+/// scene has.
+fn can_remove(workspace: &Workspace, component: &str) -> bool {
+    let scene = workspace.document.scene();
+    let mut selected = workspace.selection.iter().filter_map(|id| scene.get(*id));
+    selected.any(|object| {
+        object.part(component).is_some() && !workspace.document.from_scene(object, component)
+    })
+}
+
+/// Whether a copy is selected, whose components stay in the order of its scene.
+fn has_copies(workspace: &Workspace) -> bool {
+    workspace.selected_whole().any(|object| object.from.is_some())
 }
 
 fn fold(workspace: &mut Workspace, component: &str) {
@@ -341,28 +382,47 @@ fn fold(workspace: &mut Workspace, component: &str) {
     }
 }
 
+/// Scrolls on while something is dragged near the top or the bottom of a list, so
+/// that every place can be reached. The wheel does nothing during a drag.
+fn scroll_at_edges(ui: &mut Ui, id: Id, area: Rect) {
+    const EDGE: f32 = 24.0;
+    const STEP: f32 = 8.0;
+    let mouse = ui.input.mouse[1];
+    let way = if mouse < area.top + EDGE {
+        -STEP
+    } else if mouse > area.bottom() - EDGE {
+        STEP
+    } else {
+        return;
+    };
+    let most = (ui.scrolled_height(id) - area.height).max(0.0);
+    let goal = (ui.scrolled(id) + way).clamp(0.0, most);
+    ui.scroll_to(id, area.height, goal, area.height);
+}
+
 /// Shows where a dragged component would go, and puts it there.
 fn drag_component(
     workspace: &mut Workspace,
     ui: &mut Ui,
     shared: &[String],
     tops: &HashMap<String, f32>,
-    start: f32,
+    content: Rect,
     end: f32,
 ) {
-    if !workspace.view.inspector.is_dragging {
+    if !workspace.view.inspector.is_dragging || has_copies(workspace) {
+        workspace.view.inspector.is_dragging = false;
         return;
     }
     let mouse = ui.input.mouse[1];
-    let mut lines = shared.iter().map(|component| start + tops[component]).collect::<Vec<_>>();
+    let mut lines =
+        shared.iter().map(|component| content.top + tops[component]).collect::<Vec<_>>();
     lines.push(end);
     let distance = |line: &f32| (line - mouse).abs();
     let nearest = (0..lines.len())
         .min_by(|one, other| distance(&lines[*one]).total_cmp(&distance(&lines[*other])))
         .unwrap_or(0);
-    let area = ui.window_size();
-    let width = workspace.view.right;
-    ui.fill(Rect::new(area[0] - width + 8.0, lines[nearest] - 1.0, width - 16.0, 2.0), ui.accent);
+    let line = Rect { top: lines[nearest] - 1.0, height: 2.0, ..content.inset(8.0, 0.0) };
+    ui.fill(line, ui.accent);
     if ui.input.held {
         return;
     }
@@ -382,8 +442,6 @@ enum Choice {
     Copy,
     Paste,
     Defaults,
-    Up,
-    Down,
     FoldOthers,
     OpenAll,
     Remove,
@@ -395,7 +453,9 @@ fn show_component_menu(workspace: &mut Workspace, ui: &mut Ui, shared: &[String]
         return;
     }
     let Some(component) = workspace.view.inspector.marked.clone() else { return };
-    let Some(place) = shared.iter().position(|other| *other == component) else { return };
+    if !shared.contains(&component) {
+        return;
+    }
     let entry = |icon, text: &str| Entry { icon, text: text.to_owned(), ..Entry::default() };
     let hinted = |action, icon, text: &str| Entry {
         hint: ActionInfo::of(action).shortcut.text(),
@@ -410,14 +470,15 @@ fn show_component_menu(workspace: &mut Workspace, ui: &mut Ui, shared: &[String]
     let copy = hinted(Action::Copy, Some(Icon::Copy), "Copy with its values");
     choices.push((Choice::Copy, if code.is_some() { after(copy) } else { copy }));
     choices.push((Choice::Paste, hinted(Action::Paste, None, "Paste a component")));
-    choices.push((Choice::Defaults, entry(Some(Icon::Undo), "Use the defaults")));
-    let up = Entry { disabled: place == 0, ..after(entry(None, "Move up")) };
-    let down = Entry { disabled: place + 1 == shared.len(), ..entry(None, "Move down") };
-    choices.extend([(Choice::Up, up), (Choice::Down, down)]);
-    choices.push((Choice::FoldOthers, entry(None, "Close all others")));
+    let is_from_scene = way_back(workspace, &component, "") == Some("Use the value of the scene");
+    let text = if is_from_scene { "Use the values of the scene" } else { "Use the defaults" };
+    choices.push((Choice::Defaults, entry(Some(Icon::Undo), text)));
+    choices.push((Choice::FoldOthers, after(entry(None, "Close all others"))));
     choices.push((Choice::OpenAll, entry(None, "Open all")));
     let text = format!("Remove from {}", workspace.selection_name());
-    choices.push((Choice::Remove, after(hinted(Action::Delete, Some(Icon::Trash), &text))));
+    let remove = after(hinted(Action::Delete, Some(Icon::Trash), &text));
+    let disabled = !can_remove(workspace, &component);
+    choices.push((Choice::Remove, Entry { disabled, ..remove }));
 
     let entries: Vec<Entry> = choices.iter().map(|(_, entry)| entry.clone()).collect();
     let anchor = workspace.view.inspector.menu_at;
@@ -436,10 +497,6 @@ fn show_component_menu(workspace: &mut Workspace, ui: &mut Ui, shared: &[String]
             let names: Vec<String> = fields.iter().map(|field| field.name.clone()).collect();
             workspace.use_defaults(&component, &names);
         }
-        Choice::Up => workspace.put_component(&component, Some(&shared[place - 1])),
-        Choice::Down => {
-            workspace.put_component(&component, shared.get(place + 2).map(String::as_str));
-        }
         Choice::FoldOthers => {
             workspace.view.closed_sections = shared.iter().cloned().collect();
             workspace.view.closed_sections.remove(&component);
@@ -457,7 +514,7 @@ enum Remedy {
 
 /// Why a component of the first selected object has no effect, and what helps.
 fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static str)> {
-    let object = workspace.first_selected()?;
+    let object = workspace.first_whole()?;
     let has = |name| object.part(name).is_some();
     if component != "place" && workspace.is_block(component) && !has("place") {
         return Some((Remedy::Add("place"), "It is nowhere without a Place."));
@@ -468,8 +525,9 @@ fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static s
     if component == "hinge" && !has("body") {
         return Some((Remedy::Add("body"), "It only holds things that have a Body."));
     }
-    if component == "hinge" && hangs_on_itself(object) {
-        let repair = Repair::HangOnBackground(vec![object.id]);
+    if component == "hinge" && hangs_on_itself(&object) {
+        let scene = workspace.document.name().to_owned();
+        let repair = Repair::HangOnBackground { scene, objects: vec![object.id] };
         let remedy = Remedy::Repair("Use the background", repair);
         return Some((remedy, "It hangs on itself, so it holds nothing."));
     }
@@ -511,20 +569,26 @@ fn show_missing(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compone
 
 fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, component: &str) {
     let info = workspace.component(component).cloned();
-    let about = info.as_ref().map_or("", |info| info.doc.as_str()).to_owned();
-    let is_shown = show_section(workspace, ui, rest, component, &about, true);
+    let about = info.as_ref().map_or("", |info| info.doc.as_str());
+    let is_shown = show_section(workspace, ui, rest, component, about, true);
     show_missing(workspace, ui, rest, component);
     if !is_shown {
         return;
     }
-    let fields = match info {
+    let is_built = info.is_some();
+    let mut fields = match info {
         Some(info) => info.fields,
         // The game was not built yet, or its code changed. The values are kept.
         None => unknown_fields(workspace, component),
     };
+    if component == "sprite" {
+        limit_frame(workspace, &mut fields);
+    }
     if fields.iter().all(|field| field.kind == FieldKind::Hidden) {
         let row = rest.cut_top(ROW).inset(18.0, 0.0);
-        ui.text(row, "Nothing to set", Style::Small, ui.theme.faint);
+        let text =
+            if is_built { "Nothing to set" } else { "The game does not know its fields now" };
+        ui.text(row, text, Style::Small, ui.theme.faint);
     }
     for field in fields.iter().filter(|field| field.kind != FieldKind::Hidden) {
         let row = rest.cut_top(ROW + 3.0);
@@ -533,8 +597,19 @@ fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compo
     rest.cut_top(7.0);
 }
 
+/// The number of a frame only goes as far as the picture.
+fn limit_frame(workspace: &Workspace, fields: &mut [FieldInfo]) {
+    let Some(frame) = fields.iter_mut().find(|field| field.name == "frame") else { return };
+    let object = workspace.first_whole();
+    let sprite = object.as_ref().and_then(|object| object.part("sprite"));
+    let picture = sprite.and_then(|sprite| sprite.field("picture")).unwrap_or_default();
+    let count = workspace.sheet(picture).count();
+    frame.range = (count > 1).then(|| [0.0, (count - 1) as f32]);
+}
+
 fn unknown_fields(workspace: &Workspace, component: &str) -> Vec<FieldInfo> {
-    let part = workspace.first_selected().and_then(|object| object.part(component));
+    let object = workspace.first_whole();
+    let part = object.as_ref().and_then(|object| object.part(component));
     let fields = part.into_iter().flat_map(|part| &part.fields);
     fields
         .map(|(name, _)| FieldInfo {
@@ -547,19 +622,26 @@ fn unknown_fields(workspace: &Workspace, component: &str) -> Vec<FieldInfo> {
         .collect()
 }
 
-/// The value that all selected objects have, and whether any of them sets it.
+/// What an object has in a field: what is set, or else the default.
+fn value_of<'a>(object: &'a SceneObject, component: &str, field: &'a FieldInfo) -> &'a str {
+    let set = object.part(component).and_then(|part| part.field(&field.name));
+    set.unwrap_or(&field.default)
+}
+
+/// The value that all selected objects have, and whether any of them sets it
+/// itself.
 fn shared_value(
     workspace: &Workspace,
     component: &str,
     field: &FieldInfo,
 ) -> (Option<String>, bool) {
     let scene = workspace.document.scene();
+    let selected = workspace.selection.iter().filter_map(|id| scene.get(*id));
+    let mut own = selected.filter_map(|object| object.part(component));
+    let is_set = own.any(|part| part.field(&field.name).is_some());
     let mut shared = None;
-    let mut is_set = false;
-    for object in workspace.selection.iter().filter_map(|id| scene.get(*id)) {
-        let own = object.part(component).and_then(|part| part.field(&field.name));
-        is_set |= own.is_some();
-        let value = own.unwrap_or(&field.default);
+    for object in workspace.selected_whole() {
+        let value = value_of(&object, component, field);
         match &shared {
             None => shared = Some(value.to_owned()),
             Some(other) if other != value => return (None, is_set),
@@ -569,6 +651,23 @@ fn shared_value(
     (shared, is_set)
 }
 
+/// What the button says that takes an own value away from the selected objects.
+/// There is none for the position of a copy, which its scene does not give.
+fn way_back(workspace: &Workspace, component: &str, field: &str) -> Option<&'static str> {
+    let scene = workspace.document.scene();
+    let selected = || workspace.selection.iter().filter_map(|id| scene.get(*id));
+    if (component, field) == ("place", "position") && selected().all(|object| object.from.is_some())
+    {
+        return None;
+    }
+    let from_scene = |object| workspace.document.from_scene(object, component);
+    Some(match selected().filter(|object| from_scene(object)).count() {
+        0 => "Use the default",
+        copies if copies == selected().count() => "Use the value of the scene",
+        _ => "Use the default, or the value of the scene",
+    })
+}
+
 fn show_field(
     workspace: &mut Workspace,
     ui: &mut Ui,
@@ -576,6 +675,8 @@ fn show_field(
     component: &str,
     field: &FieldInfo,
 ) {
+    // A field above this one may have opened another scene.
+    let Some(&first) = workspace.selection.first() else { return };
     let (value, is_set) = shared_value(workspace, component, field);
     let hovered = ui.hovers(row);
     let mut row = row.inset(12.0, 1.5);
@@ -585,18 +686,19 @@ fn show_field(
     ui.text(shown, &title(&field.name), Style::Body, color);
     ui.tip(label, &field.doc);
     let revert = row.cut_right(20.0);
-    if is_set && hovered && ui.icon_button(revert, Icon::Undo, "Use the default", false) {
+    if is_set
+        && hovered
+        && let Some(tip) = way_back(workspace, component, &field.name)
+        && ui.icon_button(revert, Icon::Undo, tip, false)
+    {
         workspace.use_defaults(component, std::slice::from_ref(&field.name));
         return;
     }
     row.cut_right(2.0);
 
-    let id = field_id(workspace.selection[0], component, &field.name);
+    let id = field_id(first, component, &field.name);
     let text = value.as_deref().unwrap_or("");
     let step = step(ui, field);
-    if (component, field.name.as_str()) == ("sprite", "frame") {
-        return show_frame(workspace, ui, id, row, text, field);
-    }
     let edit = match &field.kind {
         FieldKind::Number | FieldKind::Whole | FieldKind::Angle => {
             show_number(ui, id, row, text, field, None).map(Edit::Number)
@@ -604,21 +706,30 @@ fn show_field(
         FieldKind::Vector => show_vector(ui, id, row, text, field),
         FieldKind::Switch => {
             let is_on = text == "true";
+            if value.is_none() {
+                let beside = Rect { left: row.left + 42.0, ..row };
+                ui.text(beside, MIXED, Style::Body, ui.theme.faint);
+            }
             ui.switch(id, row, is_on).then(|| Edit::Text((!is_on).to_string()))
         }
-        FieldKind::Color => {
-            let color = read_color(text);
-            ui.color_field(id, row, color).map(|new| Edit::Color(write_color(new, color)))
-        }
+        // What does not fit is kept as it was typed, so that it can be said.
+        FieldKind::Color => ui.color_field(id, row, read_color(text)).map(|new| match new {
+            Ok(new) => Edit::Color(new),
+            Err(typed) => Edit::Text(typed),
+        }),
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
         FieldKind::Picture => {
-            if let Some(new) = choose_picture(workspace, ui, id, row, text) {
+            if let Some(new) = choose_picture(workspace, ui, id, row, value.as_deref()) {
                 workspace.choose_picture(component, &field.name, &new);
             }
             None
         }
         FieldKind::Frames => show_frames(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
-        FieldKind::Object => show_link(workspace, ui, id, row, component, text).map(Edit::Text),
+        FieldKind::Object => {
+            let name = &field.name;
+            show_link(workspace, ui, id, row, component, name, value.as_deref()).map(Edit::Text)
+        }
+        FieldKind::Scene => choose_scene(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Text | FieldKind::Hidden => {
             let hint = if value.is_none() { MIXED } else { "" };
             ui.text_field(id, row, text, hint).map(Edit::Text)
@@ -632,16 +743,17 @@ fn show_field(
 /// Changes a field of every selected object, or of none if the value does not
 /// fit.
 fn change(workspace: &mut Workspace, component: &str, field: &FieldInfo, edit: &Edit, step: f32) {
+    let edited = |object: Cow<SceneObject>| {
+        (object.id, edit.apply(value_of(&object, component, field), field, step))
+    };
+    let edited: Vec<(u32, String)> = workspace.selected_whole().map(edited).collect();
     let mut values = Vec::new();
-    for id in &workspace.selection {
-        let part = workspace.document.scene().get(*id).and_then(|object| object.part(component));
-        let old = part.and_then(|part| part.field(&field.name)).unwrap_or(&field.default);
-        let new = edit.apply(old, field, step);
-        let Some(new) = workspace.check(&field.kind, &new) else {
+    for (id, new) in edited {
+        let Some(new) = check(&field.kind, &new) else {
             let name = title(&field.name);
             return workspace.complain(format!("\u{201c}{new}\u{201d} does not fit {name}."));
         };
-        values.push((*id, new));
+        values.push((id, new));
     }
     // Everything up to the next click is undone at once.
     let gesture = match edit {
@@ -657,7 +769,8 @@ const MIXED: &str = "\u{2013}";
 /// How the user changed a field.
 enum Edit {
     Text(String),
-    Color(String),
+    /// What was picked, which has no opacity of its own.
+    Color(Color),
     Number(NumberEdit),
     /// Only `x` or only `y` of a vector.
     Axis(usize, NumberEdit),
@@ -667,7 +780,8 @@ impl Edit {
     /// The new value for an object that has the value `old`.
     fn apply(&self, old: &str, field: &FieldInfo, step: f32) -> String {
         match self {
-            Edit::Text(new) | Edit::Color(new) => new.clone(),
+            Edit::Text(new) => new.clone(),
+            Edit::Color(new) => write_color(*new, read_color(old)),
             Edit::Number(edit) => new_number(edit, old, field, step),
             Edit::Axis(axis, edit) => {
                 let (x, y) = old.split_once(' ').unwrap_or(("0", "0"));
@@ -729,7 +843,7 @@ fn show_number(
     let part = field.range.map(|[low, high]| (value.unwrap_or(low) - low) / (high - low));
     let unit = if field.kind == FieldKind::Angle { "deg" } else { "" };
     let text = if text.is_empty() { MIXED } else { text };
-    ui.number_field(id, row, NumberField { text, name, unit, part, color: None })
+    ui.number_field(id, row, NumberField { text, name, unit, part })
 }
 
 fn show_vector(ui: &mut Ui, id: Id, row: Rect, text: &str, field: &FieldInfo) -> Option<Edit> {
@@ -755,36 +869,10 @@ fn write_color(new: Color, old: Color) -> String {
 }
 
 fn show_choice(ui: &mut Ui, id: Id, row: Rect, text: &str, names: &[String]) -> Option<String> {
-    let entries: Vec<Entry> = names
-        .iter()
-        .map(|name| Entry {
-            icon: (name == text).then_some(Icon::Check),
-            text: title(name),
-            ..Entry::default()
-        })
-        .collect();
+    let entries: Vec<Entry> = names.iter().map(|name| checked(name == text, title(name))).collect();
     let shown = if text.is_empty() { MIXED.to_owned() } else { title(text) };
     drop_down(ui, id, row, &shown, None);
     ui.menu(id, row, &entries).map(|chosen| names[chosen].clone())
-}
-
-/// The number of a frame, which only goes as far as the picture.
-fn show_frame(
-    workspace: &mut Workspace,
-    ui: &mut Ui,
-    id: Id,
-    row: Rect,
-    text: &str,
-    field: &FieldInfo,
-) {
-    let sprite = workspace.first_selected().and_then(|object| object.part("sprite"));
-    let picture = sprite.and_then(|sprite| sprite.field("picture")).unwrap_or_default();
-    let count = workspace.sheet(picture).count();
-    let range = (count > 1).then(|| [0.0, (count - 1) as f32]);
-    let field = FieldInfo { range, ..field.clone() };
-    if let Some(edit) = show_number(ui, id, row, text, &field, None) {
-        change(workspace, "sprite", &field, &Edit::Number(edit), step(ui, &field));
-    }
 }
 
 /// A field for one of the animations of the picture. `text` is nothing if the
@@ -797,15 +885,14 @@ fn show_frames(
     text: Option<&str>,
 ) -> Option<String> {
     const ALL: &str = "All frames";
-    let sprite = workspace.first_selected().and_then(|object| object.part("sprite"));
+    let object = workspace.first_whole();
+    let sprite = object.as_ref().and_then(|object| object.part("sprite"));
     let picture = sprite.and_then(|sprite| sprite.field("picture")).unwrap_or_default().to_owned();
     let sheet = workspace.sheet(&picture);
     let mut names = vec![String::new()];
     names.extend(sheet.clips.iter().map(|clip| clip.name.clone()));
-    let entry = |name: &String| Entry {
-        icon: (Some(name.as_str()) == text).then_some(Icon::Check),
-        text: if name.is_empty() { ALL.to_owned() } else { name.clone() },
-        ..Entry::default()
+    let entry = |name: &String| {
+        checked(Some(name.as_str()) == text, if name.is_empty() { ALL } else { name })
     };
     let mut entries: Vec<Entry> = names.iter().map(entry).collect();
     if workspace.pictures.exists(&picture) {
@@ -841,20 +928,18 @@ fn show_frames(
     None
 }
 
-/// A field for the name of a picture.
+/// A field for the name of a picture. `value` is nothing if the selected objects
+/// differ.
 fn choose_picture(
     workspace: &mut Workspace,
     ui: &mut Ui,
     id: Id,
     row: Rect,
-    text: &str,
+    value: Option<&str>,
 ) -> Option<String> {
+    let text = value.unwrap_or_default();
     let names: Vec<String> = workspace.pictures.names().cloned().collect();
-    let entry = |name: &String| Entry {
-        icon: (name == text).then_some(Icon::Check),
-        text: name.clone(),
-        ..Entry::default()
-    };
+    let entry = |name: &String| checked(name == text, name);
     let mut entries: Vec<Entry> = names.iter().map(entry).collect();
     let is_there = names.iter().any(|name| name == text);
     let more = [
@@ -869,7 +954,11 @@ fn choose_picture(
         separate: place == 0 && !names.is_empty(),
         ..Entry::default()
     }));
-    let shown = if text.is_empty() { "None" } else { text };
+    let shown = match value {
+        None => MIXED,
+        Some("") => "None",
+        Some(name) => name,
+    };
     drop_down(ui, id, row, shown, Some(Icon::Image));
     if let Some(problem) = workspace.pictures.problem(text) {
         ui.tip(row, problem);
@@ -883,11 +972,58 @@ fn choose_picture(
             let folder = workspace.folder.path(pictures::FOLDER);
             if let Err(error) = std::fs::create_dir_all(&folder) {
                 workspace.complain(format!("{}: {error}", folder.display()));
+                return None;
             }
             actions::open_elsewhere(workspace, &folder);
         }
     }
     None
+}
+
+/// A field for the name of a scene. The main one is no choice, because it is
+/// always there. `text` is nothing if the selected objects differ.
+fn choose_scene(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    text: Option<&str>,
+) -> Option<String> {
+    let others = workspace.document.all().others.iter().map(|(name, _)| name.clone());
+    let names: Vec<String> = std::iter::once(String::new()).chain(others).collect();
+    let entry = |name: &String| {
+        checked(Some(name.as_str()) == text, if name.is_empty() { "None" } else { name })
+    };
+    let mut entries: Vec<Entry> = names.iter().map(entry).collect();
+    let chosen_scene = text.filter(|text| !text.is_empty());
+    let is_there = chosen_scene.is_some_and(|text| workspace.document.get(text).is_some());
+    entries.push(Entry {
+        icon: Some(Icon::Layers),
+        text: "Open this scene".to_owned(),
+        disabled: !is_there,
+        separate: true,
+        ..Entry::default()
+    });
+    let shown = match text {
+        None => MIXED,
+        Some("") => "None",
+        Some(name) => name,
+    };
+    drop_down(ui, id, row, shown, Some(Icon::Layers));
+    if let Some(missing) = chosen_scene.filter(|_| !is_there) {
+        ui.tip(row, &format!("There is no scene called {missing}"));
+    }
+    let chosen = ui.menu(id, row, &entries)?;
+    if chosen < names.len() {
+        return Some(names[chosen].clone());
+    }
+    workspace.show_scene(chosen_scene.unwrap_or_default());
+    None
+}
+
+/// An entry of a menu to choose from, with a mark if it is the current one.
+fn checked(is_current: bool, text: impl Into<String>) -> Entry {
+    Entry { icon: is_current.then_some(Icon::Check), text: text.into(), ..Entry::default() }
 }
 
 /// A field that opens a menu.
@@ -913,11 +1049,25 @@ fn show_link(
     id: Id,
     row: Rect,
     component: &str,
-    text: &str,
+    field: &str,
+    value: Option<&str>,
 ) -> Option<String> {
-    let target = u32::from_str_radix(text, 16).ok();
-    let object = target.and_then(|id| workspace.document.scene().get(id));
-    let name = object.map_or("None", |object| object.name.as_str()).to_owned();
+    let text = value.unwrap_or_default();
+    let id_of_target = u32::from_str_radix(text, 16).ok();
+    // A value that a copy takes over is about the objects of its scene.
+    let open = workspace.document.name();
+    let first = workspace.selection[0];
+    let home = workspace.document.written_in(open, first, component, field);
+    let scene = workspace.document.get(home);
+    let object = id_of_target.and_then(|id| scene?.get(id));
+    let name = match (value, object) {
+        (None, _) => MIXED,
+        (_, Some(object)) => object.name.as_str(),
+        (Some(""), None) => "None",
+        (Some(_), None) => "Missing object",
+    };
+    let name = name.to_owned();
+    let target = id_of_target.filter(|_| home == open);
     let was_open = ui.is_open(id);
     drop_down(ui, id, row, &name, Some(Icon::Target));
     if ui.is_open(id) && !was_open {
@@ -929,12 +1079,12 @@ fn show_link(
         let mut area = area.inset(6.0, 6.0);
         ui.live_field(id.with("search"), area.cut_top(26.0), &mut search, "Search objects");
         area.cut_top(5.0);
-        let filter = search.to_lowercase();
+        let filter = search.trim().to_lowercase();
         let mut chosen = None;
         ui.scroll(id.with("list"), area, |ui, content| {
             let mut rest = Rect { height: f32::MAX, ..content };
             let none = Entry { text: "None".to_owned(), ..Entry::default() };
-            if filter.is_empty() && ui.entry(rest.cut_top(ROW), &none, target.is_none()) {
+            if filter.is_empty() && ui.entry(rest.cut_top(ROW), &none, value == Some("")) {
                 chosen = Some(String::new());
             }
             for object in &workspace.document.scene().objects {
@@ -968,12 +1118,18 @@ fn show_values(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let moment = workspace.run.moment();
     let watched = moment.and_then(|moment| moment.watched.clone());
     let Some(watched) = watched else {
-        let text = if workspace.run.watched().is_some() {
-            "The object is not there at this moment. Freeze the game and go back to see its \
-             values."
-        } else {
-            "Select an object to follow its values. Freeze the game to look at any earlier \
-             moment."
+        let is_frozen = workspace.run.phase() == Phase::Frozen;
+        let text = match (workspace.run.watched().is_some(), is_frozen) {
+            (true, false) => {
+                "The object is not there at this moment. Freeze the game and go back to see its \
+                 values."
+            }
+            (true, true) => "The object is not there at this moment. Go back to see its values.",
+            (false, false) => {
+                "Select an object to follow its values. Freeze the game to look at any earlier \
+                 moment."
+            }
+            (false, true) => "Select an object to see its values at this moment.",
         };
         return show_hint(ui, area, text);
     };
@@ -981,30 +1137,43 @@ fn show_values(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         moment.objects.iter().find(|object| object.id == watched.object).cloned()
     });
     let mut row = area.cut_top(40.0).inset(12.0, 0.0);
-    let origin = object.as_ref().and_then(|object| object.scene_id);
-    let origin = origin.and_then(|id| workspace.document.scene().get(id));
-    let (icon, _) = object_icon(workspace, origin);
+    let written = moment.zip(object.as_ref()).and_then(|(moment, object)| {
+        workspace
+            .written(moment, object)
+            .map(|(scene, written)| (scene.to_owned(), written.clone()))
+    });
+    let (icon, _) = object_icon(workspace, written.as_ref().map(|(_, object)| object));
     ui.icon(row.cut_left(20.0), icon, 18.0, ui.accent);
     row.cut_left(8.0);
     let name = object.map(|object| object.name).unwrap_or_default();
     ui.text(row, &name, Style::Strong, ui.theme.text);
-    if origin.is_none() {
-        ui.text_at(row, "added by the rules", Style::Small, ui.theme.faint, 1.0);
+    let note = match &written {
+        None => Some("added by the rules".to_owned()),
+        Some((scene, _)) if scene != workspace.document.name() => Some(format!("in {scene}")),
+        Some(_) => None,
+    };
+    if let Some(note) = note {
+        ui.text_at(row, &note, Style::Small, ui.theme.faint, 1.0);
     }
+    let written = written.as_ref().map(|(scene, object)| (scene.as_str(), object.id));
 
     ui.scroll(Id::new("values"), area, |ui, content| {
         let mut rest = Rect { height: f32::MAX, ..content };
         for (component, values) in &watched.parts {
             let info = workspace.component(component).cloned();
-            let about = info.as_ref().map_or("", |info| info.doc.as_str()).to_owned();
-            if !show_section(workspace, ui, &mut rest, component, &about, false) {
+            let about = info.as_ref().map_or("", |info| info.doc.as_str());
+            if !show_section(workspace, ui, &mut rest, component, about, false) {
                 continue;
             }
             for value in values {
                 let field = info
                     .as_ref()
                     .and_then(|info| info.fields.iter().find(|field| field.name == value.field));
-                show_value(workspace, ui, rest.cut_top(24.0), value, field);
+                let row = rest.cut_top(24.0);
+                let home = written.map_or(MAIN, |(scene, id)| {
+                    workspace.document.written_in(scene, id, component, &value.field)
+                });
+                show_value(workspace, ui, row, value, field, home);
             }
             rest.cut_top(7.0);
         }
@@ -1018,6 +1187,7 @@ fn show_value(
     row: Rect,
     value: &Value,
     field: Option<&FieldInfo>,
+    home: &str,
 ) {
     let mut row = row.inset(12.0, 1.0);
     let label = row.cut_left(LABEL_WIDTH);
@@ -1025,7 +1195,7 @@ fn show_value(
     ui.tip(label, field.map_or("", |field| field.doc.as_str()));
     let kind = field.map(|field| &field.kind);
     let shown = |text: &str| match kind {
-        Some(FieldKind::Object) => link_name(workspace, text),
+        Some(FieldKind::Object) => link_name(workspace, home, text),
         Some(FieldKind::Number) => short(text, 3),
         // An angle is not stored more exactly than this.
         Some(FieldKind::Angle) => short(text, 2),
@@ -1070,9 +1240,9 @@ fn short(number: &str, digits: usize) -> String {
     number.parse().map_or(number.to_owned(), |number| decimal(number, digits))
 }
 
-fn link_name(workspace: &Workspace, text: &str) -> String {
+fn link_name(workspace: &Workspace, scene: &str, text: &str) -> String {
     let id = u32::from_str_radix(text, 16).ok();
-    let object = id.and_then(|id| workspace.document.scene().get(id));
+    let object = id.and_then(|id| workspace.document.get(scene)?.get(id));
     match object {
         Some(object) => object.name.clone(),
         None if text.is_empty() => "None".to_owned(),
@@ -1082,7 +1252,14 @@ fn link_name(workspace: &Workspace, text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use lindworm_app::{Controls, Screen};
+    use lindworm_ui::Theme;
+    use lindworm_world::Scene;
+
     use super::*;
+    use crate::project::{Builder, Folder};
 
     fn field(kind: FieldKind, range: Option<[f32; 2]>) -> FieldInfo {
         let (name, doc, default) = Default::default();
@@ -1097,6 +1274,101 @@ mod tests {
         let dragged = Edit::Axis(1, NumberEdit::Steps(-2));
         assert_eq!(dragged.apply("3 4", &vector, 0.1), "3 3.8");
         assert_eq!(dragged.apply("7 9", &vector, 0.1), "7 8.8");
+    }
+
+    #[test]
+    fn a_new_color_keeps_the_opacity_of_each_object() {
+        let color = field(FieldKind::Color, None);
+        let picked = Edit::Color(Color::hex(0x102030));
+        let new = ["ff000040", "00ff00", "0000ff80"].map(|old| picked.apply(old, &color, 1.0));
+        assert_eq!(new, ["10203040", "102030", "10203080"]);
+    }
+
+    /// The opacity of a copy can be the one that its scene gives it.
+    #[test]
+    fn a_new_color_keeps_the_opacity_that_a_copy_has_from_its_scene() {
+        const SCENES: &str = "lindworm-scene 1
+
+object 00000001 Window
+  from glass
+  place
+
+object 00000002 Box
+  place
+  shape
+    color 00ff00
+
+scene glass
+
+object 00000001 Pane
+  place
+  shape
+    color ff000040
+";
+        let root = std::env::temp_dir().join(format!("lindworm-glass-{}", std::process::id()));
+        Folder::create(&root, "Glass").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        workspace.document.replace("Trial", Scene::parse(SCENES).unwrap());
+        workspace.selection = vec![1, 2];
+        let color = FieldInfo { name: "color".to_owned(), ..field(FieldKind::Color, None) };
+        change(&mut workspace, "shape", &color, &Edit::Color(Color::hex(0x102030)), 1.0);
+        let set = |id| {
+            let object = workspace.document.scene().get(id).unwrap();
+            object.part("shape").and_then(|part| part.field("color")).map(str::to_owned)
+        };
+        assert_eq!([set(1), set(2)], ["10203040", "102030"].map(|color| Some(color.to_owned())));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Dragging is the only way to put components in another order.
+    #[test]
+    fn a_dragged_component_reaches_every_place() {
+        let root = std::env::temp_dir().join(format!("lindworm-order-{}", std::process::id()));
+        Folder::create(&root, "Order").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        workspace.add_object("Thing", None, [0.0; 2], Vec::new());
+        workspace.add_component("shape");
+        workspace.add_component("body");
+        let shared = ["place", "shape", "body"].map(str::to_owned).to_vec();
+        let lines = [0.0, 100.0, 200.0, 300.0];
+        let tops = shared.iter().cloned().zip(lines).collect();
+        let mut ui = Ui::new(Theme::default());
+        for (moved, line, expected) in [
+            ("place", 300.0, ["shape", "body", "place"]),
+            ("body", 0.0, ["body", "place", "shape"]),
+            ("place", 200.0, ["shape", "place", "body"]),
+            ("body", 100.0, ["place", "body", "shape"]),
+        ] {
+            workspace.view.inspector.marked = Some(moved.to_owned());
+            workspace.view.inspector.is_dragging = true;
+            ui.input.mouse = [0.0, line];
+            let content = Rect::new(0.0, 0.0, 280.0, 300.0);
+            drag_component(&mut workspace, &mut ui, &shared, &tops, content, 300.0);
+            assert_eq!(components(&workspace).0, expected, "{moved} to {line}");
+            workspace.undo();
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_drag_at_the_edge_scrolls_to_the_end_of_a_long_list() {
+        let mut ui = Ui::new(Theme::default());
+        let id = Id::new("list");
+        let area = Rect::new(0.0, 0.0, 100.0, 200.0);
+        let mut drag_at = |mouse: f32| {
+            for _ in 0..200 {
+                let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
+                ui.begin(&Controls::default(), screen, Duration::from_millis(16));
+                ui.input.mouse = [50.0, mouse];
+                scroll_at_edges(&mut ui, id, area);
+                ui.scroll(id, area, |_, _| 1000.0);
+                ui.end();
+            }
+            ui.scrolled(id)
+        };
+        assert_eq!(drag_at(100.0), 0.0, "away from the edges");
+        assert_eq!(drag_at(199.0), 800.0);
+        assert_eq!(drag_at(1.0), 0.0);
     }
 
     #[test]

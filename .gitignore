@@ -8,16 +8,7 @@ target/
 *.rs.bk
 *.pdb
 
-# Web build output
-/dist/
-/pkg/
-node_modules/
-
-# Local runs, fuzzing and profiling.
-/runs/
-**/fuzz/artifacts/
-**/fuzz/corpus/
-**/fuzz/coverage/
+# Coverage, profiling and core dumps
 *.profraw
 *.profdata
 perf.data*
@@ -27,13 +18,12 @@ core.[0-9]*
 # Secrets
 .env
 .env.*
-!.env.example
 *.pem
 *.key
 *.p12
 *.pfx
 
-# Personal agent settings. Shared ones (CLAUDE.md, .claude/settings.json) are committed.
+# Personal agent settings. Shared ones, such as CLAUDE.md, are committed.
 CLAUDE.local.md
 .claude/settings.local.json
 .claude/worktrees/

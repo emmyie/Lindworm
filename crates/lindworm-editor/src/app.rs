@@ -11,7 +11,7 @@ use crate::actions::Request;
 use crate::browse::Browse;
 use crate::project::Folder;
 use crate::settings::{self, Settings};
-use crate::view::{self, Around, StartRequest, StartScreen, Themes};
+use crate::view::{self, Around, StartRequest, StartScreen};
 use crate::workspace::Workspace;
 
 const LOOK_AT_THEME_EVERY: Duration = Duration::from_millis(500);
@@ -24,7 +24,8 @@ enum Place {
 pub struct Editor {
     ui: Ui,
     settings: Settings,
-    themes: Themes,
+    /// The names of the themes to choose from.
+    themes: Vec<String>,
     theme_stamp: Option<SystemTime>,
     theme_looked: Instant,
     place: Place,
@@ -41,12 +42,9 @@ enum BrowseFor {
 }
 
 impl Editor {
-    /// Opens a project, or shows the start screen.
-    ///
-    /// # Errors
-    ///
-    /// If there is no project in the folder.
-    pub fn new(project: Option<&Path>) -> Result<Editor, String> {
+    /// Opens a project. Without one, or if it cannot be opened, this shows the start
+    /// screen.
+    pub fn new(project: Option<&Path>) -> Editor {
         let settings = Settings::load();
         // A mistake in a theme is no reason to stop, or to forget which one it was.
         let (theme, problem) = match settings::theme(&settings.theme) {
@@ -56,24 +54,27 @@ impl Editor {
         let mut editor = Editor {
             ui: Ui::new(theme),
             theme_stamp: theme_stamp(&settings.theme),
-            themes: Themes { names: settings::theme_names(), current: settings.theme.clone() },
+            themes: settings::theme_names(),
             settings,
             theme_looked: Instant::now(),
             place: Place::Start(StartScreen::default()),
             browse: None,
             must_quit: false,
         };
-        if let Some(project) = project {
-            let root = std::path::absolute(project).map_err(|error| error.to_string())?;
-            editor.open(&root)?;
-        }
-        if let Some(problem) = problem {
+        // Not every start has a terminal that could show why there is no project, so
+        // the start screen says it. That is worth more than a problem with the theme.
+        let refused = project.and_then(|project| editor.open(project).err());
+        if let Some(problem) = refused.or(problem) {
             editor.complain(problem);
         }
-        Ok(editor)
+        editor
     }
 
     fn open(&mut self, root: &Path) -> Result<(), String> {
+        // Opening the project that is open already would find its own lock.
+        if matches!(&self.place, Place::Project(open) if open.is_in(root)) {
+            self.place = Place::Start(StartScreen::default());
+        }
         let workspace = Workspace::open(root)?;
         self.settings.remember(workspace.folder.root());
         self.place = Place::Project(Box::new(workspace));
@@ -171,13 +172,13 @@ impl Editor {
                 }
             }
             Request::UseTheme(place) => {
-                if let Some(name) = self.themes.names.get(place).cloned() {
+                if let Some(name) = self.themes.get(place).cloned() {
                     self.use_theme(&name);
                 }
             }
             Request::NewTheme => match settings::new_theme() {
                 Ok(name) => {
-                    self.themes.names = settings::theme_names();
+                    self.themes = settings::theme_names();
                     self.use_theme(&name);
                     if let Some(file) = settings::theme_file(&name)
                         && let Place::Project(workspace) = &mut self.place
@@ -196,7 +197,6 @@ impl Editor {
             Ok(theme) => {
                 self.ui.theme = theme;
                 name.clone_into(&mut self.settings.theme);
-                name.clone_into(&mut self.themes.current);
                 self.theme_stamp = theme_stamp(name);
                 self.save_settings();
             }
@@ -242,12 +242,7 @@ impl Program for Editor {
         [1440, 860]
     }
 
-    fn frame(
-        &mut self,
-        controls: &mut Controls,
-        screen: Screen,
-        elapsed: Duration,
-    ) -> Result<Vec<Layer>, String> {
+    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
         self.refresh_theme();
         self.look_at_browse();
         let window = self.ui.begin(controls, screen, elapsed);
@@ -259,7 +254,11 @@ impl Program for Editor {
             }
             Place::Project(workspace) => {
                 workspace.update(elapsed, view::pad(workspace, &self.ui, controls));
-                let around = Around { themes: &self.themes, recent: &self.settings.recent };
+                let around = Around {
+                    themes: &self.themes,
+                    theme: &self.settings.theme,
+                    recent: &self.settings.recent,
+                };
                 let request = view::show(workspace, &mut self.ui, controls, &around, window);
                 if let Some(request) = request {
                     self.answer(request);
@@ -268,7 +267,7 @@ impl Program for Editor {
         }
         controls.cursor = self.ui.cursor;
         controls.quit |= self.must_quit;
-        Ok(self.ui.end())
+        self.ui.end()
     }
 
     fn atlas(&mut self) -> Option<&mut Atlas> {
@@ -285,6 +284,11 @@ impl Program for Editor {
     fn may_close(&mut self) -> bool {
         match &mut self.place {
             Place::Start(_) => true,
+            // Closes in the next frame, after the field has handed over its text.
+            Place::Project(workspace) if self.ui.is_typing() => {
+                workspace.view.wants_to_quit = true;
+                false
+            }
             Place::Project(workspace) => workspace.leave(Request::Quit).is_some(),
         }
     }

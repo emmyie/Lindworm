@@ -24,27 +24,24 @@ impl Canvas {
     /// Writes blocky letters, digits and common signs, centered on `center`.
     /// Letters become capitals, and other characters are left blank.
     pub fn text(&mut self, center: [f32; 2], height: f32, color: Color, text: &str) {
-        let left = center[0] - Canvas::text_width(height, text) / 2.0;
-        self.text_from([left, center[1]], height, color, text);
+        let pixel = height / font::HEIGHT as f32;
+        let mut left = center[0] - Canvas::text_width(height, text) / 2.0;
+        let top = center[1] + height / 2.0;
+        for letter in text.chars() {
+            // Bars that cross would show in a color that is seen through.
+            let is_solid = color.0[3] == 255;
+            let bars = if is_solid { font::bars(letter) } else { font::squares(letter) };
+            for bar in bars {
+                let [column, row, columns, rows] = bar.map(|pixels| pixels as f32 * pixel);
+                let half = [columns / 2.0, rows / 2.0];
+                self.rect([left + column + half[0], top - row - half[1]], half, color);
+            }
+            left += (font::width(letter) + 1) as f32 * pixel;
+        }
     }
 
     pub fn text_width(height: f32, text: &str) -> f32 {
         let columns: usize = text.chars().map(|letter| font::width(letter) + 1).sum();
         columns.saturating_sub(1) as f32 * height / font::HEIGHT as f32
-    }
-
-    /// Like [`Canvas::text`], but `start` is the middle of the left edge.
-    pub fn text_from(&mut self, start: [f32; 2], height: f32, color: Color, text: &str) {
-        let pixel = height / font::HEIGHT as f32;
-        let mut left = start[0];
-        let top = start[1] + height / 2.0;
-        for letter in text.chars() {
-            for (column, row) in font::pixels(letter) {
-                let x = left + (column as f32 + 0.5) * pixel;
-                let y = top - (row as f32 + 0.5) * pixel;
-                self.rect([x, y], [pixel / 2.0, pixel / 2.0], color);
-            }
-            left += (font::width(letter) + 1) as f32 * pixel;
-        }
     }
 }

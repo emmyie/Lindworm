@@ -18,7 +18,7 @@ pub enum Button {
     /// Like [`Button::Plain`], but shown as switched on.
     On,
     Raised,
-    /// The most important button. One per window.
+    /// What a panel or a dialog is most likely used for.
     Main,
     /// Like [`Button::Main`], for what takes something away.
     Danger,
@@ -80,8 +80,6 @@ pub struct NumberField<'a> {
     pub unit: &'a str,
     /// Where the number is between its limits, from 0 to 1.
     pub part: Option<f32>,
-    /// Draws the number in this color instead of the normal one.
-    pub color: Option<Color>,
 }
 
 impl Ui {
@@ -174,8 +172,8 @@ impl Ui {
         let widths: Vec<f32> = tabs.iter().map(|tab| self.tab_width(tab) + CLOSE).collect();
         let start = |place: usize| widths[..place].iter().sum::<f32>() + place as f32 * 2.0;
         let hidden = (start(tabs.len()) - area.width).max(0.0);
-        let mut shift = self.scrolls.get(&id).copied().unwrap_or(0.0);
-        let shown = self.scrolls.insert(id.with("current"), current as f32);
+        let mut shift = self.numbers.get(&id).copied().unwrap_or(0.0);
+        let shown = self.numbers.insert(id.with("current"), current as f32);
         if shown != Some(current as f32) && current < tabs.len() {
             shift = shift.min(start(current)).max(start(current) + widths[current] - area.width);
         }
@@ -183,7 +181,7 @@ impl Ui {
             shift -= self.input.scrolled * 80.0;
         }
         shift = shift.clamp(0.0, hidden);
-        self.scrolls.insert(id, shift);
+        self.numbers.insert(id, shift);
 
         let mut found = None;
         self.clipped(area, |ui| {
@@ -454,7 +452,7 @@ impl Ui {
         }
         let unit = inside.cut_right(self.text_width(number.unit, Style::Small));
         self.text(unit, number.unit, Style::Small, self.theme.faint);
-        self.text(inside, number.text, Style::Body, number.color.unwrap_or(self.theme.text));
+        self.text(inside, number.text, Style::Body, self.theme.text);
 
         if !self.drags(id, rect) {
             return None;
@@ -494,8 +492,15 @@ impl Ui {
         self.clicks(track)
     }
 
-    /// A color that can be typed or picked. Returns the new one.
-    pub fn color_field(&mut self, id: Id, rect: Rect, color: Color) -> Option<Color> {
+    /// A color that can be typed or picked. Returns the new one. Typed text that
+    /// is not six digits comes back as it is, without a `#`, so that it can be
+    /// refused with a message, or read in another way.
+    pub fn color_field(
+        &mut self,
+        id: Id,
+        rect: Rect,
+        color: Color,
+    ) -> Option<Result<Color, String>> {
         let text = format!("{:06x}", color.to_hex());
         let mut field = rect;
         let swatch = field.cut_left(rect.height);
@@ -514,20 +519,22 @@ impl Ui {
             ui.color_picker(menu, area.inset(10.0, 10.0), color)
         });
         let digits = typed.as_deref().map(|text| text.trim().trim_start_matches('#'));
-        let typed = digits
-            .filter(|digits| digits.len() == 6)
-            .and_then(|digits| u32::from_str_radix(digits, 16).ok())
-            .map(Color::hex);
-        picked.flatten().or(typed)
+        let typed = digits.map(|digits| {
+            let number = u32::from_str_radix(digits, 16).ok().filter(|_| digits.len() == 6);
+            number.map(Color::hex).ok_or_else(|| digits.to_owned())
+        });
+        picked.flatten().map(Ok).or(typed)
     }
 
     fn color_picker(&mut self, id: Id, mut area: Rect, color: Color) -> Option<Color> {
+        // In the picker of [`Ui::color_field`], a cell is 4 points wide and high, and
+        // a hue is 2 points wide.
         const COLUMNS: usize = 53;
         const ROWS: usize = 37;
         const HUES: usize = 106;
         let [mut hue, strength, value] = to_hsv(color);
         // Grey has no hue, so the last one picked is remembered.
-        let last_hue = self.scrolls.entry(id).or_insert(hue);
+        let last_hue = self.numbers.entry(id).or_insert(hue);
         if strength > 0.02 && value > 0.02 {
             *last_hue = hue;
         }
@@ -564,7 +571,7 @@ impl Ui {
         };
         if self.drags(id.with("hue"), bar) {
             let hue = part(bar)[0].min(0.999);
-            self.scrolls.insert(id, hue);
+            self.numbers.insert(id, hue);
             return Some(from_hsv([hue, strength, value]));
         }
         if self.drags(id.with("shade"), area) {
@@ -578,13 +585,13 @@ impl Ui {
     /// content, and returns its height.
     pub fn scroll(&mut self, id: Id, area: Rect, draw: impl FnOnce(&mut Ui, Rect) -> f32) {
         let hovered = self.hovers(area);
-        let mut offset = self.scrolls.get(&id).copied().unwrap_or(0.0);
+        let mut offset = self.numbers.get(&id).copied().unwrap_or(0.0);
         if hovered {
             offset -= self.input.scrolled * ROW * 2.5;
         }
         // The height is not known yet, so use the one of the last frame.
         let known = id.with("height");
-        let last_height = self.scrolls.get(&known).copied().unwrap_or(f32::MAX);
+        let last_height = self.numbers.get(&known).copied().unwrap_or(f32::MAX);
         let hidden = (last_height - area.height).max(0.0);
         offset = offset.clamp(0.0, hidden);
         // It lies on top of the content, so it is asked before that.
@@ -593,17 +600,17 @@ impl Ui {
             let handle = scroll_handle(area, last_height, offset);
             let start = id.with("start");
             if self.clicks(handle) {
-                self.scrolls.insert(start, offset);
+                self.numbers.insert(start, offset);
             }
             if self.drags(bar, handle) {
-                let start = self.scrolls.get(&start).copied().unwrap_or(0.0);
+                let start = self.numbers.get(&start).copied().unwrap_or(0.0);
                 let moved = self.drag_distance()[1] / (area.height - handle.height);
                 offset = (start + moved * hidden).clamp(0.0, hidden);
             }
         }
         let content = Rect { top: (area.top - offset).round(), ..area };
         let height = self.clipped(area, |ui| draw(ui, content));
-        self.scrolls.insert(known, height);
+        self.numbers.insert(known, height);
 
         if height - area.height > 0.5 {
             let handle = scroll_handle(area, height, offset);
@@ -612,26 +619,26 @@ impl Ui {
             let color = self.theme.raised_hover.opacity(0.35 + 0.65 * glow);
             self.push(self.shape(handle.inset(1.5, 2.0), color).rounded(2.0));
         }
-        self.scrolls.insert(id, offset);
+        self.numbers.insert(id, offset);
     }
 
     /// How far the content of [`Ui::scroll`] is moved up.
     pub fn scrolled(&self, id: Id) -> f32 {
-        self.scrolls.get(&id).copied().unwrap_or(0.0).round()
+        self.numbers.get(&id).copied().unwrap_or(0.0).round()
     }
 
     /// How tall the content of [`Ui::scroll`] was, the last time it was drawn.
     pub fn scrolled_height(&self, id: Id) -> f32 {
-        self.scrolls.get(&id.with("height")).copied().unwrap_or(0.0)
+        self.numbers.get(&id.with("height")).copied().unwrap_or(0.0)
     }
 
     /// Scrolls an area so that a part of its content can be seen. `top` and
     /// `height` are measured from the start of the content.
     pub fn scroll_to(&mut self, id: Id, area_height: f32, top: f32, height: f32) {
-        let offset = self.scrolls.entry(id).or_insert(0.0);
+        let offset = self.numbers.entry(id).or_insert(0.0);
         *offset = offset.min(top).max(top + height - area_height).max(0.0);
         // The content may have grown, so the old height must not hold it back.
-        self.scrolls.insert(id.with("height"), f32::MAX);
+        self.numbers.insert(id.with("height"), f32::MAX);
     }
 
     /// A border between two panels that can be dragged to change `size`.
@@ -650,11 +657,11 @@ impl Ui {
         let hovered = self.hovers(grip);
         let start = id.with("start");
         if self.clicks(grip) {
-            self.scrolls.insert(start, *size);
+            self.numbers.insert(start, *size);
         }
         let dragging = self.drags(id, grip);
         if dragging {
-            let start = self.scrolls.get(&start).copied().unwrap_or(*size);
+            let start = self.numbers.get(&start).copied().unwrap_or(*size);
             let moved = self.drag_distance()[usize::from(!is_vertical)] * direction;
             *size = (start + moved).round();
         }
@@ -1055,6 +1062,21 @@ mod tests {
         bench.frame(on_bar(43.0, false), &mut draw);
         assert_eq!(bench.0.scrolled(id), 450.0, "half way down");
         assert_eq!(chosen, 0);
+    }
+
+    #[test]
+    fn a_typed_color_that_does_not_fit_is_not_dropped() {
+        let mut bench = Bench::new();
+        let draw = |bench: &mut Bench, input| {
+            let white = Color::hex(0xffffff);
+            bench.frame(input, |ui| ui.color_field(Id::new("c"), FIELD, white))
+        };
+        for (typed, expected) in [("#102030", Ok(Color::hex(0x102030))), ("red", Err("red"))] {
+            draw(&mut bench, click(Rect::new(50.0, 0.0, 10.0, 20.0)));
+            draw(&mut bench, typing(typed));
+            let answer = draw(&mut bench, press(Key::Enter));
+            assert_eq!(answer, Some(expected.map_err(str::to_owned)));
+        }
     }
 
     #[test]

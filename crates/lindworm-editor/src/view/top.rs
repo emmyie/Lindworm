@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use lindworm_ui::{Button, Entry, Icon, Id, Rect, Style, Ui};
 
 use super::Dialog;
-use super::{Around, Themes, entry_for};
+use super::{Around, entry_for};
 use crate::actions::{self, ACTIONS, Action, ActionInfo, Menu, Request};
 use crate::findings::Goal;
 use crate::names::title;
@@ -63,7 +63,7 @@ pub fn show(
     if ui.icon_button(look, Icon::Palette, "Theme", false) {
         ui.open(Id::new("themes"));
     }
-    let theme = show_themes(ui, look, around.themes);
+    let theme = show_themes(ui, look, around);
 
     show_build(workspace, ui, bar);
     if theme.is_some() {
@@ -75,10 +75,10 @@ pub fn show(
     chosen.and_then(|action| actions::perform(workspace, ui, action))
 }
 
-fn show_themes(ui: &mut Ui, button: Rect, themes: &Themes) -> Option<Request> {
+fn show_themes(ui: &mut Ui, button: Rect, around: &Around) -> Option<Request> {
     let mut entries: Vec<Entry> = Vec::new();
-    for name in &themes.names {
-        let icon = (*name == themes.current).then_some(Icon::Check);
+    for name in around.themes {
+        let icon = (name == around.theme).then_some(Icon::Check);
         entries.push(Entry { icon, text: name.clone(), ..Entry::default() });
     }
     let new = ActionInfo::of(Action::NewTheme);
@@ -89,7 +89,7 @@ fn show_themes(ui: &mut Ui, button: Rect, themes: &Themes) -> Option<Request> {
         ..Entry::default()
     });
     let chosen = ui.menu(Id::new("themes"), button, &entries)?;
-    let is_theme = chosen < themes.names.len();
+    let is_theme = chosen < around.themes.len();
     Some(if is_theme { Request::UseTheme(chosen) } else { Request::NewTheme })
 }
 
@@ -134,8 +134,8 @@ fn menu(
     }
     let infos: Vec<_> = ACTIONS.iter().filter(|info| info.menu == which).collect();
     let mut entries: Vec<Entry> = infos.iter().map(|info| entry_for(workspace, info)).collect();
-    // They go below the two entries that are about other projects, too.
-    let start = 2.min(entries.len());
+    // Other projects go below "New project" and "Open project".
+    let start = 2;
     if which == Menu::Project {
         entries[start].separate = true;
     }
@@ -181,7 +181,7 @@ fn show_play_buttons(workspace: &Workspace, ui: &mut Ui, bar: &mut Rect) -> Opti
         Phase::Running => (Icon::Pause, "Freeze", Action::FreezeOrPlayOn),
         Phase::Frozen => (Icon::Play, "Play on", Action::FreezeOrPlayOn),
     };
-    // The newest code is not in it.
+    // The last build failed, so Play starts the program from before it.
     let is_old = phase == Phase::Stopped && workspace.builder.has_errors();
     let is_possible = actions::is_possible(workspace, action);
     let text = if is_old && is_possible { "Play old build" } else { text };
@@ -211,14 +211,16 @@ fn show_play_buttons(workspace: &Workspace, ui: &mut Ui, bar: &mut Rect) -> Opti
 
 /// What cargo is doing, or how it went.
 fn show_build(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
+    // The same order as below, where the icon and the words are chosen.
+    let is_export =
+        workspace.builder.building_for().is_none() && workspace.exporter.progress().is_some();
     let findings = workspace.findings();
     let errors = findings.iter().filter(|finding| finding.is_error).count();
     let theme = &ui.theme;
     let (icon, text, color) = if let Some(time) = workspace.builder.building_for() {
-        let seconds = time.as_secs();
-        let text = match (workspace.run.is_ready(), seconds) {
-            (false, _) => format!("First build, {seconds} s"),
-            (true, _) => "Building".to_owned(),
+        let text = match workspace.builder.last {
+            None => format!("First build, {} s", time.as_secs()),
+            Some(_) => "Building".to_owned(),
         };
         (Icon::Hammer, text, theme.warning)
     } else if let Some((platform, _, time)) = workspace.exporter.progress() {
@@ -228,7 +230,7 @@ fn show_build(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
         let text = if errors == 1 { "1 error".to_owned() } else { format!("{errors} errors") };
         (Icon::Error, text, theme.bad)
     } else {
-        let time = workspace.builder.last.map_or(0.0, |(time, _)| time.as_secs_f32());
+        let time = workspace.builder.last.map_or(0.0, |time| time.as_secs_f32());
         let text =
             if time < 0.2 { "Up to date".to_owned() } else { format!("Built in {time:.1} s") };
         (Icon::Check, text, theme.good)
@@ -236,7 +238,6 @@ fn show_build(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     let width = ui.text_width(&text, Style::Small);
     let mut area = bar;
     let button = area.cut_right(width + 36.0).middle(width + 36.0, 28.0);
-    let is_export = icon == Icon::Export;
     ui.tip(button, if is_export { "Show the export" } else { "Show the problems" });
     let is_clicked = ui.button(button, Button::Plain, None, "");
     if is_clicked && is_export {

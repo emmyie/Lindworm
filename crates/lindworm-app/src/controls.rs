@@ -117,7 +117,7 @@ impl Controls {
                 self.mouse_pixels = [position.x as f32, position.y as f32];
             }
             WindowEvent::DroppedFile(path) => self.dropped_files.push(path.clone()),
-            // Releases outside the window are never reported.
+            // A key that is let go while another window has the focus is not reported.
             WindowEvent::Focused(false) => {
                 self.keys.clear();
                 self.buttons.clear();

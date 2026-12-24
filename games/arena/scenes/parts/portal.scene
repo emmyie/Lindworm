@@ -1,0 +1,15 @@
+lindworm-scene 1
+
+object 00000001 Portal
+  place
+  sprite
+    order -1
+    picture portal.png
+    size 2 2.5
+  animation
+    frames shut
+  collider
+    form Round
+    size 1.2 1.2
+    solid false
+  portal

@@ -1,5 +1,6 @@
 //! What the editor remembers between sessions, and the themes of the user.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -25,18 +26,30 @@ gap = 1
 pub struct Settings {
     pub recent: Vec<PathBuf>,
     pub theme: String,
+    /// Why the file could not be read. It is then not written over.
+    unreadable: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { recent: Vec::new(), theme: THEMES[0].0.to_owned() }
+        Settings { recent: Vec::new(), theme: THEMES[0].0.to_owned(), unreadable: None }
     }
 }
 
 impl Settings {
     pub fn load() -> Settings {
-        let text = file().and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
-        Settings::read(&text)
+        file().map_or_else(Settings::default, |file| Settings::load_from(&file))
+    }
+
+    fn load_from(file: &Path) -> Settings {
+        match fs::read_to_string(file) {
+            Ok(text) => Settings::read(&text),
+            Err(error) => {
+                let is_new = error.kind() == ErrorKind::NotFound;
+                let unreadable = (!is_new).then(|| format!("{}: {error}", file.display()));
+                Settings { unreadable, ..Settings::default() }
+            }
+        }
     }
 
     fn read(text: &str) -> Settings {
@@ -54,6 +67,10 @@ impl Settings {
     }
 
     pub fn save(&self) -> Result<(), String> {
+        // Saving would replace what is in it with the little that is known here.
+        if let Some(problem) = &self.unreadable {
+            return Err(problem.clone());
+        }
         let mut text = format!("theme = {}\n", self.theme);
         for path in &self.recent {
             text.push_str(&format!("recent = {}\n", path.display()));
@@ -75,32 +92,30 @@ impl Settings {
     }
 }
 
-/// Where this system keeps settings.
-fn folder() -> Option<PathBuf> {
-    let variable = |name: &str| env::var_os(name).filter(|value| !value.is_empty());
+/// The editor's folder in one of the places that the system has for programs:
+/// the one that Windows names, or else the one that `variable` names, which is
+/// `in_home` in the home folder unless it is set.
+fn own_folder(windows: &str, variable: &str, in_home: &str) -> Option<PathBuf> {
+    let read = |name: &str| env::var_os(name).filter(|value| !value.is_empty());
     let base = if cfg!(windows) {
-        PathBuf::from(variable("APPDATA")?)
+        PathBuf::from(read(windows)?)
     } else {
-        match variable("XDG_CONFIG_HOME") {
+        match read(variable) {
             Some(folder) => folder.into(),
-            None => PathBuf::from(variable("HOME")?).join(".config"),
+            None => PathBuf::from(read("HOME")?).join(in_home),
         }
     };
     Some(base.join("lindworm"))
 }
 
+/// Where this system keeps settings.
+fn folder() -> Option<PathBuf> {
+    own_folder("APPDATA", "XDG_CONFIG_HOME", ".config")
+}
+
 /// Where downloads go. All of it can be deleted at any time.
 pub fn downloads() -> Option<PathBuf> {
-    let variable = |name: &str| env::var_os(name).filter(|value| !value.is_empty());
-    let base = if cfg!(windows) {
-        PathBuf::from(variable("LOCALAPPDATA")?)
-    } else {
-        match variable("XDG_CACHE_HOME") {
-            Some(folder) => folder.into(),
-            None => PathBuf::from(variable("HOME")?).join(".cache"),
-        }
-    };
-    Some(base.join("lindworm"))
+    own_folder("LOCALAPPDATA", "XDG_CACHE_HOME", ".cache")
 }
 
 fn file() -> Option<PathBuf> {
@@ -109,8 +124,7 @@ fn file() -> Option<PathBuf> {
 
 /// Where new projects go unless the user says something else.
 pub fn projects_folder() -> PathBuf {
-    let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    home.map(PathBuf::from).unwrap_or_default().join("Lindworm")
+    env::home_dir().unwrap_or_default().join("Lindworm")
 }
 
 /// The themes that come with the editor, then those of the user.
@@ -173,6 +187,15 @@ mod tests {
             assert!(theme(&Settings::read(text).theme).is_ok(), "{text}");
         }
         assert_eq!(Settings::read("theme = My theme 1\n").theme, "My theme 1");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_written_over() {
+        let folder = env::temp_dir();
+        // A folder stands for a file that is there and gives an error.
+        assert!(Settings::load_from(&folder).save().is_err());
+        let missing = folder.join("lindworm-no-settings");
+        assert!(Settings::load_from(&missing).unreadable.is_none());
     }
 
     #[test]

@@ -1,19 +1,22 @@
 //! Everything about the project that is open. The panels show it, and
 //! [`actions`](crate::actions) change it.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use lindworm_document::{Change, Damaged, Document, SaveError, SceneFile};
-use lindworm_link::{ComponentInfo, FieldKind};
+use lindworm_document::{Change, Damaged, Document, Files, SaveError};
+use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo};
 use lindworm_world::{Part, Scene, SceneObject};
 
 use crate::actions::Request;
 use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
-use crate::code::{CodeFiles, find};
+use crate::code::{OpenCode, find, line_and_column};
 use crate::filing::FileSteps;
+use crate::findings::forget;
+use crate::lock::Lock;
 use crate::marks::{Mark, Marks};
 use crate::names;
 use crate::pictures::PictureFiles;
@@ -100,20 +103,28 @@ pub struct Notice {
 pub struct Workspace {
     pub folder: Folder,
     pub document: Document,
-    file: SceneFile,
+    file: Files,
     pub stage: Stage,
-    stage_revision: u64,
+    /// The state of the document that the stage shows, and the scene.
+    staged: (u64, String),
+    /// The names of the scenes that have a tab.
+    pub open_scenes: Vec<String>,
+    /// The scene that the last run started in, if it was a single one.
+    pub played_level: Option<String>,
     /// The selected objects of the scene.
     pub selection: Vec<u32>,
     pub marks: Marks,
     /// The locked objects with everything inside of them.
     locked: HashSet<u32>,
     pub builder: Builder,
+    /// The stamp of the code that the game was built from, for the runs that it
+    /// plays. The files may say something else by the time that one is saved.
+    built_code: u64,
     pub exporter: Exporter,
     pub run: Run,
     /// The saved runs, from the newest to the oldest.
     pub runs: Vec<Summary>,
-    pub code: CodeFiles,
+    pub code: OpenCode,
     /// Everything in the project's folder.
     pub files: Vec<FileEntry>,
     pub pictures: PictureFiles,
@@ -134,8 +145,14 @@ pub struct Workspace {
     pub tool: Tool,
     pub snap: bool,
     pub notice: Option<Notice>,
+    /// The notice says that the scene could not be saved. For the rest of the
+    /// frame, the message that a change worked does not take its place.
+    holds_complaint: bool,
     pub view: ViewState,
     gestures: u64,
+    /// No other editor can open the project while this one is held. It comes last,
+    /// so that it is let go after everything else.
+    _lock: Lock,
 }
 
 impl Drop for Workspace {
@@ -154,23 +171,26 @@ impl Workspace {
         root: &Path,
         builder: impl FnOnce(Folder) -> Builder,
     ) -> Result<Workspace, String> {
+        // Before anything is written, cleared or brought back.
+        let lock = Lock::take(root)?;
         let folder = Folder::open(root)?;
-        let (file, document) = SceneFile::open(&folder.scene(), &folder.animations())?;
+        let (file, document) = Files::open(&folder.scenes(), &folder.animations())?;
         let marks = Marks::open(folder.working_folder().join("marks"));
-        let files = folder.files();
-        let mut pictures = PictureFiles::default();
-        pictures.refresh(&folder, &files);
         let mut workspace = Workspace {
-            stage: Stage::new(document.scene()),
-            stage_revision: document.revision(),
+            stage: Stage::new(document.all()),
+            staged: (document.revision(), document.name().to_owned()),
+            open_scenes: vec![document.name().to_owned()],
+            played_level: None,
             builder: builder(folder.clone()),
+            built_code: code_stamp(&folder),
             exporter: Exporter::new(folder.clone()),
             run: Run::new(folder.root()),
             runs: Runs::of(&folder).summaries(&[]),
-            files,
-            pictures,
-            code_files: folder.code_files(),
-            own_code: folder.own_code(),
+            // Filled right below, as after every change on the disk.
+            files: Vec::new(),
+            pictures: PictureFiles::default(),
+            code_files: Vec::new(),
+            own_code: Vec::new(),
             code_mentions: CodeMentions::default(),
             browse: None,
             file_steps: FileSteps::default(),
@@ -180,35 +200,60 @@ impl Workspace {
             file,
             folder,
             selection: Vec::new(),
-            code: CodeFiles::default(),
+            code: OpenCode::default(),
             refreshed: Instant::now(),
             screen: Screen::Scene,
             focus: Focus::Panels,
             tool: Tool::Select,
             snap: true,
             notice: None,
+            holds_complaint: false,
             view: ViewState::default(),
             gestures: 0,
             marks,
             locked: HashSet::new(),
+            _lock: lock,
         };
         workspace.look_at_marks();
-        workspace.look_at_code();
+        workspace.look_at_files();
         let saved = |path: &str| match path {
-            SCENE_FILE => Some(workspace.document.scene().write()),
+            SCENE_FILE => Some(workspace.document.all().write()),
             path => workspace.folder.read(path).ok(),
         };
         match workspace.safety.left_behind(saved) {
-            Some(rescue) => workspace.view.dialogs.open(Dialog::Rescue(rescue)),
-            // It is in the files already. Once they change, it would look new.
-            None => workspace.safety.clear(),
+            Ok(Some(rescue)) => workspace.view.dialogs.open(Dialog::Rescue(rescue)),
+            // All of the copy is in the files. It goes, because once they change,
+            // it would look like work that was not saved.
+            Ok(None) => workspace.safety.clear(),
+            Err(problem) => {
+                let aside = workspace.safety.set_aside();
+                workspace.complain(format!(
+                    "Unsaved work from last time cannot be read, and is kept in {}. {problem}",
+                    aside.display()
+                ));
+            }
         }
         Ok(workspace)
     }
 
+    /// Whether this is the project that is in `root`, however that is written.
+    pub fn is_in(&self, root: &Path) -> bool {
+        let real = |path: &Path| path.canonicalize().ok();
+        real(root).is_some_and(|root| real(self.folder.root()) == Some(root))
+    }
+
+    /// Lets another workspace open the project, so that a test can do what the next
+    /// session would.
+    #[cfg(test)]
+    pub fn let_go(&mut self) {
+        self._lock = Lock::default();
+    }
+
+    /// Builds the stage anew without what is hidden, and finds out what is locked.
     fn look_at_marks(&mut self) {
         let scene = self.document.scene();
-        self.stage = Stage::without(scene, self.marks.with_contents(Mark::Hidden, scene));
+        let hidden = self.marks.with_contents(Mark::Hidden, scene);
+        self.stage = Stage::without(&self.document.alone(), hidden);
         self.locked = self.marks.with_contents(Mark::Locked, scene);
     }
 
@@ -227,8 +272,10 @@ impl Workspace {
 
     /// Call it every frame. `input` is what the player does now.
     pub fn update(&mut self, elapsed: Duration, input: u64) {
+        self.holds_complaint = false;
         self.update_stage();
         if let Some(program) = self.builder.update() {
+            self.built_code = code_stamp(&self.folder);
             self.run.change_program(program);
         }
         if let Some((platform, result)) = self.exporter.update()
@@ -248,7 +295,8 @@ impl Workspace {
         if self.focus == Focus::Game && self.run.phase() != Phase::Running {
             self.focus = Focus::Panels;
         }
-        // What was selected before the run started, or before it was repeated.
+        // Nothing is watched yet if the object was selected before the run started,
+        // or before it was repeated.
         if self.run.watched().is_none() && !self.selection.is_empty() {
             self.watch_selection();
         }
@@ -263,7 +311,7 @@ impl Workspace {
     }
 
     fn unsaved(&self) -> Unsaved {
-        let scene = (!self.is_scene_saved()).then(|| self.document.scene().write());
+        let scene = (!self.are_scenes_saved()).then(|| self.document.all().write());
         let files = self.code.open.iter().filter(|file| !file.is_saved());
         let code = files.map(|file| (file.name.clone(), file.edit.text().to_owned()));
         Unsaved { scene, code: code.collect() }
@@ -281,17 +329,10 @@ impl Workspace {
     pub fn bring_back(&mut self, unsaved: &Unsaved) -> Result<(), String> {
         if let Some(text) = &unsaved.scene {
             let scene = Scene::parse(text).map_err(|error| format!("The scene: {error}"))?;
-            self.document.replace("Bring back the scene", scene);
+            self.document.replace("Bring back the scenes", scene);
         }
         for (name, text) in &unsaved.code {
-            match self.code.show(&self.folder, name) {
-                Ok(file) => file.edit.replace(0..file.edit.text().len(), text),
-                // The file itself is gone.
-                Err(_) => self
-                    .folder
-                    .write(&format!("src/{name}"), text)
-                    .map_err(|error| format!("{name}: {error}"))?,
-            }
+            self.code.show_unsaved(&self.folder, name, text);
         }
         if unsaved.scene.is_none() {
             self.screen = Screen::Code;
@@ -302,15 +343,18 @@ impl Workspace {
 
     /// Follows what other programs, such as an AI, did to the scene and the runs.
     fn look_at_others(&mut self) {
-        if self.is_scene_saved() {
+        if self.are_scenes_saved() {
             match self.file.take_from_disk(&mut self.document) {
-                Ok(true) => self.say_with_undo("Another program changed the scene"),
+                Ok(true) => {
+                    self.say_with_undo("Another program changed the scenes");
+                    self.look_at_files();
+                }
                 Ok(false) => {}
                 Err(problem) => self.complain(problem),
             }
         }
         let runs = Runs::of(&self.folder).summaries(&self.runs);
-        let newest = runs.first().filter(|run| run.player == Player::Ai);
+        let newest = runs.first().filter(|run| run.player == Player::Ai && run.is_readable);
         if let Some(run) = newest.filter(|run| !self.runs.contains(run)) {
             let what = if run.note.is_empty() { &run.listed.name } else { &run.note };
             self.say(format!("The AI played: {what}"));
@@ -324,7 +368,7 @@ impl Workspace {
         if kept.run.ticks() < SHORTEST_RUN && kept.run.crash.is_none() {
             return;
         }
-        kept.run.code = code_stamp(&self.folder);
+        kept.run.code = self.built_code;
         let runs = Runs::of(&self.folder);
         let result = match kept.name.clone() {
             Some(name) => runs.write(&name, &kept.run).map(|()| name),
@@ -341,6 +385,7 @@ impl Workspace {
     pub fn open_run(&mut self, name: &str) {
         match Runs::of(&self.folder).load(name) {
             Ok(run) => {
+                self.played_level = Scene::parse(&run.scene).ok().and_then(|scene| scene.level);
                 self.run.open(&run);
                 self.screen = Screen::Play;
                 self.focus = Focus::Panels;
@@ -355,16 +400,34 @@ impl Workspace {
 
     /// Follows changes of the document.
     pub fn update_stage(&mut self) {
-        if self.stage_revision == self.document.revision() {
+        let (revision, name) = (self.document.revision(), self.document.name());
+        let has_changed = self.staged.0 != revision;
+        if !has_changed && self.staged.1 == name {
             return;
         }
-        self.stage_revision = self.document.revision();
+        let name = name.to_owned();
+        if self.staged.1 != name {
+            self.selection.clear();
+            self.marks.go_to(&name);
+            self.view.show_another_scene(&self.staged.1, &name);
+        }
+        self.open_scenes.retain(|open| self.document.get(open).is_some());
+        if !self.open_scenes.contains(&name) {
+            self.open_scenes.push(name.clone());
+        }
+        self.staged = (revision, name);
         self.look_at_marks();
         let scene = self.document.scene();
         self.selection.retain(|id| scene.get(*id).is_some());
-        if self.run.phase() != Phase::Stopped {
-            self.run.change_scene(scene.write());
+        if has_changed && self.run.phase() != Phase::Stopped {
+            self.run.change_scene(self.scene_to_play());
         }
+    }
+
+    /// Shows what a step changed that was taken back or done again.
+    pub fn follow_document(&mut self) {
+        self.update_stage();
+        self.files = self.with_unsaved_scenes(self.folder.files());
     }
 
     pub fn say(&mut self, text: impl Into<String>) {
@@ -381,7 +444,15 @@ impl Workspace {
         self.notify(text.into(), false, step);
     }
 
+    /// Keeps an error on the screen until the next frame.
+    pub fn hold_complaint(&mut self) {
+        self.holds_complaint = self.notice.as_ref().is_some_and(|notice| notice.is_error);
+    }
+
     fn notify(&mut self, text: String, is_error: bool, step: Option<String>) {
+        if self.holds_complaint && !is_error {
+            return;
+        }
         self.notice = Some(Notice { text, is_error, step, since: Instant::now() });
     }
 
@@ -394,13 +465,18 @@ impl Workspace {
         match self.focus {
             Focus::Files => {
                 let is_there = |path: &String| self.files.iter().any(|entry| entry.path == *path);
-                self.view.marked_file().filter(is_there).map_or(Subject::Nothing, Subject::File)
+                self.view
+                    .files
+                    .marked
+                    .clone()
+                    .filter(is_there)
+                    .map_or(Subject::Nothing, Subject::File)
             }
             Focus::Component => {
                 let is_there = |component: &String| {
-                    self.first_selected().is_some_and(|object| object.part(component).is_some())
+                    self.first_whole().is_some_and(|object| object.part(component).is_some())
                 };
-                let marked = self.view.marked_component().filter(is_there);
+                let marked = self.view.inspector.marked.clone().filter(is_there);
                 marked.map_or(Subject::Nothing, Subject::Component)
             }
             _ => Subject::Objects,
@@ -413,36 +489,41 @@ impl Workspace {
         self.file.is_saved(&self.document) && self.code.are_saved()
     }
 
-    /// What is wrong with the files of these pictures.
-    pub fn damaged_sheets(&self) -> &Damaged {
+    /// What is wrong with the files of some scenes and pictures.
+    pub fn damaged_files(&self) -> &Damaged {
         self.file.damaged()
     }
 
-    pub fn is_scene_saved(&self) -> bool {
+    /// Whether all scenes and sheets are saved.
+    pub fn are_scenes_saved(&self) -> bool {
         self.file.is_saved(&self.document)
+    }
+
+    pub fn is_scene_saved(&self, name: &str) -> bool {
+        self.file.is_scene_saved(&self.document, name)
     }
 
     /// Returns whether everything is saved now.
     pub fn save(&mut self) -> bool {
         // One file that cannot be saved is no reason to leave out the others.
         let mut conflict = None;
-        let mut problem = None;
+        let mut problems = Vec::new();
         for file in self.code.open.iter_mut().filter(|file| !file.is_saved()) {
             if file.is_changed_elsewhere() {
                 conflict = conflict.or_else(|| Some(Conflict::Code(file.name.clone())));
             } else {
-                problem = problem.or(file.save().err());
+                problems.extend(file.save().err());
             }
         }
-        if !self.is_scene_saved() {
+        if !self.are_scenes_saved() {
             match self.file.save(&self.document) {
                 Ok(()) => {}
                 Err(SaveError::Changed) => conflict = conflict.or(Some(Conflict::Scene)),
-                Err(error) => problem = Some(format!("Cannot save the scene: {error}")),
+                Err(error) => problems.push(format!("Cannot save the scene: {error}")),
             }
         }
-        if let Some(problem) = problem {
-            self.complain(problem);
+        if !problems.is_empty() {
+            self.complain(problems.join(". "));
         } else if conflict.is_none() {
             self.say("Saved");
         }
@@ -459,19 +540,14 @@ impl Workspace {
                 let result = self.file.overwrite(&self.document);
                 result.map_err(|error| format!("Cannot save the scene: {error}"))
             }
-            (Conflict::Scene, Keep::Theirs) => {
-                self.file.take_from_disk(&mut self.document).map(|_| ())
-            }
+            (Conflict::Scene, Keep::Theirs) => self.file.take_theirs(&mut self.document),
             (Conflict::Code(name), keep) => {
                 let Some(file) = self.code.open.iter_mut().find(|file| file.name == name) else {
                     return;
                 };
                 match keep {
                     Keep::Mine => file.overwrite(),
-                    Keep::Theirs => {
-                        file.take_from_disk();
-                        Ok(())
-                    }
+                    Keep::Theirs => file.take_from_disk(),
                 }
             }
         };
@@ -520,8 +596,7 @@ impl Workspace {
         let name = self.name_at_cursor()?;
         let place = |file: &str, text: &str, name: &str| {
             let start = find::definition(text, name)?.start;
-            let line = text[..start].matches('\n').count() as u32 + 1;
-            let column = text[..start].rsplit('\n').next()?.chars().count() as u32 + 1;
+            let (line, column) = line_and_column(text, start);
             Some((file.to_owned(), line, column))
         };
         // A module or a table means the component.
@@ -580,7 +655,8 @@ impl Workspace {
     /// What gives a component to the selected objects.
     pub fn adding(&self, component: &str) -> Vec<Change> {
         let add = |object: &u32| {
-            let found = self.document.scene().get(*object);
+            let found = self.document.scene().get(*object).map(|found| self.document.whole(found));
+            let found = found.as_deref();
             let has = |name| found.is_some_and(|object| object.part(name).is_some());
             let mut fields = Vec::new();
             // A new collider fits the shape that is already there.
@@ -594,7 +670,11 @@ impl Workspace {
             let end = found.map_or(0, |object| object.parts.len());
             let place = if component == "place" { 0 } else { end };
             let part = Part { component: component.to_owned(), fields };
-            let mut changes = vec![Change::AddPart { object: *object, place, part }];
+            // A copy may have it from its scene, without a part of its own.
+            let mut changes = Vec::new();
+            if !has(component) {
+                changes.push(Change::AddPart { object: *object, place, part });
+            }
             // A hinge only holds things that move.
             if component == "hinge" && !has("body") {
                 let part = Part { component: "body".to_owned(), fields: Vec::new() };
@@ -611,20 +691,36 @@ impl Workspace {
     }
 
     pub fn remove_component(&mut self, component: &str) {
-        let remove =
-            |object: &u32| Change::RemovePart { object: *object, component: component.to_owned() };
-        let changes: Vec<Change> = self.selection.iter().map(remove).collect();
+        let scene = self.document.scene();
+        let mut changes = Vec::new();
+        // A copy keeps what its scene has.
+        let mut kept_from = None;
+        for object in self.selection.iter().filter_map(|id| scene.get(*id)) {
+            if self.document.from_scene(object, component) {
+                kept_from = object.from.clone();
+            } else {
+                let component = component.to_owned();
+                changes.push(Change::RemovePart { object: object.id, component });
+            }
+        }
         let shown = names::title(component);
         if self.document.apply(&format!("Remove {shown}"), changes) {
             self.say_with_undo(format!("{shown} removed from {}", self.selection_name()));
+        } else if let Some(from) = kept_from {
+            self.say(format!("{shown} comes from the scene {from}, so the copy keeps it"));
         }
     }
 
     /// A component of the first selected object, as text for the clipboard.
     pub fn copy_component(&self, component: &str) -> Option<String> {
-        let part = self.first_selected()?.part(component)?.clone();
-        let object =
-            SceneObject { id: 1, name: component.to_owned(), parent: None, parts: vec![part] };
+        let part = self.first_whole()?.part(component)?.clone();
+        let object = SceneObject {
+            id: 1,
+            name: component.to_owned(),
+            from: None,
+            parent: None,
+            parts: vec![part],
+        };
         Some(format!(
             "{COPIED_COMPONENT}{}",
             Scene { objects: vec![object], ..Scene::default() }.write()
@@ -653,11 +749,12 @@ impl Workspace {
     }
 
     /// Moves a component of the selected objects before another one, or to the
-    /// end.
+    /// end. Copies stay in the order of their scenes.
     pub fn put_component(&mut self, component: &str, before: Option<&str>) {
         let mut changes = Vec::new();
         for object in &self.selection {
-            let Some(found) = self.document.scene().get(*object) else { continue };
+            let found = self.document.scene().get(*object).filter(|found| found.from.is_none());
+            let Some(found) = found else { continue };
             let Some(part) = found.part(component) else { continue };
             let mut others = found.parts.iter().filter(|part| part.component != component);
             let place = others.position(|part| Some(part.component.as_str()) == before);
@@ -687,7 +784,7 @@ impl Workspace {
         self.apply(&name, changes, gesture);
     }
 
-    fn apply(&mut self, name: &str, changes: Vec<Change>, gesture: Option<u64>) {
+    pub fn apply(&mut self, name: &str, changes: Vec<Change>, gesture: Option<u64>) {
         match gesture {
             Some(gesture) => self.document.apply_during(gesture, name, changes),
             None => self.document.apply(name, changes),
@@ -697,13 +794,14 @@ impl Workspace {
     /// Gives these fields of all selected objects their defaults.
     pub fn use_defaults(&mut self, component: &str, fields: &[String]) {
         let mut changes = Vec::new();
-        for object in &self.selection {
-            changes.extend(fields.iter().map(|field| Change::SetField {
-                object: *object,
-                component: component.to_owned(),
-                field: field.clone(),
-                value: None,
-            }));
+        let scene = self.document.scene();
+        for object in self.selection.iter().filter_map(|id| scene.get(*id)) {
+            // The position of a copy never comes from its scene.
+            let is_kept = |field: &&String| {
+                object.from.is_some() && component == "place" && *field == "position"
+            };
+            let given_up = fields.iter().filter(|field| !is_kept(field));
+            changes.extend(given_up.map(|field| forget(object.id, component, field)));
         }
         self.document.apply("Use the defaults", changes);
     }
@@ -719,6 +817,18 @@ impl Workspace {
     /// The object that all others are compared with.
     pub fn first_selected(&self) -> Option<&SceneObject> {
         self.document.scene().get(*self.selection.first()?)
+    }
+
+    /// Like [`Workspace::first_selected`], with what a copy takes from its scene.
+    pub fn first_whole(&self) -> Option<Cow<'_, SceneObject>> {
+        Some(self.document.whole(self.first_selected()?))
+    }
+
+    /// The selected objects with everything that they have.
+    pub fn selected_whole(&self) -> impl Iterator<Item = Cow<'_, SceneObject>> {
+        let scene = self.document.scene();
+        let selected = self.selection.iter().filter_map(|id| scene.get(*id));
+        selected.map(|object| self.document.whole(object))
     }
 
     /// "Lantern", or "3 objects".
@@ -747,19 +857,21 @@ impl Workspace {
 
     pub fn watch_selection(&mut self) {
         let first = self.selection.first().copied();
-        let objects = self.run.moment().map(|moment| moment.objects.as_slice()).unwrap_or_default();
-        let running = objects.iter().find(|object| first.is_some() && object.scene_id == first);
+        let running = self.run.moment().and_then(|moment| {
+            let is_it = |object: &&ObjectInfo| self.origin(moment, object) == first;
+            moment.objects.iter().find(|object| first.is_some() && is_it(object))
+        });
         let running = running.map(|object| object.id);
         self.run.watch(running);
     }
 
     /// Selects an object of the running game, which may not be in the scene.
     pub fn select_running(&mut self, id: Option<u64>) {
-        let objects = self.run.moment().map(|moment| moment.objects.as_slice()).unwrap_or_default();
-        let found = objects.iter().find(|object| Some(object.id) == id);
-        let scene_id = found.and_then(|object| object.scene_id);
-        let is_known = |id: &u32| self.document.scene().get(*id).is_some();
-        self.selection = scene_id.filter(is_known).into_iter().collect();
+        let origin = self.run.moment().and_then(|moment| {
+            let found = moment.objects.iter().find(|object| Some(object.id) == id)?;
+            self.origin(moment, found)
+        });
+        self.selection = origin.into_iter().collect();
         self.run.watch(id);
     }
 
@@ -791,6 +903,7 @@ impl Workspace {
         let object = SceneObject {
             id: self.document.new_id(),
             name: self.document.free_name(name),
+            from: None,
             parent,
             parts: std::iter::once(place).chain(parts).collect(),
         };
@@ -812,6 +925,10 @@ impl Workspace {
     /// Adds copied objects, and selects them. Returns whether the text was one.
     /// `at` is where their middle goes, if not where they were copied.
     pub fn paste(&mut self, text: &str, at: Option<[f32; 2]>) -> bool {
+        if let Some(reason) = self.document.cycle_in(text) {
+            self.complain(reason);
+            return true;
+        }
         let gesture = self.new_gesture();
         if !self.add_copies(text, "Paste", Some(gesture)) {
             return false;
@@ -824,11 +941,12 @@ impl Workspace {
             let values = || centers.iter().map(|center| center[axis]);
             (values().fold(f32::MAX, f32::min) + values().fold(f32::MIN, f32::max)) / 2.0
         });
-        let place = |(id, center): (&u32, &[f32; 2])| {
-            let goal = [0, 1].map(|axis| center[axis] + at[axis] - middle[axis]);
+        let place = |id: &u32| {
+            let position = self.stage.position(*id);
+            let goal = [0, 1].map(|axis| position[axis] + at[axis] - middle[axis]);
             self.stage.move_to(&self.document, *id, goal)
         };
-        let changes: Vec<Change> = moved.iter().zip(&centers).map(place).collect();
+        let changes: Vec<Change> = moved.iter().map(place).collect();
         self.document.apply_during(gesture, "Paste", changes);
         true
     }
@@ -847,25 +965,28 @@ impl Workspace {
         self.selection = new;
         true
     }
+}
 
-    /// Reads what was typed into a field. Returns nothing if it does not fit.
-    pub fn check(&self, kind: &FieldKind, text: &str) -> Option<String> {
-        use lindworm_world::{Angle, Color, Fx, Vec2};
-        match kind {
-            FieldKind::Number => stage::check::<Fx>(text),
-            FieldKind::Whole => stage::check::<i64>(text),
-            FieldKind::Vector => stage::check::<Vec2>(text),
-            FieldKind::Angle => stage::check::<Angle>(text),
-            FieldKind::Color => stage::check::<Color>(text),
-            FieldKind::Switch => stage::check::<bool>(text),
-            _ => Some(text.to_owned()),
-        }
+/// Reads what was typed into a field. Returns nothing if it does not fit.
+pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
+    use lindworm_world::{Angle, Color, Fx, Vec2};
+    match kind {
+        FieldKind::Number => stage::check::<Fx>(text),
+        FieldKind::Whole => stage::check::<i64>(text),
+        FieldKind::Vector => stage::check::<Vec2>(text),
+        FieldKind::Angle => stage::check::<Angle>(text),
+        FieldKind::Color => stage::check::<Color>(text),
+        FieldKind::Switch => stage::check::<bool>(text),
+        _ => Some(text.to_owned()),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
+    use crate::trial::Bench;
 
     /// The components of an object, in their order.
     fn components(workspace: &Workspace, id: u32) -> Vec<String> {
@@ -875,17 +996,16 @@ mod tests {
 
     #[test]
     fn components_can_be_put_in_order_and_copied() {
-        let root = std::env::temp_dir().join(format!("lindworm-order-{}", std::process::id()));
-        Folder::create(&root, "Order").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut bench = Bench::empty("order", "Order");
+        let workspace = &mut bench.workspace;
         let first = workspace.add_object("First", None, [0.0; 2], Vec::new());
         for component in ["shape", "collider", "body"] {
             workspace.add_component(component);
         }
         workspace.put_component("body", Some("shape"));
-        assert_eq!(components(&workspace, first), ["place", "body", "shape", "collider"]);
+        assert_eq!(components(workspace, first), ["place", "body", "shape", "collider"]);
         workspace.put_component("body", None);
-        assert_eq!(components(&workspace, first), ["place", "shape", "collider", "body"]);
+        assert_eq!(components(workspace, first), ["place", "shape", "collider", "body"]);
         let before = workspace.document.revision();
         workspace.put_component("shape", Some("collider"));
         assert_eq!(workspace.document.revision(), before, "it is there already");
@@ -904,23 +1024,106 @@ mod tests {
             let object = workspace.document.scene().get(id).unwrap();
             assert_eq!(object.part("shape").unwrap().field("corner"), Some("0.25"));
         }
-        assert_eq!(components(&workspace, first), ["place", "shape", "collider", "body"]);
+        assert_eq!(components(workspace, first), ["place", "shape", "collider", "body"]);
 
         workspace.selection = vec![second];
         workspace.remove_component("place");
         workspace.add_component("place");
-        assert_eq!(components(&workspace, second), ["place", "shape"], "a place goes first");
+        assert_eq!(components(workspace, second), ["place", "shape"], "a place goes first");
         workspace.undo();
         workspace.undo();
-        assert_eq!(components(&workspace, second), ["place", "shape"]);
-        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(components(workspace, second), ["place", "shape"]);
+    }
+
+    /// What a copy takes from its scene stays, and its position is never given up.
+    #[test]
+    fn a_copy_keeps_the_components_of_its_scene() {
+        let mut bench = Bench::empty("copy", "Copy");
+        let workspace = &mut bench.workspace;
+        workspace.new_scene("lamp", "scenes").unwrap();
+        workspace.add_object("Unused", None, [0.0; 2], Vec::new());
+        workspace.delete_selected();
+        let top = workspace.document.scene().objects[0].id;
+        workspace.selection = vec![top];
+        workspace.add_component("shape");
+        workspace.show_scene("main");
+        workspace.place_copy("lamp", None, [2.0, 1.0]);
+        let copy = workspace.selection[0];
+
+        let before = workspace.document.revision();
+        workspace.add_component("shape");
+        workspace.remove_component("shape");
+        assert_eq!(workspace.document.revision(), before);
+        assert!(workspace.notice.as_ref().unwrap().text.contains("comes from the scene lamp"));
+        assert_eq!(components(workspace, copy), ["place"]);
+
+        workspace.set_fields("shape", "size", vec![(copy, "2 2".to_owned())], None);
+        workspace.set_fields("place", "angle", vec![(copy, "90".to_owned())], None);
+        assert_eq!(components(workspace, copy), ["place", "shape"]);
+        workspace.use_defaults("shape", &["size".to_owned()]);
+        workspace.use_defaults("place", &["position".to_owned(), "angle".to_owned()]);
+        assert_eq!(components(workspace, copy), ["place"]);
+        let place = workspace.document.scene().get(copy).unwrap().part("place").unwrap();
+        assert_eq!(place.fields, [("position".to_owned(), "2 1".to_owned())]);
+
+        // What it has in addition can go again.
+        workspace.add_component("body");
+        workspace.remove_component("body");
+        assert_eq!(components(workspace, copy), ["place"]);
+    }
+
+    #[test]
+    fn taking_the_other_version_tells_why_it_cannot() {
+        let mut bench = Bench::empty("other", "Other");
+        let workspace = &mut bench.workspace;
+        fs::write(bench.root.join(SCENE_FILE), "<<<<<<< HEAD\n").unwrap();
+        workspace.look_at_others();
+        workspace.add_object("Box", None, [0.0; 2], Vec::new());
+        assert!(!workspace.save());
+        let asked = workspace.view.dialogs.take();
+        assert!(matches!(asked, Some(Dialog::Conflict(Conflict::Scene))));
+        workspace.notice = None;
+        workspace.resolve(Conflict::Scene, Keep::Theirs);
+        assert!(workspace.view.dialogs.take().is_none(), "not the same question again");
+        let notice = workspace.notice.as_ref().unwrap();
+        assert!(notice.is_error && notice.text.contains("main.scene, line 1"), "{}", notice.text);
+    }
+
+    #[test]
+    fn every_problem_of_saving_is_told_and_stays() {
+        let mut bench = Bench::empty("unsaved", "Unsaved");
+        let workspace = &mut bench.workspace;
+        workspace.new_component("Weight", "src").unwrap();
+        assert!(workspace.save());
+        workspace.code.current().unwrap().edit.insert("//\n");
+        workspace.add_object("Box", None, [0.0; 2], Vec::new());
+        let in_the_way = ["src/.weight.rs.new", "scenes/.main.scene.new"];
+        for path in in_the_way {
+            fs::create_dir(bench.root.join(path)).unwrap();
+        }
+        assert!(!workspace.save());
+        let text = workspace.notice.as_ref().unwrap().text.clone();
+        assert!(text.contains("weight.rs: ") && text.contains("Cannot save the scene"), "{text}");
+        fs::remove_dir(bench.root.join(in_the_way[0])).unwrap();
+        assert!(!workspace.save());
+
+        // A change to files cannot keep the scene saved, and says so to the end.
+        fs::remove_dir(bench.root.join(in_the_way[1])).unwrap();
+        assert!(workspace.save());
+        fs::create_dir(bench.root.join(in_the_way[1])).unwrap();
+        workspace.new_component("Sway", "src").unwrap();
+        workspace.say("Sway added");
+        let notice = workspace.notice.as_ref().unwrap();
+        assert!(notice.is_error && notice.text.starts_with("Cannot save the scene"));
+        workspace.update(Duration::ZERO, 0);
+        workspace.say("Sway added");
+        assert_eq!(workspace.notice.as_ref().unwrap().text, "Sway added");
     }
 
     #[test]
     fn a_hinge_that_hangs_on_itself_is_found_and_repaired() {
-        let root = std::env::temp_dir().join(format!("lindworm-loose-{}", std::process::id()));
-        Folder::create(&root, "Loose").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut bench = Bench::empty("loose", "Loose");
+        let workspace = &mut bench.workspace;
         let door = workspace.add_object("Door", None, [0.0; 2], Vec::new());
         let wall = workspace.add_object("Wall", None, [0.0; 2], Vec::new());
         workspace.selection = vec![door];
@@ -936,6 +1139,5 @@ mod tests {
         assert!(workspace.findings().is_empty());
         workspace.undo();
         assert_eq!(workspace.findings().len(), 1);
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

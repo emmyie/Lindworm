@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use lindworm_ui::{Button, Icon, Id, Key, ROW, Rect, Style, Ui};
 
+use super::bottom::show_empty;
 use crate::code::CodeFile;
 use crate::code::find::find;
 use crate::workspace::{Focus, Workspace};
@@ -10,7 +11,7 @@ use crate::workspace::{Focus, Workspace};
 const WIDTH: f32 = 430.0;
 const ROW_HEIGHT: f32 = 28.0;
 const SEARCH_AGAIN_EVERY: Duration = Duration::from_secs(1);
-/// More than anybody reads.
+/// More than anybody reads. The list says so if there are more.
 const MOST_HITS: usize = 500;
 
 /// The box at the top of the code.
@@ -70,7 +71,11 @@ pub fn open(workspace: &mut Workspace, ui: &mut Ui, which: FindBox) {
     let selected = selected(workspace);
     let state = &mut workspace.view.find;
     state.shown = Some(which);
-    state.text = selected.unwrap_or(std::mem::take(&mut state.text));
+    if which != FindBox::GoToLine
+        && let Some(selected) = selected
+    {
+        state.text = selected;
+    }
     state.line.clear();
     match which {
         FindBox::GoToLine => ui.type_in(line_field(), ""),
@@ -115,8 +120,8 @@ fn go_on(file: &mut CodeFile, matches: &[Range<usize>], forward: bool) {
 /// Shows the box over the code.
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, code: Rect, matches: &[Range<usize>]) {
     let Some(which) = workspace.view.find.shown else { return };
-    let mut state = std::mem::take(&mut workspace.view.find);
     let Some(file) = workspace.code.current() else { return };
+    let mut state = std::mem::take(&mut workspace.view.find);
     let rows = if which == FindBox::Replace { 2.0 } else { 1.0 };
     let width = if which == FindBox::GoToLine { 230.0 } else { WIDTH.min(code.width - 24.0) };
     let height = rows * (ROW_HEIGHT + 5.0) + 7.0;
@@ -182,12 +187,7 @@ fn show_find(
             goes = Some(forward);
         }
     }
-    let exactly = row.cut_right(32.0).middle(28.0, 24.0);
-    ui.tip(exactly, "Tell large from small letters");
-    let look = if state.exactly { Button::On } else { Button::Plain };
-    if ui.button(exactly, look, None, "Aa") {
-        state.exactly = !state.exactly;
-    }
+    show_exactly(ui, row.cut_right(32.0).middle(28.0, 24.0), state);
     let selection = file.edit.selection();
     let current = matches.iter().position(|range| *range == selection);
     let count = match (state.text.is_empty(), matches.len(), current) {
@@ -213,6 +213,15 @@ fn show_find(
     if let Some(forward) = goes {
         go_on(file, matches, forward);
     }
+}
+
+/// The switch for telling large from small letters. Returns whether it was used.
+fn show_exactly(ui: &mut Ui, rect: Rect, state: &mut FindState) -> bool {
+    ui.tip(rect, "Tell large from small letters");
+    let look = if state.exactly { Button::On } else { Button::Plain };
+    let is_clicked = ui.button(rect, look, None, "Aa");
+    state.exactly ^= is_clicked;
+    is_clicked
 }
 
 fn show_replace(
@@ -253,6 +262,10 @@ fn show_replace(
 pub fn show_everywhere(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
     let mut state = std::mem::take(&mut workspace.view.find);
     let mut field = header.inset(8.0, 0.0);
+    if show_exactly(ui, field.cut_right(32.0).middle(28.0, 24.0), &mut state) {
+        state.searched = None;
+    }
+    field.cut_right(4.0);
     let width = field.width.min(320.0);
     let field = field.cut_right(width).middle(width, 26.0);
     if ui.live_field(everywhere_field(), field, &mut state.everywhere, "Find in all code") {
@@ -270,6 +283,10 @@ pub fn show_everywhere(workspace: &mut Workspace, ui: &mut Ui, header: Rect, are
 fn search(workspace: &Workspace, wanted: &str, exactly: bool) -> Vec<Hit> {
     let mut hits = Vec::new();
     for file in &workspace.code_files {
+        // One more than is shown, to know that there are more.
+        if hits.len() > MOST_HITS {
+            break;
+        }
         let text = workspace.code_text(file);
         for (number, line) in text.split('\n').enumerate() {
             for range in find(line, wanted, exactly) {
@@ -282,7 +299,7 @@ fn search(workspace: &Workspace, wanted: &str, exactly: bool) -> Vec<Hit> {
             }
         }
     }
-    hits.truncate(MOST_HITS);
+    hits.truncate(MOST_HITS + 1);
     hits
 }
 
@@ -293,15 +310,13 @@ fn show_hits(workspace: &mut Workspace, ui: &mut Ui, area: Rect, state: &FindSta
         } else {
             "It is in none of your files."
         };
-        let row = Rect { height: 34.0, ..area }.inset(16.0, 0.0);
-        ui.text(row, text, Style::Body, ui.theme.faint);
-        return;
+        return show_empty(ui, area, text);
     }
     ui.scroll(Id::new("hits"), area, |ui, content| {
         let mut rest = Rect { height: f32::MAX, ..content };
         rest.cut_top(5.0);
         let mut file = "";
-        for hit in &state.hits {
+        for hit in state.hits.iter().take(MOST_HITS) {
             if hit.file != file {
                 file = &hit.file;
                 let mut row = rest.cut_top(ROW).inset(12.0, 0.0);
@@ -319,7 +334,7 @@ fn show_hits(workspace: &mut Workspace, ui: &mut Ui, area: Rect, state: &FindSta
             inside.cut_left(14.0);
             let skipped = hit.text.len() - hit.text.trim_start().len();
             let shown = &hit.text[skipped..];
-            let before = &hit.text[skipped..hit.range.start.max(skipped)];
+            let before = &hit.text[skipped..hit.range.start];
             let left = inside.left + ui.text_width(before, Style::SmallCode);
             let found = &hit.text[hit.range.clone()];
             let width = ui.text_width(found, Style::SmallCode);
@@ -336,6 +351,11 @@ fn show_hits(workspace: &mut Workspace, ui: &mut Ui, area: Rect, state: &FindSta
                     file.edit.select(start..start + hit.range.len());
                 }
             }
+        }
+        if state.hits.len() > MOST_HITS {
+            let row = rest.cut_top(ROW).inset(12.0, 0.0);
+            let text = format!("Only the first {MOST_HITS} are listed. There are more.");
+            ui.text(row, &text, Style::Body, ui.theme.faint);
         }
         rest.top - content.top + 6.0
     });

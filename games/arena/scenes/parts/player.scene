@@ -1,0 +1,17 @@
+lindworm-scene 1
+
+object 00000001 Player
+  place
+  sprite
+    order 3
+    picture player.png
+    size 1.5 1.5
+  animation
+    frames stand
+  collider
+    form Round
+    friction 0
+  body
+    gravity 0
+    upright true
+  player

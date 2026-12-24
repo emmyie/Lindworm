@@ -8,6 +8,9 @@ use std::time::Duration;
 use crate::framing::{self, Piece, Splitter};
 use crate::{FromGame, ToGame};
 
+/// The version of the engine that this program was built with.
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Tells the game that the editor started it.
 pub(crate) const MARK_OF_THE_EDITOR: &str = "LINDWORM_EDITOR";
 
@@ -49,13 +52,9 @@ impl GameProcess {
     pub fn start(program: &Path, folder: &Path) -> io::Result<GameProcess> {
         let mut command = Command::new(program);
         hide_console(&mut command);
-        let mut child = command
-            .current_dir(folder)
-            .env(MARK_OF_THE_EDITOR, "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        command.current_dir(folder).env(MARK_OF_THE_EDITOR, "1");
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = start_new(&mut command)?;
         let missing = || io::Error::other("the game has no connection to the editor");
         let mut input = child.stdin.take().ok_or_else(missing)?;
         let output = child.stdout.take().ok_or_else(missing)?;
@@ -72,9 +71,12 @@ impl GameProcess {
         });
         let (sender, received) = mpsc::channel();
         let error_sender = sender.clone();
-        thread::spawn(move || read(errors, &error_sender));
+        let errors = thread::spawn(move || read(errors, &error_sender));
         thread::spawn(move || {
             read(output, &sender);
+            // A game often says why it ends on the error stream, which must be in first.
+            // The thread does not panic.
+            let _ = errors.join();
             // The editor may be gone already.
             let _ = sender.send(Received::Ended);
         });
@@ -97,6 +99,21 @@ impl GameProcess {
     }
 }
 
+/// Starts a program that may have been written just now. Linux refuses to start a
+/// file that is still open for writing somewhere. If another program was started
+/// while this one was written, it has that file open too, for a moment.
+fn start_new(command: &mut Command) -> io::Result<Child> {
+    for _ in 0..100 {
+        match command.spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            started => return started,
+        }
+    }
+    command.spawn()
+}
+
 impl Drop for GameProcess {
     fn drop(&mut self) {
         // It may have ended by itself.
@@ -117,6 +134,11 @@ fn read(mut from: impl Read, to: &Sender<Received>) {
                     continue;
                 }
                 Piece::Text(_) if is_past => continue,
+                // Messages of another version can be read as something else than what
+                // was meant, so the first one says which version it is.
+                Piece::Message(FromGame::Ready { engine, .. }) if engine != VERSION => {
+                    Received::OtherVersion
+                }
                 Piece::Message(message) => Received::Message(message),
                 Piece::Text(text) => Received::Output(text),
                 Piece::Unreadable => Received::OtherVersion,
@@ -125,5 +147,46 @@ fn read(mut from: impl Read, to: &Sender<Received>) {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_of_another_version_is_noticed() {
+        let ready = |engine: &str| {
+            let engine = engine.to_owned();
+            let ready = FromGame::Ready { engine, components: Vec::new(), bots: Vec::new() };
+            let mut bytes = Vec::new();
+            framing::write(&mut bytes, &ready).expect("memory takes all");
+            let (sender, received) = mpsc::channel();
+            read(bytes.as_slice(), &sender);
+            received.try_recv().expect("something came")
+        };
+        assert!(matches!(ready(VERSION), Received::Message(FromGame::Ready { .. })));
+        assert!(matches!(ready("0.0.1"), Received::OtherVersion));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_was_just_written_starts() {
+        use std::fs::{self, File, Permissions};
+        use std::os::unix::fs::PermissionsExt;
+
+        let name = format!("lindworm-busy-{}", std::process::id());
+        let program = std::env::temp_dir().join(name);
+        fs::write(&program, "#!/bin/sh\nexit 7\n").unwrap();
+        fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+        let still_open = File::options().write(true).open(&program).unwrap();
+        let other = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            drop(still_open);
+        });
+        let mut child = start_new(&mut Command::new(&program)).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(7));
+        other.join().unwrap();
+        fs::remove_file(program).unwrap();
     }
 }

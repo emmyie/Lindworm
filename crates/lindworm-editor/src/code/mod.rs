@@ -6,5 +6,5 @@ mod highlight;
 pub mod mentions;
 pub mod uses;
 
-pub use files::{CodeFile, CodeFiles};
+pub use files::{CodeFile, OpenCode, line_and_column};
 pub use highlight::TokenKind;

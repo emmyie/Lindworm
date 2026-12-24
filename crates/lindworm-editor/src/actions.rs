@@ -1,5 +1,5 @@
-//! Everything the user can do, in one list. Menus, shortcuts and the search all
-//! come from it.
+//! Every command of the editor, in one list. Menus, shortcuts and the search all
+//! come from it. Dragging and typing in fields change the project without one.
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +27,7 @@ pub enum Action {
     Export,
     ShowFolder,
     AddPictures,
+    NewScene,
     CloseProject,
     Quit,
     Undo,
@@ -49,6 +50,8 @@ pub enum Action {
     Lock,
     SelectBelow,
     AddComponent,
+    MakeScene,
+    Unlink,
     NewComponent,
     ToolSelect,
     ToolBox,
@@ -75,6 +78,7 @@ pub enum Action {
     OpenCodeElsewhere,
     NewTheme,
     PlayOrStop,
+    PlayScene,
     FreezeOrPlayOn,
     WatchAgain,
     SlowMotion,
@@ -148,6 +152,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::OpenProject, "Open project", Some(Icon::FolderOpen), Menu::Project, Command('o')),
         info(Action::Save, "Save", Some(Icon::Save), Menu::Project, Command('s')),
         info(Action::Export, "Export", Some(Icon::Export), Menu::Project, Command('e')),
+        info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
         info(Action::AddPictures, "Add pictures", Some(Icon::Image), Menu::Project, NO_KEY),
         info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
         info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
@@ -174,6 +179,8 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, Command('l')),
         info(Action::SelectBelow, "Select what is below", Some(Icon::Below), Menu::None, NO_KEY),
         info(Action::AddComponent, "Add component", Some(Icon::Shapes), Menu::Object, CommandShift('a')),
+        info(Action::MakeScene, "Make a scene from this", Some(Icon::Layers), Menu::Object, NO_KEY),
+        info(Action::Unlink, "Unlink from its scene", None, Menu::Object, NO_KEY),
 
         info(Action::NewComponent, "New component in Rust", Some(Icon::Braces), Menu::Code, NO_KEY),
         info(Action::Find, "Find", Some(Icon::Search), Menu::Code, Command('f')),
@@ -199,6 +206,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::NewTheme, "Make your own theme", Some(Icon::Palette), Menu::View, NO_KEY),
 
         info(Action::PlayOrStop, "Play or stop", Some(Icon::Play), Menu::Game, Key(KeyCode::F5, "F5")),
+        info(Action::PlayScene, "Play this scene", Some(Icon::Play), Menu::Game, Key(KeyCode::F7, "F7")),
         info(Action::FreezeOrPlayOn, "Freeze or play on", Some(Icon::Pause), Menu::Game, Key(KeyCode::F6, "F6")),
         info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, Key(KeyCode::Space, "Space")),
         info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, Letter('m')),
@@ -267,7 +275,9 @@ impl Shortcut {
     /// Whether it means something else while the user types.
     fn is_for_text(self) -> bool {
         match self {
-            Shortcut::Command(letter) | Shortcut::CommandShift(letter) => "zxcvad".contains(letter),
+            Shortcut::Command(letter) => "zxcvad".contains(letter),
+            // With Shift, only undoing has a counterpart: doing it again.
+            Shortcut::CommandShift(letter) => letter == 'z',
             Shortcut::Letter(_) | Shortcut::Repeated(..) => true,
             Shortcut::Key(code, _) => {
                 use KeyCode::{Delete, End, Escape, Home, Space};
@@ -295,7 +305,6 @@ pub fn pressed(workspace: &Workspace, ui: &Ui, controls: &Controls) -> Option<Ac
     found.or(redoes.then_some(Action::Redo))
 }
 
-/// Whether it can be done right now.
 pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
     let has_selection = !workspace.selection.is_empty();
     let phase = workspace.run.phase();
@@ -313,6 +322,10 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         Action::Cut | Action::Copy | Action::Duplicate | Action::Delete | Action::Rename => {
             match workspace.subject() {
                 Subject::Nothing => false,
+                // Folders cannot be copied.
+                Subject::File(path) if action == Action::Duplicate => {
+                    !workspace.folder.path(&path).is_dir()
+                }
                 Subject::File(_) => !matches!(action, Action::Cut | Action::Copy),
                 _ if action == Action::Rename => workspace.selection.len() == 1,
                 _ => has_selection,
@@ -320,12 +333,19 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         }
         Action::AddComponent | Action::Hide | Action::Lock => has_selection,
         Action::SelectBelow => view::object_below(workspace).is_some(),
-        Action::AddInside => workspace.selection.len() == 1,
+        Action::AddInside | Action::MakeScene => workspace.selection.len() == 1,
+        Action::Unlink => {
+            workspace.selection.len() == 1
+                && workspace.first_selected().is_some_and(|object| object.from.is_some())
+        }
         Action::PlayOrStop => workspace.run.is_ready() || phase != Phase::Stopped,
+        Action::PlayScene => workspace.run.is_ready() && workspace.single_scene().is_some(),
         Action::FreezeOrPlayOn => match phase {
             Phase::Stopped => false,
             Phase::Running => true,
-            Phase::Frozen => workspace.run.crash().is_none() || tick < end,
+            Phase::Frozen => {
+                workspace.run.is_ready() && (workspace.run.crash().is_none() || tick < end)
+            }
         },
         Action::WatchAgain => phase == Phase::Frozen && end > 0,
         Action::SlowMotion => phase != Phase::Stopped,
@@ -348,7 +368,8 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
     }
 }
 
-/// The same for what means something else while code is written.
+/// For the actions that work on the text while code is written. `None` for all
+/// others.
 fn is_possible_in_code(edit: &TextEdit, action: Action) -> Option<bool> {
     match action {
         Action::Undo => Some(edit.can_undo()),
@@ -360,7 +381,7 @@ fn is_possible_in_code(edit: &TextEdit, action: Action) -> Option<bool> {
     }
 }
 
-/// Does it with the code. Returns whether it means something there.
+/// Does it with the code. Returns false if the action is not about text.
 fn perform_in_code(ui: &mut Ui, file: &mut CodeFile, action: Action) -> bool {
     let edit = &mut file.edit;
     match action {
@@ -502,8 +523,9 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             if let Some(part) = Workspace::copied_component(&text) {
                 if workspace.selection.is_empty() {
                     workspace.say("Select the object that gets the component first.");
+                } else {
+                    workspace.paste_component(&part);
                 }
-                workspace.paste_component(&part);
             } else if !workspace.paste(&text, workspace.view.place_for_new()) {
                 workspace.say("There is nothing copied that fits here.");
             }
@@ -523,8 +545,8 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             Subject::Objects => workspace.delete_selected(),
             Subject::Component(component) => workspace.remove_component(&component),
             Subject::File(path) => match workspace.deletion(&path) {
-                Some(deletion) => workspace.view.dialogs.open(Dialog::Deleting(deletion)),
-                None => workspace.complain(keep_as_it_is(&path)),
+                Ok(deletion) => workspace.view.dialogs.open(Dialog::Deleting(deletion)),
+                Err(problem) => workspace.complain(problem),
             },
         },
         Action::SelectAll => {
@@ -544,7 +566,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
                 workspace.complain(keep_as_it_is(&path));
             }
             Subject::File(path) => workspace.view.files.renaming = Some(path),
-            _ => workspace.view.start_renaming(workspace.selection[0]),
+            _ => workspace.view.renaming = Some(workspace.selection[0]),
         },
         Action::Hide => workspace.toggle_mark(Mark::Hidden, &workspace.selection.clone()),
         Action::Lock => workspace.toggle_mark(Mark::Locked, &workspace.selection.clone()),
@@ -556,10 +578,19 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             workspace.view.inspector.shows_start = workspace.run.phase() != Phase::Stopped;
             workspace.view.inspector.wants_picker = true;
         }
+        Action::NewScene => {
+            let new = NewFile::new(NewKind::Scene, view::folder_for_new(workspace));
+            workspace.view.dialogs.open(Dialog::NewFile(new));
+        }
         Action::NewComponent => {
             let new = NewFile::new(NewKind::Component, "src".to_owned());
             workspace.view.dialogs.open(Dialog::NewFile(new));
         }
+        Action::MakeScene => {
+            let made = workspace.make_scene_from_selection();
+            workspace.check_done(made);
+        }
+        Action::Unlink => workspace.unlink_selected(),
         Action::AddEmpty => add(workspace, "Object", Vec::new()),
         Action::AddInside => {
             let parent = workspace.selection[0];
@@ -581,6 +612,9 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
                 if let Some(file) = first {
                     workspace.show_code(&file, None);
                 }
+            } else {
+                // What is typed next goes into the open file.
+                workspace.focus = Focus::Code;
             }
         }
         Action::ShowPlay => show(workspace, Screen::Play),
@@ -592,11 +626,15 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::ZoomToAll => workspace.view.zoom_to = Some(Vec::new()),
         Action::PlayOrStop => {
             if workspace.run.phase() == Phase::Stopped {
-                play(workspace);
+                play(workspace, None);
             } else {
                 workspace.run.stop();
                 show(workspace, Screen::Scene);
             }
+        }
+        Action::PlayScene => {
+            let scene = workspace.single_scene().map(str::to_owned);
+            play(workspace, scene);
         }
         Action::FreezeOrPlayOn => {
             if workspace.run.phase() == Phase::Running || workspace.run.is_watching() {
@@ -640,8 +678,10 @@ fn show(workspace: &mut Workspace, screen: Screen) {
     workspace.focus = Focus::Panels;
 }
 
-fn play(workspace: &mut Workspace) {
-    let scene = workspace.document.scene().write();
+/// Starts the game, or one scene of it as the level.
+fn play(workspace: &mut Workspace, level: Option<String>) {
+    workspace.played_level = level;
+    let scene = workspace.scene_to_play();
     workspace.run.play(lindworm_player::new_seed(), scene);
     if workspace.screen == Screen::Scene {
         workspace.screen = Screen::Play;
@@ -674,12 +714,18 @@ pub fn open_elsewhere(workspace: &mut Workspace, path: &Path) {
 pub fn open_with_system(path: &Path) -> Result<(), String> {
     let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
     let started = std::process::Command::new(program).arg(path).spawn();
-    started.map(drop).map_err(|error| format!("Cannot open {}: {error}", path.display()))
+    let mut child = started.map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+    // A program that has ended stays in the list of processes until it is waited for.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use lindworm_ui::Theme;
+
     use super::*;
+    use crate::project::{Builder, Folder};
 
     #[test]
     fn every_shortcut_does_one_thing() {
@@ -690,6 +736,33 @@ mod tests {
             });
             assert!(twin.is_none(), "{} and {}", info.name, twin.map_or("", |twin| twin.name));
         }
+    }
+
+    /// While code is written, Ctrl with these letters belongs to the text. With
+    /// Shift as well, most of them do not.
+    #[test]
+    fn a_shortcut_with_shift_works_in_the_code() {
+        assert!(Shortcut::Command('a').is_for_text());
+        assert!(!ActionInfo::of(Action::AddComponent).shortcut.is_for_text());
+        assert!(ActionInfo::of(Action::Redo).shortcut.is_for_text());
+    }
+
+    #[test]
+    fn code_that_is_shown_takes_the_keyboard_and_a_folder_is_not_copied() {
+        let root = std::env::temp_dir().join(format!("lindworm-actions-{}", std::process::id()));
+        Folder::create(&root, "Actions").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut ui = Ui::new(Theme::default());
+        workspace.show_code("main.rs", None);
+        perform(&mut workspace, &mut ui, Action::ShowScene);
+        perform(&mut workspace, &mut ui, Action::ShowCode);
+        assert!(workspace.focus == Focus::Code);
+
+        view::reveal(&mut workspace, "src");
+        assert!(!is_possible(&workspace, Action::Duplicate));
+        view::reveal(&mut workspace, "src/main.rs");
+        assert!(is_possible(&workspace, Action::Duplicate));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

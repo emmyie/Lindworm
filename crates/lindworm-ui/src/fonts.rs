@@ -238,5 +238,13 @@ mod tests {
             assert!(fonts.icon(Icon::Worm, size).is_some());
         }
         assert_eq!(fonts.atlas.size(), LARGEST_ATLAS_SIZE);
+
+        // The place of the first one was given up, so it has to be drawn again.
+        let spot = fonts.icon(Icon::Worm, 16).unwrap();
+        let width = fonts.atlas.size();
+        let (first, pixels) = fonts.atlas.take_changes().unwrap();
+        let rows = pixels.chunks(width as usize).skip((spot.top - first) as usize);
+        let shown = rows.take(16).flat_map(|row| &row[spot.left as usize..][..16]);
+        assert!(shown.eq(&draw_icon(Icon::Worm, 16)));
     }
 }

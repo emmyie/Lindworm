@@ -4,14 +4,22 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
-use crate::Sheet;
+use lindworm_sim::{StateHash, StateHasher};
+
+use crate::{FieldValue, Kind, Objects, Sheet};
 
 const HEADER: &str = "lindworm-scene 1";
+/// The scene that every game starts with.
+pub const MAIN: &str = "main";
 
 /// What a world starts from.
 ///
 /// The editor saves the objects as a scene. The pictures are for all scenes of a
 /// game, so it keeps each of them in a file of its own. See [`Sheet`].
+///
+/// A scene can have copies of others inside: a gate that is placed four times, or
+/// a level with a player. Such an object says where it comes from, and holds only the
+/// values that are its own.
 ///
 /// Fields are kept as text. A scene can therefore be read, changed and saved
 /// even if the game's components are missing or have changed.
@@ -40,6 +48,40 @@ pub struct Scene {
     pub sheets: Vec<Sheet>,
     /// Objects that are inside of others can come before or after them.
     pub objects: Vec<SceneObject>,
+    /// The other scenes of the game with their names, which only the main scene
+    /// has. They have no pictures and scenes of their own.
+    pub others: Vec<(String, Scene)>,
+    /// The level that is open when the game starts, to try a single one.
+    pub level: Option<String>,
+}
+
+/// The name of a file in the folder `scenes` of the project, without its ending,
+/// such as `cave` or `levels/cave`.
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+pub struct SceneFile(pub String);
+
+impl From<&str> for SceneFile {
+    fn from(name: &str) -> SceneFile {
+        SceneFile(name.to_owned())
+    }
+}
+
+impl StateHash for SceneFile {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        self.0.hash_into(hasher);
+    }
+}
+
+impl FieldValue for SceneFile {
+    const KIND: Kind = Kind::Scene;
+
+    fn to_text(&self, _: &Objects) -> String {
+        self.0.clone()
+    }
+
+    fn from_text(text: &str, _: &Objects) -> Option<SceneFile> {
+        Some(text.into())
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
@@ -47,7 +89,12 @@ pub struct SceneObject {
     /// It never changes, so that other objects and tools can refer to it.
     pub id: u32,
     pub name: String,
+    /// The scene that it is a copy of. The object stands for the one at the top of
+    /// that scene: it has its components and everything inside of it.
+    pub from: Option<String>,
     pub parent: Option<u32>,
+    /// For a copy, only its own values. Everything else comes from the scene, except
+    /// for the position, which is always its own.
     pub parts: Vec<Part>,
 }
 
@@ -58,7 +105,7 @@ pub struct Part {
     pub fields: Vec<(String, String)>,
 }
 
-/// Why a text is not a scene.
+/// Why a text is not a scene, or not a [`Sheet`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SceneError {
     pub line: u32,
@@ -67,7 +114,7 @@ pub struct SceneError {
 
 impl fmt::Display for SceneError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "scene line {}: {}", self.line, self.problem)
+        write!(f, "line {}: {}", self.line, self.problem)
     }
 }
 
@@ -91,21 +138,60 @@ impl Scene {
         self.objects.iter().find(|object| object.id == id)
     }
 
+    pub fn other(&self, name: &str) -> Option<&Scene> {
+        self.others.iter().find(|(other, _)| other == name).map(|(_, scene)| scene)
+    }
+
+    /// The object that has all others inside of it. Only a scene with such an object
+    /// can be placed in another one.
+    pub fn top(&self) -> Option<&SceneObject> {
+        top_of(&self.objects)
+    }
+
+    /// The objects that are not inside of another one.
+    pub fn outermost(&self) -> impl Iterator<Item = &SceneObject> {
+        outermost(&self.objects)
+    }
+
+    /// Puts the files of a game together. All names are without their endings. It does
+    /// not matter whether the others contain the main scene too.
+    ///
+    /// # Errors
+    ///
+    /// If a file is damaged.
+    pub fn gather(
+        main: &str,
+        others: &[(&str, &str)],
+        animations: &[(&str, &str)],
+    ) -> Result<Scene, String> {
+        let read = |name: &str, text: &str| {
+            let scene = Scene::parse(text).map_err(|error| format!("{name}.scene: {error}"))?;
+            Ok::<Scene, String>(Scene { objects: scene.objects, ..Scene::default() })
+        };
+        let mut all = read(MAIN, main)?;
+        for (name, text) in others.iter().filter(|(name, _)| *name != MAIN) {
+            all.others.push(((*name).to_owned(), read(name, text)?));
+        }
+        for (picture, text) in animations {
+            let sheet = Sheet::parse(picture, text);
+            all.sheets.push(sheet.map_err(|error| format!("{picture}.frames: {error}"))?);
+        }
+        Ok(all)
+    }
+
     /// # Errors
     ///
     /// If the text is not a scene, with the first line that is wrong.
     pub fn parse(text: &str) -> Result<Scene, SceneError> {
-        let mut scene = Scene::default();
+        let mut lines = text.lines();
+        if lines.next() != Some(HEADER) {
+            return Err(SceneError { line: 1, problem: "expected `lindworm-scene 1`" });
+        }
+        let mut all = Scene::default();
         // Whether the lines are about the last picture, and not the last object.
         let mut is_sheet = false;
-        for (line, number) in text.lines().zip(1..) {
+        for (line, number) in lines.zip(2..) {
             let error = |problem| SceneError { line: number, problem };
-            if number == 1 {
-                if line != HEADER {
-                    return Err(error("expected `lindworm-scene 1`"));
-                }
-                continue;
-            }
             let content = line.trim_start_matches(' ');
             if content.is_empty() {
                 continue;
@@ -114,13 +200,35 @@ impl Scene {
             let (word, rest) = content.split_once(' ').unwrap_or((content, ""));
             if indent.is_empty() && word == "picture" {
                 let picture = unescape(rest);
-                if picture.is_empty() || scene.sheet(&picture).is_some() {
+                if picture.is_empty() || all.sheet(&picture).is_some() {
                     return Err(error("expected the name of another picture"));
                 }
-                scene.sheets.push(Sheet::new(&picture));
+                all.sheets.push(Sheet::new(&picture));
                 is_sheet = true;
                 continue;
             }
+            if indent.is_empty() && word == "level" {
+                all.level = Some(unescape(rest));
+                continue;
+            }
+            if indent.is_empty() && word == "scene" {
+                let name = unescape(rest);
+                if name.is_empty() || all.other(&name).is_some() {
+                    return Err(error("expected the name of another scene"));
+                }
+                all.others.push((name, Scene::default()));
+                is_sheet = false;
+                continue;
+            }
+            if let Some(sheet) = all.sheets.last_mut().filter(|_| is_sheet && !indent.is_empty()) {
+                sheet.read_line(line.strip_prefix("  ").unwrap_or(line)).map_err(error)?;
+                continue;
+            }
+            // All objects after the name of a scene belong to it.
+            let scene = match all.others.last_mut() {
+                Some((_, other)) => other,
+                None => &mut all,
+            };
             if indent.is_empty() {
                 is_sheet = false;
                 let rest = rest.split_once(' ').unwrap_or((rest, ""));
@@ -133,10 +241,6 @@ impl Scene {
                 scene.objects.push(SceneObject { id, name, ..SceneObject::default() });
                 continue;
             }
-            if let Some(sheet) = scene.sheets.last_mut().filter(|_| is_sheet) {
-                sheet.read_line(line.strip_prefix("  ").unwrap_or(line)).map_err(error)?;
-                continue;
-            }
             let object =
                 scene.objects.last_mut().ok_or_else(|| error("expected an `object` first"))?;
             match (indent, word) {
@@ -145,6 +249,7 @@ impl Scene {
                     let id = parse_id(rest);
                     object.parent = Some(id.ok_or_else(|| error("expected the id of an object"))?);
                 }
+                ("  ", "from") if !rest.is_empty() => object.from = Some(unescape(rest)),
                 ("  ", _) if !rest.is_empty() => {
                     return Err(error("expected only the name of a component"));
                 }
@@ -165,10 +270,7 @@ impl Scene {
                 _ => return Err(error("expected zero, two or four spaces at the start")),
             }
         }
-        if text.is_empty() {
-            return Err(SceneError { line: 1, problem: "expected `lindworm-scene 1`" });
-        }
-        Ok(scene)
+        Ok(all)
     }
 
     pub fn sheet(&self, picture: &str) -> Option<&Sheet> {
@@ -178,14 +280,22 @@ impl Scene {
     /// Everything, so that a world can start from it.
     pub fn write(&self) -> String {
         let mut text = format!("{HEADER}\n");
+        if let Some(level) = &self.level {
+            text.push_str(&format!("\nlevel {}\n", escape(level)));
+        }
         for sheet in &self.sheets {
             text.push_str(&format!("\npicture {}\n", escape(&sheet.picture)));
             sheet.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
         }
-        text + &self.write_objects()[HEADER.len() + 1..]
+        text.push_str(&self.write_objects()[HEADER.len() + 1..]);
+        for (name, scene) in &self.others {
+            text.push_str(&format!("\nscene {}\n", escape(name)));
+            text.push_str(&scene.write_objects()[HEADER.len() + 1..]);
+        }
+        text
     }
 
-    /// What the file of a scene contains, which is everything but the pictures.
+    /// What the file of this scene contains, without the pictures and other scenes.
     pub fn write_objects(&self) -> String {
         let mut text = format!("{HEADER}\n");
         for object in &self.objects {
@@ -195,9 +305,22 @@ impl Scene {
     }
 }
 
+fn outermost(objects: &[SceneObject]) -> impl Iterator<Item = &SceneObject> {
+    let is_there = |id: u32| objects.iter().any(|object| object.id == id);
+    objects.iter().filter(move |object| !object.parent.is_some_and(is_there))
+}
+
+pub(crate) fn top_of(objects: &[SceneObject]) -> Option<&SceneObject> {
+    let mut outermost = outermost(objects);
+    outermost.next().filter(|_| outermost.next().is_none())
+}
+
 fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
-    let SceneObject { id, name, parent, parts } = object;
+    let SceneObject { id, name, from, parent, parts } = object;
     writeln!(text, "\nobject {id:08x} {}", escape(name))?;
+    if let Some(from) = from {
+        writeln!(text, "  from {}", escape(from))?;
+    }
     if let Some(parent) = parent {
         writeln!(text, "  in {parent:08x}")?;
     }

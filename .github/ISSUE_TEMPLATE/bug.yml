@@ -21,8 +21,9 @@ body:
       label: Files or pictures
       description: >
         A picture of the editor helps, and so does the project. Without the
-        folders `target`, `.lindworm` and `exports` it is small enough to attach
-        as a `.zip`.
+        folders `target` and `exports`, and with nothing but `runs` left in
+        `.lindworm`, it is small enough to attach as a `.zip`. The saved runs in
+        there can show the bug as it happened.
   - type: dropdown
     id: platform
     attributes:

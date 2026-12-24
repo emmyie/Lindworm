@@ -18,6 +18,7 @@ mod color;
 mod component;
 mod field;
 mod keys;
+mod load;
 mod objects;
 mod physics;
 mod picture;
@@ -33,14 +34,15 @@ pub use field::{Field, FieldValue, Kind};
 pub use keys::{Button, Keys, Pad};
 pub use lindworm_derive::{Choice, Component};
 pub use lindworm_sim::{
-    Angle, EntityId, Fx, Game, Input, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2,
-    fx, vec2,
+    Angle, EntityId, Fx, Game, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2, fx,
+    vec2,
 };
+pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
 pub use physics::{Moving, Touch, Touches, physics};
 pub use picture::{Frame, Item, Look, Picture};
-pub use project::{Blocks, Bot, Issue, Project, STEP, TICKS_PER_SECOND};
-pub use scene::{Part, Scene, SceneError, SceneObject};
+pub use project::{Blocks, Bot, Project, STEP, TICKS_PER_SECOND};
+pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
 pub use sheet::{Clip, Sheet, is_clip_name};
 pub use sprite::{Animation, Frames, PictureFile, Sprite};
 
@@ -48,9 +50,11 @@ pub use sprite::{Animation, Frames, PictureFile, Sprite};
 #[doc(hidden)]
 pub mod __private {
     pub use crate::field::{unknown_field, write_field};
-    pub use crate::project::{Beginning, begin_tick, end_system, end_tick, load, restart};
+    pub use crate::load::{add_scene, load, open_level};
+    pub use crate::project::{Beginning, Next, begin_tick, end_system, end_tick, restart};
     pub use crate::sprite::Animated;
     pub use alloc::format;
     pub use alloc::string::String;
+    pub use alloc::sync::Arc;
     pub use alloc::vec::Vec;
 }

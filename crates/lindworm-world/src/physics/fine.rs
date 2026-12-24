@@ -230,9 +230,3 @@ impl AddAssign for Fine2 {
         *self = *self + other;
     }
 }
-
-impl SubAssign for Fine2 {
-    fn sub_assign(&mut self, other: Fine2) {
-        *self = *self - other;
-    }
-}

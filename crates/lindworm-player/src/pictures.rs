@@ -137,9 +137,13 @@ fn part(spot: Spot, frame: &FrameInfo) -> Option<Spot> {
     let count = |value: i32| u32::try_from(value).unwrap_or(1).max(1);
     let (columns, rows) = (count(frame.columns), count(frame.rows));
     let (width, height) = (spot.width / columns, spot.height / rows);
+    if width == 0 || height == 0 {
+        return None;
+    }
     // A number that is too high starts over, so that there is always something.
-    let number = frame.number.rem_euclid(columns.saturating_mul(rows).min(1 << 24) as i32) as u32;
-    (width > 0 && height > 0).then(|| Spot {
+    // There are no more frames than pixels, which an `i32` can count.
+    let number = frame.number.rem_euclid((columns * rows) as i32) as u32;
+    Some(Spot {
         left: spot.left + number % columns * width,
         top: spot.top + number / columns * height,
         width,
@@ -151,7 +155,9 @@ impl Image {
     fn read(file: &[u8]) -> Result<Image, String> {
         let problem = |error: png::DecodingError| format!("it is no PNG file: {error}");
         let mut decoder = png::Decoder::new(Cursor::new(file));
-        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        // Eight bits for each part, and always with opacity.
+        let color8 = png::Transformations::normalize_to_color8();
+        decoder.set_transformations(color8 | png::Transformations::ALPHA);
         let mut reader = decoder.read_info().map_err(problem)?;
         // Before it needs any memory.
         let (width, height) = (reader.info().width, reader.info().height);
@@ -164,18 +170,11 @@ impl Image {
         let info = reader.next_frame(&mut read).map_err(problem)?;
         read.truncate(info.buffer_size());
         let pixels: Vec<[u8; 4]> = match info.color_type {
-            png::ColorType::Grayscale => read.iter().map(|&gray| [gray, gray, gray, 255]).collect(),
             png::ColorType::GrayscaleAlpha => {
                 read.as_chunks().0.iter().map(|&[gray, alpha]| [gray, gray, gray, alpha]).collect()
             }
-            png::ColorType::Rgb => read
-                .as_chunks()
-                .0
-                .iter()
-                .map(|&[red, green, blue]| [red, green, blue, 255])
-                .collect(),
             png::ColorType::Rgba => read.as_chunks().0.to_vec(),
-            png::ColorType::Indexed => return Err("its colors cannot be read".to_owned()),
+            _ => return Err("its colors cannot be read".to_owned()),
         };
         let pixels = pixels.into_iter().flat_map(multiplied).collect();
         Ok(Image { width: info.width, height: info.height, pixels })
@@ -193,9 +192,13 @@ mod tests {
 
     /// A picture in which every pixel has the same color.
     fn png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+        png_of(width, height, png::ColorType::Rgba, &color)
+    }
+
+    fn png_of(width: u32, height: u32, kind: png::ColorType, color: &[u8]) -> Vec<u8> {
         let mut file = Vec::new();
         let mut encoder = png::Encoder::new(&mut file, width, height);
-        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_color(kind);
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&color.repeat((width * height) as usize)).unwrap();
         writer.finish().unwrap();
@@ -221,6 +224,26 @@ mod tests {
     }
 
     #[test]
+    fn files_without_opacity_or_color_are_read() {
+        let read = |color, bytes: &[u8]| {
+            let mut file = Vec::new();
+            let mut encoder = png::Encoder::new(&mut file, 1, 1);
+            encoder.set_color(color);
+            if color == png::ColorType::Indexed {
+                encoder.set_palette([10, 20, 30].as_slice());
+            }
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(bytes).unwrap();
+            writer.finish().unwrap();
+            Image::read(&file).unwrap().pixels
+        };
+        assert_eq!(read(png::ColorType::Grayscale, &[7]), [7, 7, 7, 255]);
+        assert_eq!(read(png::ColorType::GrayscaleAlpha, &[255, 128]), [128, 128, 128, 128]);
+        assert_eq!(read(png::ColorType::Rgb, &[1, 2, 3]), [1, 2, 3, 255]);
+        assert_eq!(read(png::ColorType::Indexed, &[0]), [10, 20, 30, 255]);
+    }
+
+    #[test]
     fn pictures_can_be_replaced_and_the_space_grows() {
         let mut pictures = Pictures::default();
         for number in 0..5 {
@@ -236,6 +259,15 @@ mod tests {
         assert!(pictures.add("0.png", b"text").is_err());
         assert_eq!(pictures.size("0.png"), Some([16, 8]), "the last good one stays");
         assert!(pictures.add("large.png", &png(5000, 1, [0; 4])).is_err());
+    }
+
+    #[test]
+    fn pictures_without_opacity_are_opaque() {
+        let pixels = |kind, color: &[u8]| Image::read(&png_of(2, 1, kind, color)).unwrap().pixels;
+        let gray = pixels(png::ColorType::Grayscale, &[90]);
+        assert_eq!(gray, [90, 90, 90, 255].repeat(2));
+        let colored = pixels(png::ColorType::Rgb, &[200, 100, 0]);
+        assert_eq!(colored, [200, 100, 0, 255].repeat(2));
     }
 
     #[test]

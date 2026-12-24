@@ -37,9 +37,11 @@ pub struct Builder {
     seen: Vec<(PathBuf, SystemTime)>,
     looked: Instant,
     builds: u32,
+    /// The copies of the game that are not deleted yet.
+    copies: Vec<PathBuf>,
     pub problems: Vec<Problem>,
-    /// How long the last build took, and whether it worked.
-    pub last: Option<(Duration, bool)>,
+    /// How long the last build took.
+    pub last: Option<Duration>,
 }
 
 /// What came out of a build.
@@ -69,6 +71,7 @@ impl Builder {
             seen,
             looked: Instant::now(),
             builds: 0,
+            copies: Vec::new(),
             problems: Vec::new(),
             last: None,
         }
@@ -119,7 +122,7 @@ impl Builder {
                 Finished { problems: vec![plain("The build stopped unexpectedly.")], program: None }
             }
         };
-        self.last = Some((start.elapsed(), finished.program.is_some()));
+        self.last = Some(start.elapsed());
         self.running = None;
         self.problems = finished.problems;
         if std::mem::take(&mut self.again) {
@@ -140,14 +143,29 @@ impl Builder {
             self.problems.push(plain(&format!("Cannot copy the game: {error}")));
             return None;
         }
+        self.delete_old_copies();
+        self.copies.push(copy.clone());
         Some(copy)
     }
+
+    /// Every build leaves a whole program behind, and only the newest is started
+    /// again. Windows keeps one that still runs, which is tried again next time.
+    fn delete_old_copies(&mut self) {
+        self.copies.retain(|old| fs::remove_file(old).is_err() && old.exists());
+    }
+}
+
+/// Whether it is what other editors put next to a file while somebody types in it.
+fn is_spare_copy(file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name.ends_with('~') || name.starts_with('#')
 }
 
 /// When every file that the game is built from was last changed.
 fn stamps(folder: &Folder) -> Vec<(PathBuf, SystemTime)> {
-    let code = folder.code_files().into_iter().map(|file| folder.code_path(&file));
-    let files = code.chain([folder.root().join("Cargo.toml")]);
+    let sources = folder.source_files().into_iter().filter(|file| !is_spare_copy(file));
+    let sources = sources.map(|file| folder.code_path(&file));
+    let files = sources.chain(["Cargo.toml", "build.rs"].map(|file| folder.root().join(file)));
     let stamp = |path: PathBuf| {
         let changed = fs::metadata(&path).and_then(|data| data.modified()).ok()?;
         Some((path, changed))
@@ -306,6 +324,47 @@ fn in_the_project(mut span: Span) -> Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_that_the_code_includes_is_watched() {
+        let root = std::env::temp_dir().join(format!("lindworm-stamps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = Folder::create(&root, "Moth").unwrap();
+        folder.write("src/waves.txt", "three").unwrap();
+        folder.write("build.rs", "fn main() {}").unwrap();
+        // What other editors write while somebody types.
+        folder.write("src/#main.rs#", "").unwrap();
+        folder.write("src/main.rs~", "").unwrap();
+        let watched: Vec<PathBuf> = stamps(&folder).into_iter().map(|(path, _)| path).collect();
+        for file in ["src/main.rs", "src/waves.txt", "build.rs", "Cargo.toml"] {
+            assert!(watched.contains(&folder.path(file)), "{file}: {watched:?}");
+        }
+        assert_eq!(watched.len(), 4, "{watched:?}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_the_newest_copy_of_the_game_stays() {
+        let root = std::env::temp_dir().join(format!("lindworm-copies-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut builder = Builder::idle(Folder::create(&root, "Moth").unwrap());
+        let program = root.join("built");
+        fs::write(&program, "the game").unwrap();
+        let first = builder.take_copy(&program).unwrap();
+        let second = builder.take_copy(&program).unwrap();
+        assert!(!first.exists() && second.exists());
+
+        // A folder cannot be deleted like a file, as Windows cannot delete what runs.
+        fs::remove_file(&second).unwrap();
+        fs::create_dir(&second).unwrap();
+        let third = builder.take_copy(&program).unwrap();
+        assert!(second.exists() && third.exists());
+        fs::remove_dir(&second).unwrap();
+        fs::write(&second, "the game").unwrap();
+        let fourth = builder.take_copy(&program).unwrap();
+        assert!(!second.exists() && !third.exists() && fourth.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn compiler_messages_become_problems() {

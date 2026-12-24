@@ -3,19 +3,10 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use lindworm_run::{History, Recording, RunError, check_independent, check_rollback, play};
-use lindworm_sim::{Game, Input, StateHash, StateHasher, System};
+use lindworm_sim::{Game, StateHash, StateHasher, System};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Add(u8);
-
-impl Input for Add {
-    fn to_bits(self) -> u64 {
-        self.0.into()
-    }
-    fn from_bits(bits: u64) -> Add {
-        Add(bits as u8)
-    }
-}
 
 /// Adds up its input. `RULES` picks which fault to plant.
 #[derive(Clone)]
@@ -113,6 +104,21 @@ fn history_finds_every_tick_and_branches_without_changing_the_past() {
         assert_eq!(repeated.last(), Some(&branch.at(tick + 70).hash()));
     }
     assert_eq!(play(history.recording()).unwrap(), hashes);
+}
+
+#[test]
+fn walking_visits_the_ticks_that_were_asked_for() {
+    let mut history = History::<Counter<CORRECT>>::new(7, &100);
+    (0..200).for_each(|tick| history.push(&[Add(tick)]).unwrap());
+    let visited = |first, last| {
+        let mut ticks = Vec::new();
+        history.walk(first, last, |sim| ticks.push(sim.tick()));
+        ticks
+    };
+    assert_eq!(visited(58, 62), [58, 59, 60, 61, 62]);
+    assert_eq!(visited(198, u32::MAX), [198, 199, 200]);
+    assert_eq!(visited(7, 7), [7]);
+    assert!(visited(7, 6).is_empty());
 }
 
 #[test]

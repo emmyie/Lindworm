@@ -15,7 +15,8 @@ pub fn print_licenses() -> Result<(), String> {
 }
 
 /// Exports a project without opening a window. `names` are those of the folders
-/// that the games go to: `linux`, `windows` and `web`.
+/// that the games go to: `linux`, `windows` and `web`. Naming one twice exports
+/// it once.
 ///
 /// # Errors
 ///
@@ -23,30 +24,33 @@ pub fn print_licenses() -> Result<(), String> {
 pub fn export(project: &Path, names: &[String]) -> Result<(), String> {
     let folder = Folder::open(project)?;
     let mut exporter = Exporter::new(folder);
-    let mut left = 0;
     for name in names {
-        let platform = Platform::all().iter().find(|platform| platform.folder() == name);
-        let platform = platform.ok_or_else(|| format!("Cannot export for {name} here."))?;
-        exporter.start(*platform)?;
-        left += 1;
+        exporter.start(platform(name)?)?;
     }
     let mut last = String::new();
-    while left > 0 {
-        if let Some((platform, step, _)) = exporter.progress() {
-            let line = format!("{}: {step}", platform.name());
-            if line != last {
-                eprintln!("{line}");
-                last = line;
-            }
+    // Something is running for as long as there is anything left to do.
+    while let Some((platform, step, _)) = exporter.progress() {
+        let line = format!("{}: {step}", platform.name());
+        if line != last {
+            eprintln!("{line}");
+            last = line;
         }
         if let Some((platform, result)) = exporter.update() {
             result.map_err(|problem| format!("{}: {problem}", platform.name()))?;
             if let Some((game, _)) = exporter.exported(platform) {
                 println!("{}", game.display());
             }
-            left -= 1;
         }
         thread::sleep(Duration::from_millis(50));
     }
     Ok(())
+}
+
+/// The platform whose games go to the folder of this name.
+fn platform(name: &str) -> Result<Platform, String> {
+    let platform = Platform::all().iter().find(|platform| platform.folder() == name);
+    platform.copied().ok_or_else(|| {
+        let here: Vec<&str> = Platform::all().iter().map(|platform| platform.folder()).collect();
+        format!("Cannot export for {name} here. The platforms are {}.", here.join(", "))
+    })
 }

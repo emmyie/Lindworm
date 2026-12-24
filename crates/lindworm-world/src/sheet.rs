@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use lindworm_sim::Fx;
 
 use crate::SceneError;
+use crate::field::short;
 
 const HEADER: &str = "lindworm-frames 1";
 
@@ -79,7 +80,8 @@ impl Sheet {
         Sheet { picture, columns: 1, rows: 1, smooth: false, clips: Vec::new() }
     }
 
-    /// Whether it says nothing that is not true for every picture.
+    /// Whether the picture is a single frame, not smoothed and without animations,
+    /// so that no file is needed for it.
     pub fn is_plain(&self) -> bool {
         *self == Sheet::new(&self.picture)
     }
@@ -137,9 +139,7 @@ impl Sheet {
             lines.push(format!("animation {}", clip.name));
             lines.push(format!("  frames {} {}", clip.first, clip.last));
             if clip.speed != Clip::SPEED {
-                let speed = clip.speed.to_string();
-                lines
-                    .push(format!("  speed {}", speed.trim_end_matches('0').trim_end_matches('.')));
+                lines.push(format!("  speed {}", short(&clip.speed.to_string())));
             }
             if !clip.repeat {
                 lines.push("  repeat false".to_owned());
@@ -162,7 +162,9 @@ impl Sheet {
                 return Err("the picture already has an animation with this name");
             }
             (0, "animation") if !is_clip_name(rest) => {
-                return Err("expected a name that does not start with a digit");
+                return Err(
+                    "expected a name without quotes or backslashes that starts with no digit",
+                );
             }
             (0, "animation") => self.clips.push(Clip::new(rest, 0, 0)),
             (0, _) => return Err("expected `columns`, `rows`, `smooth` or `animation`"),
@@ -188,7 +190,8 @@ impl Sheet {
     }
 }
 
-/// Numbers such as `0-3` stand for the frames themselves.
+/// Whether an animation can have this name. It cannot start with a digit, because
+/// text such as `0-3` stands for the frames themselves.
 pub fn is_clip_name(name: &str) -> bool {
     let is_plain = !name.contains(['\n', '\r', '"', '\\']) && name.trim() == name;
     is_plain && !name.is_empty() && !name.starts_with(|first: char| first.is_ascii_digit())

@@ -1,0 +1,46 @@
+lindworm-scene 1
+
+object 00000001 Ending
+  place
+  ending
+    title 00000003
+
+object 00000002 Band
+  in 00000001
+  place
+  shape
+    color 10131dcc
+    order 20
+    size 60 6.8
+
+object 00000003 Title
+  in 00000001
+  place
+    position 0 1
+  text
+    color 9be88f
+    order 21
+    size 2
+    text You win
+
+object 00000004 Kills
+  in 00000001
+  place
+    position 0 -0.9
+  text
+    color e8ecf5
+    order 21
+    size 0.7
+    text Kills 0
+  counter
+    shows Kills
+
+object 00000005 Hint
+  in 00000001
+  place
+    position 0 -2.3
+  text
+    color 8a93ad
+    order 21
+    size 0.6
+    text Press R to play again

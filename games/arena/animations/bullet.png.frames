@@ -1,0 +1,7 @@
+lindworm-frames 1
+
+columns 2
+
+animation shine
+  frames 0 1
+  speed 20

@@ -3,7 +3,7 @@ use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Ui};
 use super::component_icon;
 use super::tree::object_icon;
 use crate::actions::{self, ACTIONS, Action, Request};
-use crate::names::{fits, title};
+use crate::names::title;
 use crate::workspace::{Screen, Workspace};
 
 /// Something that can be found, and what choosing it does.
@@ -17,7 +17,9 @@ struct Found {
 #[derive(Clone)]
 enum Goal {
     Do(Action),
-    Select(u32),
+    /// The name of a scene, and an object in it.
+    Select(String, u32),
+    Show(String),
     Open(String),
     /// Gives a component to the selected objects.
     Add(String),
@@ -32,7 +34,7 @@ pub struct Search {
     marked: usize,
 }
 
-/// The box that finds actions, objects and files by name. Returns the search as
+/// The box that finds actions, scenes, objects and files by name. Returns the search as
 /// long as it goes on, and what the window has to do.
 pub fn show(
     workspace: &mut Workspace,
@@ -51,7 +53,7 @@ pub fn show(
     let anchor = Rect::new((width - 560.0) / 2.0, 52.0, 560.0, 0.0);
     let goal = ui.menu_area(id, anchor, [560.0, 372.0], |ui, area| {
         let mut area = area.inset(8.0, 8.0);
-        let hint = "Search actions, objects, components and files";
+        let hint = "Search actions, scenes, objects, components and files";
         if ui.live_field(field, area.cut_top(32.0), &mut text, hint) {
             marked = 0;
         }
@@ -97,7 +99,7 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
         Goal::Open(file) => workspace.show_code(&file, None),
         Goal::Add(component) => {
             workspace.add_component(&component);
-            workspace.view.mark_component(&component);
+            workspace.view.inspector.marked = Some(component.clone());
             let name = title(&component);
             workspace.say_with_undo(format!("{name} added to {}", workspace.selection_name()));
         }
@@ -107,7 +109,11 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
             workspace.selection = has.map(|object| object.id).collect();
             workspace.watch_selection();
         }
-        Goal::Select(object) => {
+        Goal::Show(scene) => workspace.show_scene(&scene),
+        Goal::Select(scene, object) => {
+            // Going to another scene forgets the selection.
+            workspace.document.open(&scene);
+            workspace.update_stage();
             workspace.select(Some(object));
             workspace.view.zoom_to = Some(vec![object]);
             if workspace.screen == Screen::Code {
@@ -134,9 +140,20 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
             add(info.name, info.icon, info.shortcut.text(), Goal::Do(info.action));
         }
     }
-    for object in &workspace.document.scene().objects {
-        let icon = object_icon(workspace, Some(object)).0;
-        add(&object.name, Some(icon), "Object".to_owned(), Goal::Select(object.id));
+    let open = workspace.document.name();
+    let mut scenes: Vec<_> = workspace.document.scenes().collect();
+    for (name, _) in &scenes {
+        add(name, Some(Icon::Layers), "Scene".to_owned(), Goal::Show((*name).to_owned()));
+    }
+    // What is in the open one comes first.
+    scenes.sort_by_key(|(name, _)| *name != open);
+    for (scene_name, scene) in scenes {
+        for object in &scene.objects {
+            let icon = object_icon(workspace, Some(object)).0;
+            let hint = if scene_name == open { "Object" } else { scene_name };
+            let goal = Goal::Select(scene_name.to_owned(), object.id);
+            add(&object.name, Some(icon), hint.to_owned(), goal);
+        }
     }
     for file in &workspace.code_files {
         add(file, Some(Icon::FileCode), "Code".to_owned(), Goal::Open(file.clone()));
@@ -153,7 +170,6 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
         // The words around the name would fit too often.
         let rank_of = |shown: &str| {
             let by_name = rank(&name, text).filter(|rank| *rank < LETTERS_ONLY);
-            let by_name = by_name.or(fits(&info.name, text).then_some(0));
             by_name.or(rank(shown, text).filter(|rank| *rank == 0))
         };
         if workspace.selection.iter().any(lacks) {
@@ -175,20 +191,23 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
 /// The rank if the letters are there, but not next to each other.
 const LETTERS_ONLY: u32 = 3;
 
-/// How well a name fits what was typed. The letters only have to be in the
-/// right order, so "zts" finds "Zoom to selection".
+/// How well a name fits what was typed. "Fire fly", "firefly" and `fire_fly`
+/// are all the same. Otherwise, the letters only have to be in the right order,
+/// so "zts" finds "Zoom to selection".
 fn rank(name: &str, typed: &str) -> Option<u32> {
     let name = name.to_lowercase();
     let typed = typed.trim().to_lowercase();
     if let Some(place) = name.find(&typed) {
-        let starts_word = place == 0 || !name[..place].ends_with(char::is_alphanumeric);
-        return Some(if place == 0 {
-            0
-        } else if starts_word {
-            1
-        } else {
-            2
+        return Some(match name[..place].chars().next_back() {
+            None => 0,
+            Some(before) if !before.is_alphanumeric() => 1,
+            Some(_) => 2,
         });
+    }
+    let joined = |text: &str| text.replace([' ', '_', '-'], "");
+    let letters = joined(&typed);
+    if let Some(place) = joined(&name).find(&letters).filter(|_| !letters.is_empty()) {
+        return Some(if place == 0 { 0 } else { 2 });
     }
     let mut letters = name.chars();
     let is_found = |wanted: char| letters.any(|letter| letter == wanted);
@@ -201,9 +220,15 @@ mod tests {
 
     #[test]
     fn the_start_of_a_name_fits_best() {
-        let ranks = ["Zoom", "Fast zoom", "Azoom", "Z o o m"].map(|name| rank(name, "zoom "));
+        let ranks = ["Zoom", "Fast zoom", "Azoom", "Zero or omen"].map(|name| rank(name, "zoom "));
         assert_eq!(ranks, [Some(0), Some(1), Some(2), Some(3)]);
         assert_eq!(rank("Zoom to selection", "zts"), Some(3));
         assert_eq!(rank("Save", "sx"), None);
+        assert_eq!(rank("Save", "_"), None);
+        for (name, typed) in [("Fire fly", "fire_fly"), ("Add Fire fly to Box", "add firefly")] {
+            assert_eq!(rank(name, typed), Some(0), "{typed}");
+        }
+        // A match inside a word is worse than one at the start of a word.
+        assert!(rank("Fire fly", "fly") < rank("Fire fly", "refl"));
     }
 }

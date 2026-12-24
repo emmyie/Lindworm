@@ -9,17 +9,19 @@ use lindworm_link::{
 use lindworm_world::EntityId;
 
 use crate::project::{Folder, Problem, build_now};
+use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, lost_message};
 
-/// A tick that takes longer never ends.
+/// A tick, or the start of the game, that takes longer counts as an endless loop.
 const LONGEST_TICK: Duration = Duration::from_secs(5);
 /// Going through a long run once more.
 const LONGEST_ANSWER: Duration = Duration::from_secs(60);
 const MOST_PRINTED: usize = 4000;
 
-/// A game that runs without a window. Every question is answered at once.
+/// A game that runs without a window. Every call waits for the answer.
 pub struct Game {
     process: GameProcess,
-    program: PathBuf,
+    /// Declared after the process, so that it is dropped when that has ended.
+    _copy: ProgramCopy,
     pub components: Vec<ComponentInfo>,
     /// Their paths in the code, such as `bots::careful`.
     pub bots: Vec<String>,
@@ -27,6 +29,17 @@ pub struct Game {
     pub warnings: Vec<String>,
     /// What the game printed since it started the last run.
     pub printed: String,
+}
+
+/// The copy of the program that a game runs from, which is deleted with it. Windows
+/// refuses that while the program runs.
+struct ProgramCopy(PathBuf);
+
+impl Drop for ProgramCopy {
+    fn drop(&mut self) {
+        // The folder is only for these, so one that stays does no harm.
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 /// What the game said when a run was repeated.
@@ -79,6 +92,7 @@ impl Game {
         fs::create_dir_all(&folder)
             .and_then(|()| fs::copy(&built, &program))
             .map_err(|error| format!("Cannot copy the game: {error}"))?;
+        let copy = ProgramCopy(program.clone());
         let process = GameProcess::start(&program, project.root())
             .map_err(|error| format!("Cannot start the game: {error}"))?;
         let warnings = finished.problems.iter().map(|problem| match &problem.place {
@@ -87,7 +101,7 @@ impl Game {
         });
         let mut game = Game {
             process,
-            program,
+            _copy: copy,
             components: Vec::new(),
             bots: Vec::new(),
             warnings: warnings.collect(),
@@ -111,12 +125,12 @@ impl Game {
                 Some(Received::Output(text)) => self.print(&text),
                 Some(Received::OtherVersion) => return Err(unexpected()),
                 Some(Received::Ended) => {
-                    return Err(format!("The game ended by itself.{}", self.printed_at_the_end()));
+                    return Err(lost_message(&format!("{ENDED_BY_ITSELF}."), &self.printed));
                 }
                 None => {}
             }
         }
-        Err("The game did not answer, perhaps because of an endless loop.".to_owned())
+        Err(format!("{NO_ANSWER}."))
     }
 
     fn print(&mut self, text: &str) {
@@ -124,13 +138,6 @@ impl Game {
         let too_much = self.printed.len().saturating_sub(MOST_PRINTED);
         let cut = (too_much..).find(|place| self.printed.is_char_boundary(*place));
         self.printed.drain(..cut.unwrap_or(0));
-    }
-
-    fn printed_at_the_end(&self) -> String {
-        match self.printed.trim() {
-            "" => String::new(),
-            text => format!(" It printed:\n{text}"),
-        }
     }
 
     /// Starts anew, and repeats these inputs up to the end or to a crash.
@@ -220,47 +227,72 @@ impl Game {
     }
 }
 
-impl Drop for Game {
-    fn drop(&mut self) {
-        // Windows refuses this while the process runs. The next copy replaces it.
-        let _ = fs::remove_file(&self.program);
-    }
-}
-
 /// A lasting name for an object: its id in the scene, or `#` and a number if the
-/// rules added it.
+/// rules added it, or if it is inside of a copy or a level. Those can share their
+/// ids in the scenes.
 pub fn id_of(object: &ObjectInfo) -> String {
-    match object.scene_id {
+    match object.scene_id.filter(|_| object.part_of.is_none()) {
         Some(id) => format!("{id:08x}"),
         None => format!("{:?}", EntityId::from_bits(object.id)),
     }
 }
 
-/// The name of an object with its id.
-pub fn label(object: &ObjectInfo) -> String {
-    format!("{} ({})", object.name, id_of(object))
+/// The name of an object, after those of the level and the copies that it came
+/// with, such as `cave/Way out/Sign`. `all` are the objects to find those in.
+pub fn path_of(object: &ObjectInfo, all: &[ObjectInfo]) -> String {
+    let outer = |inner: &&ObjectInfo| all.iter().find(|other| Some(other.id) == inner.part_of);
+    // Rules could make a circle, which must not go on forever.
+    let chain = std::iter::successors(Some(object), outer).take(16);
+    let mut names: Vec<&str> = chain.map(|object| object.name.as_str()).collect();
+    names.reverse();
+    names.join("/")
 }
 
-/// The objects that have this id, or else this name.
+/// The path of an object with its id.
+pub fn label(object: &ObjectInfo, all: &[ObjectInfo]) -> String {
+    format!("{} ({})", path_of(object, all), id_of(object))
+}
+
+/// The objects that have this id, or else this name or the end of this path.
 pub fn find<'a>(objects: &'a [ObjectInfo], wanted: &str) -> Vec<&'a ObjectInfo> {
     let wanted = wanted.trim();
     if let Some(object) = objects.iter().find(|object| id_of(object) == wanted) {
         return vec![object];
     }
-    objects.iter().filter(|object| object.name.eq_ignore_ascii_case(wanted)).collect()
+    let in_scene = u32::from_str_radix(wanted, 16).ok().filter(|_| wanted.len() == 8);
+    if in_scene.is_some() && objects.iter().any(|object| object.scene_id == in_scene) {
+        return objects.iter().filter(|object| object.scene_id == in_scene).collect();
+    }
+    let wanted = wanted.to_ascii_lowercase();
+    let is_wanted = |object: &&ObjectInfo| {
+        let path = path_of(object, objects).to_ascii_lowercase();
+        path.strip_suffix(&wanted).is_some_and(|before| before.is_empty() || before.ends_with('/'))
+    };
+    objects.iter().filter(is_wanted).collect()
 }
 
-/// The names of all objects, with a count for those that share one.
-pub fn names_of(objects: &[ObjectInfo]) -> String {
-    let mut names: Vec<(&str, u32)> = Vec::new();
+/// What to say if `wanted` can mean several objects of scenes. Those that rules
+/// add often share a name, and are not asked about.
+pub fn several(found: &[&ObjectInfo], wanted: &str, all: &[ObjectInfo]) -> Option<String> {
+    if found.len() < 2 || found.iter().all(|object| object.scene_id.is_none()) {
+        return None;
+    }
+    let labels: Vec<String> = found.iter().map(|object| label(object, all)).collect();
+    Some(format!("Several objects are `{wanted}`: {}.", labels.join(", ")))
+}
+
+/// The paths of objects, with a count for those that share one.
+pub fn names_of(objects: &[ObjectInfo], all: &[ObjectInfo]) -> String {
+    let mut names: Vec<(String, u32)> = Vec::new();
     for object in objects {
-        match names.iter_mut().find(|(name, _)| *name == object.name) {
+        let path = path_of(object, all);
+        match names.iter_mut().find(|(name, _)| *name == path) {
             Some((_, count)) => *count += 1,
-            None => names.push((&object.name, 1)),
+            None => names.push((path, 1)),
         }
     }
     let names = names.into_iter().map(|(name, count)| match count {
-        1 => name.to_owned(),
+        1 => name,
         _ => format!("{count} x {name}"),
     });
     names.collect::<Vec<_>>().join(", ")
@@ -288,4 +320,39 @@ fn describe(problems: &[Problem]) -> String {
         text.push_str(&format!("... and {} more errors.", errors.len() - MOST));
     }
     text.trim_end().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object(id: u64, name: &str, scene_id: Option<u32>, part_of: Option<u64>) -> ObjectInfo {
+        ObjectInfo { id, name: name.to_owned(), scene_id, part_of, parent: part_of }
+    }
+
+    #[test]
+    fn objects_of_copies_are_told_apart_by_their_paths() {
+        let all = [
+            object(1, "Sign", Some(3), None),
+            object(2, "levels/cave", None, None),
+            object(3, "Way out", Some(2), Some(2)),
+            object(4, "Sign", Some(3), Some(3)),
+            object(5, "Spark", None, None),
+            object(6, "Spark", None, None),
+        ];
+        let ids = |wanted: &str| -> Vec<u64> {
+            find(&all, wanted).iter().map(|object| object.id).collect()
+        };
+        assert_eq!(ids("sign"), [1, 4]);
+        assert_eq!(ids("cave/way out/Sign"), [4]);
+        assert_eq!(ids("Way out/Sign"), [4]);
+        assert!(ids("out/Sign").is_empty(), "only whole names");
+        assert_eq!(ids("00000003"), [1], "the one of the main scene");
+        assert_eq!(ids("00000002"), [3], "the only one with this id");
+        assert_eq!(ids("#4.0"), [4]);
+        let problem = several(&find(&all, "Sign"), "Sign", &all).unwrap();
+        assert!(problem.contains("Sign (00000003), levels/cave/Way out/Sign (#4.0)"), "{problem}");
+        assert_eq!(several(&find(&all, "Spark"), "Spark", &all), None);
+        assert_eq!(names_of(&all[3..], &all), "levels/cave/Way out/Sign, 2 x Spark");
+    }
 }

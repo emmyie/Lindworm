@@ -1,9 +1,8 @@
-use lindworm_world::{Part, Scene, SceneObject, Sheet};
+use lindworm_world::{MAIN, Part, Scene, SceneObject, Sheet};
 
-/// One edit of a scene. Objects are named by their lasting ids.
+/// One edit of the scene that is open. Objects are named by their lasting ids.
 ///
-/// A change that no longer fits the scene, such as one for a missing object,
-/// does nothing.
+/// A change that no longer fits, such as one for a missing object, does nothing.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Change {
     /// Puts objects at these places in the list, from the first to the last.
@@ -38,17 +37,80 @@ pub enum Change {
         field: String,
         value: Option<String>,
     },
+    /// Makes an object a copy of another scene, or an ordinary one.
+    SetSource {
+        object: u32,
+        from: Option<String>,
+    },
     /// Says how a picture is cut into frames. Without a sheet, it is one frame.
     SetSheet {
         picture: String,
         sheet: Option<Sheet>,
     },
+    /// Changes another scene than the one that is open.
+    In {
+        scene: String,
+        changes: Vec<Change>,
+    },
+    AddScene {
+        name: String,
+        scene: Scene,
+    },
+    /// The main scene always stays. Copies of a removed one do too, without anything
+    /// to show.
+    RemoveScene {
+        name: String,
+    },
+    /// Copies of it need a change of their own.
+    RenameScene {
+        name: String,
+        new: String,
+    },
 }
 
 impl Change {
-    /// Changes the scene, and returns what undoes it. Returns nothing if there
-    /// was nothing to do.
-    pub(crate) fn apply(self, scene: &mut Scene) -> Option<Change> {
+    /// Changes the scene with this name, or everything if it is about more than one.
+    /// Returns what undoes it, or nothing if there was nothing to do.
+    pub(crate) fn apply(self, all: &mut Scene, scene: &str) -> Option<Change> {
+        match self {
+            Change::SetSheet { picture, sheet } => {
+                let sheet = sheet.filter(|sheet| !sheet.is_plain());
+                let sheet = set_sheet(&mut all.sheets, &picture, sheet)?;
+                Some(Change::SetSheet { picture, sheet })
+            }
+            Change::In { scene, changes } => {
+                let undone = changes.into_iter().filter_map(|change| change.apply(all, &scene));
+                let mut undone: Vec<Change> = undone.collect();
+                undone.reverse();
+                (!undone.is_empty()).then_some(Change::In { scene, changes: undone })
+            }
+            Change::AddScene { name, scene } => {
+                if name == MAIN || all.other(&name).is_some() {
+                    return None;
+                }
+                all.others.push((name.clone(), scene));
+                sort_scenes(all);
+                Some(Change::RemoveScene { name })
+            }
+            Change::RemoveScene { name } => {
+                let place = all.others.iter().position(|(other, _)| *other == name)?;
+                let (name, scene) = all.others.remove(place);
+                Some(Change::AddScene { name, scene })
+            }
+            Change::RenameScene { name, new } => {
+                if new == MAIN || all.other(&new).is_some() {
+                    return None;
+                }
+                let found = all.others.iter_mut().find(|(other, _)| *other == name)?;
+                found.0.clone_from(&new);
+                sort_scenes(all);
+                Some(Change::RenameScene { name: new, new: name })
+            }
+            change => change.apply_to(find_scene(all, scene)?),
+        }
+    }
+
+    fn apply_to(self, scene: &mut Scene) -> Option<Change> {
         match self {
             Change::Insert(objects) => insert(scene, objects),
             Change::Remove(ids) => remove(scene, &ids),
@@ -88,11 +150,17 @@ impl Change {
                 let value = set(&mut part.fields, &field, value)?;
                 Some(Change::SetField { object, component, field, value })
             }
-            Change::SetSheet { picture, sheet } => {
-                let sheet = sheet.filter(|sheet| !sheet.is_plain());
-                let sheet = set_sheet(&mut scene.sheets, &picture, sheet)?;
-                Some(Change::SetSheet { picture, sheet })
+            Change::SetSource { object, from } => {
+                let found = find(scene, object).filter(|found| found.from != from)?;
+                let from = std::mem::replace(&mut found.from, from);
+                Some(Change::SetSource { object, from })
             }
+            // They are about more than one scene.
+            Change::SetSheet { .. }
+            | Change::In { .. }
+            | Change::AddScene { .. }
+            | Change::RemoveScene { .. }
+            | Change::RenameScene { .. } => None,
         }
     }
 
@@ -109,6 +177,18 @@ impl Change {
             _ => false,
         }
     }
+}
+
+pub(crate) fn find_scene<'a>(all: &'a mut Scene, name: &str) -> Option<&'a mut Scene> {
+    if name == MAIN {
+        return Some(all);
+    }
+    all.others.iter_mut().find(|(other, _)| other == name).map(|(_, scene)| scene)
+}
+
+/// The same scenes must always be written in the same way.
+fn sort_scenes(all: &mut Scene) {
+    all.others.sort_by(|(one, _), (other, _)| one.cmp(other));
 }
 
 fn find(scene: &mut Scene, id: u32) -> Option<&mut SceneObject> {
