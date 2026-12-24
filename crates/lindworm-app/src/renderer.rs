@@ -371,16 +371,21 @@ impl WindowRenderer {
         self.painter.load_pictures(&self.device, &self.queue, atlas);
     }
 
-    pub fn draw(&mut self, layers: &[Layer]) {
+    /// Returns whether the window shows a new picture now.
+    pub fn draw(&mut self, layers: &[Layer]) -> bool {
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
         let frame = match self.surface.get_current_texture() {
             Success(frame) | Suboptimal(frame) => frame,
-            Outdated | Lost => return self.surface.configure(&self.device, &self.config),
+            Outdated | Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return false;
+            }
             // Hidden or busy: skip this frame.
-            _ => return,
+            _ => return false,
         };
         self.painter.paint(&self.device, &self.queue, &frame.texture, layers);
         self.window.pre_present_notify();
         self.queue.present(frame);
+        true
     }
 }
