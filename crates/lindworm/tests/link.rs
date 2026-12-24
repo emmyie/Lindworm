@@ -323,7 +323,9 @@ impl Game {
     }
 
     fn reports_crashes_with_their_place(&mut self) {
-        let inputs = vec![Pad::default().to_bits(); 10];
+        let inputs = vec![Pad::new([Button::Right].into_iter(), [0, 0]).to_bits(); 10];
+        let printed = |game: &Game| game.printed.matches("five steps\n").count();
+        let before = printed(self);
         self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 10 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
@@ -337,6 +339,7 @@ impl Game {
         let (file, line) = crash.place.expect("a place");
         let code = include_str!("link.rs").lines().nth(line as usize - 1).unwrap();
         assert!(file.ends_with("link.rs") && code.contains("from_bits(77)"), "{file}:{line}");
+        assert_eq!(printed(self), before + 1, "going back to the last good tick prints nothing");
         self.process.send(ToGame::Show { tick: 9 });
         assert_eq!(self.moment().tick, 9, "the past can still be seen");
     }

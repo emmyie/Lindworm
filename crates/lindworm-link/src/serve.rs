@@ -124,7 +124,7 @@ fn send_past(starts: bool) -> io::Result<()> {
 struct Host<W: Project> {
     history: History<W>,
     /// The state one tick before the end, because a running game needs it for
-    /// every tick.
+    /// every tick while an object is watched.
     before_end: Option<Sim<W>>,
     crash: Option<CrashInfo>,
     watched: Option<EntityId>,
@@ -147,7 +147,10 @@ impl<W: Project> Host<W> {
                 self.show(show)
             }
             ToGame::Step { input } => {
-                self.step(input);
+                let before = self.watched.map(|_| self.history.end().clone());
+                if self.step(input)? {
+                    self.before_end = before;
+                }
                 self.show(self.history.last_tick())
             }
             ToGame::Play { bot, ticks } => {
@@ -198,7 +201,7 @@ impl<W: Project> Host<W> {
         send(&FromGame::Started { issues: issues.collect() })?;
         let mut log = Vec::new();
         for input in inputs {
-            if !self.step(*input) {
+            if !self.step(*input)? {
                 break;
             }
             let tick = self.history.last_tick();
@@ -210,14 +213,13 @@ impl<W: Project> Host<W> {
     }
 
     /// Returns whether the rules could go on.
-    fn step(&mut self, input: PadBits) -> bool {
+    fn step(&mut self, input: PadBits) -> io::Result<bool> {
         if self.crash.is_some() {
-            return false;
+            return Ok(false);
         }
-        let before = self.history.end().clone();
-        let Err(crash) = self.history.push(&[Pad::from_bits(input)]) else {
-            self.before_end = Some(before);
-            return true;
+        let Err(crash) = self.history.push_or_break(&[Pad::from_bits(input)]) else {
+            self.before_end = None;
+            return Ok(true);
         };
         self.crash = Some(CrashInfo {
             tick: crash.tick + 1,
@@ -225,7 +227,8 @@ impl<W: Project> Host<W> {
             message: crash.message,
             place: PANIC_PLACE.take(),
         });
-        false
+        look_back(|| self.history.repair())?;
+        Ok(false)
     }
 
     /// Returns what is wrong with the bot, if anything is.
@@ -247,7 +250,7 @@ impl<W: Project> Host<W> {
             };
             let input = pad.to_bits();
             send(&FromGame::Pressed { input })?;
-            if !self.step(input) {
+            if !self.step(input)? {
                 break;
             }
             let log = self.history.end().game().blocks().log.lines().to_vec();

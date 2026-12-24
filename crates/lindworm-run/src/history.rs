@@ -13,6 +13,8 @@ pub struct History<G: Game> {
     snapshots: Vec<Sim<G>>,
     end: Sim<G>,
     crash: Option<Crash>,
+    /// A rule stopped halfway through a tick, so `end` is half updated.
+    is_broken: bool,
 }
 
 impl<G: Game> History<G> {
@@ -24,6 +26,7 @@ impl<G: Game> History<G> {
             snapshots: vec![first.clone()],
             end: first,
             crash: None,
+            is_broken: false,
         }
     }
 
@@ -31,23 +34,57 @@ impl<G: Game> History<G> {
     ///
     /// # Errors
     ///
-    /// If a rule panics, now or earlier. The last good state is kept, and the
-    /// recording includes the inputs that caused the panic.
+    /// If a rule panics, now or earlier. The history then ends with the last good
+    /// state, and the recording includes the inputs that caused the panic.
     pub fn push(&mut self, inputs: &[G::Input]) -> Result<(), Crash> {
+        let result = self.push_or_break(inputs);
+        self.repair();
+        result
+    }
+
+    /// Like [`History::push`], but a panic leaves a half updated state at the end,
+    /// which must not be used before a call of [`History::repair`]. That one runs
+    /// rules again, so the caller can hide what they print.
+    ///
+    /// # Errors
+    ///
+    /// If a rule panics, now or earlier.
+    pub fn push_or_break(&mut self, inputs: &[G::Input]) -> Result<(), Crash> {
         if let Some(crash) = &self.crash {
             return Err(crash.clone());
         }
         self.recording.push(inputs);
-        let mut next = self.end.clone();
-        if let Err(crash) = step_or_crash(&mut next, inputs) {
+        // A copy of the state for every tick would take longer than most ticks.
+        if let Err(crash) = step_or_crash(&mut self.end, inputs) {
             self.crash = Some(crash.clone());
+            self.is_broken = true;
             return Err(crash);
         }
-        self.end = next;
         if self.end.tick().is_multiple_of(SNAPSHOT_EVERY) {
             self.snapshots.push(self.end.clone());
         }
         Ok(())
+    }
+
+    /// Repeats the ticks since the last snapshot, to end with the last good state
+    /// again after a panic. Without one, it does nothing.
+    pub fn repair(&mut self) {
+        if !self.is_broken {
+            return;
+        }
+        self.is_broken = false;
+        let last_good = self.end.tick();
+        let snapshot = self.snapshots.last().expect("there is one of tick 0");
+        self.end = snapshot.clone();
+        while self.end.tick() < last_good {
+            let tick = self.end.tick();
+            let inputs = self.recording.inputs_at(tick).expect("every past tick has inputs");
+            if step_or_crash(&mut self.end, inputs).is_err() {
+                // It went well the first time, so the rules are not deterministic.
+                self.end = snapshot.clone();
+                return;
+            }
+        }
     }
 
     /// The state after `tick` ticks.
@@ -101,7 +138,7 @@ impl<G: Game> History<G> {
         let mut recording = self.recording.clone();
         recording.truncate(tick);
         let snapshots = self.snapshots[..=(tick / SNAPSHOT_EVERY) as usize].to_vec();
-        History { recording, snapshots, end, crash: None }
+        History { recording, snapshots, end, crash: None, is_broken: false }
     }
 
     pub fn last_tick(&self) -> u32 {

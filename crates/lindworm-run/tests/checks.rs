@@ -1,6 +1,6 @@
 //! Plants faults in tiny games, to show that the checks notice them.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use lindworm_run::{History, Recording, RunError, check_independent, check_rollback, play};
 use lindworm_sim::{Game, StateHash, StateHasher, System};
@@ -9,7 +9,6 @@ use lindworm_sim::{Game, StateHash, StateHasher, System};
 struct Add(u8);
 
 /// Adds up its input. `RULES` picks which fault to plant.
-#[derive(Clone)]
 struct Counter<const RULES: u8> {
     total: u64,
 }
@@ -17,8 +16,24 @@ struct Counter<const RULES: u8> {
 const CORRECT: u8 = 0;
 const HIDDEN_GLOBAL: u8 = 1;
 const OVERFLOW: u8 = 2;
+const LATE_OVERFLOW: u8 = 3;
+/// Panics late, and when it is repeated, a little earlier.
+const UNSTEADY: u8 = 4;
+const COUNTS_COPIES: u8 = 5;
 
+// Only one test uses each of these, because tests run at the same time.
 static HIDDEN: AtomicU32 = AtomicU32::new(0);
+static HAS_PANICKED: AtomicBool = AtomicBool::new(false);
+static COPIES: AtomicU32 = AtomicU32::new(0);
+
+impl<const RULES: u8> Clone for Counter<RULES> {
+    fn clone(&self) -> Self {
+        if RULES == COUNTS_COPIES {
+            COPIES.fetch_add(1, Ordering::Relaxed);
+        }
+        Counter { total: self.total }
+    }
+}
 
 impl<const RULES: u8> StateHash for Counter<RULES> {
     fn hash_into(&self, hasher: &mut StateHasher) {
@@ -39,6 +54,11 @@ impl<const RULES: u8> Game for Counter<RULES> {
             run: |game, tick| match RULES {
                 HIDDEN_GLOBAL => game.total += u64::from(HIDDEN.fetch_add(1, Ordering::Relaxed)),
                 OVERFLOW if tick.number == 3 => panic!("planted"),
+                LATE_OVERFLOW if tick.number == 75 => panic!("planted"),
+                UNSTEADY if tick.number == 75 || HAS_PANICKED.load(Ordering::Relaxed) => {
+                    HAS_PANICKED.store(true, Ordering::Relaxed);
+                    panic!("planted");
+                }
                 _ => {}
             },
         },
@@ -46,7 +66,6 @@ impl<const RULES: u8> Game for Counter<RULES> {
 
     fn new(seed: u64, start: &u64) -> Self {
         // A new game resets the global, so playing twice alone looks fine.
-        // Only one test uses this, because tests run at the same time.
         if RULES == HIDDEN_GLOBAL {
             HIDDEN.store(0, Ordering::Relaxed);
         }
@@ -130,4 +149,40 @@ fn history_stops_before_a_crash() {
     assert_eq!((history.last_tick(), crash.tick), (3, 3));
     assert_eq!(history.push(&[Add(1)]), Err(crash), "it cannot go on");
     assert!(history.branch(2).push(&[Add(1)]).is_ok());
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn a_crash_after_a_snapshot_leaves_the_last_good_state() {
+    let mut history = History::<Counter<LATE_OVERFLOW>>::new(7, &100);
+    (0..75).for_each(|tick| history.push(&[Add(tick)]).unwrap());
+    let last_good = history.end().hash();
+    let crash = history.push_or_break(&[Add(200)]).unwrap_err();
+    assert_ne!(history.end().hash(), last_good, "the first system went through");
+    history.repair();
+    assert_eq!((history.last_tick(), history.end().hash()), (75, last_good));
+    assert_eq!(history.push(&[Add(1)]), Err(crash), "it still cannot go on");
+    assert_eq!((history.at(75).hash(), history.end().hash()), (last_good, last_good));
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn rules_that_go_wrong_when_repeated_end_at_a_snapshot() {
+    let mut history = History::<Counter<UNSTEADY>>::new(7, &100);
+    (0..75).for_each(|tick| history.push(&[Add(tick)]).unwrap());
+    let crash = history.push(&[Add(1)]).unwrap_err();
+    assert_eq!((crash.tick, history.last_tick()), (75, 60));
+    assert_eq!(history.end().hash(), history.at(60).hash());
+}
+
+#[test]
+fn a_tick_without_a_snapshot_copies_nothing() {
+    let mut history = History::<Counter<COUNTS_COPIES>>::new(7, &100);
+    let copies = |history: &mut History<_>, ticks: u32| {
+        let before = COPIES.load(Ordering::Relaxed);
+        (0..ticks).for_each(|_| history.push(&[Add(1)]).unwrap());
+        COPIES.load(Ordering::Relaxed) - before
+    };
+    assert_eq!(copies(&mut history, 59), 0);
+    assert_eq!(copies(&mut history, 1), 1, "the snapshot of tick 60");
 }
