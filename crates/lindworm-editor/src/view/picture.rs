@@ -1,18 +1,14 @@
-//! The frames and animations of a picture. It takes the place of the inspector
-//! while a picture is open.
+//! The frames and animations of a picture.
 
 use std::time::Instant;
 
 use lindworm_link::{FrameInfo, number};
-use lindworm_ui::{Button, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
+use lindworm_ui::{Button, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Ui};
 use lindworm_world::{Clip, Fx, Sheet};
 
-use super::HEADER;
-use crate::actions;
-use crate::pictures;
-use crate::project::files::join;
+use super::shown::show_note;
 use crate::stage::decimal;
-use crate::workspace::{Focus, Workspace};
+use crate::workspace::Workspace;
 
 const LABEL_WIDTH: f32 = 96.0;
 /// The most height that the whole picture takes up.
@@ -24,10 +20,6 @@ const PREVIEW: f32 = 54.0;
 const PAUSE: f32 = 0.7;
 
 pub struct PictureState {
-    /// The name of the picture that is open.
-    open: Option<String>,
-    /// What was selected then. Selecting something else brings the inspector back.
-    selection: Vec<u32>,
     /// The animation that a drag over the frames changes.
     clip: usize,
     /// Where that drag started.
@@ -37,32 +29,7 @@ pub struct PictureState {
 
 impl Default for PictureState {
     fn default() -> PictureState {
-        PictureState { open: None, selection: Vec::new(), clip: 0, first: 0, since: Instant::now() }
-    }
-}
-
-impl PictureState {
-    pub fn open(&mut self, picture: &str, selection: &[u32]) {
-        if !self.is_open(picture) {
-            *self = PictureState { open: Some(picture.to_owned()), ..PictureState::default() };
-        }
-        self.selection = selection.to_vec();
-    }
-
-    pub fn close(&mut self) {
-        self.open = None;
-    }
-
-    pub fn is_open(&self, picture: &str) -> bool {
-        self.open.as_deref() == Some(picture)
-    }
-
-    /// Follows the picture to its new name.
-    pub fn follow(&mut self, renamed: &[(String, String)]) {
-        let new = renamed.iter().find(|(old, _)| self.is_open(old));
-        if let Some((_, new)) = new {
-            self.open = Some(new.clone());
-        }
+        PictureState { clip: 0, first: 0, since: Instant::now() }
     }
 }
 
@@ -74,66 +41,33 @@ type Step = Option<&'static str>;
 /// An animation that gets another name: the old one and the new one.
 type Renamed = Option<(String, String)>;
 
-/// Returns whether a picture is open.
-pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) -> bool {
-    let Some(name) = workspace.view.picture.open.clone() else { return false };
-    let is_there = workspace.pictures.exists(&name);
-    if !is_there || workspace.view.picture.selection != workspace.selection {
-        workspace.view.picture.close();
-        return false;
+pub fn show(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, name: &str) {
+    let mut sheet = workspace.sheet(name);
+    let last = sheet.clips.len().saturating_sub(1);
+    let state = &mut workspace.view.shown_file.picture;
+    state.clip = state.clip.min(last);
+    show_size(workspace, ui, rest, &sheet);
+    let mut step = show_frames(workspace, ui, rest, &mut sheet);
+    step = show_cuts(workspace, ui, rest, &mut sheet).or(step);
+    let mut renamed = None;
+    if workspace.pictures.problem(name).is_none() {
+        step = show_clips(workspace, ui, rest, &mut sheet, &mut renamed).or(step);
     }
-    ui.fill(area, ui.theme.panel);
-    let (mut rest, _) = ui.tabs(area.cut_top(HEADER), &[Tab::new("Picture")], 0);
-    rest.cut_right(5.0);
-    let close = rest.cut_right(26.0).middle(26.0, 26.0);
-    if ui.icon_button(close, Icon::Close, "Back to the inspector", false) {
-        workspace.view.picture.close();
+    if let Some(step) = step {
+        // Everything up to the next click is undone at once.
+        let gesture = workspace.view.gesture;
+        workspace.set_sheet(step, sheet, Some(gesture));
     }
-    if ui.clicks(area) {
-        // So that Delete and Rename mean the picture, and not a selected object.
-        workspace.focus = Focus::Files;
-        workspace.view.files.marked = Some(join(pictures::FOLDER, &name));
+    // Also changes objects and code, and goes on from the sheet as it is now.
+    if let Some((old, new)) = renamed {
+        let result = workspace.rename_clip(name, &old, &new);
+        workspace.check_done(result);
     }
-    ui.scroll(Id::new("picture"), area, |ui, content| {
-        let mut rest = Rect { height: f32::MAX, ..content };
-        let mut sheet = workspace.sheet(&name);
-        let last = sheet.clips.len().saturating_sub(1);
-        workspace.view.picture.clip = workspace.view.picture.clip.min(last);
-        show_title(workspace, ui, &mut rest, &sheet);
-        let mut step = show_frames(workspace, ui, &mut rest, &mut sheet);
-        step = show_cuts(workspace, ui, &mut rest, &mut sheet).or(step);
-        let mut renamed = None;
-        if workspace.pictures.problem(&name).is_none() {
-            step = show_clips(workspace, ui, &mut rest, &mut sheet, &mut renamed).or(step);
-        }
-        if let Some(step) = step {
-            // Everything up to the next click is undone at once.
-            let gesture = workspace.view.gesture;
-            workspace.set_sheet(step, sheet, Some(gesture));
-        }
-        // Also changes objects and code, and goes on from the sheet as it is now.
-        if let Some((old, new)) = renamed {
-            let result = workspace.rename_clip(&name, &old, &new);
-            workspace.check_done(result);
-        }
-        rest.top - content.top + 12.0
-    });
-    true
 }
 
-fn show_title(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &Sheet) {
+fn show_size(workspace: &Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &Sheet) {
     let name = &sheet.picture;
-    let mut row = rest.cut_top(40.0).inset(12.0, 0.0);
-    ui.icon(row.cut_left(20.0), Icon::Image, 18.0, ui.accent);
-    row.cut_left(8.0);
-    let open = row.cut_right(26.0).middle(26.0, 26.0);
-    if ui.icon_button(open, Icon::External, "Open it in a drawing program", false) {
-        let path = workspace.folder.path(pictures::FOLDER).join(name);
-        actions::open_elsewhere(workspace, &path);
-    }
-    ui.text(row, name, Style::Strong, ui.theme.text);
-    if let Some(problem) = workspace.pictures.problem(name) {
-        show_note(ui, rest, &format!("It cannot be shown: {problem}"));
+    if workspace.pictures.problem(name).is_some() {
         return;
     }
     let Some([width, height]) = workspace.pictures.loaded.size(name) else { return };
@@ -146,14 +80,6 @@ fn show_title(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &S
     let row = rest.cut_top(18.0).inset(12.0, 0.0);
     ui.text(row, &text, Style::Small, ui.theme.muted);
     rest.cut_top(8.0);
-}
-
-/// A line in the color of a warning.
-fn show_note(ui: &mut Ui, rest: &mut Rect, text: &str) {
-    for line in ui.wrap(text, Style::Small, rest.width - 24.0) {
-        ui.text(rest.cut_top(17.0).inset(12.0, 0.0), &line, Style::Small, ui.theme.warning);
-    }
-    rest.cut_top(5.0);
 }
 
 fn frame_of(sheet: &Sheet, number: i32) -> FrameInfo {
@@ -178,7 +104,7 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
         height: whole.height * used(height, sheet.rows),
         ..whole
     };
-    let place = workspace.view.picture.clip;
+    let place = workspace.view.shown_file.picture.clip;
     let marked = sheet.clips.get(place);
     let numbers = marked.map_or(0..0, |clip| clip.first..clip.last.min(sheet.count() - 1) + 1);
     for number in numbers.clone() {
@@ -205,12 +131,12 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
     ui.tip(cell(area, sheet, pointed), &format!("Frame {pointed}"));
     marked?;
     if ui.clicks(area) {
-        workspace.view.picture.first = pointed;
+        workspace.view.shown_file.picture.first = pointed;
     }
     if !ui.drags(Id::new("frames"), area) {
         return None;
     }
-    let first = workspace.view.picture.first;
+    let first = workspace.view.shown_file.picture.first;
     let clip = &mut sheet.clips[place];
     (clip.first, clip.last) = (first.min(pointed), first.max(pointed));
     Some("Choose frames")
@@ -340,7 +266,7 @@ fn show_clips(
         }
     } else if ui.button(add, Button::Main, Some(Icon::Plus), "Add") {
         let clip = new_clip(sheet);
-        workspace.view.picture.clip = sheet.clips.len();
+        workspace.view.shown_file.picture.clip = sheet.clips.len();
         ui.type_in(name_field(sheet, sheet.clips.len()), &clip.name);
         sheet.clips.push(clip);
         step = Some("Add animation");
@@ -349,7 +275,7 @@ fn show_clips(
     for place in 0..sheet.clips.len() {
         step = show_clip(workspace, ui, rest, sheet, place, renamed, &mut removed).or(step);
     }
-    match sheet.clips.get(workspace.view.picture.clip) {
+    match sheet.clips.get(workspace.view.shown_file.picture.clip) {
         Some(clip) => {
             let text = format!("Drag over the frames above to choose them for {}.", clip.name);
             show_faint(ui, rest, &text);
@@ -409,9 +335,9 @@ fn show_clip(
     let card = rest.cut_top(CARD).inset(8.0, 0.0);
     rest.cut_top(6.0);
     if ui.clicks(card) {
-        workspace.view.picture.clip = place;
+        workspace.view.shown_file.picture.clip = place;
     }
-    let is_marked = workspace.view.picture.clip == place;
+    let is_marked = workspace.view.shown_file.picture.clip == place;
     let border = if is_marked { ui.accent.opacity(0.7) } else { ui.theme.line };
     let shape = ui.shape(card, ui.theme.raised.opacity(0.35));
     ui.push(shape.rounded(ui.theme.corner).bordered(1.0, border));
@@ -484,7 +410,7 @@ fn show_speed(ui: &mut Ui, mut row: Rect, id: Id, clip: &mut Clip) {
 /// Plays the animation in a small box.
 fn show_preview(workspace: &Workspace, ui: &mut Ui, area: Rect, sheet: &Sheet, clip: &Clip) {
     ui.round(area, ui.theme.field);
-    let time = workspace.view.picture.since.elapsed().as_secs_f32();
+    let time = workspace.view.shown_file.picture.since.elapsed().as_secs_f32();
     let frame = frame_of(sheet, clip.first + shown_after(clip, number(clip.speed), time));
     let Some(spot) = workspace.pictures.loaded.spot(&frame) else { return };
     let [width, height] = [spot.width as f32, spot.height as f32];
@@ -510,9 +436,11 @@ mod tests {
     use lindworm_ui::{Input, Key, Theme};
 
     use super::*;
+    use crate::assets::Asset;
     use crate::pictures::tests::write;
     use crate::project::{Builder, Folder};
-    use crate::view::files;
+    use crate::view::{HEADER, files, shown};
+    use crate::workspace::Focus;
 
     const AREA: Rect = Rect { left: 1000.0, top: 0.0, width: 280.0, height: 720.0 };
     /// Inside of the first frame.
@@ -539,7 +467,7 @@ mod tests {
             workspace.set_sheet("Add animation", sheet, None);
             let values = vec![(workspace.selection[0], "fly".to_owned())];
             workspace.set_fields("animation", "frames", values, None);
-            workspace.view.picture.open("moth.png", &workspace.selection);
+            workspace.view.shown_file.open(Asset::Picture, "moth.png", &workspace.selection);
             Bench { workspace, ui: Ui::new(Theme::default()) }
         }
 
@@ -547,7 +475,7 @@ mod tests {
             let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
             self.ui.begin(&Controls::default(), screen, Duration::from_millis(16));
             input(&mut self.ui.input);
-            assert!(show(&mut self.workspace, &mut self.ui, AREA));
+            assert!(shown::show(&mut self.workspace, &mut self.ui, AREA));
             self.ui.end();
         }
 
@@ -597,7 +525,7 @@ mod tests {
             let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
             bench.ui.begin(&Controls::default(), screen, Duration::from_millis(16));
             bench.ui.input.keys.push(Key::Enter);
-            show(&mut bench.workspace, &mut bench.ui, AREA);
+            shown::show(&mut bench.workspace, &mut bench.ui, AREA);
             files::show(&mut bench.workspace, &mut bench.ui, files);
             bench.ui.end();
             assert_eq!(is_open(&bench), is_expected, "only the second one closes the folder");

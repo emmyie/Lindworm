@@ -492,6 +492,29 @@ impl Ui {
         self.clicks(track)
     }
 
+    /// A knob on a line. `value` goes from 0 to 1. Returns the new one while the user
+    /// drags it, or after a click.
+    pub fn slider(&mut self, id: Id, rect: Rect, value: f32) -> Option<f32> {
+        const KNOB: f32 = 12.0;
+        let line = rect.middle(rect.width - KNOB, 4.0);
+        let is_dragging = self.drags(id, rect);
+        let new = ((self.input.mouse[0] - line.left) / line.width).clamp(0.0, 1.0);
+        let shown = if is_dragging { new } else { value.clamp(0.0, 1.0) };
+        let is_near = self.hovers(rect) || is_dragging;
+        if is_near {
+            self.cursor = CursorIcon::Pointer;
+        }
+        let glow = self.fade(id, is_near);
+        let filled = Rect { width: line.width * shown, ..line };
+        self.push(self.shape(line, self.theme.raised_hover).rounded(2.0));
+        self.push(self.shape(filled, self.accent).rounded(2.0));
+        let knob =
+            Rect::new(filled.right() - KNOB / 2.0, rect.center()[1] - KNOB / 2.0, KNOB, KNOB);
+        let color = self.theme.muted.mix(self.theme.text, glow);
+        self.push(self.shape(knob, color).rounded(KNOB / 2.0));
+        (is_dragging && new != value).then_some(new)
+    }
+
     /// A color that can be typed or picked. Returns the new one. Typed text that
     /// is not six digits comes back as it is, without a `#`, so that it can be
     /// refused with a message, or read in another way.
@@ -582,7 +605,7 @@ impl Ui {
     }
 
     /// Draws `draw` in an area that can be scrolled. `draw` gets the place of the
-    /// content, and returns its height.
+    /// content, which has no end, and returns how much of it was used.
     pub fn scroll(&mut self, id: Id, area: Rect, draw: impl FnOnce(&mut Ui, Rect) -> f32) {
         let hovered = self.hovers(area);
         let mut offset = self.numbers.get(&id).copied().unwrap_or(0.0);
@@ -608,7 +631,7 @@ impl Ui {
                 offset = (start + moved * hidden).clamp(0.0, hidden);
             }
         }
-        let content = Rect { top: (area.top - offset).round(), ..area };
+        let content = Rect { top: (area.top - offset).round(), height: f32::MAX, ..area };
         let height = self.clipped(area, |ui| draw(ui, content));
         self.numbers.insert(known, height);
 
@@ -1062,6 +1085,22 @@ mod tests {
         bench.frame(on_bar(43.0, false), &mut draw);
         assert_eq!(bench.0.scrolled(id), 450.0, "half way down");
         assert_eq!(chosen, 0);
+    }
+
+    #[test]
+    fn a_list_that_scrolls_has_no_end() {
+        let mut bench = Bench::new();
+        let id = Id::new("list");
+        let area = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let draw = |ui: &mut Ui| {
+            ui.scroll(id, area, |_, mut content| {
+                let top = content.top;
+                (0..8).for_each(|_| assert_eq!(content.cut_top(40.0).height, 40.0));
+                content.top - top
+            });
+        };
+        bench.frame(typing(""), draw);
+        assert_eq!(bench.0.scrolled_height(id), 320.0);
     }
 
     #[test]

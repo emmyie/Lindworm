@@ -3,6 +3,7 @@ use std::mem::discriminant;
 use lindworm_draw::Color;
 use lindworm_ui::{Button, Icon, Id, Key, Rect, Style, Ui};
 
+use super::input::{self, NewKey};
 use super::search::{self, Search};
 use super::{export, files, shortcuts};
 use crate::actions::{Action, Request, keys};
@@ -51,6 +52,8 @@ pub enum Dialog {
     Search(Search),
     NewFile(NewFile),
     Deleting(Deletion),
+    /// Waits for a key for an action.
+    NewKey(NewKey),
     /// A file with unsaved changes that the user wants to close.
     Closing(String),
     Conflict(Conflict),
@@ -191,6 +194,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
         }
         Dialog::NewFile(new) => ask_for_name(workspace, ui, new),
         Dialog::Deleting(deletion) => ask_about_deleting(workspace, ui, deletion),
+        Dialog::NewKey(new) => input::ask_for_key(workspace, ui, new).map(Dialog::NewKey),
         Dialog::Closing(file) => ask_about_closing(workspace, ui, file),
         Dialog::Conflict(conflict) => ask_about_conflict(workspace, ui, conflict),
         Dialog::Leaving(wanted) => match ask_about_unsaved(workspace, ui) {
@@ -416,7 +420,7 @@ fn ask_about_deleting(
     let count = |number: usize, one: &str| {
         if number == 1 { format!("1 {one}") } else { format!("{number} {one}s") }
     };
-    let Deletion { path, files, components, objects, uses, without_picture, .. } = &deletion;
+    let Deletion { path, files, components, objects, uses, .. } = &deletion;
     let Deletion { is_of_scenes, with_copies, leading_there, can_undo, .. } = &deletion;
     let mut effects = Vec::new();
     if !components.is_empty() {
@@ -427,10 +431,11 @@ fn ask_about_deleting(
             many => format!("removes it from {many} objects"),
         });
     }
-    if !without_picture.is_empty() {
-        effects.push(match without_picture.len() {
-            1..4 => format!("leaves {} without a picture", without_picture.join(", ")),
-            many => format!("leaves {many} objects without a picture"),
+    let left = [(&deletion.without_picture, "picture"), (&deletion.without_sound, "sound")];
+    for (objects, what) in left.into_iter().filter(|(objects, _)| !objects.is_empty()) {
+        effects.push(match objects.len() {
+            1..4 => format!("leaves {} without a {what}", objects.join(", ")),
+            many => format!("leaves {many} objects without a {what}"),
         });
     }
     if !with_copies.is_empty() {

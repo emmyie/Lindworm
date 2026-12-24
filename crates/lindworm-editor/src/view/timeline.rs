@@ -178,7 +178,7 @@ fn show_graphs(workspace: &mut Workspace, ui: &mut Ui, area: Rect, axis: Axis, t
         return show_empty(ui, area, text);
     };
     ui.scroll(Id::new("graphs"), area, |ui, content| {
-        let mut rest = Rect { height: f32::MAX, ..content };
+        let mut rest = content;
         for FieldTrace { component, field, axis: part, values } in &traces.fields {
             let known = || values.iter().copied().flatten();
             let low = known().fold(f32::MAX, f32::min);

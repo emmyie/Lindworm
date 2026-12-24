@@ -4,7 +4,7 @@ The editor records every run while you play. You can go back to any moment, look
 
 ## Play
 
-**F5** starts the game, and stops it again. While it runs, it gets your keys. **F6** freezes it and lets it go on.
+**F5** starts the game, and stops it again. While it runs, it gets your keys, and the mouse too if it has a [crosshair](input.md#a-crosshair-instead-of-the-arrow). **F6** freezes it and lets it go on.
 
 You play what is in the editor right now, even if the scene is not saved. If the code has mistakes, you play the last version without them.
 
@@ -50,6 +50,6 @@ If a rule never ends, the editor stops the game after a few seconds and tells yo
 
 ## Why this works
 
-A game is only allowed to change through its rules, its random numbers and your keys. The random numbers come from the run itself, so the same keys always give the same game. [Determinism rules](../DETERMINISM.md) lists what rules have to avoid for this, and [Architecture](../ARCHITECTURE.md) shows how it is built.
+A game is only allowed to change through its rules, its random numbers and your keys. A controller counts as keys too. The random numbers come from the run itself, so the same keys always give the same game. [Determinism rules](../DETERMINISM.md) lists what rules have to avoid for this, and [Architecture](../ARCHITECTURE.md) shows how it is built.
 
 If a run ever comes out differently the second time, that is a bug in the engine or in a rule. [Please report it](https://github.com/emmyie/Lindworm/issues) if it is the engine.

@@ -5,19 +5,20 @@
 //! every run can be repeated.
 
 #[doc(hidden)]
-pub use lindworm_derive::{animations, pictures, scenes};
+pub use lindworm_derive::{actions, animations, pictures, scenes, sounds};
 pub use lindworm_link::serve;
 #[cfg(feature = "window")]
 pub use lindworm_player::play;
 pub use lindworm_world::*;
 
 /// Everything a game starts from, as a `Result<Scene, String>`: the main scene, all
-/// others in the folder `scenes`, and the animations of the pictures. Give it the
-/// path from this file to the main scene.
+/// others in the folder `scenes`, the animations of the pictures, and the actions of
+/// the player. Give it the path from this file to the main scene.
 #[macro_export]
 macro_rules! start_scene {
     ($scene:literal) => {
         $crate::Scene::gather(include_str!($scene), $crate::scenes!(), $crate::animations!())
+            .and_then(|scene| scene.with_actions($crate::actions!()))
     };
 }
 
@@ -30,6 +31,7 @@ macro_rules! run {
             env!("CARGO_PKG_NAME"),
             $crate::start_scene!($scene),
             $crate::pictures!(),
+            $crate::sounds!(),
         )
     };
 }
@@ -54,7 +56,7 @@ pub mod testing;
 pub mod prelude {
     pub use lindworm_world::{
         Angle, Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Form,
-        Frames, Fx, Hinge, Pad, Place, Project, STEP, SceneFile, Shape, Sprite, Text, Touch, Vec2,
-        fx, vec2,
+        Frames, Fx, Hinge, Lifetime, Pad, Place, Play, Pointer, Project, STEP, SceneFile, Shape,
+        Sound, SoundFile, Sprite, Text, Timer, Touch, Vec2, fx, vec2,
     };
 }

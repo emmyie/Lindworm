@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document};
 use lindworm_link::{Scenery, number, point, radians};
-use lindworm_world::{EntityId, FieldValue, Form, Fx, Objects, Place, Project, Scene, Vec2};
+use lindworm_world::{Align, EntityId, FieldValue, Form, Fx, Objects, Place, Project, Scene, Vec2};
 
 lindworm_world::project! {
     components {}
@@ -134,10 +134,19 @@ impl Stage {
         let place = self.world.objects.place(&self.world.place, entity);
         let size = self.size(entity).unwrap_or([0.0; 2]);
         let scale = point(place.scale);
-        Bounds {
-            center: point(place.position),
-            angle: radians(place.angle),
-            half: [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0),
+        let half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
+        let bounds = Bounds { center: point(place.position), angle: radians(place.angle), half };
+        let is_text = self.sized_entity(entity) == Sized::Text;
+        let anchor = if is_text { self.anchor(entity) } else { 0.0 };
+        Bounds { center: bounds.outer([-anchor * half[0], 0.0]), ..bounds }
+    }
+
+    /// Which part of a text is at the place of its object, as in [`DrawnLook::Text`].
+    fn anchor(&self, entity: EntityId) -> f32 {
+        match self.world.text.get(entity).map(|text| text.align) {
+            Some(Align::Left) => -1.0,
+            Some(Align::Right) => 1.0,
+            Some(Align::Center) | None => 0.0,
         }
     }
 
@@ -193,6 +202,15 @@ impl Stage {
         }
     }
 
+    /// The part of the world that a camera stays inside of, if it has edges on all
+    /// sides.
+    pub fn area_of(&self, id: u32) -> Option<Bounds> {
+        let camera = self.world.camera.get(*self.ids.get(&id)?)?;
+        let half = point(camera.area).map(|side| side / 2.0);
+        let bounds = Bounds { center: point(camera.area_center), angle: 0.0, half };
+        half.iter().all(|half| *half > 0.0).then_some(bounds)
+    }
+
     /// Every collider as a box in the world, and whether it is round.
     pub fn colliders(&self) -> impl Iterator<Item = (Bounds, bool)> {
         let is_shown = |(entity, _): &(EntityId, &_)| {
@@ -246,7 +264,10 @@ impl Stage {
             let scale = if scale[axis] == 0.0 { 1.0 } else { scale[axis].abs() };
             bounds.half[axis] * 2.0 / scale
         });
-        let mut changes = vec![self.move_to(document, id, bounds.center)];
+        let anchor = self.entity(id).filter(|_| self.sized(id) == Sized::Text);
+        let anchor = anchor.map_or(0.0, |entity| self.anchor(entity));
+        let place = bounds.outer([anchor * bounds.half[0], 0.0]);
+        let mut changes = vec![self.move_to(document, id, place)];
         match self.sized(id) {
             Sized::Shape => {
                 changes.push(set(id, "shape", "size", vector(size)));
@@ -573,6 +594,31 @@ object 00000003 Right
         document.apply("Move", [stage.move_to(&document, 1, [0.0, 0.0])]);
         let moved = Stage::new(document.all()).bounds(1);
         assert!(close(moved.center, [0.0, 1.0]), "{moved:?}");
+    }
+
+    /// The frame goes around the letters, and pulling at one side of it leaves the other
+    /// where it is.
+    #[test]
+    fn a_text_can_start_or_end_at_its_place() {
+        for (align, anchor) in [("Left", -1.0), ("Center", 0.0), ("Right", 1.0)] {
+            let text = format!(
+                "lindworm-scene 1\n\nobject 00000001 Text\n  place\n    position 3 2\n    \
+                 angle 90\n  text\n    align {align}\n    text Some words\n"
+            );
+            let mut document = Document::new(Scene::parse(&text).unwrap());
+            let stage = Stage::new(document.scene());
+            let bounds = stage.bounds(1);
+            let drawn = crate::view::paint::bounds(&stage.scenery.items[0]);
+            assert!(close(bounds.center, drawn.center), "{align}: {bounds:?} {drawn:?}");
+            // It is turned, so that its letters go up.
+            assert!(close(bounds.center, [3.0, 2.0 - anchor * bounds.half[0]]), "{bounds:?}");
+
+            let half = [bounds.half[0] * 2.0, bounds.half[1] * 2.0];
+            document.apply("Resize", stage.resize_to(&document, 1, Bounds { half, ..bounds }));
+            let resized = Stage::new(document.scene()).bounds(1);
+            assert!(close(resized.center, bounds.center), "{align}: {resized:?}");
+            assert!(close(resized.half, half), "{align}: {resized:?}");
+        }
     }
 
     const EXTREME: &str = "lindworm-scene 1

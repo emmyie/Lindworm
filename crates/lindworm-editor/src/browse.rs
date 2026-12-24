@@ -4,17 +4,28 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
+use crate::assets::Asset;
+
 /// The editor goes on while the window is open.
 pub struct Browse<T> {
     answer: Receiver<Option<T>>,
 }
 
 impl Browse<Vec<PathBuf>> {
-    /// Asks for one or more pictures. Starts where the user was the last time.
-    pub fn for_pictures() -> Browse<Vec<PathBuf>> {
+    /// Asks for one or more files to add, of one kind or of any. Starts where the user
+    /// was the last time.
+    pub fn for_files(asset: Option<Asset>) -> Browse<Vec<PathBuf>> {
         let (sender, answer) = mpsc::channel();
-        let dialog = rfd::FileDialog::new().set_title("Add pictures");
-        let dialog = dialog.add_filter("PNG pictures", &["png", "PNG"]);
+        let (title, name) = match asset {
+            Some(Asset::Picture) => ("Add pictures", "PNG pictures"),
+            Some(Asset::Sound) => ("Add sounds", "WAV and OGG sounds"),
+            None => ("Add pictures or sounds", "Pictures and sounds"),
+        };
+        let kinds = asset.map_or(Asset::ALL.to_vec(), |asset| vec![asset]);
+        let endings = kinds.iter().flat_map(|kind| kind.endings());
+        let endings: Vec<String> =
+            endings.flat_map(|ending| [(*ending).to_owned(), ending.to_uppercase()]).collect();
+        let dialog = rfd::FileDialog::new().set_title(title).add_filter(name, &endings);
         thread::spawn(move || sender.send(dialog.pick_files()));
         Browse { answer }
     }

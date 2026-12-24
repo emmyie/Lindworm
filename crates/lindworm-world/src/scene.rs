@@ -6,7 +6,8 @@ use core::fmt::{self, Write};
 
 use lindworm_sim::{StateHash, StateHasher};
 
-use crate::{FieldValue, Kind, Objects, Sheet};
+use crate::text::{escape, unescape};
+use crate::{Actions, Chosen, FieldValue, Kind, Objects, Sheet};
 
 const HEADER: &str = "lindworm-scene 1";
 /// The scene that every game starts with.
@@ -14,8 +15,8 @@ pub const MAIN: &str = "main";
 
 /// What a world starts from.
 ///
-/// The editor saves the objects as a scene. The pictures are for all scenes of a
-/// game, so it keeps each of them in a file of its own. See [`Sheet`].
+/// The editor saves the objects as a scene. The pictures and actions are for all scenes
+/// of a game, so it keeps them in files of their own. See [`Sheet`] and [`Actions`].
 ///
 /// A scene can have copies of others inside: a gate that is placed four times, or
 /// a level with a player. Such an object says where it comes from, and holds only the
@@ -44,6 +45,10 @@ pub const MAIN: &str = "main";
 /// ```
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Scene {
+    /// What the player can do, which only the main scene has.
+    pub actions: Actions,
+    /// What the player chose in the last game, if the game remembers it.
+    pub chosen: Chosen,
     /// The pictures that are cut into frames, in the order of their names.
     pub sheets: Vec<Sheet>,
     /// Objects that are inside of others can come before or after them.
@@ -105,7 +110,7 @@ pub struct Part {
     pub fields: Vec<(String, String)>,
 }
 
-/// Why a text is not a scene, or not a [`Sheet`].
+/// Why a text is not a scene, not a [`Sheet`], or not a list of [`Actions`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SceneError {
     pub line: u32,
@@ -179,6 +184,17 @@ impl Scene {
         Ok(all)
     }
 
+    /// The same with the actions of a game, if it has a file for them.
+    ///
+    /// # Errors
+    ///
+    /// If the file is damaged.
+    pub fn with_actions(self, text: Option<&str>) -> Result<Scene, String> {
+        let actions = text.map_or(Ok(Actions::default()), Actions::parse);
+        let actions = actions.map_err(|error| format!("input.actions: {error}"))?;
+        Ok(Scene { actions, ..self })
+    }
+
     /// # Errors
     ///
     /// If the text is not a scene, with the first line that is wrong.
@@ -188,8 +204,7 @@ impl Scene {
             return Err(SceneError { line: 1, problem: "expected `lindworm-scene 1`" });
         }
         let mut all = Scene::default();
-        // Whether the lines are about the last picture, and not the last object.
-        let mut is_sheet = false;
+        let mut section = Section::Objects;
         for (line, number) in lines.zip(2..) {
             let error = |problem| SceneError { line: number, problem };
             let content = line.trim_start_matches(' ');
@@ -198,13 +213,23 @@ impl Scene {
             }
             let indent = &line[..line.len() - content.len()];
             let (word, rest) = content.split_once(' ').unwrap_or((content, ""));
+            if Actions::is_start(line) || section == Section::Actions && !indent.is_empty() {
+                all.actions.read_line(line).map_err(error)?;
+                section = Section::Actions;
+                continue;
+            }
             if indent.is_empty() && word == "picture" {
                 let picture = unescape(rest);
                 if picture.is_empty() || all.sheet(&picture).is_some() {
                     return Err(error("expected the name of another picture"));
                 }
                 all.sheets.push(Sheet::new(&picture));
-                is_sheet = true;
+                section = Section::Sheet;
+                continue;
+            }
+            if indent.is_empty() && Chosen::WORDS.contains(&word) {
+                let read = all.chosen.read(content);
+                read.ok_or_else(|| error("expected a number and the name of a setting"))?;
                 continue;
             }
             if indent.is_empty() && word == "level" {
@@ -217,10 +242,11 @@ impl Scene {
                     return Err(error("expected the name of another scene"));
                 }
                 all.others.push((name, Scene::default()));
-                is_sheet = false;
+                section = Section::Objects;
                 continue;
             }
-            if let Some(sheet) = all.sheets.last_mut().filter(|_| is_sheet && !indent.is_empty()) {
+            let is_sheet = section == Section::Sheet && !indent.is_empty();
+            if let Some(sheet) = all.sheets.last_mut().filter(|_| is_sheet) {
                 sheet.read_line(line.strip_prefix("  ").unwrap_or(line)).map_err(error)?;
                 continue;
             }
@@ -230,7 +256,7 @@ impl Scene {
                 None => &mut all,
             };
             if indent.is_empty() {
-                is_sheet = false;
+                section = Section::Objects;
                 let rest = rest.split_once(' ').unwrap_or((rest, ""));
                 let id = parse_id(rest.0).filter(|_| word == "object");
                 let id = id.ok_or_else(|| error("expected `object`, its id and its name"))?;
@@ -283,6 +309,10 @@ impl Scene {
         if let Some(level) = &self.level {
             text.push_str(&format!("\nlevel {}\n", escape(level)));
         }
+        text.push_str(&self.actions.write_all());
+        for line in self.chosen.lines() {
+            text.push_str(&format!("\n{line}\n"));
+        }
         for sheet in &self.sheets {
             text.push_str(&format!("\npicture {}\n", escape(&sheet.picture)));
             sheet.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
@@ -295,7 +325,8 @@ impl Scene {
         text
     }
 
-    /// What the file of this scene contains, without the pictures and other scenes.
+    /// What the file of this scene contains, without the actions, the pictures and the
+    /// other scenes.
     pub fn write_objects(&self) -> String {
         let mut text = format!("{HEADER}\n");
         for object in &self.objects {
@@ -303,6 +334,15 @@ impl Scene {
         }
         text
     }
+}
+
+/// What the lines of a text are about.
+#[derive(PartialEq)]
+enum Section {
+    Objects,
+    /// The last picture.
+    Sheet,
+    Actions,
 }
 
 fn outermost(objects: &[SceneObject]) -> impl Iterator<Item = &SceneObject> {
@@ -336,25 +376,4 @@ fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
 fn parse_id(text: &str) -> Option<u32> {
     let is_hex = text.bytes().all(|byte| byte.is_ascii_hexdigit());
     u32::from_str_radix(text, 16).ok().filter(|_| is_hex)
-}
-
-fn escape(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r")
-}
-
-fn unescape(text: &str) -> String {
-    let mut result = String::new();
-    let mut letters = text.chars();
-    while let Some(letter) = letters.next() {
-        result.push(match letter {
-            '\\' => match letters.next() {
-                Some('n') => '\n',
-                Some('r') => '\r',
-                Some(other) => other,
-                None => '\\',
-            },
-            letter => letter,
-        });
-    }
-    result
 }

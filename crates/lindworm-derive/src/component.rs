@@ -123,6 +123,9 @@ fn parse_default(attribute: &Attribute, kind: &Type) -> Result<TokenStream> {
         }
         (Some("Angle"), [value]) if is_literal(value) => quote!(::lindworm::Angle::degrees(#value)),
         (Some("Color"), [value]) if is_literal(value) => quote!(::lindworm::Color::hex(#value)),
+        (Some("Timer"), [value]) if is_literal(value) => {
+            quote!(::lindworm::Timer::of(::lindworm::fx!(#value)))
+        }
         (Some("String"), [value]) => quote!(::core::convert::From::from(#value)),
         (_, [value]) => quote!(#value),
         _ => {

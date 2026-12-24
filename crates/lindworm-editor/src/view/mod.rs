@@ -8,14 +8,17 @@ mod export;
 mod files;
 mod find;
 mod game;
+mod input;
 mod inspector;
-mod paint;
+pub mod paint;
 mod picker;
 mod picture;
 mod runs;
 mod scene;
 mod search;
 mod shortcuts;
+mod shown;
+mod sound;
 mod start;
 mod timeline;
 mod toast;
@@ -29,16 +32,17 @@ use lindworm_app::Controls;
 use lindworm_ui::{Entry, Icon, Id, Rect, Ui};
 
 use crate::actions::{self, Action, ActionInfo, Request};
+use crate::assets::Asset;
 use crate::run::Phase;
 use crate::workspace::{Focus, Screen, Workspace};
-use crate::{pictures, project};
 
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
-pub use game::{has_controls, pad};
+pub use game::{has_controls, hold_mouse, pad};
 pub use scene::object_below;
 pub use search::Search;
+pub use sound::length;
 pub use start::{StartRequest, StartScreen};
 pub use tree::find as find_object;
 
@@ -53,7 +57,7 @@ pub struct ViewState {
     right: f32,
     bottom: f32,
     files_height: f32,
-    /// The width of the view next to the code.
+    /// The width of the view next to the code or the input.
     beside_code: f32,
     pub grid: bool,
     pub colliders: bool,
@@ -71,7 +75,7 @@ pub struct ViewState {
     pub files: files::FilesState,
     pub inspector: inspector::InspectorState,
     picker: picker::Picker,
-    pub picture: picture::PictureState,
+    pub shown_file: shown::ShownFile,
     bottom_tab: bottom::BottomTab,
     /// How many lines of output were there, to notice new ones.
     output_lines: usize,
@@ -84,6 +88,8 @@ pub struct ViewState {
     code_menu: Rect,
     /// Where the player's mouse is, in the units of a pad.
     game_mouse: [i16; 2],
+    /// Where the game was shown in the last frame, in pixels: left, top, width and height.
+    game_area: Option<[f32; 4]>,
     closed_sections: HashSet<String>,
 }
 
@@ -107,7 +113,7 @@ impl Default for ViewState {
             files: files::FilesState::default(),
             inspector: inspector::InspectorState::default(),
             picker: picker::Picker::default(),
-            picture: picture::PictureState::default(),
+            shown_file: shown::ShownFile::default(),
             bottom_tab: bottom::BottomTab::Problems,
             output_lines: 0,
             output_filter: String::new(),
@@ -116,6 +122,7 @@ impl Default for ViewState {
             find: find::FindState::default(),
             code_menu: Rect::default(),
             game_mouse: [0, 0],
+            game_area: None,
             closed_sections: HashSet::new(),
         }
     }
@@ -170,12 +177,11 @@ pub fn rename_file(workspace: &mut Workspace, path: &str) {
     workspace.view.files.renaming = Some(path.to_owned());
 }
 
-/// Shows the frames and animations of a picture.
-pub fn show_picture(workspace: &mut Workspace, picture: &str) {
-    reveal(workspace, &project::files::join(pictures::FOLDER, picture));
-    workspace.view.picture.open(picture, &workspace.selection);
-    // There is no inspector next to the code.
-    if workspace.screen == Screen::Code {
+/// Shows the page of a picture or a sound.
+pub fn show_file(workspace: &mut Workspace, asset: Asset, name: &str) {
+    reveal(workspace, &asset.path_of(name));
+    workspace.view.shown_file.open(asset, name, &workspace.selection);
+    if !workspace.screen.has_inspector() {
         workspace.screen = Screen::Scene;
     }
 }
@@ -219,7 +225,7 @@ pub fn show(
     };
     if !controls.dropped_files.is_empty() {
         if workspace.view.dialogs.are_closed() {
-            workspace.add_pictures(&controls.dropped_files);
+            workspace.add_files(&controls.dropped_files);
         } else {
             workspace.complain("Close the dialog, then drop the files again.".to_owned());
         }
@@ -240,6 +246,7 @@ fn draw_and_perform(
     if action.is_some() {
         ui.finish_typing();
     }
+    workspace.view.game_area = None;
 
     ui.fill(window, ui.theme.window);
     let top = window.cut_top(TOP_BAR);
@@ -264,7 +271,7 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
     let border = window.cut_left(gap);
     ui.splitter(Id::new("left"), border, true, 1.0, &mut workspace.view.left, [150.0, half]);
 
-    if workspace.screen == Screen::Code {
+    if !workspace.screen.has_inspector() {
         let size = &mut workspace.view.beside_code;
         let right = window.cut_right(*size);
         let border = window.cut_right(gap);
@@ -291,11 +298,12 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
     let size = &mut workspace.view.bottom;
     ui.splitter(Id::new("bottom"), border, false, -1.0, size, [HEADER, most]);
     if workspace.screen == Screen::Scene && ui.clicks(window) {
-        workspace.view.picture.close();
+        workspace.view.shown_file.close();
     }
     match workspace.screen {
         Screen::Scene => scene::show(workspace, ui, window),
         Screen::Code => code::show(workspace, ui, window),
+        Screen::Input => input::show(workspace, ui, window),
         Screen::Play => game::show(workspace, ui, window),
     }
     bottom::show(workspace, ui, below);
@@ -308,7 +316,7 @@ fn show_left(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let size = &mut workspace.view.files_height;
     ui.splitter(Id::new("files"), border, false, -1.0, size, [HEADER, most]);
     if ui.clicks(area) {
-        workspace.view.picture.close();
+        workspace.view.shown_file.close();
     }
     tree::show(workspace, ui, area);
     files::show(workspace, ui, files);
@@ -364,6 +372,7 @@ fn action_button(workspace: &Workspace, ui: &mut Ui, rect: Rect, action: Action)
     let is_frozen = workspace.run.phase() == Phase::Frozen && !workspace.run.is_watching();
     let icon = match info.icon {
         _ if action == Action::FreezeOrPlayOn && is_frozen => Icon::Play,
+        _ if action == Action::Mute && !workspace.sounds.loudness.is_muted => Icon::Volume,
         icon => icon.unwrap_or(Icon::More),
     };
     if !is_possible {
@@ -385,6 +394,8 @@ fn component_icon(name: &str) -> Icon {
         "collider" => Icon::Collider,
         "hinge" => Icon::Hinge,
         "camera" => Icon::Camera,
+        "sound" => Icon::Volume,
+        "lifetime" => Icon::Clock,
         _ => Icon::Braces,
     }
 }

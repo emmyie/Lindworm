@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -20,6 +20,7 @@ lindworm-run = { path = "crates/lindworm-run" }
 lindworm-app = { path = "crates/lindworm-app" }
 lindworm-player = { path = "crates/lindworm-player" }
 lindworm-draw = { path = "crates/lindworm-draw" }
+lindworm-sound = { path = "crates/lindworm-sound" }
 lindworm-ui = { path = "crates/lindworm-ui" }
 
 [profile.release]
@@ -29,4 +30,8 @@ overflow-checks = true
 
 [profile.dev.package."*"]
 # Graphics dependencies are too slow without optimisation.
+opt-level = 2
+
+[profile.dev.package.lindworm-sound]
+# Decoding has to keep up with the loudspeakers.
 opt-level = 2

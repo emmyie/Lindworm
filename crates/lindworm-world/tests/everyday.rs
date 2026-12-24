@@ -1,0 +1,273 @@
+//! What most games need every day: things that go by themselves, a camera that follows,
+//! a pause, and lines that show what is going on.
+
+extern crate lindworm_world as lindworm;
+
+use lindworm::{
+    Button, Color, Fx, Game, Lifetime, MarkForm, Pad, Place, Project, Scene, Sim, Tick, Vec2, fx,
+    vec2,
+};
+use lindworm_run::{Recording, check_independent, check_rollback};
+
+const RED: Color = Color::hex(0xFF0000);
+
+fn menu(world: &mut World) {
+    if world.keys.pressed(Button::Escape) {
+        if world.is_paused() { world.resume() } else { world.pause() }
+    }
+    if world.keys.pressed(Button::R) {
+        world.restart();
+    }
+    if world.keys.pressed(Button::Enter) {
+        world.open_level("cave");
+    }
+}
+
+fn walk(world: &mut World) {
+    let hero = world.objects.find("Hero").unwrap();
+    world.place[hero].position.x += Fx::ONE;
+    world.debug.line(Vec2::ZERO, world.place[hero].position, RED);
+    world.debug.text(Vec2::ZERO, format!("tick {}", world.tick), RED);
+    if world.keys.pressed(Button::Space) {
+        world.shake_camera(fx!(0.5));
+    }
+    if world.keys.pressed(Button::F) {
+        let camera = world.camera.ids()[0];
+        world.camera[camera].follow = Some(hero);
+    }
+}
+
+lindworm::project! {
+    components {}
+    always {
+        menu,
+    }
+    systems {
+        walk,
+        lindworm::physics,
+    }
+}
+
+const GAME: &str = "lindworm-scene 1
+
+object 00000001 Camera
+  place
+  camera
+    height 10
+
+object 00000002 Hero
+  place
+
+object 00000003 Stone
+  place
+  body
+
+object 00000004 Fire
+  sound
+    file fire.ogg
+    play Loop
+
+object 00000005 Music
+  sound
+    file theme.ogg
+    play Music
+
+picture smoke.png
+  columns 3
+  animation rise
+    frames 0 2
+    speed 60
+    repeat false
+
+scene cave
+
+object 00000001 Bat
+  place
+";
+
+fn start() -> Sim<World> {
+    let scene = Scene::parse(GAME).unwrap();
+    assert_eq!(World::load(1, &scene).1, []);
+    Sim::new(1, &scene)
+}
+
+fn press(sim: &mut Sim<World>, keys: &[Button]) {
+    sim.step(&[Pad::new(keys.iter().copied(), [0, 0])]);
+}
+
+/// The same for a world that was changed by hand.
+fn run_a_tick(world: &mut World) {
+    for system in World::SYSTEMS {
+        (system.run)(world, &Tick { number: world.tick, inputs: &[Pad::default()] });
+    }
+}
+
+fn x_of(sim: &Sim<World>, name: &str) -> Fx {
+    let world = sim.game();
+    let id = world.objects.find(name).unwrap();
+    world.objects.place(&world.place, id).position.x
+}
+
+fn heard(sim: &Sim<World>) -> Vec<String> {
+    sim.game().soundscape().going.into_iter().map(|going| going.heard.file).collect()
+}
+
+#[test]
+fn objects_go_when_their_time_is_over() {
+    let (mut world, _) = World::load(1, &Scene::parse(GAME).unwrap());
+    let bubble = world.objects.add("Bubble");
+    world.lifetime.set(bubble, Lifetime::of(fx!(0.05)));
+    let inside = world.objects.add("Inside");
+    world.objects.get_mut(inside).unwrap().parent = Some(bubble);
+    let smoke = world.objects.add("Smoke");
+    world.lifetime.set(smoke, Lifetime::of(Fx::ZERO));
+    world.sprite.set(smoke, lindworm::Sprite { picture: "smoke.png".into(), ..Default::default() });
+    world.animation.set(smoke, lindworm::Animation::of("rise"));
+    let forever = world.objects.add("Forever");
+    world.lifetime.set(forever, Lifetime::of(Fx::ZERO));
+
+    let mut there = Vec::new();
+    for _ in 0..5 {
+        run_a_tick(&mut world);
+        there.push([bubble, inside, smoke, forever].map(|id| world.objects.get(id).is_some()));
+    }
+    let frames_and_time = [true, true, true, true];
+    assert_eq!(
+        there,
+        [
+            frames_and_time,
+            frames_and_time,
+            // Three ticks are over. The last of the three frames is shown in this one.
+            [false, false, true, true],
+            [false, false, false, true],
+            [false, false, false, true],
+        ]
+    );
+}
+
+#[test]
+fn a_camera_follows_and_stops_at_the_edge() {
+    let mut sim = start();
+    for _ in 0..5 {
+        press(&mut sim, &[]);
+    }
+    assert_eq!(sim.game().picture().center, Vec2::ZERO);
+    press(&mut sim, &[Button::F]);
+    assert_eq!(x_of(&sim, "Camera"), fx!(6), "it starts right there");
+    for _ in 0..200 {
+        press(&mut sim, &[]);
+    }
+    let behind = x_of(&sim, "Hero") - x_of(&sim, "Camera");
+    // One unit in every tick, and 0.2 seconds behind.
+    assert!((behind - fx!(12)).abs() < fx!(0.1), "{behind}");
+    assert_eq!(sim.game().picture().center.x, x_of(&sim, "Camera"));
+
+    let mut world = sim.game().clone();
+    let camera = world.camera.ids()[0];
+    let mut look_at = |area: Vec2, center: Vec2| {
+        (world.camera[camera].area, world.camera[camera].area_center) = (area, center);
+        world.camera[camera].delay = Fx::ZERO;
+        run_a_tick(&mut world);
+        world.picture().center
+    };
+    let half_view = fx!(5) * Fx::ratio(16, 9);
+    assert_eq!(look_at(vec2!(100, 0), vec2!(10, 0)).x, fx!(60) - half_view);
+    let small = look_at(vec2!(10, 8), vec2!(10, 3));
+    assert_eq!(small, vec2!(10, 3), "the area is smaller than the view");
+}
+
+#[test]
+fn a_camera_inside_of_something_follows_as_well() {
+    let mut sim = start();
+    press(&mut sim, &[]);
+    let mut world = sim.game().clone();
+    let (camera, stone) = (world.camera.ids()[0], world.objects.find("Stone").unwrap());
+    world.objects.get_mut(camera).unwrap().parent = Some(stone);
+    let turned = lindworm::Angle::degrees(90);
+    world.place.set(stone, Place { angle: turned, ..Place::at(vec2!(-30, 4)) });
+    world.camera[camera].follow = world.objects.find("Hero");
+    run_a_tick(&mut world);
+    let way = world.picture().center - vec2!(2, 0);
+    assert!(way.is_within(fx!(0.01), Vec2::ZERO), "{way:?}");
+}
+
+#[test]
+fn a_shake_moves_the_picture_and_not_the_mouse() {
+    let mut sim = start();
+    press(&mut sim, &[Button::Space]);
+    let far = |sim: &Sim<World>| sim.game().picture().center.length();
+    assert!(far(&sim) > fx!(0.3) && far(&sim) < fx!(0.5), "{}", far(&sim));
+    assert_eq!(sim.game().mouse(), Vec2::ZERO);
+    for _ in 0..60 {
+        press(&mut sim, &[]);
+    }
+    assert_eq!(far(&sim), Fx::ZERO);
+}
+
+#[test]
+fn a_pause_stops_everything_but_the_menu() {
+    let mut sim = start();
+    press(&mut sim, &[]);
+    press(&mut sim, &[Button::Escape]);
+    assert_eq!(x_of(&sim, "Hero"), fx!(2), "the tick is still finished");
+    assert!(sim.game().is_paused());
+    let height = |sim: &Sim<World>| {
+        let world = sim.game();
+        world.place[world.objects.find("Stone").unwrap()].position.y
+    };
+    let before = height(&sim);
+    assert_eq!(heard(&sim), ["fire.ogg", "theme.ogg"]);
+    for _ in 0..10 {
+        press(&mut sim, &[]);
+    }
+    assert_eq!((x_of(&sim, "Hero"), height(&sim)), (fx!(2), before));
+    assert_eq!(heard(&sim), ["theme.ogg"]);
+    assert_eq!(sim.game().tick, 12);
+
+    press(&mut sim, &[Button::Escape]);
+    press(&mut sim, &[]);
+    assert_eq!(x_of(&sim, "Hero"), fx!(3));
+    assert!(height(&sim) < before);
+    assert_eq!(heard(&sim), ["fire.ogg", "theme.ogg"]);
+}
+
+#[test]
+fn a_new_start_and_a_new_level_end_the_pause() {
+    for key in [Button::R, Button::Enter] {
+        let mut sim = start();
+        press(&mut sim, &[Button::Escape]);
+        press(&mut sim, &[]);
+        press(&mut sim, &[key]);
+        let before = x_of(&sim, "Hero");
+        press(&mut sim, &[]);
+        assert_eq!(x_of(&sim, "Hero"), before + Fx::ONE, "{key:?}");
+    }
+}
+
+#[test]
+fn lines_stay_for_one_tick() {
+    let mut sim = start();
+    press(&mut sim, &[]);
+    press(&mut sim, &[]);
+    let marks = sim.game().picture().marks;
+    let forms: Vec<MarkForm> = marks.into_iter().map(|mark| mark.form).collect();
+    let line = MarkForm::Line { from: Vec2::ZERO, to: vec2!(2, 0) };
+    let text = MarkForm::Text { center: Vec2::ZERO, text: "tick 2".to_owned() };
+    assert_eq!(forms, [line, text]);
+    press(&mut sim, &[Button::Escape]);
+    press(&mut sim, &[]);
+    assert_eq!(sim.game().picture().marks, []);
+}
+
+#[test]
+fn going_back_and_repeating_changes_nothing() {
+    let mut recording = Recording::<World>::new(1, &Scene::parse(GAME).unwrap());
+    let keys = [(3, Button::Space), (9, Button::F), (20, Button::Escape), (30, Button::Space)];
+    let more = [(40, Button::Escape), (50, Button::Enter), (60, Button::Escape), (70, Button::R)];
+    for tick in 0..90 {
+        let held = keys.iter().chain(&more).filter(|(at, _)| *at == tick).map(|(_, key)| *key);
+        recording.push(&[Pad::new(held, [0, 0])]);
+    }
+    check_rollback(&recording, 8).unwrap();
+    check_independent(&recording).unwrap();
+}

@@ -11,7 +11,7 @@ pub fn careful(world: &World) -> Option<Pad> {
 /// Leaves the title screen, fights the waves, and then walks into the portal.
 pub fn steer(world: &World) -> Pad {
     if !world.title.ids().is_empty() {
-        return world.press(&[Button::Enter], Vec2::ZERO);
+        return world.act(&["start"], &[], Vec2::ZERO);
     }
     let Some(&player) = world.player.ids().first() else {
         return Pad::default();
@@ -34,12 +34,10 @@ fn fight(world: &World, player: EntityId) -> Pad {
     if let Some(way) = chasers.first() {
         wanted += way.normalized_or(Vec2::ZERO).turned_by(Angle::degrees(90)) * fx!(0.5);
     }
-    let mut held = walking(wanted);
     let aim = chasers.first().map_or(Vec2::ZERO, |way| *way);
-    if chasers.first().is_some_and(|way| way.is_within(fx!(11), Vec2::ZERO)) {
-        held.push(Button::MouseLeft);
-    }
-    world.press(&held, position + aim)
+    let is_close = chasers.first().is_some_and(|way| way.is_within(fx!(11), Vec2::ZERO));
+    let held: &[&str] = if is_close { &["shoot"] } else { &[] };
+    world.act(held, &[("move", wanted)], position + aim)
 }
 
 fn leave(world: &World, player: EntityId) -> Pad {
@@ -56,14 +54,7 @@ fn leave(world: &World, player: EntityId) -> Pad {
     if let Some(wall) = wall {
         way = wall.away.turned_by(Angle::degrees(90)) - wall.away * fx!(0.5);
     }
-    world.press(&walking(way), goal)
-}
-
-/// The keys that walk roughly this way.
-fn walking(way: Vec2) -> Vec<Button> {
-    let keys = [(way.x, Button::D, Button::A), (way.y, Button::W, Button::S)];
-    let far = keys.into_iter().filter(|(part, ..)| part.abs() > fx!(0.3));
-    far.map(|(part, more, less)| if part > Fx::ZERO { more } else { less }).collect()
+    world.act(&[], &[("move", way)], goal)
 }
 
 fn position_of(world: &World, id: EntityId) -> Vec2 {

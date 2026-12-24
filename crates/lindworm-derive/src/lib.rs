@@ -44,11 +44,23 @@ pub fn pictures(_: TokenStream) -> TokenStream {
     files::pictures().unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
+/// The same for the WAV and OGG files in the folder `sounds`.
+#[proc_macro]
+pub fn sounds(_: TokenStream) -> TokenStream {
+    files::sounds().unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
 /// All files in the folder `animations` of the package that uses this, with the
 /// names of their pictures, as `&[(&str, &str)]`.
 #[proc_macro]
 pub fn animations(_: TokenStream) -> TokenStream {
     files::animations().unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// The file `input.actions` of the package that uses this, as `Option<&str>`.
+#[proc_macro]
+pub fn actions(_: TokenStream) -> TokenStream {
+    files::actions().unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 /// The documentation comments, joined to one text.

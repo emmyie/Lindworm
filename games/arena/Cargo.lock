@@ -729,7 +729,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "lindworm-derive",
  "lindworm-link",
@@ -740,21 +740,24 @@ dependencies = [
 
 [[package]]
 name = "lindworm-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bytemuck",
+ "libc",
  "lindworm-draw",
+ "lindworm-sound",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wayland-client",
  "web-time",
  "wgpu",
+ "windows",
  "winit",
 ]
 
 [[package]]
 name = "lindworm-derive"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -763,14 +766,14 @@ dependencies = [
 
 [[package]]
 name = "lindworm-draw"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "lindworm-link"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "lindworm-run",
  "lindworm-world",
@@ -780,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-player"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "lindworm-app",
  "lindworm-draw",
@@ -793,18 +796,22 @@ dependencies = [
 
 [[package]]
 name = "lindworm-run"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "lindworm-sim",
 ]
 
 [[package]]
 name = "lindworm-sim"
-version = "0.1.4"
+version = "0.1.5"
+
+[[package]]
+name = "lindworm-sound"
+version = "0.1.5"
 
 [[package]]
 name = "lindworm-world"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "lindworm-derive",
  "lindworm-sim",

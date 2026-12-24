@@ -5,9 +5,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::{process, thread};
 
 use lindworm_run::{History, message_of};
-use lindworm_world::{EntityId, Pad, Project, Scene, Sim};
+use lindworm_world::{EntityId, Pad, PadBits, Project, Scene, Sim};
 
-use crate::describe::point;
+use crate::describe::{point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
 use crate::process::VERSION;
 use crate::{
@@ -182,7 +182,7 @@ impl<W: Project> Host<W> {
         }
     }
 
-    fn run(&mut self, seed: u64, scene: &str, inputs: &[u64]) -> io::Result<()> {
+    fn run(&mut self, seed: u64, scene: &str, inputs: &[PadBits]) -> io::Result<()> {
         let scene = Scene::parse(scene).map_err(io::Error::other)?;
         let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
@@ -210,7 +210,7 @@ impl<W: Project> Host<W> {
     }
 
     /// Returns whether the rules could go on.
-    fn step(&mut self, input: u64) -> bool {
+    fn step(&mut self, input: PadBits) -> bool {
         if self.crash.is_some() {
             return false;
         }
@@ -286,8 +286,11 @@ impl<W: Project> Host<W> {
             objects: objects.collect(),
             level: blocks.objects.level().map(EntityId::to_bits),
             scenery: picture(&world.picture()),
+            sounds: soundscape(&world.soundscape()),
             watched,
             log: blocks.log.lines().to_vec(),
+            wish: blocks.keys.wish().map(wish),
+            settings: settings(&blocks),
             crash: self.crash.clone(),
         })))
     }

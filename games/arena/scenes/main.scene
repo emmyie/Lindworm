@@ -5,8 +5,13 @@ object 00000001 Camera
   camera
     background 10131d
     height 20
-  shake
 
 object 00000002 Game
   game
     first_level title
+
+object 00000003 Music
+  sound
+    file theme.ogg
+    play Music
+    volume 0.25

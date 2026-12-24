@@ -1,6 +1,7 @@
 //! The whole way from an empty project to a game that runs, and what the manual
 //! says about it.
 
+mod keys;
 mod lost;
 
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ use std::{env, fs, process, thread};
 use lindworm_app::{Controls, Screen as Window};
 use lindworm_link::{DrawnLook, Moment};
 use lindworm_ui::{Id, Theme, Ui};
-use lindworm_world::{Button, Pad, Part};
+use lindworm_world::{Button, Pad, PadBits, Part};
 use serde_json::{Value, json};
 
 use crate::actions::{self, ACTIONS, Action};
@@ -28,14 +29,16 @@ const LONGEST_BUILD: Duration = Duration::from_secs(300);
 const FIRST_GAME: &str = include_str!("../../../docs/manual/first-game.md");
 const CODE: &str = include_str!("../../../docs/manual/code.md");
 const EDITOR: &str = include_str!("../../../docs/manual/editor.md");
+const INPUT: &str = include_str!("../../../docs/manual/input.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
+const SOUND: &str = include_str!("../../../docs/manual/sound.md");
 /// A little more than a tick of the game.
 const ONE_TICK: Duration = Duration::from_millis(17);
 
 struct Bench {
     workspace: Workspace,
     ui: Ui,
-    input: u64,
+    input: PadBits,
 }
 
 impl Bench {
@@ -44,7 +47,8 @@ impl Bench {
         let root = env::temp_dir().join(format!("lindworm-editor-{name}-{}", process::id()));
         let folder = Folder::create(&root, name).unwrap();
         let workspace = Workspace::open(folder.root()).unwrap();
-        let mut bench = Bench { workspace, ui: Ui::new(Theme::default()), input: 0 };
+        let mut bench =
+            Bench { workspace, ui: Ui::new(Theme::default()), input: PadBits::default() };
         bench.wait_for("the first build", |workspace| workspace.run.is_ready());
         bench
     }
@@ -96,7 +100,7 @@ impl Bench {
     fn steer_until(
         &mut self,
         what: &str,
-        keys: impl Fn(&Moment) -> u64,
+        keys: impl Fn(&Moment) -> PadBits,
         is_done: impl Fn(&Moment) -> bool,
     ) {
         let start = Instant::now();
@@ -358,14 +362,14 @@ fn draw_the_first_game(bench: &mut Bench) {
 /// The points that the score of the first game shows.
 fn points(moment: &Moment) -> i32 {
     let text = |look: &DrawnLook| match look {
-        DrawnLook::Text(text) => text.parse().ok(),
+        DrawnLook::Text(text, _) => text.parse().ok(),
         _ => None,
     };
     moment.scenery.items.iter().find_map(|item| text(&item.look)).expect("the score")
 }
 
 /// The keys that bring the basket under the lowest star.
-fn catch(moment: &Moment) -> u64 {
+fn catch(moment: &Moment) -> PadBits {
     let places = |name: &'static str| {
         let named = moment.objects.iter().filter(move |object| object.name == name);
         named.filter_map(|object| {
@@ -373,16 +377,18 @@ fn catch(moment: &Moment) -> u64 {
             drawn.map(|item| item.center)
         })
     };
-    let Some(basket) = places("Basket").next() else { return 0 };
-    let Some(star) = places("Star").min_by(|a, b| a[1].total_cmp(&b[1])) else { return 0 };
+    let Some(basket) = places("Basket").next() else { return PadBits::default() };
+    let Some(star) = places("Star").min_by(|a, b| a[1].total_cmp(&b[1])) else {
+        return PadBits::default();
+    };
     match star[0] - basket[0] {
         way if way > 0.5 => hold(Button::Right),
         way if way < -0.5 => hold(Button::Left),
-        _ => 0,
+        _ => PadBits::default(),
     }
 }
 
-fn hold(button: Button) -> u64 {
+fn hold(button: Button) -> PadBits {
     Pad::new([button].into_iter(), [0, 0]).to_bits()
 }
 
@@ -404,10 +410,11 @@ fn the_first_game_of_the_manual_works() {
         fs::write(bench.workspace.folder.code_path(file), code).unwrap();
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
-    fs::write(recipes, examples_in(CODE)).unwrap();
-    // One of the examples has a component of its own.
+    fs::write(recipes, examples_in(&format!("{CODE}\n{INPUT}\n{SOUND}"))).unwrap();
+    // Two of the examples have a component of their own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
-    let main = main.replacen("components {", "components {\n        portal: recipes::Portal,", 1);
+    let own = "components {\n        portal: recipes::Portal,\n        wand: recipes::Wand,";
+    let main = main.replacen("components {", own, 1);
     bench.workspace.folder.write(MAIN_FILE, &main).unwrap();
     bench.wait_for("the rules of the manual", |workspace| {
         let has = |component: &str, field: &str| {

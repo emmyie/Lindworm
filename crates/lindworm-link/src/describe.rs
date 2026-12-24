@@ -1,6 +1,12 @@
-use lindworm_world::{Angle, Field, Fx, Kind, Look, Picture, Project, Scene, Vec2};
+use lindworm_world::{
+    Align, Angle, Blocks, EntityId, Field, Fx, Kind, Look, Picture, Pointer, Project, Scene, Vec2,
+    Wish,
+};
 
-use crate::{ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Scenery};
+use crate::{
+    ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark, MarkForm,
+    PointerInfo, Scenery, SettingsInfo, Soundscape, WishInfo,
+};
 
 /// The components of a game, with the default value of every field.
 pub fn describe<W: Project>() -> Vec<ComponentInfo> {
@@ -36,11 +42,35 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Color => FieldKind::Color,
         Kind::Text => FieldKind::Text,
         Kind::Picture => FieldKind::Picture,
+        Kind::Sound => FieldKind::Sound,
         Kind::Scene => FieldKind::Scene,
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),
         Kind::Hidden => FieldKind::Hidden,
+    }
+}
+
+pub fn wish(wish: &Wish) -> WishInfo {
+    match wish {
+        Wish::NewKey(action) => WishInfo::NewKey(action.clone()),
+        Wish::FirstKeys => WishInfo::FirstKeys,
+        Wish::Quit => WishInfo::Quit,
+    }
+}
+
+pub fn settings(blocks: &Blocks) -> SettingsInfo {
+    let settings = blocks.settings;
+    SettingsInfo {
+        full_screen: settings.full_screen,
+        resolution: settings.resolution.max(0),
+        vsync: settings.vsync,
+        mouse_speed: number(settings.mouse_speed).max(0.0),
+        pointer: match blocks.keys.pointer() {
+            Pointer::Arrow => PointerInfo::Arrow,
+            Pointer::Crosshair => PointerInfo::Crosshair,
+            Pointer::Hidden => PointerInfo::Hidden,
+        },
     }
 }
 
@@ -67,7 +97,14 @@ pub fn picture(picture: &Picture) -> Scenery {
                 flip: frame.flip,
                 smooth: frame.smooth,
             }),
-            Look::Text(text) => DrawnLook::Text(text.clone()),
+            Look::Text(text, align) => {
+                let anchor = match align {
+                    Align::Left => -1.0,
+                    Align::Center => 0.0,
+                    Align::Right => 1.0,
+                };
+                DrawnLook::Text(text.clone(), anchor)
+            }
         },
     });
     Scenery {
@@ -75,6 +112,53 @@ pub fn picture(picture: &Picture) -> Scenery {
         height: number(picture.height),
         background: picture.background.0,
         items: items.collect(),
+        marks: picture.marks.iter().map(mark).collect(),
+    }
+}
+
+fn mark(mark: &lindworm_world::Mark) -> Mark {
+    use lindworm_world::MarkForm as Form;
+
+    let form = match &mark.form {
+        Form::Line { from, to } => MarkForm::Line { from: point(*from), to: point(*to) },
+        Form::Rect { center, size } => {
+            MarkForm::Rect { center: point(*center), half: point(*size).map(|side| side / 2.0) }
+        }
+        Form::Circle { center, radius } => {
+            MarkForm::Circle { center: point(*center), radius: number(*radius) }
+        }
+        Form::Text { center, text } => {
+            MarkForm::Text { center: point(*center), text: text.clone() }
+        }
+    };
+    Mark { color: mark.color.0, form }
+}
+
+/// Turns what there is to hear into plain numbers for a loudspeaker.
+pub fn soundscape(sounds: &lindworm_world::Soundscape) -> Soundscape {
+    let going = sounds.going.iter().map(|going| Going {
+        object: going.object.map(EntityId::to_bits),
+        age: going.age,
+        heard: heard(&going.heard),
+    });
+    Soundscape { played: sounds.played.iter().map(heard).collect(), going: going.collect() }
+}
+
+/// A sound gets quieter with its distance, and is silent where its reach ends. There
+/// it is also all the way on one side.
+fn heard(sound: &lindworm_world::Heard) -> Heard {
+    let (nearness, pan) = match sound.place {
+        None => (1.0, 0.0),
+        Some((place, reach)) => {
+            let [x, y] = point(place).map(|way| way / number(reach));
+            ((1.0 - x.hypot(y)).max(0.0), x.clamp(-1.0, 1.0))
+        }
+    };
+    Heard {
+        file: sound.file.clone(),
+        volume: number(sound.volume) * nearness,
+        pan,
+        pitch: number(sound.pitch),
     }
 }
 

@@ -1,48 +1,519 @@
-use lindworm_app::{Controls, KeyCode, MouseButton};
-use lindworm_world::Button;
+use lindworm_app::{Controls, KeyCode, MouseButton, PadButton};
+use lindworm_link::{DrawnLook, Scenery, WishInfo};
+use lindworm_world::{
+    Action, ActionKind, Actions, Binding, Button, Key, Pad, Stick, Ways, way_of_keys,
+};
 
-/// The buttons that the player holds down.
-pub fn held_buttons(controls: &Controls) -> impl Iterator<Item = Button> {
-    let is_held = |button: &Button| match button {
-        Button::MouseLeft => controls.button(MouseButton::Left),
-        Button::MouseRight => controls.button(MouseButton::Right),
-        Button::MouseMiddle => controls.button(MouseButton::Middle),
-        button => key_codes(*button).iter().any(|code| controls.key(*code)),
-    };
-    Button::ALL.iter().copied().filter(is_held)
+/// A stick that nobody touches is rarely exactly in its middle, and does not always
+/// reach its edge. Both are parts of the way from the middle to the edge.
+const DEAD_ZONE: f32 = 0.2;
+const EDGE: f32 = 0.95;
+/// How far to push a stick to choose it, or to show that the controller is used.
+const PUSHED: f32 = 0.6;
+
+/// Turns keys, mouse and controllers into what the player does, and remembers which
+/// keys they chose for it.
+#[derive(Default)]
+pub struct KeyReader {
+    /// What the game came with.
+    first: Actions,
+    now: Actions,
+    /// Every key that is down, and those that were not in the frame before.
+    held: Vec<Key>,
+    new: Vec<Key>,
+    /// Where the left and the right stick point.
+    sticks: [[f32; 2]; 2],
+    /// A stick that is pushed far, and whether it was not in the frame before.
+    pushed: Option<Stick>,
+    is_new_push: bool,
+    /// The names of all controllers.
+    controllers: Vec<String>,
+    asked: Option<Asked>,
+    /// Texts name the keys of whatever was used last.
+    uses_controller: bool,
 }
 
-fn key_codes(button: Button) -> &'static [KeyCode] {
-    match button {
-        Button::Left => &[KeyCode::ArrowLeft],
-        Button::Right => &[KeyCode::ArrowRight],
-        Button::Up => &[KeyCode::ArrowUp],
-        Button::Down => &[KeyCode::ArrowDown],
-        Button::W => &[KeyCode::KeyW],
-        Button::A => &[KeyCode::KeyA],
-        Button::S => &[KeyCode::KeyS],
-        Button::D => &[KeyCode::KeyD],
-        Button::Q => &[KeyCode::KeyQ],
-        Button::E => &[KeyCode::KeyE],
-        Button::R => &[KeyCode::KeyR],
-        Button::F => &[KeyCode::KeyF],
-        Button::G => &[KeyCode::KeyG],
-        Button::T => &[KeyCode::KeyT],
-        Button::Z => &[KeyCode::KeyZ],
-        Button::X => &[KeyCode::KeyX],
-        Button::C => &[KeyCode::KeyC],
-        Button::V => &[KeyCode::KeyV],
-        Button::Space => &[KeyCode::Space],
-        Button::Enter => &[KeyCode::Enter, KeyCode::NumpadEnter],
-        Button::Shift => &[KeyCode::ShiftLeft, KeyCode::ShiftRight],
-        Button::Control => &[KeyCode::ControlLeft, KeyCode::ControlRight],
-        Button::Tab => &[KeyCode::Tab],
-        Button::Escape => &[KeyCode::Escape],
-        Button::Digit1 => &[KeyCode::Digit1],
-        Button::Digit2 => &[KeyCode::Digit2],
-        Button::Digit3 => &[KeyCode::Digit3],
-        Button::Digit4 => &[KeyCode::Digit4],
-        Button::Digit5 => &[KeyCode::Digit5],
-        Button::MouseLeft | Button::MouseRight | Button::MouseMiddle => &[],
+/// The player is asked for another key.
+struct Asked {
+    action: String,
+    choosing: Choosing,
+    /// It is done, but the new key must be let go before the game may notice it.
+    is_done: bool,
+}
+
+/// Waits until everything was pressed that an action needs.
+pub struct Choosing {
+    kind: ActionKind,
+    /// The first keys of a direction, which needs four.
+    keys: Vec<Key>,
+}
+
+impl Choosing {
+    pub fn new(kind: ActionKind) -> Choosing {
+        Choosing { kind, keys: Vec::new() }
+    }
+
+    /// What was pressed so far for a direction: up, left, down and right.
+    pub fn keys(&self) -> &[Key] {
+        &self.keys
+    }
+
+    /// Looks at what is new in this frame, and returns what was chosen.
+    pub fn look(&mut self, reader: &KeyReader) -> Option<Binding> {
+        if self.kind == ActionKind::Button {
+            return reader.new.first().map(|key| Binding::Key(*key));
+        }
+        if let Some(stick) = reader.pushed.filter(|_| reader.is_new_push) {
+            return Some(Binding::Stick(stick));
+        }
+        for key in &reader.new {
+            // Half of them on a controller would fit nobody's hands.
+            let is_other = |first: &Key| first.is_on_controller() != key.is_on_controller();
+            if self.keys.first().is_some_and(is_other) {
+                self.keys.clear();
+            }
+            self.keys.push(*key);
+        }
+        self.keys.first_chunk::<4>().map(|keys| Binding::Keys(*keys))
+    }
+}
+
+impl KeyReader {
+    pub fn new(actions: &Actions) -> KeyReader {
+        KeyReader { first: actions.clone(), now: actions.clone(), ..KeyReader::default() }
+    }
+
+    /// The keys that the game came with.
+    pub fn first(&self) -> &Actions {
+        &self.first
+    }
+
+    /// Every key that is down.
+    pub fn held(&self) -> &[Key] {
+        &self.held
+    }
+
+    pub fn controllers(&self) -> &[String] {
+        &self.controllers
+    }
+
+    /// Whether this key or stick is used right now.
+    pub fn is_used(&self, binding: Binding) -> bool {
+        match binding {
+            Binding::Key(key) => self.held.contains(&key),
+            Binding::Keys(keys) => keys.iter().any(|key| self.held.contains(key)),
+            Binding::Stick(stick) => length(self.sticks[stick as usize]) > DEAD_ZONE,
+        }
+    }
+
+    /// Notices what is down. Call it once per frame, before anything else.
+    pub fn read(&mut self, controls: &Controls) {
+        let held = Key::ALL.iter().copied().filter(|key| is_held(controls, *key)).collect();
+        let sticks = [Stick::Left, Stick::Right].map(|stick| stick_of(controls, stick));
+        self.notice(held, sticks);
+        self.controllers = controls.gamepads.iter().map(|gamepad| gamepad.name.clone()).collect();
+    }
+
+    fn notice(&mut self, held: Vec<Key>, sticks: [[f32; 2]; 2]) {
+        self.new = held.iter().copied().filter(|key| !self.held.contains(key)).collect();
+        self.held = held;
+        self.sticks = sticks;
+        let is_pushed = |stick: &Stick| length(sticks[*stick as usize]) > PUSHED;
+        let pushed = [Stick::Left, Stick::Right].into_iter().find(is_pushed);
+        self.is_new_push = pushed.is_some() && pushed != self.pushed;
+        self.pushed = pushed;
+        if let Some(key) = self.new.last() {
+            self.uses_controller = key.is_on_controller();
+        }
+        self.uses_controller |= self.is_new_push;
+        self.choose();
+    }
+
+    /// What the player does. `mouse` is where it points, as in [`Pad::new`].
+    pub fn pad(&self, mouse: [i16; 2]) -> Pad {
+        if self.asked.is_some() {
+            return Pad::new(std::iter::empty(), mouse);
+        }
+        let buttons = Button::ALL.iter().copied();
+        let buttons = buttons.filter(|button| self.held.contains(&Key::from(*button)));
+        let does = |action: &Action| action.bindings.iter().any(|binding| self.is_used(*binding));
+        let actions = (0..).zip(self.now.of_kind(ActionKind::Button));
+        let actions = actions.filter(|(_, action)| does(action)).map(|(place, _)| place);
+        let mut ways = Ways::default();
+        for (way, action) in ways.iter_mut().zip(self.now.of_kind(ActionKind::Direction)) {
+            *way = self.way(action);
+        }
+        Pad::new(buttons, mouse).with_actions(actions, ways)
+    }
+
+    /// Keys are stronger than sticks, and the stick that is pushed further is
+    /// stronger than the other one.
+    fn way(&self, action: &Action) -> [i8; 2] {
+        let keys = action.bindings.iter().filter_map(|binding| match binding {
+            Binding::Keys(keys) => Some(keys.map(|key| self.held.contains(&key))),
+            _ => None,
+        });
+        let way = way_of_keys(keys);
+        if way != [0, 0] {
+            return way;
+        }
+        let sticks = action.bindings.iter().filter_map(|binding| match binding {
+            Binding::Stick(stick) => Some(self.sticks[*stick as usize]),
+            _ => None,
+        });
+        let furthest = sticks.max_by(|one, other| length(*one).total_cmp(&length(*other)));
+        way_of_stick(furthest.unwrap_or_default())
+    }
+
+    // Other keys
+
+    /// Does what the rules asked for.
+    pub fn grant(&mut self, wish: &WishInfo) {
+        match wish {
+            WishInfo::NewKey(name) => {
+                self.asked = self.now.get(name).map(|action| Asked {
+                    action: name.clone(),
+                    choosing: Choosing::new(action.kind),
+                    is_done: false,
+                });
+            }
+            WishInfo::FirstKeys => self.now = self.first.clone(),
+            // This is for whoever shows the game.
+            WishInfo::Quit => {}
+        }
+    }
+
+    /// Gives the action that the rules asked about the key that was pressed for it.
+    fn choose(&mut self) {
+        let Some(mut asked) = self.asked.take() else { return };
+        if asked.is_done {
+            let is_idle = self.held.is_empty() && self.pushed.is_none();
+            self.asked = (!is_idle).then_some(asked);
+            return;
+        }
+        if self.new.contains(&Key::Escape) {
+            asked.is_done = true;
+        } else if let Some(binding) = asked.choosing.look(self) {
+            asked.is_done = true;
+            let action = self.now.0.iter_mut().find(|action| action.name == asked.action);
+            if let Some(action) = action {
+                // Those for the keyboard stay when one for the controller is chosen,
+                // and the other way round.
+                let is_controller = binding.is_on_controller();
+                action.bindings.retain(|old| old.is_on_controller() != is_controller);
+                action.bindings.push(binding);
+            }
+        }
+        self.asked = Some(asked);
+    }
+
+    /// What the player chose, to be saved. Actions with the keys that the game came
+    /// with are left out, so that a later version of it can still change them.
+    pub fn chosen(&self) -> Actions {
+        let is_new = |action: &&Action| self.first.get(&action.name) != Some(*action);
+        Actions(self.now.0.iter().filter(is_new).cloned().collect())
+    }
+
+    /// Brings back what was saved. Actions that the game no longer has are left out.
+    pub fn take_over(&mut self, chosen: &Actions) {
+        for action in &mut self.now.0 {
+            let saved = chosen.get(&action.name).filter(|saved| saved.kind == action.kind);
+            if let Some(saved) = saved {
+                action.bindings.clone_from(&saved.bindings);
+            }
+        }
+    }
+
+    // The names of keys in texts
+
+    /// Puts the keys into texts that name an action, such as `Press {jump}`.
+    pub fn fill_in(&self, scenery: &mut Scenery) {
+        for item in &mut scenery.items {
+            if let DrawnLook::Text(text, _) = &mut item.look
+                && text.contains('{')
+            {
+                *text = self.filled(text);
+            }
+        }
+    }
+
+    fn filled(&self, text: &str) -> String {
+        let mut filled = text.to_owned();
+        for action in &self.now.0 {
+            let name = format!("{{{}}}", action.name);
+            if filled.contains(&name) {
+                filled = filled.replace(&name, &self.label(action));
+            }
+        }
+        filled
+    }
+
+    fn label(&self, action: &Action) -> String {
+        let asked = self.asked.as_ref().filter(|asked| asked.action == action.name);
+        if let Some(asked) = asked.filter(|asked| !asked.is_done) {
+            let keys = asked.choosing.keys.iter().map(|key| key.label());
+            return keys.chain(["(press a key)"]).collect::<Vec<_>>().join(" ");
+        }
+        let fits = |binding: &&Binding| binding.is_on_controller() == self.uses_controller;
+        let binding = action.bindings.iter().find(fits).or(action.bindings.first());
+        binding.map_or_else(|| "-".to_owned(), |binding| binding.label())
+    }
+}
+
+fn length([x, y]: [f32; 2]) -> f32 {
+    x.hypot(y)
+}
+
+/// Where a stick points, on the controller where it is pushed the furthest.
+fn stick_of(controls: &Controls, stick: Stick) -> [f32; 2] {
+    let sticks = controls.gamepads.iter().map(|gamepad| gamepad.sticks[stick as usize]);
+    let furthest = sticks.max_by(|one, other| length(*one).total_cmp(&length(*other)));
+    furthest.unwrap_or_default()
+}
+
+/// The same in the units of a [`Pad`].
+fn way_of_stick(stick: [f32; 2]) -> [i8; 2] {
+    let length = length(stick);
+    if length < DEAD_ZONE {
+        return [0, 0];
+    }
+    let part = ((length - DEAD_ZONE) / (EDGE - DEAD_ZONE)).min(1.0);
+    stick.map(|axis| (axis / length * part * f32::from(Pad::WAY_UNIT)).round() as i8)
+}
+
+fn is_held(controls: &Controls, key: Key) -> bool {
+    match place_of(key) {
+        On::Keyboard(codes) => codes.iter().any(|code| controls.key(*code)),
+        On::Mouse(button) => controls.button(button),
+        On::Controller(button) => controls.pad_button(button),
+    }
+}
+
+/// Where a key is found.
+enum On {
+    Keyboard(&'static [KeyCode]),
+    Mouse(MouseButton),
+    Controller(PadButton),
+}
+
+#[rustfmt::skip]
+fn place_of(key: Key) -> On {
+    use KeyCode as Code;
+    use On::{Controller, Keyboard, Mouse};
+    match key {
+        Key::A => Keyboard(&[Code::KeyA]),
+        Key::B => Keyboard(&[Code::KeyB]),
+        Key::C => Keyboard(&[Code::KeyC]),
+        Key::D => Keyboard(&[Code::KeyD]),
+        Key::E => Keyboard(&[Code::KeyE]),
+        Key::F => Keyboard(&[Code::KeyF]),
+        Key::G => Keyboard(&[Code::KeyG]),
+        Key::H => Keyboard(&[Code::KeyH]),
+        Key::I => Keyboard(&[Code::KeyI]),
+        Key::J => Keyboard(&[Code::KeyJ]),
+        Key::K => Keyboard(&[Code::KeyK]),
+        Key::L => Keyboard(&[Code::KeyL]),
+        Key::M => Keyboard(&[Code::KeyM]),
+        Key::N => Keyboard(&[Code::KeyN]),
+        Key::O => Keyboard(&[Code::KeyO]),
+        Key::P => Keyboard(&[Code::KeyP]),
+        Key::Q => Keyboard(&[Code::KeyQ]),
+        Key::R => Keyboard(&[Code::KeyR]),
+        Key::S => Keyboard(&[Code::KeyS]),
+        Key::T => Keyboard(&[Code::KeyT]),
+        Key::U => Keyboard(&[Code::KeyU]),
+        Key::V => Keyboard(&[Code::KeyV]),
+        Key::W => Keyboard(&[Code::KeyW]),
+        Key::X => Keyboard(&[Code::KeyX]),
+        Key::Y => Keyboard(&[Code::KeyY]),
+        Key::Z => Keyboard(&[Code::KeyZ]),
+        Key::Digit0 => Keyboard(&[Code::Digit0]),
+        Key::Digit1 => Keyboard(&[Code::Digit1]),
+        Key::Digit2 => Keyboard(&[Code::Digit2]),
+        Key::Digit3 => Keyboard(&[Code::Digit3]),
+        Key::Digit4 => Keyboard(&[Code::Digit4]),
+        Key::Digit5 => Keyboard(&[Code::Digit5]),
+        Key::Digit6 => Keyboard(&[Code::Digit6]),
+        Key::Digit7 => Keyboard(&[Code::Digit7]),
+        Key::Digit8 => Keyboard(&[Code::Digit8]),
+        Key::Digit9 => Keyboard(&[Code::Digit9]),
+        Key::Left => Keyboard(&[Code::ArrowLeft]),
+        Key::Right => Keyboard(&[Code::ArrowRight]),
+        Key::Up => Keyboard(&[Code::ArrowUp]),
+        Key::Down => Keyboard(&[Code::ArrowDown]),
+        Key::Space => Keyboard(&[Code::Space]),
+        Key::Enter => Keyboard(&[Code::Enter, Code::NumpadEnter]),
+        Key::Shift => Keyboard(&[Code::ShiftLeft, Code::ShiftRight]),
+        Key::Control => Keyboard(&[Code::ControlLeft, Code::ControlRight]),
+        Key::Alt => Keyboard(&[Code::AltLeft, Code::AltRight]),
+        Key::Tab => Keyboard(&[Code::Tab]),
+        Key::Escape => Keyboard(&[Code::Escape]),
+        Key::Backspace => Keyboard(&[Code::Backspace]),
+        Key::Insert => Keyboard(&[Code::Insert]),
+        Key::Delete => Keyboard(&[Code::Delete]),
+        Key::Home => Keyboard(&[Code::Home]),
+        Key::End => Keyboard(&[Code::End]),
+        Key::PageUp => Keyboard(&[Code::PageUp]),
+        Key::PageDown => Keyboard(&[Code::PageDown]),
+        Key::Minus => Keyboard(&[Code::Minus]),
+        Key::Equal => Keyboard(&[Code::Equal]),
+        Key::BracketLeft => Keyboard(&[Code::BracketLeft]),
+        Key::BracketRight => Keyboard(&[Code::BracketRight]),
+        Key::Backslash => Keyboard(&[Code::Backslash]),
+        Key::Semicolon => Keyboard(&[Code::Semicolon]),
+        Key::Quote => Keyboard(&[Code::Quote]),
+        Key::Backquote => Keyboard(&[Code::Backquote]),
+        Key::Comma => Keyboard(&[Code::Comma]),
+        Key::Period => Keyboard(&[Code::Period]),
+        Key::Slash => Keyboard(&[Code::Slash]),
+        Key::F1 => Keyboard(&[Code::F1]),
+        Key::F2 => Keyboard(&[Code::F2]),
+        Key::F3 => Keyboard(&[Code::F3]),
+        Key::F4 => Keyboard(&[Code::F4]),
+        Key::F5 => Keyboard(&[Code::F5]),
+        Key::F6 => Keyboard(&[Code::F6]),
+        Key::F7 => Keyboard(&[Code::F7]),
+        Key::F8 => Keyboard(&[Code::F8]),
+        Key::F9 => Keyboard(&[Code::F9]),
+        Key::F10 => Keyboard(&[Code::F10]),
+        Key::F12 => Keyboard(&[Code::F12]),
+        Key::Numpad0 => Keyboard(&[Code::Numpad0]),
+        Key::Numpad1 => Keyboard(&[Code::Numpad1]),
+        Key::Numpad2 => Keyboard(&[Code::Numpad2]),
+        Key::Numpad3 => Keyboard(&[Code::Numpad3]),
+        Key::Numpad4 => Keyboard(&[Code::Numpad4]),
+        Key::Numpad5 => Keyboard(&[Code::Numpad5]),
+        Key::Numpad6 => Keyboard(&[Code::Numpad6]),
+        Key::Numpad7 => Keyboard(&[Code::Numpad7]),
+        Key::Numpad8 => Keyboard(&[Code::Numpad8]),
+        Key::Numpad9 => Keyboard(&[Code::Numpad9]),
+        Key::MouseLeft => Mouse(MouseButton::Left),
+        Key::MouseRight => Mouse(MouseButton::Right),
+        Key::MouseMiddle => Mouse(MouseButton::Middle),
+        Key::PadA => Controller(PadButton::A),
+        Key::PadB => Controller(PadButton::B),
+        Key::PadX => Controller(PadButton::X),
+        Key::PadY => Controller(PadButton::Y),
+        Key::PadLeftBumper => Controller(PadButton::LeftBumper),
+        Key::PadRightBumper => Controller(PadButton::RightBumper),
+        Key::PadLeftTrigger => Controller(PadButton::LeftTrigger),
+        Key::PadRightTrigger => Controller(PadButton::RightTrigger),
+        Key::PadBack => Controller(PadButton::Back),
+        Key::PadStart => Controller(PadButton::Start),
+        Key::PadLeftStick => Controller(PadButton::LeftStick),
+        Key::PadRightStick => Controller(PadButton::RightStick),
+        Key::PadUp => Controller(PadButton::Up),
+        Key::PadDown => Controller(PadButton::Down),
+        Key::PadLeft => Controller(PadButton::Left),
+        Key::PadRight => Controller(PadButton::Right),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ACTIONS: &str = "lindworm-actions 1
+
+direction move
+  W A S D
+  LeftStick
+
+button shoot
+  MouseLeft
+  PadRightTrigger
+";
+
+    fn reader() -> KeyReader {
+        KeyReader::new(&Actions::parse(ACTIONS).unwrap())
+    }
+
+    fn hold(reader: &mut KeyReader, keys: &[Key]) -> Pad {
+        push(reader, keys, [0.0; 2])
+    }
+
+    fn push(reader: &mut KeyReader, keys: &[Key], left: [f32; 2]) -> Pad {
+        reader.notice(keys.to_vec(), [left, [0.0; 2]]);
+        reader.pad([0, 0])
+    }
+
+    fn first(way: [i8; 2]) -> Ways {
+        let mut ways = Ways::default();
+        ways[0] = way;
+        ways
+    }
+
+    /// The first button action, and where the first direction points.
+    fn doing(shoots: bool, way: [i8; 2]) -> Pad {
+        Pad::default().with_actions(shoots.then_some(0).into_iter(), first(way))
+    }
+
+    fn text(reader: &KeyReader) -> String {
+        reader.filled("{move}, {shoot}, {other}")
+    }
+
+    #[test]
+    fn keys_and_sticks_do_the_same() {
+        let mut reader = reader();
+        assert_eq!(hold(&mut reader, &[Key::PadRightTrigger]), doing(true, [0, 0]));
+        assert_eq!(push(&mut reader, &[], [0.0, 1.0]), doing(false, [0, 127]));
+        assert_eq!(push(&mut reader, &[], [0.1, -0.1]), doing(false, [0, 0]), "nobody touches it");
+        let slow = push(&mut reader, &[], [-0.5, 0.0]);
+        assert_eq!(slow, doing(false, [-51, 0]), "walks slowly");
+        // The rules see to it that this is not faster.
+        let pad = hold(&mut reader, &[Key::W, Key::D]);
+        let buttons = Pad::new([Button::W, Button::D].into_iter(), [0, 0]);
+        assert_eq!(pad, buttons.with_actions([].into_iter(), first([127, 127])));
+    }
+
+    #[test]
+    fn a_player_can_choose_another_key() {
+        let mut reader = reader();
+        assert_eq!(text(&reader), "W A S D, Left click, {other}");
+        // The key that opened the question does not answer it.
+        hold(&mut reader, &[Key::K]);
+        reader.grant(&WishInfo::NewKey("shoot".to_owned()));
+        assert_eq!(hold(&mut reader, &[Key::K]), Pad::default());
+        assert_eq!(text(&reader), "W A S D, (press a key), {other}");
+        // It must be let go before it does anything.
+        assert_eq!(hold(&mut reader, &[Key::K, Key::F]), Pad::default());
+        assert_eq!(hold(&mut reader, &[Key::F]), Pad::default());
+        hold(&mut reader, &[]);
+        assert_eq!(text(&reader), "W A S D, F, {other}");
+        assert!(hold(&mut reader, &[Key::F]) != Pad::default());
+        assert_eq!(hold(&mut reader, &[Key::PadRightTrigger]), doing(true, [0, 0]), "it stays");
+
+        // What was chosen comes back in the next game, and only that.
+        let saved = Actions::parse(&reader.chosen().write()).unwrap();
+        assert_eq!(saved.0.len(), 1);
+        let mut next = self::reader();
+        next.take_over(&saved);
+        assert_eq!(text(&next), "W A S D, F, {other}");
+        next.grant(&WishInfo::FirstKeys);
+        assert_eq!(text(&next), "W A S D, Left click, {other}");
+    }
+
+    #[test]
+    fn a_direction_takes_four_keys_or_a_stick() {
+        let mut reader = reader();
+        reader.grant(&WishInfo::NewKey("move".to_owned()));
+        for (key, shown) in [(Key::I, "I"), (Key::J, "I J"), (Key::K, "I J K")] {
+            hold(&mut reader, &[key]);
+            hold(&mut reader, &[]);
+            let shown = format!("{shown} (press a key)");
+            assert!(text(&reader).starts_with(&shown), "{}", text(&reader));
+        }
+        hold(&mut reader, &[Key::L]);
+        hold(&mut reader, &[]);
+        assert!(text(&reader).starts_with("I J K L,"), "{}", text(&reader));
+        assert_eq!(hold(&mut reader, &[Key::L]), doing(false, [127, 0]));
+
+        // Escape leaves everything as it was.
+        hold(&mut reader, &[]);
+        reader.grant(&WishInfo::NewKey("move".to_owned()));
+        push(&mut reader, &[Key::Escape], [0.0; 2]);
+        push(&mut reader, &[], [0.0; 2]);
+        assert!(text(&reader).starts_with("I J K L,"), "{}", text(&reader));
+        assert_eq!(push(&mut reader, &[], [1.0, 0.0]), doing(false, [127, 0]));
     }
 }

@@ -1,0 +1,183 @@
+//! Things that take a while.
+
+use alloc::borrow::ToOwned;
+use alloc::format;
+use alloc::string::String;
+
+use lindworm_sim::{Fx, StateHash, StateHasher, Table};
+
+use crate::{Animation, Component, FieldValue, Kind, Objects, TICKS_PER_SECOND};
+
+/// Counts down to zero, such as the time until the next shot.
+///
+/// ```
+/// # use lindworm_world::{Timer, fx};
+/// # let is_shooting = true;
+/// # let mut reload = Timer::default();
+/// // Once in every tick:
+/// reload.run();
+/// if is_shooting && !reload.is_running() {
+///     reload.start(fx!(0.25));
+///     // Shoot.
+/// }
+/// # assert!(reload.is_running());
+/// ```
+///
+/// In the editor, it is a number of seconds. It never gets out of step, because it
+/// counts whole ticks.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Timer {
+    /// How many are left.
+    ticks: u32,
+}
+
+impl Timer {
+    /// One that is running, for as many ticks as come closest to this. It is at least
+    /// one if there is any time at all.
+    pub fn of(seconds: Fx) -> Timer {
+        // More than nine hours, and `left` can still say how much it is.
+        const MOST: Fx = Fx::int(32_767);
+        let raw = i64::from(seconds.clamp(Fx::ZERO, MOST).raw()) * i64::from(TICKS_PER_SECOND);
+        let one = i64::from(Fx::ONE.raw());
+        let ticks = ((raw + one / 2) / one) as u32;
+        Timer { ticks: ticks.max(u32::from(raw > 0)) }
+    }
+
+    /// Runs for this many seconds from now on, whether it was running or not.
+    pub fn start(&mut self, seconds: Fx) {
+        *self = Timer::of(seconds);
+    }
+
+    pub fn stop(&mut self) {
+        self.ticks = 0;
+    }
+
+    /// Goes on by one tick, so call it once in every tick. Returns whether it ran out
+    /// just now. One that is not running does nothing.
+    pub fn run(&mut self) -> bool {
+        let was_running = self.is_running();
+        self.ticks = self.ticks.saturating_sub(1);
+        was_running && !self.is_running()
+    }
+
+    /// The same for something that happens again and again. It returns `true` once
+    /// every so many seconds, for the first time when they have passed.
+    pub fn run_every(&mut self, seconds: Fx) -> bool {
+        if !self.is_running() {
+            self.start(seconds);
+        }
+        self.run()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.ticks > 0
+    }
+
+    /// How many seconds are left.
+    pub fn left(&self) -> Fx {
+        Fx::ratio(self.ticks as i32, TICKS_PER_SECOND as i32)
+    }
+}
+
+impl StateHash for Timer {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        self.ticks.hash_into(hasher);
+    }
+}
+
+impl FieldValue for Timer {
+    const KIND: Kind = Kind::Number;
+
+    fn to_text(&self, _: &Objects) -> String {
+        // Hundredths are enough to tell two ticks apart.
+        let hundredths = (self.ticks * 100 + TICKS_PER_SECOND / 2) / TICKS_PER_SECOND;
+        let text = format!("{}.{:02}", hundredths / 100, hundredths % 100);
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+
+    fn from_text(text: &str, _: &Objects) -> Option<Timer> {
+        Fx::parse(text).map(Timer::of)
+    }
+}
+
+/// Removes the object by itself, such as a bullet that hits nothing, or a cloud of
+/// smoke.
+#[derive(Component, Debug)]
+pub struct Lifetime {
+    /// How long the object is there. Everything inside of it goes as well. With 0, it
+    /// goes when its animation is over.
+    #[default(1)]
+    #[range(0..=10)]
+    pub seconds: Timer,
+}
+
+impl Lifetime {
+    pub fn of(seconds: Fx) -> Lifetime {
+        Lifetime { seconds: Timer::of(seconds) }
+    }
+}
+
+/// What it takes to remove objects whose time is over.
+pub struct Aging<'a> {
+    pub objects: &'a mut Objects,
+    pub lifetime: &'a mut Table<Lifetime>,
+    pub animation: &'a Table<Animation>,
+}
+
+/// Runs at the end of every tick. Animations go on after it, so that the last frame
+/// is shown for its full time.
+pub fn end_lifetimes(world: Aging) {
+    for (id, lifetime) in world.lifetime.iter_mut() {
+        let is_over = if lifetime.seconds.is_running() {
+            lifetime.seconds.run()
+        } else {
+            world.animation.get(id).is_some_and(Animation::is_over)
+        };
+        if is_over {
+            world.objects.remove(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::fx;
+
+    use super::*;
+
+    #[test]
+    fn a_timer_runs_out_once() {
+        let mut timer = Timer::of(fx!(0.05));
+        assert_eq!([(); 5].map(|()| timer.run()), [false, false, true, false, false]);
+        assert!(!timer.is_running());
+        assert_eq!(timer.left(), Fx::ZERO);
+    }
+
+    #[test]
+    fn it_repeats_without_getting_out_of_step() {
+        let mut timer = Timer::default();
+        let ticks = (1..=600).filter(|_| timer.run_every(fx!(0.1))).count();
+        assert_eq!(ticks, 100, "10 seconds");
+    }
+
+    #[test]
+    fn every_time_is_some_ticks() {
+        let ticks = [-3, 0].map(|seconds| Timer::of(Fx::int(seconds)).ticks);
+        assert_eq!(ticks, [0, 0]);
+        assert_eq!(Timer::of(Fx::from_raw(1)).ticks, 1);
+        assert_eq!(Timer::of(fx!(2)).ticks, 120);
+        assert_eq!(Timer::of(Fx::MAX).left(), Fx::int(32_767));
+    }
+
+    #[test]
+    fn it_is_the_same_after_it_was_written_down() {
+        let objects = Objects::new();
+        for ticks in 0..2_000 {
+            let text = Timer { ticks }.to_text(&objects);
+            assert_eq!(Timer::from_text(&text, &objects), Some(Timer { ticks }), "{text}");
+        }
+        for text in ["1.5", "0.1", "0.02", "10", "0", "32767"] {
+            assert_eq!(Timer::from_text(text, &objects).unwrap().to_text(&objects), text);
+        }
+    }
+}

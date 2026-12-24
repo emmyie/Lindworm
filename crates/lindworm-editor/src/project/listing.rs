@@ -105,7 +105,7 @@ impl Listing {
     /// Removes a module, and the components and systems that come from it.
     pub fn remove_module(&mut self, name: &str) {
         let path = format!("{name}::");
-        for block in ["bots", "systems", "components"] {
+        for block in ["bots", "systems", "always", "components"] {
             let Some((start, end)) = self.block(block) else { continue };
             let is_from_it = |line: &str| {
                 let line = line.trim();

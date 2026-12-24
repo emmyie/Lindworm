@@ -131,6 +131,15 @@ impl Objects {
     /// Where an object is in the world, including every object it is inside of.
     pub fn place(&self, places: &Table<Place>, id: EntityId) -> Place {
         let own = places.get(id).cloned().unwrap_or_default();
+        self.place_in(places, id, own)
+    }
+
+    /// What the place of an object is relative to: that of everything around it.
+    pub fn place_around(&self, places: &Table<Place>, id: EntityId) -> Place {
+        self.place_in(places, id, Place::default())
+    }
+
+    fn place_in(&self, places: &Table<Place>, id: EntityId, own: Place) -> Place {
         self.parents(id).filter_map(|id| places.get(id)).fold(own, |inner, outer| outer.of(&inner))
     }
 

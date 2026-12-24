@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use std::{fs, io};
 
 use lindworm_link::CrashInfo;
+use lindworm_world::{Actions, Pad, PadBits, Scene};
 use serde::{Deserialize, Serialize};
 
 use crate::project::Folder;
@@ -48,6 +49,36 @@ impl Player {
     }
 }
 
+/// Equal inputs in a row. In a file, this is a list with the number of ticks and the
+/// numbers of the input. Older versions only wrote the first one of those.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(try_from = "Vec<u128>", into = "Vec<u128>")]
+struct Row {
+    ticks: u32,
+    input: PadBits,
+}
+
+impl From<Row> for Vec<u128> {
+    fn from(row: Row) -> Vec<u128> {
+        let [start, more, others] = row.input;
+        vec![row.ticks.into(), start, more, others]
+    }
+}
+
+impl TryFrom<Vec<u128>> for Row {
+    type Error = &'static str;
+
+    fn try_from(numbers: Vec<u128>) -> Result<Row, &'static str> {
+        let (ticks, input) = match numbers[..] {
+            [ticks, start] => (ticks, [start, 0, 0]),
+            [ticks, start, more, others] => (ticks, [start, more, others]),
+            _ => return Err("an input has 2 or 4 numbers"),
+        };
+        let ticks = ticks.try_into().map_err(|_| "an input is held for too long")?;
+        Ok(Row { ticks, input })
+    }
+}
+
 /// Everything that is needed to repeat a run, and what came out of it.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct SavedRun {
@@ -56,8 +87,7 @@ pub struct SavedRun {
     pub note: String,
     pub seed: u64,
     pub scene: String,
-    /// Equal inputs in a row, each with the number of ticks.
-    inputs: Vec<(u32, u64)>,
+    inputs: Vec<Row>,
     pub log: Vec<(u32, String)>,
     pub crash: Option<CrashInfo>,
     /// Tells whether the code is still the same. See [`code_stamp`].
@@ -65,12 +95,12 @@ pub struct SavedRun {
 }
 
 impl SavedRun {
-    pub fn new(player: Player, seed: u64, scene: &str, inputs: &[u64]) -> SavedRun {
-        let mut rows: Vec<(u32, u64)> = Vec::new();
+    pub fn new(player: Player, seed: u64, scene: &str, inputs: &[PadBits]) -> SavedRun {
+        let mut rows: Vec<Row> = Vec::new();
         for input in inputs {
             match rows.last_mut() {
-                Some((count, last)) if last == input => *count += 1,
-                _ => rows.push((1, *input)),
+                Some(row) if row.input == *input => row.ticks += 1,
+                _ => rows.push(Row { ticks: 1, input: *input }),
             }
         }
         SavedRun {
@@ -85,14 +115,29 @@ impl SavedRun {
         }
     }
 
+    /// The same run for a game with these actions. The code asks for the actions that
+    /// there are now, and not for those of the time when it was played.
+    pub fn with_actions(mut self, actions: &Actions) -> SavedRun {
+        let Ok(scene) = Scene::parse(&self.scene) else { return self };
+        if scene.actions == *actions {
+            return self;
+        }
+        let translation = actions.since(&scene.actions);
+        for row in &mut self.inputs {
+            row.input = Pad::from_bits(row.input).translated(&translation).to_bits();
+        }
+        self.scene = Scene { actions: actions.clone(), ..scene }.write();
+        self
+    }
+
     /// One input for each tick.
-    pub fn inputs(&self) -> Vec<u64> {
+    pub fn inputs(&self) -> Vec<PadBits> {
         let rows = self.inputs.iter();
-        rows.flat_map(|(count, input)| std::iter::repeat_n(*input, *count as usize)).collect()
+        rows.flat_map(|row| std::iter::repeat_n(row.input, row.ticks as usize)).collect()
     }
 
     pub fn ticks(&self) -> u32 {
-        self.inputs.iter().map(|(count, _)| count).sum()
+        self.inputs.iter().map(|row| row.ticks).sum()
     }
 
     /// The crash of a game that hung or ended by itself. Such a one names no system.
@@ -102,7 +147,7 @@ impl SavedRun {
 
     /// The inputs to show the run with. The one that lost the game is left out,
     /// because it would do so again.
-    pub fn inputs_to_show(&self) -> Vec<u64> {
+    pub fn inputs_to_show(&self) -> Vec<PadBits> {
         let mut inputs = self.inputs();
         if let Some(crash) = self.lost() {
             inputs.truncate(crash.tick.saturating_sub(1) as usize);
@@ -270,7 +315,7 @@ mod tests {
     #[test]
     fn a_saved_run_has_the_same_inputs() {
         let runs = runs("same");
-        let inputs = [0, 0, 7, 7, 7, 0];
+        let inputs = [0, 0, 7, 7, 7, 0].map(|number| [number, u128::MAX, number]);
         let run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
         assert_eq!((run.inputs(), run.ticks()), (inputs.to_vec(), 6));
         let name = runs.add(&run).unwrap();
@@ -281,10 +326,22 @@ mod tests {
         fs::remove_dir_all(runs.folder).unwrap();
     }
 
+    /// The user keeps runs for a long time.
+    #[test]
+    fn runs_of_older_versions_can_be_read() {
+        let run = SavedRun::new(Player::User, 3, "", &[[7, 0, 0], [u128::MAX, 0, 0]]);
+        let text = serde_json::to_string(&run).unwrap();
+        let old = text.replace(",0,0]", "]");
+        assert!(old.contains(&format!("[[1,7],[1,{}]]", u128::MAX)), "{old}");
+        assert_eq!(serde_json::from_str::<SavedRun>(&old).unwrap(), run);
+        let wrong = text.replace(",0,0]", ",0]");
+        assert!(serde_json::from_str::<SavedRun>(&wrong).is_err());
+    }
+
     #[test]
     fn a_run_that_cannot_be_read_is_listed_with_the_reason() {
         let runs = runs("damaged");
-        runs.add(&SavedRun::new(Player::User, 0, "", &[1])).unwrap();
+        runs.add(&SavedRun::new(Player::User, 0, "", &[[1, 0, 0]])).unwrap();
         fs::write(runs.file("ai-1"), "{}").unwrap();
         let list = runs.summaries(&[]);
         let damaged = list.iter().find(|run| run.listed.name == "ai-1").expect("in the list");
@@ -298,7 +355,7 @@ mod tests {
         let runs = runs("stuck");
         // A folder cannot be deleted like a file.
         fs::create_dir_all(runs.file("you-1")).unwrap();
-        let run = SavedRun::new(Player::User, 0, "", &[1]);
+        let run = SavedRun::new(Player::User, 0, "", &[[1, 0, 0]]);
         for _ in 0..MOST_RUNS {
             runs.add(&run).unwrap();
         }
@@ -309,8 +366,8 @@ mod tests {
     #[test]
     fn only_the_newest_runs_of_each_player_stay() {
         let runs = runs("newest");
-        let user = SavedRun::new(Player::User, 0, "", &[1]);
-        let ai = SavedRun::new(Player::Ai, 0, "", &[1]);
+        let user = SavedRun::new(Player::User, 0, "", &[[1, 0, 0]]);
+        let ai = SavedRun::new(Player::Ai, 0, "", &[[1, 0, 0]]);
         runs.add(&user).unwrap();
         for _ in 0..MOST_RUNS + 2 {
             runs.add(&ai).unwrap();

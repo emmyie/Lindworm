@@ -73,7 +73,7 @@ macro_rules! hash_integers {
     };
 }
 
-hash_integers!(u8, i8, u16, i16, u32, i32, u64, i64);
+hash_integers!(u8, i8, u16, i16, u32, i32, u64, i64, u128);
 
 impl StateHash for bool {
     fn hash_into(&self, hasher: &mut StateHasher) {

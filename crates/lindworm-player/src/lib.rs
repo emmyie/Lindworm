@@ -1,12 +1,16 @@
-//! Shows a game and lets people play it. The editor and exported games share
+//! Shows a game, plays its sounds and lets people play it. The editor and exported games share
 //! this, so that a game looks and feels the same in both.
 
 mod input;
 mod paint;
 mod pictures;
 mod play;
+mod pointer;
+mod sounds;
 
-pub use input::held_buttons;
-pub use paint::{Fit, NORMAL_RATIO, between, paint};
+pub use input::{Choosing, KeyReader};
+pub use paint::{Fit, NORMAL_RATIO, between, paint, text_middle};
 pub use pictures::{Pictures, TOO_MANY};
 pub use play::{LONGEST_CATCH_UP, new_seed, play};
+pub use pointer::{hold_mouse, paint_crosshair};
+pub use sounds::SoundPlayer;

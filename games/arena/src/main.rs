@@ -2,9 +2,9 @@
 //!
 //! What can be seen is in `scenes`. `main` stays for the whole game, with the camera
 //! and [`game::Game`]. One level at a time is open inside of it: `title`, `arena1` to
-//! `arena3`, and `ending`. The pieces of the levels are in `scenes/parts`. Something
-//! is a scene of its own if it is placed more than once, added by rules, or opened as
-//! a level.
+//! `arena3`, and `ending`. `pause` and `settings` lie over a level. The pieces of all of
+//! them are in `scenes/parts`. Something is a scene of its own if it is placed more than
+//! once, added by rules, or opened as a level.
 
 mod bots;
 mod bullet;
@@ -14,10 +14,10 @@ mod ending;
 mod game;
 mod gate;
 mod heart;
+mod menu;
 mod player;
 mod portal;
-mod puff;
-mod shake;
+mod settings;
 mod spark;
 #[cfg(test)]
 mod tests;
@@ -35,17 +35,22 @@ lindworm::project! {
         gate: gate::Gate,
         portal: portal::Portal,
         spark: spark::Spark,
-        puff: puff::Puff,
-        shake: shake::Shake,
         heart: heart::Heart,
         counter: counter::Counter,
         ending: ending::Ending,
+        menu: menu::Menu,
+        row: menu::Row,
+    }
+    // These also run while the game is paused, before all others.
+    always {
+        menu::update,
+        menu::show_pointer,
     }
     // They run one after the other, 60 times per second.
     systems {
         game::open_first_level,
-        title::update,
         player::walk,
+        player::aim,
         player::shoot,
         waves::update,
         chaser::update,
@@ -54,8 +59,6 @@ lindworm::project! {
         player::get_hurt,
         portal::update,
         spark::fade,
-        puff::update,
-        shake::update,
         heart::update,
         counter::update,
         ending::update,

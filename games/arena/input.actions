@@ -1,0 +1,29 @@
+lindworm-actions 1
+
+direction move
+  W A S D
+  Up Left Down Right
+  LeftStick
+  PadUp PadLeft PadDown PadRight
+
+direction aim
+  RightStick
+
+button shoot
+  MouseLeft
+  Space
+  PadRightTrigger
+
+button start
+  Enter
+  PadA
+  PadStart
+
+button pause
+  Escape
+  P
+  PadStart
+
+button back
+  Backspace
+  PadB

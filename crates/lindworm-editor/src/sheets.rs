@@ -1,23 +1,17 @@
-//! What the user does with pictures: adding them, putting them on objects, cutting
-//! them into frames and naming their animations.
-
-use std::fs;
-use std::path::{Path, PathBuf};
+//! What the user does with pictures: putting them on objects, cutting them into frames
+//! and naming their animations.
 
 use lindworm_document::Change;
-use lindworm_player::Pictures;
 use lindworm_world::{Sheet, is_clip_name};
 
-use crate::browse::Browse;
-use crate::checks::{uses_of_animations, uses_of_pictures};
+use crate::assets::Asset;
+use crate::checks::{uses_of_animations, uses_of_assets};
 use crate::code::mentions::{self, Mention, Named};
 use crate::names::title;
-use crate::pictures::{self, is_picture};
 use crate::project::FileChange;
-use crate::project::files::{is_within, join, moved, name, parent};
+use crate::project::files::name;
 use crate::stage;
-use crate::view;
-use crate::workspace::{Focus, Workspace};
+use crate::workspace::Workspace;
 
 impl Workspace {
     /// How a picture is cut into frames.
@@ -36,9 +30,9 @@ impl Workspace {
         let mut uses = self
             .document
             .scenes()
-            .flat_map(|(_, scene)| uses_of_pictures(scene, self.components()));
-        let is_known = self.document.all().sheet(picture).is_some()
-            || uses.any(|found| found.picture == picture);
+            .flat_map(|(_, scene)| uses_of_assets(Asset::Picture, scene, self.components()));
+        let is_known =
+            self.document.all().sheet(picture).is_some() || uses.any(|found| found.name == picture);
         if is_known { self.sheet(picture) } else { self.pictures.guess(picture) }
     }
 
@@ -140,7 +134,7 @@ impl Workspace {
         self.say(format!("{other} has {name} too, so the code still plays {name}: {place}"));
     }
 
-    /// Changes names of pictures or animations in all code files.
+    /// Changes names of something in all code files.
     pub fn renaming_in_code(
         &mut self,
         what: Named,
@@ -167,150 +161,12 @@ impl Workspace {
         };
         files.into_iter().map(change).collect()
     }
-
-    // Adding files
-
-    /// Asks for pictures from anywhere on the computer.
-    pub fn browse_for_pictures(&mut self) {
-        if self.browse.is_none() {
-            self.browse = Some(Browse::for_pictures());
-        }
-    }
-
-    pub fn look_at_browse(&mut self) {
-        let Some(answer) = self.browse.as_ref().and_then(Browse::answer) else { return };
-        self.browse = None;
-        if let Some(files) = answer {
-            self.add_pictures(&files);
-        }
-    }
-
-    /// Copies pictures into the project.
-    pub fn add_pictures(&mut self, files: &[PathBuf]) {
-        let marked = self.view.files.marked.clone().unwrap_or_default();
-        let marked = if self.folder.path(&marked).is_dir() { &marked } else { parent(&marked) };
-        let folder = if is_within(marked, pictures::FOLDER) { marked } else { pictures::FOLDER };
-        let mut changes = Vec::new();
-        let mut added: Vec<String> = Vec::new();
-        let mut problems = Vec::new();
-        for file in files {
-            match self.adding_picture(file, folder, &added) {
-                Ok((path, change)) => {
-                    added.push(path);
-                    changes.extend(change);
-                }
-                Err(problem) => problems.push(problem),
-            }
-        }
-        let Some(first) = added.first().cloned() else {
-            if let Some(problem) = problems.first() {
-                self.complain(problem);
-            }
-            return;
-        };
-        let what = match added.as_slice() {
-            [one] => name(one).to_owned(),
-            many => format!("{} pictures", many.len()),
-        };
-        let is_new = !changes.is_empty();
-        if is_new {
-            let result = self.change_files(&format!("Add {what}"), changes, Vec::new());
-            if self.check_done(result).is_none() {
-                return;
-            }
-        }
-        view::reveal(self, &first);
-        self.focus = Focus::Files;
-        match problems.first() {
-            Some(problem) => self.complain(format!("{what} added, but not all: {problem}")),
-            None if is_new => {
-                let them = if added.len() == 1 { "it" } else { "them" };
-                self.say_with_undo(format!("{what} added. Drag {them} into the scene"));
-            }
-            None => self.say(format!("Already in the project: {what}")),
-        }
-    }
-
-    /// Where a picture goes, and what brings it there if it is not there yet.
-    fn adding_picture(
-        &self,
-        file: &Path,
-        folder: &str,
-        taken: &[String],
-    ) -> Result<(String, Option<FileChange>), String> {
-        let file_name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if !is_picture(&file_name) {
-            return Err(format!("{file_name} is no PNG file."));
-        }
-        if let Ok(inside) = file.strip_prefix(self.folder.path(pictures::FOLDER)) {
-            let inside = inside.to_string_lossy().replace('\\', "/");
-            return Ok((join(pictures::FOLDER, &inside), None));
-        }
-        let content = fs::read(file).map_err(|error| format!("{file_name}: {error}"))?;
-        let shown = Pictures::default().add(&file_name, &content);
-        shown.map_err(|problem| format!("{file_name}: {problem}"))?;
-        let is_same = |path: &str| fs::read(self.folder.path(path)).is_ok_and(|old| old == content);
-        let path = join(folder, &file_name);
-        if is_same(&path) {
-            return Ok((path, None));
-        }
-        let path = self.free_path(&path, taken);
-        Ok((path.clone(), Some(FileChange::Add { path, content })))
-    }
-
-    /// The same path, or one with a number if there already is such a file.
-    pub fn free_path(&self, path: &str, taken: &[String]) -> String {
-        let is_free = |path: &String| !taken.contains(path) && !self.folder.path(path).exists();
-        let file = name(path);
-        let (stem, ending) =
-            file.split_at(file.rfind('.').filter(|at| *at > 0).unwrap_or(file.len()));
-        let numbered = (2..).map(|number| join(parent(path), &format!("{stem}_{number}{ending}")));
-        let mut paths = std::iter::once(path.to_owned()).chain(numbered);
-        paths.find(is_free).unwrap_or_default()
-    }
-
-    // Files that move
-
-    /// What pictures are called before and after a file or folder moves.
-    pub fn moving_pictures(&self, from: &str, to: &str) -> Vec<(String, String)> {
-        let files = self.files.iter().filter(|entry| !entry.is_folder);
-        let renamed = files.filter_map(|entry| {
-            let to = moved(&entry.path, from, to)?;
-            let new = to.strip_prefix(pictures::FOLDER)?.strip_prefix('/')?;
-            Some((pictures::picture_name(entry)?.to_owned(), new.to_owned()))
-        });
-        renamed.collect()
-    }
-
-    /// The pictures in a file or folder.
-    pub fn pictures_in(&self, path: &str) -> Vec<String> {
-        self.moving_pictures(path, path).into_iter().map(|(picture, _)| picture).collect()
-    }
-
-    /// Lets objects and sheets follow pictures to their new names.
-    pub fn renaming_pictures(&self, renamed: &[(String, String)]) -> Vec<Change> {
-        let new_name = |old: &str| renamed.iter().find(|(name, _)| name == old).map(|(_, new)| new);
-        let mut changes = self.in_every_scene(|scene| {
-            let found = uses_of_pictures(scene, self.components());
-            let set = found.filter_map(|found| {
-                let new = new_name(found.picture)?.clone();
-                Some(stage::set(found.object.id, found.component, found.field, new))
-            });
-            set.collect()
-        });
-        for (old, new) in renamed {
-            if let Some(sheet) = self.document.all().sheet(old) {
-                changes.push(Change::SetSheet { picture: old.clone(), sheet: None });
-                let sheet = Some(Sheet { picture: new.clone(), ..sheet.clone() });
-                changes.push(Change::SetSheet { picture: new.clone(), sheet });
-            }
-        }
-        changes
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use lindworm_world::{Clip, Part, SceneObject};
 
     use super::*;
@@ -414,11 +270,11 @@ mod tests {
         write(&bench.workspace.folder, "bat.png", 16, 16);
         bench.workspace.look_at_files();
         let selection = bench.workspace.selection.clone();
-        bench.workspace.view.picture.open("moth.png", &selection);
+        bench.workspace.view.shown_file.open(Asset::Picture, "moth.png", &selection);
         assert!(bench.workspace.rename_file("pictures/moth.png", "bat").is_err());
-        assert!(bench.workspace.view.picture.is_open("moth.png"));
+        assert!(bench.workspace.view.shown_file.is_open(Asset::Picture, "moth.png"));
         bench.workspace.rename_file("pictures/moth.png", "owl").unwrap();
-        assert!(bench.workspace.view.picture.is_open("owl.png"));
+        assert!(bench.workspace.view.shown_file.is_open(Asset::Picture, "owl.png"));
     }
 
     #[test]
@@ -601,23 +457,19 @@ mod tests {
         write(&other, "bee.png", 48, 16);
         other.write("pictures/bad.png", "no picture").unwrap();
         let path = |name: &str| other.path("pictures").join(name);
-        bench.workspace.add_pictures(&[path("moth.png"), path("bee.png"), path("bad.png")]);
+        bench.workspace.add_files(&[path("moth.png"), path("bee.png"), path("bad.png")]);
         let notice = bench.workspace.notice.as_ref().unwrap();
-        assert!(
-            notice.text.starts_with("2 pictures added, but not all: bad.png"),
-            "{}",
-            notice.text
-        );
+        assert!(notice.text.starts_with("2 files added, but not all: bad.png"), "{}", notice.text);
         assert_eq!(bench.workspace.pictures.loaded.size("moth_2.png"), Some([20, 10]));
         assert_eq!(bench.workspace.pictures.loaded.size("moth.png"), Some([64, 16]));
         bench.check_undo(&before);
         bench.workspace.redo().unwrap();
 
         let revision = bench.workspace.document.revision();
-        bench.workspace.add_pictures(&[path("bee.png")]);
+        bench.workspace.add_files(&[path("bee.png")]);
         assert_eq!(bench.workspace.document.revision(), revision, "it is there already");
         assert_eq!(bench.workspace.notice.as_ref().unwrap().step, None, "nothing to undo");
-        bench.workspace.add_pictures(&[other.path("Cargo.toml")]);
+        bench.workspace.add_files(&[other.path("Cargo.toml")]);
         assert!(bench.workspace.notice.as_ref().unwrap().is_error);
 
         // The first use cuts it, and the size of one frame suits it.

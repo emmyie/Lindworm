@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use lindworm_app::{Controls, Layer, Program, Screen};
+use lindworm_app::{Controls, Layer, Program, Screen, WindowSize};
 use lindworm_draw::Atlas;
 use lindworm_ui::{THEMES, Theme, Ui};
 
@@ -75,7 +75,8 @@ impl Editor {
         if matches!(&self.place, Place::Project(open) if open.is_in(root)) {
             self.place = Place::Start(StartScreen::default());
         }
-        let workspace = Workspace::open(root)?;
+        let mut workspace = Workspace::open(root)?;
+        workspace.sounds.loudness = self.settings.loudness;
         self.settings.remember(workspace.folder.root());
         self.place = Place::Project(Box::new(workspace));
         self.save_settings();
@@ -238,13 +239,17 @@ impl Program for Editor {
         }
     }
 
-    fn window_size(&self) -> [u32; 2] {
-        [1440, 860]
+    fn window_size(&self) -> WindowSize {
+        WindowSize::Normal([1440, 860])
     }
 
     fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
         self.refresh_theme();
         self.look_at_browse();
+        controls.takes_mouse = false;
+        if let Place::Project(workspace) = &self.place {
+            view::hold_mouse(workspace, &self.ui, controls);
+        }
         let window = self.ui.begin(controls, screen, elapsed);
         match &mut self.place {
             Place::Start(start) => {
@@ -253,13 +258,20 @@ impl Program for Editor {
                 }
             }
             Place::Project(workspace) => {
-                workspace.update(elapsed, view::pad(workspace, &self.ui, controls));
+                workspace.keys.read(controls);
+                workspace.update(elapsed, view::pad(workspace, &self.ui));
                 let around = Around {
                     themes: &self.themes,
                     theme: &self.settings.theme,
                     recent: &self.settings.recent,
                 };
                 let request = view::show(workspace, &mut self.ui, controls, &around, window);
+                let loudness = workspace.sounds.loudness;
+                // Not in every frame while the volume is dragged.
+                if self.settings.loudness != loudness && !self.ui.is_dragging_anything() {
+                    self.settings.loudness = loudness;
+                    self.save_settings();
+                }
                 if let Some(request) = request {
                     self.answer(request);
                 }

@@ -55,7 +55,7 @@ pub fn update(world: &mut World) {
 }
 ```
 
-Press **Ctrl S** to save and build, then **F5** to play. The arrow keys move the basket.
+Press **Ctrl S** to save and build, then **F5** to play. The arrow keys move the basket. This is the shortest way to read them. [Keys and controllers](input.md) shows how to choose other keys and use a controller.
 
 What the code says:
 
@@ -147,17 +147,15 @@ pub struct Rain {
     #[default(1.5)]
     #[range(0.1..=5)]
     pub pause: Fx,
-    /// Seconds until the next star.
+    /// Runs until the next star.
     #[hidden]
-    pub countdown: Fx,
+    pub countdown: Timer,
 }
 
 pub fn update(world: &mut World) {
     for id in world.rain.ids() {
         let rain = &mut world.rain[id];
-        rain.countdown -= STEP;
-        if rain.countdown <= Fx::ZERO {
-            rain.countdown = rain.pause;
+        if rain.countdown.run_every(rain.pause) {
             drop_a_star(world);
         }
     }

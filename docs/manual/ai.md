@@ -29,10 +29,10 @@ The editor does not have to be open. If it is, you see what the AI does right aw
 
 | Tool | What it does |
 |---|---|
-| `project` | Builds the game, and lists the components, the objects of all scenes, code files, pictures, runs and everything that is wrong |
-| `edit_scene` | Adds, changes and removes objects, components, values and whole scenes, places copies of scenes, and cuts pictures into frames |
-| `play` | Plays the game with the keys and the mouse, much faster than you could. It can start in any scene, as **Play this scene** does. It can also repeat a run, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) |
-| `look` | Shows one tick of a run, with all values, or how the game starts with a scene as its level |
+| `project` | Builds the game, and lists the components, the objects of all scenes, code files, pictures, sounds, runs, the actions of the player and everything that is wrong |
+| `edit_scene` | Adds, changes and removes objects, components, values and whole scenes, places copies of scenes, cuts pictures into frames, and sets the [keys of the player](input.md) |
+| `play` | Plays the game with its [actions](input.md), the keys and the mouse, much faster than you could. It can start in any scene, as **Play this scene** does. It can also repeat a run, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) |
+| `look` | Shows one tick of a run, with all values and what is heard, or how the game starts with a scene as its level |
 | `history` | Shows how values changed during a run |
 
 The tools also know the components you write yourself.

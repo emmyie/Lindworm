@@ -17,6 +17,7 @@ struct Gallery {
     name: String,
     search: String,
     is_on: bool,
+    volume: f32,
     color: Color,
     tab: usize,
     side: f32,
@@ -33,6 +34,7 @@ fn main() -> Result<(), String> {
         name: "Lantern".to_owned(),
         search: String::new(),
         is_on: true,
+        volume: 0.4,
         color: Color::hex(0xffdf9a),
         tab: 0,
         side: 260.0,
@@ -94,6 +96,9 @@ impl Program for Gallery {
         ui.number_field(Id::new("slider"), row(), look);
         if ui.switch(Id::new("switch"), row(), self.is_on) {
             self.is_on = !self.is_on;
+        }
+        if let Some(volume) = ui.slider(Id::new("volume"), row(), self.volume) {
+            self.volume = volume;
         }
         if let Some(Ok(color)) = ui.color_field(Id::new("color"), row(), self.color) {
             self.color = color;

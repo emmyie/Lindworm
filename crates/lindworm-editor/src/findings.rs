@@ -5,6 +5,7 @@ use lindworm_document::Change;
 use lindworm_link::{FieldKind, IssueInfo};
 use lindworm_world::{MAIN, Scene, SceneObject};
 
+use crate::assets::Asset;
 use crate::checks::Checked;
 use crate::filing::removing;
 use crate::names::title;
@@ -49,8 +50,8 @@ pub enum Goal {
     Code(String, u32, u32),
     /// The name of a scene, and objects in it.
     Objects(String, Vec<u32>),
-    /// The frames of a picture.
-    Picture(String),
+    /// The page of a picture or a sound.
+    File(Asset, String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -124,13 +125,24 @@ impl Workspace {
         findings.extend(self.unknown_components());
         findings.extend(self.values_that_do_not_fit());
         findings.extend(self.loose_hinges());
-        let pictures = &self.pictures;
+        let (pictures, sounds) = (&self.pictures, &self.sounds);
         let scene = self.document.all();
         let (components, damaged) = (self.components(), self.damaged_files());
         let (sheets, code) = (&scene.sheets, &self.code_mentions);
-        let checked = Checked { pictures, scene, sheets, components, code, damaged };
+        let checked = Checked { pictures, sounds, scene, sheets, components, code, damaged };
         findings.extend(checked.findings());
+        findings.extend(self.sounds_not_there(&findings));
         findings
+    }
+
+    /// Code can put the name of a sound together, so only a run shows that it is not
+    /// there. `known` is what was found already.
+    fn sounds_not_there(&self, known: &[Finding]) -> Vec<Finding> {
+        let text = |name: &String| format!("There is no sound {name}");
+        let missing = self.sounds.missing().map(text);
+        let missing =
+            missing.filter(|text| !known.iter().any(|known| known.text.starts_with(text)));
+        missing.map(|text| warning(text, "The game wanted to play it.".to_owned())).collect()
     }
 
     /// A newer engine can bring a component that the game already has.

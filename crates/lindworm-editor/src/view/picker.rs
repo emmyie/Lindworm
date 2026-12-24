@@ -85,7 +85,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
         let list = menu().with("list");
         let mut goal = None;
         ui.scroll(list, area, |ui, content| {
-            let mut rest = Rect { height: f32::MAX, ..content };
+            let mut rest = content;
             let mut place = 0;
             for (heading, group) in [("Your code", &own), ("Building blocks", &blocks)] {
                 if group.is_empty() {

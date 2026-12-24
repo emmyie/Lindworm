@@ -1,4 +1,5 @@
-//! Opens a window or fills a browser page, collects input, and draws shapes.
+//! Opens a window or fills a browser page, collects input, draws shapes and plays
+//! sounds.
 //! Nothing here knows about games.
 
 #[cfg(target_family = "wasm")]
@@ -6,7 +7,11 @@ mod browser;
 mod controls;
 #[cfg(target_os = "linux")]
 mod drops;
+mod gamepads;
 mod renderer;
+pub mod sound;
+pub mod storage;
+mod stretch;
 #[cfg(not(target_family = "wasm"))]
 mod waiting;
 mod window;
@@ -14,7 +19,8 @@ mod window;
 #[cfg(target_family = "wasm")]
 pub use browser::show_panics;
 pub use controls::Controls;
-pub use window::{Layer, Program, Screen, open_window};
+pub use gamepads::{Gamepad, PadButton};
+pub use window::{Layer, Program, Screen, WindowSize, open_window};
 pub use winit::event::MouseButton;
 pub use winit::keyboard::KeyCode;
 pub use winit::window::CursorIcon;

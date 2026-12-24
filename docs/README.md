@@ -9,6 +9,8 @@
 | [The editor](manual/editor.md) | A tour of the window, and all keys |
 | [Objects and components](manual/objects.md) | What games are made of, and everything that is built in |
 | [Writing code](manual/code.md) | Components, rules, and short answers to common questions |
+| [Keys and controllers](manual/input.md) | What the player can do, and with which keys |
+| [Sound and music](manual/sound.md) | From an object or a rule, from a place, and in groups with a volume |
 | [Physics](manual/physics.md) | Falling, pushing, hinges and touches |
 | [Playing and looking back](manual/playing.md) | Freezing, going back, and changing a game while it runs |
 | [Working with an AI](manual/ai.md) | Letting an AI play your game, look into runs and find bugs |

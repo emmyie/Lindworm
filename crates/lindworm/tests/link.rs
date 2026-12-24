@@ -319,11 +319,11 @@ impl Game {
         let (inputs, problem) = play(SCENE.replace("position 1 0", "position 1 6"));
         let problem = problem.expect("a mistake in the bot");
         assert!(problem.starts_with("too high (") && problem.contains("link.rs:"), "{problem}");
-        assert_eq!(inputs, []);
+        assert!(inputs.is_empty());
     }
 
     fn reports_crashes_with_their_place(&mut self) {
-        let inputs = vec![0; 10];
+        let inputs = vec![Pad::default().to_bits(); 10];
         self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 10 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
@@ -343,7 +343,8 @@ impl Game {
 
     fn can_be_ended_while_it_hangs(mut self) {
         let endless = Pad::new([Button::Z].into_iter(), [0, 0]).to_bits();
-        let (scene, inputs) = (SCENE.to_owned(), vec![0, 0, endless, 0]);
+        let nothing = Pad::default().to_bits();
+        let (scene, inputs) = (SCENE.to_owned(), vec![nothing, nothing, endless, nothing]);
         self.repeated = 0;
         self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
@@ -376,7 +377,8 @@ impl Game {
     fn says_why_it_ends_outside_of_a_tick(mut self) {
         let once = Pad::new([Button::S].into_iter(), [0, 0]).to_bits();
         let scene = SCENE.to_owned();
-        self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![once, 0], show: 2 });
+        let inputs = vec![once, Pad::default().to_bits()];
+        self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 2 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
         self.moment();

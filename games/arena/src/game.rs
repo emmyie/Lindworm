@@ -11,6 +11,8 @@ pub struct Game {
     /// How many hits the player can take.
     #[default(5)]
     pub health: i32,
+    /// Draws where every chaser wants to go. Exported games never show it.
+    pub shows_ways: bool,
     #[hidden]
     pub kills: i32,
 }

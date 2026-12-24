@@ -1,5 +1,5 @@
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, DrawnLook, Scenery};
+use lindworm_link::{Drawn, DrawnLook, Mark, MarkForm, Scenery};
 use lindworm_world::Pad;
 
 use crate::Pictures;
@@ -35,6 +35,7 @@ impl Fit {
         canvas.camera = self.center;
         canvas.background = Color(scenery.background);
         paint(&mut canvas, scenery, pictures);
+        paint_marks(&mut canvas, &scenery.marks, self.point);
         canvas
     }
 
@@ -64,19 +65,55 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, pictures: &Pictures) {
                 canvas.shapes.push(shape);
             }
             DrawnLook::Sprite(frame) => canvas.shapes.push(pictures.shape(item, frame)),
-            DrawnLook::Text(words) => text(canvas, item, words),
+            DrawnLook::Text(words, anchor) => text(canvas, item, words, *anchor),
         }
     }
 }
 
-fn text(canvas: &mut Canvas, item: &Drawn, words: &str) {
+/// Lines as thin as those of the editor, however much of the world can be seen.
+/// `point` is the size of a pixel.
+fn paint_marks(canvas: &mut Canvas, marks: &[Mark], point: f32) {
+    const LETTERS: f32 = 14.0;
+    let width = 1.5 * point;
+    for mark in marks {
+        let color = Color(mark.color);
+        let clear = color.opacity(0.0);
+        match &mark.form {
+            MarkForm::Line { from, to } => {
+                let [x, y] = [0, 1].map(|axis| to[axis] - from[axis]);
+                let center = [0, 1].map(|axis| (from[axis] + to[axis]) / 2.0);
+                let half = [(x.hypot(y) + width) / 2.0, width / 2.0];
+                canvas.shapes.push(Shape::rect(center, half, color).turned(y.atan2(x)));
+            }
+            MarkForm::Rect { center, half } => {
+                canvas.shapes.push(Shape::rect(*center, *half, clear).bordered(width, color));
+            }
+            MarkForm::Circle { center, radius } => {
+                let shape = Shape::rect(*center, [*radius; 2], clear).rounded(*radius);
+                canvas.shapes.push(shape.bordered(width, color));
+            }
+            MarkForm::Text { center, text } => {
+                canvas.text(*center, LETTERS * point, color, text);
+            }
+        }
+    }
+}
+
+/// The middle of a text whose place can be at one of its ends.
+pub fn text_middle(item: &Drawn, words: &str, anchor: f32) -> [f32; 2] {
+    let way = -anchor * Canvas::text_width(item.half[1] * 2.0, words) / 2.0;
+    let (sine, cosine) = item.angle.sin_cos();
+    [item.center[0] + way * cosine, item.center[1] + way * sine]
+}
+
+fn text(canvas: &mut Canvas, item: &Drawn, words: &str, anchor: f32) {
+    let middle = text_middle(item, words, anchor);
     let first = canvas.shapes.len();
     canvas.text([0.0, 0.0], item.half[1] * 2.0, Color(item.color), words);
     let (sine, cosine) = item.angle.sin_cos();
     for shape in &mut canvas.shapes[first..] {
         let [x, y] = shape.center;
-        let center =
-            [item.center[0] + x * cosine - y * sine, item.center[1] + x * sine + y * cosine];
+        let center = [middle[0] + x * cosine - y * sine, middle[1] + x * sine + y * cosine];
         *shape = Shape { center, ..shape.turned(item.angle) };
     }
 }
@@ -115,6 +152,7 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
         height: mix(before.height, now.height),
         background: now.background,
         items,
+        marks: now.marks.clone(),
     }
 }
 
@@ -123,9 +161,9 @@ mod tests {
     use super::*;
 
     fn scenery(object: u64, x: f32, angle: f32) -> Scenery {
-        let look = DrawnLook::Text(String::new());
+        let look = DrawnLook::Text(String::new(), 0.0);
         let item = Drawn { object, center: [x, 0.0], angle, half: [1.0; 2], color: [0; 4], look };
-        Scenery { center: [x, 0.0], height: 10.0, background: [0; 4], items: vec![item] }
+        Scenery { center: [x, 0.0], height: 10.0, items: vec![item], ..Scenery::default() }
     }
 
     #[test]

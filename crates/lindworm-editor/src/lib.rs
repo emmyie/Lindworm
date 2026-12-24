@@ -6,12 +6,14 @@
 
 mod actions;
 mod app;
+mod assets;
 mod browse;
 mod checks;
 mod code;
 mod command;
 mod filing;
 mod findings;
+mod keys;
 mod lock;
 mod marks;
 mod mcp;
@@ -25,6 +27,7 @@ mod safety;
 mod scenes;
 mod settings;
 mod sheets;
+mod sounds;
 mod stage;
 #[cfg(test)]
 mod tests;

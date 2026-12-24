@@ -1,0 +1,60 @@
+lindworm-scene 1
+
+object 00000001 Pause
+  place
+  menu
+    layer 1
+
+object 00000002 Band
+  in 00000001
+  place
+  shape
+    color 10131dcc
+    order 20
+    size 60 10.4
+
+object 00000003 Title
+  in 00000001
+  place
+    position 0 3.4
+  text
+    color 5ad1ff
+    order 21
+    size 2
+    text Paused
+
+object 00000004 Go on
+  from parts/button
+  in 00000001
+  place
+    position 0 0.9
+  row
+    does GoOn
+    label Go on
+
+object 00000005 Settings
+  from parts/button
+  in 00000001
+  place
+    position 0 -0.6
+  row
+    does Settings
+    label Settings
+
+object 00000006 Start over
+  from parts/button
+  in 00000001
+  place
+    position 0 -2.1
+  row
+    does StartOver
+    label Start over
+
+object 00000007 Quit
+  from parts/button
+  in 00000001
+  place
+    position 0 -3.6
+  row
+    does Quit
+    label Quit

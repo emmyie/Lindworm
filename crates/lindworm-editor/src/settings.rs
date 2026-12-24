@@ -6,6 +6,8 @@ use std::{env, fs};
 
 use lindworm_ui::{THEMES, Theme};
 
+use crate::sounds::Loudness;
+
 const MOST_RECENT: usize = 8;
 
 /// Written into a new theme file.
@@ -26,13 +28,19 @@ gap = 1
 pub struct Settings {
     pub recent: Vec<PathBuf>,
     pub theme: String,
+    pub loudness: Loudness,
     /// Why the file could not be read. It is then not written over.
     unreadable: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { recent: Vec::new(), theme: THEMES[0].0.to_owned(), unreadable: None }
+        Settings {
+            recent: Vec::new(),
+            theme: THEMES[0].0.to_owned(),
+            loudness: Loudness::default(),
+            unreadable: None,
+        }
     }
 }
 
@@ -59,6 +67,12 @@ impl Settings {
                 // Version 0.1.0 wrote no name if nobody had chosen a theme.
                 Some(("theme", "")) => {}
                 Some(("theme", name)) => name.clone_into(&mut settings.theme),
+                Some(("sound", state)) => settings.loudness.is_muted = state == "off",
+                Some(("volume", volume)) => {
+                    let volume = volume.parse().ok().filter(|volume: &f32| volume.is_finite());
+                    let volume = volume.unwrap_or(Loudness::default().volume);
+                    settings.loudness.volume = volume.clamp(0.0, 1.0);
+                }
                 Some(("recent", path)) => settings.recent.push(path.into()),
                 _ => {}
             }
@@ -71,14 +85,22 @@ impl Settings {
         if let Some(problem) = &self.unreadable {
             return Err(problem.clone());
         }
-        let mut text = format!("theme = {}\n", self.theme);
-        for path in &self.recent {
-            text.push_str(&format!("recent = {}\n", path.display()));
-        }
         let file = file().ok_or("there is no folder for settings")?;
         let folder = file.parent().ok_or("there is no folder for settings")?;
         fs::create_dir_all(folder).map_err(|error| error.to_string())?;
-        fs::write(file, text).map_err(|error| error.to_string())
+        fs::write(file, self.write()).map_err(|error| error.to_string())
+    }
+
+    fn write(&self) -> String {
+        let mut text = format!("theme = {}\n", self.theme);
+        text.push_str(&format!("volume = {:.2}\n", self.loudness.volume));
+        if self.loudness.is_muted {
+            text.push_str("sound = off\n");
+        }
+        for path in &self.recent {
+            text.push_str(&format!("recent = {}\n", path.display()));
+        }
+        text
     }
 
     pub fn remember(&mut self, project: &Path) {
@@ -187,6 +209,17 @@ mod tests {
             assert!(theme(&Settings::read(text).theme).is_ok(), "{text}");
         }
         assert_eq!(Settings::read("theme = My theme 1\n").theme, "My theme 1");
+    }
+
+    #[test]
+    fn the_volume_is_remembered() {
+        let loudness = Loudness { volume: 0.25, is_muted: true };
+        let settings = Settings { loudness, ..Settings::default() };
+        assert_eq!(Settings::read(&settings.write()).loudness, loudness);
+        for text in ["", "volume = loud\n", "volume = NaN\n"] {
+            assert_eq!(Settings::read(text).loudness, Loudness::default(), "{text}");
+        }
+        assert_eq!(Settings::read("volume = 7\n").loudness.volume, 1.0);
     }
 
     #[test]

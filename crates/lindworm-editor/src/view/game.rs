@@ -1,11 +1,13 @@
 use lindworm_app::Controls;
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_player::{Fit, held_buttons};
+use lindworm_link::PointerInfo;
+use lindworm_player::{Fit, paint_crosshair};
 use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
-use lindworm_world::Pad;
+use lindworm_world::{Pad, PadBits};
 
-use super::{HEADER, focus_on_click, paint};
-use crate::actions::{Action, keys};
+use super::sound::show_volume;
+use super::{HEADER, action_button, focus_on_click, paint};
+use crate::actions::{self, Action, keys};
 use crate::run::Phase;
 use crate::workspace::{Focus, Workspace};
 
@@ -14,12 +16,21 @@ pub fn has_controls(workspace: &Workspace, ui: &Ui) -> bool {
     workspace.focus == Focus::Game && workspace.view.dialogs.are_closed() && !ui.is_typing()
 }
 
+/// Gives the mouse to a game that wants it, for as long as it also gets the keys.
+pub fn hold_mouse(workspace: &Workspace, ui: &Ui, controls: &mut Controls) {
+    let is_played = has_controls(workspace, ui) && workspace.run.phase() == Phase::Running;
+    let area = workspace.view.game_area.filter(|_| is_played);
+    if let (Some(area), Some(moment)) = (area, workspace.run.moment()) {
+        lindworm_player::hold_mouse(controls, area, &moment.settings);
+    }
+}
+
 /// What the player holds down, for the next ticks.
-pub fn pad(workspace: &Workspace, ui: &Ui, controls: &Controls) -> u64 {
+pub fn pad(workspace: &Workspace, ui: &Ui) -> PadBits {
     if !has_controls(workspace, ui) {
         return Pad::default().to_bits();
     }
-    Pad::new(held_buttons(controls), workspace.view.game_mouse).to_bits()
+    workspace.keys.pad(workspace.view.game_mouse).to_bits()
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
@@ -31,15 +42,23 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     if ui.icon_button(button, Icon::Body, "Show the path of the selected object", is_on) {
         workspace.view.paths = !is_on;
     }
+    rest.cut_right(8.0);
+    show_volume(workspace, ui, rest.cut_right(84.0));
+    let button = rest.cut_right(28.0).middle(26.0, 26.0);
+    if action_button(workspace, ui, button, Action::Mute) {
+        actions::perform(workspace, ui, Action::Mute);
+    }
 
-    let Some(scenery) = workspace.run.scenery() else {
+    let Some(mut scenery) = workspace.run.scenery() else {
         ui.fill(area, ui.theme.window);
         return show_not_running(workspace, ui, area);
     };
+    workspace.keys.fill_in(&mut scenery);
     let fit = Fit::new(&scenery, [area.width, area.height]);
     let point = fit.point;
     let mut canvas = fit.canvas(&scenery, &workspace.pictures.loaded);
 
+    workspace.view.game_area = Some(ui.pixels(area));
     let mouse = ui.input.mouse;
     let from_middle = [mouse[0] - area.center()[0], area.center()[1] - mouse[1]];
     workspace.view.game_mouse = fit.mouse(from_middle);
@@ -69,6 +88,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     for item in scenery.items.iter().filter(|item| Some(item.object) == watched) {
         let outline = paint::bounds(item);
         paint::outline(&mut canvas, outline, is_round(item), 1.5 * point, ui.accent);
+    }
+    let pointer = workspace.run.moment().map(|moment| moment.settings.pointer);
+    if pointer == Some(PointerInfo::Crosshair) && !is_frozen && has_controls(workspace, ui) {
+        paint_crosshair(&mut canvas, at);
     }
     let ink = Theme::text_on(canvas.background).opacity(0.6);
     ui.embed(area, canvas);

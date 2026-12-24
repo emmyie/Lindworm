@@ -1,4 +1,4 @@
-//! Finds pictures, animations and scenes that a scene or the code names, but that do
+//! Finds pictures, sounds, animations, scenes and actions that a scene or the code names, but that do
 //! not exist, and the other way round.
 
 use std::collections::BTreeMap;
@@ -7,15 +7,18 @@ use lindworm_document::Damaged;
 use lindworm_link::{ComponentInfo, FieldKind};
 use lindworm_world::{Frames, MAIN, Scene, SceneObject, Sheet};
 
+use crate::assets::Asset;
 use crate::code::mentions::{CodeMentions, Named};
 use crate::findings::{Finding, Goal, Repair, in_scene, names_of, warning};
 use crate::names::title;
-use crate::pictures::{PictureFiles, is_picture as is_picture_file};
-use crate::project::{ANIMATIONS, SCENES};
+use crate::pictures::PictureFiles;
+use crate::project::{ACTIONS, ANIMATIONS, SCENES};
+use crate::sounds::SoundFiles;
 
 /// Everything that knows something about what has a name.
 pub struct Checked<'a> {
     pub pictures: &'a PictureFiles,
+    pub sounds: &'a SoundFiles,
     /// The main scene, with the others in it.
     pub scene: &'a Scene,
     pub sheets: &'a [Sheet],
@@ -25,12 +28,12 @@ pub struct Checked<'a> {
     pub damaged: &'a Damaged,
 }
 
-/// A field that names a picture.
-pub struct PictureUse<'a> {
+/// A field that names a picture or a sound.
+pub struct AssetUse<'a> {
     pub object: &'a SceneObject,
     pub component: &'a str,
     pub field: &'a str,
-    pub picture: &'a str,
+    pub name: &'a str,
 }
 
 /// A field that says which frames of a picture are shown.
@@ -52,31 +55,32 @@ pub struct SceneUse<'a> {
     pub name: &'a str,
 }
 
-/// A similar picture is only searched for the first problems of a list. Searching
-/// takes long when a whole folder of pictures is gone.
+/// A similar file is only searched for the first problems of a list. Searching takes
+/// long when a whole folder of them is gone.
 const HINTS: usize = 5;
 
-/// Every field of the scene that names a picture. The components of the game can
-/// have some, too. Until the game is built, nothing is known about those, so there
-/// it is every text that looks like a picture.
-pub fn uses_of_pictures<'a>(
+/// Every field of the scene that names a file of this kind. The components of the game
+/// can have some, too. Until the game is built, nothing is known about those, so there
+/// it is every text that looks like such a file.
+pub fn uses_of_assets<'a>(
+    asset: Asset,
     scene: &'a Scene,
     components: &'a [ComponentInfo],
-) -> impl Iterator<Item = PictureUse<'a>> {
-    let is_picture = |component: &str, field: &str| {
-        kind_of(components, component, field).is_some_and(|kind| *kind == FieldKind::Picture)
+) -> impl Iterator<Item = AssetUse<'a>> {
+    let is_meant = move |component: &str, field: &str| {
+        kind_of(components, component, field).is_some_and(|kind| *kind == asset.field())
     };
     let is_unknown = |component: &str| components.iter().all(|info| info.name != component);
-    let fields = fields(scene).map(|(object, component, field, picture)| PictureUse {
+    let fields = fields(scene).map(|(object, component, field, name)| AssetUse {
         object,
         component,
         field,
-        picture,
+        name,
     });
     fields.filter(move |found| {
-        !found.picture.is_empty()
-            && (is_picture(found.component, found.field)
-                || is_picture_file(found.picture) && is_unknown(found.component))
+        !found.name.is_empty()
+            && (is_meant(found.component, found.field)
+                || asset.is(found.name) && is_unknown(found.component))
     })
 }
 
@@ -172,11 +176,13 @@ impl Checked<'_> {
     pub fn findings(&self) -> Vec<Finding> {
         let mut findings = self.damaged_scenes();
         findings.extend(self.damaged_sheets());
-        findings.extend(self.broken_pictures());
+        findings.extend(self.damaged_actions());
+        findings.extend(self.broken_files());
         findings.extend(self.broken_copies());
         findings.extend(self.wrong_parents());
         findings.extend(self.missing_scenes());
-        findings.extend(self.missing_pictures());
+        findings.extend(self.missing_files(Asset::Picture));
+        findings.extend(self.missing_files(Asset::Sound));
         findings.extend(self.unknown_animations());
         findings.extend(self.wrong_names_in_code());
         findings.extend(self.sheets_that_do_not_fit());
@@ -190,6 +196,12 @@ impl Checked<'_> {
             Finding { is_error: true, ..warning(text, details) }
         });
         damaged.collect()
+    }
+
+    fn damaged_actions(&self) -> Option<Finding> {
+        let problem = self.damaged.actions.as_ref()?;
+        let details = format!("In {problem}. Until it is repaired, the game has no actions.");
+        Some(Finding { is_error: true, ..warning(format!("{ACTIONS} is damaged"), details) })
     }
 
     /// Whether there is a scene that can be added or opened under this name. A
@@ -314,15 +326,18 @@ impl Checked<'_> {
         findings
     }
 
-    fn broken_pictures(&self) -> Vec<Finding> {
-        let broken = self.pictures.names().filter_map(|name| {
-            let problem = self.pictures.problem(name)?;
-            Some(Finding {
-                goal: Goal::Picture(name.clone()),
-                ..warning(format!("{name} cannot be shown"), sentence(problem))
-            })
+    fn broken_files(&self) -> Vec<Finding> {
+        let broken = |name: &String, problem: &str, asset, what: &str| Finding {
+            goal: Goal::File(asset, name.clone()),
+            ..warning(format!("{name} cannot be {what}"), sentence(problem))
+        };
+        let pictures = self.pictures.names().filter_map(|name| {
+            Some(broken(name, self.pictures.problem(name)?, Asset::Picture, "shown"))
         });
-        broken.collect()
+        let sounds = self.sounds.names().filter_map(|name| {
+            Some(broken(name, self.sounds.problem(name)?, Asset::Sound, "played"))
+        });
+        pictures.chain(sounds).collect()
     }
 
     fn damaged_sheets(&self) -> Vec<Finding> {
@@ -333,7 +348,7 @@ impl Checked<'_> {
                  If you cut the picture anew, that replaces the file."
             );
             let goal = match self.exists(picture) {
-                true => Goal::Picture(picture.clone()),
+                true => Goal::File(Asset::Picture, picture.clone()),
                 false => Goal::Nowhere,
             };
             Finding { is_error: true, goal, ..warning(text, details) }
@@ -345,24 +360,32 @@ impl Checked<'_> {
         self.pictures.exists(picture)
     }
 
-    fn missing_pictures(&self) -> Vec<Finding> {
+    fn has(&self, asset: Asset, name: &str) -> bool {
+        match asset {
+            Asset::Picture => self.pictures.exists(name),
+            Asset::Sound => self.sounds.exists(name),
+        }
+    }
+
+    fn missing_files(&self, asset: Asset) -> Vec<Finding> {
         let mut findings = Vec::new();
-        for (name, scene) in scenes_of(self.scene) {
+        for (scene_name, scene) in scenes_of(self.scene) {
             let mut missing: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
-            for found in uses_of_pictures(scene, self.components) {
-                if !self.exists(found.picture) {
-                    let objects = missing.entry(found.picture).or_default();
+            for found in uses_of_assets(asset, scene, self.components) {
+                if !self.has(asset, found.name) {
+                    let objects = missing.entry(found.name).or_default();
                     if objects.last() != Some(&found.object.id) {
                         objects.push(found.object.id);
                     }
                 }
             }
-            for (picture, objects) in missing {
+            for (name, objects) in missing {
                 let needed = format!("{} needs it.", names_of(scene, &objects));
-                let details = format!("{needed}{}", self.other_picture(picture, findings.len()));
-                let text = format!("There is no picture {picture}{}", in_scene(self.scene, name));
+                let details = format!("{needed}{}", self.other_file(asset, name, findings.len()));
+                let place = in_scene(self.scene, scene_name);
+                let text = format!("There is no {} {name}{place}", asset.word());
                 findings.push(Finding {
-                    goal: Goal::Objects(name.to_owned(), objects),
+                    goal: Goal::Objects(scene_name.to_owned(), objects),
                     ..warning(text, details)
                 });
             }
@@ -414,10 +437,16 @@ impl Checked<'_> {
         for (file, mention) in self.code.iter() {
             let name = mention.name.as_str();
             let (text, details) = match mention.what {
-                Named::Picture if self.exists(name) => continue,
-                Named::Picture => {
-                    let other = self.other_picture(name, findings.len());
-                    (format!("There is no picture {name}"), format!("The code names it.{other}"))
+                Named::Picture | Named::Sound => {
+                    let is_picture = mention.what == Named::Picture;
+                    let asset = if is_picture { Asset::Picture } else { Asset::Sound };
+                    // Without a name, there is nothing to hear.
+                    if name.is_empty() || self.has(asset, name) {
+                        continue;
+                    }
+                    let other = self.other_file(asset, name, findings.len());
+                    let text = format!("There is no {} {name}", asset.word());
+                    (text, format!("The code names it.{other}"))
                 }
                 Named::Animation if known.contains(&name) || !is_name(name) => continue,
                 // A damaged file may define this animation.
@@ -436,6 +465,18 @@ impl Checked<'_> {
                     "The code cannot add or open the main scene".to_owned(),
                     "Every game starts with it, and it stays for the whole game.".to_owned(),
                 ),
+                Named::Action if self.scene.actions.get(name).is_some() => continue,
+                // The damaged file may have it.
+                Named::Action if self.damaged.actions.is_some() => continue,
+                Named::Action => {
+                    let actions = self.scene.actions.0.iter();
+                    let known: Vec<&str> = actions.map(|action| action.name.as_str()).collect();
+                    let details = match known.as_slice() {
+                        [] => "Add it on the page Input.".to_owned(),
+                        known => what_there_is(name, known),
+                    };
+                    (format!("There is no action called {name}"), details)
+                }
                 Named::Scene => (
                     format!("There is no scene called {name}"),
                     format!("The code names it.{}", self.other_scene(name)),
@@ -456,7 +497,7 @@ impl Checked<'_> {
                 let details = format!(
                     "It says how {picture} is cut into frames. Bring the picture back, or remove \
                      it.{}",
-                    self.other_picture(picture, findings.len())
+                    self.other_file(Asset::Picture, picture, findings.len())
                 );
                 let repair = Some(("Remove it", Repair::ForgetSheet(picture.clone())));
                 findings.push(Finding { repair, ..warning(text, details) });
@@ -467,20 +508,23 @@ impl Checked<'_> {
                 let last = sheet.count() - 1;
                 let details =
                     format!("It ends with frame {}, but the last one is {last}.", clip.last);
-                let goal = Goal::Picture(picture.clone());
+                let goal = Goal::File(Asset::Picture, picture.clone());
                 findings.push(Finding { goal, ..warning(text, details) });
             }
         }
         findings
     }
 
-    /// Tells about a picture with almost the same name, if there is one. `place` is
-    /// how many problems came before in the same list.
-    fn other_picture(&self, name: &str, place: usize) -> String {
+    /// Tells about a file with almost the same name, if there is one. `place` is how
+    /// many problems came before in the same list.
+    fn other_file(&self, asset: Asset, name: &str, place: usize) -> String {
         if place >= HINTS {
             return String::new();
         }
-        let names: Vec<&str> = self.pictures.names().map(String::as_str).collect();
+        let names: Vec<&str> = match asset {
+            Asset::Picture => self.pictures.names().map(String::as_str).collect(),
+            Asset::Sound => self.sounds.names().map(String::as_str).collect(),
+        };
         similar(name, &names)
             .map_or(String::new(), |other| format!(" There is one called {other}."))
     }
@@ -571,6 +615,31 @@ mod tests {
     }
 
     #[test]
+    fn code_that_asks_for_an_unknown_action_is_found() {
+        let text = "lindworm-actions 1\nbutton jump\n  Space\n";
+        let actions = lindworm_world::Actions::parse(text).unwrap();
+        let scene = Scene { actions, ..Scene::default() };
+        let mut code = CodeMentions::default();
+        let rule = "world.keys.pressed(\"jump\"); world.keys.held(\"jmup\");";
+        code.refresh([("hop.rs".to_owned(), rule.to_owned())].into_iter());
+        let pictures = PictureFiles::default();
+        let find = |damaged: &Damaged| {
+            let (sheets, components) = (&scene.sheets, &[][..]);
+            let (pictures, scene, code) = (&pictures, &scene, &code);
+            let sounds = &SoundFiles::default();
+            let checked = Checked { pictures, sounds, scene, sheets, components, code, damaged };
+            let found = checked.findings().into_iter();
+            found.map(|found| (found.text, found.details.join(" "))).collect::<Vec<_>>()
+        };
+        let expected = ("There is no action called jmup", "Do you mean jump?");
+        assert_eq!(find(&Damaged::default()), [(expected.0.to_owned(), expected.1.to_owned())]);
+        // A damaged file could have it.
+        let damaged = Damaged { actions: Some("line 3".to_owned()), ..Damaged::default() };
+        let found = find(&damaged);
+        assert!(found.len() == 1 && found[0].0 == "input.actions is damaged", "{found:?}");
+    }
+
+    #[test]
     fn objects_that_cannot_be_inside_of_what_the_file_says_are_found() {
         let scene = Scene::parse(
             "lindworm-scene 1\n\nobject 1 Box\n\nobject 2 Moth\n  in 1\n\nobject 3 Lost\n  in 9\n\n\
@@ -578,6 +647,7 @@ mod tests {
         );
         let checked = Checked {
             pictures: &PictureFiles::default(),
+            sounds: &SoundFiles::default(),
             scene: &scene.unwrap(),
             sheets: &[],
             components: &[],

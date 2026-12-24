@@ -1,8 +1,9 @@
 use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Ui};
 
-use super::component_icon;
 use super::tree::object_icon;
+use super::{component_icon, show_file};
 use crate::actions::{self, ACTIONS, Action, Request};
+use crate::assets::Asset;
 use crate::names::title;
 use crate::workspace::{Screen, Workspace};
 
@@ -21,6 +22,8 @@ enum Goal {
     Select(String, u32),
     Show(String),
     Open(String),
+    /// A picture or a sound.
+    ShowFile(Asset, String),
     /// Gives a component to the selected objects.
     Add(String),
     /// Selects everything that has a component.
@@ -72,7 +75,7 @@ pub fn show(
         }
         let mut chosen = None;
         ui.scroll(list, area, |ui, content| {
-            let mut rest = Rect { height: f32::MAX, ..content };
+            let mut rest = content;
             for (place, item) in found.iter().enumerate() {
                 if ui.entry(rest.cut_top(ROW), &item.entry, place == marked) {
                     chosen = Some(item.goal.clone());
@@ -97,6 +100,7 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
     match goal {
         Goal::Do(action) => return actions::perform(workspace, ui, action),
         Goal::Open(file) => workspace.show_code(&file, None),
+        Goal::ShowFile(asset, name) => show_file(workspace, asset, &name),
         Goal::Add(component) => {
             workspace.add_component(&component);
             workspace.view.inspector.marked = Some(component.clone());
@@ -116,7 +120,7 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
             workspace.update_stage();
             workspace.select(Some(object));
             workspace.view.zoom_to = Some(vec![object]);
-            if workspace.screen == Screen::Code {
+            if !workspace.screen.has_inspector() {
                 workspace.screen = Screen::Scene;
             }
         }
@@ -158,8 +162,16 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
     for file in &workspace.code_files {
         add(file, Some(Icon::FileCode), "Code".to_owned(), Goal::Open(file.clone()));
     }
-    // Only for a search, because there are many.
-    let components = if text.trim().is_empty() { &[] } else { workspace.components() };
+    // The rest only for a search, because there is much of it.
+    let is_empty = text.trim().is_empty();
+    for asset in Asset::ALL.into_iter().filter(|_| !is_empty) {
+        let icon = if asset == Asset::Sound { Icon::Volume } else { Icon::Image };
+        for name in workspace.assets(asset) {
+            let goal = Goal::ShowFile(asset, name.clone());
+            add(&name, Some(icon), title(asset.word()), goal);
+        }
+    }
+    let components = if is_empty { &[] } else { workspace.components() };
     let objects = &workspace.document.scene().objects;
     for info in components {
         let (name, icon) = (title(&info.name), Some(component_icon(&info.name)));

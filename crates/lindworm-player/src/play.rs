@@ -1,21 +1,29 @@
-use std::io;
 use std::time::Duration;
+use std::{io, mem};
 
-use lindworm_app::{Controls, KeyCode, Layer, Program, Screen, open_window};
+use lindworm_app::{Controls, KeyCode, Layer, Program, Screen, WindowSize, open_window, storage};
 use lindworm_draw::{Atlas, Canvas, Color};
-use lindworm_link::Scenery;
+use lindworm_link::{PointerInfo, Scenery, SettingsInfo, WishInfo, soundscape};
 use lindworm_run::{Crash, step_or_crash};
-use lindworm_world::{Pad, Project, Scene, Sim, TICKS_PER_SECOND};
+use lindworm_world::{Actions, Chosen, Pad, Project, Scene, Sim, TICKS_PER_SECOND};
 use web_time::SystemTime;
 
-use crate::{Fit, Pictures, TOO_MANY, between, held_buttons};
+use crate::{
+    Fit, KeyReader, NORMAL_RATIO, Pictures, SoundPlayer, TOO_MANY, between, hold_mouse,
+    paint_crosshair,
+};
 
 /// After a pause longer than this, the game slows down instead of racing to
 /// catch up.
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
+/// What the keys that the player chose are saved as.
+const CHOSEN_KEYS: &str = "keys";
+/// What the volumes and the settings that the player chose are saved as.
+const CHOSEN: &str = "settings";
 
 /// Plays a game in a window of its own, or in the whole page of a browser.
-/// `name` is the name of its package. The pictures are PNG files with their names.
+/// `name` is the name of its package. The pictures and sounds are files with their
+/// names.
 ///
 /// # Errors
 ///
@@ -25,12 +33,52 @@ pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 pub fn play<W: Project>(
     name: &str,
     scene: Result<Scene, String>,
-    files: &[(&str, &[u8])],
+    pictures: &[(&str, &[u8])],
+    sounds: &[(&str, &[u8])],
 ) -> io::Result<()> {
     #[cfg(target_family = "wasm")]
     lindworm_app::show_panics();
     let scene = scene.map_err(io::Error::other)?;
+    let saved = load_chosen(name);
+    let scene = Scene { chosen: saved.clone(), ..scene };
     let start = Sim::<W>::new(new_seed(), &scene);
+    let pictures = read_pictures(pictures);
+    let sounds = read_sounds(sounds);
+    let mut keys = KeyReader::new(&scene.actions);
+    let chosen = storage::load(name, CHOSEN_KEYS).map(|text| Actions::parse(&text));
+    match chosen {
+        Some(Ok(chosen)) => keys.take_over(&chosen),
+        Some(Err(problem)) => eprintln!("The keys that were chosen cannot be read: {problem}"),
+        None => {}
+    }
+    let player = Player {
+        package: name.to_owned(),
+        title: title(name),
+        saved_keys: keys.chosen(),
+        saved,
+        settings: lindworm_link::settings(&start.game().blocks()),
+        keys,
+        before: start.clone(),
+        now: start,
+        clock: Duration::ZERO,
+        mouse: [0, 0],
+        crash: None,
+        pictures,
+        sounds,
+    };
+    open_window(player).map_err(io::Error::other)
+}
+
+/// What cannot be read is as if it had never been chosen.
+fn load_chosen(name: &str) -> Chosen {
+    let mut chosen = Chosen::default();
+    for line in storage::load(name, CHOSEN).unwrap_or_default().lines() {
+        chosen.read(line);
+    }
+    chosen
+}
+
+fn read_pictures(files: &[(&str, &[u8])]) -> Pictures {
     let mut pictures = Pictures::default();
     for (name, file) in files {
         if let Err(problem) = pictures.add(name, file) {
@@ -41,16 +89,17 @@ pub fn play<W: Project>(
     for (name, _) in files.iter().filter(|(name, _)| pictures.is_left_out(name)) {
         eprintln!("{name}: {TOO_MANY}");
     }
-    let player = Player {
-        title: title(name),
-        before: start.clone(),
-        now: start,
-        clock: Duration::ZERO,
-        mouse: [0, 0],
-        crash: None,
-        pictures,
-    };
-    open_window(player).map_err(io::Error::other)
+    pictures
+}
+
+fn read_sounds(files: &[(&str, &[u8])]) -> SoundPlayer {
+    let mut sounds = SoundPlayer::default();
+    for (name, file) in files {
+        if let Err(problem) = sounds.add(name, file) {
+            eprintln!("{name}: {problem}");
+        }
+    }
+    sounds
 }
 
 /// A seed that differs every time.
@@ -67,7 +116,13 @@ fn title(name: &str) -> String {
 }
 
 struct Player<W: Project> {
+    package: String,
     title: String,
+    keys: KeyReader,
+    saved_keys: Actions,
+    saved: Chosen,
+    /// What the window and the mouse follow.
+    settings: SettingsInfo,
     before: Sim<W>,
     now: Sim<W>,
     /// Time that has passed but was not played yet.
@@ -75,6 +130,7 @@ struct Player<W: Project> {
     mouse: [i16; 2],
     crash: Option<Crash>,
     pictures: Pictures,
+    sounds: SoundPlayer,
 }
 
 impl<W: Project> Program for Player<W> {
@@ -82,41 +138,132 @@ impl<W: Project> Program for Player<W> {
         self.title.clone()
     }
 
+    fn window_size(&self) -> WindowSize {
+        match self.settings.resolution {
+            0 => WindowSize::Normal([1280, 720]),
+            rows => WindowSize::Pixels(size_of(rows)),
+        }
+    }
+
+    fn opens_full_screen(&self) -> bool {
+        self.settings.full_screen
+    }
+
     fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
+        let viewport = [0.0, 0.0, screen.size[0], screen.size[1]];
+        hold_mouse(controls, viewport, &self.settings);
         let is_full =
             controls.pressed(KeyCode::F11) || controls.alt() && controls.pressed(KeyCode::Enter);
         controls.full_screen ^= is_full;
 
+        self.keys.read(controls);
+        self.save_keys();
         let tick = Duration::from_secs(1) / TICKS_PER_SECOND;
         self.clock = (self.clock + elapsed).min(LONGEST_CATCH_UP);
+        let mut has_switched = controls.full_screen != self.settings.full_screen;
         while self.clock >= tick && self.crash.is_none() {
             self.clock -= tick;
             self.before.clone_from(&self.now);
-            let pad = Pad::new(held_buttons(controls), self.mouse);
+            let mut pad = self.keys.pad(self.mouse);
+            if mem::take(&mut has_switched) {
+                pad = pad.with_switched_window();
+            }
             if let Err(crash) = step(&mut self.now, pad) {
                 eprintln!("{crash}");
                 // The last good state stays on the screen.
                 self.now.clone_from(&self.before);
                 self.crash = Some(crash);
+                self.sounds.hush();
+                break;
+            }
+            self.sounds.hear(&soundscape(&self.now.game().soundscape()));
+            if let Some(wish) = self.now.game().blocks().keys.wish() {
+                let wish = lindworm_link::wish(wish);
+                // A page cannot close itself, and would only stand still.
+                controls.quit |= wish == WishInfo::Quit && !cfg!(target_family = "wasm");
+                self.keys.grant(&wish);
             }
         }
 
+        self.save_chosen();
+        self.follow_settings(controls);
+
         let part = (self.clock.as_secs_f32() / tick.as_secs_f32()).min(1.0);
-        let scenery = between(&scenery(&self.before), &scenery(&self.now), part);
+        let mut scenery = between(&scenery(&self.before), &scenery(&self.now), part);
+        self.keys.fill_in(&mut scenery);
         let fit = Fit::new(&scenery, screen.size);
         let [x, y] = controls.mouse_pixels;
-        self.mouse = fit.mouse([x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y]);
+        let from_middle = [x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y];
+        self.mouse = fit.mouse(from_middle);
         let mut canvas = fit.canvas(&scenery, &self.pictures);
+        if self.settings.pointer == PointerInfo::Crosshair && self.crash.is_none() {
+            paint_crosshair(&mut canvas, fit.world(from_middle));
+        }
         if let Some(crash) = &self.crash {
             show_crash(&mut canvas, crash);
         }
-        let viewport = [0.0, 0.0, screen.size[0], screen.size[1]];
         vec![Layer { viewport, canvas }]
     }
 
     fn pictures(&mut self) -> Option<&mut Atlas> {
         Some(self.pictures.atlas())
     }
+}
+
+impl<W: Project> Player<W> {
+    fn save_keys(&mut self) {
+        let chosen = self.keys.chosen();
+        if chosen == self.saved_keys {
+            return;
+        }
+        if let Err(problem) = storage::save(&self.package, CHOSEN_KEYS, &chosen.write()) {
+            eprintln!("Cannot save the keys: {problem}");
+        }
+        self.saved_keys = chosen;
+    }
+
+    fn save_chosen(&mut self) {
+        let blocks = self.now.game().blocks();
+        let chosen = Chosen { volumes: blocks.sounds.volumes(), settings: blocks.settings.clone() };
+        if chosen == self.saved {
+            return;
+        }
+        if let Err(problem) = storage::save(&self.package, CHOSEN, &chosen.lines().join("\n")) {
+            eprintln!("Cannot save the settings: {problem}");
+        }
+        self.saved = chosen;
+    }
+
+    /// Changes the window when the player chose something else for it. If something else
+    /// switched it, the setting says so after the next tick, and nothing is left to do.
+    fn follow_settings(&mut self, controls: &mut Controls) {
+        let mut settings = lindworm_link::settings(&self.now.game().blocks());
+        if self.crash.is_some() {
+            // The player needs the mouse to close the window.
+            settings.pointer = PointerInfo::Arrow;
+        }
+        let last = mem::replace(&mut self.settings, settings);
+        let settings = &self.settings;
+        if settings.full_screen != last.full_screen {
+            controls.full_screen = settings.full_screen;
+        }
+        let is_window = !controls.full_screen;
+        let has_changed = settings.resolution != last.resolution
+            || is_window && settings.full_screen != last.full_screen;
+        if settings.resolution > 0 && is_window && has_changed {
+            controls.wanted_size = Some(size_of(settings.resolution));
+        }
+        // A window has the size that was chosen, but a screen and a page do not.
+        let is_stretched = controls.full_screen || cfg!(target_family = "wasm");
+        controls.rows = if is_stretched { settings.resolution as u32 } else { 0 };
+        controls.is_unsynced = !settings.vsync;
+    }
+}
+
+/// Width and height of a picture with this many rows, in the shape of most screens.
+fn size_of(rows: i32) -> [u32; 2] {
+    let rows = rows.max(1) as u32;
+    [(rows as f32 * NORMAL_RATIO).round() as u32, rows]
 }
 
 /// Does one tick of the rules. A crash names that tick as the editor does, which
@@ -126,7 +273,8 @@ fn step<W: Project>(sim: &mut Sim<W>, pad: Pad) -> Result<(), Crash> {
 }
 
 fn scenery<W: Project>(sim: &Sim<W>) -> Scenery {
-    lindworm_link::picture(&sim.game().picture())
+    // What the rules draw for the person who makes the game is not for players.
+    Scenery { marks: Vec::new(), ..lindworm_link::picture(&sim.game().picture()) }
 }
 
 /// Players can then tell the author what went wrong.

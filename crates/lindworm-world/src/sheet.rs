@@ -1,6 +1,6 @@
 use alloc::borrow::ToOwned;
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use lindworm_sim::Fx;
@@ -139,7 +139,7 @@ impl Sheet {
             lines.push(format!("animation {}", clip.name));
             lines.push(format!("  frames {} {}", clip.first, clip.last));
             if clip.speed != Clip::SPEED {
-                lines.push(format!("  speed {}", short(&clip.speed.to_string())));
+                lines.push(format!("  speed {}", short(&clip.speed, Fx::parse)));
             }
             if !clip.repeat {
                 lines.push("  repeat false".to_owned());

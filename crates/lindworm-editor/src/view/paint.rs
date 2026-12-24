@@ -2,16 +2,18 @@
 
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_link::{Drawn, DrawnLook, Scenery};
+use lindworm_player::text_middle;
 
 use crate::stage::Bounds;
 
 /// The box of something in a scenery.
 pub fn bounds(item: &Drawn) -> Bounds {
-    let mut half = item.half;
-    if let DrawnLook::Text(words) = &item.look {
+    let (mut center, mut half) = (item.center, item.half);
+    if let DrawnLook::Text(words, anchor) = &item.look {
         half[0] = Canvas::text_width(half[1] * 2.0, words) / 2.0;
+        center = text_middle(item, words, *anchor);
     }
-    Bounds { center: item.center, angle: item.angle, half }
+    Bounds { center, angle: item.angle, half }
 }
 
 /// A line around a box. `width` is in the units of the canvas.

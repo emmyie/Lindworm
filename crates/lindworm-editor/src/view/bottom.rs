@@ -1,10 +1,10 @@
 use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
-use super::{HEADER, find, focus_on_click, has_controls, runs, show_picture, timeline};
+use super::{HEADER, find, focus_on_click, has_controls, runs, show_file, timeline};
 use crate::actions::{Action, keys};
+use crate::assets::Asset;
 use crate::findings::{Finding, Goal, Repair};
-use crate::pictures::is_picture;
 use crate::run::Phase;
 use crate::stage::decimal;
 use crate::workspace::{Focus, Screen, Tool, Workspace};
@@ -67,7 +67,7 @@ fn show_problems(workspace: &mut Workspace, ui: &mut Ui, area: Rect, findings: &
     }
     let mut repair = None;
     ui.scroll(Id::new("problems"), area, |ui, content| {
-        let mut rest = Rect { height: f32::MAX, ..content };
+        let mut rest = content;
         rest.cut_top(5.0);
         for finding in findings {
             repair = show_finding(workspace, ui, &mut rest, finding).or(repair.take());
@@ -138,7 +138,7 @@ fn show_finding(
                 workspace.selection.clone_from(objects);
                 workspace.watch_selection();
             }
-            Goal::Picture(picture) => show_picture(workspace, picture),
+            Goal::File(asset, name) => show_file(workspace, *asset, name),
         }
     }
 
@@ -271,13 +271,15 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
             let [freeze, stop] = [Action::FreezeOrPlayOn, Action::PlayOrStop].map(keys);
             return format!("The game gets your keys. {freeze} freezes it, {stop} stops it.");
         }
-        (Screen::Scene | Screen::Code, Focus::Tree) if !workspace.selection.is_empty() => {
+        (Screen::Scene | Screen::Code | Screen::Input, Focus::Tree)
+            if !workspace.selection.is_empty() =>
+        {
             "Shift selects up to a row, Ctrl one more. Drag to put objects into others."
         }
         (_, Focus::Files) => {
             let rename = keys(Action::Rename);
             let marked = workspace.view.files.marked.as_deref().unwrap_or_default();
-            if is_picture(marked) {
+            if Asset::of(marked).is_some() {
                 return format!(
                     "Drag it into the scene. {rename} renames it everywhere, a double click opens it."
                 );
@@ -294,6 +296,9 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
         (Screen::Code, _) => {
             let save = keys(Action::Save);
             return format!("{save} saves and builds. A running game goes on with the new code.");
+        }
+        (Screen::Input, _) => {
+            "Hold a key or a button to see what it does. Play the game to try it out here."
         }
         (Screen::Play, _) => return play_hint(workspace.run.phase()),
         (Screen::Scene, _) => match workspace.tool {

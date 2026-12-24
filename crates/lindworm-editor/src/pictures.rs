@@ -1,17 +1,11 @@
 //! The pictures in a project, kept as they are on the disk.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::time::SystemTime;
-
 use lindworm_player::{Pictures, TOO_MANY};
 use lindworm_world::{Part, Sheet};
 
 use crate::actions::part;
+use crate::assets::{Asset, KnownFiles};
 use crate::project::{FileEntry, Folder};
-
-/// Where they are in a project.
-pub const FOLDER: &str = "pictures";
 
 /// In pixel art of this size, a pixel is a sixteenth of a unit.
 const PIXELS_PER_UNIT: f32 = 16.0;
@@ -23,45 +17,33 @@ const MOST_COLUMNS: i32 = 16;
 #[derive(Default)]
 pub struct PictureFiles {
     pub loaded: Pictures,
-    /// When a file was changed, how large it is, and why it cannot be shown.
-    known: BTreeMap<String, (Stamp, Option<String>)>,
+    files: KnownFiles,
 }
-
-type Stamp = (Option<SystemTime>, u64);
 
 impl PictureFiles {
     pub fn names(&self) -> impl Iterator<Item = &String> {
-        self.known.keys()
+        self.files.names()
     }
 
     pub fn exists(&self, name: &str) -> bool {
-        self.known.contains_key(name)
+        self.files.exists(name)
     }
 
     pub fn problem(&self, name: &str) -> Option<&str> {
-        let problem = self.known.get(name)?.1.as_deref();
-        problem.or_else(|| self.loaded.is_left_out(name).then_some(TOO_MANY))
+        let is_left_out = self.exists(name) && self.loaded.is_left_out(name);
+        self.files.problem(name).or_else(|| is_left_out.then_some(TOO_MANY))
     }
 
     /// Loads what is new or has changed.
     pub fn refresh(&mut self, folder: &Folder, files: &[FileEntry]) {
-        let names: BTreeSet<&str> = files.iter().filter_map(picture_name).collect();
-        let gone = |name: &String| !names.contains(name.as_str());
-        for name in self.known.keys().filter(|name| gone(name)).cloned().collect::<Vec<_>>() {
-            self.known.remove(&name);
-            self.loaded.remove(&name);
-        }
-        for name in names {
-            let path = folder.path(FOLDER).join(name);
-            let Ok(data) = path.metadata() else { continue };
-            let stamp = (data.modified().ok(), data.len());
-            if self.known.get(name).is_some_and(|(known, _)| *known == stamp) {
-                continue;
+        let loaded = &mut self.loaded;
+        self.files.refresh(Asset::Picture, folder, files, |name, file| match file {
+            Some(file) => loaded.add(name, file),
+            None => {
+                loaded.remove(name);
+                Ok(())
             }
-            let file = fs::read(&path).map_err(|error| error.to_string());
-            let problem = file.and_then(|file| self.loaded.add(name, &file)).err();
-            self.known.insert(name.to_owned(), (stamp, problem));
-        }
+        });
         self.loaded.arrange();
     }
 
@@ -91,24 +73,15 @@ impl PictureFiles {
     }
 }
 
-/// Whether a file is one that sprites can show, by its name.
-pub fn is_picture(name: &str) -> bool {
-    name.to_lowercase().ends_with(".png")
-}
-
-/// The name that sprites use for a file. Nothing if it is no picture for them.
-pub fn picture_name(file: &FileEntry) -> Option<&str> {
-    let name = file.path.strip_prefix(FOLDER)?.strip_prefix('/')?;
-    (!file.is_folder && is_picture(name)).then_some(name)
-}
-
 #[cfg(test)]
 pub mod tests {
+    use std::fs;
+
     use super::*;
 
     /// Makes a black picture.
     pub fn write(folder: &Folder, name: &str, width: u32, height: u32) {
-        let path = folder.path(FOLDER).join(name);
+        let path = folder.path(&Asset::Picture.path_of(name));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), width, height);
         encoder.set_color(png::ColorType::Grayscale);
