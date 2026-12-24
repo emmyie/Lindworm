@@ -317,26 +317,34 @@ bots {
 }
 ```
 
-A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs.
+A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs. Only when an AI plays many games in a row are they not saved.
 
 ## Tests
 
-A game is an ordinary Rust project, so `cargo test` works in its folder. Tests can play it without a window, faster than in real time:
+A game is an ordinary Rust project, so `cargo test` works in its folder. Tests can play it without a window, much faster than in real time. Put them at the end of a file of your code:
 
 ```rust
 #[cfg(test)]
 mod tests {
-    use lindworm::testing::{Recording, check_independent, check_rollback};
-    use lindworm::{Pad, Sim};
+    use lindworm::prelude::*;
+    use lindworm::testing::{Recording, check_independent, check_rollback, play};
+    use lindworm::{Scene, Sim};
 
     use crate::World;
-    use lindworm::prelude::*;
+
+    /// The main scene, all other scenes and the animations of the pictures.
+    fn scenes() -> Scene {
+        lindworm::start_scene!("../scenes/main.scene").unwrap()
+    }
 
     #[test]
     fn stars_fall() {
-        let scene = lindworm::start_scene!("../scenes/main.scene").unwrap();
-        let mut sim = Sim::<World>::new(1, &scene);
-        let mut recording = Recording::new(1, &scene);
+        // Everything that the scenes say fits the code.
+        assert_eq!(lindworm::check::<World>(&scenes()), []);
+
+        // A game with the seed 1, and a recording of it.
+        let mut sim = Sim::<World>::new(1, &scenes());
+        let mut recording = Recording::<World>::new(1, &scenes());
         let hold_left = Pad::new([Button::Left].into_iter(), [0, 0]);
         for _ in 0..60 {
             sim.step(&[hold_left]);
@@ -347,8 +355,23 @@ mod tests {
         // The run gives the same result every time.
         check_rollback(&recording, 8).unwrap();
         check_independent(&recording).unwrap();
+        assert_eq!(play(&recording).unwrap().last(), Some(&sim.hash()));
     }
 }
 ```
 
-The [tests of the arena](../../games/arena/src/tests.rs) go further. [Its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.
+`start_scene!` takes the path from the file that it is written in to the main scene. Load the scenes with it, and not only `main.scene`, or the test plays a game without its other scenes and animations.
+
+| Code | What it does |
+|---|---|
+| `Sim::<World>::new(seed, &scenes)` | A game before its first tick. The same seed gives the same random numbers. |
+| `sim.step(&[pad])` | Plays one tick with what is pressed |
+| `sim.game()` | The [world](#the-world), to look at |
+| `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead. |
+| `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
+| `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
+| `play(&recording)` | A hash of the state before the first tick and after each one |
+
+The hashes tell whether a run still comes out as it did before, or on another computer: store them, and compare. A test that starts in a level, as **Play this scene** does, loads `Scene { level: Some("cave".to_owned()), ..scenes() }`.
+
+The [tests of the arena](../../games/arena/src/tests.rs) do all of this. [Its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.

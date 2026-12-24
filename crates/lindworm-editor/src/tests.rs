@@ -7,14 +7,16 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use lindworm_app::{Controls, Screen as Window};
+use lindworm_link::{DrawnLook, Moment};
 use lindworm_ui::{Id, Theme, Ui};
-use lindworm_world::{Button, Pad};
+use lindworm_world::{Button, Pad, Part};
 use serde_json::{Value, json};
 
 use crate::actions::{self, ACTIONS, Action};
 use crate::mcp::{self, Home};
 use crate::names::title;
 use crate::pictures::tests::write;
+use crate::programs;
 use crate::project::{Folder, MAIN_FILE};
 use crate::run::Phase;
 use crate::view::{self, Around};
@@ -27,8 +29,8 @@ const FIRST_GAME: &str = include_str!("../../../docs/manual/first-game.md");
 const CODE: &str = include_str!("../../../docs/manual/code.md");
 const EDITOR: &str = include_str!("../../../docs/manual/editor.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
-/// The components that come with the engine. They are listed first.
-const BUILT_IN: usize = 9;
+/// A little more than a tick of the game.
+const ONE_TICK: Duration = Duration::from_millis(17);
 
 struct Bench {
     workspace: Workspace,
@@ -58,12 +60,57 @@ impl Bench {
     fn wait_for(&mut self, what: &str, is_done: impl Fn(&Workspace) -> bool) {
         let start = Instant::now();
         while !is_done(&self.workspace) {
-            let problems = &self.workspace.builder.problems;
-            assert!(!self.workspace.builder.has_errors(), "{what}: {problems:?}");
-            assert_eq!(self.workspace.run.failure(), None, "{what}");
-            assert!(start.elapsed() < LONGEST_BUILD, "waited too long for: {what}");
-            self.frame(FRAME);
-            thread::sleep(Duration::from_millis(2));
+            self.wait_a_frame(what, start, FRAME);
+        }
+    }
+
+    /// One frame of a wait that began at `start`. It fails if the wait cannot end.
+    fn wait_a_frame(&mut self, what: &str, start: Instant, elapsed: Duration) {
+        let problems = &self.workspace.builder.problems;
+        assert!(!self.workspace.builder.has_errors(), "{what}: {problems:?}");
+        assert_eq!(self.workspace.run.failure(), None, "{what}");
+        assert!(start.elapsed() < LONGEST_BUILD, "waited too long for: {what}");
+        self.frame(elapsed);
+        thread::sleep(Duration::from_millis(2));
+    }
+
+    /// Draws frames until something is the case, and expects that the only object
+    /// never moves back to the left.
+    fn watch_it_move_right(
+        &mut self,
+        what: &str,
+        elapsed: Duration,
+        is_done: impl Fn(&Workspace) -> bool,
+    ) {
+        let start = Instant::now();
+        let mut before = f32::MIN;
+        while !is_done(&self.workspace) {
+            self.wait_a_frame(what, start, elapsed);
+            let shown = self.workspace.run.scenery().expect("a run").items[0].center[0];
+            assert!(shown >= before, "it jumps back from {before} to {shown}");
+            before = shown;
+        }
+    }
+
+    /// Plays tick by tick, so that the keys always answer what is on the screen.
+    fn steer_until(
+        &mut self,
+        what: &str,
+        keys: impl Fn(&Moment) -> u64,
+        is_done: impl Fn(&Moment) -> bool,
+    ) {
+        let start = Instant::now();
+        loop {
+            let moment = self.workspace.run.moment().expect("a run");
+            if is_done(moment) {
+                return;
+            }
+            self.input = keys(moment);
+            let end = moment.end;
+            self.wait_a_frame(what, start, ONE_TICK);
+            while self.workspace.run.ticks().1 == end {
+                self.wait_a_frame(what, start, Duration::ZERO);
+            }
         }
     }
 
@@ -92,7 +139,7 @@ impl Bench {
 }
 
 #[test]
-fn a_changed_rule_shows_the_same_moment_again() {
+fn a_project_from_an_empty_folder_to_a_game_shared_with_an_ai() {
     let mut bench = Bench::new("trial");
 
     // The new component comes with a rule that follows the arrow keys at 3 units
@@ -112,13 +159,9 @@ fn a_changed_rule_shows_the_same_moment_again() {
     assert!(!view::has_controls(&bench.workspace, &bench.ui), "typing does not move the player");
     bench.ui.finish_typing();
     // A fast screen shows several pictures per tick.
-    let mut before = f32::MIN;
-    while bench.workspace.run.ticks().1 < 60 {
-        bench.frame(FRAME / 4);
-        let shown = bench.workspace.run.scenery().expect("a run").items[0].center[0];
-        assert!(shown >= before, "it jumps back from {before} to {shown}");
-        before = shown;
-    }
+    bench.watch_it_move_right("a second of play", FRAME / 4, |workspace| {
+        workspace.run.ticks().1 >= 60
+    });
     bench.perform(Action::FreezeOrPlayOn);
     watch_the_run_again(&mut bench);
     bench.workspace.run.show(60);
@@ -249,14 +292,10 @@ fn watch_the_run_again(bench: &mut Bench) {
     bench.wait_for("the last ticks", |workspace| workspace.run.traces().is_some());
     let end = bench.workspace.run.ticks().1;
     bench.perform(Action::WatchAgain);
-    bench.wait_for("the start", |workspace| workspace.run.ticks().0 < 5);
-    let mut before = f32::MIN;
-    while bench.workspace.run.is_watching() {
-        bench.frame(FRAME);
-        let shown = bench.workspace.run.scenery().expect("a run").items[0].center[0];
-        assert!(shown >= before, "it jumps back from {before} to {shown}");
-        before = shown;
-    }
+    // Several ticks can arrive in one frame, so not one of the first may be seen.
+    bench.wait_for("an earlier tick", |workspace| workspace.run.ticks().0 < end);
+    bench
+        .watch_it_move_right("the end of the run", FRAME, |workspace| !workspace.run.is_watching());
     assert_eq!(bench.workspace.run.ticks(), (end, end), "nothing is forgotten");
     assert_eq!(bench.workspace.run.phase(), Phase::Frozen);
 
@@ -293,22 +332,67 @@ fn examples_in(page: &str) -> String {
     format!("use lindworm::prelude::*;\n\nuse crate::World;\n\n{}", examples.join("\n"))
 }
 
+/// Draws the objects of the manual's first game, in the order of its steps.
+fn draw_the_first_game(bench: &mut Bench) {
+    let part = |component: &str, field: &str, value: &str| Part {
+        component: component.to_owned(),
+        fields: vec![(field.to_owned(), value.to_owned())],
+    };
+    bench.perform(Action::AddCamera);
+    let flat = part("shape", "size", "2 0.5");
+    bench.workspace.add_object("Basket", None, [0.0, -4.25], vec![flat]);
+    bench.workspace.new_component("Basket", "src").unwrap();
+    let zero = part("text", "text", "0");
+    bench.workspace.add_object("Score", None, [0.0, 4.0], vec![zero]);
+    bench.workspace.new_component("Score", "src").unwrap();
+    let basket = bench.workspace.document.scene().objects.iter().find(|o| o.name == "Basket");
+    let basket = basket.expect("the basket").id;
+    bench.workspace.select(Some(basket));
+    bench.workspace.add_component("collider");
+    bench.workspace.select(None);
+    bench.workspace.new_component("Star", "src").unwrap();
+    bench.workspace.add_object("Rain", None, [0.0, 0.0], Vec::new());
+    bench.workspace.new_component("Rain", "src").unwrap();
+}
+
+/// The points that the score of the first game shows.
+fn points(moment: &Moment) -> i32 {
+    let text = |look: &DrawnLook| match look {
+        DrawnLook::Text(text) => text.parse().ok(),
+        _ => None,
+    };
+    moment.scenery.items.iter().find_map(|item| text(&item.look)).expect("the score")
+}
+
+/// The keys that bring the basket under the lowest star.
+fn catch(moment: &Moment) -> u64 {
+    let places = |name: &'static str| {
+        let named = moment.objects.iter().filter(move |object| object.name == name);
+        named.filter_map(|object| {
+            let drawn = moment.scenery.items.iter().find(|item| item.object == object.id);
+            drawn.map(|item| item.center)
+        })
+    };
+    let Some(basket) = places("Basket").next() else { return 0 };
+    let Some(star) = places("Star").min_by(|a, b| a[1].total_cmp(&b[1])) else { return 0 };
+    match star[0] - basket[0] {
+        way if way > 0.5 => hold(Button::Right),
+        way if way < -0.5 => hold(Button::Left),
+        _ => 0,
+    }
+}
+
+fn hold(button: Button) -> u64 {
+    Pad::new([button].into_iter(), [0, 0]).to_bits()
+}
+
 #[test]
 fn the_first_game_of_the_manual_works() {
     let mut bench = Bench::new("first-game");
     let files = files_in(FIRST_GAME);
     let names: Vec<&str> = files.iter().map(|(file, _)| file.trim_end_matches(".rs")).collect();
     assert_eq!(names, ["basket", "score", "star", "rain"]);
-    bench.perform(Action::AddCamera);
-    for (name, component) in [("Basket", "shape"), ("Score", "text"), ("Rain", "place")] {
-        bench.workspace.add_object(name, None, [0.0, -4.25], Vec::new());
-        if component != "place" {
-            bench.workspace.add_component(component);
-        }
-        bench.workspace.new_component(name, "src").unwrap();
-    }
-    bench.workspace.select(None);
-    bench.workspace.new_component("Star", "src").unwrap();
+    draw_the_first_game(&mut bench);
     bench.workspace.new_code_file("Recipes", "src").unwrap();
     assert!(bench.workspace.save());
     // No build may see only some of the files.
@@ -332,7 +416,37 @@ fn the_first_game_of_the_manual_works() {
         };
         workspace.run.is_ready() && has("rain", "pause") && has("score", "points")
     });
-    for component in &bench.workspace.run.components()[..BUILT_IN] {
+
+    run_the_tests_of(&bench.workspace.folder);
+
+    bench.perform(Action::PlayOrStop);
+    bench.wait_for("the first tick", |workspace| workspace.run.ticks().1 >= 1);
+    bench.steer_until("a caught star", catch, |moment| points(moment) >= 1);
+    assert!(bench.workspace.run.log().iter().any(|(_, line)| line == "Caught a star"));
+    // Far to one side, the basket soon lets a star fall past.
+    bench.steer_until("a new round", |_| hold(Button::Left), |moment| points(moment) == 0);
+    assert_eq!(bench.workspace.run.crash(), None);
+    bench.close();
+}
+
+/// `cargo build` leaves tests out, so the one that the manual shows needs this.
+fn run_the_tests_of(folder: &Folder) {
+    let done = programs::command("cargo")
+        .args(["test", "--color=never"])
+        .current_dir(folder.root())
+        .env("CARGO_TARGET_DIR", folder.working_folder().join("build"))
+        .output()
+        .expect("cargo");
+    let [output, errors] =
+        [&done.stdout, &done.stderr].map(|text| String::from_utf8_lossy(text).into_owned());
+    assert!(done.status.success(), "{output}{errors}");
+    assert!(output.contains("test recipes::tests::stars_fall ... ok"), "{output}");
+}
+
+/// Whoever adds a field to a built-in component also has to explain it.
+#[test]
+fn the_manual_explains_every_field() {
+    for component in lindworm_link::describe::<crate::stage::World>() {
         let heading = format!("### {}\n", title(&component.name));
         let section = OBJECTS.split_once(&heading).map(|(_, rest)| rest).unwrap_or_default();
         let section = section.split("\n### ").next().unwrap_or_default();
@@ -341,23 +455,6 @@ fn the_first_game_of_the_manual_works() {
             assert!(section.contains(&row), "the manual does not explain {row} of {heading}");
         }
     }
-
-    bench.perform(Action::PlayOrStop);
-    bench.wait_for("the first star to come down", |workspace| workspace.run.ticks().1 >= 140);
-    bench.perform(Action::FreezeOrPlayOn);
-    let is_caught = !bench.workspace.run.log().is_empty();
-    // Without any star, a new round has just begun.
-    let mut has_new_round = false;
-    for tick in 100..=140 {
-        bench.workspace.run.show(tick);
-        bench.wait_for("a tick", |workspace| workspace.run.ticks().0 == tick);
-        let objects = &bench.workspace.run.moment().expect("a run").objects;
-        has_new_round |= !objects.iter().any(|object| object.name == "Star");
-    }
-    // The star falls somewhere else in every run.
-    assert_ne!(is_caught, has_new_round, "it is either caught or falls past");
-    assert_eq!(bench.workspace.run.crash(), None);
-    bench.close();
 }
 
 /// Whoever adds something to the editor also has to explain it.

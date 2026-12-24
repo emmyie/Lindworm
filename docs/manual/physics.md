@@ -51,6 +51,6 @@ Change `world.body[id].velocity`, and let the physics do the rest. If you change
 
 ## Limits
 
-- Something fast and small can jump through a thin wall, if it moves further than its own size in one tick. At 60 ticks per second, a ball of size 0.2 is safe up to about 12 units per second. Make walls thicker, or the ball larger.
+- A touch with a collider that has **Solid** off is only noticed while the two overlap in a tick. Something fast and small can therefore pass a thin coin or goal without touching it: from about the size of both together in one tick, which is 1/60 of a second. Make the collider larger. Solid things do not have this problem, because the physics looks ahead for them.
 - A platform that is moved by a rule does not carry what stands on it.
 - A round collider is always a circle, even if the shape is a pill.

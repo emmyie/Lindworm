@@ -80,14 +80,14 @@ How a picture is cut into frames, and what its animations are called, belongs to
 
 ### Physics
 
-Physics is a system like any other, and uses the same integers. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
+Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
 
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
 - **`Recording`** is a seed, all scenes and every input. An input is 64 bits: one for each key, and the place of the mouse.
-- **`History`** is a run that can be looked at on any tick. It stores a snapshot every 60 ticks, and repeats the inputs in between.
-- **`Crash`** says which system panicked in which tick, and keeps the last good state.
+- **`History`** is a run that can be looked at on any tick. It stores a snapshot every 60 ticks, and repeats the inputs in between. If a rule panics, it keeps the last good state.
+- **`Crash`** says which system panicked in which tick.
 
 ## How a game is shown
 
@@ -104,13 +104,13 @@ Rules and sceneries only know the names of pictures. `lindworm-player` loads the
 ### The game runs in another process
 
 ```
-editor  ── Run, Step, Show, Cut, Watch, Trace ──▶  game
+editor  ── Run, Step, Show, Cut, Watch, … ───▶  game
         ◀── Moment, Traces, Started, … ─────────  (built by cargo)
 ```
 
 The editor builds the game with cargo and starts it as another program. Both talk over standard input and output in small binary messages. A game that crashes or hangs therefore never stops the editor.
 
-The game keeps the `History`. The editor keeps the seed, the scenes and the inputs. That is enough to start a new process with new code, repeat the run, and show the same tick again. This is all there is to changing a game while it runs: no code is swapped in a living program, so nothing of the old one can be left over.
+The game keeps the `History`. The editor keeps the seed, the scenes and the inputs. That is enough to start a new process with new code, repeat the run, and show the same tick again. That is how a game changes while it runs. No code is swapped in a running program, so nothing of the old one is left over.
 
 ### One list of actions
 
@@ -126,7 +126,7 @@ The editor reads `main.rs` line by line to add, rename and remove components. It
 
 ### The interface
 
-The panels are drawn anew every frame by plain functions, straight from the state of the `Workspace`. There are no widgets that keep a copy of it, and so nothing that has to be kept in step. All colors come from a `Theme`.
+The panels are drawn anew every frame by plain functions, straight from the state of the `Workspace`. There are no widgets with a copy of it. A panel only remembers what it needs to notice that something changed elsewhere, such as which objects were selected. All colors come from a `Theme`.
 
 ## How a game is exported
 
@@ -135,4 +135,4 @@ An export is an ordinary release build with the feature `window`, which adds the
 - **Windows, from another system:** the linker that comes with Rust, and import libraries from Rust's own download server. No other compiler is needed.
 - **Web:** `wasm-bindgen` as a library. The game is compressed and put into the page, so that it is a single file that also works without a server.
 
-Overflow checks stay on in every export. A rule that goes wrong stops the game with a message, and does not go on with wrong numbers.
+Overflow checks stay on in every export, so an overflow stops the game with a message.

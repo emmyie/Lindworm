@@ -2,7 +2,7 @@
 
 A scene is a list of objects. An object by itself is only a name. Its **components** say what it is and does: one gives it a place, another a shape, and those you write give it rules.
 
-There are no other kinds of objects. A player, a wall and a score are all put together from the same parts, so you can change any of them at any time.
+There are no other kinds of objects. A player, a wall and a score are all put together from the same parts.
 
 ## Objects inside of others
 
@@ -87,13 +87,11 @@ Shows the frames of a **Sprite** one after the other while the game runs.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Frames | All frames | One of the animations of the picture, by its name |
+| Frames | All frames | One of the animations [of the picture](editor.md#pictures), by its name |
 | Speed | 1 | From 0 to 4. 1 is as fast as the picture says, and 2 twice as fast. |
 | Time | | Only in a running game: how many frames have passed since it started |
 | Rest | | Only in a running game: a part of a frame that is too small for **Time** |
 | Over | | Only in a running game: whether the last frame was shown. An animation that repeats is never over. |
-
-The names, the frames and how fast they change [belong to the picture](editor.md#pictures).
 
 [Rules can change the animation](code.md#change-the-animation), for example when someone starts to walk.
 

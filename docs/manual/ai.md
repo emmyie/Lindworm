@@ -35,7 +35,7 @@ The editor does not have to be open. If it is, you see what the AI does right aw
 | `look` | Shows one tick of a run, with all values, or how the game starts with a scene as its level |
 | `history` | Shows how values changed during a run |
 
-The tools ask your game which components it has. They also know the ones you write yourself.
+The tools also know the components you write yourself.
 
 While a game runs, several objects can have the same name, for example in two copies of a scene. The AI then tells them apart by their path, such as `levels/cave/Way out/Sign`: the level and the copy that the object came with, and its name.
 

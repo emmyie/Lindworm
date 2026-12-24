@@ -37,5 +37,3 @@ lindworm-editor export path/to/game linux windows web
 ```
 
 On Windows, the downloaded editor prints nothing here, because it is not a terminal program. One that you [built yourself](install.md#build-it-yourself) does.
-
-Lindworm builds its own [releases of the arena](https://github.com/emmyie/Lindworm/releases) this way.

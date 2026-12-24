@@ -16,7 +16,7 @@ Only one editor at a time can have a project open, so that two never write over 
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
 
-**Ctrl P** finds everything: actions, scenes, the objects in all of them, components and files. If you remember only one key, take this one.
+**Ctrl P** finds everything: actions, scenes, the objects in all of them, components and files.
 
 ## Objects
 
@@ -38,9 +38,9 @@ The highlights show what you are looking at. They have the color of your theme w
 
 ## Components
 
-The buttons at the top of the inspector are the components of the object. Click one to jump to it, or press **Add** for another. The search also makes new components: type a name that does not exist yet.
+The buttons at the top of the inspector are the components of the object. Click one to jump to it, or press **Add** for another. The search also makes new components: type a name that does not exist yet. Enter adds the marked component, and Shift Enter keeps the search open for the next one.
 
-- Drag a number sideways to change it, or click it to type. **Tab** goes on to the next value.
+- Drag a number sideways to change it, or click it to type. While you drag, Shift makes the steps ten times larger, and Alt ten times smaller, except for whole numbers. **Tab** goes on to the next value.
 - The arrow next to a changed value sets it back to the default.
 - Right-click a component to copy it with its values, paste it onto another object, or remove it.
 - Drag a component by its name to change the order. A copy of a scene keeps the order of the scene.
@@ -65,7 +65,7 @@ A scene is a file with objects, and every scene can have copies of others in it:
 
 **+** above the list makes a scene, a component, a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
 
-The editor keeps the game in order while you do that. If you rename a component, it changes `main.rs`, all your code and all scenes. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.
+If you rename a component, it changes `main.rs`, all your code and all scenes. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.
 
 Scenes are renamed, copied, moved and deleted in the same way, also a whole folder of them. A new name reaches their copies, the fields that lead to them, and `add_scene` and `open_level` in your code. Before a scene is deleted, the editor says who still needs it. A scene does not go to your trash, but **Ctrl Z** brings it back while the project is open. The menu of a scene also starts the game with it, as **Play this scene** does.
 
@@ -102,7 +102,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-Not only the compiler reports problems here, but also your scenes, all of them: components that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, animations and scenes are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, animations and scenes are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 
