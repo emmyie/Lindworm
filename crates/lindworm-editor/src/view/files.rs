@@ -419,11 +419,13 @@ fn folder_name(path: &str) -> &str {
     if path.is_empty() { "the project" } else { path }
 }
 
-/// The name without the ending that code, pictures, sounds, fonts and scenes always have.
+/// The name without the ending that code, kept runs, pictures, sounds, fonts and scenes
+/// always have.
 fn stem(entry: &FileEntry) -> &str {
     let name = entry.name();
     let is_known = !entry.is_folder
         && (name.ends_with(".rs")
+            || name.ends_with(".run")
             || Asset::ALL.iter().any(|asset| asset.name_of(entry).is_some())
             || scene_name(&entry.path).is_some());
     name.rsplit_once('.').filter(|_| is_known).map_or(name, |(stem, _)| stem)

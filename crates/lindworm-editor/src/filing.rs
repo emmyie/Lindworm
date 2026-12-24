@@ -364,11 +364,14 @@ impl Workspace {
         else {
             let name = checked_name(typed)?;
             let is_file = !self.folder.path(path).is_dir();
-            let is_code = path.ends_with(".rs") && !name.ends_with(".rs");
+            // Without their ending, code is not built and a kept run is none.
+            let lost = [".rs", ".run"]
+                .into_iter()
+                .find(|kind| path.ends_with(kind) && !name.ends_with(kind));
             let asset = Asset::of(path).filter(|asset| is_file && !asset.is(name));
             let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
-            let name = if is_code {
-                format!("{name}.rs")
+            let name = if let Some(kind) = lost {
+                format!("{name}{kind}")
             } else if asset.is_some() {
                 format!("{name}.{ending}")
             } else {
@@ -1304,6 +1307,15 @@ mod tests {
         let code = bench.workspace.folder.read(&copy).unwrap();
         assert!(code.contains("pub struct Weight2 {") && code.contains("in world.weight_2.iter()"));
         bench.check_undo(&before);
+    }
+
+    #[test]
+    fn a_renamed_run_stays_a_run() {
+        let mut bench = boxed("rename-run");
+        let workspace = &mut bench.workspace;
+        workspace.folder.write("runs/fall.run", "").unwrap();
+        let new = workspace.rename_file("runs/fall.run", "long fall").unwrap();
+        assert_eq!(new, "runs/long fall.run");
     }
 
     #[test]
