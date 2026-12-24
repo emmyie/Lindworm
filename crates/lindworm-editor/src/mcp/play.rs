@@ -1,0 +1,506 @@
+use std::fmt::Write;
+use std::time::{Duration, Instant};
+
+use lindworm_link::{CrashInfo, Moment, ObjectInfo};
+use lindworm_world::{Button, Input, Pad, Scene};
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::game::{Game, Lost, find, names_of};
+use super::overview::read_scene;
+use super::tools::{count, read};
+use crate::project::{Folder, manual};
+use crate::runs::{Player, Runs, SavedRun, code_stamp};
+
+/// Ten minutes.
+const LONGEST_RUN: usize = 36_000;
+const MOST_LOG_LINES: usize = 60;
+pub const MOST_GAMES: u32 = 100;
+/// AI apps do not wait for an answer forever.
+const LONGEST_SERIES: Duration = Duration::from_secs(60);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    #[serde(default)]
+    inputs: Vec<Row>,
+    run: Option<String>,
+    until: Option<u32>,
+    seed: Option<u64>,
+    games: Option<u32>,
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    ticks: u32,
+    #[serde(default)]
+    held: Vec<String>,
+    mouse: Option<Mouse>,
+    bot: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "expected a place such as [3, 0.5], or the name of an object")]
+enum Mouse {
+    Place([f32; 2]),
+    Object(String),
+}
+
+/// A [`Row`] that fits the game.
+enum Order<'a> {
+    Keys { ticks: u32, held: Vec<Button>, mouse: Option<&'a Mouse> },
+    Bot { ticks: u32, name: &'a str },
+}
+
+impl<'a> Order<'a> {
+    fn new(row: &'a Row, bots: &'a [String]) -> Result<Order<'a>, String> {
+        let ticks = row.ticks;
+        let Some(wanted) = &row.bot else {
+            return Ok(Order::Keys { ticks, held: buttons(&row.held)?, mouse: row.mouse.as_ref() });
+        };
+        if !row.held.is_empty() || row.mouse.is_some() {
+            return Err(
+                "A bot chooses keys and mouse by itself. Leave out `held` and `mouse`, or `bot`."
+                    .to_owned(),
+            );
+        }
+        Ok(Order::Bot { ticks, name: find_bot(bots, wanted)? })
+    }
+}
+
+/// A bot can be named with its module or without it.
+fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
+    let is_wanted = |bot: &&String| *bot == wanted || bot.rsplit("::").next() == Some(wanted);
+    if let Some(bot) = bots.iter().find(is_wanted) {
+        return Ok(bot);
+    }
+    let known = match bots {
+        [] => "It has none yet.".to_owned(),
+        bots => format!("It has: {}.", bots.join(", ")),
+    };
+    Err(format!(
+        "The game has no bot called `{wanted}`. {known} {}/code.md shows how to write one.",
+        manual()
+    ))
+}
+
+pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
+    let Arguments { inputs: rows, run, until, seed, games, note } = read(arguments)?;
+    if run.is_some() && seed.is_some() {
+        return Err("A repeated run keeps its seed. Leave out `seed` or `run`.".to_owned());
+    }
+    if run.is_none() && until.is_some() {
+        return Err("`until` says how much of `run` to repeat, so `run` is needed too.".to_owned());
+    }
+    if run.is_some() && games.is_some() {
+        return Err("Every game starts anew. Leave out `games` or `run`.".to_owned());
+    }
+    if games.is_some_and(|games| !(1..=MOST_GAMES).contains(&games)) {
+        return Err(format!("`games` can be 1 to {MOST_GAMES}."));
+    }
+    let runs = Runs::of(folder);
+    let earlier = run.map(|name| Ok::<_, String>((runs.load(&name)?, name))).transpose()?;
+    let mut inputs = earlier.as_ref().map(|(run, _)| run.inputs()).unwrap_or_default();
+    inputs.truncate(until.map_or(usize::MAX, |until| until as usize));
+    let all = rows.iter().fold(inputs.len(), |sum, row| sum.saturating_add(row.ticks as usize));
+    if all == 0 {
+        return Err("Say what the player does with `inputs`, or name a `run` to repeat. \
+[{\"ticks\": 60}] waits for a second."
+            .to_owned());
+    }
+    if all > LONGEST_RUN {
+        return Err(format!("{all} ticks are too many. The most is {LONGEST_RUN}."));
+    }
+
+    let mut game = Game::build(folder)?;
+    let bots = game.bots.clone();
+    let orders = rows.iter().map(|row| Order::new(row, &bots));
+    let orders = orders.collect::<Result<Vec<_>, String>>()?;
+    let scene = read_scene(folder)?;
+    let seed = earlier.as_ref().map_or(seed.unwrap_or(1), |(run, _)| run.seed);
+    if let Some(games) = games {
+        return Ok(play_many(&mut game, &scene, seed, games, &orders));
+    }
+    let repeated = inputs.len();
+    let scene_text = scene.write();
+    let played = Played::new(&mut game, seed, &scene_text, inputs, &orders);
+
+    let mut saved = SavedRun::new(Player::Ai, seed, &scene_text, &played.inputs);
+    saved.note = note;
+    saved.log = played.log;
+    saved.crash = played.crash;
+    saved.code = code_stamp(folder);
+    let name = runs.add(&saved).map_err(|error| format!("Cannot save the run: {error}"))?;
+
+    let mut text = format!("Saved as {name}: {}", count(saved.ticks() as usize, "tick"));
+    let _ = writeln!(text, " ({:.1} s), seed {seed}.", saved.ticks() as f32 / 60.0);
+    describe_crash(&mut text, saved.crash.as_ref());
+    if let Some((earlier, earlier_name)) = &earlier {
+        text.push_str(&compare(earlier, earlier_name, &saved, repeated as u32));
+    }
+    for hint in &played.hints {
+        let _ = writeln!(text, "{hint}");
+    }
+    describe_log(&mut text, &saved.log);
+    let printed = game.printed.trim();
+    if !printed.is_empty() {
+        let _ = writeln!(text, "The game printed:\n{printed}");
+    }
+    if let Some(last) = &played.last {
+        text.push_str(&describe_objects(&scene, &last.objects));
+    }
+    Ok(text.trim_end().to_owned())
+}
+
+/// Plays the same orders with one seed after the other.
+fn play_many(game: &mut Game, scene: &Scene, first: u64, games: u32, orders: &[Order]) -> String {
+    let start = Instant::now();
+    let scene_text = scene.write();
+    let mut lines = String::new();
+    let mut done = 0;
+    let mut why = "";
+    for seed in (first..).take(games as usize) {
+        let played = Played::new(game, seed, &scene_text, Vec::new(), orders);
+        let _ = writeln!(lines, "  seed {seed}: {}", sum_up(&played, scene));
+        done += 1;
+        if played.is_lost {
+            why = " The others were left out, because the game does not answer anymore.";
+            break;
+        }
+        if start.elapsed() > LONGEST_SERIES {
+            why = " The others were left out, because it took too long.";
+            break;
+        }
+    }
+    let why = if done < games { why } else { "" };
+    format!(
+        "Played {}.{why} They are not saved. Play a `seed` on its own to look at it.\n{}",
+        count(done as usize, "game"),
+        lines.trim_end()
+    )
+}
+
+/// How a game ended, in one line.
+fn sum_up(played: &Played, scene: &Scene) -> String {
+    let mut text = count(played.inputs.len(), "tick");
+    if let Some(crash) = &played.crash {
+        let message = crash.message.lines().next().unwrap_or_default();
+        let _ = write!(text, ", crashed in tick {}: {message}", crash.tick);
+    }
+    if let Some(problem) = &played.problem {
+        let _ = write!(text, ", {}", problem.trim_end_matches('.'));
+    }
+    if let Some((tick, line)) = played.log.last() {
+        let _ = write!(text, ", last log line in tick {tick}: {line}");
+    }
+    let gone = played.last.as_ref().map(|last| gone(scene, &last.objects)).unwrap_or_default();
+    if !gone.is_empty() {
+        let _ = write!(text, ", gone: {}", gone.join(", "));
+    }
+    text
+}
+
+#[derive(Default)]
+struct Played {
+    /// Also the one of the tick that crashed.
+    inputs: Vec<u64>,
+    log: Vec<(u32, String)>,
+    crash: Option<CrashInfo>,
+    last: Option<Moment>,
+    /// What the AI should know about its orders.
+    hints: Vec<String>,
+    /// Why a bot could not go on. The rules are not to blame.
+    problem: Option<String>,
+    /// Whether the game does not answer anymore.
+    is_lost: bool,
+}
+
+impl Played {
+    /// Starts anew, repeats the inputs, and follows the orders.
+    fn new(game: &mut Game, seed: u64, scene: &str, inputs: Vec<u64>, orders: &[Order]) -> Played {
+        let mut played = Played { inputs, ..Played::default() };
+        match game.run(seed, scene, played.inputs.clone()) {
+            Ok(result) => {
+                played.log = result.log;
+                played.take(result.moment);
+            }
+            Err(lost) => played.lose(lost),
+        }
+        for order in orders {
+            if played.is_lost || played.crash.is_some() || played.problem.is_some() {
+                break;
+            }
+            match order {
+                Order::Keys { ticks, held, mouse } => played.press(game, *ticks, held, *mouse),
+                Order::Bot { ticks, name } => played.follow(game, *ticks, name),
+            }
+        }
+        played
+    }
+
+    fn take(&mut self, moment: Moment) {
+        if let Some(crash) = &moment.crash {
+            self.inputs.truncate(crash.tick as usize);
+            self.crash = Some(crash.clone());
+        }
+        self.last = Some(moment);
+    }
+
+    fn lose(&mut self, lost: Lost) {
+        self.is_lost = true;
+        self.inputs.truncate(lost.tick as usize);
+        let system = String::new();
+        self.crash =
+            Some(CrashInfo { tick: lost.tick, system, message: lost.problem, place: None });
+    }
+
+    fn press(&mut self, game: &mut Game, ticks: u32, held: &[Button], mouse: Option<&Mouse>) {
+        let mut is_found = false;
+        for _ in 0..ticks {
+            let Some(last) = self.last.as_ref().filter(|_| self.crash.is_none()) else { return };
+            let target = mouse.and_then(|mouse| place_of(last, mouse));
+            is_found |= target.is_some();
+            let mouse = target.map_or_else(|| self.mouse(), |target| in_view(last, target));
+            let input = Pad::new(held.iter().copied(), mouse).to_bits();
+            self.inputs.push(input);
+            match game.step(input) {
+                Ok(moment) => {
+                    if moment.crash.is_none() {
+                        let lines = moment.log.iter();
+                        self.log.extend(lines.map(|line| (moment.tick, line.clone())));
+                    }
+                    self.take(moment);
+                }
+                Err(problem) => self.lose(Lost { tick: self.inputs.len() as u32, problem }),
+            }
+        }
+        if let Some(Mouse::Object(wanted)) = mouse
+            && !is_found
+        {
+            self.hints.push(format!(
+                "The mouse could not follow `{wanted}` up to tick {}, because no such object was drawn.",
+                self.inputs.len()
+            ));
+        }
+    }
+
+    fn follow(&mut self, game: &mut Game, ticks: u32, bot: &str) {
+        let before = self.inputs.len();
+        let (run, end) = game.play(bot, ticks);
+        for (tick, lines) in (before as u32 + 1..).zip(run.logs) {
+            self.log.extend(lines.into_iter().map(|line| (tick, line)));
+        }
+        self.inputs.extend(run.inputs);
+        let now = self.inputs.len();
+        match (end, run.problem) {
+            (Ok(moment), None) => {
+                self.take(moment);
+                if self.crash.is_none() && now < before + ticks as usize {
+                    self.hints.push(format!("The bot `{bot}` stopped after tick {now}."));
+                }
+            }
+            (end, Some(problem)) => {
+                self.is_lost = end.is_err();
+                self.last = end.ok();
+                let problem = format!("the bot `{bot}` failed after tick {now}: {problem}");
+                self.hints.push(format!("Then {problem}"));
+                self.problem = Some(problem);
+            }
+            (Err(problem), None) => self.lose(Lost { tick: now as u32, problem }),
+        }
+    }
+
+    /// Where the mouse is now, in the units of a [`Pad`].
+    fn mouse(&self) -> [i16; 2] {
+        let bits = self.inputs.last().copied().unwrap_or_default();
+        Pad::from_bits(bits).mouse()
+    }
+}
+
+/// Where the mouse should point to in the world. An object may not be there yet,
+/// or be gone.
+fn place_of(now: &Moment, mouse: &Mouse) -> Option<[f32; 2]> {
+    let wanted = match mouse {
+        Mouse::Place(place) => return Some(*place),
+        Mouse::Object(wanted) => find(&now.objects, wanted),
+    };
+    let is_wanted = |id: u64| wanted.iter().any(|object| object.id == id);
+    now.scenery.items.iter().find(|item| is_wanted(item.object)).map(|item| item.center)
+}
+
+/// Where the mouse has to be in the view, in the units of a [`Pad`].
+fn in_view(now: &Moment, place: [f32; 2]) -> [i16; 2] {
+    let view = &now.scenery;
+    let half = (view.height / 2.0).max(f32::EPSILON);
+    let part = |axis: usize| {
+        let distance = (place[axis] - view.center[axis]) / half;
+        // The conversion stops at the ends of the range.
+        (distance * f32::from(Pad::MOUSE_UNIT)).round() as i16
+    };
+    [part(0), part(1)]
+}
+
+fn buttons(names: &[String]) -> Result<Vec<Button>, String> {
+    let find = |name: &String| {
+        let known =
+            Button::ALL.iter().find(|button| format!("{button:?}").eq_ignore_ascii_case(name));
+        known.copied().ok_or_else(|| {
+            let names: Vec<String> =
+                Button::ALL.iter().map(|button| format!("{button:?}")).collect();
+            format!("There is no button called `{name}`. There are: {}.", names.join(", "))
+        })
+    };
+    names.iter().map(find).collect()
+}
+
+/// What was added and removed since the start.
+fn describe_objects(scene: &Scene, objects: &[ObjectInfo]) -> String {
+    let added = objects.iter().filter(|object| object.scene_id.is_none()).cloned();
+    let added: Vec<ObjectInfo> = added.collect();
+    let gone = gone(scene, objects);
+    let mut text = String::from("At the end, the objects of the scene are there");
+    if !gone.is_empty() {
+        let _ = write!(text, " except {}", gone.join(", "));
+    }
+    if !added.is_empty() {
+        let _ = write!(text, ", and also {}", names_of(&added));
+    }
+    text.push_str(".\n");
+    text
+}
+
+/// The objects of the scene that are not there anymore.
+fn gone<'a>(scene: &'a Scene, objects: &[ObjectInfo]) -> Vec<&'a str> {
+    let is_there = |id: u32| objects.iter().any(|object| object.scene_id == Some(id));
+    let gone = scene.objects.iter().filter(|object| !is_there(object.id));
+    gone.map(|object| object.name.as_str()).collect()
+}
+
+pub fn describe_crash(text: &mut String, crash: Option<&CrashInfo>) {
+    let Some(crash) = crash else { return };
+    let _ = write!(text, "Crash in tick {}", crash.tick);
+    if !crash.system.is_empty() {
+        let _ = write!(text, ", in the system `{}`", crash.system);
+    }
+    let _ = write!(text, ": {}", crash.message);
+    if let Some((file, line)) = &crash.place {
+        let _ = write!(text, " ({file}:{line})");
+    }
+    text.push('\n');
+}
+
+pub fn describe_log(text: &mut String, log: &[(u32, String)]) {
+    if log.is_empty() {
+        text.push_str("The log is empty.\n");
+        return;
+    }
+    let skipped = log.len().saturating_sub(MOST_LOG_LINES);
+    let _ = match skipped {
+        0 => writeln!(text, "Log, with ticks:"),
+        _ => writeln!(
+            text,
+            "The last {MOST_LOG_LINES} of {} lines of the log, with ticks:",
+            log.len()
+        ),
+    };
+    for (tick, line) in &log[skipped..] {
+        let _ = writeln!(text, "  {tick}: {line}");
+    }
+}
+
+/// What is different in the ticks that both runs have.
+fn compare(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: u32) -> String {
+    let crash = |run: &SavedRun| run.crash.clone().filter(|crash| crash.tick <= repeated);
+    let mut text = format!("Compared with {name}:");
+    match (crash(earlier), crash(now)) {
+        (None, None) => {}
+        (Some(old), Some(new)) if old.tick == new.tick && old.message == new.message => {
+            text.push_str(" it still crashes in the same way.");
+        }
+        (Some(old), Some(new)) => {
+            let _ = write!(
+                text,
+                " it crashed in tick {} before, and now in tick {}.",
+                old.tick, new.tick
+            );
+        }
+        (Some(old), None) => {
+            let _ = write!(text, " it crashed in tick {} before, and now it does not.", old.tick);
+        }
+        (None, Some(_)) => text.push_str(" it did not crash before."),
+    }
+    match first_difference(&earlier.log, &now.log, repeated) {
+        None => text.push_str(" The log is the same."),
+        Some((tick, old, new)) => {
+            let quoted =
+                |line: Option<&str>| line.map_or("nothing".to_owned(), |line| format!("`{line}`"));
+            let _ = write!(
+                text,
+                " The log is different from tick {tick} on: {} before, and {} now.",
+                quoted(old),
+                quoted(new)
+            );
+        }
+    }
+    text.push('\n');
+    text
+}
+
+/// The first line of two logs that is not the same up to this tick.
+pub fn first_difference<'a>(
+    old: &'a [(u32, String)],
+    new: &'a [(u32, String)],
+    until: u32,
+) -> Option<(u32, Option<&'a str>, Option<&'a str>)> {
+    let line =
+        |log: &'a [(u32, String)], place: usize| log.get(place).filter(|(tick, _)| *tick <= until);
+    for place in 0..=old.len().max(new.len()) {
+        let (old, new) = (line(old, place), line(new, place));
+        if old == new {
+            continue;
+        }
+        let tick = [old, new].into_iter().flatten().map(|(tick, _)| *tick).min()?;
+        let at_that_tick = |line: Option<&'a (u32, String)>| {
+            line.filter(|(at, _)| *at == tick).map(|(_, text)| text.as_str())
+        };
+        return Some((tick, at_that_tick(old), at_that_tick(new)));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_difference_counts() {
+        let log = |lines: &[(u32, &str)]| -> Vec<(u32, String)> {
+            lines.iter().map(|(tick, line)| (*tick, (*line).to_owned())).collect()
+        };
+        let old = log(&[(3, "hit"), (9, "hit")]);
+        let new = log(&[(3, "hit"), (7, "missed")]);
+        assert_eq!(first_difference(&old, &new, 20), Some((7, None, Some("missed"))));
+        assert_eq!(first_difference(&old, &new, 5), None);
+        assert_eq!(first_difference(&old, &old[..1], 20), Some((9, Some("hit"), None)));
+    }
+
+    #[test]
+    fn bots_are_found_with_and_without_their_module() {
+        let bots = ["bots::careful".to_owned(), "bots::wild".to_owned()];
+        assert_eq!(find_bot(&bots, "wild"), Ok("bots::wild"));
+        assert_eq!(find_bot(&bots, "bots::careful"), Ok("bots::careful"));
+        let problem = find_bot(&bots, "ful").unwrap_err();
+        assert!(problem.contains("bots::careful, bots::wild"), "{problem}");
+    }
+
+    #[test]
+    fn the_mouse_points_into_the_world() {
+        let mut now = Moment::default();
+        now.scenery.height = 20.0;
+        now.scenery.center = [4.0, 0.0];
+        assert_eq!(in_view(&now, [9.0, -10.0]), [Pad::MOUSE_UNIT / 2, -Pad::MOUSE_UNIT]);
+    }
+}

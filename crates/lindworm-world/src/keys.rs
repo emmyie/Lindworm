@@ -74,6 +74,11 @@ impl Pad {
     pub fn new(held: impl Iterator<Item = Button>, mouse: [i16; 2]) -> Pad {
         Pad { buttons: held.fold(0, |bits, button| bits | button.bit()), mouse }
     }
+
+    /// Where the mouse is, as in [`Pad::new`].
+    pub fn mouse(self) -> [i16; 2] {
+        self.mouse
+    }
 }
 
 impl Input for Pad {

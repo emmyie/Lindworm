@@ -12,10 +12,12 @@ mod command;
 mod filing;
 mod findings;
 mod marks;
+mod mcp;
 mod names;
 mod programs;
 mod project;
 mod run;
+mod runs;
 mod safety;
 mod settings;
 mod stage;
@@ -26,3 +28,4 @@ mod workspace;
 
 pub use app::Editor;
 pub use command::{export, print_licenses};
+pub use mcp::serve as serve_ai;

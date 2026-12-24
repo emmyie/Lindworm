@@ -9,7 +9,7 @@
 - **Objects** on the left lists what is in the scene. **Files** below it holds the code.
 - The middle shows the **Scene**, your **Code**, or the running game under **Play**. Switch at the top, or with F1, F3 and F4.
 - The **Inspector** on the right shows what the selected object is made of.
-- The panel at the bottom has the **Problems**, the **Output** of the game, the **Timeline**, and what you **Find** in the code.
+- The panel at the bottom has the **Problems**, the **Output** of the game, the **Timeline**, your last **Runs**, and what you **Find** in the code.
 - The line at the very bottom tells what the keys do where you are now.
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
@@ -156,6 +156,7 @@ The editor keeps a copy of unsaved work and offers it the next time you open the
 | **To the end of the run** | End | |
 | **Previous event** | | The last line the game wrote to its log |
 | **Next event** | | |
+| **Saved runs** | | Lists the last runs, [yours and those of an AI](playing.md#runs-you-played-before) |
 | **Build again** | Ctrl B | The editor also builds by itself after every change to the code |
 
 ### Help

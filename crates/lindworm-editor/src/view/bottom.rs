@@ -1,7 +1,7 @@
 use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
-use super::{HEADER, find, focus_on_click, has_controls, timeline};
+use super::{HEADER, find, focus_on_click, has_controls, runs, timeline};
 use crate::actions::{Action, COMMAND, keys};
 use crate::findings::{Finding, Goal, Repair};
 use crate::run::Phase;
@@ -17,6 +17,7 @@ pub enum BottomTab {
     Timeline,
     /// What was found in all code.
     Find,
+    Runs,
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
@@ -27,9 +28,16 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         Tab { icon: Some(Icon::Warning), count, ..Tab::new("Problems") },
         Tab { icon: Some(Icon::Terminal), ..Tab::new("Output") },
         Tab { icon: Some(Icon::Clock), ..Tab::new("Timeline") },
+        Tab { icon: Some(Icon::Rewind), ..Tab::new("Runs") },
         Tab { icon: Some(Icon::Search), ..Tab::new("Find") },
     ];
-    let all = [BottomTab::Problems, BottomTab::Output, BottomTab::Timeline, BottomTab::Find];
+    let all = [
+        BottomTab::Problems,
+        BottomTab::Output,
+        BottomTab::Timeline,
+        BottomTab::Runs,
+        BottomTab::Find,
+    ];
     let current = all.iter().position(|tab| *tab == workspace.view.bottom_tab).unwrap_or(0);
     let (rest, clicked) = ui.tabs(area.cut_top(HEADER), &tabs, current);
     if let Some(clicked) = clicked {
@@ -43,11 +51,12 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         BottomTab::Problems => show_problems(workspace, ui, area, &findings),
         BottomTab::Output => show_output(workspace, ui, rest, area),
         BottomTab::Timeline => timeline::show(workspace, ui, rest, area),
+        BottomTab::Runs => runs::show(workspace, ui, area),
         BottomTab::Find => find::show_everywhere(workspace, ui, rest, area),
     }
 }
 
-fn show_empty(ui: &mut Ui, area: Rect, text: &str) {
+pub fn show_empty(ui: &mut Ui, area: Rect, text: &str) {
     ui.text(Rect { height: 34.0, ..area }.inset(16.0, 0.0), text, Style::Body, ui.theme.faint);
 }
 

@@ -215,6 +215,12 @@ pub(super) fn engine_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Where the pages about making games are, with `/` on every system.
+pub fn manual() -> String {
+    let folder = engine_root().join("docs/manual");
+    written(&folder.canonicalize().unwrap_or(folder))
+}
+
 /// The `lindworm` crate in the source of the engine.
 fn engine_path() -> Result<String, String> {
     let path = engine_root().join("crates/lindworm");

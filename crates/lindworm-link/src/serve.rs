@@ -1,16 +1,17 @@
 use std::cell::RefCell;
 use std::io::{self, Read};
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver};
-use std::{panic, process, thread};
+use std::{process, thread};
 
-use lindworm_run::History;
+use lindworm_run::{History, message_of};
 use lindworm_world::{EntityId, Input, Pad, Project, Scene, Sim};
 
 use crate::describe::point;
 use crate::framing::{self, Piece, Splitter};
 use crate::{
-    CrashInfo, FieldTrace, FromGame, IssueInfo, Moment, ObjectInfo, ToGame, Traces, Value, Watched,
-    describe, picture,
+    CrashInfo, FieldTrace, FromGame, IssueInfo, Moment, ObjectInfo, ToGame, Traces, Value,
+    ValueName, Watched, describe, picture,
 };
 
 /// A longer run is only traced in its last part.
@@ -38,7 +39,8 @@ pub fn serve<W: Project>() -> io::Result<()> {
     }));
     let messages = read_messages();
     let engine = env!("CARGO_PKG_VERSION").to_owned();
-    send(&FromGame::Ready { engine, components: describe::<W>() })?;
+    let bots = W::BOTS.iter().map(|(name, _)| (*name).to_owned()).collect();
+    send(&FromGame::Ready { engine, components: describe::<W>(), bots })?;
     let mut host = Host::<W>::new();
     for message in messages {
         host.handle(message)?;
@@ -101,6 +103,11 @@ impl<W: Project> Host<W> {
                 self.step(input);
                 self.show(self.history.last_tick())
             }
+            ToGame::Play { bot, ticks } => {
+                let problem = self.play(&bot, ticks)?;
+                send(&FromGame::BotDone { problem })?;
+                self.show(self.history.last_tick())
+            }
             ToGame::Show { tick } => self.show(tick),
             ToGame::Cut { tick } => {
                 self.history = self.history.branch(tick.min(self.history.last_tick()));
@@ -117,6 +124,23 @@ impl<W: Project> Host<W> {
                 let traces = self.trace(EntityId::from_bits(object), fields);
                 send(&FromGame::Past(false))?;
                 send(&FromGame::Traces(traces))
+            }
+            ToGame::Values { tick } => {
+                send(&FromGame::Past(true))?;
+                let tick = tick.min(self.history.last_tick());
+                let now = self.history.at(tick);
+                let before = tick.checked_sub(1).map(|before| self.history.at(before));
+                let before = before.as_ref().map(|sim| sim.game());
+                let objects = now.game().blocks().objects;
+                let all = objects.iter().map(|(id, _)| values(now.game(), before, id)).collect();
+                send(&FromGame::Past(false))?;
+                send(&FromGame::Values(all))
+            }
+            ToGame::History { values, first, last } => {
+                send(&FromGame::Past(true))?;
+                let history = self.values_over_time(&values, first, last);
+                send(&FromGame::Past(false))?;
+                send(&FromGame::History(history))
             }
         }
     }
@@ -168,6 +192,37 @@ impl<W: Project> Host<W> {
         false
     }
 
+    /// Returns what is wrong with the bot, if anything is.
+    fn play(&mut self, bot: &str, ticks: u32) -> io::Result<Option<String>> {
+        let Some((_, bot)) = W::BOTS.iter().find(|(name, _)| *name == bot) else {
+            return Ok(Some(format!("The game has no bot called `{bot}`.")));
+        };
+        if self.crash.is_some() {
+            return Ok(None);
+        }
+        for _ in 0..ticks {
+            let world = self.history.end().game();
+            let pad = match panic::catch_unwind(AssertUnwindSafe(|| bot(world))) {
+                Ok(Some(pad)) => pad,
+                Ok(None) => break,
+                Err(panic) => {
+                    let place = PANIC_PLACE.take();
+                    let place = place.map(|(file, line)| format!(" ({file}:{line})"));
+                    let place = place.unwrap_or_default();
+                    return Ok(Some(format!("{}{place}", message_of(&*panic))));
+                }
+            };
+            let input = pad.to_bits();
+            send(&FromGame::Pressed { input })?;
+            if !self.step(input) {
+                break;
+            }
+            let log = self.history.end().game().blocks().log.lines().to_vec();
+            send(&FromGame::Played { log })?;
+        }
+        Ok(None)
+    }
+
     fn show(&self, tick: u32) -> io::Result<()> {
         let end = self.history.last_tick();
         let tick = tick.min(end);
@@ -196,6 +251,29 @@ impl<W: Project> Host<W> {
             log: blocks.log.lines().to_vec(),
             crash: self.crash.clone(),
         })))
+    }
+
+    fn values_over_time(
+        &self,
+        wanted: &[ValueName],
+        first: u32,
+        last: u32,
+    ) -> Vec<Vec<Option<String>>> {
+        let mut rows = Vec::new();
+        self.history.walk(first.min(self.history.last_tick()), |sim| {
+            if sim.tick() > last {
+                return;
+            }
+            let world = sim.game();
+            let tables = world.tables();
+            let read = |wanted: &ValueName| {
+                let (_, table) = tables.iter().find(|(name, _)| *name == wanted.component)?;
+                let object = EntityId::from_bits(wanted.object);
+                table.read(object, &wanted.field, world.blocks().objects)
+            };
+            rows.push(wanted.iter().map(read).collect());
+        });
+        rows
     }
 
     fn trace(&self, id: EntityId, fields: Vec<(String, String)>) -> Traces {

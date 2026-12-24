@@ -235,31 +235,23 @@ fn ask_about_conflict(
     ui: &mut Ui,
     conflict: Conflict,
 ) -> Option<Dialog> {
-    let (name, text, names): (_, _, &[&str]) = match &conflict {
-        Conflict::Scene => (
-            "The scene",
-            "Another program wrote to the scene file since it was opened. Saving now replaces \
-             what it wrote.",
-            &["Cancel", "Replace it"],
-        ),
-        Conflict::Code(name) => (
-            name.as_str(),
-            "Another program wrote to this file while it had unsaved changes here. If you take \
-             the other version, Undo brings yours back.",
-            &["Cancel", "Take the other", "Keep mine"],
-        ),
+    let name = match &conflict {
+        Conflict::Scene => "The scene",
+        Conflict::Code(name) => name,
     };
+    let text = "Another program wrote to this file while it had unsaved changes here. If you take \
+                the other version, Undo brings yours back.";
     let heading = format!("{name} was changed elsewhere");
     let answer = dialog(ui, &heading, [WIDTH, 164.0], |ui, mut area| {
         paragraph(ui, &mut area, text, ui.theme.muted);
-        buttons(ui, area, names)
+        buttons(ui, area, &["Cancel", "Take the other", "Keep mine"])
     });
     match answer {
         _ if ui.input.escape => {}
         None => return Some(Dialog::Conflict(conflict)),
         Some(0) => {}
-        Some(place) if place + 1 == names.len() => workspace.resolve(conflict, Keep::Mine),
-        Some(_) => workspace.resolve(conflict, Keep::Theirs),
+        Some(1) => workspace.resolve(conflict, Keep::Theirs),
+        Some(_) => workspace.resolve(conflict, Keep::Mine),
     }
     None
 }

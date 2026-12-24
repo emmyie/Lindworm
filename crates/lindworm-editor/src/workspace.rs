@@ -16,12 +16,15 @@ use crate::marks::{Mark, Marks};
 use crate::names;
 use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode};
 use crate::run::{Phase, Run};
+use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
 use crate::stage::{self, Stage};
 use crate::view::{Dialog, ViewState};
 
 /// How often to look for files that other programs changed.
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
+/// In ticks. A shorter run is only saved if it crashed.
+const SHORTEST_RUN: u32 = 30;
 /// In front of a copied component, which otherwise looks like a scene.
 const COPIED_COMPONENT: &str = "lindworm-component\n";
 
@@ -105,6 +108,8 @@ pub struct Workspace {
     pub builder: Builder,
     pub exporter: Exporter,
     pub run: Run,
+    /// The saved runs, from the newest to the oldest.
+    pub runs: Vec<Summary>,
     pub code: CodeFiles,
     /// Everything in the project's folder.
     pub files: Vec<FileEntry>,
@@ -125,6 +130,13 @@ pub struct Workspace {
     gestures: u64,
 }
 
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        self.run.stop();
+        self.keep_run();
+    }
+}
+
 impl Workspace {
     pub fn open(root: &Path) -> Result<Workspace, String> {
         Workspace::open_with(root, Builder::new)
@@ -143,6 +155,7 @@ impl Workspace {
             builder: builder(folder.clone()),
             exporter: Exporter::new(folder.clone()),
             run: Run::new(folder.root()),
+            runs: Runs::of(&folder).summaries(&[]),
             files: folder.files(),
             code_files: folder.code_files(),
             own_code: folder.own_code(),
@@ -212,6 +225,7 @@ impl Workspace {
             }
         }
         self.run.update(elapsed, input);
+        self.keep_run();
         if self.focus == Focus::Game && self.run.phase() != Phase::Running {
             self.focus = Focus::Panels;
         }
@@ -222,6 +236,7 @@ impl Workspace {
         if self.refreshed.elapsed() > REFRESH_EVERY {
             self.refreshed = Instant::now();
             self.look_at_files();
+            self.look_at_others();
         }
         if self.safety.is_due() {
             self.update_safety_copy();
@@ -247,9 +262,7 @@ impl Workspace {
     pub fn bring_back(&mut self, unsaved: &Unsaved) -> Result<(), String> {
         if let Some(text) = &unsaved.scene {
             let scene = Scene::parse(text).map_err(|error| format!("The scene: {error}"))?;
-            let old = self.document.scene().objects.iter().map(|object| object.id).collect();
-            let new = scene.objects.into_iter().enumerate().collect();
-            self.document.apply("Bring back the scene", [Change::Remove(old), Change::Insert(new)]);
+            self.document.replace("Bring back the scene", scene);
         }
         for (name, text) in &unsaved.code {
             match self.code.show(&self.folder, name) {
@@ -266,6 +279,59 @@ impl Workspace {
         }
         self.look_at_files();
         Ok(())
+    }
+
+    /// Follows what other programs, such as an AI, did to the scene and the runs.
+    fn look_at_others(&mut self) {
+        if self.is_scene_saved() {
+            match self.file.take_from_disk(&mut self.document) {
+                Ok(true) => self.say_with_undo("Another program changed the scene"),
+                Ok(false) => {}
+                Err(problem) => self.complain(problem),
+            }
+        }
+        let runs = Runs::of(&self.folder).summaries(&self.runs);
+        let newest = runs.first().filter(|run| run.player == Player::Ai);
+        if let Some(run) = newest.filter(|run| !self.runs.contains(run)) {
+            let what = if run.note.is_empty() { &run.listed.name } else { &run.note };
+            self.say(format!("The AI played: {what}"));
+        }
+        self.runs = runs;
+    }
+
+    /// Saves what the user played, for later and for an AI.
+    fn keep_run(&mut self) {
+        let Some(mut kept) = self.run.take_kept() else { return };
+        if kept.run.ticks() < SHORTEST_RUN && kept.run.crash.is_none() {
+            return;
+        }
+        kept.run.code = code_stamp(&self.folder);
+        let runs = Runs::of(&self.folder);
+        let result = match kept.name.clone() {
+            Some(name) => runs.write(&name, &kept.run).map(|()| name),
+            None => runs.add(&kept.run),
+        };
+        match result {
+            Ok(name) => self.run.was_saved(&kept, name),
+            Err(error) => self.complain(format!("Cannot save the run: {error}")),
+        }
+        self.runs = runs.summaries(&self.runs);
+    }
+
+    /// Shows a saved run from its start.
+    pub fn open_run(&mut self, name: &str) {
+        match Runs::of(&self.folder).load(name) {
+            Ok(run) => {
+                self.run.open(&run);
+                self.screen = Screen::Play;
+                self.focus = Focus::Panels;
+                self.view.show_timeline();
+                if run.code != code_stamp(&self.folder) {
+                    self.say("The code changed since this run, so it can go differently");
+                }
+            }
+            Err(problem) => self.complain(problem),
+        }
     }
 
     /// Follows changes of the document.
@@ -369,8 +435,9 @@ impl Workspace {
                 let result = self.file.overwrite(&self.document);
                 result.map_err(|error| format!("Cannot save the scene: {error}"))
             }
-            // Scenes are only read when they are opened.
-            (Conflict::Scene, Keep::Theirs) => return,
+            (Conflict::Scene, Keep::Theirs) => {
+                self.file.take_from_disk(&mut self.document).map(|_| ())
+            }
             (Conflict::Code(name), keep) => {
                 let Some(file) = self.code.open.iter_mut().find(|file| file.name == name) else {
                     return;

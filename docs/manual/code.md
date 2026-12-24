@@ -229,6 +229,35 @@ pub fn twinkle(world: &mut World) {
 
 [Playing and looking back](playing.md) shows what you can do with a frozen game.
 
+## Bots
+
+A bot plays the game in place of a person. An [AI](ai.md) can use it to play whole games, because it reacts to what happens. It is a function that looks at the world and returns what to press in the next tick:
+
+```rust
+/// Walks to the nearest star, and stops after ten points.
+pub fn collector(world: &World) -> Option<Pad> {
+    let (basket, _) = world.basket.iter().next()?;
+    let basket = world.place[basket].position;
+    let ways = world.star.iter().map(|(id, _)| world.place[id].position - basket);
+    let way = ways.min_by_key(|way| way.length_squared()).unwrap_or(Vec2::ZERO);
+    let key = if way.x > Fx::ZERO { Button::Right } else { Button::Left };
+    let is_done = world.score.iter().any(|(_, score)| score.points >= 10);
+    (!is_done).then(|| world.press(&[key], basket + way))
+}
+```
+
+`world.press` takes the buttons that are down, and the place in the world that the mouse points to. The run ends when the bot returns `None`.
+
+List your bots in `main.rs`, after the systems:
+
+```
+bots {
+    bots::collector,
+}
+```
+
+A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs.
+
 ## Tests
 
 A game is an ordinary Rust project, so `cargo test` works in its folder. Tests can play it without a window, faster than in real time:
@@ -261,4 +290,4 @@ mod tests {
 }
 ```
 
-The [tests of the arena](../../games/arena/src/tests.rs) go further. A bot plays whole games, and stored hashes show whether they come out the same on every system.
+The [tests of the arena](../../games/arena/src/tests.rs) go further. [Its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.

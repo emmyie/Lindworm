@@ -1,0 +1,48 @@
+# Working with an AI
+
+An AI such as Claude can work on your game together with you. It can play the game by itself, look at every moment of a run, change the scene, and find out why something goes wrong. Your runs help it the most: play until the bug happens, then tell the AI about it.
+
+## Connect it
+
+The editor contains an MCP server. That is a program that gives an AI tools to use. Any AI app that supports MCP on your computer can start it.
+
+For **Claude Code**, run this once in a terminal, with the path to your editor:
+
+```sh
+claude mcp add --scope user lindworm -- /path/to/lindworm-editor mcp
+```
+
+Then start `claude` in the folder of your game. If you start it somewhere else, it works on the project that you opened last in the editor.
+
+Other apps ask for a command and its arguments. The command is the path to `lindworm-editor`, and the arguments are `mcp` and the folder of your game.
+
+The editor does not have to be open. If it is, you see what the AI does right away.
+
+## Find a bug together
+
+1. Play until the bug happens, and freeze or stop the game. The editor [saves the run](playing.md#runs-you-played-before).
+2. Tell the AI what went wrong, for example: "In my last run I walked through the wall at the end."
+3. It follows the values in your run to find the cause, changes the code or the scene, and repeats your run to check.
+4. Watch its runs under **Runs**, or play again yourself.
+
+## What it can do
+
+| Tool | What it does |
+|---|---|
+| `project` | Builds the game, and lists the components, objects, code files, runs and mistakes in the code |
+| `edit_scene` | Adds, changes and removes objects, components and values |
+| `play` | Plays the game with the keys and the mouse, much faster than you could. It can also repeat a run, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) |
+| `look` | Shows one tick of a run, with all values |
+| `history` | Shows how values changed during a run |
+
+The tools ask your game which components it has. They also know the ones you write yourself.
+
+To react to what happens in the game, the AI writes a [bot](code.md#bots). You can ask for one, for example: "Write a bot that plays to the end, and tell me how often it wins in 40 games."
+
+The AI changes your code as files, which most AI apps for programming can do. An app that cannot do this can only change the scene.
+
+## What you should know
+
+- **Changes to the scene** appear in the open editor, and you can undo them there. If you have changes that are not saved, yours stay, and the editor asks which ones to keep when you save.
+- **Code** is only safe if you can go back. Keep your project in Git, and commit before you let an AI change a lot.
+- **What the AI app sends away** depends on the app. The server itself does not use the internet, apart from cargo, which downloads what your game needs to build.

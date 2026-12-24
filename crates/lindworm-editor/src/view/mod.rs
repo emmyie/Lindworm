@@ -11,6 +11,7 @@ mod game;
 mod inspector;
 mod paint;
 mod picker;
+mod runs;
 mod scene;
 mod search;
 mod shortcuts;
@@ -139,6 +140,11 @@ impl ViewState {
 
     pub fn show_timeline(&mut self) {
         self.bottom_tab = bottom::BottomTab::Timeline;
+    }
+
+    pub fn show_runs(&mut self) {
+        self.bottom_tab = bottom::BottomTab::Runs;
+        self.bottom = self.bottom.max(140.0);
     }
 
     fn show_problems(&mut self) {

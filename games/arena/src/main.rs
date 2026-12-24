@@ -1,5 +1,6 @@
 //! Everything this game is made of. The editor adds new components here.
 
+mod bots;
 mod bullet;
 mod chaser;
 mod display;
@@ -36,6 +37,9 @@ lindworm::project! {
         display::show_health,
         display::count,
         display::end,
+    }
+    bots {
+        bots::careful,
     }
 }
 

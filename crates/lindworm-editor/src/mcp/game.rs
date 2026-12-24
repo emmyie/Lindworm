@@ -1,0 +1,291 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use lindworm_link::{
+    ComponentInfo, FromGame, GameProcess, IssueInfo, Moment, ObjectInfo, Received, ToGame,
+    ValueName, Watched,
+};
+use lindworm_world::EntityId;
+
+use crate::project::{Folder, Problem, build_now};
+
+/// A tick that takes longer never ends.
+const LONGEST_TICK: Duration = Duration::from_secs(5);
+/// Going through a long run once more.
+const LONGEST_ANSWER: Duration = Duration::from_secs(60);
+const MOST_PRINTED: usize = 4000;
+
+/// A game that runs without a window. Every question is answered at once.
+pub struct Game {
+    process: GameProcess,
+    program: PathBuf,
+    pub components: Vec<ComponentInfo>,
+    /// Their paths in the code, such as `bots::careful`.
+    pub bots: Vec<String>,
+    /// What the compiler complains about, even though it builds.
+    pub warnings: Vec<String>,
+    /// What the game printed since it started the last run.
+    pub printed: String,
+}
+
+/// What the game said when a run was repeated.
+pub struct Repeated {
+    pub issues: Vec<IssueInfo>,
+    pub log: Vec<(u32, String)>,
+    pub moment: Moment,
+}
+
+/// What a bot did.
+#[derive(Default)]
+pub struct BotRun {
+    /// Also the one of a tick that could not be finished.
+    pub inputs: Vec<u64>,
+    /// What the rules wrote in each finished tick.
+    pub logs: Vec<Vec<String>>,
+    /// What is wrong with the code of the bot. The rules are not to blame.
+    pub problem: Option<String>,
+}
+
+/// The game hangs or ended by itself.
+pub struct Lost {
+    /// The tick that could not be finished.
+    pub tick: u32,
+    pub problem: String,
+}
+
+impl From<Lost> for String {
+    fn from(lost: Lost) -> String {
+        format!("Tick {}: {}", lost.tick, lost.problem)
+    }
+}
+
+impl Game {
+    /// Builds the project and starts it.
+    ///
+    /// # Errors
+    ///
+    /// With everything the compiler complains about.
+    pub fn build(project: &Folder) -> Result<Game, String> {
+        let finished = build_now(project);
+        let Some(built) = finished.program else {
+            return Err(format!("The code does not build:\n{}", describe(&finished.problems)));
+        };
+        // The next build must be able to replace the program.
+        let name = format!("ai-{}{}", std::process::id(), std::env::consts::EXE_SUFFIX);
+        // The editor clears the folder of its own programs when it starts.
+        let folder = project.working_folder().join("ai");
+        let program = folder.join(name);
+        fs::create_dir_all(&folder)
+            .and_then(|()| fs::copy(&built, &program))
+            .map_err(|error| format!("Cannot copy the game: {error}"))?;
+        let process = GameProcess::start(&program, project.root())
+            .map_err(|error| format!("Cannot start the game: {error}"))?;
+        let warnings = finished.problems.iter().map(|problem| match &problem.place {
+            Some((file, line, _)) => format!("{} (src/{file}:{line})", problem.text),
+            None => problem.text.clone(),
+        });
+        let mut game = Game {
+            process,
+            program,
+            components: Vec::new(),
+            bots: Vec::new(),
+            warnings: warnings.collect(),
+            printed: String::new(),
+        };
+        match game.next(LONGEST_TICK)? {
+            FromGame::Ready { components, bots, .. } => {
+                game.components = components;
+                game.bots = bots;
+            }
+            _ => return Err(unexpected()),
+        }
+        Ok(game)
+    }
+
+    fn next(&mut self, longest: Duration) -> Result<FromGame, String> {
+        let start = Instant::now();
+        while let Some(rest) = longest.checked_sub(start.elapsed()) {
+            match self.process.wait(rest) {
+                Some(Received::Message(message)) => return Ok(message),
+                Some(Received::Output(text)) => self.print(&text),
+                Some(Received::OtherVersion) => return Err(unexpected()),
+                Some(Received::Ended) => {
+                    return Err(format!("The game ended by itself.{}", self.printed_at_the_end()));
+                }
+                None => {}
+            }
+        }
+        Err("The game did not answer, perhaps because of an endless loop.".to_owned())
+    }
+
+    fn print(&mut self, text: &str) {
+        self.printed.push_str(text);
+        let too_much = self.printed.len().saturating_sub(MOST_PRINTED);
+        let cut = (too_much..).find(|place| self.printed.is_char_boundary(*place));
+        self.printed.drain(..cut.unwrap_or(0));
+    }
+
+    fn printed_at_the_end(&self) -> String {
+        match self.printed.trim() {
+            "" => String::new(),
+            text => format!(" It printed:\n{text}"),
+        }
+    }
+
+    /// Starts anew, and repeats these inputs up to the end or to a crash.
+    pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<u64>) -> Result<Repeated, Lost> {
+        self.printed.clear();
+        self.process.send(ToGame::Run { seed, scene: scene.to_owned(), inputs, show: u32::MAX });
+        let mut found = Vec::new();
+        let mut lines = Vec::new();
+        let mut done = 0;
+        loop {
+            let message = self.next(LONGEST_TICK);
+            match message.map_err(|problem| Lost { tick: done + 1, problem })? {
+                FromGame::Started { issues } => found = issues,
+                FromGame::Repeating { tick } => done = tick,
+                FromGame::Repeated { log } => lines = log,
+                FromGame::Moment(moment) => {
+                    return Ok(Repeated { issues: found, log: lines, moment: *moment });
+                }
+                _ => return Err(Lost { tick: done + 1, problem: unexpected() }),
+            }
+        }
+    }
+
+    /// Goes one tick further.
+    pub fn step(&mut self, input: u64) -> Result<Moment, String> {
+        self.process.send(ToGame::Step { input });
+        self.moment(LONGEST_TICK)
+    }
+
+    /// Lets a bot go on for at most this many ticks. There is no moment if the
+    /// game was lost.
+    pub fn play(&mut self, bot: &str, ticks: u32) -> (BotRun, Result<Moment, String>) {
+        self.process.send(ToGame::Play { bot: bot.to_owned(), ticks });
+        let mut run = BotRun::default();
+        loop {
+            match self.next(LONGEST_TICK) {
+                Ok(FromGame::Pressed { input }) => run.inputs.push(input),
+                Ok(FromGame::Played { log }) => run.logs.push(log),
+                Ok(FromGame::BotDone { problem }) => {
+                    run.problem = problem;
+                    let moment = self.moment(LONGEST_ANSWER);
+                    return (run, moment);
+                }
+                Ok(_) => return (run, Err(unexpected())),
+                Err(problem) => {
+                    if run.inputs.len() == run.logs.len() {
+                        run.problem = Some(problem.clone());
+                    }
+                    return (run, Err(problem));
+                }
+            }
+        }
+    }
+
+    pub fn show(&mut self, tick: u32) -> Result<Moment, String> {
+        self.process.send(ToGame::Show { tick });
+        self.moment(LONGEST_ANSWER)
+    }
+
+    fn moment(&mut self, longest: Duration) -> Result<Moment, String> {
+        match self.next(longest)? {
+            FromGame::Moment(moment) => Ok(*moment),
+            _ => Err(unexpected()),
+        }
+    }
+
+    /// The values of all objects after a tick.
+    pub fn values(&mut self, tick: u32) -> Result<Vec<Watched>, String> {
+        self.process.send(ToGame::Values { tick });
+        match self.next(LONGEST_ANSWER)? {
+            FromGame::Values(values) => Ok(values),
+            _ => Err(unexpected()),
+        }
+    }
+
+    pub fn history(
+        &mut self,
+        values: Vec<ValueName>,
+        first: u32,
+        last: u32,
+    ) -> Result<Vec<Vec<Option<String>>>, String> {
+        self.process.send(ToGame::History { values, first, last });
+        match self.next(LONGEST_ANSWER)? {
+            FromGame::History(rows) => Ok(rows),
+            _ => Err(unexpected()),
+        }
+    }
+}
+
+impl Drop for Game {
+    fn drop(&mut self) {
+        // Windows refuses this while the process runs. The next copy replaces it.
+        let _ = fs::remove_file(&self.program);
+    }
+}
+
+/// A lasting name for an object: its id in the scene, or `#` and a number if the
+/// rules added it.
+pub fn id_of(object: &ObjectInfo) -> String {
+    match object.scene_id {
+        Some(id) => format!("{id:08x}"),
+        None => format!("{:?}", EntityId::from_bits(object.id)),
+    }
+}
+
+/// The name of an object with its id.
+pub fn label(object: &ObjectInfo) -> String {
+    format!("{} ({})", object.name, id_of(object))
+}
+
+/// The objects that have this id, or else this name.
+pub fn find<'a>(objects: &'a [ObjectInfo], wanted: &str) -> Vec<&'a ObjectInfo> {
+    let wanted = wanted.trim();
+    if let Some(object) = objects.iter().find(|object| id_of(object) == wanted) {
+        return vec![object];
+    }
+    objects.iter().filter(|object| object.name.eq_ignore_ascii_case(wanted)).collect()
+}
+
+/// The names of all objects, with a count for those that share one.
+pub fn names_of(objects: &[ObjectInfo]) -> String {
+    let mut names: Vec<(&str, u32)> = Vec::new();
+    for object in objects {
+        match names.iter_mut().find(|(name, _)| *name == object.name) {
+            Some((_, count)) => *count += 1,
+            None => names.push((&object.name, 1)),
+        }
+    }
+    let names = names.into_iter().map(|(name, count)| match count {
+        1 => name.to_owned(),
+        _ => format!("{count} x {name}"),
+    });
+    names.collect::<Vec<_>>().join(", ")
+}
+
+fn unexpected() -> String {
+    "The game gave an answer that does not fit. Was it built with another version of the engine?"
+        .to_owned()
+}
+
+/// Errors first, in the words of the compiler.
+fn describe(problems: &[Problem]) -> String {
+    const MOST: usize = 10;
+    let errors: Vec<&Problem> = problems.iter().filter(|problem| problem.is_error).collect();
+    let mut text = String::new();
+    for problem in errors.iter().take(MOST) {
+        let full = problem.full.trim();
+        text.push_str(if full.is_empty() { &problem.text } else { full });
+        for detail in problem.details.iter().filter(|_| full.is_empty()) {
+            text.push_str(&format!("\n  {detail}"));
+        }
+        text.push_str("\n\n");
+    }
+    if errors.len() > MOST {
+        text.push_str(&format!("... and {} more errors.", errors.len() - MOST));
+    }
+    text.trim_end().to_owned()
+}

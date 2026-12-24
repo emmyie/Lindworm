@@ -32,7 +32,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "lindworm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "lindworm-link",
  "lindworm-run",
@@ -41,7 +41,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-derive"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-link"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "lindworm-run",
  "lindworm-world",
@@ -60,18 +60,18 @@ dependencies = [
 
 [[package]]
 name = "lindworm-run"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "lindworm-sim",
 ]
 
 [[package]]
 name = "lindworm-sim"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "lindworm-world"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "lindworm-derive",
  "lindworm-sim",

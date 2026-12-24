@@ -7,7 +7,7 @@ use lindworm_sim::{Fx, Game, Table, Tick, Vec2};
 
 use crate::picture::view;
 use crate::{
-    AnyTable, Camera, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene, Shape, Text,
+    AnyTable, Button, Camera, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene, Shape, Text,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -26,8 +26,16 @@ pub struct Blocks<'a> {
     pub log: &'a Log,
 }
 
+/// Plays a game in place of a person. It looks at the world and decides what to
+/// press in the next tick, for example with [`Project::press`]. The run ends if it
+/// returns nothing.
+pub type Bot<W> = fn(&W) -> Option<Pad>;
+
 /// A world made with [`project!`](crate::project).
 pub trait Project: Game<Input = Pad, Start = Scene> {
+    /// Every bot with its path in the code.
+    const BOTS: &'static [(&'static str, Bot<Self>)];
+
     fn blocks(&self) -> Blocks<'_>;
 
     fn moving(&mut self) -> Moving<'_>;
@@ -42,6 +50,20 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         let blocks = self.blocks();
         let (center, camera) = view(&blocks);
         center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+    }
+
+    /// What a [`Bot`] presses: it holds these buttons down, and points the mouse
+    /// to this place in the world.
+    fn press(&self, held: &[Button], mouse: Vec2) -> Pad {
+        let (center, camera) = view(&self.blocks());
+        // A camera without any height must not stop the game.
+        let half = (camera.height * Fx::ratio(1, 2)).max(Fx::ratio(1, 4));
+        let unit = Fx::int(Pad::MOUSE_UNIT.into()) / half;
+        // As far as a pad can point.
+        let most = half * Fx::ratio(799, 100);
+        let way = mouse - center;
+        let mouse = [way.x, way.y].map(|part| (part.clamp(-most, most) * unit).floor() as i16);
+        Pad::new(held.iter().copied(), mouse)
     }
 
     fn picture(&self) -> Picture {
@@ -178,6 +200,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// Systems run one after the other, in the order of the list, 60 times per
 /// second. The name of the game is the name of its package.
 ///
+/// After the systems, there can be a list of [bots](Bot), such as
+/// `bots { bots::careful }`. An AI can let them play.
+///
 /// ```
 /// use lindworm_world::{Component, Fx, Project, STEP, vec2};
 /// # extern crate lindworm_world as lindworm;
@@ -213,6 +238,7 @@ macro_rules! project {
     (
         components { $($table:ident: $component:ty),* $(,)? }
         systems { $($system:path),* $(,)? }
+        $(bots { $($bot:path),* $(,)? })?
     ) => {
         $crate::__world! {
             place: $crate::Place,
@@ -225,6 +251,8 @@ macro_rules! project {
             $($table: $component,)*
             ;
             $($system),*
+            ;
+            $($($bot),*)?
         }
     };
 }
@@ -232,7 +260,7 @@ macro_rules! project {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __world {
-    ($($table:ident: $component:ty,)* ; $($system:path),*) => {
+    ($($table:ident: $component:ty,)* ; $($system:path),* ; $($bot:path),*) => {
         /// The state of the game: every object, one table for each component,
         /// and what the player does.
         #[derive(Clone)]
@@ -346,6 +374,9 @@ macro_rules! __world {
         }
 
         impl $crate::Project for World {
+            const BOTS: &'static [(&'static str, $crate::Bot<World>)] =
+                &[$((stringify!($bot), $bot)),*];
+
             fn blocks(&self) -> $crate::Blocks<'_> {
                 $crate::Blocks {
                     objects: &self.objects,
