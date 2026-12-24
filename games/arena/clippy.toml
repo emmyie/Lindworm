@@ -1,0 +1,11 @@
+# What can make a run come out differently on another computer, or the second time.
+# `cargo clippy` reports it. Code that is not a rule, such as a tool in the tests, can
+# allow it with #[allow(clippy::disallowed_types, clippy::float_arithmetic)].
+disallowed-types = [
+    { path = "f32", reason = "use Fx" },
+    { path = "f64", reason = "use Fx" },
+    { path = "std::collections::HashMap", reason = "its order varies: use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "its order varies: use BTreeSet" },
+    { path = "std::time::Instant", reason = "rules only know the number of the tick" },
+    { path = "std::time::SystemTime", reason = "rules only know the number of the tick" },
+]

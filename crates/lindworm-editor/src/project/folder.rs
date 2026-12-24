@@ -9,6 +9,7 @@ use super::listing::Listing;
 use crate::names;
 
 const CARGO: &str = include_str!("../../template/Cargo.toml");
+const LINTS: &str = include_str!("../../template/clippy.toml");
 const MAIN: &str = include_str!("../../template/main.rs");
 const EMPTY_SCENE: &str = include_str!("../../template/main.scene");
 const IGNORED: &str = include_str!("../../template/gitignore");
@@ -56,6 +57,7 @@ impl Folder {
             .replace("{version}", env!("CARGO_PKG_VERSION"));
         let files = [
             ("Cargo.toml", cargo.as_str()),
+            ("clippy.toml", LINTS),
             (MAIN_FILE, MAIN),
             (SCENE_FILE, EMPTY_SCENE),
             (".gitignore", IGNORED),

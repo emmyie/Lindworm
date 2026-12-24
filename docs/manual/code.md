@@ -118,7 +118,7 @@ Rules use `Fx` and not `f32`, because a run has to give the same result on every
 - `value.floor()` goes back to a whole number.
 - `STEP` is the length of a tick in seconds. Multiply everything that is "per second" by it.
 
-`HashMap`, clocks and files can also make a run come out differently. So can `usize`, if you calculate with it: it is smaller in a browser. Count with `i32` or `u32`, and use `usize` only as the place in a list. [Determinism rules](../DETERMINISM.md) has the full list.
+`HashMap`, clocks and files can also make a run come out differently. So can `usize`, if you calculate with it: it is smaller in a browser. Count with `i32` or `u32`, and use `usize` only as the place in a list. In a new project, `cargo clippy` reports all of these, except for files and `usize`. An older one gets that with the `[lints.clippy]` part of `Cargo.toml` and the file `clippy.toml` of [the arena](../../games/arena). [Determinism rules](../DETERMINISM.md) has the full list.
 
 ## Keep every value in the world
 
