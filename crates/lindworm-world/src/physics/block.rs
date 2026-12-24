@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use super::convex::{Convex, Corner, is_between};
 use super::fine::{Fine, Fine2};
-use super::solid::{CLEARLY_CLOSER, Meeting, Ruler, Solid, is_over, unit};
+use super::solid::{CLEARLY_CLOSER, Meeting, Ruler, Solid, is_over, leads_out, unit};
 use crate::Cell;
 use crate::tiles::{Edge, HalfPoint};
 
@@ -163,20 +163,25 @@ impl Block {
     fn meet_box(&self, other: &Solid, near: Fine, found: &mut Vec<Meeting>) {
         // Along each side of the tile and of the box. If they are apart along any of
         // them, they do not touch.
-        let mut closest = -Fine::ratio(1 << 20, 1);
+        let gap_to = |side: &BlockSide| {
+            (other.center - side.start).dot(side.outward) - other.reach_along(side.outward)
+        };
         let mut own: Option<(Fine, &BlockSide)> = None;
         for side in &self.sides {
-            let gap =
-                (other.center - side.start).dot(side.outward) - other.reach_along(side.outward);
+            let gap = gap_to(side);
             if gap > near {
                 return;
             }
-            closest = closest.max(gap);
             // Only the open ones can hold it back.
             if side.is_open && own.is_none_or(|(most, _)| gap > most) {
                 own = Some((gap, side));
             }
         }
+        let own_side = own.map(|(_, side)| side);
+        // The largest gap along a side that cannot hold it, because something is there.
+        let covered = self.sides.iter().filter(|side| !side.is_open);
+        let covered = covered.filter(|side| own_side.is_none_or(|own| !own.goes_on_over(side)));
+        let mut covered = covered.map(gap_to).max();
         let mut theirs: Option<(Fine, Fine2, u32)> = None;
         let up = other.along.left();
         for (outward, half, across, key) in [
@@ -191,18 +196,20 @@ impl Block {
             if gap > near {
                 return;
             }
-            closest = closest.max(gap);
             let is_beside = (corner - other.center).dot(outward.left()).abs() > across;
-            if !is_beside
-                && theirs.is_none_or(|(most, ..)| gap > most)
-                && self.sticks_out(corner, -outward)
-            {
-                theirs = Some((gap, corner, key));
+            if !is_beside && self.sticks_out(corner, -outward) {
+                if theirs.is_none_or(|(most, ..)| gap > most) {
+                    theirs = Some((gap, corner, key));
+                }
+            } else if own_side.is_none_or(|own| !leads_out(-outward, own.outward, own.goes_on)) {
+                covered = covered.max(Some(gap));
             }
         }
         let most = own.map(|(gap, _)| gap).max(theirs.map(|(gap, ..)| gap));
-        let is_covered = most.is_none_or(|most| closest > most + CLEARLY_CLOSER);
-        if is_covered && closest > -self.deep {
+        let is_covered = |covered: Fine| {
+            covered > -self.deep && most.is_none_or(|most| covered > most + CLEARLY_CLOSER)
+        };
+        if covered.is_some_and(is_covered) {
             // It only touches where another tile covers this one, and that one holds it.
             return;
         }
@@ -223,6 +230,13 @@ impl Block {
 }
 
 impl BlockSide {
+    /// Whether the tile that covers another side goes on with this one. Then what is in both
+    /// tiles came in over this side, however little of it is in this tile.
+    fn goes_on_over(&self, covered: &BlockSide) -> bool {
+        let [before, after] = self.goes_on;
+        before && covered.end == self.start || after && covered.start == self.end
+    }
+
     /// Finds where the closest side of a box lies against this one.
     fn meet_box(&self, other: &Solid, near: Fine, found: &mut Vec<Meeting>) {
         let (ends, key) = other.facing(self.outward);

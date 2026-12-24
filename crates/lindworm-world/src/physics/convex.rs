@@ -8,11 +8,14 @@
 use alloc::vec::Vec;
 
 use super::fine::{Fine, Fine2};
-use super::solid::{CLEARLY_CLOSER, Meeting, Ruler, SEAM, Solid, is_over, unit};
+use super::solid::{CLEARLY_CLOSER, Meeting, Ruler, SEAM, Solid, is_over, leads_out, unit};
 
 /// How far a direction may be out of what a corner allows. Two sides that lie flat on
 /// each other never have exactly the same direction.
 const NEARLY: Fine = Fine::ratio(1, 1000);
+
+/// Further than anything can be inside of something else.
+const FAR_INSIDE: Fine = Fine::ratio(-1 << 30, 1);
 
 #[derive(Clone, Debug)]
 pub struct Convex {
@@ -48,6 +51,7 @@ pub struct Corner {
 struct Side<'a> {
     gap: Fine,
     start: &'a Corner,
+    end: &'a Corner,
 }
 
 /// What the sides of a form say about another one.
@@ -146,21 +150,34 @@ impl Convex {
         }
         let gap_of = |side: &Option<Side>| side.map(|side| side.gap);
         let Some(most) = gap_of(&own.open).max(gap_of(&others.open)) else { return };
+        let is_second = own.open.is_none_or(|own| most > own.gap + CLEARLY_CLOSER);
+        let (holding, held) = if is_second { (other, self) } else { (self, other) };
+        let Some(side) = (if is_second { others.open } else { own.open }) else { return };
         // The middle of a circle is only ever inside of one part.
         let is_point = self.is_circle() || other.is_circle();
-        let is_covered = largest > most + CLEARLY_CLOSER && largest > -self.deep.max(other.deep);
-        if is_covered && !is_point {
+        let covered = holding.largest_covered(held, &side);
+        let is_covered = covered > most + CLEARLY_CLOSER && covered > -self.deep.max(other.deep);
+        if is_covered && !is_point && !is_whole {
             // It only touches where another part covers this one, and that one holds it.
             return;
         }
-        match (own.open, others.open) {
-            (Some(own), Some(others)) if others.gap > own.gap + CLEARLY_CLOSER => {
-                other.meet_at_side(self, others.start, near, true, found);
-            }
-            (Some(own), _) => self.meet_at_side(other, own.start, near, false, found),
-            (None, Some(others)) => other.meet_at_side(self, others.start, near, true, found),
-            (None, None) => {}
-        }
+        holding.meet_at_side(held, side.start, near, is_second, found);
+    }
+
+    /// The largest gap along a side of one of the two that cannot hold anything, because
+    /// something is there. Leaves out those that lead out the same way as `side` of this one.
+    fn largest_covered(&self, other: &Convex, side: &Side) -> Fine {
+        let [before, after] = side.start.goes_on;
+        // What is in this tile and in the next one came in over the side that both have,
+        // however little of it is in this tile.
+        let is_apart = |start: &Corner, end: &Corner| {
+            !(before && end.key == side.start.key || after && start.key == side.end.key)
+        };
+        let own = self.blocked_sides(other).filter(|side| is_apart(side.start, side.end));
+        let others = other.blocked_sides(self).filter(|blocked| {
+            !leads_out(-blocked.start.outward, side.start.outward, side.start.goes_on)
+        });
+        own.chain(others).map(|side| side.gap).max().unwrap_or(FAR_INSIDE)
     }
 
     fn is_circle(&self) -> bool {
@@ -174,17 +191,29 @@ impl Convex {
     }
 
     fn sides_toward(&self, other: &Convex, is_whole: bool) -> Sides<'_> {
-        let mut sides = Sides { largest: -Fine::ratio(1 << 30, 1), open: None };
-        for (start, _) in self.sides() {
-            let gaps = other.corners.iter().map(|corner| (start.gap_to(corner.at), corner));
-            let Some((gap, corner)) = gaps.min_by_key(|(gap, _)| *gap) else { continue };
-            sides.largest = sides.largest.max(gap);
-            let can_touch = start.is_open && other.sticks_out(corner, -start.outward);
-            if (can_touch || is_whole) && sides.open.is_none_or(|side| gap > side.gap) {
-                sides.open = Some(Side { gap, start });
+        let mut sides = Sides { largest: FAR_INSIDE, open: None };
+        for (side, can_touch) in self.gaps_to(other) {
+            sides.largest = sides.largest.max(side.gap);
+            let is_largest = sides.open.is_none_or(|open| side.gap > open.gap);
+            if (can_touch || is_whole) && is_largest {
+                sides.open = Some(side);
             }
         }
         sides
+    }
+
+    /// Every side, and whether it can touch the corner of the other one that is closest.
+    fn gaps_to<'a>(&'a self, other: &Convex) -> impl Iterator<Item = (Side<'a>, bool)> {
+        self.sides().filter_map(|(start, end)| {
+            let gaps = other.corners.iter().map(|corner| (start.gap_to(corner.at), corner));
+            let (gap, corner) = gaps.min_by_key(|(gap, _)| *gap)?;
+            let can_touch = start.is_open && other.sticks_out(corner, -start.outward);
+            Some((Side { gap, start, end }, can_touch))
+        })
+    }
+
+    fn blocked_sides<'a>(&'a self, other: &Convex) -> impl Iterator<Item = Side<'a>> {
+        self.gaps_to(other).filter(|(_, can_touch)| !can_touch).map(|(side, _)| side)
     }
 
     /// Whether something can be pushed away from one of the corners in this direction.

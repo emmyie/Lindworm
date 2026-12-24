@@ -247,6 +247,16 @@ pub fn is_over(along: Fine, half: Fine, goes_on: [bool; 2]) -> bool {
     along > -before && along < half + half + after
 }
 
+/// Whether what goes this way out of a tile leaves it over the same side of the floor or
+/// wall, which points `outward`. It may also go along the side, and even a little inward,
+/// if another tile goes on with it there.
+pub fn leads_out(way: Fine2, outward: Fine2, goes_on: [bool; 2]) -> bool {
+    let [before, after] = goes_on;
+    let is_forward = way.dot(outward.left()) > Fine::ZERO;
+    let goes_on = if is_forward { after } else { before };
+    way.dot(outward) > if goes_on { -Fine::ratio(1, 2) } else { Fine::ZERO }
+}
+
 /// How far a side reaches over its end.
 fn further(goes_on: bool) -> Fine {
     if goes_on { SEAM } else { Fine::ZERO }

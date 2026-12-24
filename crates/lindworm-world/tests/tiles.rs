@@ -226,6 +226,35 @@ fn tiles_hold_things_like_colliders_do() {
     }
 }
 
+/// Something light under something heavy is pushed into the floor a little. It must not
+/// matter that its ends are in other tiles than the rest of it.
+#[test]
+fn a_floor_of_tiles_carries_as_much_as_one_large_box() {
+    for form in [Form::Box, Form::Capsule] {
+        // The ends of the bar are inside of tiles, and then exactly between two.
+        for x in [fx!(6.5), fx!(7)] {
+            let (mut world, map) = world(&["#".repeat(14).as_str()]);
+            world.tiles[map].friction = fx!(0.5);
+            let floor = world.objects.add("Floor");
+            world.place.set(floor, Place::at(vec2!(107, 0.5)));
+            world.collider.set(floor, Collider { size: vec2!(14, 1), ..Collider::default() });
+            let bars = [x, x + fx!(100)].map(|x| {
+                let bar = loose(&mut world, Vec2::new(x, fx!(1.15)), form, vec2!(2, 0.3));
+                let load = loose(&mut world, Vec2::new(x, fx!(4)), Form::Box, vec2!(1, 1));
+                world.body[bar].weight = fx!(0.1);
+                world.body[load].weight = fx!(20);
+                for id in [bar, load] {
+                    world.collider[id].friction = fx!(0.5);
+                }
+                bar
+            });
+            run(&mut world, 300);
+            let [on_tiles, on_box] = bars.map(|bar| world.place[bar].position.y);
+            assert!(on_tiles > on_box - fx!(0.005), "{form:?} at {x}: {on_tiles}, not {on_box}");
+        }
+    }
+}
+
 /// The contacts with one tile do not stand for those with another one, though the same
 /// sides meet there.
 #[test]
@@ -456,7 +485,7 @@ object 00000003 Box
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(600);
-    assert_eq!(end.hash(), 0x3d48_dc37_2299_efb0, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0x14b2_c3f7_661f_a2db, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }
