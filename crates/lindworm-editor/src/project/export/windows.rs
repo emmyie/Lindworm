@@ -22,11 +22,11 @@ pub fn prepare(
 ) -> Result<(), String> {
     let flags = if toolchain.host.ends_with("msvc") {
         // The last one spares players from installing Microsoft's runtime.
-        ["-Clink-arg=/SUBSYSTEM:WINDOWS", "-Clink-arg=/ENTRY:mainCRTStartup"]
-            .into_iter()
-            .chain(["-Ctarget-feature=+crt-static"])
-            .map(str::to_owned)
-            .collect()
+        vec![
+            "-Clink-arg=/SUBSYSTEM:WINDOWS".to_owned(),
+            "-Clink-arg=/ENTRY:mainCRTStartup".to_owned(),
+            "-Ctarget-feature=+crt-static".to_owned(),
+        ]
     } else if cfg!(windows) {
         vec!["-Clink-arg=-Wl,--subsystem,windows".to_owned()]
     } else {

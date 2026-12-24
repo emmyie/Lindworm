@@ -9,6 +9,11 @@ publish = false
 # The editor corrects this path when it opens the project.
 lindworm = { path = "../../crates/lindworm" }
 
+[features]
+# An export turns this on, for a window of its own. As it is named here, cargo also
+# writes the versions of all that this needs into Cargo.lock.
+exported = ["lindworm/window"]
+
 [profile.dev]
 # A changed run is repeated from its start, which must not take long.
 opt-level = 1

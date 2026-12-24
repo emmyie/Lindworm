@@ -64,8 +64,7 @@ impl Editor {
             must_quit: false,
         };
         if let Some(project) = project {
-            let root = std::path::absolute(project).map_err(|error| error.to_string())?;
-            editor.open(&root)?;
+            editor.open(project)?;
         }
         if let Some(problem) = problem {
             editor.complain(problem);

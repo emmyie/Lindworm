@@ -1,7 +1,8 @@
 use crate::names::ComponentNames;
 
 /// The list in `main.rs` that says what a game is made of. Only the lines that
-/// have to change are touched, so that everything else stays as it was written.
+/// have to change are touched, so that everything else stays as it was written,
+/// except that all lines end with `\n` afterwards.
 pub struct Listing {
     lines: Vec<String>,
 }

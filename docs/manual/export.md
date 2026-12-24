@@ -16,6 +16,8 @@ The game contains every scene in the folder `scenes`, and all pictures with thei
 
 Next to each game is a `Licenses.txt`. It names the libraries that are part of the game. Most of their licenses ask you to include it when you share the game.
 
+An export uses the versions of these libraries that the engine was tested with, and writes them into the `Cargo.lock` of your project. Libraries that you added yourself keep their versions. A project that was made before exports worked like this also gets the line `exported = ["lindworm/window"]` in its `Cargo.toml`.
+
 ## What it needs
 
 - You can export for Windows and the web from every system.

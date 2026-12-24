@@ -209,8 +209,12 @@ impl Folder {
     fn share_versions(&self) {
         let target = self.root.join("Cargo.lock");
         if !target.exists() {
-            // Without it, cargo looks for the newest versions itself.
-            let _ = fs::copy(engine_root().join("Cargo.lock"), target);
+            // A copy that stops halfway must not be taken for the file. Without it,
+            // cargo looks for the newest versions itself.
+            let unfinished = self.root.join("Cargo.lock.new");
+            if fs::copy(engine_root().join("Cargo.lock"), &unfinished).is_ok() {
+                let _ = fs::rename(unfinished, target);
+            }
         }
     }
 }

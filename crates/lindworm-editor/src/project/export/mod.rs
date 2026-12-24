@@ -2,6 +2,8 @@
 
 mod job;
 mod licenses;
+mod lock;
+mod manifest;
 mod toolchain;
 mod web;
 mod windows;
@@ -14,7 +16,7 @@ use std::{fs, io};
 use job::{Job, Message, Remote};
 use toolchain::Toolchain;
 
-use super::builder::read_output;
+use super::builder::{Problem, read_output};
 use super::folder::engine_root;
 use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, SCENES, files};
 use crate::pictures::picture_name;
@@ -176,13 +178,18 @@ pub fn licenses_of_editor() -> Result<String, String> {
     licenses::of_editor(&toolchain.host, &job)
 }
 
-/// Makes sure that the game can start without the editor.
+/// Makes sure that the game can start without the editor, and gives its manifest
+/// the feature that an export turns on.
 fn make_independent(folder: &Folder) -> Result<(), String> {
     let main = folder.read(MAIN_FILE).map_err(|error| format!("{MAIN_FILE}: {error}"))?;
-    if main.contains("lindworm::run!") {
-        Ok(())
-    } else {
-        Err(format!("{MAIN_FILE} has to start the game with {START}."))
+    if !main.contains("lindworm::run!") {
+        return Err(format!("{MAIN_FILE} has to start the game with {START}."));
+    }
+    let cannot = |error: io::Error| format!("Cargo.toml: {error}");
+    let cargo = folder.read("Cargo.toml").map_err(cannot)?;
+    match manifest::with_export_feature(&cargo) {
+        Some(new) => folder.write("Cargo.toml", &new).map_err(cannot),
+        None => Ok(()),
     }
 }
 
@@ -194,12 +201,26 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
         _ => &toolchain.host,
     };
     toolchain.add_target(target, platform.name(), job)?;
+    let program = compile(folder, platform, &toolchain, target, job)?;
+    job.say("Writing the files");
+    write_files(folder, platform, &program, target, job)
+}
 
+/// Builds the program that an export is made of.
+fn compile(
+    folder: &Folder,
+    platform: Platform,
+    toolchain: &Toolchain,
+    target: &str,
+    job: &Job,
+) -> Result<PathBuf, String> {
+    lock::use_tested_versions(folder.root(), &engine_root())
+        .map_err(|error| format!("Cargo.lock: {error}"))?;
     let mut cargo = programs::command("cargo");
     cargo
         .current_dir(folder.root())
         .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
-    cargo.args(["build", "--release", "--features", "lindworm/window", "--target", target]);
+    cargo.args(["build", "--release", "--features", "exported", "--target", target]);
     cargo.args(["--message-format=json", "--color=never"]);
     cargo.env("LINDWORM_FILES", file_stamp(&folder.files()));
     // Integer overflow in game rules is a bug, in exported games too.
@@ -209,20 +230,31 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
     let strip = if platform == Platform::Web { "none" } else { "symbols" };
     cargo.env("CARGO_PROFILE_RELEASE_STRIP", strip);
     if platform == Platform::Windows {
-        windows::prepare(&mut cargo, &toolchain, &folder.working_folder(), job)?;
+        windows::prepare(&mut cargo, toolchain, &folder.working_folder(), job)?;
     }
     let finished = read_output(&job.run(&mut cargo)?);
-    let Some(program) = finished.program else {
-        let error = finished.problems.iter().find(|problem| problem.is_error);
-        return Err(error.map_or("cargo made no program.".to_owned(), |error| {
-            let place = error.place.as_ref();
-            let place = place.map(|(file, line, _)| format!(" ({file}, line {line})"));
-            let details = error.details.join("\n");
-            format!("{}{}\n{details}", error.text, place.unwrap_or_default()).trim().to_owned()
-        }));
-    };
+    finished.program.ok_or_else(|| first_error(&finished.problems))
+}
 
-    job.say("Writing the files");
+/// Why the build failed, in the words of the compiler.
+fn first_error(problems: &[Problem]) -> String {
+    let Some(error) = problems.iter().find(|problem| problem.is_error) else {
+        return "cargo made no program.".to_owned();
+    };
+    let place = error.place.as_ref();
+    let place = place.map(|(file, line, _)| format!(" ({file}, line {line})"));
+    let details = error.details.join("\n");
+    format!("{}{}\n{details}", error.text, place.unwrap_or_default()).trim().to_owned()
+}
+
+/// Puts the game and its licenses into its folder in `exports`.
+fn write_files(
+    folder: &Folder,
+    platform: Platform,
+    program: &Path,
+    target: &str,
+    job: &Job,
+) -> Result<(), String> {
     let goal = goal(folder, platform);
     let exports = folder.path("exports");
     let place = goal.parent().unwrap_or(&exports);
@@ -233,10 +265,10 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
     let licenses = licenses::of_game(folder.root(), target, job)?;
     fs::write(place.join("Licenses.txt"), licenses).map_err(cannot_write)?;
     if platform == Platform::Web {
-        let page = web::page(&program, &names::title(&folder.package()))?;
+        let page = web::page(program, &names::title(&folder.package()))?;
         replace(&goal, |new| fs::write(new, &page)).map_err(cannot_write)
     } else {
-        replace(&goal, |new| fs::copy(&program, new).map(drop)).map_err(cannot_write)
+        replace(&goal, |new| fs::copy(program, new).map(drop)).map_err(cannot_write)
     }
 }
 
