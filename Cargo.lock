@@ -679,6 +679,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lindworm-derive"
+version = "0.1.0-beta.1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "lindworm-draw"
 version = "0.1.0-beta.1"
 dependencies = [
@@ -696,6 +705,15 @@ dependencies = [
 [[package]]
 name = "lindworm-sim"
 version = "0.1.0-beta.1"
+
+[[package]]
+name = "lindworm-world"
+version = "0.1.0-beta.1"
+dependencies = [
+ "lindworm-derive",
+ "lindworm-run",
+ "lindworm-sim",
+]
 
 [[package]]
 name = "linux-raw-sys"

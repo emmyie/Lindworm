@@ -1,0 +1,393 @@
+use alloc::borrow::ToOwned;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use lindworm_sim::{Fx, Game, Table, Tick, Vec2};
+
+use crate::picture::view;
+use crate::{
+    AnyTable, Camera, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene, Shape, Text,
+};
+
+pub const TICKS_PER_SECOND: u32 = 60;
+
+/// How many seconds a tick takes. Multiply speeds with it.
+pub const STEP: Fx = Fx::ratio(1, 60);
+
+/// The part of a world that every game has.
+pub struct Blocks<'a> {
+    pub objects: &'a Objects,
+    pub place: &'a Table<Place>,
+    pub shape: &'a Table<Shape>,
+    pub text: &'a Table<Text>,
+    pub camera: &'a Table<Camera>,
+    pub keys: &'a Keys,
+    pub log: &'a Log,
+}
+
+/// A world made with [`project!`](crate::project).
+pub trait Project: Game<Input = Pad, Start = Scene> {
+    fn blocks(&self) -> Blocks<'_>;
+
+    fn moving(&mut self) -> Moving<'_>;
+
+    /// Every table with its name, in the order they are shown in.
+    fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
+
+    fn tables_mut(&mut self) -> (&mut Objects, Vec<(&'static str, &mut dyn AnyTable)>);
+
+    /// Where the mouse points to in the world.
+    fn mouse(&self) -> Vec2 {
+        let blocks = self.blocks();
+        let (center, camera) = view(&blocks);
+        center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+    }
+
+    fn picture(&self) -> Picture {
+        Picture::new(&self.blocks())
+    }
+}
+
+/// The scene that a world came from, to start it again.
+#[derive(Clone, Default)]
+pub struct Beginning {
+    scene: Arc<Scene>,
+    is_wanted: bool,
+}
+
+impl Beginning {
+    pub fn new(scene: &Scene) -> Beginning {
+        Beginning { scene: Arc::new(scene.clone()), is_wanted: false }
+    }
+
+    pub fn ask(&mut self) {
+        self.is_wanted = true;
+    }
+
+    /// The scene, if the rules asked for it during this tick.
+    pub fn wanted(&self) -> Option<Arc<Scene>> {
+        self.is_wanted.then(|| self.scene.clone())
+    }
+}
+
+/// Something in a scene that the game cannot use. It is left out.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Issue {
+    pub object: u32,
+    pub component: String,
+    /// Empty if the whole component is unknown.
+    pub field: String,
+    pub problem: String,
+}
+
+/// Fills an empty world. Everything that fits is used.
+pub fn load(world: &mut impl Project, scene: &Scene) -> Vec<Issue> {
+    let (objects, mut tables) = world.tables_mut();
+    let mut ids = Vec::new();
+    for object in &scene.objects {
+        let id = objects.add(&object.name);
+        if let Some(added) = objects.get_mut(id) {
+            added.scene_id = Some(object.id);
+        }
+        ids.push(id);
+    }
+    // Every object must exist before one can refer to another.
+    for (object, id) in scene.objects.iter().zip(&ids) {
+        let parent = object.parent.and_then(|parent| objects.from_scene(parent));
+        if let Some(added) = objects.get_mut(*id) {
+            added.parent = parent;
+        }
+    }
+    let mut issues = Vec::new();
+    for (object, id) in scene.objects.iter().zip(ids) {
+        for part in &object.parts {
+            let mut report = |field: &str, problem: String| {
+                let component = part.component.clone();
+                issues.push(Issue {
+                    object: object.id,
+                    component,
+                    field: field.to_owned(),
+                    problem,
+                });
+            };
+            let table = tables.iter_mut().find(|(name, _)| *name == part.component);
+            let Some((_, table)) = table else {
+                report("", "the game has no such component".to_owned());
+                continue;
+            };
+            table.add(id);
+            for (field, text) in &part.fields {
+                if let Err(problem) = table.write(id, field, text, objects) {
+                    report(field, problem);
+                }
+            }
+        }
+    }
+    issues
+}
+
+pub fn begin_tick(keys: &mut Keys, log: &mut Log, tick: &Tick<Pad>) {
+    log.lines.clear();
+    if let [pad] = tick.inputs {
+        keys.update(*pad);
+    }
+}
+
+/// The objects of the scene have the same IDs in every round, and those that
+/// rules add never get an old one.
+pub fn restart(new: &mut Objects, old: &Objects) {
+    new.continue_after(old);
+}
+
+/// Removed objects must not reach the next system.
+pub fn end_system(world: &mut impl Project) {
+    let (objects, tables) = world.tables_mut();
+    if objects.clean_up() {
+        drop_leftovers(objects, tables);
+    }
+}
+
+/// Catches values that were set for objects that were already gone.
+pub fn end_tick(world: &mut impl Project) {
+    let (objects, tables) = world.tables_mut();
+    drop_leftovers(objects, tables);
+}
+
+fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
+    for (_, table) in tables {
+        table.clean_up(objects);
+    }
+}
+
+/// Makes a `World` from the components and systems of a game.
+///
+/// `World` is a plain struct with one public table per component. Next to the
+/// components of the game it has `place`, `shape`, `text`, `body`, `collider`,
+/// `hinge` and `camera`, and these fields:
+///
+/// - `tick`: the number of this tick, from 1. The editor shows the same number.
+/// - `objects`: all objects with their names. Add and remove them here.
+/// - `keys`: what the player presses.
+/// - `random`: random numbers that are the same when a run is repeated.
+/// - `touches`: what touched during the last [`physics`](crate::physics).
+/// - `log`: write a line to the editor.
+///
+/// `world.restart()` starts the scene again, for example after the player lost.
+///
+/// Systems run one after the other, in the order of the list, 60 times per
+/// second. The name of the game is the name of its package.
+///
+/// ```
+/// use lindworm_world::{Component, Fx, Project, STEP, vec2};
+/// # extern crate lindworm_world as lindworm;
+///
+/// /// Flies upward.
+/// #[derive(Component)]
+/// pub struct Balloon {
+///     /// Units per second.
+///     #[default(6)]
+///     #[range(0..=12)]
+///     pub speed: Fx,
+/// }
+///
+/// fn rise(world: &mut World) {
+///     for (id, balloon) in world.balloon.iter() {
+///         world.place[id].position += vec2!(0, 1) * balloon.speed * STEP;
+///     }
+/// }
+///
+/// lindworm::project! {
+///     components {
+///         balloon: Balloon,
+///     }
+///     systems {
+///         rise,
+///         lindworm::physics,
+///     }
+/// }
+/// # fn main() {}
+/// ```
+#[macro_export]
+macro_rules! project {
+    (
+        components { $($table:ident: $component:ty),* $(,)? }
+        systems { $($system:path),* $(,)? }
+    ) => {
+        $crate::__world! {
+            place: $crate::Place,
+            shape: $crate::Shape,
+            text: $crate::Text,
+            body: $crate::Body,
+            collider: $crate::Collider,
+            hinge: $crate::Hinge,
+            camera: $crate::Camera,
+            $($table: $component,)*
+            ;
+            $($system),*
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __world {
+    ($($table:ident: $component:ty,)* ; $($system:path),*) => {
+        /// The state of the game: every object, one table for each component,
+        /// and what the player does.
+        #[derive(Clone)]
+        pub struct World {
+            pub tick: u32,
+            pub objects: $crate::Objects,
+            pub keys: $crate::Keys,
+            pub random: $crate::Rng,
+            pub touches: $crate::Touches,
+            pub log: $crate::Log,
+            $(pub $table: $crate::Table<$component>,)*
+            #[doc(hidden)]
+            pub __beginning: $crate::__private::Beginning,
+        }
+
+        impl $crate::StateHash for World {
+            fn hash_into(&self, hasher: &mut $crate::StateHasher) {
+                let World {
+                    tick, objects, keys, random, touches, log, $($table,)*
+                    // It is the same after every tick of a run.
+                    __beginning: _,
+                } = self;
+                $crate::StateHash::hash_into(tick, hasher);
+                $crate::StateHash::hash_into(objects, hasher);
+                $crate::StateHash::hash_into(keys, hasher);
+                $crate::StateHash::hash_into(random, hasher);
+                $crate::StateHash::hash_into(touches, hasher);
+                $crate::StateHash::hash_into(log, hasher);
+                $($crate::StateHash::hash_into($table, hasher);)*
+            }
+        }
+
+        impl World {
+            /// A world without objects.
+            pub fn empty(seed: u64) -> World {
+                World {
+                    tick: 0,
+                    objects: $crate::Objects::new(),
+                    keys: ::core::default::Default::default(),
+                    random: $crate::Rng::new(seed, 0),
+                    touches: ::core::default::Default::default(),
+                    log: ::core::default::Default::default(),
+                    $($table: $crate::Table::new(),)*
+                    __beginning: ::core::default::Default::default(),
+                }
+            }
+
+            /// A world that starts from a scene, and what the game could not use
+            /// of it.
+            pub fn load(
+                seed: u64,
+                scene: &$crate::Scene,
+            ) -> (World, $crate::__private::Vec<$crate::Issue>) {
+                let mut world = World::empty(seed);
+                world.__beginning = $crate::__private::Beginning::new(scene);
+                let issues = $crate::__private::load(&mut world, scene);
+                (world, issues)
+            }
+
+            /// Starts the scene again, once all systems of this tick are done.
+            /// Ticks and random numbers go on from here, so that the next
+            /// round is not the same.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn restart(&mut self) {
+                self.__beginning.ask();
+            }
+        }
+
+        impl $crate::Game for World {
+            type Input = $crate::Pad;
+            type Start = $crate::Scene;
+
+            const NAME: &'static str = env!("CARGO_PKG_NAME");
+            const PLAYERS: u32 = 1;
+            const SYSTEMS: &'static [$crate::System<World>] = &[
+                $crate::System {
+                    name: "begin the tick",
+                    run: |world, tick| {
+                        world.tick = tick.number + 1;
+                        $crate::__private::begin_tick(&mut world.keys, &mut world.log, tick);
+                    },
+                },
+                $($crate::System {
+                    name: stringify!($system),
+                    run: |world, _| {
+                        $system(world);
+                        $crate::__private::end_system(world);
+                    },
+                },)*
+                $crate::System {
+                    name: "end the tick",
+                    run: |world, _| {
+                        $crate::__private::end_tick(world);
+                        let Some(scene) = world.__beginning.wanted() else { return };
+                        let (mut start, _) = World::load(0, &scene);
+                        $crate::__private::restart(&mut start.objects, &world.objects);
+                        *world = World {
+                            tick: world.tick,
+                            keys: world.keys.clone(),
+                            random: world.random.clone(),
+                            log: world.log.clone(),
+                            ..start
+                        };
+                    },
+                },
+            ];
+
+            fn new(seed: u64, scene: &$crate::Scene) -> World {
+                World::load(seed, scene).0
+            }
+        }
+
+        impl $crate::Project for World {
+            fn blocks(&self) -> $crate::Blocks<'_> {
+                $crate::Blocks {
+                    objects: &self.objects,
+                    place: &self.place,
+                    shape: &self.shape,
+                    text: &self.text,
+                    camera: &self.camera,
+                    keys: &self.keys,
+                    log: &self.log,
+                }
+            }
+
+            fn moving(&mut self) -> $crate::Moving<'_> {
+                $crate::Moving {
+                    objects: &self.objects,
+                    place: &mut self.place,
+                    body: &mut self.body,
+                    collider: &self.collider,
+                    hinge: &self.hinge,
+                    touches: &mut self.touches,
+                }
+            }
+
+            fn tables(
+                &self,
+            ) -> $crate::__private::Vec<(&'static str, &dyn $crate::AnyTable)> {
+                $crate::__private::Vec::from([
+                    $((stringify!($table), &self.$table as &dyn $crate::AnyTable)),*
+                ])
+            }
+
+            fn tables_mut(
+                &mut self,
+            ) -> (
+                &mut $crate::Objects,
+                $crate::__private::Vec<(&'static str, &mut dyn $crate::AnyTable)>,
+            ) {
+                let tables = $crate::__private::Vec::from([
+                    $((stringify!($table), &mut self.$table as &mut dyn $crate::AnyTable)),*
+                ]);
+                (&mut self.objects, tables)
+            }
+        }
+    };
+}

@@ -1,0 +1,85 @@
+use alloc::string::String;
+
+use lindworm_sim::{EntityId, StateHash, Table};
+
+use crate::{Field, Objects};
+
+/// Values that can be given to an object. Derive it with
+/// `#[derive(Component)]`.
+///
+/// Tools read and write the fields by name, as text.
+pub trait Component: Clone + Default + StateHash + 'static {
+    /// The comment on the struct.
+    const DOC: &'static str;
+    const FIELDS: &'static [Field];
+
+    fn read(&self, field: &str, objects: &Objects) -> Option<String>;
+
+    /// # Errors
+    ///
+    /// If there is no such field, or if the text does not fit it.
+    fn write(&mut self, field: &str, text: &str, objects: &Objects) -> Result<(), String>;
+}
+
+/// The [`Table`] of any component, for code that treats all of them alike.
+pub trait AnyTable {
+    fn doc(&self) -> &'static str;
+    fn fields(&self) -> &'static [Field];
+    fn has(&self, id: EntityId) -> bool;
+    /// Gives the object a component with default values, if it has none yet.
+    fn add(&mut self, id: EntityId);
+    fn read(&self, id: EntityId, field: &str, objects: &Objects) -> Option<String>;
+
+    /// # Errors
+    ///
+    /// If the object has no such component, or as for [`Component::write`].
+    fn write(
+        &mut self,
+        id: EntityId,
+        field: &str,
+        text: &str,
+        objects: &Objects,
+    ) -> Result<(), String>;
+
+    /// Drops the values of objects that are gone.
+    fn clean_up(&mut self, objects: &Objects);
+}
+
+impl<T: Component> AnyTable for Table<T> {
+    fn doc(&self) -> &'static str {
+        T::DOC
+    }
+
+    fn fields(&self) -> &'static [Field] {
+        T::FIELDS
+    }
+
+    fn has(&self, id: EntityId) -> bool {
+        Table::has(self, id)
+    }
+
+    fn add(&mut self, id: EntityId) {
+        if !Table::has(self, id) {
+            self.set(id, T::default());
+        }
+    }
+
+    fn read(&self, id: EntityId, field: &str, objects: &Objects) -> Option<String> {
+        self.get(id)?.read(field, objects)
+    }
+
+    fn write(
+        &mut self,
+        id: EntityId,
+        field: &str,
+        text: &str,
+        objects: &Objects,
+    ) -> Result<(), String> {
+        let component = self.get_mut(id).ok_or("the object does not have this component")?;
+        component.write(field, text, objects)
+    }
+
+    fn clean_up(&mut self, objects: &Objects) {
+        self.retain(|id| objects.get(id).is_some());
+    }
+}

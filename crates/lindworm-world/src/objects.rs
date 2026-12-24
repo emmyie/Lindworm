@@ -1,0 +1,123 @@
+use alloc::borrow::ToOwned;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use lindworm_sim::{EntityId, Pool, Table, hash_fields};
+
+use crate::Place;
+
+/// Something in the world. What it is and does is up to its components.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Object {
+    pub name: String,
+    /// The object that this one is inside of, and moves along with.
+    pub parent: Option<EntityId>,
+    /// Which object of the scene it comes from. Objects that rules add have none.
+    pub scene_id: Option<u32>,
+}
+hash_fields!(Object { name, parent, scene_id });
+
+/// Every object, without its components.
+#[derive(Clone, Default)]
+pub struct Objects {
+    pool: Pool<Object>,
+    removed: Vec<EntityId>,
+}
+hash_fields!(Objects { pool, removed });
+
+impl Objects {
+    pub fn new() -> Objects {
+        Objects::default()
+    }
+
+    /// Adds an object. Give it components by setting them in their tables.
+    pub fn add(&mut self, name: &str) -> EntityId {
+        self.pool.add(Object { name: name.to_owned(), parent: None, scene_id: None })
+    }
+
+    /// Removes an object and everything inside of it, once the current system is
+    /// done. It is fine to remove an object twice.
+    pub fn remove(&mut self, id: EntityId) {
+        self.removed.push(id);
+    }
+
+    pub fn get(&self, id: EntityId) -> Option<&Object> {
+        self.pool.get(id)
+    }
+
+    pub fn get_mut(&mut self, id: EntityId) -> Option<&mut Object> {
+        self.pool.get_mut(id)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (EntityId, &Object)> {
+        self.pool.iter()
+    }
+
+    /// The name, or nothing if the object is gone.
+    pub fn name(&self, id: EntityId) -> &str {
+        self.get(id).map_or("", |object| object.name.as_str())
+    }
+
+    /// The first object with this name.
+    pub fn find(&self, name: &str) -> Option<EntityId> {
+        self.iter().find(|(_, object)| object.name == name).map(|(id, _)| id)
+    }
+
+    /// The object with this id in the scene.
+    pub fn from_scene(&self, scene_id: u32) -> Option<EntityId> {
+        self.iter().find(|(_, object)| object.scene_id == Some(scene_id)).map(|(id, _)| id)
+    }
+
+    /// The objects around this one, from the closest to the outermost.
+    pub fn parents(&self, id: EntityId) -> impl Iterator<Item = EntityId> {
+        let parent = |id: EntityId| self.get(id)?.parent;
+        let first = parent(id);
+        // Rules could put an object inside itself, which must not go on forever.
+        let limit = if first.is_some() { self.iter().count() } else { 0 };
+        core::iter::successors(first, move |id| parent(*id)).take(limit)
+    }
+
+    /// Where an object is in the world, including every object it is inside of.
+    pub fn place(&self, places: &Table<Place>, id: EntityId) -> Place {
+        let own = places.get(id).cloned().unwrap_or_default();
+        self.parents(id).filter_map(|id| places.get(id)).fold(own, |inner, outer| outer.of(&inner))
+    }
+
+    /// Objects that rules add from now on never get an ID from `old`.
+    pub(crate) fn continue_after(&mut self, old: &Objects) {
+        self.pool.continue_after(&old.pool);
+    }
+
+    /// Carries out the removals. Returns whether anything is gone.
+    pub(crate) fn clean_up(&mut self) -> bool {
+        let mut removed = core::mem::take(&mut self.removed);
+        let mut any = false;
+        while let Some(id) = removed.pop() {
+            if self.pool.remove(id).is_some() {
+                any = true;
+                let inside = self.iter().filter(|(_, object)| object.parent == Some(id));
+                removed.extend(inside.map(|(id, _)| id));
+            }
+        }
+        any
+    }
+}
+
+/// Lines that rules wrote during the current tick, for the person who makes the
+/// game.
+#[derive(Clone, Default)]
+pub struct Log {
+    pub(crate) lines: Vec<String>,
+}
+hash_fields!(Log { lines });
+
+impl Log {
+    /// The editor shows the line together with the tick.
+    pub fn write(&mut self, line: impl Into<String>) {
+        self.lines.push(line.into());
+    }
+
+    pub fn lines(&self) -> &[String] {
+        &self.lines
+    }
+}

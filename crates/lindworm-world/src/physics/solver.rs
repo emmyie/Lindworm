@@ -1,0 +1,429 @@
+//! Finds the pushes that keep solid things apart and hinges together.
+//!
+//! Every tick is split into small steps. In each of them, all pushes are worked
+//! out one after the other, starting from those of the step before. The pushes
+//! are a little soft, which keeps piles calm. This is the "soft step" method
+//! from <https://box2d.org/posts/2024/02/solver2d/>.
+
+use alloc::vec::Vec;
+
+use lindworm_sim::{EntityId, hash_fields};
+
+use super::fine::{Fine, Fine2};
+use super::list::List;
+use super::solid::{Meeting, Solid};
+
+/// Small steps per tick.
+const STEPS: u32 = 4;
+const STEPS_PER_SECOND: Fine = Fine::ratio(60 * STEPS as i64, 1);
+const STEP: Fine = Fine::ONE.over(STEPS_PER_SECOND);
+
+/// How often all pushes are gone through in each step.
+const ROUNDS: u32 = 2;
+
+/// Solid things that are this close count as touching.
+const TOUCHING: Fine = Fine::ratio(1, 200);
+
+/// Things that are further apart than they can move in a step, and than this,
+/// are not looked at.
+const NEAR: Fine = Fine::ratio(1, 50);
+
+/// The fastest way out of something, in units per second.
+const FASTEST_WAY_OUT: Fine = Fine::ratio(4, 1);
+
+/// Slower hits do not bounce, so that things come to rest.
+const SLOWEST_BOUNCE: Fine = Fine::ratio(1, 2);
+
+const FASTEST: Fine = Fine::ratio(2000, 1);
+
+/// How strongly pushes correct something that is out of place.
+struct Softness {
+    /// The part of a distance that is made up for in a second.
+    rate: Fine,
+    /// The parts of the needed and the present push that are used.
+    share: Fine,
+    leak: Fine,
+}
+
+impl Softness {
+    /// Acts like a spring with this many swings per second. `calm` is how
+    /// strongly it is held back, where 1 is just enough to not swing over.
+    const fn new(swings: i64, calm: i64) -> Softness {
+        let speed = Fine::TURN.times(Fine::ratio(swings, 1));
+        let step = STEP.times(speed);
+        let a = Fine::ratio(2 * calm, 1).plus(step);
+        let b = step.times(a);
+        let leak = Fine::ONE.over(Fine::ONE.plus(b));
+        Softness { rate: speed.over(a), share: b.times(leak), leak }
+    }
+}
+
+const CONTACT: Softness = Softness::new(60, 10);
+const PIN: Softness = Softness::new(60, 2);
+
+/// Something with a body. The first one in a list stands for everything that has
+/// none, and never moves.
+#[derive(Clone, Default)]
+pub struct Mover {
+    /// The middle, which it turns around.
+    pub position: Fine2,
+    /// Its angle, where 2^32 is a full turn.
+    pub turn: u32,
+    pub velocity: Fine2,
+    /// Radians per second.
+    pub spin: Fine,
+    /// How easily it is pushed and turned. Zero, if not at all.
+    pub lightness: Fine,
+    pub turn_lightness: Fine,
+    pub gravity: Fine,
+    pub drag: Fine,
+    pub bounce: Fine,
+    /// Where its right side points.
+    pub along: Fine2,
+}
+
+/// A collider that belongs to a mover.
+pub struct Part {
+    pub object: EntityId,
+    pub mover: u32,
+    /// Seen from the middle of the mover.
+    pub offset: Fine2,
+    /// How far it reaches out from there.
+    pub reach: Fine,
+    pub turn: u32,
+    pub half: Fine2,
+    pub is_round: bool,
+    pub is_solid: bool,
+    /// The root of its friction. Two of them make the friction of a contact.
+    pub grip: Fine,
+}
+
+/// Two parts that could meet during the tick.
+pub struct Pair {
+    pub parts: [u32; 2],
+    /// Whether they stop each other. If not, touches are only noticed.
+    pub is_solid: bool,
+    /// Set once they touched: from the second toward the first.
+    pub touch: Option<Fine2>,
+}
+
+/// Keeps a point of one mover at a point of another.
+pub struct Pin {
+    pub movers: [u32; 2],
+    /// Seen from the middle of each mover.
+    pub points: [Fine2; 2],
+    /// The difference of their angles that the spring turns back to.
+    pub rest: u32,
+    /// Swings per second.
+    pub spring: Fine,
+    /// The push that kept it in place in the last step.
+    pub push: Fine2,
+}
+
+/// The push in a contact, which is a good first guess for the next tick.
+#[derive(Clone)]
+pub struct Grip {
+    objects: [EntityId; 2],
+    key: u8,
+    push: Fine,
+    rub: Fine,
+}
+hash_fields!(Grip { objects, key, push, rub });
+
+struct Contact {
+    pair: u32,
+    key: u8,
+    movers: [u32; 2],
+    /// From the middle of each mover to the contact.
+    arms: [Fine2; 2],
+    away: Fine2,
+    gap: Fine,
+    friction: Fine,
+    bounce: Fine,
+    /// How fast they moved apart before the contact pushed.
+    speed_before: Fine,
+    /// How much push a change of speed takes, straight and sideways.
+    weights: [Fine; 2],
+    push: Fine,
+    rub: Fine,
+}
+
+pub struct Solver {
+    pub movers: List<Mover>,
+    pub parts: List<Part>,
+    pub pairs: List<Pair>,
+    pub pins: Vec<Pin>,
+}
+
+impl Mover {
+    pub fn point(&self, inner: Fine2) -> Fine2 {
+        self.position + inner.turned(self.along)
+    }
+
+    /// The reverse of [`Mover::point`].
+    pub fn inner(&self, point: Fine2) -> Fine2 {
+        (point - self.position).turned_back(self.along)
+    }
+
+    /// How far it can get in one step, for a part that reaches this far out.
+    pub fn haste(&self, reach: Fine) -> Fine {
+        (self.velocity.x.abs() + self.velocity.y.abs() + self.spin.abs() * reach) * STEP
+    }
+
+    fn speed_at(&self, arm: Fine2) -> Fine2 {
+        self.velocity + arm.left() * self.spin
+    }
+
+    fn nudge(&mut self, arm: Fine2, push: Fine2) {
+        self.velocity += push * self.lightness;
+        self.spin += arm.cross(push) * self.turn_lightness;
+    }
+
+    /// How much its speed along `way` changes, for each unit of push.
+    fn give(&self, arm: Fine2, way: Fine2) -> Fine {
+        let turn = arm.cross(way);
+        self.lightness + turn * turn * self.turn_lightness
+    }
+
+    fn speed_up(&mut self) {
+        self.velocity.y -= self.gravity * STEP;
+        let kept = (Fine::ONE - self.drag * STEP).max(Fine::ZERO);
+        let limit = |speed: Fine| (speed * kept).clamp(-FASTEST, FASTEST);
+        self.velocity = Fine2::new(limit(self.velocity.x), limit(self.velocity.y));
+        self.spin = limit(self.spin);
+    }
+
+    fn advance(&mut self) {
+        self.position += self.velocity * STEP;
+        self.turn = self.turn.wrapping_add((self.spin * STEP).to_turn());
+        self.along = Fine2::from_turn(self.turn);
+    }
+}
+
+impl Part {
+    pub fn solid(&self, movers: &List<Mover>) -> Solid {
+        let mover = &movers[self.mover];
+        let (half, is_round) = (self.half, self.is_round);
+        let along = Fine2::from_turn(mover.turn.wrapping_add(self.turn));
+        Solid { center: mover.point(self.offset), along, half, is_round }
+    }
+}
+
+/// How fast the first of two movers leaves the second at a point.
+fn speed_between(movers: &List<Mover>, [a, b]: [u32; 2], arms: [Fine2; 2]) -> Fine2 {
+    movers[a].speed_at(arms[0]) - movers[b].speed_at(arms[1])
+}
+
+fn push_apart(movers: &mut List<Mover>, [a, b]: [u32; 2], arms: [Fine2; 2], push: Fine2) {
+    movers[a].nudge(arms[0], push);
+    movers[b].nudge(arms[1], -push);
+}
+
+impl Solver {
+    /// Moves everything by one tick. `grips` are those of the tick before, and
+    /// this returns the ones for the next.
+    pub fn run(&mut self, grips: &[Grip]) -> Vec<Grip> {
+        let mut grips = grips.to_vec();
+        for _ in 0..STEPS {
+            for mover in self.movers.iter_mut() {
+                mover.speed_up();
+            }
+            for pin in &self.pins {
+                pin.swing_back(&mut self.movers);
+            }
+            let mut contacts = self.find_contacts(&grips);
+            let Solver { movers, pairs, pins, .. } = self;
+
+            for contact in &contacts {
+                let push = contact.away * contact.push + contact.away.left() * contact.rub;
+                push_apart(movers, contact.movers, contact.arms, push);
+            }
+            for pin in pins.iter() {
+                push_apart(movers, pin.movers, pin.arms(movers), pin.push);
+            }
+            for _ in 0..ROUNDS {
+                pins.iter_mut().for_each(|pin| pin.push(movers, true));
+                contacts.iter_mut().for_each(|contact| contact.push(movers, true));
+            }
+
+            for contact in &mut contacts {
+                contact.gap += contact.speed(movers) * STEP;
+            }
+            movers.iter_mut().for_each(Mover::advance);
+
+            // Getting back into place must not leave any speed behind.
+            pins.iter_mut().for_each(|pin| pin.push(movers, false));
+            contacts.iter_mut().for_each(|contact| contact.push(movers, false));
+            contacts.iter_mut().for_each(|contact| contact.bounce(movers));
+
+            grips.clear();
+            for contact in &contacts {
+                let pair = &mut pairs[contact.pair];
+                if contact.push > Fine::ZERO || contact.gap <= TOUCHING {
+                    pair.touch.get_or_insert(contact.away);
+                }
+                let objects = pair.parts.map(|part| self.parts[part].object);
+                let Contact { key, push, rub, .. } = *contact;
+                grips.push(Grip { objects, key, push, rub });
+            }
+        }
+        grips
+    }
+
+    /// Finds out where solid parts meet, and notices the other touches.
+    fn find_contacts(&mut self, grips: &[Grip]) -> Vec<Contact> {
+        let Solver { movers, parts, pairs, .. } = self;
+        let mut solids = List::new();
+        for part in parts.iter() {
+            solids.push(part.solid(movers));
+        }
+        let mut contacts = Vec::new();
+        let mut meetings = Vec::new();
+        for (index, pair) in (0..).zip(pairs.iter_mut()) {
+            let [a, b] = pair.parts;
+            let near = if pair.is_solid {
+                let haste = |part: &Part| movers[part.mover].haste(part.reach);
+                NEAR + haste(&parts[a]) + haste(&parts[b])
+            } else {
+                Fine::ZERO
+            };
+            meetings.clear();
+            solids[a].meet(&solids[b], near, &mut meetings);
+            if !pair.is_solid {
+                if let Some(meeting) = meetings.iter().find(|meeting| meeting.gap < Fine::ZERO) {
+                    pair.touch.get_or_insert(meeting.away);
+                }
+                continue;
+            }
+            let ends = [&parts[a], &parts[b]];
+            for meeting in &meetings {
+                contacts.push(Contact::new(index, ends, meeting, movers, grips));
+            }
+        }
+        contacts
+    }
+}
+
+impl Contact {
+    fn new(
+        pair: u32,
+        parts: [&Part; 2],
+        meeting: &Meeting,
+        movers: &List<Mover>,
+        grips: &[Grip],
+    ) -> Contact {
+        let indices = parts.map(|part| part.mover);
+        let [a, b] = indices.map(|mover| &movers[mover]);
+        let Meeting { point, away, gap, key } = *meeting;
+        let arms = [point - a.position, point - b.position];
+        let weight = |way| Fine::ONE.over(a.give(arms[0], way) + b.give(arms[1], way));
+        // The keys are in the same order as the pairs, except within a pair.
+        let objects = parts.map(|part| part.object);
+        let start = grips.partition_point(|grip| grip.objects < objects);
+        let same_pair = grips.iter().skip(start).take_while(|grip| grip.objects == objects);
+        let before = same_pair.into_iter().find(|grip| grip.key == key);
+        Contact {
+            pair,
+            key,
+            movers: indices,
+            arms,
+            away,
+            gap,
+            friction: parts[0].grip * parts[1].grip,
+            bounce: a.bounce.max(b.bounce),
+            speed_before: speed_between(movers, indices, arms).dot(away),
+            weights: [weight(away), weight(away.left())],
+            push: before.map_or(Fine::ZERO, |grip| grip.push),
+            rub: before.map_or(Fine::ZERO, |grip| grip.rub),
+        }
+    }
+
+    /// How fast the two move apart here.
+    fn speed(&self, movers: &List<Mover>) -> Fine {
+        speed_between(movers, self.movers, self.arms).dot(self.away)
+    }
+
+    fn push(&mut self, movers: &mut List<Mover>, moves_out: bool) {
+        let (wanted, share, leak) = if self.gap > Fine::ZERO {
+            // They may come as close as they like, but not closer.
+            (-self.gap * STEPS_PER_SECOND, Fine::ONE, Fine::ZERO)
+        } else if moves_out {
+            ((-self.gap * CONTACT.rate).min(FASTEST_WAY_OUT), CONTACT.share, CONTACT.leak)
+        } else {
+            (Fine::ZERO, Fine::ONE, Fine::ZERO)
+        };
+        let missing = (wanted - self.speed(movers)) * self.weights[0];
+        let push = (self.push + missing * share - self.push * leak).max(Fine::ZERO);
+        let change = push - self.push;
+        self.push = push;
+        push_apart(movers, self.movers, self.arms, self.away * change);
+
+        let sideways = self.away.left();
+        let slip = speed_between(movers, self.movers, self.arms).dot(sideways);
+        let limit = self.friction * self.push;
+        let rub = (self.rub - slip * self.weights[1]).clamp(-limit, limit);
+        let change = rub - self.rub;
+        self.rub = rub;
+        push_apart(movers, self.movers, self.arms, sideways * change);
+    }
+
+    fn bounce(&mut self, movers: &mut List<Mover>) {
+        if self.push == Fine::ZERO || self.speed_before > -SLOWEST_BOUNCE {
+            return;
+        }
+        let missing = -self.speed_before * self.bounce - self.speed(movers);
+        let change = (missing * self.weights[0]).max(Fine::ZERO);
+        self.push += change;
+        push_apart(movers, self.movers, self.arms, self.away * change);
+    }
+}
+
+impl Pin {
+    fn arms(&self, movers: &List<Mover>) -> [Fine2; 2] {
+        let arm = |end: (u32, Fine2)| end.1.turned(movers[end.0].along);
+        [arm((self.movers[0], self.points[0])), arm((self.movers[1], self.points[1]))]
+    }
+
+    fn swing_back(&self, movers: &mut List<Mover>) {
+        let [a, b] = self.movers;
+        let give = movers[a].turn_lightness + movers[b].turn_lightness;
+        let turn = movers[a].turn.wrapping_sub(movers[b].turn).wrapping_sub(self.rest);
+        let speed = Fine::TURN * self.spring;
+        let push = (-Fine::from_turn(turn) * speed * speed * STEP).over(give);
+        let (own, other) = (movers[a].turn_lightness, movers[b].turn_lightness);
+        movers[a].spin += push * own;
+        movers[b].spin -= push * other;
+    }
+
+    fn push(&mut self, movers: &mut List<Mover>, moves_back: bool) {
+        let arms = self.arms(movers);
+        let [a, b] = self.movers.map(|mover| &movers[mover]);
+        let distance = a.position + arms[0] - b.position - arms[1];
+        let speed = speed_between(movers, self.movers, arms);
+        let (missing, share, leak) = if moves_back {
+            (-(speed + distance * PIN.rate), PIN.share, PIN.leak)
+        } else {
+            (-speed, Fine::ONE, Fine::ZERO)
+        };
+        // How the speed changes for a push to the right and for one upward.
+        let give = |way: Fine2| {
+            let change = |mover: &Mover, arm: Fine2| {
+                way * mover.lightness + arm.left() * (arm.cross(way) * mover.turn_lightness)
+            };
+            change(a, arms[0]) + change(b, arms[1])
+        };
+        let change = solve(give(Fine2::RIGHT), give(Fine2::UP), missing) * share - self.push * leak;
+        self.push += change;
+        push_apart(movers, self.movers, arms, change);
+    }
+}
+
+/// Finds `x` and `y` for which `right * x + up * y` is `wanted`.
+fn solve(right: Fine2, up: Fine2, wanted: Fine2) -> Fine2 {
+    // Heavy things give so little that the products need more digits.
+    let largest = right.x.max(up.y);
+    let scaled = |way: Fine2| Fine2::new(way.x.over(largest), way.y.over(largest));
+    let (right, up, wanted) = (scaled(right), scaled(up), scaled(wanted));
+    let area = right.cross(up);
+    Fine2::new(wanted.cross(up).over(area), right.cross(wanted).over(area))
+}
