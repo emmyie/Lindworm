@@ -11,22 +11,28 @@ use crate::assets::Asset;
 use crate::code::mentions::{CodeMentions, Named};
 use crate::findings::{Finding, Goal, Repair, in_scene, names_of, warning};
 use crate::fonts::FontFiles;
-use crate::names::{is_of_engine, title};
+use crate::names::title;
 use crate::pictures::PictureFiles;
 use crate::project::{ACTIONS, ANIMATIONS, SCENES};
 use crate::sounds::SoundFiles;
 use crate::stage::decimal;
 
-/// Fields of the engine whose range is no limit, but only where their slider ends: a
-/// longer lifetime and a wider text are fine.
-const ONLY_SLIDERS: [(&str, &str); 2] = [("lifetime", "seconds"), ("text", "width")];
+/// Fields whose range is a limit, because the engine cannot do more. All other ranges only
+/// are where a slider ends, and a higher camera or a larger text is fine.
+const LIMITED: [(&str, &str); 7] = [
+    ("body", "weight"),
+    ("body", "drag"),
+    ("body", "bounce"),
+    ("collider", "friction"),
+    ("tiles", "friction"),
+    ("hinge", "spring"),
+    ("text", "outline"),
+];
 
-/// The range that a value leaves, such as `from 0 to 1`, if it may not. That is
-/// only so for the engine: in the code of a game, a range is where a slider ends.
+/// The range that a value leaves, such as `from 0 to 1`, if it may not.
 pub fn broken_range(component: &str, field: &FieldInfo, value: &str) -> Option<String> {
     let [low, high] = field.range?;
-    let is_limit =
-        is_of_engine(component) && !ONLY_SLIDERS.contains(&(component, field.name.as_str()));
+    let is_limit = LIMITED.contains(&(component, field.name.as_str()));
     let value: f32 = value.trim().parse().ok()?;
     // The ends are stored in steps of 1/65536, so 0.1 can be a little below 0.1.
     let step = 1.0 / 65_536.0;

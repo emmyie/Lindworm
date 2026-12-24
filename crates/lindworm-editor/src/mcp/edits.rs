@@ -863,9 +863,9 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-    /// The range in the code of a game is where its slider ends.
+    /// Most ranges only are where a slider ends.
     #[test]
-    fn values_of_the_engine_stay_in_their_range() {
+    fn values_that_the_engine_cannot_use_are_refused() {
         let root = env::temp_dir().join(format!("lindworm-ranges-{}", process::id()));
         let folder = Folder::create(&root, "Ranges").unwrap();
         let mut known = lindworm_link::describe::<crate::stage::World>();
@@ -887,13 +887,13 @@ mod tests {
         for (field, value, range) in [
             ("weight", json!(-5), "from 0.1 to 20"),
             ("bounce", json!(7), "from 0 to 1"),
-            ("gravity", json!(-20), "from 0 to 60"),
+            ("drag", json!(-1), "from 0 to 20"),
         ] {
             let problem = add(json!({ "body": { field: value } })).unwrap_err();
             assert_eq!(problem, format!("body.{field}: {value} is not {range}"));
         }
-        add(json!({ "body": { "weight": 0.1, "bounce": 1 }, "lifetime": { "seconds": 60 } }))
-            .unwrap();
+        add(json!({ "body": { "weight": 0.1, "bounce": 1, "gravity": -5 } })).unwrap();
+        add(json!({ "camera": { "height": 80 }, "text": { "size": 6 } })).unwrap();
         add(json!({ "walker": { "speed": 30 } })).unwrap();
         fs::remove_dir_all(&root).unwrap();
     }

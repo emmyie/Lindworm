@@ -28,11 +28,6 @@ const TAKEN: [&str; 22] = [
     "log",
 ];
 
-/// Whether this is a component of the engine. A game cannot have one with this name.
-pub fn is_of_engine(component: &str) -> bool {
-    TAKEN.contains(&component)
-}
-
 /// Everything that Rust uses itself or keeps for later.
 const KEYWORDS: [&str; 51] = [
     "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate",
