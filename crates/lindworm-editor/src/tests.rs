@@ -289,6 +289,8 @@ pub fn eager(world: &World) -> Option<Pad> {
     assert!(listed.contains("Bots for `play`: pilots::eager"), "{listed}");
     assert!(listed.contains("ai-3") && !listed.contains("ai-4"), "a series is not saved: {listed}");
 
+    try_changes_with_an_ai(bench, &ask);
+
     // The log stays empty, so only the state tells that this changed something.
     let path = bench.workspace.folder.code_path("walker.rs");
     let code = fs::read_to_string(&path).unwrap();
@@ -298,6 +300,39 @@ pub fn eager(world: &World) -> Option<Pad> {
         played.contains("The log is the same. The first tick with another state is "),
         "{played}"
     );
+}
+
+/// Plays with a scene that the files do not have.
+fn try_changes_with_an_ai(bench: &mut Bench, ask: &dyn Fn(&str, Value) -> Result<String, String>) {
+    let scene = bench.workspace.folder.root().join("scenes/main.scene");
+    let before = fs::read_to_string(&scene).unwrap();
+    let place = |x: i32| {
+        let components = json!({ "place": { "position": [x, 7] } });
+        json!([{ "op": "set", "object": "Signpost", "components": components }])
+    };
+    let values = json!([{ "object": "Signpost", "component": "place", "field": "position" }]);
+    let tried = json!({ "inputs": [{ "ticks": 5 }], "changes": place(4), "values": values });
+    let played = ask("play", tried).unwrap();
+    assert!(played.contains("Saved as ai-4"), "{played}");
+    assert!(played.contains("with 1 change that the files of the project do not have"), "{played}");
+    assert!(played.contains("At the end: Signpost.place.position: 4 7"), "{played}");
+    assert_eq!(fs::read_to_string(&scene).unwrap(), before);
+    let seen = ask("look", json!({ "run": "ai-4", "objects": ["Signpost"] })).unwrap();
+    assert!(seen.contains("position: 4 7"), "{seen}");
+
+    let without = ask("play", json!({ "run": "ai-4", "values": values })).unwrap();
+    assert!(without.contains("Signpost.place.position: 1 2.5"), "{without}");
+    let changes = place(4).to_string();
+    let told = format!("Give them again to keep them: {changes}\n");
+    assert!(without.contains(&told), "{without}");
+    assert!(without.contains("because the scenes were changed"), "{without}");
+    let with = ask("play", json!({ "run": "ai-4", "changes": place(4) })).unwrap();
+    assert!(with.contains("The state is the same on all 5 ticks"), "{with}");
+    assert!(!with.contains("Give them again"), "{with}");
+
+    let wrong = json!([{ "op": "set", "object": "Signpost", "components": { "place": { "angle": "up" } } }]);
+    let problem = ask("play", json!({ "inputs": [{ "ticks": 5 }], "changes": wrong })).unwrap_err();
+    assert!(problem.contains("The game cannot use this:"), "{problem}");
 }
 
 /// Cuts a picture into frames, and uses their names in the same step.

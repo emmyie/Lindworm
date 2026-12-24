@@ -279,6 +279,13 @@ or first repeats a saved run. Give only `run` to see whether something changed s
                     "description": "Play this many games, each with the next seed. They are not saved. \
             Play a `seed` on its own to save it. Not together with `run`."
                 },
+                "changes": {
+                    "type": "array",
+                    "items": { "type": "object" },
+                    "description": "Changes to the scenes to try out, in the form of `changes` of \
+            `edit_scene`, such as [{\"op\": \"set\", \"scene\": \"parts/player\", \"object\": \"Player\", \
+            \"components\": {\"player\": {\"speed\": 9}}}]. No file is changed, and only this call has them."
+                },
                 "values": at_the_end,
                 "note": { "type": "string", "description": "What this run is for, in a few words. The user sees it." }
             }),

@@ -96,6 +96,9 @@ pub struct SavedRun {
     /// the runs of an AI have them. See [`lindworm_link::FromGame::Hashes`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hashes: Vec<u32>,
+    /// What an AI only tried out. The scenes of the project do not have it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<serde_json::Value>,
 }
 
 impl SavedRun {
@@ -117,6 +120,7 @@ impl SavedRun {
             crash: None,
             code: 0,
             hashes: Vec::new(),
+            changes: Vec::new(),
         }
     }
 

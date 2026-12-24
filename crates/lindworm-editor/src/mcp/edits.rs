@@ -35,7 +35,7 @@ const MOST_LINES: usize = 40;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
-enum Edit {
+pub enum Edit {
     Add {
         scene: Option<String>,
         name: Option<String>,
@@ -103,14 +103,14 @@ impl Edit {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum KindName {
+pub enum KindName {
     Button,
     Direction,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PictureEdit {
+pub struct PictureEdit {
     picture: String,
     columns: Option<i32>,
     rows: Option<i32>,
@@ -129,7 +129,7 @@ struct PictureEdit {
 /// What changes about an animation of a picture.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ClipEdit {
+pub struct ClipEdit {
     /// The first and the last one.
     frames: Option<[i32; 2]>,
     speed: Option<f32>,
@@ -147,38 +147,65 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     let Arguments { scene, changes } = read(arguments)?;
     let mut game = Game::build(folder)?;
     let (mut file, mut document) = folder.open_files()?;
-    let mut known = issues(&mut game, document.all())?;
+    let done = make(folder, &mut game, file.damaged(), &mut document, scene, changes)?;
+    if document.revision() == 0 {
+        return Ok("The scenes already were like this.".to_owned());
+    }
+    file.save(&document).map_err(|error| format!("Cannot save the scenes: {error}"))?;
+    Ok(format!("Saved.\n{}", tell(&done).join("\n")))
+}
+
+/// All scenes as they would be with these changes. No file is touched.
+pub fn try_out(folder: &Folder, game: &mut Game, changes: Vec<Edit>) -> Result<Scene, String> {
+    let (file, mut document) = folder.open_files()?;
+    make(folder, game, file.damaged(), &mut document, None, changes)?;
+    Ok(document.all().clone())
+}
+
+/// The scene of a change if it names its own, and what was done.
+type Done = (Option<String>, String);
+
+/// Makes all of the changes in the document, or tells why one of them does not fit.
+fn make(
+    folder: &Folder,
+    game: &mut Game,
+    damaged: &Damaged,
+    document: &mut Document,
+    scene: Option<String>,
+    changes: Vec<Edit>,
+) -> Result<Vec<Done>, String> {
+    let mut known = issues(game, document.all())?;
     let mut done = Vec::new();
     for (edit, number) in changes.into_iter().zip(1..) {
         let own_scene = edit.own_scene().map(str::to_owned);
         let target = own_scene.as_deref().or(scene.as_deref()).unwrap_or(MAIN);
         let result = match edit {
-            Edit::NewScene { scene } => new_scene(&mut document, file.damaged(), &scene),
+            Edit::NewScene { scene } => new_scene(document, damaged, &scene),
             Edit::RenameScene { scene, name } => {
                 // What was wrong with it before still is, under its new name.
                 for issue in known.iter_mut().filter(|issue| issue.scene == scene) {
                     issue.scene.clone_from(&name);
                 }
-                rename_scene(&mut document, file.damaged(), &game.components, scene, name)
+                rename_scene(document, damaged, &game.components, scene, name)
             }
-            Edit::RemoveScene { scene } => remove_scene(&mut document, scene),
-            Edit::Picture(ref picture) => match file.damaged().sheets.get(&picture.picture) {
+            Edit::RemoveScene { scene } => remove_scene(document, scene),
+            Edit::Picture(ref picture) => match damaged.sheets.get(&picture.picture) {
                 // Saving would replace a file that somebody may want to repair.
                 Some(problem) => Err(format!(
                     "the file animations/{} is damaged ({problem}). Repair or delete it first",
                     sheet_file(&picture.picture)
                 )),
-                None => apply(folder, &mut document, &game.components, edit),
+                None => apply(folder, document, &game.components, edit),
             },
-            Edit::Action { .. } | Edit::RemoveAction { .. } => match &file.damaged().actions {
+            Edit::Action { .. } | Edit::RemoveAction { .. } => match &damaged.actions {
                 Some(problem) => Err(format!(
                     "the file {ACTIONS} is damaged ({problem}). Repair or delete it first"
                 )),
-                None => apply(folder, &mut document, &game.components, edit),
+                None => apply(folder, document, &game.components, edit),
             },
             // It may only just have been made.
             _ if !document.open(target) => Err(no_such_scene(document.all(), target)),
-            _ => apply(folder, &mut document, &game.components, edit),
+            _ => apply(folder, document, &game.components, edit),
         };
         let text = result.map_err(|problem| {
             let place = own_scene.as_ref().map(|scene| format!(" in {scene}")).unwrap_or_default();
@@ -187,7 +214,7 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
         done.push((own_scene, text));
     }
     // The game itself knows best which values it can read.
-    let new = issues(&mut game, document.all())?;
+    let new = issues(game, document.all())?;
     let new: Vec<String> = new
         .iter()
         .filter(|issue| !known.contains(issue))
@@ -196,16 +223,12 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     if !new.is_empty() {
         return Err(format!("The game cannot use this:\n{}\nNothing was saved.", new.join("\n")));
     }
-    if document.revision() == 0 {
-        return Ok("The scenes already were like this.".to_owned());
-    }
-    file.save(&document).map_err(|error| format!("Cannot save the scenes: {error}"))?;
-    Ok(format!("Saved.\n{}", tell(&done).join("\n")))
+    Ok(done)
 }
 
 /// One line for each change. If they are many, those that name their scene are only
 /// counted.
-fn tell(done: &[(Option<String>, String)]) -> Vec<String> {
+fn tell(done: &[Done]) -> Vec<String> {
     let mut lines = Vec::new();
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for (scene, text) in done {

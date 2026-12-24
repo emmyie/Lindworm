@@ -7,6 +7,7 @@ use lindworm_world::{ActionKind, Actions, Button, Pad, PadBits, Scene, TICKS_PER
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::edits::{Edit, try_out};
 use super::game::{Game, Lost, find, names_of, several};
 use super::overview::{read_scene, with_level};
 use super::tools::{count, read};
@@ -16,6 +17,8 @@ use crate::runs::{Player, Runs, SavedRun, code_stamp};
 
 const LONGEST_RUN: usize = 10 * 60 * TICKS_PER_SECOND as usize;
 const MOST_LOG_LINES: usize = 60;
+/// Longer changes of an earlier run are not written out.
+const LONGEST_CHANGES: usize = 1000;
 pub const MOST_GAMES: u32 = 100;
 /// AI apps do not wait for an answer forever.
 const LONGEST_SERIES: Duration = Duration::from_secs(60);
@@ -30,6 +33,9 @@ struct Arguments {
     seed: Option<u64>,
     games: Option<u32>,
     level: Option<String>,
+    /// To try out, as in `edit_scene`.
+    #[serde(default)]
+    changes: Vec<Value>,
     /// To tell at the end of each game.
     #[serde(default)]
     values: Vec<Wanted>,
@@ -106,7 +112,9 @@ fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
 }
 
 pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { inputs: rows, run, until, seed, games, level, values, note } = read(arguments)?;
+    let Arguments { inputs: rows, run, until, seed, games, level, changes, values, note } =
+        read(arguments)?;
+    let edits: Vec<Edit> = read(Value::Array(changes.clone()))?;
     if run.is_some() && seed.is_some() {
         return Err("A repeated run keeps its seed. Leave out `seed` or `run`.".to_owned());
     }
@@ -120,8 +128,8 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         return Err(format!("`games` can be 1 to {MOST_GAMES}."));
     }
     let runs = Runs::of(folder);
-    let (scene, warnings) = read_scene(folder)?;
-    let earlier = match run {
+    let (mut scene, mut warnings) = read_scene(folder)?;
+    let mut earlier = match run {
         Some(name) => Some((runs.load(&name)?.with_actions(&scene.actions), name)),
         None => None,
     };
@@ -130,9 +138,8 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     {
         return Err(format!("{name} has no tick {until}. It ends after {}.", run.ticks()));
     }
-    let mut inputs = earlier.as_ref().map(|(run, _)| run.inputs()).unwrap_or_default();
-    inputs.truncate(until.map_or(usize::MAX, |until| until as usize));
-    let all = rows.iter().fold(inputs.len(), |sum, row| sum.saturating_add(row.ticks as usize));
+    let repeated = earlier.as_ref().map_or(0, |(run, _)| until.unwrap_or(run.ticks())) as usize;
+    let all = rows.iter().fold(repeated, |sum, row| sum.saturating_add(row.ticks as usize));
     if all == 0 {
         return Err("Say what the player does with `inputs`, or name a `run` to repeat. \
 [{\"ticks\": 60}] waits for a second."
@@ -143,6 +150,15 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
 
     let mut game = Game::build(folder)?;
+    if !edits.is_empty() {
+        let tried = count(edits.len(), "change");
+        scene = try_out(folder, &mut game, edits)?;
+        earlier = earlier.map(|(run, name)| (run.with_actions(&scene.actions), name));
+        let _ =
+            writeln!(warnings, "Played with {tried} that the files of the project do not have.");
+    }
+    let mut inputs = earlier.as_ref().map(|(run, _)| run.inputs()).unwrap_or_default();
+    inputs.truncate(repeated);
     let bots = game.bots.clone();
     let orders = rows.iter().map(|row| Order::new(row, &bots, &scene.actions));
     let orders = orders.collect::<Result<Vec<_>, String>>()?;
@@ -154,7 +170,6 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     if let Some(games) = games {
         return Ok(warnings + &play_many(&mut game, &scene, seed, games, &orders, &asked));
     }
-    let repeated = inputs.len();
     let scene_text = scene.write();
     let mut played = Played::new(&mut game, seed, &scene_text, inputs, &orders);
     let end = played.read_end(&mut game, &asked);
@@ -165,6 +180,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     saved.log = played.log;
     saved.crash = played.crash;
     saved.code = code_stamp(folder);
+    saved.changes = changes;
     match hashes {
         Ok(hashes) => saved.hashes = hashes,
         Err(problem) => {
@@ -183,6 +199,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     text.push_str(&warnings);
     describe_crash(&mut text, saved.crash.as_ref());
     if let Some((earlier, earlier_name)) = &earlier {
+        text.push_str(&left_out(earlier, earlier_name, &saved));
         text.push_str(&compare(earlier, earlier_name, &saved, repeated as u32));
     }
     for hint in &played.hints {
@@ -202,6 +219,19 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         text.push_str(&describe_objects(&scene, &last.objects));
     }
     Ok(text.trim_end().to_owned())
+}
+
+/// Says so if the earlier run had changes that this one goes without.
+fn left_out(earlier: &SavedRun, name: &str, now: &SavedRun) -> String {
+    if earlier.changes.is_empty() || earlier.changes == now.changes {
+        return String::new();
+    }
+    let changes = Value::Array(earlier.changes.clone()).to_string();
+    let what = if changes.len() > LONGEST_CHANGES { String::new() } else { format!(": {changes}") };
+    format!(
+        "{name} was played with other `changes`, which the files of the project do not have. \
+Give them again to keep them{what}\n"
+    )
 }
 
 /// Plays the same orders with one seed after the other.
