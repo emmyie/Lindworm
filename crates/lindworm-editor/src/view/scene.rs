@@ -28,8 +28,8 @@ pub struct SceneView {
     /// Points per unit.
     zoom: f32,
     gesture: Option<Gesture>,
-    /// The revision of the scene and the selection as the gesture found them.
-    before: (u64, Vec<u32>),
+    /// The selection as the gesture found it.
+    before: Vec<u32>,
     /// Where the middle button went down in the window, and the camera then.
     pan: Option<([f32; 2], [f32; 2])>,
     /// Where the mouse is in the world, if it is over the scene.
@@ -88,7 +88,7 @@ impl Default for SceneView {
             camera: [0.0; 2],
             zoom: NORMAL_ZOOM,
             gesture: None,
-            before: (0, Vec::new()),
+            before: Vec::new(),
             pan: None,
             mouse: None,
             area: Rect::default(),
@@ -356,8 +356,7 @@ fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
             return;
         }
         workspace.view.scene.gesture = start_gesture(workspace, ui, at);
-        let before = (workspace.document.revision(), workspace.selection.clone());
-        workspace.view.scene.before = before;
+        workspace.view.scene.before.clone_from(&workspace.selection);
     }
     if ui.input.escape && workspace.view.scene.is_dragging() {
         return put_back(workspace);
@@ -381,11 +380,8 @@ fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
 /// Ends a drag without what it changed.
 fn put_back(workspace: &mut Workspace) {
     workspace.view.scene.gesture = None;
-    let (revision, selection) = std::mem::take(&mut workspace.view.scene.before);
-    if workspace.document.revision() != revision {
-        workspace.document.undo();
-    }
-    workspace.selection = selection;
+    workspace.document.give_up(workspace.view.gesture);
+    workspace.selection = std::mem::take(&mut workspace.view.scene.before);
     workspace.watch_selection();
 }
 
@@ -928,7 +924,7 @@ mod tests {
         let workspace = &mut bench.workspace;
         let id = workspace.add_object("Box", None, [1.0, 2.0], Vec::new());
         let before = workspace.document.all().clone();
-        workspace.view.scene.before = (workspace.document.revision(), vec![id]);
+        (workspace.view.scene.before, workspace.view.gesture) = (vec![id], 7);
         workspace.update_stage();
         for x in [5.0, 9.0] {
             let step = workspace.stage.move_to(&workspace.document, id, [x, 0.0]);
@@ -937,5 +933,7 @@ mod tests {
         put_back(workspace);
         assert_eq!(*workspace.document.all(), before);
         assert_eq!(workspace.selection, [id]);
+        // Ctrl Y does not bring back what was given up.
+        assert_eq!(workspace.document.next_redo(), None);
     }
 }
