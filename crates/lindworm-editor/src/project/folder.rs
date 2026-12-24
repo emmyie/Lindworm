@@ -152,17 +152,22 @@ impl Folder {
         }
     }
 
-    /// The code files relative to `src`, in alphabetical order.
-    pub fn code_files(&self) -> Vec<String> {
+    /// Every file in `src`, relative to it, in alphabetical order. The code can
+    /// include any of them.
+    pub fn source_files(&self) -> Vec<String> {
         let mut entries = Vec::new();
         self.add_files("src", &mut entries);
         let files = entries.iter().filter(|entry| !entry.is_folder);
-        let mut code: Vec<String> = files
-            .filter_map(|entry| entry.path.strip_prefix("src/"))
-            .filter(|path| path.ends_with(".rs"))
-            .map(str::to_owned)
-            .collect();
-        code.sort();
+        let mut found: Vec<String> =
+            files.filter_map(|entry| entry.path.strip_prefix("src/")).map(str::to_owned).collect();
+        found.sort();
+        found
+    }
+
+    /// The code files relative to `src`, in alphabetical order.
+    pub fn code_files(&self) -> Vec<String> {
+        let mut code = self.source_files();
+        code.retain(|path| path.ends_with(".rs"));
         code
     }
 
