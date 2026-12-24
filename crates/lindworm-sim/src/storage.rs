@@ -147,12 +147,19 @@ impl<T: StateHash> StateHash for Pool<T> {
 
 impl<T: StateHash> StateHash for [T] {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let length =
-            u32::try_from(self.len()).expect("a list in the state has over 4 billion items");
-        length.hash_into(hasher);
-        for item in self {
-            item.hash_into(hasher);
-        }
+        hash_list(self.len(), self.iter(), hasher);
+    }
+}
+
+fn hash_list<'a, T: StateHash + 'a>(
+    length: usize,
+    items: impl Iterator<Item = &'a T>,
+    hasher: &mut StateHasher,
+) {
+    let length = u32::try_from(length).expect("a list in the state has over 4 billion items");
+    length.hash_into(hasher);
+    for item in items {
+        item.hash_into(hasher);
     }
 }
 
@@ -189,8 +196,12 @@ impl<T: StateHash> StateHash for Vec<T> {
 /// ```
 #[derive(Clone)]
 pub struct Table<T> {
-    /// By the index of the entity.
+    /// By the index of the entity. The last one has a value, because every snapshot of a
+    /// game copies all of them, and most tables have few values.
     rows: Vec<Option<Row<T>>>,
+    /// How many rows there would be if empty ones were kept at the end. The hash has
+    /// them all.
+    length: usize,
 }
 
 #[derive(Clone)]
@@ -201,7 +212,7 @@ struct Row<T> {
 
 impl<T> Table<T> {
     pub const fn new() -> Table<T> {
-        Table { rows: Vec::new() }
+        Table { rows: Vec::new(), length: 0 }
     }
 
     /// Gives a value to an entity, in place of the one it had. Nothing happens if the
@@ -210,6 +221,7 @@ impl<T> Table<T> {
         let index = id.index as usize;
         if index >= self.rows.len() {
             self.rows.resize_with(index + 1, || None);
+            self.length = self.length.max(index + 1);
         }
         let row = &mut self.rows[index];
         if row.as_ref().is_some_and(|row| row.generation > id.generation) {
@@ -220,13 +232,22 @@ impl<T> Table<T> {
 
     pub fn remove(&mut self, id: EntityId) -> Option<T> {
         let row = self.rows.get_mut(id.index as usize)?;
-        row.take_if(|row| row.generation == id.generation).map(|row| row.value)
+        let removed = row.take_if(|row| row.generation == id.generation);
+        self.drop_empty_end();
+        removed.map(|row| row.value)
     }
 
     /// Removes the values of all entities for which `keep` is false.
     pub fn retain(&mut self, mut keep: impl FnMut(EntityId) -> bool) {
         for (row, index) in self.rows.iter_mut().zip(0..) {
             row.take_if(|row| !keep(EntityId { index, generation: row.generation }));
+        }
+        self.drop_empty_end();
+    }
+
+    fn drop_empty_end(&mut self) {
+        while self.rows.last().is_some_and(Option::is_none) {
+            self.rows.pop();
         }
     }
 
@@ -313,7 +334,9 @@ impl<T: StateHash> StateHash for Row<T> {
 
 impl<T: StateHash> StateHash for Table<T> {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        self.rows.hash_into(hasher);
+        let Table { rows, length } = self;
+        let empty = (rows.len()..*length).map(|_| &None);
+        hash_list(*length, rows.iter().chain(empty), hasher);
     }
 }
 
@@ -393,6 +416,42 @@ mod tests {
         assert_eq!((table.get(new), table.get(old)), (Some(&2), None));
         table.set(new, 4);
         assert_eq!(table[new], 4);
+    }
+
+    #[test]
+    fn a_table_ends_with_a_value_and_has_the_same_hash() {
+        let hash = |value: &dyn Fn(&mut StateHasher)| {
+            let mut hasher = StateHasher::default();
+            value(&mut hasher);
+            hasher.finish()
+        };
+        let mut pool = Pool::new();
+        let ids = ['a', 'b', 'c', 'd', 'e'].map(|name| pool.add(name));
+        let mut table = Table::new();
+        // What a table was before it dropped its empty end.
+        let mut rows: Vec<Option<Row<u32>>> = Vec::new();
+        let mut check = |table: &mut Table<u32>, place: usize, value: Option<u32>, stored| {
+            rows.resize_with(rows.len().max(place + 1), || None);
+            rows[place] = value.map(|value| Row { generation: ids[place].generation, value });
+            match value {
+                Some(value) => table.set(ids[place], value),
+                None => assert!(table.remove(ids[place]).is_some()),
+            }
+            assert_eq!(table.rows.len(), stored);
+            assert_eq!(
+                hash(&|hasher| table.hash_into(hasher)),
+                hash(&|hasher| rows.hash_into(hasher))
+            );
+        };
+        check(&mut table, 1, Some(5), 2);
+        check(&mut table, 4, Some(6), 5);
+        check(&mut table, 3, Some(7), 5);
+        check(&mut table, 4, None, 4);
+        check(&mut table, 1, None, 4);
+        check(&mut table, 3, None, 0);
+        check(&mut table, 2, Some(8), 3);
+        table.retain(|_| false);
+        assert_eq!((table.rows.len(), table.length), (0, 5));
     }
 
     #[test]
