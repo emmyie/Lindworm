@@ -556,6 +556,7 @@ mod tests {
 | `sim.step(&[pad])` | Plays one tick with what is pressed |
 | `sim.game()` | The [world](#the-world), to look at |
 | `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
+| `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
 | `play(&recording)` | A hash of the state before the first tick and after each one |

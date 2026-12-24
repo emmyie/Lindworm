@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use lindworm::prelude::*;
-use lindworm::testing::{Recording, check_independent, check_rollback};
-use lindworm::{Game, Rng, Scene, Sim, Tick, Ways, Wish};
+use lindworm::testing::{Recording, Trial, check_independent, check_rollback};
+use lindworm::{Rng, Scene, Sim, Ways, Wish};
 
 use crate::bots::steer;
 use crate::menu::Does;
@@ -187,20 +187,17 @@ fn bullets_do_not_fly_through_walls() {
 /// If each took the shorter way, they would meet in the middle and stop.
 #[test]
 fn chasers_do_not_block_each_other_behind_a_wall() {
-    let (mut world, _) = World::load(SEED, &scenes_at("arena3"));
-    for id in world.waves.ids() {
-        world.waves.remove(id);
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena3"));
+    for id in trial.world.waves.ids() {
+        trial.world.waves.remove(id);
     }
     // Below the wall under the player, one on each side of its middle.
     let places = [vec2!(-0.6, -5), vec2!(0.6, -5)];
-    let chasers = places.map(|place| world.add_scene("parts/chaser", place));
-    for number in 0..2 * SECOND {
-        for system in World::SYSTEMS {
-            (system.run)(&mut world, &Tick { number, inputs: &[Pad::default()] });
-        }
-    }
+    let chasers = places.map(|place| trial.world.add_scene("parts/chaser", place));
+    trial.wait(2 * SECOND);
     for id in chasers {
-        assert!(world.place[id].position.y > fx!(-4), "{:?}", world.place[id].position);
+        let place = trial.world.place[id].position;
+        assert!(place.y > fx!(-4), "{place:?}");
     }
 }
 
@@ -369,17 +366,14 @@ fn the_title_leads_to_the_game_and_out_of_it() {
 #[test]
 fn the_player_turns_to_the_stick() {
     let angle_after = |speed: Fx, ticks: u32| {
-        let (mut world, _) = World::load(SEED, &scenes_at("arena1"));
+        let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+        let world = &mut trial.world;
         world.settings.set("stick_speed", speed);
         let id = world.player.ids()[0];
         world.place[id].angle = Angle::degrees(170);
         let pad = world.act(&[], &[("aim", Angle::degrees(-170).direction())], Vec2::ZERO);
-        for number in 1..=ticks {
-            for system in World::SYSTEMS {
-                (system.run)(&mut world, &Tick { number, inputs: &[pad] });
-            }
-        }
-        world.place[id].angle
+        (0..ticks).for_each(|_| trial.step(pad));
+        trial.world.place[id].angle
     };
     let is_near = |angle: Angle, degrees: i32| {
         let off = angle.raw().wrapping_sub(Angle::degrees(degrees).raw()).cast_signed();
