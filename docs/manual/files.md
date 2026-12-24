@@ -11,6 +11,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `fonts/` | TTF and OTF files for [texts](editor.md#fonts). They become part of exported games too. |
 | `animations/` | How each picture is cut into frames, the names of its animations, and which of its frames are [solid tiles](editor.md#solid-tiles) or belong to a [kind](editor.md#kinds-of-tiles). The editor writes these files, one for each picture that needs it. |
 | `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |
+| `runs/*.run` | [Runs that tests repeat](#runs-that-tests-repeat). Click one to watch it. |
 | `src/main.rs` | The list of all components and systems |
 | `src/*.rs` | Your code |
 | `Cargo.toml` | The name of the game, and the libraries it uses |
@@ -91,6 +92,26 @@ button jump
 ```
 
 `button` and `direction` start an action. Below it is one line for each key. A direction has a stick, or four keys for up, left, down and right. Keys have the names of their places on a US keyboard, and the names of everything on a controller start with `Pad`.
+
+## Runs that tests repeat
+
+A [test](code.md#repeat-a-run-in-a-test) can play a run from a file. It has its own copy of the scenes, so it stays the same when you change a level.
+
+```
+lindworm-run 1
+
+seed 7
+pressed 60
+pressed 3 1
+
+lindworm-scene 1
+```
+
+- The seed gives the random numbers.
+- Each `pressed` has a number of ticks, and then what was held down during them as up to three hexadecimal numbers. Without any, nothing was held.
+- The rest are the scenes as above, with everything else that the run started from: the actions, the pictures that are cut into frames, all other scenes, and what the player had chosen.
+
+If you rename a component or a field, the test tells which value does not fit the code any more. Change its name in this file too.
 
 ## Cargo.toml
 

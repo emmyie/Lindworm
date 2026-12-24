@@ -14,6 +14,9 @@
 //! A [`Trial`] is a game whose world a test can change, to try a rule in a situation
 //! that would take long to get to.
 //!
+//! [`kept_run`] reads a run that the editor kept in a file, and [`play_to_end`] repeats
+//! it, so that a mistake that was corrected once does not come back.
+//!
 //! [`broken_check`] asks all [checks](crate::Check) of the game, and a [`Trial`] does so
 //! after every tick. A [`RandomPlayer`] presses anything, to find what breaks them.
 //!
@@ -42,11 +45,57 @@
 //! check_independent(&recording).unwrap();
 //! ```
 
+use lindworm_run::step_or_crash;
 pub use lindworm_run::{
     Crash, Recording, RunError, check_independent, check_rollback, compare, play,
 };
 pub use lindworm_world::RandomPlayer;
-use lindworm_world::{Pad, Project, Scene, Tick};
+use lindworm_world::{Actions, Issue, MAIN, Pad, Project, RunFile, Scene, Sim, Tick};
+
+/// Reads a run from a [`RunFile`]. `actions` are those that the game has now, because its
+/// rules ask for these.
+///
+/// # Errors
+///
+/// If the text is not a run, or if the scenes in it do not fit the code any more. Without
+/// that, a renamed field would lose its values, and the run would test something else.
+pub fn kept_run<W: Project>(text: &str, actions: &Actions) -> Result<Recording<W>, String> {
+    let run = RunFile::parse(text)?.with_actions(actions);
+    if let Some(issue) = lindworm_world::check::<W>(&run.scenes).first() {
+        let problem = describe(issue, &run.scenes);
+        return Err(format!("the scenes of the run do not fit the code. {problem}"));
+    }
+    let mut recording = Recording::new(run.seed, &run.scenes);
+    run.pads.iter().for_each(|pad| recording.push(&[*pad]));
+    Ok(recording)
+}
+
+/// Such as `cave: Guard.walker.speed: it has no such field`.
+fn describe(issue: &Issue, all: &Scene) -> String {
+    let scene = if issue.scene.is_empty() { Some(all) } else { all.other(&issue.scene) };
+    let object = scene.and_then(|scene| scene.get(issue.object));
+    let name = object.map_or("", |object| &object.name);
+    let place = [name, &issue.component, &issue.field];
+    let place: Vec<&str> = place.into_iter().filter(|part| !part.is_empty()).collect();
+    let scene = if issue.scene.is_empty() { MAIN } else { &issue.scene };
+    format!("{scene}: {}: {}", place.join("."), issue.problem)
+}
+
+/// Repeats a run, and gives the game as it is at its end.
+///
+/// # Errors
+///
+/// If a rule panics or a [check](crate::Check) of the game does not hold, with the tick.
+pub fn play_to_end<W: Project>(recording: &Recording<W>) -> Result<Sim<W>, String> {
+    let mut sim = recording.first_state();
+    for pads in recording.ticks() {
+        step_or_crash(&mut sim, pads).map_err(|crash| crash.to_string())?;
+        if let Some(problem) = broken_check(sim.game()) {
+            return Err(format!("tick {} broke the check {problem}", sim.tick()));
+        }
+    }
+    Ok(sim)
+}
 
 /// The first check of the game that this world does not pass, with what it says.
 pub fn broken_check<W: Project>(world: &W) -> Option<String> {
