@@ -174,7 +174,8 @@ pub fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
 pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     let Arguments { scene, changes } = read(arguments)?;
-    let mut game = Game::build(folder)?;
+    let game = Game::build(folder);
+    let mut game = game.map_err(|problem| format!("{}\nNothing was saved.", problem.trim_end()))?;
     let (mut file, mut document) = folder.open_files()?;
     let done = make(folder, &mut game, file.damaged(), &mut document, scene, changes)?;
     if document.revision() == 0 {

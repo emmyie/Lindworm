@@ -422,6 +422,14 @@ fn try_changes_with_an_ai(bench: &mut Bench, ask: &dyn Fn(&str, Value) -> Result
     let wrong = json!([{ "op": "set", "object": "Signpost", "components": { "place": { "angle": "up" } } }]);
     let problem = ask("play", json!({ "inputs": [{ "ticks": 5 }], "changes": wrong })).unwrap_err();
     assert!(problem.contains("The game cannot use this:"), "{problem}");
+
+    let path = bench.workspace.folder.code_path("main.rs");
+    let main = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{main}\nfn broken() {{\n")).unwrap();
+    let problem = ask("edit_scene", json!({ "changes": place(4) })).unwrap_err();
+    assert!(problem.starts_with("The code does not build:"), "{problem}");
+    assert!(problem.ends_with("\nNothing was saved."), "{problem}");
+    fs::write(&path, main).unwrap();
 }
 
 /// Cuts a picture into frames, and uses their names in the same step.
