@@ -52,6 +52,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
       - run: cargo test --manifest-path games/arena/Cargo.toml --locked
+      # Players get a release build, which must not come to another state.
+      - run: cargo test --manifest-path games/arena/Cargo.toml --release --locked
 
   test-wasm:
     name: Test (WebAssembly)
