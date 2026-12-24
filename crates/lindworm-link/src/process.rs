@@ -1,7 +1,7 @@
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread;
 use std::time::Duration;
 
@@ -13,6 +13,13 @@ pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Tells the game that the editor started it.
 pub(crate) const MARK_OF_THE_EDITOR: &str = "LINDWORM_EDITOR";
+
+/// How many messages and printed texts can wait for the editor. A game that sends
+/// more has to wait itself, and cannot fill the memory. Repeating a run sends a
+/// message for each tick, which should not wait for the next frame of the editor.
+const MOST_WAITING: usize = 4096;
+/// How many bytes are read at once, which is also the longest text that waits.
+const READ_AT_ONCE: usize = 1 << 14;
 
 /// Keeps Windows from opening a console window for a program. Other systems never
 /// do that.
@@ -69,7 +76,7 @@ impl GameProcess {
                 }
             }
         });
-        let (sender, received) = mpsc::channel();
+        let (sender, received) = mpsc::sync_channel(MOST_WAITING);
         let error_sender = sender.clone();
         let errors = thread::spawn(move || read(errors, &error_sender));
         thread::spawn(move || {
@@ -122,9 +129,9 @@ impl Drop for GameProcess {
     }
 }
 
-fn read(mut from: impl Read, to: &Sender<Received>) {
+fn read(mut from: impl Read, to: &SyncSender<Received>) {
     let mut splitter = Splitter::default();
-    let mut buffer = vec![0; 1 << 16];
+    let mut buffer = vec![0; READ_AT_ONCE];
     let mut is_past = false;
     while let Ok(length @ 1..) = from.read(&mut buffer) {
         for piece in splitter.push(&buffer[..length]) {
@@ -161,7 +168,7 @@ mod tests {
             let ready = FromGame::Ready { engine, components: Vec::new(), bots: Vec::new() };
             let mut bytes = Vec::new();
             framing::write(&mut bytes, &ready).expect("memory takes all");
-            let (sender, received) = mpsc::channel();
+            let (sender, received) = mpsc::sync_channel(1);
             read(bytes.as_slice(), &sender);
             received.try_recv().expect("something came")
         };

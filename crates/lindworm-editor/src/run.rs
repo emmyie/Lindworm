@@ -22,6 +22,9 @@ const TICK: Duration = Duration::from_nanos(1_000_000_000 / TICKS_PER_SECOND as 
 const SLOWDOWN: u32 = 4;
 /// How long a frame waits for a tick. Most only take a fraction of this.
 const LONGEST_WAIT: Duration = Duration::from_millis(2);
+/// How long a frame reads what the game sent. A game can print faster than that, and
+/// the rest is for the next frame.
+const LONGEST_READ: Duration = Duration::from_millis(4);
 /// A game that says nothing for this long hangs, and is ended. The AI tools wait a
 /// little longer for each tick. See `mcp/game.rs`.
 const PATIENCE: Duration = Duration::from_secs(4);
@@ -29,6 +32,9 @@ const PATIENCE: Duration = Duration::from_secs(4);
 /// thousands of ticks without a word.
 const TRACE_PATIENCE: Duration = Duration::from_secs(60);
 const MOST_OUTPUT_LINES: usize = 2000;
+/// In bytes. A longer line is cut, and [`CUT`] says so.
+const LONGEST_OUTPUT_LINE: usize = 10_000;
+const CUT: char = '\u{2026}';
 /// How many of the lines that a lost game printed last are saved with its run, and
 /// how many letters of each.
 const LAST_LINES: usize = 10;
@@ -537,9 +543,7 @@ impl Run {
 
     /// Call it every frame. `input` is what the player does now.
     pub fn update(&mut self, elapsed: Duration, input: PadBits) {
-        while let Some(received) = self.process.as_ref().and_then(GameProcess::receive) {
-            self.receive(received);
-        }
+        self.read(|run| run.process.as_ref()?.receive());
         self.look_for_trouble();
         if !self.is_ready || self.phase == Phase::Stopped {
             return;
@@ -565,6 +569,16 @@ impl Run {
             } else if std::mem::take(&mut self.must_trace) {
                 self.ask_for_traces();
             }
+        }
+    }
+
+    /// Takes what came, but not for longer than a frame can wait.
+    fn read(&mut self, next: impl Fn(&Run) -> Option<Received>) {
+        let start = Instant::now();
+        while start.elapsed() < LONGEST_READ
+            && let Some(received) = next(self)
+        {
+            self.receive(received);
         }
     }
 
@@ -720,10 +734,11 @@ impl Run {
 
     fn print(&mut self, text: &str) {
         for part in text.split_inclusive('\n') {
-            match self.output.last_mut() {
-                Some(line) if !line.ends_with('\n') => line.push_str(part),
-                _ => self.output.push(part.to_owned()),
+            if self.output.last().is_none_or(|line| line.ends_with('\n')) {
+                self.output.push(String::new());
             }
+            let line = self.output.last_mut().expect("there is one now");
+            add_to_line(line, part);
         }
         let too_many = self.output.len().saturating_sub(MOST_OUTPUT_LINES);
         self.output.drain(..too_many);
@@ -791,6 +806,21 @@ impl Run {
     }
 }
 
+fn add_to_line(line: &mut String, part: &str) {
+    let room = LONGEST_OUTPUT_LINE.saturating_sub(line.len());
+    if part.len() <= room {
+        line.push_str(part);
+        return;
+    }
+    if !line.ends_with(CUT) {
+        line.push_str(&part[..part.floor_char_boundary(room)]);
+        line.push(CUT);
+    }
+    if part.ends_with('\n') {
+        line.push('\n');
+    }
+}
+
 /// Colors and links also look like numbers, but a graph of them says nothing.
 fn has_graph(kind: &FieldKind) -> bool {
     use FieldKind::{Angle, Number, Switch, Vector, Whole};
@@ -810,6 +840,32 @@ mod tests {
             run.print(text);
         }
         assert_eq!(run.output(), ["one\n", "two\n", "three"]);
+    }
+
+    #[test]
+    fn a_game_that_never_stops_printing_does_not_hold_up_a_frame() {
+        let mut run = Run::new(Path::new("."));
+        let start = Instant::now();
+        run.read(|_| {
+            assert!(start.elapsed() < Duration::from_secs(10), "the frame does not end");
+            Some(Received::Output("again\n".to_owned()))
+        });
+        assert!(!run.output().is_empty() && run.output().len() <= MOST_OUTPUT_LINES);
+    }
+
+    #[test]
+    fn a_line_without_an_end_is_cut() {
+        let mut run = Run::new(Path::new("."));
+        // Its letters take two bytes, so the limit is inside of one.
+        run.print("x");
+        for _ in 0..3 {
+            run.print(&"\u{f6}".repeat(LONGEST_OUTPUT_LINE / 2));
+        }
+        run.print("the end\nnext");
+        let [line, next] = run.output() else { panic!("two lines") };
+        assert_eq!(line.len(), LONGEST_OUTPUT_LINE - 1 + CUT.len_utf8() + 1);
+        assert!(line.ends_with("\u{f6}\u{2026}\n"));
+        assert_eq!(next, "next");
     }
 
     #[test]

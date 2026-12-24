@@ -446,7 +446,7 @@ pub fn twinkle(world: &mut World) {
 ## Find mistakes
 
 - `world.log.write(format!("…"))` leaves a mark on the timeline, together with the tick.
-- `println!` writes to the **Output** panel.
+- `println!` writes to the **Output** panel. It keeps the last 2,000 lines, and cuts very long ones.
 - If a rule panics, the game stops at that tick. You see the line of code, and can go back to what happened before.
 
 [Playing and looking back](playing.md) shows what you can do with a frozen game.
