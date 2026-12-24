@@ -24,7 +24,7 @@ The highlights show what you are looking at. They have the color of your theme w
 
 **Select.** Click it in the scene or in the list. Shift or Ctrl selects several. Dragging draws a box and selects what is inside of it, if the drag starts on an empty part of the scene, or on a large object that is not selected, such as a floor. A click selects that floor, and once it is selected, a drag moves it. A click takes what is on top there, also if something large below it is selected, such as a floor. A camera is taken by the line of its frame, or by its mark at the upper left corner. Inside of the frame, the mouse is for what the camera shows. A camera that is selected can also be dragged from anywhere inside of its frame, except on something small, and a click there still selects what is behind. Objects that are tiny on the screen can be clicked a few points around them.
 
-If objects cover each other, press the right mouse button and choose **Select what is below**. A selected object can still be dragged while others cover it. Only a selected background, which is large on the screen, leaves a drag to what lies on it.
+If objects cover each other, press the right mouse button: the menu starts with the names of everything under the mouse, and choosing one selects it. A selected object can still be dragged while others cover it. Only a selected background, which is large on the screen, leaves a drag to what lies on it.
 
 **Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it. **Esc** while you drag puts everything back.
 
@@ -245,7 +245,6 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 
 | Action | Key | |
 |---|---|---|
-| **Select what is below** | | If objects cover each other. In the menu of the right mouse button. |
 | **Select and move** | V | |
 | **Draw a box** | B | Shift makes a square |
 | **Draw a circle** | O | Shift makes it even |

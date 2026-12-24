@@ -43,6 +43,16 @@ pub fn objects_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
     hits.iter().map(|hit| hit.object).collect()
 }
 
+/// What the menu of the scene names: all objects at a point, and before them what a
+/// drag there would move, if it is not one of them, such as a selected camera.
+pub fn named_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
+    let mut found = objects_at(workspace, at);
+    if let Some(grabbed) = grabbed_at(workspace, at).filter(|id| !found.contains(id)) {
+        found.insert(0, grabbed);
+    }
+    found
+}
+
 /// What is on top at the place of one of the [`marks`]. Frames of cameras never
 /// cover a mark, and looking for them for every mark would take long.
 pub fn top_at_mark(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Option<u32> {
@@ -294,6 +304,20 @@ mod tests {
         assert_eq!(object_at(workspace, at), Some(floor), "a click takes what is behind");
         assert_eq!(grabbed_at(workspace, [0.0; 2]), Some(player), "but not on a small thing");
         assert_eq!(grabbed_at(workspace, [3.0, 11.0]), Some(floor), "nor outside of the frame");
+    }
+
+    #[test]
+    fn the_menu_names_what_is_under_the_mouse_and_what_a_drag_there_moves() {
+        let mut bench = Bench::empty("names", "Names");
+        let workspace = &mut bench.workspace;
+        let floor = add_box(workspace, None, [0.0; 2], "60 40");
+        let camera = workspace.add_object("Camera", None, [0.0; 2], vec![part("camera", &[])]);
+        let wall = add_box(workspace, None, [5.0, 0.0], "2 2");
+        update(workspace);
+
+        assert_eq!(named_at(workspace, [5.0, 0.0]), [wall, floor]);
+        workspace.select(Some(camera));
+        assert_eq!(named_at(workspace, [2.0, 2.0]), [camera, floor]);
     }
 
     #[test]

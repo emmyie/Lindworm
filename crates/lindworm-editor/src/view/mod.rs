@@ -26,6 +26,7 @@ mod timeline;
 mod toast;
 mod top;
 mod tree;
+mod under;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -42,7 +43,6 @@ pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
 pub use game::{has_controls, hold_mouse, pad};
-pub use scene::object_below;
 pub use search::Search;
 pub use sound::length;
 pub use start::{StartRequest, StartScreen};

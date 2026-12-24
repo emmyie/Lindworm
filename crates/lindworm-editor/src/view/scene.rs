@@ -7,7 +7,8 @@ use lindworm_ui::{Icon, Id, Key, Rect, Style, Tab, TabClick, Ui};
 use super::hand::Hand;
 use super::pick::{self, REACH};
 use super::tree::{is_round, object_icon};
-use super::{HEADER, action_button, action_menu, focus_on_click, inspector, paint};
+use super::under::{self, Choice};
+use super::{HEADER, action_button, focus_on_click, inspector, paint};
 use crate::actions::{self, Action, ActionInfo, part};
 use crate::stage::{Bounds, Sized, decimal, snap, vector};
 use crate::workspace::{Focus, Screen, Tool, Workspace};
@@ -41,6 +42,8 @@ pub struct SceneView {
     pub area: Rect,
     /// Where the menu was opened, in the window and in the world.
     menu: Option<(Rect, [f32; 2])>,
+    /// The objects that were under the mouse then, which the menu names.
+    under_menu: Vec<u32>,
 }
 
 /// What the pressed mouse button does.
@@ -99,6 +102,7 @@ impl Default for SceneView {
             mouse: None,
             area: Rect::default(),
             menu: None,
+            under_menu: Vec::new(),
         }
     }
 }
@@ -259,14 +263,14 @@ fn open_menu(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) {
         Some(object) if workspace.selection.contains(&object) => {}
         found => workspace.select(found),
     }
+    workspace.view.scene.under_menu = pick::named_at(workspace, at);
     let at = snapped(workspace, ui, at);
     workspace.view.scene.menu = Some((ui.open_at_mouse(Id::new("scene menu")), at));
 }
 
 fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
-    const FOR_OBJECT: [(Action, bool); 14] = [
+    const FOR_OBJECT: [(Action, bool); 13] = [
         (Action::AddComponent, false),
-        (Action::SelectBelow, false),
         (Action::Rename, true),
         (Action::Duplicate, false),
         (Action::Cut, false),
@@ -294,21 +298,15 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
     let Some((anchor, _)) = workspace.view.scene.menu else { return };
     let is_empty = workspace.selection.is_empty();
     let list: &[(Action, bool)] = if is_empty { &FOR_NOTHING } else { &FOR_OBJECT };
-    if let Some(action) = action_menu(workspace, ui, menu, anchor, list) {
-        actions::perform(workspace, ui, action);
+    let under = workspace.view.scene.under_menu.clone();
+    match under::menu(workspace, ui, menu, anchor, &under, list) {
+        Some(Choice::Select(object)) => workspace.select(Some(object)),
+        Some(Choice::Do(action)) => _ = actions::perform(workspace, ui, action),
+        None => {}
     }
     if !ui.is_open(menu) {
         workspace.view.scene.menu = None;
     }
-}
-
-/// What is below the selected object at the place of the menu.
-pub fn object_below(workspace: &Workspace) -> Option<u32> {
-    let found = pick::objects_at(workspace, workspace.view.scene.menu_place()?);
-    let place = found.iter().position(|id| workspace.selection.contains(id))?;
-    // After the lowest one, it starts at the top again.
-    let below = found[(place + 1) % found.len()];
-    (found.len() > 1).then_some(below)
 }
 
 /// Scrolling zooms toward the mouse. The middle button moves the view, and so does

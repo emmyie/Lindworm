@@ -50,7 +50,6 @@ pub enum Action {
     AddCamera,
     Hide,
     Lock,
-    SelectBelow,
     AddComponent,
     MakeScene,
     Unlink,
@@ -182,7 +181,6 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::Rename, "Rename", None, Menu::Object, Key(KeyCode::F2, "F2")),
         info(Action::Hide, "Hide in the editor", Some(Icon::EyeOff), Menu::Object, CommandShift('h')),
         info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, Command('l')),
-        info(Action::SelectBelow, "Select what is below", Some(Icon::Below), Menu::None, NO_KEY),
         info(Action::AddComponent, "Add component", Some(Icon::Shapes), Menu::Object, CommandShift('a')),
         info(Action::MakeScene, "Make a scene from this", Some(Icon::Layers), Menu::Object, NO_KEY),
         info(Action::Unlink, "Unlink from its scene", None, Menu::Object, NO_KEY),
@@ -344,7 +342,6 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
             }
         }
         Action::AddComponent | Action::Hide | Action::Lock => has_selection,
-        Action::SelectBelow => view::object_below(workspace).is_some(),
         Action::AddInside | Action::MakeScene => workspace.selection.len() == 1,
         Action::Unlink => {
             workspace.selection.len() == 1
@@ -585,7 +582,6 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         },
         Action::Hide => workspace.toggle_mark(Mark::Hidden, &workspace.selection.clone()),
         Action::Lock => workspace.toggle_mark(Mark::Locked, &workspace.selection.clone()),
-        Action::SelectBelow => workspace.select(view::object_below(workspace)),
         Action::AddComponent => {
             if !workspace.screen.has_inspector() {
                 show(workspace, Screen::Scene);
