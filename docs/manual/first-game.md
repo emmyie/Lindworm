@@ -208,4 +208,4 @@ Press **Ctrl E** and choose what to export for. You get a program for Linux or W
 - Make the stars faster with every point, or add bombs that must not be caught.
 - [Objects and components](objects.md) shows everything that is built in.
 - [Writing code](code.md) has short answers to common questions.
-- The [arena](../../games/arena) is a larger game with enemies, waves and effects. Open its folder in the editor to look around.
+- The [arena](../../games/arena) is a larger game with a title screen, three levels, enemies, waves and effects. Open its folder in the editor to see how a game is put together from many scenes.

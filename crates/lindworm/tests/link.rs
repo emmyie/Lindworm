@@ -69,6 +69,7 @@ fn main() {
     }
     let mut game = Game::start();
     game.runs_and_repeats();
+    game.sends_scenes_and_levels();
     game.lets_bots_play();
     game.reports_crashes_with_their_place();
     game.can_be_ended_while_it_hangs();
@@ -177,6 +178,20 @@ impl Game {
         assert!((x - 5.0).abs() < 0.01, "{x}");
         self.process.send(ToGame::Cut { tick: 10 });
         assert_eq!(self.moment().end, 10);
+    }
+
+    fn sends_scenes_and_levels(&mut self) {
+        let scene =
+            format!("{SCENE}\nlevel cave\n\nscene cave\n\nobject 00000001 Post\n  place\n  flag\n");
+        self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![], show: 0 });
+        let FromGame::Started { issues } = self.next() else { panic!("not started") };
+        let found: Vec<_> = issues.iter().map(|issue| (&*issue.scene, &*issue.component)).collect();
+        assert_eq!(found, [("", "walker"), ("cave", "flag")]);
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let moment = self.moment();
+        let [hero, level, post] = moment.objects.as_slice() else { panic!("{moment:?}") };
+        assert_eq!((hero.part_of, level.name.as_str()), (None, "cave"));
+        assert_eq!((moment.level, post.part_of), (Some(level.id), Some(level.id)));
     }
 
     fn lets_bots_play(&mut self) {

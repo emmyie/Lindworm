@@ -42,6 +42,7 @@ These types can be fields:
 | `Color` | A color |
 | `String` | Text |
 | `Option<EntityId>` | Another object, picked from a list |
+| `SceneFile` | A [scene](objects.md#scenes), picked from a list |
 | An enum with `#[derive(Choice, Default)]` | A list to choose from |
 
 A `#[hidden]` field can also be a list of these, such as `Vec<EntityId>`. Without `#[default(…)]`, numbers start at 0 and switches are off.
@@ -78,7 +79,10 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.random` | Random numbers |
 | `world.log` | Notes for the timeline |
 | `world.tick` | The number of this tick, starting at 1 |
-| `world.restart()` | Starts the scene again after this tick |
+| `world.add_scene("bullet", position)` | Adds a copy of a [scene](objects.md#scenes), and returns its outermost object |
+| `world.open_level("cave")` | Changes the level after this tick |
+| `world.level()` | The name of the level that is open, or `None` |
+| `world.restart()` | Starts from the main scene again after this tick |
 
 A table works like a map from objects to values:
 
@@ -149,16 +153,40 @@ pub fn shoot(world: &mut World) {
         let direction = (world.mouse() - position).normalized_or(vec2!(1, 0));
         world.place[id].angle = direction.angle();
         if world.keys.pressed(Button::MouseLeft) {
-            let size = vec2!(0.2, 0.2);
-            let shot = world.objects.add("Shot");
-            world.place.set(shot, Place::at(position + direction));
-            world.shape.set(shot, Shape { form: Form::Round, size, ..Shape::default() });
-            let velocity = direction * fx!(15);
-            world.body.set(shot, Body { velocity, gravity: Fx::ZERO, ..Body::default() });
+            let shot = world.add_scene("shot", position + direction);
+            world.body[shot].velocity = direction * fx!(15);
         }
     }
 }
 ```
+
+This needs a scene `shot`: one object with a small round **Shape**, and a **Body** without gravity. How a shot looks is then up to the scene, and the rule only sends it on its way. The copy is there at once, so you can change its values right after adding it.
+
+If there is no such scene, the game stops at this line and says so. The editor also lists the wrong name under **Problems**.
+
+### Change the level
+
+A portal knows where it leads, and each copy of it can lead somewhere else:
+
+```rust
+#[derive(Component)]
+pub struct Portal {
+    pub leads_to: SceneFile,
+}
+
+pub fn travel(world: &mut World) {
+    for id in world.portal.ids() {
+        let is_entered = world.touches.of(id).any(|touch| world.basket.has(touch.other));
+        if is_entered {
+            world.open_level(world.portal[id].leads_to.clone());
+        }
+    }
+}
+```
+
+`open_level` waits until all systems of the tick are done. Then everything goes that is not a part of the main scene, and the new level comes. So the points of the player belong to an object of the main scene if they should last for more than one level.
+
+To open the first level, let a rule of the main scene do it: `if world.level().is_none() { world.open_level("title"); }`.
 
 ### Change the animation
 
@@ -299,14 +327,14 @@ A game is an ordinary Rust project, so `cargo test` works in its folder. Tests c
 #[cfg(test)]
 mod tests {
     use lindworm::testing::{Recording, check_independent, check_rollback};
-    use lindworm::{Pad, Scene, Sim};
+    use lindworm::{Pad, Sim};
 
     use crate::World;
     use lindworm::prelude::*;
 
     #[test]
     fn stars_fall() {
-        let scene = Scene::parse(include_str!("../scenes/main.scene")).unwrap();
+        let scene = lindworm::start_scene!("../scenes/main.scene").unwrap();
         let mut sim = Sim::<World>::new(1, &scene);
         let mut recording = Recording::new(1, &scene);
         let hold_left = Pad::new([Button::Left].into_iter(), [0, 0]);

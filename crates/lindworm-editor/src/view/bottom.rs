@@ -136,10 +136,10 @@ fn show_finding(
         match &finding.goal {
             Goal::Nowhere => {}
             Goal::Code(file, line, column) => workspace.show_code(file, Some((*line, *column))),
-            Goal::Objects(objects) => {
+            Goal::Objects(scene, objects) => {
+                workspace.show_scene(scene);
                 workspace.selection.clone_from(objects);
                 workspace.watch_selection();
-                workspace.screen = Screen::Scene;
             }
             Goal::Picture(picture) => show_picture(workspace, picture),
         }

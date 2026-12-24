@@ -162,11 +162,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
 /// The user's own components, and those of the engine.
 fn offers(workspace: &Workspace, typed: &str) -> [Vec<Offer>; 2] {
     let filter = typed.to_lowercase();
-    let scene = workspace.document.scene();
-    let have_all = |name: &str| {
-        let mut objects = workspace.selection.iter().filter_map(|id| scene.get(*id));
-        objects.all(|object| object.part(name).is_some())
-    };
+    let have_all =
+        |name: &str| workspace.selected_whole().all(|object| object.part(name).is_some());
     let mut groups = [Vec::new(), Vec::new()];
     for info in workspace.components() {
         let about = info.doc.lines().next().unwrap_or_default().to_owned();

@@ -153,6 +153,12 @@ impl Run {
         &self.components
     }
 
+    /// As if a game with these components was built.
+    #[cfg(test)]
+    pub fn know_components(&mut self, components: Vec<ComponentInfo>) {
+        self.components = components;
+    }
+
     pub fn moment(&self) -> Option<&Moment> {
         self.moment.as_ref().filter(|_| self.phase != Phase::Stopped)
     }

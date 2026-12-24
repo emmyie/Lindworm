@@ -1,0 +1,445 @@
+//! What the user does with scenes: making them, going from one to another and playing
+//! them.
+//!
+//! Scenes are a part of the document. Their files follow when everything is saved.
+
+use lindworm_document::{Change, scene_file};
+use lindworm_link::{Moment, ObjectInfo};
+use lindworm_world::{MAIN, Scene, SceneObject};
+
+use crate::actions::part;
+use crate::filing::checked_name;
+use crate::names::title;
+use crate::project::files::{is_inside, join, name};
+use crate::project::{FileEntry, SCENES};
+use crate::stage::vector;
+use crate::workspace::{Screen, Workspace};
+
+/// The name of the scene in this file of the project.
+pub fn scene_name(path: &str) -> Option<&str> {
+    path.strip_prefix(SCENES)?.strip_prefix('/')?.strip_suffix(".scene")
+}
+
+/// The file of a scene, relative to the project.
+pub fn scene_path(name: &str) -> String {
+    join(SCENES, &scene_file(name))
+}
+
+impl Workspace {
+    /// Shows a scene in the middle of the window.
+    pub fn show_scene(&mut self, name: &str) {
+        if self.document.open(name) {
+            self.screen = Screen::Scene;
+            self.update_stage();
+        }
+    }
+
+    /// Takes a scene off the row of tabs. The last one stays.
+    pub fn close_scene(&mut self, place: usize) {
+        if self.open_scenes.len() < 2 || place >= self.open_scenes.len() {
+            return;
+        }
+        let closed = self.open_scenes.remove(place);
+        if closed == self.document.name() {
+            let next = self.open_scenes[place.min(self.open_scenes.len() - 1)].clone();
+            self.show_scene(&next);
+        }
+    }
+
+    /// Makes a scene with one object, so that it can be placed in others right away.
+    /// Returns its name.
+    pub fn new_scene(&mut self, typed: &str, folder: &str) -> Result<String, String> {
+        let name = self.free_scene_name(typed, folder)?;
+        let object = SceneObject {
+            id: self.document.new_id(),
+            name: title(&typed.trim().replace([' ', '-'], "_")),
+            from: None,
+            parent: None,
+            parts: vec![part("place", &[])],
+        };
+        let scene = Scene { objects: vec![object], ..Scene::default() };
+        let change = Change::AddScene { name: name.clone(), scene };
+        self.change_scenes(&format!("Make the scene {name}"), vec![change]);
+        self.show_scene(&name);
+        Ok(name)
+    }
+
+    /// Puts a copy of a scene into the open one, and selects it. `position` is
+    /// relative to the parent.
+    pub fn place_copy(&mut self, scene: &str, parent: Option<u32>, position: [f32; 2]) {
+        if let Err(problem) = self.document.can_place(scene) {
+            return self.complain(problem);
+        }
+        let Some(top) = self.document.get(scene).and_then(Scene::top) else { return };
+        let object = SceneObject {
+            id: self.document.new_id(),
+            name: self.document.free_name(&top.name),
+            from: Some(scene.to_owned()),
+            parent,
+            parts: vec![part("place", &[("position", &vector(position))])],
+        };
+        let id = object.id;
+        let end = self.document.scene().objects.len();
+        let change = Change::Insert(vec![(end, object)]);
+        self.document.apply(&format!("Place {scene}"), [change]);
+        self.select(Some(id));
+    }
+
+    /// Makes a scene of the selected object with its contents, and puts a copy of
+    /// it in their place, as one step. Returns the name of the scene.
+    pub fn make_scene_from_selection(&mut self) -> Result<String, String> {
+        let object = self.first_selected().ok_or("Select an object first.")?.clone();
+        if let Some((from, to)) = self.document.link_across(object.id) {
+            return Err(format!(
+                "{} points at {}, and only one of them would be in the new scene.",
+                from.name, to.name
+            ));
+        }
+        let name = self.scene_name_for(&object.name)?;
+        let inside = self.document.with_contents(&[object.id]);
+        let objects = &self.document.scene().objects;
+        let mut moved: Vec<SceneObject> =
+            objects.iter().filter(|other| inside.contains(&other.id)).cloned().collect();
+        for top in moved.iter_mut().filter(|other| other.id == object.id) {
+            top.parent = None;
+            for place in top.parts.iter_mut().filter(|part| part.component == "place") {
+                place.fields.retain(|(field, _)| field != "position");
+            }
+        }
+        // The copy takes over the id, so that what points at the object still does.
+        let mut copy =
+            SceneObject { from: Some(name.clone()), parts: Vec::new(), ..object.clone() };
+        if let Some(place) = object.part("place") {
+            let position = place.field("position").map(|position| ("position", position));
+            copy.parts.push(part("place", position.as_slice()));
+        }
+        let kept_before = objects.iter().take_while(|other| other.id != object.id);
+        let place = kept_before.filter(|other| !inside.contains(&other.id)).count();
+        let scene = Scene { objects: moved, ..Scene::default() };
+        let changes = vec![
+            Change::AddScene { name: name.clone(), scene },
+            Change::Remove(inside),
+            Change::Insert(vec![(place, copy)]),
+        ];
+        self.change_scenes(&format!("Make the scene {name}"), changes);
+        self.select(Some(object.id));
+        self.say_with_undo(format!("{} is now a copy of the scene {name}", object.name));
+        Ok(name)
+    }
+
+    /// A name that no scene has yet, after the name of an object.
+    fn scene_name_for(&self, object: &str) -> Result<String, String> {
+        let base = checked_name(object)
+            .map_err(|problem| format!("A scene cannot be called like {object}. {problem}"))?;
+        let numbered = (2..100).map(|number| format!("{base} {number}"));
+        let mut names = std::iter::once(base.to_owned()).chain(numbered);
+        let free = names.find_map(|name| self.free_scene_name(&name, SCENES).ok());
+        free.ok_or_else(|| format!("There are too many scenes called {base}."))
+    }
+
+    /// Turns the selected copy into ordinary objects with the same values.
+    pub fn unlink_selected(&mut self) {
+        let Some(&id) = self.selection.first() else { return };
+        let Some(changes) = self.document.unlink(id) else {
+            let problem = "Its scene is gone, or has more than one object at the top.";
+            return self.complain(problem);
+        };
+        let name = self.selection_name();
+        self.document.apply(&format!("Unlink {name}"), changes);
+        self.say_with_undo(format!("{name} is no longer a copy"));
+    }
+
+    /// Where an object of the running game is written: the name of the scene, and
+    /// the object in it. There is nothing for what the rules added.
+    pub fn written(&self, moment: &Moment, object: &ObjectInfo) -> Option<(&str, &SceneObject)> {
+        let id = object.scene_id?;
+        let found = |name| {
+            let (name, scene) = self.document.scenes().find(|(other, _)| *other == name)?;
+            Some((name, scene.get(id)?))
+        };
+        let Some(outer) = object.part_of else { return found(MAIN) };
+        let around = moment.objects.iter().find(|other| other.id == outer)?;
+        if moment.level == Some(outer) {
+            // The level has the name of its scene.
+            return found(around.name.as_str());
+        }
+        // Inside of a copy. It can be written in the scene of the copy, or in one
+        // that this scene is a copy of.
+        let mut from = self.written(moment, around)?.1.from.as_deref();
+        for _ in self.document.scenes() {
+            let top = self.document.get(from?)?.top()?;
+            if let Some(found) = from.and_then(found).filter(|(_, object)| object.id != top.id) {
+                return Some(found);
+            }
+            from = top.from.as_deref();
+        }
+        None
+    }
+
+    /// The object of the open scene that a running one is.
+    pub fn origin(&self, moment: &Moment, object: &ObjectInfo) -> Option<u32> {
+        let (scene, object) = self.written(moment, object)?;
+        (scene == self.document.name()).then_some(object.id)
+    }
+
+    /// The name of a new scene in this folder of the project.
+    pub fn free_scene_name(&self, typed: &str, folder: &str) -> Result<String, String> {
+        let typed = checked_name(typed)?;
+        let typed = typed.strip_suffix(".scene").unwrap_or(typed);
+        let folder = folder.strip_prefix(SCENES).unwrap_or_default().trim_start_matches('/');
+        let name = join(folder, typed);
+        let is_it = |other: &str| other.to_lowercase() == name.to_lowercase();
+        let mut damaged = self.damaged_files().scenes.keys();
+        if self.document.scenes().any(|(other, _)| is_it(other)) || damaged.any(|name| is_it(name))
+        {
+            return Err(format!("There already is a scene called {name}."));
+        }
+        Ok(name)
+    }
+
+    /// Changes which scenes there are. Their files change at once, unless there is other
+    /// work that is not saved.
+    pub fn change_scenes(&mut self, step: &str, changes: Vec<Change>) {
+        self.keeping_the_scene_saved(true, |workspace| workspace.document.apply(step, changes));
+        self.look_at_files();
+    }
+
+    /// Lets the list of files show the scenes as they are in the editor.
+    pub fn with_unsaved_scenes(&self, mut files: Vec<FileEntry>) -> Vec<FileEntry> {
+        let is_there = |name: &str| {
+            self.document.get(name).is_some() || self.damaged_files().scenes.contains_key(name)
+        };
+        files.retain(|entry| entry.is_folder || scene_name(&entry.path).is_none_or(is_there));
+        for (name, _) in self.document.scenes() {
+            let path = scene_path(name);
+            if files.iter().any(|entry| entry.path == path) {
+                continue;
+            }
+            // Its folders may be new as well.
+            let folders = path.match_indices('/').map(|(end, _)| &path[..end]);
+            let missing: Vec<FileEntry> = folders
+                .filter(|folder| files.iter().all(|entry| entry.path != *folder))
+                .map(|folder| FileEntry { path: folder.to_owned(), is_folder: true })
+                .collect();
+            for entry in
+                missing.into_iter().chain([FileEntry { path: path.clone(), is_folder: false }])
+            {
+                let place = place_for(&files, &entry);
+                files.insert(place, entry);
+            }
+        }
+        files
+    }
+
+    /// Everything a run starts from.
+    pub fn scene_to_play(&self) -> String {
+        let level = self.played_level.clone().filter(|level| self.document.get(level).is_some());
+        Scene { level, ..self.document.all().clone() }.write()
+    }
+
+    /// Which scene the button that plays a single one is about.
+    pub fn single_scene(&self) -> Option<&str> {
+        Some(self.document.name()).filter(|name| *name != MAIN)
+    }
+}
+
+/// Where a file or folder goes in the list, which has the folders first.
+fn place_for(files: &[FileEntry], new: &FileEntry) -> usize {
+    let folder = crate::project::files::parent(&new.path);
+    let start = files.iter().position(|entry| entry.path == folder).map_or(0, |place| place + 1);
+    let inside = files[start..].iter().take_while(|entry| is_inside(&entry.path, folder));
+    let key = |entry: &FileEntry| (!entry.is_folder, name(&entry.path).to_lowercase());
+    let mut place = start;
+    for (offset, entry) in inside.enumerate() {
+        let is_neighbour = crate::project::files::parent(&entry.path) == folder;
+        if is_neighbour && key(entry) > key(new) {
+            return start + offset;
+        }
+        place = start + offset + 1;
+    }
+    place
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::project::{Builder, Folder};
+
+    fn open(root: &std::path::Path) -> Workspace {
+        Workspace::open_with(root, Builder::idle).unwrap()
+    }
+
+    fn listed(workspace: &Workspace) -> Vec<&str> {
+        let files = workspace.files.iter().map(|entry| entry.path.as_str());
+        files.filter(|path| path.starts_with(SCENES)).collect()
+    }
+
+    #[test]
+    fn scenes_are_made_shown_and_saved() {
+        let root = std::env::temp_dir().join(format!("lindworm-tabs-{}", std::process::id()));
+        Folder::create(&root, "Caves").unwrap();
+        let mut workspace = open(&root);
+        let first = workspace.new_scene("Night gate", "src").unwrap();
+        assert_eq!((&*first, workspace.document.name()), ("Night gate", "Night gate"));
+        assert!(root.join("scenes/Night gate.scene").exists(), "all was saved, so this is too");
+        assert_eq!(workspace.document.scene().objects[0].name, "Night gate");
+        assert!(workspace.new_scene("night GATE", SCENES).is_err());
+        assert_eq!(workspace.open_scenes, ["main", "Night gate"]);
+
+        // With unsaved work, new files wait as well.
+        workspace.add_object("Post", None, [1.0, 0.0], Vec::new());
+        let post = workspace.selection.clone();
+        workspace.new_folder("levels", SCENES).unwrap();
+        workspace.new_scene("cave", "scenes/levels").unwrap();
+        assert!(workspace.selection.is_empty() && !root.join("scenes/levels/cave.scene").exists());
+        let all = [
+            "scenes",
+            "scenes/levels",
+            "scenes/levels/cave.scene",
+            "scenes/main.scene",
+            "scenes/Night gate.scene",
+        ];
+        assert_eq!(listed(&workspace), all);
+        assert!(workspace.is_scene_saved("main") && !workspace.is_scene_saved("Night gate"));
+
+        // Undo goes to where something changes.
+        workspace.undo();
+        assert_eq!((workspace.document.name(), workspace.open_scenes.len()), ("main", 2));
+        workspace.undo();
+        workspace.undo();
+        assert_eq!(workspace.document.name(), "Night gate");
+        assert_eq!(workspace.document.scene().get(post[0]), None);
+        for _ in 0..3 {
+            workspace.redo();
+        }
+        assert!(workspace.save());
+        assert_eq!(open(&root).document.all(), workspace.document.all());
+
+        workspace.show_scene("levels/cave");
+        assert_eq!(workspace.single_scene(), Some("levels/cave"));
+        workspace.played_level = Some("levels/cave".to_owned());
+        let played = Scene::parse(&workspace.scene_to_play()).unwrap();
+        assert_eq!((played.level.as_deref(), played.others.len()), (Some("levels/cave"), 2));
+        workspace.close_scene(2);
+        assert_eq!(workspace.document.name(), "Night gate");
+        for _ in 0..3 {
+            workspace.close_scene(0);
+        }
+        assert_eq!(workspace.open_scenes, ["Night gate"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_scene_made_from_objects_leaves_a_copy_in_their_place() {
+        let root = std::env::temp_dir().join(format!("lindworm-make-{}", std::process::id()));
+        Folder::create(&root, "Caves").unwrap();
+        let mut workspace = open(&root);
+        let lamp = workspace.add_object("Lamp", None, [3.0, 2.0], vec![part("shape", &[])]);
+        let glow = workspace.add_object("Glow", Some(lamp), [0.0, 1.0], Vec::new());
+        let post = workspace.add_object("Post", None, [0.0, 0.0], vec![part("hinge", &[])]);
+        workspace.set_fields("hinge", "to", vec![(post, format!("{glow:08x}"))], None);
+        workspace.select(Some(lamp));
+        let refused = workspace.make_scene_from_selection().unwrap_err();
+        assert!(refused.starts_with("Post points at Glow"), "{refused}");
+
+        // What points at the object itself stays right.
+        workspace.set_fields("hinge", "to", vec![(post, format!("{lamp:08x}"))], None);
+        assert!(workspace.save());
+        let before = workspace.document.all().clone();
+        assert_eq!(workspace.make_scene_from_selection().unwrap(), "Lamp");
+        let ids: Vec<u32> = workspace.document.scene().objects.iter().map(|o| o.id).collect();
+        assert_eq!((ids, &workspace.selection), (vec![lamp, post], &vec![lamp]));
+        let copy = workspace.document.scene().get(lamp).unwrap();
+        assert_eq!(copy.from.as_deref(), Some("Lamp"));
+        assert_eq!(copy.parts, [part("place", &[("position", "3 2")])]);
+        let made = &workspace.document.get("Lamp").unwrap().objects;
+        assert_eq!(made[0].parts, [part("place", &[]), part("shape", &[])]);
+        assert_eq!(made[1].parent, Some(lamp));
+        assert!(root.join("scenes/Lamp.scene").exists(), "all was saved, so this is too");
+
+        workspace.undo();
+        assert_eq!(workspace.document.all(), &before);
+
+        workspace.redo();
+        workspace.select(Some(lamp));
+        assert_eq!(workspace.make_scene_from_selection().unwrap(), "Lamp 2", "a copy of a copy");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    const RUNNING: &str = "lindworm-scene 1
+
+object 00000001 Camera
+
+scene cave
+
+object 00000001 Floor
+
+object 00000002 Way out
+  from portal
+
+scene portal
+
+object 00000001 Portal
+
+object 00000002 Glow
+  in 00000001
+";
+
+    /// The same ids are in all three scenes, so only where an object came from tells
+    /// which one it is.
+    #[test]
+    fn running_objects_are_those_of_the_scene_that_they_are_written_in() {
+        let root = std::env::temp_dir().join(format!("lindworm-running-{}", std::process::id()));
+        Folder::create(&root, "Caves").unwrap();
+        let mut workspace = open(&root);
+        workspace.document.replace("Trial", Scene::parse(RUNNING).unwrap());
+        let object = |id, scene_id, part_of, name: &str| ObjectInfo {
+            id,
+            scene_id,
+            part_of,
+            name: name.to_owned(),
+            parent: part_of,
+        };
+        let objects = vec![
+            object(1, Some(1), None, "Camera"),
+            object(2, None, None, "cave"),
+            object(3, Some(1), Some(2), "Floor"),
+            object(4, Some(2), Some(2), "Way out"),
+            object(5, Some(2), Some(4), "Glow"),
+            object(6, None, None, "Spark"),
+        ];
+        let moment = Moment { level: Some(2), objects, ..Moment::default() };
+        let scene = |object| workspace.written(&moment, object).map_or("", |(scene, _)| scene);
+        let scenes: Vec<&str> = moment.objects.iter().map(scene).collect();
+        assert_eq!(scenes, ["main", "", "cave", "cave", "portal", ""]);
+        let origins = |workspace: &Workspace| {
+            let origin = |object| workspace.origin(&moment, object);
+            moment.objects.iter().filter_map(origin).collect::<Vec<_>>()
+        };
+        for (open, expected) in [("main", vec![1]), ("cave", vec![1, 2]), ("portal", vec![2])] {
+            workspace.show_scene(open);
+            assert_eq!(origins(&workspace), expected, "{open}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_crash_loses_no_scene() {
+        let root = std::env::temp_dir().join(format!("lindworm-rescue-{}", std::process::id()));
+        Folder::create(&root, "Caves").unwrap();
+        let mut workspace = open(&root);
+        workspace.add_object("Lamp", None, [0.0, 0.0], Vec::new());
+        workspace.new_scene("cave", SCENES).unwrap();
+        workspace.update_safety_copy();
+        let mut again = open(&root);
+        assert!(again.document.get("cave").is_none());
+        let Some(crate::view::Dialog::Rescue(rescue)) = again.view.dialogs.take() else {
+            panic!("it is offered");
+        };
+        again.bring_back(&rescue.unsaved).unwrap();
+        assert_eq!(again.document.all(), workspace.document.all());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

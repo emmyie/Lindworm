@@ -16,7 +16,7 @@ use toolchain::Toolchain;
 
 use super::builder::read_output;
 use super::folder::engine_root;
-use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, files};
+use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, SCENES, files};
 use crate::pictures::picture_name;
 use crate::{names, programs};
 
@@ -205,15 +205,7 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
         .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
     cargo.args(["build", "--release", "--features", "lindworm/window", "--target", target]);
     cargo.args(["--message-format=json", "--color=never"]);
-    // Makes cargo notice a new file. See `pictures` in `lindworm-derive`. The names
-    // themselves would be too long for a variable in a large project.
-    let files = folder.files();
-    let sheets = |file: &&FileEntry| files::is_inside(&file.path, ANIMATIONS);
-    let sheets = files.iter().filter(sheets).map(|file| file.path.as_str());
-    let pictures: Vec<&str> = files.iter().filter_map(picture_name).chain(sheets).collect();
-    let mut hasher = DefaultHasher::new();
-    pictures.hash(&mut hasher);
-    cargo.env("LINDWORM_PICTURES", hasher.finish().to_string());
+    cargo.env("LINDWORM_FILES", file_stamp(&folder.files()));
     // Integer overflow in game rules is a bug, in exported games too.
     cargo.env("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "true");
     cargo.env("CARGO_PROFILE_RELEASE_LTO", "thin");
@@ -252,6 +244,19 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
     }
 }
 
+/// Makes cargo notice a new file. See `list` in `lindworm-derive`. The names
+/// themselves would be too long for a variable in a large project.
+fn file_stamp(files: &[FileEntry]) -> String {
+    let is_built_in = |file: &&FileEntry| {
+        [ANIMATIONS, SCENES].iter().any(|folder| files::is_inside(&file.path, folder))
+    };
+    let others = files.iter().filter(is_built_in).map(|file| file.path.as_str());
+    let names: Vec<&str> = files.iter().filter_map(picture_name).chain(others).collect();
+    let mut hasher = DefaultHasher::new();
+    names.hash(&mut hasher);
+    hasher.finish().to_string()
+}
+
 /// Puts a new file in the place of an old one, which may be running.
 fn replace(path: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     let mut new = path.as_os_str().to_owned();
@@ -263,6 +268,17 @@ fn replace(path: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_scene_builds_the_game_again() {
+        let file = |path: &str| FileEntry { path: path.to_owned(), is_folder: false };
+        let mut files = vec![file("scenes/main.scene"), file("src/main.rs")];
+        let before = file_stamp(&files);
+        files.push(file("src/wave.rs"));
+        assert_eq!(file_stamp(&files), before, "cargo notices code by itself");
+        files.push(file("scenes/levels/cave.scene"));
+        assert_ne!(file_stamp(&files), before);
+    }
 
     #[test]
     fn an_old_start_is_replaced_and_an_unknown_one_is_not() {

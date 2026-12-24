@@ -1,16 +1,15 @@
-use alloc::borrow::ToOwned;
-use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use lindworm_sim::{Fx, Game, Table, Tick, Vec2};
 
+use crate::load::find;
 use crate::picture::view;
-use crate::sprite::{Animated, animate, begin_animations, sheet_of};
+use crate::sprite::{Animated, animate};
 use crate::{
-    AnyTable, Button, Camera, Frames, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene,
-    Shape, Sheet, Sprite, Text,
+    AnyTable, Button, Camera, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene, Shape, Sheet,
+    Sprite, Text,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -78,112 +77,51 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     }
 }
 
-/// The scene that a world came from, to start it again.
+/// All scenes of the game, and what happens to them at the end of this tick.
 #[derive(Clone, Default)]
 pub struct Beginning {
-    scene: Arc<Scene>,
-    is_wanted: bool,
+    scenes: Arc<Scene>,
+    next: Option<Next>,
+}
+
+#[derive(Clone)]
+pub enum Next {
+    Restart,
+    Level(String),
 }
 
 impl Beginning {
-    pub fn new(scene: &Scene) -> Beginning {
-        Beginning { scene: Arc::new(scene.clone()), is_wanted: false }
+    pub fn new(scenes: Arc<Scene>) -> Beginning {
+        Beginning { scenes, next: None }
+    }
+
+    pub fn scenes(&self) -> Arc<Scene> {
+        self.scenes.clone()
     }
 
     pub fn sheets(&self) -> &[Sheet] {
-        &self.scene.sheets
+        &self.scenes.sheets
     }
 
-    pub fn ask(&mut self) {
-        self.is_wanted = true;
+    pub fn restart(&mut self) {
+        self.next = Some(Next::Restart);
     }
 
-    /// The scene, if the rules asked for it during this tick.
-    pub fn wanted(&self) -> Option<Arc<Scene>> {
-        self.is_wanted.then(|| self.scene.clone())
-    }
-}
-
-/// Something in a scene that the game cannot use. It is left out.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Issue {
-    pub object: u32,
-    pub component: String,
-    /// Empty if the whole component is unknown.
-    pub field: String,
-    pub problem: String,
-}
-
-/// Fills an empty world. Everything that fits is used.
-pub fn load(world: &mut impl Project, scene: &Scene) -> Vec<Issue> {
-    let (objects, mut tables) = world.tables_mut();
-    let mut ids = Vec::new();
-    for object in &scene.objects {
-        let id = objects.add(&object.name);
-        if let Some(added) = objects.get_mut(id) {
-            added.scene_id = Some(object.id);
+    /// # Panics
+    ///
+    /// If there is no such scene.
+    #[track_caller]
+    pub fn open_level(&mut self, name: String) {
+        if let Err(problem) = find(&self.scenes, &name) {
+            panic!("{problem}");
         }
-        ids.push(id);
+        self.next = Some(Next::Level(name));
     }
-    // Every object must exist before one can refer to another.
-    for (object, id) in scene.objects.iter().zip(&ids) {
-        let parent = object.parent.and_then(|parent| objects.from_scene(parent));
-        if let Some(added) = objects.get_mut(*id) {
-            added.parent = parent;
-        }
-    }
-    let mut issues = Vec::new();
-    for (object, id) in scene.objects.iter().zip(ids) {
-        for part in &object.parts {
-            let mut report = |field: &str, problem: String| {
-                let component = part.component.clone();
-                issues.push(Issue {
-                    object: object.id,
-                    component,
-                    field: field.to_owned(),
-                    problem,
-                });
-            };
-            let table = tables.iter_mut().find(|(name, _)| *name == part.component);
-            let Some((_, table)) = table else {
-                report("", "the game has no such component".to_owned());
-                continue;
-            };
-            table.add(id);
-            for (field, text) in &part.fields {
-                if let Err(problem) = table.write(id, field, text, objects) {
-                    report(field, problem);
-                }
-            }
-        }
-    }
-    issues.extend(unknown_animations(world, scene));
-    // The world may not know its own scene yet.
-    begin_animations(world.animated(), &scene.sheets);
-    issues
-}
 
-/// Animations of the scene with a name that their picture does not have.
-fn unknown_animations(world: &mut impl Project, scene: &Scene) -> Vec<Issue> {
-    let Animated { sprites, animations, .. } = world.animated();
-    let mut unknown = Vec::new();
-    for (id, animation) in animations.iter() {
-        let (Frames::Named(name), Some(sprite)) = (&animation.frames, sprites.get(id)) else {
-            continue;
-        };
-        let sheet = sheet_of(&scene.sheets, &sprite.picture);
-        if sheet.and_then(|sheet| sheet.clip(name)).is_none() {
-            let picture = &sprite.picture.0;
-            unknown.push((id, format!("`{name}` is not an animation of {picture}")));
-        }
+    /// What the rules asked for last during this tick.
+    pub fn take_next(&mut self) -> Option<Next> {
+        self.next.take()
     }
-    let objects = world.blocks().objects;
-    let issue = |(id, problem)| {
-        let object = objects.get(id)?.scene_id?;
-        let (component, field) = ("animation".to_owned(), "frames".to_owned());
-        Some(Issue { object, component, field, problem })
-    };
-    unknown.into_iter().filter_map(issue).collect()
 }
 
 pub fn begin_tick(keys: &mut Keys, log: &mut Log, tick: &Tick<Pad>) {
@@ -234,7 +172,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// - `touches`: what touched during the last [`physics`](crate::physics).
 /// - `log`: write a line to the editor.
 ///
-/// `world.restart()` starts the scene again, for example after the player lost.
+/// `world.add_scene("bullet", position)` adds a copy of a scene. The main scene stays
+/// for the whole game, and `world.open_level("cave")` changes the level in it.
+/// `world.restart()` starts from the beginning, for example after the player lost.
 ///
 /// Systems run one after the other, in the order of the list, 60 times per
 /// second. The name of the game is the name of its package.
@@ -355,18 +295,62 @@ macro_rules! __world {
                 seed: u64,
                 scene: &$crate::Scene,
             ) -> (World, $crate::__private::Vec<$crate::Issue>) {
+                World::begin(seed, $crate::__private::Arc::new(scene.clone()))
+            }
+
+            fn begin(
+                seed: u64,
+                scenes: $crate::__private::Arc<$crate::Scene>,
+            ) -> (World, $crate::__private::Vec<$crate::Issue>) {
                 let mut world = World::empty(seed);
-                world.__beginning = $crate::__private::Beginning::new(scene);
-                let issues = $crate::__private::load(&mut world, scene);
+                let issues = $crate::__private::load(&mut world, &scenes);
+                world.__beginning = $crate::__private::Beginning::new(scenes);
                 (world, issues)
             }
 
-            /// Starts the scene again, once all systems of this tick are done.
-            /// Ticks and random numbers go on from here, so that the next
+            /// Adds a copy of a scene, such as a bullet, and returns the object at
+            /// its top. Change its values right away: nothing has seen it yet.
+            ///
+            /// # Panics
+            ///
+            /// If there is no such scene, or if it does not have exactly one object
+            /// at the top.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn add_scene(
+                &mut self,
+                scene: impl Into<$crate::SceneFile>,
+                position: $crate::Vec2,
+            ) -> $crate::EntityId {
+                let scenes = self.__beginning.scenes();
+                $crate::__private::add_scene(self, &scenes, &scene.into().0, position)
+            }
+
+            /// Changes the level, once all systems of this tick are done.
+            /// Everything goes that is not a part of the main scene, or inside of a
+            /// part of it. If it is called more than once, the last one counts.
+            ///
+            /// # Panics
+            ///
+            /// If there is no such scene.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn open_level(&mut self, scene: impl Into<$crate::SceneFile>) {
+                self.__beginning.open_level(scene.into().0);
+            }
+
+            /// The name of the level that is open.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn level(&self) -> Option<&str> {
+                self.objects.level().map(|level| self.objects.name(level))
+            }
+
+            /// Starts from the main scene again, once all systems of this tick are
+            /// done. Ticks and random numbers go on from here, so that the next
             /// round is not the same.
             #[allow(dead_code, reason = "not every game needs it")]
             pub fn restart(&mut self) {
-                self.__beginning.ask();
+                self.__beginning.restart();
             }
         }
 
@@ -395,8 +379,16 @@ macro_rules! __world {
                     name: "end the tick",
                     run: |world, _| {
                         $crate::__private::end_tick(world);
-                        let Some(scene) = world.__beginning.wanted() else { return };
-                        let (mut start, _) = World::load(0, &scene);
+                        let scenes = world.__beginning.scenes();
+                        match world.__beginning.take_next() {
+                            Some($crate::__private::Next::Restart) => {}
+                            Some($crate::__private::Next::Level(name)) => {
+                                $crate::__private::open_level(world, &scenes, &name);
+                                return;
+                            }
+                            None => return,
+                        }
+                        let (mut start, _) = World::begin(0, scenes);
                         $crate::__private::restart(&mut start.objects, &world.objects);
                         *world = World {
                             tick: world.tick,

@@ -11,8 +11,10 @@ const MAIN: &str = include_str!("../../template/main.rs");
 const EMPTY_SCENE: &str = include_str!("../../template/main.scene");
 const IGNORED: &str = include_str!("../../template/gitignore");
 
-/// Every game has one scene so far.
+/// The scene that every game starts with.
 pub const SCENE_FILE: &str = "scenes/main.scene";
+/// The folder with a file for each scene.
+pub const SCENES: &str = "scenes";
 /// The folder with a file for each picture that has frames.
 pub const ANIMATIONS: &str = "animations";
 /// The list of everything that a game is made of.
@@ -71,7 +73,7 @@ impl Folder {
         };
         let correct = with_engine_path(&cargo, &engine, is_engine);
         let correct = correct.ok_or_else(|| not_a_project(&folder.root))?;
-        if !folder.scene().exists() {
+        if !folder.path(SCENE_FILE).exists() {
             return Err(not_a_project(&folder.root));
         }
         if correct != cargo {
@@ -100,8 +102,8 @@ impl Folder {
         name.unwrap_or_else(|| "game".to_owned())
     }
 
-    pub fn scene(&self) -> PathBuf {
-        self.root.join(SCENE_FILE)
+    pub fn scenes(&self) -> PathBuf {
+        self.root.join(SCENES)
     }
 
     /// Where it is written how pictures are cut into frames.

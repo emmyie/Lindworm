@@ -13,7 +13,7 @@ outside  ─────────▶  step(state, inputs)  ──────
  recording)           clock, no files)                editor, tests)
 ```
 
-If the rules depend on nothing but the state and the inputs, then a seed, a scene and a list of inputs describe a whole run. Most of what makes Lindworm useful follows from that:
+If the rules depend on nothing but the state and the inputs, then a seed, the scenes and a list of inputs describe a whole run. Most of what makes Lindworm useful follows from that:
 
 - The editor can go back to any moment, and repeat a run with changed code.
 - A copy of the state is a complete snapshot.
@@ -38,7 +38,7 @@ The price is that rules need their own math and random numbers. The [determinism
 | `lindworm-player` | Draws a world and reads the keys for it, in the editor and in exported games |
 | `lindworm` | The one crate that games use. It hands on what they need from the others. |
 | **The editor** | |
-| `lindworm-document` | A scene while it is edited, with undo |
+| `lindworm-document` | The scenes of a game while they are edited, with undo |
 | `lindworm-ui` | Buttons, text fields, code editing and themes |
 | `lindworm-editor` | The editor itself: projects, builds, runs, exports and all panels |
 
@@ -66,13 +66,17 @@ Each component has a `Table`, which is a list with one row per index. Rules chan
 2. Run each system in the order of the list.
 3. After each system, take out the objects it removed, with all their components and everything inside of them.
 4. Go on with all animations, which choose the frames of their sprites.
-5. If a rule asked for a restart, load the scene again. Ticks and random numbers go on.
+5. If a rule asked for another level or for a restart, do that now. Ticks and random numbers go on.
 
 ### Scenes
 
 A scene keeps every value as text, under the name of its component and field. It can therefore be read, changed and saved even if the code of a component is missing. Values that do not fit are reported when the scene is loaded, and never stop the game.
 
-How a picture is cut into frames, and what its animations are called, belongs to the picture and not to a scene. In a project, each picture has a file of its own for this. In memory it is a `Sheet` in the `Scene`, because the rules need it: they choose the frames. A running game and a saved run therefore contain both in one text.
+A scene can hold copies of others. Such an object only names the scene and keeps the values that are its own, so that a change of the scene reaches every copy. `load.rs` puts them together: it makes all objects of a scene first, because they can refer to each other, and then fills in their values, for a copy first those of its scene and then its own. In the running game nothing is left of this but two numbers on each object: its ID in the scene that it comes from, and the copy that it belongs to. The editor needs them to find an object again, and the engine to know what goes when the level changes.
+
+The main scene stays for the whole game, and a level is an object in it with everything else inside. All scenes of a game are part of the start of a run, so adding one never reads a file, and a run can still be repeated from its recording alone.
+
+How a picture is cut into frames, and what its animations are called, belongs to the picture and not to a scene. In a project, each picture has a file of its own for this. In memory it is a `Sheet` in the main `Scene`, because the rules need it: they choose the frames. The main scene also holds the others, so a running game and a saved run contain everything in one text.
 
 ### Physics
 
@@ -81,7 +85,7 @@ Physics is a system like any other, and uses the same integers. In each tick it 
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
-- **`Recording`** is a seed, a scene and every input. An input is 64 bits: one for each key, and the place of the mouse.
+- **`Recording`** is a seed, all scenes and every input. An input is 64 bits: one for each key, and the place of the mouse.
 - **`History`** is a run that can be looked at on any tick. It stores a snapshot every 60 ticks, and repeats the inputs in between.
 - **`Crash`** says which system panicked in which tick, and keeps the last good state.
 
@@ -106,7 +110,7 @@ editor  ── Run, Step, Show, Cut, Watch, Trace ──▶  game
 
 The editor builds the game with cargo and starts it as another program. Both talk over standard input and output in small binary messages. A game that crashes or hangs therefore never stops the editor.
 
-The game keeps the `History`. The editor keeps the seed, the scene and the inputs. That is enough to start a new process with new code, repeat the run, and show the same tick again. This is all there is to changing a game while it runs: no code is swapped in a living program, so nothing of the old one can be left over.
+The game keeps the `History`. The editor keeps the seed, the scenes and the inputs. That is enough to start a new process with new code, repeat the run, and show the same tick again. This is all there is to changing a game while it runs: no code is swapped in a living program, so nothing of the old one can be left over.
 
 ### One list of actions
 
@@ -114,7 +118,7 @@ Everything the user can do is an `Action` in `actions.rs`. The menus, the shortc
 
 ### Changes and undo
 
-Only `Change` values modify a scene, and applying one gives back the change that undoes it. Undo, redo and the mark for unsaved work need nothing else. Changes to files are kept in the same list, so that undo also brings back a deleted file.
+Only `Change` values modify the scenes, and applying one gives back the change that undoes it. All scenes share one history, and undo opens the scene in which it changes something. Undo, redo and the mark for unsaved work need nothing else. Changes to files are kept in the same list, so that undo also brings back a deleted file.
 
 ### Code that keeps itself in order
 
@@ -126,7 +130,7 @@ The panels are drawn anew every frame by plain functions, straight from the stat
 
 ## How a game is exported
 
-An export is an ordinary release build with the feature `window`, which adds the window and puts the scene, the pictures and their animations into the program. The editor adds what a system needs:
+An export is an ordinary release build with the feature `window`, which adds the window and puts the scenes, the pictures and their animations into the program. The editor adds what a system needs:
 
 - **Windows, from another system:** the linker that comes with Rust, and import libraries from Rust's own download server. No other compiler is needed.
 - **Web:** `wasm-bindgen` as a library. The game is compressed and put into the page, so that it is a single file that also works without a server.

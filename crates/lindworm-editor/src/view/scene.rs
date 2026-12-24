@@ -1,7 +1,10 @@
+use std::collections::HashMap;
+
 use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_link::DrawnLook;
-use lindworm_ui::{Icon, Id, Key, Rect, Style, Tab, Ui};
+use lindworm_ui::{Icon, Id, Key, Rect, Style, Tab, TabClick, Ui};
+use lindworm_world::SceneObject;
 
 use super::tree::object_icon;
 use super::{HEADER, action_button, action_menu, focus_on_click, inspector, paint};
@@ -22,6 +25,8 @@ const REACH: f32 = 7.0;
 const BACKGROUND: f32 = 160.0;
 
 pub struct SceneView {
+    /// The camera and the zoom of the scenes that are not shown right now.
+    others: HashMap<String, ([f32; 2], f32)>,
     /// The middle of the view in the world.
     camera: [f32; 2],
     /// Points per unit.
@@ -78,6 +83,7 @@ enum Gesture {
 impl Default for SceneView {
     fn default() -> SceneView {
         SceneView {
+            others: HashMap::new(),
             camera: [0.0; 2],
             zoom: NORMAL_ZOOM,
             gesture: None,
@@ -90,6 +96,15 @@ impl Default for SceneView {
 }
 
 impl SceneView {
+    /// Looks at another scene as it was left. Returns whether it was open before.
+    pub fn change(&mut self, old: &str, new: &str) -> bool {
+        self.others.insert(old.to_owned(), (self.camera, self.zoom));
+        (self.gesture, self.pan, self.menu) = (None, None, None);
+        let left = self.others.remove(new);
+        (self.camera, self.zoom) = left.unwrap_or((self.camera, self.zoom));
+        left.is_some()
+    }
+
     pub fn middle(&self, snapped: bool) -> [f32; 2] {
         if snapped { self.camera.map(|value| snap(value, self.grid_step())) } else { self.camera }
     }
@@ -131,10 +146,7 @@ impl SceneView {
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
-    let dot = if workspace.is_scene_saved() { "" } else { " \u{2022}" };
-    let name = format!("main.scene{dot}");
-    let tab = Tab { icon: Some(Icon::Layers), ..Tab::new(&name) };
-    ui.tabs(area.cut_top(HEADER), &[tab], 0);
+    show_tabs(workspace, ui, area.cut_top(HEADER));
 
     if let Some(wanted) = workspace.view.zoom_to.take() {
         let objects = workspace.document.scene().objects.iter().map(|object| object.id);
@@ -175,6 +187,31 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     show_menu(workspace, ui);
 }
 
+fn show_tabs(workspace: &mut Workspace, ui: &mut Ui, mut header: Rect) {
+    let scene = |name: &String| (name.clone(), !workspace.is_scene_saved(name));
+    let scenes: Vec<(String, bool)> = workspace.open_scenes.iter().map(scene).collect();
+    let mut tabs = Vec::new();
+    for (name, is_changed) in &scenes {
+        let icon = Some(Icon::Layers);
+        tabs.push(Tab { icon, is_changed: *is_changed, ..Tab::new(name) });
+    }
+    let mut buttons = header.cut_right(68.0);
+    ui.fill(buttons, ui.theme.bar);
+    let current = scenes.iter().position(|(name, _)| name == workspace.document.name());
+    match ui.file_tabs(Id::new("scene tabs"), header, &tabs, current.unwrap_or(0)) {
+        Some(TabClick::Show(place)) => workspace.show_scene(&scenes[place].0),
+        Some(TabClick::Close(place)) => workspace.close_scene(place),
+        None => {}
+    }
+    buttons.cut_right(6.0);
+    for action in [Action::NewScene, Action::PlayScene] {
+        let button = buttons.cut_right(28.0).middle(26.0, 26.0);
+        if action_button(workspace, ui, button, action) {
+            actions::perform(workspace, ui, action);
+        }
+    }
+}
+
 fn open_menu(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) {
     workspace.focus = Focus::Panels;
     workspace.tool = Tool::Select;
@@ -189,7 +226,7 @@ fn open_menu(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) {
 }
 
 fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
-    const FOR_OBJECT: [(Action, bool); 12] = [
+    const FOR_OBJECT: [(Action, bool); 14] = [
         (Action::AddComponent, false),
         (Action::SelectBelow, false),
         (Action::Rename, true),
@@ -200,7 +237,9 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
         (Action::AddInside, true),
         (Action::Hide, false),
         (Action::Lock, false),
-        (Action::ZoomToSelection, false),
+        (Action::MakeScene, true),
+        (Action::Unlink, false),
+        (Action::ZoomToSelection, true),
         (Action::Delete, true),
     ];
     const FOR_NOTHING: [(Action, bool); 8] = [
@@ -277,7 +316,7 @@ fn nudge(workspace: &mut Workspace, ui: &Ui) {
             .into_iter()
             .filter(|id| !workspace.is_locked(*id))
             .map(|id| {
-                let [left, up] = workspace.stage.bounds(id).center;
+                let [left, up] = workspace.stage.position(id);
                 workspace.stage.move_to(&workspace.document, id, [left + x * step, up + y * step])
             })
             .collect();
@@ -291,6 +330,9 @@ fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
         ui.cursor = CursorIcon::Crosshair;
     }
     if ui.clicks(area) && workspace.view.scene.gesture.is_none() {
+        if ui.input.double_clicked && open_source(workspace, at) {
+            return;
+        }
         workspace.view.scene.gesture = start_gesture(workspace, ui, at);
     }
     if !ui.drags(Id::new("scene"), area) {
@@ -309,6 +351,17 @@ fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
     }
 }
 
+/// A double click on a copy goes to its scene. Returns whether it did.
+fn open_source(workspace: &mut Workspace, at: [f32; 2]) -> bool {
+    if workspace.tool != Tool::Select || handle_at(workspace, at).is_some() {
+        return false;
+    }
+    let object = object_at(workspace, at).and_then(|id| workspace.document.scene().get(id));
+    let Some(from) = object.and_then(|object| object.from.clone()) else { return false };
+    workspace.show_scene(&from);
+    true
+}
+
 /// The snapped point, unless Ctrl is held.
 fn snapped(workspace: &Workspace, ui: &Ui, at: [f32; 2]) -> [f32; 2] {
     if workspace.snap != ui.input.command {
@@ -324,7 +377,10 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) -> Option
     }
     if let Some((object, start, handle)) = handle_at(workspace, at) {
         return Some(match handle {
-            Handle::Turn => Gesture::Turn { object, start, from: angle_to(start.center, at) },
+            Handle::Turn => {
+                let from = angle_to(workspace.stage.position(object), at);
+                Gesture::Turn { object, start, from }
+            }
             Handle::Hinge => Gesture::Hinge { object },
             Handle::Side(side) => {
                 let corner = start.outer([side[0] * start.half[0], side[1] * start.half[1]]);
@@ -361,7 +417,7 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) -> Option
 fn selected_places(workspace: &Workspace) -> Vec<(u32, [f32; 2])> {
     let moved = workspace.document.outermost(&workspace.selection).into_iter();
     let moved = moved.filter(|id| !workspace.is_locked(*id));
-    moved.map(|id| (id, workspace.stage.bounds(id).center)).collect()
+    moved.map(|id| (id, workspace.stage.position(id))).collect()
 }
 
 fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2]) {
@@ -403,7 +459,8 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             ("Resize", workspace.stage.resize_to(&workspace.document, *object, bounds))
         }
         Gesture::Turn { object, start, from } => {
-            let mut angle = start.angle + angle_to(start.center, at) - *from;
+            let around = workspace.stage.position(*object);
+            let mut angle = start.angle + angle_to(around, at) - *from;
             if workspace.snap != ui.input.command {
                 angle = snap(angle, 15_f32.to_radians());
             }
@@ -527,7 +584,8 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
         let is_corner = side[0] != 0.0 && side[1] != 0.0;
         // Next to small objects there is no room for more than corners.
         let has_room = bounds.half.iter().all(|half| half * zoom > 14.0);
-        if is_corner || has_room && matches!(sized, Sized::Shape | Sized::Collider) {
+        let has_handle = is_corner || has_room && matches!(sized, Sized::Shape | Sized::Collider);
+        if has_handle && sized != Sized::Contents {
             let at = bounds.outer([side[0] * outside[0], side[1] * outside[1]]);
             found.push((Handle::Side(side), at));
         }
@@ -613,13 +671,27 @@ fn mark_place(workspace: &Workspace, id: u32) -> [f32; 2] {
 
 /// Objects that would be invisible without a mark.
 fn marked_objects(workspace: &Workspace) -> Vec<u32> {
-    let objects = workspace.document.scene().objects.iter();
-    let objects = objects.filter(|object| object.part("place").is_some()).map(|object| object.id);
+    let stage = &workspace.stage;
+    let is_drawn =
+        |id: u32| stage.scenery.items.iter().any(|item| stage.object(item.object) == Some(id));
     let needs_mark = |id: &u32| {
-        matches!(workspace.stage.sized(*id), Sized::Nothing | Sized::Camera | Sized::Collider)
-            && !workspace.stage.is_hidden(*id)
+        let is_unseen = match stage.sized(*id) {
+            Sized::Nothing | Sized::Camera | Sized::Collider => true,
+            Sized::Contents => !is_drawn(*id),
+            _ => false,
+        };
+        is_unseen && !stage.is_hidden(*id)
     };
-    objects.filter(needs_mark).collect()
+    objects_with(workspace, "place").filter(needs_mark).collect()
+}
+
+/// The objects that have a component, also if a copy takes it from its scene.
+fn objects_with<'a>(
+    workspace: &'a Workspace,
+    component: &'a str,
+) -> impl Iterator<Item = u32> + 'a {
+    let has = |object: &&SceneObject| workspace.document.whole(object).part(component).is_some();
+    workspace.document.scene().objects.iter().filter(has).map(|object| object.id)
 }
 
 fn cursor_at(workspace: &Workspace, at: [f32; 2]) -> CursorIcon {
@@ -658,16 +730,14 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
             paint::outline(&mut canvas, bounds, is_round, 1.5 * point, ui.theme.good);
         }
     }
-    let objects = &workspace.document.scene().objects;
-    let shown = || objects.iter().filter(|object| !stage.is_hidden(object.id));
-    for camera in shown().filter(|object| object.part("camera").is_some()) {
-        let bounds = stage.bounds(camera.id);
+    for camera in objects_with(workspace, "camera").filter(|id| !stage.is_hidden(*id)) {
+        let bounds = stage.bounds(camera);
         paint::outline(&mut canvas, bounds, false, 1.0 * point, ui.theme.muted.opacity(0.7));
     }
-    for object in shown().filter(|object| object.part("hinge").is_some()) {
-        let is_selected = workspace.selection.contains(&object.id);
+    for id in objects_with(workspace, "hinge").filter(|id| !stage.is_hidden(*id)) {
+        let is_selected = workspace.selection.contains(&id);
         let color = if is_selected { ui.accent } else { ui.theme.muted };
-        draw_hinge(&mut canvas, workspace, ui, object.id, color);
+        draw_hinge(&mut canvas, workspace, ui, id, color);
     }
     let is_idle = view.gesture.is_none() && is_over && workspace.tool == Tool::Select;
     if let Some(hovered) = object_at(workspace, at).filter(|_| is_idle)

@@ -2,7 +2,7 @@ use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use lindworm_sim::{EntityId, Pool, Table, hash_fields};
+use lindworm_sim::{EntityId, Pool, StateHash, StateHasher, Table, hash_fields};
 
 use crate::Place;
 
@@ -12,18 +12,33 @@ pub struct Object {
     pub name: String,
     /// The object that this one is inside of, and moves along with.
     pub parent: Option<EntityId>,
-    /// Which object of the scene it comes from. Objects that rules add have none.
+    /// Which object of a scene it comes from. Objects that rules add have none.
     pub scene_id: Option<u32>,
+    /// The object at the top of the copy, or the level, that it came with. Then
+    /// `scene_id` is about the scene of that. Objects of the main scene have none.
+    pub part_of: Option<EntityId>,
 }
-hash_fields!(Object { name, parent, scene_id });
+hash_fields!(Object { name, parent, scene_id, part_of });
 
 /// Every object, without its components.
 #[derive(Clone, Default)]
 pub struct Objects {
     pool: Pool<Object>,
     removed: Vec<EntityId>,
+    level: Option<EntityId>,
+    /// The objects of the scene that is being added, by their IDs in it. Empty
+    /// between two ticks.
+    known: Vec<(u32, EntityId)>,
 }
-hash_fields!(Objects { pool, removed });
+
+impl StateHash for Objects {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        let Objects { pool, removed, level, known: _ } = self;
+        pool.hash_into(hasher);
+        removed.hash_into(hasher);
+        level.hash_into(hasher);
+    }
+}
 
 impl Objects {
     pub fn new() -> Objects {
@@ -32,7 +47,7 @@ impl Objects {
 
     /// Adds an object. Give it components by setting them in their tables.
     pub fn add(&mut self, name: &str) -> EntityId {
-        self.pool.add(Object { name: name.to_owned(), parent: None, scene_id: None })
+        self.pool.add(Object { name: name.to_owned(), parent: None, scene_id: None, part_of: None })
     }
 
     /// Removes an object and everything inside of it, once the current system is
@@ -63,9 +78,46 @@ impl Objects {
         self.iter().find(|(_, object)| object.name == name).map(|(id, _)| id)
     }
 
-    /// The object with this id in the scene.
+    /// The object with this id in the main scene.
     pub fn from_scene(&self, scene_id: u32) -> Option<EntityId> {
-        self.iter().find(|(_, object)| object.scene_id == Some(scene_id)).map(|(id, _)| id)
+        let is_it = |object: &Object| object.scene_id == Some(scene_id) && object.part_of.is_none();
+        self.iter().find(|(_, object)| is_it(object)).map(|(id, _)| id)
+    }
+
+    /// The object that has all objects of the level inside of it. It has the name of
+    /// the scene.
+    pub fn level(&self) -> Option<EntityId> {
+        self.level.filter(|level| self.get(*level).is_some())
+    }
+
+    pub(crate) fn set_level(&mut self, level: EntityId) {
+        self.level = Some(level);
+    }
+
+    /// Whether an object is a part of the main scene, or inside of a part of it.
+    fn is_in_main(&self, id: EntityId) -> bool {
+        let outermost = self.parents(id).last().unwrap_or(id);
+        let object = self.get(outermost);
+        object.is_some_and(|object| object.scene_id.is_some() && object.part_of.is_none())
+    }
+
+    pub(crate) fn remove_all_but_main(&mut self) {
+        let ids = self.iter().map(|(id, _)| id).filter(|id| !self.is_in_main(*id));
+        let ids: Vec<EntityId> = ids.collect();
+        self.removed.extend(ids);
+    }
+
+    /// Looks up IDs in this scene from now on. Returns the one before.
+    pub(crate) fn know(&mut self, objects: Vec<(u32, EntityId)>) -> Vec<(u32, EntityId)> {
+        core::mem::replace(&mut self.known, objects)
+    }
+
+    /// The object with this id in the scene that is being added.
+    pub(crate) fn known(&self, scene_id: u32) -> Option<EntityId> {
+        if self.known.is_empty() {
+            return self.from_scene(scene_id);
+        }
+        self.known.iter().find(|(known, _)| *known == scene_id).map(|(_, id)| *id)
     }
 
     /// The objects around this one, from the closest to the outermost.

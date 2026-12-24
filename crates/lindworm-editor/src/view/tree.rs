@@ -29,6 +29,10 @@ pub struct TreeState {
     seen: Vec<u32>,
     /// Scroll to the current row when the tree is drawn next.
     must_show: bool,
+    /// Whether a scene is being dragged out of the list of files.
+    pub incoming: bool,
+    /// Where it would go: into an object, or to the end of the list.
+    pub dropped_on: Option<Option<u32>>,
 }
 
 /// One line of the tree. It is an object of the scene or of the running game.
@@ -41,6 +45,10 @@ struct Row {
     has_contents: bool,
     icon: Icon,
     has_own_code: bool,
+    /// The scene that it is a copy of.
+    from: Option<String>,
+    /// Whether it is in a scene. The rules add others while the game runs.
+    is_written: bool,
 }
 
 /// Where dragged objects would go.
@@ -86,6 +94,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     }
     workspace.view.tree.filter = filter;
 
+    let takes_scenes = workspace.view.tree.incoming && !is_running && area.contains(ui.input.mouse);
+    workspace.view.tree.dropped_on = takes_scenes.then_some(None);
     let rows = match workspace.run.moment().filter(|_| is_running) {
         Some(moment) => running_rows(workspace, moment),
         None => scene_rows(workspace),
@@ -108,6 +118,11 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         for row in &rows {
             let line = rest.cut_top(ROW);
             show_row(workspace, ui, line, row, &rows, is_running);
+            if takes_scenes && line.contains(ui.input.mouse) {
+                let border = ui.shape(line.inset(5.0, 0.0), ui.accent.opacity(0.1));
+                ui.push(border.rounded(ui.theme.corner).bordered(1.5, ui.accent));
+                workspace.view.tree.dropped_on = Some(row.scene_id);
+            }
             if !is_running && workspace.view.tree.is_dragging {
                 target = target.or(target_at(ui, line, row));
             }
@@ -256,6 +271,7 @@ fn show_row(
         if show_marks(workspace, ui, line, &mut inside, id) {
             return;
         }
+        show_from(ui, &mut inside, row);
         ui.text(
             inside,
             &row.name,
@@ -263,8 +279,9 @@ fn show_row(
             if is_off { ui.theme.faint } else { ui.theme.text },
         );
     } else {
-        // Objects that the rules added are not in the scene.
-        let color = if row.scene_id.is_some() { ui.theme.text } else { ui.theme.muted };
+        show_from(ui, &mut inside, row);
+        // Objects that the rules added are in no scene.
+        let color = if row.is_written { ui.theme.text } else { ui.theme.muted };
         ui.text(inside, &row.name, Style::Body, color);
     }
 
@@ -313,6 +330,15 @@ fn show_row(
         let [left, top] = ui.input.mouse;
         workspace.view.tree.menu_at = Rect::new(left, top, 0.0, 0.0);
         ui.open(Id::new("object menu"));
+    }
+}
+
+/// The scene of a copy, at the end of the row if there is room next to the name.
+fn show_from(ui: &mut Ui, rest: &mut Rect, row: &Row) {
+    let Some(from) = &row.from else { return };
+    let width = ui.text_width(from, Style::Small);
+    if width + ui.text_width(&row.name, Style::Body) + 12.0 <= rest.width {
+        ui.text(rest.cut_right(width), from, Style::Small, ui.theme.faint);
     }
 }
 
@@ -446,7 +472,7 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui, area: Rect, is_running: boo
         workspace.view.tree.menu_at = Rect::new(left, top, 0.0, 0.0);
         ui.open(Id::new("object menu"));
     }
-    const LIST: [(Action, bool); 12] = [
+    const LIST: [(Action, bool); 14] = [
         (Action::AddComponent, false),
         (Action::AddInside, false),
         (Action::AddEmpty, false),
@@ -457,7 +483,9 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui, area: Rect, is_running: boo
         (Action::Paste, false),
         (Action::Hide, true),
         (Action::Lock, false),
-        (Action::ZoomToSelection, false),
+        (Action::MakeScene, true),
+        (Action::Unlink, false),
+        (Action::ZoomToSelection, true),
         (Action::Delete, true),
     ];
     let anchor = workspace.view.tree.menu_at;
@@ -482,7 +510,8 @@ fn scene_rows(workspace: &Workspace) -> Vec<Row> {
     }
     for object in objects {
         let has_part = |part: &lindworm_world::Part| fits(&part.component, &filter);
-        if object.name.to_lowercase().contains(&filter) || object.parts.iter().any(has_part) {
+        let whole = workspace.document.whole(object);
+        if object.name.to_lowercase().contains(&filter) || whole.parts.iter().any(has_part) {
             rows.push(scene_row(workspace, object, 0, false));
         }
     }
@@ -518,6 +547,8 @@ fn scene_row(workspace: &Workspace, object: &SceneObject, depth: usize, has_cont
         has_contents,
         icon,
         has_own_code,
+        from: object.from.clone(),
+        is_written: true,
     }
 }
 
@@ -529,11 +560,11 @@ fn running_rows(workspace: &Workspace, moment: &Moment) -> Vec<Row> {
         for object in &moment.objects {
             contents.entry(object.parent).or_default().push(object);
         }
-        add_running_rows(workspace, &contents, None, 0, &mut rows);
+        add_running_rows(workspace, moment, &contents, None, 0, &mut rows);
     } else {
         for object in &moment.objects {
             if object.name.to_lowercase().contains(&filter) {
-                rows.push(running_row(workspace, object, 0, false));
+                rows.push(running_row(workspace, moment, object, 0, false));
             }
         }
     }
@@ -542,6 +573,7 @@ fn running_rows(workspace: &Workspace, moment: &Moment) -> Vec<Row> {
 
 fn add_running_rows(
     workspace: &Workspace,
+    moment: &Moment,
     contents: &Contents<u64, ObjectInfo>,
     parent: Option<u64>,
     depth: usize,
@@ -549,46 +581,50 @@ fn add_running_rows(
 ) {
     for object in contents.get(&parent).into_iter().flatten() {
         let has_contents = contents.contains_key(&Some(object.id));
-        rows.push(running_row(workspace, object, depth, has_contents));
+        rows.push(running_row(workspace, moment, object, depth, has_contents));
         if has_contents && !workspace.view.tree.closed.contains(&object.id) {
-            add_running_rows(workspace, contents, Some(object.id), depth + 1, rows);
+            add_running_rows(workspace, moment, contents, Some(object.id), depth + 1, rows);
         }
     }
 }
 
 fn running_row(
     workspace: &Workspace,
+    moment: &Moment,
     object: &ObjectInfo,
     depth: usize,
     has_contents: bool,
 ) -> Row {
-    let origin = object.scene_id.and_then(|id| workspace.document.scene().get(id));
-    let (icon, has_own_code) = object_icon(workspace, origin);
+    let written = workspace.written(moment, object).map(|(_, written)| written);
+    let (icon, has_own_code) = object_icon(workspace, written);
     Row {
         key: object.id,
-        scene_id: object.scene_id.filter(|_| origin.is_some()),
+        scene_id: workspace.origin(moment, object),
         name: object.name.clone(),
         depth,
         has_contents,
         icon,
         has_own_code,
+        from: written.and_then(|written| written.from.clone()),
+        is_written: written.is_some(),
     }
 }
 
 /// What the object is most of all, and whether the user wrote code for it.
 pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon, bool) {
     let Some(object) = object else { return (Icon::Box, false) };
+    let object = workspace.document.whole(object);
     let has_own_code = object.parts.iter().any(|part| !workspace.is_block(&part.component));
-    let is_round = |object: &SceneObject| {
-        object.part("shape").and_then(|part| part.field("form")) == Some("Round")
-    };
-    let icon = if object.part("camera").is_some() {
+    let is_round = object.part("shape").and_then(|part| part.field("form")) == Some("Round");
+    let icon = if object.from.is_some() {
+        Icon::Layers
+    } else if object.part("camera").is_some() {
         Icon::Camera
     } else if object.part("text").is_some() {
         Icon::Text
     } else if object.part("sprite").is_some() {
         Icon::Image
-    } else if is_round(object) {
+    } else if is_round {
         Icon::Circle
     } else if object.part("shape").is_some() {
         Icon::Stop

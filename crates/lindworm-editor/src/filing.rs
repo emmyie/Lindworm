@@ -6,16 +6,19 @@
 use std::collections::HashMap;
 use std::fs;
 
-use lindworm_document::Change;
-use lindworm_world::Part;
+use lindworm_document::{Change, Document};
+use lindworm_link::ComponentInfo;
+use lindworm_world::{MAIN, Part, Scene};
 
-use crate::checks::uses_of_pictures;
+use crate::checks::{uses_of_pictures, uses_of_scenes};
 use crate::code::mentions::Named;
 use crate::code::uses;
 use crate::names::{self, ComponentNames};
 use crate::pictures::{self, is_picture};
 use crate::project::files::{self, Kept};
-use crate::project::{ANIMATIONS, FileChange, Listing, MAIN_FILE, OwnCode, SCENE_FILE};
+use crate::project::{ANIMATIONS, FileChange, Listing, MAIN_FILE, OwnCode, SCENE_FILE, SCENES};
+use crate::scenes::{scene_name, scene_path};
+use crate::stage;
 use crate::workspace::Workspace;
 
 const COMPONENT: &str = include_str!("../template/component.rs");
@@ -46,6 +49,12 @@ pub struct Deletion {
     pub uses: Vec<(String, usize)>,
     /// The objects that show one of the deleted pictures.
     pub without_picture: Vec<String>,
+    /// Whether it is about scenes, which do not go to the trash.
+    pub is_of_scenes: bool,
+    /// The scenes that stay and have copies of a deleted one.
+    pub with_copies: Vec<String>,
+    /// The scenes that stay and have fields that lead to a deleted one.
+    pub leading_there: Vec<String>,
     /// Whether it is small enough to come back with undo.
     pub can_undo: bool,
 }
@@ -91,6 +100,7 @@ impl Workspace {
         let problem = tag.and_then(|tag| self.cross_file_step(tag, false).err());
         self.keeping_the_scene_saved(tag.is_some(), |workspace| {
             let name = workspace.document.undo()?;
+            workspace.follow_document();
             Some(match problem {
                 Some(problem) => format!("Undone: {name}. The files stay as they are. {problem}"),
                 None => format!("Undone: {name}"),
@@ -103,6 +113,7 @@ impl Workspace {
         let problem = tag.and_then(|tag| self.cross_file_step(tag, true).err());
         self.keeping_the_scene_saved(tag.is_some(), |workspace| {
             let name = workspace.document.redo()?;
+            workspace.follow_document();
             Some(match problem {
                 Some(problem) => {
                     format!("Done again: {name}. The files stay as they are. {problem}")
@@ -136,14 +147,14 @@ impl Workspace {
 
     /// Files change on disk at once. If the scene was saved as well, it stays
     /// saved, so that both always fit together.
-    fn keeping_the_scene_saved<T>(
+    pub fn keeping_the_scene_saved<T>(
         &mut self,
         with_files: bool,
         change: impl FnOnce(&mut Workspace) -> T,
     ) -> T {
-        let was_saved = self.is_scene_saved();
+        let was_saved = self.are_scenes_saved();
         let result = change(self);
-        if with_files && was_saved && !self.is_scene_saved() {
+        if with_files && was_saved && !self.are_scenes_saved() {
             self.save();
         }
         result
@@ -171,7 +182,7 @@ impl Workspace {
 
     /// Looks at what is on the disk now.
     pub fn look_at_files(&mut self) {
-        self.files = self.folder.files();
+        self.files = self.with_unsaved_scenes(self.folder.files());
         self.pictures.refresh(&self.folder, &self.files);
         self.code_files = self.folder.code_files();
         self.own_code = self.folder.own_code();
@@ -267,6 +278,9 @@ impl Workspace {
         if is_needed(path) || is_of_editor(path) {
             return Err(format!("{} can only exist once.", files::name(path)));
         }
+        if scene_name(path).is_some() {
+            return self.duplicate_scene(path);
+        }
         self.code.save_all()?;
         let folder = files::parent(path);
         if let Some(own) = self.module_of(path).cloned() {
@@ -285,7 +299,7 @@ impl Workspace {
         let copy = self.free_path(path, &[]);
         let copied = self.moving_pictures(path, &copy);
         let scene = copied.iter().filter_map(|(picture, copy)| {
-            let sheet = self.document.scene().sheet(picture).cloned();
+            let sheet = self.document.all().sheet(picture).cloned();
             Some(Change::SetSheet { picture: copy.clone(), sheet: Some(sheet?) })
         });
         let scene = scene.collect();
@@ -314,6 +328,9 @@ impl Workspace {
     pub fn rename_file(&mut self, path: &str, typed: &str) -> Result<String, String> {
         if has_fixed_name(path) {
             return Err(keep_as_it_is(path));
+        }
+        if self.is_of_scenes(path) {
+            return self.rename_scenes(path, typed);
         }
         let folder = files::parent(path).to_owned();
         let Some(own) = self.module_of(path).filter(|own| !own.file.ends_with("mod.rs")).cloned()
@@ -368,17 +385,19 @@ impl Workspace {
     /// Gives every object that has the component one with the new name and the
     /// same values.
     fn renaming_component(&self, old: &str, new: &str) -> Vec<Change> {
-        let mut changes = Vec::new();
-        for object in &self.document.scene().objects {
-            let Some(place) = object.parts.iter().position(|part| part.component == old) else {
-                continue;
-            };
-            let fields = object.parts[place].fields.clone();
-            let part = Part { component: new.to_owned(), fields };
-            changes.push(Change::RemovePart { object: object.id, component: old.to_owned() });
-            changes.push(Change::AddPart { object: object.id, place, part });
-        }
-        changes
+        self.in_every_scene(|scene| {
+            let mut changes = Vec::new();
+            for object in &scene.objects {
+                let Some(place) = object.parts.iter().position(|part| part.component == old) else {
+                    continue;
+                };
+                let fields = object.parts[place].fields.clone();
+                let part = Part { component: new.to_owned(), fields };
+                changes.push(Change::RemovePart { object: object.id, component: old.to_owned() });
+                changes.push(Change::AddPart { object: object.id, place, part });
+            }
+            changes
+        })
     }
 
     /// Puts a file or folder into another folder. Returns the new path.
@@ -392,6 +411,9 @@ impl Workspace {
         }
         if is_of_editor(folder) {
             return Err(format!("The editor keeps {ANIMATIONS} for itself."));
+        }
+        if self.is_of_scenes(path) {
+            return self.move_scenes(path, files::join(folder, name), "Move");
         }
         let goes_to_source = folder == "src" || files::is_inside(folder, "src");
         if in_source(path).is_some() && !goes_to_source {
@@ -410,6 +432,9 @@ impl Workspace {
     fn move_to(&mut self, path: &str, to: String, verb: &str) -> Result<String, String> {
         if path == to {
             return Ok(to);
+        }
+        if scene_name(&to).is_some() {
+            return Err("A scene is made with New scene, not from another file.".to_owned());
         }
         self.code.save_all()?;
         let mut changes = vec![FileChange::Move { from: path.to_owned(), to: to.clone() }];
@@ -436,12 +461,181 @@ impl Workspace {
         Ok(to)
     }
 
+    // Scenes
+    //
+    // Their files belong to the document, and follow when it is saved. Nothing here
+    // may move them on the disk, or it would look like the work of another program.
+
+    /// Whether a file is a scene, or a folder has some.
+    fn is_of_scenes(&self, path: &str) -> bool {
+        let is_scene_inside = |entry: &files::FileEntry| {
+            files::is_inside(&entry.path, path) && scene_name(&entry.path).is_some()
+        };
+        scene_name(path).is_some()
+            || !self.scenes_at(path).is_empty()
+            || self.folder.files().iter().any(is_scene_inside)
+    }
+
+    /// The names of the scenes that a file is, or that a folder has.
+    fn scenes_at(&self, path: &str) -> Vec<String> {
+        let is_there = |name: &&str| {
+            let file = scene_path(name);
+            file == path || files::is_inside(&file, path)
+        };
+        let names = self.document.scenes().map(|(name, _)| name);
+        names.filter(is_there).map(str::to_owned).collect()
+    }
+
+    /// Makes sure that the editor knows everything that is in a file or folder
+    /// with scenes, so that all of it can go along.
+    fn check_only_scenes(&self, path: &str) -> Result<(), String> {
+        let is_there = |entry: &files::FileEntry| {
+            !entry.is_folder && (entry.path == path || files::is_inside(&entry.path, path))
+        };
+        for entry in self.folder.files().into_iter().filter(is_there) {
+            let Some(scene) = scene_name(&entry.path) else {
+                return Err(format!("{} is no scene. Move it elsewhere first.", entry.path));
+            };
+            if self.damaged_files().scenes.contains_key(scene) {
+                return Err(format!("{} is damaged. Repair it first.", entry.path));
+            }
+            if self.document.get(scene).is_none() {
+                return Err("Save your work first.".to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    fn rename_scenes(&mut self, path: &str, typed: &str) -> Result<String, String> {
+        let mut name = checked_name(typed)?.to_owned();
+        if scene_name(path).is_some() && !name.ends_with(".scene") {
+            name.push_str(".scene");
+        }
+        self.move_scenes(path, files::join(files::parent(path), &name), "Rename")
+    }
+
+    /// Gives the scenes in a file or folder the names that they have at `to`. Copies
+    /// of them, the fields that lead to them and the code follow. Returns `to`.
+    fn move_scenes(&mut self, path: &str, to: String, verb: &str) -> Result<String, String> {
+        if path == to {
+            return Ok(to);
+        }
+        self.check_only_scenes(path)?;
+        if !files::is_inside(&to, SCENES) {
+            return Err(format!("A scene can only be in the folder {SCENES}."));
+        }
+        // Some systems take names that differ in upper and lower case for the same.
+        let lower = to.to_lowercase();
+        if self.files.iter().any(|entry| entry.path.to_lowercase() == lower) {
+            return Err(format!("There already is something called {}.", files::name(&to)));
+        }
+        let renamed: Vec<(String, String)> = self
+            .scenes_at(path)
+            .into_iter()
+            .map(|old| {
+                let new = format!("{to}{}", &scene_path(&old)[path.len()..]);
+                (old, scene_name(&new).unwrap_or_default().to_owned())
+            })
+            .collect();
+        let changes = renaming_scenes(&self.document, self.components(), &renamed);
+        let code = self.renaming_in_code(Named::Scene, &renamed)?;
+        self.change_files(&format!("{verb} {}", files::name(path)), code, changes)?;
+        for (old, new) in &renamed {
+            self.marks.rename_scene(old, new);
+        }
+        // Their tabs stay where they are.
+        for open in self.open_scenes.iter_mut().chain(&mut self.played_level) {
+            if let Some(new) = new_name(&renamed, open) {
+                *open = new;
+            }
+        }
+        self.update_stage();
+        self.look_at_files();
+        Ok(to)
+    }
+
+    fn duplicate_scene(&mut self, path: &str) -> Result<String, String> {
+        let name = scene_name(path).and_then(|name| Some((name, self.document.get(name)?)));
+        let Some((name, scene)) = name else {
+            return Err(format!("{path} is damaged. Repair it first."));
+        };
+        let scene = Scene { objects: scene.objects.clone(), ..Scene::default() };
+        let folder = files::parent(path);
+        let stem = checked_name(files::name(name))?;
+        let mut free = (2..)
+            .filter_map(|number| self.free_scene_name(&format!("{stem}_{number}"), folder).ok());
+        let copy = free.next().unwrap_or_default();
+        let change = Change::AddScene { name: copy.clone(), scene };
+        let step = format!("Duplicate {}", files::name(path));
+        self.change_files(&step, Vec::new(), vec![change])?;
+        self.look_at_files();
+        Ok(scene_path(&copy))
+    }
+
+    fn delete_scenes(&mut self, path: &str) -> Result<(), String> {
+        self.check_only_scenes(path)?;
+        let remove = |name| Change::RemoveScene { name };
+        let changes = self.scenes_at(path).into_iter().map(remove).collect();
+        self.change_files(&format!("Delete {}", files::name(path)), Vec::new(), changes)?;
+        self.update_stage();
+        self.look_at_files();
+        Ok(())
+    }
+
+    /// Finds out what deleting scenes would do.
+    fn deleting_scenes(&self, path: &str) -> Deletion {
+        let gone = self.scenes_at(path);
+        let is_gone = |name: &str| gone.iter().any(|gone| gone == name);
+        let staying_with = |found: &dyn Fn(&Scene) -> bool| -> Vec<String> {
+            let staying = self.document.scenes().filter(|(name, _)| !is_gone(name));
+            let with = staying.filter(|(_, scene)| found(scene));
+            with.map(|(name, _)| name.to_owned()).collect()
+        };
+        let with_copies = staying_with(&|scene| {
+            scene.objects.iter().any(|object| object.from.as_deref().is_some_and(is_gone))
+        });
+        let leading_there = staying_with(&|scene| {
+            uses_of_scenes(scene, self.components()).any(|found| is_gone(found.name))
+        });
+        let mut uses = Vec::new();
+        for file in &self.code_files {
+            let named = self.code_mentions.iter().filter(|(place, mention)| {
+                place == file && mention.what == Named::Scene && is_gone(&mention.name)
+            });
+            let lines = named.count();
+            if lines > 0 {
+                uses.push((file.clone(), lines));
+            }
+        }
+        let inside =
+            |entry: &&files::FileEntry| !entry.is_folder && files::is_inside(&entry.path, path);
+        let is_folder = scene_name(path).is_none();
+        Deletion {
+            path: path.to_owned(),
+            files: is_folder.then(|| self.files.iter().filter(inside).count()),
+            uses,
+            is_of_scenes: true,
+            with_copies,
+            leading_there,
+            can_undo: true,
+            ..Deletion::default()
+        }
+    }
+
     // Deleting
 
-    /// Finds out what deleting would do. Returns nothing if the game needs it.
-    pub fn deletion(&self, path: &str) -> Option<Deletion> {
+    /// Finds out what deleting would do.
+    ///
+    /// # Errors
+    ///
+    /// If it cannot be deleted.
+    pub fn deletion(&self, path: &str) -> Result<Deletion, String> {
         if is_needed(path) || is_of_editor(path) {
-            return None;
+            return Err(keep_as_it_is(path));
+        }
+        if self.is_of_scenes(path) {
+            self.check_only_scenes(path)?;
+            return Ok(self.deleting_scenes(path));
         }
         let own_code = self.code_in(path);
         let pictures = self.moving_pictures(path, path);
@@ -450,8 +644,10 @@ impl Workspace {
             own_code.iter().flat_map(|own| own.components.clone()).collect();
         let has_one =
             |parts: &[Part]| parts.iter().any(|part| components.contains(&part.component));
-        let objects = self.document.scene().objects.iter().filter(|object| has_one(&object.parts));
-        let objects = objects.map(|object| object.name.clone()).collect();
+        let objects = self.named_in_every_scene(|scene| {
+            let with_one = scene.objects.iter().filter(|object| has_one(&object.parts));
+            with_one.map(|object| object.id).collect()
+        });
         let mut uses_of_it = Vec::new();
         for file in self.code_files.iter().filter(|file| *file != "main.rs") {
             if own_code.iter().any(|own| own.file == *file) {
@@ -467,17 +663,17 @@ impl Workspace {
                 uses_of_it.push((file.clone(), lines));
             }
         }
-        let mut without_picture: Vec<String> = Vec::new();
-        for found in uses_of_pictures(self.document.scene(), self.components()) {
-            let name = &found.object.name;
-            if is_gone(found.picture) && without_picture.last() != Some(name) {
-                without_picture.push(name.clone());
-            }
-        }
+        let without_picture = self.named_in_every_scene(|scene| {
+            let found = uses_of_pictures(scene, self.components());
+            let found = found.filter(|found| is_gone(found.picture));
+            let mut objects: Vec<u32> = found.map(|found| found.object.id).collect();
+            objects.dedup();
+            objects
+        });
         let is_folder = self.folder.path(path).is_dir();
         let inside =
             |entry: &&files::FileEntry| !entry.is_folder && files::is_inside(&entry.path, path);
-        Some(Deletion {
+        Ok(Deletion {
             path: path.to_owned(),
             files: is_folder.then(|| self.files.iter().filter(inside).count()),
             components,
@@ -485,7 +681,22 @@ impl Workspace {
             uses: uses_of_it,
             without_picture,
             can_undo: matches!(Kept::read(&self.folder, path), Ok(Some(_))),
+            ..Deletion::default()
         })
+    }
+
+    /// The names of some objects of each scene, with the scene if it is not the
+    /// main one.
+    fn named_in_every_scene(&self, found: impl Fn(&Scene) -> Vec<u32>) -> Vec<String> {
+        let mut names = Vec::new();
+        for (scene_name, scene) in self.document.scenes() {
+            let objects = found(scene).into_iter().filter_map(|id| scene.get(id));
+            names.extend(objects.map(|object| match scene_name {
+                MAIN => object.name.clone(),
+                other => format!("{} in {other}", object.name),
+            }));
+        }
+        names
     }
 
     /// The modules in a file or folder.
@@ -502,6 +713,9 @@ impl Workspace {
     pub fn delete_file(&mut self, path: &str) -> Result<(), String> {
         if is_needed(path) || is_of_editor(path) {
             return Err(keep_as_it_is(path));
+        }
+        if self.is_of_scenes(path) {
+            return self.delete_scenes(path);
         }
         self.code.save_all()?;
         let kept = Kept::read(&self.folder, path)?;
@@ -541,21 +755,72 @@ impl Workspace {
         self.change_files(name, changes, scene)
     }
 
-    /// Takes components off all objects of the scene.
-    pub fn removing_everywhere(&self, components: &[&String]) -> Vec<Change> {
-        let mut changes = Vec::new();
-        for object in &self.document.scene().objects {
-            for part in object.parts.iter().filter(|part| components.contains(&&part.component)) {
-                let component = part.component.clone();
-                changes.push(Change::RemovePart { object: object.id, component });
-            }
-        }
-        changes
+    /// Takes components off all objects of all scenes.
+    fn removing_everywhere(&self, components: &[&String]) -> Vec<Change> {
+        self.in_every_scene(|scene| removing(scene, components))
+    }
+
+    /// The changes of each scene that needs some, so that they are one step.
+    pub fn in_every_scene(&self, changes: impl Fn(&Scene) -> Vec<Change>) -> Vec<Change> {
+        let of_scene = |(name, scene): (&str, &Scene)| {
+            let changes = changes(scene);
+            (!changes.is_empty()).then(|| Change::In { scene: name.to_owned(), changes })
+        };
+        self.document.scenes().filter_map(of_scene).collect()
     }
 }
 
+/// Gives scenes new names. Copies of them and the fields that lead to them follow.
+/// `renamed` has the old and the new names.
+pub fn renaming_scenes(
+    document: &Document,
+    components: &[ComponentInfo],
+    renamed: &[(String, String)],
+) -> Vec<Change> {
+    let rename = |(name, new): &(String, String)| Change::RenameScene {
+        name: name.clone(),
+        new: new.clone(),
+    };
+    let mut all: Vec<Change> = renamed.iter().map(rename).collect();
+    for (name, scene) in document.scenes() {
+        let mut changes = Vec::new();
+        for object in &scene.objects {
+            if let Some(new) = object.from.as_deref().and_then(|from| new_name(renamed, from)) {
+                changes.push(Change::SetSource { object: object.id, from: Some(new) });
+            }
+        }
+        for found in uses_of_scenes(scene, components) {
+            if let Some(new) = new_name(renamed, found.name) {
+                changes.push(stage::set(found.object.id, found.component, found.field, new));
+            }
+        }
+        if !changes.is_empty() {
+            // It has its new name by then.
+            let scene = new_name(renamed, name).unwrap_or_else(|| name.to_owned());
+            all.push(Change::In { scene, changes });
+        }
+    }
+    all
+}
+
+fn new_name(renamed: &[(String, String)], old: &str) -> Option<String> {
+    renamed.iter().find(|(name, _)| name == old).map(|(_, new)| new.clone())
+}
+
+/// Takes components off all objects of a scene.
+pub fn removing(scene: &Scene, components: &[&String]) -> Vec<Change> {
+    let mut changes = Vec::new();
+    for object in &scene.objects {
+        for part in object.parts.iter().filter(|part| components.contains(&&part.component)) {
+            let component = part.component.clone();
+            changes.push(Change::RemovePart { object: object.id, component });
+        }
+    }
+    changes
+}
+
 /// A name for a file or folder that is not code.
-fn checked_name(typed: &str) -> Result<&str, String> {
+pub fn checked_name(typed: &str) -> Result<&str, String> {
     let name = typed.trim();
     if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':', '"', '<', '>']) {
         return Err("Use a name without dots at the start and without / \\ : \" < >.".to_owned());
@@ -568,8 +833,12 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::{env, process};
 
+    use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
+    use lindworm_world::SceneObject;
+
     use super::*;
-    use crate::actions::Request;
+    use crate::actions::{Request, part};
+    use crate::findings::Goal;
     use crate::project::{Builder, Folder};
     use crate::view::Dialog;
     use crate::workspace::{Conflict, Keep};
@@ -607,10 +876,10 @@ mod tests {
             Bench { root, workspace }
         }
 
-        /// The scene and all files, with their content.
+        /// All scenes and all files, with their content.
         fn state(&self) -> Vec<(String, String)> {
             let folder = &self.workspace.folder;
-            let mut state = vec![("scene".to_owned(), self.workspace.document.scene().write())];
+            let mut state = vec![("scenes".to_owned(), self.workspace.document.all().write())];
             for entry in folder.files() {
                 state.push((entry.path.clone(), folder.read(&entry.path).unwrap_or_default()));
             }
@@ -630,6 +899,10 @@ mod tests {
             assert_eq!(self.state(), before);
         }
 
+        fn has_scene(&self, name: &str) -> bool {
+            self.workspace.document.get(name).is_some()
+        }
+
         fn main(&self) -> String {
             self.workspace.folder.read(MAIN_FILE).unwrap()
         }
@@ -639,9 +912,230 @@ mod tests {
         }
 
         fn has(&self, component: &str) -> bool {
-            let objects = &self.workspace.document.scene().objects;
-            objects.iter().any(|object| object.part(component).is_some())
+            let mut objects =
+                self.workspace.document.scenes().flat_map(|(_, scene)| &scene.objects);
+            objects.any(|object| object.part(component).is_some())
         }
+
+        /// Also a `portal`, and `levels/cave` with a weight and a copy of the portal.
+        /// A door in the main scene leads to the portal, and the code adds and
+        /// opens both.
+        fn with_scenes(name: &str) -> Bench {
+            let mut bench = Bench::new(name);
+            let workspace = &mut bench.workspace;
+            let mut known = lindworm_link::describe::<crate::stage::World>();
+            let leads_to = FieldInfo {
+                name: "leads_to".to_owned(),
+                doc: String::new(),
+                kind: FieldKind::Scene,
+                range: None,
+                default: String::new(),
+            };
+            let door = ComponentInfo {
+                name: "door".to_owned(),
+                doc: String::new(),
+                fields: vec![leads_to],
+            };
+            known.push(door);
+            workspace.run.know_components(known);
+
+            let door = part("door", &[("leads_to", "portal")]);
+            workspace.add_object("Exit", None, [0.0; 2], vec![door]);
+            workspace.new_folder("levels", "scenes").unwrap();
+            workspace.new_scene("portal", "scenes").unwrap();
+            workspace.new_scene("cave", "scenes/levels").unwrap();
+            workspace.selection = vec![workspace.document.scene().objects[0].id];
+            workspace.add_component("weight");
+            let way_out = SceneObject {
+                id: workspace.document.new_id(),
+                name: "Way out".to_owned(),
+                from: Some("portal".to_owned()),
+                parent: None,
+                parts: vec![part("place", &[])],
+            };
+            workspace.document.apply("Place", [Change::Insert(vec![(1, way_out)])]);
+            workspace.show_scene("main");
+            workspace.show_code("sway.rs", None);
+            let code = "\nfn go(world: &mut World) {\n    world.add_scene(\"portal\", AT);\n    \
+                        world.open_level(\"levels/cave\");\n}\n";
+            let sway = workspace.code.current().unwrap();
+            sway.edit.move_to(usize::MAX, false);
+            sway.edit.insert(code);
+            assert!(workspace.save());
+            workspace.look_at_files();
+            assert_eq!(bench.problems(), Vec::<String>::new());
+            bench
+        }
+
+        fn problems(&self) -> Vec<String> {
+            self.workspace.findings().into_iter().map(|finding| finding.text).collect()
+        }
+
+        fn code(&self) -> String {
+            self.workspace.folder.read("src/sway.rs").unwrap()
+        }
+
+        /// What the copy in the cave is of, and where the door leads.
+        fn references(&self, cave: &str) -> (String, String) {
+            let document = &self.workspace.document;
+            let copy = &document.get(cave).unwrap().objects[1];
+            let door = document.all().objects.iter().find_map(|object| object.part("door"));
+            let leads_to = door.and_then(|door| door.field("leads_to"));
+            (copy.from.clone().unwrap(), leads_to.unwrap().to_owned())
+        }
+    }
+
+    #[test]
+    fn a_component_changes_in_all_scenes() {
+        let mut bench = Bench::with_scenes("all-scenes");
+        let before = bench.state();
+        let objects = bench.workspace.deletion("src/weight.rs").unwrap().objects;
+        assert_eq!(objects, ["Box", "Cave in levels/cave"]);
+        bench.workspace.rename_file("src/weight.rs", "mass").unwrap();
+        assert!(!bench.has("weight") && bench.has("mass"));
+        bench.check_undo(&before);
+        bench.workspace.delete_file("src/weight.rs").unwrap();
+        assert!(!bench.has("weight"));
+        bench.check_undo(&before);
+    }
+
+    #[test]
+    fn a_renamed_scene_is_followed_everywhere() {
+        let mut bench = Bench::with_scenes("rename-scene");
+        let before = bench.state();
+        let new = bench.workspace.rename_file("scenes/portal.scene", "gate").unwrap();
+        assert_eq!(new, "scenes/gate.scene");
+        assert!(bench.exists(&new) && !bench.exists("scenes/portal.scene"));
+        assert_eq!(bench.references("levels/cave"), ("gate".into(), "gate".into()));
+        assert!(bench.code().contains("add_scene(\"gate\", AT)"));
+        assert_eq!(bench.problems(), Vec::<String>::new());
+        assert_eq!(bench.workspace.open_scenes, ["main", "gate", "levels/cave"]);
+        bench.check_undo(&before);
+
+        for (path, name) in [
+            ("scenes/main.scene", "start"),
+            ("scenes/portal.scene", "main"),
+            ("scenes/portal.scene", "Portal"),
+            ("scenes/portal.scene", "a/b"),
+            ("src/sway.rs", "sway.scene"),
+        ] {
+            assert!(bench.workspace.rename_file(path, name).is_err(), "{path} to {name}");
+        }
+        assert!(bench.workspace.move_file("scenes/portal.scene", "src").is_err());
+        assert!(bench.workspace.deletion("scenes/main.scene").is_err());
+        assert_eq!(bench.state(), before);
+    }
+
+    #[test]
+    fn folders_take_their_scenes_along() {
+        let mut bench = Bench::with_scenes("scene-folders");
+        let before = bench.state();
+        bench.workspace.rename_file("scenes/levels", "worlds").unwrap();
+        assert!(bench.exists("scenes/worlds/cave.scene") && !bench.exists("scenes/levels"));
+        assert!(bench.code().contains("open_level(\"worlds/cave\")"));
+        assert_eq!(bench.problems(), Vec::<String>::new());
+        bench.check_undo(&before);
+
+        let new = bench.workspace.move_file("scenes/portal.scene", "scenes/levels").unwrap();
+        assert_eq!(new, "scenes/levels/portal.scene");
+        assert_eq!(bench.references("levels/cave").0, "levels/portal");
+        bench.check_undo(&before);
+
+        bench.workspace.delete_file("scenes/levels").unwrap();
+        assert!(!bench.exists("scenes/levels") && !bench.has_scene("levels/cave"));
+        bench.check_undo(&before);
+
+        // What is no scene would be left behind.
+        bench.workspace.folder.write("scenes/levels/notes.txt", "dark").unwrap();
+        bench.workspace.look_at_files();
+        let problem = bench.workspace.rename_file("scenes/levels", "worlds").unwrap_err();
+        assert!(problem.starts_with("scenes/levels/notes.txt is no scene."), "{problem}");
+        assert!(bench.workspace.delete_file("scenes/levels").is_err());
+        assert!(bench.exists("scenes/levels/cave.scene"));
+    }
+
+    #[test]
+    fn a_deleted_scene_leaves_problems_behind() {
+        let mut bench = Bench::with_scenes("delete-scene");
+        let before = bench.state();
+        let deletion = bench.workspace.deletion("scenes/portal.scene").unwrap();
+        assert_eq!(deletion.with_copies, ["levels/cave"]);
+        assert_eq!(deletion.leading_there, ["main"]);
+        assert_eq!(deletion.uses, [("sway.rs".to_owned(), 1)]);
+
+        bench.workspace.delete_file("scenes/portal.scene").unwrap();
+        assert!(!bench.exists("scenes/portal.scene"));
+        let found = [
+            "There is no scene called portal (in levels/cave)",
+            "Exit, Door, leads to: there is no scene called portal (in main)",
+            "There is no scene called portal",
+        ];
+        assert_eq!(bench.problems(), found);
+        bench.check_undo(&before);
+
+        let copy = bench.workspace.duplicate_file("scenes/portal.scene").unwrap();
+        assert_eq!(copy, "scenes/portal_2.scene");
+        let document = &bench.workspace.document;
+        assert_eq!(document.get("portal_2"), document.get("portal"));
+        bench.check_undo(&before);
+    }
+
+    #[test]
+    fn renames_before_saving_stay_in_the_editor() {
+        let mut bench = Bench::with_scenes("unsaved-rename");
+        bench.workspace.add_object("Post", None, [0.0; 2], Vec::new());
+        bench.workspace.rename_file("scenes/portal.scene", "gate").unwrap();
+        assert!(bench.exists("scenes/portal.scene") && !bench.exists("scenes/gate.scene"));
+        // The files of the folder and the editor do not agree yet.
+        bench.workspace.rename_file("scenes/gate.scene", "levels door").unwrap();
+        bench.workspace.move_file("scenes/levels door.scene", "scenes/levels").unwrap();
+        assert!(bench.workspace.save(), "nothing looks like the work of another program");
+        assert!(bench.exists("scenes/levels/levels door.scene"));
+        assert!(!bench.exists("scenes/portal.scene"));
+    }
+
+    #[test]
+    fn problems_of_other_scenes_are_repaired_there() {
+        let mut bench = Bench::with_scenes("other-problems");
+        let workspace = &mut bench.workspace;
+        workspace.show_scene("portal");
+        let top = workspace.document.scene().objects[0].id;
+        let hinge = part("hinge", &[("to", &format!("{top:08x}"))]);
+        let change = Change::AddPart { object: top, place: 1, part: hinge };
+        workspace.document.apply("Hang", [change]);
+        workspace.show_scene("main");
+        // The game reports it once for the portal, and once for the scene with a copy.
+        let issue = IssueInfo {
+            scene: "portal".to_owned(),
+            object: top,
+            component: "hinge".to_owned(),
+            field: "to".to_owned(),
+            problem: "it does not fit".to_owned(),
+        };
+        let door = workspace.document.all().objects.last().unwrap().id;
+        let of_a_scene = IssueInfo {
+            scene: String::new(),
+            object: door,
+            component: "door".to_owned(),
+            field: "leads_to".to_owned(),
+            problem: "there is no scene".to_owned(),
+        };
+        workspace.run.issues = vec![issue.clone(), of_a_scene, issue];
+        let findings = workspace.findings();
+        let texts: Vec<&str> = findings.iter().map(|finding| finding.text.as_str()).collect();
+        let expected = [
+            "Portal, Hinge, to: it does not fit (in portal)",
+            "The hinge of Portal hangs on itself (in portal)",
+        ];
+        assert_eq!(texts, expected);
+        assert!(findings[1].goal == Goal::Objects("portal".to_owned(), vec![top]));
+        workspace.run.issues.clear();
+        workspace.repair(&findings[1].repair.as_ref().unwrap().1);
+        assert_eq!(workspace.document.name(), "main");
+        assert_eq!(bench.problems(), Vec::<String>::new());
+        bench.workspace.undo();
+        assert_eq!(bench.workspace.document.name(), "portal");
+        assert_eq!(bench.problems().len(), 1);
     }
 
     #[test]
@@ -653,7 +1147,7 @@ mod tests {
         assert_eq!(deletion.objects, ["Box"]);
         assert_eq!(deletion.uses, [("sway.rs".to_owned(), 1)]);
         assert!(deletion.can_undo);
-        assert!(bench.workspace.deletion("src/main.rs").is_none());
+        assert!(bench.workspace.deletion("src/main.rs").is_err());
 
         bench.workspace.delete_file("src/weight.rs").unwrap();
         assert!(!bench.exists("src/weight.rs") && !bench.main().contains("weight"));
@@ -793,7 +1287,7 @@ mod tests {
             workspace.add_object("Other", None, [0.0, 0.0], Vec::new());
 
             assert!(!workspace.save());
-            assert!(workspace.is_scene_saved(), "one file does not hold up the others");
+            assert!(workspace.are_scenes_saved(), "one file does not hold up the others");
             let Some(Dialog::Conflict(conflict)) = workspace.view.dialogs.take() else {
                 panic!("nobody was asked");
             };

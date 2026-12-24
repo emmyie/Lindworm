@@ -1,22 +1,39 @@
-use lindworm_world::{Scene, SceneObject};
+use lindworm_world::{MAIN, Scene, SceneObject};
 
 use crate::Change;
 
-/// A scene, and every step that led to it.
-#[derive(Default)]
+/// All scenes of a game, and every step that led to them. One of them is open, and
+/// most of the functions are about that one.
 pub struct Document {
-    scene: Scene,
+    /// The main scene, with the others and the sheets in it.
+    all: Scene,
+    /// The name of the scene that is open.
+    open: String,
     undo: Vec<Step>,
     redo: Vec<Step>,
     revision: u64,
     last_revision: u64,
 }
 
+/// What makes the objects of a scene the same as in another one.
+fn replace_objects(name: &str, old: &Scene, new: &Scene) -> Option<Change> {
+    if old.objects == new.objects {
+        return None;
+    }
+    let gone = old.objects.iter().map(|object| object.id).collect();
+    let new = new.objects.iter().cloned().enumerate().collect();
+    Some(Change::In {
+        scene: name.to_owned(),
+        changes: vec![Change::Remove(gone), Change::Insert(new)],
+    })
+}
+
 /// What the user sees as one edit.
 struct Step {
     name: String,
-    /// What to apply to go to the other side of this step.
-    changes: Vec<Change>,
+    /// What to apply to go to the other side of this step, each with the scene that
+    /// was open.
+    changes: Vec<(String, Change)>,
     /// The revision on the other side.
     revision: u64,
     gesture: Option<u64>,
@@ -32,12 +49,56 @@ pub struct NextStep<'a> {
 }
 
 impl Document {
-    pub fn new(scene: Scene) -> Document {
-        Document { scene, ..Document::default() }
+    /// Opens the main scene.
+    pub fn new(all: Scene) -> Document {
+        Document {
+            all,
+            open: MAIN.to_owned(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            revision: 0,
+            last_revision: 0,
+        }
     }
 
+    /// The scene that is open. The sheets are only in [`Document::all`].
     pub fn scene(&self) -> &Scene {
-        &self.scene
+        self.get(&self.open).unwrap_or(&self.all)
+    }
+
+    /// The open scene as if it were the main one, to show what is in it.
+    pub fn alone(&self) -> Scene {
+        let Scene { sheets, others, .. } = self.all.clone();
+        Scene { objects: self.scene().objects.clone(), sheets, others, level: None }
+    }
+
+    /// The main scene, with the others and the sheets in it.
+    pub fn all(&self) -> &Scene {
+        &self.all
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Scene> {
+        if name == MAIN { Some(&self.all) } else { self.all.other(name) }
+    }
+
+    /// Every scene with its name, from the main scene on.
+    pub fn scenes(&self) -> impl Iterator<Item = (&str, &Scene)> {
+        let others = self.all.others.iter().map(|(name, scene)| (name.as_str(), scene));
+        std::iter::once((MAIN, &self.all)).chain(others)
+    }
+
+    /// The name of the scene that is open.
+    pub fn name(&self) -> &str {
+        &self.open
+    }
+
+    /// Goes to another scene, which is no step. Returns whether it exists.
+    pub fn open(&mut self, name: &str) -> bool {
+        let exists = self.get(name).is_some();
+        if exists {
+            name.clone_into(&mut self.open);
+        }
+        exists
     }
 
     /// A number for the current content. It changes with every edit, and going
@@ -52,22 +113,26 @@ impl Document {
         self.apply_step(name, changes, None)
     }
 
-    /// Puts another scene in place of this one, as one step.
-    pub fn replace(&mut self, name: &str, scene: Scene) -> bool {
-        if scene == self.scene {
-            return false;
-        }
+    /// Puts other scenes and sheets in place of all these, as one step.
+    pub fn replace(&mut self, name: &str, all: Scene) -> bool {
+        let old = &self.all;
         let mut changes = Vec::new();
-        for old in self.scene.sheets.iter().filter(|old| scene.sheet(&old.picture).is_none()) {
-            changes.push(Change::SetSheet { picture: old.picture.clone(), sheet: None });
+        for sheet in old.sheets.iter().filter(|sheet| all.sheet(&sheet.picture).is_none()) {
+            changes.push(Change::SetSheet { picture: sheet.picture.clone(), sheet: None });
         }
-        for sheet in scene.sheets {
-            changes.push(Change::SetSheet { picture: sheet.picture.clone(), sheet: Some(sheet) });
+        for sheet in &all.sheets {
+            let picture = sheet.picture.clone();
+            changes.push(Change::SetSheet { picture, sheet: Some(sheet.clone()) });
         }
-        if scene.objects != self.scene.objects {
-            let old = self.scene.objects.iter().map(|object| object.id).collect();
-            let new = scene.objects.into_iter().enumerate().collect();
-            changes.extend([Change::Remove(old), Change::Insert(new)]);
+        for (gone, _) in old.others.iter().filter(|(name, _)| all.other(name).is_none()) {
+            changes.push(Change::RemoveScene { name: gone.clone() });
+        }
+        changes.extend(replace_objects(MAIN, old, &all));
+        for (name, new) in all.others {
+            match old.other(&name) {
+                Some(old) => changes.extend(replace_objects(&name, old, &new)),
+                None => changes.push(Change::AddScene { name, scene: new }),
+            }
         }
         self.apply(name, changes)
     }
@@ -113,8 +178,12 @@ impl Document {
         changes: impl IntoIterator<Item = Change>,
         gesture: Option<u64>,
     ) -> bool {
-        let mut inverse: Vec<Change> =
-            changes.into_iter().filter_map(|change| change.apply(&mut self.scene)).collect();
+        let mut inverse = Vec::new();
+        for change in changes {
+            let change = self.fit_to_copy(change);
+            let scene = self.open.clone();
+            inverse.extend(self.make(&scene, change).map(|change| (scene, change)));
+        }
         if inverse.is_empty() {
             return false;
         }
@@ -126,7 +195,9 @@ impl Document {
         match self.undo.last_mut() {
             Some(last) if gesture.is_some() && last.gesture == gesture => {
                 name.clone_into(&mut last.name);
-                inverse.retain(|new| !last.changes.iter().any(|old| old.sets_the_same(new)));
+                inverse.retain(|new| {
+                    !last.changes.iter().any(|old| old.0 == new.0 && old.1.sets_the_same(&new.1))
+                });
                 last.changes.splice(0..0, inverse);
             }
             _ => self.undo.push(Step {
@@ -140,7 +211,20 @@ impl Document {
         true
     }
 
-    /// Takes back the last step, and returns its name.
+    /// Makes one change. If the open scene gets another name or goes away, another
+    /// one is open afterwards. Returns what undoes it.
+    fn make(&mut self, scene: &str, change: Change) -> Option<Change> {
+        let inverse = change.apply(&mut self.all, scene)?;
+        match &inverse {
+            Change::RenameScene { name, new } if *new == self.open => self.open.clone_from(name),
+            Change::AddScene { name, .. } if *name == self.open => MAIN.clone_into(&mut self.open),
+            _ => {}
+        }
+        Some(inverse)
+    }
+
+    /// Takes back the last step, and returns its name. Afterwards, a scene that it
+    /// changed is open.
     pub fn undo(&mut self) -> Option<String> {
         let step = self.undo.pop()?;
         let (step, name) = self.cross(step);
@@ -156,14 +240,35 @@ impl Document {
     }
 
     fn cross(&mut self, step: Step) -> (Step, String) {
-        let changes = step.changes.into_iter();
-        let mut changes: Vec<Change> =
-            changes.filter_map(|change| change.apply(&mut self.scene)).collect();
+        let mut changes = Vec::new();
+        for (scene, change) in step.changes {
+            changes.extend(self.make(&scene, change).map(|change| (scene, change)));
+        }
         changes.reverse();
+        self.show_changed(&changes);
         let revision = std::mem::replace(&mut self.revision, step.revision);
         // A gesture is over once it was undone.
         let name = step.name.clone();
         (Step { name: step.name, changes, revision, gesture: None, tag: step.tag }, name)
+    }
+
+    /// Opens a scene that was just changed, unless the open one is among them.
+    fn show_changed(&mut self, undone: &[(String, Change)]) {
+        let changed = undone.iter().filter_map(|(scene, change)| match change {
+            Change::SetSheet { .. } => None,
+            Change::In { scene, .. } => Some(scene),
+            Change::AddScene { name, .. }
+            | Change::RemoveScene { name }
+            | Change::RenameScene { name, .. } => Some(name),
+            _ => Some(scene),
+        });
+        let changed: Vec<String> =
+            changed.filter(|name| self.get(name).is_some()).cloned().collect();
+        if let Some(first) = changed.first()
+            && !changed.contains(&self.open)
+        {
+            self.open.clone_from(first);
+        }
     }
 
     pub fn next_undo(&self) -> Option<NextStep<'_>> {
@@ -176,20 +281,20 @@ impl Document {
 
     /// The objects directly inside of `parent`, or those on the outside.
     pub fn children(&self, parent: Option<u32>) -> impl Iterator<Item = &SceneObject> {
-        self.scene.objects.iter().filter(move |object| self.parent(object.id) == parent)
+        self.scene().objects.iter().filter(move |object| self.parent(object.id) == parent)
     }
 
     /// The object around this one. An object whose parent is missing counts as
     /// being on the outside, so that it can always be found.
     pub fn parent(&self, id: u32) -> Option<u32> {
-        let parent = self.scene.get(id)?.parent?;
-        self.scene.get(parent).map(|parent| parent.id)
+        let parent = self.scene().get(id)?.parent?;
+        self.scene().get(parent).map(|parent| parent.id)
     }
 
     /// Whether `id` is `outer`, or somewhere inside of it.
     pub fn is_inside(&self, id: u32, outer: u32) -> bool {
         // A damaged file could have an object inside itself.
-        let steps = self.scene.objects.len();
+        let steps = self.scene().objects.len();
         std::iter::successors(Some(id), |id| self.parent(*id)).take(steps + 1).any(|id| id == outer)
     }
 
@@ -197,19 +302,50 @@ impl Document {
     /// order of the scene.
     pub fn outermost(&self, ids: &[u32]) -> Vec<u32> {
         let is_inner = |id: u32| ids.iter().any(|outer| *outer != id && self.is_inside(id, *outer));
-        let objects = self.scene.objects.iter().map(|object| object.id);
+        let objects = self.scene().objects.iter().map(|object| object.id);
         objects.filter(|id| ids.contains(id) && !is_inner(*id)).collect()
     }
 
     /// These objects and everything inside of them, in the order of the scene.
     pub fn with_contents(&self, ids: &[u32]) -> Vec<u32> {
-        let objects = self.scene.objects.iter().map(|object| object.id);
+        let objects = self.scene().objects.iter().map(|object| object.id);
         objects.filter(|id| ids.iter().any(|outer| self.is_inside(*id, *outer))).collect()
+    }
+
+    /// Whether a copy of a scene can be put into the scene that is open.
+    ///
+    /// # Errors
+    ///
+    /// If it cannot, with the reason.
+    pub fn can_place(&self, name: &str) -> Result<(), String> {
+        let scene = self.get(name).ok_or_else(|| format!("There is no scene called {name}."))?;
+        if name == MAIN {
+            return Err("The main scene cannot be inside of another one.".to_owned());
+        }
+        if self.contains(name, &self.open, self.all.others.len()) {
+            return Err(if name == self.open {
+                "A scene cannot be inside of itself.".to_owned()
+            } else {
+                format!("{name} already has {} inside of it.", self.open)
+            });
+        }
+        if scene.top().is_none() {
+            return Err(format!("{name} needs exactly one object that all others are inside of."));
+        }
+        Ok(())
+    }
+
+    /// Whether a scene is another one, or has it inside of it. No more than `steps`
+    /// scenes can be inside of each other.
+    pub(crate) fn contains(&self, name: &str, wanted: &str, steps: usize) -> bool {
+        let objects = self.get(name).map_or(&[][..], |scene| &scene.objects);
+        let mut inside = objects.iter().filter_map(|object| object.from.as_deref());
+        name == wanted || steps > 0 && inside.any(|name| self.contains(name, wanted, steps - 1))
     }
 
     /// `name`, or `name 2` and so on if there already is such an object.
     pub fn free_name(&self, name: &str) -> String {
-        let is_taken = |name: &str| self.scene.objects.iter().any(|object| object.name == name);
+        let is_taken = |name: &str| self.scene().objects.iter().any(|object| object.name == name);
         if !is_taken(name) {
             return name.to_owned();
         }
@@ -229,7 +365,8 @@ mod tests {
 
     fn object(id: u32, parent: Option<u32>) -> SceneObject {
         let part = Part { component: "place".to_owned(), fields: Vec::new() };
-        SceneObject { id, name: format!("Object {id}"), parent, parts: vec![part] }
+        let name = format!("Object {id}");
+        SceneObject { id, name, from: None, parent, parts: vec![part] }
     }
 
     /// 1 holds 2, which holds 3. 4 is on the outside.
@@ -255,11 +392,11 @@ mod tests {
             assert!(document.apply_during(3, "Cut", [cut]));
         }
         assert!(document.apply("Join", [plain]));
-        assert_eq!(document.scene().sheets, []);
+        assert_eq!(document.all().sheets, []);
         document.undo();
-        assert_eq!(document.scene().sheets, [sheet(8)]);
+        assert_eq!(document.all().sheets, [sheet(8)]);
         document.undo();
-        assert_eq!(document.scene().sheets, []);
+        assert_eq!(document.all().sheets, []);
     }
 
     fn set(object: u32, field: &str, value: &str) -> Change {
@@ -392,5 +529,108 @@ mod tests {
         let document = document();
         assert_eq!(document.free_name("Moon"), "Moon");
         assert_eq!(document.free_name("Object 1"), "Object 5");
+    }
+
+    fn rename(object: u32, name: &str) -> Change {
+        Change::Rename { object, name: name.to_owned() }
+    }
+
+    fn names(document: &Document) -> Vec<&str> {
+        document.scenes().map(|(name, _)| name).collect()
+    }
+
+    /// `document()` with the scenes `gate`, `room` and `level`, which has a room with a
+    /// gate inside of it.
+    fn several() -> Document {
+        let copy = |from: &str| SceneObject { from: Some(from.to_owned()), ..object(2, Some(1)) };
+        let scene = |objects| Scene { objects, ..Scene::default() };
+        let mut document = document();
+        let add = |name: &str, scene| Change::AddScene { name: name.to_owned(), scene };
+        let changes = [
+            add("room", scene(vec![object(1, None), copy("gate")])),
+            add("level", scene(vec![object(1, None), copy("room"), object(3, None)])),
+            add("gate", scene(vec![object(1, None)])),
+        ];
+        assert!(document.apply("Add", changes));
+        document
+    }
+
+    #[test]
+    fn undo_goes_to_the_scene_that_it_changes() {
+        let mut document = several();
+        assert_eq!(
+            (names(&document), document.name()),
+            (vec!["main", "gate", "level", "room"], "main")
+        );
+        document.apply("Main", [rename(1, "Sun")]);
+        assert!(document.open("gate") && !document.open("gone"));
+        document.apply("Gate", [rename(1, "Moon")]);
+        document.open("room");
+        assert_eq!(document.scene().objects[0].name, "Object 1");
+        document.undo();
+        assert_eq!((document.name(), &*document.scene().objects[0].name), ("gate", "Object 1"));
+        document.undo();
+        assert_eq!((document.name(), &*document.scene().objects[0].name), ("main", "Object 1"));
+        document.redo();
+        document.redo();
+        assert_eq!((document.name(), &*document.scene().objects[0].name), ("gate", "Moon"));
+    }
+
+    #[test]
+    fn scenes_come_and_go_as_steps() {
+        let mut document = several();
+        document.open("gate");
+        let new = "doors/gate".to_owned();
+        let source = Change::SetSource { object: 2, from: Some(new.clone()) };
+        let changes = [
+            Change::RenameScene { name: "gate".to_owned(), new },
+            Change::In { scene: "room".to_owned(), changes: vec![source, rename(2, "Door")] },
+        ];
+        let before = document.all().clone();
+        assert!(document.apply("Rename", changes));
+        assert_eq!((document.name(), names(&document)[1]), ("doors/gate", "doors/gate"));
+        let door = &document.get("room").unwrap().objects[1];
+        assert_eq!((door.from.as_deref(), &*door.name), (Some("doors/gate"), "Door"));
+
+        assert!(document.apply("Remove", [Change::RemoveScene { name: "doors/gate".to_owned() }]));
+        assert_eq!(document.name(), "main", "the open one is gone");
+        document.undo();
+        assert_eq!(document.name(), "doors/gate");
+        document.undo();
+        assert_eq!((document.name(), document.all()), ("gate", &before));
+
+        let taken = Change::RenameScene { name: "gate".to_owned(), new: "room".to_owned() };
+        let main = Change::RemoveScene { name: "main".to_owned() };
+        assert!(!document.apply("Impossible", [taken, main]));
+    }
+
+    #[test]
+    fn everything_can_be_replaced_at_once() {
+        let mut document = several();
+        let before = document.all().clone();
+        let mut new = before.clone();
+        new.others.remove(0);
+        new.others[0].1.objects.pop();
+        new.others.push(("yard".to_owned(), Scene::default()));
+        new.sheets.push(sheet(3));
+        assert!(document.replace("Replace", new.clone()));
+        assert_eq!(document.all(), &new);
+        assert!(!document.replace("Replace", new));
+        document.undo();
+        assert_eq!(document.all(), &before);
+    }
+
+    #[test]
+    fn a_scene_never_gets_into_itself() {
+        let mut document = several();
+        assert_eq!(document.can_place("room"), Ok(()));
+        assert!(document.can_place("level").unwrap_err().contains("exactly one object"));
+        assert!(document.can_place("main").is_err() && document.can_place("gone").is_err());
+        document.open("gate");
+        assert_eq!(document.can_place("gate").unwrap_err(), "A scene cannot be inside of itself.");
+        assert_eq!(
+            document.can_place("level").unwrap_err(),
+            "level already has gate inside of it."
+        );
     }
 }

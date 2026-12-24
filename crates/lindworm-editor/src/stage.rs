@@ -42,6 +42,9 @@ pub enum Sized {
     Collider,
     Text,
     Camera,
+    /// A copy with nothing to show itself, but with things inside of it that have.
+    /// It can be moved and turned, but not resized.
+    Contents,
     /// It has nothing to show, only a place.
     Nothing,
 }
@@ -54,11 +57,11 @@ impl Stage {
     pub fn without(scene: &Scene, hidden: HashSet<u32>) -> Stage {
         // What the game's own components hold does not matter here.
         let (world, _) = World::load(0, scene);
-        let ids = world.objects.iter().filter_map(|(id, object)| Some((object.scene_id?, id)));
-        let ids = ids.collect();
+        let own = world.objects.iter().filter(|(_, object)| object.part_of.is_none());
+        let ids = own.filter_map(|(id, object)| Some((object.scene_id?, id))).collect();
         let mut scenery = lindworm_link::picture(&world.picture());
         if !hidden.is_empty() {
-            let id = |entity| world.objects.get(EntityId::from_bits(entity))?.scene_id;
+            let id = |entity| placed(&world.objects, EntityId::from_bits(entity));
             scenery.items.retain(|item| id(item.object).is_none_or(|id| !hidden.contains(&id)));
         }
         Stage { world, ids, scenery, hidden }
@@ -72,9 +75,10 @@ impl Stage {
         self.ids.get(&id).copied()
     }
 
-    /// The object of the scene that something in the scenery belongs to.
+    /// The object of the scene that something in the scenery belongs to. For what is
+    /// inside of a copy, that is the copy.
     pub fn object(&self, entity: u64) -> Option<u32> {
-        self.world.objects.get(EntityId::from_bits(entity))?.scene_id
+        placed(&self.world.objects, EntityId::from_bits(entity))
     }
 
     /// Where the object is in the world.
@@ -88,8 +92,20 @@ impl Stage {
         parent.map(|parent| self.place(parent)).unwrap_or_default()
     }
 
+    /// Where the point of the object is that moving it sets.
+    pub fn position(&self, id: u32) -> [f32; 2] {
+        point(self.place(id).position)
+    }
+
     pub fn sized(&self, id: u32) -> Sized {
         let Some(entity) = self.entity(id) else { return Sized::Nothing };
+        match self.sized_entity(entity) {
+            Sized::Nothing if self.contents(id).next().is_some() => Sized::Contents,
+            sized => sized,
+        }
+    }
+
+    fn sized_entity(&self, entity: EntityId) -> Sized {
         let world = &self.world;
         if world.shape.has(entity) {
             Sized::Shape
@@ -107,8 +123,16 @@ impl Stage {
     }
 
     pub fn bounds(&self, id: u32) -> Bounds {
-        let place = self.place(id);
-        let size = self.entity(id).and_then(|entity| self.size(id, entity)).unwrap_or([0.0; 2]);
+        match self.entity(id) {
+            Some(_) if self.sized(id) == Sized::Contents => self.around_contents(id),
+            Some(entity) => self.entity_bounds(entity),
+            None => Bounds { center: [0.0; 2], angle: 0.0, half: [0.0; 2] },
+        }
+    }
+
+    fn entity_bounds(&self, entity: EntityId) -> Bounds {
+        let place = self.world.objects.place(&self.world.place, entity);
+        let size = self.size(entity).unwrap_or([0.0; 2]);
         let scale = point(place.scale);
         Bounds {
             center: point(place.position),
@@ -117,10 +141,41 @@ impl Stage {
         }
     }
 
+    /// What has a size inside of a copy. The frame of a camera is not a part of how
+    /// something looks.
+    fn contents(&self, id: u32) -> impl Iterator<Item = Bounds> {
+        let top = self.entity(id);
+        let entities = self.world.objects.iter().map(|(entity, _)| entity);
+        let inside = entities.filter(move |entity| {
+            Some(*entity) != top && placed(&self.world.objects, *entity) == Some(id)
+        });
+        let sized = inside
+            .filter(|entity| !matches!(self.sized_entity(*entity), Sized::Camera | Sized::Nothing));
+        sized.map(|entity| self.entity_bounds(entity))
+    }
+
+    /// A box around everything inside of a copy, turned like the copy.
+    fn around_contents(&self, id: u32) -> Bounds {
+        let place = self.place(id);
+        let turned =
+            Bounds { center: point(place.position), angle: radians(place.angle), half: [0.0; 2] };
+        let corners = self.contents(id).flat_map(|bounds| bounds.corners());
+        let (mut least, mut most) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for corner in corners.map(|corner| turned.inner(corner)) {
+            least = [0, 1].map(|axis| least[axis].min(corner[axis]));
+            most = [0, 1].map(|axis| most[axis].max(corner[axis]));
+        }
+        Bounds {
+            center: turned.outer([0, 1].map(|axis| (least[axis] + most[axis]) / 2.0)),
+            half: [0, 1].map(|axis| (most[axis] - least[axis]) / 2.0),
+            ..turned
+        }
+    }
+
     /// Width and height, without the scale of the object.
-    fn size(&self, id: u32, entity: EntityId) -> Option<[f32; 2]> {
+    fn size(&self, entity: EntityId) -> Option<[f32; 2]> {
         let world = &self.world;
-        match self.sized(id) {
+        match self.sized_entity(entity) {
             Sized::Shape => Some(point(world.shape.get(entity)?.size)),
             Sized::Sprite => Some(point(world.sprite.get(entity)?.size)),
             Sized::Collider => Some(point(world.collider.get(entity)?.size)),
@@ -134,15 +189,14 @@ impl Stage {
                 let height = number(world.camera.get(entity)?.height);
                 Some([height * lindworm_player::NORMAL_RATIO, height])
             }
-            Sized::Nothing => None,
+            Sized::Contents | Sized::Nothing => None,
         }
     }
 
     /// Every collider as a box in the world, and whether it is round.
     pub fn colliders(&self) -> impl Iterator<Item = (Bounds, bool)> {
         let is_shown = |(entity, _): &(EntityId, &_)| {
-            let object = self.world.objects.get(*entity);
-            object.and_then(|object| object.scene_id).is_none_or(|id| !self.is_hidden(id))
+            placed(&self.world.objects, *entity).is_none_or(|id| !self.is_hidden(id))
         };
         self.world.collider.iter().filter(is_shown).map(|(entity, collider)| {
             let place = self.world.objects.place(&self.world.place, entity);
@@ -206,7 +260,7 @@ impl Stage {
             Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
             Sized::Text => changes.push(set(id, "text", "size", decimal(size[1], 2))),
             Sized::Camera => changes.push(set(id, "camera", "height", decimal(size[1], 2))),
-            Sized::Nothing => {}
+            Sized::Contents | Sized::Nothing => {}
         }
         changes
     }
@@ -214,7 +268,7 @@ impl Stage {
     /// A collider that has the size of the shape or sprite keeps it.
     fn resize_collider(&self, id: u32, size: [f32; 2]) -> Option<Change> {
         let entity = self.entity(id)?;
-        let is_same = point(self.world.collider.get(entity)?.size) == self.size(id, entity)?;
+        let is_same = point(self.world.collider.get(entity)?.size) == self.size(entity)?;
         is_same.then(|| set(id, "collider", "size", vector(size)))
     }
 
@@ -243,16 +297,32 @@ impl Stage {
             if document.parent(*id) != parent {
                 let global = self.place(*id);
                 let inner = outer.inner_distance(global.position - outer.position);
-                let angle = radians(global.angle - outer.angle).to_degrees();
                 changes.push(set(*id, "place", "position", vector(point(inner))));
-                changes.push(set(*id, "place", "angle", decimal(angle, 1)));
-                let scale = divide(point(global.scale), point(outer.scale));
-                changes.push(set(*id, "place", "scale", vector(scale)));
+                // The others stay as they are if nothing around them is turned or
+                // scaled in another way. A copy may take them from its scene.
+                let old = self.outer(document.parent(*id));
+                if old.angle != outer.angle {
+                    let angle = radians(global.angle - outer.angle).to_degrees();
+                    changes.push(set(*id, "place", "angle", decimal(angle, 1)));
+                }
+                if old.scale != outer.scale {
+                    let scale = divide(point(global.scale), point(outer.scale));
+                    changes.push(set(*id, "place", "scale", vector(scale)));
+                }
             }
             changes.push(Change::Move { object: *id, parent, place });
         }
         changes
     }
+}
+
+/// The object of the open scene that this one is, or that it came with.
+fn placed(objects: &Objects, entity: EntityId) -> Option<u32> {
+    let mut object = objects.get(entity)?;
+    while let Some(outer) = object.part_of {
+        object = objects.get(outer)?;
+    }
+    object.scene_id
 }
 
 impl Bounds {
@@ -463,6 +533,51 @@ object 00000003 Moon
         let lamp = document.scene().get(2).unwrap();
         assert_eq!(lamp.part("shape").unwrap().field("size"), Some("2 3"));
         assert_eq!(lamp.part("collider").unwrap().field("size"), Some("2 3"));
+    }
+
+    const COPIES: &str = "lindworm-scene 1
+
+object 00000001 Door
+  from door
+  place
+    position 10 20
+    angle 90
+
+scene door
+
+object 00000001 Door
+  place
+    position 5 5
+
+object 00000002 Left
+  in 00000001
+  place
+    position -1 0
+  shape
+    size 1 2
+
+object 00000003 Right
+  in 00000001
+  place
+    position 3 0
+  shape
+    size 1 2
+";
+
+    /// The box of a copy whose top shows nothing goes around what is inside, and
+    /// moving it sets where the top is, which need not be the middle of the box.
+    #[test]
+    fn a_copy_with_nothing_of_its_own_is_as_large_as_its_contents() {
+        let mut document = Document::new(Scene::parse(COPIES).unwrap());
+        let stage = Stage::new(document.all());
+        let bounds = stage.bounds(1);
+        assert_eq!(stage.sized(1), Sized::Contents);
+        assert!(close(bounds.center, [10.0, 21.0]), "{bounds:?}");
+        assert!(close(bounds.half, [2.5, 1.0]), "{bounds:?}");
+        assert!(close(stage.position(1), [10.0, 20.0]));
+        document.apply("Move", [stage.move_to(&document, 1, [0.0, 0.0])]);
+        let moved = Stage::new(document.all()).bounds(1);
+        assert!(close(moved.center, [0.0, 1.0]), "{moved:?}");
     }
 
     #[test]

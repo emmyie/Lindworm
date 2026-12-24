@@ -10,6 +10,26 @@ Drag an object onto another one in the list to put it inside. It then moves, tur
 
 A tank, for example, can be a box with a second box inside for the gun. Rules then only move the tank, and only turn the gun.
 
+## Scenes
+
+A game starts with its **main scene**. A small game needs no other. When it grows, make a scene of everything that you want to
+
+- place more than once, such as a gate or a wall,
+- add while the game runs, such as a bullet,
+- or swap, such as a level.
+
+All of them are the same kind of file. A level can hold rooms, a room can hold gates, and each of them is a scene that you can open, change and play.
+
+**Copies.** Drag a scene from **Files** into another one to place it. The copy stays connected: if you change the gate in its own scene, every gate in the game changes. A copy can also have values of its own, such as another color or the level that a portal leads to. These stay when the scene changes. Its position is always its own.
+
+Only the outermost object of a copy can have values of its own. What is inside of it is changed in its scene, for all copies.
+
+A scene can only be placed if one object holds all others, because that object stands for the whole copy. The main scene and levels can have as many as they like.
+
+**Levels.** The main scene stays for the whole game, and one level at a time is open inside of it. Put into the main scene what every level needs, such as the camera and the score. [Rules change the level](code.md#change-the-level), for example when the player walks through a portal. Everything that does not belong to the main scene is gone then.
+
+The [arena](../../games/arena) is put together like this.
+
 ## Units
 
 - One unit is one square of the grid. How large that is on the screen depends on the camera.

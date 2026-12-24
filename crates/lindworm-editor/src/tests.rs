@@ -13,7 +13,7 @@ use crate::actions::{self, ACTIONS, Action};
 use crate::mcp::{self, Home};
 use crate::names::title;
 use crate::pictures::tests::write;
-use crate::project::Folder;
+use crate::project::{Folder, MAIN_FILE};
 use crate::run::Phase;
 use crate::view::{self, Around, Themes};
 use crate::workspace::{Screen, Workspace};
@@ -175,7 +175,7 @@ fn share_the_project_with_an_ai(bench: &mut Bench) {
         let mut objects = workspace.document.scene().objects.iter();
         objects.any(|object| object.name == "Signpost")
     });
-    assert!(bench.workspace.is_scene_saved());
+    assert!(bench.workspace.are_scenes_saved());
 
     share_a_picture_with_an_ai(bench, &ask);
     let played = ask("play", json!({ "run": "you-1", "note": "Faster" })).unwrap();
@@ -320,6 +320,10 @@ fn the_first_game_of_the_manual_works() {
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
     fs::write(recipes, examples_in(CODE)).unwrap();
+    // One of the examples has a component of its own.
+    let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
+    let main = main.replacen("components {", "components {\n        portal: recipes::Portal,", 1);
+    bench.workspace.folder.write(MAIN_FILE, &main).unwrap();
     bench.wait_for("the rules of the manual", |workspace| {
         let has = |component: &str, field: &str| {
             let component = workspace.component(component);

@@ -1,11 +1,11 @@
 //! Which objects are hidden or locked in the editor. The game knows nothing
 //! about it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
-use lindworm_world::{Scene, SceneObject};
+use lindworm_world::{MAIN, Scene, SceneObject};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
@@ -18,59 +18,92 @@ pub enum Mark {
 #[derive(Default)]
 pub struct Marks {
     file: PathBuf,
-    hidden: HashSet<u32>,
-    locked: HashSet<u32>,
+    /// The scene that all functions are about.
+    scene: String,
+    /// Each with the name of the scene that it is in.
+    hidden: BTreeSet<(String, u32)>,
+    locked: BTreeSet<(String, u32)>,
 }
 
 impl Marks {
     /// Nothing is marked if the file is missing.
     pub fn open(file: PathBuf) -> Marks {
-        let mut marks = Marks { file, ..Marks::default() };
-        for line in fs::read_to_string(&marks.file).unwrap_or_default().lines() {
-            let mut words = line.split_whitespace();
-            let set = match words.next() {
-                Some("hidden") => &mut marks.hidden,
-                Some("locked") => &mut marks.locked,
+        let mut marks = Marks { file, scene: MAIN.to_owned(), ..Marks::default() };
+        // Older editors only knew the main scene.
+        let mut scene = MAIN;
+        let text = fs::read_to_string(&marks.file).unwrap_or_default();
+        for line in text.lines() {
+            let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+            let set = match word {
+                "scene" => {
+                    scene = rest;
+                    continue;
+                }
+                "hidden" => &mut marks.hidden,
+                "locked" => &mut marks.locked,
                 _ => continue,
             };
-            set.extend(words.filter_map(|word| word.parse::<u32>().ok()));
+            let ids = rest.split(' ').filter_map(|word| word.parse::<u32>().ok());
+            set.extend(ids.map(|id| (scene.to_owned(), id)));
         }
         marks
     }
 
+    pub fn go_to(&mut self, scene: &str) {
+        scene.clone_into(&mut self.scene);
+    }
+
     fn save(&self) {
-        let list = |name: &str, ids: &HashSet<u32>| {
-            let mut ids: Vec<u32> = ids.iter().copied().collect();
-            ids.sort_unstable();
-            ids.iter().fold(name.to_owned(), |line, id| format!("{line} {id}"))
-        };
-        let text = format!("{}\n{}\n", list("hidden", &self.hidden), list("locked", &self.locked));
+        let mut text = String::new();
+        let mut scenes: Vec<&String> =
+            self.hidden.iter().chain(&self.locked).map(|(scene, _)| scene).collect();
+        scenes.sort_unstable();
+        scenes.dedup();
+        for scene in scenes {
+            text.push_str(&format!("scene {scene}\n"));
+            for (name, set) in [("hidden", &self.hidden), ("locked", &self.locked)] {
+                text.push_str(name);
+                for (_, id) in set.iter().filter(|(other, _)| other == scene) {
+                    text.push_str(&format!(" {id}"));
+                }
+                text.push('\n');
+            }
+        }
         // Losing this is no reason to disturb the user.
         let _ = self.file.parent().map(fs::create_dir_all);
         let _ = fs::write(&self.file, text);
     }
 
-    fn set_of(&mut self, mark: Mark) -> &mut HashSet<u32> {
-        match mark {
-            Mark::Hidden => &mut self.hidden,
-            Mark::Locked => &mut self.locked,
+    /// Lets the marks of a scene go along when it gets another name.
+    pub fn rename_scene(&mut self, old: &str, new: &str) {
+        for set in [&mut self.hidden, &mut self.locked] {
+            let marked: Vec<(String, u32)> =
+                set.extract_if(.., |(scene, _)| scene == old).collect();
+            set.extend(marked.into_iter().map(|(_, id)| (new.to_owned(), id)));
         }
+        self.save();
     }
 
     /// Whether the object itself is marked, and not only something around it.
     pub fn is_marked(&self, mark: Mark, id: u32) -> bool {
-        match mark {
-            Mark::Hidden => self.hidden.contains(&id),
-            Mark::Locked => self.locked.contains(&id),
-        }
+        let set = match mark {
+            Mark::Hidden => &self.hidden,
+            Mark::Locked => &self.locked,
+        };
+        set.contains(&(self.scene.clone(), id))
     }
 
     pub fn set(&mut self, mark: Mark, ids: &[u32], on: bool) {
+        let set = match mark {
+            Mark::Hidden => &mut self.hidden,
+            Mark::Locked => &mut self.locked,
+        };
         for id in ids {
+            let marked = (self.scene.clone(), *id);
             if on {
-                self.set_of(mark).insert(*id);
+                set.insert(marked);
             } else {
-                self.set_of(mark).remove(id);
+                set.remove(&marked);
             }
         }
         self.save();
@@ -107,8 +140,13 @@ mod tests {
     #[test]
     fn marks_reach_what_is_inside_and_are_remembered() {
         // Contents listed before what they are in.
-        let object =
-            |id: u32, parent| SceneObject { id, name: "Box".to_owned(), parent, parts: Vec::new() };
+        let object = |id: u32, parent| SceneObject {
+            id,
+            name: "Box".to_owned(),
+            from: None,
+            parent,
+            parts: Vec::new(),
+        };
         let objects =
             vec![object(3, Some(2)), object(1, None), object(2, Some(1)), object(4, None)];
         let scene = Scene { objects, ..Scene::default() };
@@ -117,11 +155,21 @@ mod tests {
         marks.set(Mark::Hidden, &[1], true);
         marks.set(Mark::Locked, &[4, 9], true);
         marks.set(Mark::Locked, &[9], false);
-        let marks = Marks::open(file.clone());
+        marks.go_to("big cave");
+        marks.set(Mark::Hidden, &[4], true);
+        let mut marks = Marks::open(file.clone());
         let mut hidden: Vec<u32> = marks.with_contents(Mark::Hidden, &scene).into_iter().collect();
         hidden.sort_unstable();
         assert_eq!(hidden, [1, 2, 3]);
         assert!(marks.is_marked(Mark::Locked, 4) && !marks.is_marked(Mark::Locked, 9));
+        marks.go_to("big cave");
+        assert!(marks.is_marked(Mark::Hidden, 4) && !marks.is_marked(Mark::Locked, 4));
+        marks.rename_scene("big cave", "hut");
+        assert!(!marks.is_marked(Mark::Hidden, 4));
+        marks.go_to("hut");
+        assert!(marks.is_marked(Mark::Hidden, 4));
+        std::fs::write(&file, "hidden 1\nlocked 7\n").unwrap();
+        assert!(Marks::open(file.clone()).is_marked(Mark::Locked, 7), "of an older editor");
         std::fs::remove_file(file).unwrap();
     }
 }

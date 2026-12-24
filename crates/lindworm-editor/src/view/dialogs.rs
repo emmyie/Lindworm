@@ -8,6 +8,7 @@ use super::{export, files, shortcuts};
 use crate::actions::{Action, Request, keys};
 use crate::filing::Deletion;
 use crate::names::{ComponentNames, time_since, title};
+use crate::project::SCENES;
 use crate::project::files::{is_inside, join, name};
 use crate::safety::Rescue;
 use crate::workspace::{Conflict, Focus, Keep, Workspace};
@@ -17,6 +18,7 @@ const LINE: f32 = 19.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NewKind {
+    Scene,
     Component,
     Code,
     Folder,
@@ -25,6 +27,7 @@ pub enum NewKind {
 impl NewKind {
     pub fn title(self) -> &'static str {
         match self {
+            NewKind::Scene => "New scene",
             NewKind::Component => "New component in Rust",
             NewKind::Code => "New Rust file",
             NewKind::Folder => "New folder",
@@ -33,6 +36,7 @@ impl NewKind {
 
     pub fn icon(self) -> Icon {
         match self {
+            NewKind::Scene => Icon::Layers,
             NewKind::Component => Icon::Braces,
             NewKind::Code => Icon::FileCode,
             NewKind::Folder => Icon::NewFolder,
@@ -99,8 +103,14 @@ pub struct NewFile {
 
 impl NewFile {
     pub fn new(kind: NewKind, folder: String) -> NewFile {
-        let is_source = folder == "src" || is_inside(&folder, "src");
-        let folder = if kind == NewKind::Folder || is_source { folder } else { "src".to_owned() };
+        // The game only finds each kind in its own folder.
+        let home = match kind {
+            NewKind::Scene => SCENES,
+            NewKind::Component | NewKind::Code => "src",
+            NewKind::Folder => "",
+        };
+        let is_home = folder == home || is_inside(&folder, home);
+        let folder = if is_home { folder } else { home.to_owned() };
         NewFile { kind, folder, name: String::new() }
     }
 
@@ -265,6 +275,7 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
     let is_empty = |name: &str| name.trim().is_empty();
     let answer = dialog(ui, kind.title(), [WIDTH, 212.0], |ui, mut area| {
         let hint = match kind {
+            NewKind::Scene => "Name, such as cave",
             NewKind::Component => "Name, such as Lantern Light",
             NewKind::Code => "Name, such as Helpers",
             NewKind::Folder => "Name, such as pictures",
@@ -278,6 +289,7 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
         };
         let problem = match &names {
             _ if is_empty(&new.name) || kind == NewKind::Folder => None,
+            _ if kind == NewKind::Scene => workspace.free_scene_name(&new.name, &new.folder).err(),
             Ok(names) if is_taken(names) => Some("Something has this name already.".to_owned()),
             Ok(_) => None,
             Err(problem) => Some(problem.clone()),
@@ -285,6 +297,9 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
         let about = match (kind, &names) {
             (NewKind::Folder, _) => "Folders keep things in order. The code does not \
                 notice when a file moves to another one."
+                .to_owned(),
+            (NewKind::Scene, _) => "A level, or something that is placed more than once or \
+                added by the rules, such as a gate or a bullet."
                 .to_owned(),
             (_, Ok(names)) if !is_empty(&new.name) => {
                 let path = join(&new.folder, &format!("{}.rs", names.table));
@@ -324,6 +339,7 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
     }
     ui.finish_typing();
     let made = match kind {
+        NewKind::Scene => workspace.new_scene(&new.name, &new.folder).map(drop),
         NewKind::Component => workspace.new_component(&new.name, &new.folder),
         NewKind::Code => workspace.new_code_file(&new.name, &new.folder),
         NewKind::Folder => workspace.new_folder(&new.name, &new.folder).map(|path| {
@@ -343,7 +359,8 @@ fn ask_about_deleting(
     let count = |number: usize, one: &str| {
         if number == 1 { format!("1 {one}") } else { format!("{number} {one}s") }
     };
-    let Deletion { path, files, components, objects, uses, without_picture, can_undo } = &deletion;
+    let Deletion { path, files, components, objects, uses, without_picture, .. } = &deletion;
+    let Deletion { is_of_scenes, with_copies, leading_there, can_undo, .. } = &deletion;
     let mut effects = Vec::new();
     if !components.is_empty() {
         effects.push("takes it out of main.rs".to_owned());
@@ -358,6 +375,14 @@ fn ask_about_deleting(
             1..4 => format!("leaves {} without a picture", without_picture.join(", ")),
             many => format!("leaves {many} objects without a picture"),
         });
+    }
+    if !with_copies.is_empty() {
+        let scenes = with_copies.join(", ");
+        effects.push(format!("leaves the copies in {scenes} with nothing to show"));
+    }
+    if !leading_there.is_empty() {
+        let scenes = leading_there.join(", ");
+        effects.push(format!("leaves fields in {scenes} that lead to nothing"));
     }
     for (file, lines) in uses {
         effects.push(format!("leaves {} in {file} for you to change", count(*lines, "line")));
@@ -379,7 +404,9 @@ fn ask_about_deleting(
     };
     let what = if files.is_some() { "The folder" } else { "The file" };
     let undo = keys(Action::Undo);
-    let end = if *can_undo {
+    let end = if *is_of_scenes {
+        format!("{what} is removed, not put into your trash. {undo} brings everything back.")
+    } else if *can_undo {
         format!("{what} goes to your trash. {undo} brings everything back.")
     } else {
         format!("{what} goes to your trash. It is too large to come back with {undo}.")

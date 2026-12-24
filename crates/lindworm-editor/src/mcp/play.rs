@@ -6,8 +6,8 @@ use lindworm_world::{Button, Input, Pad, Scene};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::game::{Game, Lost, find, names_of};
-use super::overview::read_scene;
+use super::game::{Game, Lost, find, names_of, several};
+use super::overview::{read_scene, with_level};
 use super::tools::{count, read};
 use crate::project::{Folder, manual};
 use crate::runs::{Player, Runs, SavedRun, code_stamp};
@@ -28,6 +28,7 @@ struct Arguments {
     until: Option<u32>,
     seed: Option<u64>,
     games: Option<u32>,
+    level: Option<String>,
     #[serde(default)]
     note: String,
 }
@@ -88,7 +89,7 @@ fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
 }
 
 pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { inputs: rows, run, until, seed, games, note } = read(arguments)?;
+    let Arguments { inputs: rows, run, until, seed, games, level, note } = read(arguments)?;
     if run.is_some() && seed.is_some() {
         return Err("A repeated run keeps its seed. Leave out `seed` or `run`.".to_owned());
     }
@@ -119,7 +120,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let bots = game.bots.clone();
     let orders = rows.iter().map(|row| Order::new(row, &bots));
     let orders = orders.collect::<Result<Vec<_>, String>>()?;
-    let scene = read_scene(folder)?;
+    // A repeated run keeps its level.
+    let level = level.or_else(|| Scene::parse(&earlier.as_ref()?.0.scene).ok()?.level);
+    let scene = with_level(read_scene(folder)?, level)?;
     let seed = earlier.as_ref().map_or(seed.unwrap_or(1), |(run, _)| run.seed);
     if let Some(games) = games {
         return Ok(play_many(&mut game, &scene, seed, games, &orders));
@@ -259,6 +262,11 @@ impl Played {
 
     fn press(&mut self, game: &mut Game, ticks: u32, held: &[Button], mouse: Option<&Mouse>) {
         let mut is_found = false;
+        if let (Some(Mouse::Object(wanted)), Some(now)) = (mouse, &self.last)
+            && let Some(problem) = several(&find(&now.objects, wanted), wanted, &now.objects)
+        {
+            self.hints.push(format!("{problem} The mouse follows the first one that is drawn."));
+        }
         for _ in 0..ticks {
             let Some(last) = self.last.as_ref().filter(|_| self.crash.is_none()) else { return };
             let target = mouse.and_then(|mouse| place_of(last, mouse));
@@ -366,7 +374,7 @@ fn describe_objects(scene: &Scene, objects: &[ObjectInfo]) -> String {
         let _ = write!(text, " except {}", gone.join(", "));
     }
     if !added.is_empty() {
-        let _ = write!(text, ", and also {}", names_of(&added));
+        let _ = write!(text, ", and also {}", names_of(&added, objects));
     }
     text.push_str(".\n");
     text
@@ -374,7 +382,10 @@ fn describe_objects(scene: &Scene, objects: &[ObjectInfo]) -> String {
 
 /// The objects of the scene that are not there anymore.
 fn gone<'a>(scene: &'a Scene, objects: &[ObjectInfo]) -> Vec<&'a str> {
-    let is_there = |id: u32| objects.iter().any(|object| object.scene_id == Some(id));
+    // Copies and levels have the ids of their own scenes.
+    let is_there = |id: u32| {
+        objects.iter().any(|object| object.scene_id == Some(id) && object.part_of.is_none())
+    };
     let gone = scene.objects.iter().filter(|object| !is_there(object.id));
     gone.map(|object| object.name.as_str()).collect()
 }

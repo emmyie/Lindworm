@@ -5,7 +5,7 @@ use lindworm_app::{Controls, KeyCode, Layer, Program, Screen, open_window};
 use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::Scenery;
 use lindworm_run::{Crash, step_or_crash};
-use lindworm_world::{Pad, Project, Scene, Sheet, Sim, TICKS_PER_SECOND};
+use lindworm_world::{Pad, Project, Scene, Sim, TICKS_PER_SECOND};
 use web_time::SystemTime;
 
 use crate::{Fit, Pictures, TOO_MANY, between, held_buttons};
@@ -15,8 +15,7 @@ use crate::{Fit, Pictures, TOO_MANY, between, held_buttons};
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 
 /// Plays a game in a window of its own, or in the whole page of a browser.
-/// `name` is the name of its package. The pictures are PNG files with their names,
-/// and the animations say how the pictures of these names are cut into frames.
+/// `name` is the name of its package. The pictures are PNG files with their names.
 ///
 /// # Errors
 ///
@@ -25,21 +24,12 @@ pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 /// as exceptions.
 pub fn play<W: Project>(
     name: &str,
-    scene: &str,
+    scene: Result<Scene, String>,
     files: &[(&str, &[u8])],
-    animations: &[(&str, &str)],
 ) -> io::Result<()> {
     #[cfg(target_family = "wasm")]
     lindworm_app::show_panics();
-    let mut scene = Scene::parse(scene).map_err(io::Error::other)?;
-    // Like the editor, which only looks into the folder.
-    scene.sheets.clear();
-    for (picture, text) in animations {
-        match Sheet::parse(picture, text) {
-            Ok(sheet) => scene.sheets.push(sheet),
-            Err(problem) => eprintln!("{picture}.frames: {problem}"),
-        }
-    }
+    let scene = scene.map_err(io::Error::other)?;
     let start = Sim::<W>::new(new_seed(), &scene);
     let mut pictures = Pictures::default();
     for (name, file) in files {

@@ -12,6 +12,8 @@ Press **Ctrl E** and choose what to export for. You can go on working meanwhile.
 | Windows | An `.exe` | Windows 10 and 11 with 64 bits |
 | Web | One `index.html` with the whole game | Browsers with WebGL 2. Upload it to a site such as itch.io, or open it from your disk. |
 
+The game contains every scene in the folder `scenes`, and all pictures with their animations. It starts with the main scene.
+
 Next to each game is a `Licenses.txt`. It names the libraries that are part of the game. Most of their licenses ask you to include it when you share the game.
 
 ## What it needs

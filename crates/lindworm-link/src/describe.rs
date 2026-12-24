@@ -36,6 +36,7 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Color => FieldKind::Color,
         Kind::Text => FieldKind::Text,
         Kind::Picture => FieldKind::Picture,
+        Kind::Scene => FieldKind::Scene,
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),

@@ -148,12 +148,12 @@ impl<W: Project> Host<W> {
     fn run(&mut self, seed: u64, scene: &str, inputs: &[u64]) -> io::Result<()> {
         // The editor only sends scenes that it could read itself.
         let scene = Scene::parse(scene).unwrap_or_default();
-        let mut world = W::new(seed, &Scene::default());
-        let issues = lindworm_world::__private::load(&mut world, &scene);
+        let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
         self.before_end = None;
         self.crash = None;
         let issues = issues.into_iter().map(|issue| IssueInfo {
+            scene: issue.scene,
             object: issue.object,
             component: issue.component,
             field: issue.field,
@@ -238,6 +238,7 @@ impl<W: Project> Host<W> {
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
             id: id.to_bits(),
             scene_id: object.scene_id,
+            part_of: object.part_of.map(EntityId::to_bits),
             name: object.name.clone(),
             parent: object.parent.map(EntityId::to_bits),
         });
@@ -246,6 +247,7 @@ impl<W: Project> Host<W> {
             tick,
             end,
             objects: objects.collect(),
+            level: blocks.objects.level().map(EntityId::to_bits),
             scenery: picture(&world.picture()),
             watched: watched.map(|id| values(world, before.as_ref().map(|sim| sim.game()), id)),
             log: blocks.log.lines().to_vec(),

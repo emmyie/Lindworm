@@ -22,7 +22,7 @@ use crate::workspace::{Focus, Workspace};
 impl Workspace {
     /// How a picture is cut into frames.
     pub fn sheet(&self, picture: &str) -> Sheet {
-        let sheet = self.document.scene().sheet(picture);
+        let sheet = self.document.all().sheet(picture);
         sheet.cloned().unwrap_or_else(|| Sheet::new(picture))
     }
 
@@ -36,9 +36,12 @@ impl Workspace {
 
     /// The sheet of a picture. One that was never used gets a guess.
     fn sheet_for_use(&self, picture: &str) -> Sheet {
-        let scene = self.document.scene();
-        let mut uses = uses_of_pictures(scene, self.components());
-        let is_known = scene.sheet(picture).is_some() || uses.any(|found| found.picture == picture);
+        let mut uses = self
+            .document
+            .scenes()
+            .flat_map(|(_, scene)| uses_of_pictures(scene, self.components()));
+        let is_known = self.document.all().sheet(picture).is_some()
+            || uses.any(|found| found.picture == picture);
         if is_known { self.sheet(picture) } else { self.pictures.guess(picture) }
     }
 
@@ -50,7 +53,8 @@ impl Workspace {
         for object in &self.selection {
             changes.push(stage::set(*object, component, field, picture.to_owned()));
             // A new sprite is a square, which would distort most pictures.
-            let found = self.document.scene().get(*object).and_then(|found| found.part(component));
+            let found = self.document.scene().get(*object).map(|found| self.document.whole(found));
+            let found = found.as_ref().and_then(|found| found.part(component));
             let is_new = found.is_some_and(|part| part.field("size").is_none());
             if component == "sprite"
                 && is_new
@@ -90,17 +94,19 @@ impl Workspace {
             return Ok(());
         };
         new.clone_into(&mut clip.name);
-        let mut changes = Vec::new();
-        let scene = self.document.scene();
-        for found in uses_of_animations(scene, self.components()) {
-            if found.picture == picture && found.name == old {
-                let new = new.to_owned();
-                changes.push(stage::set(found.object.id, found.component, found.field, new));
-            }
-        }
+        let mut changes = self.in_every_scene(|scene| {
+            let found = uses_of_animations(self.document.all(), scene, self.components());
+            let of_it =
+                found.into_iter().filter(|found| found.picture == picture && found.name == old);
+            let set = of_it.map(|found| {
+                stage::set(found.object.id, found.component, found.field, new.to_owned())
+            });
+            set.collect()
+        });
         changes.push(Change::SetSheet { picture: picture.to_owned(), sheet: Some(sheet) });
         // The same name in the code may mean another picture.
-        let others = scene.sheets.iter().filter(|sheet| sheet.picture != picture);
+        let sheets = &self.document.all().sheets;
+        let others = sheets.iter().filter(|sheet| sheet.picture != picture);
         let mut others = others.filter(|sheet| self.pictures.exists(&sheet.picture));
         let other = others.find(|sheet| sheet.clip(old).is_some());
         let other = other.map(|sheet| sheet.picture.clone());
@@ -281,17 +287,17 @@ impl Workspace {
 
     /// Lets objects and sheets follow pictures to their new names.
     pub fn renaming_pictures(&self, renamed: &[(String, String)]) -> Vec<Change> {
-        let scene = self.document.scene();
         let new_name = |old: &str| renamed.iter().find(|(name, _)| name == old).map(|(_, new)| new);
-        let mut changes = Vec::new();
-        for found in uses_of_pictures(scene, self.components()) {
-            if let Some(new) = new_name(found.picture) {
-                let change = stage::set(found.object.id, found.component, found.field, new.clone());
-                changes.push(change);
-            }
-        }
+        let mut changes = self.in_every_scene(|scene| {
+            let found = uses_of_pictures(scene, self.components());
+            let set = found.filter_map(|found| {
+                let new = new_name(found.picture)?.clone();
+                Some(stage::set(found.object.id, found.component, found.field, new))
+            });
+            set.collect()
+        });
         for (old, new) in renamed {
-            if let Some(sheet) = scene.sheet(old) {
+            if let Some(sheet) = self.document.all().sheet(old) {
                 changes.push(Change::SetSheet { picture: old.clone(), sheet: None });
                 let sheet = Some(Sheet { picture: new.clone(), ..sheet.clone() });
                 changes.push(Change::SetSheet { picture: new.clone(), sheet });
@@ -303,7 +309,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::{Clip, Part};
+    use lindworm_world::{Clip, Part, SceneObject};
 
     use super::*;
     use crate::findings::{Goal, Repair};
@@ -346,12 +352,12 @@ mod tests {
             Bench { workspace }
         }
 
-        /// The scene, the names of all files, and the code.
+        /// All scenes, the names of all files, and the code.
         fn state(&self) -> (String, Vec<String>, String) {
             assert!(self.workspace.is_saved(), "the files and the scene fit together");
             let files = self.workspace.folder.files().into_iter().map(|file| file.path);
             let code = self.workspace.folder.read("src/wings.rs").unwrap();
-            (self.workspace.document.scene().write(), files.collect(), code)
+            (self.workspace.document.all().write(), files.collect(), code)
         }
 
         fn exists(&self, path: &str) -> bool {
@@ -479,6 +485,57 @@ mod tests {
     }
 
     #[test]
+    fn pictures_and_animations_change_in_all_scenes() {
+        let mut bench = Bench::new("two-scenes");
+        let workspace = &mut bench.workspace;
+        workspace.new_scene("nest", "scenes").unwrap();
+        let top = workspace.document.scene().objects[0].id;
+        workspace.selection = vec![top];
+        workspace.add_component("sprite");
+        workspace.choose_picture("sprite", "picture", "moth.png");
+        workspace.show_scene("main");
+        // A copy with an animation of its own, which shows the picture of its scene.
+        let copy = SceneObject {
+            id: workspace.document.new_id(),
+            name: "Young moth".to_owned(),
+            from: Some("nest".to_owned()),
+            parent: None,
+            parts: vec![Part {
+                component: "animation".into(),
+                fields: vec![("frames".into(), "fly".into())],
+            }],
+        };
+        workspace.document.apply("Place", [Change::Insert(vec![(0, copy)])]);
+        assert!(workspace.save());
+        workspace.look_at_files();
+        let young = |bench: &Bench| {
+            let object = &bench.workspace.document.all().objects[0];
+            object.part("animation").unwrap().field("frames").unwrap().to_owned()
+        };
+        let nest = |bench: &Bench| {
+            let object = &bench.workspace.document.get("nest").unwrap().objects[0];
+            object.part("sprite").unwrap().field("picture").unwrap().to_owned()
+        };
+
+        let before = bench.state();
+        bench.workspace.rename_clip("moth.png", "fly", "glide").unwrap();
+        assert_eq!(young(&bench), "glide");
+        assert_eq!(problems(&bench.workspace), Vec::<String>::new());
+        bench.check_undo(&before);
+        bench.workspace.rename_file("pictures/moth.png", "night").unwrap();
+        assert_eq!(nest(&bench), "night.png");
+        assert_eq!(problems(&bench.workspace), Vec::<String>::new());
+        bench.check_undo(&before);
+
+        let deletion = bench.workspace.deletion("pictures/moth.png").unwrap();
+        assert_eq!(deletion.without_picture, ["Moth", "Moth 2", "Nest in nest"]);
+        bench.workspace.delete_file("pictures/moth.png").unwrap();
+        let found = problems(&bench.workspace);
+        assert!(found.contains(&"There is no picture moth.png (in nest)".to_owned()), "{found:?}");
+        bench.check_undo(&before);
+    }
+
+    #[test]
     fn a_damaged_file_is_the_only_problem() {
         let mut bench = Bench::new("damaged");
         let file = bench.workspace.folder.path("animations/moth.png.frames");
@@ -528,7 +585,7 @@ mod tests {
         let orphan = findings.iter().find(|finding| finding.repair.is_some()).unwrap();
         assert_eq!(orphan.repair.as_ref().unwrap().1, Repair::ForgetSheet("moth.png".to_owned()));
         workspace.repair(&orphan.repair.as_ref().unwrap().1);
-        assert!(workspace.document.scene().sheets.is_empty());
+        assert!(workspace.document.all().sheets.is_empty());
     }
 
     #[test]

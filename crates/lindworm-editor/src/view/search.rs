@@ -17,7 +17,9 @@ struct Found {
 #[derive(Clone)]
 enum Goal {
     Do(Action),
-    Select(u32),
+    /// The name of a scene, and an object in it.
+    Select(String, u32),
+    Show(String),
     Open(String),
     /// Gives a component to the selected objects.
     Add(String),
@@ -32,7 +34,7 @@ pub struct Search {
     marked: usize,
 }
 
-/// The box that finds actions, objects and files by name. Returns the search as
+/// The box that finds actions, scenes, objects and files by name. Returns the search as
 /// long as it goes on, and what the window has to do.
 pub fn show(
     workspace: &mut Workspace,
@@ -51,7 +53,7 @@ pub fn show(
     let anchor = Rect::new((width - 560.0) / 2.0, 52.0, 560.0, 0.0);
     let goal = ui.menu_area(id, anchor, [560.0, 372.0], |ui, area| {
         let mut area = area.inset(8.0, 8.0);
-        let hint = "Search actions, objects, components and files";
+        let hint = "Search actions, scenes, objects, components and files";
         if ui.live_field(field, area.cut_top(32.0), &mut text, hint) {
             marked = 0;
         }
@@ -107,7 +109,11 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
             workspace.selection = has.map(|object| object.id).collect();
             workspace.watch_selection();
         }
-        Goal::Select(object) => {
+        Goal::Show(scene) => workspace.show_scene(&scene),
+        Goal::Select(scene, object) => {
+            // Going to another scene forgets the selection.
+            workspace.document.open(&scene);
+            workspace.update_stage();
             workspace.select(Some(object));
             workspace.view.zoom_to = Some(vec![object]);
             if workspace.screen == Screen::Code {
@@ -134,9 +140,20 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
             add(info.name, info.icon, info.shortcut.text(), Goal::Do(info.action));
         }
     }
-    for object in &workspace.document.scene().objects {
-        let icon = object_icon(workspace, Some(object)).0;
-        add(&object.name, Some(icon), "Object".to_owned(), Goal::Select(object.id));
+    let open = workspace.document.name();
+    let mut scenes: Vec<_> = workspace.document.scenes().collect();
+    for (name, _) in &scenes {
+        add(name, Some(Icon::Layers), "Scene".to_owned(), Goal::Show((*name).to_owned()));
+    }
+    // What is in the open one comes first.
+    scenes.sort_by_key(|(name, _)| *name != open);
+    for (scene_name, scene) in scenes {
+        for object in &scene.objects {
+            let icon = object_icon(workspace, Some(object)).0;
+            let hint = if scene_name == open { "Object" } else { scene_name };
+            let goal = Goal::Select(scene_name.to_owned(), object.id);
+            add(&object.name, Some(icon), hint.to_owned(), goal);
+        }
     }
     for file in &workspace.code_files {
         add(file, Some(Icon::FileCode), "Code".to_owned(), Goal::Open(file.clone()));

@@ -1,18 +1,19 @@
 use std::fmt::Write;
 
-use lindworm_document::{Damaged, SceneFile};
-use lindworm_link::{ComponentInfo, FieldInfo, FieldKind};
-use lindworm_world::{Clip, Scene, SceneObject};
+use lindworm_document::{Damaged, Files};
+use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
+use lindworm_world::{Clip, MAIN, Scene, SceneObject};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::edits::describe_issue;
 use super::game::Game;
 use super::tools::{count, read};
 use crate::checks::Checked;
 use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
 use crate::pictures::PictureFiles;
-use crate::project::{Folder, SCENE_FILE};
+use crate::project::Folder;
 use crate::runs::{Runs, ago};
 use crate::stage::decimal;
 
@@ -30,11 +31,13 @@ struct Arguments {
 
 pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
     let Arguments { components, objects } = read(arguments)?;
-    let (file, document) = SceneFile::open(&folder.scene(), &folder.animations())?;
-    let scene = document.scene().clone();
-    let game = Game::build(folder);
+    let (file, document) = Files::open(&folder.scenes(), &folder.animations())?;
+    let scene = document.all().clone();
+    let mut game = Game::build(folder);
     if components.is_empty() && objects.is_empty() {
-        return Ok(overview(folder, &scene, file.damaged(), &game));
+        let issues = game.as_mut().ok().map(|game| game.run(0, &scene.write(), Vec::new()));
+        let issues = issues.transpose()?.map(|run| run.issues).unwrap_or_default();
+        return Ok(overview(folder, &scene, file.damaged(), &game, &issues));
     }
     let mut text = String::new();
     if !components.is_empty() {
@@ -45,12 +48,16 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
         }
     }
     for wanted in &objects {
-        let found = find_in_scene(&scene, wanted);
+        let mut found = Vec::new();
+        for (name, other) in scenes(&scene) {
+            let objects = find_in_scene(other, wanted);
+            found.extend(objects.into_iter().map(|object| show(object, name, other)));
+        }
         if found.is_empty() {
             return Err(no_such_object(&scene, wanted));
         }
         for object in found {
-            text.push_str(&show(object, &scene));
+            text.push_str(&object);
             text.push('\n');
         }
     }
@@ -59,8 +66,45 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
 
 /// The scene together with the frames and animations of all pictures.
 pub fn read_scene(folder: &Folder) -> Result<Scene, String> {
-    let (_, document) = SceneFile::open(&folder.scene(), &folder.animations())?;
-    Ok(document.scene().clone())
+    let (_, document) = Files::open(&folder.scenes(), &folder.animations())?;
+    Ok(document.all().clone())
+}
+
+/// Every scene with its name, from the main scene on.
+fn scenes(all: &Scene) -> impl Iterator<Item = (&str, &Scene)> {
+    let others = all.others.iter().map(|(name, scene)| (name.as_str(), scene));
+    std::iter::once((MAIN, all)).chain(others)
+}
+
+pub fn no_such_scene(all: &Scene, wanted: &str) -> String {
+    let names: Vec<&str> = scenes(all).map(|(name, _)| name).collect();
+    format!("There is no scene called `{wanted}`. There are: {}.", names.join(", "))
+}
+
+/// All scenes, to start a game with this one as its level. The main scene is no
+/// level.
+pub fn with_level(all: Scene, level: Option<String>) -> Result<Scene, String> {
+    let level = level.filter(|level| level != MAIN);
+    if let Some(level) = level.as_ref().filter(|level| all.other(level).is_none()) {
+        return Err(no_such_scene(&all, level));
+    }
+    Ok(Scene { level, ..all })
+}
+
+/// The components that an object has, with those of the scene that it is a copy
+/// of.
+pub fn components_of<'a>(all: &'a Scene, object: &'a SceneObject) -> Vec<&'a str> {
+    // A damaged file could have a scene inside of itself.
+    let source = |object: &&'a SceneObject| all.other(object.from.as_deref()?)?.top();
+    let chain = std::iter::successors(Some(object), source).take(all.others.len() + 1);
+    let chain: Vec<&SceneObject> = chain.collect();
+    let mut names: Vec<&str> = Vec::new();
+    for part in chain.iter().rev().flat_map(|object| &object.parts) {
+        if !names.contains(&part.component.as_str()) {
+            names.push(&part.component);
+        }
+    }
+    names
 }
 
 /// The objects of a scene that have this id, or else this name.
@@ -93,6 +137,7 @@ fn overview(
     scene: &Scene,
     damaged: &Damaged,
     game: &Result<Game, String>,
+    issues: &[IssueInfo],
 ) -> String {
     let mut text = format!("{} in {}\n", folder.name(), folder.root().display());
     match game {
@@ -108,40 +153,68 @@ fn overview(
         }
         Err(problem) => line(&mut text, 0, problem),
     }
-    let _ = writeln!(text, "\nObjects in {SCENE_FILE}, with their components:");
-    let mut left = MOST_OBJECTS;
-    add_objects(&mut text, scene, None, 1, &mut left);
-    if left == 0 && scene.objects.len() > MOST_OBJECTS {
-        let _ = writeln!(text, "  ... and more, {} in total", scene.objects.len());
-    }
+    list_scenes(&mut text, scene);
     let _ = writeln!(text, "\nCode in src: {}", folder.code_files().join(", "));
     text.push('\n');
     let components = game.as_ref().map(|game| game.components.clone()).unwrap_or_default();
-    list_pictures(&mut text, folder, scene, damaged, &components);
+    let mut pictures = PictureFiles::default();
+    pictures.refresh(folder, &folder.files());
+    list_pictures(&mut text, &pictures, scene);
+    list_problems(&mut text, folder, &pictures, scene, damaged, &components, issues);
     list_runs(&mut text, &Runs::of(folder));
     text.trim_end().to_owned()
 }
 
-/// All pictures, and what is wrong with their names in the scene and in the code.
-fn list_pictures(
-    text: &mut String,
-    folder: &Folder,
-    scene: &Scene,
-    damaged: &Damaged,
-    known: &[ComponentInfo],
-) {
-    let mut pictures = PictureFiles::default();
-    pictures.refresh(folder, &folder.files());
+/// The objects of all scenes, as far as they fit.
+fn list_scenes(text: &mut String, all: &Scene) {
+    text.push_str(
+        "\nScenes in the folder scenes, with their objects and components. Every game starts \
+with main, which stays while rules change the level in it with `world.open_level(\"name\")`. \
+`portal scene` marks a copy of the scene portal, which `edit_scene` places with `from`.\n",
+    );
+    let mut left = MOST_OBJECTS;
+    for (name, scene) in scenes(all) {
+        let count = scene.objects.len();
+        let cut = if count > left {
+            format!(" ({count} objects, not all listed)")
+        } else {
+            String::new()
+        };
+        let _ = writeln!(text, "{name}{cut}:");
+        add_objects(text, all, scene, None, 1, &mut left);
+    }
+}
+
+fn list_pictures(text: &mut String, pictures: &PictureFiles, scene: &Scene) {
     if pictures.names().next().is_some() {
         text.push_str("Pictures in the folder pictures, with their animations:\n");
     }
     for name in pictures.names() {
-        line(text, 1, &about_picture(&pictures, scene, name));
+        line(text, 1, &about_picture(pictures, scene, name));
     }
+}
+
+/// What is wrong in any scene, and with the names of pictures in the code.
+fn list_problems(
+    text: &mut String,
+    folder: &Folder,
+    pictures: &PictureFiles,
+    all: &Scene,
+    damaged: &Damaged,
+    known: &[ComponentInfo],
+    issues: &[IssueInfo],
+) {
     let mut code = CodeMentions::default();
     let read = |file: String| Some((file.clone(), folder.read(&format!("src/{file}")).ok()?));
     code.refresh(folder.code_files().into_iter().filter_map(read));
-    let checked = Checked { pictures: &pictures, scene, components: known, code: &code, damaged };
+    let checked = Checked {
+        pictures,
+        scene: all,
+        sheets: &all.sheets,
+        components: known,
+        code: &code,
+        damaged,
+    };
     for finding in checked.findings() {
         let place = match &finding.goal {
             Goal::Code(file, number, _) => format!("src/{file}:{number}: "),
@@ -150,7 +223,21 @@ fn list_pictures(
         let details = finding.details.join(" ");
         line(text, 1, &format!("Problem: {place}{}. {details}", finding.text));
     }
+    for issue in issues.iter().filter(|issue| !is_checked(issue, known)) {
+        line(text, 1, &format!("Problem: {}", describe_issue(issue, all)));
+    }
     text.push('\n');
+}
+
+/// Whether [`Checked`] finds what the game reports: animations, copies of scenes that
+/// cannot be placed, and fields that lead to a scene.
+fn is_checked(issue: &IssueInfo, known: &[ComponentInfo]) -> bool {
+    if issue.component.is_empty() || (&*issue.component, &*issue.field) == ("animation", "frames") {
+        return true;
+    }
+    let component = known.iter().find(|component| component.name == issue.component);
+    let mut fields = component.into_iter().flat_map(|component| &component.fields);
+    fields.any(|field| field.name == issue.field && matches!(field.kind, FieldKind::Scene))
 }
 
 /// Such as `moth.png: 80 x 16 pixels, 5 frames, hop 0-3 (10 per second)`.
@@ -222,6 +309,7 @@ fn first_sentence(doc: &str) -> String {
 
 fn add_objects(
     text: &mut String,
+    all: &Scene,
     scene: &Scene,
     parent: Option<u32>,
     depth: usize,
@@ -234,10 +322,13 @@ fn add_objects(
             return;
         }
         *left -= 1;
-        let parts: Vec<&str> = object.parts.iter().map(|part| part.component.as_str()).collect();
-        let about = format!("{} ({:08x}): {}", object.name, object.id, parts.join(", "));
-        line(text, depth, about.trim_end_matches(": "));
-        add_objects(text, scene, Some(object.id), depth + 1, left);
+        let mut parts = components_of(all, object).join(", ");
+        if let Some(from) = &object.from {
+            parts = format!("{from} scene, {parts}");
+        }
+        let about = format!("{} ({:08x}): {parts}", object.name, object.id);
+        line(text, depth, about.trim_end_matches([':', ',', ' ']));
+        add_objects(text, all, scene, Some(object.id), depth + 1, left);
     }
 }
 
@@ -283,6 +374,7 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Text => "text".to_owned(),
             FieldKind::Picture => "PNG file in the folder pictures, such as player.png".to_owned(),
             FieldKind::Frames => "an animation of the picture, such as walk".to_owned(),
+            FieldKind::Scene => "the name of a scene, such as cave".to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),
             FieldKind::Choice(names) => names.join(" or "),
             FieldKind::Hidden => String::new(),
@@ -300,13 +392,21 @@ fn describe(component: &ComponentInfo) -> String {
     text
 }
 
-/// An object of the scene with every value that is not the default.
-fn show(object: &SceneObject, scene: &Scene) -> String {
+/// An object of a scene with every value that is written there.
+fn show(object: &SceneObject, name: &str, scene: &Scene) -> String {
     let mut text = format!("{} ({:08x})", object.name, object.id);
+    if name != MAIN {
+        let _ = write!(text, " in the scene {name}");
+    }
     if let Some(parent) = object.parent.and_then(|id| scene.get(id)) {
         let _ = write!(text, " inside {} ({:08x})", parent.name, parent.id);
     }
-    text.push_str(", without fields that have their default value\n");
+    match &object.from {
+        Some(from) => {
+            let _ = writeln!(text, ", a copy of {from} with only its own values");
+        }
+        None => text.push_str(", without fields that have their default value\n"),
+    }
     for part in &object.parts {
         line(&mut text, 1, &part.component);
         for (field, value) in &part.fields {

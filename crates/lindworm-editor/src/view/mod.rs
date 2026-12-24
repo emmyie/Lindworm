@@ -34,6 +34,7 @@ use crate::workspace::{Focus, Screen, Workspace};
 use crate::{pictures, project};
 
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
+pub use files::folder_for_new;
 pub use find::FindBox;
 pub use game::{has_controls, pad};
 pub use scene::object_below;
@@ -116,6 +117,12 @@ impl Default for ViewState {
 }
 
 impl ViewState {
+    /// Looks at another scene. One that was not open before is shown as a whole.
+    pub fn show_another_scene(&mut self, old: &str, new: &str) {
+        self.renaming = None;
+        self.zoom_to = (!self.scene.change(old, new)).then(Vec::new);
+    }
+
     pub fn start_renaming(&mut self, id: u32) {
         self.renaming = Some(id);
     }

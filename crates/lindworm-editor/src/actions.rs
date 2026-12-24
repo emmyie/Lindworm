@@ -27,6 +27,7 @@ pub enum Action {
     Export,
     ShowFolder,
     AddPictures,
+    NewScene,
     CloseProject,
     Quit,
     Undo,
@@ -49,6 +50,8 @@ pub enum Action {
     Lock,
     SelectBelow,
     AddComponent,
+    MakeScene,
+    Unlink,
     NewComponent,
     ToolSelect,
     ToolBox,
@@ -75,6 +78,7 @@ pub enum Action {
     OpenCodeElsewhere,
     NewTheme,
     PlayOrStop,
+    PlayScene,
     FreezeOrPlayOn,
     WatchAgain,
     SlowMotion,
@@ -148,6 +152,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::OpenProject, "Open project", Some(Icon::FolderOpen), Menu::Project, Command('o')),
         info(Action::Save, "Save", Some(Icon::Save), Menu::Project, Command('s')),
         info(Action::Export, "Export", Some(Icon::Export), Menu::Project, Command('e')),
+        info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
         info(Action::AddPictures, "Add pictures", Some(Icon::Image), Menu::Project, NO_KEY),
         info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
         info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
@@ -174,6 +179,8 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, Command('l')),
         info(Action::SelectBelow, "Select what is below", Some(Icon::Below), Menu::None, NO_KEY),
         info(Action::AddComponent, "Add component", Some(Icon::Shapes), Menu::Object, CommandShift('a')),
+        info(Action::MakeScene, "Make a scene from this", Some(Icon::Layers), Menu::Object, NO_KEY),
+        info(Action::Unlink, "Unlink from its scene", None, Menu::Object, NO_KEY),
 
         info(Action::NewComponent, "New component in Rust", Some(Icon::Braces), Menu::Code, NO_KEY),
         info(Action::Find, "Find", Some(Icon::Search), Menu::Code, Command('f')),
@@ -199,6 +206,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::NewTheme, "Make your own theme", Some(Icon::Palette), Menu::View, NO_KEY),
 
         info(Action::PlayOrStop, "Play or stop", Some(Icon::Play), Menu::Game, Key(KeyCode::F5, "F5")),
+        info(Action::PlayScene, "Play this scene", Some(Icon::Play), Menu::Game, Key(KeyCode::F7, "F7")),
         info(Action::FreezeOrPlayOn, "Freeze or play on", Some(Icon::Pause), Menu::Game, Key(KeyCode::F6, "F6")),
         info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, Key(KeyCode::Space, "Space")),
         info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, Letter('m')),
@@ -320,8 +328,13 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         }
         Action::AddComponent | Action::Hide | Action::Lock => has_selection,
         Action::SelectBelow => view::object_below(workspace).is_some(),
-        Action::AddInside => workspace.selection.len() == 1,
+        Action::AddInside | Action::MakeScene => workspace.selection.len() == 1,
+        Action::Unlink => {
+            workspace.selection.len() == 1
+                && workspace.first_selected().is_some_and(|object| object.from.is_some())
+        }
         Action::PlayOrStop => workspace.run.is_ready() || phase != Phase::Stopped,
+        Action::PlayScene => workspace.run.is_ready() && workspace.single_scene().is_some(),
         Action::FreezeOrPlayOn => match phase {
             Phase::Stopped => false,
             Phase::Running => true,
@@ -523,8 +536,8 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             Subject::Objects => workspace.delete_selected(),
             Subject::Component(component) => workspace.remove_component(&component),
             Subject::File(path) => match workspace.deletion(&path) {
-                Some(deletion) => workspace.view.dialogs.open(Dialog::Deleting(deletion)),
-                None => workspace.complain(keep_as_it_is(&path)),
+                Ok(deletion) => workspace.view.dialogs.open(Dialog::Deleting(deletion)),
+                Err(problem) => workspace.complain(problem),
             },
         },
         Action::SelectAll => {
@@ -556,10 +569,19 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             workspace.view.inspector.shows_start = workspace.run.phase() != Phase::Stopped;
             workspace.view.inspector.wants_picker = true;
         }
+        Action::NewScene => {
+            let new = NewFile::new(NewKind::Scene, view::folder_for_new(workspace));
+            workspace.view.dialogs.open(Dialog::NewFile(new));
+        }
         Action::NewComponent => {
             let new = NewFile::new(NewKind::Component, "src".to_owned());
             workspace.view.dialogs.open(Dialog::NewFile(new));
         }
+        Action::MakeScene => {
+            let made = workspace.make_scene_from_selection();
+            workspace.check_done(made);
+        }
+        Action::Unlink => workspace.unlink_selected(),
         Action::AddEmpty => add(workspace, "Object", Vec::new()),
         Action::AddInside => {
             let parent = workspace.selection[0];
@@ -592,11 +614,15 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::ZoomToAll => workspace.view.zoom_to = Some(Vec::new()),
         Action::PlayOrStop => {
             if workspace.run.phase() == Phase::Stopped {
-                play(workspace);
+                play(workspace, None);
             } else {
                 workspace.run.stop();
                 show(workspace, Screen::Scene);
             }
+        }
+        Action::PlayScene => {
+            let scene = workspace.single_scene().map(str::to_owned);
+            play(workspace, scene);
         }
         Action::FreezeOrPlayOn => {
             if workspace.run.phase() == Phase::Running || workspace.run.is_watching() {
@@ -640,8 +666,10 @@ fn show(workspace: &mut Workspace, screen: Screen) {
     workspace.focus = Focus::Panels;
 }
 
-fn play(workspace: &mut Workspace) {
-    let scene = workspace.document.scene().write();
+/// Starts the game, or one scene of it as the level.
+fn play(workspace: &mut Workspace, level: Option<String>) {
+    workspace.played_level = level;
+    let scene = workspace.scene_to_play();
     workspace.run.play(lindworm_player::new_seed(), scene);
     if workspace.screen == Screen::Scene {
         workspace.screen = Screen::Play;

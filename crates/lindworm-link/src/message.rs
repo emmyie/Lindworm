@@ -113,6 +113,8 @@ pub struct Moment {
     /// The last tick of the run.
     pub end: u32,
     pub objects: Vec<ObjectInfo>,
+    /// The object that has the whole level inside of it.
+    pub level: Option<u64>,
     pub scenery: Scenery,
     pub watched: Option<Watched>,
     /// What the rules wrote during this tick.
@@ -124,7 +126,9 @@ pub struct Moment {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct ObjectInfo {
     pub id: u64,
+    /// See `Object` in `lindworm-world` for these two.
     pub scene_id: Option<u32>,
+    pub part_of: Option<u64>,
     pub name: String,
     pub parent: Option<u64>,
 }
@@ -155,9 +159,11 @@ pub struct CrashInfo {
     pub place: Option<(String, u32)>,
 }
 
-/// Something in the scene that the game could not use.
+/// Something in a scene that the game could not use.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct IssueInfo {
+    /// Empty for the main scene.
+    pub scene: String,
     pub object: u32,
     pub component: String,
     pub field: String,
@@ -254,6 +260,7 @@ pub enum FieldKind {
     Text,
     Picture,
     Frames,
+    Scene,
     Object,
     Choice(Vec<String>),
     Hidden,

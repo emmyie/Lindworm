@@ -22,11 +22,21 @@ pub fn animations() -> Result<TokenStream> {
     Ok(list(files))
 }
 
+pub fn scenes() -> Result<TokenStream> {
+    const ENDING: &str = ".scene";
+    let files = files("scenes", |name| name.ends_with(ENDING))?;
+    let files = files.into_iter().map(|(name, path)| {
+        let scene = &name[..name.len() - ENDING.len()];
+        quote!((#scene, ::core::include_str!(#path)))
+    });
+    Ok(list(files))
+}
+
 /// Rust only notices when one of these files changes. The editor lists them in a
 /// variable, so that it also notices a new one.
 fn list(files: impl Iterator<Item = TokenStream>) -> TokenStream {
     quote!({
-        const _: ::core::option::Option<&str> = ::core::option_env!("LINDWORM_PICTURES");
+        const _: ::core::option::Option<&str> = ::core::option_env!("LINDWORM_FILES");
         &[#( #files ),*]
     })
 }

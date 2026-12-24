@@ -1,0 +1,321 @@
+//! Turns scenes into objects of a world.
+
+use alloc::borrow::ToOwned;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use lindworm_sim::{EntityId, Vec2};
+
+use crate::project::end_system;
+use crate::scene::top_of;
+use crate::sprite::{Animated, begin_animations, sheet_of};
+use crate::{AnyTable, Frames, Kind, Objects, Place, Project, Scene, SceneObject, Sheet, Touches};
+
+/// Something in a scene that the game cannot use. It is left out.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Issue {
+    /// Empty for the main scene.
+    pub scene: String,
+    pub object: u32,
+    pub component: String,
+    /// Empty if it is about the whole component, or the whole object if that is
+    /// empty too.
+    pub field: String,
+    pub problem: String,
+}
+
+/// Fills an empty world with the main scene, and with the first level if there is
+/// one. Everything that fits is used.
+pub fn load(world: &mut impl Project, all: &Scene) -> Vec<Issue> {
+    let (_, mut issues) =
+        adding(world, all, |loader| loader.add_all("", &all.objects, Within::World));
+    if let Some(level) = &all.level {
+        issues.extend(open_level(world, all, level));
+    }
+    issues
+}
+
+/// What the game cannot use in any of its scenes, including those that only rules
+/// add.
+pub fn check<W: Project>(all: &Scene) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let others = all.others.iter().map(|(name, scene)| (name.as_str(), scene));
+    for (name, scene) in core::iter::once(("", all)).chain(others) {
+        let mut world = W::new(0, &Scene::default());
+        let (_, new) =
+            adding(&mut world, all, |loader| loader.add_all(name, &scene.objects, Within::World));
+        issues.extend(new);
+    }
+    issues
+}
+
+/// Adds a copy of a scene, and returns the object at its top.
+///
+/// # Panics
+///
+/// If there is no such scene, or if it cannot be placed.
+#[track_caller]
+pub fn add_scene(world: &mut impl Project, all: &Scene, name: &str, position: Vec2) -> EntityId {
+    let (added, _) = adding(world, all, |loader| {
+        let (name, _, top) = find_part(all, name)?;
+        let id = loader.objects.add(&top.name);
+        loader.added.push(id);
+        loader.copy(name, id).map(|()| id)
+    });
+    let id = match added {
+        Ok(id) => id,
+        Err(problem) => panic!("{problem}"),
+    };
+    let places = world.moving().place;
+    let place = places.get(id).cloned().unwrap_or_default();
+    places.set(id, Place { position, ..place });
+    id
+}
+
+/// Replaces everything that is not a part of the main scene with another scene.
+pub fn open_level(world: &mut impl Project, all: &Scene, name: &str) -> Vec<Issue> {
+    world.tables_mut().0.remove_all_but_main();
+    end_system(world);
+    *world.moving().touches = Touches::default();
+    let (_, issues) = adding(world, all, |loader| {
+        let level = loader.objects.add(name);
+        loader.objects.set_level(level);
+        match find(all, name) {
+            Ok((name, scene)) => {
+                loader.around.push(name);
+                loader.add_all(name, &scene.objects, Within::Level(level));
+            }
+            Err(problem) => loader.report("", 0, "", "", problem),
+        }
+    });
+    issues
+}
+
+/// # Errors
+///
+/// If there is no such scene.
+pub fn find<'a>(all: &'a Scene, name: &str) -> Result<(&'a str, &'a Scene), String> {
+    let found = all.others.iter().find(|(other, _)| other == name);
+    let (name, scene) = found.ok_or_else(|| format!("there is no scene called `{name}`"))?;
+    Ok((name, scene))
+}
+
+/// A scene that can be a part of another one, with the object at its top.
+fn find_part<'a>(
+    all: &'a Scene,
+    name: &str,
+) -> Result<(&'a str, &'a Scene, &'a SceneObject), String> {
+    let (name, scene) = find(all, name)?;
+    let top = scene.top().ok_or_else(|| {
+        let count = scene.outermost().count();
+        format!("`{name}` cannot be placed, because it has {count} objects at the top and not one")
+    })?;
+    Ok((name, scene, top))
+}
+
+/// Where the objects of a scene go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Within {
+    /// They stand for themselves.
+    World,
+    /// They go into this object.
+    Level(EntityId),
+    /// This object is the one at the top, and the others are inside of it.
+    Copy(EntityId),
+}
+
+struct Loader<'world, 'scene> {
+    objects: &'world mut Objects,
+    tables: Vec<(&'static str, &'world mut dyn AnyTable)>,
+    all: &'scene Scene,
+    /// The scenes that are being added right now, each inside of the one before.
+    around: Vec<&'scene str>,
+    added: Vec<EntityId>,
+    /// Which of the added objects have an animation or a sprite of their own, and
+    /// where that is written.
+    animated: Vec<(EntityId, &'scene str, u32)>,
+    issues: Vec<Issue>,
+}
+
+/// Lets `add` put new objects into the world, and shows the first frames of their
+/// animations.
+fn adding<'scene, T>(
+    world: &mut impl Project,
+    all: &'scene Scene,
+    add: impl FnOnce(&mut Loader<'_, 'scene>) -> T,
+) -> (T, Vec<Issue>) {
+    let (objects, tables) = world.tables_mut();
+    let mut loader = Loader {
+        objects,
+        tables,
+        all,
+        around: Vec::new(),
+        added: Vec::new(),
+        animated: Vec::new(),
+        issues: Vec::new(),
+    };
+    let result = add(&mut loader);
+    let Loader { added, animated, mut issues, .. } = loader;
+    issues.extend(unknown_animations(world.animated(), &all.sheets, &animated));
+    // The world may not know its own scenes yet.
+    begin_animations(world.animated(), &all.sheets, &added);
+    (result, issues)
+}
+
+impl<'scene> Loader<'_, 'scene> {
+    fn add_all(&mut self, scene: &'scene str, objects: &'scene [SceneObject], within: Within) {
+        let top = match within {
+            Within::Copy(id) => top_of(objects).map(|top| (top.id, id)),
+            _ => None,
+        };
+        let part_of = match within {
+            Within::World => None,
+            Within::Level(id) | Within::Copy(id) => Some(id),
+        };
+        // Every object must exist before one can refer to another.
+        let mut known = Vec::new();
+        for object in objects {
+            let id = match top {
+                Some((top, id)) if top == object.id => id,
+                _ => self.add(object, part_of),
+            };
+            known.push((object.id, id));
+        }
+        let ids: Vec<EntityId> = known.iter().map(|(_, id)| *id).collect();
+        // The scene around this one goes on with its own afterwards.
+        let around = self.objects.know(known);
+        for (object, id) in objects.iter().zip(&ids) {
+            if within == Within::Copy(*id) {
+                continue;
+            }
+            let parent = object.parent.and_then(|parent| self.objects.known(parent));
+            if let Some(added) = self.objects.get_mut(*id) {
+                added.parent = parent.or(part_of);
+            }
+        }
+        for (object, id) in objects.iter().zip(ids) {
+            self.fill(scene, object, id, within == Within::Copy(id));
+        }
+        self.objects.know(around);
+    }
+
+    fn add(&mut self, object: &SceneObject, part_of: Option<EntityId>) -> EntityId {
+        let id = self.objects.add(&object.name);
+        if let Some(added) = self.objects.get_mut(id) {
+            added.scene_id = Some(object.id);
+            added.part_of = part_of;
+        }
+        self.added.push(id);
+        id
+    }
+
+    /// Gives an object its components. `is_top` is for the one at the top of a copy,
+    /// which has a position of its own.
+    fn fill(
+        &mut self,
+        scene: &'scene str,
+        object: &'scene SceneObject,
+        id: EntityId,
+        is_top: bool,
+    ) {
+        if let Some(from) = &object.from
+            && let Err(problem) = self.copy(from, id)
+        {
+            self.report(scene, object.id, "", "", problem);
+        }
+        for part in &object.parts {
+            let component = part.component.as_str();
+            let Some(table) = find_table(&mut self.tables, component) else {
+                let problem = "the game has no such component".to_owned();
+                self.report(scene, object.id, component, "", problem);
+                continue;
+            };
+            table.add(id);
+            for (field, text) in &part.fields {
+                if is_top && component == "place" && field == "position" {
+                    continue;
+                }
+                if let Err(problem) = self.write(component, id, field, text) {
+                    self.report(scene, object.id, component, field, problem);
+                }
+            }
+        }
+        let is_animated = object.part("animation").or(object.part("sprite")).is_some();
+        if is_animated && !is_top {
+            self.animated.push((id, scene, object.id));
+        }
+    }
+
+    fn write(
+        &mut self,
+        component: &str,
+        id: EntityId,
+        field: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let Some(table) = find_table(&mut self.tables, component) else { return Ok(()) };
+        let mut fields = table.fields().iter();
+        let is_scene = fields.any(|known| known.name == field && known.kind == Kind::Scene);
+        if is_scene && !text.is_empty() {
+            find(self.all, text)?;
+        }
+        table.write(id, field, text, self.objects)
+    }
+
+    /// Makes an object the top of a copy of a scene.
+    fn copy(&mut self, name: &str, id: EntityId) -> Result<(), String> {
+        let (name, scene, _) = find_part(self.all, name)?;
+        if self.around.contains(&name) {
+            return Err(format!("`{name}` cannot be inside of itself"));
+        }
+        self.around.push(name);
+        self.add_all(name, &scene.objects, Within::Copy(id));
+        self.around.pop();
+        Ok(())
+    }
+
+    fn report(&mut self, scene: &str, object: u32, component: &str, field: &str, problem: String) {
+        let [scene, component, field] = [scene, component, field].map(str::to_owned);
+        let issue = Issue { scene, object, component, field, problem };
+        // A scene that is placed many times has the same mistake in every copy.
+        if !self.issues.contains(&issue) {
+            self.issues.push(issue);
+        }
+    }
+}
+
+fn find_table<'a>(
+    tables: &'a mut [(&'static str, &mut dyn AnyTable)],
+    component: &str,
+) -> Option<&'a mut dyn AnyTable> {
+    let (_, table) = tables.iter_mut().find(|(name, _)| *name == component)?;
+    Some(&mut **table)
+}
+
+/// Animations with a name that their picture does not have.
+fn unknown_animations(
+    world: Animated,
+    sheets: &[Sheet],
+    animated: &[(EntityId, &str, u32)],
+) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    for (id, scene, object) in animated {
+        let (Some(animation), Some(sprite)) = (world.animations.get(*id), world.sprites.get(*id))
+        else {
+            continue;
+        };
+        let Frames::Named(name) = &animation.frames else { continue };
+        let sheet = sheet_of(sheets, &sprite.picture);
+        if sheet.and_then(|sheet| sheet.clip(name)).is_none() {
+            issues.push(Issue {
+                scene: (*scene).to_owned(),
+                object: *object,
+                component: "animation".to_owned(),
+                field: "frames".to_owned(),
+                problem: format!("`{name}` is not an animation of {}", sprite.picture.0),
+            });
+        }
+    }
+    issues
+}

@@ -21,6 +21,7 @@ mod project;
 mod run;
 mod runs;
 mod safety;
+mod scenes;
 mod settings;
 mod sheets;
 mod stage;

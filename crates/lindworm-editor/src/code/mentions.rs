@@ -1,4 +1,4 @@
-//! Finds where code names pictures and their animations.
+//! Finds where code names pictures, their animations and scenes.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -10,6 +10,7 @@ use super::highlight::{TokenKind, highlight};
 pub enum Named {
     Picture,
     Animation,
+    Scene,
 }
 
 /// A name between quotation marks.
@@ -54,18 +55,21 @@ impl CodeMentions {
 
 /// What starts an animation, up to its name.
 const STARTS: [&str; 2] = [".play(", "Animation::of("];
+/// What takes the name of a scene, up to that name.
+const SCENE_STARTS: [&str; 4] = ["add_scene(", "open_level(", "SceneFile::from(", "SceneFile("];
 
 /// Every text that ends like a picture, and every one that is given to a function
-/// that starts an animation.
+/// that takes a scene or starts an animation.
 pub fn mentions(code: &str) -> Vec<Mention> {
     let Texts { found, code_only } = Texts::of(code);
+    let calls_of = |starts: &[&str]| -> Vec<Range<usize>> {
+        let starts = starts.iter().flat_map(|start| code_only.match_indices(start));
+        starts.map(|(place, start)| inside(&code_only, place + start.len())).collect()
+    };
+    let scenes = calls_of(&SCENE_STARTS);
     // Something else may have a function called `play` too.
     let has_animations = code_only.to_lowercase().contains("animation");
-    let starts = STARTS.iter().flat_map(|start| code_only.match_indices(start));
-    let calls: Vec<Range<usize>> = starts
-        .filter(|_| has_animations)
-        .map(|(place, start)| inside(&code_only, place + start.len()))
-        .collect();
+    let animations = if has_animations { calls_of(&STARTS) } else { Vec::new() };
     let mut mentions = Vec::new();
     for range in found {
         let name = &code[range.clone()];
@@ -74,7 +78,9 @@ pub fn mentions(code: &str) -> Vec<Mention> {
         };
         let what = if is_picture_name(name) {
             Named::Picture
-        } else if calls.iter().any(is_given) {
+        } else if scenes.iter().any(is_given) {
+            Named::Scene
+        } else if animations.iter().any(is_given) {
             Named::Animation
         } else {
             continue;
@@ -210,6 +216,19 @@ pub fn update(world: &mut World) {
         assert_eq!(mentions("r#\"a.png\"#")[0].range, 3..8);
         assert_eq!(mentions("sound.play(\"boom\")"), []);
         assert_eq!(mentions("animation.play(\"\n\");\n\"a\""), [], "an odd text ends somewhere");
+    }
+
+    #[test]
+    fn names_of_scenes_are_found_where_they_are_given() {
+        let code = r#"
+            world.add_scene("bullet", place_of("gun"));
+            world.open_level(if won { "levels/end" } else { "levels/cave" });
+            let next = SceneFile("shop".into());
+        "#;
+        let found: Vec<_> =
+            mentions(code).into_iter().map(|found| (found.what, found.name)).collect();
+        let scenes = ["bullet", "levels/end", "levels/cave", "shop"];
+        assert_eq!(found, scenes.map(|name| (Named::Scene, name.to_owned())));
     }
 
     #[test]

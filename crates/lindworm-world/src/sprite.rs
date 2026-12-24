@@ -3,7 +3,7 @@ use alloc::format;
 use alloc::string::String;
 use core::ops::RangeInclusive;
 
-use lindworm_sim::{Fx, StateHash, StateHasher, Table, Vec2};
+use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2};
 
 use crate::{Clip, Color, Component, FieldValue, Kind, Objects, Sheet, TICKS_PER_SECOND};
 
@@ -236,10 +236,12 @@ pub fn animate(world: Animated) {
     }
 }
 
-/// Shows the first frames, before the first tick.
-pub fn begin_animations(world: Animated, sheets: &[Sheet]) {
-    for (id, animation) in world.animations.iter() {
-        if let Some(sprite) = world.sprites.get_mut(id) {
+/// Shows the first frames of new objects, before their first tick.
+pub fn begin_animations(world: Animated, sheets: &[Sheet], new: &[EntityId]) {
+    for id in new.iter().copied() {
+        if let (Some(animation), Some(sprite)) =
+            (world.animations.get(id), world.sprites.get_mut(id))
+        {
             sprite.frame = animation.frame(&animation.clip(sheet_of(sheets, &sprite.picture)));
         }
     }

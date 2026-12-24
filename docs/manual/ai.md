@@ -29,13 +29,15 @@ The editor does not have to be open. If it is, you see what the AI does right aw
 
 | Tool | What it does |
 |---|---|
-| `project` | Builds the game, and lists the components, objects, code files, pictures, runs and everything that is wrong |
-| `edit_scene` | Adds, changes and removes objects, components and values, and cuts pictures into frames |
-| `play` | Plays the game with the keys and the mouse, much faster than you could. It can also repeat a run, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) |
-| `look` | Shows one tick of a run, with all values |
+| `project` | Builds the game, and lists the components, the objects of all scenes, code files, pictures, runs and everything that is wrong |
+| `edit_scene` | Adds, changes and removes objects, components, values and whole scenes, places copies of scenes, and cuts pictures into frames |
+| `play` | Plays the game with the keys and the mouse, much faster than you could. It can start in any scene, as **Play this scene** does. It can also repeat a run, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) |
+| `look` | Shows one tick of a run, with all values, or how the game starts with a scene as its level |
 | `history` | Shows how values changed during a run |
 
 The tools ask your game which components it has. They also know the ones you write yourself.
+
+While a game runs, several objects can have the same name, for example in two copies of a scene. The AI then tells them apart by their path, such as `levels/cave/Way out/Sign`: the level and the copy that the object came with, and its name.
 
 To react to what happens in the game, the AI writes a [bot](code.md#bots). You can ask for one, for example: "Write a bot that plays to the end, and tell me how often it wins in 40 games."
 
