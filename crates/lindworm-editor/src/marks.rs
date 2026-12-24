@@ -69,9 +69,9 @@ impl Marks {
                 text.push('\n');
             }
         }
-        // Losing this is no reason to disturb the user.
-        let _ = self.file.parent().map(fs::create_dir_all);
-        let _ = fs::write(&self.file, text);
+        // Losing this is no reason to disturb the user. It is written in one step,
+        // so that a full disk does not leave half of it.
+        let _ = lindworm_document::write_file(&self.file, text.as_bytes());
     }
 
     /// Lets the marks of a scene go along when it gets another name.

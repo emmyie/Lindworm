@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::{fs, io};
 
+use lindworm_document::write_file;
 use lindworm_ui::TextEdit;
 
 use super::highlight::{Token, highlight};
@@ -89,9 +90,7 @@ impl CodeFile {
     }
 
     fn write(&mut self) -> io::Result<()> {
-        // It may be gone together with the file.
-        fs::create_dir_all(self.path.parent().unwrap_or(&self.path))?;
-        fs::write(&self.path, self.edit.text())?;
+        write_file(&self.path, self.edit.text().as_bytes())?;
         self.edit.text().clone_into(&mut self.saved);
         Ok(())
     }

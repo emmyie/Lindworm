@@ -2,7 +2,7 @@
 //! and offered the next time if the editor did not close properly.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 use crate::project::SCENE_FILE;
@@ -14,8 +14,8 @@ const CODE: &str = "src";
 pub struct SafetyCopy {
     folder: PathBuf,
     looked: Instant,
-    /// What was written the last time.
-    written: Unsaved,
+    /// What was written the last time, if this session knows what is in the copy.
+    written: Option<Unsaved>,
 }
 
 /// Text that is only in the editor so far.
@@ -40,25 +40,48 @@ impl Unsaved {
 
 impl SafetyCopy {
     pub fn new(folder: PathBuf) -> SafetyCopy {
-        SafetyCopy { folder, looked: Instant::now(), written: Unsaved::default() }
+        SafetyCopy { folder, looked: Instant::now(), written: None }
     }
 
     /// What was not saved the last time. Whatever is in the saved files by now
     /// does not count.
-    pub fn left_behind(&self, saved: impl Fn(&str) -> Option<String>) -> Option<Rescue> {
+    ///
+    /// # Errors
+    ///
+    /// If there is a copy that cannot be read. It must not be cleared or replaced
+    /// then, see [`SafetyCopy::set_aside`].
+    pub fn left_behind(
+        &self,
+        saved: impl Fn(&str) -> Option<String>,
+    ) -> Result<Option<Rescue>, String> {
         let is_new = |path: &str, text: &String| saved(path).as_ref() != Some(text);
-        // The editor may have stopped just while it replaced the copy.
-        let old = self.old();
-        let folder = if self.folder.exists() { &self.folder } else { &old };
-        let scene = fs::read_to_string(folder.join(SCENE)).ok();
-        let scene = scene.filter(|text| is_new(SCENE_FILE, text));
+        let folder = self.last();
+        if !folder.exists() {
+            return Ok(None);
+        }
+        let scene = read(&folder.join(SCENE))?.filter(|text| is_new(SCENE_FILE, text));
         let mut code = Vec::new();
-        read_code(&folder.join(CODE), "", &mut code);
+        read_code(&folder.join(CODE), "", &mut code)?;
         code.retain(|(name, text)| is_new(&format!("src/{name}"), text));
         code.sort();
         let unsaved = Unsaved { scene, code };
         let since = fs::metadata(folder).and_then(|data| data.modified()).ok();
-        (!unsaved.is_empty()).then_some(Rescue { unsaved, since })
+        Ok((!unsaved.is_empty()).then_some(Rescue { unsaved, since }))
+    }
+
+    /// Where the newest copy is. The editor may have stopped just while it
+    /// replaced it.
+    fn last(&self) -> PathBuf {
+        if self.folder.exists() { self.folder.clone() } else { self.old() }
+    }
+
+    /// Moves a copy that cannot be read out of the way, so that no later one takes
+    /// its place. Returns where it is now.
+    pub fn set_aside(&self) -> PathBuf {
+        let last = self.last();
+        let seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let aside = self.folder.with_extension(format!("unreadable-{seconds}"));
+        if fs::rename(&last, &aside).is_ok() { aside } else { last }
     }
 
     /// Whether it is time to call [`SafetyCopy::write`] again.
@@ -71,13 +94,13 @@ impl SafetyCopy {
     }
 
     pub fn write(&mut self, unsaved: Unsaved) {
-        if unsaved == self.written {
+        if self.written.as_ref() == Some(&unsaved) {
             return;
         }
         // Nobody asked for this copy, so nobody is told if it fails. It is tried
         // again the next time.
         if self.write_all(&unsaved).is_ok() {
-            self.written = unsaved;
+            self.written = Some(unsaved);
         }
     }
 
@@ -115,7 +138,7 @@ impl SafetyCopy {
     pub fn clear(&mut self) {
         let _ = remove(&self.folder);
         let _ = remove(&self.old());
-        self.written = Unsaved::default();
+        self.written = Some(Unsaved::default());
     }
 }
 
@@ -126,37 +149,57 @@ fn remove(folder: &Path) -> io::Result<()> {
     }
 }
 
-fn read_code(folder: &Path, inside: &str, found: &mut Vec<(String, String)>) {
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let name = format!("{inside}{}", entry.file_name().to_string_lossy());
-        if entry.path().is_dir() {
-            read_code(&entry.path(), &format!("{name}/"), found);
-        } else if let Ok(text) = fs::read_to_string(entry.path()) {
+/// Nothing if there is no such file.
+fn read(file: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", file.display())),
+    }
+}
+
+fn read_code(folder: &Path, inside: &str, found: &mut Vec<(String, String)>) -> Result<(), String> {
+    let problem = |error: io::Error| format!("{}: {error}", folder.display());
+    let entries = match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries.map_err(problem)?,
+    };
+    for entry in entries {
+        let path = entry.map_err(problem)?.path();
+        let name = format!("{inside}{}", path.file_name().unwrap_or_default().to_string_lossy());
+        if path.is_dir() {
+            read_code(&path, &format!("{name}/"), found)?;
+        } else if let Some(text) = read(&path)? {
             found.push((name, text));
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn offered(copy: &SafetyCopy) -> Option<Unsaved> {
+        copy.left_behind(|_| None).unwrap().map(|rescue| rescue.unsaved)
+    }
+
     #[test]
     fn only_what_is_not_in_the_files_is_offered() {
         let folder = std::env::temp_dir().join(format!("lindworm-safety-{}", std::process::id()));
         let mut copy = SafetyCopy::new(folder.join("unsaved"));
-        assert!(copy.left_behind(|_| None).is_none());
+        assert_eq!(offered(&copy), None);
         let code = [("things/moth.rs", "fly"), ("sway.rs", "swing")];
         let code = code.map(|(name, text)| (name.to_owned(), text.to_owned()));
         copy.write(Unsaved { scene: Some("objects".to_owned()), code: code.to_vec() });
 
         let saved = |path: &str| (path == "src/sway.rs").then(|| "swing".to_owned());
-        let left = copy.left_behind(saved).unwrap().unsaved;
+        let left = copy.left_behind(saved).unwrap().unwrap().unsaved;
         assert_eq!(left.scene.as_deref(), Some("objects"));
         assert_eq!(left.code, code[..1]);
 
         copy.write(Unsaved::default());
-        assert!(copy.left_behind(|_| None).is_none());
+        assert_eq!(offered(&copy), None);
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -171,10 +214,10 @@ mod tests {
         fs::write(&folder, "").unwrap();
         let mut copy = SafetyCopy::new(folder.join("unsaved"));
         copy.write(scene("objects"));
-        assert!(copy.left_behind(|_| None).is_none());
+        assert_eq!(offered(&copy), None);
         fs::remove_file(&folder).unwrap();
         copy.write(scene("objects"));
-        assert_eq!(copy.left_behind(|_| None).unwrap().unsaved, scene("objects"));
+        assert_eq!(offered(&copy), Some(scene("objects")));
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -186,10 +229,35 @@ mod tests {
         // As if the editor had stopped while it replaced the copy.
         fs::rename(&copy.folder, copy.old()).unwrap();
         fs::create_dir_all(copy.folder.with_extension("new")).unwrap();
-        assert_eq!(copy.left_behind(|_| None).unwrap().unsaved, scene("first"));
+        assert_eq!(offered(&copy), Some(scene("first")));
         copy.write(scene("second"));
-        assert_eq!(copy.left_behind(|_| None).unwrap().unsaved, scene("second"));
+        assert_eq!(offered(&copy), Some(scene("second")));
         assert!(!copy.old().exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_an_earlier_session_left_goes_once_it_is_saved() {
+        let folder = std::env::temp_dir().join(format!("lindworm-again-{}", std::process::id()));
+        SafetyCopy::new(folder.join("unsaved")).write(scene("objects"));
+        // The next session brings it back, and saves it before a new copy is due.
+        let mut copy = SafetyCopy::new(folder.join("unsaved"));
+        copy.write(Unsaved::default());
+        assert_eq!(offered(&copy), None);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_read_is_kept() {
+        let folder = std::env::temp_dir().join(format!("lindworm-torn-{}", std::process::id()));
+        let mut copy = SafetyCopy::new(folder.join("unsaved"));
+        copy.write(scene("objects"));
+        fs::write(folder.join("unsaved/main.scene"), b"\xff").unwrap();
+        assert!(copy.left_behind(|_| None).is_err());
+        let aside = copy.set_aside();
+        copy.clear();
+        copy.write(scene("later"));
+        assert_eq!(fs::read(aside.join(SCENE)).unwrap(), b"\xff");
         fs::remove_dir_all(folder).unwrap();
     }
 }

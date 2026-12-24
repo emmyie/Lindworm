@@ -1,6 +1,8 @@
-//! Changes to the files of a project. Each of them can be taken back.
+//! Changes to the files of a project. Each of them can be taken back, except
+//! deleting what was too large to keep.
 
 use std::path::Path;
+use std::time::SystemTime;
 use std::{fs, io};
 
 use super::Folder;
@@ -66,46 +68,81 @@ pub enum FileChange {
     MakeFolder {
         path: String,
     },
-    /// Puts a file or folder into the system's trash. Without `kept`, it cannot
-    /// be taken back.
+    /// Puts a file or folder into the system's trash. It has to be what `kept` was
+    /// read from. What was too large to keep cannot be taken back.
     Remove {
         path: String,
-        kept: Option<Kept>,
+        kept: Kept,
     },
 }
 
 /// What a deleted file or folder contained.
-#[derive(Debug)]
+#[derive(PartialEq, Eq, Debug)]
 pub struct Kept {
     folders: Vec<String>,
-    files: Vec<(String, Vec<u8>)>,
+    files: Vec<(String, Content)>,
 }
 
+#[derive(PartialEq, Eq, Debug)]
+enum Content {
+    Whole(Vec<u8>),
+    /// Of what is too large to keep: enough to notice that it changed.
+    Large {
+        size: u64,
+        changed: Option<SystemTime>,
+    },
+}
+
+/// The folders and the files in something, each in the order of their names.
+type Listed = (Vec<String>, Vec<(String, fs::Metadata)>);
+
 impl Kept {
-    /// Returns nothing if it is too large.
-    pub fn read(folder: &Folder, path: &str) -> Result<Option<Kept>, String> {
-        let mut kept = Kept { folders: Vec::new(), files: Vec::new() };
-        let mut size = 0;
-        let mut waiting = vec![path.to_owned()];
-        while let Some(path) = waiting.pop() {
-            let place = folder.path(&path);
-            let problem = |error: io::Error| format!("{path}: {error}");
-            if !place.is_dir() {
-                size += place.metadata().map_err(problem)?.len();
-                if size > MOST_KEPT {
-                    return Ok(None);
-                }
-                kept.files.push((path.clone(), fs::read(&place).map_err(problem)?));
-                continue;
-            }
-            for entry in fs::read_dir(&place).map_err(problem)? {
-                let name = entry.map_err(problem)?.file_name();
-                waiting.push(join(&path, &name.to_string_lossy()));
-            }
-            kept.folders.push(path);
-        }
-        Ok(Some(kept))
+    pub fn read(folder: &Folder, path: &str) -> Result<Kept, String> {
+        let (folders, files) = list(folder, path)?;
+        let is_small = size(&files) <= MOST_KEPT;
+        let content = |(path, data): (String, fs::Metadata)| {
+            let content = if is_small {
+                let content = fs::read(folder.path(&path));
+                Content::Whole(content.map_err(|error| format!("{path}: {error}"))?)
+            } else {
+                Content::Large { size: data.len(), changed: data.modified().ok() }
+            };
+            Ok::<_, String>((path, content))
+        };
+        let files = files.into_iter().map(content).collect::<Result<_, _>>()?;
+        Ok(Kept { folders, files })
     }
+
+    /// Whether it is small enough for undo to bring it back.
+    pub fn fits(folder: &Folder, path: &str) -> Result<bool, String> {
+        Ok(size(&list(folder, path)?.1) <= MOST_KEPT)
+    }
+}
+
+fn list(folder: &Folder, path: &str) -> Result<Listed, String> {
+    let (mut folders, mut files) = (Vec::new(), Vec::new());
+    let mut waiting = vec![path.to_owned()];
+    while let Some(path) = waiting.pop() {
+        let place = folder.path(&path);
+        let problem = |error: io::Error| format!("{path}: {error}");
+        let data = fs::metadata(&place).map_err(problem)?;
+        if !data.is_dir() {
+            files.push((path, data));
+            continue;
+        }
+        for entry in fs::read_dir(&place).map_err(problem)? {
+            let name = entry.map_err(problem)?.file_name();
+            waiting.push(join(&path, &name.to_string_lossy()));
+        }
+        folders.push(path);
+    }
+    folders.sort();
+    files.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok((folders, files))
+}
+
+fn size(files: &[(String, fs::Metadata)]) -> u64 {
+    files.iter().map(|(_, data)| data.len()).sum()
 }
 
 /// Makes all changes, or none if one of them is not possible.
@@ -121,6 +158,8 @@ pub fn take_back(folder: &Folder, changes: &[FileChange]) -> Result<(), String> 
 
 type Way = fn(&FileChange, &Folder) -> Result<(), String>;
 
+/// Goes one way through the changes. If one fails, those before it go back, as far
+/// as that works, and the message says what went wrong first.
 fn in_order<'a>(
     folder: &Folder,
     changes: impl Iterator<Item = &'a FileChange>,
@@ -129,9 +168,11 @@ fn in_order<'a>(
 ) -> Result<(), String> {
     let mut done = Vec::new();
     for change in changes {
-        if let Err(problem) = forward(change, folder) {
+        if let Err(mut problem) = forward(change, folder) {
             for change in done.into_iter().rev() {
-                back(change, folder)?;
+                if let Err(also) = back(change, folder) {
+                    problem = format!("{problem} Also, not everything could be put back: {also}");
+                }
             }
             return Err(problem);
         }
@@ -145,18 +186,24 @@ impl FileChange {
         match self {
             FileChange::Write { path, before, after } => {
                 expect(folder, path, before.as_deref())?;
-                write(&folder.path(path), after.as_bytes())
+                write(folder, path, after.as_bytes())
             }
             FileChange::Add { path, content } => {
                 is_free(folder, path)?;
-                write(&folder.path(path), content)
+                write(folder, path, content)
             }
             FileChange::Move { from, to } => rename(folder, from, to),
             FileChange::MakeFolder { path } => {
                 is_free(folder, path)?;
                 fs::create_dir_all(folder.path(path)).map_err(|error| format!("{path}: {error}"))
             }
-            FileChange::Remove { path, .. } => move_to_trash(&folder.path(path)),
+            FileChange::Remove { path, kept } => {
+                // Undo puts back what was kept, so anything newer would be lost.
+                if Kept::read(folder, path)? != *kept {
+                    return Err(format!("{path} was changed since then."));
+                }
+                move_to_trash(&folder.path(path))
+            }
         }
     }
 
@@ -165,34 +212,65 @@ impl FileChange {
             FileChange::Write { path, before, after } => {
                 expect(folder, path, Some(after))?;
                 match before {
-                    Some(before) => write(&folder.path(path), before.as_bytes()),
+                    Some(before) => write(folder, path, before.as_bytes()),
                     None => fs::remove_file(folder.path(path))
                         .map_err(|error| format!("{path}: {error}")),
                 }
             }
             FileChange::Add { path, content } => {
-                if fs::read(folder.path(path)).is_ok_and(|now| now != *content) {
+                if !fs::read(folder.path(path)).is_ok_and(|now| now == *content) {
                     return Err(format!("{path} was changed since then."));
                 }
                 fs::remove_file(folder.path(path)).map_err(|error| format!("{path}: {error}"))
             }
             FileChange::Move { from, to } => rename(folder, to, from),
             // Only works while it is empty.
-            FileChange::MakeFolder { path } => fs::remove_dir(folder.path(path))
-                .map_err(|_| format!("There is something in {path} now.")),
+            FileChange::MakeFolder { path } => {
+                fs::remove_dir(folder.path(path)).map_err(|error| match error.kind() {
+                    io::ErrorKind::DirectoryNotEmpty => {
+                        format!("There is something in {path} now.")
+                    }
+                    _ => format!("{path}: {error}"),
+                })
+            }
             FileChange::Remove { path, kept } => {
                 is_free(folder, path)?;
-                let too_large = || format!("{path} was too large to keep. It is in your trash.");
-                let kept = kept.as_ref().ok_or_else(too_large)?;
-                for path in &kept.folders {
-                    let made = fs::create_dir_all(folder.path(path));
-                    made.map_err(|error| format!("{path}: {error}"))?;
+                let is_large = |(_, content): &(_, Content)| !matches!(content, Content::Whole(_));
+                if kept.files.iter().any(is_large) {
+                    return Err(format!("{path} was too large to keep. It is in your trash."));
                 }
-                let mut files = kept.files.iter();
-                files.try_for_each(|(path, content)| write(&folder.path(path), content))
+                put_back(folder, kept)
             }
         }
     }
+}
+
+/// Puts back what was deleted, all of it or nothing.
+fn put_back(folder: &Folder, kept: &Kept) -> Result<(), String> {
+    let make_folders = || {
+        kept.folders.iter().try_for_each(|path| {
+            let made = fs::create_dir_all(folder.path(path));
+            made.map_err(|error| format!("{path}: {error}"))
+        })
+    };
+    let write_files = || {
+        kept.files.iter().try_for_each(|(path, content)| match content {
+            Content::Whole(content) => write(folder, path, content),
+            Content::Large { .. } => Ok(()),
+        })
+    };
+    let done = make_folders().and_then(|()| write_files());
+    if done.is_err() {
+        // Nothing was there before, so all of this can go.
+        for (path, _) in &kept.files {
+            let _ = fs::remove_file(folder.path(path));
+        }
+        // A folder is listed before those inside of it.
+        for path in kept.folders.iter().rev() {
+            let _ = fs::remove_dir(folder.path(path));
+        }
+    }
+    done
 }
 
 /// Makes sure that a file still is what the change was made for.
@@ -213,10 +291,8 @@ fn is_free(folder: &Folder, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn write(path: &Path, content: &[u8]) -> Result<(), String> {
-    let make_folder = path.parent().map_or(Ok(()), fs::create_dir_all);
-    let written = make_folder.and_then(|()| fs::write(path, content));
-    written.map_err(|error| format!("{}: {error}", path.display()))
+fn write(folder: &Folder, path: &str, content: &[u8]) -> Result<(), String> {
+    folder.write(path, content).map_err(|error| format!("{path}: {error}"))
 }
 
 fn rename(folder: &Folder, from: &str, to: &str) -> Result<(), String> {
@@ -232,4 +308,83 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
     }
     trash::delete(path)
         .map_err(|error| format!("Cannot put {} into the trash: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A project that is deleted again by whoever made it.
+    fn project(name: &str) -> (std::path::PathBuf, Folder) {
+        let root = std::env::temp_dir().join(format!("lindworm-{name}-{}", std::process::id()));
+        let folder = Folder::create(&root, "Files").unwrap();
+        (root, folder)
+    }
+
+    fn change(path: &str, before: &str, after: &str) -> FileChange {
+        let (path, before, after) = (path.to_owned(), Some(before.to_owned()), after.to_owned());
+        FileChange::Write { path, before, after }
+    }
+
+    #[test]
+    fn a_failed_step_back_does_not_end_the_others() {
+        let (root, folder) = project("go-back");
+        folder.write("a.txt", "old").unwrap();
+        folder.write("b.txt", "other").unwrap();
+        let large = fs::File::create(folder.path("large.bin")).unwrap();
+        large.set_len(MOST_KEPT + 1).unwrap();
+        let kept = Kept::read(&folder, "large.bin").unwrap();
+        let changes = [
+            change("a.txt", "old", "new"),
+            FileChange::Remove { path: "large.bin".to_owned(), kept },
+            change("b.txt", "not this", "new"),
+        ];
+        let problem = make(&folder, &changes).unwrap_err();
+        assert!(problem.starts_with("b.txt was changed since then."), "{problem}");
+        assert!(problem.contains("could be put back: large.bin was too large"), "{problem}");
+        assert_eq!(folder.read("a.txt").unwrap(), "old");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn what_changed_since_it_was_read_is_not_deleted() {
+        let (root, folder) = project("delete-newer");
+        folder.write("lights/a.txt", "old").unwrap();
+        let large = fs::File::create(folder.path("large.bin")).unwrap();
+        large.set_len(MOST_KEPT + 1).unwrap();
+        let removal = |path: &str| {
+            let kept = Kept::read(&folder, path).unwrap();
+            [FileChange::Remove { path: path.to_owned(), kept }]
+        };
+        let (lights, one, big) = (removal("lights"), removal("lights/a.txt"), removal("large.bin"));
+        folder.write("lights/a.txt", "new").unwrap();
+        large.set_len(MOST_KEPT + 2).unwrap();
+        for changes in [&lights, &one, &big] {
+            let problem = make(&folder, changes).unwrap_err();
+            assert!(problem.ends_with("was changed since then."), "{problem}");
+        }
+        let lights = removal("lights");
+        folder.write("lights/more/b.txt", "").unwrap();
+        assert!(make(&folder, &lights).is_err(), "a new file in the folder");
+        assert!(folder.path("large.bin").exists() && folder.path("lights/a.txt").exists());
+        make(&folder, &removal("lights")).unwrap();
+        assert!(!folder.path("lights").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_folder_comes_back_whole_or_not_at_all() {
+        let (root, folder) = project("half-back");
+        // The second file cannot be written, because the first one is no folder.
+        let kept = Kept {
+            folders: vec!["lights".to_owned(), "lights/more".to_owned()],
+            files: ["lights/a.txt", "lights/a.txt/b"]
+                .map(|path| (path.to_owned(), Content::Whole(Vec::new())))
+                .into(),
+        };
+        let removal = [FileChange::Remove { path: "lights".to_owned(), kept }];
+        assert!(take_back(&folder, &removal).is_err());
+        assert!(!folder.path("lights").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
 }

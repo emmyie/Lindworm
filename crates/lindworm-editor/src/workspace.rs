@@ -141,6 +141,9 @@ pub struct Workspace {
     pub tool: Tool,
     pub snap: bool,
     pub notice: Option<Notice>,
+    /// The notice says that the scene could not be saved. For the rest of the
+    /// frame, the message that a change worked does not take its place.
+    holds_complaint: bool,
     pub view: ViewState,
     gestures: u64,
     /// No other editor can open the project while this one is held. It comes last,
@@ -201,6 +204,7 @@ impl Workspace {
             tool: Tool::Select,
             snap: true,
             notice: None,
+            holds_complaint: false,
             view: ViewState::default(),
             gestures: 0,
             marks,
@@ -214,9 +218,17 @@ impl Workspace {
             path => workspace.folder.read(path).ok(),
         };
         match workspace.safety.left_behind(saved) {
-            Some(rescue) => workspace.view.dialogs.open(Dialog::Rescue(rescue)),
-            // It is in the files already. Once they change, it would look new.
-            None => workspace.safety.clear(),
+            Ok(Some(rescue)) => workspace.view.dialogs.open(Dialog::Rescue(rescue)),
+            // All of the copy is in the files. It goes, because once they change,
+            // it would look like work that was not saved.
+            Ok(None) => workspace.safety.clear(),
+            Err(problem) => {
+                let aside = workspace.safety.set_aside();
+                workspace.complain(format!(
+                    "Unsaved work from last time cannot be read, and is kept in {}. {problem}",
+                    aside.display()
+                ));
+            }
         }
         Ok(workspace)
     }
@@ -256,6 +268,7 @@ impl Workspace {
 
     /// Call it every frame. `input` is what the player does now.
     pub fn update(&mut self, elapsed: Duration, input: u64) {
+        self.holds_complaint = false;
         self.update_stage();
         if let Some(program) = self.builder.update() {
             self.run.change_program(program);
@@ -425,7 +438,15 @@ impl Workspace {
         self.notify(text.into(), false, step);
     }
 
+    /// Keeps an error on the screen until the next frame.
+    pub fn hold_complaint(&mut self) {
+        self.holds_complaint = self.notice.as_ref().is_some_and(|notice| notice.is_error);
+    }
+
     fn notify(&mut self, text: String, is_error: bool, step: Option<String>) {
+        if self.holds_complaint && !is_error {
+            return;
+        }
         self.notice = Some(Notice { text, is_error, step, since: Instant::now() });
     }
 
@@ -475,23 +496,23 @@ impl Workspace {
     pub fn save(&mut self) -> bool {
         // One file that cannot be saved is no reason to leave out the others.
         let mut conflict = None;
-        let mut problem = None;
+        let mut problems = Vec::new();
         for file in self.code.open.iter_mut().filter(|file| !file.is_saved()) {
             if file.is_changed_elsewhere() {
                 conflict = conflict.or_else(|| Some(Conflict::Code(file.name.clone())));
             } else {
-                problem = problem.or(file.save().err());
+                problems.extend(file.save().err());
             }
         }
         if !self.are_scenes_saved() {
             match self.file.save(&self.document) {
                 Ok(()) => {}
                 Err(SaveError::Changed) => conflict = conflict.or(Some(Conflict::Scene)),
-                Err(error) => problem = Some(format!("Cannot save the scene: {error}")),
+                Err(error) => problems.push(format!("Cannot save the scene: {error}")),
             }
         }
-        if let Some(problem) = problem {
-            self.complain(problem);
+        if !problems.is_empty() {
+            self.complain(problems.join(". "));
         } else if conflict.is_none() {
             self.say("Saved");
         }
@@ -508,9 +529,7 @@ impl Workspace {
                 let result = self.file.overwrite(&self.document);
                 result.map_err(|error| format!("Cannot save the scene: {error}"))
             }
-            (Conflict::Scene, Keep::Theirs) => {
-                self.file.take_from_disk(&mut self.document).map(|_| ())
-            }
+            (Conflict::Scene, Keep::Theirs) => self.file.take_theirs(&mut self.document),
             (Conflict::Code(name), keep) => {
                 let Some(file) = self.code.open.iter_mut().find(|file| file.name == name) else {
                     return;
@@ -960,6 +979,8 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     /// The components of an object, in their order.
@@ -1048,6 +1069,58 @@ mod tests {
         workspace.remove_component("body");
         assert_eq!(components(&workspace, copy), ["place"]);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn taking_the_other_version_tells_why_it_cannot() {
+        let root = std::env::temp_dir().join(format!("lindworm-other-{}", std::process::id()));
+        Folder::create(&root, "Other").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        fs::write(root.join(SCENE_FILE), "<<<<<<< HEAD\n").unwrap();
+        workspace.look_at_others();
+        workspace.add_object("Box", None, [0.0; 2], Vec::new());
+        assert!(!workspace.save());
+        let asked = workspace.view.dialogs.take();
+        assert!(matches!(asked, Some(Dialog::Conflict(Conflict::Scene))));
+        workspace.notice = None;
+        workspace.resolve(Conflict::Scene, Keep::Theirs);
+        assert!(workspace.view.dialogs.take().is_none(), "not the same question again");
+        let notice = workspace.notice.as_ref().unwrap();
+        assert!(notice.is_error && notice.text.contains("main.scene, line 1"), "{}", notice.text);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn every_problem_of_saving_is_told_and_stays() {
+        let root = std::env::temp_dir().join(format!("lindworm-unsaved-{}", std::process::id()));
+        Folder::create(&root, "Unsaved").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        workspace.new_component("Weight", "src").unwrap();
+        assert!(workspace.save());
+        workspace.code.current().unwrap().edit.insert("//\n");
+        workspace.add_object("Box", None, [0.0; 2], Vec::new());
+        let in_the_way = ["src/.weight.rs.new", "scenes/.main.scene.new"];
+        for path in in_the_way {
+            fs::create_dir(root.join(path)).unwrap();
+        }
+        assert!(!workspace.save());
+        let text = workspace.notice.as_ref().unwrap().text.clone();
+        assert!(text.contains("weight.rs: ") && text.contains("Cannot save the scene"), "{text}");
+        fs::remove_dir(root.join(in_the_way[0])).unwrap();
+        assert!(!workspace.save());
+
+        // A change to files cannot keep the scene saved, and says so to the end.
+        fs::remove_dir(root.join(in_the_way[1])).unwrap();
+        assert!(workspace.save());
+        fs::create_dir(root.join(in_the_way[1])).unwrap();
+        workspace.new_component("Sway", "src").unwrap();
+        workspace.say("Sway added");
+        let notice = workspace.notice.as_ref().unwrap();
+        assert!(notice.is_error && notice.text.starts_with("Cannot save the scene"));
+        workspace.update(Duration::ZERO, 0);
+        workspace.say("Sway added");
+        assert_eq!(workspace.notice.as_ref().unwrap().text, "Sway added");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

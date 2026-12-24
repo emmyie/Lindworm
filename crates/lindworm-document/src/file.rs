@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
@@ -185,20 +187,42 @@ impl Files {
         Ok(has_changed)
     }
 
+    /// Like [`Files::take_from_disk`], for somebody who asks for what is there. What
+    /// cannot be taken over is told, also if that was done before.
+    ///
+    /// # Errors
+    ///
+    /// If a file cannot be read, if the main scene is gone, or if a file that was
+    /// fine is damaged now.
+    pub fn take_theirs(&mut self, document: &mut Document) -> Result<(), String> {
+        let texts = self.read().map_err(|error| error.to_string())?;
+        if !texts.scenes.contains_key(MAIN) {
+            return Err(format!("{} is missing", self.scenes.join(scene_file(MAIN)).display()));
+        }
+        self.refused = None;
+        self.take_from_disk(document).map(|_| ())
+    }
+
     /// # Errors
     ///
     /// If a file cannot be written, or if one changed since it was last read or
     /// written.
     pub fn save(&mut self, document: &Document) -> Result<(), SaveError> {
-        match self.read() {
-            // Without the folder there is nothing to lose.
-            Ok(texts) if texts != self.known && !texts.scenes.is_empty() => {
-                return Err(SaveError::Changed);
-            }
-            Err(error) => return Err(SaveError::File(error)),
-            Ok(_) => {}
+        let texts = self.read().map_err(SaveError::File)?;
+        if self.would_lose(&texts) {
+            return Err(SaveError::Changed);
         }
         self.overwrite(document).map_err(SaveError::File)
+    }
+
+    /// Whether writing would lose what another program did to the files.
+    fn would_lose(&self, now: &Texts) -> bool {
+        if !now.scenes.is_empty() {
+            return *now != self.known;
+        }
+        // Scenes that are gone lose nothing by being written again, but the sheets
+        // can still have been changed.
+        now.sheets.iter().any(|(picture, text)| self.known.sheets.get(picture) != Some(text))
     }
 
     /// Saves even if another program changed the files. New ones that it made stay,
@@ -287,7 +311,7 @@ impl Folder<'_> {
             // A file that says the same in another way stays as it is.
             let same = written.filter(|old| (self.normal)(name, old).as_ref() == Some(&text));
             if same.is_none() {
-                write(&self.path.join(format!("{name}{}", self.ending)), &text)?;
+                write_file(&self.path.join(format!("{name}{}", self.ending)), text.as_bytes())?;
             }
             // If a later file cannot be written, this one must not look like a change
             // by another program.
@@ -353,15 +377,62 @@ fn read_text(path: &Path) -> io::Result<Content> {
     }))
 }
 
-/// A crash in the middle must not leave half a file.
-fn write(path: &Path, text: &str) -> io::Result<()> {
+/// Writes a file of the user in one step, and makes its folder if that is not
+/// there. A full disk or a crash in the middle leaves the old content, never half
+/// of the new one. A link stays a link, and the file keeps its permissions.
+///
+/// # Errors
+///
+/// If it cannot be written, for example because it is only there to be read.
+pub fn write_file(path: &Path, content: &[u8]) -> io::Result<()> {
+    // Renaming over a link would replace the link itself.
+    let path = followed(path);
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
-    let mut half_written = path.as_os_str().to_owned();
-    half_written.push(".new");
-    fs::write(&half_written, text)?;
-    fs::rename(&half_written, path)
+    let permissions = match fs::metadata(&path) {
+        // Renaming would replace it all the same.
+        Ok(data) if data.permissions().readonly() => {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(data) => Some(data.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    // Hidden, so that nothing lists it if a crash leaves it behind.
+    let mut name = OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(".new");
+    let new = path.with_file_name(name);
+    let written = write_new(&new, content, permissions).and_then(|()| fs::rename(&new, &path));
+    if written.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    written
+}
+
+/// The file that a link leads to, through other links. Any other path is kept.
+fn followed(path: &Path) -> PathBuf {
+    let mut path = path.to_owned();
+    // Systems give up after about as many, because links can form a circle.
+    for _ in 0..40 {
+        let Ok(to) = fs::read_link(&path) else { break };
+        path = path.parent().map_or_else(|| to.clone(), |folder| folder.join(&to));
+    }
+    path
+}
+
+fn write_new(path: &Path, content: &[u8], permissions: Option<fs::Permissions>) -> io::Result<()> {
+    // One that a crash left behind may not be writable.
+    let _ = fs::remove_file(path);
+    let mut file = fs::File::create_new(path)?;
+    file.write_all(content)?;
+    if let Some(permissions) = permissions {
+        // Some file systems have no permissions that could be set.
+        let _ = file.set_permissions(permissions);
+    }
+    // Some file systems only tell now that the disk is full.
+    file.sync_all()
 }
 
 #[cfg(test)]
@@ -418,7 +489,14 @@ mod tests {
         fs::write(&path, "half a scene").unwrap();
         assert!(file.take_from_disk(&mut document).is_err());
         assert_eq!(file.take_from_disk(&mut document), Ok(false), "one complaint is enough");
+        let problem = file.take_theirs(&mut document).unwrap_err();
+        assert!(problem.contains("main.scene, line 1"), "asked for, it is told: {problem}");
         assert_eq!(document.scene().objects[0].name, "Moth");
+        fs::remove_file(&path).unwrap();
+        assert!(file.take_theirs(&mut document).unwrap_err().ends_with("main.scene is missing"));
+        fs::write(&path, written("Sun")).unwrap();
+        assert_eq!(file.take_theirs(&mut document), Ok(()));
+        assert_eq!(document.scene().objects[0].name, "Sun");
         fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -455,6 +533,14 @@ mod tests {
         assert!(!animations.join("sky").exists(), "no empty folders stay");
         assert_eq!(fs::read_to_string(&moth).unwrap(), other, "it says the same");
 
+        // Another program removes the scene, and also changes a sheet.
+        fs::remove_file(&path).unwrap();
+        file.save(&document).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::write(&moth, "lindworm-frames 1\n\ncolumns 2\n").unwrap();
+        assert!(matches!(file.save(&document), Err(SaveError::Changed)));
+        assert_eq!(fs::read_to_string(&moth).unwrap(), "lindworm-frames 1\n\ncolumns 2\n");
+
         fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -471,13 +557,77 @@ mod tests {
         let add = Change::Insert(moth.objects.into_iter().enumerate().collect());
         document.apply("Cut", [cut, add]);
         // A folder is in the way of the scene, which is written last.
-        let in_the_way = folder.join("main.scene.new");
+        let in_the_way = folder.join(".main.scene.new");
         fs::create_dir(&in_the_way).unwrap();
         assert!(matches!(file.save(&document), Err(SaveError::File(_))));
         assert!(!file.is_saved(&document));
         fs::remove_dir(&in_the_way).unwrap();
         file.save(&document).unwrap();
         assert!(file.is_saved(&document));
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// What is in a folder, by name.
+    fn names(folder: &Path) -> Vec<String> {
+        let entries = fs::read_dir(folder).unwrap();
+        let name = |entry: io::Result<fs::DirEntry>| entry.unwrap().file_name();
+        let mut names: Vec<String> = entries.map(|e| name(e).to_string_lossy().into()).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_file_is_written_whole_or_not_at_all() {
+        let folder = std::env::temp_dir().join(format!("lindworm-whole-{}", std::process::id()));
+        let path = folder.join("src/moth.rs");
+        write_file(&path, b"first").unwrap();
+        // What a crash left behind is no obstacle.
+        fs::write(folder.join("src/.moth.rs.new"), "half").unwrap();
+        write_file(&path, b"second").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(names(&folder.join("src")), ["moth.rs"]);
+
+        // A folder is in the way of what would be written first.
+        fs::create_dir(folder.join("src/.moth.rs.new")).unwrap();
+        assert!(write_file(&path, b"third").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        fs::remove_dir(folder.join("src/.moth.rs.new")).unwrap();
+
+        // The last step fails, and nothing stays behind.
+        assert!(write_file(&folder.join("src"), b"no folder").is_err());
+        assert_eq!(names(&folder), ["src"]);
+
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions.clone()).unwrap();
+        assert!(write_file(&path, b"third").is_err(), "it is only there to be read");
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_stays_a_link_and_permissions_stay() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let folder = std::env::temp_dir().join(format!("lindworm-link-{}", std::process::id()));
+        fs::create_dir_all(folder.join("shared")).unwrap();
+        fs::create_dir_all(folder.join("src")).unwrap();
+        let (real, link) = (folder.join("shared/moth.rs"), folder.join("src/moth.rs"));
+        fs::write(&real, "first").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o740)).unwrap();
+        symlink("../shared/moth.rs", &link).unwrap();
+        write_file(&link, b"second").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read(&real).unwrap(), b"second");
+        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o740);
+        assert_eq!(names(&folder.join("shared")), ["moth.rs"]);
+
+        // Also one whose file is not there yet.
+        fs::remove_file(&real).unwrap();
+        write_file(&link, b"third").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read(&real).unwrap(), b"third");
         fs::remove_dir_all(&folder).unwrap();
     }
 

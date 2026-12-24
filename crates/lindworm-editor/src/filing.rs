@@ -156,6 +156,8 @@ impl Workspace {
         let result = change(self);
         if with_files && was_saved && !self.are_scenes_saved() {
             self.save();
+            // Whoever called says next that the change worked.
+            self.hold_complaint();
         }
         result
     }
@@ -419,7 +421,7 @@ impl Workspace {
         if in_source(path).is_some() && !goes_to_source {
             return Err("Code has to stay in src, or it is not built.".to_owned());
         }
-        let has_pictures = !self.moving_pictures(path, path).is_empty();
+        let has_pictures = !self.pictures_in(path).is_empty();
         if has_pictures && folder != pictures::FOLDER && !files::is_inside(folder, pictures::FOLDER)
         {
             return Err(
@@ -441,6 +443,8 @@ impl Workspace {
         // The code keeps its name, and only the list says where it is.
         let before = self.read_main()?;
         let mut listing = Listing::new(&before);
+        // Compared with this, so that other line endings are no reason to write it.
+        let unmoved = listing.text();
         for own in &self.own_code {
             let file = format!("src/{}", own.file);
             if file == path || files::is_inside(&file, path) {
@@ -449,15 +453,15 @@ impl Workspace {
             }
         }
         let after = listing.text();
-        if after != before {
+        if after != unmoved {
             let path = MAIN_FILE.to_owned();
             changes.push(FileChange::Write { path, before: Some(before), after });
         }
         let renamed = self.moving_pictures(path, &to);
-        self.view.picture.follow(&renamed);
         let scene = self.renaming_pictures(&renamed);
         changes.extend(self.renaming_in_code(Named::Picture, &renamed)?);
         self.change_files(&format!("{verb} {}", files::name(path)), changes, scene)?;
+        self.view.picture.follow(&renamed);
         Ok(to)
     }
 
@@ -638,8 +642,8 @@ impl Workspace {
             return Ok(self.deleting_scenes(path));
         }
         let own_code = self.code_in(path);
-        let pictures = self.moving_pictures(path, path);
-        let is_gone = |name: &str| pictures.iter().any(|(picture, _)| picture == name);
+        let pictures = self.pictures_in(path);
+        let is_gone = |name: &str| pictures.iter().any(|picture| picture == name);
         let components: Vec<String> =
             own_code.iter().flat_map(|own| own.components.clone()).collect();
         let has_one =
@@ -680,7 +684,7 @@ impl Workspace {
             objects,
             uses: uses_of_it,
             without_picture,
-            can_undo: matches!(Kept::read(&self.folder, path), Ok(Some(_))),
+            can_undo: Kept::fits(&self.folder, path)?,
             ..Deletion::default()
         })
     }
@@ -721,7 +725,10 @@ impl Workspace {
         let kept = Kept::read(&self.folder, path)?;
         let own_code = self.code_in(path);
         let removal = FileChange::Remove { path: path.to_owned(), kept };
-        self.forget_code(&format!("Delete {}", files::name(path)), &own_code, Some(removal))
+        let no_sheet = |picture| Change::SetSheet { picture, sheet: None };
+        let sheets = self.pictures_in(path).into_iter().map(no_sheet).collect();
+        let name = format!("Delete {}", files::name(path));
+        self.forget_code(&name, &own_code, Some(removal), sheets)
     }
 
     /// Takes a module out of the game whose file is gone already.
@@ -729,16 +736,20 @@ impl Workspace {
         let own_code: Vec<OwnCode> =
             self.own_code.iter().filter(|own| own.module == module).cloned().collect();
         self.code.save_all()?;
-        self.forget_code(&format!("Take out {}", names::title(module)), &own_code, None)
+        let name = format!("Take out {}", names::title(module));
+        self.forget_code(&name, &own_code, None, Vec::new())
     }
 
+    /// Takes modules out of the game, together with their file or folder if that
+    /// still is there. `more` is what changes in the scene besides them.
     fn forget_code(
         &mut self,
         name: &str,
         own_code: &[OwnCode],
         removal: Option<FileChange>,
+        more: Vec<Change>,
     ) -> Result<(), String> {
-        let mut changes: Vec<FileChange> = removal.into_iter().collect();
+        let mut changes = Vec::new();
         if !own_code.is_empty() {
             let before = self.read_main()?;
             let mut listing = Listing::new(&before);
@@ -746,12 +757,12 @@ impl Workspace {
             let (path, after) = (MAIN_FILE.to_owned(), listing.text());
             changes.push(FileChange::Write { path, before: Some(before), after });
         }
+        // Last, because what was too large to keep cannot come back if a later
+        // step fails.
+        changes.extend(removal);
         let components: Vec<&String> = own_code.iter().flat_map(|own| &own.components).collect();
         let mut scene = self.removing_everywhere(&components);
-        if let Some(FileChange::Remove { path, .. }) = changes.first() {
-            let pictures = self.moving_pictures(path, path).into_iter();
-            scene.extend(pictures.map(|(picture, _)| Change::SetSheet { picture, sheet: None }));
-        }
+        scene.extend(more);
         self.change_files(name, changes, scene)
     }
 
@@ -1250,6 +1261,48 @@ mod tests {
     }
 
     #[test]
+    fn a_rename_that_cannot_write_a_file_changes_nothing() {
+        let mut bench = Bench::new("half-rename");
+        let before = bench.state();
+        // In the way of the second of the files that are written.
+        let in_the_way = bench.workspace.folder.path("src/.sway.rs.new");
+        fs::create_dir(&in_the_way).unwrap();
+        assert!(bench.workspace.rename_file("src/weight.rs", "load").is_err());
+        fs::remove_dir(&in_the_way).unwrap();
+        assert_eq!(bench.state(), before);
+        assert!(bench.has("weight"));
+    }
+
+    #[test]
+    fn a_deletion_that_cannot_change_main_removes_nothing() {
+        let mut bench = Bench::new("half-delete");
+        bench.workspace.new_folder("things", "src").unwrap();
+        bench.workspace.move_file("src/weight.rs", "src/things").unwrap();
+        // Too large to be kept, so that it could not come back.
+        let large = bench.workspace.folder.path("src/things/large.bin");
+        fs::File::create(&large).unwrap().set_len(65 << 20).unwrap();
+        bench.workspace.look_at_files();
+        let in_the_way = bench.workspace.folder.path("src/.main.rs.new");
+        fs::create_dir(&in_the_way).unwrap();
+        assert!(bench.workspace.delete_file("src/things").is_err());
+        assert!(bench.exists("src/things/weight.rs") && large.exists() && bench.has("weight"));
+        fs::remove_dir(&in_the_way).unwrap();
+    }
+
+    #[test]
+    fn redoing_a_deletion_never_throws_away_new_work() {
+        let mut bench = Bench::new("redo-delete");
+        bench.workspace.delete_file("src/weight.rs").unwrap();
+        bench.workspace.undo().unwrap();
+        bench.workspace.folder.write("src/weight.rs", "// Worked on since then.\n").unwrap();
+        let text = bench.workspace.redo().unwrap();
+        assert!(text.contains("src/weight.rs was changed since then"), "{text}");
+        let code = bench.workspace.folder.read("src/weight.rs").unwrap();
+        assert_eq!(code, "// Worked on since then.\n");
+        assert!(bench.main().contains("mod weight"), "nothing else was changed either");
+    }
+
+    #[test]
     fn undo_never_throws_away_new_work() {
         let mut bench = Bench::new("new-work");
         bench.workspace.new_component("Lantern", "src").unwrap();
@@ -1349,7 +1402,8 @@ mod tests {
     fn text_that_is_not_wanted_any_more_does_not_come_back() {
         let mut bench = Bench::new("unwanted");
         let workspace = &mut bench.workspace;
-        let is_left = |workspace: &Workspace| workspace.safety.left_behind(|_| None).is_some();
+        let is_left =
+            |workspace: &Workspace| workspace.safety.left_behind(|_| None).unwrap().is_some();
         workspace.show_code("sway.rs", None);
         workspace.code.current().unwrap().edit.insert("// a try\n");
         workspace.update_safety_copy();

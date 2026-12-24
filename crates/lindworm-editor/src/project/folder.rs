@@ -217,12 +217,9 @@ impl Folder {
         fs::read_to_string(self.root.join(path))
     }
 
-    pub fn write(&self, path: &str, content: &str) -> io::Result<()> {
-        let path = self.root.join(path);
-        if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        fs::write(path, content)
+    /// Writes a file in one step, and makes its folder if that is not there.
+    pub fn write(&self, path: &str, content: impl AsRef<[u8]>) -> io::Result<()> {
+        lindworm_document::write_file(&self.root.join(path), content.as_ref())
     }
 
     /// Uses the versions of other packages that the engine was tested with. They

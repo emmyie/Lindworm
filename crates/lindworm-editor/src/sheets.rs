@@ -285,6 +285,11 @@ impl Workspace {
         moved.collect()
     }
 
+    /// The pictures in a file or folder.
+    pub fn pictures_in(&self, path: &str) -> Vec<String> {
+        self.moving_pictures(path, path).into_iter().map(|(picture, _)| picture).collect()
+    }
+
     /// Lets objects and sheets follow pictures to their new names.
     pub fn renaming_pictures(&self, renamed: &[(String, String)]) -> Vec<Change> {
         let new_name = |old: &str| renamed.iter().find(|(name, _)| name == old).map(|(_, new)| new);
@@ -314,7 +319,7 @@ mod tests {
     use super::*;
     use crate::findings::{Goal, Repair};
     use crate::pictures::tests::write;
-    use crate::project::{Builder, Folder};
+    use crate::project::{Builder, Folder, MAIN_FILE};
 
     /// A project in a folder of its own, which is deleted at the end.
     struct Bench {
@@ -431,6 +436,28 @@ mod tests {
         }
         assert!(bench.workspace.move_file("pictures/bugs", "src").is_err());
         assert!(bench.workspace.move_file("src/wings.rs", "animations").is_err());
+    }
+
+    #[test]
+    fn moving_a_picture_leaves_main_as_it_is() {
+        let mut bench = Bench::new("endings");
+        let main = bench.workspace.folder.read(MAIN_FILE).unwrap().replace('\n', "\r\n");
+        bench.workspace.folder.write(MAIN_FILE, &main).unwrap();
+        bench.workspace.rename_file("pictures/moth.png", "owl").unwrap();
+        assert_eq!(bench.workspace.folder.read(MAIN_FILE).unwrap(), main);
+    }
+
+    #[test]
+    fn a_refused_rename_leaves_the_picture_panel() {
+        let mut bench = Bench::new("refused");
+        write(&bench.workspace.folder, "bat.png", 16, 16);
+        bench.workspace.look_at_files();
+        let selection = bench.workspace.selection.clone();
+        bench.workspace.view.picture.open("moth.png", &selection);
+        assert!(bench.workspace.rename_file("pictures/moth.png", "bat").is_err());
+        assert!(bench.workspace.view.picture.is_open("moth.png"));
+        bench.workspace.rename_file("pictures/moth.png", "owl").unwrap();
+        assert!(bench.workspace.view.picture.is_open("owl.png"));
     }
 
     #[test]
