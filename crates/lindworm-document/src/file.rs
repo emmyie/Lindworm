@@ -263,7 +263,8 @@ impl Files {
         let is_plain = |picture: &str, content: &Content| {
             read_sheet(picture, content).is_ok_and(|sheet| sheet.is_plain())
         };
-        Folder {
+        let actions = self.new_actions(&all.actions)?;
+        let mut sheet_files = Folder {
             path: &self.animations,
             ending: SHEET,
             known: &mut self.known.sheets,
@@ -271,24 +272,36 @@ impl Files {
             normal: &|picture, content| Some(read_sheet(picture, content).ok()?.write()),
             // Somebody may want to fill an empty one.
             is_kept: &is_plain,
-        }
-        .write(sheets.collect())?;
+        };
         let scenes = document.scenes().map(|(name, scene)| (name, scene.write_objects()));
-        Folder {
+        let mut scene_files = Folder {
             path: &self.scenes,
             ending: SCENE,
             known: &mut self.known.scenes,
             damaged: &mut self.damaged.scenes,
             normal: &|_, content| Some(read_scene(content).ok()?.write_objects()),
             is_kept: &|_, _| false,
+        };
+        // If one of them cannot be written, no file changes.
+        let sheets = sheet_files.prepare(sheets.collect())?;
+        let scenes = scene_files.prepare(scenes.collect())?;
+        sheet_files.put(sheets.wanted)?;
+        scene_files.put(scenes.wanted)?;
+        let (actions, new_actions) = actions;
+        if let Some(file) = new_actions {
+            file.put()?;
+            self.damaged.actions = None;
         }
-        .write(scenes.collect())?;
-        self.write_actions(&all.actions)?;
+        self.known.actions = actions;
+        sheet_files.remove(sheets.unneeded)?;
+        scene_files.remove(scenes.unneeded)?;
         self.remember(document);
         Ok(())
     }
 
-    fn write_actions(&mut self, actions: &Actions) -> io::Result<()> {
+    /// What the file with the actions says after saving, and the file if it has to be
+    /// written for that.
+    fn new_actions(&self, actions: &Actions) -> io::Result<(Option<Content>, Option<NewFile>)> {
         let written = self.actions.is_file().then(|| read_text(&self.actions)).transpose()?;
         let known = written.as_ref().map(read_actions);
         let is_done = match &known {
@@ -298,14 +311,12 @@ impl Files {
             Some(Err(_)) | None => actions.0.is_empty(),
         };
         if is_done {
-            self.known.actions = written;
-            return Ok(());
+            return Ok((written, None));
         }
         let text = actions.write();
-        write_file(&self.actions, text.as_bytes())?;
-        self.known.actions = Some(Ok(text));
-        self.damaged.actions = None;
-        Ok(())
+        let file = NewFile::write(&self.actions, text.as_bytes());
+        let file = file.map_err(|error| naming(&self.actions, &error))?;
+        Ok((Some(Ok(text)), Some(file)))
     }
 
     fn remember(&mut self, document: &Document) {
@@ -351,33 +362,61 @@ struct Folder<'a> {
     is_kept: &'a dyn Fn(&str, &Content) -> bool,
 }
 
+/// What saving does to a [`Folder`].
+struct Changes {
+    /// The name and the text of every file that is needed, and the file if it has to be
+    /// written.
+    wanted: Vec<(String, Content, Option<NewFile>)>,
+    /// The names of files to remove.
+    unneeded: Vec<String>,
+}
+
 impl Folder<'_> {
-    /// Writes all files that say something else by now, and removes those that are
-    /// not needed any more.
-    fn write(self, wanted: Vec<(&str, String)>) -> io::Result<()> {
+    /// Finds what is to do, and writes the new files without putting them in place.
+    fn prepare(&self, wanted: Vec<(&str, String)>) -> io::Result<Changes> {
         let mut old = BTreeMap::new();
         read_folder(self.path, self.ending, "", &mut old)?;
+        let mut changes = Changes { wanted: Vec::new(), unneeded: Vec::new() };
         for (name, text) in wanted {
             let written = old.remove(name);
             // A file that says the same in another way stays as it is.
             let same = written.filter(|old| (self.normal)(name, old).as_ref() == Some(&text));
-            if same.is_none() {
-                write_file(&self.path.join(format!("{name}{}", self.ending)), text.as_bytes())?;
-            }
-            // If a later file cannot be written, this one must not look like a change
-            // by another program.
-            self.known.insert(name.to_owned(), same.unwrap_or(Ok(text)));
-            self.damaged.remove(name);
+            let file = match same {
+                Some(_) => None,
+                None => {
+                    let path = self.file(name);
+                    let file = NewFile::write(&path, text.as_bytes());
+                    Some(file.map_err(|error| naming(&path, &error))?)
+                }
+            };
+            changes.wanted.push((name.to_owned(), same.unwrap_or(Ok(text)), file));
         }
         for (name, text) in old {
             // Somebody may want to repair a damaged one.
             let stays = (self.normal)(&name, &text).is_none() || (self.is_kept)(&name, &text);
             // Another program made it just now.
             let is_new = !self.known.contains_key(&name);
-            if stays || is_new {
-                continue;
+            if !stays && !is_new {
+                changes.unneeded.push(name);
             }
-            let path = self.path.join(format!("{name}{}", self.ending));
+        }
+        Ok(changes)
+    }
+
+    fn put(&mut self, wanted: Vec<(String, Content, Option<NewFile>)>) -> io::Result<()> {
+        for (name, text, file) in wanted {
+            file.map_or(Ok(()), NewFile::put)?;
+            // If a later file cannot be put in place, this one must not look like a
+            // change by another program.
+            self.damaged.remove(&name);
+            self.known.insert(name, text);
+        }
+        Ok(())
+    }
+
+    fn remove(&mut self, unneeded: Vec<String>) -> io::Result<()> {
+        for name in unneeded {
+            let path = self.file(&name);
             fs::remove_file(&path)?;
             self.known.remove(&name);
             let folders = path.ancestors().skip(1).take_while(|at| at.starts_with(self.path));
@@ -389,6 +428,10 @@ impl Folder<'_> {
             }
         }
         Ok(())
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.path.join(format!("{name}{}", self.ending))
     }
 }
 
@@ -420,11 +463,13 @@ fn read_folder(
     Ok(())
 }
 
+fn naming(path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
 /// Errors name the file.
 fn read_text(path: &Path) -> io::Result<Content> {
-    let bytes = fs::read(path);
-    let bytes = bytes
-        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
+    let bytes = fs::read(path).map_err(|error| naming(path, &error))?;
     Ok(String::from_utf8(bytes).map_err(|error| {
         let good = &error.as_bytes()[..error.utf8_error().valid_up_to()];
         let line = good.iter().filter(|byte| **byte == b'\n').count() + 1;
@@ -440,30 +485,50 @@ fn read_text(path: &Path) -> io::Result<Content> {
 ///
 /// If it cannot be written, for example because it is only there to be read.
 pub fn write_file(path: &Path, content: &[u8]) -> io::Result<()> {
-    // Renaming over a link would replace the link itself.
-    let path = followed(path);
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let permissions = match fs::metadata(&path) {
-        // Renaming would replace it all the same.
-        Ok(data) if data.permissions().readonly() => {
-            return Err(io::ErrorKind::PermissionDenied.into());
+    NewFile::write(path, content)?.put()
+}
+
+/// A new content that waits beside the file that it is for. Without
+/// [`NewFile::put`], it goes away again.
+struct NewFile {
+    waits: PathBuf,
+    path: PathBuf,
+}
+
+impl NewFile {
+    fn write(path: &Path, content: &[u8]) -> io::Result<NewFile> {
+        // Renaming over a link would replace the link itself.
+        let path = followed(path);
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
         }
-        Ok(data) => Some(data.permissions()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    // Hidden, so that nothing lists it if a crash leaves it behind.
-    let mut name = OsString::from(".");
-    name.push(path.file_name().unwrap_or_default());
-    name.push(".new");
-    let new = path.with_file_name(name);
-    let written = write_new(&new, content, permissions).and_then(|()| fs::rename(&new, &path));
-    if written.is_err() {
-        let _ = fs::remove_file(&new);
+        let permissions = match fs::metadata(&path) {
+            // Renaming would replace it all the same.
+            Ok(data) if data.permissions().readonly() => {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(data) => Some(data.permissions()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        // Hidden, so that nothing lists it if a crash leaves it behind.
+        let mut name = OsString::from(".");
+        name.push(path.file_name().unwrap_or_default());
+        name.push(".new");
+        let new = NewFile { waits: path.with_file_name(name), path };
+        write_new(&new.waits, content, permissions)?;
+        Ok(new)
     }
-    written
+
+    fn put(self) -> io::Result<()> {
+        fs::rename(&self.waits, &self.path)
+    }
+}
+
+impl Drop for NewFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.waits);
+    }
 }
 
 /// The file that a link leads to, through other links. Any other path is kept.
@@ -645,7 +710,7 @@ mod tests {
     }
 
     #[test]
-    fn a_save_can_fail_halfway() {
+    fn a_save_that_fails_changes_no_file() {
         let folder = std::env::temp_dir().join(format!("lindworm-halfway-{}", std::process::id()));
         let (path, animations) = (folder.join("main.scene"), folder.join("animations"));
         fs::create_dir_all(&folder).unwrap();
@@ -656,15 +721,23 @@ mod tests {
         let cut = Change::SetSheet { picture: "moth.png".to_owned(), sheet };
         let moth = Scene::parse("lindworm-scene 1\n\nobject 00000001 Moth\n").unwrap();
         let add = Change::Insert(moth.objects.into_iter().enumerate().collect());
-        document.apply("Cut", [cut, add]);
-        // A folder is in the way of the scene, which is written last.
+        let keys = Actions::parse("lindworm-actions 1\nbutton go\n  K\n").unwrap();
+        document.apply("Cut", [cut, add, Change::SetActions(keys)]);
+        // A folder is in the way of the scene, but not of the other files.
         let in_the_way = folder.join(".main.scene.new");
         fs::create_dir(&in_the_way).unwrap();
-        assert!(matches!(file.save(&document), Err(SaveError::File(_))));
+        let Err(SaveError::File(error)) = file.save(&document) else { panic!("it was saved") };
+        assert!(error.to_string().contains("main.scene: "), "{error}");
         assert!(!file.is_saved(&document));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "lindworm-scene 1\n");
+        assert_eq!(names(&folder), [".main.scene.new", "animations", "main.scene"]);
+        assert!(names(&animations).is_empty(), "{:?}", names(&animations));
+
         fs::remove_dir(&in_the_way).unwrap();
         file.save(&document).unwrap();
         assert!(file.is_saved(&document));
+        assert_eq!(names(&folder), ["animations", "input.actions", "main.scene"]);
+        assert_eq!(names(&animations), ["moth.png.frames"]);
         fs::remove_dir_all(&folder).unwrap();
     }
 

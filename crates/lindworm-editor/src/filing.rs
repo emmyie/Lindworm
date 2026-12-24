@@ -845,11 +845,21 @@ pub fn removing(scene: &Scene, components: &[&String]) -> Vec<Change> {
     changes
 }
 
+/// In bytes.
+const LONGEST_NAME: usize = 200;
+
 /// A name for a file or folder that is not code.
 pub fn checked_name(typed: &str) -> Result<&str, String> {
     let name = typed.trim();
     if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':', '"', '<', '>']) {
         return Err("Use a name without dots at the start and without / \\ : \" < >.".to_owned());
+    }
+    if name.contains(char::is_control) {
+        return Err("Use a name without line breaks and other invisible characters.".to_owned());
+    }
+    // Systems take 255, and the ending has to fit as well.
+    if name.len() > LONGEST_NAME {
+        return Err(format!("Use a name of at most {LONGEST_NAME} letters."));
     }
     Ok(name)
 }
@@ -867,6 +877,16 @@ mod tests {
     use crate::trial::Bench;
     use crate::view::Dialog;
     use crate::workspace::{Conflict, Keep};
+
+    #[test]
+    fn names_have_to_fit_every_system() {
+        assert_eq!(checked_name(" the cave "), Ok("the cave"));
+        assert!(checked_name(&"a".repeat(LONGEST_NAME)).is_ok());
+        for wrong in [".moth", "a/b", "a\0b", "two\nlines", &"\u{f6}".repeat(LONGEST_NAME / 2 + 1)]
+        {
+            assert!(checked_name(wrong).is_err(), "{wrong:?}");
+        }
+    }
 
     /// Otherwise a running game would wait for a build that never comes while the code
     /// has errors.
