@@ -378,7 +378,10 @@ impl<W: Project> Host<W> {
             let tables = world.tables();
             let read = |wanted: &ValueName| {
                 let (_, table) = tables.iter().find(|(name, _)| *name == wanted.component)?;
-                let object = EntityId::from_bits(wanted.object);
+                let Some(object) = wanted.object.map(EntityId::from_bits) else {
+                    let objects = world.blocks().objects.iter();
+                    return Some(objects.filter(|(id, _)| table.has(*id)).count().to_string());
+                };
                 let text = table.read(object, &wanted.field, world.blocks().objects)?;
                 let field = table.fields().iter().find(|field| field.name == wanted.field)?;
                 Some(shown(field, text))

@@ -57,8 +57,10 @@ pub enum ToGame {
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct ValueName {
-    pub object: u64,
+    /// Without one, the value is how many objects have the component.
+    pub object: Option<u64>,
     pub component: String,
+    /// Empty without an object.
     pub field: String,
 }
 

@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use lindworm_link::{ComponentInfo, Moment, ValueName};
+use lindworm_link::{ComponentInfo, Moment, ObjectInfo, ValueName};
 use serde::Deserialize;
 
 use super::edits::no_such_field;
@@ -12,22 +12,36 @@ use super::overview::find_component;
 /// More texts than this are not counted one by one.
 const MOST_TEXTS: usize = 5;
 
-/// One field of an object, or all of a component.
+/// One field of an object, or all of a component. Without an object, how many objects
+/// have the component.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wanted {
-    pub object: String,
+    pub object: Option<String>,
     component: String,
     field: Option<String>,
+    /// See [`Condition`](super::when::Condition).
+    pub when: Option<String>,
 }
 
 impl Wanted {
-    /// The name of the component, and of each field that is meant.
+    /// The name of the component, and of each field that is meant. A number of objects
+    /// has a single field without a name.
     pub fn fields<'a>(
         &self,
         components: &'a [ComponentInfo],
     ) -> Result<(&'a str, Vec<&'a str>), String> {
         let component = find_component(components, &self.component)?;
+        if self.object.is_none() {
+            return match &self.field {
+                None => Ok((&component.name, vec![""])),
+                Some(field) => Err(format!(
+                    "Whose `{field}`? Name an `object`, or leave out the `field` to count the \
+                     objects with `{}`.",
+                    component.name
+                )),
+            };
+        }
         let mut names: Vec<&str> =
             component.fields.iter().map(|field| field.name.as_str()).collect();
         if let Some(wanted) = &self.field {
@@ -40,19 +54,36 @@ impl Wanted {
     }
 }
 
+/// Such as `Hero.health.now`, or `number of mob`.
+pub fn title_of(object: Option<&str>, component: &str, field: &str) -> String {
+    match object {
+        Some(object) => format!("{object}.{component}.{field}"),
+        None => format!("number of {component}"),
+    }
+}
+
 /// The values to tell at the end of each game.
 #[derive(Default)]
 pub struct Asked(Vec<ValueOf>);
 
 struct ValueOf {
-    object: String,
+    object: Option<String>,
     component: String,
     field: String,
 }
 
 impl ValueOf {
     fn title(&self) -> String {
-        format!("{}.{}.{}", self.object, self.component, self.field)
+        title_of(self.object.as_deref(), &self.component, &self.field)
+    }
+
+    /// Nothing if there is no such object. Of several with a name, the first one counts.
+    fn name(&self, objects: &[ObjectInfo]) -> Option<ValueName> {
+        let object = match &self.object {
+            Some(wanted) => Some(find(objects, wanted).first()?.id),
+            None => None,
+        };
+        Some(ValueName { object, component: self.component.clone(), field: self.field.clone() })
     }
 }
 
@@ -64,6 +95,9 @@ impl Asked {
     pub fn new(wanted: &[Wanted], components: &[ComponentInfo]) -> Result<Asked, String> {
         let mut all = Vec::new();
         for wanted in wanted {
+            if wanted.when.is_some() {
+                return Err("Only `history` can tell `when` something was true.".to_owned());
+            }
             let (component, fields) = wanted.fields(components)?;
             all.extend(fields.into_iter().map(|field| ValueOf {
                 object: wanted.object.clone(),
@@ -74,24 +108,15 @@ impl Asked {
         Ok(Asked(all))
     }
 
-    /// Of several objects with a name, the first one counts.
     pub fn read(&self, game: &mut Game, last: &Moment) -> Result<End, String> {
-        let objects: Vec<Option<u64>> = self
-            .0
-            .iter()
-            .map(|value| find(&last.objects, &value.object).first().map(|object| object.id))
-            .collect();
-        let named = self.0.iter().zip(&objects).filter_map(|(value, object)| {
-            let (component, field) = (value.component.clone(), value.field.clone());
-            Some(ValueName { object: (*object)?, component, field })
-        });
-        let named: Vec<ValueName> = named.collect();
-        if named.is_empty() {
-            return Ok(vec![None; self.0.len()]);
+        let names: Vec<_> = self.0.iter().map(|value| value.name(&last.objects)).collect();
+        let there: Vec<ValueName> = names.iter().flatten().cloned().collect();
+        if there.is_empty() {
+            return Ok(vec![None; names.len()]);
         }
-        let mut rows = game.history(named, last.tick, last.tick)?;
+        let mut rows = game.history(there, last.tick, last.tick)?;
         let mut texts = rows.pop().unwrap_or_default().into_iter();
-        Ok(objects.into_iter().map(|object| object.and_then(|_| texts.next().flatten())).collect())
+        Ok(names.into_iter().map(|name| name.and_then(|_| texts.next().flatten())).collect())
     }
 
     /// Such as `Hero.health.now: 3, Hero.score.points: 120`.
@@ -119,7 +144,7 @@ impl Asked {
         let mut text = String::new();
         for (place, value) in self.0.iter().enumerate() {
             let there: Vec<&str> = ends.iter().filter_map(|end| end[place].as_deref()).collect();
-            let mut parts = spread(&there).unwrap_or_else(|| counted(&there));
+            let mut parts = parts_of(&there);
             if there.len() < ends.len() {
                 parts.push(format!("not there in {} of {}", ends.len() - there.len(), ends.len()));
             }
@@ -127,6 +152,15 @@ impl Asked {
         }
         text
     }
+}
+
+/// The range of numbers, or how often there was each text.
+pub fn summary(texts: &[&str]) -> String {
+    parts_of(texts).join(", ")
+}
+
+fn parts_of(texts: &[&str]) -> Vec<String> {
+    spread(texts).unwrap_or_else(|| counted(texts))
 }
 
 /// Nothing unless all of them are numbers.
@@ -172,7 +206,7 @@ mod tests {
     #[test]
     fn values_of_many_games_are_put_together() {
         let value = |field: &str| ValueOf {
-            object: "Hero".to_owned(),
+            object: Some("Hero".to_owned()),
             component: "life".to_owned(),
             field: field.to_owned(),
         };

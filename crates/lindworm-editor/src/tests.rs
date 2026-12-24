@@ -208,6 +208,27 @@ fn share_the_project_with_an_ai(bench: &mut Bench) {
     let x: f32 = last.split(' ').next().unwrap().parse().unwrap();
     assert!((x - 6.0).abs() < 0.01, "{table}");
 
+    let right = json!([
+        { "object": "box", "component": "place", "field": "position", "when": "x > 3" },
+        { "component": "place", "when": "= 1" },
+        { "component": "walker" }
+    ]);
+    let told = ask("history", json!({ "values": right, "last": 60 })).unwrap();
+    let start = told.split_once("place.position x > 3: once\n  from tick ");
+    let start: u32 = start.unwrap().1.split_once(" to the end").unwrap().0.parse().unwrap();
+    let place = |tick: u32| {
+        let table = json!({ "values": position, "first": tick, "last": tick });
+        let table = ask("history", table).unwrap();
+        let row = table.lines().last().and_then(|row| row.split_once(" | ")).expect("a row");
+        row.1.split(' ').next().unwrap().parse::<f32>().unwrap()
+    };
+    assert!(place(start) > 3.0 && place(start - 1) <= 3.0, "{told}");
+    assert!(told.contains("number of place = 1: once\n  from tick 0 to the end"), "{told}");
+    assert!(told.contains("tick | number of walker\n0 | 1\n60 | 1\n"), "{told}");
+    let whose = json!([{ "component": "place", "field": "position" }]);
+    let problem = ask("history", json!({ "values": whose })).unwrap_err();
+    assert!(problem.contains("Whose `position`?"), "{problem}");
+
     let add = |name: &str, components: Value| {
         ask(
             "edit_scene",

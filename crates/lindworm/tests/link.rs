@@ -245,13 +245,19 @@ impl Game {
         let FromGame::Values(all) = self.next() else { panic!("no values") };
         assert_eq!(all.len(), 1);
         let speed = ValueName {
-            object: hero.id,
+            object: Some(hero.id),
             component: "walker".to_owned(),
             field: "speed".to_owned(),
         };
-        self.process.send(ToGame::History { values: vec![speed], first: 3, last: 7 });
+        let count = |component: &str| {
+            let (component, field) = (component.to_owned(), String::new());
+            ValueName { object: None, component, field }
+        };
+        let values = vec![speed, count("walker"), count("text"), count("nonsense")];
+        self.process.send(ToGame::History { values, first: 3, last: 7 });
         let FromGame::History(rows) = self.next() else { panic!("no history") };
-        assert_eq!(rows, vec![vec![Some("6".to_owned())]; 5]);
+        let row = [Some("6"), Some("1"), Some("0"), None].map(|text| text.map(str::to_owned));
+        assert_eq!(rows, vec![row.to_vec(); 5]);
         self.process.send(ToGame::Hashes);
         let FromGame::Hashes(mut hashes) = self.next() else { panic!("no hashes") };
         assert_eq!(hashes.len(), 31, "the start and each tick");

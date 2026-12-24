@@ -181,11 +181,11 @@ actions, which a game usually asks for. The others are: {}.",
         "items": {
             "type": "object",
             "properties": {
-                "object": { "type": "string", "description": "Name, id or path." },
+                "object": { "type": "string", "description": "Name, id or path. Without it, how many objects have the component." },
                 "component": { "type": "string" },
                 "field": { "type": "string", "description": "Without it, all fields." }
             },
-            "required": ["object", "component"],
+            "required": ["component"],
             "additionalProperties": false
         }
     });
@@ -194,6 +194,12 @@ actions, which a game usually asks for. The others are: {}.",
         "Values to tell at the end of each game, such as the health of the \
 hero. With `games`, also the smallest, middle and largest one, or how often each text was there."
             .into();
+    let mut followed = named;
+    followed["items"]["properties"]["when"] = json!({
+        "type": "string",
+        "description": "Lists the ticks where this is true instead of every value: < 20, >= 3, = true, \
+    != nothing. For a vector, one of its numbers: y < -5."
+    });
     json!([
         tool(
             "project",
@@ -310,10 +316,11 @@ logged. Name objects to see all their values, and what changed in this tick.",
             "history",
             "Follow values",
             "Shows how values changed during a saved run, as a table with one row per tick. Long \
-tables skip ticks, so ask for a smaller range to see each one.",
+tables skip ticks, so ask for a smaller range to see each one. It also counts the objects with a component, and \
+finds the ticks where something is true.",
             json!({
                 "run": run,
-                "values": named,
+                "values": followed,
                 "first": { "type": "integer", "minimum": 0, "description": "The first tick. Without it, 0." },
                 "last": { "type": "integer", "minimum": 0, "description": "The last tick. Without it, the end." }
             }),

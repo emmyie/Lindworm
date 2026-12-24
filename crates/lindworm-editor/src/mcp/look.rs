@@ -9,7 +9,8 @@ use super::game::{Game, Repeated, find, id_of, label, names_of, several};
 use super::overview::{find_component, read_scene, with_level};
 use super::play::{describe_crash, describe_log, first_difference};
 use super::tools::read;
-use super::values::Wanted;
+use super::values::{Wanted, title_of};
+use super::when::Condition;
 use crate::project::Folder;
 use crate::runs::{Runs, SavedRun, code_stamp};
 use crate::stage::decimal;
@@ -248,26 +249,50 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
         return Err(format!("`first` is {first}, which is after {last}."));
     }
     let moments = opened.objects_between(first, last)?;
-    let mut titles = Vec::new();
+    let mut columns = Vec::new();
     let mut names = Vec::new();
     let mut notes: Vec<String> = Vec::new();
     for wanted in values {
-        let Followed { object, title, note } = follow(&moments, &wanted.object)?
-            .ok_or_else(|| not_found(&moments, &wanted.object, first, last))?;
-        notes.extend(note.filter(|note| !notes.contains(note)));
+        let followed = match &wanted.object {
+            Some(object) => Some(
+                follow(&moments, object)?
+                    .ok_or_else(|| not_found(&moments, object, first, last))?,
+            ),
+            None => None,
+        };
+        let object = followed.as_ref().map(|followed| followed.object);
+        let owner = followed.as_ref().map(|followed| followed.title.as_str());
         let (component, fields) = wanted.fields(&opened.game.components)?;
         for field in fields {
-            titles.push(format!("{title}.{component}.{field}"));
+            let when = wanted.when.as_deref().map(Condition::parse).transpose()?;
+            columns.push((title_of(owner, component, field), when));
             let (component, field) = (component.to_owned(), field.to_owned());
             names.push(ValueName { object, component, field });
         }
+        let note = followed.and_then(|followed| followed.note);
+        notes.extend(note.filter(|note| !notes.contains(note)));
     }
     let rows = opened.game.history(names, first, last)?;
     let mut text = format!("{}, tick {first} to {last} of {}.\n", opened.name, opened.moment.end);
     text.push_str(&opened.hint);
     text.extend(opened.game.strays().map(|strays| strays + "\n"));
     text.extend(notes);
-    text.push_str(&table(&titles, &rows, first));
+    let (mut titles, mut shown) = (Vec::new(), Vec::new());
+    for (place, (title, when)) in columns.into_iter().enumerate() {
+        let values = || rows.iter().map(|row| row[place].as_deref());
+        if let Some(when) = when {
+            text.push_str(&when.tell(&title, &values().collect::<Vec<_>>(), first));
+        } else {
+            titles.push(title);
+            shown.push(place);
+        }
+    }
+    if !titles.is_empty() {
+        let row =
+            |row: Vec<Option<String>>| shown.iter().map(|place| row[*place].clone()).collect();
+        let rows: Vec<Vec<Option<String>>> = rows.into_iter().map(row).collect();
+        text.push_str(&table(&titles, &rows, first));
+    }
     Ok(text)
 }
 
