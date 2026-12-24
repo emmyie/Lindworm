@@ -170,7 +170,7 @@ impl<W: Project> Host<W> {
             ToGame::Show { tick } => self.show(tick),
             ToGame::Cut { tick } => {
                 let end = tick.min(self.history.last_tick());
-                self.history = look_back(|| self.history.branch(end))?;
+                look_back(|| self.history.cut(end))?;
                 self.before_end = None;
                 self.past = None;
                 self.crash = None;

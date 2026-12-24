@@ -131,6 +131,23 @@ fn history_finds_every_tick_and_branches_without_changing_the_past() {
 }
 
 #[test]
+fn a_cut_is_the_same_as_a_branch() {
+    let mut history = History::<Counter<CORRECT>>::new(7, &100);
+    (0..200).for_each(|tick| history.push(&[Add(tick)]).unwrap());
+    for tick in [200, 185, 121, 120, 119, 60, 0] {
+        let mut branch = history.branch(tick);
+        history.cut(tick);
+        for add in 0..3 {
+            assert_eq!(history.last_tick(), tick + u32::from(add));
+            assert_eq!(history.end().hash(), branch.end().hash());
+            assert_eq!(play(history.recording()).unwrap(), play(branch.recording()).unwrap());
+            history.push(&[Add(add)]).unwrap();
+            branch.push(&[Add(add)]).unwrap();
+        }
+    }
+}
+
+#[test]
 fn walking_visits_the_ticks_that_were_asked_for() {
     let mut history = History::<Counter<CORRECT>>::new(7, &100);
     (0..200).for_each(|tick| history.push(&[Add(tick)]).unwrap());
@@ -154,6 +171,10 @@ fn history_stops_before_a_crash() {
     assert_eq!((history.last_tick(), crash.tick), (3, 3));
     assert_eq!(history.push(&[Add(1)]), Err(crash), "it cannot go on");
     assert!(history.branch(2).push(&[Add(1)]).is_ok());
+    history.cut(3);
+    assert_eq!(history.push(&[Add(1)]).unwrap_err().tick, 3, "it crashes there again");
+    history.cut(2);
+    assert!(history.push(&[Add(1)]).is_ok());
 }
 
 #[test]

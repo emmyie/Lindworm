@@ -162,6 +162,23 @@ impl<G: Game> History<G> {
         History { recording, snapshots, end, crash: None, is_broken: false }
     }
 
+    /// Ends this history at `tick`, to continue in a different way. Unlike
+    /// [`History::branch`], it copies nothing of a long run.
+    ///
+    /// # Panics
+    ///
+    /// If `tick` is after the end.
+    pub fn cut(&mut self, tick: u32) {
+        self.repair();
+        if tick != self.last_tick() {
+            self.end = self.at(tick);
+        }
+        // The inputs that caused a crash go as well.
+        self.recording.truncate(tick);
+        self.snapshots.truncate((tick / SNAPSHOT_EVERY) as usize + 1);
+        self.crash = None;
+    }
+
     pub fn last_tick(&self) -> u32 {
         self.end.tick()
     }
