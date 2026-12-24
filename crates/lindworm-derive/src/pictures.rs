@@ -5,37 +5,64 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::{Error, Result};
 
-pub fn files() -> Result<TokenStream> {
+pub fn pictures() -> Result<TokenStream> {
+    let files = files("pictures", |name| name.to_lowercase().ends_with(".png"))?
+        .into_iter()
+        .map(|(name, path)| quote!((#name, ::core::include_bytes!(#path) as &[u8])));
+    Ok(list(files))
+}
+
+pub fn animations() -> Result<TokenStream> {
+    const ENDING: &str = ".frames";
+    let files = files("animations", |name| name.ends_with(ENDING))?;
+    let files = files.into_iter().map(|(name, path)| {
+        let picture = &name[..name.len() - ENDING.len()];
+        quote!((#picture, ::core::include_str!(#path)))
+    });
+    Ok(list(files))
+}
+
+/// Rust only notices when one of these files changes. The editor lists them in a
+/// variable, so that it also notices a new one.
+fn list(files: impl Iterator<Item = TokenStream>) -> TokenStream {
+    quote!({
+        const _: ::core::option::Option<&str> = ::core::option_env!("LINDWORM_PICTURES");
+        &[#( #files ),*]
+    })
+}
+
+/// The files in a folder of the project, with their names relative to it.
+fn files(folder: &str, is_wanted: fn(&str) -> bool) -> Result<Vec<(String, String)>> {
     let problem = |text: String| Error::new(Span::call_site(), text);
     let project = env::var("CARGO_MANIFEST_DIR").map_err(|error| problem(error.to_string()))?;
-    let folder = Path::new(&project).join("pictures");
+    let folder = Path::new(&project).join(folder);
     let mut found = Vec::new();
     if folder.is_dir() {
-        find(&folder, "", &mut found)
+        find(&folder, "", is_wanted, &mut found)
             .map_err(|error| problem(format!("{}: {error}", folder.display())))?;
     }
     found.sort();
-    let files = found.iter().map(|(name, path)| {
-        let path = path.to_string_lossy();
-        quote!((#name, ::core::include_bytes!(#path) as &[u8]))
-    });
-    // Rust only notices when one of these files changes. The editor lists them in
-    // this variable, so that it also notices a new one.
-    Ok(quote!({
-        const _: ::core::option::Option<&str> = ::core::option_env!("LINDWORM_PICTURES");
-        &[#( #files ),*]
-    }))
+    let files = found.into_iter().map(|(name, path)| (name, path.to_string_lossy().into_owned()));
+    Ok(files.collect())
 }
 
-/// Finds PNG files with their names relative to the first folder.
-fn find(folder: &Path, before: &str, found: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
+fn find(
+    folder: &Path,
+    before: &str,
+    is_wanted: fn(&str) -> bool,
+    found: &mut Vec<(String, PathBuf)>,
+) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
+        // Some programs keep files of their own next to those they open.
+        if name.starts_with('.') {
+            continue;
+        }
         let name = format!("{before}{name}");
         if path.is_dir() {
-            find(&path, &format!("{name}/"), found)?;
-        } else if name.to_lowercase().ends_with(".png") {
+            find(&path, &format!("{name}/"), is_wanted, found)?;
+        } else if is_wanted(&name) {
             found.push((name, path));
         }
     }

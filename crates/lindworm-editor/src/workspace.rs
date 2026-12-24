@@ -2,20 +2,22 @@
 //! [`actions`](crate::actions) change it.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use lindworm_document::{Change, Document, SaveError, SceneFile};
+use lindworm_document::{Change, Damaged, Document, SaveError, SceneFile};
 use lindworm_link::{ComponentInfo, FieldKind};
 use lindworm_world::{Part, Scene, SceneObject};
 
 use crate::actions::Request;
+use crate::browse::Browse;
+use crate::code::mentions::CodeMentions;
 use crate::code::{CodeFiles, find};
 use crate::filing::FileSteps;
 use crate::marks::{Mark, Marks};
 use crate::names;
 use crate::pictures::PictureFiles;
-use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode};
+use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode, SCENE_FILE};
 use crate::run::{Phase, Run};
 use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
@@ -118,6 +120,10 @@ pub struct Workspace {
     /// The code files relative to `src`.
     pub code_files: Vec<String>,
     pub own_code: Vec<OwnCode>,
+    /// The pictures and animations that the code names.
+    pub code_mentions: CodeMentions,
+    /// Whether the user is looking for pictures to add.
+    pub browse: Option<Browse<Vec<PathBuf>>>,
     pub file_steps: FileSteps,
     pub safety: SafetyCopy,
     refreshed: Instant,
@@ -149,7 +155,7 @@ impl Workspace {
         builder: impl FnOnce(Folder) -> Builder,
     ) -> Result<Workspace, String> {
         let folder = Folder::open(root)?;
-        let (file, document) = SceneFile::open(&folder.scene())?;
+        let (file, document) = SceneFile::open(&folder.scene(), &folder.animations())?;
         let marks = Marks::open(folder.working_folder().join("marks"));
         let files = folder.files();
         let mut pictures = PictureFiles::default();
@@ -165,6 +171,8 @@ impl Workspace {
             pictures,
             code_files: folder.code_files(),
             own_code: folder.own_code(),
+            code_mentions: CodeMentions::default(),
+            browse: None,
             file_steps: FileSteps::default(),
             safety: SafetyCopy::new(folder.working_folder().join("unsaved")),
             blocks: lindworm_link::describe::<stage::World>(),
@@ -185,7 +193,11 @@ impl Workspace {
             locked: HashSet::new(),
         };
         workspace.look_at_marks();
-        let saved = |path: &str| workspace.folder.read(path).ok();
+        workspace.look_at_code();
+        let saved = |path: &str| match path {
+            SCENE_FILE => Some(workspace.document.scene().write()),
+            path => workspace.folder.read(path).ok(),
+        };
         match workspace.safety.left_behind(saved) {
             Some(rescue) => workspace.view.dialogs.open(Dialog::Rescue(rescue)),
             // It is in the files already. Once they change, it would look new.
@@ -230,6 +242,7 @@ impl Workspace {
                 )),
             }
         }
+        self.look_at_browse();
         self.run.update(elapsed, input);
         self.keep_run();
         if self.focus == Focus::Game && self.run.phase() != Phase::Running {
@@ -398,6 +411,11 @@ impl Workspace {
 
     pub fn is_saved(&self) -> bool {
         self.file.is_saved(&self.document) && self.code.are_saved()
+    }
+
+    /// What is wrong with the files of these pictures.
+    pub fn damaged_sheets(&self) -> &Damaged {
+        self.file.damaged()
     }
 
     pub fn is_scene_saved(&self) -> bool {
@@ -607,7 +625,10 @@ impl Workspace {
         let part = self.first_selected()?.part(component)?.clone();
         let object =
             SceneObject { id: 1, name: component.to_owned(), parent: None, parts: vec![part] };
-        Some(format!("{COPIED_COMPONENT}{}", Scene { objects: vec![object] }.write()))
+        Some(format!(
+            "{COPIED_COMPONENT}{}",
+            Scene { objects: vec![object], ..Scene::default() }.write()
+        ))
     }
 
     /// Reads what [`Workspace::copy_component`] wrote.
@@ -751,6 +772,18 @@ impl Workspace {
         position: [f32; 2],
         parts: Vec<Part>,
     ) -> u32 {
+        self.add_object_with(name, parent, position, parts, Vec::new())
+    }
+
+    /// Like [`Workspace::add_object`], together with other changes.
+    pub fn add_object_with(
+        &mut self,
+        name: &str,
+        parent: Option<u32>,
+        position: [f32; 2],
+        parts: Vec<Part>,
+        more: Vec<Change>,
+    ) -> u32 {
         let place = Part {
             component: "place".to_owned(),
             fields: vec![("position".to_owned(), stage::vector(position))],
@@ -763,7 +796,8 @@ impl Workspace {
         };
         let id = object.id;
         let end = self.document.scene().objects.len();
-        self.document.apply(&format!("Add {name}"), [Change::Insert(vec![(end, object)])]);
+        let changes = std::iter::once(Change::Insert(vec![(end, object)])).chain(more);
+        self.document.apply(&format!("Add {name}"), changes);
         self.selection = vec![id];
         id
     }

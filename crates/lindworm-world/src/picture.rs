@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::{Blocks, Camera, Color, Form, Sprite};
+use crate::sprite::sheet_of;
+use crate::{Blocks, Camera, Color, Form, Sheet, Sprite};
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
 /// than the world does, so any program can draw it.
@@ -51,14 +52,14 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn new(sprite: &Sprite, is_mirrored: bool) -> Frame {
+    fn new(sprite: &Sprite, sheet: Option<&Sheet>, is_mirrored: bool) -> Frame {
         Frame {
             picture: sprite.picture.0.clone(),
-            columns: sprite.columns,
-            rows: sprite.rows,
+            columns: sheet.map_or(1, |sheet| sheet.columns),
+            rows: sheet.map_or(1, |sheet| sheet.rows),
             number: sprite.frame,
             flip: sprite.flip != is_mirrored,
-            smooth: sprite.smooth,
+            smooth: sheet.is_some_and(|sheet| sheet.smooth),
         }
     }
 }
@@ -92,6 +93,7 @@ impl Picture {
         }
         for (id, sprite) in blocks.sprite.iter() {
             let place = blocks.objects.place(blocks.place, id);
+            let sheet = sheet_of(blocks.sheets, &sprite.picture);
             let item = Item {
                 object: id,
                 center: place.position,
@@ -101,7 +103,7 @@ impl Picture {
                     (sprite.size.y * place.scale.y).abs() * half,
                 ),
                 color: sprite.color,
-                look: Look::Sprite(Frame::new(sprite, place.scale.x < Fx::ZERO)),
+                look: Look::Sprite(Frame::new(sprite, sheet, place.scale.x < Fx::ZERO)),
             };
             items.push((sprite.order, item));
         }

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::actions::{self, ACTIONS, Action};
 use crate::mcp::{self, Home};
 use crate::names::title;
+use crate::pictures::tests::write;
 use crate::project::Folder;
 use crate::run::Phase;
 use crate::view::{self, Around, Themes};
@@ -176,6 +177,7 @@ fn share_the_project_with_an_ai(bench: &mut Bench) {
     });
     assert!(bench.workspace.is_scene_saved());
 
+    share_a_picture_with_an_ai(bench, &ask);
     let played = ask("play", json!({ "run": "you-1", "note": "Faster" })).unwrap();
     assert!(played.contains("Saved as ai-1") && played.contains("The log is the same"), "{played}");
     let seen = ask("look", json!({ "run": "ai-1", "tick": 60, "objects": ["Signpost"] })).unwrap();
@@ -215,6 +217,30 @@ pub fn eager(world: &World) -> Option<Pad> {
     let listed = ask("project", json!({})).unwrap();
     assert!(listed.contains("Bots for `play`: pilots::eager"), "{listed}");
     assert!(listed.contains("ai-2") && !listed.contains("ai-3"), "a series is not saved: {listed}");
+}
+
+/// Cuts a picture into frames, and uses their names in the same step.
+fn share_a_picture_with_an_ai(
+    bench: &mut Bench,
+    ask: &dyn Fn(&str, Value) -> Result<String, String>,
+) {
+    write(&bench.workspace.folder, "lamp.png", 32, 16);
+    let edit = |name: &str| {
+        let glow = json!({ "glow": { "frames": [0, 1], "speed": 2.5 } });
+        let parts = json!({ "place": {}, "sprite": { "picture": "lamp.png" }, "animation": { "frames": name } });
+        json!({ "changes": [
+            { "op": "picture", "picture": "lamp.png", "columns": 2, "animations": glow },
+            { "op": "add", "name": "Lamp", "components": parts }
+        ] })
+    };
+    let problem = ask("edit_scene", edit("glwo")).unwrap_err();
+    assert!(problem.contains("`glwo` is not an animation of lamp.png"), "{problem}");
+    ask("edit_scene", edit("glow")).unwrap();
+    let listed = ask("project", json!({})).unwrap();
+    let about = "lamp.png: 32 x 16 pixels, 2 frames, glow 0-1 (2.5 per second)";
+    assert!(listed.contains(about) && !listed.contains("Problem"), "{listed}");
+    bench.wait_for("the lamp", |workspace| workspace.sheet("lamp.png").columns == 2);
+    assert!(bench.workspace.findings().is_empty() && bench.workspace.run.issues.is_empty());
 }
 
 /// Expects a frozen run whose object only moves to the right.

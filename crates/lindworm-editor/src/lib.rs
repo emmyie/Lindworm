@@ -7,6 +7,7 @@
 mod actions;
 mod app;
 mod browse;
+mod checks;
 mod code;
 mod command;
 mod filing;
@@ -21,6 +22,7 @@ mod run;
 mod runs;
 mod safety;
 mod settings;
+mod sheets;
 mod stage;
 #[cfg(test)]
 mod tests;

@@ -15,7 +15,7 @@ use toolchain::Toolchain;
 
 use super::builder::read_output;
 use super::folder::engine_root;
-use super::{Folder, MAIN_FILE};
+use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, files};
 use crate::pictures::picture_name;
 use crate::{names, programs};
 
@@ -209,9 +209,11 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
         .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
     cargo.args(["build", "--release", "--features", "lindworm/window", "--target", target]);
     cargo.args(["--message-format=json", "--color=never"]);
-    // Makes cargo notice a new picture. See `pictures` in `lindworm-derive`.
+    // Makes cargo notice a new file. See `pictures` in `lindworm-derive`.
     let files = folder.files();
-    let pictures: Vec<&str> = files.iter().filter_map(picture_name).collect();
+    let sheets = |file: &&FileEntry| files::is_inside(&file.path, ANIMATIONS);
+    let sheets = files.iter().filter(sheets).map(|file| file.path.as_str());
+    let pictures: Vec<&str> = files.iter().filter_map(picture_name).chain(sheets).collect();
     cargo.env("LINDWORM_PICTURES", pictures.join("\n"));
     // Integer overflow in game rules is a bug, in exported games too.
     cargo.env("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "true");

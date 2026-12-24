@@ -111,7 +111,7 @@ mod tests {
             |id: u32, parent| SceneObject { id, name: "Box".to_owned(), parent, parts: Vec::new() };
         let objects =
             vec![object(3, Some(2)), object(1, None), object(2, Some(1)), object(4, None)];
-        let scene = Scene { objects };
+        let scene = Scene { objects, ..Scene::default() };
         let file = std::env::temp_dir().join(format!("lindworm-marks-{}", std::process::id()));
         let mut marks = Marks::open(file.clone());
         marks.set(Mark::Hidden, &[1], true);

@@ -733,20 +733,30 @@ impl Ui {
             width = width.max(text + hint + 78.0);
         }
         let separators = entries.iter().filter(|entry| entry.separate).count() as f32;
-        let height = entries.len() as f32 * ROW + separators * 9.0 + 10.0;
-        let chosen = self.menu_area(id, anchor, [width, height], |ui, area| {
-            let mut rows = area.inset(5.0, 5.0);
+        let height = entries.len() as f32 * ROW + separators * 9.0;
+        // A long menu scrolls, and stays where there is more space, so that it does
+        // not cover what it belongs to.
+        let below = self.window_size()[1] - anchor.bottom();
+        let space = (below.max(anchor.top) - 10.0).max(200.0);
+        let size = [width, (height + 10.0).min(space)];
+        let is_new = self.open_drawn;
+        let chosen = self.menu_area(id, anchor, size, |ui, area| {
             let mut chosen = None;
-            for (index, entry) in entries.iter().enumerate() {
-                if entry.separate {
-                    let gap = rows.cut_top(9.0);
-                    ui.fill(gap.middle(gap.width, 1.0), ui.theme.raised_hover);
+            ui.scroll(id.with("entries"), area.inset(0.0, 5.0), |ui, content| {
+                let mut rows = Rect { height, ..content.inset(5.0, 0.0) };
+                for (index, entry) in entries.iter().enumerate() {
+                    if entry.separate {
+                        let gap = rows.cut_top(9.0);
+                        ui.fill(gap.middle(gap.width, 1.0), ui.theme.raised_hover);
+                    }
+                    let row = rows.cut_top(ROW);
+                    // The click that opened the menu does not choose anything.
+                    if ui.entry(row, entry, false) && !entry.disabled && !is_new {
+                        chosen = Some(index);
+                    }
                 }
-                let row = rows.cut_top(ROW);
-                if ui.entry(row, entry, false) && !entry.disabled {
-                    chosen = Some(index);
-                }
-            }
+                height
+            });
             chosen
         })??;
         self.close();
@@ -856,6 +866,29 @@ mod tests {
 
     fn press(key: Key) -> Input {
         Input { keys: vec![key], ..typing("") }
+    }
+
+    #[test]
+    fn every_entry_of_a_long_menu_can_be_reached() {
+        let mut bench = Bench::new();
+        let entries: Vec<Entry> =
+            (0..40).map(|number| Entry { text: number.to_string(), ..Entry::default() }).collect();
+        let id = Id::new("menu");
+        // In the middle, so that the menu has to cover it.
+        let anchor = Rect::new(20.0, 140.0, 100.0, 24.0);
+        let opened = bench.frame(click(anchor), |ui| {
+            ui.open(id);
+            ui.menu(id, anchor, &entries)
+        });
+        assert_eq!(opened, None, "the same click does not choose anything");
+        let mouse = [40.0, 280.0];
+        for _ in 0..2 {
+            let input = Input { mouse, scrolled: -50.0, ..Input::default() };
+            assert_eq!(bench.frame(input, |ui| ui.menu(id, anchor, &entries)), None);
+        }
+        let input = Input { mouse, clicked: true, ..Input::default() };
+        assert_eq!(bench.frame(input, |ui| ui.menu(id, anchor, &entries)), Some(39));
+        assert!(!bench.0.is_open(id));
     }
 
     #[test]

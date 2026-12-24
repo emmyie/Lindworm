@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use lindworm_app::{Controls, CursorIcon, Layer, Screen};
-use lindworm_draw::{Atlas, Canvas, Color, Shape};
+use lindworm_draw::{Atlas, Canvas, Color, Shape, Spot};
 
 use crate::fonts::Fonts;
 use crate::{Icon, Input, Line, Rect, Style, TextEdit, Theme};
@@ -77,6 +77,8 @@ pub struct Ui {
     top_areas: Vec<Rect>,
     covered: Vec<Rect>,
 
+    /// Whether something was typed in when this frame began.
+    was_typing: bool,
     pub(crate) typing: Option<Typing>,
     /// A field that lost the user's attention before it could tell its text.
     pub(crate) finished: Option<Typing>,
@@ -116,6 +118,7 @@ impl Ui {
             clip: Rect::default(),
             top_areas: Vec::new(),
             covered: Vec::new(),
+            was_typing: false,
             typing: None,
             finished: None,
             goes_on: false,
@@ -145,6 +148,7 @@ impl Ui {
         self.seconds = elapsed.as_secs_f32().min(0.1);
         self.cursor = CursorIcon::Default;
         self.since_click += self.seconds;
+        self.was_typing = self.is_typing();
         if self.input.clicked {
             let [x, y] = [0, 1].map(|axis| self.input.mouse[axis] - self.last_click[axis]);
             self.input.double_clicked =
@@ -226,6 +230,12 @@ impl Ui {
     /// Whether letters go to a text field, and are not shortcuts.
     pub fn is_typing(&self) -> bool {
         self.typing.is_some()
+    }
+
+    /// Whether the keys of this frame belong to a text field, even if one of them
+    /// ended the typing.
+    pub fn was_typing(&self) -> bool {
+        self.was_typing || self.is_typing()
     }
 
     /// Ends typing as if Enter was pressed. Call it before drawing the fields.
@@ -466,6 +476,13 @@ impl Ui {
             .map(|value| ((value * self.scale - pixels / 2.0).round() + pixels / 2.0) / self.scale);
         let half = [pixels / 2.0 / self.scale; 2];
         self.push(Shape::letter(self.to_canvas(center), half, spot, color));
+    }
+
+    /// Draws a picture from the atlas of the program.
+    pub fn picture(&mut self, rect: Rect, spot: Spot, smooth: bool) {
+        let half = [rect.width / 2.0, rect.height / 2.0];
+        let white = Color::hex(0xff_ff_ff);
+        self.push(Shape::picture(self.to_canvas(rect.center()), half, spot, smooth, white));
     }
 
     /// Canvases have their origin in the middle, and `y` goes up.

@@ -4,14 +4,18 @@
 //! so that undo takes back the last thing, whatever it was.
 
 use std::collections::HashMap;
+use std::fs;
 
 use lindworm_document::Change;
 use lindworm_world::Part;
 
+use crate::checks::uses_of_pictures;
+use crate::code::mentions::Named;
 use crate::code::uses;
 use crate::names::{self, ComponentNames};
+use crate::pictures::{self, is_picture};
 use crate::project::files::{self, Kept};
-use crate::project::{FileChange, Listing, MAIN_FILE, OwnCode, SCENE_FILE};
+use crate::project::{ANIMATIONS, FileChange, Listing, MAIN_FILE, OwnCode, SCENE_FILE};
 use crate::workspace::Workspace;
 
 const COMPONENT: &str = include_str!("../template/component.rs");
@@ -40,6 +44,8 @@ pub struct Deletion {
     pub objects: Vec<String>,
     /// Other code files that use it, and in how many lines.
     pub uses: Vec<(String, usize)>,
+    /// The objects that show one of the deleted pictures.
+    pub without_picture: Vec<String>,
     /// Whether it is small enough to come back with undo.
     pub can_undo: bool,
 }
@@ -47,6 +53,28 @@ pub struct Deletion {
 /// Whether a game does not work without this file or folder.
 pub fn is_needed(path: &str) -> bool {
     [MAIN_FILE, "src", "scenes", SCENE_FILE, "Cargo.toml"].contains(&path)
+}
+
+/// Whether the editor writes this file or folder together with the scene.
+pub fn is_of_editor(path: &str) -> bool {
+    path == ANIMATIONS || files::is_inside(path, ANIMATIONS)
+}
+
+/// Whether a file or folder is only found under its name.
+pub fn has_fixed_name(path: &str) -> bool {
+    is_needed(path) || is_of_editor(path) || path == pictures::FOLDER
+}
+
+/// Why a file or folder cannot be renamed, moved or deleted here.
+pub fn keep_as_it_is(path: &str) -> String {
+    let name = files::name(path);
+    match path.strip_prefix(ANIMATIONS).and_then(|path| path.strip_prefix('/')) {
+        Some(sheet) => {
+            let picture = sheet.trim_end_matches(".frames");
+            format!("{name} belongs to {picture}. Change or rename that picture instead.")
+        }
+        None => format!("The game needs {name} to be as it is."),
+    }
 }
 
 /// The path relative to `src`, if it is in there.
@@ -122,7 +150,7 @@ impl Workspace {
     }
 
     /// Changes files and the scene in one step.
-    fn change_files(
+    pub fn change_files(
         &mut self,
         name: &str,
         changes: Vec<FileChange>,
@@ -149,6 +177,14 @@ impl Workspace {
         self.own_code = self.folder.own_code();
         self.code.refresh();
         self.code.close_deleted();
+        self.look_at_code();
+    }
+
+    /// Finds out which pictures and animations the code names.
+    pub fn look_at_code(&mut self) {
+        let texts: Vec<(String, String)> =
+            self.code_files.iter().map(|file| (file.clone(), self.code_text(file))).collect();
+        self.code_mentions.refresh(texts.into_iter());
     }
 
     // Making
@@ -228,15 +264,13 @@ impl Workspace {
     /// Copies a file next to itself. The copy of a component is a component of
     /// its own. Returns the path of the copy.
     pub fn duplicate_file(&mut self, path: &str) -> Result<String, String> {
-        if is_needed(path) {
+        if is_needed(path) || is_of_editor(path) {
             return Err(format!("{} can only exist once.", files::name(path)));
         }
         self.code.save_all()?;
-        let content = self.folder.read(path);
-        let content =
-            content.map_err(|_| "Only files with text can be duplicated here.".to_owned())?;
         let folder = files::parent(path);
         if let Some(own) = self.module_of(path).cloned() {
+            let content = self.folder.read(path).map_err(|error| format!("{path}: {error}"))?;
             let old = ComponentNames::of_existing(&own.module)?;
             let new = self.free_module(&own.module)?;
             let code = uses::rename(&content, &old, &new).unwrap_or(content);
@@ -246,14 +280,17 @@ impl Workspace {
             self.selection = selection;
             return made.map(|file| format!("src/{file}"));
         }
-        let name = files::name(path);
-        let (stem, extension) = name.split_once('.').unwrap_or((name, ""));
-        let dot = if extension.is_empty() { "" } else { "." };
-        let copies = (2..).map(|number| format!("{stem}_{number}{dot}{extension}"));
-        let mut paths = copies.map(|name| files::join(folder, &name));
-        let copy = paths.find(|path| !self.folder.path(path).exists()).ok_or("no free name")?;
-        let change = FileChange::Write { path: copy.clone(), before: None, after: content };
-        self.change_files(&format!("Duplicate {name}"), vec![change], Vec::new())?;
+        let content = fs::read(self.folder.path(path));
+        let content = content.map_err(|error| format!("{path}: {error}"))?;
+        let copy = self.free_path(path, &[]);
+        let copied = self.moving_pictures(path, &copy);
+        let scene = copied.iter().filter_map(|(picture, copy)| {
+            let sheet = self.document.scene().sheet(picture).cloned();
+            Some(Change::SetSheet { picture: copy.clone(), sheet: Some(sheet?) })
+        });
+        let scene = scene.collect();
+        let change = FileChange::Add { path: copy.clone(), content };
+        self.change_files(&format!("Duplicate {}", files::name(path)), vec![change], scene)?;
         Ok(copy)
     }
 
@@ -275,15 +312,22 @@ impl Workspace {
     /// Renames a file or folder. A component is renamed everywhere: in the code,
     /// and in the objects that have it. Returns the new path.
     pub fn rename_file(&mut self, path: &str, typed: &str) -> Result<String, String> {
-        if is_needed(path) {
-            return Err(format!("The game needs {} to have this name.", files::name(path)));
+        if has_fixed_name(path) {
+            return Err(keep_as_it_is(path));
         }
         let folder = files::parent(path).to_owned();
         let Some(own) = self.module_of(path).filter(|own| !own.file.ends_with("mod.rs")).cloned()
         else {
             let name = checked_name(typed)?;
+            let is_file = !self.folder.path(path).is_dir();
             let is_code = path.ends_with(".rs") && !name.ends_with(".rs");
-            let name = if is_code { format!("{name}.rs") } else { name.to_owned() };
+            let name = if is_code {
+                format!("{name}.rs")
+            } else if is_file && is_picture(path) && !is_picture(name) {
+                format!("{name}.png")
+            } else {
+                name.to_owned()
+            };
             return self.move_to(path, files::join(&folder, &name), "Rename");
         };
         self.code.save_all()?;
@@ -343,12 +387,22 @@ impl Workspace {
         if files::parent(path) == folder || path == folder || files::is_inside(folder, path) {
             return Ok(path.to_owned());
         }
-        if is_needed(path) {
-            return Err(format!("The game needs {name} to be where it is."));
+        if has_fixed_name(path) {
+            return Err(keep_as_it_is(path));
+        }
+        if is_of_editor(folder) {
+            return Err(format!("The editor keeps {ANIMATIONS} for itself."));
         }
         let goes_to_source = folder == "src" || files::is_inside(folder, "src");
         if in_source(path).is_some() && !goes_to_source {
             return Err("Code has to stay in src, or it is not built.".to_owned());
+        }
+        let has_pictures = !self.moving_pictures(path, path).is_empty();
+        if has_pictures && folder != pictures::FOLDER && !files::is_inside(folder, pictures::FOLDER)
+        {
+            return Err(
+                "Pictures have to stay in pictures, or the game does not find them.".to_owned()
+            );
         }
         self.move_to(path, files::join(folder, name), "Move")
     }
@@ -374,7 +428,11 @@ impl Workspace {
             let path = MAIN_FILE.to_owned();
             changes.push(FileChange::Write { path, before: Some(before), after });
         }
-        self.change_files(&format!("{verb} {}", files::name(path)), changes, Vec::new())?;
+        let renamed = self.moving_pictures(path, &to);
+        self.view.picture.follow(&renamed);
+        let scene = self.renaming_pictures(&renamed);
+        changes.extend(self.renaming_in_code(Named::Picture, &renamed)?);
+        self.change_files(&format!("{verb} {}", files::name(path)), changes, scene)?;
         Ok(to)
     }
 
@@ -382,10 +440,12 @@ impl Workspace {
 
     /// Finds out what deleting would do. Returns nothing if the game needs it.
     pub fn deletion(&self, path: &str) -> Option<Deletion> {
-        if is_needed(path) {
+        if is_needed(path) || is_of_editor(path) {
             return None;
         }
         let own_code = self.code_in(path);
+        let pictures = self.moving_pictures(path, path);
+        let is_gone = |name: &str| pictures.iter().any(|(picture, _)| picture == name);
         let components: Vec<String> =
             own_code.iter().flat_map(|own| own.components.clone()).collect();
         let has_one =
@@ -398,9 +458,20 @@ impl Workspace {
                 continue;
             }
             let code = self.code_text(file);
-            let lines = own_code.iter().map(|own| uses::count(&code, &own.module)).sum();
+            let lines: usize = own_code.iter().map(|own| uses::count(&code, &own.module)).sum();
+            let named = self.code_mentions.iter().filter(|(place, mention)| {
+                place == file && mention.what == Named::Picture && is_gone(&mention.name)
+            });
+            let lines = lines + named.count();
             if lines > 0 {
                 uses_of_it.push((file.clone(), lines));
+            }
+        }
+        let mut without_picture: Vec<String> = Vec::new();
+        for found in uses_of_pictures(self.document.scene(), self.components()) {
+            let name = &found.object.name;
+            if is_gone(found.picture) && without_picture.last() != Some(name) {
+                without_picture.push(name.clone());
             }
         }
         let is_folder = self.folder.path(path).is_dir();
@@ -412,6 +483,7 @@ impl Workspace {
             components,
             objects,
             uses: uses_of_it,
+            without_picture,
             can_undo: matches!(Kept::read(&self.folder, path), Ok(Some(_))),
         })
     }
@@ -428,8 +500,8 @@ impl Workspace {
     /// Puts a file or folder into the trash. Its components are taken out of the
     /// list and off all objects.
     pub fn delete_file(&mut self, path: &str) -> Result<(), String> {
-        if is_needed(path) {
-            return Err(format!("The game needs {}.", files::name(path)));
+        if is_needed(path) || is_of_editor(path) {
+            return Err(keep_as_it_is(path));
         }
         self.code.save_all()?;
         let kept = Kept::read(&self.folder, path)?;
@@ -461,7 +533,11 @@ impl Workspace {
             changes.push(FileChange::Write { path, before: Some(before), after });
         }
         let components: Vec<&String> = own_code.iter().flat_map(|own| &own.components).collect();
-        let scene = self.removing_everywhere(&components);
+        let mut scene = self.removing_everywhere(&components);
+        if let Some(FileChange::Remove { path, .. }) = changes.first() {
+            let pictures = self.moving_pictures(path, path).into_iter();
+            scene.extend(pictures.map(|(picture, _)| Change::SetSheet { picture, sheet: None }));
+        }
         self.change_files(name, changes, scene)
     }
 
@@ -490,7 +566,7 @@ fn checked_name(typed: &str) -> Result<&str, String> {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
-    use std::{env, fs, process};
+    use std::{env, process};
 
     use super::*;
     use crate::actions::Request;
@@ -606,6 +682,36 @@ mod tests {
             assert!(bench.workspace.rename_file(path, name).is_err(), "{path} to {name}");
         }
         assert_eq!(bench.state(), before);
+    }
+
+    /// The engine did not always have sprites.
+    #[test]
+    fn a_component_that_the_engine_has_as_well_can_be_renamed() {
+        let mut bench = Bench::new("old-names");
+        // As an older editor would have made it.
+        for (path, old, new) in [
+            (MAIN_FILE, "mod weight;", "mod sprite;"),
+            (MAIN_FILE, "weight: weight::Weight,", "sprite: sprite::Sprite,"),
+            ("scenes/main.scene", "  weight\n", "  sprite\n"),
+            ("src/weight.rs", "struct Weight", "struct Sprite"),
+            ("src/sway.rs", "world.weight", "world.sprite"),
+        ] {
+            let text = bench.workspace.folder.read(path).unwrap();
+            assert!(text.contains(old), "{path}: {text}");
+            bench.workspace.folder.write(path, &text.replace(old, new)).unwrap();
+        }
+        fs::rename(bench.root.join("src/weight.rs"), bench.root.join("src/sprite.rs")).unwrap();
+        bench.workspace = Workspace::open_with(&bench.root, Builder::idle).unwrap();
+        let findings = bench.workspace.findings();
+        assert_eq!(findings[0].text, "The engine has a component called Sprite as well");
+        bench.workspace.repair(&findings[0].repair.as_ref().unwrap().1);
+        assert_eq!(bench.workspace.view.files.renaming.as_deref(), Some("src/sprite.rs"));
+
+        bench.workspace.rename_file("src/sprite.rs", "Portrait").unwrap();
+        assert!(bench.workspace.findings().is_empty());
+        let object = &bench.workspace.document.scene().objects[0];
+        assert_eq!(object.part("portrait").unwrap().field("speed"), Some("7"));
+        assert!(bench.workspace.folder.read("src/sway.rs").unwrap().contains("world.portrait"));
     }
 
     #[test]

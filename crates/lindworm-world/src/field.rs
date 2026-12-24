@@ -30,6 +30,8 @@ pub enum Kind {
     Text,
     /// The name of a file in the folder `pictures`.
     Picture,
+    /// The name of an animation that the picture of the object has.
+    Frames,
     /// Another object, or none.
     Object,
     /// One of these.
@@ -70,6 +72,7 @@ pub fn write_field<T: FieldValue>(
         Kind::Color => "a color such as `ffdf9a`",
         Kind::Text => "a text",
         Kind::Picture => "the name of a picture",
+        Kind::Frames => "the name of an animation",
         Kind::Object => "an object in this scene",
         Kind::Choice(_) => "one of its choices",
         Kind::Hidden => "nothing",

@@ -3,9 +3,10 @@ use std::collections::HashMap;
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
+use lindworm_world::is_clip_name;
 
 use super::tree::object_icon;
-use super::{HEADER, component_icon, focus_on_click, picker};
+use super::{HEADER, component_icon, focus_on_click, picker, picture, show_picture};
 use crate::actions::{self, Action, ActionInfo};
 use crate::findings::{Repair, hangs_on_itself};
 use crate::names::title;
@@ -38,6 +39,9 @@ pub struct InspectorState {
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
+    if picture::show(workspace, ui, area) {
+        return;
+    }
     ui.fill(area, ui.theme.panel);
     focus_on_click(workspace, ui, area, Focus::Panels);
     let has_run = workspace.screen == Screen::Play && workspace.run.phase() != Phase::Stopped;
@@ -458,6 +462,9 @@ fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static s
     if component != "place" && workspace.is_block(component) && !has("place") {
         return Some((Remedy::Add("place"), "It is nowhere without a Place."));
     }
+    if component == "animation" && !has("sprite") {
+        return Some((Remedy::Add("sprite"), "It moves the frames of a Sprite."));
+    }
     if component == "hinge" && !has("body") {
         return Some((Remedy::Add("body"), "It only holds things that have a Body."));
     }
@@ -587,6 +594,9 @@ fn show_field(
     let id = field_id(workspace.selection[0], component, &field.name);
     let text = value.as_deref().unwrap_or("");
     let step = step(ui, field);
+    if (component, field.name.as_str()) == ("sprite", "frame") {
+        return show_frame(workspace, ui, id, row, text, field);
+    }
     let edit = match &field.kind {
         FieldKind::Number | FieldKind::Whole | FieldKind::Angle => {
             show_number(ui, id, row, text, field, None).map(Edit::Number)
@@ -601,7 +611,13 @@ fn show_field(
             ui.color_field(id, row, color).map(|new| Edit::Color(write_color(new, color)))
         }
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
-        FieldKind::Picture => show_picture(workspace, ui, id, row, text).map(Edit::Text),
+        FieldKind::Picture => {
+            if let Some(new) = choose_picture(workspace, ui, id, row, text) {
+                workspace.choose_picture(component, &field.name, &new);
+            }
+            None
+        }
+        FieldKind::Frames => show_frames(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Object => show_link(workspace, ui, id, row, component, text).map(Edit::Text),
         FieldKind::Text | FieldKind::Hidden => {
             let hint = if value.is_none() { MIXED } else { "" };
@@ -752,8 +768,81 @@ fn show_choice(ui: &mut Ui, id: Id, row: Rect, text: &str, names: &[String]) -> 
     ui.menu(id, row, &entries).map(|chosen| names[chosen].clone())
 }
 
+/// The number of a frame, which only goes as far as the picture.
+fn show_frame(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    text: &str,
+    field: &FieldInfo,
+) {
+    let sprite = workspace.first_selected().and_then(|object| object.part("sprite"));
+    let picture = sprite.and_then(|sprite| sprite.field("picture")).unwrap_or_default();
+    let count = workspace.sheet(picture).count();
+    let range = (count > 1).then(|| [0.0, (count - 1) as f32]);
+    let field = FieldInfo { range, ..field.clone() };
+    if let Some(edit) = show_number(ui, id, row, text, &field, None) {
+        change(workspace, "sprite", &field, &Edit::Number(edit), step(ui, &field));
+    }
+}
+
+/// A field for one of the animations of the picture. `text` is nothing if the
+/// selected objects differ.
+fn show_frames(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    text: Option<&str>,
+) -> Option<String> {
+    const ALL: &str = "All frames";
+    let sprite = workspace.first_selected().and_then(|object| object.part("sprite"));
+    let picture = sprite.and_then(|sprite| sprite.field("picture")).unwrap_or_default().to_owned();
+    let sheet = workspace.sheet(&picture);
+    let mut names = vec![String::new()];
+    names.extend(sheet.clips.iter().map(|clip| clip.name.clone()));
+    let entry = |name: &String| Entry {
+        icon: (Some(name.as_str()) == text).then_some(Icon::Check),
+        text: if name.is_empty() { ALL.to_owned() } else { name.clone() },
+        ..Entry::default()
+    };
+    let mut entries: Vec<Entry> = names.iter().map(entry).collect();
+    if workspace.pictures.exists(&picture) {
+        entries.push(Entry {
+            icon: Some(Icon::Image),
+            text: "Edit the animations".to_owned(),
+            separate: true,
+            ..Entry::default()
+        });
+    }
+    let shown = match text {
+        None => MIXED.to_owned(),
+        Some("") => ALL.to_owned(),
+        Some(text) if !is_clip_name(text) => format!("Frames {}", text.replace('-', " to ")),
+        Some(text) => text.to_owned(),
+    };
+    drop_down(ui, id, row, &shown, None);
+    if let Some(name) =
+        text.filter(|name| is_clip_name(name) && !names.iter().any(|known| known == name))
+    {
+        ui.push(
+            ui.shape(row, Color::hex(0).opacity(0.0))
+                .rounded(ui.theme.corner)
+                .bordered(1.0, ui.theme.warning),
+        );
+        ui.tip(row, &format!("{picture} has no animation called {name}"));
+    }
+    let chosen = ui.menu(id, row, &entries)?;
+    if chosen < names.len() {
+        return Some(names[chosen].clone());
+    }
+    show_picture(workspace, &picture);
+    None
+}
+
 /// A field for the name of a picture.
-fn show_picture(
+fn choose_picture(
     workspace: &mut Workspace,
     ui: &mut Ui,
     id: Id,
@@ -767,26 +856,37 @@ fn show_picture(
         ..Entry::default()
     };
     let mut entries: Vec<Entry> = names.iter().map(entry).collect();
-    entries.push(Entry {
-        icon: Some(Icon::Folder),
-        text: "Open the folder".to_owned(),
-        separate: !names.is_empty(),
+    let is_there = names.iter().any(|name| name == text);
+    let more = [
+        (Icon::Image, "Edit its frames", !is_there),
+        (Icon::Plus, "Add pictures", false),
+        (Icon::Folder, "Open the folder", false),
+    ];
+    entries.extend(more.iter().enumerate().map(|(place, (icon, text, disabled))| Entry {
+        icon: Some(*icon),
+        text: (*text).to_owned(),
+        disabled: *disabled,
+        separate: place == 0 && !names.is_empty(),
         ..Entry::default()
-    });
+    }));
     let shown = if text.is_empty() { "None" } else { text };
     drop_down(ui, id, row, shown, Some(Icon::Image));
     if let Some(problem) = workspace.pictures.problem(text) {
         ui.tip(row, problem);
     }
     let chosen = ui.menu(id, row, &entries)?;
-    if chosen < names.len() {
-        return Some(names[chosen].clone());
+    match chosen.checked_sub(names.len()) {
+        None => return Some(names[chosen].clone()),
+        Some(0) => show_picture(workspace, text),
+        Some(1) => workspace.browse_for_pictures(),
+        Some(_) => {
+            let folder = workspace.folder.path(pictures::FOLDER);
+            if let Err(error) = std::fs::create_dir_all(&folder) {
+                workspace.complain(format!("{}: {error}", folder.display()));
+            }
+            actions::open_elsewhere(workspace, &folder);
+        }
     }
-    let folder = workspace.folder.path(pictures::FOLDER);
-    if let Err(error) = std::fs::create_dir_all(&folder) {
-        workspace.complain(format!("{}: {error}", folder.display()));
-    }
-    actions::open_elsewhere(workspace, &folder);
     None
 }
 

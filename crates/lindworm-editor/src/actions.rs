@@ -8,7 +8,7 @@ use lindworm_ui::{Icon, Input, TextEdit, Ui};
 use lindworm_world::Part;
 
 use crate::code::CodeFile;
-use crate::filing::is_needed;
+use crate::filing::{has_fixed_name, keep_as_it_is};
 use crate::marks::Mark;
 use crate::names::title;
 use crate::project::files::name;
@@ -26,6 +26,7 @@ pub enum Action {
     OpenProject,
     Export,
     ShowFolder,
+    AddPictures,
     CloseProject,
     Quit,
     Undo,
@@ -147,6 +148,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::OpenProject, "Open project", Some(Icon::FolderOpen), Menu::Project, Command('o')),
         info(Action::Save, "Save", Some(Icon::Save), Menu::Project, Command('s')),
         info(Action::Export, "Export", Some(Icon::Export), Menu::Project, Command('e')),
+        info(Action::AddPictures, "Add pictures", Some(Icon::Image), Menu::Project, NO_KEY),
         info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
         info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
         info(Action::Quit, "Quit", Some(Icon::Power), Menu::Project, Command('q')),
@@ -445,6 +447,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::NewTheme => return Some(Request::NewTheme),
         Action::Save => _ = workspace.save(),
         Action::Export => workspace.view.dialogs.open(Dialog::Export),
+        Action::AddPictures => workspace.browse_for_pictures(),
         Action::ShowFolder => {
             let folder = workspace.folder.root().to_owned();
             open_elsewhere(workspace, &folder);
@@ -524,7 +527,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             Subject::Component(component) => workspace.remove_component(&component),
             Subject::File(path) => match workspace.deletion(&path) {
                 Some(deletion) => workspace.view.dialogs.open(Dialog::Deleting(deletion)),
-                None => workspace.complain(format!("The game needs {}.", name(&path))),
+                None => workspace.complain(keep_as_it_is(&path)),
             },
         },
         Action::SelectAll => {
@@ -540,8 +543,8 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             workspace.tool = Tool::Select;
         }
         Action::Rename => match workspace.subject() {
-            Subject::File(path) if is_needed(&path) => {
-                workspace.complain(format!("The game needs {} to have this name.", name(&path)));
+            Subject::File(path) if has_fixed_name(&path) => {
+                workspace.complain(keep_as_it_is(&path));
             }
             Subject::File(path) => workspace.view.files.renaming = Some(path),
             _ => workspace.view.start_renaming(workspace.selection[0]),

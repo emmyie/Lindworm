@@ -1,4 +1,5 @@
 use alloc::borrow::ToOwned;
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -6,10 +7,10 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, Game, Table, Tick, Vec2};
 
 use crate::picture::view;
-use crate::sprite::animate;
+use crate::sprite::{Animated, animate, begin_animations, sheet_of};
 use crate::{
-    Animation, AnyTable, Button, Camera, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene,
-    Shape, Sprite, Text,
+    AnyTable, Button, Camera, Frames, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene,
+    Shape, Sheet, Sprite, Text,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -23,6 +24,7 @@ pub struct Blocks<'a> {
     pub place: &'a Table<Place>,
     pub shape: &'a Table<Shape>,
     pub sprite: &'a Table<Sprite>,
+    pub sheets: &'a [Sheet],
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub keys: &'a Keys,
@@ -43,7 +45,7 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     fn moving(&mut self) -> Moving<'_>;
 
-    fn animated(&mut self) -> (&mut Table<Sprite>, &mut Table<Animation>);
+    fn animated(&mut self) -> Animated<'_>;
 
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
@@ -86,6 +88,10 @@ pub struct Beginning {
 impl Beginning {
     pub fn new(scene: &Scene) -> Beginning {
         Beginning { scene: Arc::new(scene.clone()), is_wanted: false }
+    }
+
+    pub fn sheets(&self) -> &[Sheet] {
+        &self.scene.sheets
     }
 
     pub fn ask(&mut self) {
@@ -151,7 +157,33 @@ pub fn load(world: &mut impl Project, scene: &Scene) -> Vec<Issue> {
             }
         }
     }
+    issues.extend(unknown_animations(world, scene));
+    // The world may not know its own scene yet.
+    begin_animations(world.animated(), &scene.sheets);
     issues
+}
+
+/// Animations of the scene with a name that their picture does not have.
+fn unknown_animations(world: &mut impl Project, scene: &Scene) -> Vec<Issue> {
+    let Animated { sprites, animations, .. } = world.animated();
+    let mut unknown = Vec::new();
+    for (id, animation) in animations.iter() {
+        let (Frames::Named(name), Some(sprite)) = (&animation.frames, sprites.get(id)) else {
+            continue;
+        };
+        let sheet = sheet_of(&scene.sheets, &sprite.picture);
+        if sheet.and_then(|sheet| sheet.clip(name)).is_none() {
+            let picture = &sprite.picture.0;
+            unknown.push((id, format!("`{name}` is not an animation of {picture}")));
+        }
+    }
+    let objects = world.blocks().objects;
+    let issue = |(id, problem)| {
+        let object = objects.get(id)?.scene_id?;
+        let (component, field) = ("animation".to_owned(), "frames".to_owned());
+        Some(Issue { object, component, field, problem })
+    };
+    unknown.into_iter().filter_map(issue).collect()
 }
 
 pub fn begin_tick(keys: &mut Keys, log: &mut Log, tick: &Tick<Pad>) {
@@ -178,8 +210,7 @@ pub fn end_system(world: &mut impl Project) {
 /// Goes on with all animations, and catches values that were set for objects that
 /// were already gone.
 pub fn end_tick(world: &mut impl Project) {
-    let (sprites, animations) = world.animated();
-    animate(sprites, animations);
+    animate(world.animated());
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
 }
@@ -393,6 +424,7 @@ macro_rules! __world {
                     place: &self.place,
                     shape: &self.shape,
                     sprite: &self.sprite,
+                    sheets: self.__beginning.sheets(),
                     text: &self.text,
                     camera: &self.camera,
                     keys: &self.keys,
@@ -411,10 +443,12 @@ macro_rules! __world {
                 }
             }
 
-            fn animated(
-                &mut self,
-            ) -> (&mut $crate::Table<$crate::Sprite>, &mut $crate::Table<$crate::Animation>) {
-                (&mut self.sprite, &mut self.animation)
+            fn animated(&mut self) -> $crate::__private::Animated<'_> {
+                $crate::__private::Animated {
+                    sprites: &mut self.sprite,
+                    animations: &mut self.animation,
+                    sheets: self.__beginning.sheets(),
+                }
             }
 
             fn tables(

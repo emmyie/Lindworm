@@ -1,9 +1,10 @@
 use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
-use super::{HEADER, find, focus_on_click, has_controls, runs, timeline};
+use super::{HEADER, find, focus_on_click, has_controls, runs, show_picture, timeline};
 use crate::actions::{Action, COMMAND, keys};
 use crate::findings::{Finding, Goal, Repair};
+use crate::pictures::is_picture;
 use crate::run::Phase;
 use crate::stage::decimal;
 use crate::workspace::{Focus, Screen, Tool, Workspace};
@@ -140,6 +141,7 @@ fn show_finding(
                 workspace.watch_selection();
                 workspace.screen = Screen::Scene;
             }
+            Goal::Picture(picture) => show_picture(workspace, picture),
         }
     }
 
@@ -279,6 +281,12 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
         }
         (_, Focus::Files) => {
             let rename = keys(Action::Rename);
+            let marked = workspace.view.files.marked.as_deref().unwrap_or_default();
+            if is_picture(marked) {
+                return format!(
+                    "Drag it into the scene. {rename} renames it everywhere, a double click opens it."
+                );
+            }
             return format!("Enter opens it, {rename} renames it. Drag files into folders.");
         }
         (_, Focus::Component) => {

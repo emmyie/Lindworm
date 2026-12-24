@@ -13,6 +13,8 @@ const IGNORED: &str = include_str!("../../template/gitignore");
 
 /// Every game has one scene so far.
 pub const SCENE_FILE: &str = "scenes/main.scene";
+/// The folder with a file for each picture that has frames.
+pub const ANIMATIONS: &str = "animations";
 /// The list of everything that a game is made of.
 pub const MAIN_FILE: &str = "src/main.rs";
 
@@ -100,6 +102,11 @@ impl Folder {
 
     pub fn scene(&self) -> PathBuf {
         self.root.join(SCENE_FILE)
+    }
+
+    /// Where it is written how pictures are cut into frames.
+    pub fn animations(&self) -> PathBuf {
+        self.root.join(ANIMATIONS)
     }
 
     /// What the editor makes for itself. It can be deleted at any time.

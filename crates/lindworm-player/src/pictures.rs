@@ -7,8 +7,10 @@ use lindworm_link::{Drawn, FrameInfo};
 /// Red, green, blue and opacity.
 const DEPTH: u32 = 4;
 const FIRST_SIZE: u32 = 512;
-/// Every graphics card that can run WebGL 2 can hold this much.
+/// Nearly every graphics card can hold this much.
 const LARGEST_SIZE: u32 = 4096;
+/// What is wrong with a picture that [`Pictures::is_left_out`].
+pub const TOO_MANY: &str = "all pictures together are too large";
 /// Marks a picture that is missing or broken.
 const MISSING: Color = Color::hex(0xFF_4F_D8);
 
@@ -16,6 +18,8 @@ const MISSING: Color = Color::hex(0xFF_4F_D8);
 pub struct Pictures {
     atlas: Atlas,
     loaded: BTreeMap<String, Loaded>,
+    /// Whether another arrangement can show more than this one.
+    must_arrange: bool,
 }
 
 struct Loaded {
@@ -34,39 +38,46 @@ struct Image {
 
 impl Default for Pictures {
     fn default() -> Pictures {
-        Pictures { atlas: Atlas::new(FIRST_SIZE, DEPTH), loaded: BTreeMap::new() }
+        let atlas = Atlas::new(FIRST_SIZE, DEPTH);
+        Pictures { atlas, loaded: BTreeMap::new(), must_arrange: false }
     }
 }
 
 impl Pictures {
-    /// Adds a PNG file, or replaces the one of that name.
+    /// Adds a PNG file, or replaces the one of that name. Call
+    /// [`arrange`](Self::arrange) after all of them.
     ///
     /// # Errors
     ///
-    /// If it is no PNG file, or if there is no space left for it. A picture that
-    /// had the name before is then still shown.
+    /// If it is no PNG file, or if it is too large. A picture that had the name
+    /// before is then still shown.
     pub fn add(&mut self, name: &str, file: &[u8]) -> Result<(), String> {
         let image = Image::read(file)?;
-        if image.width >= LARGEST_SIZE || image.height >= LARGEST_SIZE {
-            let Image { width, height, .. } = image;
-            return Err(format!(
-                "it has {width} x {height} pixels, and only {} x {0} fit",
-                LARGEST_SIZE - 1
-            ));
-        }
         let old = self.loaded.insert(name.to_owned(), Loaded { image, spot: None });
         // The atlas cannot give space back, so a replaced picture starts it over.
-        if old.is_some() || !self.place(name) {
-            self.place_all();
-        }
-        match self.loaded[name].spot {
-            Some(_) => Ok(()),
-            None => Err("all pictures together are too large".to_owned()),
-        }
+        self.must_arrange |= old.is_some() || !self.place(name);
+        Ok(())
     }
 
     pub fn remove(&mut self, name: &str) {
         self.loaded.remove(name);
+        self.must_arrange |= self.has_left_out();
+    }
+
+    /// Finds a place for all pictures, if some have none.
+    pub fn arrange(&mut self) {
+        if std::mem::take(&mut self.must_arrange) {
+            self.place_all();
+        }
+    }
+
+    fn has_left_out(&self) -> bool {
+        self.loaded.values().any(|loaded| loaded.spot.is_none())
+    }
+
+    /// Whether there was no space left for a picture.
+    pub fn is_left_out(&self, name: &str) -> bool {
+        self.loaded.get(name).is_some_and(|loaded| loaded.spot.is_none())
     }
 
     /// Width and height in pixels.
@@ -101,10 +112,15 @@ impl Pictures {
         }
     }
 
+    /// Where a frame is in the atlas. Nothing if there is nothing to show.
+    pub fn spot(&self, frame: &FrameInfo) -> Option<Spot> {
+        let spot = self.loaded.get(&frame.picture)?.spot?;
+        part(spot, frame)
+    }
+
     /// The shape that shows a sprite.
     pub(crate) fn shape(&self, item: &Drawn, frame: &FrameInfo) -> Shape {
-        let spot = self.loaded.get(&frame.picture).and_then(|loaded| loaded.spot);
-        let Some(spot) = spot.and_then(|spot| part(spot, frame)) else {
+        let Some(spot) = self.spot(frame) else {
             let width = item.half[0].min(item.half[1]) * 0.15;
             return Shape::rect(item.center, item.half, MISSING.opacity(0.25))
                 .bordered(width, MISSING)
@@ -137,6 +153,12 @@ impl Image {
         let mut decoder = png::Decoder::new(Cursor::new(file));
         decoder.set_transformations(png::Transformations::normalize_to_color8());
         let mut reader = decoder.read_info().map_err(problem)?;
+        // Before it needs any memory.
+        let (width, height) = (reader.info().width, reader.info().height);
+        if width >= LARGEST_SIZE || height >= LARGEST_SIZE {
+            let most = LARGEST_SIZE - 1;
+            return Err(format!("it has {width} x {height} pixels, and only {most} x {most} fit"));
+        }
         let size = reader.output_buffer_size().ok_or("it is too large")?;
         let mut read = vec![0; size];
         let info = reader.next_frame(&mut read).map_err(problem)?;
@@ -204,6 +226,7 @@ mod tests {
         for number in 0..5 {
             pictures.add(&format!("{number}.png"), &png(300, 300, [200, 100, 0, 128])).unwrap();
         }
+        pictures.arrange();
         assert_eq!(pictures.atlas.size(), 1024);
         assert!(pictures.loaded.values().all(|loaded| loaded.spot.is_some()));
         assert_eq!(pictures.loaded["0.png"].image.pixels[..4], [101, 51, 0, 128]);
@@ -213,5 +236,19 @@ mod tests {
         assert!(pictures.add("0.png", b"text").is_err());
         assert_eq!(pictures.size("0.png"), Some([16, 8]), "the last good one stays");
         assert!(pictures.add("large.png", &png(5000, 1, [0; 4])).is_err());
+    }
+
+    #[test]
+    fn a_picture_that_was_left_out_comes_back() {
+        let mut pictures = Pictures::default();
+        for (name, height) in [("a", 2000), ("b", 2000), ("c", 2001)] {
+            pictures.add(name, &png(4000, height, [255; 4])).unwrap();
+        }
+        pictures.arrange();
+        let left_out = |pictures: &Pictures| ["a", "b", "c"].map(|name| pictures.is_left_out(name));
+        assert_eq!(left_out(&pictures), [false, true, false]);
+        pictures.remove("a");
+        pictures.arrange();
+        assert_eq!(left_out(&pictures), [false; 3]);
     }
 }

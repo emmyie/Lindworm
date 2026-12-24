@@ -126,6 +126,11 @@ impl ShapePainter {
 
     /// The same for the pictures.
     pub fn load_pictures(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &mut Atlas) {
+        // An old graphics card may only hold less. The pictures are missing then, but
+        // everything else goes on.
+        if atlas.size() > device.limits().max_texture_dimension_2d {
+            return;
+        }
         if self.pictures.width() != atlas.size() {
             self.pictures = atlas_texture(device, atlas.size(), PICTURES);
             self.bind_again(device);

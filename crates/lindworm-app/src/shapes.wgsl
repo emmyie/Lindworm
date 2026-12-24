@@ -90,17 +90,35 @@ fn picture_pixel(spot: vec4f, place: vec2f) -> vec4f {
     return textureLoad(pictures, vec2i(spot.xy + inside), 0);
 }
 
+// The mean of all the pixels of a picture that are within one pixel of the screen.
+// Without it, large pictures would flicker when they are drawn small.
+fn shrunk_color(spot: vec4f, place: vec2f, width: vec2f) -> vec4f {
+    let count = clamp(ceil(width * 2.0), vec2f(1.0), vec2f(8.0));
+    var sum = vec4f(0.0);
+    for (var y = 0.5; y < count.y; y += 1.0) {
+        for (var x = 0.5; x < count.x; x += 1.0) {
+            let shift = (vec2f(x, y) / count - 0.5) * width;
+            sum += picture_pixel(spot, floor(place + 0.5 + shift));
+        }
+    }
+    return sum / (count.x * count.y);
+}
+
 // The color of a picture, already multiplied with its opacity.
 fn picture_color(corner: Corner) -> vec4f {
     let spot = corner.spot;
     // From the middle of the first pixel. The half is negative if it is mirrored.
     let place = (corner.local / corner.half * 0.5 + 0.5) * spot.zw - 0.5;
+    // How many of its pixels are within one of the screen.
+    let width = max(spot.zw / (abs(corner.half) * 2.0), vec2f(0.0001));
+    if width.x > 1.0 || width.y > 1.0 {
+        return shrunk_color(spot, place, width);
+    }
     let first = floor(place);
     var part = place - first;
     if corner.source == PIXEL_PICTURE {
         // Blends over just one pixel of the screen, so that all squares look equally
         // large, and move without jumping.
-        let width = max(spot.zw / (abs(corner.half) * 2.0), vec2f(0.0001));
         part = clamp((part - 0.5) / width + 0.5, vec2f(0.0), vec2f(1.0));
     }
     let top = mix(

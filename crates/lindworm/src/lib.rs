@@ -6,7 +6,7 @@
 
 #[cfg(feature = "window")]
 #[doc(hidden)]
-pub use lindworm_derive::pictures;
+pub use lindworm_derive::{animations, pictures};
 pub use lindworm_link::serve;
 #[cfg(feature = "window")]
 pub use lindworm_player::play;
@@ -20,7 +20,12 @@ pub use lindworm_world::*;
 #[macro_export]
 macro_rules! run {
     ($world:ty, $scene:literal) => {
-        $crate::play::<$world>(env!("CARGO_PKG_NAME"), include_str!($scene), $crate::pictures!())
+        $crate::play::<$world>(
+            env!("CARGO_PKG_NAME"),
+            include_str!($scene),
+            $crate::pictures!(),
+            $crate::animations!(),
+        )
     };
 }
 
@@ -38,18 +43,12 @@ macro_rules! run {
     };
 }
 
-/// For tests of your own rules: record a run, repeat it, and check that it always
-/// ends the same way.
-pub mod testing {
-    pub use lindworm_run::{
-        Crash, Recording, RunError, check_independent, check_rollback, compare, play,
-    };
-}
+pub mod testing;
 
 /// What the code of a component usually needs. Import all of it.
 pub mod prelude {
     pub use lindworm_world::{
         Angle, Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Form,
-        Fx, Hinge, Pad, Place, Project, STEP, Shape, Sprite, Text, Touch, Vec2, fx, vec2,
+        Frames, Fx, Hinge, Pad, Place, Project, STEP, Shape, Sprite, Text, Touch, Vec2, fx, vec2,
     };
 }

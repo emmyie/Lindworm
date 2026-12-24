@@ -1,14 +1,20 @@
 use std::fmt::Write;
 
+use lindworm_document::{Damaged, SceneFile};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind};
-use lindworm_world::{Scene, SceneObject};
+use lindworm_world::{Clip, Scene, SceneObject};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::game::Game;
 use super::tools::{count, read};
+use crate::checks::Checked;
+use crate::code::mentions::CodeMentions;
+use crate::findings::Goal;
+use crate::pictures::PictureFiles;
 use crate::project::{Folder, SCENE_FILE};
 use crate::runs::{Runs, ago};
+use crate::stage::decimal;
 
 /// A bigger scene is only listed in part.
 const MOST_OBJECTS: usize = 150;
@@ -24,10 +30,11 @@ struct Arguments {
 
 pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
     let Arguments { components, objects } = read(arguments)?;
-    let scene = read_scene(folder)?;
+    let (file, document) = SceneFile::open(&folder.scene(), &folder.animations())?;
+    let scene = document.scene().clone();
     let game = Game::build(folder);
     if components.is_empty() && objects.is_empty() {
-        return Ok(overview(folder, &scene, &game));
+        return Ok(overview(folder, &scene, file.damaged(), &game));
     }
     let mut text = String::new();
     if !components.is_empty() {
@@ -50,9 +57,10 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
     Ok(text.trim_end().to_owned())
 }
 
+/// The scene together with the frames and animations of all pictures.
 pub fn read_scene(folder: &Folder) -> Result<Scene, String> {
-    let text = folder.read(SCENE_FILE).map_err(|error| format!("{SCENE_FILE}: {error}"))?;
-    Scene::parse(&text).map_err(|error| format!("{SCENE_FILE}: {error}"))
+    let (_, document) = SceneFile::open(&folder.scene(), &folder.animations())?;
+    Ok(document.scene().clone())
 }
 
 /// The objects of a scene that have this id, or else this name.
@@ -80,7 +88,12 @@ pub fn find_component<'a>(
     })
 }
 
-fn overview(folder: &Folder, scene: &Scene, game: &Result<Game, String>) -> String {
+fn overview(
+    folder: &Folder,
+    scene: &Scene,
+    damaged: &Damaged,
+    game: &Result<Game, String>,
+) -> String {
     let mut text = format!("{} in {}\n", folder.name(), folder.root().display());
     match game {
         Ok(game) => {
@@ -103,8 +116,67 @@ fn overview(folder: &Folder, scene: &Scene, game: &Result<Game, String>) -> Stri
     }
     let _ = writeln!(text, "\nCode in src: {}", folder.code_files().join(", "));
     text.push('\n');
+    let components = game.as_ref().map(|game| game.components.clone()).unwrap_or_default();
+    list_pictures(&mut text, folder, scene, damaged, &components);
     list_runs(&mut text, &Runs::of(folder));
     text.trim_end().to_owned()
+}
+
+/// All pictures, and what is wrong with their names in the scene and in the code.
+fn list_pictures(
+    text: &mut String,
+    folder: &Folder,
+    scene: &Scene,
+    damaged: &Damaged,
+    known: &[ComponentInfo],
+) {
+    let mut pictures = PictureFiles::default();
+    pictures.refresh(folder, &folder.files());
+    if pictures.names().next().is_some() {
+        text.push_str("Pictures in the folder pictures, with their animations:\n");
+    }
+    for name in pictures.names() {
+        line(text, 1, &about_picture(&pictures, scene, name));
+    }
+    let mut code = CodeMentions::default();
+    let read = |file: String| Some((file.clone(), folder.read(&format!("src/{file}")).ok()?));
+    code.refresh(folder.code_files().into_iter().filter_map(read));
+    let checked = Checked { pictures: &pictures, scene, components: known, code: &code, damaged };
+    for finding in checked.findings() {
+        let place = match &finding.goal {
+            Goal::Code(file, number, _) => format!("src/{file}:{number}: "),
+            _ => String::new(),
+        };
+        let details = finding.details.join(" ");
+        line(text, 1, &format!("Problem: {place}{}. {details}", finding.text));
+    }
+    text.push('\n');
+}
+
+/// Such as `moth.png: 80 x 16 pixels, 5 frames, hop 0-3 (10 per second)`.
+fn about_picture(pictures: &PictureFiles, scene: &Scene, name: &str) -> String {
+    let Some([width, height]) = pictures.loaded.size(name) else {
+        return format!("{name}: cannot be shown");
+    };
+    let mut about = format!("{name}: {width} x {height} pixels");
+    let Some(sheet) = scene.sheet(name) else { return about };
+    if sheet.count() > 1 {
+        let _ = write!(about, ", {} frames", sheet.count());
+    }
+    if sheet.rows > 1 {
+        let _ = write!(about, " in {} rows", sheet.rows);
+    }
+    if sheet.smooth {
+        about.push_str(", smooth");
+    }
+    for clip in &sheet.clips {
+        let speed = clip.speed.to_string();
+        let speed = decimal(speed.parse().unwrap_or_default(), 2);
+        let once = if clip.repeat { "" } else { ", once" };
+        let Clip { name, first, last, .. } = clip;
+        let _ = write!(about, ", {name} {first}-{last} ({speed} per second{once})");
+    }
+    about
 }
 
 fn list_components(text: &mut String, folder: &Folder, components: &[ComponentInfo]) {
@@ -210,6 +282,7 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Color => "color such as ffdf9a, or with opacity ffdf9a80".to_owned(),
             FieldKind::Text => "text".to_owned(),
             FieldKind::Picture => "PNG file in the folder pictures, such as player.png".to_owned(),
+            FieldKind::Frames => "an animation of the picture, such as walk".to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),
             FieldKind::Choice(names) => names.join(" or "),
             FieldKind::Hidden => String::new(),

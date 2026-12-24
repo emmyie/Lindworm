@@ -2,10 +2,13 @@
 //! scene and the files, each with a way to repair it if there is one.
 
 use lindworm_document::Change;
-use lindworm_world::SceneObject;
+use lindworm_link::IssueInfo;
+use lindworm_world::{Scene, SceneObject};
 
+use crate::checks::Checked;
 use crate::names::title;
 use crate::project::MAIN_FILE;
+use crate::view;
 use crate::workspace::Workspace;
 
 pub struct Finding {
@@ -26,6 +29,8 @@ pub enum Goal {
     /// The file relative to `src`, the line and the column.
     Code(String, u32, u32),
     Objects(Vec<u32>),
+    /// The frames of a picture.
+    Picture(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -38,6 +43,27 @@ pub enum Repair {
     ForgetValue { object: u32, component: String, field: String },
     /// For hinges that hold nothing.
     HangOnBackground(Vec<u32>),
+    /// Forgets the frames of a picture that is gone.
+    ForgetSheet(String),
+    /// Asks for a new name for a file.
+    RenameFile(String),
+}
+
+/// Such as "Box, Circle and 3 more".
+pub fn names_of(scene: &Scene, objects: &[u32]) -> String {
+    const SHOWN: usize = 3;
+    let names = objects.iter().filter_map(|id| Some(scene.get(*id)?.name.as_str()));
+    let names: Vec<&str> = names.collect();
+    match names.as_slice() {
+        [first @ .., last] if (1..SHOWN).contains(&first.len()) => {
+            format!("{} and {last}", first.join(", "))
+        }
+        names if names.len() > SHOWN => {
+            let more = names.len() - SHOWN + 1;
+            format!("{} and {more} more", names[..SHOWN - 1].join(", "))
+        }
+        names => names.join(", "),
+    }
 }
 
 /// Such a hinge holds nothing, so the object falls.
@@ -49,7 +75,8 @@ pub fn hangs_on_itself(object: &SceneObject) -> bool {
 impl Workspace {
     pub fn findings(&self) -> Vec<Finding> {
         let mut findings = self.missing_code();
-        // Without the file, the compiler finds nothing that would help.
+        findings.extend(self.components_of_the_engine());
+        // The compiler finds nothing that would help with these.
         let is_code_gone = !findings.is_empty();
         let main = MAIN_FILE.trim_start_matches("src/");
         for problem in &self.builder.problems {
@@ -72,7 +99,33 @@ impl Workspace {
         findings.extend(self.unknown_components());
         findings.extend(self.values_that_do_not_fit());
         findings.extend(self.loose_hinges());
+        let pictures = &self.pictures;
+        let scene = self.document.scene();
+        let (components, damaged) = (self.components(), self.damaged_sheets());
+        let checked = Checked { pictures, scene, components, code: &self.code_mentions, damaged };
+        findings.extend(checked.findings());
         findings
+    }
+
+    /// A newer engine can bring a component that the game already has.
+    fn components_of_the_engine(&self) -> Vec<Finding> {
+        let own = self.own_code.iter().filter(|own| own.exists);
+        let own = own.filter(|own| own.components.iter().any(|name| self.is_block(name)));
+        own.map(|own| {
+            let name = title(&own.module);
+            Finding {
+                is_error: true,
+                text: format!("The engine has a component called {name} as well"),
+                details: vec![format!(
+                    "Give the one in src/{} another name. The code and all objects follow.",
+                    own.file
+                )],
+                full: String::new(),
+                goal: Goal::Code(own.file.clone(), 1, 1),
+                repair: Some(("Rename it", Repair::RenameFile(format!("src/{}", own.file)))),
+            }
+        })
+        .collect()
     }
 
     fn missing_code(&self) -> Vec<Finding> {
@@ -128,7 +181,9 @@ impl Workspace {
 
     fn values_that_do_not_fit(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
-        for issue in &self.run.issues {
+        let is_checked_already =
+            |issue: &&IssueInfo| (&*issue.component, &*issue.field) == ("animation", "frames");
+        for issue in self.run.issues.iter().filter(|issue| !is_checked_already(issue)) {
             // The scene may have changed since the game was started.
             let object = self.document.scene().get(issue.object);
             let part = object.and_then(|object| object.part(&issue.component));
@@ -171,22 +226,8 @@ impl Workspace {
         })
     }
 
-    /// Such as "Box, Circle and 3 more".
     fn names_of(&self, objects: &[u32]) -> String {
-        const SHOWN: usize = 3;
-        let scene = self.document.scene();
-        let names = objects.iter().filter_map(|id| Some(scene.get(*id)?.name.as_str()));
-        let names: Vec<&str> = names.collect();
-        match names.as_slice() {
-            [first @ .., last] if (1..SHOWN).contains(&first.len()) => {
-                format!("{} and {last}", first.join(", "))
-            }
-            names if names.len() > SHOWN => {
-                let more = names.len() - SHOWN + 1;
-                format!("{} and {more} more", names[..SHOWN - 1].join(", "))
-            }
-            names => names.join(", "),
-        }
+        names_of(self.document.scene(), objects)
     }
 
     pub fn repair(&mut self, repair: &Repair) {
@@ -220,6 +261,15 @@ impl Workspace {
                 });
                 let is_done = self.document.apply("Hang on the background", changes);
                 is_done.then(|| format!("{} hangs on the background", self.names_of(objects)))
+            }
+            Repair::ForgetSheet(picture) => {
+                let change = Change::SetSheet { picture: picture.clone(), sheet: None };
+                let is_done = self.document.apply("Remove the animations", [change]);
+                is_done.then(|| format!("The animations of {picture} are removed"))
+            }
+            Repair::RenameFile(path) => {
+                view::rename_file(self, path);
+                None
             }
         };
         if let Some(text) = done {

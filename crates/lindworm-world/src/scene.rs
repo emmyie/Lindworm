@@ -4,9 +4,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
+use crate::Sheet;
+
 const HEADER: &str = "lindworm-scene 1";
 
-/// What the editor saves, and what a world starts from.
+/// What a world starts from.
+///
+/// The editor saves the objects as a scene. The pictures are for all scenes of a
+/// game, so it keeps each of them in a file of its own. See [`Sheet`].
 ///
 /// Fields are kept as text. A scene can therefore be read, changed and saved
 /// even if the game's components are missing or have changed.
@@ -31,6 +36,8 @@ const HEADER: &str = "lindworm-scene 1";
 /// ```
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Scene {
+    /// The pictures that are cut into frames, in the order of their names.
+    pub sheets: Vec<Sheet>,
     /// Objects that are inside of others can come before or after them.
     pub objects: Vec<SceneObject>,
 }
@@ -89,6 +96,8 @@ impl Scene {
     /// If the text is not a scene, with the first line that is wrong.
     pub fn parse(text: &str) -> Result<Scene, SceneError> {
         let mut scene = Scene::default();
+        // Whether the lines are about the last picture, and not the last object.
+        let mut is_sheet = false;
         for (line, number) in text.lines().zip(1..) {
             let error = |problem| SceneError { line: number, problem };
             if number == 1 {
@@ -103,7 +112,17 @@ impl Scene {
             }
             let indent = &line[..line.len() - content.len()];
             let (word, rest) = content.split_once(' ').unwrap_or((content, ""));
+            if indent.is_empty() && word == "picture" {
+                let picture = unescape(rest);
+                if picture.is_empty() || scene.sheet(&picture).is_some() {
+                    return Err(error("expected the name of another picture"));
+                }
+                scene.sheets.push(Sheet::new(&picture));
+                is_sheet = true;
+                continue;
+            }
             if indent.is_empty() {
+                is_sheet = false;
                 let rest = rest.split_once(' ').unwrap_or((rest, ""));
                 let id = parse_id(rest.0).filter(|_| word == "object");
                 let id = id.ok_or_else(|| error("expected `object`, its id and its name"))?;
@@ -112,6 +131,10 @@ impl Scene {
                 }
                 let name = unescape(rest.1);
                 scene.objects.push(SceneObject { id, name, ..SceneObject::default() });
+                continue;
+            }
+            if let Some(sheet) = scene.sheets.last_mut().filter(|_| is_sheet) {
+                sheet.read_line(line.strip_prefix("  ").unwrap_or(line)).map_err(error)?;
                 continue;
             }
             let object =
@@ -148,7 +171,22 @@ impl Scene {
         Ok(scene)
     }
 
+    pub fn sheet(&self, picture: &str) -> Option<&Sheet> {
+        self.sheets.iter().find(|sheet| sheet.picture == picture)
+    }
+
+    /// Everything, so that a world can start from it.
     pub fn write(&self) -> String {
+        let mut text = format!("{HEADER}\n");
+        for sheet in &self.sheets {
+            text.push_str(&format!("\npicture {}\n", escape(&sheet.picture)));
+            sheet.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
+        }
+        text + &self.write_objects()[HEADER.len() + 1..]
+    }
+
+    /// What the file of a scene contains, which is everything but the pictures.
+    pub fn write_objects(&self) -> String {
         let mut text = format!("{HEADER}\n");
         for object in &self.objects {
             write_object(&mut text, object).expect("writing to a String cannot fail");

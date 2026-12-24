@@ -12,4 +12,4 @@ mod file;
 
 pub use change::Change;
 pub use document::{Document, NextStep};
-pub use file::{SaveError, SceneFile};
+pub use file::{Damaged, SaveError, SceneFile, sheet_file};

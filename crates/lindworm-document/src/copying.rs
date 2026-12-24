@@ -20,7 +20,7 @@ impl Document {
     pub fn copy(&self, ids: &[u32]) -> String {
         let ids = self.with_contents(ids);
         let objects = self.scene().objects.iter().filter(|object| ids.contains(&object.id));
-        Scene { objects: objects.cloned().collect() }.write()
+        Scene { objects: objects.cloned().collect(), ..Scene::default() }.write()
     }
 
     /// Turns a copied text into new objects, to be put at the end of `parent`.

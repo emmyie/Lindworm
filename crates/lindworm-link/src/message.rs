@@ -253,6 +253,7 @@ pub enum FieldKind {
     Color,
     Text,
     Picture,
+    Frames,
     Object,
     Choice(Vec<String>),
     Hidden,

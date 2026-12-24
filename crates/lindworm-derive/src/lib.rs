@@ -41,7 +41,14 @@ pub fn choice(input: TokenStream) -> TokenStream {
 /// names, as `&[(&str, &[u8])]`. They become part of the program.
 #[proc_macro]
 pub fn pictures(_: TokenStream) -> TokenStream {
-    pictures::files().unwrap_or_else(syn::Error::into_compile_error).into()
+    pictures::pictures().unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// All files in the folder `animations` of the package that uses this, with the
+/// names of their pictures, as `&[(&str, &str)]`.
+#[proc_macro]
+pub fn animations(_: TokenStream) -> TokenStream {
+    pictures::animations().unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 /// The documentation comments, joined to one text.
