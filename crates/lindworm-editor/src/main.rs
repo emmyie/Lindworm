@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use lindworm_editor::{Editor, export, print_licenses, serve_ai};
+use lindworm_editor::{Editor, export, print_licenses, serve_ai, set_up};
 
 const USAGE: &str = "Usage:
   lindworm-editor [project]                        opens the editor
   lindworm-editor export <project> <platform>...   makes finished games
+  lindworm-editor setup <project>                  lets cargo find the engine, to test
+                                                   the game without the editor
   lindworm-editor mcp [project]                    lets an AI use the engine
   lindworm-editor --licenses                       prints the licenses in the editor
   lindworm-editor --help                           prints this
@@ -25,6 +27,10 @@ fn main() -> ExitCode {
         [command, ..] if command == Path::new("export") => Err(format!(
             "`export` needs a project and at least one of linux, windows and web.\n{USAGE}"
         )),
+        [command, project] if command == Path::new("setup") => set_up(project),
+        [command, ..] if command == Path::new("setup") => {
+            Err(format!("`setup` needs a project.\n{USAGE}"))
+        }
         [command] if command == Path::new("mcp") => serve_ai(None),
         [command, project] if command == Path::new("mcp") => serve_ai(Some(project)),
         [option] if option == Path::new("--licenses") => print_licenses(),

@@ -40,5 +40,5 @@ mod view;
 mod workspace;
 
 pub use app::Editor;
-pub use command::{export, print_licenses};
+pub use command::{export, print_licenses, set_up};
 pub use mcp::serve as serve_ai;

@@ -499,7 +499,7 @@ A bot only sees the world and cannot change it, so it can do nothing that a play
 
 ## Tests
 
-A game is an ordinary Rust project, so `cargo test` works in its folder. Tests can play it without a window, much faster than in real time. Put them at the end of a file of your code:
+A game is an ordinary Rust project, so `cargo test` works in its folder. On a computer where you never opened the project in the editor, run `lindworm-editor setup path/to/game` first, so that cargo finds the engine. Tests can play it without a window, much faster than in real time. Put them at the end of a file of your code:
 
 ```rust
 #[cfg(test)]
