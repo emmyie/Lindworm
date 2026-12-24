@@ -164,6 +164,8 @@ pub struct Moment {
     /// What the rules asked for during this tick.
     pub wish: Option<WishInfo>,
     pub settings: SettingsInfo,
+    /// The [`lindworm_world::Chosen::lines`] of what the player chose.
+    pub chosen: Vec<String>,
     /// Set if the rules cannot go on after the last tick.
     pub crash: Option<CrashInfo>,
     /// The first check that did not hold in this run, also if that was at another tick.

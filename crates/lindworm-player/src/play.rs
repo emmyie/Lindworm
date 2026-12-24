@@ -223,8 +223,7 @@ impl<W: Project> Player<W> {
     }
 
     fn save_chosen(&mut self) {
-        let blocks = self.now.game().blocks();
-        let chosen = Chosen { volumes: blocks.sounds.volumes(), settings: blocks.settings.clone() };
+        let chosen = self.now.game().blocks().chosen();
         if chosen == self.saved {
             return;
         }

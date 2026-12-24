@@ -3,6 +3,7 @@
 
 mod keys;
 mod lost;
+mod progress;
 
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
@@ -45,7 +46,22 @@ impl Bench {
     /// Makes an empty project in a folder of its own and builds it.
     fn new(name: &str) -> Bench {
         let root = env::temp_dir().join(format!("lindworm-editor-{name}-{}", process::id()));
+        Bench::open(&Folder::create(&root, name).unwrap())
+    }
+
+    /// The same with a file of code that has a rule called `update`.
+    fn with_rule(name: &str, code: &str) -> Bench {
+        let root = env::temp_dir().join(format!("lindworm-editor-{name}-{}", process::id()));
         let folder = Folder::create(&root, name).unwrap();
+        fs::write(folder.code_path(&format!("{name}.rs")), code).unwrap();
+        let main = fs::read_to_string(folder.code_path("main.rs")).unwrap();
+        let rules = format!("lindworm::physics,\n        {name}::update,");
+        let main = main.replace("lindworm::physics,", &rules);
+        fs::write(folder.code_path("main.rs"), format!("{main}\nmod {name};\n")).unwrap();
+        Bench::open(&folder)
+    }
+
+    fn open(folder: &Folder) -> Bench {
         let workspace = Workspace::open(folder.root()).unwrap();
         let mut bench =
             Bench { workspace, ui: Ui::new(Theme::default()), input: PadBits::default() };

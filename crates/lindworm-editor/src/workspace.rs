@@ -21,6 +21,7 @@ use crate::lock::Lock;
 use crate::marks::{Mark, Marks};
 use crate::names;
 use crate::pictures::PictureFiles;
+use crate::progress::Progress;
 use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode, SCENE_FILE};
 use crate::run::{Phase, Run};
 use crate::runs::{Player, Runs, Summary, code_stamp};
@@ -132,6 +133,7 @@ pub struct Workspace {
     /// The selected objects of the scene.
     pub selection: Vec<u32>,
     pub marks: Marks,
+    pub progress: Progress,
     /// The locked objects with everything inside of them.
     locked: HashSet<u32>,
     pub builder: Builder,
@@ -199,6 +201,7 @@ impl Workspace {
         let folder = Folder::open(root)?;
         let (file, document) = folder.open_files()?;
         let marks = Marks::open(folder.working_folder().join("marks"));
+        let progress = Progress::open(folder.working_folder().join("settings"));
         let mut workspace = Workspace {
             stage: Stage::new(document.all()),
             staged: (document.revision(), document.name().to_owned()),
@@ -238,6 +241,7 @@ impl Workspace {
             view: ViewState::default(),
             gestures: 0,
             marks,
+            progress,
             locked: HashSet::new(),
             _lock: lock,
         };
@@ -455,8 +459,9 @@ impl Workspace {
     }
 
     /// Saves what the user played, for later and for an AI.
-    fn keep_run(&mut self) {
+    pub fn keep_run(&mut self) {
         let Some(mut kept) = self.run.take_kept() else { return };
+        self.progress.take_over(&kept.chosen);
         if kept.run.ticks() < SHORTEST_RUN && kept.run.crash.is_none() {
             return;
         }
@@ -528,7 +533,8 @@ impl Workspace {
             self.know_actions();
         } else if !self.builder.is_behind() {
             self.know_actions();
-            self.run.change_scene(self.scene_to_play(), &self.document.all().actions);
+            let scene = self.scene_to_play(self.run.chosen_before().clone());
+            self.run.change_scene(scene, &self.document.all().actions);
         }
     }
 

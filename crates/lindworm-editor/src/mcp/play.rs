@@ -173,9 +173,10 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let orders = rows.iter().map(|row| Order::new(row, &bots, &scene.actions));
     let orders = orders.collect::<Result<Vec<_>, String>>()?;
     let asked = Asked::new(&values, &game.components)?;
-    // A repeated run keeps its level.
-    let level = level.or_else(|| Scene::parse(&earlier.as_ref()?.0.scene).ok()?.level);
-    let scene = with_level(scene, level)?;
+    // A repeated run keeps its level, and what the player had chosen before it.
+    let start = earlier.as_ref().and_then(|(run, _)| Scene::parse(&run.scene).ok());
+    let start = start.unwrap_or_default();
+    let scene = Scene { chosen: start.chosen, ..with_level(scene, level.or(start.level))? };
     let seed = earlier.as_ref().map_or(seed.unwrap_or(1), |(run, _)| run.seed);
     let scene_text = scene.write();
     let code = code_stamp(folder);

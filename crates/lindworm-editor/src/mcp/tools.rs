@@ -555,6 +555,14 @@ mod tests {
 
         a_name_is_followed_through_levels(&root, &ask);
 
+        // What the player had chosen before a run is a part of its start.
+        saved.scene = saved.scene.replacen('\n', "\n\nown_setting 3 gold\n", 1);
+        runs.write("you-1", &saved).unwrap();
+        ask("play", json!({ "run": "you-1", "note": "with gold" })).unwrap();
+        let newest = runs.summaries(&[]).into_iter().find(|run| run.note == "with gold");
+        let repeated = runs.load(&newest.expect("the run").listed.name).unwrap();
+        assert!(repeated.scene.contains("\nown_setting 3 gold\n"), "{}", repeated.scene);
+
         // A file is in the way of the folder of the runs.
         fs::remove_dir_all(root.join(".lindworm/runs")).unwrap();
         fs::write(root.join(".lindworm/runs"), "").unwrap();

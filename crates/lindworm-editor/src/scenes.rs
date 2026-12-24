@@ -5,7 +5,7 @@
 
 use lindworm_document::{Change, scene_file};
 use lindworm_link::{Moment, ObjectInfo};
-use lindworm_world::{MAIN, Scene, SceneObject};
+use lindworm_world::{Chosen, MAIN, Scene, SceneObject};
 
 use crate::actions::part;
 use crate::filing::checked_name;
@@ -261,10 +261,10 @@ impl Workspace {
         files
     }
 
-    /// Everything a run starts from.
-    pub fn scene_to_play(&self) -> String {
+    /// Everything a run starts from. `chosen` is what the player chose before it.
+    pub fn scene_to_play(&self, chosen: Chosen) -> String {
         let level = self.played_level.clone().filter(|level| self.document.get(level).is_some());
-        Scene { level, ..self.document.all().clone() }.write()
+        Scene { level, chosen, ..self.document.all().clone() }.write()
     }
 
     /// Which scene the button that plays a single one is about.
@@ -351,7 +351,7 @@ mod tests {
         workspace.show_scene("levels/cave");
         assert_eq!(workspace.single_scene(), Some("levels/cave"));
         workspace.played_level = Some("levels/cave".to_owned());
-        let played = Scene::parse(&workspace.scene_to_play()).unwrap();
+        let played = Scene::parse(&workspace.scene_to_play(Chosen::default())).unwrap();
         assert_eq!((played.level.as_deref(), played.others.len()), (Some("levels/cave"), 2));
         workspace.close_scene(2);
         assert_eq!(workspace.document.name(), "Night gate");

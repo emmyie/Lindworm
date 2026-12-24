@@ -30,20 +30,6 @@ pub fn update(world: &mut World) {
 }
 "#;
 
-/// Makes a project with the trap in it, and builds it once.
-fn trapped() -> Bench {
-    let root = env::temp_dir().join(format!("lindworm-editor-trap-{}", process::id()));
-    let folder = Folder::create(&root, "Trap").unwrap();
-    fs::write(folder.code_path("trap.rs"), TRAP).unwrap();
-    let main = fs::read_to_string(folder.code_path("main.rs")).unwrap();
-    let main = main.replace("lindworm::physics,", "lindworm::physics,\n        trap::update,");
-    fs::write(folder.code_path("main.rs"), format!("{main}\nmod trap;\n")).unwrap();
-    let workspace = Workspace::open(folder.root()).unwrap();
-    let mut bench = Bench { workspace, ui: Ui::new(Theme::default()), input: PadBits::default() };
-    bench.wait_for("the build", |workspace| workspace.run.is_ready());
-    bench
-}
-
 fn held(button: Button) -> PadBits {
     Pad::new([button].into_iter(), [0, 0]).to_bits()
 }
@@ -69,7 +55,7 @@ fn lose_it(bench: &mut Bench) {
 
 #[test]
 fn a_lost_game_does_not_stop_the_editor() {
-    let mut bench = trapped();
+    let mut bench = Bench::with_rule("trap", TRAP);
     bench.perform(Action::PlayOrStop);
     bench.wait_for("some ticks", |workspace| workspace.run.ticks().1 >= 5);
 

@@ -453,6 +453,8 @@ pub fn shake_as_chosen(world: &mut World) {
 
 Settings stay when the level changes, and after `world.restart()`. An exported game also remembers them until the next time, together with the [volumes](sound.md#let-the-player-set-the-volume) and the [keys](input.md#let-the-player-choose-other-keys). In the editor, every run starts with the values above, and the window of the editor never changes.
 
+Some games also keep progress in settings, such as gold or what is unlocked. To try that in the editor, switch on **Game > Keep settings between runs**. Each run then starts with the settings and volumes from the end of the last one that you played. **Forget the kept settings** starts over. The keys are not kept, and runs that you [played before](playing.md#runs-you-played-before) always repeat with what they started with.
+
 The [arena](../../games/arena) has a whole menu for all of this, for keys, controllers and the mouse. Take `menu.rs`, `settings.rs` and the scenes `settings`, `pause` and `parts/setting` from there if you need one.
 
 ### Do something at random

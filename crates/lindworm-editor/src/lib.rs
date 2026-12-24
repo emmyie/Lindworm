@@ -23,6 +23,7 @@ mod names;
 mod outline;
 mod pictures;
 mod programs;
+mod progress;
 mod project;
 mod run;
 mod runs;

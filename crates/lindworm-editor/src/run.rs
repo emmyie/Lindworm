@@ -9,7 +9,7 @@ use lindworm_link::{
     Received, Scenery, Soundscape, ToGame, Traces, WishInfo,
 };
 use lindworm_player::{LONGEST_CATCH_UP, between};
-use lindworm_world::{Actions, Pad, PadBits, Scene, TICKS_PER_SECOND};
+use lindworm_world::{Actions, Chosen, Pad, PadBits, Scene, TICKS_PER_SECOND};
 
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, Player, SavedRun, lost_message};
 
@@ -54,6 +54,8 @@ pub struct Kept {
     pub run: SavedRun,
     /// Where it was saved before it went on.
     pub name: Option<String>,
+    /// What the player had chosen at its end, as in [`Moment::chosen`].
+    pub chosen: Vec<String>,
     number: u32,
 }
 
@@ -80,6 +82,7 @@ pub struct Run {
     inputs: Vec<PadBits>,
     /// What the inputs mean, as the scene says it.
     actions: Actions,
+    chosen: Chosen,
     /// The inputs as they were with other lists of actions. When an action is removed,
     /// what was played with it is lost, unless that is undone.
     older_inputs: Vec<(Actions, Vec<PadBits>)>,
@@ -146,6 +149,7 @@ impl Run {
             scene: String::new(),
             inputs: Vec::new(),
             actions: Actions::default(),
+            chosen: Chosen::default(),
             older_inputs: Vec::new(),
             wish: None,
             tick: 0,
@@ -330,7 +334,8 @@ impl Run {
         self.number += 1;
         self.name = None;
         self.seed = seed;
-        self.actions = Scene::parse(&scene).map(|scene| scene.actions).unwrap_or_default();
+        let start = Scene::parse(&scene).unwrap_or_default();
+        (self.actions, self.chosen) = (start.actions, start.chosen);
         self.scene = scene;
         self.inputs = inputs;
         self.older_inputs.clear();
@@ -353,6 +358,11 @@ impl Run {
         if self.process.is_none() {
             self.start_process();
         }
+    }
+
+    /// What the player had chosen before the run.
+    pub fn chosen_before(&self) -> &Chosen {
+        &self.chosen
     }
 
     pub fn stop(&mut self) {
@@ -472,7 +482,8 @@ impl Run {
         let mut run = SavedRun::new(Player::User, self.seed, &self.scene, inputs);
         run.log.clone_from(&self.log);
         run.crash = crash;
-        self.kept = Some(Kept { run, name: self.name.clone(), number: self.number });
+        let chosen = moment.chosen.clone();
+        self.kept = Some(Kept { run, name: self.name.clone(), chosen, number: self.number });
     }
 
     /// The run that should be saved now, if there is one.

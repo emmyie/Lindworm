@@ -11,8 +11,9 @@ use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
 use crate::{
-    AnyTable, Button, Camera, Collider, DebugDrawing, Keys, Log, Mapped, Moving, Objects, Pad,
-    Picture, Place, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text, Tiles,
+    AnyTable, Button, Camera, Chosen, Collider, DebugDrawing, Keys, Log, Mapped, Moving, Objects,
+    Pad, Picture, Place, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text,
+    Tiles,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -39,6 +40,13 @@ pub struct Blocks<'a> {
     pub log: &'a Log,
     pub debug: &'a DebugDrawing,
     pub is_paused: bool,
+}
+
+impl Blocks<'_> {
+    /// What the player chose, for the next game to start with.
+    pub fn chosen(&self) -> Chosen {
+        Chosen { volumes: self.sounds.volumes(), settings: self.settings.clone() }
+    }
 }
 
 /// Plays a game in place of a person. It looks at the world and decides what to
