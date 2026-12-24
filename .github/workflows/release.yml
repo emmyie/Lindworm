@@ -1,6 +1,7 @@
-# Publishes a release when main has a version that is not released yet. Only the
-# owner can merge to main, so only the owner can release. Starting it by hand is
-# a rehearsal: it builds everything and publishes nothing. See docs/RELEASING.md.
+# Checks every push to main, and publishes a release if the version is not
+# released yet. Only the owner can merge to main, so only the owner can release.
+# Starting it by hand is a rehearsal: it builds everything and publishes nothing.
+# See docs/RELEASING.md.
 name: Release
 
 on:
@@ -53,14 +54,13 @@ jobs:
 
   checks:
     name: Checks
-    needs: version
-    if: needs.version.outputs.build == 'true'
     uses: $/.github/workflows/checks.yml
 
   # No build cache here, so that a pull request can never affect a release.
   games:
     name: Export the arena (${{ matrix.platform }})
-    needs: checks
+    needs: [version, checks]
+    if: needs.version.outputs.build == 'true'
     strategy:
       matrix:
         include:

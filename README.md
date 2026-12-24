@@ -1,6 +1,6 @@
 # Lindworm
 
-[![Checks](https://github.com/emmyie/Lindworm/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/emmyie/Lindworm/actions/workflows/checks.yml)
+[![Checks on main](https://github.com/emmyie/Lindworm/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/emmyie/Lindworm/actions/workflows/release.yml?query=branch%3Amain)
 
 Lindworm is an open-source 2D game engine with its own editor. You draw a scene, write the rules in Rust, and play. Then you go back to any moment of the run, change something, and see that same moment again with the change.
 
