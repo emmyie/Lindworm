@@ -99,6 +99,8 @@ Click a picture to see how it is cut into frames, in place of the inspector:
 - **Smooth** blends the pixels of drawn or painted pictures. Leave it off for pixel art.
 - **Add** gives some of the frames a name, such as `walk`. Drag over the frames to choose them, and set how many are shown in a second, and whether they start over at the end.
 
+The buttons **Solid** and **Kinds** above the frames are for pictures with [tiles](#maps).
+
 All objects with the picture share this. Choose one of the names in their **Animation**, or [start it from a rule](code.md#change-the-animation).
 
 You can rename pictures and animations at any time. All scenes and your code follow.
@@ -112,6 +114,8 @@ A map is a grid that you paint with tiles. One large map is easier to make, and 
 1. Add a picture with all your tiles, and set its **Columns** and **Rows** so that every tile is a frame of its own.
 2. Press **Add map of tiles** in the menu **Object**, and choose the picture in its component **Tiles**.
 3. Press **P** and paint.
+
+![A map while it is painted. The tiles are in the inspector on the right](../images/maps.png)
 
 **Paint.** Choose in the inspector what you paint with: a [kind of tiles](#kinds-of-tiles), or tiles from the picture. Drag over several of them to paint them all at once. In a larger area, they repeat.
 
@@ -127,6 +131,8 @@ The buttons above the tiles are the brush, the rectangle, a bucket that fills ev
 **Move it.** Click the map to select it, and then drag it. A map that is not selected stays where it is, so that you can drag over it to select what stands on it. To keep the mouse away from it entirely, use **Lock against the mouse**.
 
 ### Solid tiles
+
+![The solid tiles of a picture in green, and a kind of tiles in blue](../images/tiles.png)
 
 Click the picture in **Files**, and then **Solid**. Choose a form, and drag over the tiles that have it: whole tiles, halves, and slopes, also gentle ones that are two tiles long. A second click takes it away again. This counts for every map with the picture.
 
