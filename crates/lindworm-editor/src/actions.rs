@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use lindworm_app::{Controls, KeyCode};
 use lindworm_ui::{Icon, Input, TextEdit, Ui};
-use lindworm_world::Part;
+use lindworm_world::{PadBits, Part};
 
 use crate::code::CodeFile;
 use crate::filing::{has_fixed_name, keep_as_it_is};
@@ -28,7 +28,7 @@ pub enum Action {
     Export,
     ShowFolder,
     UndoUpgrade,
-    AddPictures,
+    AddFiles,
     NewScene,
     CloseProject,
     Quit,
@@ -85,6 +85,7 @@ pub enum Action {
     FreezeOrPlayOn,
     WatchAgain,
     SlowMotion,
+    Mute,
     StepBack,
     StepForward,
     TenBack,
@@ -156,7 +157,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::Save, "Save", Some(Icon::Save), Menu::Project, Command('s')),
         info(Action::Export, "Export", Some(Icon::Export), Menu::Project, Command('e')),
         info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
-        info(Action::AddPictures, "Add pictures", Some(Icon::Image), Menu::Project, NO_KEY),
+        info(Action::AddFiles, "Add pictures or sounds", Some(Icon::Image), Menu::Project, NO_KEY),
         info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
         info(Action::UndoUpgrade, "Undo upgrade", None, Menu::Project, NO_KEY),
         info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
@@ -215,6 +216,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::FreezeOrPlayOn, "Freeze or play on", Some(Icon::Pause), Menu::Game, Key(KeyCode::F6, "F6")),
         info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, Key(KeyCode::Space, "Space")),
         info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, Letter('m')),
+        info(Action::Mute, "Mute the game", Some(Icon::VolumeOff), Menu::Game, NO_KEY),
         info(Action::StepBack, "One tick back", Some(Icon::StepBack), Menu::Game, Letter(',')),
         info(Action::StepForward, "One tick forward", Some(Icon::StepForward), Menu::Game, Letter('.')),
         info(Action::TenBack, "Ten ticks back", None, Menu::Game, Repeated(KeyCode::PageUp, "Page Up")),
@@ -417,6 +419,7 @@ pub fn is_on(workspace: &Workspace, action: Action) -> bool {
         Action::Snap => workspace.snap,
         Action::Grid => workspace.view.grid,
         Action::Colliders => workspace.view.colliders,
+        Action::Mute => workspace.sounds.loudness.is_muted,
         Action::WatchAgain => workspace.run.is_watching(),
         Action::SlowMotion => workspace.run.is_slow(),
         Action::ToolSelect => workspace.tool == Tool::Select,
@@ -471,7 +474,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::NewTheme => return Some(Request::NewTheme),
         Action::Save => _ = workspace.save(),
         Action::Export => workspace.view.dialogs.open(Dialog::Export),
-        Action::AddPictures => workspace.browse_for_pictures(),
+        Action::AddFiles => workspace.browse_for_files(None),
         Action::ShowFolder => {
             let folder = workspace.folder.root().to_owned();
             open_elsewhere(workspace, &folder);
@@ -636,13 +639,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             if workspace.run.phase() == Phase::Stopped {
                 play(workspace, None);
             } else {
-                workspace.run.stop();
-                // Whoever tries out keys goes on with those.
-                let next = match workspace.screen {
-                    Screen::Input => Screen::Input,
-                    _ => Screen::Scene,
-                };
-                show(workspace, next);
+                stop(workspace);
             }
         }
         Action::PlayScene => {
@@ -661,8 +658,10 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::WatchAgain if workspace.run.is_watching() => workspace.run.freeze(),
         Action::WatchAgain => workspace.run.watch_again(),
         Action::SlowMotion => workspace.run.toggle_slow_motion(),
+        // Remembered by the window, for all projects.
+        Action::Mute => workspace.sounds.loudness.is_muted ^= true,
         Action::StepBack => workspace.run.show(workspace.run.ticks().0 - 1),
-        Action::StepForward => workspace.run.step(0),
+        Action::StepForward => workspace.run.step(PadBits::default()),
         Action::TenBack => workspace.run.show(workspace.run.ticks().0.saturating_sub(10)),
         Action::TenForward => workspace.run.show(workspace.run.ticks().0 + 10),
         Action::ToStart => workspace.run.show(0),
@@ -691,6 +690,17 @@ fn show(workspace: &mut Workspace, screen: Screen) {
     workspace.focus = Focus::Panels;
 }
 
+/// Ends the run, and shows what can be edited.
+pub fn stop(workspace: &mut Workspace) {
+    workspace.run.stop();
+    // Whoever tries out keys goes on with those.
+    let next = match workspace.screen {
+        Screen::Input => Screen::Input,
+        _ => Screen::Scene,
+    };
+    show(workspace, next);
+}
+
 /// Starts the game, or one scene of it as the level. Right after a step that also
 /// changed the code, it starts with the new program.
 pub fn play(workspace: &mut Workspace, level: Option<String>) {
@@ -702,6 +712,7 @@ pub fn play(workspace: &mut Workspace, level: Option<String>) {
     let scene = workspace.scene_to_play();
     // Without the keys that were chosen in the last game.
     workspace.use_first_keys();
+    workspace.sounds.forget_missing();
     workspace.run.play(lindworm_player::new_seed(), scene);
     if workspace.screen == Screen::Scene {
         workspace.screen = Screen::Play;

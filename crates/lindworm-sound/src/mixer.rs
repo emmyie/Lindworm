@@ -1,0 +1,308 @@
+use std::f32::consts::FRAC_PI_2;
+use std::sync::Arc;
+
+use crate::Clip;
+use crate::clip::{Frame, Frames};
+
+/// How many frames the mixer makes for one second.
+pub const RATE: u32 = 48_000;
+
+/// With more than this at once, nobody can tell them apart, and the oldest one goes.
+const MOST_VOICES: usize = 64;
+/// How much of the way to a new loudness is done in one frame. Sudden steps would
+/// click.
+const EASE: f32 = 1.0 / (0.005 * RATE as f32);
+/// A pitch outside of this cannot be heard, or takes too long to work out.
+const PITCHES: [f32; 2] = [0.05, 16.0];
+/// Up to here, the mix stays as it is. What is louder is pressed together, because
+/// everything above 1 would be cut off.
+const LOUD: f32 = 0.8;
+
+/// How a sound is played. It can change at any time.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tone {
+    /// 1 is as loud as the file.
+    pub volume: f32,
+    /// From -1, which is left, to 1.
+    pub pan: f32,
+    /// 2 is an octave higher, and twice as fast.
+    pub pitch: f32,
+}
+
+/// How a sound begins.
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub struct Start {
+    /// Goes on again and again, until it is stopped.
+    pub repeats: bool,
+    /// How many seconds of the sound have already passed.
+    pub age: f32,
+    /// How many seconds it takes until it is as loud as it should be.
+    pub fade: f32,
+}
+
+/// Plays many sounds at once.
+#[derive(Default)]
+pub struct Mixer {
+    /// The oldest one comes first.
+    voices: Vec<Voice>,
+}
+
+struct Voice {
+    number: u64,
+    frames: Frames,
+    channels: usize,
+    /// How many frames of the clip pass during one of the mixer, at a pitch of 1.
+    speed: f64,
+    pitch: f64,
+    /// The mixer is somewhere between the second and the third of these.
+    near: [Frame; 4],
+    part: f64,
+    /// How many frames of silence came after the end.
+    silence: u32,
+    loudness: Loudness,
+    wanted: Loudness,
+    /// From 0 to 1, and how it changes with each frame.
+    fade: f32,
+    fade_step: f32,
+    repeats: bool,
+}
+
+/// How loud each channel of a clip is on the left and on the right side.
+type Loudness = [[f32; 2]; 2];
+
+impl Mixer {
+    /// Starts a sound. `number` is what it is called afterwards.
+    pub fn start(&mut self, number: u64, clip: &Arc<Clip>, tone: Tone, start: Start) {
+        // One that repeats is still needed, so another one has to go.
+        if self.voices.len() >= MOST_VOICES {
+            let oldest = self.voices.iter().position(|voice| !voice.repeats).unwrap_or(0);
+            self.voices.remove(oldest);
+        }
+        let pitch = pitch(tone);
+        let from = (f64::from(start.age) * f64::from(clip.rate()) * pitch) as u64;
+        let mut frames = Frames::new(clip.clone(), from, start.repeats);
+        let mut near = [Frame::default(); 4];
+        near[2] = frames.next().unwrap_or_default();
+        near[3] = frames.next().unwrap_or_default();
+        let loudness = loudness(tone, clip.channels());
+        let fade_step = 1.0 / (start.fade * RATE as f32).max(1.0);
+        self.voices.push(Voice {
+            number,
+            frames,
+            channels: clip.channels(),
+            speed: f64::from(clip.rate()) / f64::from(RATE),
+            pitch,
+            near,
+            part: 1.0,
+            silence: 0,
+            loudness,
+            wanted: loudness,
+            fade: if start.fade > 0.0 { 0.0 } else { 1.0 },
+            fade_step,
+            repeats: start.repeats,
+        });
+    }
+
+    pub fn change(&mut self, number: u64, tone: Tone) {
+        for voice in self.voices.iter_mut().filter(|voice| voice.number == number) {
+            voice.wanted = loudness(tone, voice.channels);
+            voice.pitch = pitch(tone);
+        }
+    }
+
+    /// Fades a sound out within `seconds`.
+    pub fn stop(&mut self, number: u64, seconds: f32) {
+        for voice in self.voices.iter_mut().filter(|voice| voice.number == number) {
+            voice.fade_step = -1.0 / (seconds * RATE as f32).max(1.0);
+        }
+    }
+
+    pub fn stop_all(&mut self, seconds: f32) {
+        let numbers: Vec<u64> = self.voices.iter().map(|voice| voice.number).collect();
+        numbers.into_iter().for_each(|number| self.stop(number, seconds));
+    }
+
+    pub fn is_playing(&self, number: u64) -> bool {
+        self.voices.iter().any(|voice| voice.number == number)
+    }
+
+    /// Makes the next frames.
+    pub fn fill(&mut self, frames: &mut [Frame]) {
+        frames.fill(Frame::default());
+        self.voices.retain_mut(|voice| frames.iter_mut().all(|frame| voice.add(frame)));
+        for sample in frames.as_flattened_mut() {
+            *sample = soften(*sample);
+        }
+    }
+}
+
+impl Voice {
+    /// Adds its next frame. Returns whether it goes on.
+    fn add(&mut self, frame: &mut Frame) -> bool {
+        while self.part >= 1.0 {
+            self.part -= 1.0;
+            let next = self.frames.next();
+            self.silence += u32::from(next.is_none());
+            self.near = [self.near[1], self.near[2], self.near[3], next.unwrap_or_default()];
+        }
+        let part = self.part as f32;
+        for channel in 0..self.channels {
+            let sample = curve(self.near.map(|frame| frame[channel]), part) * self.fade;
+            let sides = self.loudness[channel].iter_mut().zip(self.wanted[channel]);
+            for (mixed, (loudness, wanted)) in frame.iter_mut().zip(sides) {
+                *loudness += (wanted - *loudness) * EASE;
+                *mixed += sample * *loudness;
+            }
+        }
+        self.part += self.speed * self.pitch;
+        self.fade = (self.fade + self.fade_step).min(1.0);
+        let is_over = self.silence > 3;
+        !is_over && self.fade > 0.0
+    }
+}
+
+/// A smooth curve through four samples, between the second and the third.
+fn curve([a, b, c, d]: [f32; 4], part: f32) -> f32 {
+    let slope = (c - a) * 0.5;
+    let bend = a - 2.5 * b + 2.0 * c - 0.5 * d;
+    let rest = (d - a) * 0.5 + (b - c) * 1.5;
+    ((rest * part + bend) * part + slope) * part + b
+}
+
+fn pitch(tone: Tone) -> f64 {
+    let [lowest, highest] = PITCHES;
+    f64::from(tone.pitch.clamp(lowest, highest))
+}
+
+/// This is how browsers do it, so that a game sounds the same there. A sound with one
+/// channel is as strong at the sides as in the middle. One with two channels moves the
+/// farther one over.
+fn loudness(tone: Tone, channels: usize) -> Loudness {
+    let pan = tone.pan.clamp(-1.0, 1.0);
+    let sides = |part: f32| [(part * FRAC_PI_2).cos(), (part * FRAC_PI_2).sin()];
+    let loudness = if channels == 1 {
+        [sides(f32::midpoint(pan, 1.0)), [0.0; 2]]
+    } else if pan <= 0.0 {
+        [[1.0, 0.0], sides(pan + 1.0)]
+    } else {
+        [sides(pan), [0.0, 1.0]]
+    };
+    loudness.map(|sides| sides.map(|side| side * tone.volume))
+}
+
+fn soften(sample: f32) -> f32 {
+    let over = sample.abs() - LOUD;
+    if over <= 0.0 {
+        return sample;
+    }
+    let room = 1.0 - LOUD;
+    sample.signum() * (LOUD + room * over / (over + room))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLAIN: Tone = Tone { volume: 1.0, pan: 0.0, pitch: 1.0 };
+    const ONCE: Start = Start { repeats: false, age: 0.0, fade: 0.0 };
+
+    /// A sound with these samples, for one or two channels.
+    fn clip(channels: u8, samples: &[i16]) -> Arc<Clip> {
+        let mut file = b"RIFF....WAVEfmt \x10\0\0\0\x01\0".to_vec();
+        file.extend([channels, 0]);
+        file.extend(RATE.to_le_bytes());
+        file.extend([0, 0, 0, 0, 0, 0, 16, 0]);
+        file.extend(b"data");
+        file.extend((samples.len() as u32 * 2).to_le_bytes());
+        file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+        Arc::new(Clip::read(&file).unwrap())
+    }
+
+    fn fill(mixer: &mut Mixer, count: usize) -> Vec<Frame> {
+        let mut frames = vec![Frame::default(); count];
+        mixer.fill(&mut frames);
+        frames
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 0.002
+    }
+
+    #[test]
+    fn a_sound_plays_as_it_is_and_ends() {
+        let mut mixer = Mixer::default();
+        mixer.start(1, &clip(2, &[8192, -8192, 16384, 0]), PLAIN, ONCE);
+        let frames = fill(&mut mixer, 10);
+        assert!(close(frames[0][0], 0.25) && close(frames[0][1], -0.25), "{frames:?}");
+        assert!(close(frames[1][0], 0.5) && close(frames[1][1], 0.0), "{frames:?}");
+        assert_eq!(frames[4..], [[0.0; 2]; 6]);
+        assert!(!mixer.is_playing(1));
+    }
+
+    #[test]
+    fn it_can_come_from_a_side() {
+        let sides = |channels, pan| {
+            let mut mixer = Mixer::default();
+            mixer.start(1, &clip(channels, &[16384; 8]), Tone { pan, ..PLAIN }, ONCE);
+            fill(&mut mixer, 1)[0]
+        };
+        let [left, right] = sides(1, 0.0);
+        assert!(close(left, 0.3536) && close(right, 0.3536), "{left} {right}");
+        let [left, right] = sides(1, -1.0);
+        assert!(close(left, 0.5) && close(right, 0.0), "{left} {right}");
+        let [left, right] = sides(2, 0.0);
+        assert!(close(left, 0.5) && close(right, 0.5), "{left} {right}");
+        let [left, right] = sides(2, 1.0);
+        assert!(close(left, 0.0) && right > 0.8, "{left} {right}");
+    }
+
+    #[test]
+    fn a_higher_pitch_is_faster() {
+        let mut mixer = Mixer::default();
+        let ramp: Vec<i16> = (0..100).map(|step| step * 100).collect();
+        mixer.start(1, &clip(2, &ramp), Tone { pitch: 2.0, ..PLAIN }, ONCE);
+        let frames = fill(&mut mixer, 40);
+        // The sound has 50 frames, and every second one is played.
+        assert!(close(frames[10][0], 4000.0 / 32768.0), "{}", frames[10][0]);
+        assert_eq!(frames[30], [0.0; 2]);
+    }
+
+    #[test]
+    fn a_loop_goes_on_until_it_fades_out() {
+        let mut mixer = Mixer::default();
+        let start = Start { repeats: true, age: 1.0, fade: 0.0 };
+        mixer.start(1, &clip(2, &[16384; 14]), PLAIN, start);
+        assert!(fill(&mut mixer, 1000).iter().all(|[left, _]| close(*left, 0.5)));
+        mixer.stop(1, 0.1);
+        let frames = fill(&mut mixer, 5000);
+        assert!(close(frames[2400][0], 0.25), "{}", frames[2400][0]);
+        assert_eq!(frames[4900], [0.0; 2]);
+        assert!(!mixer.is_playing(1));
+    }
+
+    #[test]
+    fn a_new_volume_does_not_click() {
+        let mut mixer = Mixer::default();
+        let start = Start { repeats: true, ..ONCE };
+        mixer.start(1, &clip(2, &[16384; 14]), PLAIN, start);
+        fill(&mut mixer, 10);
+        mixer.change(1, Tone { volume: 0.0, ..PLAIN });
+        let frames = fill(&mut mixer, 5000);
+        let largest = frames.windows(2).map(|pair| (pair[0][0] - pair[1][0]).abs());
+        assert!(largest.fold(0.0, f32::max) < 0.01);
+        assert!(close(frames[4999][0], 0.0));
+    }
+
+    #[test]
+    fn many_sounds_at_once_are_not_too_loud() {
+        let mut mixer = Mixer::default();
+        let loud = clip(2, &[i16::MAX; 200]);
+        for number in 0..200 {
+            mixer.start(number, &loud, PLAIN, ONCE);
+        }
+        assert_eq!(mixer.voices.len(), MOST_VOICES);
+        assert!(
+            fill(&mut mixer, 50).as_flattened().iter().all(|sample| (0.9..1.0).contains(sample))
+        );
+    }
+}

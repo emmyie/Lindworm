@@ -5,7 +5,7 @@
 //! every run can be repeated.
 
 #[doc(hidden)]
-pub use lindworm_derive::{actions, animations, pictures, scenes};
+pub use lindworm_derive::{actions, animations, pictures, scenes, sounds};
 pub use lindworm_link::serve;
 #[cfg(feature = "window")]
 pub use lindworm_player::play;
@@ -31,6 +31,7 @@ macro_rules! run {
             env!("CARGO_PKG_NAME"),
             $crate::start_scene!($scene),
             $crate::pictures!(),
+            $crate::sounds!(),
         )
     };
 }
@@ -55,7 +56,7 @@ pub mod testing;
 pub mod prelude {
     pub use lindworm_world::{
         Angle, Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Form,
-        Frames, Fx, Hinge, Pad, Place, Project, STEP, SceneFile, Shape, Sprite, Text, Touch, Vec2,
-        fx, vec2,
+        Frames, Fx, Hinge, Lifetime, Pad, Place, Play, Pointer, Project, STEP, SceneFile, Shape,
+        Sound, SoundFile, Sprite, Text, Timer, Touch, Vec2, fx, vec2,
     };
 }

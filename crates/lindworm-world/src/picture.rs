@@ -3,8 +3,9 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
+use crate::camera::{shaken, view};
 use crate::sprite::sheet_of;
-use crate::{Blocks, Camera, Color, Form, Place, Sheet, Sprite};
+use crate::{Align, Blocks, Color, Form, Mark, Place, Sheet, Sprite};
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
 /// than the world does, so any program can draw it.
@@ -16,6 +17,8 @@ pub struct Picture {
     pub height: Fx,
     pub background: Color,
     pub items: Vec<Item>,
+    /// On top of everything, but only for the person who makes the game.
+    pub marks: Vec<Mark>,
 }
 
 /// One shape, sprite or text.
@@ -32,9 +35,15 @@ pub struct Item {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Look {
-    Shape { form: Form, corner: Fx, border: Fx, border_color: Color },
+    Shape {
+        form: Form,
+        corner: Fx,
+        border: Fx,
+        border_color: Color,
+    },
     Sprite(Frame),
-    Text(String),
+    /// The place of the item is at this part of the text.
+    Text(String, Align),
 }
 
 /// One frame of a picture.
@@ -89,13 +98,22 @@ impl Picture {
         }
         for (id, text) in blocks.text.iter() {
             let size = Vec2::new(Fx::ZERO, text.size);
-            let look = Look::Text(text.text.clone());
+            let look = Look::Text(text.text.clone(), text.align);
             items.push((text.order, item(id, &place_of(id), size, text.color, look)));
         }
         // Objects with the same order keep the order of their ids.
         items.sort_by_key(|(order, item)| (*order, item.object));
         let items = items.into_iter().map(|(_, item)| item).collect();
-        Picture { center, height: camera.height, background: camera.background, items }
+        let shaken = shaken(blocks, &camera);
+        let center =
+            Vec2::new(center.x.saturating_add(shaken.x), center.y.saturating_add(shaken.y));
+        Picture {
+            center,
+            height: camera.height,
+            background: camera.background,
+            items,
+            marks: blocks.debug.marks().to_vec(),
+        }
     }
 }
 
@@ -110,13 +128,4 @@ fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -
 /// [`Fx::MIN`].
 fn length(value: Fx) -> Fx {
     value.max(-Fx::MAX).abs()
-}
-
-/// The middle of the view, and the camera. A world without a camera is seen by
-/// a new one in the middle.
-pub(crate) fn view(blocks: &Blocks) -> (Vec2, Camera) {
-    match blocks.camera.iter().next() {
-        Some((id, camera)) => (blocks.objects.place(blocks.place, id).position, camera.clone()),
-        None => (Vec2::ZERO, Camera::default()),
-    }
 }

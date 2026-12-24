@@ -67,6 +67,8 @@ pub struct Gamepads {
 
 struct Device {
     file: File,
+    /// Such as `event20`.
+    file_name: String,
     name: String,
     /// Whether the button at the top is called north, and not the one on the left.
     /// The drivers for Xbox controllers have them the wrong way round.
@@ -81,8 +83,17 @@ impl Gamepads {
             self.look();
         }
         let mut all = Vec::new();
-        // One that was unplugged cannot be read any more.
-        self.open.retain(|device| device.read().map(|gamepad| all.push(gamepad)).is_ok());
+        self.open.retain(|device| match device.read() {
+            Ok(gamepad) => {
+                all.push(gamepad);
+                true
+            }
+            // It was unplugged. When it comes back, it can get the same name again.
+            Err(_) => {
+                self.known.remove(&device.file_name);
+                false
+            }
+        });
         all
     }
 
@@ -97,15 +108,15 @@ impl Gamepads {
             }
             // Right after it was plugged in, it may not be allowed yet.
             let Ok(file) = File::open(format!("{FOLDER}/{name}")) else { continue };
+            self.open.extend(Device::new(file, &name));
             self.known.insert(name);
-            self.open.extend(Device::new(file));
         }
     }
 }
 
 impl Device {
     /// Nothing if this is no controller.
-    fn new(file: File) -> Option<Device> {
+    fn new(file: File, file_name: &str) -> Option<Device> {
         let mut keys = [0; 96];
         ask(&file, GET_KEYS, &mut keys).ok()?;
         if !has(&keys, SOUTH) {
@@ -121,6 +132,7 @@ impl Device {
         ask(&file, GET_ID, &mut id).ok()?;
         Some(Device {
             file,
+            file_name: file_name.to_owned(),
             name: String::from_utf8_lossy(&name[..end]).into_owned(),
             has_north_on_top: [SONY, NINTENDO].contains(&id[1]),
             axes,

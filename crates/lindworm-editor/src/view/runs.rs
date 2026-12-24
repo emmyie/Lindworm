@@ -20,7 +20,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     }
     let mut chosen = None;
     ui.scroll(Id::new("runs"), area, |ui, content| {
-        let mut rest = Rect { height: f32::MAX, ..content };
+        let mut rest = content;
         rest.cut_top(5.0);
         for run in &workspace.runs {
             if show_run(ui, rest.cut_top(ROW).inset(6.0, 0.0), run) {

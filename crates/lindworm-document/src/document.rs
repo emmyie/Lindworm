@@ -71,7 +71,8 @@ impl Document {
     /// The open scene as if it were the main one, to show what is in it.
     pub fn alone(&self) -> Scene {
         let Scene { actions, sheets, others, .. } = self.all.clone();
-        Scene { actions, objects: self.scene().objects.clone(), sheets, others, level: None }
+        let objects = self.scene().objects.clone();
+        Scene { actions, sheets, objects, others, ..Scene::default() }
     }
 
     /// The main scene, with the actions, the sheets and the other scenes in it.

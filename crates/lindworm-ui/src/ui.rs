@@ -244,6 +244,10 @@ impl Ui {
         self.drag.as_ref().is_some_and(|drag| drag.id == id)
     }
 
+    pub fn is_dragging_anything(&self) -> bool {
+        self.drag.is_some()
+    }
+
     /// How far the mouse is from where the drag began.
     pub fn drag_distance(&self) -> [f32; 2] {
         let from = self.drag.as_ref().map_or(self.input.mouse, |drag| drag.from);
@@ -374,7 +378,7 @@ impl Ui {
     }
 
     /// The place of `rect` in pixels: left, top, width and height.
-    fn pixels(&self, rect: Rect) -> [f32; 4] {
+    pub fn pixels(&self, rect: Rect) -> [f32; 4] {
         [rect.left, rect.top, rect.width, rect.height].map(|value| value * self.scale)
     }
 

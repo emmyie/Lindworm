@@ -5,6 +5,7 @@ use winit::window::Window;
 
 use lindworm_draw::{Atlas, Shape};
 
+use crate::stretch::Stretcher;
 use crate::window::{Layer, Screen};
 
 /// Draws canvases to a texture of one format.
@@ -307,6 +308,9 @@ pub(crate) struct WindowRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     painter: ShapePainter,
+    /// How many rows of pixels are drawn. With 0, as many as the window has.
+    rows: u32,
+    stretcher: Option<Stretcher>,
 }
 
 impl WindowRenderer {
@@ -364,7 +368,8 @@ impl WindowRenderer {
             return Err(format!("cannot set up the window: {error}"));
         }
         let painter = ShapePainter::new(&device, config.format);
-        Ok(WindowRenderer { window, surface, config, device, queue, painter })
+        let (rows, stretcher) = (0, None);
+        Ok(WindowRenderer { window, surface, config, device, queue, painter, rows, stretcher })
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -377,9 +382,36 @@ impl WindowRenderer {
         }
     }
 
+    /// How the next pictures are drawn. `is_unsynced` means that they do not wait for the
+    /// screen to be ready.
+    pub fn set_quality(&mut self, rows: u32, is_unsynced: bool) {
+        self.rows = rows;
+        let mode =
+            if is_unsynced { wgpu::PresentMode::AutoNoVsync } else { wgpu::PresentMode::AutoVsync };
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.surface.configure(&self.device, &self.config);
+        }
+    }
+
+    /// Width and height of what is drawn, which can be less than the window has.
+    fn drawn_size(&self) -> [u32; 2] {
+        let (width, height) = (self.config.width, self.config.height);
+        if self.rows == 0 || self.rows >= height {
+            return [width, height];
+        }
+        let columns = f64::from(width) * f64::from(self.rows) / f64::from(height);
+        [(columns.round() as u32).max(1), self.rows]
+    }
+
+    /// How large a pixel of the window is in what is drawn. 1 is the same size.
+    pub fn shrink(&self) -> f32 {
+        self.drawn_size()[1] as f32 / self.config.height as f32
+    }
+
     pub fn screen(&self) -> Screen {
-        let size = [self.config.width as f32, self.config.height as f32];
-        Screen { size, scale: self.window.scale_factor() as f32 }
+        let size = self.drawn_size().map(|side| side as f32);
+        Screen { size, scale: self.window.scale_factor() as f32 * self.shrink() }
     }
 
     pub fn load_letters(&mut self, atlas: &mut Atlas) {
@@ -402,7 +434,16 @@ impl WindowRenderer {
             // Hidden or busy: skip this frame.
             _ => return false,
         };
-        self.painter.paint(&self.device, &self.queue, &frame.texture, layers);
+        let size = self.drawn_size();
+        let (device, queue) = (&self.device, &self.queue);
+        if size == [self.config.width, self.config.height] {
+            self.painter.paint(device, queue, &frame.texture, layers);
+        } else {
+            let new = || Stretcher::new(device, self.config.format, size);
+            let stretcher = self.stretcher.get_or_insert_with(new);
+            self.painter.paint(device, queue, stretcher.picture(device, size), layers);
+            stretcher.stretch(device, queue, &frame.texture);
+        }
         self.window.pre_present_notify();
         self.queue.present(frame);
         true

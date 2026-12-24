@@ -15,8 +15,10 @@ extern crate self as lindworm;
 
 mod actions;
 mod blocks;
+mod camera;
 mod color;
 mod component;
+mod debug;
 mod field;
 mod keys;
 mod load;
@@ -25,15 +27,21 @@ mod physics;
 mod picture;
 mod project;
 mod scene;
+mod settings;
 mod sheet;
+mod sound;
 mod sprite;
+mod text;
+mod timer;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
-pub use blocks::{Body, Camera, Collider, Form, Hinge, Place, Shape, Text};
+pub use blocks::{Align, Body, Collider, Form, Hinge, Place, Shape, Text};
+pub use camera::Camera;
 pub use color::Color;
 pub use component::{AnyTable, Component};
+pub use debug::{DebugDrawing, Mark, MarkForm};
 pub use field::{Field, FieldValue, Kind};
-pub use keys::{Asked, Button, Keys, Pad, Wish, way_of_keys};
+pub use keys::{Asked, Button, Keys, Pad, PadBits, Pointer, Ways, Wish, way_of_keys};
 pub use lindworm_derive::{Choice, Component};
 pub use lindworm_sim::{
     Angle, EntityId, Fx, Game, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2, fx,
@@ -45,18 +53,24 @@ pub use physics::{Moving, Touch, Touches, physics};
 pub use picture::{Frame, Item, Look, Picture};
 pub use project::{Blocks, Bot, Project, STEP, TICKS_PER_SECOND};
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
+pub use settings::{Chosen, Settings};
 pub use sheet::{Clip, Sheet, is_clip_name};
+pub use sound::{Going, Heard, Play, Sound, SoundFile, Sounds, Soundscape};
 pub use sprite::{Animation, Frames, PictureFile, Sprite};
+pub use timer::{Lifetime, Timer};
 
 /// What the macros need.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::camera::Filming;
     pub use crate::field::{unknown_field, write_field};
     pub use crate::load::{add_scene, load, open_level};
     pub use crate::project::{
-        Beginning, Next, begin_tick, end_system, end_tick, know_actions, restart,
+        Beginning, Next, Pause, begin_tick, end_system, end_tick, prepare, restart,
     };
+    pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;
+    pub use crate::timer::Aging;
     pub use alloc::format;
     pub use alloc::string::String;
     pub use alloc::sync::Arc;

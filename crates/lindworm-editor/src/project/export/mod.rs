@@ -17,8 +17,8 @@ use toolchain::Toolchain;
 
 use super::builder::{Problem, read_output};
 use super::folder::engine_root;
-use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, SCENES, files, manifest};
-use crate::pictures::picture_name;
+use super::{ACTIONS, ANIMATIONS, FileEntry, Folder, MAIN_FILE, SCENES, files, manifest};
+use crate::assets::Asset;
 use crate::{names, programs};
 
 /// How `main` starts a game that also runs without the editor.
@@ -279,10 +279,14 @@ fn write_files(
 /// themselves would be too long for a variable in a large project.
 fn file_stamp(files: &[FileEntry]) -> String {
     let is_built_in = |file: &&FileEntry| {
-        [ANIMATIONS, SCENES].iter().any(|folder| files::is_inside(&file.path, folder))
+        file.path == ACTIONS
+            || [ANIMATIONS, SCENES].iter().any(|folder| files::is_inside(&file.path, folder))
     };
     let others = files.iter().filter(is_built_in).map(|file| file.path.as_str());
-    let names: Vec<&str> = files.iter().filter_map(picture_name).chain(others).collect();
+    let assets = files.iter().filter_map(|file| {
+        Asset::ALL.into_iter().find_map(|asset| asset.name_of(file)).map(|_| file.path.as_str())
+    });
+    let names: Vec<&str> = assets.chain(others).collect();
     let mut hasher = DefaultHasher::new();
     names.hash(&mut hasher);
     hasher.finish().to_string()
@@ -307,8 +311,11 @@ mod tests {
         let before = file_stamp(&files);
         files.push(file("src/wave.rs"));
         assert_eq!(file_stamp(&files), before, "cargo notices code by itself");
-        files.push(file("scenes/levels/cave.scene"));
-        assert_ne!(file_stamp(&files), before);
+        for new in ["scenes/levels/cave.scene", ACTIONS] {
+            let before = file_stamp(&files);
+            files.push(file(new));
+            assert_ne!(file_stamp(&files), before, "{new}");
+        }
     }
 
     #[test]

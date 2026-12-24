@@ -4,7 +4,7 @@ The editor records every run while you play. You can go back to any moment, look
 
 ## Play
 
-**F5** starts the game, and stops it again. While it runs, it gets your keys. **F6** freezes it and lets it go on.
+**F5** starts the game, and stops it again. While it runs, it gets your keys, and the mouse too if it has a [crosshair](input.md#a-crosshair-instead-of-the-arrow). **F6** freezes it and lets it go on.
 
 You play what is in the editor right now, even if the scene is not saved. If the code has mistakes, you play the last version without them.
 

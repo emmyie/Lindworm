@@ -1,0 +1,310 @@
+//! What there is to hear. Rules say what is played, and never learn how: a run must
+//! be the same with and without loudspeakers.
+
+use alloc::borrow::ToOwned;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use lindworm_sim::{EntityId, Fx, Rng, StateHash, StateHasher, Table, Vec2, hash_fields};
+
+use crate::camera::view;
+use crate::{Blocks, Choice, Component, FieldValue, Kind, Objects, Place};
+
+/// The name of a file in the folder `sounds` of the project, such as `jump.wav`.
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+pub struct SoundFile(pub String);
+
+impl From<&str> for SoundFile {
+    fn from(name: &str) -> SoundFile {
+        SoundFile(name.to_owned())
+    }
+}
+
+impl StateHash for SoundFile {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        self.0.hash_into(hasher);
+    }
+}
+
+impl FieldValue for SoundFile {
+    const KIND: Kind = Kind::Sound;
+
+    fn to_text(&self, _: &Objects) -> String {
+        self.0.clone()
+    }
+
+    fn from_text(text: &str, _: &Objects) -> Option<SoundFile> {
+        Some(text.into())
+    }
+}
+
+/// How often a [`Sound`] is played.
+#[derive(Choice, Default, Debug)]
+pub enum Play {
+    /// As soon as the object is there. It is heard to its end, even if the object is
+    /// removed.
+    #[default]
+    Once,
+    /// Again and again, for as long as the object is there.
+    Loop,
+    /// As the music of the game. It goes on until other music starts, also when the
+    /// object is gone. The same music does not start over.
+    Music,
+}
+
+/// Plays a sound. The place of the object says where it comes from.
+#[derive(Component, Debug)]
+pub struct Sound {
+    /// A WAV or OGG file in the folder `sounds`.
+    pub file: SoundFile,
+    /// Once, again and again for as long as the object is there, or as the music of
+    /// the game, which goes on until other music starts.
+    pub play: Play,
+    /// 1 is as loud as the file.
+    #[default(1)]
+    #[range(0..=1)]
+    pub volume: Fx,
+    /// 2 is an octave higher, and twice as fast.
+    #[default(1)]
+    #[range(0.5..=2)]
+    pub pitch: Fx,
+    /// How much the pitch changes by chance. With a little of it, a sound that is
+    /// played often does not get boring.
+    #[range(0..=0.5)]
+    pub vary: Fx,
+    /// How far from the middle of the view it can be heard. With 0, it does not
+    /// matter where the object is.
+    pub reach: Fx,
+    /// All sounds of a group get louder and quieter together. Without a name, it is
+    /// `effects`, or `music` for music.
+    pub group: String,
+    /// How many ticks ago it started.
+    #[hidden]
+    pub age: u32,
+}
+
+impl Sound {
+    /// A file in the folder `sounds`, played as it is.
+    pub fn of(file: impl Into<SoundFile>) -> Sound {
+        Sound { file: file.into(), ..Sound::default() }
+    }
+
+    fn group(&self) -> &str {
+        match self.play {
+            _ if !self.group.is_empty() => &self.group,
+            Play::Music => "music",
+            Play::Once | Play::Loop => "effects",
+        }
+    }
+}
+
+impl From<&str> for Sound {
+    fn from(file: &str) -> Sound {
+        Sound::of(file)
+    }
+}
+
+impl From<SoundFile> for Sound {
+    fn from(file: SoundFile) -> Sound {
+        Sound::of(file)
+    }
+}
+
+/// Plays sounds, and knows how loud each group of them is.
+#[derive(Clone, Default)]
+pub struct Sounds {
+    /// What was started during this tick.
+    played: Vec<Played>,
+    music: Option<Sound>,
+    /// The groups whose volume was changed.
+    groups: Vec<Group>,
+}
+hash_fields!(Sounds { played, music, groups });
+
+#[derive(Clone)]
+struct Played {
+    sound: Sound,
+    place: Option<Vec2>,
+}
+hash_fields!(Played { sound, place });
+
+#[derive(Clone)]
+struct Group {
+    name: String,
+    volume: Fx,
+}
+hash_fields!(Group { name, volume });
+
+impl Sounds {
+    /// Plays a sound once, equally loud on both sides.
+    ///
+    /// ```
+    /// # use lindworm_world::{Fx, Sound, Sounds, fx};
+    /// # let mut sounds = Sounds::default();
+    /// sounds.play("jump.wav");
+    /// sounds.play(Sound { volume: fx!(0.5), vary: fx!(0.1), ..Sound::of("step.wav") });
+    /// ```
+    pub fn play(&mut self, sound: impl Into<Sound>) {
+        self.add(sound.into(), None);
+    }
+
+    /// Plays a sound once, at a place in the world. The further it is away from the
+    /// middle of the view, the quieter it is. If the sound does not say how far it
+    /// [reaches](Sound::reach), it can be heard a little beyond the edge of the view.
+    pub fn play_at(&mut self, sound: impl Into<Sound>, place: Vec2) {
+        self.add(sound.into(), Some(place));
+    }
+
+    fn add(&mut self, sound: Sound, place: Option<Vec2>) {
+        self.played.push(Played { sound: Sound { play: Play::Once, ..sound }, place });
+    }
+
+    /// Plays this again and again, and fades out the music from before. If it is
+    /// already playing, it goes on.
+    pub fn play_music(&mut self, music: impl Into<Sound>) {
+        let music = music.into();
+        let last = self.music.take().filter(|last| last.file == music.file);
+        let age = last.map_or(0, |last| last.age);
+        self.music = Some(Sound { play: Play::Music, age, ..music });
+    }
+
+    /// Fades the music out.
+    pub fn stop_music(&mut self) {
+        self.music = None;
+    }
+
+    /// The file of the music that is playing.
+    pub fn music(&self) -> Option<&str> {
+        self.music.as_ref().map(|music| music.file.0.as_str())
+    }
+
+    /// How loud all sounds of a group are. 1 is as loud as they were made. Sounds are
+    /// in the group `effects` and music in the group `music`, if they do not name
+    /// another one. The group `all` is every sound.
+    pub fn set_volume(&mut self, group: &str, volume: Fx) {
+        match self.groups.iter_mut().find(|known| known.name == group) {
+            Some(known) => known.volume = volume,
+            None => self.groups.push(Group { name: group.to_owned(), volume }),
+        }
+    }
+
+    pub fn volume(&self, group: &str) -> Fx {
+        let known = self.groups.iter().find(|known| known.name == group);
+        known.map_or(Fx::ONE, |known| known.volume)
+    }
+
+    /// All groups whose volume was changed. A finished game keeps them for the next
+    /// start.
+    pub fn volumes(&self) -> Vec<(String, Fx)> {
+        self.groups.iter().map(|group| (group.name.clone(), group.volume)).collect()
+    }
+
+    pub(crate) fn begin_tick(&mut self) {
+        self.played.clear();
+        if let Some(music) = &mut self.music {
+            music.age = music.age.saturating_add(1);
+        }
+    }
+}
+
+/// What it takes to play the sounds of objects.
+pub struct Sounding<'a> {
+    pub objects: &'a Objects,
+    pub place: &'a Table<Place>,
+    pub sound: &'a mut Table<Sound>,
+    pub sounds: &'a mut Sounds,
+}
+
+/// Runs at the end of every tick, and starts the sounds of new objects.
+pub fn play_objects(world: Sounding) {
+    for (id, sound) in world.sound.iter_mut() {
+        if sound.age == 0 {
+            match sound.play {
+                Play::Once => {
+                    let place = world.objects.place(world.place, id).position;
+                    let has_place = sound.reach > Fx::ZERO;
+                    world.sounds.add(sound.clone(), has_place.then_some(place));
+                }
+                Play::Loop => {}
+                Play::Music => world.sounds.play_music(sound.clone()),
+            }
+        }
+        sound.age = sound.age.saturating_add(1);
+    }
+}
+
+/// Everything there is to hear after a tick. Like a [`Picture`](crate::Picture), it
+/// follows from the state alone.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct Soundscape {
+    /// What started during this tick, and is heard once.
+    pub played: Vec<Heard>,
+    /// What goes on until it is no longer in this list.
+    pub going: Vec<Going>,
+}
+
+/// A sound that goes on.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Going {
+    /// Which object it comes from. The music comes from none.
+    pub object: Option<EntityId>,
+    /// How many ticks ago it started.
+    pub age: u32,
+    pub heard: Heard,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Heard {
+    /// A file in the folder `sounds`.
+    pub file: String,
+    pub volume: Fx,
+    pub pitch: Fx,
+    /// Where it comes from, seen from the middle of the view, and how far away it can
+    /// be heard. Nothing if it is everywhere the same.
+    pub place: Option<(Vec2, Fx)>,
+}
+
+impl Soundscape {
+    pub fn new(blocks: &Blocks) -> Soundscape {
+        let sounds = blocks.sounds;
+        let played = (0..).zip(&sounds.played).map(|(number, played)| {
+            heard(blocks, &played.sound, played.place, Rng::new(blocks.tick.into(), number))
+        });
+        let mut going = Vec::new();
+        for (id, sound) in blocks.sound.iter() {
+            // While the game is paused, nothing in it makes a noise.
+            if matches!(sound.play, Play::Loop) && sound.age > 0 && !blocks.is_paused {
+                let place = blocks.objects.place(blocks.place, id).position;
+                let place = (sound.reach > Fx::ZERO).then_some(place);
+                let heard = heard(blocks, sound, place, Rng::new(id.to_bits(), 0));
+                going.push(Going { object: Some(id), age: sound.age - 1, heard });
+            }
+        }
+        if let Some(music) = &sounds.music {
+            let heard = heard(blocks, music, None, Rng::new(0, 0));
+            going.push(Going { object: None, age: music.age, heard });
+        }
+        Soundscape { played: played.collect(), going }
+    }
+}
+
+/// The chance is not that of the rules, so that a sound never changes what happens.
+fn heard(blocks: &Blocks, sound: &Sound, place: Option<Vec2>, mut chance: Rng) -> Heard {
+    let group = blocks.sounds.volume(sound.group()).saturating_mul(blocks.sounds.volume("all"));
+    let vary = sound.vary.clamp(Fx::ZERO, Fx::ONE);
+    let varied = if vary > Fx::ZERO { chance.between(-vary, vary) } else { Fx::ZERO };
+    let (center, camera) = view(blocks);
+    let reach = if sound.reach > Fx::ZERO {
+        sound.reach
+    } else {
+        camera.height.saturating_mul(Fx::ratio(3, 2))
+    };
+    let from_center =
+        |place: Vec2| Vec2::new(place.x.saturating_sub(center.x), place.y.saturating_sub(center.y));
+    Heard {
+        file: sound.file.0.clone(),
+        volume: sound.volume.saturating_mul(group),
+        pitch: sound.pitch.saturating_mul(Fx::ONE + varied),
+        place: place.map(|place| (from_center(place), reach)),
+    }
+}

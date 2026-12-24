@@ -12,7 +12,7 @@ Open the page **Input** at the top, or press **F8**.
 
 **Add direction** makes a way to go or to look, such as walking. It starts with W, A, S and D, the arrow keys and the left stick. For other keys, press the four for up, left, down and right one after the other, or push a stick.
 
-A game can have 32 buttons and 2 directions.
+A game can have 128 buttons and 8 directions.
 
 While you hold a key, the page shows what it does. If you play the game from this page, it runs next to it.
 
@@ -57,11 +57,33 @@ pub fn change_keys(world: &mut World) {
 }
 ```
 
-The next key or button that the player presses is the new one for `jump`. Until then, a text with `{jump}` shows a question mark, and the game gets no other keys. Escape leaves everything as it was. A new key replaces those on the keyboard and the mouse, and a new button of a controller replaces the ones there.
+The next key or button that the player presses is the new one for `jump`. Until then, a text with `{jump}` says `(press a key)`, and the game gets no other keys. Escape leaves everything as it was. A new key replaces those on the keyboard and the mouse, and a new button of a controller replaces the ones there.
 
 An exported game remembers the choice. `world.keys.use_first_keys()` brings back the keys that the game came with.
 
 In the editor, a choice lasts until you play the next time. The page never changes by it.
+
+## A crosshair instead of the arrow
+
+In a game that is aimed with the mouse, the arrow is in the way, and it can leave the window by accident. With one line, the game gets the mouse for itself:
+
+```rust
+pub fn show_pointer(world: &mut World) {
+    // Menus need the arrow again.
+    let is_menu = world.is_paused();
+    world.keys.show_pointer(if is_menu { Pointer::Arrow } else { Pointer::Crosshair });
+}
+```
+
+| Pointer | What the player sees |
+|---|---|
+| `Pointer::Arrow` | The arrow that every program has. Every game starts with it. |
+| `Pointer::Crosshair` | A white crosshair that stays inside of the window. The player can [choose](code.md#let-the-player-choose-settings) how fast it is. |
+| `Pointer::Hidden` | Nothing, but it moves in the same way. Put an object of your own at `world.mouse()`. |
+
+It stays like this until a rule chooses something else. `world.mouse()` works the same with all of them. A system that shows the pointer has to run [while the game is paused](code.md#pause) too, or a menu never gets the arrow.
+
+In the editor, **F6** freezes the game and gives you the arrow back at any time. In a browser, the crosshair can leave the game, and is as fast as the arrow.
 
 ## Controllers
 

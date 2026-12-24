@@ -164,9 +164,20 @@ pub struct Text {
     #[range(0..=4)]
     pub size: Fx,
     pub color: Color,
+    /// Which part of the text is at the place of the object.
+    pub align: Align,
     /// Whatever has a higher number is drawn on top.
     #[default(10)]
     pub order: i32,
+}
+
+/// Which part of a text stays where it is when the text gets longer.
+#[derive(Choice, Default, Debug)]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
 }
 
 /// Lets the object move by itself. Together with a collider, solid things stop
@@ -233,16 +244,4 @@ pub struct Hinge {
     /// second. At 0 it turns freely.
     #[range(0..=5)]
     pub spring: Fx,
-}
-
-/// What the player sees. The view is centered on the object. Only the first
-/// camera is used.
-#[derive(Component, Debug)]
-pub struct Camera {
-    /// How much of the world fits on the screen from top to bottom.
-    #[default(10)]
-    #[range(1..=50)]
-    pub height: Fx,
-    #[default(0x14161B)]
-    pub background: Color,
 }

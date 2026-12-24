@@ -25,6 +25,11 @@ struct Gone {
     advice: &'static str,
 }
 
+/// Names that the engine did not use itself at first.
+const NEW_NAMES: [&str; 5] = ["sound", "sounds", "lifetime", "debug", "settings"];
+const NAME_IS_TAKEN: &str = "Since Lindworm 0.1.5, every world has something with this name. Give \
+                             your component another one, in main.rs and in the scenes.";
+
 const GONE: &[Gone] = &[
     Gone {
         complaint: ["no method named `clamp_length` found", "Vec2`"],
@@ -92,6 +97,10 @@ pub fn note(folder: &Folder) -> Option<String> {
 
 /// What to write instead of something that the engine no longer has.
 pub fn explanation(problem: &str) -> Option<&'static str> {
+    let is_taken = |name: &str| problem == format!("field `{name}` is already declared");
+    if NEW_NAMES.iter().any(|name| is_taken(name)) {
+        return Some(NAME_IS_TAKEN);
+    }
     let is_about = |gone: &&Gone| gone.complaint.iter().all(|part| problem.contains(part));
     GONE.iter().find(is_about).map(|gone| gone.advice)
 }
@@ -530,5 +539,8 @@ lindworm = { path = \"where/it/was\" }
         }
         assert!(explanation("unresolved import `lindworm::Input`").unwrap().contains("to_bits"));
         assert_eq!(explanation("no method named `clamp_length` found for struct `Rope`"), None);
+        let taken = explanation("field `lifetime` is already declared");
+        assert!(taken.unwrap().contains("another one"));
+        assert_eq!(explanation("field `moth` is already declared"), None);
     }
 }

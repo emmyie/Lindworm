@@ -313,7 +313,7 @@ fn show_hits(workspace: &mut Workspace, ui: &mut Ui, area: Rect, state: &FindSta
         return show_empty(ui, area, text);
     }
     ui.scroll(Id::new("hits"), area, |ui, content| {
-        let mut rest = Rect { height: f32::MAX, ..content };
+        let mut rest = content;
         rest.cut_top(5.0);
         let mut file = "";
         for hit in state.hits.iter().take(MOST_HITS) {

@@ -30,6 +30,8 @@ pub enum Kind {
     Text,
     /// The name of a file in the folder `pictures`.
     Picture,
+    /// The name of a file in the folder `sounds`.
+    Sound,
     /// The name of an animation that the picture of the object has.
     Frames,
     /// The name of a scene, or empty.
@@ -74,6 +76,7 @@ pub fn write_field<T: FieldValue>(
         Kind::Color => "a color such as `ffdf9a`",
         Kind::Text => "a text",
         Kind::Picture => "the name of a picture",
+        Kind::Sound => "the name of a sound",
         Kind::Frames => "the name of an animation",
         Kind::Scene => "the name of a scene",
         Kind::Object => "an object in this scene",
@@ -84,19 +87,26 @@ pub fn write_field<T: FieldValue>(
     Ok(())
 }
 
-/// Leaves out zeros at the end, which nobody would write.
-pub(crate) fn short(number: &str) -> &str {
-    match number.split_once('.') {
-        Some(_) => number.trim_end_matches('0').trim_end_matches('.'),
-        None => number,
+/// Leaves out the digits at the end that make no difference, so that 0.2 is not
+/// written as 0.20001.
+pub(crate) fn short<T: PartialEq + ToString>(
+    value: &T,
+    parse: impl Fn(&str) -> Option<T>,
+) -> String {
+    let mut text = value.to_string();
+    let is_same = |text: &str| parse(text.trim_end_matches('.')).as_ref() == Some(value);
+    // There are only ASCII letters in it.
+    while is_same(&text[..text.len() - 1]) {
+        text.pop();
     }
+    text
 }
 
 impl FieldValue for Fx {
     const KIND: Kind = Kind::Number;
 
     fn to_text(&self, _: &Objects) -> String {
-        short(&self.to_string()).to_owned()
+        short(self, Fx::parse)
     }
 
     fn from_text(text: &str, _: &Objects) -> Option<Fx> {
@@ -121,7 +131,7 @@ impl FieldValue for Angle {
     const KIND: Kind = Kind::Angle;
 
     fn to_text(&self, _: &Objects) -> String {
-        short(&self.to_string()).to_owned()
+        short(self, Angle::parse)
     }
 
     fn from_text(text: &str, _: &Objects) -> Option<Angle> {
@@ -204,3 +214,34 @@ macro_rules! whole_numbers {
 }
 
 whole_numbers!(u8, i8, u16, i16, u32, i32, u64, i64);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_as_short_as_someone_would_write_them() {
+        let objects = Objects::new();
+        for text in ["0", "0.2", "0.35", "-1.05", "10", "120.7", "32767.5", "0.00001"] {
+            let number = Fx::from_text(text, &objects).unwrap();
+            assert_eq!(number.to_text(&objects), text);
+        }
+        for text in ["0", "20", "90.5", "-45"] {
+            let angle = Angle::from_text(text, &objects).unwrap();
+            assert_eq!(angle.to_text(&objects), text);
+        }
+    }
+
+    #[test]
+    fn no_number_is_lost_as_text() {
+        let objects = Objects::new();
+        for raw in (-70_000..70_000).chain([i32::MIN, i32::MAX]) {
+            let number = Fx::from_raw(raw);
+            assert_eq!(Fx::from_text(&number.to_text(&objects), &objects), Some(number));
+        }
+        for raw in 0..=u16::MAX {
+            let angle = Angle::from_raw(raw);
+            assert_eq!(Angle::from_text(&angle.to_text(&objects), &objects), Some(angle));
+        }
+    }
+}

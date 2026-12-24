@@ -71,7 +71,7 @@ pub fn show(ui: &mut Ui, is_new: bool) -> bool {
             let mut most: f32 = 0.0;
             for (place, groups) in columns.iter().enumerate() {
                 let left = content.left + place as f32 * (width + 28.0);
-                let mut rest = Rect { left, width, height: f32::MAX, ..content };
+                let mut rest = Rect { left, width, ..content };
                 for (name, rows) in groups {
                     let heading = rest.cut_top(HEADING);
                     let text = Rect { top: heading.top + 8.0, height: 22.0, ..heading };

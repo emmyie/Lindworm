@@ -14,8 +14,8 @@ use super::overview::{
     components_of, find_component, find_in_scene, no_such_object, no_such_scene, shown_fields,
 };
 use super::tools::read;
+use crate::assets::Asset;
 use crate::filing::{checked_name, renaming_scenes};
-use crate::pictures::picture_name;
 use crate::project::{ACTIONS, Folder};
 
 type Values = BTreeMap<String, BTreeMap<String, Value>>;
@@ -291,7 +291,7 @@ fn apply(
     match edit {
         Edit::Picture { picture, columns, rows, smooth, animations } => {
             // Another way to write the same name would lead to a second file for it.
-            if !folder.files().iter().any(|file| picture_name(file) == Some(&picture)) {
+            if !folder.files().iter().any(|file| Asset::Picture.name_of(file) == Some(&picture)) {
                 return Err(format!("there is no picture `{picture}` in the folder pictures"));
             }
             let old = document.all().sheet(&picture).cloned();

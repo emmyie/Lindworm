@@ -1,6 +1,8 @@
 use lindworm_app::{Controls, KeyCode, MouseButton, PadButton};
 use lindworm_link::{DrawnLook, Scenery, WishInfo};
-use lindworm_world::{Action, ActionKind, Actions, Binding, Button, Key, Pad, Stick, way_of_keys};
+use lindworm_world::{
+    Action, ActionKind, Actions, Binding, Button, Key, Pad, Stick, Ways, way_of_keys,
+};
 
 /// A stick that nobody touches is rarely exactly in its middle, and does not always
 /// reach its edge. Both are parts of the way from the middle to the edge.
@@ -137,7 +139,7 @@ impl KeyReader {
         let does = |action: &Action| action.bindings.iter().any(|binding| self.is_used(*binding));
         let actions = (0..).zip(self.now.of_kind(ActionKind::Button));
         let actions = actions.filter(|(_, action)| does(action)).map(|(place, _)| place);
-        let mut ways = [[0; 2]; 2];
+        let mut ways = Ways::default();
         for (way, action) in ways.iter_mut().zip(self.now.of_kind(ActionKind::Direction)) {
             *way = self.way(action);
         }
@@ -176,6 +178,8 @@ impl KeyReader {
                 });
             }
             WishInfo::FirstKeys => self.now = self.first.clone(),
+            // This is for whoever shows the game.
+            WishInfo::Quit => {}
         }
     }
 
@@ -225,7 +229,7 @@ impl KeyReader {
     /// Puts the keys into texts that name an action, such as `Press {jump}`.
     pub fn fill_in(&self, scenery: &mut Scenery) {
         for item in &mut scenery.items {
-            if let DrawnLook::Text(text) = &mut item.look
+            if let DrawnLook::Text(text, _) = &mut item.look
                 && text.contains('{')
             {
                 *text = self.filled(text);
@@ -248,7 +252,7 @@ impl KeyReader {
         let asked = self.asked.as_ref().filter(|asked| asked.action == action.name);
         if let Some(asked) = asked.filter(|asked| !asked.is_done) {
             let keys = asked.choosing.keys.iter().map(|key| key.label());
-            return keys.chain(["?"]).collect::<Vec<_>>().join(" ");
+            return keys.chain(["(press a key)"]).collect::<Vec<_>>().join(" ");
         }
         let fits = |binding: &&Binding| binding.is_on_controller() == self.uses_controller;
         let binding = action.bindings.iter().find(fits).or(action.bindings.first());
@@ -433,9 +437,15 @@ button shoot
         reader.pad([0, 0])
     }
 
+    fn first(way: [i8; 2]) -> Ways {
+        let mut ways = Ways::default();
+        ways[0] = way;
+        ways
+    }
+
     /// The first button action, and where the first direction points.
     fn doing(shoots: bool, way: [i8; 2]) -> Pad {
-        Pad::default().with_actions(shoots.then_some(0).into_iter(), [way, [0, 0]])
+        Pad::default().with_actions(shoots.then_some(0).into_iter(), first(way))
     }
 
     fn text(reader: &KeyReader) -> String {
@@ -453,7 +463,7 @@ button shoot
         // The rules see to it that this is not faster.
         let pad = hold(&mut reader, &[Key::W, Key::D]);
         let buttons = Pad::new([Button::W, Button::D].into_iter(), [0, 0]);
-        assert_eq!(pad, buttons.with_actions([].into_iter(), [[127, 127], [0, 0]]));
+        assert_eq!(pad, buttons.with_actions([].into_iter(), first([127, 127])));
     }
 
     #[test]
@@ -464,7 +474,7 @@ button shoot
         hold(&mut reader, &[Key::K]);
         reader.grant(&WishInfo::NewKey("shoot".to_owned()));
         assert_eq!(hold(&mut reader, &[Key::K]), Pad::default());
-        assert_eq!(text(&reader), "W A S D, ?, {other}");
+        assert_eq!(text(&reader), "W A S D, (press a key), {other}");
         // It must be let go before it does anything.
         assert_eq!(hold(&mut reader, &[Key::K, Key::F]), Pad::default());
         assert_eq!(hold(&mut reader, &[Key::F]), Pad::default());
@@ -487,10 +497,11 @@ button shoot
     fn a_direction_takes_four_keys_or_a_stick() {
         let mut reader = reader();
         reader.grant(&WishInfo::NewKey("move".to_owned()));
-        for (key, shown) in [(Key::I, "I ?"), (Key::J, "I J ?"), (Key::K, "I J K ?")] {
+        for (key, shown) in [(Key::I, "I"), (Key::J, "I J"), (Key::K, "I J K")] {
             hold(&mut reader, &[key]);
             hold(&mut reader, &[]);
-            assert!(text(&reader).starts_with(shown), "{}", text(&reader));
+            let shown = format!("{shown} (press a key)");
+            assert!(text(&reader).starts_with(&shown), "{}", text(&reader));
         }
         hold(&mut reader, &[Key::L]);
         hold(&mut reader, &[]);

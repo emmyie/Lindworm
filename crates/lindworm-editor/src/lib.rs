@@ -6,6 +6,7 @@
 
 mod actions;
 mod app;
+mod assets;
 mod browse;
 mod checks;
 mod code;
@@ -26,6 +27,7 @@ mod safety;
 mod scenes;
 mod settings;
 mod sheets;
+mod sounds;
 mod stage;
 #[cfg(test)]
 mod tests;

@@ -5,10 +5,10 @@ use lindworm_world::MAIN;
 
 use super::dialogs::{Dialog, NewFile, NewKind};
 use super::tree::went_far;
-use super::{HEADER, focus_on_click, show_picture};
+use super::{HEADER, focus_on_click, show_file};
 use crate::actions::{self, Action, ActionInfo};
+use crate::assets::Asset;
 use crate::filing::{has_fixed_name, is_needed, is_of_editor};
-use crate::pictures::picture_name;
 use crate::project::files::{is_inside, name, parent};
 use crate::project::{ACTIONS, ANIMATIONS, FileEntry, SCENES};
 use crate::scenes::scene_name;
@@ -48,8 +48,8 @@ impl Default for FilesState {
 #[derive(Clone, Copy, PartialEq)]
 enum Choice {
     Open,
-    /// How a picture is cut into frames.
-    Frames,
+    /// The page of a picture or a sound.
+    Show,
     /// Starts the game with this scene as the level.
     Play,
     New(NewKind),
@@ -68,14 +68,14 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     }
     let kinds = [NewKind::Scene, NewKind::Component, NewKind::Code, NewKind::Folder];
     let mut entries = kinds.map(|kind| entry(kind.icon(), kind.title())).to_vec();
-    let add = ActionInfo::of(Action::AddPictures);
+    let add = ActionInfo::of(Action::AddFiles);
     entries.push(Entry { icon: add.icon, separate: true, ..entry(Icon::Image, add.name) });
     match ui.menu(menu, button, &entries) {
         Some(chosen) if chosen < kinds.len() => {
             let folder = folder_for_new(workspace);
             workspace.view.dialogs.open(Dialog::NewFile(NewFile::new(kinds[chosen], folder)));
         }
-        Some(_) => _ = actions::perform(workspace, ui, Action::AddPictures),
+        Some(_) => _ = actions::perform(workspace, ui, Action::AddFiles),
         None => {}
     }
     focus_on_click(workspace, ui, area, Focus::Files);
@@ -97,7 +97,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         }
     }
     ui.scroll(Id::new("files"), area, |ui, content| {
-        let mut rest = Rect { height: f32::MAX, ..content };
+        let mut rest = content;
         rest.cut_top(5.0);
         let mut target = String::new();
         for row in &rows {
@@ -214,10 +214,11 @@ fn open(workspace: &mut Workspace, entry: &FileEntry) {
     }
 }
 
-/// The picture that a file is or belongs to.
-fn picture_of(entry: &FileEntry) -> Option<&str> {
+/// The picture or sound that a file is or belongs to.
+fn asset_of(entry: &FileEntry) -> Option<(Asset, &str)> {
+    let found = Asset::ALL.into_iter().find_map(|asset| Some((asset, asset.name_of(entry)?)));
     let sheet = entry.path.strip_prefix(ANIMATIONS).and_then(|path| path.strip_prefix('/'));
-    picture_name(entry).or_else(|| sheet?.strip_suffix(".frames"))
+    found.or_else(|| Some((Asset::Picture, sheet?.strip_suffix(".frames")?)))
 }
 
 /// What the code panel calls this file.
@@ -233,6 +234,7 @@ fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
         Some("scene") => Icon::Layers,
         Some("toml") => Icon::Settings,
         Some("png" | "jpg" | "jpeg" | "webp" | "gif") => Icon::Image,
+        Some("wav" | "ogg" | "mp3" | "flac") => Icon::Volume,
         Some("frames") => Icon::Play,
         Some("actions") => Icon::Keyboard,
         _ => Icon::File,
@@ -299,16 +301,24 @@ fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntr
         return;
     }
     if ui.clicks(line) {
-        // The first click on a folder closes or opens it right away. A picture shows
-        // its frames, and only the second click starts a drawing program.
-        match picture_of(entry) {
-            Some(picture) if !ui.input.double_clicked => {
+        // The first click on a folder closes or opens it right away. A picture shows its
+        // frames and a sound is played, and only the second click starts another program.
+        match asset_of(entry) {
+            Some((asset, name)) if !ui.input.double_clicked => {
                 if workspace.screen.has_inspector() {
-                    workspace.view.picture.open(picture, &workspace.selection);
+                    workspace.view.shown_file.open(asset, name, &workspace.selection);
+                }
+                if asset == Asset::Sound {
+                    workspace.sounds.try_out(name);
                 }
             }
-            _ => {
-                workspace.view.picture.close();
+            asset => {
+                if let Some((Asset::Sound, name)) = asset
+                    && workspace.sounds.player.is_trying_out(name)
+                {
+                    workspace.sounds.try_out(name);
+                }
+                workspace.view.shown_file.close();
                 // A scene opens on release, because it can also be dragged into the
                 // open one.
                 if scene.is_none() {
@@ -339,7 +349,7 @@ fn finish_drag(workspace: &mut Workspace, ui: &Ui, target: &str, area: Rect) {
     }
     let Some(marked) = workspace.view.files.marked.clone() else { return };
     if !area.contains(ui.input.mouse) {
-        return drop_picture(workspace, ui.input.mouse, &marked);
+        return drop_into_scene(workspace, ui.input.mouse, &marked);
     }
     let result = workspace.move_file(&marked, target);
     if let Some(new) = workspace.check_done(result).filter(|new| *new != marked) {
@@ -348,9 +358,9 @@ fn finish_drag(workspace: &mut Workspace, ui: &Ui, target: &str, area: Rect) {
     }
 }
 
-/// Makes an object from a picture or a scene that was dragged into the scene. A
-/// scene can also go into the list of objects.
-fn drop_picture(workspace: &mut Workspace, mouse: [f32; 2], path: &str) {
+/// Makes an object from a picture, a sound or a scene that was dragged into the scene.
+/// A scene can also go into the list of objects.
+fn drop_into_scene(workspace: &mut Workspace, mouse: [f32; 2], path: &str) {
     let scene = scene_name(path);
     if let Some(scene) = scene
         && let Some(parent) = workspace.view.tree.dropped_on.take()
@@ -371,15 +381,17 @@ fn drop_picture(workspace: &mut Workspace, mouse: [f32; 2], path: &str) {
         return;
     }
     let file = workspace.files.iter().find(|file| file.path == path);
-    let picture = file.and_then(picture_name).map(str::to_owned);
+    let asset = file.and_then(asset_of).map(|(asset, name)| (asset, name.to_owned()));
     let at = workspace.view.scene.to_world(area, mouse).map(|value| snap(value, 0.25));
     if let Some(scene) = scene {
         workspace.place_copy(scene, None, at);
-    } else if let Some(picture) = picture {
-        workspace.add_picture_object(&picture, at);
+    } else if let Some((asset, name)) = asset {
+        match asset {
+            Asset::Picture => workspace.add_picture_object(&name, at),
+            Asset::Sound => workspace.add_sound_object(&name, at),
+        }
     } else {
-        let problem = "Only scenes and PNG files from the folder pictures can go into the scene";
-        return workspace.complain(problem);
+        return workspace.complain("Only scenes, pictures and sounds can go into the scene");
     }
     workspace.focus = Focus::Panels;
 }
@@ -388,13 +400,12 @@ fn folder_name(path: &str) -> &str {
     if path.is_empty() { "the project" } else { path }
 }
 
-/// The name without `.rs`, `.png` or `.scene`, which code, pictures and scenes
-/// always have.
+/// The name without the ending that code, pictures, sounds and scenes always have.
 fn stem(entry: &FileEntry) -> &str {
     let name = entry.name();
     let is_known = !entry.is_folder
         && (name.ends_with(".rs")
-            || picture_name(entry).is_some()
+            || Asset::ALL.iter().any(|asset| asset.name_of(entry).is_some())
             || scene_name(&entry.path).is_some());
     name.rsplit_once('.').filter(|_| is_known).map_or(name, |(stem, _)| stem)
 }
@@ -437,8 +448,14 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
     if found.as_ref().is_some_and(|entry| !entry.is_folder) {
         let open = Entry { hint: "Enter".to_owned(), ..entry(Icon::External, "Open") };
         choices.push((Choice::Open, open));
-        if found.as_ref().is_some_and(|found| picture_of(found).is_some()) {
-            choices.push((Choice::Frames, entry(Icon::Image, "Frames and animations")));
+        match found.as_ref().and_then(asset_of) {
+            Some((Asset::Picture, _)) => {
+                choices.push((Choice::Show, entry(Icon::Image, "Frames and animations")));
+            }
+            Some((Asset::Sound, _)) => {
+                choices.push((Choice::Show, entry(Icon::Volume, "Hear the sound")));
+            }
+            None => {}
         }
         let scene = found.as_ref().and_then(|found| scene_name(&found.path));
         if scene.is_some_and(|scene| scene != MAIN && workspace.document.get(scene).is_some()) {
@@ -476,9 +493,12 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
     let Some(chosen) = ui.menu(menu, anchor, &entries) else { return };
     match (choices[chosen].0, &found) {
         (Choice::Open, Some(entry)) => open(workspace, entry),
-        (Choice::Frames, Some(entry)) => {
-            if let Some(picture) = picture_of(entry) {
-                show_picture(workspace, picture);
+        (Choice::Show, Some(entry)) => {
+            if let Some((asset, name)) = asset_of(entry) {
+                show_file(workspace, asset, name);
+                if asset == Asset::Sound {
+                    workspace.sounds.try_out(name);
+                }
             }
         }
         (Choice::Play, Some(entry)) => {
@@ -498,7 +518,7 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
             let folder = workspace.folder.path(&path);
             actions::open_elsewhere(workspace, &folder);
         }
-        (Choice::Open | Choice::Frames | Choice::Play, None) => {}
+        (Choice::Open | Choice::Show | Choice::Play, None) => {}
     }
 }
 

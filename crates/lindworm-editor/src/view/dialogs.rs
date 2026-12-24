@@ -420,7 +420,7 @@ fn ask_about_deleting(
     let count = |number: usize, one: &str| {
         if number == 1 { format!("1 {one}") } else { format!("{number} {one}s") }
     };
-    let Deletion { path, files, components, objects, uses, without_picture, .. } = &deletion;
+    let Deletion { path, files, components, objects, uses, .. } = &deletion;
     let Deletion { is_of_scenes, with_copies, leading_there, can_undo, .. } = &deletion;
     let mut effects = Vec::new();
     if !components.is_empty() {
@@ -431,10 +431,11 @@ fn ask_about_deleting(
             many => format!("removes it from {many} objects"),
         });
     }
-    if !without_picture.is_empty() {
-        effects.push(match without_picture.len() {
-            1..4 => format!("leaves {} without a picture", without_picture.join(", ")),
-            many => format!("leaves {many} objects without a picture"),
+    let left = [(&deletion.without_picture, "picture"), (&deletion.without_sound, "sound")];
+    for (objects, what) in left.into_iter().filter(|(objects, _)| !objects.is_empty()) {
+        effects.push(match objects.len() {
+            1..4 => format!("leaves {} without a {what}", objects.join(", ")),
+            many => format!("leaves {many} objects without a {what}"),
         });
     }
     if !with_copies.is_empty() {

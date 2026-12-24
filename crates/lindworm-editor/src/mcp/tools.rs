@@ -27,6 +27,8 @@ write one.\n\
 - Pictures are PNG files in the folder pictures. Put them there as files, and use `edit_scene` to \
 cut them into frames and to name their animations. Every picture has its own size and frames, so \
 look at the file first.\n\
+- Sounds are WAV or OGG files in the folder sounds. Rules play them with \
+world.sounds.play(\"jump.wav\"), and the component `sound` plays one for an object.\n\
 - x goes right and y goes up. Angles are in degrees, counterclockwise.",
         manual = manual()
     )
@@ -87,7 +89,7 @@ actions, which a game usually asks for. The others are: {}.",
             "project",
             "Look at the project",
             "Builds the game and lists what it is made of: components with their fields, the \
-objects of all scenes, code files, pictures with their animations, saved runs, and what is wrong. \
+objects of all scenes, code files, pictures with their animations, sounds, saved runs, and what is wrong. \
 Name components or objects to get only those, with every field, its meaning and its value.",
             json!({
                 "components": texts("Components to describe in full, such as body."),

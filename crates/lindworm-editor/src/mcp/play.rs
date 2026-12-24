@@ -3,7 +3,7 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use lindworm_link::{CrashInfo, Moment, ObjectInfo};
-use lindworm_world::{ActionKind, Actions, Button, Pad, Scene, TICKS_PER_SECOND};
+use lindworm_world::{ActionKind, Actions, Button, Pad, PadBits, Scene, TICKS_PER_SECOND, Ways};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -239,7 +239,7 @@ fn sum_up(played: &Played, scene: &Scene) -> String {
 #[derive(Default)]
 struct Played {
     /// Also the one of the tick that crashed.
-    inputs: Vec<u128>,
+    inputs: Vec<PadBits>,
     log: Vec<(u32, String)>,
     crash: Option<CrashInfo>,
     last: Option<Moment>,
@@ -253,7 +253,13 @@ struct Played {
 
 impl Played {
     /// Starts anew, repeats the inputs, and follows the orders.
-    fn new(game: &mut Game, seed: u64, scene: &str, inputs: Vec<u128>, orders: &[Order]) -> Played {
+    fn new(
+        game: &mut Game,
+        seed: u64,
+        scene: &str,
+        inputs: Vec<PadBits>,
+        orders: &[Order],
+    ) -> Played {
         let mut played = Played { inputs, ..Played::default() };
         match game.run(seed, scene, played.inputs.clone()) {
             Ok(result) => {
@@ -398,7 +404,7 @@ fn pad(
             return Err(no_such_button(name, actions));
         }
     }
-    let mut all = [[0; 2]; 2];
+    let mut all = Ways::default();
     for (name, way) in ways {
         let place = actions.place(name, ActionKind::Direction).ok_or_else(|| {
             let known = names(actions, ActionKind::Direction).join(", ");
@@ -581,7 +587,7 @@ mod tests {
     #[test]
     fn what_a_lost_game_printed_is_not_how_it_crashed() {
         let run = |system: &str, message: &str| {
-            let mut run = SavedRun::new(Player::Ai, 0, "", &[0, 0]);
+            let mut run = SavedRun::new(Player::Ai, 0, "", &[PadBits::default(); 2]);
             let (system, message) = (system.to_owned(), message.to_owned());
             run.crash = Some(CrashInfo { tick: 2, system, message, place: None });
             run

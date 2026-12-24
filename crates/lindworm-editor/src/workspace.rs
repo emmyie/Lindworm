@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
-use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo};
+use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, SettingsInfo, WishInfo};
 use lindworm_player::KeyReader;
-use lindworm_world::{Part, Scene, SceneObject};
+use lindworm_world::{PadBits, Part, Scene, SceneObject};
 
 use crate::actions::{self, Request};
 use crate::browse::Browse;
@@ -25,6 +25,7 @@ use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode, SCENE_FILE};
 use crate::run::{Phase, Run};
 use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
+use crate::sounds::SoundFiles;
 use crate::stage::{self, Stage};
 use crate::upgrade::{self, Age, Upgrade};
 use crate::view::{Dialog, ViewState};
@@ -137,18 +138,21 @@ pub struct Workspace {
     pub run: Run,
     /// What the player holds down, for the game and for the page of the actions.
     pub keys: KeyReader,
+    /// What the game wanted from the window and the mouse last.
+    game_settings: SettingsInfo,
     /// The saved runs, from the newest to the oldest.
     pub runs: Vec<Summary>,
     pub code: OpenCode,
     /// Everything in the project's folder.
     pub files: Vec<FileEntry>,
     pub pictures: PictureFiles,
+    pub sounds: SoundFiles,
     /// The code files relative to `src`.
     pub code_files: Vec<String>,
     pub own_code: Vec<OwnCode>,
-    /// The pictures and animations that the code names.
+    /// The files, animations, scenes and actions that the code names.
     pub code_mentions: CodeMentions,
-    /// Whether the user is looking for pictures to add.
+    /// Whether the user is looking for files to add.
     pub browse: Option<Browse<Vec<PathBuf>>>,
     pub file_steps: FileSteps,
     pub safety: SafetyCopy,
@@ -202,10 +206,12 @@ impl Workspace {
             exporter: Exporter::new(folder.clone()),
             run: Run::new(folder.root()),
             keys: KeyReader::new(&document.all().actions),
+            game_settings: SettingsInfo::default(),
             runs: Runs::of(&folder).summaries(&[]),
             // Filled right below, as after every change on the disk.
             files: Vec::new(),
             pictures: PictureFiles::default(),
+            sounds: SoundFiles::default(),
             code_files: Vec::new(),
             own_code: Vec::new(),
             code_mentions: CodeMentions::default(),
@@ -331,13 +337,14 @@ impl Workspace {
     }
 
     /// Call it every frame. `input` is what the player does now.
-    pub fn update(&mut self, elapsed: Duration, input: u128) {
+    pub fn update(&mut self, elapsed: Duration, input: PadBits) {
         self.holds_complaint = false;
         self.update_stage();
         let was_behind = self.builder.is_behind();
         if let Some(program) = self.builder.update() {
             self.built_code = code_stamp(&self.folder);
             self.run.change_program(program);
+            self.sounds.forget_missing();
         }
         if was_behind && !self.builder.is_behind() {
             self.show_changes_in_game();
@@ -360,9 +367,14 @@ impl Workspace {
         }
         self.look_at_browse();
         self.run.update(elapsed, input);
+        self.sounds.hear(self.run.take_sounds(), self.run.is_moving());
         if let Some(wish) = self.run.take_wish() {
             self.keys.grant(&wish);
+            if wish == WishInfo::Quit {
+                actions::stop(self);
+            }
         }
+        self.tell_about_window();
         self.keep_run();
         if self.focus == Focus::Game && self.run.phase() != Phase::Running {
             self.focus = Focus::Panels;
@@ -458,9 +470,12 @@ impl Workspace {
         match Runs::of(&self.folder).load(name) {
             Ok(run) => {
                 self.waiting_game = None;
+                self.sounds.forget_missing();
+                self.run.open(&run);
+                // One after the other, so that the run knows how it was played.
                 let run = run.with_actions(self.actions());
                 self.played_level = Scene::parse(&run.scene).ok().and_then(|scene| scene.level);
-                self.run.open(&run);
+                self.run.change_scene(run.scene.clone(), &self.document.all().actions);
                 self.screen = Screen::Play;
                 self.focus = Focus::Panels;
                 self.view.show_timeline();
@@ -521,6 +536,18 @@ impl Workspace {
 
     pub fn complain(&mut self, text: impl Into<String>) {
         self.notify(text.into(), true, None);
+    }
+
+    /// The editor does not change its own window for a game.
+    fn tell_about_window(&mut self) {
+        let Some(moment) = self.run.moment() else { return };
+        let window = |of: &SettingsInfo| (of.full_screen, of.resolution, of.vsync);
+        let now = moment.settings.clone();
+        let last = std::mem::replace(&mut self.game_settings, now.clone());
+        let is_first = window(&now) == window(&SettingsInfo::default());
+        if self.run.phase() == Phase::Running && !is_first && window(&now) != window(&last) {
+            self.say("In an exported game, this changes the window. The editor stays as it is.");
+        }
     }
 
     /// Tells what the last step did, with a button that takes it back.
@@ -1204,7 +1231,7 @@ mod tests {
         workspace.say("Sway added");
         let notice = workspace.notice.as_ref().unwrap();
         assert!(notice.is_error && notice.text.starts_with("Cannot save the scene"));
-        workspace.update(Duration::ZERO, 0);
+        workspace.update(Duration::ZERO, lindworm_world::PadBits::default());
         workspace.say("Sway added");
         assert_eq!(workspace.notice.as_ref().unwrap().text, "Sway added");
     }

@@ -19,7 +19,7 @@ pub struct Ghost {
     pub target: Option<EntityId>,
     /// Only for the rules. The editor does not show it.
     #[hidden]
-    pub time_left: Fx,
+    pub until_it_wakes: Timer,
 }
 
 #[derive(Choice, Default)]
@@ -42,6 +42,7 @@ These types can be fields:
 | `Color` | A color |
 | `String` | Text |
 | `Option<EntityId>` | Another object, picked from a list |
+| `Timer` | A number of seconds, for something that [takes a while](#wait-for-a-while) |
 | `SceneFile` | A [scene](objects.md#scenes), picked from a list |
 | An enum with `#[derive(Choice, Default)]` | A list to choose from |
 
@@ -63,6 +64,8 @@ systems {
 }
 ```
 
+Before `systems`, there can be a list `always { … }` of systems that also run [while the game is paused](#pause).
+
 The order matters. Rules that push bodies belong before `lindworm::physics`. Rules that react to touches can go after it, so that they see the touches of the same tick.
 
 The editor adds the `update` function of a new component by itself. A component without a rule does not need one, and one file can have several systems. Add them to the list by hand.
@@ -76,13 +79,20 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.keys` | What the [player does](input.md) |
 | `world.mouse()` | Where the mouse points in the world |
 | `world.touches` | What touched what in the last physics |
+| `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
+| `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
 | `world.random` | Random numbers |
 | `world.log` | Notes for the timeline |
+| `world.debug` | [Lines and circles](#see-what-a-rule-is-doing) that only the editor shows |
 | `world.tick` | The number of this tick, starting at 1 |
 | `world.add_scene("bullet", position)` | Adds a copy of a [scene](objects.md#scenes), and returns its outermost object |
 | `world.open_level("cave")` | Changes the level after this tick |
 | `world.level()` | The name of the level that is open, or `None` |
 | `world.restart()` | Starts from the main scene again after this tick |
+| `world.pause()`, `world.resume()` | [Stops the game](#pause) after this tick, and goes on |
+| `world.is_paused()` | Whether it is stopped |
+| `world.quit()` | Closes the game after this tick. In the editor it stops the run, and in a browser it does nothing. |
+| `world.shake_camera(fx!(0.3))` | [Shakes the picture](#let-the-camera-follow) for a moment |
 
 A table works like a map from objects to values:
 
@@ -210,7 +220,7 @@ pub fn animate(world: &mut World) {
 
 The editor lists a name that no picture has under **Problems**.
 
-An animation that does not repeat stays at its last frame. `is_over()` tells when that was shown, for example to remove an explosion, and `start_over()` shows it again. Without a name, `play(0..=3)` shows these frames again and again.
+An animation that does not repeat stays at its last frame. `is_over()` tells when that was shown, and `start_over()` shows it again. Without a name, `play(0..=3)` shows these frames again and again.
 
 A rule can also make an object with an animation:
 
@@ -220,12 +230,50 @@ pub fn explode(world: &mut World, position: Vec2) {
     world.place.set(id, Place::at(position));
     world.sprite.set(id, Sprite { picture: "explosion.png".into(), ..Sprite::default() });
     world.animation.set(id, Animation::of("explode"));
+    // It goes when the animation is over.
+    world.lifetime.set(id, Lifetime::of(Fx::ZERO));
 }
 ```
 
 ### Wait for a while
 
-Count down in a hidden field. `Rain` in [Your first game](first-game.md#6-let-it-rain) does it.
+A `Timer` counts down. Keep it in a hidden field, and let it run once in every tick:
+
+```rust
+#[derive(Component)]
+pub struct Wand {
+    #[hidden]
+    pub loading: Timer,
+    #[hidden]
+    pub glitter: Timer,
+}
+
+pub fn cast(world: &mut World) {
+    for id in world.wand.ids() {
+        let wand = &mut world.wand[id];
+        wand.loading.run();
+        if world.keys.pressed("cast") && !wand.loading.is_running() {
+            wand.loading.start(fx!(0.5));
+            world.sounds.play("spell.wav");
+        }
+        if wand.glitter.run_every(fx!(0.1)) {
+            let spark = world.add_scene("spark", world.place[id].position);
+            world.lifetime.set(spark, Lifetime::of(fx!(0.4)));
+        }
+    }
+}
+```
+
+| Code | What it does |
+|---|---|
+| `timer.start(seconds)` | Runs for this long from now on |
+| `timer.run()` | Goes on by one tick. It is true in the tick in which the time is over. |
+| `timer.run_every(seconds)` | The same, but it starts again by itself |
+| `timer.is_running()` | Whether there is time left |
+| `timer.left()` | How many seconds are left |
+| `timer.stop()` | Ends it before its time |
+
+If something should only be gone after a while, it needs no rule at all. Give it a [Lifetime](objects.md#lifetime).
 
 ### Put an object inside of another one
 
@@ -257,18 +305,93 @@ pub fn tidy_up(world: &mut World) {
 
 Removed objects are gone once the current system is done, together with everything inside of them.
 
-### Move the camera smoothly
+### Let the camera follow
+
+If both are in the same scene, choose the player in the field **Follow** of the [camera](objects.md#camera). With levels, the camera is usually in the main scene, and a rule tells it whom to follow:
 
 ```rust
 pub fn follow(world: &mut World) {
-    let Some(basket) = world.objects.find("Basket") else { return };
-    let goal = world.place[basket].position;
-    for id in world.camera.ids() {
-        let camera = &mut world.place[id];
-        camera.position += (goal - camera.position) * fx!(0.1);
+    let basket = world.basket.ids().first().copied();
+    for (_, camera) in world.camera.iter_mut() {
+        camera.follow = basket;
+        // The view stops at the edges of this level.
+        camera.area = vec2!(40, 20);
     }
 }
 ```
+
+The camera moves at the end of each tick, after all rules. When it gets something new to follow after nothing, or after something that is gone, it is there at once.
+
+`world.shake_camera(fx!(0.3))` shakes the picture for a moment, for example when something explodes. The number is how far it moves at first. Only the picture shakes: the place of the mouse stays the same.
+
+### Pause
+
+`world.pause()` stops the game once the tick is over. Physics, animations and lifetimes stand still, and of all systems only those run that `main.rs` lists under `always`:
+
+```
+always {
+    menu::update,
+}
+systems {
+    basket::update,
+    lindworm::physics,
+}
+```
+
+One of them has to end the pause again:
+
+```rust
+pub fn pause_or_go_on(world: &mut World) {
+    if !world.keys.pressed("pause") {
+        return;
+    }
+    if world.is_paused() {
+        if let Some(menu) = world.objects.find("Menu") {
+            world.objects.remove(menu);
+        }
+        world.resume();
+    } else {
+        world.add_scene("menu", Vec2::ZERO);
+        world.pause();
+    }
+}
+```
+
+The systems under `always` run in every tick, also without a pause, and before all others. Music goes on while the game is paused, and sounds that repeat are silent. Another level or `world.restart()` ends the pause.
+
+### Let the player choose settings
+
+A menu can show and change these. The window and the mouse follow at once:
+
+| Setting | Starts at | Meaning |
+|---|---|---|
+| `world.settings.full_screen` | `false` | Fills the whole screen |
+| `world.settings.resolution` | 0 | How many rows of pixels are drawn, such as 1080 for 1920 x 1080. A window gets this size. On a full screen, fewer rows look softer and are less work for a slow graphics card. With 0, the window keeps its size, and the picture is as sharp as the screen. |
+| `world.settings.vsync` | `true` | Shows a new picture only when the screen is ready for it, so that it never tears |
+| `world.settings.mouse_speed` | 1 | How fast the mouse is while the game has a [crosshair](input.md#a-crosshair-instead-of-the-arrow) |
+
+For everything else, choose a name of your own. Such a setting is a number:
+
+```rust
+pub fn choose_shaking(world: &mut World) {
+    if world.keys.pressed("less_shaking") {
+        world.settings.set("shaking", fx!(0.3));
+    }
+    if world.keys.pressed("full_screen") {
+        world.settings.full_screen = !world.settings.full_screen;
+    }
+}
+
+pub fn shake_as_chosen(world: &mut World) {
+    // 1, if the player never chose anything.
+    let shaking = world.settings.get("shaking").unwrap_or(fx!(1));
+    world.shake_camera(fx!(0.5) * shaking);
+}
+```
+
+Settings stay when the level changes, and after `world.restart()`. An exported game also remembers them until the next time, together with the [volumes](sound.md#let-the-player-set-the-volume) and the [keys](input.md#let-the-player-choose-other-keys). In the editor, every run starts with the values above, and the window of the editor never changes.
+
+The [arena](../../games/arena) has a whole menu for all of this, for keys, controllers and the mouse. Take `menu.rs`, `settings.rs` and the scenes `settings`, `pause` and `parts/setting` from there if you need one.
 
 ### Do something at random
 
@@ -291,6 +414,23 @@ pub fn twinkle(world: &mut World) {
 - If a rule panics, the game stops at that tick. You see the line of code, and can go back to what happened before.
 
 [Playing and looking back](playing.md) shows what you can do with a frozen game.
+
+### See what a rule is doing
+
+Draw what the rule is thinking. The editor shows it over the game, also when you go back in a run. Exported games never do.
+
+```rust
+pub fn show_ways(world: &mut World) {
+    for (id, body) in world.body.iter() {
+        let position = world.objects.place(&world.place, id).position;
+        world.debug.line(position, position + body.velocity, Color::hex(0x7CDB8A));
+        world.debug.circle(position, fx!(1), Color::hex(0xFFD766));
+        world.debug.text(position + vec2!(0, 1.3), world.objects.name(id), Color::WHITE);
+    }
+}
+```
+
+There is also `rect(center, size, color)` for the outline of a box. Everything stays for one tick, so draw it again in every tick. The lines are thin at any zoom, and the texts are always small.
 
 ## Bots
 
@@ -348,7 +488,7 @@ mod tests {
         let mut sim = Sim::<World>::new(1, &scenes());
         let mut recording = Recording::<World>::new(1, &scenes());
         let hold_left = Pad::new([Button::Left].into_iter(), [0, 0]);
-        for _ in 0..60 {
+        for _ in 0..2 * 60 {
             sim.step(&[hold_left]);
             recording.push(&[hold_left]);
         }

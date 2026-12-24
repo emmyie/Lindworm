@@ -1,11 +1,12 @@
 # Project files
 
-A project is a normal folder with a normal Rust package. Everything in it apart from pictures is text, so you can read it, compare it, and keep it in Git.
+A project is a normal folder with a normal Rust package. Everything in it apart from pictures and sounds is text, so you can read it, compare it, and keep it in Git.
 
 | File | What it is |
 |---|---|
 | `scenes/*.scene` | The scenes, one in each file. `main.scene` is the one that every game starts with. |
 | `pictures/` | PNG files for [sprites](objects.md#sprite). They become part of exported games. |
+| `sounds/` | WAV and OGG files for [sounds and music](sound.md). They become part of exported games too. |
 | `animations/` | How each picture is cut into frames, and the names of its animations. The editor writes these files, one for each picture that needs it. |
 | `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |
 | `src/main.rs` | The list of all components and systems |

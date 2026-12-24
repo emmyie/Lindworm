@@ -16,8 +16,10 @@ use crate::names::time_since;
 use crate::pictures::PictureFiles;
 use crate::project::{ACTIONS, Folder};
 use crate::runs::Runs;
+use crate::sounds::SoundFiles;
 use crate::stage::decimal;
 use crate::upgrade;
+use crate::view::length;
 
 /// A bigger scene is only listed in part.
 const MOST_OBJECTS: usize = 150;
@@ -180,9 +182,12 @@ fn overview(
     text.push('\n');
     let components = game.as_ref().map(|game| game.components.clone()).unwrap_or_default();
     let mut pictures = PictureFiles::default();
+    let mut sounds = SoundFiles::default();
     pictures.refresh(folder, &folder.files());
+    sounds.refresh(folder, &folder.files());
     list_pictures(&mut text, &pictures, scene);
-    list_problems(&mut text, folder, &pictures, scene, damaged, &components, issues);
+    list_sounds(&mut text, &sounds);
+    list_problems(&mut text, folder, (&pictures, &sounds), scene, damaged, &components, issues);
     list_runs(&mut text, &Runs::of(folder));
     text.trim_end().to_owned()
 }
@@ -230,11 +235,24 @@ fn list_pictures(text: &mut String, pictures: &PictureFiles, scene: &Scene) {
     }
 }
 
-/// What is wrong in any scene, and with the names of pictures in the code.
+fn list_sounds(text: &mut String, sounds: &SoundFiles) {
+    if sounds.names().next().is_some() {
+        text.push_str("Sounds in the folder sounds:\n");
+    }
+    for name in sounds.names() {
+        let about = match sounds.player.get(name) {
+            Some(sound) => length(sound.seconds()),
+            None => "cannot be played".to_owned(),
+        };
+        line(text, 1, &format!("{name}: {about}"));
+    }
+}
+
+/// What is wrong in any scene, and with the names in the code.
 fn list_problems(
     text: &mut String,
     folder: &Folder,
-    pictures: &PictureFiles,
+    (pictures, sounds): (&PictureFiles, &SoundFiles),
     all: &Scene,
     damaged: &Damaged,
     known: &[ComponentInfo],
@@ -245,6 +263,7 @@ fn list_problems(
     code.refresh(folder.code_files().into_iter().filter_map(read));
     let checked = Checked {
         pictures,
+        sounds,
         scene: all,
         sheets: &all.sheets,
         components: known,
@@ -408,6 +427,7 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Color => "color such as ffdf9a, or with opacity ffdf9a80".to_owned(),
             FieldKind::Text => "text".to_owned(),
             FieldKind::Picture => "PNG file in the folder pictures, such as player.png".to_owned(),
+            FieldKind::Sound => "WAV or OGG file in the folder sounds, such as jump.wav".to_owned(),
             FieldKind::Frames => "an animation of the picture, such as walk".to_owned(),
             FieldKind::Scene => "the name of a scene, such as cave".to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),

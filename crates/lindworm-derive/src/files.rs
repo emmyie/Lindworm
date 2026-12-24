@@ -6,9 +6,20 @@ use quote::quote;
 use syn::{Error, Result};
 
 pub fn pictures() -> Result<TokenStream> {
-    let files = files("pictures", |name| name.to_lowercase().ends_with(".png"))?
-        .into_iter()
-        .map(|(name, path)| quote!((#name, ::core::include_bytes!(#path) as &[u8])));
+    contents("pictures", |name| name.to_lowercase().ends_with(".png"))
+}
+
+pub fn sounds() -> Result<TokenStream> {
+    contents("sounds", |name| {
+        let name = name.to_lowercase();
+        name.ends_with(".wav") || name.ends_with(".ogg")
+    })
+}
+
+/// The names of files, and what is in them.
+fn contents(folder: &str, is_wanted: fn(&str) -> bool) -> Result<TokenStream> {
+    let files = files(folder, is_wanted)?.into_iter();
+    let files = files.map(|(name, path)| quote!((#name, ::core::include_bytes!(#path) as &[u8])));
     Ok(list(files))
 }
 

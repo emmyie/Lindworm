@@ -103,6 +103,7 @@ Writes text with the pixel font of the engine.
 |---|---|---|
 | Text | Text | |
 | Size | 1 | The height of a line, from 0 to 4 |
+| Align | Center | Which part of the text is at the place of the object: its left end, its center or its right end. The rest moves when the text gets longer. |
 | Color | ffffff | |
 | Order | 10 | Like that of a shape, so that text is on top of most shapes |
 
@@ -149,8 +150,43 @@ What the player sees. The view is centered on the object. If there are several, 
 |---|---|---|
 | Height | 10 | How much of the world fits on the screen from top to bottom, from 1 to 50 |
 | Background | 14161b | The color behind everything |
+| Follow | nothing | The object that the camera goes after |
+| Delay | 0.2 | How many seconds it is behind that object, from 0 to 2. At 0 it is always right there. |
+| Area | 0, 0 | Width and height of the part of the world that can be seen while the camera follows something. The view stops at its edges. With 0, there is no edge. |
+| Area center | 0, 0 | The middle of that part |
+| Shaking | | Only in a running game: how far the picture shakes right now |
+| Followed | | Only in a running game: what it followed in the last tick |
 
-Put the camera inside of the player to make it follow.
+**Follow** picks an object of the same scene. If the player is in a level and the camera in the main scene, [a rule tells it whom to follow](code.md#let-the-camera-follow).
+
+While the camera is selected, the scene shows its **Area** as a box.
+
+What is inside of the camera stays where it is on the screen. This is the place for points and hearts.
+
+### Sound
+
+Plays a WAV or OGG file. [Sound and music](sound.md) explains the details.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| File | nothing | A file in the folder `sounds` |
+| Play | Once | **Once** when the object appears, **Loop** for as long as it is there, or **Music**, which goes on until other music starts |
+| Volume | 1 | From 0 to 1, where 1 is as loud as the file |
+| Pitch | 1 | From 0.5 to 2, where 2 is an octave higher and twice as fast |
+| Vary | 0 | How much the pitch changes by chance, from 0 to 0.5 |
+| Reach | 0 | How far from the middle of the view it can be heard. With 0, it does not matter where the object is. |
+| Group | nothing | Sounds of a group get louder and quieter together. With nothing, it is `effects`, or `music` for music. |
+| Age | 0 | How many ticks ago it started. You only see this while the game runs. |
+
+### Lifetime
+
+Removes the object by itself, together with everything inside of it. This is for things that are made while the game runs, such as a shot that hits nothing, or a cloud of smoke.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Seconds | 1 | How long the object is there. With 0, it goes when its **Animation** is over. One that repeats is never over. |
+
+While the game runs, **Seconds** shows how much is left.
 
 ## Your own components
 

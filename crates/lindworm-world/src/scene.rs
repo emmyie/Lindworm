@@ -6,7 +6,8 @@ use core::fmt::{self, Write};
 
 use lindworm_sim::{StateHash, StateHasher};
 
-use crate::{Actions, FieldValue, Kind, Objects, Sheet};
+use crate::text::{escape, unescape};
+use crate::{Actions, Chosen, FieldValue, Kind, Objects, Sheet};
 
 const HEADER: &str = "lindworm-scene 1";
 /// The scene that every game starts with.
@@ -46,6 +47,8 @@ pub const MAIN: &str = "main";
 pub struct Scene {
     /// What the player can do, which only the main scene has.
     pub actions: Actions,
+    /// What the player chose in the last game, if the game remembers it.
+    pub chosen: Chosen,
     /// The pictures that are cut into frames, in the order of their names.
     pub sheets: Vec<Sheet>,
     /// Objects that are inside of others can come before or after them.
@@ -224,6 +227,11 @@ impl Scene {
                 section = Section::Sheet;
                 continue;
             }
+            if indent.is_empty() && Chosen::WORDS.contains(&word) {
+                let read = all.chosen.read(content);
+                read.ok_or_else(|| error("expected a number and the name of a setting"))?;
+                continue;
+            }
             if indent.is_empty() && word == "level" {
                 all.level = Some(unescape(rest));
                 continue;
@@ -302,6 +310,9 @@ impl Scene {
             text.push_str(&format!("\nlevel {}\n", escape(level)));
         }
         text.push_str(&self.actions.write_all());
+        for line in self.chosen.lines() {
+            text.push_str(&format!("\n{line}\n"));
+        }
         for sheet in &self.sheets {
             text.push_str(&format!("\npicture {}\n", escape(&sheet.picture)));
             sheet.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
@@ -365,25 +376,4 @@ fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
 fn parse_id(text: &str) -> Option<u32> {
     let is_hex = text.bytes().all(|byte| byte.is_ascii_hexdigit());
     u32::from_str_radix(text, 16).ok().filter(|_| is_hex)
-}
-
-fn escape(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r")
-}
-
-fn unescape(text: &str) -> String {
-    let mut result = String::new();
-    let mut letters = text.chars();
-    while let Some(letter) = letters.next() {
-        result.push(match letter {
-            '\\' => match letters.next() {
-                Some('n') => '\n',
-                Some('r') => '\r',
-                Some(other) => other,
-                None => '\\',
-            },
-            letter => letter,
-        });
-    }
-    result
 }

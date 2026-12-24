@@ -746,6 +746,15 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
         let color = if is_selected { ui.accent } else { ui.theme.muted };
         draw_hinge(&mut canvas, workspace, ui, id, color);
     }
+    for id in &workspace.selection {
+        if let Some(reach) = workspace.reach_of(*id).filter(|_| !stage.is_hidden(*id)) {
+            let bounds = Bounds { angle: 0.0, half: [reach; 2], ..stage.bounds(*id) };
+            paint::outline(&mut canvas, bounds, true, 1.0 * point, ui.theme.muted.opacity(0.7));
+        }
+        if let Some(area) = stage.area_of(*id).filter(|_| !stage.is_hidden(*id)) {
+            paint::outline(&mut canvas, area, false, 1.0 * point, ui.theme.muted);
+        }
+    }
     let is_idle = view.gesture.is_none() && is_over && workspace.tool == Tool::Select;
     if is_idle
         && let Some(hovered) = object_at(workspace, at)
@@ -952,7 +961,7 @@ mod tests {
         let walls = add("Walls", "place");
         workspace.set_fields("shape", "size", vec![(floor, "32 18".to_owned())], None);
         workspace.select(None);
-        workspace.update(std::time::Duration::ZERO, 0);
+        workspace.update(std::time::Duration::ZERO, lindworm_world::PadBits::default());
 
         assert_eq!(object_at(&workspace, mark_place(&workspace, camera)), Some(camera));
         assert_eq!(objects_at(&workspace, [0.0; 2]), [player, walls, floor]);

@@ -2,14 +2,16 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Fx, Game, Table, Tick, Vec2};
+use lindworm_sim::{Fx, Game, Table, Tick, Vec2, hash_fields};
 
+use crate::camera::{Filming, move_cameras, view};
 use crate::load::find;
-use crate::picture::view;
+use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
+use crate::timer::{Aging, end_lifetimes};
 use crate::{
-    AnyTable, Button, Camera, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene, Shape, Sheet,
-    Sprite, Text,
+    AnyTable, Button, Camera, DebugDrawing, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene,
+    Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -19,6 +21,7 @@ pub const STEP: Fx = Fx::ratio(1, TICKS_PER_SECOND as i32);
 
 /// The part of a world that every game has.
 pub struct Blocks<'a> {
+    pub tick: u32,
     pub objects: &'a Objects,
     pub place: &'a Table<Place>,
     pub shape: &'a Table<Shape>,
@@ -26,8 +29,13 @@ pub struct Blocks<'a> {
     pub sheets: &'a [Sheet],
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
+    pub sound: &'a Table<Sound>,
+    pub sounds: &'a Sounds,
     pub keys: &'a Keys,
+    pub settings: &'a Settings,
     pub log: &'a Log,
+    pub debug: &'a DebugDrawing,
+    pub is_paused: bool,
 }
 
 /// Plays a game in place of a person. It looks at the world and decides what to
@@ -45,6 +53,12 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn moving(&mut self) -> Moving<'_>;
 
     fn animated(&mut self) -> Animated<'_>;
+
+    fn sounding(&mut self) -> Sounding<'_>;
+
+    fn aging(&mut self) -> Aging<'_>;
+
+    fn filming(&mut self) -> Filming<'_>;
 
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
@@ -101,6 +115,10 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn picture(&self) -> Picture {
         Picture::new(&self.blocks())
     }
+
+    fn soundscape(&self) -> Soundscape {
+        Soundscape::new(&self.blocks())
+    }
 }
 
 /// All scenes of the game, and what happens to them at the end of this tick.
@@ -150,13 +168,37 @@ impl Beginning {
     }
 }
 
-pub fn know_actions(keys: &mut Keys, scenes: &Scene) {
+/// Whether the game is paused. This only changes between two ticks, so that no system
+/// sees half of it.
+#[derive(Clone, Copy, Default)]
+pub struct Pause {
+    /// What the rules asked for last.
+    pub is_wanted: bool,
+    pub is_on: bool,
+}
+hash_fields!(Pause { is_wanted, is_on });
+
+/// What the player can do and wants, before anything else is there.
+pub fn prepare(keys: &mut Keys, sounds: &mut Sounds, settings: &mut Settings, scenes: &Scene) {
     keys.know(&scenes.actions);
+    for (group, volume) in &scenes.chosen.volumes {
+        sounds.set_volume(group, *volume);
+    }
+    settings.clone_from(&scenes.chosen.settings);
 }
 
-pub fn begin_tick(keys: &mut Keys, log: &mut Log, tick: &Tick<Pad>) {
+pub fn begin_tick(
+    (keys, log): (&mut Keys, &mut Log),
+    (sounds, debug): (&mut Sounds, &mut DebugDrawing),
+    (pause, settings): (&mut Pause, &mut Settings),
+    tick: &Tick<Pad>,
+) {
+    pause.is_on = pause.is_wanted;
     log.lines.clear();
+    debug.begin_tick();
+    sounds.begin_tick();
     keys.update(tick.inputs[0]);
+    settings.full_screen ^= tick.inputs[0].has_switched_window();
 }
 
 /// The objects of the scene have the same IDs in every round, and those that
@@ -173,10 +215,17 @@ pub fn end_system(world: &mut impl Project) {
     }
 }
 
-/// Goes on with all animations, and catches values that were set for objects that
-/// were already gone.
+/// Does what no rule has to think of: plays the sounds of new objects, removes those
+/// whose time is over, goes on with all animations, and moves the camera. In the end it
+/// catches values that were set for objects that were already gone.
 pub fn end_tick(world: &mut impl Project) {
-    animate(world.animated());
+    play_objects(world.sounding());
+    if !world.blocks().is_paused {
+        end_lifetimes(world.aging());
+        end_system(world);
+        animate(world.animated());
+        move_cameras(world.filming());
+    }
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
 }
@@ -191,21 +240,28 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 ///
 /// `World` is a plain struct with one public table per component. Next to the
 /// components of the game it has `place`, `shape`, `sprite`, `animation`, `text`,
-/// `body`, `collider`, `hinge` and `camera`, and these fields:
+/// `body`, `collider`, `hinge`, `camera`, `sound` and `lifetime`, and these fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
 /// - `objects`: all objects with their names. Add and remove them here.
 /// - `keys`: what the player presses.
 /// - `random`: random numbers that are the same when a run is repeated.
 /// - `touches`: what touched during the last [`physics`](crate::physics).
+/// - `settings`: what the player chose, such as a full screen.
+/// - `sounds`: play sounds and music here.
 /// - `log`: write a line to the editor.
+/// - `debug`: draw lines over the game that only the editor shows.
 ///
 /// `world.add_scene("bullet", position)` adds a copy of a scene. The main scene stays
 /// for the whole game, and `world.open_level("cave")` changes the level in it.
 /// `world.restart()` starts from the beginning, for example after the player lost.
+/// `world.pause()` stops the game until `world.resume()`.
 ///
 /// Systems run one after the other, in the order of the list, 60 times per
 /// second. The name of the game is the name of its package.
+///
+/// Before the systems, there can be a list of those that also run while the game is
+/// paused, such as `always { menu::update }`. They come first in every tick.
 ///
 /// After the systems, there can be a list of [bots](Bot), such as
 /// `bots { bots::careful }`. An AI can let them play.
@@ -244,6 +300,7 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 macro_rules! project {
     (
         components { $($table:ident: $component:ty),* $(,)? }
+        $(always { $($always:path),* $(,)? })?
         systems { $($system:path),* $(,)? }
         $(bots { $($bot:path),* $(,)? })?
     ) => {
@@ -257,7 +314,11 @@ macro_rules! project {
             collider: $crate::Collider,
             hinge: $crate::Hinge,
             camera: $crate::Camera,
+            sound: $crate::Sound,
+            lifetime: $crate::Lifetime,
             $($table: $component,)*
+            ;
+            $($($always),*)?
             ;
             $($system),*
             ;
@@ -269,7 +330,10 @@ macro_rules! project {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __world {
-    ($($table:ident: $component:ty,)* ; $($system:path),* ; $($bot:path),*) => {
+    (
+        $($table:ident: $component:ty,)* ;
+        $($always:path),* ; $($system:path),* ; $($bot:path),*
+    ) => {
         /// The state of the game: every object, one table for each component,
         /// and what the player does.
         #[derive(Clone)]
@@ -277,10 +341,15 @@ macro_rules! __world {
             pub tick: u32,
             pub objects: $crate::Objects,
             pub keys: $crate::Keys,
+            pub settings: $crate::Settings,
             pub random: $crate::Rng,
             pub touches: $crate::Touches,
+            pub sounds: $crate::Sounds,
             pub log: $crate::Log,
+            pub debug: $crate::DebugDrawing,
             $(pub $table: $crate::Table<$component>,)*
+            #[doc(hidden)]
+            pub __pause: $crate::__private::Pause,
             #[doc(hidden)]
             pub __beginning: $crate::__private::Beginning,
         }
@@ -288,17 +357,23 @@ macro_rules! __world {
         impl $crate::StateHash for World {
             fn hash_into(&self, hasher: &mut $crate::StateHasher) {
                 let World {
-                    tick, objects, keys, random, touches, log, $($table,)*
+                    tick, objects, keys, settings, random, touches, sounds, log, debug,
+                    $($table,)*
+                    __pause,
                     // It is the same after every tick of a run.
                     __beginning: _,
                 } = self;
                 $crate::StateHash::hash_into(tick, hasher);
                 $crate::StateHash::hash_into(objects, hasher);
                 $crate::StateHash::hash_into(keys, hasher);
+                $crate::StateHash::hash_into(settings, hasher);
                 $crate::StateHash::hash_into(random, hasher);
                 $crate::StateHash::hash_into(touches, hasher);
+                $crate::StateHash::hash_into(sounds, hasher);
                 $crate::StateHash::hash_into(log, hasher);
+                $crate::StateHash::hash_into(debug, hasher);
                 $($crate::StateHash::hash_into($table, hasher);)*
+                $crate::StateHash::hash_into(__pause, hasher);
             }
         }
 
@@ -309,10 +384,14 @@ macro_rules! __world {
                     tick: 0,
                     objects: $crate::Objects::new(),
                     keys: ::core::default::Default::default(),
+                    settings: ::core::default::Default::default(),
                     random: $crate::Rng::new(seed, 0),
                     touches: ::core::default::Default::default(),
+                    sounds: ::core::default::Default::default(),
                     log: ::core::default::Default::default(),
+                    debug: ::core::default::Default::default(),
                     $($table: $crate::Table::new(),)*
+                    __pause: ::core::default::Default::default(),
                     __beginning: ::core::default::Default::default(),
                 }
             }
@@ -331,7 +410,8 @@ macro_rules! __world {
                 scenes: $crate::__private::Arc<$crate::Scene>,
             ) -> (World, $crate::__private::Vec<$crate::Issue>) {
                 let mut world = World::empty(seed);
-                $crate::__private::know_actions(&mut world.keys, &scenes);
+                let World { keys, sounds, settings, .. } = &mut world;
+                $crate::__private::prepare(keys, sounds, settings, &scenes);
                 let issues = $crate::__private::load(&mut world, &scenes);
                 world.__beginning = $crate::__private::Beginning::new(scenes);
                 (world, issues)
@@ -357,7 +437,8 @@ macro_rules! __world {
 
             /// Changes the level, once all systems of this tick are done.
             /// Everything goes that is not a part of the main scene, or inside of a
-            /// part of it. If it is called more than once, the last one counts.
+            /// part of it. If it is called more than once, the last one counts. A game
+            /// that is paused goes on.
             ///
             /// # Panics
             ///
@@ -366,6 +447,7 @@ macro_rules! __world {
             #[track_caller]
             pub fn open_level(&mut self, scene: impl Into<$crate::SceneFile>) {
                 self.__beginning.open_level(scene.into().0);
+                self.__pause.is_wanted = false;
             }
 
             /// The name of the level that is open.
@@ -381,6 +463,41 @@ macro_rules! __world {
             pub fn restart(&mut self) {
                 self.__beginning.restart();
             }
+
+            /// Closes the game. In the editor, this stops the run. A game in a browser
+            /// stays, because a page cannot close itself.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn quit(&mut self) {
+                self.keys.quit();
+            }
+
+            /// Stops the game once this tick is over. Physics, animations and
+            /// lifetimes stand still, and of all systems only those in the list
+            /// `always` go on. Music plays on, and other sounds that repeat are
+            /// silent.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn pause(&mut self) {
+                self.__pause.is_wanted = true;
+            }
+
+            /// Goes on after [`World::pause`], with the next tick.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn resume(&mut self) {
+                self.__pause.is_wanted = false;
+            }
+
+            /// Whether the game is paused, or will be with the next tick.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn is_paused(&self) -> bool {
+                self.__pause.is_wanted
+            }
+
+            /// Shakes the picture for a moment. `strength` is how far it moves at
+            /// first: for a view that is 20 high, 0.3 is a lot.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn shake_camera(&mut self, strength: $crate::Fx) {
+                self.camera.iter_mut().for_each(|(_, camera)| camera.shake(strength));
+            }
         }
 
         impl $crate::Game for World {
@@ -394,14 +511,28 @@ macro_rules! __world {
                     name: "begin the tick",
                     run: |world, tick| {
                         world.tick = tick.number + 1;
-                        $crate::__private::begin_tick(&mut world.keys, &mut world.log, tick);
+                        $crate::__private::begin_tick(
+                            (&mut world.keys, &mut world.log),
+                            (&mut world.sounds, &mut world.debug),
+                            (&mut world.__pause, &mut world.settings),
+                            tick,
+                        );
                     },
                 },
                 $($crate::System {
+                    name: stringify!($always),
+                    run: |world, _| {
+                        $always(world);
+                        $crate::__private::end_system(world);
+                    },
+                },)*
+                $($crate::System {
                     name: stringify!($system),
                     run: |world, _| {
-                        $system(world);
-                        $crate::__private::end_system(world);
+                        if !world.__pause.is_on {
+                            $system(world);
+                            $crate::__private::end_system(world);
+                        }
                     },
                 },)*
                 $crate::System {
@@ -422,8 +553,12 @@ macro_rules! __world {
                         *world = World {
                             tick: world.tick,
                             keys: world.keys.clone(),
+                            settings: world.settings.clone(),
                             random: world.random.clone(),
+                            // The music goes on, and volumes stay as they are.
+                            sounds: world.sounds.clone(),
                             log: world.log.clone(),
+                            debug: world.debug.clone(),
                             ..start
                         };
                     },
@@ -441,6 +576,7 @@ macro_rules! __world {
 
             fn blocks(&self) -> $crate::Blocks<'_> {
                 $crate::Blocks {
+                    tick: self.tick,
                     objects: &self.objects,
                     place: &self.place,
                     shape: &self.shape,
@@ -448,8 +584,13 @@ macro_rules! __world {
                     sheets: self.__beginning.sheets(),
                     text: &self.text,
                     camera: &self.camera,
+                    sound: &self.sound,
+                    sounds: &self.sounds,
                     keys: &self.keys,
+                    settings: &self.settings,
                     log: &self.log,
+                    debug: &self.debug,
+                    is_paused: self.__pause.is_on,
                 }
             }
 
@@ -469,6 +610,31 @@ macro_rules! __world {
                     sprites: &mut self.sprite,
                     animations: &mut self.animation,
                     sheets: self.__beginning.sheets(),
+                }
+            }
+
+            fn sounding(&mut self) -> $crate::__private::Sounding<'_> {
+                $crate::__private::Sounding {
+                    objects: &self.objects,
+                    place: &self.place,
+                    sound: &mut self.sound,
+                    sounds: &mut self.sounds,
+                }
+            }
+
+            fn aging(&mut self) -> $crate::__private::Aging<'_> {
+                $crate::__private::Aging {
+                    objects: &mut self.objects,
+                    lifetime: &mut self.lifetime,
+                    animation: &self.animation,
+                }
+            }
+
+            fn filming(&mut self) -> $crate::__private::Filming<'_> {
+                $crate::__private::Filming {
+                    objects: &self.objects,
+                    place: &mut self.place,
+                    camera: &mut self.camera,
                 }
             }
 

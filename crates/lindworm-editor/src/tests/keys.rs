@@ -1,6 +1,6 @@
 //! Actions of the player in a real game, whose names and keys change while it runs.
 
-use lindworm_world::{Action as KeyAction, ActionKind, Actions, Binding, Key};
+use lindworm_world::{Action as KeyAction, ActionKind, Actions, Binding, Key, PadBits, Ways};
 
 use super::*;
 use crate::runs::Runs;
@@ -33,21 +33,21 @@ fn walking() -> Bench {
     fs::write(root.join("input.actions"), KEYS).unwrap();
     fs::write(root.join("scenes/main.scene"), SCENE).unwrap();
     let workspace = Workspace::open(folder.root()).unwrap();
-    let mut bench = Bench { workspace, ui: Ui::new(Theme::default()), input: 0 };
+    let mut bench = Bench { workspace, ui: Ui::new(Theme::default()), input: PadBits::default() };
     bench.wait_for("the build", |workspace| workspace.run.is_ready());
     bench
 }
 
 /// The action at this place of the list is held.
-fn doing(place: u32) -> u128 {
-    Pad::default().with_actions([place].into_iter(), [[0; 2]; 2]).to_bits()
+fn doing(place: u32) -> PadBits {
+    Pad::default().with_actions([place].into_iter(), Ways::default()).to_bits()
 }
 
 fn shown_text(workspace: &Workspace) -> String {
     let mut scenery = workspace.run.scenery().expect("a run");
     workspace.keys.fill_in(&mut scenery);
     match &scenery.items[0].look {
-        DrawnLook::Text(text) => text.clone(),
+        DrawnLook::Text(text, _) => text.clone(),
         _ => panic!("it is a text"),
     }
 }
@@ -75,8 +75,8 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
 
     // The rules ask for another key.
     bench.input = doing(1);
-    bench.wait_for("the question", |workspace| shown_text(workspace) == "Press ?");
-    bench.input = 0;
+    bench.wait_for("the question", |workspace| shown_text(workspace) == "Press (press a key)");
+    bench.input = PadBits::default();
     bench.perform(Action::FreezeOrPlayOn);
     bench.wait_for("the last tick", |workspace| workspace.run.is_settled());
     let place = bench.position();

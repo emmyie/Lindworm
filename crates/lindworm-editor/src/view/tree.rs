@@ -117,7 +117,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     }
     ui.scroll(list, area, |ui, content| {
         let mut target = None;
-        let mut rest = Rect { height: f32::MAX, ..content };
+        let mut rest = content;
         for (place, row) in rows.iter().enumerate() {
             let line = rest.cut_top(ROW);
             show_row(workspace, ui, line, &rows, place, is_running);
@@ -726,6 +726,8 @@ pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon
         Icon::Circle
     } else if object.part("shape").is_some() {
         Icon::Stop
+    } else if object.part("sound").is_some() {
+        Icon::Volume
     } else if has_own_code {
         Icon::Braces
     } else {

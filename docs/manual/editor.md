@@ -76,7 +76,7 @@ Scenes are renamed, copied, moved and deleted in the same way, also a whole fold
 
 ## Pictures
 
-**Add pictures** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
+**Add pictures or sounds** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
 
 Drag a picture from the list into the scene to make an object with a [sprite](objects.md#sprite). A double click opens it in your drawing program. When you save it there, the scene and the running game show it at once.
 
@@ -92,6 +92,12 @@ All objects with the picture share this. Choose one of the names in their **Anim
 
 You can rename pictures and animations at any time. All scenes and your code follow.
 
+## Sounds
+
+**Add pictures or sounds** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
+
+You can rename sounds at any time too. [Sound and music](sound.md) has the rest.
+
 ## Code
 
 ![The code of a component, next to the scene](../images/code.png)
@@ -102,7 +108,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-**Problems** lists what the compiler reports, and mistakes in all your scenes: components that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 
@@ -133,7 +139,7 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Save** | Ctrl S | Saves the scene and all code, and builds the game |
 | **Export** | Ctrl E | Makes a game that runs without the editor |
 | **New scene** | | Makes a [scene](objects.md#scenes), and opens it in a tab |
-| **Add pictures** | | Copies [PNG files](#pictures) into the project |
+| **Add pictures or sounds** | | Copies [PNG](#pictures), [WAV and OGG files](#sounds) into the project |
 | **Show folder** | | Opens the project in your file manager |
 | **Undo upgrade** | | Brings back the files as they were before the last [upgrade](#projects-of-other-versions) |
 | **Close project** | | |
@@ -220,6 +226,7 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Previous event** | | The last line the game wrote to its log |
 | **Next event** | | |
 | **Saved runs** | | Lists the last runs, [yours and those of an AI](playing.md#runs-you-played-before) |
+| **Mute the game** | | Turns its [sound](sound.md#in-the-editor) off and on, only in the editor |
 | **Build again** | Ctrl B | The editor also builds by itself after every change to the code |
 
 ### Help

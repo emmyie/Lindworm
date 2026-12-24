@@ -1,6 +1,6 @@
 [package]
 name = "lindworm-app"
-description = "Opens a window or fills a browser page, collects input, and draws simple 2D shapes."
+description = "Opens a window or fills a browser page, collects input, draws simple 2D shapes and plays sounds."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 bytemuck = "1.25"
 lindworm-draw.workspace = true
+lindworm-sound.workspace = true
 web-time = "1.1"
 winit = "0.30.13"
 
@@ -20,10 +21,23 @@ default-features = false
 features = ["std", "wgsl", "vulkan", "gles", "dx12", "webgl"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Asks the system about controllers. Rust's own library already uses it.
+# Asks the system about controllers and finds the library for sound. Rust's own
+# library already uses it.
 libc = "0.2"
 # Reports dropped files. The window library already uses it.
 wayland-client = { version = "0.31.15", features = ["system"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Plays sounds. The graphics library already uses it, in this version.
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 # The editor turns games into web pages with exactly this version.

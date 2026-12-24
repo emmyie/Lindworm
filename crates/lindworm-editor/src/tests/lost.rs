@@ -33,12 +33,12 @@ fn trapped() -> Bench {
     let main = main.replace("lindworm::physics,", "lindworm::physics,\n        trap::update,");
     fs::write(folder.code_path("main.rs"), format!("{main}\nmod trap;\n")).unwrap();
     let workspace = Workspace::open(folder.root()).unwrap();
-    let mut bench = Bench { workspace, ui: Ui::new(Theme::default()), input: 0 };
+    let mut bench = Bench { workspace, ui: Ui::new(Theme::default()), input: PadBits::default() };
     bench.wait_for("the build", |workspace| workspace.run.is_ready());
     bench
 }
 
-fn held(button: Button) -> u128 {
+fn held(button: Button) -> PadBits {
     Pad::new([button].into_iter(), [0, 0]).to_bits()
 }
 
@@ -57,7 +57,7 @@ fn wait_even_if_lost(bench: &mut Bench, what: &str, is_done: impl Fn(&Workspace)
 fn lose_it(bench: &mut Bench) {
     bench.input = held(Button::Right);
     wait_even_if_lost(bench, "the loss", |workspace| workspace.run.failure().is_some());
-    bench.input = 0;
+    bench.input = PadBits::default();
     wait_even_if_lost(bench, "another game", |workspace| workspace.run.is_settled());
 }
 
@@ -97,7 +97,7 @@ fn a_lost_game_does_not_stop_the_editor() {
         bench.frame(FRAME);
     }
     bench.perform(Action::PlayOrStop);
-    bench.input = 0;
+    bench.input = PadBits::default();
     wait_even_if_lost(&mut bench, "another game", |workspace| {
         workspace.run.failure().is_some() || workspace.run.is_settled()
     });

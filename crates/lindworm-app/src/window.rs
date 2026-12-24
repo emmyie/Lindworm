@@ -3,9 +3,12 @@ use std::time::Duration;
 
 use web_time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+#[cfg(not(target_family = "wasm"))]
+use winit::dpi::{LogicalSize, Size};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId};
 
 use lindworm_draw::{Atlas, Canvas};
 
@@ -21,9 +24,14 @@ pub trait Program: 'static {
     /// Checked every frame, so it may change.
     fn title(&self) -> String;
 
-    /// The width and height of the window when it opens.
-    fn window_size(&self) -> [u32; 2] {
-        [1280, 720]
+    /// How large the window is when it opens.
+    fn window_size(&self) -> WindowSize {
+        WindowSize::Normal([1280, 720])
+    }
+
+    /// Whether it fills the whole screen when it opens.
+    fn opens_full_screen(&self) -> bool {
+        false
     }
 
     /// Called once per screen refresh. `elapsed` is the time since the last
@@ -45,6 +53,14 @@ pub trait Program: 'static {
     fn may_close(&mut self) -> bool {
         true
     }
+}
+
+/// Width and height of a window.
+#[derive(Clone, Copy, Debug)]
+pub enum WindowSize {
+    /// Larger if the user wants things to be larger.
+    Normal([u32; 2]),
+    Pixels([u32; 2]),
 }
 
 /// The inside of the window.
@@ -73,13 +89,22 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
     let event_loop = EventLoop::with_user_event()
         .build()
         .map_err(|error| format!("cannot open a window: {error}"))?;
+    // A page only gets the whole screen after a click or a key.
+    let is_full_screen = program.opens_full_screen() && !cfg!(target_family = "wasm");
+    let mut controls = Controls::default();
+    controls.full_screen = is_full_screen;
     let app = App {
         program,
-        controls: Controls::default(),
+        controls,
         renderer: None,
         renderer_ready: event_loop.create_proxy(),
         title: String::new(),
-        is_full_screen: false,
+        is_full_screen,
+        fills_screen: false,
+        left_full_screen: None,
+        next_size: None,
+        wants_mouse: false,
+        gives_back: None,
         is_covered: false,
         last_frame: Instant::now(),
         #[cfg(target_os = "linux")]
@@ -109,7 +134,18 @@ struct App<P> {
     renderer: Option<WindowRenderer>,
     renderer_ready: EventLoopProxy<RendererResult>,
     title: String,
+    /// What the system was asked for.
     is_full_screen: bool,
+    /// Whether it did that.
+    fills_screen: bool,
+    /// When the window should have become a window again. Until then, systems ignore
+    /// what size it should have.
+    left_full_screen: Option<Instant>,
+    next_size: Option<[u32; 2]>,
+    /// The system was asked to give the mouse to this window alone.
+    wants_mouse: bool,
+    /// Where the arrow appears again when the system gets the mouse back.
+    gives_back: Option<PhysicalPosition<f32>>,
     /// Nothing of the window can be seen. Only some systems tell.
     is_covered: bool,
     last_frame: Instant,
@@ -129,15 +165,21 @@ impl<P: Program> App<P> {
         if let Some(drops) = &mut self.drops {
             self.controls.dropped_files.extend(drops.take());
         }
-        self.controls.begin_frame();
+        // Escape in a browser leaves the full screen without asking the program.
+        let filled_screen = self.fills_screen;
+        self.fills_screen = renderer.window.fullscreen().is_some();
+        if self.is_full_screen && filled_screen && !self.fills_screen {
+            self.is_full_screen = false;
+            self.controls.full_screen = false;
+        }
+        let shrink = renderer.shrink();
+        self.controls.begin_frame(shrink);
         let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed);
         renderer.window.set_cursor(self.controls.cursor);
-        if self.controls.full_screen != self.is_full_screen {
-            self.is_full_screen = self.controls.full_screen;
-            let full = self.is_full_screen.then_some(Fullscreen::Borderless(None));
-            renderer.window.set_fullscreen(full);
-        }
-        self.controls.end_frame();
+        self.controls.end_frame(shrink);
+        self.fit_window();
+        self.give_mouse();
+        let Some(renderer) = &mut self.renderer else { return };
         let title = self.program.title();
         if title != self.title {
             renderer.window.set_title(&title);
@@ -150,6 +192,8 @@ impl<P: Program> App<P> {
             renderer.load_pictures(pictures);
         }
         let has_drawn = renderer.draw(&layers);
+        // The layers were still made for what was there before.
+        renderer.set_quality(self.controls.rows, self.controls.is_unsynced);
         // The screen sets the pace of frames that it shows. Without one, they would
         // follow each other as fast as they can, and keep a processor core busy.
         let is_seen = !self.is_covered && renderer.window.is_minimized() != Some(true);
@@ -157,6 +201,72 @@ impl<P: Program> App<P> {
             pause_before_the_next_frame(now);
         }
         renderer.window.request_redraw();
+    }
+
+    /// Fills the screen or not, and gives the window the size that the program wants.
+    fn fit_window(&mut self) {
+        const LONGEST_WAY_BACK: Duration = Duration::from_millis(500);
+
+        let Some(renderer) = &self.renderer else { return };
+        let window = &renderer.window;
+        if self.controls.full_screen != self.is_full_screen {
+            self.is_full_screen = self.controls.full_screen;
+            let full = self.is_full_screen.then_some(Fullscreen::Borderless(None));
+            window.set_fullscreen(full);
+            self.left_full_screen = (!self.is_full_screen).then(Instant::now);
+        }
+        self.next_size = self.controls.wanted_size.take().or(self.next_size);
+        let is_on_the_way = self.left_full_screen.is_some_and(|at| at.elapsed() < LONGEST_WAY_BACK);
+        if self.is_full_screen || is_on_the_way {
+            return;
+        }
+        // The page decides how large a game in it is.
+        if let Some(mut size) = self.next_size.take().filter(|_| !cfg!(target_family = "wasm")) {
+            if let Some(monitor) = window.current_monitor() {
+                let most = monitor.size();
+                size = [size[0].min(most.width), size[1].min(most.height)];
+            }
+            let _ = window.request_inner_size(PhysicalSize::new(size[0], size[1]));
+        }
+    }
+
+    /// Takes the mouse for this window alone, or gives it back.
+    fn give_mouse(&mut self) {
+        let Some(renderer) = &self.renderer else { return };
+        let window = &renderer.window;
+        // A browser lets go of it whenever it wants, and does not tell.
+        if cfg!(target_family = "wasm") {
+            window.set_cursor_visible(!self.controls.takes_mouse);
+            return;
+        }
+        if let Some(place) = self.gives_back.take() {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            // Wayland already knows it. The others move the arrow only when it is free.
+            let _ = window.set_cursor_position(place);
+            window.set_cursor_visible(true);
+        }
+        let wants_mouse = self.controls.may_take_mouse();
+        if wants_mouse == self.wants_mouse {
+            return;
+        }
+        self.wants_mouse = wants_mouse;
+        if wants_mouse {
+            // X11 cannot hold it in place, but keeps it inside.
+            let is_locked = window.set_cursor_grab(CursorGrabMode::Locked).is_ok();
+            let is_confined =
+                !is_locked && window.set_cursor_grab(CursorGrabMode::Confined).is_ok();
+            self.controls.has_mouse = is_locked || is_confined;
+            self.controls.hears_twice = is_confined;
+            window.set_cursor_visible(false);
+        } else {
+            // Wayland takes over this place with the next picture, and only while the
+            // mouse is still held. So it is let go of one frame later.
+            let [x, y] = self.controls.pointer();
+            let place = PhysicalPosition::new(x, y);
+            let _ = window.set_cursor_position(place);
+            self.gives_back = Some(place);
+            self.controls.has_mouse = false;
+        }
     }
 
     fn stop(&mut self, event_loop: &ActiveEventLoop, failure: String) {
@@ -176,7 +286,7 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
         if self.renderer.is_some() {
             return;
         }
-        let attributes = window_attributes(&self.program.title(), self.program.window_size());
+        let attributes = window_attributes(&self.program);
         let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => return self.stop(event_loop, format!("cannot open a window: {error}")),
@@ -211,6 +321,7 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
         match event {
             WindowEvent::CloseRequested if self.program.may_close() => event_loop.exit(),
             WindowEvent::Resized(size) => {
+                self.left_full_screen = None;
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(size.width, size.height);
                 }
@@ -225,6 +336,14 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
             _ => {}
         }
     }
+
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if let (DeviceEvent::MouseMotion { delta: (x, y) }, Some(renderer)) =
+            (event, &self.renderer)
+        {
+            self.controls.move_mouse([x, y], renderer.window.scale_factor());
+        }
+    }
 }
 
 /// Waits until a usual screen would ask again, counted from the last frame. Rules
@@ -237,14 +356,20 @@ fn pause_before_the_next_frame(last_frame: Instant) {
     let _ = last_frame;
 }
 
-fn window_attributes(title: &str, size: [u32; 2]) -> winit::window::WindowAttributes {
-    let attributes = Window::default_attributes().with_title(title);
+fn window_attributes(program: &impl Program) -> WindowAttributes {
+    let attributes = Window::default_attributes().with_title(program.title());
     #[cfg(target_family = "wasm")]
     {
         use winit::platform::web::WindowAttributesExtWebSys;
-        let _ = size;
         attributes.with_append(true)
     }
     #[cfg(not(target_family = "wasm"))]
-    attributes.with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
+    {
+        let size: Size = match program.window_size() {
+            WindowSize::Normal([width, height]) => LogicalSize::new(width, height).into(),
+            WindowSize::Pixels([width, height]) => PhysicalSize::new(width, height).into(),
+        };
+        let full = program.opens_full_screen().then_some(Fullscreen::Borderless(None));
+        attributes.with_inner_size(size).with_fullscreen(full)
+    }
 }

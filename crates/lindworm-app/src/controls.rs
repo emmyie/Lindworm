@@ -31,15 +31,38 @@ pub struct Controls {
     pub dropped_files: Vec<PathBuf>,
     /// Lines scrolled since the last frame. Positive is up.
     pub scrolled: f32,
-    /// The mouse position in pixels, from the top left of the window.
+    /// The mouse position in pixels, from the top left of the window. While the program
+    /// has the mouse, it moves this itself, and the arrow comes back there.
     pub mouse_pixels: [f32; 2],
     /// Where the mouse was when a button last went down. It can have moved on
     /// since then, before the next frame.
     pub click_pixels: [f32; 2],
     /// What the mouse pointer looks like. Resets every frame.
     pub cursor: CursorIcon,
+    /// The last two as the system gives them, which can be in smaller pixels.
+    pointer: [f32; 2],
+    click: [f32; 2],
+    /// Set it to have the mouse for this window alone, without an arrow.
+    pub takes_mouse: bool,
+    /// Whether that worked. In a browser it never does.
+    pub(crate) has_mouse: bool,
+    /// Whether the system tells every movement twice, as X11 does while it keeps the
+    /// mouse inside of a window.
+    pub(crate) hears_twice: bool,
+    /// A movement whose second telling is still missing.
+    heard_once: Option<[f64; 2]>,
+    /// How far the mouse was moved since the last frame while the program has it, also
+    /// past the edges of the window.
+    pub mouse_way: [f32; 2],
     /// Set it to fill the whole screen.
     pub full_screen: bool,
+    /// Set it for one frame to give the window this width and height in pixels.
+    pub wanted_size: Option<[u32; 2]>,
+    /// Set it to draw only this many rows of pixels, and stretch them over the window.
+    /// With 0, there are as many as the window has.
+    pub rows: u32,
+    /// Set it to show a new picture without waiting for the screen to be ready.
+    pub is_unsynced: bool,
     /// Set it to close the window after this frame.
     pub quit: bool,
 }
@@ -96,7 +119,10 @@ impl Controls {
 
     /// Reads the controllers. Systems also tell about them while another window has
     /// the focus, which is not meant for this one then.
-    pub(crate) fn begin_frame(&mut self) {
+    pub(crate) fn begin_frame(&mut self, shrink: f32) {
+        self.mouse_pixels = self.pointer.map(|place| place * shrink);
+        self.click_pixels = self.click.map(|place| place * shrink);
+        self.mouse_way = self.mouse_way.map(|way| way * shrink);
         self.gamepads = self.readable.read();
         if self.is_away {
             self.gamepads.iter_mut().for_each(Gamepad::let_go);
@@ -125,7 +151,7 @@ impl Controls {
                 set(&mut self.buttons, *button, *state);
                 if *state == ElementState::Pressed {
                     self.clicked.insert(*button);
-                    self.click_pixels = self.mouse_pixels;
+                    self.click = self.pointer;
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -134,8 +160,9 @@ impl Controls {
                     MouseScrollDelta::PixelDelta(pixels) => pixels.y as f32 / PIXELS_PER_LINE,
                 };
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                self.mouse_pixels = [position.x as f32, position.y as f32];
+            // Some systems still move their arrow, although nobody sees it.
+            WindowEvent::CursorMoved { position, .. } if !self.has_mouse => {
+                self.pointer = [position.x as f32, position.y as f32];
             }
             WindowEvent::DroppedFile(path) => self.dropped_files.push(path.clone()),
             // A key that is let go while another window has the focus is not reported.
@@ -149,8 +176,44 @@ impl Controls {
         }
     }
 
+    /// The mouse was moved, by this much of its own units.
+    pub(crate) fn move_mouse(&mut self, [x, y]: [f64; 2], scale: f64) {
+        if !self.has_mouse {
+            self.heard_once = None;
+            return;
+        }
+        if self.hears_twice {
+            if self.heard_once.take() == Some([x, y]) {
+                return;
+            }
+            self.heard_once = Some([x, y]);
+        }
+        self.mouse_way[0] += (x * scale) as f32;
+        self.mouse_way[1] += (y * scale) as f32;
+    }
+
+    /// Whether the program wants the mouse, and the window is in front.
+    pub(crate) fn may_take_mouse(&self) -> bool {
+        self.takes_mouse && !self.is_away
+    }
+
+    /// Whether the program has the mouse for itself now. If not, [`Controls::mouse_way`]
+    /// stays 0.
+    pub fn has_mouse(&self) -> bool {
+        self.has_mouse
+    }
+
+    /// Where the system should show its arrow again, in pixels of the window.
+    pub(crate) fn pointer(&self) -> [f32; 2] {
+        self.pointer
+    }
+
     /// Forgets what only counts for one frame.
-    pub(crate) fn end_frame(&mut self) {
+    pub(crate) fn end_frame(&mut self, shrink: f32) {
+        if self.has_mouse {
+            self.pointer = self.mouse_pixels.map(|place| place / shrink);
+        }
+        self.mouse_way = [0.0; 2];
         self.pressed.clear();
         self.typed.clear();
         self.clicked.clear();
@@ -167,4 +230,42 @@ fn set<T: Eq + std::hash::Hash>(held: &mut HashSet<T>, item: T, state: ElementSt
         ElementState::Pressed => held.insert(item),
         ElementState::Released => held.remove(&item),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn movements_that_are_told_twice_count_once() {
+        let mut controls = Controls { has_mouse: true, hears_twice: true, ..Controls::default() };
+        controls.begin_frame(1.0);
+        // The first two are the same movement, made twice.
+        for way in [3.0, 3.0, -1.0] {
+            controls.move_mouse([way, 0.0], 1.0);
+            controls.move_mouse([way, 0.0], 1.0);
+        }
+        assert_eq!(controls.mouse_way, [5.0, 0.0]);
+
+        controls.end_frame(1.0);
+        controls.hears_twice = false;
+        controls.move_mouse([3.0, 0.0], 2.0);
+        controls.move_mouse([3.0, 0.0], 2.0);
+        assert_eq!(controls.mouse_way, [12.0, 0.0]);
+    }
+
+    /// The picture is drawn with half of the pixels, so that places in it are half as far.
+    #[test]
+    fn places_fit_a_smaller_picture() {
+        let mut controls = Controls { pointer: [800.0, 600.0], ..Controls::default() };
+        controls.begin_frame(0.5);
+        assert_eq!(controls.mouse_pixels, [400.0, 300.0]);
+        controls.has_mouse = true;
+        controls.move_mouse([20.0, 0.0], 1.0);
+        controls.begin_frame(0.5);
+        assert_eq!(controls.mouse_way, [10.0, 0.0]);
+        controls.mouse_pixels[0] += controls.mouse_way[0];
+        controls.end_frame(0.5);
+        assert_eq!(controls.pointer(), [820.0, 600.0]);
+    }
 }

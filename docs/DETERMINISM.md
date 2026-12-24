@@ -4,7 +4,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 **The promise.** The same build of the rules, given the same seed and inputs, produces the same state on every tick, on Linux, Windows and web.
 
-**The boundary.** `next_state = step(state, inputs)`. Everything inside `step` follows these rules. Rendering, input devices and files live outside it, may use floats and clocks, and may read the state but never write it.
+**The boundary.** `next_state = step(state, inputs)`. Everything inside `step` follows these rules. Rendering, loudspeakers, input devices and files live outside it, may use floats and clocks, and may read the state but never write it.
 
 ## Numbers
 
@@ -35,8 +35,13 @@ These rules apply to the rules of every game, and to the crates they are built o
 ## Time and input
 
 - Every game runs at 60 ticks per second. Rules see only the tick number.
-- Each player gives one input per tick, made of integers and at most 128 bits long. The place of the mouse and of a stick is rounded before it reaches `step`.
+- Each player gives one input per tick, made of integers. The place of the mouse and of a stick is rounded before it reaches `step`.
 - An input says which actions the player does. Rules never see which key it was, not even after `ask_for_key`, because two players can have different ones.
+
+## Sound
+
+- Rules say what is played, and never learn whether or how it was heard. What there is to hear follows from the state after a tick.
+- The random pitch of a sound comes from the tick number, and never from the generator of the rules. The editor and the loudspeakers cannot change a run.
 
 ## State hash
 

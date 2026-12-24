@@ -46,18 +46,27 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         );
         return ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
     }
-    show_top(workspace, ui, &mut area);
+    let added = show_top(workspace, ui, &mut area);
     let actions = workspace.actions().clone();
     let mut done = None;
-    ui.scroll(Id::new("actions of the player"), area, |ui, content| {
+    let mut new_card = None;
+    let list = Id::new("actions of the player");
+    ui.scroll(list, area, |ui, content| {
         let mut rest = content;
         rest.cut_right(10.0);
         for action in &actions.0 {
+            let top = rest.top;
             done = show_card(workspace, ui, &mut rest, action).or(done.take());
+            if added.as_ref() == Some(&action.name) {
+                new_card = Some((top - content.top, rest.top - top));
+            }
             rest.cut_top(8.0);
         }
         rest.top - content.top
     });
+    if let Some((top, height)) = new_card {
+        ui.scroll_to(list, area.height, top, height);
+    }
     if let Some(done) = done {
         answer(workspace, done);
     }
@@ -77,7 +86,8 @@ fn show_controllers(workspace: &Workspace, ui: &mut Ui, mut area: Rect) {
     ui.icon(area.cut_right(16.0), Icon::Gamepad, 15.0, color);
 }
 
-fn show_top(workspace: &mut Workspace, ui: &mut Ui, area: &mut Rect) {
+/// Returns the name of an action that was added.
+fn show_top(workspace: &mut Workspace, ui: &mut Ui, area: &mut Rect) -> Option<String> {
     let text = "What the player can do. Give each action a name and as many keys as you like. \
                 Rules only ask for the name, so the keys can change at any time.";
     ui.paragraph(area, text, Style::Body, ui.theme.muted);
@@ -92,6 +102,7 @@ fn show_top(workspace: &mut Workspace, ui: &mut Ui, area: &mut Rect) {
             "A way to go or look, such as move",
         ),
     ];
+    let mut added = None;
     for (kind, look, name, tip) in kinds {
         let button = row.cut_left(ui.button_width(Some(Icon::Plus), name));
         row.cut_left(8.0);
@@ -106,9 +117,11 @@ fn show_top(workspace: &mut Workspace, ui: &mut Ui, area: &mut Rect) {
             let keys = if kind == ActionKind::Direction { FIRST_WAYS.to_vec() } else { Vec::new() };
             let name = workspace.add_action(kind, keys);
             ui.type_in(name_field(&name), &name);
+            added = Some(name);
         }
     }
     area.cut_top(14.0);
+    added
 }
 
 fn name_field(action: &str) -> Id {

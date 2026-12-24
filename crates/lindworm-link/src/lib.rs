@@ -14,11 +14,11 @@ mod message;
 mod process;
 mod serve;
 
-pub use describe::{describe, number, picture, point, radians, wish};
+pub use describe::{describe, number, picture, point, radians, settings, soundscape, wish};
 pub use message::{
     ComponentInfo, CrashInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FieldTrace, FrameInfo,
-    FromGame, IssueInfo, Moment, ObjectInfo, Scenery, ToGame, Traces, Value, ValueName, Watched,
-    WishInfo,
+    FromGame, Going, Heard, IssueInfo, Mark, MarkForm, Moment, ObjectInfo, PointerInfo, Scenery,
+    SettingsInfo, Soundscape, ToGame, Traces, Value, ValueName, Watched, WishInfo,
 };
 pub use process::{GameProcess, Received, hide_console};
 pub use serve::serve;

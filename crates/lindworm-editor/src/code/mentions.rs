@@ -1,16 +1,18 @@
-//! Finds where code names pictures, their animations, scenes and actions.
+//! Finds where code names pictures, their animations, sounds, scenes and actions.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::highlight::{TokenKind, highlight};
 use super::line_and_column;
+use crate::assets::Asset;
 
 /// What a text in the code is the name of.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Named {
     Picture,
     Animation,
+    Sound,
     Scene,
     /// Of the player, such as `jump`.
     Action,
@@ -58,6 +60,15 @@ impl CodeMentions {
 
 /// What starts an animation, up to its name.
 const STARTS: [&str; 2] = [".play(", "Animation::of("];
+/// What takes the name of a sound, up to that name.
+const SOUND_STARTS: [&str; 6] = [
+    "sounds.play(",
+    "sounds.play_at(",
+    "sounds.play_music(",
+    "Sound::of(",
+    "SoundFile::from(",
+    "SoundFile(",
+];
 /// What takes the name of a scene, up to that name.
 const SCENE_STARTS: [&str; 4] = ["add_scene(", "open_level(", "SceneFile::from(", "SceneFile("];
 
@@ -65,18 +76,18 @@ const SCENE_STARTS: [&str; 4] = ["add_scene(", "open_level(", "SceneFile::from("
 /// have functions with these names.
 const ACTION_STARTS: [&str; 5] =
     ["keys.held(", "keys.pressed(", "keys.released(", "keys.direction_of(", "keys.ask_for_key("];
-/// What a bot does. This takes lists of names.
-const ACT: [&str; 1] = ["world.act("];
+/// What a bot does. This takes lists of names. Tests call it on what a run returns.
+const ACT: [&str; 1] = [".act("];
 
-/// Every text that ends like a picture, and every one that is given to a function
-/// that takes a scene or an action, or starts an animation.
+/// Every text that ends like a picture or a sound, and every one that is given to a
+/// function that takes a sound, a scene or an action, or starts an animation.
 pub fn mentions(code: &str) -> Vec<Mention> {
     let Texts { found, code_only } = Texts::of(code);
     let calls_of = |starts: &[&str]| -> Vec<Range<usize>> {
         let starts = starts.iter().flat_map(|start| code_only.match_indices(start));
         starts.map(|(place, start)| inside(&code_only, place + start.len())).collect()
     };
-    let scenes = calls_of(&SCENE_STARTS);
+    let (sounds, scenes) = (calls_of(&SOUND_STARTS), calls_of(&SCENE_STARTS));
     let (actions, acts) = (calls_of(&ACTION_STARTS), calls_of(&ACT));
     // Something else may have a function called `play` too.
     let has_animations = code_only.to_lowercase().contains("animation");
@@ -90,8 +101,10 @@ pub fn mentions(code: &str) -> Vec<Mention> {
         let is_listed = |call: &Range<usize>| {
             call.contains(&range.start) && is_in_list(&code_only[call.start..range.start])
         };
-        let what = if is_picture_name(name) {
-            Named::Picture
+        let what = if let Some(asset) = asset_of(name) {
+            asset.named()
+        } else if sounds.iter().any(is_given) {
+            Named::Sound
         } else if scenes.iter().any(is_given) {
             Named::Scene
         } else if animations.iter().any(is_given) {
@@ -110,12 +123,35 @@ pub fn mentions(code: &str) -> Vec<Mention> {
 /// Returns the new code if the name was in it.
 pub fn rename(code: &str, what: Named, old: &str, new: &str) -> Option<String> {
     let mut renamed = code.to_owned();
-    let mentions = mentions(code);
-    let old_ones = mentions.iter().filter(|mention| mention.what == what && mention.name == old);
-    for mention in old_ones.rev() {
-        renamed.replace_range(mention.range.clone(), new);
+    let mentions = mentions(code).into_iter();
+    let old_ones = mentions.filter(|mention| mention.what == what && mention.name == old);
+    let mut places: Vec<Range<usize>> = old_ones.map(|mention| mention.range).collect();
+    if what == Named::Action {
+        places.extend(in_braces(code, old));
+        places.sort_by_key(|range| range.start);
+    }
+    for range in places.into_iter().rev() {
+        renamed.replace_range(range, new);
     }
     (renamed != code).then_some(renamed)
+}
+
+/// Where texts show the key of an action, as in `"Press {jump}"`. What `format!` and
+/// other macros are given has two braces for that, because one is for a value.
+fn in_braces(code: &str, action: &str) -> Vec<Range<usize>> {
+    let Texts { found, code_only } = Texts::of(code);
+    let macros = code_only.match_indices("!(").map(|(place, _)| inside(&code_only, place + 2));
+    let macros: Vec<Range<usize>> = macros.collect();
+    let mut places = Vec::new();
+    for range in found {
+        let is_macro = macros.iter().any(|call| call.contains(&range.start));
+        let braces = if is_macro { "{{" } else { "{" };
+        let shown = format!("{braces}{action}}}");
+        let starts = code[range.clone()].match_indices(&shown);
+        let starts = starts.map(|(place, _)| range.start + place + braces.len());
+        places.extend(starts.map(|start| start..start + action.len()));
+    }
+    places
 }
 
 /// The texts in some code, and what is left without them.
@@ -194,10 +230,12 @@ fn is_in_list(before: &str) -> bool {
     before.ends_with(['[', ',']) || before.strip_suffix('(').is_some_and(|rest| !is_call(rest))
 }
 
-/// Such as `moth.png`, but not only `.png`, or a name with a part that is filled in.
-fn is_picture_name(name: &str) -> bool {
-    let stem = name.to_lowercase().strip_suffix(".png").map(str::to_owned);
-    stem.is_some_and(|stem| !stem.is_empty() && !stem.ends_with('/') && !stem.contains('{'))
+/// Whether it is a name such as `moth.png`. It is not if there is only the ending, or if
+/// a part is filled in.
+fn asset_of(name: &str) -> Option<Asset> {
+    let (stem, _) = name.rsplit_once('.')?;
+    let is_whole = !stem.is_empty() && !stem.ends_with('/') && !stem.contains('{');
+    Asset::of(name).filter(|_| is_whole)
 }
 
 #[cfg(test)]
@@ -254,15 +292,31 @@ pub fn update(world: &mut World) {
     }
 
     #[test]
+    fn names_of_sounds_are_found_where_they_are_played() {
+        let code = r#"
+            let animation = 1;
+            world.sounds.play(if is_big { "boom.wav" } else { "pop" });
+            world.sounds.play_at(Sound { volume: fx!(0.5), ..Sound::of("hit.OGG") }, place);
+            world.sounds.set_volume("music", fx!(0.5));
+            world.sounds.play(format!("step{number}.wav"));
+        "#;
+        let found: Vec<_> =
+            mentions(code).into_iter().map(|found| (found.what, found.name)).collect();
+        let sounds = ["boom.wav", "pop", "hit.OGG"];
+        assert_eq!(found, sounds.map(|name| (Named::Sound, name.to_owned())));
+    }
+
+    #[test]
     fn names_of_actions_are_found_where_they_are_asked_for() {
         let code = r#"
             if world.keys.pressed("jump") && door.pressed("bell") {}
             let way = world.keys.direction_of("move");
-            world.act(&["shoot", "jump"], &[("move", place_of("gate"))], Vec2::ZERO)
+            world.act(&["shoot", "jump"], &[("move", place_of("gate"))], Vec2::ZERO);
+            sim.game().act(&["jump"], &[], Vec2::ZERO)
         "#;
         let found: Vec<_> =
             mentions(code).into_iter().map(|found| (found.what, found.name)).collect();
-        let actions = ["jump", "move", "shoot", "jump", "move"];
+        let actions = ["jump", "move", "shoot", "jump", "move", "jump"];
         assert_eq!(found, actions.map(|name| (Named::Action, name.to_owned())));
     }
 
@@ -273,5 +327,21 @@ pub fn update(world: &mut World) {
         let code = rename(CODE, Named::Picture, "ö/moth.png", "moon.png").unwrap();
         assert!(code.contains("\"moon.png\".into()"));
         assert_eq!(rename(CODE, Named::Picture, "old.png", "new.png"), None);
+    }
+
+    #[test]
+    fn actions_are_also_renamed_where_a_text_shows_their_key() {
+        let code = r#"
+            text.text = "{jump} or {jumps}".to_owned();
+            text.text = format!("{jump} times, {{jump}} again");
+            world.keys.pressed("jump"); // {jump}
+        "#;
+        let renamed = r#"
+            text.text = "{hop} or {jumps}".to_owned();
+            text.text = format!("{jump} times, {{hop}} again");
+            world.keys.pressed("hop"); // {jump}
+        "#;
+        assert_eq!(rename(code, Named::Action, "jump", "hop").as_deref(), Some(renamed));
+        assert_eq!(rename("log(\"{jump}\")", Named::Scene, "jump", "hop"), None);
     }
 }

@@ -7,11 +7,11 @@ use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, S
 use lindworm_world::{MAIN, SceneObject, is_clip_name};
 
 use super::tree::{object_icon, went_far};
-use super::{HEADER, component_icon, focus_on_click, picker, picture, show_picture};
+use super::{HEADER, component_icon, focus_on_click, picker, show_file, shown};
 use crate::actions::{self, Action, ActionInfo};
+use crate::assets::Asset;
 use crate::findings::{Repair, hangs_on_itself};
 use crate::names::title;
-use crate::pictures;
 use crate::run::Phase;
 use crate::stage::decimal;
 use crate::workspace::{Focus, Screen, Workspace, check};
@@ -41,7 +41,7 @@ pub struct InspectorState {
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
-    if picture::show(workspace, ui, area) {
+    if shown::show(workspace, ui, area) {
         return;
     }
     ui.fill(area, ui.theme.panel);
@@ -77,7 +77,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         scroll_at_edges(ui, scroll, area);
     }
     ui.scroll(scroll, area, |ui, content| {
-        let mut rest = Rect { height: f32::MAX, ..content };
+        let mut rest = content;
         let mut tops = HashMap::new();
         for component in &shared {
             tops.insert(component.clone(), rest.top - content.top);
@@ -516,7 +516,9 @@ enum Remedy {
 fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static str)> {
     let object = workspace.first_whole()?;
     let has = |name| object.part(name).is_some();
-    if component != "place" && workspace.is_block(component) && !has("place") {
+    // A sound that is everywhere the same does not need to be anywhere.
+    let needs_place = component != "sound" || workspace.reach_of(object.id).is_some();
+    if component != "place" && needs_place && workspace.is_block(component) && !has("place") {
         return Some((Remedy::Add("place"), "It is nowhere without a Place."));
     }
     if component == "animation" && !has("sprite") {
@@ -719,11 +721,13 @@ fn show_field(
         }),
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
         FieldKind::Picture => {
-            if let Some(new) = choose_picture(workspace, ui, id, row, value.as_deref()) {
+            if let Some(new) = choose_file(workspace, ui, id, row, Asset::Picture, value.as_deref())
+            {
                 workspace.choose_picture(component, &field.name, &new);
             }
             None
         }
+        FieldKind::Sound => show_sound(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Frames => show_frames(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Object => {
             let name = &field.name;
@@ -924,27 +928,52 @@ fn show_frames(
     if chosen < names.len() {
         return Some(names[chosen].clone());
     }
-    show_picture(workspace, &picture);
+    show_file(workspace, Asset::Picture, &picture);
     None
 }
 
-/// A field for the name of a picture. `value` is nothing if the selected objects
-/// differ.
-fn choose_picture(
+/// A field for the name of a sound, with a button to hear it.
+fn show_sound(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    mut row: Rect,
+    value: Option<&str>,
+) -> Option<String> {
+    let name = value.unwrap_or_default();
+    if workspace.sounds.player.get(name).is_some() {
+        let button = row.cut_right(26.0).middle(24.0, 24.0);
+        let is_playing = workspace.sounds.player.is_trying_out(name);
+        let icon = if is_playing { Icon::Stop } else { Icon::Play };
+        if ui.icon_button(button, icon, "Hear the sound", false) {
+            workspace.sounds.try_out(name);
+        }
+    }
+    choose_file(workspace, ui, id, row, Asset::Sound, value)
+}
+
+/// A field for the name of a picture or a sound. `value` is nothing if the selected
+/// objects differ.
+fn choose_file(
     workspace: &mut Workspace,
     ui: &mut Ui,
     id: Id,
     row: Rect,
+    asset: Asset,
     value: Option<&str>,
 ) -> Option<String> {
     let text = value.unwrap_or_default();
-    let names: Vec<String> = workspace.pictures.names().cloned().collect();
+    let names = workspace.assets(asset);
     let entry = |name: &String| checked(name == text, name);
     let mut entries: Vec<Entry> = names.iter().map(entry).collect();
     let is_there = names.iter().any(|name| name == text);
+    let (icon, show, add) = match asset {
+        Asset::Picture => (Icon::Image, "Edit its frames", "Add pictures"),
+        Asset::Sound => (Icon::Volume, "Show it", "Add sounds"),
+    };
     let more = [
-        (Icon::Image, "Edit its frames", !is_there),
-        (Icon::Plus, "Add pictures", false),
+        (icon, show, !is_there),
+        (Icon::Plus, add, false),
         (Icon::Folder, "Open the folder", false),
     ];
     entries.extend(more.iter().enumerate().map(|(place, (icon, text, disabled))| Entry {
@@ -959,17 +988,17 @@ fn choose_picture(
         Some("") => "None",
         Some(name) => name,
     };
-    drop_down(ui, id, row, shown, Some(Icon::Image));
-    if let Some(problem) = workspace.pictures.problem(text) {
+    drop_down(ui, id, row, shown, Some(icon));
+    if let Some(problem) = workspace.problem_of(asset, text) {
         ui.tip(row, problem);
     }
     let chosen = ui.menu(id, row, &entries)?;
     match chosen.checked_sub(names.len()) {
         None => return Some(names[chosen].clone()),
-        Some(0) => show_picture(workspace, text),
-        Some(1) => workspace.browse_for_pictures(),
+        Some(0) => show_file(workspace, asset, text),
+        Some(1) => workspace.browse_for_files(Some(asset)),
         Some(_) => {
-            let folder = workspace.folder.path(pictures::FOLDER);
+            let folder = workspace.folder.path(asset.folder());
             if let Err(error) = std::fs::create_dir_all(&folder) {
                 workspace.complain(format!("{}: {error}", folder.display()));
                 return None;
@@ -1082,7 +1111,7 @@ fn show_link(
         let filter = search.trim().to_lowercase();
         let mut chosen = None;
         ui.scroll(id.with("list"), area, |ui, content| {
-            let mut rest = Rect { height: f32::MAX, ..content };
+            let mut rest = content;
             let none = Entry { text: "None".to_owned(), ..Entry::default() };
             if filter.is_empty() && ui.entry(rest.cut_top(ROW), &none, value == Some("")) {
                 chosen = Some(String::new());
@@ -1158,7 +1187,7 @@ fn show_values(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let written = written.as_ref().map(|(scene, object)| (scene.as_str(), object.id));
 
     ui.scroll(Id::new("values"), area, |ui, content| {
-        let mut rest = Rect { height: f32::MAX, ..content };
+        let mut rest = content;
         for (component, values) in &watched.parts {
             let info = workspace.component(component).cloned();
             let about = info.as_ref().map_or("", |info| info.doc.as_str());

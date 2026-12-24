@@ -33,9 +33,10 @@ The price is that rules need their own math and random numbers. The [determinism
 | **Running a game** | |
 | `lindworm-run` | Recordings, history, crash reports and determinism checks, without a window |
 | `lindworm-draw` | What to draw, as plain data |
-| `lindworm-app` | Window or browser, timing, controls and the graphics card |
+| `lindworm-sound` | Reads WAV and OGG files, and mixes them |
+| `lindworm-app` | Window or browser, timing, controls, the graphics card and the loudspeakers |
 | `lindworm-link` | Connects the editor with a game in another process |
-| `lindworm-player` | Draws a world and reads the keys for it, in the editor and in exported games |
+| `lindworm-player` | Draws a world, plays its sounds and reads the keys for it, in the editor and in exported games |
 | `lindworm` | The one crate that games use. It hands on what they need from the others. |
 | **The editor** | |
 | `lindworm-document` | The scenes of a game while they are edited, with undo |
@@ -62,10 +63,10 @@ Each component has a `Table`, which is a list with one row per index. Rules chan
 
 `project!` makes `World` from the lists of components and systems. A tick goes like this:
 
-1. Take over the inputs, and clear the log.
-2. Run each system in the order of the list.
+1. Take over the inputs, and clear the log and the debug lines. If a rule asked for a pause in the last tick, it begins now.
+2. Run each system in the order of the list, first those under `always`. During a pause, the others are left out, and so is step 4.
 3. After each system, take out the objects it removed, with all their components and everything inside of them.
-4. Go on with all animations, which choose the frames of their sprites.
+4. Play the sounds of new objects, remove objects whose lifetime is over, go on with all animations, and move the camera after what it follows.
 5. If a rule asked for another level or for a restart, do that now. Ticks and random numbers go on.
 
 ### Scenes
@@ -91,7 +92,7 @@ Physics is a system like any other, and calculates with whole numbers too. In ea
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
-- **`Recording`** is a seed, all scenes and every input. An input is 128 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, and where the directions point.
+- **`Recording`** is a seed, all scenes and every input. An input is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, and one for a switch between a window and a full screen.
 - **`History`** is a run that can be looked at on any tick. It stores a snapshot every 60 ticks, and repeats the inputs in between. If a rule panics, it keeps the last good state.
 - **`Crash`** says which system panicked in which tick.
 
@@ -100,10 +101,28 @@ Physics is a system like any other, and calculates with whole numbers too. In ea
 1. `lindworm-app` measures how much time has passed since the last frame.
 2. For each tick that is due, the player reads the keys and controllers, and calls `step`.
 3. The world is turned into a **`Scenery`**: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it.
-4. The picture blends the last two ticks, so motion looks smooth at any refresh rate.
+4. The picture blends the last two ticks, so motion looks smooth at any refresh rate. The editor then puts the debug lines on top, which exported games throw away.
 5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.
 
 Rules and sceneries only know the names of pictures. `lindworm-player` loads the files and puts them into one large picture for the graphics card. The editor reads them from the project, and exported games contain them.
+
+### What is heard
+
+Rules never play anything. They only note what starts, and this note is part of the state, like the music that is on and the age of each loop. After a tick, all of it together is a **`Soundscape`**: what started in this tick, and what goes on. It follows from the state alone, so a run sounds the same when it is watched again, and a game without loudspeakers comes out the same as one with them.
+
+Players can change how loud a group of sounds is. The volume in the editor is something else: only the `SoundPlayer` knows it.
+
+### What the player chose
+
+Volumes and `Settings`, such as a full screen, are part of the world, because a menu is made of rules. An exported game saves them, and puts them into `Scene.chosen` at the next start. So they are a part of the start of every run, and rules can read them without making runs differ.
+
+Rules never touch the window. `play` compares the settings with those of the last frame, and only acts on what changed. If F11 or a browser switches the full screen, the next input says so, and the setting follows. The editor leaves out what is about the window.
+
+While a game shows a crosshair, the window has the mouse for itself: `lindworm-app` adds up how far the mouse was moved, and `hold_mouse` turns that into a place. An input contains only this place, so the speed of the mouse is not part of the rules.
+
+The `SoundPlayer` compares each soundscape with the one before. It starts what is new, changes what goes on, and fades out the rest. After a jump to another tick it starts loops and music where they would be by then, which their age tells it. A chance such as **Vary** is drawn from the tick and not from the random numbers of the rules.
+
+`lindworm-sound` mixes on a thread of its own. An OGG file is decoded while it plays, so long music takes little memory. The result goes to ALSA on Linux and to WASAPI on Windows. In a browser, Web Audio does all of this instead.
 
 ## How the editor works
 
@@ -140,7 +159,7 @@ The panels are drawn anew every frame by plain functions, straight from the stat
 
 ## How a game is exported
 
-An export is an ordinary release build with the feature `window`, which adds the window and puts the scenes, the pictures and their animations into the program. The editor adds what a system needs:
+An export is an ordinary release build with the feature `window`, which adds the window and puts the scenes, the pictures with their animations and the sounds into the program. The editor adds what a system needs:
 
 - **Windows, from another system:** the linker that comes with Rust, and import libraries from Rust's own download server. No other compiler is needed.
 - **Web:** `wasm-bindgen` as a library. The game is compressed and put into the page, so that it is a single file that also works without a server.

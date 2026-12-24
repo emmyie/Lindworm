@@ -71,6 +71,17 @@ impl Button {
     }
 }
 
+/// Where every action that is a direction points, by its [place](Actions::place). It
+/// is measured in units of 1/[`Pad::WAY_UNIT`].
+pub type Ways = [[i8; 2]; 8];
+
+/// A [`Pad`] as numbers. See [`Pad::to_bits`].
+pub type PadBits = [u128; 3];
+
+// This is what `Pad` has space for.
+const _: () = assert!(Actions::most(ActionKind::Button) == u128::BITS);
+const _: () = assert!(Actions::most(ActionKind::Direction) == 8);
+
 /// What the player does during one tick: the buttons that are down, where the mouse
 /// is, and the [`Actions`] that the keys, the mouse and a controller stand for.
 ///
@@ -82,9 +93,9 @@ pub struct Pad {
     /// From the middle of the view, where [`Pad::MOUSE_UNIT`] is half its height.
     mouse: [i16; 2],
     /// One bit for each action that is a button.
-    actions: u32,
-    /// For each action that is a direction, in units of 1/[`Pad::WAY_UNIT`].
-    ways: [[i8; 2]; 2],
+    actions: u128,
+    ways: Ways,
+    has_switched_window: bool,
 }
 
 impl Pad {
@@ -102,12 +113,21 @@ impl Pad {
         Pad { buttons, mouse, ..Pad::default() }
     }
 
-    /// The same with actions. They are named by their [place](Actions::place), and
-    /// a way is measured in units of 1/[`Pad::WAY_UNIT`]. One that is longer than
-    /// that counts as if it was not.
-    pub fn with_actions(self, held: impl Iterator<Item = u32>, ways: [[i8; 2]; 2]) -> Pad {
+    /// The same with actions. They are named by their [place](Actions::place). A way
+    /// that is longer than [`Pad::WAY_UNIT`] counts as if it was not.
+    pub fn with_actions(self, held: impl Iterator<Item = u32>, ways: Ways) -> Pad {
         let held = held.filter(|place| *place < Actions::most(ActionKind::Button));
         Pad { actions: held.fold(0, |bits, place| bits | 1 << place), ways, ..self }
+    }
+
+    /// The same, but in this tick a key of the system or the browser switched between
+    /// a window and a full screen. [`Settings::full_screen`](crate::Settings) follows.
+    pub fn with_switched_window(self) -> Pad {
+        Pad { has_switched_window: true, ..self }
+    }
+
+    pub(crate) fn has_switched_window(self) -> bool {
+        self.has_switched_window
     }
 
     /// The same, but the mouse points somewhere else.
@@ -120,20 +140,33 @@ impl Pad {
         self.mouse
     }
 
-    /// The pad in 128 bits, to send it to another program. The lower half is all
-    /// there was before there were actions.
-    pub fn to_bits(self) -> u128 {
+    /// The pad as numbers, to send it to another program or to save it. The first one
+    /// is all there was in older versions, whose runs can still be read: the buttons,
+    /// the mouse, 32 actions and 2 ways. Everything else is in the other two.
+    pub fn to_bits(self) -> PadBits {
         let [x, y] = self.mouse.map(|value| u128::from(value.cast_unsigned()));
-        let ways = self.ways.as_flattened().iter().rev();
-        let ways = ways.fold(0, |bits, part| bits << 8 | u128::from(part.cast_unsigned()));
-        ways << 96 | u128::from(self.actions) << 64 | x << 48 | y << 32 | u128::from(self.buttons)
+        let [first, second, others @ ..] = self.ways;
+        let some_actions = u128::from(self.actions as u32);
+        let start = some_actions << 64 | x << 48 | y << 32 | u128::from(self.buttons);
+        [
+            pack(&[first, second]) << 96 | start,
+            u128::from(self.has_switched_window) << 96 | self.actions >> 32,
+            pack(&others),
+        ]
     }
 
     /// The reverse of [`Pad::to_bits`]. It accepts any value.
-    pub fn from_bits(bits: u128) -> Pad {
-        let mouse = [bits >> 48, bits >> 32].map(|part| (part as u16).cast_signed());
-        let way = |start: u32| [start, start + 8].map(|at| ((bits >> at) as u8).cast_signed());
-        Pad { buttons: bits as u32, mouse, actions: (bits >> 64) as u32, ways: [way(96), way(112)] }
+    pub fn from_bits([start, more, others]: PadBits) -> Pad {
+        let way = |bits: u128| [bits, bits >> 8].map(|part| (part as u8).cast_signed());
+        let other = |place: u32| way(others >> (16 * place));
+        let [a, b, c, d, e, f] = [0, 1, 2, 3, 4, 5].map(other);
+        Pad {
+            buttons: start as u32,
+            mouse: [start >> 48, start >> 32].map(|part| (part as u16).cast_signed()),
+            actions: more << 32 | u128::from((start >> 64) as u32),
+            ways: [way(start >> 96), way(start >> 112), a, b, c, d, e, f],
+            has_switched_window: more >> 96 & 1 != 0,
+        }
     }
 
     fn holds(self, button: Option<Button>) -> bool {
@@ -158,7 +191,7 @@ impl Pad {
         };
         let buttons = (0..).zip(&translation.buttons);
         let held = buttons.filter(|(_, source)| is_held(source)).map(|(place, _)| place);
-        let mut ways = [[0; 2]; 2];
+        let mut ways = Ways::default();
         for (new, source) in ways.iter_mut().zip(&translation.directions) {
             *new = way(source);
         }
@@ -166,10 +199,15 @@ impl Pad {
     }
 }
 
-/// The way of the first or of the second direction. There are no others.
-fn way_at<T: Copy>(ways: [T; 2], place: u32) -> T {
-    let [first, second] = ways;
-    if place == 0 { first } else { second }
+/// The first way is in the lowest bits.
+fn pack(ways: &[[i8; 2]]) -> u128 {
+    let parts = ways.as_flattened().iter().rev();
+    parts.fold(0, |bits, part| bits << 8 | u128::from(part.cast_unsigned()))
+}
+
+fn way_at<T: Copy + Default>(ways: [T; 8], place: u32) -> T {
+    let mut all = (0..).zip(ways);
+    all.find(|(at, _)| *at == place).map(|(_, way)| way).unwrap_or_default()
 }
 
 /// Where keys for up, left, down and right point together, as in a [`Pad`]. There
@@ -214,6 +252,23 @@ pub enum Wish {
     NewKey(String),
     /// All actions get the keys that the game came with.
     FirstKeys,
+    /// The game is over for today.
+    Quit,
+}
+
+/// What the mouse moves. Games with a crosshair have the mouse for themselves, so that
+/// it cannot leave the window by accident.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Pointer {
+    /// The arrow that every program has.
+    #[default]
+    Arrow,
+    /// A crosshair that stays in the window. It moves as fast as the player wants, see
+    /// [`Settings::mouse_speed`](crate::Settings::mouse_speed).
+    Crosshair,
+    /// The same without anything to see. The game shows something of its own at
+    /// `world.mouse()`.
+    Hidden,
 }
 
 /// What the player holds down and has just pressed.
@@ -223,8 +278,9 @@ pub struct Keys {
     before: Held,
     mouse: Vec2,
     has_mouse_moved: bool,
-    ways: [Vec2; 2],
+    ways: [Vec2; 8],
     wish: Option<Wish>,
+    pointer: Pointer,
     /// The same during a whole run.
     actions: Arc<Actions>,
 }
@@ -232,12 +288,13 @@ pub struct Keys {
 #[derive(Clone, Copy, Default)]
 struct Held {
     buttons: u32,
-    actions: u32,
+    actions: u128,
 }
 
 impl StateHash for Keys {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Keys { now, before, mouse, has_mouse_moved, ways, wish, actions } = self;
+        let Keys { now, before, mouse, has_mouse_moved, ways, wish, pointer, actions } = self;
+        (*pointer as u8).hash_into(hasher);
         now.buttons.hash_into(hasher);
         before.buttons.hash_into(hasher);
         mouse.hash_into(hasher);
@@ -253,6 +310,7 @@ impl StateHash for Keys {
         let wish = wish.as_ref().map(|wish| match wish {
             Wish::NewKey(name) => name.clone(),
             Wish::FirstKeys => String::new(),
+            Wish::Quit => "\n".into(),
         });
         wish.hash_into(hasher);
     }
@@ -372,6 +430,21 @@ impl Keys {
         self.wish = Some(Wish::FirstKeys);
     }
 
+    /// What `world.quit()` does.
+    #[doc(hidden)]
+    pub fn quit(&mut self) {
+        self.wish = Some(Wish::Quit);
+    }
+
+    /// Chooses what the mouse moves from now on, until a rule chooses something else.
+    pub fn show_pointer(&mut self, pointer: Pointer) {
+        self.pointer = pointer;
+    }
+
+    pub fn pointer(&self) -> Pointer {
+        self.pointer
+    }
+
     /// What the rules asked for in this tick.
     pub fn wish(&self) -> Option<&Wish> {
         self.wish.as_ref()
@@ -381,14 +454,13 @@ impl Keys {
     #[track_caller]
     pub(crate) fn act(&self, pad: Pad, held: &[&str], ways: &[(&str, Vec2)]) -> Pad {
         let held = held.iter().map(|name| self.place(name, ActionKind::Button));
-        let mut all = [[0; 2]; 2];
+        let mut all = Ways::default();
         for (name, way) in ways {
             let unit = Fx::int(Pad::WAY_UNIT.into());
             let part = |part: Fx| (part.clamp(-Fx::ONE, Fx::ONE) * unit + Fx::ratio(1, 2)).floor();
-            let way = [part(way.x) as i8, part(way.y) as i8];
-            match self.place(name, ActionKind::Direction) {
-                0 => all[0] = way,
-                _ => all[1] = way,
+            let place = self.place(name, ActionKind::Direction);
+            for (_, new) in (0..).zip(&mut all).filter(|(at, _)| *at == place) {
+                *new = [part(way.x) as i8, part(way.y) as i8];
             }
         }
         pad.with_actions(held, all)
@@ -426,16 +498,46 @@ mod tests {
         Actions::parse(&alloc::format!("lindworm-actions 1\n{text}")).unwrap()
     }
 
-    fn pad(held: &[u32], ways: [[i8; 2]; 2]) -> Pad {
+    /// The other directions point nowhere.
+    fn pad(held: &[u32], [first, second]: [[i8; 2]; 2]) -> Pad {
+        let ways = [first, second, [0; 2], [0; 2], [0; 2], [0; 2], [0; 2], [0; 2]];
         Pad::new([Button::A].into_iter(), [-7, 300]).with_actions(held.iter().copied(), ways)
     }
 
     #[test]
-    fn a_pad_fits_into_a_number_and_older_ones_still_do() {
-        let full = pad(&[0, 31], [[127, -127], [-1, 1]]);
-        assert_eq!(Pad::from_bits(full.to_bits()), full);
+    fn a_pad_fits_into_numbers_and_older_ones_still_do() {
+        let ways = [[127, -127], [-1, 1], [2, 3], [-4, 5], [6, -7], [8, 9], [-10, -11], [12, 127]];
+        let held = [0, 31, 32, 95, 127];
         let old = Pad::new([Button::A, Button::MouseMiddle].into_iter(), [-7, 300]);
-        assert!(old.to_bits() <= u64::MAX.into(), "the upper half is new");
+        let full = old.with_actions(held.into_iter(), ways);
+        for pad in [full, full.with_switched_window()] {
+            assert_eq!(Pad::from_bits(pad.to_bits()), pad);
+        }
+        assert_eq!(full.actions.count_ones(), 5);
+
+        // What version 0.1.4 wrote for the same keys and mouse.
+        let written = 0xfff9_012c_8000_0020;
+        assert_eq!((old.to_bits(), Pad::from_bits([written, 0, 0])), ([written, 0, 0], old));
+        let few = pad(&[0, 31], [[127, -127], [-1, 1]]);
+        assert_eq!(few.to_bits()[1..], [0, 0], "runs with few actions stay small");
+    }
+
+    #[test]
+    fn a_game_can_have_128_buttons_and_8_directions() {
+        let name = |kind: &str, number: u32| alloc::format!("{kind} {kind}{number}\n");
+        let text: String = (0..128).map(|number| name("button", number)).collect();
+        let text = text + &(0..8).map(|number| name("direction", number)).collect::<String>();
+        let all = actions(&text);
+        assert!(!all.has_space(ActionKind::Button) && !all.has_space(ActionKind::Direction));
+
+        let mut keys = Keys::default();
+        keys.know(&all);
+        let ways = [("direction7", Vec2::new(Fx::ONE, Fx::ZERO))];
+        let last = keys.act(Pad::default(), &["button127"], &ways);
+        keys.update(last);
+        assert!(keys.pressed("button127") && !keys.held("button95"));
+        let points = |name| keys.direction_of(name) != Vec2::ZERO;
+        assert!(points("direction7") && !points("direction0") && !points("direction6"));
     }
 
     /// A run was played, and then the list of actions was changed.
@@ -448,6 +550,8 @@ mod tests {
         let moved = "button jump\nbutton shoot\ndirection aim\n  RightStick\ndirection move\n";
         let expected = pad(&[0], [[0, 0], [50, 0]]);
         assert_eq!(read(moved), expected);
+        let switched = played.with_switched_window().translated(&actions(moved).since(&old));
+        assert_eq!(switched, expected.with_switched_window());
         // It is still the second one in the list.
         let renamed = "button shoot\nbutton hop\ndirection move\n";
         assert_eq!(read(renamed), played);

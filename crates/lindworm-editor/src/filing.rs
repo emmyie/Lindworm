@@ -10,11 +10,11 @@ use lindworm_document::{Change, Document};
 use lindworm_link::ComponentInfo;
 use lindworm_world::{MAIN, Part, Scene};
 
-use crate::checks::{uses_of_pictures, uses_of_scenes};
+use crate::assets::Asset;
+use crate::checks::uses_of_scenes;
 use crate::code::mentions::Named;
 use crate::code::uses;
 use crate::names::{self, ComponentNames};
-use crate::pictures::{self, is_picture};
 use crate::project::files::{self, Kept};
 use crate::project::{
     ACTIONS, ANIMATIONS, FileChange, Listing, MAIN_FILE, OwnCode, SCENE_FILE, SCENES,
@@ -51,6 +51,8 @@ pub struct Deletion {
     pub uses: Vec<(String, usize)>,
     /// The objects that show one of the deleted pictures.
     pub without_picture: Vec<String>,
+    /// The objects that play one of the deleted sounds.
+    pub without_sound: Vec<String>,
     /// Whether it is about scenes, which do not go to the trash.
     pub is_of_scenes: bool,
     /// The scenes that stay and have copies of a deleted one.
@@ -73,7 +75,7 @@ pub fn is_of_editor(path: &str) -> bool {
 
 /// Whether a file or folder is only found under its name.
 pub fn has_fixed_name(path: &str) -> bool {
-    is_needed(path) || is_of_editor(path) || path == pictures::FOLDER
+    is_needed(path) || is_of_editor(path) || Asset::ALL.iter().any(|asset| path == asset.folder())
 }
 
 /// Why a file or folder cannot be renamed, moved or deleted here.
@@ -92,6 +94,18 @@ pub fn keep_as_it_is(path: &str) -> String {
 /// The path relative to `src`, if it is in there.
 fn in_source(path: &str) -> Option<&str> {
     path.strip_prefix("src/")
+}
+
+/// Whether the game has to be built again. It gets pictures and sounds without that.
+fn changes_code(change: &FileChange) -> bool {
+    let is_code = |path: &String| path == "src" || in_source(path).is_some();
+    match change {
+        FileChange::Move { from, to } => is_code(from) || is_code(to),
+        FileChange::Write { path, .. }
+        | FileChange::Add { path, .. }
+        | FileChange::Remove { path, .. } => is_code(path),
+        FileChange::MakeFolder { .. } => false,
+    }
 }
 
 impl Workspace {
@@ -136,7 +150,9 @@ impl Workspace {
         let way = if forward { files::make } else { files::take_back };
         way(&self.folder, &step.changes)?;
         step.is_made = forward;
-        self.builder.code_changed_with_scenes();
+        if step.changes.iter().any(changes_code) {
+            self.builder.code_changed_with_scenes();
+        }
         for change in &step.changes {
             if let FileChange::Move { from, to } = change
                 && let (Some(from), Some(to)) = (in_source(from), in_source(to))
@@ -190,6 +206,7 @@ impl Workspace {
     pub fn look_at_files(&mut self) {
         self.files = self.with_unsaved_scenes(self.folder.files());
         self.pictures.refresh(&self.folder, &self.files);
+        self.sounds.refresh(&self.folder, &self.files);
         self.code_files = self.folder.code_files();
         self.own_code = self.folder.own_code();
         self.code.refresh();
@@ -197,7 +214,7 @@ impl Workspace {
         self.look_at_code();
     }
 
-    /// Finds out which pictures and animations the code names.
+    /// Finds out which files, animations, scenes and actions the code names.
     pub fn look_at_code(&mut self) {
         let texts: Vec<(String, String)> =
             self.code_files.iter().map(|file| (file.clone(), self.code_text(file))).collect();
@@ -302,7 +319,7 @@ impl Workspace {
         let content = fs::read(self.folder.path(path));
         let content = content.map_err(|error| format!("{path}: {error}"))?;
         let copy = self.free_path(path, &[]);
-        let copied = self.moving_pictures(path, &copy);
+        let copied = self.moving_assets(Asset::Picture, path, &copy);
         let scene = copied.iter().filter_map(|(picture, copy)| {
             let sheet = self.document.all().sheet(picture).cloned();
             Some(Change::SetSheet { picture: copy.clone(), sheet: Some(sheet?) })
@@ -343,10 +360,12 @@ impl Workspace {
             let name = checked_name(typed)?;
             let is_file = !self.folder.path(path).is_dir();
             let is_code = path.ends_with(".rs") && !name.ends_with(".rs");
+            let asset = Asset::of(path).filter(|asset| is_file && !asset.is(name));
+            let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
             let name = if is_code {
                 format!("{name}.rs")
-            } else if is_file && is_picture(path) && !is_picture(name) {
-                format!("{name}.png")
+            } else if asset.is_some() {
+                format!("{name}.{ending}")
             } else {
                 name.to_owned()
             };
@@ -423,11 +442,12 @@ impl Workspace {
         if in_source(path).is_some() && !files::is_within(folder, "src") {
             return Err("Code has to stay in src, or it is not built.".to_owned());
         }
-        let has_pictures = !self.pictures_in(path).is_empty();
-        if has_pictures && !files::is_within(folder, pictures::FOLDER) {
-            return Err(
-                "Pictures have to stay in pictures, or the game does not find them.".to_owned()
-            );
+        let leaves_its_folder = |asset: &Asset| {
+            !files::is_within(folder, asset.folder()) && !self.assets_in(*asset, path).is_empty()
+        };
+        if let Some(asset) = Asset::ALL.into_iter().find(leaves_its_folder) {
+            let (what, home) = (names::title(asset.folder()), asset.folder());
+            return Err(format!("{what} have to stay in {home}, or the game does not find them."));
         }
         self.move_to(path, files::join(folder, name), "Move")
     }
@@ -456,11 +476,17 @@ impl Workspace {
             let path = MAIN_FILE.to_owned();
             changes.push(FileChange::Write { path, before: Some(before), after });
         }
-        let renamed = self.moving_pictures(path, &to);
-        let scene = self.renaming_pictures(&renamed);
-        changes.extend(self.renaming_in_code(Named::Picture, &renamed)?);
+        let renamed = Asset::ALL.map(|asset| (asset, self.moving_assets(asset, path, &to)));
+        let mut scene = Vec::new();
+        // A path is in one folder only, so no code file changes for both kinds.
+        for (asset, renamed) in &renamed {
+            scene.extend(self.renaming_assets(*asset, renamed));
+            changes.extend(self.renaming_in_code(asset.named(), renamed)?);
+        }
         self.change_files(&format!("{verb} {}", files::name(path)), changes, scene)?;
-        self.view.picture.follow(&renamed);
+        for (asset, renamed) in &renamed {
+            self.view.shown_file.follow(*asset, renamed);
+        }
         Ok(to)
     }
 
@@ -637,8 +663,10 @@ impl Workspace {
             return Ok(self.deleting_scenes(path));
         }
         let own_code = self.code_in(path);
-        let pictures = self.pictures_in(path);
-        let is_gone = |name: &str| pictures.iter().any(|picture| picture == name);
+        let gone = Asset::ALL.map(|asset| (asset.named(), self.assets_in(asset, path)));
+        let is_gone = |what: Named, name: &String| {
+            gone.iter().any(|(named, gone)| *named == what && gone.contains(name))
+        };
         let components: Vec<String> =
             own_code.iter().flat_map(|own| own.components.clone()).collect();
         let has_one =
@@ -654,21 +682,15 @@ impl Workspace {
             }
             let code = self.code_text(file);
             let lines: usize = own_code.iter().map(|own| uses::count(&code, &own.module)).sum();
-            let named = self.code_mentions.iter().filter(|(place, mention)| {
-                place == file && mention.what == Named::Picture && is_gone(&mention.name)
-            });
+            let named = self
+                .code_mentions
+                .iter()
+                .filter(|(place, mention)| place == file && is_gone(mention.what, &mention.name));
             let lines = lines + named.count();
             if lines > 0 {
                 uses_of_it.push((file.clone(), lines));
             }
         }
-        let without_picture = self.named_in_every_scene(|scene| {
-            let found = uses_of_pictures(scene, self.components());
-            let found = found.filter(|found| is_gone(found.picture));
-            let mut objects: Vec<u32> = found.map(|found| found.object.id).collect();
-            objects.dedup();
-            objects
-        });
         let is_folder = self.folder.path(path).is_dir();
         let inside =
             |entry: &&files::FileEntry| !entry.is_folder && files::is_inside(&entry.path, path);
@@ -678,7 +700,8 @@ impl Workspace {
             components,
             objects,
             uses: uses_of_it,
-            without_picture,
+            without_picture: self.users_of(Asset::Picture, path),
+            without_sound: self.users_of(Asset::Sound, path),
             can_undo: Kept::fits(&self.folder, path)?,
             ..Deletion::default()
         })
@@ -686,7 +709,7 @@ impl Workspace {
 
     /// The names of some objects of each scene, with the scene if it is not the
     /// main one.
-    fn named_in_every_scene(&self, found: impl Fn(&Scene) -> Vec<u32>) -> Vec<String> {
+    pub fn named_in_every_scene(&self, found: impl Fn(&Scene) -> Vec<u32>) -> Vec<String> {
         let mut names = Vec::new();
         for (scene_name, scene) in self.document.scenes() {
             let objects = found(scene).into_iter().filter_map(|id| scene.get(id));
@@ -718,7 +741,7 @@ impl Workspace {
         let own_code = self.code_in(path);
         let removal = FileChange::Remove { path: path.to_owned(), kept };
         let no_sheet = |picture| Change::SetSheet { picture, sheet: None };
-        let sheets = self.pictures_in(path).into_iter().map(no_sheet).collect();
+        let sheets = self.assets_in(Asset::Picture, path).into_iter().map(no_sheet).collect();
         let name = format!("Delete {}", files::name(path));
         self.forget_code(&name, &own_code, Some(removal), sheets)
     }
@@ -844,6 +867,25 @@ mod tests {
     use crate::trial::Bench;
     use crate::view::Dialog;
     use crate::workspace::{Conflict, Keep};
+
+    /// Otherwise a running game would wait for a build that never comes while the code
+    /// has errors.
+    #[test]
+    fn a_new_picture_does_not_need_a_new_program() {
+        let mut bench = Bench::empty("needs-program", "Trial");
+        let workspace = &mut bench.workspace;
+        let add = |path: &str| {
+            vec![FileChange::Write {
+                path: path.to_owned(),
+                before: None,
+                after: "//\n".to_owned(),
+            }]
+        };
+        workspace.change_files("Add", add("pictures/moth.txt"), Vec::new()).unwrap();
+        assert!(!workspace.builder.is_behind());
+        workspace.change_files("Add", add("src/moth.rs"), Vec::new()).unwrap();
+        assert!(workspace.builder.is_behind());
+    }
 
     /// A box with a component `weight`, which another one uses.
     fn boxed(name: &str) -> Bench {

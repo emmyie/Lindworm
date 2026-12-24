@@ -6,7 +6,7 @@ use lindworm_link::{
     ComponentInfo, FromGame, GameProcess, IssueInfo, Moment, ObjectInfo, Received, ToGame,
     ValueName, Watched,
 };
-use lindworm_world::EntityId;
+use lindworm_world::{EntityId, PadBits};
 
 use crate::project::{Folder, Problem, build_now};
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, lost_message};
@@ -54,7 +54,7 @@ pub struct Repeated {
 #[derive(Default)]
 pub struct BotRun {
     /// Also the one of a tick that could not be finished.
-    pub inputs: Vec<u128>,
+    pub inputs: Vec<PadBits>,
     /// What the rules wrote in each finished tick.
     pub logs: Vec<Vec<String>>,
     /// What is wrong with the code of the bot. The rules are not to blame.
@@ -142,7 +142,7 @@ impl Game {
     }
 
     /// Starts anew, and repeats these inputs up to the end or to a crash.
-    pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<u128>) -> Result<Repeated, Lost> {
+    pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<PadBits>) -> Result<Repeated, Lost> {
         self.printed.clear();
         self.process.send(ToGame::Run { seed, scene: scene.to_owned(), inputs, show: u32::MAX });
         let mut found = Vec::new();
@@ -163,7 +163,7 @@ impl Game {
     }
 
     /// Goes one tick further.
-    pub fn step(&mut self, input: u128) -> Result<Moment, String> {
+    pub fn step(&mut self, input: PadBits) -> Result<Moment, String> {
         self.process.send(ToGame::Step { input });
         self.moment(LONGEST_TICK)
     }

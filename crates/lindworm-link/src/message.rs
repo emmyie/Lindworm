@@ -1,3 +1,4 @@
+use lindworm_world::PadBits;
 use serde::{Deserialize, Serialize};
 
 /// What the editor asks for. The game answers every message except
@@ -9,12 +10,12 @@ pub enum ToGame {
     Run {
         seed: u64,
         scene: String,
-        inputs: Vec<u128>,
+        inputs: Vec<PadBits>,
         show: u32,
     },
     /// Adds one tick at the end and shows it.
     Step {
-        input: u128,
+        input: PadBits,
     },
     /// Lets a bot go on from the end for at most this many ticks, and shows the
     /// new end.
@@ -83,7 +84,7 @@ pub enum FromGame {
     /// A bot chose this input for the next tick. If nothing follows, the rules
     /// hang in that tick.
     Pressed {
-        input: u128,
+        input: PadBits,
     },
     /// The rules did the tick of a bot, and wrote these lines. If nothing
     /// follows, the bot hangs.
@@ -116,11 +117,13 @@ pub struct Moment {
     /// The object that has the whole level inside of it.
     pub level: Option<u64>,
     pub scenery: Scenery,
+    pub sounds: Soundscape,
     pub watched: Option<Watched>,
     /// What the rules wrote during this tick.
     pub log: Vec<String>,
     /// What the rules asked for during this tick.
     pub wish: Option<WishInfo>,
+    pub settings: SettingsInfo,
     /// Set if the rules cannot go on after the last tick.
     pub crash: Option<CrashInfo>,
 }
@@ -130,6 +133,38 @@ pub struct Moment {
 pub enum WishInfo {
     NewKey(String),
     FirstKeys,
+    Quit,
+}
+
+/// What a game wants from the window and the mouse. See [`lindworm_world::Settings`].
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct SettingsInfo {
+    pub full_screen: bool,
+    pub resolution: i32,
+    pub vsync: bool,
+    pub mouse_speed: f32,
+    pub pointer: PointerInfo,
+}
+
+/// See [`lindworm_world::Pointer`].
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+pub enum PointerInfo {
+    #[default]
+    Arrow,
+    Crosshair,
+    Hidden,
+}
+
+impl Default for SettingsInfo {
+    fn default() -> SettingsInfo {
+        SettingsInfo {
+            full_screen: false,
+            resolution: 0,
+            vsync: true,
+            mouse_speed: 1.0,
+            pointer: PointerInfo::Arrow,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -210,6 +245,23 @@ pub struct Scenery {
     pub height: f32,
     pub background: [u8; 4],
     pub items: Vec<Drawn>,
+    /// Lines and circles for the person who makes the game, on top of everything.
+    pub marks: Vec<Mark>,
+}
+
+/// See [`lindworm_world::DebugDrawing`].
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Mark {
+    pub color: [u8; 4],
+    pub form: MarkForm,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub enum MarkForm {
+    Line { from: [f32; 2], to: [f32; 2] },
+    Rect { center: [f32; 2], half: [f32; 2] },
+    Circle { center: [f32; 2], radius: f32 },
+    Text { center: [f32; 2], text: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -225,9 +277,16 @@ pub struct Drawn {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum DrawnLook {
-    Shape { round: bool, corner: f32, border: f32, border_color: [u8; 4] },
+    Shape {
+        round: bool,
+        corner: f32,
+        border: f32,
+        border_color: [u8; 4],
+    },
     Sprite(FrameInfo),
-    Text(String),
+    /// The place of the item is at the left end (-1), in the middle (0) or at the right
+    /// end (1) of the text.
+    Text(String, f32),
 }
 
 /// One frame of a picture. See [`lindworm_world::Frame`].
@@ -239,6 +298,34 @@ pub struct FrameInfo {
     pub number: i32,
     pub flip: bool,
     pub smooth: bool,
+}
+
+/// What there is to hear after a tick. See [`lindworm_world::Soundscape`].
+#[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
+pub struct Soundscape {
+    /// What started during this tick, and is heard once.
+    pub played: Vec<Heard>,
+    /// What goes on until it is no longer in this list.
+    pub going: Vec<Going>,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Going {
+    /// Which object it comes from. The music comes from none.
+    pub object: Option<u64>,
+    /// How many ticks ago it started.
+    pub age: u32,
+    pub heard: Heard,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Heard {
+    pub file: String,
+    pub volume: f32,
+    /// From -1, which is left, to 1.
+    pub pan: f32,
+    /// 2 is an octave higher, and twice as fast.
+    pub pitch: f32,
 }
 
 /// A component that objects can have.
@@ -269,6 +356,7 @@ pub enum FieldKind {
     Color,
     Text,
     Picture,
+    Sound,
     Frames,
     Scene,
     Object,

@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use lindworm_link::{Moment, ObjectInfo, ValueName, Watched};
+use lindworm_link::{Heard, Moment, ObjectInfo, Soundscape, ValueName, Watched};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -11,6 +11,7 @@ use super::play::{describe_crash, describe_log, first_difference};
 use super::tools::read;
 use crate::project::Folder;
 use crate::runs::{Runs, SavedRun, code_stamp};
+use crate::stage::decimal;
 
 /// More objects are only counted.
 const MOST_OBJECTS: usize = 60;
@@ -56,6 +57,7 @@ pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
     if !log.is_empty() {
         describe_log(&mut text, &log);
     }
+    describe_sounds(&mut text, &moment.sounds);
     let is_wanted =
         |name: &str| components.is_empty() || components.iter().any(|known| known == name);
     if objects.is_empty() && components.is_empty() {
@@ -111,6 +113,20 @@ pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
         let _ = writeln!(text, "\n... and {} more objects.", with_values.len() - MOST_OBJECTS);
     }
     Ok(text.trim_end().to_owned())
+}
+
+/// What there is to hear, such as `Heard: hit.wav, music.ogg (goes on)`.
+fn describe_sounds(text: &mut String, sounds: &Soundscape) {
+    let about = |heard: &Heard, more: &str| {
+        let volume = decimal(heard.volume, 2);
+        format!("{} (volume {volume}{more})", heard.file)
+    };
+    let played = sounds.played.iter().map(|heard| about(heard, ""));
+    let going = sounds.going.iter().map(|going| about(&going.heard, ", goes on"));
+    let heard: Vec<String> = played.chain(going).collect();
+    if !heard.is_empty() {
+        let _ = writeln!(text, "Heard: {}", heard.join(", "));
+    }
 }
 
 /// All objects with the names of their components.

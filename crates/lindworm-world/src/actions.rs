@@ -195,8 +195,8 @@ impl Actions {
     /// The most actions of each kind. A tick of a run has no space for more.
     pub const fn most(kind: ActionKind) -> u32 {
         match kind {
-            ActionKind::Button => 32,
-            ActionKind::Direction => 2,
+            ActionKind::Button => 128,
+            ActionKind::Direction => 8,
         }
     }
 
@@ -287,10 +287,18 @@ impl Actions {
             return Err("there already is an action with this name");
         }
         if !self.has_space(kind) {
-            return Err("there can be at most 32 buttons and 2 directions");
+            return Err("there can be at most 128 buttons and 8 directions");
         }
         self.0.push(Action { name: name.to_owned(), kind, bindings: Vec::new() });
         Ok(())
+    }
+
+    /// Whether an input means the same with both lists. The keys can be others.
+    pub fn reads_like(&self, other: &Actions) -> bool {
+        [ActionKind::Button, ActionKind::Direction].into_iter().all(|kind| {
+            let names = self.of_kind(kind).map(|action| &action.name);
+            names.eq(other.of_kind(kind).map(|action| &action.name))
+        })
     }
 
     /// Where an action was in an older list. One that has another name by now is
@@ -315,14 +323,8 @@ impl Actions {
             };
             self.of_kind(kind).map(source).collect()
         };
-        let is_same = |kind| {
-            let names = |actions: &Actions| -> Vec<String> {
-                actions.of_kind(kind).map(|action| action.name.clone()).collect()
-            };
-            names(self) == names(old)
-        };
         Translation {
-            is_same: is_same(ActionKind::Button) && is_same(ActionKind::Direction),
+            is_same: self.reads_like(old),
             buttons: sources(ActionKind::Button),
             directions: sources(ActionKind::Direction),
         }
