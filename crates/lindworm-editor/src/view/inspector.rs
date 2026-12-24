@@ -452,10 +452,9 @@ enum Remedy {
 
 /// Why a component of the first selected object has no effect, and what helps.
 fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static str)> {
-    const DRAWN: [&str; 6] = ["shape", "text", "collider", "body", "hinge", "camera"];
     let object = workspace.first_selected()?;
     let has = |name| object.part(name).is_some();
-    if DRAWN.contains(&component) && !has("place") {
+    if component != "place" && workspace.is_block(component) && !has("place") {
         return Some((Remedy::Add("place"), "It is nowhere without a Place."));
     }
     if component == "hinge" && !has("body") {

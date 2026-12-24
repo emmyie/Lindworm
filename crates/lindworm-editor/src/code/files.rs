@@ -1,5 +1,5 @@
-use std::fs;
 use std::path::PathBuf;
+use std::{fs, io};
 
 use lindworm_ui::TextEdit;
 
@@ -55,21 +55,52 @@ impl CodeFile {
         self.must_show_cursor = true;
     }
 
+    /// Nothing if the file is gone.
+    fn on_disk(&self) -> Option<String> {
+        Some(fs::read_to_string(&self.path).ok()?.replace("\r\n", "\n"))
+    }
+
+    /// Whether another program wrote something else since the file was opened or
+    /// saved. A deleted file does not count, because saving loses nothing then.
+    pub fn is_changed_elsewhere(&self) -> bool {
+        self.on_disk().is_some_and(|on_disk| on_disk != self.saved)
+    }
+
     pub fn save(&mut self) -> Result<(), String> {
-        let on_disk = fs::read_to_string(&self.path).unwrap_or_default();
-        if on_disk.replace("\r\n", "\n") != self.saved {
-            return Err(format!("{} was changed by another program.", self.name));
+        if self.is_changed_elsewhere() {
+            let name = &self.name;
+            return Err(format!(
+                "{name} was changed by another program. Save it to choose what to keep."
+            ));
         }
-        fs::write(&self.path, self.edit.text())
-            .map_err(|error| format!("{}: {error}", self.name))?;
+        self.write().map_err(|error| format!("{}: {error}", self.name))
+    }
+
+    fn write(&mut self) -> io::Result<()> {
+        // It may be gone together with the file.
+        fs::create_dir_all(self.path.parent().unwrap_or(&self.path))?;
+        fs::write(&self.path, self.edit.text())?;
         self.edit.text().clone_into(&mut self.saved);
         Ok(())
     }
 
+    /// Saves over what another program wrote.
+    pub fn overwrite(&mut self) -> Result<(), String> {
+        self.write().map_err(|error| format!("{}: {error}", self.name))
+    }
+
+    /// Replaces the text with what another program wrote. It can be undone.
+    pub fn take_from_disk(&mut self) {
+        let Some(on_disk) = self.on_disk() else { return };
+        self.edit.replace(0..self.edit.text().len(), &on_disk);
+        self.edit.move_to(0, false);
+        self.must_show_cursor = true;
+        self.saved = on_disk;
+    }
+
     /// Takes over what another program wrote, unless there are changes here.
     fn refresh(&mut self) {
-        let Ok(on_disk) = fs::read_to_string(&self.path) else { return };
-        let on_disk = on_disk.replace("\r\n", "\n");
+        let Some(on_disk) = self.on_disk() else { return };
         if on_disk != self.saved && self.is_saved() {
             let cursor = self.edit.cursor();
             self.edit = TextEdit::new(on_disk.as_str());

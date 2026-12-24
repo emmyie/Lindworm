@@ -11,7 +11,7 @@ use lindworm_world::Part;
 use crate::code::uses;
 use crate::names::{self, ComponentNames};
 use crate::project::files::{self, Kept};
-use crate::project::{FileChange, Listing, MAIN_FILE, OwnCode};
+use crate::project::{FileChange, Listing, MAIN_FILE, OwnCode, SCENE_FILE};
 use crate::workspace::Workspace;
 
 const COMPONENT: &str = include_str!("../template/component.rs");
@@ -46,7 +46,7 @@ pub struct Deletion {
 
 /// Whether a game does not work without this file or folder.
 pub fn is_needed(path: &str) -> bool {
-    [MAIN_FILE, "src", "scenes", "scenes/main.scene", "Cargo.toml"].contains(&path)
+    [MAIN_FILE, "src", "scenes", SCENE_FILE, "Cargo.toml"].contains(&path)
 }
 
 /// The path relative to `src`, if it is in there.
@@ -236,7 +236,7 @@ impl Workspace {
             content.map_err(|_| "Only files with text can be duplicated here.".to_owned())?;
         let folder = files::parent(path);
         if let Some(own) = self.module_of(path).cloned() {
-            let old = ComponentNames::new(&own.module)?;
+            let old = ComponentNames::of_existing(&own.module)?;
             let new = self.free_module(&own.module)?;
             let code = uses::rename(&content, &old, &new).unwrap_or(content);
             let is_component = own.components.contains(&own.module);
@@ -286,7 +286,7 @@ impl Workspace {
             return self.move_to(path, files::join(&folder, &name), "Rename");
         };
         self.code.save_all()?;
-        let old = ComponentNames::new(&own.module)?;
+        let old = ComponentNames::of_existing(&own.module)?;
         let new = ComponentNames::new(typed.trim().trim_end_matches(".rs"))?;
         if new == old {
             return Ok(path.to_owned());
@@ -396,9 +396,7 @@ impl Workspace {
             if own_code.iter().any(|own| own.file == *file) {
                 continue;
             }
-            let open = self.code.open.iter().find(|open| open.name == *file);
-            let on_disk = || self.folder.read(&format!("src/{file}")).unwrap_or_default();
-            let code = open.map_or_else(on_disk, |open| open.edit.text().to_owned());
+            let code = self.code_text(file);
             let lines = own_code.iter().map(|own| uses::count(&code, &own.module)).sum();
             if lines > 0 {
                 uses_of_it.push((file.clone(), lines));
@@ -494,7 +492,9 @@ mod tests {
     use std::{env, fs, process};
 
     use super::*;
+    use crate::actions::Request;
     use crate::project::{Builder, Folder};
+    use crate::workspace::{Conflict, Keep};
 
     /// A project in a folder of its own, which is deleted at the end.
     struct Bench {
@@ -670,5 +670,53 @@ mod tests {
         bench.workspace.forget_missing("weight").unwrap();
         assert!(!bench.main().contains("weight") && !bench.has("weight"));
         assert!(bench.workspace.own_code.iter().all(|own| own.exists));
+    }
+
+    #[test]
+    fn code_that_changed_elsewhere_can_still_be_saved() {
+        let mut bench = Bench::new("conflict");
+        let workspace = &mut bench.workspace;
+        let path = workspace.folder.code_path("sway.rs");
+        for keep in [Keep::Mine, Keep::Theirs] {
+            workspace.show_code("sway.rs", None);
+            workspace.code.current().unwrap().edit.insert("// mine\n");
+            let mine = workspace.code_text("sway.rs");
+            fs::write(&path, "// theirs\n").unwrap();
+            workspace.add_object("Other", None, [0.0, 0.0], Vec::new());
+
+            assert!(!workspace.save());
+            assert!(workspace.is_scene_saved(), "one file does not hold up the others");
+            let conflict = workspace.view.conflict.take().unwrap();
+            assert_eq!(conflict, Conflict::Code("sway.rs".to_owned()));
+            assert_eq!(fs::read_to_string(&path).unwrap(), "// theirs\n");
+
+            workspace.resolve(conflict, keep);
+            assert!(workspace.is_saved());
+            let kept = if keep == Keep::Mine { &mine } else { "// theirs\n" };
+            assert_eq!(fs::read_to_string(&path).unwrap(), kept);
+            assert_eq!(workspace.code_text("sway.rs"), kept);
+            if keep == Keep::Theirs {
+                workspace.code.current().unwrap().edit.undo();
+                assert_eq!(workspace.code_text("sway.rs"), mine);
+            }
+        }
+
+        fs::remove_file(&path).unwrap();
+        assert!(workspace.save(), "a deleted file is written again");
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn text_that_is_not_wanted_any_more_does_not_come_back() {
+        let mut bench = Bench::new("unwanted");
+        let workspace = &mut bench.workspace;
+        let is_left = |workspace: &Workspace| workspace.safety.left_behind(|_| None).is_some();
+        workspace.show_code("sway.rs", None);
+        workspace.code.current().unwrap().edit.insert("// a try\n");
+        workspace.update_safety_copy();
+        assert!(is_left(workspace));
+        workspace.code.current().unwrap().edit.undo();
+        assert!(workspace.leave(Request::CloseProject).is_some());
+        assert!(!is_left(workspace));
     }
 }

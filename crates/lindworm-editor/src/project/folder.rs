@@ -8,9 +8,11 @@ use crate::names;
 
 const CARGO: &str = include_str!("../../template/Cargo.toml");
 const MAIN: &str = include_str!("../../template/main.rs");
-const SCENE: &str = include_str!("../../template/main.scene");
+const EMPTY_SCENE: &str = include_str!("../../template/main.scene");
 const IGNORED: &str = include_str!("../../template/gitignore");
 
+/// Every game has one scene so far.
+pub const SCENE_FILE: &str = "scenes/main.scene";
 /// The list of everything that a game is made of.
 pub const MAIN_FILE: &str = "src/main.rs";
 
@@ -43,8 +45,8 @@ impl Folder {
         let cargo = CARGO.replace("{name}", &package).replace("{engine}", &engine);
         let files = [
             ("Cargo.toml", cargo.as_str()),
-            ("src/main.rs", MAIN),
-            ("scenes/main.scene", SCENE),
+            (MAIN_FILE, MAIN),
+            (SCENE_FILE, EMPTY_SCENE),
             (".gitignore", IGNORED),
         ];
         for (path, content) in files {
@@ -97,7 +99,7 @@ impl Folder {
     }
 
     pub fn scene(&self) -> PathBuf {
-        self.root.join("scenes/main.scene")
+        self.root.join(SCENE_FILE)
     }
 
     /// What the editor makes for itself. It can be deleted at any time.

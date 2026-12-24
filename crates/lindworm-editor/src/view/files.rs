@@ -6,8 +6,8 @@ use super::dialogs::{NewFile, NewKind};
 use super::{HEADER, focus_on_click};
 use crate::actions::{self, Action, ActionInfo};
 use crate::filing::is_needed;
-use crate::project::FileEntry;
 use crate::project::files::{is_inside, name, parent};
+use crate::project::{FileEntry, SCENE_FILE};
 use crate::workspace::{Focus, Screen, Workspace};
 
 const INDENT: f32 = 16.0;
@@ -156,7 +156,7 @@ fn open(workspace: &mut Workspace, entry: &FileEntry) {
         if !workspace.view.files.closed.remove(&entry.path) {
             workspace.view.files.closed.insert(entry.path.clone());
         }
-    } else if entry.path == "scenes/main.scene" {
+    } else if entry.path == SCENE_FILE {
         workspace.screen = Screen::Scene;
     } else if let Some(code) = code_name(&entry.path) {
         workspace.show_code(code, None);
@@ -185,7 +185,7 @@ fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
 
 fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntry) {
     let code = code_name(&entry.path);
-    let is_scene = entry.path == "scenes/main.scene";
+    let is_scene = entry.path == SCENE_FILE;
     let is_marked = workspace.focus == Focus::Files
         && workspace.view.files.marked.as_ref() == Some(&entry.path);
     let is_shown = match workspace.screen {

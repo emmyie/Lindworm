@@ -128,7 +128,7 @@ impl Stage {
             // A common shape of screens.
             Sized::Camera => {
                 let height = number(world.camera.get(entity)?.height);
-                Some([height * 16.0 / 9.0, height])
+                Some([height * lindworm_player::NORMAL_RATIO, height])
             }
             Sized::Nothing => None,
         }

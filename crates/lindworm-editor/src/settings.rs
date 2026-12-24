@@ -22,18 +22,29 @@ gap = 1
 # code_keyword = c99bf0
 ";
 
-#[derive(Default)]
 pub struct Settings {
     pub recent: Vec<PathBuf>,
     pub theme: String,
 }
 
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { recent: Vec::new(), theme: THEMES[0].0.to_owned() }
+    }
+}
+
 impl Settings {
     pub fn load() -> Settings {
-        let mut settings = Settings::default();
         let text = file().and_then(|file| fs::read_to_string(file).ok()).unwrap_or_default();
+        Settings::read(&text)
+    }
+
+    fn read(text: &str) -> Settings {
+        let mut settings = Settings::default();
         for line in text.lines() {
             match line.split_once(" = ") {
+                // Version 0.1.0 wrote no name if nobody had chosen a theme.
+                Some(("theme", "")) => {}
                 Some(("theme", name)) => name.clone_into(&mut settings.theme),
                 Some(("recent", path)) => settings.recent.push(path.into()),
                 _ => {}
@@ -154,6 +165,14 @@ mod tests {
     #[test]
     fn the_example_theme_can_be_read() {
         assert!(Theme::parse(NEW_THEME).is_ok());
+    }
+
+    #[test]
+    fn there_is_always_a_theme() {
+        for text in ["", "theme = \nrecent = a\n"] {
+            assert!(theme(&Settings::read(text).theme).is_ok(), "{text}");
+        }
+        assert_eq!(Settings::read("theme = My theme 1\n").theme, "My theme 1");
     }
 
     #[test]

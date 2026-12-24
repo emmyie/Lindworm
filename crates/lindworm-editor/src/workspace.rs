@@ -33,6 +33,20 @@ pub enum Screen {
     Play,
 }
 
+/// What another program wrote to while it has unsaved changes here.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Conflict {
+    Scene,
+    /// The name of the file relative to `src`.
+    Code(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Keep {
+    Mine,
+    Theirs,
+}
+
 /// Who gets what the user types.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Focus {
@@ -154,6 +168,10 @@ impl Workspace {
         workspace.look_at_marks();
         let saved = |path: &str| workspace.folder.read(path).ok();
         workspace.view.rescue = workspace.safety.left_behind(saved);
+        if workspace.view.rescue.is_none() {
+            // It is in the files already. Once they change, it would look new.
+            workspace.safety.clear();
+        }
         Ok(workspace)
     }
 
@@ -205,10 +223,8 @@ impl Workspace {
             self.refreshed = Instant::now();
             self.look_at_files();
         }
-        // What was left behind is kept until the user has decided.
-        if self.view.rescue.is_none() && self.safety.is_due() {
-            let unsaved = self.unsaved();
-            self.safety.write(unsaved);
+        if self.safety.is_due() {
+            self.update_safety_copy();
         }
     }
 
@@ -217,6 +233,14 @@ impl Workspace {
         let files = self.code.open.iter().filter(|file| !file.is_saved());
         let code = files.map(|file| (file.name.clone(), file.edit.text().to_owned()));
         Unsaved { scene, code: code.collect() }
+    }
+
+    /// Does nothing until the user has decided about what was left behind.
+    pub fn update_safety_copy(&mut self) {
+        if self.view.rescue.is_none() {
+            let unsaved = self.unsaved();
+            self.safety.write(unsaved);
+        }
     }
 
     /// Puts back what was not saved. It can be undone, and still has to be saved.
@@ -307,42 +331,69 @@ impl Workspace {
 
     /// Returns whether everything is saved now.
     pub fn save(&mut self) -> bool {
-        if let Err(problem) = self.code.save_all() {
-            self.complain(problem);
-            return false;
-        }
-        if !self.file.is_saved(&self.document) {
-            match self.file.save(&self.document) {
-                Ok(()) => {}
-                Err(SaveError::Changed) => {
-                    self.view.ask_about_overwriting = true;
-                    return false;
-                }
-                Err(error) => {
-                    self.complain(format!("Cannot save the scene: {error}"));
-                    return false;
-                }
+        // One file that cannot be saved is no reason to leave out the others.
+        let mut conflict = None;
+        let mut problem = None;
+        for file in self.code.open.iter_mut().filter(|file| !file.is_saved()) {
+            if file.is_changed_elsewhere() {
+                conflict = conflict.or_else(|| Some(Conflict::Code(file.name.clone())));
+            } else {
+                problem = problem.or(file.save().err());
             }
         }
-        self.say("Saved");
-        true
+        if !self.is_scene_saved() {
+            match self.file.save(&self.document) {
+                Ok(()) => {}
+                Err(SaveError::Changed) => conflict = conflict.or(Some(Conflict::Scene)),
+                Err(error) => problem = Some(format!("Cannot save the scene: {error}")),
+            }
+        }
+        self.view.conflict = conflict;
+        match problem {
+            Some(problem) => self.complain(problem),
+            None if self.view.conflict.is_none() => self.say("Saved"),
+            None => {}
+        }
+        self.is_saved()
+    }
+
+    /// Ends a conflict, and saves the rest.
+    pub fn resolve(&mut self, conflict: Conflict, keep: Keep) {
+        let result = match (conflict, keep) {
+            (Conflict::Scene, Keep::Mine) => {
+                let result = self.file.overwrite(&self.document);
+                result.map_err(|error| format!("Cannot save the scene: {error}"))
+            }
+            // Scenes are only read when they are opened.
+            (Conflict::Scene, Keep::Theirs) => return,
+            (Conflict::Code(name), keep) => {
+                let Some(file) = self.code.open.iter_mut().find(|file| file.name == name) else {
+                    return;
+                };
+                match keep {
+                    Keep::Mine => file.overwrite(),
+                    Keep::Theirs => {
+                        file.take_from_disk();
+                        Ok(())
+                    }
+                }
+            }
+        };
+        match result {
+            Ok(()) => _ = self.save(),
+            Err(problem) => self.complain(problem),
+        }
     }
 
     /// Returns the request if nothing would be lost, or else asks the user first.
     pub fn leave(&mut self, request: Request) -> Option<Request> {
         if self.is_saved() {
+            // Otherwise text that is not wanted any more would come back later.
+            self.update_safety_copy();
             return Some(request);
         }
         self.view.leaving = Some(request);
         None
-    }
-
-    /// Saves over what another program wrote.
-    pub fn overwrite_scene(&mut self) {
-        match self.file.overwrite(&self.document) {
-            Ok(()) => self.say("Saved"),
-            Err(error) => self.complain(format!("Cannot save the scene: {error}")),
-        }
     }
 
     pub fn show_code(&mut self, name: &str, place: Option<(u32, u32)>) {

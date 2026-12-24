@@ -3,7 +3,7 @@ use lindworm_link::{Drawn, DrawnLook, Scenery};
 use lindworm_world::Pad;
 
 /// Width by height of most screens.
-const NORMAL_RATIO: f32 = 16.0 / 9.0;
+pub const NORMAL_RATIO: f32 = 16.0 / 9.0;
 
 /// How a scenery fits into an area of the screen.
 #[derive(Clone, Copy, Debug)]

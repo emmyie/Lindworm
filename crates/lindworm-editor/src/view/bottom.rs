@@ -2,6 +2,7 @@ use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
 use super::{HEADER, find, focus_on_click, timeline};
+use crate::actions::{Action, COMMAND, keys};
 use crate::findings::{Finding, Goal, Repair};
 use crate::run::Phase;
 use crate::stage::decimal;
@@ -251,32 +252,53 @@ pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
         bar.cut_left(7.0);
         ui.text(bar, &notice.text, Style::Small, ui.theme.text);
     } else {
-        ui.text(bar, hint(workspace), Style::Small, ui.theme.faint);
+        ui.text(bar, &hint(workspace), Style::Small, ui.theme.faint);
     }
 }
 
 /// What the mouse and the keys do right now.
-fn hint(workspace: &Workspace) -> &'static str {
-    match (workspace.screen, workspace.focus) {
-        (_, Focus::Game) => "The game gets your keys. F6 freezes it, F5 stops it.",
+fn hint(workspace: &Workspace) -> String {
+    let text = match (workspace.screen, workspace.focus) {
+        (_, Focus::Game) => {
+            let [freeze, stop] = [Action::FreezeOrPlayOn, Action::PlayOrStop].map(keys);
+            return format!("The game gets your keys. {freeze} freezes it, {stop} stops it.");
+        }
         (Screen::Scene | Screen::Code, Focus::Tree) if !workspace.selection.is_empty() => {
-            "Shift selects up to a row, Ctrl one more. Drag to put objects into others."
+            return format!(
+                "Shift selects up to a row, {COMMAND} one more. Drag to put objects into others."
+            );
         }
-        (_, Focus::Files) => "Enter opens it, F2 renames it. Drag files into folders.",
+        (_, Focus::Files) => {
+            let rename = keys(Action::Rename);
+            return format!("Enter opens it, {rename} renames it. Drag files into folders.");
+        }
         (_, Focus::Component) => {
-            "Ctrl C copies it with its values, Delete removes it. Drag it to change the order."
+            let [copy, delete] = [Action::Copy, Action::Delete].map(keys);
+            return format!(
+                "{copy} copies it with its values, {delete} removes it. Drag it to change the \
+                 order."
+            );
         }
-        (Screen::Code, _) => "Ctrl S saves and builds. A running game goes on with the new code.",
+        (Screen::Code, _) => {
+            let save = keys(Action::Save);
+            return format!("{save} saves and builds. A running game goes on with the new code.");
+        }
         (Screen::Play, _) => "Click an object to follow its values. Space shows the run again.",
         (Screen::Scene, _) => match workspace.tool {
             Tool::Select if workspace.selection.is_empty() => {
-                "B draws a box, O a circle, T writes text. Ctrl P finds everything."
+                let find = keys(Action::Search);
+                return format!(
+                    "B draws a box, O a circle, T writes text. {find} finds everything."
+                );
             }
             Tool::Select => {
-                "Shift keeps a move straight. Alt moves a copy. Ctrl turns snapping off."
+                return format!(
+                    "Shift keeps a move straight. Alt moves a copy. {COMMAND} turns snapping off."
+                );
             }
             Tool::Text => "Click where the text goes.",
             Tool::Box | Tool::Round => "Drag to draw. Shift keeps the sides equal.",
         },
-    }
+    };
+    text.to_owned()
 }

@@ -17,11 +17,18 @@ pub fn has_rust() -> bool {
 
 /// File managers often start the editor with a `PATH` that lacks Rust's folder.
 fn find(name: &str) -> Option<PathBuf> {
+    // Rust may be installed twice, but its programs have to fit together.
+    let rust = find_in("cargo", folders()).and_then(|cargo| Some(cargo.parent()?.to_owned()));
+    find_in(name, rust.into_iter().chain(folders()))
+}
+
+fn folders() -> impl Iterator<Item = PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     let own = env::var_os("CARGO_HOME").map(PathBuf::from);
     let own = own.or_else(|| Some(env::home_dir()?.join(".cargo")));
     let own = own.map(|folder| folder.join("bin"));
-    find_in(name, env::split_paths(&path).chain(own))
+    let folders: Vec<PathBuf> = env::split_paths(&path).chain(own).collect();
+    folders.into_iter()
 }
 
 fn find_in(name: &str, mut folders: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {

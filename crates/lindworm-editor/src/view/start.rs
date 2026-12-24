@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use lindworm_draw::{Color, Shape};
 use lindworm_ui::{Button, Icon, Id, Key, Rect, Style, Ui};
 
+use crate::project::SCENE_FILE;
 use crate::settings::{self, Settings};
 use crate::{names, programs};
 
@@ -174,7 +175,7 @@ fn show_recent(ui: &mut Ui, row: Rect, path: &Path) -> Option<StartRequest> {
     let hovered = ui.hovers(row);
     let glow = ui.fade(Id::new(("recent", path)), hovered);
     ui.round(row, ui.theme.raised.opacity(glow));
-    let changed = fs::metadata(path.join("scenes/main.scene")).and_then(|data| data.modified());
+    let changed = fs::metadata(path.join(SCENE_FILE)).and_then(|data| data.modified());
     let is_there = changed.is_ok();
     let when = changed.map_or("Not there any more".to_owned(), names::time_since);
 

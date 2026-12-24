@@ -47,12 +47,12 @@ impl Editor {
     ///
     /// If there is no project in the folder.
     pub fn new(project: Option<&Path>) -> Result<Editor, String> {
-        let mut settings = Settings::load();
-        // A theme that was deleted is no reason to stop.
-        let theme = settings::theme(&settings.theme).unwrap_or_else(|_| {
-            THEMES[0].0.clone_into(&mut settings.theme);
-            Theme::default()
-        });
+        let settings = Settings::load();
+        // A mistake in a theme is no reason to stop, or to forget which one it was.
+        let (theme, problem) = match settings::theme(&settings.theme) {
+            Ok(theme) => (theme, None),
+            Err(problem) => (Theme::default(), Some(problem)),
+        };
         let mut editor = Editor {
             ui: Ui::new(theme),
             theme_stamp: theme_stamp(&settings.theme),
@@ -66,6 +66,9 @@ impl Editor {
         if let Some(project) = project {
             let root = std::path::absolute(project).map_err(|error| error.to_string())?;
             editor.open(&root)?;
+        }
+        if let Some(problem) = problem {
+            editor.complain(problem);
         }
         Ok(editor)
     }

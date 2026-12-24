@@ -263,6 +263,7 @@ impl Run {
             return;
         }
         self.cut(tick);
+        self.failure = None;
         self.is_watching = false;
         self.phase = Phase::Running;
         self.clock = Duration::ZERO;
@@ -570,5 +571,14 @@ mod tests {
             run.print(text);
         }
         assert_eq!(run.output(), ["one\n", "two\n", "three"]);
+    }
+
+    #[test]
+    fn a_failure_is_forgotten_when_the_game_goes_on() {
+        let mut run = Run::new(Path::new("."));
+        run.phase = Phase::Frozen;
+        run.failure = Some("The game did not answer.".to_owned());
+        run.play_on();
+        assert_eq!((run.phase(), run.failure()), (Phase::Running, None));
     }
 }

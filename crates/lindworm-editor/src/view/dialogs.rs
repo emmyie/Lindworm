@@ -2,12 +2,12 @@ use lindworm_draw::Color;
 use lindworm_ui::{Button, Icon, Id, Key, Rect, Style, Ui};
 
 use super::files;
-use crate::actions::Request;
+use crate::actions::{Action, Request, keys};
 use crate::filing::Deletion;
 use crate::names::{ComponentNames, time_since, title};
 use crate::project::files::{is_inside, join, name};
 use crate::safety::Rescue;
-use crate::workspace::{Focus, Workspace};
+use crate::workspace::{Conflict, Focus, Keep, Workspace};
 
 const WIDTH: f32 = 440.0;
 const LINE: f32 = 19.0;
@@ -107,8 +107,8 @@ fn paragraph(ui: &mut Ui, area: &mut Rect, text: &str, color: Color) {
 
 /// Returns what may be done now that the user answered.
 pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
-    if workspace.view.ask_about_overwriting {
-        ask_about_overwriting(workspace, ui);
+    if let Some(conflict) = workspace.view.conflict.take() {
+        ask_about_conflict(workspace, ui, conflict);
     }
     if let Some(new) = workspace.view.new_file.take() {
         ask_for_name(workspace, ui, new);
@@ -153,24 +153,41 @@ fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) {
             let result = workspace.bring_back(&rescue.unsaved);
             if workspace.check_done(result).is_some() {
                 workspace.say("Your work is back. Save it to keep it.");
+            } else {
+                // Otherwise the next copy would replace it.
+                workspace.view.rescue = Some(rescue);
             }
         }
         Some(_) => workspace.safety.clear(),
     }
 }
 
-fn ask_about_overwriting(workspace: &mut Workspace, ui: &mut Ui) {
-    let answer = dialog(ui, "The scene was changed elsewhere", [WIDTH, 164.0], |ui, mut area| {
-        let text = "Another program wrote to the scene file since it was opened. Saving now \
-                    replaces what it wrote.";
+fn ask_about_conflict(workspace: &mut Workspace, ui: &mut Ui, conflict: Conflict) {
+    let (name, text, names): (_, _, &[&str]) = match &conflict {
+        Conflict::Scene => (
+            "The scene",
+            "Another program wrote to the scene file since it was opened. Saving now replaces \
+             what it wrote.",
+            &["Cancel", "Replace it"],
+        ),
+        Conflict::Code(name) => (
+            name.as_str(),
+            "Another program wrote to this file while it had unsaved changes here. If you take \
+             the other version, Undo brings yours back.",
+            &["Cancel", "Take the other", "Keep mine"],
+        ),
+    };
+    let heading = format!("{name} was changed elsewhere");
+    let answer = dialog(ui, &heading, [WIDTH, 164.0], |ui, mut area| {
         paragraph(ui, &mut area, text, ui.theme.muted);
-        buttons(ui, area, &["Cancel", "Replace it"])
+        buttons(ui, area, names)
     });
-    if answer.is_some() || ui.input.escape {
-        workspace.view.ask_about_overwriting = false;
-    }
-    if answer == Some(1) {
-        workspace.overwrite_scene();
+    match answer {
+        _ if ui.input.escape => {}
+        None => workspace.view.conflict = Some(conflict),
+        Some(0) => {}
+        Some(place) if place + 1 == names.len() => workspace.resolve(conflict, Keep::Mine),
+        Some(_) => workspace.resolve(conflict, Keep::Theirs),
     }
 }
 
@@ -286,10 +303,11 @@ fn ask_about_deleting(workspace: &mut Workspace, ui: &mut Ui, deletion: Deletion
         }
     };
     let what = if files.is_some() { "The folder" } else { "The file" };
+    let undo = keys(Action::Undo);
     let end = if *can_undo {
-        format!("{what} goes to your trash. Ctrl Z brings everything back.")
+        format!("{what} goes to your trash. {undo} brings everything back.")
     } else {
-        format!("{what} goes to your trash. It is too large to come back with Ctrl Z.")
+        format!("{what} goes to your trash. It is too large to come back with {undo}.")
     };
     let mut height = 24.0 + 8.0 + 32.0 + 30.0 + 16.0;
     for text in effects.iter().chain([&intro, &end]) {
@@ -341,7 +359,13 @@ fn ask_about_closing(workspace: &mut Workspace, ui: &mut Ui, file: String) {
         _ if ui.input.escape => {}
         None => workspace.view.closing = Some(file),
         Some(0) => {}
-        Some(1) => workspace.code.close(place),
+        Some(1) => {
+            workspace.code.close(place);
+            workspace.update_safety_copy();
+        }
+        Some(_) if workspace.code.open[place].is_changed_elsewhere() => {
+            workspace.view.conflict = Some(Conflict::Code(file));
+        }
         Some(_) => {
             let saved = workspace.code.open[place].save();
             if workspace.check_done(saved).is_some() {
@@ -369,7 +393,11 @@ fn ask_about_unsaved(workspace: &mut Workspace, ui: &mut Ui) -> bool {
             workspace.safety.clear();
             true
         }
-        Some(2) => workspace.save(),
+        Some(2) => {
+            let is_saved = workspace.save();
+            workspace.update_safety_copy();
+            is_saved
+        }
         _ => false,
     }
 }

@@ -227,13 +227,20 @@ impl ActionInfo {
     }
 }
 
+/// The key that most shortcuts need.
+pub const COMMAND: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+
+/// What to press for an action.
+pub fn keys(action: Action) -> String {
+    ActionInfo::of(action).shortcut.text()
+}
+
 impl Shortcut {
     pub fn text(self) -> String {
-        let command = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
         match self {
             Shortcut::None => String::new(),
-            Shortcut::Command(letter) => format!("{command} {}", letter.to_uppercase()),
-            Shortcut::CommandShift(letter) => format!("{command} Shift {}", letter.to_uppercase()),
+            Shortcut::Command(letter) => format!("{COMMAND} {}", letter.to_uppercase()),
+            Shortcut::CommandShift(letter) => format!("{COMMAND} Shift {}", letter.to_uppercase()),
             Shortcut::Letter(letter) => letter.to_uppercase().collect(),
             Shortcut::Key(_, name) | Shortcut::Repeated(_, name) | Shortcut::Alt(_, name) => {
                 name.to_owned()

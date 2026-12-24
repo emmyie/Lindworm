@@ -5,6 +5,7 @@ use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
 use lindworm_world::{Input as _, Pad};
 
 use super::{HEADER, focus_on_click, paint};
+use crate::actions::{Action, keys};
 use crate::run::Phase;
 use crate::workspace::{Focus, Workspace};
 
@@ -123,7 +124,7 @@ fn show_not_running(workspace: &Workspace, ui: &mut Ui, area: Rect) {
     } else if !workspace.run.is_ready() {
         ("The game does not build", "The problems are listed below.".to_owned())
     } else {
-        ("Not running", "Press F5 to play.".to_owned())
+        ("Not running", format!("Press {} to play.", keys(Action::PlayOrStop)))
     };
     ui.text_at(lines.cut_top(28.0), title, Style::Title, ui.theme.text, 0.5);
     for line in ui.wrap(&text, Style::Body, lines.width) {

@@ -151,12 +151,18 @@ fn texts_in(folder: &Path, license: &str) -> Vec<String> {
         .filter(|name| STARTS.iter().any(|start| name.to_uppercase().starts_with(start)))
         .collect();
     names.sort();
-    // Whoever may choose needs only one of them, and this is the shortest.
     let is_mit = |name: &String| name.to_uppercase().contains("MIT");
-    if license.contains("MIT") && license.contains("OR") && names.iter().any(is_mit) {
+    if is_mit_enough(license) && names.iter().any(is_mit) {
         names.retain(is_mit);
     }
     names.iter().filter_map(|name| text(&folder.join(name))).collect()
+}
+
+/// Whoever may choose needs only one license, and this is the shortest. That is
+/// not the case for `(MIT OR Apache-2.0) AND Unicode-3.0`.
+fn is_mit_enough(license: &str) -> bool {
+    let has = |wanted| license.split([' ', '(', ')', '/']).any(|word| word == wanted);
+    has("MIT") && !has("AND")
 }
 
 fn text(path: &Path) -> Option<String> {
@@ -167,6 +173,16 @@ fn text(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_license_is_enough_if_there_is_a_choice() {
+        for license in ["MIT", "MIT OR Apache-2.0", "MIT/Apache-2.0", "Zlib OR (MIT)"] {
+            assert!(is_mit_enough(license), "{license}");
+        }
+        for license in ["(MIT OR Apache-2.0) AND Unicode-3.0", "Zlib", "Apache-2.0 OR MIT-0"] {
+            assert!(!is_mit_enough(license), "{license}");
+        }
+    }
 
     #[test]
     fn only_what_is_in_the_game_needs_its_license() {

@@ -30,7 +30,7 @@ use crate::actions::{self, Action, ActionInfo, Request};
 use crate::filing::Deletion;
 use crate::run::Phase;
 use crate::safety::Rescue;
-use crate::workspace::{Focus, Screen, Workspace};
+use crate::workspace::{Conflict, Focus, Screen, Workspace};
 
 pub use dialogs::{NewFile, NewKind};
 pub use find::FindBox;
@@ -79,7 +79,7 @@ pub struct ViewState {
     find: find::FindState,
     /// Where the menu of the code opens.
     code_menu: Rect,
-    pub ask_about_overwriting: bool,
+    pub conflict: Option<Conflict>,
     /// What the user wants although there is unsaved work.
     pub leaving: Option<Request>,
     /// What the last session did not save.
@@ -122,7 +122,7 @@ impl Default for ViewState {
             closing: None,
             find: find::FindState::default(),
             code_menu: Rect::default(),
-            ask_about_overwriting: false,
+            conflict: None,
             leaving: None,
             rescue: None,
             shows_shortcuts: false,
@@ -175,7 +175,7 @@ impl ViewState {
             || self.new_file.is_some()
             || self.deleting.is_some()
             || self.closing.is_some()
-            || self.ask_about_overwriting
+            || self.conflict.is_some()
             || self.leaving.is_some()
             || self.rescue.is_some()
             || self.shows_shortcuts
