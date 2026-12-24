@@ -52,13 +52,9 @@ impl GameProcess {
     pub fn start(program: &Path, folder: &Path) -> io::Result<GameProcess> {
         let mut command = Command::new(program);
         hide_console(&mut command);
-        let mut child = command
-            .current_dir(folder)
-            .env(MARK_OF_THE_EDITOR, "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        command.current_dir(folder).env(MARK_OF_THE_EDITOR, "1");
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = start_new(&mut command)?;
         let missing = || io::Error::other("the game has no connection to the editor");
         let mut input = child.stdin.take().ok_or_else(missing)?;
         let output = child.stdout.take().ok_or_else(missing)?;
@@ -101,6 +97,21 @@ impl GameProcess {
     pub fn wait(&self, longest: Duration) -> Option<Received> {
         self.received.recv_timeout(longest).ok()
     }
+}
+
+/// Starts a program that may have been written just now. Linux refuses to start a
+/// file that is still open for writing somewhere. If another program was started
+/// while this one was written, it has that file open too, for a moment.
+fn start_new(command: &mut Command) -> io::Result<Child> {
+    for _ in 0..100 {
+        match command.spawn() {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            started => return started,
+        }
+    }
+    command.spawn()
 }
 
 impl Drop for GameProcess {
@@ -156,5 +167,26 @@ mod tests {
         };
         assert!(matches!(ready(VERSION), Received::Message(FromGame::Ready { .. })));
         assert!(matches!(ready("0.0.1"), Received::OtherVersion));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_was_just_written_starts() {
+        use std::fs::{self, File, Permissions};
+        use std::os::unix::fs::PermissionsExt;
+
+        let name = format!("lindworm-busy-{}", std::process::id());
+        let program = std::env::temp_dir().join(name);
+        fs::write(&program, "#!/bin/sh\nexit 7\n").unwrap();
+        fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+        let still_open = File::options().write(true).open(&program).unwrap();
+        let other = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            drop(still_open);
+        });
+        let mut child = start_new(&mut Command::new(&program)).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(7));
+        other.join().unwrap();
+        fs::remove_file(program).unwrap();
     }
 }
