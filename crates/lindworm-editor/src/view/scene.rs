@@ -573,7 +573,8 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     let bounds = workspace.stage.bounds(object);
     let zoom = workspace.view.scene.zoom;
     let gap = HANDLE_GAP / zoom;
-    let outside = bounds.half.map(|half| half + gap);
+    // Handles do not crowd a tiny object, which would leave nothing to move it by.
+    let outside = pick::large_enough(workspace, bounds).half.map(|half| half + gap);
     let mut found = Vec::new();
     if let Some((at, _)) = workspace.stage.hinge(object) {
         found.push((Handle::Hinge, at));
@@ -731,7 +732,7 @@ fn draw_grid(canvas: &mut Canvas, view: &SceneView) {
 
 fn outline_object(workspace: &Workspace, canvas: &mut Canvas, id: u32, width: f32, color: Color) {
     let stage = &workspace.stage;
-    let bounds = stage.bounds(id);
+    let bounds = pick::large_enough(workspace, stage.bounds(id));
     if stage.sized(id) == Sized::Nothing {
         let radius = 13.0 / workspace.view.scene.zoom;
         let around = Bounds { half: [radius; 2], ..bounds };

@@ -12,6 +12,8 @@ pub const REACH: f32 = 7.0;
 const BACKGROUND: f32 = 160.0;
 /// How far from the line of a camera's frame a click still takes it, in points.
 const FRAME_REACH: f32 = 5.0;
+/// Smaller objects are clicked as if they were this large, in points.
+const SMALLEST_HIT: f32 = 12.0;
 
 /// One of the things that a point of the scene is on.
 struct Hit {
@@ -22,6 +24,12 @@ struct Hit {
 /// Whether the mouse can do anything with it in the scene.
 pub fn is_in_reach(workspace: &Workspace, id: u32) -> bool {
     !workspace.stage.is_hidden(id) && !workspace.is_locked(id)
+}
+
+/// A box of an object, made large enough to see and to click however small it is.
+pub fn large_enough(workspace: &Workspace, bounds: Bounds) -> Bounds {
+    let least = SMALLEST_HIT / 2.0 / workspace.view.scene.zoom();
+    Bounds { half: bounds.half.map(|half| half.max(least)), ..bounds }
 }
 
 /// What a click at a point selects: whatever is on top there.
@@ -55,7 +63,7 @@ pub fn grabbed_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
     let covers = |id: &u32| {
         !matches!(workspace.stage.sized(*id), Sized::Camera | Sized::Nothing)
             && is_in_reach(workspace, *id)
-            && workspace.stage.bounds(*id).contains(at, 0.0)
+            && large_enough(workspace, workspace.stage.bounds(*id)).contains(at, 0.0)
     };
     let Some(selected) = workspace.selection.iter().copied().find(covers) else {
         return hits.first().map(|hit| hit.object);
@@ -79,11 +87,14 @@ fn hits(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<Hit> {
     let stage = &workspace.stage;
     let reach = REACH * 1.5 / workspace.view.scene.zoom();
     let is_near = |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
+    // Next to a mark, small things are not made larger, so that it stays in reach.
+    let by_mark = marks.iter().any(|mark| is_near(&mark));
     let mut drawn = Vec::new();
     let mut backgrounds = Vec::new();
     for item in stage.scenery.items.iter().rev() {
         let bounds = paint::bounds(item);
-        let Some(id) = stage.object(item.object).filter(|_| bounds.contains(at, 0.0)) else {
+        let target = if by_mark { bounds } else { large_enough(workspace, bounds) };
+        let Some(id) = stage.object(item.object).filter(|_| target.contains(at, 0.0)) else {
             continue;
         };
         // What is behind a background cannot be seen there.
@@ -251,6 +262,23 @@ mod tests {
         // Also while the floor below is selected, so that a drag moves the camera.
         workspace.select(Some(floor));
         assert_eq!(grabbed_at(workspace, [3.0, 10.0]), Some(camera));
+    }
+
+    #[test]
+    fn a_tiny_object_is_hit_from_a_few_points_around_it() {
+        let mut bench = Bench::empty("tiny", "Tiny");
+        let workspace = &mut bench.workspace;
+        let floor = add_box(workspace, None, [0.0; 2], "32 18");
+        // 4 points wide at the zoom of 40 points for a unit.
+        let coin = add_box(workspace, None, [0.0; 2], "0.1 0.1");
+        let spawn = workspace.add_object("Spawn", None, [0.3, 0.0], Vec::new());
+        update(workspace);
+
+        // 5 points to the left of its middle, and then 7.
+        assert_eq!(object_at(workspace, [-0.125, 0.0]), Some(coin));
+        assert_eq!(object_at(workspace, [-0.175, 0.0]), Some(floor));
+        // Right next to a mark, the mark is not taken over.
+        assert_eq!(object_at(workspace, [0.14, 0.0]), Some(spawn));
     }
 
     #[test]
