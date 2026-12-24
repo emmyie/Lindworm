@@ -323,7 +323,7 @@ pub fn follow(world: &mut World) {
 
 The camera moves at the end of each tick, after all rules. When it gets something new to follow after nothing, or after something that is gone, it is there at once.
 
-`world.shake_camera(fx!(0.3))` shakes the picture for a moment, for example when something explodes. The number is how far it moves at first. Only the picture shakes: the place of the mouse stays the same.
+`world.shake_camera(fx!(0.3))` shakes the picture for a moment, for example when something explodes. The number is how far it moves at first. Only the picture shakes: the place of the mouse stays the same, and so does what is inside of the camera.
 
 ### Maps
 

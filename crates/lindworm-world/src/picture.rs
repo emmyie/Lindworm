@@ -116,18 +116,31 @@ impl Picture {
         }
         // Objects with the same order keep the order of their ids.
         items.sort_by_key(|(order, item)| (*order, item.object));
-        let items = items.into_iter().map(|(_, item)| item).collect();
+        let mut items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
         let shaken = shaken(blocks, &camera);
-        let center =
-            Vec2::new(center.x.saturating_add(shaken.x), center.y.saturating_add(shaken.y));
+        if shaken != Vec2::ZERO {
+            // What the camera takes along has a fixed place on the screen.
+            for item in items.iter_mut().filter(|item| is_in_camera(blocks, item.object)) {
+                item.center = moved(item.center, shaken);
+            }
+        }
         Picture {
-            center,
+            center: moved(center, shaken),
             height: camera.height,
             background: camera.background,
             items,
             marks: blocks.debug.marks().to_vec(),
         }
     }
+}
+
+fn is_in_camera(blocks: &Blocks, object: EntityId) -> bool {
+    let camera = blocks.camera.iter().next().map(|(id, _)| id);
+    Some(object) == camera || blocks.objects.parents(object).any(|outer| Some(outer) == camera)
+}
+
+fn moved(place: Vec2, way: Vec2) -> Vec2 {
+    Vec2::new(place.x.saturating_add(way.x), place.y.saturating_add(way.y))
 }
 
 /// An item that is `size` large before the scale of its place.
