@@ -99,6 +99,9 @@ impl<G: Game> History<G> {
     /// If `tick` is after the end.
     pub fn at(&self, tick: u32) -> Sim<G> {
         assert!(tick <= self.last_tick(), "tick {tick} is after the end, {}", self.last_tick());
+        if tick == self.last_tick() && !self.is_broken {
+            return self.end.clone();
+        }
         let snapshot = self.snapshots[(tick / SNAPSHOT_EVERY) as usize].clone();
         self.go_on(snapshot, tick)
     }

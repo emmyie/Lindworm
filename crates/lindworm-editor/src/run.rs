@@ -110,6 +110,10 @@ pub struct Run {
     must_trace: bool,
     /// Traces were asked for and did not come yet.
     open_traces: u32,
+    /// How many of those are about the run as it was before it changed.
+    old_traces: u32,
+    /// The traces are about the run as it is, so a tick can be added to them.
+    can_extend: bool,
 
     pub issues: Vec<IssueInfo>,
     strays_from: Option<u32>,
@@ -157,6 +161,8 @@ impl Run {
             traces: None,
             must_trace: false,
             open_traces: 0,
+            old_traces: 0,
+            can_extend: false,
             issues: Vec::new(),
             strays_from: None,
             log: Vec::new(),
@@ -410,6 +416,7 @@ impl Run {
         self.log.retain(|(logged, _)| *logged <= tick);
         self.tick = tick;
         self.traces = None;
+        self.distrust_traces();
         if self.must_repeat || self.open_questions > 0 {
             // Answers may still come that are about what was cut off. Only repeating
             // what is left gives the right log and picture.
@@ -513,6 +520,7 @@ impl Run {
         self.open_questions = 0;
         self.repeated = None;
         self.open_traces = 0;
+        self.distrust_traces();
         self.failure = None;
         self.last_answer = Instant::now();
         let Some(program) = &self.program else { return };
@@ -573,7 +581,8 @@ impl Run {
             self.keep(None);
             if std::mem::take(&mut self.must_show) {
                 self.ask(ToGame::Show { tick: self.tick });
-            } else if std::mem::take(&mut self.must_trace) {
+            } else if self.must_trace && self.open_traces == 0 {
+                self.must_trace = false;
                 self.ask_for_traces();
             }
         }
@@ -617,6 +626,7 @@ impl Run {
     fn repeat(&mut self) {
         self.must_repeat = false;
         self.must_show = false;
+        self.distrust_traces();
         self.repeated = Some(0);
         self.send_watch();
         // A game that was just playing goes on from its end.
@@ -626,8 +636,21 @@ impl Run {
         self.must_trace = true;
     }
 
+    /// The run is no longer the one that they are about.
+    fn distrust_traces(&mut self) {
+        self.can_extend = false;
+        self.old_traces = self.open_traces;
+    }
+
+    /// The last tick of the graphs, if only what came after it is missing.
+    fn traced_up_to(&self) -> Option<u32> {
+        let traces = self.traces().filter(|_| self.can_extend && self.open_traces == 0)?;
+        Some(traces.last()).filter(|last| *last < self.ticks().1)
+    }
+
     fn ask_for_traces(&mut self) {
         let Some(object) = self.watched else { return };
+        let after = self.traced_up_to();
         // The object may have lost some components, or may be gone at this moment.
         let fields = self.components.iter().flat_map(|component| {
             let numbers = component.fields.iter().filter(|field| has_graph(&field.kind));
@@ -635,7 +658,7 @@ impl Run {
         });
         let fields = fields.collect();
         self.open_traces += 1;
-        self.send(ToGame::Trace { object, fields });
+        self.send(ToGame::Trace { object, fields, after });
     }
 
     fn receive(&mut self, received: Received) {
@@ -670,8 +693,17 @@ impl Run {
             FromGame::Repeating { tick } => self.repeated = Some(tick),
             FromGame::Repeated { log } => self.log = log,
             FromGame::Traces(traces) => {
-                self.open_traces = self.open_traces.saturating_sub(1);
+                self.can_extend = self.has_new_traces();
                 self.traces = Some(traces);
+            }
+            FromGame::MoreTraces(more) => {
+                let is_new = self.has_new_traces() && self.can_extend;
+                let known = self.traces.as_mut().filter(|_| is_new);
+                if !known.is_some_and(|known| known.append(more)) {
+                    // Such as an object that lost a component. All of it is needed.
+                    self.can_extend = false;
+                    self.must_trace = true;
+                }
             }
             FromGame::Moment(moment) => self.receive_moment(*moment),
             // Only the AI asks for these. See `mcp`.
@@ -683,6 +715,14 @@ impl Run {
             | FromGame::Played { .. }
             | FromGame::BotDone { .. } => {}
         }
+    }
+
+    /// Counts an answer. Returns whether it is about the run as it is now.
+    fn has_new_traces(&mut self) -> bool {
+        self.open_traces = self.open_traces.saturating_sub(1);
+        let is_new = self.old_traces == 0;
+        self.old_traces = self.old_traces.saturating_sub(1);
+        is_new
     }
 
     fn receive_moment(&mut self, moment: Moment) {
@@ -972,6 +1012,40 @@ mod tests {
         }
         run.receive_message(FromGame::Traces(Traces::default()));
         assert_eq!(run.open_traces, 1, "the game is still busy with the second");
+    }
+
+    #[test]
+    fn a_step_only_adds_a_tick_to_the_graphs() {
+        let traces = |first: u32, ticks: usize| {
+            let path = (0..ticks).map(|tick| Some([first as f32 + tick as f32, 0.0])).collect();
+            Traces { object: 7, first, path, fields: Vec::new() }
+        };
+        let mut run = Run::new(Path::new("."));
+        (run.phase, run.watched) = (Phase::Frozen, Some(7));
+        let at_the_end = |end: u32| Some(Moment { tick: end, end, ..Moment::default() });
+        run.moment = at_the_end(2);
+        assert_eq!(run.traced_up_to(), None);
+        run.ask_for_traces();
+        run.receive_message(FromGame::Traces(traces(0, 3)));
+        assert_eq!(run.traced_up_to(), None, "nothing is missing");
+
+        run.moment = at_the_end(3);
+        assert_eq!(run.traced_up_to(), Some(2));
+        run.ask_for_traces();
+        run.receive_message(FromGame::MoreTraces(traces(3, 1)));
+        assert_eq!(run.traces(), Some(&traces(0, 4)));
+
+        // The answer is about the run before it changed, and so is what it has.
+        run.moment = at_the_end(4);
+        run.ask_for_traces();
+        run.repeat();
+        run.must_trace = false;
+        run.receive_message(FromGame::MoreTraces(traces(4, 1)));
+        assert_eq!((run.traces(), run.must_trace), (Some(&traces(0, 4)), true));
+        assert_eq!(run.traced_up_to(), None);
+        run.ask_for_traces();
+        run.receive_message(FromGame::Traces(traces(0, 5)));
+        assert!(run.can_extend && run.open_traces == 0);
     }
 
     #[test]

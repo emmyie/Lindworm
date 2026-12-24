@@ -35,10 +35,11 @@ pub enum ToGame {
         object: Option<u64>,
     },
     /// Asks how these fields of an object changed during the run, given as
-    /// component and field.
+    /// component and field. With `after`, only what came after that tick.
     Trace {
         object: u64,
         fields: Vec<(String, String)>,
+        after: Option<u32>,
     },
     /// Asks for the values of all objects after this tick.
     Values {
@@ -103,6 +104,8 @@ pub enum FromGame {
     Past(bool),
     Moment(Box<Moment>),
     Traces(Traces),
+    /// The answer to [`ToGame::Trace`] with `after`.
+    MoreTraces(Traces),
     Values(Vec<Watched>),
     /// One entry per tick with one text per value, or nothing if the object or
     /// the component was not there.
@@ -227,7 +230,7 @@ pub struct IssueInfo {
 
 /// How one object changed during the run. Every list starts at tick `first` and
 /// has one entry per tick.
-#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Traces {
     pub object: u64,
     pub first: u32,
@@ -236,8 +239,43 @@ pub struct Traces {
     pub fields: Vec<FieldTrace>,
 }
 
+/// Ticks of a longer run are left out of [`Traces`], beginning with the first.
+pub(crate) const LONGEST_TRACE: u32 = 20_000;
+
+impl Traces {
+    /// The last tick that it is about.
+    pub fn last(&self) -> u32 {
+        (self.first + self.path.len() as u32).saturating_sub(1)
+    }
+
+    /// Adds the ticks that follow. If they do not fit to these, nothing changes, and it
+    /// returns false.
+    #[must_use]
+    pub fn append(&mut self, next: Traces) -> bool {
+        let is_same = |(one, other): (&FieldTrace, &FieldTrace)| {
+            (&one.component, &one.field, &one.axis) == (&other.component, &other.field, &other.axis)
+        };
+        let fits = self.object == next.object
+            && self.last() + 1 == next.first
+            && self.fields.len() == next.fields.len()
+            && self.fields.iter().zip(&next.fields).all(is_same);
+        if !fits {
+            return false;
+        }
+        self.path.extend(next.path);
+        let too_many = self.path.len().saturating_sub(LONGEST_TRACE as usize + 1);
+        self.path.drain(..too_many);
+        for (known, next) in self.fields.iter_mut().zip(next.fields) {
+            known.values.extend(next.values);
+            known.values.drain(..too_many);
+        }
+        self.first += too_many as u32;
+        true
+    }
+}
+
 /// How a field changed. A vector has one of these for `x` and one for `y`.
-#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub struct FieldTrace {
     pub component: String,
     pub field: String,
@@ -386,4 +424,32 @@ pub enum FieldKind {
     Object,
     Choice(Vec<String>),
     Hidden,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_graphs_lose_their_first_ticks() {
+        let traces = |first: u32, ticks: u32| {
+            let values: Vec<Option<f32>> =
+                (first..first + ticks).map(|tick| Some(tick as f32)).collect();
+            let field = FieldTrace { values: values.clone(), ..FieldTrace::default() };
+            let path = values.iter().map(|tick| Some([(*tick)?, 0.0])).collect();
+            Traces { object: 1, first, path, fields: vec![field] }
+        };
+        let mut known = traces(5, LONGEST_TRACE);
+        assert!(known.append(traces(LONGEST_TRACE + 5, 3)));
+        assert_eq!(known, traces(7, LONGEST_TRACE + 1));
+        assert_eq!(known.last(), LONGEST_TRACE + 7);
+
+        for wrong in [traces(LONGEST_TRACE + 9, 1), traces(LONGEST_TRACE + 7, 1)] {
+            assert!(!known.append(wrong), "a tick is missing or there twice");
+        }
+        let mut other = traces(LONGEST_TRACE + 8, 1);
+        other.fields[0].axis = "x".to_owned();
+        assert!(!known.append(other), "the field has another kind of value now");
+        assert_eq!(known, traces(7, LONGEST_TRACE + 1), "nothing changed");
+    }
 }

@@ -224,8 +224,17 @@ impl Game {
         self.shows_the_same_in_any_order();
 
         let fields = vec![("place".to_owned(), "position".to_owned())];
-        self.process.send(ToGame::Trace { object: hero.id, fields });
+        let trace = |after| ToGame::Trace { object: hero.id, fields: fields.clone(), after };
+        self.process.send(trace(None));
         let FromGame::Traces(traces) = self.next() else { panic!("no traces") };
+        self.process.send(trace(Some(12)));
+        let FromGame::MoreTraces(rest) = self.next() else { panic!("no traces") };
+        assert_eq!((rest.first, rest.path.len()), (13, 18));
+        let mut both = traces.clone();
+        both.path.truncate(13);
+        both.fields.iter_mut().for_each(|trace| trace.values.truncate(13));
+        assert!(both.append(rest) && both == traces);
+        assert!(!both.append(traces.clone()), "these ticks are known");
         assert_eq!((traces.first, traces.path.len()), (0, 31));
         assert_eq!(traces.path[5], Some(fifth.scenery.items[0].center));
         assert_eq!(traces.fields[0].values[0], Some(1.0));

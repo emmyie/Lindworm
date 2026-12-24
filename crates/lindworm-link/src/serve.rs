@@ -9,14 +9,12 @@ use lindworm_world::{Cells, EntityId, Field, Kind, Pad, PadBits, Project, Scene,
 
 use crate::describe::{point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
+use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
     CrashInfo, FieldTrace, FromGame, IssueInfo, Moment, ObjectInfo, ToGame, Traces, Value,
     ValueName, Watched, describe, picture,
 };
-
-/// A longer run is only traced in its last part.
-const LONGEST_TRACE: u32 = 20_000;
 
 thread_local! {
     static PANIC_PLACE: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
@@ -183,10 +181,14 @@ impl<W: Project> Host<W> {
                 self.watched = object.map(EntityId::from_bits);
                 Ok(())
             }
-            ToGame::Trace { object, fields } => {
-                let traces = look_back(|| self.trace(EntityId::from_bits(object), fields))?;
+            ToGame::Trace { object, fields, after } => {
+                let object = EntityId::from_bits(object);
+                let traces = look_back(|| self.trace(object, fields, after))?;
                 self.tell_strays()?;
-                send(&FromGame::Traces(traces))
+                send(&match after {
+                    Some(_) => FromGame::MoreTraces(traces),
+                    None => FromGame::Traces(traces),
+                })
             }
             ToGame::Values { tick } => {
                 let all = self.all_values(tick)?;
@@ -393,9 +395,10 @@ impl<W: Project> Host<W> {
         hashes
     }
 
-    fn trace(&self, id: EntityId, fields: Vec<(String, String)>) -> Traces {
+    fn trace(&self, id: EntityId, fields: Vec<(String, String)>, after: Option<u32>) -> Traces {
         let end = self.history.last_tick();
-        let first = end.saturating_sub(LONGEST_TRACE);
+        let wanted = after.map_or(0, |after| after.saturating_add(1).min(end));
+        let first = end.saturating_sub(LONGEST_TRACE).max(wanted);
         let mut path = Vec::new();
         let mut numbers: Vec<[Vec<Option<f32>>; 2]> = vec![Default::default(); fields.len()];
         self.history.walk(first, end, |sim| {
