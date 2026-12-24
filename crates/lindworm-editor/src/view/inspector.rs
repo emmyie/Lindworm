@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
-use lindworm_world::{MAIN, SceneObject, is_clip_name};
+use lindworm_world::{Cells, MAIN, SceneObject, is_clip_name};
 
 use super::tree::{object_icon, went_far};
-use super::{HEADER, component_icon, focus_on_click, picker, show_file, shown};
+use super::{HEADER, component_icon, focus_on_click, painting, picker, show_file, shown};
 use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::findings::{Repair, hangs_on_itself};
@@ -100,9 +100,14 @@ fn show_nothing(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let text = "Select an object to see and change what it is made of, or add one:";
     ui.paragraph(&mut rest, text, Style::Body, ui.theme.faint);
     rest.cut_top(10.0);
-    for action in
-        [Action::AddBox, Action::AddRound, Action::AddText, Action::AddCamera, Action::AddEmpty]
-    {
+    for action in [
+        Action::AddBox,
+        Action::AddRound,
+        Action::AddText,
+        Action::AddCamera,
+        Action::AddMap,
+        Action::AddEmpty,
+    ] {
         let entry = super::entry_for(workspace, ActionInfo::of(action));
         if ui.entry(rest.cut_top(ROW + 2.0).inset(-8.0, 0.0), &entry, false) {
             actions::perform(workspace, ui, action);
@@ -577,6 +582,9 @@ fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compo
     if !is_shown {
         return;
     }
+    if component == "tiles" {
+        painting::show_palette(workspace, ui, rest);
+    }
     let is_built = info.is_some();
     let mut fields = match info {
         Some(info) => info.fields,
@@ -734,6 +742,10 @@ fn show_field(
             show_link(workspace, ui, id, row, component, name, value.as_deref()).map(Edit::Text)
         }
         FieldKind::Scene => choose_scene(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
+        FieldKind::Tiles => {
+            show_tiles(ui, row, value.as_deref());
+            None
+        }
         FieldKind::Text | FieldKind::Hidden => {
             let hint = if value.is_none() { MIXED } else { "" };
             ui.text_field(id, row, text, hint).map(Edit::Text)
@@ -742,6 +754,18 @@ fn show_field(
     if let Some(edit) = edit {
         change(workspace, component, field, &edit, step);
     }
+}
+
+/// How many tiles a map has. They are painted in the scene.
+fn show_tiles(ui: &mut Ui, row: Rect, value: Option<&str>) {
+    let count = value.map(|text| Cells::parse(text).map_or(0, |cells| cells.iter().count()));
+    let text = match count {
+        None => MIXED.to_owned(),
+        Some(0) => "No tiles yet".to_owned(),
+        Some(1) => "1 tile".to_owned(),
+        Some(count) => format!("{count} tiles"),
+    };
+    ui.text(row.inset(7.0, 0.0), &text, Style::Body, ui.theme.muted);
 }
 
 /// Changes a field of every selected object, or of none if the value does not

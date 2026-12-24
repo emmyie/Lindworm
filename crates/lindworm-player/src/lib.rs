@@ -10,7 +10,7 @@ mod sounds;
 
 pub use input::{Choosing, KeyReader};
 pub use paint::{Fit, NORMAL_RATIO, between, paint, text_middle};
-pub use pictures::{Pictures, TOO_MANY};
+pub use pictures::{Pictures, TOO_MANY, TileLook};
 pub use play::{LONGEST_CATCH_UP, new_seed, play};
 pub use pointer::{hold_mouse, paint_crosshair};
 pub use sounds::SoundPlayer;

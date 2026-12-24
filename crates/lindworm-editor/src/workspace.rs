@@ -90,6 +90,8 @@ pub enum Tool {
     Box,
     Round,
     Text,
+    /// Paints the tiles of the selected map.
+    Paint,
 }
 
 /// What the user means by "delete", "copy" and the like.
@@ -1085,7 +1087,7 @@ impl Workspace {
 
 /// Reads what was typed into a field. Returns nothing if it does not fit.
 pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
-    use lindworm_world::{Angle, Color, Fx, Vec2};
+    use lindworm_world::{Angle, Cells, Color, Fx, Vec2};
     match kind {
         FieldKind::Number => stage::check::<Fx>(text),
         FieldKind::Whole => stage::check::<i64>(text),
@@ -1093,6 +1095,7 @@ pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
         FieldKind::Angle => stage::check::<Angle>(text),
         FieldKind::Color => stage::check::<Color>(text),
         FieldKind::Switch => stage::check::<bool>(text),
+        FieldKind::Tiles => stage::check::<Cells>(text),
         _ => Some(text.to_owned()),
     }
 }

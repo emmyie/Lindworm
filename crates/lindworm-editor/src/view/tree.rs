@@ -722,6 +722,8 @@ pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon
         Icon::Text
     } else if object.part("sprite").is_some() {
         Icon::Image
+    } else if object.part("tiles").is_some() {
+        Icon::Tiles
     } else if is_round {
         Icon::Circle
     } else if object.part("shape").is_some() {

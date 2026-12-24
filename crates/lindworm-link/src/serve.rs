@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::{process, thread};
 
 use lindworm_run::{History, message_of};
-use lindworm_world::{EntityId, Pad, PadBits, Project, Scene, Sim};
+use lindworm_world::{Cells, EntityId, Field, Kind, Pad, PadBits, Project, Scene, Sim};
 
 use crate::describe::{point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
@@ -335,7 +335,9 @@ impl<W: Project> Host<W> {
             let read = |wanted: &ValueName| {
                 let (_, table) = tables.iter().find(|(name, _)| *name == wanted.component)?;
                 let object = EntityId::from_bits(wanted.object);
-                table.read(object, &wanted.field, world.blocks().objects)
+                let text = table.read(object, &wanted.field, world.blocks().objects)?;
+                let field = table.fields().iter().find(|field| field.name == wanted.field)?;
+                Some(shown(field, text))
             };
             rows.push(wanted.iter().map(read).collect());
         });
@@ -388,6 +390,17 @@ fn as_number(text: &str) -> Option<f32> {
     }
 }
 
+/// A value the way people read it. A map can have many thousands of tiles.
+fn shown(field: &Field, text: String) -> String {
+    if field.kind != Kind::Tiles {
+        return text;
+    }
+    match Cells::parse(&text).map_or(0, |cells| cells.iter().count()) {
+        1 => "1 tile".to_owned(),
+        count => format!("{count} tiles"),
+    }
+}
+
 fn values<W: Project>(now: &W, before: Option<&W>, id: EntityId) -> Watched {
     let mut parts = Vec::new();
     let old_tables = before.map(|world| (world.tables(), world.blocks().objects));
@@ -395,13 +408,13 @@ fn values<W: Project>(now: &W, before: Option<&W>, id: EntityId) -> Watched {
         if !table.has(id) {
             continue;
         }
-        let value = |field: &lindworm_world::Field| {
+        let value = |field: &Field| {
             let text = table.read(id, field.name, now.blocks().objects).unwrap_or_default();
             let old = old_tables
                 .as_ref()
                 .and_then(|(tables, objects)| tables[place].1.read(id, field.name, objects));
-            let before = old.filter(|old| *old != text);
-            Value { field: field.name.to_owned(), now: text, before }
+            let before = old.filter(|old| *old != text).map(|old| shown(field, old));
+            Value { field: field.name.to_owned(), now: shown(field, text), before }
         };
         parts.push((name.to_owned(), table.fields().iter().map(value).collect()));
     }

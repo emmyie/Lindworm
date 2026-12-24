@@ -2,12 +2,13 @@ use std::fmt::Write;
 
 use lindworm_document::{Damaged, sheet_file};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo, number};
-use lindworm_world::{Action, ActionKind, Actions, Clip, MAIN, Scene, SceneObject};
+use lindworm_world::{Action, ActionKind, Actions, Clip, MAIN, Scene, SceneObject, Sheet};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::edits::describe_issue;
 use super::game::Game;
+use super::tiles;
 use super::tools::{count, read};
 use crate::checks::Checked;
 use crate::code::mentions::CodeMentions;
@@ -55,7 +56,8 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
         let mut found = Vec::new();
         for (name, other) in scenes(&scene) {
             let objects = find_in_scene(other, wanted);
-            found.extend(objects.into_iter().map(|object| show(object, name, other)));
+            found
+                .extend(objects.into_iter().map(|object| show(object, name, other, &scene.sheets)));
         }
         if found.is_empty() {
             return Err(no_such_object(&scene, wanted));
@@ -317,7 +319,7 @@ fn about_picture(pictures: &PictureFiles, scene: &Scene, name: &str) -> String {
         let Clip { name, first, last, .. } = clip;
         let _ = write!(about, ", {name} {first}-{last} ({speed} per second{once})");
     }
-    about
+    about + &tiles::about_tiles(sheet)
 }
 
 fn list_components(text: &mut String, folder: &Folder, components: &[ComponentInfo]) {
@@ -430,6 +432,7 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Sound => "WAV or OGG file in the folder sounds, such as jump.wav".to_owned(),
             FieldKind::Frames => "an animation of the picture, such as walk".to_owned(),
             FieldKind::Scene => "the name of a scene, such as cave".to_owned(),
+            FieldKind::Tiles => "a map. Change it with `paint` of `edit_scene`".to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),
             FieldKind::Choice(names) => names.join(" or "),
             FieldKind::Hidden => String::new(),
@@ -447,7 +450,7 @@ fn describe(component: &ComponentInfo) -> String {
 }
 
 /// An object of a scene with every value that is written there.
-fn show(object: &SceneObject, name: &str, scene: &Scene) -> String {
+fn show(object: &SceneObject, name: &str, scene: &Scene, sheets: &[Sheet]) -> String {
     let mut text = format!("{} ({:08x})", object.name, object.id);
     if name != MAIN {
         let _ = write!(text, " in the scene {name}");
@@ -464,6 +467,10 @@ fn show(object: &SceneObject, name: &str, scene: &Scene) -> String {
     for part in &object.parts {
         line(&mut text, 1, &part.component);
         for (field, value) in &part.fields {
+            if (part.component.as_str(), field.as_str()) == ("tiles", "cells") {
+                line(&mut text, 2, &format!("cells: {}", tiles::drawn(part, sheets)));
+                continue;
+            }
             line(&mut text, 2, &format!("{field}: {value}"));
         }
     }

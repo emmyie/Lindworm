@@ -11,6 +11,7 @@ mod game;
 mod input;
 mod inspector;
 pub mod paint;
+pub mod painting;
 mod picker;
 mod picture;
 mod runs;
@@ -20,6 +21,7 @@ mod shortcuts;
 mod shown;
 mod sound;
 mod start;
+mod tile_marks;
 mod timeline;
 mod toast;
 mod top;
@@ -63,6 +65,7 @@ pub struct ViewState {
     pub colliders: bool,
     pub paths: bool,
     scene: scene::SceneView,
+    painting: painting::PaintState,
     /// Objects to show as large as possible, or everything if there are none.
     pub zoom_to: Option<Vec<u32>>,
     /// Starts anew with every click, so that each drag is undone at once.
@@ -105,6 +108,7 @@ impl Default for ViewState {
             colliders: false,
             paths: true,
             scene: scene::SceneView::default(),
+            painting: painting::PaintState::default(),
             zoom_to: Some(Vec::new()),
             gesture: 0,
             tree: tree::TreeState::default(),
@@ -389,6 +393,7 @@ fn component_icon(name: &str) -> Icon {
         "shape" => Icon::Shapes,
         "sprite" => Icon::Image,
         "animation" => Icon::Play,
+        "tiles" => Icon::Tiles,
         "text" => Icon::Text,
         "body" => Icon::Body,
         "collider" => Icon::Collider,

@@ -379,3 +379,33 @@ fn a_scene_that_does_not_exist_cannot_be_opened() {
 fn a_level_cannot_be_added() {
     world().add_scene("cave", vec2!(0, 0));
 }
+
+#[test]
+fn values_with_rows_are_written_below_each_other() {
+    let text = "lindworm-scene 1
+
+object 00000001 Map
+  tiles
+    picture land.png
+    cells
+      0 1 .*3 4
+      -2 0 1*9
+    order 2
+";
+    let mut scene = Scene::parse(text).unwrap();
+    assert_eq!(scene.write(), text);
+    let part = &mut scene.objects[0].parts[0];
+    assert_eq!(part.field("cells"), Some("\n0 1 .*3 4\n-2 0 1*9"));
+
+    // Rows that could not be read again stay on one line.
+    for value in ["\n", "\n\n0 1 2", "\n 0 1", "\n0 1 ", "0 1\n0 2"] {
+        scene.objects[0].parts[0].fields[1].1 = value.to_owned();
+        let written = scene.write();
+        assert_eq!(written.lines().count(), 7, "{written}");
+        assert_eq!(Scene::parse(&written).unwrap(), scene);
+    }
+    let without_field = "lindworm-scene 1\n\nobject 00000001 Map\n  tiles\n      0 1 2\n";
+    assert!(Scene::parse(without_field).is_err());
+    let after_a_value = text.replace("    cells\n", "    cells 7\n");
+    assert!(Scene::parse(&after_a_value).is_err());
+}

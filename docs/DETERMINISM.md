@@ -52,7 +52,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 | Rule | Check |
 |---|---|
-| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, and Clippy denies the rest. Two list modules may use `usize` for indexing. Games are not checked for this. |
+| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, and Clippy denies the rest. Three modules with lists may use `usize` for indexing. Games are not checked for this. |
 | Math and random numbers | Exact expected values, including edge cases, plus published PCG32 reference output. |
 | Same result everywhere | A bot plays the arena on Linux, on Windows and as WebAssembly, and the hash of every second is compared with stored ones. |
 | Snapshots are complete | Every tick, roll back 8 ticks, resimulate and compare hashes. |

@@ -45,7 +45,7 @@ cd games/arena
 cargo test -- --ignored
 ```
 
-The physics test in `lindworm-world/tests/physics.rs` has one more hash. Its message shows the new one.
+The tests in `lindworm-world/tests/physics.rs` and `tests/tiles.rs` have one more hash each. Their messages show the new ones.
 
 ## Write comments and documentation
 

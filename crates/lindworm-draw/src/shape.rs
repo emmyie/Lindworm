@@ -35,6 +35,8 @@ const BOX: u32 = 0;
 const LETTER: u32 = 1;
 const PIXEL_PICTURE: u32 = 2;
 const SMOOTH_PICTURE: u32 = 3;
+const PIXEL_TILE: u32 = 4;
+const SMOOTH_TILE: u32 = 5;
 
 /// Larger than any canvas, and still exact enough for the graphics card.
 const NO_CLIP: [f32; 4] = [-1e9, -1e9, 1e9, 1e9];
@@ -85,6 +87,19 @@ impl Shape {
     ) -> Shape {
         let source = if smooth { SMOOTH_PICTURE } else { PIXEL_PICTURE };
         Shape { spot: numbers(spot), source, ..Shape::rect(center, half, color) }
+    }
+
+    /// Like [`Shape::picture`], for a piece that others are placed next to. Its edges are
+    /// not softened, because the background would shine through between two of them.
+    pub const fn tile(
+        center: [f32; 2],
+        half: [f32; 2],
+        spot: Spot,
+        smooth: bool,
+        color: Color,
+    ) -> Shape {
+        let source = if smooth { SMOOTH_TILE } else { PIXEL_TILE };
+        Shape { source, ..Shape::picture(center, half, spot, smooth, color) }
     }
 
     pub const fn rounded(self, radius: f32) -> Shape {

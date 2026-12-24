@@ -85,6 +85,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.log` | Notes for the timeline |
 | `world.debug` | [Lines and circles](#see-what-a-rule-is-doing) that only the editor shows |
 | `world.tick` | The number of this tick, starting at 1 |
+| `world.tile_kind(map, cell)` | What is in a cell of a [map](#maps) |
 | `world.add_scene("bullet", position)` | Adds a copy of a [scene](objects.md#scenes), and returns its outermost object |
 | `world.open_level("cave")` | Changes the level after this tick |
 | `world.level()` | The name of the level that is open, or `None` |
@@ -323,6 +324,41 @@ pub fn follow(world: &mut World) {
 The camera moves at the end of each tick, after all rules. When it gets something new to follow after nothing, or after something that is gone, it is there at once.
 
 `world.shake_camera(fx!(0.3))` shakes the picture for a moment, for example when something explodes. The number is how far it moves at first. Only the picture shakes: the place of the mouse stays the same.
+
+### Maps
+
+A cell of a [map](objects.md#tiles) has a whole number for its column and one for its row, counted from the place of the object. Rules know the tiles by their number in the picture, and by the name of their [kind](editor.md#kinds-of-tiles).
+
+| Code | What it does |
+|---|---|
+| `world.cell_at(map, position)` | The cell at a place in the world |
+| `world.cell_center(map, cell)` | Where the middle of a cell is in the world |
+| `world.tile_kind(map, cell)` | The name of the kind that is there, such as `Some("wall")` |
+| `world.cells_of(map, "gold")` | All cells with this kind, from the lowest row to the highest |
+| `world.set_tile(map, cell, "wall")` | Puts the tile of a kind there that fits, and fits those around it |
+| `world.set_tile(map, cell, 7)` | Puts exactly this tile there |
+| `world.set_tile(map, cell, None)` | Empties the cell |
+| `world.tiles[map].cells.get(cell)` | The tile itself, or `None` |
+| `cell.beside(1, 0)` | The next cell to the right |
+
+Here, a star breaks the wall that it falls on. It touches the map as a whole, and the tile is a little further on, against `away`:
+
+```rust
+pub fn break_walls(world: &mut World) {
+    for id in world.star.ids() {
+        let hit = world.touches.of(id).find(|touch| world.tiles.has(touch.other));
+        let Some(hit) = hit else { continue };
+        let inside = world.place[id].position - hit.away * fx!(0.5);
+        let cell = world.cell_at(hit.other, inside);
+        if world.tile_kind(hit.other, cell) == Some("wall") {
+            world.set_tile(hit.other, cell, None);
+        }
+        world.objects.remove(id);
+    }
+}
+```
+
+What changes is a part of the run: it goes back when you go back on the timeline, and it is there again when the run is repeated. The scene stays as you painted it.
 
 ### Pause
 

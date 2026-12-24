@@ -7,6 +7,7 @@
 | To get | Give it |
 |---|---|
 | A wall or a floor | Shape, Collider |
+| Many walls and floors, or a whole level | [Tiles](objects.md#tiles) with solid tiles in their picture |
 | Something that falls and can be pushed | Shape, Collider, Body |
 | Something seen from above | The same, with **Gravity** 0. Some **Drag** makes it stop by itself. |
 | A person | The same, with **Upright** on |
@@ -25,6 +26,12 @@ An object without a body never moves by itself, and nothing can push it.
 ## Several colliders
 
 Put objects with colliders inside of an object with a body, and they all move as one. This way you can build any form out of boxes and circles. An inner object with a body of its own moves by itself.
+
+## Maps
+
+[Solid tiles](editor.md#solid-tiles) next to each other act like one large piece. Nothing gets caught where two of them meet, and what slides or rolls over them does not jump.
+
+For a touch, the whole map is the other object. [Rules can find out](code.md#maps) which tile it was.
 
 ## Hinges
 

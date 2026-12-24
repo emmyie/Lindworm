@@ -89,6 +89,14 @@ Rules can ask for a new key, but this only leaves the game as a `Wish`, like the
 
 Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
 
+### Maps
+
+A map is one object with one component, `Tiles`, and not an object for each tile. Its cells are kept in chunks of 16 x 16, which copies share until one of them changes. A snapshot of a large map therefore costs almost nothing, and a rule that changes a tile copies one chunk.
+
+What a tile is belongs to its picture: the solid forms and the kinds are in the `Sheet`. `paint` in `tiles/kind.rs` puts tiles into cells and fits those of a kind to their neighbors. The editor, the AI tools and the rules all call this one function.
+
+For the physics, each solid tile is a block with few corners. The blocks know which of their sides are covered by the tile next to them, and never push at those. This is what keeps things from getting caught between two tiles, which happens if a floor is made of separate boxes.
+
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.

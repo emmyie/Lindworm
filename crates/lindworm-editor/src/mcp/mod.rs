@@ -9,6 +9,7 @@ mod look;
 mod overview;
 mod play;
 mod protocol;
+mod tiles;
 mod tools;
 
 #[cfg(test)]

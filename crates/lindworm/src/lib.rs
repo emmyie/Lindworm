@@ -55,8 +55,8 @@ pub mod testing;
 /// What the code of a component usually needs. Import all of it.
 pub mod prelude {
     pub use lindworm_world::{
-        Angle, Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Form,
-        Frames, Fx, Hinge, Lifetime, Pad, Place, Play, Pointer, Project, STEP, SceneFile, Shape,
-        Sound, SoundFile, Sprite, Text, Timer, Touch, Vec2, fx, vec2,
+        Angle, Animation, Body, Button, Camera, Cell, Choice, Collider, Color, Component, EntityId,
+        Form, Frames, Fx, Hinge, Lifetime, Pad, Place, Play, Pointer, Project, STEP, SceneFile,
+        Shape, Sound, SoundFile, Sprite, Text, Tile, Tiles, Timer, Touch, Vec2, fx, vec2,
     };
 }

@@ -7,7 +7,10 @@ use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document};
 use lindworm_link::{Scenery, number, point, radians};
-use lindworm_world::{Align, EntityId, FieldValue, Form, Fx, Objects, Place, Project, Scene, Vec2};
+use lindworm_world::{
+    Align, Cell, EntityId, FieldValue, Form, Fx, Objects, Place, Project, Scene, Sheet, Tiles,
+    Vec2, edges,
+};
 
 lindworm_world::project! {
     components {}
@@ -42,6 +45,8 @@ pub enum Sized {
     Collider,
     Text,
     Camera,
+    /// Painted, and not resized. It can be moved and turned.
+    Tiles,
     /// A copy with nothing to show itself, but with things inside of it that have.
     /// It can be moved and turned, but not resized.
     Contents,
@@ -113,6 +118,8 @@ impl Stage {
             Sized::Sprite
         } else if world.text.has(entity) {
             Sized::Text
+        } else if world.tiles.get(entity).is_some_and(|tiles| !tiles.cells.is_empty()) {
+            Sized::Tiles
         } else if world.collider.has(entity) {
             Sized::Collider
         } else if world.camera.has(entity) {
@@ -131,6 +138,11 @@ impl Stage {
     }
 
     fn entity_bounds(&self, entity: EntityId) -> Bounds {
+        if self.sized_entity(entity) == Sized::Tiles
+            && let Some(area) = self.world.tiles.get(entity).and_then(|tiles| tiles.cells.bounds())
+        {
+            return self.around_cells(entity, area);
+        }
         let place = self.world.objects.place(&self.world.place, entity);
         let size = self.size(entity).unwrap_or([0.0; 2]);
         let scale = point(place.scale);
@@ -198,8 +210,80 @@ impl Stage {
                 let height = number(world.camera.get(entity)?.height);
                 Some([height * lindworm_player::NORMAL_RATIO, height])
             }
-            Sized::Contents | Sized::Nothing => None,
+            Sized::Tiles | Sized::Contents | Sized::Nothing => None,
         }
+    }
+
+    /// The map of an object with its tiles, and what is known about their picture.
+    pub fn map(&self, id: u32) -> Option<(EntityId, &Tiles, Option<&Sheet>)> {
+        let entity = self.entity(id)?;
+        let tiles = self.world.tiles.get(entity)?;
+        Some((entity, tiles, self.sheet_of(tiles)))
+    }
+
+    fn sheet_of(&self, tiles: &Tiles) -> Option<&Sheet> {
+        let sheets = self.world.blocks().sheets;
+        sheets.iter().find(|sheet| sheet.picture == tiles.picture.0)
+    }
+
+    /// The place where the cells of a map begin, and the way from one cell to the next
+    /// one to the right and up.
+    fn grid_of(&self, map: EntityId) -> (Bounds, [f32; 2]) {
+        let place = self.world.objects.place(&self.world.place, map);
+        let (size, scale) = (point(self.world.tiles[map].size), point(place.scale));
+        let corner =
+            Bounds { center: point(place.position), angle: radians(place.angle), half: [0.0; 2] };
+        (corner, [size[0] * scale[0], size[1] * scale[1]])
+    }
+
+    /// The cell of a map at a point in the world.
+    pub fn cell_at(&self, map: EntityId, at: [f32; 2]) -> Cell {
+        self.world.cell_at(map, to_vec(at))
+    }
+
+    /// A box around the cells of a map between two corners.
+    pub fn around_cells(&self, map: EntityId, [low, high]: [Cell; 2]) -> Bounds {
+        let (corner, side) = self.grid_of(map);
+        let sum = [low.x + high.x + 1, low.y + high.y + 1].map(|sum| sum as f32 / 2.0);
+        let count = [high.x - low.x + 1, high.y - low.y + 1].map(|count| count as f32);
+        Bounds {
+            center: corner.outer([sum[0] * side[0], sum[1] * side[1]]),
+            half: [0, 1].map(|axis| (count[axis] * side[axis]).abs() / 2.0),
+            ..corner
+        }
+    }
+
+    /// The sides of solid tiles that things can touch, as lines in the world. Only those
+    /// of cells that are at least partly in `view`.
+    pub fn solid_sides(&self, view: Bounds) -> Vec<[[f32; 2]; 2]> {
+        let mut sides = Vec::new();
+        for (entity, tiles) in self.world.tiles.iter() {
+            let is_hidden =
+                placed(&self.world.objects, entity).is_some_and(|id| self.is_hidden(id));
+            let Some(sheet) = self.sheet_of(tiles).filter(|_| !is_hidden) else { continue };
+            let (corner, side) = self.grid_of(entity);
+            let corners = view.corners().map(|corner| self.cell_at(entity, corner));
+            let [xs, ys] = [corners.map(|cell| cell.x), corners.map(|cell| cell.y)];
+            let least = |values: [i32; 4]| values.into_iter().fold(i32::MAX, i32::min);
+            let most = |values: [i32; 4]| values.into_iter().fold(i32::MIN, i32::max);
+            let low = Cell::new(least(xs), least(ys));
+            let high = Cell::new(most(xs), most(ys));
+            let corners_at = |cell| {
+                let tile = tiles.cells.get(cell)?;
+                Some(sheet.form(tile.number)?.corners_of(tile))
+            };
+            for (cell, _) in tiles.cells.within(low, high) {
+                // Corners are counted in halves of a tile.
+                let place = |[x, y]: [i8; 2]| {
+                    let [x, y] = [(x, cell.x), (y, cell.y)]
+                        .map(|(half, cell)| cell as f32 + f32::from(half) / 2.0);
+                    corner.outer([x * side[0], y * side[1]])
+                };
+                let open = edges(cell, corners_at).into_iter().filter(|edge| edge.is_open);
+                sides.extend(open.map(|edge| [place(edge.start), place(edge.end)]));
+            }
+        }
+        sides
     }
 
     /// The part of the world that a camera stays inside of, if it has edges on all
@@ -280,7 +364,7 @@ impl Stage {
             Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
             Sized::Text => changes.push(set(id, "text", "size", decimal(size[1], 2))),
             Sized::Camera => changes.push(set(id, "camera", "height", decimal(size[1], 2))),
-            Sized::Contents | Sized::Nothing => {}
+            Sized::Tiles | Sized::Contents | Sized::Nothing => {}
         }
         changes
     }

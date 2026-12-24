@@ -10,8 +10,8 @@ use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
 use crate::{
-    AnyTable, Button, Camera, DebugDrawing, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene,
-    Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text,
+    AnyTable, Button, Camera, DebugDrawing, Keys, Log, Mapped, Moving, Objects, Pad, Picture,
+    Place, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text, Tiles,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -27,6 +27,7 @@ pub struct Blocks<'a> {
     pub shape: &'a Table<Shape>,
     pub sprite: &'a Table<Sprite>,
     pub sheets: &'a [Sheet],
+    pub tiles: &'a Table<Tiles>,
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub sound: &'a Table<Sound>,
@@ -59,6 +60,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn aging(&mut self) -> Aging<'_>;
 
     fn filming(&mut self) -> Filming<'_>;
+
+    fn mapped(&mut self) -> Mapped<'_>;
 
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
@@ -239,8 +242,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// Makes a `World` from the components and systems of a game.
 ///
 /// `World` is a plain struct with one public table per component. Next to the
-/// components of the game it has `place`, `shape`, `sprite`, `animation`, `text`,
-/// `body`, `collider`, `hinge`, `camera`, `sound` and `lifetime`, and these fields:
+/// components of the game it has `place`, `shape`, `sprite`, `animation`, `tiles`,
+/// `text`, `body`, `collider`, `hinge`, `camera`, `sound` and `lifetime`, and these
+/// fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
 /// - `objects`: all objects with their names. Add and remove them here.
@@ -309,6 +313,7 @@ macro_rules! project {
             shape: $crate::Shape,
             sprite: $crate::Sprite,
             animation: $crate::Animation,
+            tiles: $crate::Tiles,
             text: $crate::Text,
             body: $crate::Body,
             collider: $crate::Collider,
@@ -492,6 +497,87 @@ macro_rules! __world {
                 self.__pause.is_wanted
             }
 
+            /// The cell of a map that a place in the world is in, also if there is no
+            /// tile.
+            ///
+            /// # Panics
+            ///
+            /// If the object has no [`Tiles`]($crate::Tiles). This goes for everything
+            /// about maps.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cell_at(
+                &self,
+                map: $crate::EntityId,
+                position: $crate::Vec2,
+            ) -> $crate::Cell {
+                $crate::__private::cell_at(self, map, position)
+            }
+
+            /// Where the middle of a cell is in the world.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cell_center(
+                &self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+            ) -> $crate::Vec2 {
+                $crate::__private::cell_center(self, map, cell)
+            }
+
+            /// The tile in a cell of a map.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn tile(
+                &self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+            ) -> Option<$crate::Tile> {
+                self.tiles[map].cells.get(cell)
+            }
+
+            /// Which kind of tile is in a cell of a map, such as `wall`. The kinds are
+            /// a part of the picture.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn tile_kind(
+                &self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+            ) -> Option<&str> {
+                $crate::__private::tile_kind(self, map, cell)
+            }
+
+            /// Every cell of a map with this kind of tile, row by row from the lower
+            /// left.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cells_of(
+                &self,
+                map: $crate::EntityId,
+                kind: &str,
+            ) -> $crate::__private::Vec<$crate::Cell> {
+                $crate::__private::cells_of_kind(self, map, kind)
+            }
+
+            /// Changes a cell of a map: to a kind such as `"wall"`, which chooses the
+            /// tile that fits, to exactly the tile with a number, or to nothing with
+            /// `None`. The edges of the tiles around it follow.
+            ///
+            /// # Panics
+            ///
+            /// If the picture has no such kind.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn set_tile(
+                &mut self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+                new: impl Into<$crate::Paint>,
+            ) {
+                $crate::__private::set_tile(self, map, cell, new.into());
+            }
+
             /// Shakes the picture for a moment. `strength` is how far it moves at
             /// first: for a view that is 20 high, 0.3 is a lot.
             #[allow(dead_code, reason = "not every game needs it")]
@@ -582,6 +668,7 @@ macro_rules! __world {
                     shape: &self.shape,
                     sprite: &self.sprite,
                     sheets: self.__beginning.sheets(),
+                    tiles: &self.tiles,
                     text: &self.text,
                     camera: &self.camera,
                     sound: &self.sound,
@@ -601,7 +688,16 @@ macro_rules! __world {
                     body: &mut self.body,
                     collider: &self.collider,
                     hinge: &self.hinge,
+                    tiles: &self.tiles,
+                    sheets: self.__beginning.sheets(),
                     touches: &mut self.touches,
+                }
+            }
+
+            fn mapped(&mut self) -> $crate::Mapped<'_> {
+                $crate::Mapped {
+                    tiles: &mut self.tiles,
+                    sheets: self.__beginning.sheets(),
                 }
             }
 

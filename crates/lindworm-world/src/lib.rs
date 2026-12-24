@@ -32,6 +32,7 @@ mod sheet;
 mod sound;
 mod sprite;
 mod text;
+mod tiles;
 mod timer;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
@@ -57,6 +58,9 @@ pub use settings::{Chosen, Settings};
 pub use sheet::{Clip, Sheet, is_clip_name};
 pub use sound::{Going, Heard, Play, Sound, SoundFile, Sounds, Soundscape};
 pub use sprite::{Animation, Frames, PictureFile, Sprite};
+pub use tiles::{
+    Cell, Cells, Edge, Joints, Mapped, Paint, Tile, TileForm, TileKind, Tiles, edges, paint,
+};
 pub use timer::{Lifetime, Timer};
 
 /// What the macros need.
@@ -70,6 +74,7 @@ pub mod __private {
     };
     pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;
+    pub use crate::tiles::{cell_at, cell_center, cells_of_kind, set_tile, tile_kind};
     pub use crate::timer::Aging;
     pub use alloc::format;
     pub use alloc::string::String;

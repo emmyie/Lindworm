@@ -9,6 +9,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, hash_fields};
 
+use super::block::Block;
 use super::fine::{Fine, Fine2};
 use super::list::List;
 use super::solid::{Meeting, Solid};
@@ -100,6 +101,8 @@ pub struct Part {
     pub is_solid: bool,
     /// The root of its friction. Two of them make the friction of a contact.
     pub grip: Fine,
+    /// For a tile, which part of its box is solid. It is always the second of a pair.
+    pub block: Option<Block>,
 }
 
 /// Two parts that could meet during the tick.
@@ -292,7 +295,10 @@ impl Solver {
                 Fine::ZERO
             };
             meetings.clear();
-            solids[a].meet(&solids[b], near, &mut meetings);
+            match &parts[b].block {
+                Some(block) => block.meet(&solids[b], &solids[a], near, &mut meetings),
+                None => solids[a].meet(&solids[b], near, &mut meetings),
+            }
             if !pair.is_solid {
                 if let Some(meeting) = meetings.iter().find(|meeting| meeting.gap < Fine::ZERO) {
                     pair.touch.get_or_insert(meeting.away);

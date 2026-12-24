@@ -7,7 +7,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `scenes/*.scene` | The scenes, one in each file. `main.scene` is the one that every game starts with. |
 | `pictures/` | PNG files for [sprites](objects.md#sprite). They become part of exported games. |
 | `sounds/` | WAV and OGG files for [sounds and music](sound.md). They become part of exported games too. |
-| `animations/` | How each picture is cut into frames, and the names of its animations. The editor writes these files, one for each picture that needs it. |
+| `animations/` | How each picture is cut into frames, the names of its animations, and which of its frames are [solid tiles](editor.md#solid-tiles) or belong to a [kind](editor.md#kinds-of-tiles). The editor writes these files, one for each picture that needs it. |
 | `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |
 | `src/main.rs` | The list of all components and systems |
 | `src/*.rs` | Your code |
@@ -69,6 +69,7 @@ object 9b1e0c44 Way out
 - `in` names the object that it is inside of. If there is no such object, or if the object would be inside of itself, the game reports it and puts the object on the outside.
 - `from` makes the object a copy of another scene, here `scenes/portal.scene`. It only lists the values that are its own.
 - Below that are the components, with the values that differ from their defaults.
+- A [map](objects.md#tiles) has one line for each row of cells, from top to bottom. It begins with the column and the row of its first cell, and then come the numbers of the tiles. `7*4` stands for four times the same, `.` for an empty cell, `7f` for a mirrored tile, and `7t1` for one that is turned by a quarter.
 
 Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes a scene file while the editor has it open, the editor shows that at once, and **Undo** takes it back. If you have unsaved changes, it asks which version to keep when you save.
 

@@ -4,7 +4,7 @@ use super::fine::{Fine, Fine2};
 
 /// How much closer a side of the second box has to be before it is used instead
 /// of one of the first. Without it, two sides could take turns.
-const CLEARLY_CLOSER: Fine = Fine::ratio(1, 1000);
+pub const CLEARLY_CLOSER: Fine = Fine::ratio(1, 1000);
 
 /// A collider at its place in the world.
 #[derive(Clone, Copy, Debug)]
@@ -47,7 +47,81 @@ struct Side {
     key: u8,
 }
 
+/// A side that something can lie against.
+pub struct Ruler {
+    /// Where its middle is, once it is moved outward by `distance`.
+    pub middle: Fine2,
+    pub outward: Fine2,
+    pub distance: Fine,
+    /// Half of its length.
+    pub half: Fine,
+}
+
+/// Which end of a [`Ruler`] something sticks out over.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cut {
+    None,
+    /// The one on the left, seen in the direction in which the side points.
+    Left,
+    Right,
+}
+
+impl Ruler {
+    /// Finds where the side of a box lies against this one, if its two ends are here.
+    /// Both ends that are close enough are given to `found`, with their gaps. An end
+    /// that sticks out is cut off. The first number is 0 or 16, for the end.
+    pub fn measure(
+        &self,
+        ends: [Fine2; 2],
+        near: Fine,
+        mut found: impl FnMut(u8, Cut, Fine2, Fine),
+    ) {
+        let across = self.outward.left();
+        let at = ends.map(|end| (end - self.middle).dot(across));
+        if at.iter().all(|at| *at > self.half) || at.iter().all(|at| *at < -self.half) {
+            return;
+        }
+        for (end, own, start, stop) in [(0, at[0], ends[0], ends[1]), (16, at[1], ends[1], ends[0])]
+        {
+            let cut = own.clamp(-self.half, self.half) - own;
+            let point = if cut == Fine::ZERO {
+                start
+            } else {
+                // It sticks out over the end of the side.
+                start + (stop - start) * cut.over((stop - start).dot(across))
+            };
+            let gap = (point - self.middle).dot(self.outward) - self.distance;
+            if gap <= near {
+                let cut = match cut {
+                    Fine::ZERO => Cut::None,
+                    cut if cut < Fine::ZERO => Cut::Left,
+                    _ => Cut::Right,
+                };
+                found(end, cut, point - self.outward * half(gap), gap);
+            }
+        }
+    }
+}
+
 impl Solid {
+    /// How far a box reaches from its middle in this direction.
+    pub fn reach_along(&self, way: Fine2) -> Fine {
+        self.half.x * self.along.dot(way).abs() + self.half.y * self.along.left().dot(way).abs()
+    }
+
+    /// The two ends of the side of a box that lies against another side, which points
+    /// `outward`. The number is 8 for a top or bottom.
+    pub fn facing(&self, outward: Fine2) -> ([Fine2; 2], u8) {
+        let turned = outward.turned_back(self.along);
+        let (facing, to_side, to_end, key) = if turned.x.abs() > turned.y.abs() {
+            (self.along * -sign(turned.x), self.half.x, self.half.y, 0)
+        } else {
+            (self.along.left() * -sign(turned.y), self.half.y, self.half.x, 8)
+        };
+        let middle = self.center + facing * to_side;
+        ([1, -1].map(|end| middle + facing.left() * (to_end * Fine::ratio(end, 1))), key)
+    }
+
     /// Half the width and height of an upright box around it.
     pub fn reach(&self) -> Fine2 {
         if self.is_round {
@@ -128,8 +202,7 @@ impl Solid {
         let offset = other.center - self.center;
         let side = |axis: Fine2, distance: Fine, half: Fine, key: u8| {
             let toward = offset.dot(axis);
-            let reach = other.half.x * other.along.dot(axis).abs()
-                + other.half.y * other.along.left().dot(axis).abs();
+            let reach = other.reach_along(axis);
             let outward = axis * sign(toward);
             let gap = toward.abs() - distance - reach;
             Side { gap, outward, distance, half, key: key | u8::from(toward < Fine::ZERO) << 2 }
@@ -142,34 +215,12 @@ impl Solid {
     /// Finds where the side of another box lies against `side` of this one.
     /// `away` points to the other box.
     fn meet_at_side(&self, other: &Solid, side: &Side, near: Fine, mut found: impl FnMut(Meeting)) {
-        let turned = side.outward.turned_back(other.along);
-        let (facing, to_side, to_end, key) = if turned.x.abs() > turned.y.abs() {
-            (other.along * -sign(turned.x), other.half.x, other.half.y, 0)
-        } else {
-            (other.along.left() * -sign(turned.y), other.half.y, other.half.x, 8)
-        };
-        let middle = other.center + facing * to_side;
-        let ends = [1, -1].map(|end| middle + facing.left() * (to_end * Fine::ratio(end, 1)));
-        let across = side.outward.left();
-        let at = ends.map(|end| (end - self.center).dot(across));
-        if at.iter().all(|at| *at > side.half) || at.iter().all(|at| *at < -side.half) {
-            return;
-        }
-        for (end, own, start, stop) in [(0, at[0], ends[0], ends[1]), (16, at[1], ends[1], ends[0])]
-        {
-            let cut = own.clamp(-side.half, side.half) - own;
-            let point = if cut == Fine::ZERO {
-                start
-            } else {
-                // It sticks out over the end of the side.
-                start + (stop - start) * cut.over((stop - start).dot(across))
-            };
-            let gap = (point - self.center).dot(side.outward) - side.distance;
-            if gap <= near {
-                let point = point - side.outward * half(gap);
-                found(Meeting { point, away: side.outward, gap, key: side.key | key | end });
-            }
-        }
+        let (ends, key) = other.facing(side.outward);
+        let Side { outward, distance, half, .. } = *side;
+        let ruler = Ruler { middle: self.center, outward, distance, half };
+        ruler.measure(ends, near, |end, _, point, gap| {
+            found(Meeting { point, away: side.outward, gap, key: side.key | key | end });
+        });
     }
 }
 
@@ -183,7 +234,7 @@ fn sign(value: Fine) -> Fine {
 }
 
 /// Two circles with the same middle leave each other upward and downward.
-fn unit(offset: Fine2, length: Fine) -> Fine2 {
+pub fn unit(offset: Fine2, length: Fine) -> Fine2 {
     if length == Fine::ZERO {
         return Fine2::UP;
     }

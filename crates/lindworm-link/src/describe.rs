@@ -1,11 +1,11 @@
 use lindworm_world::{
-    Align, Angle, Blocks, EntityId, Field, Fx, Kind, Look, Picture, Pointer, Project, Scene, Vec2,
-    Wish,
+    Align, Angle, Blocks, Cell, EntityId, Field, Frame, Fx, Kind, Look, Picture, Pointer, Project,
+    Scene, Vec2, Wish,
 };
 
 use crate::{
     ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark, MarkForm,
-    PointerInfo, Scenery, SettingsInfo, Soundscape, WishInfo,
+    PointerInfo, Scenery, SettingsInfo, Soundscape, TileChunk, WishInfo,
 };
 
 /// The components of a game, with the default value of every field.
@@ -44,6 +44,7 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Picture => FieldKind::Picture,
         Kind::Sound => FieldKind::Sound,
         Kind::Scene => FieldKind::Scene,
+        Kind::Tiles => FieldKind::Tiles,
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),
@@ -89,14 +90,14 @@ pub fn picture(picture: &Picture) -> Scenery {
                 border: number(*border),
                 border_color: border_color.0,
             },
-            Look::Sprite(frame) => DrawnLook::Sprite(FrameInfo {
-                picture: frame.picture.clone(),
-                columns: frame.columns,
-                rows: frame.rows,
-                number: frame.number,
-                flip: frame.flip,
-                smooth: frame.smooth,
-            }),
+            Look::Sprite(sprite) => DrawnLook::Sprite(frame(sprite)),
+            Look::Tiles(tile, cells) => {
+                let chunk = |(corner, tiles): (Cell, &[u16])| TileChunk {
+                    corner: [corner.x, corner.y],
+                    tiles: tiles.to_vec(),
+                };
+                DrawnLook::Tiles(frame(tile), cells.chunks().map(chunk).collect())
+            }
             Look::Text(text, align) => {
                 let anchor = match align {
                     Align::Left => -1.0,
@@ -113,6 +114,17 @@ pub fn picture(picture: &Picture) -> Scenery {
         background: picture.background.0,
         items: items.collect(),
         marks: picture.marks.iter().map(mark).collect(),
+    }
+}
+
+fn frame(frame: &Frame) -> FrameInfo {
+    FrameInfo {
+        picture: frame.picture.clone(),
+        columns: frame.columns,
+        rows: frame.rows,
+        number: frame.number,
+        flip: frame.flip,
+        smooth: frame.smooth,
     }
 }
 

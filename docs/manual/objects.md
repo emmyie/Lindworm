@@ -95,6 +95,24 @@ Shows the frames of a **Sprite** one after the other while the game runs.
 
 [Rules can change the animation](code.md#change-the-animation), for example when someone starts to walk.
 
+### Tiles
+
+A map: a grid that you paint with small pictures, for floors, walls and whole levels. [Paint a map](editor.md#maps) shows how.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Picture | nothing | A PNG file in the folder `pictures`. Each of its frames is a tile. |
+| Size | 1, 1 | Width and height of one tile |
+| Color | ffffff | The picture is multiplied with this color, so white leaves it as it is |
+| Order | 0 | Like that of a shape. A floor needs a lower number than what stands on it. |
+| Friction | 0.5 | How well solid tiles grip what touches them. At 0, everything slides off. |
+| Cells | | Which tile is where. You paint this. |
+
+- The lower left corner of the first cell is at the place of the object.
+- Which tiles are solid belongs to the picture, so that it is the same in all maps. A map needs no **Collider**. With one that has **Solid** off, nothing stops at its tiles.
+- One object is one layer. For something that hangs over the player, add a second map with a higher **Order**.
+- [Rules can read and change maps](code.md#maps) while the game runs.
+
 ### Text
 
 Writes text with the pixel font of the engine.

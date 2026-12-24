@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 
-use lindworm_world::{Button, Key, Sheet};
+use lindworm_world::{Button, Key, Sheet, TileForm};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{Home, edits, look, overview, play};
+use crate::layout::Layout;
 use crate::project::{Folder, manual};
 
 /// What an AI should know before it uses the tools.
@@ -27,6 +28,9 @@ write one.\n\
 - Pictures are PNG files in the folder pictures. Put them there as files, and use `edit_scene` to \
 cut them into frames and to name their animations. Every picture has its own size and frames, so \
 look at the file first.\n\
+- Make floors, walls and levels as maps, and not of many objects: one object with the component \
+tiles, whose cells the change `paint` of `edit_scene` fills. Which tiles are solid, and which make up a \
+kind such as wall, belongs to the picture.\n\
 - Sounds are WAV or OGG files in the folder sounds. Rules play them with \
 world.sounds.play(\"jump.wav\"), and the component `sound` plays one for an object.\n\
 - x goes right and y goes up. Angles are in degrees, counterclockwise.",
@@ -65,8 +69,95 @@ fn tool(name: &str, title: &str, about: &str, fields: Value, needed: &[&str]) ->
     })
 }
 
+fn texts(about: &str) -> Value {
+    json!({ "type": "array", "items": { "type": "string" }, "description": about })
+}
+
+/// What a change to the scenes can have.
+fn changes(values: &Value) -> Value {
+    let mut changes = json!({
+        "op": {
+            "enum": ["add", "set", "remove", "paint", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action"],
+            "description": "add: a new object with `name`, or with `from` a copy of that \
+        scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
+        new_scene: makes the empty `scene`; only one with a single object at the top can be placed. \
+        rename_scene: gives `scene` the new `name`. remove_scene: deletes `scene`. set: changes \
+        `object`, and adds components that it does not have yet. remove: removes `object` with everything \
+        inside of it, or only its `components`. picture: says how `picture` is cut into frames, and which \
+        of them are its `animations`. If the frames are tiles, it also says which ones are `solid` and which \
+        ones make up `kinds`. All objects with the picture share this. paint: fills cells of the map of \
+        `object`, which needs the component tiles with a picture. Give `at` and `size` with a `tile`, or \
+        `cells` with a `legend`. Look at the object with `project` to see the map in the same signs. action: adds `action`, or \
+        changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
+        world.keys.direction_of(\"move\"). remove_action: removes `action`."
+        },
+        "object": { "type": "string", "description": "Name or id. For set, remove and paint." },
+        "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
+        "scene": { "type": "string", "description": "Only for new_scene, rename_scene and remove_scene." },
+        "name": { "type": "string", "description": "The name of a new object, or a new name." },
+        "parent": {
+            "type": ["string", "null"],
+            "description": "Name or id of the object it is inside of, or null for none."
+        },
+        "components": {
+            "anyOf": [values, texts("Only for remove: the names of components.")]
+        },
+        "picture": { "type": "string", "description": "Only for picture: the name of the file, such as player.png." },
+        "action": { "type": "string", "description": "Only for action and remove_action: its name, such as jump." },
+        "kind": { "enum": ["button", "direction"], "description": "Only for action. A new one that leaves it out is a button." },
+        "keys": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
+        },
+        "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
+        "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
+        "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
+        "animations": {
+            "type": "object",
+            "description": "Only for picture: animations by name. null removes one.",
+            "additionalProperties": {
+                "type": ["object", "null"],
+                "properties": {
+                    "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "The first and the last frame. They are counted from 0, from left to right and then from top to bottom. A new animation that leaves it out has all frames." },
+                    "speed": { "type": "number", "minimum": 0, "description": "Frames per second. If it is left out, a new animation has 8, and another keeps its speed." },
+                    "repeat": { "type": "boolean", "description": "Whether it starts over at the end. If it is left out, a new animation does, and another stays as it is." }
+                },
+                "additionalProperties": false
+            }
+        }
+    });
+    let more = json!({
+        "solid": {
+            "type": "object",
+            "description": format!("Only for picture: which tiles things cannot go through, by the solid part of the tile, such as {{\"full\": \"0-3 7\"}}. `none` takes it away. The names say where the solid part is. Two directions are a slope, and low and high are the halves of a gentle slope that is two tiles long: {}.", TileForm::all().map(TileForm::name).collect::<Vec<_>>().join(", ")),
+            "additionalProperties": { "type": "string" }
+        },
+        "kinds": {
+            "type": "object",
+            "description": "Only for picture: tiles that belong together by the name of their kind, such as wall. Whoever paints with the kind gets the right edges and corners. null removes one.",
+            "additionalProperties": {
+                "type": ["object", "null"],
+                "properties": {
+                    "layouts": { "type": "object", "description": format!("Blocks of tiles in the picture, with the number of their upper left tile, such as {{\"3x3\": 0}}. {}.", Layout::ALL.map(|layout| format!("{}: {}", layout.name(), layout.about())).join(". ")), "additionalProperties": { "type": "integer", "minimum": 0 } },
+                    "tiles": { "type": "object", "description": "Single tiles by number, with the three rows of cells around them. # is where the kind goes on, and the middle is the tile itself, so \"... ### ###\" is the upper side of a wall. null takes one out of the kind.", "additionalProperties": { "type": ["string", "null"] } }
+                },
+                "additionalProperties": false
+            }
+        },
+        "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2, "description": "Only for paint: the lower left cell, as [x, y]. The lower left corner of the cell [0, 0] is at the place of the object." },
+        "size": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "Only for paint: how many cells to the right and up. Smaller `cells` repeat in it, beginning at the upper left. Without it, as many as there are `cells`, or a single one." },
+        "tile": { "type": ["integer", "string", "null"], "description": "Only for paint: the name of a kind, the number of a tile, text such as 7ft1 for the tile 7 mirrored and then turned by one quarter, or null for empty cells." },
+        "cells": texts("Only for paint: rows from top to bottom, with one sign for each cell, such as [\"####\", \"#..#\"]."),
+        "legend": { "type": "object", "description": "Only for paint: what each sign in `cells` stands for, as in `tile`. A space leaves the cell as it is.", "additionalProperties": { "type": ["integer", "string", "null"] } }
+    });
+    for (name, field) in more.as_object().into_iter().flatten() {
+        changes[name] = field.clone();
+    }
+    changes
+}
+
 pub fn list() -> Value {
-    let texts = |about: &str| json!({ "type": "array", "items": { "type": "string" }, "description": about });
     let run = json!({
         "type": "string",
         "description": "The name of a saved run, such as you-3 or ai-1. Without it, the newest one."
@@ -108,55 +199,7 @@ scenes, the animations of pictures, and the actions of the player. The changes a
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": {
-                            "op": {
-                                "enum": ["add", "set", "remove", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action"],
-                                "description": "add: a new object with `name`, or with `from` a copy of that \
-            scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
-            new_scene: makes the empty `scene`; only one with a single object at the top can be placed. \
-            rename_scene: gives `scene` the new `name`. remove_scene: deletes `scene`. set: changes \
-            `object`, and adds components that it does not have yet. remove: removes `object` with everything \
-            inside of it, or only its `components`. picture: says how `picture` is cut into frames, and which \
-            of them are its `animations`. All objects with the picture share this. action: adds `action`, or \
-            changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
-            world.keys.direction_of(\"move\"). remove_action: removes `action`."
-                            },
-                            "object": { "type": "string", "description": "Name or id. For set and remove." },
-                            "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
-                            "scene": { "type": "string", "description": "Only for new_scene, rename_scene and remove_scene." },
-                            "name": { "type": "string", "description": "The name of a new object, or a new name." },
-                            "parent": {
-                                "type": ["string", "null"],
-                                "description": "Name or id of the object it is inside of, or null for none."
-                            },
-                            "components": {
-                                "anyOf": [values, texts("Only for remove: the names of components.")]
-                            },
-                            "picture": { "type": "string", "description": "Only for picture: the name of the file, such as player.png." },
-                            "action": { "type": "string", "description": "Only for action and remove_action: its name, such as jump." },
-                            "kind": { "enum": ["button", "direction"], "description": "Only for action. A new one that leaves it out is a button." },
-                            "keys": {
-                                "type": "array",
-                                "items": { "type": "string" },
-                                "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
-                            },
-                            "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
-                            "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
-                            "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
-                            "animations": {
-                                "type": "object",
-                                "description": "Only for picture: animations by name. null removes one.",
-                                "additionalProperties": {
-                                    "type": ["object", "null"],
-                                    "properties": {
-                                        "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "The first and the last frame. They are counted from 0, from left to right and then from top to bottom. A new animation that leaves it out has all frames." },
-                                        "speed": { "type": "number", "minimum": 0, "description": "Frames per second. If it is left out, a new animation has 8, and another keeps its speed." },
-                                        "repeat": { "type": "boolean", "description": "Whether it starts over at the end. If it is left out, a new animation does, and another stays as it is." }
-                                    },
-                                    "additionalProperties": false
-                                }
-                            }
-                        },
+                        "properties": changes(&values),
                         "required": ["op"]
                     }
                 }

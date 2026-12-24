@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use lindworm_document::{Change, Damaged, Document, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
 use lindworm_world::{
-    Action, ActionKind, Actions, Binding, Clip, Fx, MAIN, Part, Scene, SceneObject, Sheet,
+    Action, ActionKind, Actions, Binding, Cells, Clip, Fx, MAIN, Part, Scene, SceneObject, Sheet,
     is_action_name, is_clip_name,
 };
 use serde::{Deserialize, Deserializer};
@@ -13,6 +13,7 @@ use super::game::Game;
 use super::overview::{
     components_of, find_component, find_in_scene, no_such_object, no_such_scene, shown_fields,
 };
+use super::tiles::{self, KindEdit, Painting};
 use super::tools::read;
 use crate::assets::Asset;
 use crate::filing::{checked_name, renaming_scenes};
@@ -67,15 +68,8 @@ enum Edit {
     RemoveScene {
         scene: String,
     },
-    Picture {
-        picture: String,
-        columns: Option<i32>,
-        rows: Option<i32>,
-        smooth: Option<bool>,
-        /// `None` removes the animation.
-        #[serde(default)]
-        animations: BTreeMap<String, Option<ClipEdit>>,
-    },
+    Picture(PictureEdit),
+    Paint(Painting),
     Action {
         action: String,
         kind: Option<KindName>,
@@ -94,6 +88,24 @@ enum KindName {
     Direction,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PictureEdit {
+    picture: String,
+    columns: Option<i32>,
+    rows: Option<i32>,
+    smooth: Option<bool>,
+    /// `None` removes the animation.
+    #[serde(default)]
+    animations: BTreeMap<String, Option<ClipEdit>>,
+    /// The tiles of each form.
+    #[serde(default)]
+    solid: BTreeMap<String, String>,
+    /// `None` removes the kind.
+    #[serde(default)]
+    kinds: BTreeMap<String, Option<KindEdit>>,
+}
+
 /// What changes about an animation of a picture.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,8 +117,10 @@ struct ClipEdit {
 }
 
 /// Tells `null` from a field that is missing.
-fn given<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D::Error> {
-    Option::deserialize(from).map(Some)
+pub fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
 }
 
 pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
@@ -127,11 +141,11 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
                 rename_scene(&mut document, file.damaged(), &game.components, scene, name)
             }
             Edit::RemoveScene { scene } => remove_scene(&mut document, scene),
-            Edit::Picture { ref picture, .. } => match file.damaged().sheets.get(picture) {
+            Edit::Picture(ref picture) => match file.damaged().sheets.get(&picture.picture) {
                 // Saving would replace a file that somebody may want to repair.
                 Some(problem) => Err(format!(
                     "the file animations/{} is damaged ({problem}). Repair or delete it first",
-                    sheet_file(picture)
+                    sheet_file(&picture.picture)
                 )),
                 None => apply(folder, &mut document, &game.components, edit),
             },
@@ -281,6 +295,42 @@ fn remove_scene(document: &mut Document, name: String) -> Result<String, String>
     Ok(done)
 }
 
+fn change_picture(
+    folder: &Folder,
+    document: &mut Document,
+    edit: PictureEdit,
+) -> Result<String, String> {
+    let picture = edit.picture;
+    // Another way to write the same name would lead to a second file for it.
+    if !folder.files().iter().any(|file| Asset::Picture.name_of(file) == Some(&picture)) {
+        return Err(format!("there is no picture `{picture}` in the folder pictures"));
+    }
+    let old = document.all().sheet(&picture).cloned();
+    let mut sheet = old.unwrap_or_else(|| Sheet::new(&picture));
+    let frames_before = sheet.count();
+    sheet.columns = edit.columns.unwrap_or(sheet.columns);
+    sheet.rows = edit.rows.unwrap_or(sheet.rows);
+    sheet.smooth = edit.smooth.unwrap_or(sheet.smooth);
+    if [sheet.columns, sheet.rows].iter().any(|side| !(1..=Sheet::MOST).contains(side)) {
+        return Err(format!("columns and rows go from 1 to {}", Sheet::MOST));
+    }
+    for (name, edit) in edit.animations {
+        change_clip(&mut sheet, &name, edit)?;
+    }
+    if sheet.count() < frames_before {
+        frames_are_there(&sheet)?;
+    }
+    tiles::change_solid(&mut sheet, &edit.solid)?;
+    for (name, edit) in edit.kinds {
+        tiles::change_kind(&mut sheet, &name, edit)?;
+    }
+    document.apply("Picture", [Change::SetSheet { picture, sheet: Some(sheet.clone()) }]);
+    let names: Vec<&str> = sheet.clips.iter().map(|clip| clip.name.as_str()).collect();
+    let has = if names.is_empty() { "no animations".to_owned() } else { names.join(", ") };
+    let tiles = tiles::about_tiles(&sheet);
+    Ok(format!("Changed {}: {} frames, {has}{tiles}", sheet.picture, sheet.count()))
+}
+
 /// Returns what was done.
 fn apply(
     folder: &Folder,
@@ -289,30 +339,10 @@ fn apply(
     edit: Edit,
 ) -> Result<String, String> {
     match edit {
-        Edit::Picture { picture, columns, rows, smooth, animations } => {
-            // Another way to write the same name would lead to a second file for it.
-            if !folder.files().iter().any(|file| Asset::Picture.name_of(file) == Some(&picture)) {
-                return Err(format!("there is no picture `{picture}` in the folder pictures"));
-            }
-            let old = document.all().sheet(&picture).cloned();
-            let mut sheet = old.unwrap_or_else(|| Sheet::new(&picture));
-            let frames_before = sheet.count();
-            sheet.columns = columns.unwrap_or(sheet.columns);
-            sheet.rows = rows.unwrap_or(sheet.rows);
-            sheet.smooth = smooth.unwrap_or(sheet.smooth);
-            if [sheet.columns, sheet.rows].iter().any(|side| !(1..=Sheet::MOST).contains(side)) {
-                return Err(format!("columns and rows go from 1 to {}", Sheet::MOST));
-            }
-            for (name, edit) in animations {
-                change_clip(&mut sheet, &name, edit)?;
-            }
-            if sheet.count() < frames_before {
-                frames_are_there(&sheet)?;
-            }
-            document.apply("Picture", [Change::SetSheet { picture, sheet: Some(sheet.clone()) }]);
-            let names: Vec<&str> = sheet.clips.iter().map(|clip| clip.name.as_str()).collect();
-            let has = if names.is_empty() { "no animations".to_owned() } else { names.join(", ") };
-            Ok(format!("Changed {}: {} frames, {has}", sheet.picture, sheet.count()))
+        Edit::Picture(edit) => change_picture(folder, document, edit),
+        Edit::Paint(edit) => {
+            let id = find(document.scene(), &edit.object)?;
+            tiles::paint_map(document, id, &edit)
         }
         // They are about whole scenes, and done before.
         Edit::Action { action, kind, keys } => set_action(document, action, kind, &keys),
@@ -508,6 +538,10 @@ fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<Stri
         Value::String(text) if *kind == FieldKind::Object && !text.is_empty() => {
             format!("{:08x}", find(scene, text)?)
         }
+        Value::String(text) if *kind == FieldKind::Tiles => {
+            let cells = Cells::parse(text).ok_or("this is no map. Use the change `paint`")?;
+            cells.write()
+        }
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
         Value::Bool(switch) => switch.to_string(),
@@ -524,8 +558,8 @@ fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<Stri
         return Err(format!("`{text}` is not one of {}", names.join(", ")));
     }
     Ok(Some(match kind {
-        // Its spaces matter.
-        FieldKind::Text => text,
+        // Its spaces and lines matter.
+        FieldKind::Text | FieldKind::Tiles => text,
         // It may be written as `1, 2`. A comma in a name is part of the name.
         FieldKind::Vector => text.trim().replace(", ", " "),
         _ => text.trim().to_owned(),

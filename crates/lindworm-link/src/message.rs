@@ -284,9 +284,22 @@ pub enum DrawnLook {
         border_color: [u8; 4],
     },
     Sprite(FrameInfo),
+    /// The center is where the cells begin, and `half` is half of a tile. The number of
+    /// the frame means nothing.
+    Tiles(FrameInfo, Vec<TileChunk>),
     /// The place of the item is at the left end (-1), in the middle (0) or at the right
     /// end (1) of the text.
     Text(String, f32),
+}
+
+/// A square part of a map.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct TileChunk {
+    /// Its lower left cell.
+    pub corner: [i32; 2],
+    /// [`lindworm_world::Tile::to_bits`] for each cell, row by row from the bottom. A
+    /// row has [`lindworm_world::Cells::CHUNK_SIDE`] of them.
+    pub tiles: Vec<u16>,
 }
 
 /// One frame of a picture. See [`lindworm_world::Frame`].
@@ -359,6 +372,7 @@ pub enum FieldKind {
     Sound,
     Frames,
     Scene,
+    Tiles,
     Object,
     Choice(Vec<String>),
     Hidden,

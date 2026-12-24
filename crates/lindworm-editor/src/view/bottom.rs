@@ -315,6 +315,10 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
                 "Shift keeps a move straight. Alt moves a copy. Ctrl turns snapping off."
             }
             Tool::Text => "Click where the text goes.",
+            Tool::Paint => {
+                "The right button erases. Shift paints a rectangle, and Alt takes tiles from the \
+                 map. Esc ends painting."
+            }
             Tool::Box | Tool::Round => "Drag to draw. Shift keeps the sides equal.",
         },
     };

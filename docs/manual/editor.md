@@ -92,6 +92,53 @@ All objects with the picture share this. Choose one of the names in their **Anim
 
 You can rename pictures and animations at any time. All scenes and your code follow.
 
+## Maps
+
+A map is a grid that you paint with tiles. One large map is easier to make, and faster, than hundreds of small objects.
+
+**Start one.**
+
+1. Add a picture with all your tiles, and set its **Columns** and **Rows** so that every tile is a frame of its own.
+2. Press **Add map of tiles** in the menu **Object**, and choose the picture in its component **Tiles**.
+3. Press **P** and paint.
+
+**Paint.** Choose in the inspector what you paint with: a [kind of tiles](#kinds-of-tiles), or tiles from the picture. Drag over several of them to paint them all at once. In a larger area, they repeat.
+
+| Mouse | What it does |
+|---|---|
+| Left button | Paints |
+| Right button | Erases |
+| Shift and drag | Fills a rectangle, or empties it with the right button |
+| Alt and drag | Takes tiles from the map, to paint a copy of them somewhere else |
+
+The buttons above the tiles are the brush, the rectangle, a bucket that fills everything of the same kind, and the eraser. **X** mirrors the tiles in the brush, and **R** turns them. Each stroke is one step for **Undo**. **Esc** ends painting.
+
+**Move it.** Click the map to select it, and then drag it. A map that is not selected stays where it is, so that you can drag over it to select what stands on it. To keep the mouse away from it entirely, use **Lock against the mouse**.
+
+### Solid tiles
+
+Click the picture in **Files**, and then **Solid**. Choose a form, and drag over the tiles that have it: whole tiles, halves, and slopes, also gentle ones that are two tiles long. A second click takes it away again. This counts for every map with the picture.
+
+**Outlines of colliders** (**C**) draws a green line around everything that is solid.
+
+### Kinds of tiles
+
+A kind is made of all tiles of a wall, or of a lake. When you paint with it, every tile finds its edges and corners by itself, and so do the tiles next to it.
+
+Click the picture in **Files**, and then **Kinds**. **Add** makes a kind. Then tell it which tile goes where:
+
+- **With a layout**, if your tiles are drawn as a block. Choose it, and click the upper left tile of the block in the picture.
+
+| Layout | Tiles in the picture |
+|---|---|
+| **3x3** | The corners, the sides and the middle of a block |
+| **4x4** | The same, with a last column for upright walls that are one tile thick, a last row for flat ones, and a single tile in the corner |
+| **inside** | 2x2 tiles with the corners that go inward |
+
+- **By hand.** Click the middle of a tile to add it, and then its edges and corners where the kind goes on. They are blue. The right end of a wall, for example, only goes on to the left.
+
+If no tile fits exactly, the closest one is used, so a few are enough to begin with. If several fit, they are mixed, which makes a long wall less even. Rules also know the kinds [by their names](code.md#maps).
+
 ## Sounds
 
 **Add pictures or sounds** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
@@ -169,6 +216,7 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Add circle** | | |
 | **Add text** | | |
 | **Add camera** | | |
+| **Add map of tiles** | | See [Maps](#maps) |
 | **Rename** | F2 | |
 | **Hide in the editor** | Ctrl Shift H | The game still shows it |
 | **Lock against the mouse** | Ctrl L | It can no longer be clicked in the scene, for example a background |
@@ -246,3 +294,7 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Draw a box** | B | Shift makes a square |
 | **Draw a circle** | O | Shift makes it even |
 | **Write text** | T | |
+| **Paint tiles** | P | Paints the selected [map](#maps), or the first one of the scene |
+| **Erase tiles** | E | While you paint |
+| **Mirror the tiles in the brush** | X | While you paint |
+| **Turn the tiles in the brush** | R | While you paint |

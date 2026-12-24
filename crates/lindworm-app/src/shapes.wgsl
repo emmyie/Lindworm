@@ -19,6 +19,8 @@ const BOX = 0u;
 const LETTER = 1u;
 const PIXEL_PICTURE = 2u;
 const SMOOTH_PICTURE = 3u;
+const PIXEL_TILE = 4u;
+const SMOOTH_TILE = 5u;
 
 struct Corner {
     @builtin(position) position: vec4f,
@@ -49,8 +51,11 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     let side = vec2f(select(-1.0, 1.0, right), select(-1.0, 1.0, bottom));
 
     let blur = shape.turn_border_blur.w;
-    // Room for the soft edge. Letters have theirs in the texture.
-    let margin = select(1.0 + blur, 0.0, shape.source == LETTER);
+    // Room for the soft edge. Letters have theirs in the texture. Tiles have none, and
+    // overlap a little, because rounding could leave gaps between them.
+    let is_tile = shape.source == PIXEL_TILE || shape.source == SMOOTH_TILE;
+    let hard_margin = select(0.0, 0.005, is_tile);
+    let margin = select(1.0 + blur, hard_margin, is_tile || shape.source == LETTER);
     let local = side * (abs(shape.center_half.zw) + margin);
     let turn = shape.turn_border_blur.xy;
     let offset = vec2f(local.x * turn.x - local.y * turn.y, local.x * turn.y + local.y * turn.x);
@@ -116,7 +121,7 @@ fn picture_color(corner: Corner) -> vec4f {
     }
     let first = floor(place);
     var part = place - first;
-    if corner.source == PIXEL_PICTURE {
+    if corner.source == PIXEL_PICTURE || corner.source == PIXEL_TILE {
         // Blends over just one pixel of the screen, so that all squares look equally
         // large, and move without jumping.
         part = clamp((part - 0.5) / width + 0.5, vec2f(0.0), vec2f(1.0));
@@ -157,7 +162,8 @@ fn fragment(corner: Corner) -> @location(0) vec4f {
     } else if corner.source != BOX {
         let found = picture_color(corner);
         let past = abs(corner.local) - abs(corner.half);
-        let edge = clamp(0.5 - max(past.x, past.y), 0.0, 1.0);
+        let is_tile = corner.source == PIXEL_TILE || corner.source == SMOOTH_TILE;
+        let edge = select(clamp(0.5 - max(past.x, past.y), 0.0, 1.0), 1.0, is_tile);
         color = vec4f(color.rgb * found.rgb / max(found.a, 0.0001), color.a * found.a * edge);
     } else {
         let distance = distance_to_edge(corner.local, corner.half, corner.corners);

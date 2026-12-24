@@ -23,7 +23,8 @@ pub const MAIN: &str = "main";
 /// values that are its own.
 ///
 /// Fields are kept as text. A scene can therefore be read, changed and saved
-/// even if the game's components are missing or have changed.
+/// even if the game's components are missing or have changed. The tiles of a map have
+/// a line for each row, further to the right than the name of their field.
 ///
 /// ```
 /// use lindworm_world::Scene;
@@ -293,7 +294,18 @@ impl Scene {
                     }
                     part.fields.push((word.to_owned(), unescape(rest)));
                 }
-                _ => return Err(error("expected zero, two or four spaces at the start")),
+                (ROW, _) => {
+                    let part = object.parts.last_mut();
+                    let field = part.and_then(|part| part.fields.last_mut());
+                    let has_rows = |(_, value): &&mut (String, String)| {
+                        value.is_empty() || value.starts_with('\n')
+                    };
+                    let field = field.filter(has_rows);
+                    let (_, value) = field.ok_or_else(|| error("expected a field with rows"))?;
+                    value.push('\n');
+                    value.push_str(&unescape(content));
+                }
+                _ => return Err(error("expected zero, two, four or six spaces at the start")),
             }
         }
         Ok(all)
@@ -355,6 +367,17 @@ pub(crate) fn top_of(objects: &[SceneObject]) -> Option<&SceneObject> {
     outermost.next().filter(|_| outermost.next().is_none())
 }
 
+/// What is in front of a row of a field.
+const ROW: &str = "      ";
+
+/// The lines of a value that is written in rows: one that begins with a new line, if
+/// all of it can be read again.
+fn rows(value: &str) -> Option<core::str::Split<'_, char>> {
+    let rows = value.strip_prefix('\n')?.split('\n');
+    let is_readable = |row: &str| !row.is_empty() && row.trim() == row;
+    rows.clone().all(is_readable).then_some(rows)
+}
+
 fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
     let SceneObject { id, name, from, parent, parts } = object;
     writeln!(text, "\nobject {id:08x} {}", escape(name))?;
@@ -367,7 +390,15 @@ fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
     for Part { component, fields } in parts {
         writeln!(text, "  {component}")?;
         for (field, value) in fields {
-            writeln!(text, "    {field} {}", escape(value))?;
+            match rows(value) {
+                None => writeln!(text, "    {field} {}", escape(value))?,
+                Some(rows) => {
+                    writeln!(text, "    {field}")?;
+                    for row in rows {
+                        writeln!(text, "{ROW}{}", escape(row))?;
+                    }
+                }
+            }
         }
     }
     Ok(())

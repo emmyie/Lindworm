@@ -1,8 +1,8 @@
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, DrawnLook, Mark, MarkForm, Scenery};
-use lindworm_world::Pad;
+use lindworm_link::{Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, TileChunk};
+use lindworm_world::{Cells, Pad, Tile};
 
-use crate::Pictures;
+use crate::{Pictures, TileLook};
 
 /// Width by height of most screens.
 pub const NORMAL_RATIO: f32 = 16.0 / 9.0;
@@ -65,9 +65,51 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, pictures: &Pictures) {
                 canvas.shapes.push(shape);
             }
             DrawnLook::Sprite(frame) => canvas.shapes.push(pictures.shape(item, frame)),
+            DrawnLook::Tiles(frame, chunks) => tiles(canvas, item, (frame, chunks), pictures),
             DrawnLook::Text(words, anchor) => text(canvas, item, words, *anchor),
         }
     }
+}
+
+/// Every tile of a map that can be seen.
+fn tiles(
+    canvas: &mut Canvas,
+    item: &Drawn,
+    (frame, chunks): (&FrameInfo, &[TileChunk]),
+    pictures: &Pictures,
+) {
+    let side = Cells::CHUNK_SIDE;
+    let (sine, cosine) = item.angle.sin_cos();
+    // From tiles, counted from the corner of the map, to the world.
+    let place = |[x, y]: [f32; 2]| {
+        let [x, y] = [x * 2.0 * item.half[0], y * 2.0 * item.half[1]];
+        [item.center[0] + x * cosine - y * sine, item.center[1] + x * sine + y * cosine]
+    };
+    let radius = |tiles: f32| (item.half[0].hypot(item.half[1])) * tiles;
+    let is_seen = |center: [f32; 2], radius: f32| {
+        (0..2).all(|axis| {
+            (center[axis] - canvas.camera[axis]).abs() <= canvas.view_half[axis] + radius
+        })
+    };
+    let Drawn { center, half, angle, color, .. } = *item;
+    let look = TileLook { center, half, angle, color: Color(color) };
+    let mut shapes = Vec::new();
+    for chunk in chunks {
+        let [left, bottom] = chunk.corner;
+        let middle = [left, bottom].map(|corner| (corner + side / 2) as f32);
+        if !is_seen(place(middle), radius(side as f32)) {
+            continue;
+        }
+        for (bits, at) in chunk.tiles.iter().zip(0..) {
+            let Some(tile) = Tile::from_bits(*bits) else { continue };
+            let center =
+                place([left + at % side, bottom + at / side].map(|cell| cell as f32 + 0.5));
+            if is_seen(center, radius(1.0)) {
+                shapes.push(pictures.tile(TileLook { center, ..look }, frame, tile));
+            }
+        }
+    }
+    canvas.shapes.extend(shapes);
 }
 
 /// Lines as thin as those of the editor, however much of the world can be seen.

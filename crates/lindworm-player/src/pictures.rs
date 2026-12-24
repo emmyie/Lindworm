@@ -3,6 +3,7 @@ use std::io::Cursor;
 
 use lindworm_draw::{Atlas, Color, Shape, Spot};
 use lindworm_link::{Drawn, FrameInfo};
+use lindworm_world::Tile;
 
 /// Red, green, blue and opacity.
 const DEPTH: u32 = 4;
@@ -20,6 +21,17 @@ pub struct Pictures {
     loaded: BTreeMap<String, Loaded>,
     /// Whether another arrangement can show more than this one.
     must_arrange: bool,
+}
+
+/// Where and how a tile is shown.
+#[derive(Clone, Copy, Debug)]
+pub struct TileLook {
+    pub center: [f32; 2],
+    /// Half the width and height of its cell.
+    pub half: [f32; 2],
+    /// In radians, counterclockwise.
+    pub angle: f32,
+    pub color: Color,
 }
 
 struct Loaded {
@@ -114,8 +126,29 @@ impl Pictures {
 
     /// Where a frame is in the atlas. Nothing if there is nothing to show.
     pub fn spot(&self, frame: &FrameInfo) -> Option<Spot> {
+        self.spot_of(frame, frame.number)
+    }
+
+    /// The same for another frame of the picture.
+    fn spot_of(&self, frame: &FrameInfo, number: i32) -> Option<Spot> {
         let spot = self.loaded.get(&frame.picture)?.spot?;
-        part(spot, frame)
+        part(spot, frame, number)
+    }
+
+    /// The shape that shows a tile of a map, with its middle at `center` in the world.
+    pub fn tile(&self, item: TileLook, frame: &FrameInfo, tile: Tile) -> Shape {
+        let TileLook { center, half, angle, color } = item;
+        let angle = angle + f32::from(tile.turns) * std::f32::consts::FRAC_PI_2;
+        // A tile that lies on its side has its own width along the height of the cell.
+        let half = if tile.turns % 2 == 1 { [half[1], half[0]] } else { half };
+        let Some(spot) = self.spot_of(frame, tile.number) else {
+            let width = half[0].min(half[1]) * 0.15;
+            return Shape::rect(center, half, MISSING.opacity(0.25))
+                .bordered(width, MISSING)
+                .turned(angle);
+        };
+        let half = [if tile.flip { -half[0] } else { half[0] }, half[1]];
+        Shape::tile(center, half, spot, frame.smooth, color).turned(angle)
     }
 
     /// The shape that shows a sprite.
@@ -133,7 +166,7 @@ impl Pictures {
 }
 
 /// Where one frame is. Nothing if the picture has fewer pixels than frames.
-fn part(spot: Spot, frame: &FrameInfo) -> Option<Spot> {
+fn part(spot: Spot, frame: &FrameInfo, number: i32) -> Option<Spot> {
     let count = |value: i32| u32::try_from(value).unwrap_or(1).max(1);
     let (columns, rows) = (count(frame.columns), count(frame.rows));
     let (width, height) = (spot.width / columns, spot.height / rows);
@@ -142,7 +175,7 @@ fn part(spot: Spot, frame: &FrameInfo) -> Option<Spot> {
     }
     // A number that is too high starts over, so that there is always something.
     // There are no more frames than pixels, which an `i32` can count.
-    let number = frame.number.rem_euclid((columns * rows) as i32) as u32;
+    let number = number.rem_euclid((columns * rows) as i32) as u32;
     Some(Spot {
         left: spot.left + number % columns * width,
         top: spot.top + number / columns * height,
@@ -213,14 +246,14 @@ mod tests {
     #[test]
     fn frames_are_counted_like_words_on_a_page() {
         let spot = Spot { left: 100, top: 50, width: 64, height: 32 };
-        let place = |number| part(spot, &frame(4, 2, number)).map(|spot| (spot.left, spot.top));
+        let place = |number| part(spot, &frame(4, 2, 0), number).map(|spot| (spot.left, spot.top));
         assert_eq!(place(0), Some((100, 50)));
         assert_eq!(place(3), Some((148, 50)));
         assert_eq!(place(4), Some((100, 66)));
         assert_eq!(place(8), place(0), "it starts over");
         assert_eq!(place(-1), place(7));
-        assert_eq!(part(spot, &frame(65, 1, 0)), None, "a frame has at least one pixel");
-        assert_eq!(part(spot, &frame(0, -3, 0)), Some(spot), "nonsense shows the whole picture");
+        assert_eq!(part(spot, &frame(65, 1, 0), 0), None, "a frame has at least one pixel");
+        assert_eq!(part(spot, &frame(0, -3, 0), 0), Some(spot), "nonsense shows the whole picture");
     }
 
     #[test]

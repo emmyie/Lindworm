@@ -1,3 +1,4 @@
+mod block;
 mod fine;
 mod list;
 mod solid;
@@ -7,7 +8,11 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx, hash_fields};
 
-use crate::{Body, Collider, Form, Hinge, Objects, Place, Project};
+use crate::sprite::sheet_of;
+use crate::{
+    Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, Tile, Tiles, edges,
+};
+use block::Block;
 use fine::{Fine, Fine2};
 use list::List;
 use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
@@ -26,6 +31,8 @@ pub struct Moving<'a> {
     pub body: &'a mut Table<Body>,
     pub collider: &'a Table<Collider>,
     pub hinge: &'a Table<Hinge>,
+    pub tiles: &'a Table<Tiles>,
+    pub sheets: &'a [Sheet],
     pub touches: &'a mut Touches,
 }
 
@@ -39,10 +46,15 @@ pub struct Touch {
     pub away: Vec2,
     /// Whether they did not touch in the tick before.
     pub is_new: bool,
+    /// Where they touched, if one of them is a map with [`Tiles`]. What stands on many
+    /// tiles touches the map only once, with one of them here. It has a second touch if
+    /// it also leans on a wall of the same map.
+    pub cell: Option<Cell>,
 }
-hash_fields!(Touch { object, other, away, is_new });
+hash_fields!(Touch { object, other, away, is_new, cell });
 
-/// Which objects touched during the last [`physics`]. Both need a collider.
+/// Which objects touched during the last [`physics`]. Both need a collider, or solid
+/// tiles.
 #[derive(Clone, Default)]
 pub struct Touches {
     all: Vec<Touch>,
@@ -88,9 +100,9 @@ impl Touches {
     }
 
     pub fn between(&self, object: EntityId, other: EntityId) -> Option<&Touch> {
-        let place =
-            self.all.binary_search_by_key(&(object, other), |touch| (touch.object, touch.other));
-        place.ok().and_then(|place| self.all.get(place))
+        let pair = |touch: &Touch| (touch.object, touch.other);
+        let place = self.all.partition_point(|touch| pair(touch) < (object, other));
+        self.all.get(place).filter(|touch| pair(touch) == (object, other))
     }
 }
 
@@ -105,10 +117,19 @@ pub fn physics(world: &mut impl Project) {
 }
 
 fn advance(moving: Moving) {
-    let Moving { objects, place, body, collider, hinge, touches } = moving;
-    let mut group = Group::new(objects, place, body, collider, &touches.exact);
+    let Moving { objects, place, body, collider, hinge, tiles, sheets, touches } = moving;
+    let maps = tiles.iter().map(|(id, tiles)| Map {
+        object: id,
+        tiles,
+        sheet: sheet_of(sheets, &tiles.picture),
+        place: objects.place(place, id),
+    });
+    // Without solid tiles, a map only is something to look at.
+    let maps: Vec<Map> =
+        maps.filter(|map| map.sheet.is_some_and(|sheet| !sheet.forms.is_empty())).collect();
+    let mut group = Group::new(objects, place, body, collider, &maps, &touches.exact);
     let holds = group.hang(hinge, place, &touches.holds);
-    group.find_pairs(&holds);
+    group.find_pairs(&holds, &maps);
     let Group { objects, mut solver, bodies, .. } = group;
 
     touches.grips = solver.run(&touches.grips);
@@ -131,11 +152,62 @@ fn advance(moving: Moving) {
         let [object, other] = pair.parts.map(|part| solver.parts[part].object);
         let is_new = touches.between(object, other).is_none();
         let away = away.to_vec();
-        found.push(Touch { object, other, away, is_new });
-        found.push(Touch { object: other, other: object, away: -away, is_new });
+        let cell = solver.parts[pair.parts[1]].block.as_ref().map(|block| block.cell);
+        found.push(Touch { object, other, away, is_new, cell });
+        found.push(Touch { object: other, other: object, away: -away, is_new, cell });
     }
-    found.sort_by_key(|touch| (touch.object, touch.other));
+    found.sort_by_key(|touch| {
+        (touch.object, touch.other, touch.cell.map(|_| (touch.away.x, touch.away.y)))
+    });
+    // Several tiles that hold something in the same way are one touch.
+    found.dedup_by(|next, touch| {
+        let is_same =
+            (next.object, next.other, next.away) == (touch.object, touch.other, touch.away);
+        is_same && next.cell.is_some() && touch.cell.is_some()
+    });
     touches.all = found;
+}
+
+/// A map with solid tiles.
+struct Map<'a> {
+    object: EntityId,
+    tiles: &'a Tiles,
+    sheet: Option<&'a Sheet>,
+    place: Place,
+}
+
+impl Map<'_> {
+    /// Width and height of a tile in the world.
+    fn size(&self) -> Fine2 {
+        let side = |size: Fx, scale: Fx| (Fine::from(size) * Fine::from(scale)).abs();
+        let (size, scale) = (self.tiles.size, self.place.scale);
+        Fine2::new(side(size.x, scale.x), side(size.y, scale.y))
+    }
+
+    fn along(&self) -> Fine2 {
+        Fine2::from_turn(turn(self.place.angle))
+    }
+
+    /// The tiles that a box around `center` reaches, which goes this far to all sides.
+    fn cells_near(&self, center: Fine2, reach: Fine2) -> impl Iterator<Item = (Cell, Tile)> {
+        let (size, along) = (self.size(), self.along());
+        let middle = (center - self.place.position.into()).turned_back(along);
+        // An upright box around it, as the map sees it.
+        let (x, y) = (along.x.abs(), along.y.abs());
+        let reach = Fine2::new(reach.x * x + reach.y * y, reach.x * y + reach.y * x);
+        let cell = |at: Fine2| Cell::new(at.x.over(size.x).floor(), at.y.over(size.y).floor());
+        let has_size = size.x > Fine::ZERO && size.y > Fine::ZERO;
+        let tiles =
+            has_size.then(|| self.tiles.cells.within(cell(middle - reach), cell(middle + reach)));
+        tiles.into_iter().flatten()
+    }
+
+    /// Where the middle of a cell is, seen from the place of the map, but not turned.
+    fn middle(&self, cell: Cell) -> Fine2 {
+        let size = self.size();
+        let middle = |cell: i32| Fine::ratio(2 * i64::from(cell) + 1, 2);
+        Fine2::new(size.x * middle(cell.x), size.y * middle(cell.y))
+    }
 }
 
 /// The world, the way the solver sees it.
@@ -153,6 +225,7 @@ impl<'a> Group<'a> {
         place: &Table<Place>,
         body: &Table<Body>,
         collider: &Table<Collider>,
+        maps: &[Map],
         exact: &[Exact],
     ) -> Group<'a> {
         let mut movers = List::new();
@@ -190,6 +263,15 @@ impl<'a> Group<'a> {
         }
         for part in group.solver.parts.iter().filter(|part| part.is_solid) {
             spreads[part.mover].add(part);
+        }
+        for map in maps.iter().filter(|map| group.mover_of(map.object) != 0) {
+            for (cell, tile) in map.tiles.cells.iter() {
+                if map.sheet.is_some_and(|sheet| sheet.form(tile.number).is_some()) {
+                    // As if all of it were solid, which is close enough for turning.
+                    let part = group.tile(map, cell, None);
+                    spreads[part.mover].add(&part);
+                }
+            }
         }
         for (id, index) in &group.bodies {
             if !body[*id].upright {
@@ -233,7 +315,28 @@ impl<'a> Group<'a> {
             is_round,
             is_solid: collider.solid,
             grip: Fine::from(collider.friction).root(),
+            block: None,
         })
+    }
+
+    fn tile(&self, map: &Map, cell: Cell, block: Option<Block>) -> Part {
+        let mover = self.mover_of(map.object);
+        let around = &self.solver.movers[mover];
+        let half = map.size() * Fine::ratio(1, 2);
+        let center = Fine2::from(map.place.position) + map.middle(cell).turned(map.along());
+        let offset = around.inner(center);
+        Part {
+            object: map.object,
+            mover,
+            offset,
+            reach: offset.length() + half.length(),
+            turn: turn(map.place.angle).wrapping_sub(around.turn),
+            half,
+            is_round: false,
+            is_solid: true,
+            grip: Fine::from(map.tiles.friction).root(),
+            block,
+        }
     }
 
     /// Adds the hinges. The first tick with a hinge decides where it holds.
@@ -273,15 +376,12 @@ impl<'a> Group<'a> {
     }
 
     /// Collects everything that could touch during this tick.
-    fn find_pairs(&mut self, holds: &[Hold]) {
-        let Solver { movers, parts, pairs, .. } = &mut self.solver;
+    fn find_pairs(&mut self, holds: &[Hold], maps: &[Map]) {
+        let Solver { movers, parts, .. } = &self.solver;
         let mut boxes = Vec::new();
         for (index, part) in (0..).zip(parts.iter()) {
             let solid = part.solid(movers);
-            // As far as it can get in the small steps of this tick, and in one more,
-            // for what speeds up meanwhile. 1/10 is for what stands still at first.
-            let steps = Fine::ratio(i64::from(STEPS) + 1, 1);
-            let haste = movers[part.mover].haste(part.reach) * steps + Fine::ratio(1, 10);
+            let haste = haste_of(&movers[part.mover], part.reach);
             let reach = solid.reach() + Fine2::new(haste, haste);
             boxes.push((solid.center - reach, solid.center + reach, index, part));
         }
@@ -301,23 +401,68 @@ impl<'a> Group<'a> {
                 }
             }
         }
-        found.sort();
+        for (index, tile) in self.near_tiles(maps) {
+            let tile = self.solver.parts.push(tile);
+            found.push([index, tile]);
+        }
+        // The grips have to be in the order of their objects. Without maps, that is the
+        // same as the order of the parts.
+        let parts = &self.solver.parts;
+        found.sort_by_key(|pair| (pair.map(|part| parts[part].object), *pair));
         for parts_of_pair in found {
-            let [a, b] = parts_of_pair.map(|part| &parts[part]);
-            let hangs = |a: &Part, b: &Part| {
-                holds.iter().any(|hold| {
-                    let own = self.movers.get(hold.object);
-                    own == Some(&a.mover)
-                        && hold.to.is_some_and(|to| {
-                            to == b.object || b.mover != 0 && self.movers.get(to) == Some(&b.mover)
-                        })
-                })
-            };
+            let [a, b] = parts_of_pair.map(|part| &self.solver.parts[part]);
             let can_move = a.mover != 0 || b.mover != 0;
-            let is_solid = a.is_solid && b.is_solid && can_move && !hangs(a, b) && !hangs(b, a);
-            pairs.push(Pair { parts: parts_of_pair, is_solid, touch: None });
+            let is_solid = a.is_solid
+                && b.is_solid
+                && can_move
+                && !self.hangs(holds, a, b)
+                && !self.hangs(holds, b, a);
+            self.solver.pairs.push(Pair { parts: parts_of_pair, is_solid, touch: None });
         }
     }
+
+    /// The tiles that parts could touch, each with the index of the part. A tile that
+    /// is close to several parts is there for each of them. Maps do not touch each
+    /// other.
+    fn near_tiles(&self, maps: &[Map]) -> Vec<(u32, Part)> {
+        let Solver { movers, parts, .. } = &self.solver;
+        let mut near = Vec::new();
+        for map in maps {
+            let mover = self.mover_of(map.object);
+            for (index, part) in (0..).zip(parts.iter()).filter(|(_, part)| part.mover != mover) {
+                let solid = part.solid(movers);
+                let way = solid.center - movers[mover].position;
+                let haste = haste_of(&movers[part.mover], part.reach)
+                    + haste_of(&movers[mover], way.length() + part.half.length());
+                let reach = solid.reach() + Fine2::new(haste, haste);
+                for (cell, _) in map.cells_near(solid.center, reach) {
+                    let edges = edges(cell, |cell| map.tiles.corners(map.sheet, cell));
+                    if !edges.is_empty() {
+                        let block = Block::new(cell, &edges, map.size());
+                        near.push((index, self.tile(map, cell, Some(block))));
+                    }
+                }
+            }
+        }
+        near
+    }
+
+    /// Whether the first of two parts hangs on the second.
+    fn hangs(&self, holds: &[Hold], a: &Part, b: &Part) -> bool {
+        holds.iter().any(|hold| {
+            self.movers.get(hold.object) == Some(&a.mover)
+                && hold.to.is_some_and(|to| {
+                    to == b.object || b.mover != 0 && self.movers.get(to) == Some(&b.mover)
+                })
+        })
+    }
+}
+
+/// How far a mover can get in the small steps of a tick, for something that reaches
+/// this far out, and in one more step, for what speeds up meanwhile. 1/10 is for what
+/// stands still at first.
+fn haste_of(mover: &Mover, reach: Fine) -> Fine {
+    mover.haste(reach) * Fine::ratio(i64::from(STEPS) + 1, 1) + Fine::ratio(1, 10)
 }
 
 fn depth(objects: &Objects, id: EntityId) -> u32 {

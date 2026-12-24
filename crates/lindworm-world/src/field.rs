@@ -36,6 +36,8 @@ pub enum Kind {
     Frames,
     /// The name of a scene, or empty.
     Scene,
+    /// The tiles of a map.
+    Tiles,
     /// Another object, or none.
     Object,
     /// One of these.
@@ -79,6 +81,12 @@ pub fn write_field<T: FieldValue>(
         Kind::Sound => "the name of a sound",
         Kind::Frames => "the name of an animation",
         Kind::Scene => "the name of a scene",
+        // All of them would be a long message.
+        Kind::Tiles => {
+            let tiles = T::from_text(text, objects);
+            *field = tiles.ok_or("a row starts with its first cell, and then come its tiles")?;
+            return Ok(());
+        }
         Kind::Object => "an object in this scene",
         Kind::Choice(_) => "one of its choices",
         Kind::Hidden => "nothing",

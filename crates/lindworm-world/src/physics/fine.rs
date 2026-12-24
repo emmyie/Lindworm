@@ -26,6 +26,11 @@ impl Fine {
         Fx::from_raw(raw.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     }
 
+    /// The next whole number below, or the closest one that fits.
+    pub fn floor(self) -> i32 {
+        (self.0 >> 32) as i32
+    }
+
     pub const fn plus(self, other: Fine) -> Fine {
         Fine(self.0.saturating_add(other.0))
     }

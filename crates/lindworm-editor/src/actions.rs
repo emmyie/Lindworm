@@ -7,6 +7,7 @@ use lindworm_app::{Controls, KeyCode};
 use lindworm_ui::{Icon, Input, TextEdit, Ui};
 use lindworm_world::{PadBits, Part};
 
+use crate::brush::{Stamp, Way};
 use crate::code::CodeFile;
 use crate::filing::{has_fixed_name, keep_as_it_is};
 use crate::marks::Mark;
@@ -14,7 +15,7 @@ use crate::names::title;
 use crate::project::files::name;
 use crate::run::Phase;
 use crate::upgrade;
-use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search};
+use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search, painting};
 use crate::workspace::{Focus, Screen, Subject, Tool, Workspace};
 
 const ISSUES: &str = "https://github.com/emmyie/Lindworm/issues";
@@ -48,6 +49,7 @@ pub enum Action {
     AddRound,
     AddText,
     AddCamera,
+    AddMap,
     Hide,
     Lock,
     SelectBelow,
@@ -59,6 +61,10 @@ pub enum Action {
     ToolBox,
     ToolRound,
     ToolText,
+    ToolPaint,
+    Erase,
+    FlipTiles,
+    TurnTiles,
     ShowScene,
     ShowCode,
     ShowInput,
@@ -179,6 +185,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::AddRound, "Add circle", Some(Icon::Circle), Menu::Object, NO_KEY),
         info(Action::AddText, "Add text", Some(Icon::Text), Menu::Object, NO_KEY),
         info(Action::AddCamera, "Add camera", Some(Icon::Camera), Menu::Object, NO_KEY),
+        info(Action::AddMap, "Add map of tiles", Some(Icon::Tiles), Menu::Object, NO_KEY),
         info(Action::Rename, "Rename", None, Menu::Object, Key(KeyCode::F2, "F2")),
         info(Action::Hide, "Hide in the editor", Some(Icon::EyeOff), Menu::Object, CommandShift('h')),
         info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, Command('l')),
@@ -236,6 +243,10 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::ToolBox, "Draw a box", Some(Icon::Stop), Menu::None, Letter('b')),
         info(Action::ToolRound, "Draw a circle", Some(Icon::Circle), Menu::None, Letter('o')),
         info(Action::ToolText, "Write text", Some(Icon::Text), Menu::None, Letter('t')),
+        info(Action::ToolPaint, "Paint tiles", Some(Icon::Brush), Menu::None, Letter('p')),
+        info(Action::Erase, "Erase tiles", Some(Icon::Eraser), Menu::None, Letter('e')),
+        info(Action::FlipTiles, "Mirror the tiles in the brush", Some(Icon::Flip), Menu::None, Letter('x')),
+        info(Action::TurnTiles, "Turn the tiles in the brush", Some(Icon::Turn), Menu::None, Letter('r')),
     ]
 };
 
@@ -340,6 +351,11 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         }
         Action::AddComponent | Action::Hide | Action::Lock => has_selection,
         Action::SelectBelow => view::object_below(workspace).is_some(),
+        Action::ToolPaint => painting::any_map(workspace).is_some(),
+        Action::Erase => workspace.tool == Tool::Paint,
+        Action::FlipTiles | Action::TurnTiles => {
+            workspace.tool == Tool::Paint && painting::has_stamp(workspace)
+        }
         Action::AddInside | Action::MakeScene => workspace.selection.len() == 1,
         Action::Unlink => {
             workspace.selection.len() == 1
@@ -426,6 +442,7 @@ pub fn is_on(workspace: &Workspace, action: Action) -> bool {
         Action::ToolBox => workspace.tool == Tool::Box,
         Action::ToolRound => workspace.tool == Tool::Round,
         Action::ToolText => workspace.tool == Tool::Text,
+        Action::ToolPaint => workspace.tool == Tool::Paint,
         Action::Hide => are_marked(workspace, Mark::Hidden),
         Action::Lock => are_marked(workspace, Mark::Locked),
         _ => false,
@@ -610,10 +627,15 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::AddRound => add(workspace, "Circle", vec![part("shape", &[("form", "Round")])]),
         Action::AddText => add(workspace, "Text", vec![part("text", &[])]),
         Action::AddCamera => add(workspace, "Camera", vec![part("camera", &[])]),
+        Action::AddMap => add_map(workspace),
         Action::ToolSelect => workspace.tool = Tool::Select,
         Action::ToolBox => workspace.tool = Tool::Box,
         Action::ToolRound => workspace.tool = Tool::Round,
         Action::ToolText => workspace.tool = Tool::Text,
+        Action::ToolPaint => painting::choose_way(workspace, Way::Brush),
+        Action::Erase => painting::choose_way(workspace, Way::Eraser),
+        Action::FlipTiles => painting::change_stamp(workspace, Stamp::flipped),
+        Action::TurnTiles => painting::change_stamp(workspace, Stamp::turned),
         Action::ShowScene => show(workspace, Screen::Scene),
         Action::ShowCode => {
             show(workspace, Screen::Code);
@@ -728,6 +750,16 @@ fn add(workspace: &mut Workspace, name: &str, parts: Vec<Part>) {
     if workspace.screen == Screen::Play {
         workspace.screen = Screen::Scene;
     }
+}
+
+/// A map that uses the picture whose tiles are known already, so that it can be painted
+/// right away.
+fn add_map(workspace: &mut Workspace) {
+    let sheets = &workspace.document.all().sheets;
+    let known = sheets.iter().find(|sheet| !sheet.kinds.is_empty() || !sheet.forms.is_empty());
+    let picture = known.map(|sheet| sheet.picture.clone());
+    let fields: Vec<(&str, &str)> = picture.iter().map(|name| ("picture", &**name)).collect();
+    add(workspace, "Map", vec![part("tiles", &fields)]);
 }
 
 pub fn part(component: &str, fields: &[(&str, &str)]) -> Part {

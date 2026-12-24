@@ -5,7 +5,7 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
 use crate::camera::{shaken, view};
 use crate::sprite::sheet_of;
-use crate::{Align, Blocks, Color, Form, Mark, Place, Sheet, Sprite};
+use crate::{Align, Blocks, Cells, Color, Form, Mark, Place, Sheet, Sprite, Tiles};
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
 /// than the world does, so any program can draw it.
@@ -21,13 +21,14 @@ pub struct Picture {
     pub marks: Vec<Mark>,
 }
 
-/// One shape, sprite or text.
+/// One shape, sprite, map or text.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
     pub object: EntityId,
     pub center: Vec2,
     pub angle: Angle,
-    /// Half the width and height. For a text, `y` is half the height of a line.
+    /// Half the width and height. For a text, `y` is half the height of a line. For a
+    /// map, it is half of a tile, and the center is the corner where its cells begin.
     pub half: Vec2,
     pub color: Color,
     pub look: Look,
@@ -42,6 +43,8 @@ pub enum Look {
         border_color: Color,
     },
     Sprite(Frame),
+    /// Every tile is a frame of the picture. The number of the frame means nothing.
+    Tiles(Frame, Cells),
     /// The place of the item is at this part of the text.
     Text(String, Align),
 }
@@ -71,6 +74,11 @@ impl Frame {
             smooth: sheet.is_some_and(|sheet| sheet.smooth),
         }
     }
+
+    fn of_tiles(tiles: &Tiles, sheet: Option<&Sheet>) -> Frame {
+        let sprite = Sprite { picture: tiles.picture.clone(), ..Sprite::default() };
+        Frame::new(&sprite, sheet, false)
+    }
 }
 
 impl Picture {
@@ -95,6 +103,11 @@ impl Picture {
             let sheet = sheet_of(blocks.sheets, &sprite.picture);
             let look = Look::Sprite(Frame::new(sprite, sheet, place.scale.x < Fx::ZERO));
             items.push((sprite.order, item(id, &place, sprite.size, sprite.color, look)));
+        }
+        for (id, tiles) in blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty()) {
+            let sheet = sheet_of(blocks.sheets, &tiles.picture);
+            let look = Look::Tiles(Frame::of_tiles(tiles, sheet), tiles.cells.clone());
+            items.push((tiles.order, item(id, &place_of(id), tiles.size, tiles.color, look)));
         }
         for (id, text) in blocks.text.iter() {
             let size = Vec2::new(Fx::ZERO, text.size);
