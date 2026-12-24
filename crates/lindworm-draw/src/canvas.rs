@@ -28,10 +28,13 @@ impl Canvas {
         let mut left = center[0] - Canvas::text_width(height, text) / 2.0;
         let top = center[1] + height / 2.0;
         for letter in text.chars() {
-            for (column, row) in font::pixels(letter) {
-                let x = left + (column as f32 + 0.5) * pixel;
-                let y = top - (row as f32 + 0.5) * pixel;
-                self.rect([x, y], [pixel / 2.0, pixel / 2.0], color);
+            // Bars that cross would show in a color that is seen through.
+            let is_solid = color.0[3] == 255;
+            let bars = if is_solid { font::bars(letter) } else { font::squares(letter) };
+            for bar in bars {
+                let [column, row, columns, rows] = bar.map(|pixels| pixels as f32 * pixel);
+                let half = [columns / 2.0, rows / 2.0];
+                self.rect([left + column + half[0], top - row - half[1]], half, color);
             }
             left += (font::width(letter) + 1) as f32 * pixel;
         }

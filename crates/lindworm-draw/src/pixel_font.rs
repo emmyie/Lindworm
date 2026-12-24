@@ -20,6 +20,34 @@ pub fn pixels(letter: char) -> impl Iterator<Item = (usize, usize)> {
         .filter(move |(column, row)| rows[*row] >> (width - 1 - column) & 1 == 1)
 }
 
+/// Every filled pixel as a bar of its own. See [`bars`].
+pub fn squares(letter: char) -> Vec<[usize; 4]> {
+    pixels(letter).map(|(column, row)| [column, row, 1, 1]).collect()
+}
+
+/// The filled pixels joined into bars: the column, the row, and how many columns and
+/// rows it covers. Edges are drawn softly, so that a thin line would show between
+/// two pixels. Here a bar across and one down share the pixel where they meet.
+pub fn bars(letter: char) -> Vec<[usize; 4]> {
+    let filled: Vec<(usize, usize)> = pixels(letter).collect();
+    let is_filled = |column, row| filled.contains(&(column, row));
+    let mut bars = Vec::new();
+    for (column, row) in filled.iter().copied() {
+        let across = (column..).take_while(|column| is_filled(*column, row)).count();
+        let down = (row..).take_while(|row| is_filled(column, *row)).count();
+        let starts_across = column == 0 || !is_filled(column - 1, row);
+        let starts_down = row == 0 || !is_filled(column, row - 1);
+        if starts_across && across > 1 {
+            bars.push([column, row, across, 1]);
+        }
+        // A pixel that stands alone is a bar down.
+        if starts_down && (down > 1 || (starts_across && across == 1)) {
+            bars.push([column, row, 1, down]);
+        }
+    }
+    bars
+}
+
 /// Five rows of pixels, written as binary digits.
 fn rows(letter: char) -> [u8; HEIGHT] {
     match letter.to_ascii_uppercase() {
@@ -79,5 +107,27 @@ fn rows(letter: char) -> [u8; HEIGHT] {
         '"' => [0b101, 0b101, 0, 0, 0],
         '?' => [0b110, 0b001, 0b010, 0, 0b010],
         _ => [0; HEIGHT],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bars_cover_what_the_pixels_do() {
+        for letter in ' '..='~' {
+            let mut covered: Vec<(usize, usize)> = bars(letter)
+                .into_iter()
+                .flat_map(|[column, row, columns, rows]| {
+                    (row..row + rows)
+                        .flat_map(move |row| (column..column + columns).map(move |c| (c, row)))
+                })
+                .collect();
+            covered.sort_by_key(|(column, row)| (*row, *column));
+            covered.dedup();
+            assert_eq!(covered, pixels(letter).collect::<Vec<_>>(), "{letter}");
+        }
+        assert_eq!(bars('L'), [[0, 0, 1, 5], [0, 4, 3, 1]]);
     }
 }
