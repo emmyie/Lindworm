@@ -99,6 +99,10 @@ enum Chosen {
     Project(PathBuf),
 }
 
+fn menu_id(which: Menu) -> Id {
+    Id::new(("menu", which as u32))
+}
+
 fn menu(
     workspace: &Workspace,
     ui: &mut Ui,
@@ -110,19 +114,22 @@ fn menu(
     let style = if which == Menu::Project { Style::Strong } else { Style::Body };
     let width = ui.text_width(name, style) + 18.0;
     let button = bar.cut_left(width).middle(width, 28.0);
-    let id = Id::new(("menu", which as u32));
-    let is_open = ui.is_open(id);
+    let id = menu_id(which);
     let hovered = ui.hovers(button);
+    // While one of them is open, the mouse only has to point at the next.
+    let is_other_open = ui.is_open(menu_id(Menu::Project))
+        || MENUS.iter().any(|(_, menu)| ui.is_open(menu_id(*menu)));
+    if ui.clicks(button) || hovered && is_other_open && !ui.is_open(id) {
+        ui.open(id);
+    }
+    let is_open = ui.is_open(id);
     if hovered || is_open {
         ui.round(button, ui.theme.raised);
     }
     let color =
         if hovered || is_open || which == Menu::Project { ui.theme.text } else { ui.theme.muted };
     ui.text_at(button, name, style, color, 0.5);
-    if ui.clicks(button) {
-        ui.open(id);
-    }
-    if !ui.is_open(id) {
+    if !is_open {
         return None;
     }
     let infos: Vec<_> = ACTIONS.iter().filter(|info| info.menu == which).collect();

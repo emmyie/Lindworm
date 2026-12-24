@@ -26,6 +26,9 @@ pub struct Controls {
     pub scrolled: f32,
     /// The mouse position in pixels, from the top left of the window.
     pub mouse_pixels: [f32; 2],
+    /// Where the mouse was when a button last went down. It can have moved on
+    /// since then, before the next frame.
+    pub click_pixels: [f32; 2],
     /// What the mouse pointer looks like. Resets every frame.
     pub cursor: CursorIcon,
     /// Set it to fill the whole screen.
@@ -101,6 +104,7 @@ impl Controls {
                 set(&mut self.buttons, *button, *state);
                 if *state == ElementState::Pressed {
                     self.clicked.insert(*button);
+                    self.click_pixels = self.mouse_pixels;
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {

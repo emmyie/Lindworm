@@ -90,6 +90,10 @@ pub struct Ui {
     pub(crate) open: Option<Id>,
     /// Whether the open menu was drawn this frame.
     pub(crate) open_drawn: bool,
+    /// Where it was drawn.
+    pub(crate) open_area: Rect,
+    /// Whether the user wants to leave the open menu in this frame.
+    pub(crate) leaves_menu: bool,
     pub(crate) scrolls: HashMap<Id, f32>,
     fades: HashMap<Id, (f32, bool)>,
     tip: Option<(Id, f32)>,
@@ -126,6 +130,8 @@ impl Ui {
             drag: None,
             open: None,
             open_drawn: false,
+            open_area: Rect::default(),
+            leaves_menu: false,
             scrolls: HashMap::new(),
             fades: HashMap::new(),
             tip: None,
@@ -149,6 +155,7 @@ impl Ui {
         self.cursor = CursorIcon::Default;
         self.since_click += self.seconds;
         self.was_typing = self.is_typing();
+        self.check_menu();
         if self.input.clicked {
             let [x, y] = [0, 1].map(|axis| self.input.mouse[axis] - self.last_click[axis]);
             self.input.double_clicked =
@@ -161,6 +168,20 @@ impl Ui {
         let area = Rect::new(0.0, 0.0, self.size[0], self.size[1]);
         self.clip = area;
         area
+    }
+
+    /// Escape or a click elsewhere closes the open menu, and does nothing else. A
+    /// right click can open another one.
+    fn check_menu(&mut self) {
+        let is_outside = !self.open_area.contains(self.input.mouse);
+        let is_click = self.input.clicked || self.input.right_clicked;
+        self.leaves_menu = self.open.is_some()
+            && self.drag.is_none()
+            && (self.input.escape || is_click && is_outside);
+        if self.leaves_menu {
+            self.input.clicked = false;
+            self.input.escape = false;
+        }
     }
 
     /// Ends the frame, and returns what to draw.
@@ -255,6 +276,8 @@ impl Ui {
     pub fn open(&mut self, id: Id) {
         self.open = Some(id);
         self.open_drawn = true;
+        // It counts from the next frame on, when the user can see it.
+        self.leaves_menu = false;
     }
 
     pub fn is_open(&self, id: Id) -> bool {

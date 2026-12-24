@@ -585,30 +585,28 @@ impl Ui {
         // The height is not known yet, so use the one of the last frame.
         let known = id.with("height");
         let last_height = self.scrolls.get(&known).copied().unwrap_or(f32::MAX);
-        offset = offset.clamp(0.0, (last_height - area.height).max(0.0));
-        let content = Rect { top: (area.top - offset).round(), ..area };
-        let height = self.clipped(area, |ui| draw(ui, content));
-        self.scrolls.insert(known, height);
-
-        let hidden = height - area.height;
-        if hidden > 0.5 {
-            let length = (area.height * area.height / height).max(24.0);
-            let track = area.height - length;
-            let bar = id.with("bar");
-            let handle = Rect::new(
-                area.right() - SCROLLBAR,
-                area.top + track * (offset / hidden).min(1.0),
-                SCROLLBAR,
-                length,
-            );
+        let hidden = (last_height - area.height).max(0.0);
+        offset = offset.clamp(0.0, hidden);
+        // It lies on top of the content, so it is asked before that.
+        let bar = id.with("bar");
+        if last_height < f32::MAX && hidden > 0.5 {
+            let handle = scroll_handle(area, last_height, offset);
             let start = id.with("start");
             if self.clicks(handle) {
                 self.scrolls.insert(start, offset);
             }
             if self.drags(bar, handle) {
                 let start = self.scrolls.get(&start).copied().unwrap_or(0.0);
-                offset = (start + self.drag_distance()[1] / track * hidden).clamp(0.0, hidden);
+                let moved = self.drag_distance()[1] / (area.height - handle.height);
+                offset = (start + moved * hidden).clamp(0.0, hidden);
             }
+        }
+        let content = Rect { top: (area.top - offset).round(), ..area };
+        let height = self.clipped(area, |ui| draw(ui, content));
+        self.scrolls.insert(known, height);
+
+        if height - area.height > 0.5 {
+            let handle = scroll_handle(area, height, offset);
             let is_near = hovered || self.is_dragging(bar);
             let glow = self.fade(bar, is_near);
             let color = self.theme.raised_hover.opacity(0.35 + 0.65 * glow);
@@ -695,17 +693,12 @@ impl Ui {
             window_height - height - 6.0
         };
         let area = Rect::new(left, top.round(), width, height);
-        // `open_drawn` is set on the frame that opened it, and that click may not
-        // close it again.
-        let is_new = self.open_drawn;
-        self.open_drawn = true;
-        if !is_new
-            && (self.input.escape || self.input.clicked && !area.contains(self.input.mouse))
-            && self.drag.is_none()
-        {
+        if self.leaves_menu {
             self.close();
             return None;
         }
+        self.open_drawn = true;
+        self.open_area = area;
         Some(self.over(area, |ui| {
             ui.floating_box(area);
             draw(ui, area)
@@ -788,6 +781,14 @@ impl Ui {
         }
         self.clicks(row)
     }
+}
+
+/// The part of a scrollbar that shows how much of the content can be seen.
+fn scroll_handle(area: Rect, height: f32, offset: f32) -> Rect {
+    let length = (area.height * area.height / height).max(24.0);
+    let place = (offset / (height - area.height)).min(1.0);
+    let top = area.top + (area.height - length) * place;
+    Rect::new(area.right() - SCROLLBAR, top, SCROLLBAR, length)
 }
 
 /// Hue, strength and value, each from 0 to 1.
@@ -1006,6 +1007,54 @@ mod tests {
         bench.frame(typing(""), draw);
         bench.frame(click(Rect::new(300.0, 200.0, 10.0, 10.0)), draw);
         assert!(!bench.0.is_open(menu), "a click elsewhere closes it");
+    }
+
+    #[test]
+    fn leaving_a_menu_does_nothing_else() {
+        let mut bench = Bench::new();
+        let menu = Id::new("menu");
+        let entries = [Entry { text: "First".to_owned(), ..Entry::default() }];
+        let draw = |ui: &mut Ui| {
+            let opened = ui.button(FIELD, Button::Raised, None, "Open");
+            if opened {
+                ui.open(menu);
+            }
+            let other = ui.button(Rect::new(300.0, 0.0, 60.0, 20.0), Button::Raised, None, "Other");
+            ui.menu(menu, FIELD, &entries);
+            (opened, other, ui.input.escape)
+        };
+        let on_other = || click(Rect::new(300.0, 0.0, 60.0, 20.0));
+        let escape = || Input { escape: true, ..typing("") };
+        for leave in [click(FIELD), on_other(), escape()] {
+            assert_eq!(bench.frame(click(FIELD), draw), (true, false, false));
+            assert!(bench.0.is_open(menu));
+            assert_eq!(bench.frame(leave, draw), (false, false, false));
+            assert!(!bench.0.is_open(menu));
+        }
+        assert_eq!(bench.frame(on_other(), draw), (false, true, false), "no menu is open now");
+        assert_eq!(bench.frame(escape(), draw), (false, false, true));
+    }
+
+    #[test]
+    fn a_scrollbar_is_above_the_rows() {
+        let mut bench = Bench::new();
+        let id = Id::new("list");
+        let area = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let mut chosen = 0;
+        let mut draw = |ui: &mut Ui| {
+            ui.scroll(id, area, |ui, content| {
+                let row = Rect { height: 1000.0, ..content };
+                chosen += u32::from(ui.drags(Id::new("row"), row));
+                row.height
+            });
+        };
+        bench.frame(typing(""), &mut draw);
+        let on_bar =
+            |y: f32, clicked| Input { mouse: [97.0, y], clicked, held: true, ..typing("") };
+        bench.frame(on_bar(5.0, true), &mut draw);
+        bench.frame(on_bar(43.0, false), &mut draw);
+        assert_eq!(bench.0.scrolled(id), 450.0, "half way down");
+        assert_eq!(chosen, 0);
     }
 
     #[test]
