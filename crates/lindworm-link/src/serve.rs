@@ -9,8 +9,8 @@ use lindworm_world::{EntityId, Input, Pad, Project, Scene, Sim};
 use crate::describe::point;
 use crate::framing::{self, Piece, Splitter};
 use crate::{
-    CrashInfo, FieldTrace, FromGame, IssueInfo, Moment, ObjectInfo, ToGame, Traces, Value, Watched,
-    describe, picture,
+    CrashInfo, FieldTrace, FromGame, IssueInfo, Moment, ObjectInfo, ToGame, Traces, Value,
+    ValueName, Watched, describe, picture,
 };
 
 /// A longer run is only traced in its last part.
@@ -118,6 +118,23 @@ impl<W: Project> Host<W> {
                 send(&FromGame::Past(false))?;
                 send(&FromGame::Traces(traces))
             }
+            ToGame::Values { tick } => {
+                send(&FromGame::Past(true))?;
+                let tick = tick.min(self.history.last_tick());
+                let now = self.history.at(tick);
+                let before = tick.checked_sub(1).map(|before| self.history.at(before));
+                let before = before.as_ref().map(|sim| sim.game());
+                let objects = now.game().blocks().objects;
+                let all = objects.iter().map(|(id, _)| values(now.game(), before, id)).collect();
+                send(&FromGame::Past(false))?;
+                send(&FromGame::Values(all))
+            }
+            ToGame::History { values, first, last } => {
+                send(&FromGame::Past(true))?;
+                let history = self.values_over_time(&values, first, last);
+                send(&FromGame::Past(false))?;
+                send(&FromGame::History(history))
+            }
         }
     }
 
@@ -196,6 +213,29 @@ impl<W: Project> Host<W> {
             log: blocks.log.lines().to_vec(),
             crash: self.crash.clone(),
         })))
+    }
+
+    fn values_over_time(
+        &self,
+        wanted: &[ValueName],
+        first: u32,
+        last: u32,
+    ) -> Vec<Vec<Option<String>>> {
+        let mut rows = Vec::new();
+        self.history.walk(first.min(self.history.last_tick()), |sim| {
+            if sim.tick() > last {
+                return;
+            }
+            let world = sim.game();
+            let tables = world.tables();
+            let read = |wanted: &ValueName| {
+                let (_, table) = tables.iter().find(|(name, _)| *name == wanted.component)?;
+                let object = EntityId::from_bits(wanted.object);
+                table.read(object, &wanted.field, world.blocks().objects)
+            };
+            rows.push(wanted.iter().map(read).collect());
+        });
+        rows
     }
 
     fn trace(&self, id: EntityId, fields: Vec<(String, String)>) -> Traces {

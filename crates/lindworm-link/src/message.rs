@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// What the editor asks for. The game answers every message except
-/// [`ToGame::Watch`] with a [`Moment`] or [`Traces`].
+/// [`ToGame::Watch`], most of them with a [`Moment`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ToGame {
     /// Starts anew, repeats these inputs, and shows the state after `show` ticks
@@ -33,6 +33,23 @@ pub enum ToGame {
         object: u64,
         fields: Vec<(String, String)>,
     },
+    /// Asks for the values of all objects after this tick.
+    Values {
+        tick: u32,
+    },
+    /// Asks for single values after every tick from `first` to `last`.
+    History {
+        values: Vec<ValueName>,
+        first: u32,
+        last: u32,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct ValueName {
+    pub object: u64,
+    pub component: String,
+    pub field: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -62,6 +79,10 @@ pub enum FromGame {
     Past(bool),
     Moment(Box<Moment>),
     Traces(Traces),
+    Values(Vec<Watched>),
+    /// One entry per tick with one text per value, or nothing if the object or
+    /// the component was not there.
+    History(Vec<Vec<Option<String>>>),
 }
 
 /// The state after one tick, as far as the editor shows it.

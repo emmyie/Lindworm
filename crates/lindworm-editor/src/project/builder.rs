@@ -87,7 +87,7 @@ impl Builder {
         let folder = self.folder.clone();
         thread::spawn(move || {
             // The editor may be gone already.
-            let _ = sender.send(run_cargo(&folder));
+            let _ = sender.send(build_now(&folder));
         });
         self.running = Some((receiver, Instant::now()));
     }
@@ -155,7 +155,8 @@ fn stamps(folder: &Folder) -> Vec<(PathBuf, SystemTime)> {
     files.filter_map(stamp).collect()
 }
 
-fn run_cargo(folder: &Folder) -> Finished {
+/// Builds a project, and returns when that is done.
+pub fn build_now(folder: &Folder) -> Finished {
     let result = programs::command("cargo")
         .args(["build", "--message-format=json", "--color=never"])
         .current_dir(folder.root())

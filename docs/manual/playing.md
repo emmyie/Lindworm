@@ -27,6 +27,8 @@ The editor keeps your last 20 runs in the project. Click one under **Runs** to w
 
 A run is repeated with the code of today. If you changed a rule since then, it can go differently.
 
+An AI that [works on your game](ai.md) finds your runs there, and its own are in the same list.
+
 ## Change something
 
 The game does not have to stop for a change:

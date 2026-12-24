@@ -25,6 +25,7 @@ An example comes with it: open the folder `arena`. It is a small shooter. Move w
 - **Build games from parts.** Objects, shapes, text, physics with hinges and friction, and components of your own.
 - **Go back in time.** Freeze a game, drag the timeline, and see how each value changed. Watch the run again in slow motion.
 - **Change a running game.** Save a rule, and the editor repeats your run with it in moments.
+- **Work with an AI.** It plays your game by itself, looks at any moment of your runs, and [finds out why something goes wrong](docs/manual/ai.md).
 - **Export.** Programs for Linux and Windows, and web pages in a single file, all from one computer.
 - **Look the way you like.** Four themes, and your own in a small text file.
 

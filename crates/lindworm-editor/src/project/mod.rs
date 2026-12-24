@@ -6,8 +6,8 @@ pub mod files;
 mod folder;
 mod listing;
 
-pub use builder::Builder;
+pub use builder::{Builder, Problem, build_now};
 pub use export::{Exporter, Platform, licenses_of_editor};
 pub use files::{FileChange, FileEntry};
-pub use folder::{Folder, MAIN_FILE, OwnCode, SCENE_FILE};
+pub use folder::{Folder, MAIN_FILE, OwnCode, SCENE_FILE, manual};
 pub use listing::Listing;

@@ -7,8 +7,10 @@ use std::{env, fs, process, thread};
 use lindworm_app::{Controls, Screen as Window};
 use lindworm_ui::{Id, Theme, Ui};
 use lindworm_world::{Button, Input as _, Pad};
+use serde_json::{Value, json};
 
 use crate::actions::{self, ACTIONS, Action};
+use crate::mcp::{self, Home};
 use crate::names::title;
 use crate::project::Folder;
 use crate::run::Phase;
@@ -139,10 +141,54 @@ fn a_changed_rule_shows_the_same_moment_again() {
         bench.workspace.screen = screen;
         bench.draw();
     }
+    share_the_project_with_an_ai(&mut bench);
     bench.close();
 }
 
-/// Every file that a page shows as "Replace the content of `src/…`".
+/// Expects a run in which a box moved by 3 units in the first second, and code
+/// that makes it twice as fast by now.
+fn share_the_project_with_an_ai(bench: &mut Bench) {
+    let home = Home { folder: bench.workspace.folder.root().to_owned(), recent: Vec::new };
+    let ask = |tool: &str, arguments: Value| mcp::call(tool, &arguments, &home).expect(tool);
+    assert_eq!(bench.workspace.runs.first().map(|run| run.listed.name.as_str()), Some("you-1"));
+
+    let position = json!([{ "object": "box", "component": "place", "field": "position" }]);
+    let table = ask("history", json!({ "values": position, "last": 60 })).unwrap();
+    assert!(table.contains("The code changed after this run was saved"), "{table}");
+    let last = table.lines().last().and_then(|row| row.strip_prefix("60 | ")).expect("tick 60");
+    let x: f32 = last.split(' ').next().unwrap().parse().unwrap();
+    assert!((x - 6.0).abs() < 0.01, "{table}");
+
+    let add = |name: &str, components: Value| {
+        ask(
+            "edit_scene",
+            json!({ "changes": [{ "op": "add", "name": name, "components": components }] }),
+        )
+    };
+    let problem = add("Wrong", json!({ "walker": { "height": 3 } })).unwrap_err();
+    assert!(problem.contains("no field called `height`"), "{problem}");
+    let problem = add("Wrong", json!({ "place": { "position": "up" } })).unwrap_err();
+    assert!(problem.contains("`up` is not two numbers"), "{problem}");
+    add("Signpost", json!({ "place": { "position": [1, 2.5] } })).unwrap();
+    bench.wait_for("the change of the scene", |workspace| {
+        let mut objects = workspace.document.scene().objects.iter();
+        objects.any(|object| object.name == "Signpost")
+    });
+    assert!(bench.workspace.is_scene_saved());
+
+    let played = ask("play", json!({ "run": "you-1", "note": "Faster" })).unwrap();
+    assert!(played.contains("Saved as ai-1") && played.contains("The log is the same"), "{played}");
+    let seen = ask("look", json!({ "run": "ai-1", "tick": 60, "objects": ["Signpost"] })).unwrap();
+    assert!(seen.contains("position: 1 2.5"), "{seen}");
+    bench.wait_for("the run of the AI", |workspace| workspace.runs[0].note == "Faster");
+    bench.workspace.open_run("ai-1");
+    bench.wait_for("its end", |workspace| {
+        let (tick, end) = workspace.run.ticks();
+        end >= 60 && tick == end
+    });
+    assert_eq!(bench.workspace.runs.len(), 2, "looking at a run does not save it again");
+}
+
 /// Expects a frozen run whose object only moves to the right.
 fn watch_the_run_again(bench: &mut Bench) {
     bench.wait_for("the last ticks", |workspace| workspace.run.traces().is_some());
@@ -174,6 +220,7 @@ fn watch_the_run_again(bench: &mut Bench) {
     assert_eq!(bench.workspace.run.ticks().1, end, "freezing it does not play on");
 }
 
+/// Every file that a page shows as "Replace the content of `src/…`".
 fn files_in(page: &'static str) -> Vec<(&'static str, &'static str)> {
     let parts = page.split("Replace the content of `src/").skip(1);
     let read = |part: &'static str| {

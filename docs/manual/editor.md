@@ -156,7 +156,7 @@ The editor keeps a copy of unsaved work and offers it the next time you open the
 | **To the end of the run** | End | |
 | **Previous event** | | The last line the game wrote to its log |
 | **Next event** | | |
-| **Saved runs** | | Lists [your last runs](playing.md#runs-you-played-before) |
+| **Saved runs** | | Lists the last runs, [yours and those of an AI](playing.md#runs-you-played-before) |
 | **Build again** | Ctrl B | The editor also builds by itself after every change to the code |
 
 ### Help
