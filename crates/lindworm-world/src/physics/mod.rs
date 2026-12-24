@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx, hash_fields};
 
+use crate::blocks::{distance, moved};
 use crate::sprite::sheet_of;
 use crate::{
     Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, Tile, Tiles, edges,
@@ -353,8 +354,7 @@ impl<'a> Group<'a> {
             let hold =
                 before.iter().find(|hold| (hold.object, hold.to, hold.at) == (object, to, at));
             let hold = hold.cloned().unwrap_or_else(|| {
-                let distance = own.point(at) - other.position;
-                let point = other.inner_distance(distance);
+                let point = other.inner_point(own.point(at));
                 let angle = own.angle - other.angle;
                 Hold { object, to, at, point, angle, push: Fine2::ZERO }
             });
@@ -539,7 +539,9 @@ fn write_back(
     if let Some(place) = places.get_mut(id) {
         place.position = match outer {
             None => position,
-            Some(outer) => place.position + outer.inner_distance(position - now.position),
+            Some(outer) => {
+                moved(place.position, outer.inner_distance(distance(now.position, position)))
+            }
         };
         place.angle += angle - now.angle;
     }

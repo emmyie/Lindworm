@@ -33,19 +33,12 @@ impl Place {
 
     /// Where a point is, if it is relative to this place.
     pub fn point(&self, inner: Vec2) -> Vec2 {
-        let turned = turned(multiply(inner, self.scale), self.angle);
-        Vec2::new(
-            self.position.x.saturating_add(turned.x),
-            self.position.y.saturating_add(turned.y),
-        )
+        moved(self.position, turned(multiply(inner, self.scale), self.angle))
     }
 
     /// The reverse of [`Place::point`].
     pub fn inner_point(&self, outer: Vec2) -> Vec2 {
-        self.inner_distance(Vec2::new(
-            outer.x.saturating_sub(self.position.x),
-            outer.y.saturating_sub(self.position.y),
-        ))
+        self.inner_distance(distance(self.position, outer))
     }
 
     /// The opposite of what [`Place::point`] does to a distance. A place without
@@ -56,6 +49,16 @@ impl Place {
             |value: Fx, by: Fx| if by == Fx::ZERO { Fx::ZERO } else { value.saturating_div(by) };
         Vec2::new(divide(turned.x, self.scale.x), divide(turned.y, self.scale.y))
     }
+}
+
+/// Stops at the edge of what numbers can say.
+pub(crate) fn moved(position: Vec2, way: Vec2) -> Vec2 {
+    Vec2::new(position.x.saturating_add(way.x), position.y.saturating_add(way.y))
+}
+
+/// The way from one position to another. It is cut if it is too long for numbers.
+pub(crate) fn distance(from: Vec2, to: Vec2) -> Vec2 {
+    Vec2::new(to.x.saturating_sub(from.x), to.y.saturating_sub(from.y))
 }
 
 fn multiply(a: Vec2, b: Vec2) -> Vec2 {

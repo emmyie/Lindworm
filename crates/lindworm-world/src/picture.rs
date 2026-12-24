@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
+use crate::blocks::moved;
 use crate::camera::{shaken, view};
 use crate::sprite::sheet_of;
 use crate::{Align, Blocks, Cells, Color, Form, Mark, Place, Sheet, Sprite, Tiles};
@@ -137,10 +138,6 @@ impl Picture {
 fn is_in_camera(blocks: &Blocks, object: EntityId) -> bool {
     let camera = blocks.camera.iter().next().map(|(id, _)| id);
     Some(object) == camera || blocks.objects.parents(object).any(|outer| Some(outer) == camera)
-}
-
-fn moved(place: Vec2, way: Vec2) -> Vec2 {
-    Vec2::new(place.x.saturating_add(way.x), place.y.saturating_add(way.y))
 }
 
 /// An item that is `size` large before the scale of its place.
