@@ -2,13 +2,15 @@
 //! or by hand. The corners of a selected free form are moved here as well.
 
 use lindworm_app::CursorIcon;
+use lindworm_document::Change;
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_ui::{Icon, Id, Key, Rect, Ui};
-use lindworm_world::{Form, Points, SceneObject};
+use lindworm_world::{FieldValue, Form, Fx, Objects, Outline, Points, SceneObject, Vec2};
 
 use super::pick::REACH;
 use super::scene::{is_click, snapped};
 use crate::actions::{Action, part};
+use crate::findings::forget;
 use crate::outline::{self, At, MOST_TRACED};
 use crate::stage::{Figure, points_text, set, snap, vector};
 use crate::workspace::{Tool, Workspace};
@@ -337,39 +339,141 @@ pub fn remove_corner(workspace: &mut Workspace, id: u32, place: usize) {
     workspace.document.apply(&format!("Remove corner of {}", workspace.selection_name()), changes);
 }
 
-/// Gives the selected objects another form. A free form begins as what was there before,
-/// and leaves its size behind.
+/// Gives the selected objects another form. What is on the screen stays where it is.
 pub fn change_form(workspace: &mut Workspace, component: &str, form: &str) {
     let mut changes = Vec::new();
     for id in workspace.selection.clone() {
-        let figure = workspace.stage.entity(id).and_then(|_| workspace.stage.free(id, component));
-        let is_new = form == "Free" && !workspace.stage.has_points(id, component);
-        let corners = workspace.stage.corners_like(id, component).filter(|_| is_new);
-        if let Some(corners) = corners {
-            changes.extend(workspace.stage.go_around(id, component, &corners));
-            continue;
-        }
-        changes.push(set(id, component, "form", form.to_owned()));
-        if let Some(Figure { bounds, .. }) = figure.filter(|_| form != "Free") {
-            let size = workspace.stage.unscaled(id, bounds.half.map(|half| half * 2.0));
-            changes.push(set(id, component, "size", vector(size)));
-        }
+        changes.extend(match form {
+            "Free" => become_free(workspace, id, component),
+            _ => become_fixed(workspace, id, component, form),
+        });
     }
     workspace.document.apply("Change form", changes);
 }
 
-/// Goes around what the picture of the selected objects shows.
+/// A free form begins as what was there before. The points that were left behind come
+/// back only if the object still has the form and size that it got from them.
+fn become_free(workspace: &Workspace, id: u32, component: &str) -> Vec<Change> {
+    let is_kept = form_now(workspace, id, component).as_deref() == Some("Free")
+        || has_size_of_points(workspace, id, component);
+    let corners = workspace.stage.corners_like(id, component).filter(|_| !is_kept);
+    match corners {
+        Some(corners) => workspace.stage.go_around(id, component, &corners),
+        None => vec![set(id, component, "form", "Free".to_owned())],
+    }
+}
+
+/// A free form leaves its size behind. Its points are kept until the form changes once
+/// more, as they are not what the object looks like then.
+fn become_fixed(workspace: &Workspace, id: u32, component: &str, form: &str) -> Vec<Change> {
+    let mut changes = vec![set(id, component, "form", form.to_owned())];
+    let Some(Figure { bounds, .. }) = workspace.stage.free(id, component) else {
+        if form_now(workspace, id, component).is_some_and(|now| now != form) {
+            changes.extend(without_points(workspace, id, component));
+        }
+        return changes;
+    };
+    let size = workspace.stage.unscaled(id, bounds.half.map(|half| half * 2.0));
+    changes.push(set(id, component, "size", vector(size)));
+    if can_move(workspace, id, component) {
+        changes.extend(move_to_middle(workspace, id, component, bounds.center));
+    }
+    changes
+}
+
+/// The form that a component of an object has, also if it is the default.
+fn form_now(workspace: &Workspace, id: u32, component: &str) -> Option<String> {
+    let object = workspace.document.whole(workspace.object(id)?);
+    let written = object.part(component)?.field("form");
+    Some(written.unwrap_or("Box").to_owned())
+}
+
+/// The middle and the size of what the points of a component go around, as far as the
+/// object has any.
+fn points_outline(object: &SceneObject, component: &str) -> Option<(Points, Outline)> {
+    let points = Points::parse(object.part(component)?.field("points")?).ok()?;
+    let one = Vec2::new(Fx::ONE, Fx::ONE);
+    let outline = Form::Free.outline(one, &points, one);
+    (!points.is_empty()).then_some((points, outline))
+}
+
+/// Whether width and height are still those of the points.
+fn has_size_of_points(workspace: &Workspace, id: u32, component: &str) -> bool {
+    let Some(object) = workspace.object(id).filter(|_| workspace.stage.has_points(id, component))
+    else {
+        return false;
+    };
+    let object = workspace.document.whole(object);
+    let Some((_, outline)) = points_outline(&object, component) else { return false };
+    let written = object.part(component).and_then(|part| part.field("size"));
+    let size = Vec2::from_text(written.unwrap_or("1 1"), &Objects::new());
+    let [size, around] = [size.unwrap_or(Vec2::ZERO), outline.size].map(lindworm_link::point);
+    // Both are written with three digits after the point.
+    (0..2).all(|axis| (size[axis] - around[axis]).abs() < 0.01)
+}
+
+/// Takes the points of a component away. A copy would get those of its scene back, so it
+/// gets none.
+fn without_points(workspace: &Workspace, id: u32, component: &str) -> Option<Change> {
+    let object = workspace.object(id).filter(|_| workspace.stage.has_points(id, component))?;
+    Some(if object.from.is_some() {
+        set(id, component, "points", String::new())
+    } else {
+        forget(id, component, "points")
+    })
+}
+
+/// Whether moving an object moves nothing on the screen that cannot be moved back.
+fn can_move(workspace: &Workspace, id: u32, changed: &str) -> bool {
+    let Some(object) = workspace.object(id) else { return false };
+    let is_outer = workspace.document.scene().objects.iter().any(|other| other.parent == Some(id));
+    let seen = ["sprite", "text", "camera", "tiles", "hinge"];
+    let is_seen = seen.iter().any(|name| object.part(name).is_some());
+    // A free form can be moved back with its points. Other forms are around the object.
+    let is_left = ["shape", "collider"].iter().any(|name| {
+        *name != changed && object.part(name).is_some() && workspace.stage.free(id, name).is_none()
+    });
+    // What is inside of a copy comes from its scene.
+    object.from.is_none() && !is_outer && !is_seen && !is_left
+}
+
+/// Moves an object to the middle of its free form, and all points back by as much, so
+/// that free forms stay where they are.
+fn move_to_middle(workspace: &Workspace, id: u32, component: &str, middle: At) -> Vec<Change> {
+    let Some(object) = workspace.object(id) else { return Vec::new() };
+    let shift = points_outline(object, component).map_or(Vec2::ZERO, |(_, outline)| outline.middle);
+    if shift == Vec2::ZERO {
+        return Vec::new();
+    }
+    let mut changes = vec![workspace.stage.move_to(&workspace.document, id, middle)];
+    for name in ["shape", "collider"] {
+        let Some((points, _)) = points_outline(object, name) else { continue };
+        let moved: Vec<At> = points.iter().map(|at| lindworm_link::point(at - shift)).collect();
+        changes.push(set(id, name, "points", points_text(&moved)));
+    }
+    changes
+}
+
+/// Goes around what the picture of the selected objects shows. Those for which that
+/// cannot be done are named.
 pub fn trace(workspace: &mut Workspace, component: &str) {
     let mut changes = Vec::new();
+    let mut failed = Vec::new();
     for id in workspace.selection.clone() {
         let found = workspace.stage.traced(id, &workspace.pictures.loaded, MOST_TRACED);
         match found {
             Ok(corners) => changes.extend(workspace.stage.go_around(id, component, &corners)),
-            Err(problem) => return workspace.complain(format!("{problem}.")),
+            Err(problem) => {
+                let name = workspace.object(id).map_or("", |object| object.name.as_str());
+                failed.push(format!("{name}: {problem}"));
+            }
         }
     }
     workspace.document.apply("Find the outline", changes);
     choose(workspace, component);
+    if !failed.is_empty() {
+        workspace.complain(format!("No outline for {}.", failed.join("; ")));
+    }
 }
 
 /// Leaves out the corners that matter least, about a quarter of them.
@@ -390,6 +494,7 @@ mod tests {
     use lindworm_ui::Theme;
 
     use super::*;
+    use crate::pictures::tests::write;
     use crate::trial::Bench;
 
     fn field(workspace: &Workspace, component: &str, field: &str) -> String {
@@ -472,7 +577,100 @@ mod tests {
         assert_eq!(field(workspace, "shape", "size"), "6 2");
         workspace.update_stage();
         change_form(workspace, "shape", "Free");
-        assert_eq!(field(workspace, "shape", "points"), "-2 1, 4 1, 2 -1, -2 -1", "kept");
+        // The ramp was put in the middle of the points, and they stayed in place.
+        assert_eq!(field(workspace, "place", "position"), "2 1");
+        assert_eq!(field(workspace, "shape", "points"), "-3 1, 3 1, 1 -1, -3 -1", "kept");
+    }
+
+    /// An object with a free shape that is not centered on it.
+    fn lopsided(bench: &mut Bench) -> u32 {
+        let workspace = &mut bench.workspace;
+        let points = "0 0, 4 0, 4 2";
+        let shape = part("shape", &[("form", "Free"), ("points", points)]);
+        let id = workspace.add_object("Ramp", None, [10.0, 5.0], vec![shape]);
+        workspace.update_stage();
+        id
+    }
+
+    fn change(bench: &mut Bench, component: &str, form: &str) {
+        change_form(&mut bench.workspace, component, form);
+        bench.workspace.update_stage();
+    }
+
+    #[test]
+    fn old_points_do_not_come_back_once_form_or_size_changed() {
+        let mut bench = Bench::empty("old-points", "Old points");
+        lopsided(&mut bench);
+        change(&mut bench, "shape", "Box");
+        let resize = [set(bench.workspace.selection[0], "shape", "size", "1 3".to_owned())];
+        bench.workspace.document.apply("Resize", resize);
+        bench.workspace.update_stage();
+        change(&mut bench, "shape", "Free");
+        let points = field(&bench.workspace, "shape", "points");
+        assert_eq!(points, "-0.5 1.5, 0.5 1.5, 0.5 -1.5, -0.5 -1.5", "as the box");
+        // Another form of the same size.
+        change(&mut bench, "shape", "Box");
+        change(&mut bench, "shape", "Diamond");
+        change(&mut bench, "shape", "Free");
+        let points = field(&bench.workspace, "shape", "points");
+        assert_eq!(points.split(", ").count(), 4, "{points}");
+        assert!(points.contains("0 -1.5"), "as the diamond: {points}");
+    }
+
+    #[test]
+    fn a_free_form_stays_where_it_is_when_it_gets_another_form() {
+        let mut bench = Bench::empty("stays", "Stays");
+        let id = lopsided(&mut bench);
+        bench.workspace.add_component("collider");
+        bench.workspace.update_stage();
+        let before = bench.workspace.stage.bounds(id).center;
+        let corners = bench.workspace.stage.corners(id, "collider");
+        change(&mut bench, "shape", "Box");
+        assert_eq!(bench.workspace.stage.bounds(id).center, before);
+        assert_eq!(bench.workspace.stage.corners(id, "collider"), corners, "it stays too");
+
+        // What is inside of it would move with it.
+        let id = lopsided(&mut bench);
+        bench.workspace.add_object("Inside", Some(id), [0.0; 2], Vec::new());
+        bench.workspace.select(Some(id));
+        bench.workspace.update_stage();
+        change(&mut bench, "shape", "Box");
+        assert_eq!(bench.workspace.stage.position(id), [10.0, 5.0]);
+    }
+
+    /// Writes a picture that nothing can be seen in.
+    fn write_blank(path: &std::path::Path) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut encoder = png::Encoder::new(file, 16, 16);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0; 16 * 16 * 4]).unwrap();
+    }
+
+    #[test]
+    fn a_blank_picture_does_not_keep_the_others_from_being_traced() {
+        let mut bench = Bench::empty("trace-some", "Trace some");
+        write(&bench.workspace.folder, "rock.png", 16, 16);
+        write_blank(&bench.root.join("pictures/blank.png"));
+        let workspace = &mut bench.workspace;
+        workspace.look_at_files();
+        let ids = ["blank.png", "rock.png"].map(|picture| {
+            workspace.add_picture_object(picture, [0.0; 2]);
+            workspace.add_component("collider");
+            workspace.selection[0]
+        });
+        workspace.selection = ids.to_vec();
+        workspace.update_stage();
+        trace(workspace, "collider");
+        let is_traced = |workspace: &Workspace, id| {
+            let collider = workspace.document.scene().get(id).unwrap().part("collider");
+            collider.is_some_and(|collider| collider.field("points").is_some())
+        };
+        assert!(!is_traced(workspace, ids[0]) && is_traced(workspace, ids[1]));
+        let notice = workspace.notice.as_ref().expect("it names the other");
+        assert!(notice.text.contains("blank"), "{}", notice.text);
+        workspace.undo().unwrap();
+        assert!(!is_traced(workspace, ids[1]), "one step");
     }
 
     #[test]

@@ -64,7 +64,9 @@ Lines cannot cross each other. While they do, they are red, and the form stays a
 
 In the inspector, **Form** turns any shape or collider into a free one that looks the same, so that you can go on from there. The buttons next to **Points** draw it anew, find the outline of the picture, or leave out the corners that matter least.
 
-**Find the outline of the picture** is for objects with a sprite. It goes around everything that can be seen in the frame, along its largest part. Do that once for the collider, and then correct it by hand.
+**Form** also turns a free form into a box or one of the other forms, with the same width and height and in the same place. For that, the object moves to the middle of the free form. It does not move if something else would move on the screen with it: a sprite, a text, a camera, a map, a hinge, an object inside of it, or a shape or collider that is not free. A copy of a scene does not move either. The new form is then around the place of the object, and can jump. If you choose **Free** again, your corners come back, unless you have changed the form or the size in between.
+
+**Find the outline of the picture** is for objects with a sprite. It goes around everything that can be seen in the frame, along its largest part. Do that once for the collider, and then correct it by hand. With several objects selected, it does this for each one, and names those for which it cannot.
 
 If the shape and the collider of an object have the same corners, both change together. If they differ, click the number of corners in the inspector to see the dots of that one.
 
