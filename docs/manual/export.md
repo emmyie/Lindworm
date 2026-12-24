@@ -30,7 +30,9 @@ The name of the game is `name` in `Cargo.toml`. The window and the page show it 
 The same export also works in a terminal, for example to build releases automatically:
 
 ```sh
-cargo run --release -p lindworm-editor -- export path/to/game linux windows web
+lindworm-editor export path/to/game linux windows web
 ```
+
+On Windows, the downloaded editor prints nothing here, because it is not a terminal program. One that you [built yourself](install.md#build-it-yourself) does.
 
 Lindworm builds its own [releases of the arena](https://github.com/emmyie/Lindworm/releases) this way.

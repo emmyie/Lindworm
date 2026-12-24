@@ -17,7 +17,9 @@ fn main() -> ExitCode {
         }
         [option] if option == Path::new("--licenses") => print_licenses(),
         _ => {
-            Editor::new(arguments.first().map(PathBuf::as_path)).and_then(lindworm_app::open_window)
+            let project = arguments.first().map(PathBuf::as_path);
+            let result = Editor::new(project).and_then(lindworm_app::open_window);
+            result.inspect_err(|problem| show(problem))
         }
     };
     match result {
@@ -26,5 +28,16 @@ fn main() -> ExitCode {
             eprintln!("{problem}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Windows shows no terminal, so that nobody would see why the editor ends.
+fn show(problem: &str) {
+    if cfg!(windows) {
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Lindworm cannot start")
+            .set_description(problem)
+            .show();
     }
 }

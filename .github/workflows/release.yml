@@ -103,9 +103,55 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  editor:
+    name: Pack the editor (${{ matrix.platform }})
+    needs: [version, checks]
+    if: needs.version.outputs.build == 'true'
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      NAME: lindworm-editor-${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: tools/pack-editor.sh "$NAME"
+      - name: Pack
+        run: |
+          case "$PLATFORM" in
+            linux) tar -czf "$NAME.tar.gz" "$NAME" ;;
+            windows) 7z a "$NAME.zip" "$NAME" ;;
+          esac
+      - name: Export a game with nothing but the download
+        run: |
+          cp -r "$NAME/arena" trial
+          "./$NAME/lindworm-editor" export trial "$PLATFORM"
+          grep "$NAME/engine/crates/lindworm" trial/Cargo.toml
+          ls -l "trial/exports/$PLATFORM"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lindworm-editor-${{ matrix.platform }}
+          path: |
+            lindworm-editor-${{ matrix.platform }}.zip
+            lindworm-editor-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: Publish the release
-    needs: [version, games]
+    needs: [version, games, editor]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10

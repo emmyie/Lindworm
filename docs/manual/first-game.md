@@ -2,17 +2,11 @@
 
 In this tutorial you make a small game from an empty project: stars fall from the sky, and you catch them with a basket. You draw the scene, write four short pieces of Rust, play, look back in time, and export the game.
 
-You need a current stable version of [Rust](https://rustup.rs) and the source code of Lindworm. You don't need to know Rust well. All code is here to copy.
+You need [the editor and Rust](install.md). You don't need to know Rust well. All code is here to copy.
 
 ## 1. Start a project
 
-Start the editor from the folder of Lindworm:
-
-```sh
-cargo run --release -p lindworm-editor
-```
-
-The first start takes a few minutes, because it builds the editor. Type `Star catcher` as the name, and press **Create empty project**. A new project really is empty: there is no player and no floor, only a scene for you to fill.
+Start the editor. Type `Star catcher` as the name, and press **Create empty project**. A new project really is empty: there is no player and no floor, only a scene for you to fill.
 
 ## 2. Draw the basket
 

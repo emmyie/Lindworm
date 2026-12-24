@@ -10,21 +10,13 @@ Lindworm is an open-source 2D game engine with its own editor. You draw a scene,
 
 ## Try it
 
-You need a current stable version of [Rust](https://rustup.rs). The first start takes a few minutes.
+1. Install [Rust](https://rustup.rs). The editor builds your games with it.
+2. Download the editor for [Linux](https://github.com/emmyie/Lindworm/releases/latest/download/lindworm-editor-linux.tar.gz) or [Windows](https://github.com/emmyie/Lindworm/releases/latest/download/lindworm-editor-windows.zip), and unpack it.
+3. Start `lindworm-editor`, and make [your first game](docs/manual/first-game.md).
 
-```sh
-git clone --branch stable https://github.com/emmyie/Lindworm.git
-cd Lindworm
-cargo run --release -p lindworm-editor
-```
+An example comes with it: open the folder `arena`. It is a small shooter. Move with WASD, aim with the mouse, and shoot with the left mouse button. To play it without Rust, download it from [Releases](https://github.com/emmyie/Lindworm/releases).
 
-Then make [your first game](docs/manual/first-game.md), or open the example:
-
-```sh
-cargo run --release -p lindworm-editor -- games/arena
-```
-
-The arena is a small shooter. Move with WASD, aim with the mouse, and shoot with the left mouse button. To play it without building anything, download it from [Releases](https://github.com/emmyie/Lindworm/releases).
+[Installing](docs/manual/install.md) covers updates, and how to build the editor yourself.
 
 ## What it can do
 

@@ -2,7 +2,7 @@
 
 ## Make games
 
-Start with [Your first game](manual/first-game.md). It takes you from an empty project to an exported game.
+[Install the editor](manual/install.md), and start with [Your first game](manual/first-game.md). It takes you from an empty project to an exported game.
 
 | Page | What it is for |
 |---|---|

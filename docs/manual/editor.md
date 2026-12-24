@@ -1,6 +1,6 @@
 # The editor
 
-Start it with `cargo run --release -p lindworm-editor`, in the folder of Lindworm. Add the folder of a project at the end to open it right away.
+[Install it](install.md) first. In a terminal, add the folder of a project to open it right away: `lindworm-editor path/to/game`.
 
 ![The editor with a frozen game. An enemy is selected, and a line shows the way it walked](../images/editor.png)
 
@@ -56,7 +56,7 @@ The editor keeps the game in order while you do that. If you rename a component,
 
 **Ctrl S** saves and builds. Mistakes are marked in the code and listed under **Problems**. Click one to jump there, and open its details for the full text of the compiler.
 
-F12, or Ctrl and a click, jumps to where a name in your code is made. If you prefer another program for writing code, use it. The editor takes over every file you save there.
+F12, or Ctrl and a click, jumps to where a name in your code is made. If you prefer another program for writing code, use it. The editor takes over every file you save there. If you have unsaved changes in the same file, it asks which version to keep.
 
 ## Problems
 
