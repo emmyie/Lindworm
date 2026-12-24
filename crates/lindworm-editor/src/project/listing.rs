@@ -105,7 +105,7 @@ impl Listing {
     /// Removes a module, and the components and systems that come from it.
     pub fn remove_module(&mut self, name: &str) {
         let path = format!("{name}::");
-        for block in ["bots", "systems", "always", "components"] {
+        for block in ["checks", "bots", "systems", "always", "components"] {
             let Some((start, end)) = self.block(block) else { continue };
             let is_from_it = |line: &str| {
                 let line = line.trim();
@@ -215,6 +215,10 @@ lindworm::project! {
         let mut listing = Listing::new(&bots("        moth::fly,\n        pilot::careful,\n"));
         listing.remove_module("moth");
         assert_eq!(listing.text(), bots("        pilot::careful,\n"));
+        let checks = bots("        moth::lives,\n").replace("bots {", "checks {");
+        let mut listing = Listing::new(&checks);
+        listing.remove_module("moth");
+        assert_eq!(listing.text(), bots("").replace("bots {", "checks {"));
     }
 
     #[test]

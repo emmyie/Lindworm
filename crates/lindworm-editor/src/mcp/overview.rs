@@ -184,6 +184,9 @@ fn overview(
             if !game.bots.is_empty() {
                 let _ = writeln!(text, "\nBots for `play`: {}", game.bots.join(", "));
             }
+            if !game.checks.is_empty() {
+                let _ = writeln!(text, "\nChecked after every tick: {}", game.checks.join(", "));
+            }
         }
         Err(problem) => line(&mut text, 0, problem),
     }

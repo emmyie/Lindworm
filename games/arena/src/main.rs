@@ -10,6 +10,7 @@
 mod bots;
 mod bullet;
 mod chaser;
+mod checks;
 mod counter;
 mod ending;
 mod game;
@@ -72,6 +73,9 @@ lindworm::project! {
     }
     bots {
         bots::careful,
+    }
+    checks {
+        checks::everyone_is_on_the_floor,
     }
 }
 

@@ -44,10 +44,17 @@ pub struct Blocks<'a> {
 /// returns nothing.
 pub type Bot<W> = fn(&W) -> Option<Pad>;
 
+/// Says what is wrong with the world, or nothing if all is well. The editor and the tests
+/// ask it after every tick, but exported games do not.
+pub type Check<W> = fn(&W) -> Option<String>;
+
 /// A world made with [`project!`](crate::project).
 pub trait Project: Game<Input = Pad, Start = Scene> {
     /// Every bot with its path in the code.
     const BOTS: &'static [(&'static str, Bot<Self>)];
+
+    /// Every check with its path in the code.
+    const CHECKS: &'static [(&'static str, Check<Self>)];
 
     fn blocks(&self) -> Blocks<'_>;
 
@@ -270,6 +277,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// After the systems, there can be a list of [bots](Bot), such as
 /// `bots { bots::careful }`. An AI can let them play.
 ///
+/// At the end, there can be a list of [checks](Check), such as
+/// `checks { checks::nobody_is_in_a_wall }`, for what has to be true after every tick.
+///
 /// ```
 /// use lindworm_world::{Component, Fx, Project, STEP, vec2};
 /// # extern crate lindworm_world as lindworm;
@@ -307,6 +317,7 @@ macro_rules! project {
         $(always { $($always:path),* $(,)? })?
         systems { $($system:path),* $(,)? }
         $(bots { $($bot:path),* $(,)? })?
+        $(checks { $($check:path),* $(,)? })?
     ) => {
         $crate::__world! {
             place: $crate::Place,
@@ -328,6 +339,8 @@ macro_rules! project {
             $($system),*
             ;
             $($($bot),*)?
+            ;
+            $($($check),*)?
         }
     };
 }
@@ -337,7 +350,7 @@ macro_rules! project {
 macro_rules! __world {
     (
         $($table:ident: $component:ty,)* ;
-        $($always:path),* ; $($system:path),* ; $($bot:path),*
+        $($always:path),* ; $($system:path),* ; $($bot:path),* ; $($check:path),*
     ) => {
         /// The state of the game: every object, one table for each component,
         /// and what the player does.
@@ -659,6 +672,8 @@ macro_rules! __world {
         impl $crate::Project for World {
             const BOTS: &'static [(&'static str, $crate::Bot<World>)] =
                 &[$((stringify!($bot), $bot)),*];
+            const CHECKS: &'static [(&'static str, $crate::Check<World>)] =
+                &[$((stringify!($check), $check)),*];
 
             fn blocks(&self) -> $crate::Blocks<'_> {
                 $crate::Blocks {

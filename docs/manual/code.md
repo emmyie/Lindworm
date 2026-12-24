@@ -522,6 +522,29 @@ bots {
 
 A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs. Only when an AI plays many games in a row are they not saved.
 
+## Checks
+
+A check says what has to be true after every tick, whatever the player does. It is a function that looks at the world, and returns what is wrong or `None`:
+
+```rust
+/// Nobody steers the basket out of the picture.
+pub fn basket_is_in_sight(world: &World) -> Option<String> {
+    let (id, _) = world.basket.iter().next()?;
+    let x = world.place[id].position.x;
+    (x.abs() > fx!(20)).then(|| format!("the basket is at {x}"))
+}
+```
+
+List your checks in `main.rs`, after the systems and the bots:
+
+```
+checks {
+    checks::basket_is_in_sight,
+}
+```
+
+From then on, every run is checked: when you play, when an [AI](ai.md) plays, and in [tests](#tests) with a `Trial`. The game goes on, and the first tick where a check does not hold is listed under **Problems**. Click it to see that tick. A check cannot change the world, and exported games do without them.
+
 ## Tests
 
 A game is an ordinary Rust project, so `cargo test` works in its folder. On a computer where you never opened the project in the editor, run `lindworm-editor setup path/to/game` first, so that cargo finds the engine. Tests can play it without a window, much faster than in real time. Put them at the end of a file of your code:
@@ -572,10 +595,11 @@ mod tests {
 | `sim.game()` | The [world](#the-world), to look at |
 | `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
 | `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. |
+| `broken_check(sim.game())` | The first of your [checks](#checks) that does not hold. A `Trial` asks them after every tick, and fails. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
 | `play(&recording)` | A hash of the state before the first tick and after each one |
 
 The hashes tell whether a run still comes out as it did before, or on another computer: store them, and compare. A test that starts in a level, as **Play this scene** does, loads `Scene { level: Some("cave".to_owned()), ..scenes() }`.
 
-The [tests of the arena](../../games/arena/src/tests.rs) do all of this. [Its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.
+The [tests of the arena](../../games/arena/src/tests.rs) do all of this. [Its check](../../games/arena/src/checks.rs) holds while random keys are pressed, [its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.

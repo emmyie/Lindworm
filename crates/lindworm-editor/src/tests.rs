@@ -312,6 +312,26 @@ pub fn eager(world: &World) -> Option<Pad> {
     assert!(listed.contains("Bots for `play`: pilots::eager"), "{listed}");
     assert!(listed.contains("ai-3") && !listed.contains("ai-4"), "a series is not saved: {listed}");
 
+    let path = folder.code_path("pilots.rs");
+    let check = "\npub fn stays_near(world: &World) -> Option<String> {
+    let (id, _) = world.walker.iter().next()?;
+    let x = world.place[id].position.x;
+    (x > fx!(0.5)).then(|| format!(\"at {x}\"))\n}\n";
+    fs::write(&path, code.to_owned() + check).unwrap();
+    let main = fs::read_to_string(folder.code_path("main.rs")).unwrap();
+    let list = "pilots::eager,\n    }\n    checks {\n        pilots::stays_near,\n    }";
+    let checked = main.replace("pilots::eager,\n    }", list);
+    fs::write(folder.code_path("main.rs"), checked).unwrap();
+    let played = ask("play", json!({ "inputs": orders, "games": 2 })).unwrap();
+    let lines = played.matches(", broke the check `pilots::stays_near` in tick ").count();
+    assert!(lines == 2 && played.contains(&format!("{ticks} ticks, broke")), "{played}");
+    let listed = ask("project", json!({})).unwrap();
+    assert!(listed.contains("Checked after every tick: pilots::stays_near"), "{listed}");
+    let seen = ask("look", json!({ "run": "ai-2", "tick": 1 })).unwrap();
+    assert!(seen.contains("The check `pilots::stays_near` does not hold in tick "), "{seen}");
+    fs::write(&path, code).unwrap();
+    fs::write(folder.code_path("main.rs"), main).unwrap();
+
     try_changes_with_an_ai(bench, &ask);
 
     // The log stays empty, so only the state tells that this changed something.

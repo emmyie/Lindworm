@@ -12,8 +12,8 @@ use crate::framing::{self, Piece, Splitter};
 use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
-    CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, Named, ObjectInfo, Rows,
-    TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, describe, picture,
+    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, Named, ObjectInfo,
+    Rows, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, describe, picture,
 };
 
 thread_local! {
@@ -50,7 +50,8 @@ fn answer_the_editor<W: Project>() -> io::Result<()> {
     let messages = read_messages();
     let engine = VERSION.to_owned();
     let bots = W::BOTS.iter().map(|(name, _)| (*name).to_owned()).collect();
-    send(&FromGame::Ready { engine, components: describe::<W>(), bots })?;
+    let checks = W::CHECKS.iter().map(|(name, _)| (*name).to_owned()).collect();
+    send(&FromGame::Ready { engine, components: describe::<W>(), bots, checks })?;
     let mut host = Host::<W>::new();
     for message in messages {
         host.handle(message)?;
@@ -129,6 +130,7 @@ struct Host<W: Project> {
     /// Where the run strays when it is repeated, if the editor was told so.
     told_strays: Option<u32>,
     crash: Option<CrashInfo>,
+    broken: Option<BrokenCheck>,
     watched: Option<EntityId>,
 }
 
@@ -146,6 +148,7 @@ impl<W: Project> Host<W> {
             past: None,
             told_strays: None,
             crash: None,
+            broken: None,
             watched: None,
         }
     }
@@ -175,6 +178,7 @@ impl<W: Project> Host<W> {
                 self.before_end = None;
                 self.past = None;
                 self.crash = None;
+                self.broken.take_if(|broken| broken.tick > end);
                 self.show(tick)
             }
             ToGame::Watch { object } => {
@@ -224,6 +228,7 @@ impl<W: Project> Host<W> {
         self.before_end = None;
         self.past = None;
         self.crash = None;
+        self.broken = None;
         let issues = issues.into_iter().map(|issue| IssueInfo {
             scene: issue.scene,
             object: issue.object,
@@ -252,6 +257,9 @@ impl<W: Project> Host<W> {
         }
         let Err(crash) = self.history.push_or_break(&[Pad::from_bits(input)]) else {
             self.before_end = None;
+            if self.broken.is_none() {
+                self.broken = broken_check(self.history.end());
+            }
             return Ok(true);
         };
         self.crash = Some(CrashInfo {
@@ -327,7 +335,7 @@ impl<W: Project> Host<W> {
     fn show(&mut self, tick: u32) -> io::Result<()> {
         let end = self.history.last_tick();
         let tick = tick.min(end);
-        let (watched, crash) = (self.watched, self.crash.clone());
+        let (watched, crash, broken) = (self.watched, self.crash.clone(), self.broken.clone());
         let (now, before) = self.find(tick, watched.is_some())?;
         let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
         let watched = watched.filter(is_there);
@@ -353,6 +361,7 @@ impl<W: Project> Host<W> {
             wish: blocks.keys.wish().map(wish),
             settings: settings(&blocks),
             crash,
+            broken,
         })))
     }
 
@@ -450,6 +459,18 @@ impl<W: Project> Host<W> {
         }
         traces
     }
+}
+
+/// The first check that finds something wrong. One that panics is broken as well, and
+/// must not end the game.
+fn broken_check<W: Project>(sim: &Sim<W>) -> Option<BrokenCheck> {
+    W::CHECKS.iter().find_map(|(name, check)| {
+        let said = panic::catch_unwind(AssertUnwindSafe(|| check(sim.game())));
+        let message = said.unwrap_or_else(|panic| {
+            Some(format!("it stopped: {}{}", message_of(&*panic), place_of_panic()))
+        })?;
+        Some(BrokenCheck { tick: sim.tick(), check: (*name).to_owned(), message })
+    })
 }
 
 /// Every name in a question, once.

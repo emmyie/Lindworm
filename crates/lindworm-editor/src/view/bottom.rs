@@ -152,6 +152,7 @@ fn show_finding(
                 workspace.watch_selection();
             }
             Goal::File(asset, name) => show_file(workspace, *asset, name),
+            Goal::Tick(tick) => workspace.run.show(*tick),
         }
     }
 
@@ -479,16 +480,31 @@ mod tests {
     use std::time::Duration;
 
     use lindworm_app::{Controls, Screen as Window};
+    use lindworm_link::{BrokenCheck, Moment};
     use lindworm_ui::Theme;
 
     use super::*;
     use crate::trial::Bench;
 
     #[test]
+    fn a_broken_check_leads_to_its_tick() {
+        let mut bench = Bench::empty("broken-check", "Trial");
+        let workspace = &mut bench.workspace;
+        let (check, message) = ("checks::lives".to_owned(), "health is -3".to_owned());
+        let broken = Some(BrokenCheck { tick: 42, check, message });
+        workspace.run.pretend(Moment { end: 90, broken, ..Moment::default() }, &[]);
+        let findings = workspace.findings();
+        let finding = findings.iter().find(|finding| finding.goal == Goal::Tick(42)).unwrap();
+        assert_eq!(finding.text, "The check checks::lives does not hold in tick 42");
+        assert_eq!(finding.details, ["health is -3"]);
+    }
+
+    #[test]
     fn a_click_in_the_log_goes_to_its_tick() {
         let mut bench = Bench::empty("log", "Trial");
         let workspace = &mut bench.workspace;
-        workspace.run.pretend(90, &[(7, "Caught a star"), (30, "Lost"), (60, "Caught two stars")]);
+        let log = [(7, "Caught a star"), (30, "Lost"), (60, "Caught two stars")];
+        workspace.run.pretend(Moment { end: 90, ..Moment::default() }, &log);
         workspace.view.open_bottom(BottomTab::Log);
         let mut ui = Ui::new(Theme::default());
         // Clicks into a row of the list, counted from 0.

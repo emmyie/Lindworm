@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use lindworm_link::{CrashInfo, Hashes, Moment, ObjectInfo};
+use lindworm_link::{BrokenCheck, CrashInfo, Hashes, Moment, ObjectInfo};
 use lindworm_world::{ActionKind, Actions, Button, Pad, PadBits, Scene, TICKS_PER_SECOND, Ways};
 use serde::Deserialize;
 use serde_json::Value;
@@ -201,6 +201,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let _ = writeln!(text, " ({seconds:.1} s), seed {seed}.");
     text.push_str(&warnings);
     describe_crash(&mut text, saved.crash.as_ref());
+    describe_broken(&mut text, played.last.as_ref());
     if let Some((earlier, earlier_name)) = &earlier {
         text.push_str(&left_out(earlier, earlier_name, &saved));
         text.push_str(&compare(earlier, earlier_name, &saved, repeated as u32));
@@ -295,6 +296,10 @@ fn sum_up(played: &Played, scene: &Scene, values: &str) -> String {
     if let Some(crash) = &played.crash {
         let message = crash.message.lines().next().unwrap_or_default();
         let _ = write!(text, ", crashed in tick {}: {message}", crash.tick);
+    }
+    if let Some(broken) = played.last.as_ref().and_then(|last| last.broken.as_ref()) {
+        let BrokenCheck { tick, check, message } = broken;
+        let _ = write!(text, ", broke the check `{check}` in tick {tick}: {message}");
     }
     for hint in &played.hints {
         let _ = write!(text, ". {}", hint.trim_end_matches('.'));
@@ -556,6 +561,13 @@ pub fn describe_crash(text: &mut String, crash: Option<&CrashInfo>) {
         let _ = write!(text, " ({file}:{line})");
     }
     text.push('\n');
+}
+
+/// Tells the first check that did not hold in the run of this moment.
+pub fn describe_broken(text: &mut String, now: Option<&Moment>) {
+    let Some(broken) = now.and_then(|now| now.broken.as_ref()) else { return };
+    let BrokenCheck { tick, check, message } = broken;
+    let _ = writeln!(text, "The check `{check}` does not hold in tick {tick}: {message}");
 }
 
 pub fn describe_log(text: &mut String, log: &[(u32, String)]) {

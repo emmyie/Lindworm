@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lindworm_link::{
-    ComponentInfo, CrashInfo, FieldKind, FromGame, GameProcess, IssueInfo, Moment, Received,
-    Scenery, Soundscape, ToGame, Traces, WishInfo,
+    BrokenCheck, ComponentInfo, CrashInfo, FieldKind, FromGame, GameProcess, IssueInfo, Moment,
+    Received, Scenery, Soundscape, ToGame, Traces, WishInfo,
 };
 use lindworm_player::{LONGEST_CATCH_UP, between};
 use lindworm_world::{Actions, Pad, PadBits, Scene, TICKS_PER_SECOND};
@@ -215,10 +215,10 @@ impl Run {
 
     /// A frozen run that nobody played.
     #[cfg(test)]
-    pub fn pretend(&mut self, end: u32, log: &[(u32, &str)]) {
+    pub fn pretend(&mut self, moment: Moment, log: &[(u32, &str)]) {
         self.is_ready = true;
         self.phase = Phase::Frozen;
-        self.moment = Some(Moment { end, ..Moment::default() });
+        self.moment = Some(moment);
         self.log = log.iter().map(|(tick, line)| (*tick, (*line).to_owned())).collect();
     }
 
@@ -236,6 +236,11 @@ impl Run {
 
     pub fn moment(&self) -> Option<&Moment> {
         self.moment.as_ref().filter(|_| self.phase != Phase::Stopped)
+    }
+
+    /// The first check of the game that did not hold in this run.
+    pub fn broken_check(&self) -> Option<&BrokenCheck> {
+        self.moment()?.broken.as_ref()
     }
 
     /// The tick on the screen, and the last tick of the run.

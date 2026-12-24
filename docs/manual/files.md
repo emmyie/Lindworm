@@ -19,7 +19,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 
 ## main.rs
 
-The editor adds and removes your components here. You only have to change it to add or sort systems, or to add [bots](code.md#bots):
+The editor adds and removes your components here. You only have to change it to add or sort systems, or to add [bots](code.md#bots) and [checks](code.md#checks):
 
 ```
 mod basket;

@@ -97,6 +97,18 @@ lindworm::project! {
     components { walker: Walker }
     systems { walk, lindworm::physics }
     bots { pilot }
+    checks { is_low, is_near }
+}
+
+fn is_low(world: &World) -> Option<String> {
+    let place = world.walker.iter().map(|(id, _)| &world.place[id]).next()?;
+    assert!(place.position.y < fx!(15), "out of sight");
+    None
+}
+
+fn is_near(world: &World) -> Option<String> {
+    let place = world.walker.iter().map(|(id, _)| &world.place[id]).next()?;
+    (place.position.x > fx!(10)).then(|| format!("{} is too far", place.position.x))
 }
 
 const SCENE: &str = "lindworm-scene 1
@@ -124,6 +136,7 @@ fn main() {
     game.runs_and_repeats();
     game.sends_scenes_and_levels();
     game.follows_a_name();
+    game.remembers_a_broken_check();
     game.lets_bots_play();
     game.tells_that_a_run_does_not_repeat();
     game.reports_crashes_with_their_place();
@@ -166,8 +179,10 @@ impl Game {
         let program = std::env::current_exe().expect("this program has a path");
         let process = GameProcess::start(&program, Path::new(".")).expect("the game starts");
         let mut game = Game { process, printed: String::new(), repeated: 0 };
-        let FromGame::Ready { components, bots, .. } = game.next() else { panic!("not ready") };
-        assert_eq!(bots, ["pilot"]);
+        let FromGame::Ready { components, bots, checks, .. } = game.next() else {
+            panic!("not ready")
+        };
+        assert_eq!((bots.as_slice(), checks.len()), (["pilot".to_owned()].as_slice(), 2));
         let walker = components.iter().find(|component| component.name == "walker").unwrap();
         assert_eq!(walker.doc, "Walks where the arrow keys point.");
         let [speed, steps] = walker.fields.as_slice() else { panic!("two fields") };
@@ -389,6 +404,34 @@ impl Game {
         assert_ne!(spark.objects[0].1, spark.objects[1].1);
         assert_eq!((hero.objects.len(), hero.most), (1, 1));
         assert_eq!((nobody.objects.len(), nobody.most), (0, 0));
+    }
+
+    fn remembers_a_broken_check(&mut self) {
+        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let mut play = |scene: String, inputs: Vec<_>| {
+            self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
+            assert!(matches!(self.next(), FromGame::Started { .. }));
+            assert!(matches!(self.next(), FromGame::Repeated { .. }));
+            self.moment()
+        };
+        let moment = play(SCENE.replace("position 1 0", "position 1 20"), vec![right]);
+        let broken = moment.broken.expect("a check that panics");
+        assert_eq!((broken.tick, broken.check.as_str()), (1, "is_low"));
+        let said = "it stopped: out of sight (";
+        assert!(broken.message.starts_with(said) && broken.message.contains("link.rs:"));
+
+        // From 1 to 10 with 6 units per second.
+        let moment = play(SCENE.to_owned(), vec![right; 120]);
+        assert_eq!((moment.tick, moment.end), (0, 120), "the run goes on");
+        let broken = moment.broken.expect("it walks too far");
+        assert!((90..=92).contains(&broken.tick) && broken.check == "is_near", "{broken:?}");
+        assert!(broken.message.starts_with("10.") && broken.message.ends_with(" is too far"));
+        for (cut, is_broken) in [(100, true), (broken.tick, true), (broken.tick - 1, false)] {
+            self.process.send(ToGame::Cut { tick: cut });
+            assert_eq!(self.moment().broken.is_some(), is_broken, "cut at {cut}");
+        }
+        self.process.send(ToGame::Step { input: right });
+        assert_eq!(self.moment().broken, Some(broken));
     }
 
     fn lets_bots_play(&mut self) {

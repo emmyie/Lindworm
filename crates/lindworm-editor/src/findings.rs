@@ -62,6 +62,8 @@ pub enum Goal {
     Objects(String, Vec<u32>),
     /// The page of a picture or a sound.
     File(Asset, String),
+    /// Of the run that is shown.
+    Tick(u32),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -145,6 +147,10 @@ impl Workspace {
         let does_not_repeat =
             |tick| warning("This run does not repeat".into(), why_it_strays(tick));
         findings.extend(self.run.strays_from().map(does_not_repeat));
+        findings.extend(self.run.broken_check().map(|broken| {
+            let text = format!("The check {} does not hold in tick {}", broken.check, broken.tick);
+            Finding { goal: Goal::Tick(broken.tick), ..warning(text, broken.message.clone()) }
+        }));
         findings
     }
 

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::game::{Game, Repeated, find, id_of, label, names_of, several};
 use super::overview::{find_component, read_scene, with_level};
-use super::play::{describe_crash, describe_log, first_difference};
+use super::play::{describe_broken, describe_crash, describe_log, first_difference};
 use super::tools::read;
 use super::values::{Wanted, title_of};
 use super::when::Condition;
@@ -63,6 +63,7 @@ pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
     if tick == moment.end {
         describe_crash(&mut text, moment.crash.as_ref());
     }
+    describe_broken(&mut text, Some(&moment));
     let log: Vec<(u32, String)> = moment.log.iter().map(|line| (tick, line.clone())).collect();
     if !log.is_empty() {
         describe_log(&mut text, &log);

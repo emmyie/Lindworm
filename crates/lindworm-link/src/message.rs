@@ -94,6 +94,8 @@ pub enum FromGame {
         engine: String,
         components: Vec<ComponentInfo>,
         bots: Vec<String>,
+        /// What is checked after every tick.
+        checks: Vec<String>,
     },
     /// The run starts anew. This comes before the first tick.
     Started {
@@ -164,6 +166,18 @@ pub struct Moment {
     pub settings: SettingsInfo,
     /// Set if the rules cannot go on after the last tick.
     pub crash: Option<CrashInfo>,
+    /// The first check that did not hold in this run, also if that was at another tick.
+    pub broken: Option<BrokenCheck>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct BrokenCheck {
+    /// The first tick after which it did not hold.
+    pub tick: u32,
+    /// Its path in the code.
+    pub check: String,
+    /// What it said.
+    pub message: String,
 }
 
 /// See [`lindworm_world::Wish`].

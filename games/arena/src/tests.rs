@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use lindworm::prelude::*;
-use lindworm::testing::{Recording, Trial, check_independent, check_rollback};
+use lindworm::testing::{Recording, Trial, broken_check, check_independent, check_rollback};
 use lindworm::{Rng, Scene, Sim, Ways, Wish};
 
 use crate::bots::steer;
@@ -221,17 +221,18 @@ fn random_input_never_breaks_the_rules() {
                 pad = Pad::new([].into_iter(), mouse).with_actions(held, ways);
             }
             sim.step(&[pad]);
-            let world = sim.game();
-            for id in world.player.ids().into_iter().chain(world.chaser.ids()) {
-                let position = world.objects.place(&world.place, id).position;
-                let map = world.tiles.ids()[0];
-                let cell = world.cell_at(map, position);
-                let is_on_the_floor =
-                    world.tile(map, cell).is_some() && world.tile_kind(map, cell).is_none();
-                assert!(is_on_the_floor, "seed {seed}, tick {}: {position:?}", sim.tick());
-            }
+            assert_eq!(broken_check(sim.game()), None, "seed {seed}, tick {}", sim.tick());
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "tick 1 broke the check checks::everyone_is_on_the_floor: Player is at")]
+fn a_player_outside_of_the_arena_is_noticed() {
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+    let player = trial.world.player.ids()[0];
+    trial.world.place[player].position = vec2!(100, 0);
+    trial.wait(1);
 }
 
 /// Every file is played in a run that is won or in one that is lost.

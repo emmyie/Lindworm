@@ -165,7 +165,12 @@ mod tests {
     fn a_game_of_another_version_is_noticed() {
         let ready = |engine: &str| {
             let engine = engine.to_owned();
-            let ready = FromGame::Ready { engine, components: Vec::new(), bots: Vec::new() };
+            let ready = FromGame::Ready {
+                engine,
+                components: Vec::new(),
+                bots: Vec::new(),
+                checks: Vec::new(),
+            };
             let mut bytes = Vec::new();
             framing::write(&mut bytes, &ready).expect("memory takes all");
             let (sender, received) = mpsc::sync_channel(1);

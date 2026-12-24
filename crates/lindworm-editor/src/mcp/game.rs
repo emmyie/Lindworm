@@ -27,6 +27,8 @@ pub struct Game {
     pub components: Vec<ComponentInfo>,
     /// Their paths in the code, such as `bots::careful`.
     pub bots: Vec<String>,
+    /// The same for what is checked after every tick.
+    pub checks: Vec<String>,
     /// What the compiler complains about, even though it builds.
     pub warnings: Vec<String>,
     /// What the game printed since it started the last run.
@@ -108,14 +110,16 @@ impl Game {
             _copy: copy,
             components: Vec::new(),
             bots: Vec::new(),
+            checks: Vec::new(),
             warnings: warnings.collect(),
             printed: String::new(),
             strays_from: None,
         };
         match game.next(LONGEST_TICK)? {
-            FromGame::Ready { components, bots, .. } => {
+            FromGame::Ready { components, bots, checks, .. } => {
                 game.components = components;
                 game.bots = bots;
+                game.checks = checks;
             }
             _ => return Err(unexpected()),
         }

@@ -54,7 +54,7 @@ pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
 pub use physics::{Moving, Touch, Touches, physics};
 pub use picture::{Frame, Item, Look, Picture};
-pub use project::{Blocks, Bot, Project, STEP, TICKS_PER_SECOND};
+pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
 pub use settings::{Chosen, Settings};
 pub use sheet::{Clip, Sheet, is_clip_name};
