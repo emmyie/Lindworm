@@ -164,7 +164,7 @@ impl Fonts {
     fn layout(&self, item: &Drawn, words: &Words, pictures: &Pictures) -> Layout {
         let size = item.half[1] * 2.0;
         let width = item.half[0] * 2.0;
-        let width = (width > 0.0 && size > 0.0).then(|| width / size);
+        let width = (width > 0.0 && size > 0.0).then_some(width / size);
         let sources = Sources { faces: self.faces(&words.font), pictures };
         Layout::new(words, width, &sources, &mut self.letters.borrow_mut().shaping)
     }

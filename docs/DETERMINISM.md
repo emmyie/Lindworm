@@ -75,7 +75,7 @@ An intended change to the rules can change the stored hashes. [Contributing](../
 
 ## What Clippy misses
 
-Review has to catch these in the rules crates of the engine. Tested with Clippy 0.1.99.
+Review has to catch these in the rules crates of the engine. Tested with Clippy 0.1.101.
 
 - Comparisons between bare float literals, such as `1.5 > 1.0`.
 - Arithmetic on a `usize` that is not written down, such as `items.len() * 31`. Only the name of the type is denied. A result that can be larger than 32 bits differs on the web.

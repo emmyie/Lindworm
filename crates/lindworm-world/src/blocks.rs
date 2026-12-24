@@ -73,58 +73,6 @@ fn turned(vector: Vec2, angle: Angle) -> Vec2 {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use lindworm_sim::Rng;
-
-    use super::*;
-
-    /// Places as they were worked out before they stopped at the edge. Every result
-    /// that fits must be the same, or runs would not repeat.
-    #[test]
-    fn places_in_range_are_worked_out_as_with_the_operators() {
-        let mut random = Rng::new(2, 0);
-        for _ in 0..100_000 {
-            // Small enough that nothing overflows: up to 100, and scales up to 10.
-            let mut number = |most: i32| random.between(Fx::int(-most), Fx::int(most));
-            let mut place = |scale| Place {
-                position: Vec2::new(number(100), number(100)),
-                angle: Angle::from_raw(number(30_000).floor() as u16),
-                scale: Vec2::new(number(scale), number(scale)),
-            };
-            let (outer, inner) = (place(10), place(10));
-            let plain = |a: Vec2, b: Vec2| Vec2::new(a.x * b.x, a.y * b.y);
-            let point = outer.position + plain(inner.position, outer.scale).turned_by(outer.angle);
-            let scale = plain(outer.scale, inner.scale);
-            let expected = Place { position: point, angle: outer.angle + inner.angle, scale };
-            assert_eq!(outer.of(&inner), expected);
-
-            let distance = inner.position - outer.position;
-            let turned = distance.turned_by(-outer.angle);
-            if outer.scale.x.abs() > Fx::ONE && outer.scale.y.abs() > Fx::ONE {
-                let back = Vec2::new(turned.x / outer.scale.x, turned.y / outer.scale.y);
-                assert_eq!(outer.inner_distance(distance), back);
-                assert_eq!(outer.inner_point(inner.position), back);
-            }
-        }
-    }
-
-    #[test]
-    fn places_stop_at_the_edge() {
-        let most = Vec2::new(Fx::MAX, Fx::MIN);
-        for angle in [0, 45, 90, 180, 270] {
-            let far = Place { position: most, angle: Angle::degrees(angle), scale: most };
-            let both = far.of(&far);
-            assert_eq!(both.scale, Vec2::new(Fx::MAX, Fx::MAX));
-            assert!(both.position.x > Fx::MIN && both.position.y > Fx::MIN);
-            far.point(most);
-            far.inner_point(-both.position);
-            Place { scale: Vec2::new(Fx::from_raw(1), Fx::from_raw(-1)), ..far }
-                .inner_distance(most);
-        }
-    }
-}
-
 /// Draws a box, a circle or another form in one color.
 #[derive(Component, Debug)]
 pub struct Shape {
@@ -216,4 +164,56 @@ pub struct Hinge {
     /// second. At 0 it turns freely.
     #[range(0..=5)]
     pub spring: Fx,
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::Rng;
+
+    use super::*;
+
+    /// Places as they were worked out before they stopped at the edge. Every result
+    /// that fits must be the same, or runs would not repeat.
+    #[test]
+    fn places_in_range_are_worked_out_as_with_the_operators() {
+        let mut random = Rng::new(2, 0);
+        for _ in 0..100_000 {
+            // Small enough that nothing overflows: up to 100, and scales up to 10.
+            let mut number = |most: i32| random.between(Fx::int(-most), Fx::int(most));
+            let mut place = |scale| Place {
+                position: Vec2::new(number(100), number(100)),
+                angle: Angle::from_raw(number(30_000).floor() as u16),
+                scale: Vec2::new(number(scale), number(scale)),
+            };
+            let (outer, inner) = (place(10), place(10));
+            let plain = |a: Vec2, b: Vec2| Vec2::new(a.x * b.x, a.y * b.y);
+            let point = outer.position + plain(inner.position, outer.scale).turned_by(outer.angle);
+            let scale = plain(outer.scale, inner.scale);
+            let expected = Place { position: point, angle: outer.angle + inner.angle, scale };
+            assert_eq!(outer.of(&inner), expected);
+
+            let distance = inner.position - outer.position;
+            let turned = distance.turned_by(-outer.angle);
+            if outer.scale.x.abs() > Fx::ONE && outer.scale.y.abs() > Fx::ONE {
+                let back = Vec2::new(turned.x / outer.scale.x, turned.y / outer.scale.y);
+                assert_eq!(outer.inner_distance(distance), back);
+                assert_eq!(outer.inner_point(inner.position), back);
+            }
+        }
+    }
+
+    #[test]
+    fn places_stop_at_the_edge() {
+        let most = Vec2::new(Fx::MAX, Fx::MIN);
+        for angle in [0, 45, 90, 180, 270] {
+            let far = Place { position: most, angle: Angle::degrees(angle), scale: most };
+            let both = far.of(&far);
+            assert_eq!(both.scale, Vec2::new(Fx::MAX, Fx::MAX));
+            assert!(both.position.x > Fx::MIN && both.position.y > Fx::MIN);
+            far.point(most);
+            far.inner_point(-both.position);
+            Place { scale: Vec2::new(Fx::from_raw(1), Fx::from_raw(-1)), ..far }
+                .inner_distance(most);
+        }
+    }
 }

@@ -41,5 +41,5 @@ windows = { version = "0.62.2", features = [
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 # The editor turns games into web pages with exactly this version.
-wasm-bindgen = "=0.2.130"
+wasm-bindgen = "=0.2.131"
 wasm-bindgen-futures = "0.4"

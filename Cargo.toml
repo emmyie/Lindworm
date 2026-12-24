@@ -7,13 +7,12 @@ version = "0.1.5"
 edition = "2024"
 license = "MIT"
 publish = false
-rust-version = "1.99"
+rust-version = "1.101"
 
 [workspace.dependencies]
 lindworm-sim = { path = "crates/lindworm-sim" }
 lindworm-derive = { path = "crates/lindworm-derive" }
 lindworm-document = { path = "crates/lindworm-document" }
-lindworm = { path = "crates/lindworm" }
 lindworm-link = { path = "crates/lindworm-link" }
 lindworm-world = { path = "crates/lindworm-world" }
 lindworm-run = { path = "crates/lindworm-run" }

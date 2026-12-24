@@ -3,7 +3,9 @@
 ## What you need
 
 - **Linux or Windows** with 64 bits, and a graphics card with Vulkan, DirectX 12 or OpenGL. Macs are not supported.
-- **Rust 1.99 or newer**, from [rustup.rs](https://rustup.rs). On Windows, its installer also offers the build tools from Microsoft. Accept them, because Rust cannot build programs without them.
+- **Rust 1.101 or newer**, from [rustup.rs](https://rustup.rs). On Windows, its installer also offers the build tools from Microsoft. Accept them, because Rust cannot build programs without them.
+
+A new version of Lindworm needs the Rust that is the newest at that time, because old versions can have security problems. Run `rustup update` before you install one.
 
 ## Install the editor
 
