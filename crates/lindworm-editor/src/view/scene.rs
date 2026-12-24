@@ -4,6 +4,7 @@ use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_ui::{Icon, Id, Key, Rect, Style, Tab, TabClick, Ui};
 
+use super::cameras;
 use super::hand::Hand;
 use super::pick::{self, REACH};
 use super::tree::{is_round, object_icon};
@@ -723,8 +724,8 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
         }
     }
     for camera in pick::objects_with(workspace, "camera").filter(|id| !stage.is_hidden(*id)) {
-        let bounds = stage.bounds(camera);
-        paint::outline(&mut canvas, bounds, false, 1.0 * point, ui.theme.muted.opacity(0.7));
+        let color = cameras::frame_color(workspace, ui, camera);
+        paint::outline(&mut canvas, stage.bounds(camera), false, 1.0 * point, color);
     }
     for id in pick::objects_with(workspace, "hinge").filter(|id| !stage.is_hidden(*id)) {
         let is_selected = workspace.selection.contains(&id);
@@ -869,6 +870,7 @@ fn show_markers(workspace: &Workspace, ui: &mut Ui, area: Rect) {
         let (icon, _) = object_icon(workspace, object);
         let color = if is_selected { ui.accent } else { ui.theme.muted };
         ui.icon(Rect::new(x - 8.0, y - 8.0, 16.0, 16.0), icon, 16.0, color);
+        cameras::show_label(workspace, ui, id, [x, y]);
     }
 }
 

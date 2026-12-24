@@ -2,6 +2,7 @@
 //! [`Workspace`] and changes it only in answer to the user.
 
 mod bottom;
+mod cameras;
 mod code;
 mod dialogs;
 mod export;
