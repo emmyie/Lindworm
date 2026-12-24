@@ -132,11 +132,10 @@ pub fn physics(world: &mut impl Project) {
 
 fn advance(moving: Moving) {
     let Moving { objects, place, body, collider, hinge, tiles, sheets, touches } = moving;
-    let maps = tiles.iter().map(|(id, tiles)| Map {
-        object: id,
-        tiles,
-        sheet: sheet_of(sheets, &tiles.picture),
-        place: objects.place(place, id),
+    let maps = tiles.iter().map(|(id, tiles)| {
+        let sheet = sheet_of(sheets, &tiles.picture);
+        let (place, size) = tiles.grid(&objects.place(place, id));
+        Map { object: id, tiles, sheet, place, size }
     });
     // Without solid tiles, a map only is something to look at.
     let maps: Vec<Map> =
@@ -201,15 +200,16 @@ struct Map<'a> {
     object: EntityId,
     tiles: &'a Tiles,
     sheet: Option<&'a Sheet>,
+    /// Both are those of its [`Tiles::grid`].
     place: Place,
+    size: Vec2,
 }
 
 impl Map<'_> {
     /// Width and height of a tile in the world.
     fn size(&self) -> Fine2 {
-        let side = |size: Fx, scale: Fx| (Fine::from(size) * Fine::from(scale)).abs();
-        let (size, scale) = (self.tiles.size, self.place.scale);
-        Fine2::new(side(size.x, scale.x), side(size.y, scale.y))
+        let (size, scale) = (Fine2::from(self.size), Fine2::from(self.place.scale));
+        Fine2::new(size.x * scale.x, size.y * scale.y)
     }
 
     fn along(&self) -> Fine2 {

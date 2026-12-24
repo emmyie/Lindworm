@@ -13,8 +13,9 @@ pub(crate) use form::HalfPoint;
 pub use form::{Edge, TileForm, edges};
 pub use kind::{Joints, Paint, TileKind, kind_of, paint};
 
+use crate::picture::length;
 use crate::sprite::sheet_of;
-use crate::{Blocks, Color, Component, PictureFile, Project, Sheet};
+use crate::{Blocks, Color, Component, PictureFile, Place, Project, Sheet};
 
 /// Fills a grid with tiles from a picture, for floors, walls and whole levels. Which
 /// tiles are solid is a part of the picture.
@@ -46,6 +47,13 @@ impl Tiles {
         let tile = self.cells.get(cell)?;
         Some(sheet?.form(tile.number)?.corners_of(tile))
     }
+
+    /// The place of a map and the size of its tiles, as everything has to see them that asks
+    /// where a cell is. A map is never mirrored, so neither the scale nor the size has a sign.
+    pub fn grid(&self, place: &Place) -> (Place, Vec2) {
+        let unsigned = |value: Vec2| Vec2::new(length(value.x), length(value.y));
+        (Place { scale: unsigned(place.scale), ..place.clone() }, unsigned(self.size))
+    }
 }
 
 /// What painting a map needs.
@@ -58,8 +66,8 @@ pub struct Mapped<'a> {
 #[track_caller]
 pub fn cell_at(world: &impl Project, map: EntityId, position: Vec2) -> Cell {
     let Blocks { objects, place, tiles, .. } = world.blocks();
-    let inner = objects.place(place, map).inner_point(position);
-    let size = tiles[map].size;
+    let (place, size) = tiles[map].grid(&objects.place(place, map));
+    let inner = place.inner_point(position);
     let cell = |inner: Fx, size: Fx| {
         if size == Fx::ZERO { 0 } else { inner.saturating_div(size).floor() }
     };
@@ -70,13 +78,13 @@ pub fn cell_at(world: &impl Project, map: EntityId, position: Vec2) -> Cell {
 #[track_caller]
 pub fn cell_center(world: &impl Project, map: EntityId, cell: Cell) -> Vec2 {
     let Blocks { objects, place, tiles, .. } = world.blocks();
-    let size = tiles[map].size;
+    let (place, size) = tiles[map].grid(&objects.place(place, map));
     let most = Fx::MAX.floor() - 1;
     let middle = |cell: i32, size: Fx| {
         (Fx::int(cell.clamp(-most, most)) + Fx::ratio(1, 2)).saturating_mul(size)
     };
     let inner = Vec2::new(middle(cell.x, size.x), middle(cell.y, size.y));
-    objects.place(place, map).point(inner)
+    place.point(inner)
 }
 
 #[track_caller]

@@ -121,6 +121,7 @@ A map: a grid that you paint with small pictures, for floors, walls and whole le
 | Cells | | Which tile is where. You paint this. |
 
 - The lower left corner of the first cell is at the place of the object.
+- A map is never mirrored: with a **Scale** below zero, its own or that of an object around it, it is as large as with the same number above zero.
 - Which tiles are solid belongs to the picture, so that it is the same in all maps. A map needs no **Collider**. With one that has **Solid** off, nothing stops at its tiles.
 - One object is one layer. For something that hangs over the player, add a second map with a higher **Order**.
 - [Rules can read and change maps](code.md#maps) while the game runs.

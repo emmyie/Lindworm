@@ -481,7 +481,8 @@ impl Stage {
     /// one to the right and up.
     fn grid_of(&self, map: EntityId) -> (Bounds, [f32; 2]) {
         let place = self.world.objects.place(&self.world.place, map);
-        let (size, scale) = (point(self.world.tiles[map].size), point(place.scale));
+        let (place, size) = self.world.tiles[map].grid(&place);
+        let (size, scale) = (point(size), point(place.scale));
         let corner =
             Bounds { center: point(place.position), angle: radians(place.angle), half: [0.0; 2] };
         (corner, [size[0] * scale[0], size[1] * scale[1]])
@@ -499,7 +500,7 @@ impl Stage {
         let count = [high.x - low.x + 1, high.y - low.y + 1].map(|count| count as f32);
         Bounds {
             center: corner.outer([sum[0] * side[0], sum[1] * side[1]]),
-            half: [0, 1].map(|axis| (count[axis] * side[axis]).abs() / 2.0),
+            half: [0, 1].map(|axis| count[axis] * side[axis] / 2.0),
             ..corner
         }
     }
@@ -896,6 +897,27 @@ object 00000003 Moon
         assert!(close(stage.bounds(2).center, [7.0, 4.0]), "{:?}", stage.bounds(2));
         document.apply("Turn", [stage.turn_to(&document, 2, 0.0)]);
         assert_eq!(Stage::new(document.scene()).bounds(2).angle, 0.0);
+    }
+
+    /// A map is never mirrored, so a cell is where it is seen.
+    #[test]
+    fn the_cells_of_a_map_do_not_care_about_the_sign_of_its_scale() {
+        let grid = |scale: &str| {
+            let scene = format!(
+                "lindworm-scene 1\n\nobject 00000001 Map\n  place\n    position 3 1\n    \
+                 scale {scale}\n  tiles\n    size 1 0.5\n    cells\n      0 0 0*2\n"
+            );
+            let stage = Stage::new(&Scene::parse(&scene).unwrap());
+            let map = stage.map(1).unwrap().0;
+            let cell = Cell::new(1, 0);
+            let bounds = stage.around_cells(map, [cell, cell]);
+            assert_eq!(stage.cell_at(map, bounds.center), cell);
+            (bounds.center, bounds.half)
+        };
+        assert_eq!(grid("2 2"), ([6.0, 1.5], [1.0, 0.5]));
+        for scale in ["-2 2", "2 -2", "-2 -2"] {
+            assert_eq!(grid(scale), grid("2 2"), "{scale}");
+        }
     }
 
     #[test]

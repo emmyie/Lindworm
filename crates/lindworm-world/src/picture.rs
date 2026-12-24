@@ -174,7 +174,8 @@ impl Picture {
         for (id, tiles) in blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty()) {
             let sheet = sheet_of(blocks.sheets, &tiles.picture);
             let look = Look::Tiles(Frame::of_tiles(tiles, sheet), tiles.cells.clone());
-            items.push((tiles.order, item(id, &place_of(id), tiles.size, tiles.color, look)));
+            let (place, size) = tiles.grid(&place_of(id));
+            items.push((tiles.order, item(id, &place, size, tiles.color, look)));
         }
         for (id, text) in blocks.text.iter() {
             let place = place_of(id);
@@ -216,6 +217,6 @@ fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -
 
 /// Without the sign. Unlike [`Fx::abs`], it works for every number, also for
 /// [`Fx::MIN`].
-fn length(value: Fx) -> Fx {
+pub(crate) fn length(value: Fx) -> Fx {
     value.max(-Fx::MAX).abs()
 }

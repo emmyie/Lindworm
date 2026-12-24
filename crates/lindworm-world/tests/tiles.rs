@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Angle, Body, Cell, Collider, EntityId, Form, Fx, Game, Pad, Paint, Place, Scene, Sheet, Tick,
-    Tile, TileForm, Tiles, Touch, Vec2, fx, vec2,
+    Angle, Body, Cell, Collider, EntityId, Form, Fx, Game, Pad, Paint, Place, Project, Scene,
+    Sheet, Tick, Tile, TileForm, Tiles, Touch, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback};
 
@@ -412,6 +412,28 @@ fn rules_can_open_a_floor() {
     world.set_tile(map, below.beside(0, -1), Paint::Nothing);
     run(&mut world, 60);
     assert!(world.place[id].position.y < fx!(-1));
+}
+
+/// What is drawn, what holds things, and what rules ask for are the same cells.
+#[test]
+fn a_map_is_never_mirrored() {
+    for (outer, inner) in [(vec2!(1, 1), vec2!(-2, 1)), (vec2!(-1, -1), vec2!(2, 1))] {
+        let (mut world, map) = world(&["##"]);
+        let around = world.objects.add("Around");
+        world.place.set(around, Place { scale: outer, ..Place::default() });
+        world.objects.get_mut(map).unwrap().parent = Some(around);
+        world.place[map].scale = inner;
+        let id = loose(&mut world, vec2!(3, 1.6), Form::Box, vec2!(0.9, 0.9));
+        run(&mut world, 60);
+        assert_close(world.place[id].position.y, fx!(1.45), fx!(0.01));
+        let cell = world.touches.of(id).next().unwrap().cell.unwrap();
+        assert_eq!(cell, Cell::new(1, 0));
+        assert_eq!(world.cell_center(map, cell), vec2!(3, 0.5));
+        assert_eq!(world.cell_at(map, vec2!(3, 0.5)), cell);
+        let picture = world.picture();
+        let drawn = picture.items.iter().find(|item| item.object == map).unwrap();
+        assert_eq!((drawn.center, drawn.half), (Vec2::ZERO, vec2!(1, 0.5)));
+    }
 }
 
 /// The hash is the same number on every platform, as this also runs in WebAssembly.
