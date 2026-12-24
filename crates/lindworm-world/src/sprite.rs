@@ -46,7 +46,6 @@ pub struct Sprite {
     pub size: Vec2,
     /// Which frame is shown. They are counted from 0, from left to right and then
     /// from top to bottom.
-    #[range(0..=15)]
     pub frame: i32,
     /// Shows it as in a mirror, for example to look to the left.
     pub flip: bool,
@@ -184,9 +183,10 @@ impl Animation {
         // How many of the smallest steps of `rest` are one of the smallest steps of
         // `time`.
         const WHOLE: i64 = Fx::ONE.raw() as i64 * TICKS_PER_SECOND as i64;
-        // Even nonsense from the rules must not stop the game.
-        let speed = clip.speed.clamp(Fx::ZERO, Fx::int(240));
-        let times = self.speed.clamp(Fx::ZERO, Fx::int(100));
+        // Even nonsense from the rules must not stop the game. A speed below zero
+        // counts as none, and the two highest numbers still have a product that fits.
+        let speed = clip.speed.max(Fx::ZERO);
+        let times = self.speed.max(Fx::ZERO);
         let count = Fx::int(frames_of(clip));
         let new = i64::from(speed.raw()) * i64::from(times.raw())
             + i64::from(self.rest).clamp(0, WHOLE - 1);
@@ -250,4 +250,30 @@ pub fn begin_animations(world: Animated, sheets: &[Sheet], new: &[EntityId]) {
 /// How this picture is cut into frames, if it is.
 pub fn sheet_of<'a>(sheets: &'a [Sheet], picture: &PictureFile) -> Option<&'a Sheet> {
     sheets.iter().find(|sheet| sheet.picture == picture.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The frame that is reached after some ticks.
+    fn after(ticks: u32, per_second: Fx, times: Fx, clip: Clip) -> (i32, bool) {
+        let clip = Clip { speed: per_second, ..clip };
+        let mut animation = Animation { speed: times, ..Animation::default() };
+        for _ in 0..ticks {
+            animation.advance(&clip);
+        }
+        (animation.frame(&clip), animation.is_over())
+    }
+
+    #[test]
+    fn every_speed_is_taken_as_it_is() {
+        let clip = Clip::new("", 0, 999);
+        // Ten frames in every tick.
+        assert_eq!(after(3, Fx::int(600), Fx::ONE, clip.clone()), (30, false));
+        assert_eq!(after(3, Fx::int(3), Fx::int(200), clip.clone()), (30, false));
+        let once = Clip { repeat: false, ..clip.clone() };
+        assert_eq!(after(1, Fx::MAX, Fx::MAX, once), (999, true));
+        assert!(after(1000, Fx::MAX, Fx::MAX, clip).0 < 1000);
+    }
 }

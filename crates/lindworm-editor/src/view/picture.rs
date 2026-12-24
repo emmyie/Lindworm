@@ -19,8 +19,6 @@ const LABEL_WIDTH: f32 = 96.0;
 const HIGHEST: f32 = 240.0;
 const CARD: f32 = 98.0;
 const PREVIEW: f32 = 54.0;
-/// The most frames per second that can be set here.
-const FASTEST: f32 = 60.0;
 /// How long the last frame stays before an animation that does not repeat is
 /// shown again, in seconds.
 const PAUSE: f32 = 0.7;
@@ -477,7 +475,7 @@ fn show_speed(ui: &mut Ui, mut row: Rect, id: Id, clip: &mut Clip) {
         NumberEdit::Steps(steps) => Some(now + steps as f32 * 0.5),
         NumberEdit::Part(_) => None,
     });
-    let speed = new.and_then(|new: f32| Fx::parse(&decimal(new.clamp(0.0, FASTEST), 2)));
+    let speed = new.and_then(|new: f32| Fx::parse(&decimal(new.max(0.0), 2)));
     clip.speed = speed.unwrap_or(clip.speed);
 
     right.cut_left(4.0);
