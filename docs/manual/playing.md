@@ -16,7 +16,7 @@ Freeze the game, and look at the **Timeline**:
 
 - **Drag** along the timeline to see any moment. The keys `,` and `.` go one tick back or forward, **Page Up** and **Page Down** ten, and **Home** and **End** to the start and the end. A second has 60 ticks.
 - **Space** shows the run again from there, and stops it. **M** makes it four times slower. Slow motion also works while you play, with the button in the timeline.
-- **White marks** are the lines your rules wrote with `world.log.write`. Move the mouse over one to read it, and use the buttons to jump from one to the next.
+- **White marks** are the lines your rules wrote with `world.log.write`. Move the mouse over one to read it, and use the buttons to jump from one to the next. The tab **Log** lists all of them, also only those with a certain word. Click a line to see its tick.
 - **Select an object** to see how its values changed over time. The game shows the path it took. This works for objects that are already gone, too.
 - The inspector shows all values under **Now**. Those that changed in this tick are marked, together with what they were before.
 - **Play on from here**, or F6, goes on from the moment you see, as a new run.

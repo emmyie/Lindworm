@@ -17,6 +17,8 @@ const DETAIL_LINE: f32 = 17.0;
 pub enum BottomTab {
     Problems,
     Output,
+    /// What the rules wrote, with the tick.
+    Log,
     Timeline,
     /// What was found in all code.
     Find,
@@ -30,6 +32,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let tabs = [
         Tab { icon: Some(Icon::Warning), count, ..Tab::new("Problems") },
         Tab { icon: Some(Icon::Terminal), ..Tab::new("Output") },
+        Tab { icon: Some(Icon::Text), ..Tab::new("Log") },
         Tab { icon: Some(Icon::Clock), ..Tab::new("Timeline") },
         Tab { icon: Some(Icon::Rewind), ..Tab::new("Runs") },
         Tab { icon: Some(Icon::Search), ..Tab::new("Find") },
@@ -37,6 +40,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let all = [
         BottomTab::Problems,
         BottomTab::Output,
+        BottomTab::Log,
         BottomTab::Timeline,
         BottomTab::Runs,
         BottomTab::Find,
@@ -53,6 +57,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     match workspace.view.bottom_tab {
         BottomTab::Problems => show_problems(workspace, ui, area, &findings),
         BottomTab::Output => show_output(workspace, ui, rest, area),
+        BottomTab::Log => show_log(workspace, ui, rest, area),
         BottomTab::Timeline => timeline::show(workspace, ui, rest, area),
         BottomTab::Runs => runs::show(workspace, ui, area),
         BottomTab::Find => find::show_everywhere(workspace, ui, rest, area),
@@ -182,25 +187,18 @@ fn show_finding(
 fn show_output(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
     let mut row = header.inset(6.0, 0.0);
     let clear = row.cut_right(28.0).middle(26.0, 26.0);
-    let copy = row.cut_right(28.0).middle(26.0, 26.0);
-    row.cut_right(6.0);
-    let width = row.width.min(240.0);
-    let field = row.cut_right(width).middle(width, 26.0);
-    let mut filter = std::mem::take(&mut workspace.view.output_filter);
-    ui.live_field(Id::new("filter output"), field, &mut filter, "Only lines with");
-    let wanted = filter.trim().to_lowercase();
-    let fits = |line: &&String| wanted.is_empty() || line.to_lowercase().contains(&wanted);
-    let lines: Vec<&String> = workspace.run.output().iter().filter(fits).collect();
-    let copied = ui.icon_button(copy, Icon::Copy, "Copy these lines", false);
-    let cleared = ui.icon_button(clear, Icon::Broom, "Clear", false);
-    if copied {
-        let text: Vec<&str> = lines.iter().map(|line| line.trim_end()).collect();
-        ui.copy(&text.join("\n"));
-    }
-
     let id = Id::new("output");
-    let count = lines.len();
-    if count == 0 {
+    let fits = show_filter(ui, id, row, &mut workspace.view.output_filter);
+    let lines: Vec<&str> = workspace
+        .run
+        .output()
+        .iter()
+        .map(|line| line.trim_end())
+        .filter(|line| fits(line))
+        .collect();
+    let copied = copy_button(ui, row, || lines.join("\n"));
+    let cleared = ui.icon_button(clear, Icon::Broom, "Clear", false);
+    if lines.is_empty() {
         let text = if workspace.run.output().is_empty() {
             "What the game prints with `println!` is listed here."
         } else {
@@ -208,28 +206,111 @@ fn show_output(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect)
         };
         show_empty(ui, area, text);
     }
-    let was_at_end = ui.scrolled(id) + area.height + OUTPUT_LINE * 2.0 >= ui.scrolled_height(id);
-    let is_new = std::mem::replace(&mut workspace.view.output_lines, count) != count;
-    if is_new && was_at_end {
-        ui.scroll_to(id, area.height, count as f32 * OUTPUT_LINE + 12.0, 0.0);
-    }
-    ui.scroll(id, area, |ui, content| {
-        let first = ((area.top - content.top) / OUTPUT_LINE).max(0.0) as usize;
-        let many = (area.height / OUTPUT_LINE) as usize + 2;
-        for (number, line) in lines.iter().enumerate().skip(first).take(many) {
-            let top = content.top + 6.0 + number as f32 * OUTPUT_LINE;
-            let row = Rect::new(area.left, top, area.width, OUTPUT_LINE).inset(14.0, 0.0);
-            ui.text(row, line.trim_end(), Style::SmallCode, ui.theme.text);
-        }
-        count as f32 * OUTPUT_LINE + 12.0
+    show_lines(ui, id, area, lines.len(), &mut workspace.view.output_lines, |ui, number, row| {
+        ui.text(row.inset(14.0, 0.0), lines[number], Style::SmallCode, ui.theme.text);
     });
-    workspace.view.output_filter = filter;
     if copied {
         workspace.say("Copied");
     }
     if cleared {
         workspace.run.clear_output();
     }
+}
+
+/// The log of the run. A click shows the tick of a line.
+fn show_log(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
+    let row = header.inset(6.0, 0.0);
+    let id = Id::new("log");
+    let fits = show_filter(ui, id, row, &mut workspace.view.log_filter);
+    let log = workspace.run.log();
+    let lines: Vec<&(u32, String)> = log.iter().filter(|(_, line)| fits(line)).collect();
+    let copied = copy_button(ui, row, || {
+        let lines = lines.iter().map(|(tick, line)| format!("{tick}: {line}"));
+        lines.collect::<Vec<_>>().join("\n")
+    });
+    if lines.is_empty() {
+        let text = if log.is_empty() {
+            "What rules write with `world.log.write` is listed here."
+        } else {
+            "No line fits."
+        };
+        show_empty(ui, area, text);
+    }
+    let shown = (workspace.run.phase() == Phase::Frozen).then(|| workspace.run.ticks().0);
+    let mut clicked = None;
+    show_lines(ui, id, area, lines.len(), &mut workspace.view.log_lines, |ui, number, row| {
+        let (tick, line) = lines[number];
+        let is_shown = shown == Some(*tick);
+        let back = row.inset(6.0, 0.0);
+        if ui.hovers(back) || is_shown {
+            ui.round(back, if is_shown { ui.accent.opacity(0.18) } else { ui.theme.raised });
+        }
+        let mut inside = back.inset(8.0, 0.0);
+        let color = if is_shown { ui.accent } else { ui.theme.faint };
+        ui.text_at(inside.cut_left(52.0), &tick.to_string(), Style::SmallCode, color, 1.0);
+        inside.cut_left(14.0);
+        ui.text(inside, line, Style::SmallCode, ui.theme.text);
+        if ui.clicks(back) {
+            clicked = Some(*tick);
+        }
+    });
+    if copied {
+        workspace.say("Copied");
+    }
+    if let Some(tick) = clicked {
+        workspace.run.show(tick);
+    }
+}
+
+/// A field at the right end of a row. Returns whether a line has what is typed there.
+fn show_filter(
+    ui: &mut Ui,
+    id: Id,
+    mut row: Rect,
+    filter: &mut String,
+) -> impl Fn(&str) -> bool + use<> {
+    // The button to copy is there.
+    row.cut_right(34.0);
+    let width = row.width.min(240.0);
+    let field = row.cut_right(width).middle(width, 26.0);
+    ui.live_field(id.with("filter"), field, filter, "Only lines with");
+    let wanted = filter.trim().to_lowercase();
+    move |line| wanted.is_empty() || line.to_lowercase().contains(&wanted)
+}
+
+fn copy_button(ui: &mut Ui, mut row: Rect, text: impl Fn() -> String) -> bool {
+    let copy = row.cut_right(28.0).middle(26.0, 26.0);
+    let is_clicked = ui.icon_button(copy, Icon::Copy, "Copy these lines", false);
+    if is_clicked {
+        ui.copy(&text());
+    }
+    is_clicked
+}
+
+/// A list of which only the lines in sight are drawn. If its end is in sight, it stays
+/// there when lines are added. `known` is how many there were in the last frame.
+fn show_lines(
+    ui: &mut Ui,
+    id: Id,
+    area: Rect,
+    count: usize,
+    known: &mut usize,
+    mut show_line: impl FnMut(&mut Ui, usize, Rect),
+) {
+    let was_at_end = ui.scrolled(id) + area.height + OUTPUT_LINE * 2.0 >= ui.scrolled_height(id);
+    let is_new = std::mem::replace(known, count) != count;
+    if is_new && was_at_end {
+        ui.scroll_to(id, area.height, count as f32 * OUTPUT_LINE + 12.0, 0.0);
+    }
+    ui.scroll(id, area, |ui, content| {
+        let first = ((area.top - content.top) / OUTPUT_LINE).max(0.0) as usize;
+        let many = (area.height / OUTPUT_LINE) as usize + 2;
+        for number in (first..count).take(many) {
+            let top = content.top + 6.0 + number as f32 * OUTPUT_LINE;
+            show_line(ui, number, Rect::new(area.left, top, area.width, OUTPUT_LINE));
+        }
+        count as f32 * OUTPUT_LINE + 12.0
+    });
 }
 
 pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
@@ -375,5 +456,39 @@ fn play_hint(phase: Phase) -> String {
             let again = keys(Action::WatchAgain);
             format!("Click an object to follow its values. {again} shows the run again.")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use lindworm_app::{Controls, Screen as Window};
+    use lindworm_ui::Theme;
+
+    use super::*;
+    use crate::trial::Bench;
+
+    #[test]
+    fn a_click_in_the_log_goes_to_its_tick() {
+        let mut bench = Bench::empty("log", "Trial");
+        let workspace = &mut bench.workspace;
+        workspace.run.pretend(90, &[(7, "Caught a star"), (30, "Lost"), (60, "Caught two stars")]);
+        workspace.view.open_bottom(BottomTab::Log);
+        let mut ui = Ui::new(Theme::default());
+        // Clicks into a row of the list, counted from 0.
+        let mut click = |workspace: &mut Workspace, row: usize| {
+            let window = Window { size: [900.0, 200.0], scale: 1.0 };
+            let area = ui.begin(&Controls::default(), window, Duration::from_millis(16));
+            ui.input.mouse = [300.0, HEADER + 6.0 + (row as f32 + 0.5) * OUTPUT_LINE];
+            ui.input.clicked = true;
+            show(workspace, &mut ui, area);
+            ui.end();
+            workspace.run.wanted_tick()
+        };
+        assert_eq!([0, 2, 1].map(|row| click(workspace, row)), [7, 60, 30]);
+        assert_eq!(click(workspace, 3), 30, "there is no fourth line");
+        workspace.view.log_filter = " caught".to_owned();
+        assert_eq!([1, 0].map(|row| click(workspace, row)), [60, 7]);
     }
 }

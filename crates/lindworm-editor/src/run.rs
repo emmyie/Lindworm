@@ -213,6 +213,21 @@ impl Run {
         &self.components
     }
 
+    /// A frozen run that nobody played.
+    #[cfg(test)]
+    pub fn pretend(&mut self, end: u32, log: &[(u32, &str)]) {
+        self.is_ready = true;
+        self.phase = Phase::Frozen;
+        self.moment = Some(Moment { end, ..Moment::default() });
+        self.log = log.iter().map(|(tick, line)| (*tick, (*line).to_owned())).collect();
+    }
+
+    /// The tick that the game was asked for, which it may not have shown yet.
+    #[cfg(test)]
+    pub fn wanted_tick(&self) -> u32 {
+        self.tick
+    }
+
     /// As if a game with these components was built.
     #[cfg(test)]
     pub fn know_components(&mut self, components: Vec<ComponentInfo>) {

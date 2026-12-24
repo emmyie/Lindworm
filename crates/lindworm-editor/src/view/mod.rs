@@ -86,6 +86,9 @@ pub struct ViewState {
     /// How many lines of output were there, to notice new ones.
     output_lines: usize,
     output_filter: String,
+    /// The same for the log of the run.
+    log_lines: usize,
+    log_filter: String,
     /// The text of the problem that is shown in full.
     full_problem: Option<String>,
     pub dialogs: Dialogs,
@@ -124,6 +127,8 @@ impl Default for ViewState {
             bottom_tab: bottom::BottomTab::Problems,
             output_lines: 0,
             output_filter: String::new(),
+            log_lines: 0,
+            log_filter: String::new(),
             full_problem: None,
             dialogs: Dialogs::default(),
             find: find::FindState::default(),

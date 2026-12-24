@@ -11,7 +11,7 @@ Only one editor at a time can have a project open, so that two never write over 
 - **Objects** on the left lists what is in the scene. **Files** below it holds the code.
 - The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, or the running game under **Play**. Switch at the top, or with F1, F3, F8 and F4.
 - The **Inspector** on the right shows what the selected object is made of.
-- The panel at the bottom has the **Problems**, the **Output** of the game, the **Timeline**, your last **Runs**, and what you **Find** in the code.
+- The panel at the bottom has the **Problems**, the **Output** of the game, the **Log** of your rules, the **Timeline**, your last **Runs**, and what you **Find** in the code.
 - The line at the very bottom tells what the keys do where you are now.
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
