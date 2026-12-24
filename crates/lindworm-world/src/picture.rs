@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
 use crate::sprite::sheet_of;
-use crate::{Blocks, Camera, Color, Form, Sheet, Sprite};
+use crate::{Blocks, Camera, Color, Form, Place, Sheet, Sprite};
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
 /// than the world does, so any program can draw it.
@@ -67,64 +67,49 @@ impl Frame {
 impl Picture {
     pub fn new(blocks: &Blocks) -> Picture {
         let (center, camera) = view(blocks);
+        let place_of = |id| blocks.objects.place(blocks.place, id);
         let mut items: Vec<(i32, Item)> = Vec::new();
-        let half = Fx::ratio(1, 2);
         for (id, shape) in blocks.shape.iter() {
-            let place = blocks.objects.place(blocks.place, id);
+            let place = place_of(id);
             // Lines follow the smaller side, so that they keep the same width.
-            let scale = place.scale.x.abs().min(place.scale.y.abs());
-            let item = Item {
-                object: id,
-                center: place.position,
-                angle: place.angle,
-                half: Vec2::new(
-                    (shape.size.x * place.scale.x).abs() * half,
-                    (shape.size.y * place.scale.y).abs() * half,
-                ),
-                color: shape.color,
-                look: Look::Shape {
-                    form: shape.form,
-                    corner: shape.corner * scale,
-                    border: shape.border * scale,
-                    border_color: shape.border_color,
-                },
+            let scale = length(place.scale.x).min(length(place.scale.y));
+            let look = Look::Shape {
+                form: shape.form,
+                corner: shape.corner.saturating_mul(scale),
+                border: shape.border.saturating_mul(scale),
+                border_color: shape.border_color,
             };
-            items.push((shape.order, item));
+            items.push((shape.order, item(id, &place, shape.size, shape.color, look)));
         }
         for (id, sprite) in blocks.sprite.iter() {
-            let place = blocks.objects.place(blocks.place, id);
+            let place = place_of(id);
             let sheet = sheet_of(blocks.sheets, &sprite.picture);
-            let item = Item {
-                object: id,
-                center: place.position,
-                angle: place.angle,
-                half: Vec2::new(
-                    (sprite.size.x * place.scale.x).abs() * half,
-                    (sprite.size.y * place.scale.y).abs() * half,
-                ),
-                color: sprite.color,
-                look: Look::Sprite(Frame::new(sprite, sheet, place.scale.x < Fx::ZERO)),
-            };
-            items.push((sprite.order, item));
+            let look = Look::Sprite(Frame::new(sprite, sheet, place.scale.x < Fx::ZERO));
+            items.push((sprite.order, item(id, &place, sprite.size, sprite.color, look)));
         }
         for (id, text) in blocks.text.iter() {
-            let place = blocks.objects.place(blocks.place, id);
-            let height = (text.size * place.scale.y).abs() * half;
-            let item = Item {
-                object: id,
-                center: place.position,
-                angle: place.angle,
-                half: Vec2::new(Fx::ZERO, height),
-                color: text.color,
-                look: Look::Text(text.text.clone()),
-            };
-            items.push((text.order, item));
+            let size = Vec2::new(Fx::ZERO, text.size);
+            let look = Look::Text(text.text.clone());
+            items.push((text.order, item(id, &place_of(id), size, text.color, look)));
         }
         // Objects with the same order keep the order of their ids.
         items.sort_by_key(|(order, item)| (*order, item.object));
         let items = items.into_iter().map(|(_, item)| item).collect();
         Picture { center, height: camera.height, background: camera.background, items }
     }
+}
+
+/// An item that is `size` large before the scale of its place.
+fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -> Item {
+    let half = |size: Fx, scale: Fx| length(size.saturating_mul(scale)) * Fx::ratio(1, 2);
+    let half = Vec2::new(half(size.x, place.scale.x), half(size.y, place.scale.y));
+    Item { object, center: place.position, angle: place.angle, half, color, look }
+}
+
+/// Without the sign. Unlike [`Fx::abs`], it works for every number, also for
+/// [`Fx::MIN`].
+fn length(value: Fx) -> Fx {
+    value.max(-Fx::MAX).abs()
 }
 
 /// The middle of the view, and the camera. A world without a camera is seen by

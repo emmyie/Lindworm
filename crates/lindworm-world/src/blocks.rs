@@ -19,6 +19,9 @@ impl Place {
         Place { position, ..Place::default() }
     }
 
+    // Places are also worked out for drawing, where nothing can report a panic.
+    // What would be further away than numbers can say therefore stays at the edge.
+
     /// Where `inner` is, if it is relative to this place.
     pub fn of(&self, inner: &Place) -> Place {
         Place {
@@ -30,20 +33,95 @@ impl Place {
 
     /// Where a point is, if it is relative to this place.
     pub fn point(&self, inner: Vec2) -> Vec2 {
-        self.position + multiply(inner, self.scale).turned_by(self.angle)
+        let turned = turned(multiply(inner, self.scale), self.angle);
+        Vec2::new(
+            self.position.x.saturating_add(turned.x),
+            self.position.y.saturating_add(turned.y),
+        )
+    }
+
+    /// The reverse of [`Place::point`].
+    pub fn inner_point(&self, outer: Vec2) -> Vec2 {
+        self.inner_distance(Vec2::new(
+            outer.x.saturating_sub(self.position.x),
+            outer.y.saturating_sub(self.position.y),
+        ))
     }
 
     /// The opposite of what [`Place::point`] does to a distance. A place without
     /// a size has no inside, so nothing moves there.
     pub fn inner_distance(&self, outer: Vec2) -> Vec2 {
-        let turned = outer.turned_by(-self.angle);
-        let divide = |value: Fx, by: Fx| if by == Fx::ZERO { Fx::ZERO } else { value / by };
+        let turned = turned(outer, -self.angle);
+        let divide =
+            |value: Fx, by: Fx| if by == Fx::ZERO { Fx::ZERO } else { value.saturating_div(by) };
         Vec2::new(divide(turned.x, self.scale.x), divide(turned.y, self.scale.y))
     }
 }
 
 fn multiply(a: Vec2, b: Vec2) -> Vec2 {
-    Vec2::new(a.x * b.x, a.y * b.y)
+    Vec2::new(a.x.saturating_mul(b.x), a.y.saturating_mul(b.y))
+}
+
+/// As [`Vec2::turned_by`], stopping at the edge.
+fn turned(vector: Vec2, angle: Angle) -> Vec2 {
+    let Vec2 { x, y } = vector;
+    let direction = angle.direction();
+    Vec2::new(
+        x.saturating_mul(direction.x).saturating_sub(y.saturating_mul(direction.y)),
+        x.saturating_mul(direction.y).saturating_add(y.saturating_mul(direction.x)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::Rng;
+
+    use super::*;
+
+    /// Places as they were worked out before they stopped at the edge. Every result
+    /// that fits must be the same, or runs would not repeat.
+    #[test]
+    fn places_in_range_are_worked_out_as_with_the_operators() {
+        let mut random = Rng::new(2, 0);
+        for _ in 0..100_000 {
+            // Small enough that nothing overflows: up to 100, and scales up to 10.
+            let mut number = |most: i32| random.between(Fx::int(-most), Fx::int(most));
+            let mut place = |scale| Place {
+                position: Vec2::new(number(100), number(100)),
+                angle: Angle::from_raw(number(30_000).floor() as u16),
+                scale: Vec2::new(number(scale), number(scale)),
+            };
+            let (outer, inner) = (place(10), place(10));
+            let plain = |a: Vec2, b: Vec2| Vec2::new(a.x * b.x, a.y * b.y);
+            let point = outer.position + plain(inner.position, outer.scale).turned_by(outer.angle);
+            let scale = plain(outer.scale, inner.scale);
+            let expected = Place { position: point, angle: outer.angle + inner.angle, scale };
+            assert_eq!(outer.of(&inner), expected);
+
+            let distance = inner.position - outer.position;
+            let turned = distance.turned_by(-outer.angle);
+            if outer.scale.x.abs() > Fx::ONE && outer.scale.y.abs() > Fx::ONE {
+                let back = Vec2::new(turned.x / outer.scale.x, turned.y / outer.scale.y);
+                assert_eq!(outer.inner_distance(distance), back);
+                assert_eq!(outer.inner_point(inner.position), back);
+            }
+        }
+    }
+
+    #[test]
+    fn places_stop_at_the_edge() {
+        let most = Vec2::new(Fx::MAX, Fx::MIN);
+        for angle in [0, 45, 90, 180, 270] {
+            let far = Place { position: most, angle: Angle::degrees(angle), scale: most };
+            let both = far.of(&far);
+            assert_eq!(both.scale, Vec2::new(Fx::MAX, Fx::MAX));
+            assert!(both.position.x > Fx::MIN && both.position.y > Fx::MIN);
+            far.point(most);
+            far.inner_point(-both.position);
+            Place { scale: Vec2::new(Fx::from_raw(1), Fx::from_raw(-1)), ..far }
+                .inner_distance(most);
+        }
+    }
 }
 
 /// The outline of a shape or a collider.

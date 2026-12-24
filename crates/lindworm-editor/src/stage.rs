@@ -223,14 +223,13 @@ impl Stage {
     /// Holds an object at another point in the world.
     pub fn hinge_at(&self, id: u32, at: [f32; 2]) -> Change {
         let place = self.place(id);
-        set(id, "hinge", "at", vector(point(place.inner_distance(to_vec(at) - place.position))))
+        set(id, "hinge", "at", vector(point(place.inner_point(to_vec(at)))))
     }
 
     /// Puts an object at a place in the world.
     pub fn move_to(&self, document: &Document, id: u32, position: [f32; 2]) -> Change {
         let outer = self.outer(document.parent(id));
-        let distance = to_vec(position) - outer.position;
-        set(id, "place", "position", vector(point(outer.inner_distance(distance))))
+        set(id, "place", "position", vector(point(outer.inner_point(to_vec(position)))))
     }
 
     /// Turns an object to an angle in the world, in radians.
@@ -296,7 +295,7 @@ impl Stage {
             let place = if own < target { target - 1 } else { target + from_after };
             if document.parent(*id) != parent {
                 let global = self.place(*id);
-                let inner = outer.inner_distance(global.position - outer.position);
+                let inner = outer.inner_point(global.position);
                 changes.push(set(*id, "place", "position", vector(point(inner))));
                 // The others stay as they are if nothing around them is turned or
                 // scaled in another way. A copy may take them from its scene.
@@ -578,6 +577,70 @@ object 00000003 Right
         document.apply("Move", [stage.move_to(&document, 1, [0.0, 0.0])]);
         let moved = Stage::new(document.all()).bounds(1);
         assert!(close(moved.center, [0.0, 1.0]), "{moved:?}");
+    }
+
+    const EXTREME: &str = "lindworm-scene 1
+
+object 00000001 Giant
+  place
+    position 32767 -32768
+    angle 45
+    scale 100 -32768
+  shape
+    size 1000 -32768
+    corner 32767
+    border -32768
+
+object 00000002 Child
+  in 00000001
+  place
+    position -32768 32767
+    scale 32767 32767
+  sprite
+    size 32767 -32768
+  hinge
+    at 32767 32767
+
+object 00000003 Grandchild
+  in 00000002
+  place
+    position 30000 30000
+    scale 0 -32768
+  text
+    size -32768
+  collider
+    size 32767 32767
+
+object 00000004 Flat
+  place
+    scale -32768 -32768
+  shape
+    size -32768 -32768
+  camera
+    height 32767
+";
+
+    /// Any scene that can be read can be shown and edited, whatever its numbers.
+    #[test]
+    fn extreme_places_scales_and_sizes_do_not_crash() {
+        let mut document = Document::new(Scene::parse(EXTREME).unwrap());
+        for id in 1..=4 {
+            let stage = Stage::new(document.scene());
+            assert_eq!(stage.scenery.items.len(), 4);
+            let bounds = stage.bounds(id);
+            assert!(bounds.center.iter().chain(&bounds.half).all(|value| value.is_finite()));
+            assert_eq!(stage.colliders().count(), 1);
+            stage.hinge(2);
+            document.apply("Hinge", [stage.hinge_at(2, [-40_000.0, 40_000.0])]);
+            document.apply("Move", [stage.move_to(&document, id, [40_000.0, -40_000.0])]);
+            document.apply("Resize", stage.resize_to(&document, id, bounds));
+            document.apply("Turn", [stage.turn_to(&document, id, 1.0)]);
+        }
+        let stage = Stage::new(document.scene());
+        document.apply("Move", stage.put_into(&document, &[3], None, None));
+        let stage = Stage::new(document.scene());
+        document.apply("Move", stage.put_into(&document, &[4, 3], Some(1), None));
+        assert_eq!(Stage::new(document.scene()).scenery.items.len(), 4);
     }
 
     #[test]

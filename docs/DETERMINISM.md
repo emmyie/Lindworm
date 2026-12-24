@@ -13,6 +13,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 - Squared distances stay in unsigned 64-bit integers. Square roots are integer square roots, rounded down.
 - Angles are 16-bit, where 65,536 is a full turn. Sine and cosine come from an integer table stored in the source, never generated at build time.
 - Overflow and division by zero are bugs. They stop the run with the tick and system, in release builds too.
+- `saturating_add` and the like round as the operators do, and stop at about ±32,768 instead. They are for drawing and for the editor, which work outside of the systems, where nothing could report a panic. `Place` uses them, also inside the rules: what would be further away than numbers can say stays at the edge.
 - No floats. Basic float math is mostly reproducible in Rust, but `sin`, `cos` and similar functions are not guaranteed to match across platforms.
 - No `usize` in state. It is 32 bits on web and 64 bits on desktop.
 
