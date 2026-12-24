@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, PhysicalKey};
+use winit::window::CursorIcon;
 
 /// Touchpads scroll by pixels instead of lines.
 const PIXELS_PER_LINE: f32 = 20.0;
@@ -14,12 +15,20 @@ pub struct Controls {
     pressed: HashSet<KeyCode>,
     typed: HashSet<KeyCode>,
     clicked: HashSet<MouseButton>,
+    /// The characters typed since the last frame.
+    pub text: String,
+    /// The keys typed since the last frame, by what is printed on them.
+    letters: Vec<char>,
     /// Lines scrolled since the last frame. Positive is up.
     pub scrolled: f32,
     /// The mouse position in pixels, from the top left of the window.
     pub mouse_pixels: [f32; 2],
-    /// The mouse position in world units.
-    pub mouse: [f32; 2],
+    /// What the mouse pointer looks like. Resets every frame.
+    pub cursor: CursorIcon,
+    /// Set it to fill the whole screen.
+    pub full_screen: bool,
+    /// Set it to close the window after this frame.
+    pub quit: bool,
 }
 
 impl Controls {
@@ -43,15 +52,34 @@ impl Controls {
         self.typed.contains(&key)
     }
 
+    /// Like [`Controls::typed`], but for the letter that the user's keyboard
+    /// layout has on the key. Use it for shortcuts such as Ctrl Z.
+    pub fn letter(&self, letter: char) -> bool {
+        self.letters.contains(&letter)
+    }
+
+    /// Whether Ctrl is held, or Command on a Mac.
+    pub fn command(&self) -> bool {
+        use KeyCode::{ControlLeft, ControlRight, SuperLeft, SuperRight};
+        let keys = if cfg!(target_os = "macos") {
+            [SuperLeft, SuperRight]
+        } else {
+            [ControlLeft, ControlRight]
+        };
+        keys.iter().any(|key| self.key(*key))
+    }
+
+    pub fn shift(&self) -> bool {
+        self.key(KeyCode::ShiftLeft) || self.key(KeyCode::ShiftRight)
+    }
+
+    pub fn alt(&self) -> bool {
+        self.key(KeyCode::AltLeft) || self.key(KeyCode::AltRight)
+    }
+
     /// Whether the button went down since the last frame.
     pub fn clicked(&self, button: MouseButton) -> bool {
         self.clicked.contains(&button)
-    }
-
-    /// -1, 0 or 1, depending on which of two groups of keys is held.
-    pub fn axis(&self, negative: &[KeyCode], positive: &[KeyCode]) -> i8 {
-        let held = |keys: &[KeyCode]| i8::from(keys.iter().any(|key| self.key(*key)));
-        held(positive) - held(negative)
     }
 
     pub(crate) fn handle(&mut self, event: &WindowEvent) {
@@ -60,6 +88,11 @@ impl Controls {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     set(&mut self.keys, key, event.state);
                     if event.state == ElementState::Pressed {
+                        let text = event.text.as_deref().unwrap_or("");
+                        self.text.extend(text.chars().filter(|letter| !letter.is_control()));
+                        if let Key::Character(text) = &event.logical_key {
+                            self.letters.extend(text.chars().flat_map(char::to_lowercase));
+                        }
                         self.typed.insert(key);
                         if !event.repeat {
                             self.pressed.insert(key);
@@ -96,18 +129,10 @@ impl Controls {
         self.pressed.clear();
         self.typed.clear();
         self.clicked.clear();
+        self.text.clear();
+        self.letters.clear();
+        self.cursor = CursorIcon::Default;
         self.scrolled = 0.0;
-    }
-
-    /// Works out where the mouse is in the world. `viewport` is the drawn area
-    /// in pixels: left, top, width and height.
-    pub fn locate_mouse(&mut self, viewport: [f32; 4], view_half: [f32; 2]) {
-        let [left, top, width, height] = viewport;
-        let [x, y] = self.mouse_pixels;
-        self.mouse = [
-            ((x - left) / width * 2.0 - 1.0) * view_half[0],
-            (1.0 - (y - top) / height * 2.0) * view_half[1],
-        ];
     }
 }
 

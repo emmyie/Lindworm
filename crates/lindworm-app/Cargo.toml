@@ -10,8 +10,7 @@ repository.workspace = true
 
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
-lindworm-run.workspace = true
-lindworm-sim.workspace = true
+lindworm-draw.workspace = true
 web-time = "1.1"
 winit = "0.30.13"
 
@@ -25,6 +24,6 @@ features = ["std", "wgsl", "vulkan", "gles", "dx12", "webgl"]
 pollster = "1.0"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-console_error_panic_hook = "0.1.7"
+# The editor turns games into web pages with exactly this version.
+wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["console"] }

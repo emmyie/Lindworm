@@ -1,0 +1,80 @@
+use bytemuck::{Pod, Zeroable};
+
+use crate::{Color, Spot};
+
+/// A box with styled corners, or a letter from an [`Atlas`](crate::Atlas).
+///
+/// Lengths use the units of the canvas it is drawn on.
+#[derive(Clone, Copy, PartialEq, Pod, Zeroable, Debug)]
+#[repr(C)]
+pub struct Shape {
+    pub center: [f32; 2],
+    /// Half the width and height.
+    pub half: [f32; 2],
+    /// Cosine and sine of the angle, counterclockwise.
+    pub turn: [f32; 2],
+    pub border: f32,
+    /// How far the edge is blurred, for shadows.
+    pub blur: f32,
+    /// Size of the top left, top right, bottom right and bottom left corners.
+    /// Positive corners are round, and negative ones are cut off straight.
+    pub corners: [f32; 4],
+    /// Left, bottom, right and top of the area outside of which nothing shows.
+    pub clip: [f32; 4],
+    /// Place of a letter in the atlas in pixels: left, top, width and height.
+    /// The width is 0 for a box.
+    pub letter: [f32; 4],
+    pub fill: Color,
+    pub border_color: Color,
+}
+
+/// Larger than any canvas, and still exact enough for the graphics card.
+const NO_CLIP: [f32; 4] = [-1e9, -1e9, 1e9, 1e9];
+
+impl Shape {
+    pub const fn rect(center: [f32; 2], half: [f32; 2], fill: Color) -> Shape {
+        Shape {
+            center,
+            half,
+            turn: [1.0, 0.0],
+            border: 0.0,
+            blur: 0.0,
+            corners: [0.0; 4],
+            clip: NO_CLIP,
+            letter: [0.0; 4],
+            fill,
+            border_color: Color::CLEAR,
+        }
+    }
+
+    pub const fn circle(center: [f32; 2], radius: f32, fill: Color) -> Shape {
+        Shape::rect(center, [radius; 2], fill).rounded(radius)
+    }
+
+    /// A line with round ends.
+    pub fn line(from: [f32; 2], to: [f32; 2], width: f32, color: Color) -> Shape {
+        let [x, y] = [to[0] - from[0], to[1] - from[1]];
+        let length = x.hypot(y);
+        let center = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
+        let turn = if length > 0.0 { [x / length, y / length] } else { [1.0, 0.0] };
+        let half = [(length + width) / 2.0, width / 2.0];
+        Shape { turn, ..Shape::rect(center, half, color).rounded(width / 2.0) }
+    }
+
+    pub const fn letter(center: [f32; 2], half: [f32; 2], spot: Spot, color: Color) -> Shape {
+        let letter = [spot.left as f32, spot.top as f32, spot.width as f32, spot.height as f32];
+        Shape { letter, ..Shape::rect(center, half, color) }
+    }
+
+    pub const fn rounded(self, radius: f32) -> Shape {
+        Shape { corners: [radius; 4], ..self }
+    }
+
+    pub const fn bordered(self, width: f32, color: Color) -> Shape {
+        Shape { border: width, border_color: color, ..self }
+    }
+
+    pub fn turned(self, radians: f32) -> Shape {
+        Shape { turn: [radians.cos(), radians.sin()], ..self }
+    }
+}

@@ -3,22 +3,29 @@ use std::sync::Arc;
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
-use crate::canvas::{Canvas, Shape};
+use lindworm_draw::{Atlas, Shape};
+
 use crate::window::{Layer, Screen};
 
 /// Draws canvases to a texture of one format.
 pub(crate) struct ShapePainter {
     pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
-    /// The format converts colors to sRGB itself, so it needs linear ones.
-    wants_linear: bool,
+    /// Width and height of the target, for the shader.
+    target_size: wgpu::Buffer,
+    letters: wgpu::Texture,
+    bindings: wgpu::BindGroup,
 }
 
 impl ShapePainter {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> ShapePainter {
         let shader = device.create_shader_module(wgpu::include_wgsl!("shapes.wgsl"));
-        let attributes =
-            wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32x4, 3 => Float32];
+        let attributes = wgpu::vertex_attr_array![
+            0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+            5 => Unorm8x4, 6 => Unorm8x4
+        ];
+        // The format converts colors to sRGB itself, so it needs linear ones.
+        let wants_linear = f64::from(u8::from(format != format.remove_srgb_suffix()));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("shapes"),
             layout: None,
@@ -38,7 +45,10 @@ impl ShapePainter {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fragment"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("wants_linear", wants_linear)],
+                    ..Default::default()
+                },
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
                     blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
@@ -48,9 +58,16 @@ impl ShapePainter {
             multiview_mask: None,
             cache: None,
         });
-        let wants_linear = format != format.remove_srgb_suffix();
+        let target_size = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("target size"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let letters = letter_texture(device, 1);
+        let bindings = bind(device, &pipeline, &target_size, &letters);
         let buffer = shape_buffer(device, 1024);
-        ShapePainter { pipeline, buffer, wants_linear }
+        ShapePainter { pipeline, buffer, target_size, letters, bindings }
     }
 
     /// Draws each layer into its viewport, from back to front, and leaves the
@@ -59,25 +76,27 @@ impl ShapePainter {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        target: &wgpu::TextureView,
+        target: &wgpu::Texture,
         layers: &[Layer],
+        atlas: Option<&mut Atlas>,
     ) {
-        let mut shapes = Vec::new();
-        let mut ends = Vec::new();
-        for layer in layers {
-            shapes.extend(self.to_screen(&layer.canvas));
-            ends.push(shapes.len() as u32);
+        if let Some(atlas) = atlas {
+            self.upload_letters(device, queue, atlas);
         }
+        let shapes: Vec<Shape> = layers.iter().flat_map(to_pixels).collect();
         if self.buffer.size() < size_of_val(&shapes[..]) as u64 {
             self.buffer = shape_buffer(device, shapes.len().next_power_of_two());
         }
         queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&shapes));
+        let size = [target.width() as f32, target.height() as f32, 0.0, 0.0];
+        queue.write_buffer(&self.target_size, 0, bytemuck::cast_slice(&size));
 
+        let view = target.create_view(&Default::default());
         let mut encoder = device.create_command_encoder(&Default::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shapes"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
+                view: &view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -91,42 +110,72 @@ impl ShapePainter {
             multiview_mask: None,
         });
         pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.bindings, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        let mut start = 0;
-        for (layer, end) in layers.iter().zip(ends) {
-            let [left, top, width, height] = layer.viewport;
-            pass.set_viewport(left, top, width, height, 0.0, 1.0);
-            pass.draw(0..6, start..end);
-            start = end;
-        }
+        pass.draw(0..6, 0..shapes.len() as u32);
         drop(pass);
         queue.submit([encoder.finish()]);
     }
 
-    /// Converts world units to the graphics card's -1 to 1, behind a box that
-    /// fills the view with the background color.
-    fn to_screen(&self, canvas: &Canvas) -> Vec<Shape> {
-        let [half_x, half_y] = canvas.view_half;
-        let [camera_x, camera_y] = canvas.camera;
-        let background = canvas.background.0;
-        let backdrop = Shape { center: [0.0; 2], half: [1.0; 2], color: background, round: 0.0 };
-        let shapes = canvas.shapes.iter().map(|shape| Shape {
-            center: [(shape.center[0] - camera_x) / half_x, (shape.center[1] - camera_y) / half_y],
-            half: [shape.half[0] / half_x, shape.half[1] / half_y],
-            ..*shape
-        });
-        let color = |[r, g, b, a]: [f32; 4]| {
-            if self.wants_linear {
-                [to_linear(r), to_linear(g), to_linear(b), a]
-            } else {
-                [r, g, b, a]
-            }
-        };
-        std::iter::once(backdrop)
-            .chain(shapes)
-            .map(|shape| Shape { color: color(shape.color), ..shape })
-            .collect()
+    fn upload_letters(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &mut Atlas) {
+        let size = atlas.size();
+        if self.letters.width() != size {
+            self.letters = letter_texture(device, size);
+            self.bindings = bind(device, &self.pipeline, &self.target_size, &self.letters);
+        }
+        let Some((first_row, pixels)) = atlas.take_changes() else { return };
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d { x: 0, y: first_row, z: 0 },
+                ..self.letters.as_image_copy()
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d {
+                width: size,
+                height: pixels.len() as u32 / size,
+                depth_or_array_layers: 1,
+            },
+        );
     }
+}
+
+/// Converts a layer to pixels from the top left of the window, behind a box
+/// with its background color.
+fn to_pixels(layer: &Layer) -> impl Iterator<Item = Shape> {
+    let Layer { viewport: [left, top, width, height], canvas } = layer;
+    let scale = [width / canvas.view_half[0] / 2.0, height / canvas.view_half[1] / 2.0];
+    let middle = [left + width / 2.0, top + height / 2.0];
+    let [camera_x, camera_y] = canvas.camera;
+    let point = move |[x, y]: [f32; 2]| {
+        [middle[0] + (x - camera_x) * scale[0], middle[1] - (y - camera_y) * scale[1]]
+    };
+    let edges = [*left, *top, left + width, top + height];
+    let backdrop = Shape::rect(middle, [width / 2.0, height / 2.0], canvas.background);
+    let shapes = canvas.shapes.iter().map(move |shape| {
+        let [clip_left, clip_top] = point([shape.clip[0], shape.clip[3]]);
+        let [clip_right, clip_bottom] = point([shape.clip[2], shape.clip[1]]);
+        Shape {
+            center: point(shape.center),
+            half: [shape.half[0] * scale[0], shape.half[1] * scale[1]],
+            turn: [shape.turn[0], -shape.turn[1]],
+            border: shape.border * scale[1],
+            blur: shape.blur * scale[1],
+            corners: shape.corners.map(|corner| corner * scale[1]),
+            clip: [
+                clip_left.max(edges[0]),
+                clip_top.max(edges[1]),
+                clip_right.min(edges[2]),
+                clip_bottom.min(edges[3]),
+            ],
+            ..*shape
+        }
+    });
+    std::iter::once(backdrop).chain(shapes)
 }
 
 fn shape_buffer(device: &wgpu::Device, shapes: usize) -> wgpu::Buffer {
@@ -138,17 +187,39 @@ fn shape_buffer(device: &wgpu::Device, shapes: usize) -> wgpu::Buffer {
     })
 }
 
-fn to_linear(value: f32) -> f32 {
-    if value <= 0.040_45 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+fn letter_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("letters"),
+        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
 }
 
-/// The largest area with the view's proportions that fits in the middle of
-/// `area`. Both are left, top, width and height.
-pub fn fit_viewport(area: [f32; 4], view_half: [f32; 2]) -> [f32; 4] {
-    let [left, top, width, height] = area;
-    let scale = (width / view_half[0]).min(height / view_half[1]);
-    let fitted = [view_half[0] * scale, view_half[1] * scale];
-    [left + (width - fitted[0]) / 2.0, top + (height - fitted[1]) / 2.0, fitted[0], fitted[1]]
+fn bind(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    target_size: &wgpu::Buffer,
+    letters: &wgpu::Texture,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("shapes"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: target_size.as_entire_binding() },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(
+                    &letters.create_view(&Default::default()),
+                ),
+            },
+        ],
+    })
 }
 
 /// Asks for no more than WebGL 2 offers, so that every platform behaves alike.
@@ -224,6 +295,12 @@ impl WindowRenderer {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or("the graphics adapter cannot draw in this window")?;
         config.present_mode = wgpu::PresentMode::AutoVsync;
+        // Colors then blend as they do in browsers and drawing programs.
+        config.format = config.format.remove_srgb_suffix();
+        let formats = surface.get_capabilities(&adapter).formats;
+        if !formats.contains(&config.format) {
+            config.format = formats[0];
+        }
 
         // An adapter can claim to support the window and still fail here.
         // Without these scopes, that would be a panic.
@@ -253,7 +330,7 @@ impl WindowRenderer {
         Screen { size, scale: self.window.scale_factor() as f32 }
     }
 
-    pub fn draw(&mut self, layers: &[Layer]) {
+    pub fn draw(&mut self, layers: &[Layer], atlas: Option<&mut Atlas>) {
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
         let frame = match self.surface.get_current_texture() {
             Success(frame) | Suboptimal(frame) => frame,
@@ -261,8 +338,7 @@ impl WindowRenderer {
             // Hidden or busy: skip this frame.
             _ => return,
         };
-        let target = frame.texture.create_view(&Default::default());
-        self.painter.paint(&self.device, &self.queue, &target, layers);
+        self.painter.paint(&self.device, &self.queue, &frame.texture, layers, atlas);
         self.window.pre_present_notify();
         self.queue.present(frame);
     }

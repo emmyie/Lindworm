@@ -5,14 +5,22 @@ use web_time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
+use lindworm_draw::{Atlas, Canvas};
+
+use crate::Controls;
 use crate::renderer::WindowRenderer;
-use crate::{Canvas, Controls};
 
 /// Something that fills a window, such as a game or a tool.
 pub trait Program: 'static {
+    /// Checked every frame, so it may change.
     fn title(&self) -> String;
+
+    /// The width and height of the window when it opens.
+    fn window_size(&self) -> [u32; 2] {
+        [1280, 720]
+    }
 
     /// Called once per screen refresh. `elapsed` is the time since the last
     /// call. Returns what to draw, from back to front.
@@ -27,8 +35,16 @@ pub trait Program: 'static {
         elapsed: Duration,
     ) -> Result<Vec<Layer>, String>;
 
-    /// Called when the user closes the window.
-    fn closing(&mut self) {}
+    /// The letters that the layers use, if any.
+    fn atlas(&mut self) -> Option<&mut Atlas> {
+        None
+    }
+
+    /// Called when the user wants to close the window. A program can refuse, for
+    /// example to ask about unsaved work first, and set [`Controls::quit`] later.
+    fn may_close(&mut self) -> bool {
+        true
+    }
 }
 
 /// The inside of the window.
@@ -52,8 +68,8 @@ pub struct Layer {
 /// # Errors
 ///
 /// If the window or graphics card cannot be used, or if the program stops with
-/// an error. In a browser this returns at once, and later problems go to the
-/// console.
+/// an error. In a browser this returns at once, and later problems are thrown as
+/// exceptions.
 pub fn open_window<P: Program>(program: P) -> Result<(), String> {
     let event_loop = EventLoop::with_user_event()
         .build()
@@ -63,7 +79,10 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         controls: Controls::default(),
         renderer: None,
         renderer_ready: event_loop.create_proxy(),
+        title: String::new(),
+        is_full_screen: false,
         last_frame: Instant::now(),
+        #[cfg(not(target_family = "wasm"))]
         failure: None,
     };
     #[cfg(target_family = "wasm")]
@@ -87,7 +106,10 @@ struct App<P> {
     controls: Controls,
     renderer: Option<WindowRenderer>,
     renderer_ready: EventLoopProxy<RendererResult>,
+    title: String,
+    is_full_screen: bool,
     last_frame: Instant,
+    #[cfg(not(target_family = "wasm"))]
     failure: Option<String>,
 }
 
@@ -98,15 +120,32 @@ impl<P: Program> App<P> {
         let elapsed = now.duration_since(self.last_frame);
         self.last_frame = now;
         let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed)?;
+        renderer.window.set_cursor(self.controls.cursor);
+        if self.controls.full_screen != self.is_full_screen {
+            self.is_full_screen = self.controls.full_screen;
+            let full = self.is_full_screen.then_some(Fullscreen::Borderless(None));
+            renderer.window.set_fullscreen(full);
+        }
         self.controls.end_frame();
-        renderer.draw(&layers);
+        let title = self.program.title();
+        if title != self.title {
+            renderer.window.set_title(&title);
+            self.title = title;
+        }
+        renderer.draw(&layers, self.program.atlas());
         renderer.window.request_redraw();
         Ok(())
     }
 
     fn stop(&mut self, event_loop: &ActiveEventLoop, failure: String) {
-        self.failure = Some(failure);
         event_loop.exit();
+        // Nobody waits for a result there, but the page can show the error.
+        #[cfg(target_family = "wasm")]
+        wasm_bindgen::throw_str(&failure);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.failure = Some(failure);
+        }
     }
 }
 
@@ -115,7 +154,8 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
         if self.renderer.is_some() {
             return;
         }
-        let window = match event_loop.create_window(window_attributes(&self.program.title())) {
+        let attributes = window_attributes(&self.program.title(), self.program.window_size());
+        let window = match event_loop.create_window(attributes) {
             Ok(window) => Arc::new(window),
             Err(error) => return self.stop(event_loop, format!("cannot open a window: {error}")),
         };
@@ -147,10 +187,7 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         self.controls.handle(&event);
         match event {
-            WindowEvent::CloseRequested => {
-                self.program.closing();
-                event_loop.exit();
-            }
+            WindowEvent::CloseRequested if self.program.may_close() => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(size.width, size.height);
@@ -159,6 +196,8 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
             WindowEvent::RedrawRequested => {
                 if let Err(failure) = self.frame() {
                     self.stop(event_loop, failure);
+                } else if self.controls.quit {
+                    event_loop.exit();
                 }
             }
             _ => {}
@@ -166,13 +205,14 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
     }
 }
 
-fn window_attributes(title: &str) -> winit::window::WindowAttributes {
+fn window_attributes(title: &str, size: [u32; 2]) -> winit::window::WindowAttributes {
     let attributes = Window::default_attributes().with_title(title);
     #[cfg(target_family = "wasm")]
     {
         use winit::platform::web::WindowAttributesExtWebSys;
+        let _ = size;
         attributes.with_append(true)
     }
     #[cfg(not(target_family = "wasm"))]
-    attributes.with_inner_size(winit::dpi::LogicalSize::new(1280, 720))
+    attributes.with_inner_size(winit::dpi::LogicalSize::new(size[0], size[1]))
 }

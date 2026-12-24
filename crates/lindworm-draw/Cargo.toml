@@ -1,0 +1,13 @@
+[package]
+name = "lindworm-draw"
+description = "What to draw, as plain data: shapes, colors and simple text. Knows nothing about graphics cards."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+lindworm-sim.workspace = true
