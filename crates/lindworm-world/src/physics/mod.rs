@@ -491,7 +491,8 @@ impl<'a> Group<'a> {
                 && can_move
                 && !self.hangs(holds, a, b)
                 && !self.hangs(holds, b, a);
-            self.solver.pairs.push(Pair { parts: parts_of_pair, is_solid, is_convex, touch: None });
+            let parts = parts_of_pair;
+            self.solver.pairs.push(Pair { parts, is_solid, is_convex, can_move, touch: None });
         }
     }
 

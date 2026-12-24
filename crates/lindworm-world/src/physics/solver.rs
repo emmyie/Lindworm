@@ -116,6 +116,8 @@ pub struct Pair {
     pub is_solid: bool,
     /// Whether one of them is neither a box nor a circle nor a tile.
     pub is_convex: bool,
+    /// Whether one of them has a body. If not, they meet in all small steps or in none.
+    pub can_move: bool,
     /// Set once they touched: from the second toward the first.
     pub touch: Option<Fine2>,
 }
@@ -246,14 +248,14 @@ impl Solver {
     /// this returns the ones for the next.
     pub fn run(&mut self, grips: &[Grip]) -> Vec<Grip> {
         let mut grips = grips.to_vec();
-        for _ in 0..STEPS {
+        for step in 0..STEPS {
             for mover in self.movers.iter_mut() {
                 mover.speed_up();
             }
             for pin in &self.pins {
                 pin.swing_back(&mut self.movers);
             }
-            let mut contacts = self.find_contacts(&grips);
+            let mut contacts = self.find_contacts(&grips, step == 0);
             let Solver { movers, pairs, pins, .. } = self;
 
             for contact in &contacts {
@@ -293,7 +295,7 @@ impl Solver {
     }
 
     /// Finds out where solid parts meet, and notices the other touches.
-    fn find_contacts(&mut self, grips: &[Grip]) -> Vec<Contact> {
+    fn find_contacts(&mut self, grips: &[Grip], is_first_step: bool) -> Vec<Contact> {
         let Solver { movers, parts, pairs, .. } = self;
         let mut solids = List::new();
         let mut forms = List::new();
@@ -307,6 +309,9 @@ impl Solver {
         let mut last = None;
         let mut keys = Vec::new();
         for (index, pair) in (0..).zip(pairs.iter_mut()) {
+            if !pair.can_move && !is_first_step {
+                continue;
+            }
             let [a, b] = pair.parts;
             let near = if pair.is_solid {
                 let haste = |part: &Part| movers[part.mover].haste(part.reach);
