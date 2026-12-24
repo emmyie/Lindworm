@@ -247,6 +247,7 @@ fn play_many(
     let scene_text = scene.write();
     let mut lines = String::new();
     let mut ends: Vec<End> = Vec::new();
+    let mut last = Vec::new();
     let mut done = 0;
     let mut why = "";
     for seed in (first..).take(games as usize) {
@@ -255,6 +256,7 @@ fn play_many(
         let told = end.as_ref().map(|end| asked.tell(end)).unwrap_or_default();
         let _ = writeln!(lines, "  seed {seed}: {}", sum_up(&played, scene, &told));
         ends.extend(end);
+        last = played.last.map(|last| last.objects).unwrap_or_default();
         done += 1;
         if played.is_lost {
             why = " The others were left out, because the game does not answer anymore.";
@@ -273,7 +275,12 @@ fn play_many(
     let _ = writeln!(text, " They are not saved. Play a `seed` on its own to look at it.\n{lines}");
     let all = asked.sum_up(&ends);
     if !all.is_empty() {
-        let _ = writeln!(text, "In {}:\n{all}", count(ends.len(), "game"));
+        let _ = write!(text, "In {}:\n{all}", count(ends.len(), "game"));
+    }
+    let missing = asked.missing(&ends).join(" or ");
+    if !ends.is_empty() && !missing.is_empty() {
+        let names = names_of(&last, &last);
+        let _ = writeln!(text, "No game had {missing}. The last one ended with: {names}.");
     }
     text.trim_end().to_owned()
 }

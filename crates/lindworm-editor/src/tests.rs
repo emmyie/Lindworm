@@ -276,6 +276,8 @@ pub fn eager(world: &World) -> Option<Pad> {
         "{played}"
     );
     assert!(played.contains("Ghost.place.angle: not there in 3 of 3"), "{played}");
+    let told = "No game had Ghost.place.angle. The last one ended with: ";
+    assert!(played.contains(told) && played.contains(", Signpost, Lamp"), "{played}");
     let wrong = json!([{ "object": "box", "component": "place", "field": "hight" }]);
     let problem = ask("play", json!({ "inputs": orders, "values": wrong })).unwrap_err();
     assert!(problem.contains("no field called `hight`"), "{problem}");

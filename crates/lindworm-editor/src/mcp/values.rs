@@ -107,6 +107,13 @@ impl Asked {
         texts.collect::<Vec<_>>().join(", ")
     }
 
+    /// The titles of the values that no game had, perhaps because of a wrong name.
+    pub fn missing(&self, ends: &[End]) -> Vec<String> {
+        let is_missing = |place: usize| ends.iter().all(|end| end[place].is_none());
+        let missing = self.0.iter().enumerate().filter(|(place, _)| is_missing(*place));
+        missing.map(|(_, value)| value.title()).collect()
+    }
+
     /// One line for each value over many games.
     pub fn sum_up(&self, ends: &[End]) -> String {
         let mut text = String::new();
@@ -187,6 +194,8 @@ mod tests {
             asked.tell(&ends[3]),
             "Hero.life.health: not there, Hero.life.has_won: not there"
         );
+        assert!(asked.missing(&ends).is_empty());
+        assert_eq!(asked.missing(&ends[3..]), ["Hero.life.health", "Hero.life.has_won"]);
         assert_eq!(asked.sum_up(&ends[3..]).matches(": not there in 1 of 1\n").count(), 2);
     }
 
