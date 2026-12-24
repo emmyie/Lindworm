@@ -232,6 +232,7 @@ impl Run {
     #[cfg(test)]
     pub fn know_components(&mut self, components: Vec<ComponentInfo>) {
         self.components = components;
+        self.is_ready = true;
     }
 
     pub fn moment(&self) -> Option<&Moment> {

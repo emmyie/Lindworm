@@ -20,6 +20,7 @@ use super::tiles::{self, KindEdit, Painting};
 use super::tools::read;
 use crate::assets::Asset;
 use crate::filing::{checked_name, renaming_scenes};
+use crate::findings::forget;
 use crate::outline::MOST_TRACED;
 use crate::project::{ACTIONS, Folder};
 use crate::stage::{Stage, collider_like};
@@ -652,6 +653,11 @@ fn set(
         }
         for (field, value) in fields {
             let Some(found) = shown_fields(info).find(|known| known.name == field) else {
+                // The code had it before. Its value can only be removed.
+                if value.is_null() && has_field(document, object, &component, &field) {
+                    document.apply("Set", [forget(object, &component, &field)]);
+                    continue;
+                }
                 let names = shown_fields(info).map(|known| known.name.as_str());
                 return Err(no_such_field(&component, &field, names));
             };
@@ -722,6 +728,11 @@ pub fn no_such_field<'a>(
     let known: Vec<&str> = known.collect();
     let known = if known.is_empty() { "no fields".to_owned() } else { known.join(", ") };
     format!("`{component}` has no field called `{field}`. It has: {known}")
+}
+
+fn has_field(document: &Document, object: u32, component: &str, field: &str) -> bool {
+    let object = document.scene().get(object);
+    object.and_then(|object| object.part(component)?.field(field)).is_some()
 }
 
 /// The way a scene stores a value. Nothing stands for the default.
@@ -861,6 +872,22 @@ mod tests {
         };
         let fields = fields.iter().map(field).collect();
         ComponentInfo { name: name.to_owned(), doc: String::new(), fields }
+    }
+
+    #[test]
+    fn a_value_without_a_field_can_only_be_removed() {
+        let folder = with_triangle("old-field");
+        let known = [block("mob", &[("pace", FieldKind::Number)])];
+        let text = "lindworm-scene 1\n\nobject 1 Bat\n  mob\n    speed 2\n";
+        let mut document = Document::new(Scene::parse(text).unwrap());
+        let mut set = |fields: Value| {
+            let change = json!({ "op": "set", "object": "Bat", "components": { "mob": fields } });
+            apply(&folder, &mut document, &known, serde_json::from_value(change).unwrap())
+        };
+        assert!(set(json!({ "speed": 3 })).unwrap_err().contains("no field called `speed`"));
+        set(json!({ "speed": null, "pace": 2 })).unwrap();
+        assert!(set(json!({ "speed": null })).is_err(), "it is gone");
+        assert!(document.all().write().contains("mob\n    pace 2\n"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
+use lindworm_ui::{Button, Entry, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
 use super::{HEADER, drawing, find, focus_on_click, has_controls, pick, runs, show_file, timeline};
@@ -120,9 +120,18 @@ fn show_finding(
     if let Some((text, action)) = &finding.repair {
         let width = ui.text_width(text, Style::Body) + 18.0;
         buttons = inside.cut_right(width);
-        if ui.button(buttons.middle(width, 22.0), Button::Raised, None, text) {
-            repair = Some(action.clone());
-        }
+        let button = buttons.middle(width, 22.0);
+        let is_clicked = ui.button(button, Button::Raised, None, text);
+        repair = match action {
+            Repair::Choose(ways) => {
+                let menu = Id::new(("ways to repair", &finding.text));
+                if is_clicked {
+                    ui.open(menu);
+                }
+                choose(ui, menu, button, ways)
+            }
+            action => is_clicked.then(|| action.clone()),
+        };
     }
     if !finding.full.is_empty() {
         let text = if is_open { "Less" } else { "Details" };
@@ -183,6 +192,18 @@ fn show_finding(
         ui.text(area, &line, Style::Small, ui.theme.muted);
     }
     repair
+}
+
+/// The menu of a button that can repair something in several ways. The last one is to give up.
+fn choose(ui: &mut Ui, menu: Id, button: Rect, ways: &[(String, Repair)]) -> Option<Repair> {
+    let last = ways.len() - 1;
+    let entry = |(number, (text, _)): (usize, &(String, Repair))| Entry {
+        text: text.clone(),
+        separate: number == last,
+        ..Entry::default()
+    };
+    let entries: Vec<Entry> = ways.iter().enumerate().map(entry).collect();
+    ui.menu(menu, button, &entries).map(|chosen| ways[chosen].1.clone())
 }
 
 fn show_output(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {

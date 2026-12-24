@@ -48,7 +48,7 @@ These types can be fields:
 
 A `#[hidden]` field can also be a list of these, such as `Vec<EntityId>`. Without `#[default(…)]`, numbers start at 0 and switches are off.
 
-If you rename a field, scenes that still have the old name show up under **Problems**, where one click repairs them.
+If you rename a field, the scenes still have their values under the old name. **Problems** lists it once for all of them. Click **Move the values** and choose the new field, and every object in every scene keeps its value. Fields where none of the values fit are not offered.
 
 ## Systems
 
