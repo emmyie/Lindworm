@@ -39,19 +39,21 @@ pub fn object_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
 
 /// All objects at a point, the topmost first.
 pub fn objects_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
-    objects_among(workspace, &marks(workspace), at)
+    let hits = hits(workspace, &marks(workspace), &frames_at(workspace, at), at);
+    hits.iter().map(|hit| hit.object).collect()
 }
 
-/// Like [`objects_at`], if the [`marks`] are known already.
-pub fn objects_among(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<u32> {
-    hits(workspace, marks, at).iter().map(|hit| hit.object).collect()
+/// What is on top at the place of one of the [`marks`]. Frames of cameras never
+/// cover a mark, and looking for them for every mark would take long.
+pub fn top_at_mark(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Option<u32> {
+    hits(workspace, marks, &[], at).first().map(|hit| hit.object)
 }
 
 /// What dragging at a point moves. A selected object goes first, so that it can be
 /// moved even below others. A selected background does not go before what lies on
 /// it.
 pub fn grabbed_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
-    let hits = hits(workspace, &marks(workspace), at);
+    let hits = hits(workspace, &marks(workspace), &frames_at(workspace, at), at);
     let is_selected = |id: &u32| workspace.selection.contains(id);
     // A selected mark or frame, or a small selected object, is what was pointed at.
     let pointed = hits.iter().find(|hit| !hit.is_background && is_selected(&hit.object));
@@ -83,7 +85,7 @@ fn is_background(workspace: &Workspace, half: [f32; 2]) -> bool {
 
 /// Small things that are drawn, then marks, then frames of cameras, then
 /// backgrounds. Locked objects are left out.
-fn hits(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<Hit> {
+fn hits(workspace: &Workspace, marks: &[Mark], frames: &[u32], at: [f32; 2]) -> Vec<Hit> {
     let stage = &workspace.stage;
     let reach = REACH * 1.5 / workspace.view.scene.zoom();
     let is_near = |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
@@ -105,7 +107,7 @@ fn hits(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<Hit> {
         }
     }
     let marked = marks.iter().filter(is_near).map(|(id, _)| *id);
-    let pointed = drawn.into_iter().chain(marked).chain(frames_at(workspace, at));
+    let pointed = drawn.into_iter().chain(marked).chain(frames.iter().copied());
     let front = pointed.map(|object| Hit { object, is_background: false });
     let back = backgrounds.into_iter().map(|object| Hit { object, is_background: true });
     let mut found: Vec<Hit> = Vec::new();

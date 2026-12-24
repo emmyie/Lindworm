@@ -826,7 +826,7 @@ fn show_markers(workspace: &Workspace, ui: &mut Ui, area: Rect) {
     for &(id, place) in &marks {
         let object = workspace.document.scene().get(id);
         let is_selected = workspace.selection.contains(&id);
-        let top = pick::objects_among(workspace, &marks, place).first().copied();
+        let top = pick::top_at_mark(workspace, &marks, place);
         let is_covered = top.is_some_and(|top| top != id);
         if is_covered && !is_selected {
             continue;
