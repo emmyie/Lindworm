@@ -199,10 +199,10 @@ hero. With `games`, also the smallest, middle and largest one, or how often each
             "Look at the project",
             "Builds the game and lists what it is made of: components with their fields, the \
 objects of all scenes, code files, pictures with their animations, sounds, saved runs, and what is wrong. \
-Name components or objects to get only those, with every field, its meaning and its value.",
+Name components, objects or scenes to get only those, with every field, its meaning and its value.",
             json!({
                 "components": texts("Components to describe in full, such as body."),
-                "objects": texts("Objects of any scene to show with all values, by name or id.")
+                "objects": texts("Objects of any scene to show with all values, by name or id. The name of a scene lists what is in it.")
             }),
             &[],
         ),
@@ -563,6 +563,25 @@ mod tests {
         let set = json!({ "op": "set", "scene": "rooms/7", "object": "Door", "name": "Way out" });
         let done = ask("edit_scene", json!({ "changes": [set] })).unwrap();
         assert!(done.contains("\nrooms/7: Changed Way out ("), "{done}");
+        big_scenes_can_be_listed(ask);
+    }
+
+    fn big_scenes_can_be_listed(ask: &dyn Fn(&str, Value) -> Result<String, String>) {
+        let coin =
+            |number: u32| json!({ "op": "add", "scene": "mine", "name": format!("Coin {number}") });
+        let mut changes = vec![json!({ "op": "new_scene", "scene": "mine" })];
+        changes.extend((0..160).map(coin));
+        changes.push(json!({ "op": "new_scene", "scene": "zoo" }));
+        changes.push(json!({ "op": "add", "scene": "zoo", "name": "Bear" }));
+        ask("edit_scene", json!({ "changes": changes })).unwrap();
+        let all = ask("project", json!({})).unwrap();
+        assert!(all.contains("\nmine (160 objects, not all listed):\n"), "{all}");
+        assert!(all.contains("\nTo see all of a scene, name it in `objects`.\n"), "{all}");
+        assert!(all.contains("\nzoo: Bear (") && !all.contains("Coin 159"), "{all}");
+        let mine = ask("project", json!({ "objects": ["mine"] })).unwrap();
+        assert!(mine.starts_with("mine:\n  Coin 0 (") && mine.contains("\n  Coin 159 ("), "{mine}");
+        let problem = ask("project", json!({ "objects": ["zoos"] })).unwrap_err();
+        assert!(problem.contains("There is no scene called `zoos`."), "{problem}");
     }
 
     /// Neither fewer frames nor a damaged file may cost an animation.

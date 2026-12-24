@@ -22,14 +22,17 @@ use crate::stage::decimal;
 use crate::upgrade;
 use crate::view::length;
 
-/// A bigger scene is only listed in part.
+/// Of all scenes together. The others are only counted.
 const MOST_OBJECTS: usize = 150;
+/// Of a single scene that was asked for.
+const MOST_OF_ONE: usize = 500;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Arguments {
     #[serde(default)]
     components: Vec<String>,
+    /// A scene can be named too.
     #[serde(default)]
     objects: Vec<String>,
 }
@@ -54,13 +57,19 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     for wanted in &objects {
         let mut found = Vec::new();
+        for (name, other) in scenes(&scene).filter(|(name, _)| name == wanted) {
+            let mut listed = String::new();
+            list_scene(&mut listed, &scene, name, other, &mut { MOST_OF_ONE });
+            found.push(listed);
+        }
         for (name, other) in scenes(&scene) {
             let objects = find_in_scene(other, wanted);
             found
                 .extend(objects.into_iter().map(|object| show(object, name, other, &scene.sheets)));
         }
         if found.is_empty() {
-            return Err(no_such_object(&scene, wanted));
+            let problem = no_such_object(&scene, wanted);
+            return Err(format!("{problem} {}", no_such_scene(&scene, wanted)));
         }
         for object in found {
             text.push_str(&object);
@@ -216,16 +225,37 @@ with main, which stays while rules change the level in it with `world.open_level
 `portal scene` marks a copy of the scene portal, which `edit_scene` places with `from`.\n",
     );
     let mut left = MOST_OBJECTS;
+    let mut is_cut = false;
     for (name, scene) in scenes(all) {
-        let count = scene.objects.len();
-        let cut = if count > left {
-            format!(" ({count} objects, not all listed)")
-        } else {
-            String::new()
-        };
-        let _ = writeln!(text, "{name}{cut}:");
-        add_objects(text, all, scene, None, 1, &mut left);
+        is_cut |= list_scene(text, all, name, scene, &mut left);
     }
+    if is_cut {
+        text.push_str("To see all of a scene, name it in `objects`.\n");
+    }
+}
+
+/// Takes the number of its objects from `left`. Returns whether there were too many.
+fn list_scene(text: &mut String, all: &Scene, name: &str, scene: &Scene, left: &mut usize) -> bool {
+    if let [object] = scene.objects.as_slice() {
+        let _ = writeln!(text, "{name}: {}", about_object(all, object));
+        return false;
+    }
+    let count = scene.objects.len();
+    let is_cut = count > *left;
+    let cut = if is_cut { format!(" ({count} objects, not all listed)") } else { String::new() };
+    let _ = writeln!(text, "{name}{cut}:");
+    add_objects(text, all, scene, None, 1, left);
+    is_cut
+}
+
+/// Such as `Way out (00000003): portal scene, place, sprite`.
+fn about_object(all: &Scene, object: &SceneObject) -> String {
+    let mut parts = components_of(all, object).join(", ");
+    if let Some(from) = &object.from {
+        parts = format!("{from} scene, {parts}");
+    }
+    let about = format!("{} ({:08x}): {parts}", object.name, object.id);
+    about.trim_end_matches([':', ',', ' ']).to_owned()
 }
 
 fn list_pictures(text: &mut String, pictures: &PictureFiles, scene: &Scene) {
@@ -378,12 +408,7 @@ fn add_objects(
             return;
         }
         *left -= 1;
-        let mut parts = components_of(all, object).join(", ");
-        if let Some(from) = &object.from {
-            parts = format!("{from} scene, {parts}");
-        }
-        let about = format!("{} ({:08x}): {parts}", object.name, object.id);
-        line(text, depth, about.trim_end_matches([':', ',', ' ']));
+        line(text, depth, &about_object(all, object));
         add_objects(text, all, scene, Some(object.id), depth + 1, left);
     }
 }
