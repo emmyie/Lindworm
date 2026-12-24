@@ -3,13 +3,15 @@
 use lindworm_world::SceneObject;
 
 use super::paint;
-use crate::stage::Sized;
+use crate::stage::{Bounds, Sized};
 use crate::workspace::Workspace;
 
 /// How far away a click still counts, in points.
 pub const REACH: f32 = 7.0;
 /// Whatever is larger on the screen is a background, and leaves the mouse to marks.
 const BACKGROUND: f32 = 160.0;
+/// How far from the line of a camera's frame a click still takes it, in points.
+const FRAME_REACH: f32 = 5.0;
 
 /// One of the things that a point of the scene is on.
 struct Hit {
@@ -43,7 +45,7 @@ pub fn objects_among(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec
 pub fn grabbed_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
     let hits = hits(workspace, &marks(workspace), at);
     let is_selected = |id: &u32| workspace.selection.contains(id);
-    // A selected mark, or a small selected object, is what was pointed at.
+    // A selected mark or frame, or a small selected object, is what was pointed at.
     let pointed = hits.iter().find(|hit| !hit.is_background && is_selected(&hit.object));
     if let Some(hit) = pointed {
         return Some(hit.object);
@@ -92,7 +94,8 @@ fn hits(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<Hit> {
         }
     }
     let marked = marks.iter().filter(is_near).map(|(id, _)| *id);
-    let front = drawn.into_iter().chain(marked).map(|object| Hit { object, is_background: false });
+    let pointed = drawn.into_iter().chain(marked).chain(frames_at(workspace, at));
+    let front = pointed.map(|object| Hit { object, is_background: false });
     let back = backgrounds.into_iter().map(|object| Hit { object, is_background: true });
     let mut found: Vec<Hit> = Vec::new();
     for hit in front.chain(back) {
@@ -102,6 +105,26 @@ fn hits(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<Hit> {
         }
     }
     found
+}
+
+/// The cameras whose frame goes through a point, the closest first. Inside of its
+/// frame, a camera leaves the mouse to what it shows.
+fn frames_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
+    let reach = FRAME_REACH / workspace.view.scene.zoom();
+    let cameras = objects_with(workspace, "camera").filter(|id| !workspace.stage.is_hidden(*id));
+    let mut found: Vec<(u32, f32)> = cameras
+        .map(|id| (id, to_edge(workspace.stage.bounds(id), at)))
+        .filter(|(_, distance)| *distance <= reach)
+        .collect();
+    found.sort_by(|a, b| a.1.total_cmp(&b.1));
+    found.into_iter().map(|(id, _)| id).collect()
+}
+
+/// How far a point is from the edge of a box, from inside or outside.
+fn to_edge(bounds: Bounds, at: [f32; 2]) -> f32 {
+    let inner = bounds.inner(at);
+    let [x, y] = [0, 1].map(|axis| inner[axis].abs() - bounds.half[axis]);
+    if x > 0.0 || y > 0.0 { x.max(0.0).hypot(y.max(0.0)) } else { -x.max(y) }
 }
 
 /// An object that would be invisible without a mark, and where that mark is.
@@ -202,6 +225,32 @@ mod tests {
             assert_eq!(object_at(workspace, at), Some(expected), "a click at {at:?}");
             assert_eq!(grabbed_at(workspace, at), Some(expected), "a drag at {at:?}");
         }
+    }
+
+    #[test]
+    fn a_camera_is_taken_by_its_frame_and_not_by_what_it_shows() {
+        let mut bench = Bench::empty("frame", "Frame");
+        let workspace = &mut bench.workspace;
+        let floor = add_box(workspace, None, [0.0; 2], "60 40");
+        // 20 high, so that its upper and lower sides are at 10.
+        let height = vec![part("camera", &[("height", "20")])];
+        let camera = workspace.add_object("Camera", None, [0.0; 2], height);
+        let player = add_box(workspace, None, [0.0, -10.0], "1 1");
+        update(workspace);
+
+        let cases = [
+            ([3.0, 10.0], camera, "on the upper side"),
+            ([3.0, 10.1], camera, "next to it"),
+            ([3.0, 9.0], floor, "inside of it"),
+            ([3.0, 11.0], floor, "outside of it"),
+            ([0.0, -10.0], player, "a small object on the frame goes first"),
+        ];
+        for (at, expected, what) in cases {
+            assert_eq!(object_at(workspace, at), Some(expected), "{what}");
+        }
+        // Also while the floor below is selected, so that a drag moves the camera.
+        workspace.select(Some(floor));
+        assert_eq!(grabbed_at(workspace, [3.0, 10.0]), Some(camera));
     }
 
     #[test]
