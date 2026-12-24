@@ -1,0 +1,7 @@
+# Green-black panels that float apart.
+base = 141b1a
+accent = b4e24c
+corner = 7
+gap = 7
+line = 23302c
+live = 5fe0b0
