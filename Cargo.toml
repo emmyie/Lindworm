@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "games/*"]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0-beta.1"
@@ -12,11 +12,16 @@ repository = "https://github.com/emmyie/Lindworm"
 
 [workspace.dependencies]
 lindworm-sim = { path = "crates/lindworm-sim" }
+lindworm-derive = { path = "crates/lindworm-derive" }
+lindworm-document = { path = "crates/lindworm-document" }
+lindworm = { path = "crates/lindworm" }
+lindworm-link = { path = "crates/lindworm-link" }
+lindworm-world = { path = "crates/lindworm-world" }
 lindworm-run = { path = "crates/lindworm-run" }
 lindworm-app = { path = "crates/lindworm-app" }
-lindworm-inspector = { path = "crates/lindworm-inspector" }
-arena = { path = "games/arena" }
-arena-app = { path = "games/arena-app" }
+lindworm-player = { path = "crates/lindworm-player" }
+lindworm-draw = { path = "crates/lindworm-draw" }
+lindworm-ui = { path = "crates/lindworm-ui" }
 
 [profile.release]
 # Integer overflow in game rules is a bug, in shipped games too.
