@@ -10,6 +10,8 @@ use crate::stage::decimal;
 use crate::workspace::{Focus, Screen, Tool, Workspace};
 
 const OUTPUT_LINE: f32 = 18.0;
+/// The height of a line below the first one of a problem.
+const DETAIL_LINE: f32 = 17.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum BottomTab {
@@ -88,9 +90,16 @@ fn show_finding(
     finding: &Finding,
 ) -> Option<Repair> {
     let row = rest.cut_top(ROW).inset(6.0, 0.0);
+    let is_open = workspace.view.full_problem.as_ref() == Some(&finding.full);
+    let details = if is_open { &[][..] } else { &finding.details };
+    let width = rest.width - 60.0;
+    let details: Vec<String> =
+        details.iter().flat_map(|detail| ui.wrap(detail, Style::Small, width)).collect();
+    // The lines below belong to the problem, and are as good to click as the first.
+    let whole = Rect { height: row.height + details.len() as f32 * DETAIL_LINE, ..row };
     let is_link = finding.goal != Goal::Nowhere;
-    if ui.hovers(row) && is_link {
-        ui.round(row, ui.theme.raised);
+    if ui.hovers(whole) && is_link {
+        ui.round(whole, ui.theme.raised);
     }
     let mut inside = row.inset(8.0, 0.0);
     let (icon, color) = if finding.is_error {
@@ -110,7 +119,6 @@ fn show_finding(
             repair = Some(action.clone());
         }
     }
-    let is_open = workspace.view.full_problem.as_ref() == Some(&finding.full);
     if !finding.full.is_empty() {
         let text = if is_open { "Less" } else { "Details" };
         let width = ui.text_width("Details", Style::Body) + 14.0;
@@ -129,7 +137,7 @@ fn show_finding(
     }
     inside.cut_right(12.0);
     ui.text(inside, &finding.text, Style::Body, ui.theme.text);
-    if ui.clicks(row) && !buttons.contains(ui.input.mouse) && repair.is_none() {
+    if ui.clicks(whole) && !buttons.contains(ui.input.mouse) && repair.is_none() {
         match &finding.goal {
             Goal::Nowhere => {}
             Goal::Code(file, line, column) => workspace.show_code(file, Some((*line, *column))),
@@ -164,10 +172,9 @@ fn show_finding(
         }
         return repair;
     }
-    for detail in &finding.details {
-        for line in ui.wrap(detail, Style::Small, rest.width - 60.0) {
-            ui.text(text_area(rest.cut_top(17.0)), &line, Style::Small, ui.theme.muted);
-        }
+    for line in details {
+        let area = text_area(rest.cut_top(DETAIL_LINE));
+        ui.text(area, &line, Style::Small, ui.theme.muted);
     }
     repair
 }
