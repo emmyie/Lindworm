@@ -74,6 +74,10 @@ impl Face {
     ) -> Result<Face, String> {
         let font = FontRef::from_index(&data, 0).ok_or("it is no TTF or OTF file")?;
         let (offset, key) = (font.offset, font.key);
+        // The parts that are there would be read, and letters come from another font.
+        if is_cut_off(&data, offset as usize) {
+            return Err("a part of it is missing".to_owned());
+        }
         let metrics = font.metrics(&[]);
         let em = f32::from(metrics.units_per_em);
         if em <= 0.0 || metrics.glyph_count == 0 {
@@ -143,6 +147,22 @@ impl Face {
         }
         Some(if self.is_smooth() { field(&image) } else { grown(&image, growth, is_hollow) })
     }
+}
+
+/// Whether a table of the font would be after the end of the file. A list at `start`
+/// says where each one is.
+fn is_cut_off(data: &[u8], start: usize) -> bool {
+    // Numbers have their highest byte first.
+    let number = |at: usize, length: usize| {
+        let bytes = data.get(at..at + length)?;
+        Some(bytes.iter().fold(0_u64, |number, byte| number << 8 | u64::from(*byte)))
+    };
+    let Some(tables) = number(start + 4, 2) else { return true };
+    (0..tables as usize).any(|table| {
+        let entry = start + 12 + table * 16;
+        let end = number(entry + 8, 4).zip(number(entry + 12, 4));
+        end.is_none_or(|(offset, length)| offset + length > data.len() as u64)
+    })
 }
 
 /// How large the squares are that all letters are made of. Nothing if some are not.

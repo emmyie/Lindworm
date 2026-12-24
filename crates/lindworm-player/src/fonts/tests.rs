@@ -189,6 +189,11 @@ fn only_font_files_can_be_added() {
     let mut fonts = Fonts::default();
     assert!(fonts.add("a.ttf", b"no font").is_err());
     assert!(fonts.add("a.ttf", &SMOOTH[..100]).is_err());
+    // As much of it as a copy that stopped can leave. The list of its parts is whole.
+    for length in [3000, SMOOTH.len() - 100] {
+        let problem = fonts.add("a.ttf", &SMOOTH[..length]).unwrap_err();
+        assert_eq!(problem, "a part of it is missing", "{length}");
+    }
     fonts.add("a.ttf", PIXEL).unwrap();
     assert_eq!(fonts.faces("a.ttf")[0].id, 3);
     fonts.remove("a.ttf");
