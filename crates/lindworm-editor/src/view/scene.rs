@@ -78,6 +78,8 @@ enum Gesture {
     Collect {
         from: [f32; 2],
         before: Vec<u32>,
+        /// What the box was started on. A click selects it.
+        clicked: Option<u32>,
     },
 }
 
@@ -424,11 +426,12 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) -> Option
         });
     }
     let adds = ui.input.shift || ui.input.command;
-    let Some(object) = pick::grabbed_at(workspace, at) else {
+    let grabbed = pick::grabbed_at(workspace, at);
+    let Some(object) = grabbed.filter(|id| !pick::starts_box(workspace, *id)) else {
         let before = if adds { workspace.selection.clone() } else { Vec::new() };
         workspace.select(None);
         workspace.selection.clone_from(&before);
-        return Some(Gesture::Collect { from: at, before });
+        return Some(Gesture::Collect { from: at, before, clicked: grabbed });
     };
     let was_selected = workspace.selection.contains(&object);
     // Something else than what is dragged can be on top at this place.
@@ -465,7 +468,7 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             let mut way = [at[0] - from[0], at[1] - from[1]];
             // A click with an unsteady hand is not a move.
             if !*has_moved {
-                if way[0].hypot(way[1]) * zoom <= 4.0 {
+                if is_click(way, zoom) {
                     return;
                 }
                 *has_moved = true;
@@ -508,7 +511,7 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             let at = snapped(workspace, ui, at);
             ("Move hinge of", vec![workspace.stage.hinge_at(*object, at)])
         }
-        Gesture::Collect { from, before } => {
+        Gesture::Collect { from, before, .. } => {
             let area = between(*from, at);
             let objects = workspace.document.scene().objects.iter().map(|object| object.id);
             let is_inside = |id: &u32| {
@@ -533,13 +536,28 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
     workspace.document.apply_during(workspace.view.gesture, &name, changes);
 }
 
+/// Whether the mouse moved so little that an unsteady hand explains it.
+fn is_click(way: [f32; 2], zoom: f32) -> bool {
+    way[0].hypot(way[1]) * zoom <= 4.0
+}
+
 fn finish(workspace: &mut Workspace, ui: &mut Ui, gesture: Gesture, at: [f32; 2]) {
-    if let Gesture::Move { clicked: Some(object), adds, has_moved: false, .. } = gesture {
-        if adds {
-            workspace.toggle_selected(object);
-        } else {
-            workspace.select(Some(object));
+    match &gesture {
+        Gesture::Move { clicked: Some(object), adds, has_moved: false, .. } => {
+            if *adds {
+                workspace.toggle_selected(*object);
+            } else {
+                workspace.select(Some(*object));
+            }
         }
+        // A box that was hardly drawn was a click on what it started on.
+        Gesture::Collect { from, before, clicked: Some(object) }
+            if is_click([at[0] - from[0], at[1] - from[1]], workspace.view.scene.zoom) =>
+        {
+            workspace.selection.clone_from(before);
+            workspace.toggle_selected(*object);
+        }
+        _ => {}
     }
     let Gesture::Draw { from } = gesture else {
         workspace.watch_selection();
@@ -661,8 +679,10 @@ fn cursor_at(workspace: &Workspace, at: [f32; 2]) -> CursorIcon {
                 _ => CursorIcon::NwseResize,
             }
         }
-        None if pick::grabbed_at(workspace, at).is_some() => CursorIcon::Move,
-        None => CursorIcon::Default,
+        None => match pick::grabbed_at(workspace, at) {
+            Some(id) if !pick::starts_box(workspace, id) => CursorIcon::Move,
+            _ => CursorIcon::Default,
+        },
     }
 }
 
@@ -891,6 +911,8 @@ fn show_zoom(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
 
 #[cfg(test)]
 mod tests {
+    use lindworm_ui::Theme;
+
     use super::*;
     use crate::trial::Bench;
 
@@ -916,6 +938,40 @@ mod tests {
         assert_eq!((view.camera, view.zoom), ([3.0, 2.0], NORMAL_ZOOM));
         view.show_all(area, &[Bounds { half: [0.5; 2], ..place([0.0; 2]) }]);
         assert_eq!(view.zoom, NORMAL_ZOOM * 3.0);
+    }
+
+    /// What is selected after the button went down at one place and up at another.
+    fn drag(workspace: &mut Workspace, ui: &mut Ui, from: [f32; 2], to: [f32; 2]) -> Vec<u32> {
+        workspace.view.gesture = workspace.new_gesture();
+        let mut gesture = start_gesture(workspace, ui, from).unwrap();
+        follow(workspace, ui, &mut gesture, to);
+        finish(workspace, ui, gesture, to);
+        workspace.update_stage();
+        workspace.selection.clone()
+    }
+
+    #[test]
+    fn a_drag_on_a_floor_draws_a_box_and_a_click_selects_it() {
+        let mut bench = Bench::empty("floor-box", "Floor box");
+        let workspace = &mut bench.workspace;
+        let mut ui = Ui::new(Theme::default());
+        let mut add = |at, size| {
+            workspace.add_object("Box", None, at, vec![part("shape", &[("size", size)])])
+        };
+        let (floor, wall) = (add([0.0; 2], "32 18"), add([5.0, 0.0], "2 2"));
+        workspace.select(None);
+        workspace.update_stage();
+
+        assert_eq!(drag(workspace, &mut ui, [2.0, -3.0], [8.0, 3.0]), [wall]);
+        assert_eq!(workspace.stage.position(floor), [0.0; 2], "the floor stays");
+
+        assert_eq!(drag(workspace, &mut ui, [-5.0, 0.0], [-5.0, 0.05]), [floor], "a click");
+        assert_eq!(drag(workspace, &mut ui, [-5.0, 0.0], [-3.0, 0.0]), [floor]);
+        assert_eq!(workspace.stage.position(floor), [2.0, 0.0], "selected, it is moved");
+
+        workspace.select(Some(wall));
+        ui.input.shift = true;
+        assert_eq!(drag(workspace, &mut ui, [-5.0, 0.0], [-5.0, 0.0]), [wall, floor]);
     }
 
     #[test]

@@ -79,6 +79,16 @@ pub fn grabbed_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
     Some(top.map_or(selected, |hit| hit.object))
 }
 
+/// Whether a drag on an object draws a selection box instead of moving it: it is
+/// large on the screen and not selected. A level is mostly floor, and there has to
+/// be somewhere to start a box. A click still selects the object.
+pub fn starts_box(workspace: &Workspace, id: u32) -> bool {
+    // A mark or a frame is all that is seen of some objects, and moves them.
+    let is_floor =
+        !has_mark(workspace, id) && is_background(workspace, workspace.stage.bounds(id).half);
+    is_floor && !workspace.selection.contains(&id)
+}
+
 fn is_background(workspace: &Workspace, half: [f32; 2]) -> bool {
     half[0].min(half[1]) * 2.0 * workspace.view.scene.zoom() >= BACKGROUND
 }
@@ -162,20 +172,20 @@ fn mark_place(workspace: &Workspace, id: u32) -> [f32; 2] {
     [x + 10.0 * point, y + 16.0 * point]
 }
 
-/// Objects that would be invisible without a mark.
 fn marked_objects(workspace: &Workspace) -> Vec<u32> {
+    objects_with(workspace, "place").filter(|id| has_mark(workspace, *id)).collect()
+}
+
+/// Whether an object would be invisible without a mark.
+fn has_mark(workspace: &Workspace, id: u32) -> bool {
     let stage = &workspace.stage;
-    let is_drawn =
-        |id: u32| stage.scenery.items.iter().any(|item| stage.object(item.object) == Some(id));
-    let needs_mark = |id: &u32| {
-        let is_unseen = match stage.sized(*id) {
-            Sized::Nothing | Sized::Camera | Sized::Collider => true,
-            Sized::Contents => !is_drawn(*id),
-            _ => false,
-        };
-        is_unseen && !stage.is_hidden(*id)
+    let is_drawn = || stage.scenery.items.iter().any(|item| stage.object(item.object) == Some(id));
+    let is_unseen = match stage.sized(id) {
+        Sized::Nothing | Sized::Camera | Sized::Collider => true,
+        Sized::Contents => !is_drawn(),
+        _ => false,
     };
-    objects_with(workspace, "place").filter(needs_mark).collect()
+    is_unseen && !stage.is_hidden(id)
 }
 
 /// The objects that have a component, also if a copy takes it from its scene.
@@ -281,6 +291,23 @@ mod tests {
         assert_eq!(object_at(workspace, [-0.175, 0.0]), Some(floor));
         // Right next to a mark, the mark is not taken over.
         assert_eq!(object_at(workspace, [0.14, 0.0]), Some(spawn));
+    }
+
+    #[test]
+    fn only_a_large_object_that_is_not_selected_starts_a_box() {
+        let mut bench = Bench::empty("box-start", "Box start");
+        let workspace = &mut bench.workspace;
+        let floor = add_box(workspace, None, [0.0; 2], "32 18");
+        let wall = add_box(workspace, None, [5.0, 0.0], "2 2");
+        // Its frame is large, but it is all that there is to drag.
+        let camera = workspace.add_object("Camera", None, [0.0; 2], vec![part("camera", &[])]);
+        update(workspace);
+
+        for (object, expected) in [(floor, true), (wall, false), (camera, false)] {
+            assert_eq!(starts_box(workspace, object), expected, "object {object}");
+        }
+        workspace.select(Some(floor));
+        assert!(!starts_box(workspace, floor));
     }
 
     #[test]
