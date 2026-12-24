@@ -22,6 +22,16 @@ thread_local! {
     static PANIC_PLACE: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
 }
 
+/// A table that misses an object only knows its number. This puts the name in front
+/// of it, so that `#4.0 has no Coin` becomes `Star (#4.0) has no Coin`.
+fn name_object(message: &mut String, objects: &Objects) {
+    let is_about = |id: EntityId| message.starts_with(&format!("{id:?} has no "));
+    let found = objects.iter().find(|(id, object)| is_about(*id) && !object.name.is_empty());
+    let Some((id, object)) = found else { return };
+    let number = format!("{id:?}");
+    *message = message.replacen(&number, &format!("{} ({number})", object.name), 1);
+}
+
 /// Lets the editor run this game. The process ends when the editor is done with it.
 /// A program that something else started is told so, and this returns.
 ///
@@ -274,6 +284,11 @@ impl<W: Project> Host<W> {
             place: PANIC_PLACE.take(),
         });
         look_back(|| self.history.repair())?;
+        // Only now is the world whole again, to ask it for names.
+        let objects = self.history.end().game().blocks().objects;
+        if let Some(crash) = &mut self.crash {
+            name_object(&mut crash.message, objects);
+        }
         // Rules that go wrong when they are repeated can end earlier than before.
         self.before_end = None;
         Ok(false)
@@ -298,7 +313,9 @@ impl<W: Project> Host<W> {
                 Ok(Some(pad)) => pad,
                 Ok(None) => break,
                 Err(panic) => {
-                    return Ok(Some(format!("{}{}", message_of(&*panic), place_of_panic())));
+                    let mut message = message_of(&*panic);
+                    name_object(&mut message, world.blocks().objects);
+                    return Ok(Some(format!("{message}{}", place_of_panic())));
                 }
             };
             let input = pad.to_bits();
@@ -551,4 +568,22 @@ fn values<W: Project>(now: &W, before: Option<&W>, id: EntityId) -> Watched {
         parts.push((name.to_owned(), table.fields().iter().map(value).collect()));
     }
     Watched { object: id.to_bits(), parts }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crash_names_the_object_that_lacks_a_component() {
+        let mut objects = Objects::new();
+        let (star, nameless) = (objects.add("Star"), objects.add(""));
+        let named = |id: EntityId| {
+            let mut message = format!("{id:?} has no Coin.");
+            name_object(&mut message, &objects);
+            message
+        };
+        assert_eq!(named(star), "Star (#0.0) has no Coin.");
+        assert_eq!(named(nameless), "#1.0 has no Coin.");
+    }
 }

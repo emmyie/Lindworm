@@ -300,7 +300,7 @@ fn play_many(
         if played.has_broken_rules() {
             failed += 1;
             if failed <= MOST_SAVED {
-                let _ = write!(line, ". {}", save(game, &mut played, seed));
+                add_sentence(&mut line, &save(game, &mut played, seed));
             }
         }
         let _ = writeln!(lines, "  seed {seed}: {line}");
@@ -339,6 +339,15 @@ fn play_many(
     text.trim_end().to_owned()
 }
 
+/// Adds a sentence to a line that is one already, with one point between them.
+fn add_sentence(line: &mut String, sentence: &str) {
+    if !line.ends_with('.') {
+        line.push('.');
+    }
+    line.push(' ');
+    line.push_str(sentence);
+}
+
 /// How a game ended, in one line. `values` are those that were asked for.
 fn sum_up(played: &Played, scene: &Scene, values: &str) -> String {
     let mut text = count(played.inputs.len(), "tick");
@@ -351,17 +360,17 @@ fn sum_up(played: &Played, scene: &Scene, values: &str) -> String {
         let _ = write!(text, ", broke the check `{check}` in tick {tick}: {message}");
     }
     for hint in &played.hints {
-        let _ = write!(text, ". {}", hint.trim_end_matches('.'));
+        add_sentence(&mut text, hint.trim_end());
     }
     if !values.is_empty() {
-        let _ = write!(text, ". {values}");
+        add_sentence(&mut text, values);
     }
     if let Some((tick, line)) = played.log.last() {
-        let _ = write!(text, ". Last log line in tick {tick}: {line}");
+        add_sentence(&mut text, &format!("Last log line in tick {tick}: {line}"));
     }
     let gone = played.last.as_ref().map(|last| gone(scene, &last.objects)).unwrap_or_default();
     if !gone.is_empty() {
-        let _ = write!(text, ". Gone: {}", gone.join(", "));
+        add_sentence(&mut text, &format!("Gone: {}", gone.join(", ")));
     }
     text
 }
@@ -769,6 +778,17 @@ mod tests {
         assert!(same.contains("it still crashes in the same way."), "{same}");
         let other = compared(&run("walk", "left\n1"), &run("walk", "left\n2"));
         assert!(other.contains("tick 2 before too, but with another message."), "{other}");
+    }
+
+    #[test]
+    fn a_line_of_a_game_has_single_points() {
+        let message = "Star (#4.0) has no Coin. Use `get` if that can happen.".to_owned();
+        let crash = CrashInfo { tick: 3, system: "walk".to_owned(), message, place: None };
+        let hints = vec!["The bot stopped after tick 3.".to_owned()];
+        let played = Played { crash: Some(crash), hints, ..Played::default() };
+        let mut line = sum_up(&played, &Scene::default(), "");
+        add_sentence(&mut line, "Saved as ai-2");
+        assert!(line.ends_with(" happen. The bot stopped after tick 3. Saved as ai-2"), "{line}");
     }
 
     #[test]
