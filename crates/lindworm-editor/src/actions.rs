@@ -548,6 +548,8 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
                 open_elsewhere(workspace, &path);
             }
         }
+        // A stroke would go on with the next move of the mouse, and be back.
+        Action::Undo if painting::give_up(workspace) => {}
         Action::Undo => {
             if let Some(text) = workspace.undo() {
                 workspace.say(text);

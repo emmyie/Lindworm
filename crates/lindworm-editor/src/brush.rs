@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use lindworm_world::{Cell, Cells, Paint, Sheet, Tile};
 
-/// A click into an area without edges must not go on forever.
-/// The most cells that the bucket or a rectangle changes at once.
+/// The most cells that the bucket or a rectangle changes at once. An area without edges
+/// would go on forever.
 pub const MOST_AT_ONCE: usize = 100_000;
 
 /// What the mouse does with a map.

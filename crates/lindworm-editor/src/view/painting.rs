@@ -226,6 +226,9 @@ fn follow(workspace: &mut Workspace, to: Cell, is_first: bool) {
             if way == Way::Rectangle {
                 stroke.now = stroke.before.clone();
             }
+            if way == Way::Fill && paints.len() >= MOST_AT_ONCE {
+                workspace.say(format!("The bucket stopped after {MOST_AT_ONCE} cells."));
+            }
             paint_cells(&mut stroke.now, sheet.as_ref(), &paints)
         }
         _ => Ok(()),
@@ -603,6 +606,18 @@ mod tests {
         assert_eq!(painter.bench.workspace.tool, Tool::Paint);
         painter.perform(Action::SelectNothing);
         assert_eq!(painter.bench.workspace.tool, Tool::Select, "now it ends painting");
+    }
+
+    #[test]
+    fn undo_during_a_stroke_takes_it_back_and_ends_it() {
+        let mut painter = Painter::new("paint-undo", "1");
+        painter.press([0.0, 0.0], false, false);
+        painter.drag([200.0, 0.0], false);
+        painter.perform(Action::Undo);
+        painter.drag([200.0, 80.0], false);
+        painter.release([200.0, 80.0]);
+        assert_eq!(painter.painted(), 0);
+        assert_eq!(painter.bench.workspace.document.scene().objects.len(), 1, "the map stays");
     }
 
     #[test]
