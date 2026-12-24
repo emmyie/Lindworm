@@ -875,6 +875,7 @@ mod tests {
     use crate::project::Builder;
     use crate::safety::Unsaved;
     use crate::trial::Bench;
+    use crate::used::{Place, Used};
     use crate::view::Dialog;
     use crate::workspace::{Conflict, Keep};
 
@@ -943,7 +944,7 @@ mod tests {
         /// Also a `portal`, and `levels/cave` with a weight and a copy of the portal.
         /// A door in the main scene leads to the portal, and the code adds and
         /// opens both.
-        fn with_scenes(name: &str) -> Bench {
+        pub(crate) fn with_scenes(name: &str) -> Bench {
             let mut bench = boxed(name);
             let workspace = &mut bench.workspace;
             let mut known = lindworm_link::describe::<crate::stage::World>();
@@ -1006,6 +1007,34 @@ mod tests {
             let leads_to = door.and_then(|door| door.field("leads_to"));
             (copy.from.clone().unwrap(), leads_to.unwrap().to_owned())
         }
+    }
+
+    #[test]
+    fn everything_that_uses_a_file_is_found() {
+        let bench = Bench::with_scenes("users");
+        let users = |used: Used| {
+            let places = bench.workspace.places_that_use(used).into_iter();
+            let shown = places.map(|place| match place {
+                Place::Object(scene, id) => {
+                    let scene_of_it = bench.workspace.document.get(&scene).unwrap();
+                    format!("{scene}: {}", scene_of_it.get(id).unwrap().name)
+                }
+                Place::Code(file, line, _) => {
+                    let code = bench.workspace.code_text(&file);
+                    format!("{file}: {}", code.lines().nth(line as usize - 1).unwrap().trim())
+                }
+            });
+            shown.collect::<Vec<_>>()
+        };
+        let portal =
+            ["main: Exit", "levels/cave: Way out", "sway.rs: world.add_scene(\"portal\", AT);"];
+        assert_eq!(users(Used::Scene("portal")), portal);
+        assert_eq!(
+            users(Used::Scene("levels/cave")),
+            ["sway.rs: world.open_level(\"levels/cave\");"]
+        );
+        assert_eq!(users(Used::Code("weight.rs")).len(), 2, "one in each of two scenes");
+        assert!(users(Used::Asset(Asset::Sound, "portal")).is_empty());
     }
 
     #[test]

@@ -16,7 +16,7 @@ Only one editor at a time can have a project open, so that two never write over 
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
 
-**Ctrl P** finds everything: actions, scenes, the objects in all of them, components and files.
+**Ctrl P** finds everything: actions, scenes, the objects in all of them, components and files. For a component, it lists every scene that has it, and selects all objects with it there.
 
 ## Objects
 
@@ -73,6 +73,8 @@ A scene is a file with objects, and every scene can have copies of others in it:
 ## Files
 
 The folders of animations, pictures and sounds start closed, so that the scenes stay in sight. Click a folder to open or close it.
+
+**Where is it used**, in the menu of a right click, lists the objects of all scenes that use a picture, a sound, a scene or the components of a code file, and the places in your code that name it. Look there before you delete something.
 
 **+** above the list makes a scene, a component, a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
 

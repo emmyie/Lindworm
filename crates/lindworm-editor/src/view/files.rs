@@ -5,7 +5,7 @@ use lindworm_world::MAIN;
 
 use super::dialogs::{Dialog, NewFile, NewKind};
 use super::tree::went_far;
-use super::{HEADER, focus_on_click, show_file};
+use super::{HEADER, Search, focus_on_click, show_file};
 use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::filing::{has_fixed_name, is_needed, is_of_editor};
@@ -13,6 +13,7 @@ use crate::project::files::{is_inside, name, parent};
 use crate::project::{ACTIONS, ANIMATIONS, FileEntry, SCENES};
 use crate::scenes::scene_name;
 use crate::stage::snap;
+use crate::used::Used;
 use crate::workspace::{Focus, Screen, Workspace};
 
 const INDENT: f32 = 16.0;
@@ -57,6 +58,8 @@ enum Choice {
     Play,
     New(NewKind),
     Do(Action),
+    /// Lists everything that uses the file.
+    ShowUsers,
     ShowElsewhere,
 }
 
@@ -484,6 +487,9 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
             let copy = of_action(Action::Duplicate, !is_free, false);
             choices.push((Choice::Do(Action::Duplicate), copy));
         }
+        if used_as(found).is_some() {
+            choices.push((Choice::ShowUsers, entry(Icon::Search, "Where is it used")));
+        }
         choices.push((Choice::ShowElsewhere, entry(Icon::Folder, "Show in file manager")));
         let delete = of_action(Action::Delete, !is_free, true);
         choices.push((Choice::Do(Action::Delete), delete));
@@ -516,13 +522,33 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
             workspace.view.dialogs.open(Dialog::NewFile(NewFile::new(kind, folder)));
         }
         (Choice::Do(action), _) => _ = actions::perform(workspace, ui, action),
+        (Choice::ShowUsers, Some(entry)) => show_users(workspace, entry),
         (Choice::ShowElsewhere, _) => {
             let path = found.map_or(String::new(), |entry| parent(&entry.path).to_owned());
             let folder = workspace.folder.path(&path);
             actions::open_elsewhere(workspace, &folder);
         }
-        (Choice::Open | Choice::Show | Choice::Play, None) => {}
+        (Choice::Open | Choice::Show | Choice::Play | Choice::ShowUsers, None) => {}
     }
+}
+
+fn used_as(entry: &FileEntry) -> Option<Used<'_>> {
+    if entry.is_folder {
+        return None;
+    }
+    let asset = asset_of(entry).map(|(asset, name)| Used::Asset(asset, name));
+    let scene = || scene_name(&entry.path).map(Used::Scene);
+    asset.or_else(scene).or_else(|| code_name(&entry.path).map(Used::Code))
+}
+
+fn show_users(workspace: &mut Workspace, entry: &FileEntry) {
+    let Some(used) = used_as(entry) else { return };
+    let places = workspace.places_that_use(used);
+    let name = name(&entry.path);
+    if places.is_empty() {
+        return workspace.say(format!("No scene uses {name}, and no code has its name."));
+    }
+    workspace.view.dialogs.open(Dialog::Search(Search::users_of(name, places)));
 }
 
 /// Shows a file in the list, also if it is in a closed folder.

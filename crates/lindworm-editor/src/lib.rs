@@ -36,6 +36,7 @@ mod tests;
 #[cfg(test)]
 mod trial;
 mod upgrade;
+mod used;
 mod view;
 mod workspace;
 
