@@ -174,6 +174,24 @@ fn tiles_hold_things_like_colliders_do() {
     }
 }
 
+/// The contacts with one tile do not stand for those with another one, though the same
+/// sides meet there.
+#[test]
+fn a_bridge_lies_still_on_two_pillars() {
+    for form in [Form::Box, Form::Capsule, Form::Hexagon, Form::Ramp, Form::Triangle] {
+        let (mut world, _) = world(&["#   #"]);
+        let id = loose(&mut world, vec2!(2.5, 1.45), form, vec2!(9, 0.8));
+        run(&mut world, 60);
+        for tick in 0..240 {
+            step(&mut world);
+            let Place { position, angle, .. } = world.place[id];
+            let tilt = angle.direction().y.abs();
+            assert!(tilt < fx!(0.001), "{form:?} is turned by {angle:?} in tick {tick}");
+            assert_close(position.y, fx!(1.4), fx!(0.002));
+        }
+    }
+}
+
 #[test]
 fn a_landing_is_one_touch_and_a_corner_two() {
     let (mut world, map) = world(&["#   ", "#   ", "####"]);

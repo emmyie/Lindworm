@@ -39,6 +39,10 @@ const SLOWEST_BOUNCE: Fine = Fine::ratio(1, 2);
 
 const FASTEST: Fine = Fine::ratio(2000, 1);
 
+/// Contacts of the same sides and corners are one if they are this close. Those of a map
+/// can also be far apart, because all of its tiles have the same sides.
+const SAME_PLACE: Fine = Fine::ratio(1, 500);
+
 /// How strongly pushes correct something that is out of place.
 struct Softness {
     /// The part of a distance that is made up for in a second.
@@ -307,7 +311,8 @@ impl Solver {
         let mut contacts = Vec::new();
         let mut meetings = Vec::new();
         let mut last = None;
-        let mut keys = Vec::new();
+        // Where the first of the contacts of these two objects is.
+        let mut first = 0;
         for (index, pair) in (0..).zip(pairs.iter_mut()) {
             if !pair.can_move && !is_first_step {
                 continue;
@@ -339,17 +344,14 @@ impl Solver {
             let ends = [&parts[a], &parts[b]];
             let objects = Some(ends.map(|part| part.object));
             if last != objects {
-                (last, keys) = (objects, Vec::new());
+                (last, first) = (objects, contacts.len());
             }
             for meeting in &meetings {
-                if pair.is_convex {
-                    // Two parts of a form can have the same corner.
-                    if keys.contains(&meeting.key) {
-                        continue;
-                    }
-                    keys.push(meeting.key);
+                let contact = Contact::new(index, ends, meeting, movers, grips);
+                // Two tiles or two parts of a form can have the same corner.
+                if !contacts.iter().skip(first).any(|other| contact.is_same(other)) {
+                    contacts.push(contact);
                 }
-                contacts.push(Contact::new(index, ends, meeting, movers, grips));
             }
         }
         contacts
@@ -391,6 +393,11 @@ impl Contact {
             push: before.map_or(Fine::ZERO, |grip| grip.push),
             rub: before.map_or(Fine::ZERO, |grip| grip.rub),
         }
+    }
+
+    /// Whether it was found twice, for the same two objects.
+    fn is_same(&self, other: &Contact) -> bool {
+        self.key == other.key && (self.arms[0] - other.arms[0]).length() < SAME_PLACE
     }
 
     /// How fast the two move apart here.
