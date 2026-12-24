@@ -239,8 +239,7 @@ fn random_input_never_breaks_the_rules() {
 fn everything_can_be_heard() {
     let runs = RUNS.map(|(_, player, _)| play(SEED, player).heard);
     let heard: BTreeSet<String> = runs.into_iter().flatten().collect();
-    let folder = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/sounds")).unwrap();
-    let files = folder.map(|file| file.unwrap().file_name().into_string().unwrap());
+    let files = lindworm::sounds!().iter().map(|(name, _)| (*name).to_owned());
     assert_eq!(heard, files.collect());
 }
 
