@@ -217,8 +217,12 @@ pub fn show(
     } else {
         None
     };
-    if !controls.dropped_files.is_empty() && workspace.view.dialogs.are_closed() {
-        workspace.add_pictures(&controls.dropped_files);
+    if !controls.dropped_files.is_empty() {
+        if workspace.view.dialogs.are_closed() {
+            workspace.add_pictures(&controls.dropped_files);
+        } else {
+            workspace.complain("Close the dialog, then drop the files again.".to_owned());
+        }
     }
     draw_and_perform(workspace, ui, around, window, action)
 }
@@ -410,7 +414,7 @@ mod tests {
 
     #[test]
     fn an_action_waits_for_what_is_still_being_typed() {
-        let root = env::temp_dir().join(format!("lindworm-typing-{}", process::id()));
+        let root = env::temp_dir().join(format!("lindworm-typing-action-{}", process::id()));
         Folder::create(&root, "Typing").unwrap();
         let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
         let mut ui = Ui::new(Theme::default());

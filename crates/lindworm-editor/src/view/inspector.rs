@@ -691,7 +691,11 @@ fn show_field(
         }
         FieldKind::Color => {
             let color = read_color(text);
-            ui.color_field(id, row, color).map(|new| Edit::Color(write_color(new, color)))
+            ui.color_field(id, row, color).map(|new| match new {
+                Ok(new) => Edit::Color(write_color(new, color)),
+                // Such as a color with opacity. What does not fit is said.
+                Err(typed) => Edit::Text(typed),
+            })
         }
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
         FieldKind::Picture => {

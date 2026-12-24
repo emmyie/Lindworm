@@ -140,6 +140,16 @@ pub fn dialog<T>(
     })
 }
 
+/// The height of a dialog that shows these paragraphs above its buttons.
+fn height_for<'a>(ui: &mut Ui, texts: impl IntoIterator<Item = &'a String>) -> f32 {
+    // The paddings and the title of `dialog`, and the row of its buttons.
+    let mut height = 24.0 + 8.0 + 32.0 + 30.0 + 16.0;
+    for text in texts {
+        height += ui.wrap(text, Style::Body, WIDTH - 56.0).len() as f32 * LINE;
+    }
+    height
+}
+
 /// Buttons at the bottom right, the last one being the main one. Returns the
 /// place of the clicked one.
 pub fn buttons(ui: &mut Ui, area: Rect, names: &[&str]) -> Option<usize> {
@@ -207,16 +217,13 @@ fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) -> O
         "The editor stopped{since}, before this was saved: {}. There is a copy of it.",
         names.join(", ")
     );
-    let end = "Bringing it back does not change your files until you save.";
-    let mut height = 24.0 + 8.0 + 32.0 + 30.0 + 16.0;
-    for text in [&text, end] {
-        height += ui.wrap(text, Style::Body, WIDTH - 56.0).len() as f32 * LINE;
-    }
+    let end = "Bringing it back does not change your files until you save.".to_owned();
+    let height = height_for(ui, [&text, &end]);
     let answer = dialog(ui, "Bring back your work?", [WIDTH, height], |ui, mut area| {
         ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
         area.cut_top(8.0);
-        ui.paragraph(&mut area, end, Style::Body, ui.theme.muted);
-        buttons(ui, area, &["Throw it away", "Bring it back"])
+        ui.paragraph(&mut area, &end, Style::Body, ui.theme.muted);
+        buttons(ui, area, &["Throw away", "Bring it back"])
     });
     match answer {
         None => return Some(Dialog::Rescue(rescue)),
@@ -243,6 +250,7 @@ fn ask_about_conflict(
         Conflict::Scene => "The scene",
         Conflict::Code(name) => name,
     };
+    // No Enter here: either answer gives up one of the two versions.
     let text = "Another program wrote to this file while it had unsaved changes here. If you take \
                 the other version, Undo brings yours back.";
     let heading = format!("{name} was changed elsewhere");
@@ -289,8 +297,8 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
             Err(problem) => Some(problem.clone()),
         };
         let about = match (kind, &names) {
-            (NewKind::Folder, _) => "Folders keep things in order. The code does not \
-                notice when a file moves to another one."
+            (NewKind::Folder, _) => "The code does not notice when a file moves to \
+                another folder."
                 .to_owned(),
             (NewKind::Scene, _) => "A level, or something that is placed more than once or \
                 added by the rules, such as a gate or a bullet."
@@ -381,21 +389,7 @@ fn ask_about_deleting(
     for (file, lines) in uses {
         effects.push(format!("leaves {} in {file} for you to change", count(*lines, "line")));
     }
-    let intro = match (components.as_slice(), files) {
-        ([], None) if effects.is_empty() => String::new(),
-        ([], None) => "Deleting it:".to_owned(),
-        ([], Some(files)) => format!("There are {} inside.", count(*files, "file")),
-        ([one], None) => {
-            format!("This is the code of the component {}. Deleting it:", title(one))
-        }
-        (many, files) => {
-            let names: Vec<String> = many.iter().map(|name| title(name)).collect();
-            let inside = files.map_or(String::new(), |files| {
-                format!("There are {} inside. ", count(files, "file"))
-            });
-            format!("{inside}It has the code of {}. Deleting it:", names.join(", "))
-        }
-    };
+    let intro = before_effects(components, *files, !effects.is_empty());
     let what = if files.is_some() { "The folder" } else { "The file" };
     let undo = keys(Action::Undo);
     let end = if *is_of_scenes {
@@ -405,10 +399,7 @@ fn ask_about_deleting(
     } else {
         format!("{what} goes to your trash. It is too large to come back with {undo}.")
     };
-    let mut height = 24.0 + 8.0 + 32.0 + 30.0 + 16.0;
-    for text in effects.iter().chain([&intro, &end]) {
-        height += ui.wrap(text, Style::Body, WIDTH - 56.0).len() as f32 * LINE;
-    }
+    let height = height_for(ui, effects.iter().chain([&intro, &end]));
     let heading = format!("Delete {}?", name(path));
     let answer = dialog(ui, &heading, [WIDTH, height], |ui, mut area| {
         if !intro.is_empty() {
@@ -438,6 +429,24 @@ fn ask_about_deleting(
         workspace.say_with_undo(format!("{} deleted", name(path)));
     }
     None
+}
+
+/// What is said before the list of what deleting does.
+fn before_effects(components: &[String], files: Option<usize>, has_effects: bool) -> String {
+    let inside = match files {
+        Some(1) => "There is 1 file inside.".to_owned(),
+        Some(files) => format!("There are {files} files inside."),
+        None => String::new(),
+    };
+    let names: Vec<String> = components.iter().map(|name| title(name)).collect();
+    let code = match (names.as_slice(), files) {
+        ([], _) => String::new(),
+        ([one], None) => format!("This is the code of the component {one}."),
+        (many, _) => format!("It has the code of {}.", many.join(", ")),
+    };
+    let deleting = if has_effects { "Deleting it:" } else { "" };
+    let parts = [inside.as_str(), &code, deleting];
+    parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 fn ask_about_closing(workspace: &mut Workspace, ui: &mut Ui, file: String) -> Option<Dialog> {
@@ -478,7 +487,8 @@ fn ask_about_unsaved(workspace: &mut Workspace, ui: &mut Ui) -> Option<bool> {
         area.cut_left(6.0);
         let text = format!("{} has changes that are not saved.", workspace.folder.name());
         ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
-        buttons(ui, area, &["Cancel", "Discard them", "Save"])
+        let clicked = buttons(ui, area, &["Cancel", "Throw away", "Save"]);
+        clicked.or(ui.input.key(Key::Enter).then_some(2))
     });
     match clicked {
         Some(1) => {
@@ -498,6 +508,15 @@ fn ask_about_unsaved(workspace: &mut Workspace, ui: &mut Ui) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_delete_dialog_speaks_of_one_file_and_introduces_its_list() {
+        assert_eq!(before_effects(&[], Some(1), false), "There is 1 file inside.");
+        assert_eq!(before_effects(&[], Some(3), true), "There are 3 files inside. Deleting it:");
+        let one = before_effects(&["fire_fly".to_owned()], None, true);
+        assert_eq!(one, "This is the code of the component Fire fly. Deleting it:");
+        assert_eq!(before_effects(&[], None, false), "");
+    }
 
     #[test]
     fn what_opens_later_does_not_replace_the_rescue() {

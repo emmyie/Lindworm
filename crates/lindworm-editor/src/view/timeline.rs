@@ -3,7 +3,7 @@ use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
 use lindworm_world::TICKS_PER_SECOND;
 
 use super::bottom::show_empty;
-use crate::actions::{self, Action};
+use crate::actions::{self, Action, keys};
 use crate::names::title;
 use crate::run::Phase;
 use crate::stage::decimal;
@@ -38,11 +38,14 @@ impl Axis {
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, mut area: Rect) {
     show_controls(workspace, ui, header);
     if workspace.run.moment().is_none() {
-        let text = "Press F5 to play. Afterwards you can go back to every moment of the run, \
-                    and change the code or the scene while you look at it.";
+        let play = keys(Action::PlayOrStop);
+        let text = format!(
+            "Press {play} to play. Afterwards you can go back to every moment of the run, and \
+             change the code or the scene while you look at it."
+        );
         let mut lines = area.inset(16.0, 10.0);
         lines.width = lines.width.min(620.0);
-        ui.paragraph(&mut lines, text, Style::Body, ui.theme.faint);
+        ui.paragraph(&mut lines, &text, Style::Body, ui.theme.faint);
         return;
     }
     let (tick, end) = workspace.run.ticks();
@@ -97,9 +100,10 @@ fn show_controls(workspace: &mut Workspace, ui: &mut Ui, header: Rect) {
     row.cut_right(8.0);
     let text = "Play on from here";
     let width = ui.button_width(Some(Icon::Play), text);
-    if workspace.run.phase() == Phase::Frozen && tick < end && row.width > width {
+    let is_frozen = workspace.run.phase() == Phase::Frozen && !workspace.run.is_watching();
+    if is_frozen && tick < end && row.width > width {
         let button = row.cut_right(width).middle(width, 25.0);
-        ui.tip(button, "What came after this moment is forgotten");
+        ui.tip(button, "Starts a new run from here. The old one stays under Runs.");
         if ui.button(button, Button::Raised, Some(Icon::Play), text) {
             actions::perform(workspace, ui, Action::FreezeOrPlayOn);
         }

@@ -40,8 +40,8 @@ pub struct Builder {
     /// The copies of the game that are not deleted yet.
     copies: Vec<PathBuf>,
     pub problems: Vec<Problem>,
-    /// How long the last build took, and whether it worked.
-    pub last: Option<(Duration, bool)>,
+    /// How long the last build took.
+    pub last: Option<Duration>,
 }
 
 /// What came out of a build.
@@ -122,7 +122,7 @@ impl Builder {
                 Finished { problems: vec![plain("The build stopped unexpectedly.")], program: None }
             }
         };
-        self.last = Some((start.elapsed(), finished.program.is_some()));
+        self.last = Some(start.elapsed());
         self.running = None;
         self.problems = finished.problems;
         if std::mem::take(&mut self.again) {

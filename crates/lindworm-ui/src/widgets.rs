@@ -492,8 +492,15 @@ impl Ui {
         self.clicks(track)
     }
 
-    /// A color that can be typed or picked. Returns the new one.
-    pub fn color_field(&mut self, id: Id, rect: Rect, color: Color) -> Option<Color> {
+    /// A color that can be typed or picked. Returns the new one. Typed text that
+    /// is not six digits comes back as it is, without a `#`, so that it can be
+    /// refused with a message, or read in another way.
+    pub fn color_field(
+        &mut self,
+        id: Id,
+        rect: Rect,
+        color: Color,
+    ) -> Option<Result<Color, String>> {
         let text = format!("{:06x}", color.to_hex());
         let mut field = rect;
         let swatch = field.cut_left(rect.height);
@@ -512,11 +519,11 @@ impl Ui {
             ui.color_picker(menu, area.inset(10.0, 10.0), color)
         });
         let digits = typed.as_deref().map(|text| text.trim().trim_start_matches('#'));
-        let typed = digits
-            .filter(|digits| digits.len() == 6)
-            .and_then(|digits| u32::from_str_radix(digits, 16).ok())
-            .map(Color::hex);
-        picked.flatten().or(typed)
+        let typed = digits.map(|digits| {
+            let number = u32::from_str_radix(digits, 16).ok().filter(|_| digits.len() == 6);
+            number.map(Color::hex).ok_or_else(|| digits.to_owned())
+        });
+        picked.flatten().map(Ok).or(typed)
     }
 
     fn color_picker(&mut self, id: Id, mut area: Rect, color: Color) -> Option<Color> {
@@ -1055,6 +1062,21 @@ mod tests {
         bench.frame(on_bar(43.0, false), &mut draw);
         assert_eq!(bench.0.scrolled(id), 450.0, "half way down");
         assert_eq!(chosen, 0);
+    }
+
+    #[test]
+    fn a_typed_color_that_does_not_fit_is_not_dropped() {
+        let mut bench = Bench::new();
+        let draw = |bench: &mut Bench, input| {
+            let white = Color::hex(0xffffff);
+            bench.frame(input, |ui| ui.color_field(Id::new("c"), FIELD, white))
+        };
+        for (typed, expected) in [("#102030", Ok(Color::hex(0x102030))), ("red", Err("red"))] {
+            draw(&mut bench, click(Rect::new(50.0, 0.0, 10.0, 20.0)));
+            draw(&mut bench, typing(typed));
+            let answer = draw(&mut bench, press(Key::Enter));
+            assert_eq!(answer, Some(expected.map_err(str::to_owned)));
+        }
     }
 
     #[test]

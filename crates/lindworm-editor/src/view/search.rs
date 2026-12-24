@@ -3,7 +3,7 @@ use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Ui};
 use super::component_icon;
 use super::tree::object_icon;
 use crate::actions::{self, ACTIONS, Action, Request};
-use crate::names::{fits, title};
+use crate::names::title;
 use crate::workspace::{Screen, Workspace};
 
 /// Something that can be found, and what choosing it does.
@@ -170,7 +170,6 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
         // The words around the name would fit too often.
         let rank_of = |shown: &str| {
             let by_name = rank(&name, text).filter(|rank| *rank < LETTERS_ONLY);
-            let by_name = by_name.or(fits(&info.name, text).then_some(0));
             by_name.or(rank(shown, text).filter(|rank| *rank == 0))
         };
         if workspace.selection.iter().any(lacks) {
@@ -192,20 +191,23 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
 /// The rank if the letters are there, but not next to each other.
 const LETTERS_ONLY: u32 = 3;
 
-/// How well a name fits what was typed. The letters only have to be in the
-/// right order, so "zts" finds "Zoom to selection".
+/// How well a name fits what was typed. "Fire fly", "firefly" and `fire_fly`
+/// are all the same. Otherwise, the letters only have to be in the right order,
+/// so "zts" finds "Zoom to selection".
 fn rank(name: &str, typed: &str) -> Option<u32> {
     let name = name.to_lowercase();
     let typed = typed.trim().to_lowercase();
     if let Some(place) = name.find(&typed) {
-        let starts_word = place == 0 || !name[..place].ends_with(char::is_alphanumeric);
-        return Some(if place == 0 {
-            0
-        } else if starts_word {
-            1
-        } else {
-            2
+        return Some(match name[..place].chars().next_back() {
+            None => 0,
+            Some(before) if !before.is_alphanumeric() => 1,
+            Some(_) => 2,
         });
+    }
+    let joined = |text: &str| text.replace([' ', '_', '-'], "");
+    let letters = joined(&typed);
+    if let Some(place) = joined(&name).find(&letters).filter(|_| !letters.is_empty()) {
+        return Some(if place == 0 { 0 } else { 2 });
     }
     let mut letters = name.chars();
     let is_found = |wanted: char| letters.any(|letter| letter == wanted);
@@ -218,9 +220,15 @@ mod tests {
 
     #[test]
     fn the_start_of_a_name_fits_best() {
-        let ranks = ["Zoom", "Fast zoom", "Azoom", "Z o o m"].map(|name| rank(name, "zoom "));
+        let ranks = ["Zoom", "Fast zoom", "Azoom", "Zero or omen"].map(|name| rank(name, "zoom "));
         assert_eq!(ranks, [Some(0), Some(1), Some(2), Some(3)]);
         assert_eq!(rank("Zoom to selection", "zts"), Some(3));
         assert_eq!(rank("Save", "sx"), None);
+        assert_eq!(rank("Save", "_"), None);
+        for (name, typed) in [("Fire fly", "fire_fly"), ("Add Fire fly to Box", "add firefly")] {
+            assert_eq!(rank(name, typed), Some(0), "{typed}");
+        }
+        // A match inside a word is worse than one at the start of a word.
+        assert!(rank("Fire fly", "fly") < rank("Fire fly", "refl"));
     }
 }

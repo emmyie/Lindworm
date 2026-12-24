@@ -354,7 +354,7 @@ impl Workspace {
             }
         }
         let runs = Runs::of(&self.folder).summaries(&self.runs);
-        let newest = runs.first().filter(|run| run.player == Player::Ai);
+        let newest = runs.first().filter(|run| run.player == Player::Ai && run.is_readable);
         if let Some(run) = newest.filter(|run| !self.runs.contains(run)) {
             let what = if run.note.is_empty() { &run.listed.name } else { &run.note };
             self.say(format!("The AI played: {what}"));

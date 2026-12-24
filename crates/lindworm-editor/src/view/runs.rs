@@ -42,6 +42,7 @@ fn show_run(ui: &mut Ui, row: Rect, run: &Summary) -> bool {
     let mut inside = row.inset(8.0, 0.0);
     let (icon, color) = match &run.crash {
         Some(_) => (Icon::Error, ui.theme.bad),
+        None if !run.is_readable => (Icon::Warning, ui.theme.warning),
         None => (Icon::Play, ui.theme.muted),
     };
     ui.icon(inside.cut_left(16.0), icon, 14.0, color);
@@ -52,7 +53,8 @@ fn show_run(ui: &mut Ui, row: Rect, run: &Summary) -> bool {
     };
     ui.text(inside.cut_left(PLAYER), player, Style::Strong, ui.theme.text);
     let seconds = run.ticks as f32 / TICKS_PER_SECOND as f32;
-    ui.text(inside.cut_left(LENGTH), &format!("{seconds:.1} s"), Style::Body, ui.theme.muted);
+    let length = if run.is_readable { format!("{seconds:.1} s") } else { String::new() };
+    ui.text(inside.cut_left(LENGTH), &length, Style::Body, ui.theme.muted);
     ui.text(inside.cut_left(TIME), &time_since(run.listed.saved), Style::Body, ui.theme.muted);
     let mut about = run.note.clone();
     if let Some((tick, message)) = &run.crash {
@@ -61,6 +63,9 @@ fn show_run(ui: &mut Ui, row: Rect, run: &Summary) -> bool {
         about = format!("{about}{gap}Crash in tick {tick}: {message}");
     }
     ui.text(inside, &about, Style::Body, ui.theme.text);
-    ui.tip(row, "Show it again. Freeze it to look at any moment.");
+    // The row may be too narrow for all of it.
+    let tip =
+        if about.is_empty() { "Show it again. Freeze it to look at any moment." } else { &about };
+    ui.tip(row, tip);
     ui.clicks(row)
 }

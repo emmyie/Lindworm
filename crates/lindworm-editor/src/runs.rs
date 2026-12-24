@@ -120,6 +120,8 @@ pub struct Summary {
     pub ticks: u32,
     /// The tick and what happened.
     pub crash: Option<(u32, String)>,
+    /// If not, the note says why.
+    pub is_readable: bool,
 }
 
 /// A run in the list.
@@ -169,11 +171,18 @@ impl Runs {
                 Ok(run) => {
                     let ticks = run.ticks();
                     let crash = run.crash.map(|crash| (crash.tick, crash.message));
-                    Summary { listed, player: run.player, note: run.note, ticks, crash }
+                    Summary {
+                        listed,
+                        player: run.player,
+                        note: run.note,
+                        ticks,
+                        crash,
+                        is_readable: true,
+                    }
                 }
                 Err(note) => {
                     let player = Player::of(&listed.name);
-                    Summary { listed, player, note, ticks: 0, crash: None }
+                    Summary { listed, player, note, ticks: 0, crash: None, is_readable: false }
                 }
             }
         };

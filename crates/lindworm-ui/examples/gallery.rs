@@ -95,7 +95,9 @@ impl Program for Gallery {
         if ui.switch(Id::new("switch"), row(), self.is_on) {
             self.is_on = !self.is_on;
         }
-        self.color = ui.color_field(Id::new("color"), row(), self.color).unwrap_or(self.color);
+        if let Some(Ok(color)) = ui.color_field(Id::new("color"), row(), self.color) {
+            self.color = color;
+        }
         let mut buttons = row();
         ui.button(buttons.cut_left(90.0), Button::Raised, Some(Icon::Plus), "Add");
         buttons.cut_left(6.0);

@@ -124,7 +124,10 @@ fn show_not_running(workspace: &Workspace, ui: &mut Ui, area: Rect) {
     let (title, text) = if let Some(failure) = workspace.run.failure() {
         ("There is no game to play", failure.to_owned())
     } else if workspace.builder.building_for().is_some() && !workspace.run.is_ready() {
-        let text = "The first build also builds the engine. Later ones only take a moment.";
+        let text = match workspace.builder.last {
+            None => "The first build also builds the engine. Later ones only take a moment.",
+            Some(_) => "It can be played as soon as it is built.",
+        };
         ("The game is being built", text.to_owned())
     } else if !workspace.run.is_ready() {
         ("The game does not build", "The problems are listed below.".to_owned())
