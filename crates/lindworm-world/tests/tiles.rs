@@ -436,7 +436,6 @@ fn a_map_is_never_mirrored() {
     }
 }
 
-/// The hash is the same number on every platform, as this also runs in WebAssembly.
 /// The way the manual shows: from the middle of what hit it, a little against `away`.
 #[test]
 fn a_touch_tells_which_tile_it_was() {
@@ -459,6 +458,7 @@ fn a_touch_tells_which_tile_it_was() {
     }
 }
 
+/// The hash is the same number on every platform, as this also runs in WebAssembly.
 #[test]
 fn runs_with_a_map_repeat_exactly() {
     let text = "lindworm-scene 1
