@@ -51,7 +51,8 @@ pub fn top_at_mark(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Optio
 
 /// What dragging at a point moves. A selected object goes first, so that it can be
 /// moved even below others. A selected background does not go before what lies on
-/// it.
+/// it, and a selected camera, which is taken from anywhere inside of its frame, not
+/// before anything small.
 pub fn grabbed_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
     let hits = hits(workspace, &marks(workspace), &frames_at(workspace, at), at);
     let is_selected = |id: &u32| workspace.selection.contains(id);
@@ -60,21 +61,22 @@ pub fn grabbed_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
     if let Some(hit) = pointed {
         return Some(hit.object);
     }
-    // A camera and an object with nothing to show are taken by their frame or mark
-    // only.
+    // An object with nothing to show is taken by its mark only.
     let covers = |id: &u32| {
-        !matches!(workspace.stage.sized(*id), Sized::Camera | Sized::Nothing)
+        workspace.stage.sized(*id) != Sized::Nothing
             && is_in_reach(workspace, *id)
             && large_enough(workspace, workspace.stage.bounds(*id)).contains(at, 0.0)
     };
     let Some(selected) = workspace.selection.iter().copied().find(covers) else {
         return hits.first().map(|hit| hit.object);
     };
+    let is_camera = workspace.stage.sized(selected) == Sized::Camera;
     let half = workspace.stage.bounds(selected).half;
     let top = hits.first().filter(|hit| {
-        is_background(workspace, half)
-            && !hit.is_background
-            && !workspace.document.is_inside(hit.object, selected)
+        let lies_on_it = || {
+            is_background(workspace, half) && !workspace.document.is_inside(hit.object, selected)
+        };
+        !hit.is_background && (is_camera || lies_on_it())
     });
     Some(top.map_or(selected, |hit| hit.object))
 }
@@ -274,6 +276,24 @@ mod tests {
         // Also while the floor below is selected, so that a drag moves the camera.
         workspace.select(Some(floor));
         assert_eq!(grabbed_at(workspace, [3.0, 10.0]), Some(camera));
+    }
+
+    #[test]
+    fn a_selected_camera_is_dragged_from_inside_of_its_frame() {
+        let mut bench = Bench::empty("inside", "Inside");
+        let workspace = &mut bench.workspace;
+        let floor = add_box(workspace, None, [0.0; 2], "60 40");
+        let height = vec![part("camera", &[("height", "20")])];
+        let camera = workspace.add_object("Camera", None, [0.0; 2], height);
+        let player = add_box(workspace, None, [0.0; 2], "1 1");
+        update(workspace);
+        workspace.select(Some(camera));
+
+        let at = [3.0, 5.0];
+        assert_eq!(grabbed_at(workspace, at), Some(camera), "a drag moves the camera");
+        assert_eq!(object_at(workspace, at), Some(floor), "a click takes what is behind");
+        assert_eq!(grabbed_at(workspace, [0.0; 2]), Some(player), "but not on a small thing");
+        assert_eq!(grabbed_at(workspace, [3.0, 11.0]), Some(floor), "nor outside of the frame");
     }
 
     #[test]
