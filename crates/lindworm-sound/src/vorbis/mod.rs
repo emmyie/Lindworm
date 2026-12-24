@@ -13,7 +13,7 @@ mod transform;
 use std::f32::consts::FRAC_PI_2;
 
 use bits::{Bits, width};
-use book::Book;
+use book::{Book, Room};
 use floor::Floor;
 use residue::Residue;
 use transform::Transform;
@@ -98,7 +98,8 @@ impl Vorbis {
         let sizes = powers.map(|power| 1 << power);
         let setup = setup.strip_prefix(b"\x05vorbis")?;
         let bits = &mut Bits::new(setup);
-        let books = read_list(bits, 8, Book::read)?;
+        let mut room = Room::default();
+        let books = read_list(bits, 8, |bits| Book::read(bits, &mut room))?;
         // Left over from an early version of the format.
         read_list(bits, 6, |bits| bits.number(16))?;
         let floors = read_list(bits, 6, |bits| {
