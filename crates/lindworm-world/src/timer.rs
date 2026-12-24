@@ -3,6 +3,7 @@
 use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
+use core::fmt;
 
 use lindworm_sim::{Fx, StateHash, StateHasher, Table};
 
@@ -25,7 +26,7 @@ use crate::{Animation, Component, FieldValue, Kind, Objects, TICKS_PER_SECOND};
 ///
 /// In the editor, it is a number of seconds. It never gets out of step, because it
 /// counts whole ticks.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Timer {
     /// How many are left.
     ticks: u32,
@@ -77,6 +78,23 @@ impl Timer {
     pub fn left(&self) -> Fx {
         Fx::ratio(self.ticks as i32, TICKS_PER_SECOND as i32)
     }
+
+    /// The same in hundredths, which are enough to tell two ticks apart.
+    fn hundredths(&self) -> u32 {
+        (self.ticks * 100 + TICKS_PER_SECOND / 2) / TICKS_PER_SECOND
+    }
+}
+
+/// The seconds that are left. The editor shows this for a hidden field, where the
+/// number of ticks would mean little.
+impl fmt::Debug for Timer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.is_running() {
+            return f.write_str("not running");
+        }
+        let hundredths = self.hundredths();
+        write!(f, "{}.{:02} s", hundredths / 100, hundredths % 100)
+    }
 }
 
 impl StateHash for Timer {
@@ -89,8 +107,7 @@ impl FieldValue for Timer {
     const KIND: Kind = Kind::Number;
 
     fn to_text(&self, _: &Objects) -> String {
-        // Hundredths are enough to tell two ticks apart.
-        let hundredths = (self.ticks * 100 + TICKS_PER_SECOND / 2) / TICKS_PER_SECOND;
+        let hundredths = self.hundredths();
         let text = format!("{}.{:02}", hundredths / 100, hundredths % 100);
         text.trim_end_matches('0').trim_end_matches('.').to_owned()
     }
@@ -167,6 +184,13 @@ mod tests {
         assert_eq!(Timer::of(Fx::from_raw(1)).ticks, 1);
         assert_eq!(Timer::of(fx!(2)).ticks, 120);
         assert_eq!(Timer::of(Fx::MAX).left(), Fx::int(32_767));
+    }
+
+    #[test]
+    fn it_is_shown_as_the_seconds_that_are_left() {
+        assert_eq!(format!("{:?}", Timer { ticks: 65 }), "1.08 s");
+        assert_eq!(format!("{:?}", Some(Timer { ticks: 120 })), "Some(2.00 s)");
+        assert_eq!(format!("{:?}", Timer::default()), "not running");
     }
 
     #[test]
