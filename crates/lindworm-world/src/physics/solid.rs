@@ -149,6 +149,14 @@ impl Solid {
         }
     }
 
+    /// How far a point is away from it. Zero inside of it.
+    pub fn distance_to(&self, point: Fine2) -> Fine {
+        let point = Solid { center: point, along: Fine2::RIGHT, half: Fine2::ZERO, is_round: true };
+        let meeting =
+            if self.is_round { point.circle_and_circle(self) } else { point.circle_and_box(self) };
+        meeting.gap.max(Fine::ZERO)
+    }
+
     fn circle_and_circle(&self, other: &Solid) -> Meeting {
         let offset = self.center - other.center;
         let distance = offset.length();

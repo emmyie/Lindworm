@@ -61,6 +61,24 @@ A seesaw is a long box with Body, Collider and Hinge, and nothing in **To**. Put
 | `touch.away` | The direction away from the other one, with length 1. It points up if this object stands on the other. |
 | `touch.is_new` | Whether they did not touch in the tick before |
 
+## What is near
+
+`world.near(position, radius)` gives every object with a collider that reaches into a circle, the closest first. It needs no body and no touch, so it also works for things that have not met yet. A blast that hits everything within 3 units:
+
+```rust
+for id in world.near(position, fx!(3)) {
+    if let Some(mob) = world.mob.get_mut(id) {
+        mob.health -= 1;
+    }
+}
+```
+
+The nearest enemy is the first one that is an enemy: `world.near(position, fx!(10)).into_iter().find(|id| world.mob.has(*id))`.
+
+The distance counts from the edge of a collider, whether it is solid or not. An object that asks about its own place finds itself too. [Maps](code.md#maps) are not included, but you can look at their cells.
+
+Each call looks at every collider. Hundreds of calls in a tick are fine in a game with hundreds of colliders, but not in one with thousands.
+
 ## Moving bodies with rules
 
 Change `world.body[id].velocity`, and let the physics do the rest. If you change `world.place[id].position` instead, the object jumps there, and may end up inside of something.

@@ -2,6 +2,7 @@ mod block;
 mod convex;
 mod fine;
 mod list;
+mod near;
 mod solid;
 mod solver;
 
@@ -18,6 +19,7 @@ use block::Block;
 use convex::{Convex, Weight, split};
 use fine::{Fine, Fine2};
 use list::List;
+pub use near::near;
 use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
 
 /// Bodies stop this far from the middle of the world. Up to here, two of their

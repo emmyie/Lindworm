@@ -285,6 +285,18 @@ impl Convex {
         });
     }
 
+    /// How far a point is away from it. Zero inside of it.
+    pub fn distance_to(&self, point: Fine2) -> Fine {
+        let has_inside = self.corners.len() > 2;
+        if has_inside && self.sides().all(|(start, _)| start.gap_to(point) <= Fine::ZERO) {
+            return Fine::ZERO;
+        }
+        let sides = self.sides().filter_map(|(start, _)| start.height_of(point));
+        let corners = self.corners.iter().map(|corner| (point - corner.at).length());
+        let edge = sides.chain(corners).min().unwrap_or(Fine::ZERO);
+        (edge - self.radius).max(Fine::ZERO)
+    }
+
     /// Lower left and upper right corner of a box around it.
     pub fn bounds(&self) -> [Fine2; 2] {
         let mut corners = self.corners.iter().map(|corner| corner.at);

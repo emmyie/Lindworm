@@ -78,7 +78,8 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.objects` | All objects, with their names |
 | `world.keys` | What the [player does](input.md) |
 | `world.mouse()` | Where the mouse points in the world |
-| `world.touches` | What touched what in the last physics |
+| `world.touches` | What [touched what](physics.md#touches) in the last physics |
+| `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
 | `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
 | `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
 | `world.random` | Random numbers |

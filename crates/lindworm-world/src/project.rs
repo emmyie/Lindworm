@@ -2,16 +2,17 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Fx, Game, Table, Tick, Vec2, hash_fields};
+use lindworm_sim::{EntityId, Fx, Game, Table, Tick, Vec2, hash_fields};
 
 use crate::camera::{Filming, move_cameras, view};
 use crate::load::find;
+use crate::physics::near;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
 use crate::{
-    AnyTable, Button, Camera, DebugDrawing, Keys, Log, Mapped, Moving, Objects, Pad, Picture,
-    Place, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text, Tiles,
+    AnyTable, Button, Camera, Collider, DebugDrawing, Keys, Log, Mapped, Moving, Objects, Pad,
+    Picture, Place, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text, Tiles,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -28,6 +29,7 @@ pub struct Blocks<'a> {
     pub sprite: &'a Table<Sprite>,
     pub sheets: &'a [Sheet],
     pub tiles: &'a Table<Tiles>,
+    pub collider: &'a Table<Collider>,
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub sound: &'a Table<Sound>,
@@ -80,6 +82,13 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         let blocks = self.blocks();
         let (center, camera) = view(&blocks);
         center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+    }
+
+    /// Every object with a [`Collider`] that is not further away from a place than `radius`,
+    /// the closest first. It counts from the edge of the collider, solid or not. Maps are
+    /// not included. This looks at all colliders, also at those that a rule just moved.
+    fn near(&self, position: Vec2, radius: Fx) -> Vec<EntityId> {
+        near(&self.blocks(), position, radius)
     }
 
     /// What a [`Bot`] presses: it holds these buttons down, and points the mouse
@@ -684,6 +693,7 @@ macro_rules! __world {
                     sprite: &self.sprite,
                     sheets: self.__beginning.sheets(),
                     tiles: &self.tiles,
+                    collider: &self.collider,
                     text: &self.text,
                     camera: &self.camera,
                     sound: &self.sound,
