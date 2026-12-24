@@ -1,6 +1,6 @@
 use lindworm_sim::{Game, Sim};
 
-use crate::{Crash, Replay, RunError, step_or_crash};
+use crate::{Crash, Recording, step_or_crash};
 
 /// Ticks between stored snapshots. More snapshots make jumps faster but use
 /// more memory.
@@ -8,7 +8,7 @@ const SNAPSHOT_EVERY: u32 = 60;
 
 /// A run that can be looked at on any tick, and continued from there.
 pub struct History<G: Game> {
-    replay: Replay,
+    recording: Recording<G>,
     /// The state at tick 0, then after every [`SNAPSHOT_EVERY`] ticks.
     snapshots: Vec<Sim<G>>,
     end: Sim<G>,
@@ -17,33 +17,14 @@ pub struct History<G: Game> {
 
 impl<G: Game> History<G> {
     /// A new run without any ticks.
-    pub fn new(seed: u64) -> History<G> {
-        let start = Sim::new(seed);
+    pub fn new(seed: u64, start: &G::Start) -> History<G> {
+        let first = Sim::new(seed, start);
         History {
-            replay: Replay::new::<G>(seed),
-            snapshots: vec![start.clone()],
-            end: start,
+            recording: Recording::new(seed, start),
+            snapshots: vec![first.clone()],
+            end: first,
             crash: None,
         }
-    }
-
-    /// Repeats a recording. If a rule panics, the history ends just before it,
-    /// and [`History::crash`] tells what happened.
-    ///
-    /// # Errors
-    ///
-    /// If the recording is for another game.
-    pub fn load(replay: &Replay) -> Result<History<G>, RunError> {
-        if replay.game != G::NAME {
-            return Err(RunError::WrongGame { expected: G::NAME, found: replay.game.clone() });
-        }
-        let mut history = History::new(replay.seed);
-        for inputs in replay.ticks() {
-            if history.push(&inputs).is_err() {
-                break;
-            }
-        }
-        Ok(history)
     }
 
     /// Adds one tick at the end.
@@ -56,7 +37,7 @@ impl<G: Game> History<G> {
         if let Some(crash) = &self.crash {
             return Err(crash.clone());
         }
-        self.replay.push(inputs);
+        self.recording.push(inputs);
         let mut next = self.end.clone();
         if let Err(crash) = step_or_crash(&mut next, inputs) {
             self.crash = Some(crash.clone());
@@ -78,10 +59,32 @@ impl<G: Game> History<G> {
         assert!(tick <= self.last_tick(), "tick {tick} is after the end, {}", self.last_tick());
         let mut sim = self.snapshots[(tick / SNAPSHOT_EVERY) as usize].clone();
         while sim.tick() < tick {
-            let inputs = self.replay.inputs_at(sim.tick()).expect("every past tick has inputs");
-            sim.step(&inputs);
+            let inputs = self.recording.inputs_at(sim.tick()).expect("every past tick has inputs");
+            sim.step(inputs);
         }
         sim
+    }
+
+    /// Calls `visit` with the state after `first` ticks, and after every later one.
+    ///
+    /// # Panics
+    ///
+    /// If `first` is after the end.
+    pub fn walk(&self, first: u32, mut visit: impl FnMut(&Sim<G>)) {
+        let mut sim = self.at(first);
+        visit(&sim);
+        while let Some(inputs) = self.recording.inputs_at(sim.tick()) {
+            if sim.tick() == self.last_tick() {
+                break;
+            }
+            sim.step(inputs);
+            visit(&sim);
+        }
+    }
+
+    /// The state at the end.
+    pub fn end(&self) -> &Sim<G> {
+        &self.end
     }
 
     /// A copy that ends at `tick`, to continue in a different way. This history
@@ -92,21 +95,17 @@ impl<G: Game> History<G> {
     /// If `tick` is after the end.
     pub fn branch(&self, tick: u32) -> History<G> {
         let end = self.at(tick);
-        let mut replay = self.replay.clone();
-        replay.truncate(tick);
+        let mut recording = self.recording.clone();
+        recording.truncate(tick);
         let snapshots = self.snapshots[..=(tick / SNAPSHOT_EVERY) as usize].to_vec();
-        History { replay, snapshots, end, crash: None }
+        History { recording, snapshots, end, crash: None }
     }
 
     pub fn last_tick(&self) -> u32 {
         self.end.tick()
     }
 
-    pub fn crash(&self) -> Option<&Crash> {
-        self.crash.as_ref()
-    }
-
-    pub fn replay(&self) -> &Replay {
-        &self.replay
+    pub fn recording(&self) -> &Recording<G> {
+        &self.recording
     }
 }

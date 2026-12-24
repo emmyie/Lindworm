@@ -33,17 +33,18 @@
 //!
 //! impl Game for Tally {
 //!     type Input = Points;
+//!     type Start = ();
 //!     const NAME: &'static str = "tally";
 //!     const PLAYERS: u32 = 1;
 //!     const SYSTEMS: &'static [System<Tally>] =
 //!         &[System { name: "add", run: |game, tick| game.total += u64::from(tick.inputs[0].0) }];
 //!
-//!     fn new(seed: u64) -> Tally {
+//!     fn new(seed: u64, _: &()) -> Tally {
 //!         Tally { total: seed }
 //!     }
 //! }
 //!
-//! let mut sim = Sim::<Tally>::new(0);
+//! let mut sim = Sim::<Tally>::new(0, &());
 //! let snapshot = sim.clone();
 //! sim.step(&[Points(5)]);
 //! assert_eq!(sim.game().total, 5);
@@ -75,5 +76,5 @@ pub use fx::Fx;
 pub use game::{Game, Input, Sim, System, Tick};
 pub use hash::{StateHash, StateHasher};
 pub use rng::Rng;
-pub use storage::{EntityId, Pool};
+pub use storage::{EntityId, Pool, Table};
 pub use vec2::Vec2;

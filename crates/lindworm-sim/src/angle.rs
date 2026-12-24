@@ -1,4 +1,5 @@
 use core::fmt;
+use core::ops::{Add, AddAssign, Neg, Sub, SubAssign};
 
 use crate::sine_table::QUARTER_SINE;
 use crate::storage::at;
@@ -9,11 +10,19 @@ use crate::{Fx, Vec2};
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Angle(u16);
 
-impl fmt::Debug for Angle {
-    /// Degrees with one decimal, computed without floats.
+impl fmt::Display for Angle {
+    /// Degrees from -180 to 180 with three decimals, computed without floats.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let tenths = (u32::from(self.0) * 3600) >> 16;
-        write!(f, "{}.{} deg", tenths / 10, tenths % 10)
+        let thousandths = (i64::from(self.0.cast_signed()) * 360_000) >> 16;
+        let sign = if thousandths < 0 { "-" } else { "" };
+        let thousandths = thousandths.unsigned_abs();
+        write!(f, "{sign}{}.{:03}", thousandths / 1000, thousandths % 1000)
+    }
+}
+
+impl fmt::Debug for Angle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self} deg")
     }
 }
 
@@ -24,6 +33,23 @@ impl Angle {
 
     pub const fn raw(self) -> u16 {
         self.0
+    }
+
+    /// Reads degrees such as `-22.5`. Reading what [`Angle`] prints gives exactly
+    /// the same direction.
+    pub fn parse(text: &str) -> Option<Angle> {
+        let degrees = i64::from(Fx::parse(text)?.raw());
+        // Printing rounds down, so reading rounds up. A thousandth of a degree is
+        // much finer than the steps of an angle.
+        let thousandths = (degrees * 1000 + (1 << 15)).div_euclid(1 << 16);
+        let raw = ((thousandths << 16) + 359_999).div_euclid(360_000);
+        Some(Angle((raw & 0xFFFF) as u16))
+    }
+
+    /// Whole degrees. Any number is fine, as angles wrap around.
+    pub const fn degrees(degrees: i32) -> Angle {
+        let raw = ((degrees as i64) << 16) / 360;
+        Angle((raw & 0xFFFF) as u16)
     }
 
     pub const fn turned_by(self, raw: i16) -> Angle {
@@ -46,6 +72,39 @@ impl Angle {
     /// A vector of length 1 in this direction.
     pub fn direction(self) -> Vec2 {
         Vec2::new(self.cos(), self.sin())
+    }
+}
+
+impl Add for Angle {
+    type Output = Angle;
+    fn add(self, other: Angle) -> Angle {
+        Angle(self.0.wrapping_add(other.0))
+    }
+}
+
+impl Sub for Angle {
+    type Output = Angle;
+    fn sub(self, other: Angle) -> Angle {
+        Angle(self.0.wrapping_sub(other.0))
+    }
+}
+
+impl Neg for Angle {
+    type Output = Angle;
+    fn neg(self) -> Angle {
+        Angle(self.0.wrapping_neg())
+    }
+}
+
+impl AddAssign for Angle {
+    fn add_assign(&mut self, other: Angle) {
+        *self = *self + other;
+    }
+}
+
+impl SubAssign for Angle {
+    fn sub_assign(&mut self, other: Angle) {
+        *self = *self - other;
     }
 }
 
@@ -92,5 +151,18 @@ mod tests {
                 "angle {raw}: {actual}, expected {expected}"
             );
         }
+    }
+
+    #[test]
+    fn reading_degrees_gives_back_what_was_printed() {
+        use std::string::ToString;
+        for raw in 0..=u16::MAX {
+            let angle = Angle(raw);
+            assert_eq!(Angle::parse(&angle.to_string()), Some(angle));
+        }
+        assert_eq!(Angle::degrees(315).to_string(), "-45.000");
+        assert_eq!(Angle::parse("-90"), Some(Angle::degrees(270)));
+        assert_eq!(Angle::parse("405"), Some(Angle::degrees(45)));
+        assert_eq!(Angle::parse("ninety"), None);
     }
 }

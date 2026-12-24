@@ -1,7 +1,9 @@
 #![expect(clippy::disallowed_types, reason = "the only module that turns u32 indices into usize")]
 
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+use core::ops::{Index, IndexMut};
 
 use crate::{StateHash, StateHasher};
 
@@ -24,35 +26,33 @@ impl fmt::Debug for EntityId {
     }
 }
 
+impl EntityId {
+    /// Both parts in one number, to send it to another program.
+    pub const fn to_bits(self) -> u64 {
+        (self.generation as u64) << 32 | self.index as u64
+    }
+
+    /// The reverse of [`EntityId::to_bits`].
+    pub const fn from_bits(bits: u64) -> EntityId {
+        EntityId { index: bits as u32, generation: (bits >> 32) as u32 }
+    }
+}
+
 crate::hash_fields!(EntityId { index, generation });
 
 #[derive(Clone, Debug)]
 struct Slot<T> {
     generation: u32,
+    /// The generation of the next entity here.
+    next: u32,
     value: Option<T>,
 }
 
 /// Entities of one kind, always visited in the same order.
-///
-/// Spawns and removals wait until [`Pool::apply_changes`], so a list never
-/// changes while a system walks through it:
-///
-/// ```
-/// use lindworm_sim::Pool;
-///
-/// let mut enemies = Pool::new();
-/// enemies.spawn_later("bat");
-/// assert!(enemies.is_empty());
-///
-/// enemies.apply_changes();
-/// assert!(!enemies.is_empty());
-/// ```
 #[derive(Clone)]
 pub struct Pool<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
-    to_remove: Vec<EntityId>,
-    to_spawn: Vec<T>,
 }
 
 impl<T: fmt::Debug> fmt::Debug for Pool<T> {
@@ -63,37 +63,47 @@ impl<T: fmt::Debug> fmt::Debug for Pool<T> {
 
 impl<T> Pool<T> {
     pub const fn new() -> Pool<T> {
-        Pool { slots: Vec::new(), free: Vec::new(), to_remove: Vec::new(), to_spawn: Vec::new() }
+        Pool { slots: Vec::new(), free: Vec::new() }
     }
 
-    pub fn spawn_later(&mut self, value: T) {
-        self.to_spawn.push(value);
-    }
-
-    /// It is fine to remove an entity twice, or one that is already gone.
-    pub fn remove_later(&mut self, id: EntityId) {
-        self.to_remove.push(id);
-    }
-
-    /// Carries out waiting removals, then waiting spawns, in the order they
-    /// were requested. Call it from one system, once per tick.
-    pub fn apply_changes(&mut self) {
-        let Pool { slots, free, to_remove, to_spawn } = self;
-        for id in to_remove.drain(..) {
-            if let Some(slot) = slots.get_mut(id.index as usize)
-                && slot.generation == id.generation
-                && slot.value.take().is_some()
-            {
-                slot.generation = slot.generation.wrapping_add(1);
-                free.push(id.index);
-            }
+    pub fn add(&mut self, value: T) -> EntityId {
+        if let Some(index) = self.free.pop() {
+            let slot = &mut self.slots[index as usize];
+            let generation = slot.next;
+            *slot = Slot { generation, next: generation.wrapping_add(1), value: Some(value) };
+            return EntityId { index, generation };
         }
-        for value in to_spawn.drain(..) {
-            match free.pop() {
-                Some(index) => slots[index as usize].value = Some(value),
-                None => slots.push(Slot { generation: 0, value: Some(value) }),
-            }
+        let index = u32::try_from(self.slots.len()).expect("a pool holds over 4 billion entities");
+        self.slots.push(Slot { generation: 0, next: 1, value: Some(value) });
+        EntityId { index, generation: 0 }
+    }
+
+    /// Returns the entity, unless it was already gone.
+    pub fn remove(&mut self, id: EntityId) -> Option<T> {
+        let slot = self.slots.get_mut(id.index as usize)?;
+        if slot.generation != id.generation {
+            return None;
         }
+        let value = slot.value.take()?;
+        self.free.push(id.index);
+        Some(value)
+    }
+
+    /// Makes sure that an entity added from now on never gets an ID from `old`.
+    /// Entities that are already in this pool keep theirs.
+    pub fn continue_after(&mut self, old: &Pool<T>) {
+        for (slot, old) in self.slots.iter_mut().zip(&old.slots) {
+            slot.next = slot.next.max(old.next);
+        }
+        let start = self.slots.len();
+        for old in old.slots.iter().skip(start) {
+            self.slots.push(Slot { generation: old.generation, next: old.next, value: None });
+        }
+        // The last one is used first.
+        let added = (0..).zip(&self.slots).skip(start).map(|(index, _)| index);
+        let mut added: Vec<u32> = added.collect();
+        added.reverse();
+        self.free.extend(added);
     }
 
     pub fn get(&self, id: EntityId) -> Option<&T> {
@@ -112,22 +122,6 @@ impl<T> Pool<T> {
             slot.value.as_ref().map(|value| (id, value))
         })
     }
-
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = (EntityId, &mut T)> {
-        self.slots.iter_mut().zip(0..).filter_map(|(slot, index)| {
-            let id = EntityId { index, generation: slot.generation };
-            slot.value.as_mut().map(|value| (id, value))
-        })
-    }
-
-    /// A copy of the current IDs, for loops that need to change the pool.
-    pub fn ids(&self) -> Vec<EntityId> {
-        self.iter().map(|(id, _)| id).collect()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.iter().next().is_none()
-    }
 }
 
 impl<T> Default for Pool<T> {
@@ -138,19 +132,18 @@ impl<T> Default for Pool<T> {
 
 impl<T: StateHash> StateHash for Slot<T> {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Slot { generation, value } = self;
+        let Slot { generation, next, value } = self;
         generation.hash_into(hasher);
+        next.hash_into(hasher);
         value.hash_into(hasher);
     }
 }
 
 impl<T: StateHash> StateHash for Pool<T> {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Pool { slots, free, to_remove, to_spawn } = self;
+        let Pool { slots, free } = self;
         slots.hash_into(hasher);
         free.hash_into(hasher);
-        to_remove.hash_into(hasher);
-        to_spawn.hash_into(hasher);
     }
 }
 
@@ -177,42 +170,215 @@ impl<T: StateHash> StateHash for Vec<T> {
     }
 }
 
+/// Values that belong to entities of a [`Pool`]. An entity has at most one.
+///
+/// Keep one table for each kind of value. Rules can then change one table while
+/// they read another:
+///
+/// ```
+/// use lindworm_sim::{Pool, Table};
+///
+/// let mut names = Pool::new();
+/// let (mut health, mut damage) = (Table::new(), Table::new());
+/// let bat = names.add("bat");
+/// health.set(bat, 10);
+/// damage.set(bat, 3);
+///
+/// for (id, health) in health.iter_mut() {
+///     *health -= damage.get(id).unwrap_or(&0);
+/// }
+/// assert_eq!(health[bat], 7);
+/// ```
+#[derive(Clone)]
+pub struct Table<T> {
+    /// By the index of the entity.
+    rows: Vec<Option<Row<T>>>,
+}
+
+#[derive(Clone)]
+struct Row<T> {
+    generation: u32,
+    value: T,
+}
+
+impl<T> Table<T> {
+    pub const fn new() -> Table<T> {
+        Table { rows: Vec::new() }
+    }
+
+    /// Gives a value to an entity, in place of the one it had.
+    pub fn set(&mut self, id: EntityId, value: T) {
+        let index = id.index as usize;
+        if index >= self.rows.len() {
+            self.rows.resize_with(index + 1, || None);
+        }
+        self.rows[index] = Some(Row { generation: id.generation, value });
+    }
+
+    pub fn remove(&mut self, id: EntityId) -> Option<T> {
+        let row = self.rows.get_mut(id.index as usize)?;
+        row.take_if(|row| row.generation == id.generation).map(|row| row.value)
+    }
+
+    /// Removes the values of all entities for which `keep` is false.
+    pub fn retain(&mut self, mut keep: impl FnMut(EntityId) -> bool) {
+        for (row, index) in self.rows.iter_mut().zip(0..) {
+            row.take_if(|row| !keep(EntityId { index, generation: row.generation }));
+        }
+    }
+
+    pub fn has(&self, id: EntityId) -> bool {
+        self.get(id).is_some()
+    }
+
+    pub fn get(&self, id: EntityId) -> Option<&T> {
+        let row = self.rows.get(id.index as usize)?.as_ref()?;
+        (row.generation == id.generation).then_some(&row.value)
+    }
+
+    pub fn get_mut(&mut self, id: EntityId) -> Option<&mut T> {
+        let row = self.rows.get_mut(id.index as usize)?.as_mut()?;
+        (row.generation == id.generation).then_some(&mut row.value)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (EntityId, &T)> {
+        self.rows.iter().zip(0..).filter_map(|(row, index)| {
+            let Row { generation, value } = row.as_ref()?;
+            Some((EntityId { index, generation: *generation }, value))
+        })
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (EntityId, &mut T)> {
+        self.rows.iter_mut().zip(0..).filter_map(|(row, index)| {
+            let Row { generation, value } = row.as_mut()?;
+            Some((EntityId { index, generation: *generation }, value))
+        })
+    }
+
+    /// A copy of the current IDs, for loops that need to change the table.
+    pub fn ids(&self) -> Vec<EntityId> {
+        self.iter().map(|(id, _)| id).collect()
+    }
+}
+
+impl<T> Default for Table<T> {
+    fn default() -> Self {
+        Table::new()
+    }
+}
+
+impl<T> Index<EntityId> for Table<T> {
+    type Output = T;
+
+    /// # Panics
+    ///
+    /// If the entity has no such value. Use [`Table::get`] if that can happen.
+    #[track_caller]
+    fn index(&self, id: EntityId) -> &T {
+        // A closure would hide the line that asked for the value.
+        match self.get(id) {
+            Some(value) => value,
+            None => missing::<T>(id),
+        }
+    }
+}
+
+impl<T> IndexMut<EntityId> for Table<T> {
+    #[track_caller]
+    fn index_mut(&mut self, id: EntityId) -> &mut T {
+        match self.get_mut(id) {
+            Some(value) => value,
+            None => missing::<T>(id),
+        }
+    }
+}
+
+#[track_caller]
+fn missing<T>(id: EntityId) -> ! {
+    let path = core::any::type_name::<T>();
+    let name = path.rsplit("::").next().unwrap_or(path);
+    panic!("{id:?} has no {name}. Use `get` instead of `[]` if that can happen.")
+}
+
+impl<T: StateHash> StateHash for Row<T> {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        let Row { generation, value } = self;
+        generation.hash_into(hasher);
+        value.hash_into(hasher);
+    }
+}
+
+impl<T: StateHash> StateHash for Table<T> {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        self.rows.hash_into(hasher);
+    }
+}
+
+impl StateHash for String {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        self.as_bytes().hash_into(hasher);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn pool(values: &[char]) -> Pool<char> {
-        let mut pool = Pool::new();
-        values.iter().for_each(|value| pool.spawn_later(*value));
-        pool.apply_changes();
-        pool
-    }
-
-    fn values(pool: &Pool<char>) -> Vec<char> {
-        pool.iter().map(|(_, value)| *value).collect()
-    }
-
-    #[test]
-    fn changes_wait_until_applied() {
-        let mut pool = pool(&['a', 'b']);
-        pool.remove_later(pool.ids()[0]);
-        pool.spawn_later('c');
-        assert_eq!(values(&pool), ['a', 'b']);
-        pool.apply_changes();
-        assert_eq!(values(&pool), ['c', 'b'], "the freed slot is used again");
-    }
-
     #[test]
     fn old_ids_do_not_reach_the_new_entity() {
-        let mut pool = pool(&['a']);
-        let old = pool.ids()[0];
-        pool.remove_later(old);
-        pool.remove_later(old);
-        pool.spawn_later('b');
-        pool.spawn_later('c');
-        pool.apply_changes();
+        let mut pool = Pool::new();
+        let old = pool.add('a');
+        assert_eq!((pool.remove(old), pool.remove(old)), (Some('a'), None));
+        pool.add('b');
+        pool.add('c');
         assert_eq!(pool.get(old), None);
         assert_eq!(pool.get_mut(old), None);
-        assert_eq!(values(&pool), ['b', 'c'], "removing twice frees the slot once");
+        let values: Vec<char> = pool.iter().map(|(_, value)| *value).collect();
+        assert_eq!(values, ['b', 'c'], "removing twice frees the slot once");
+    }
+
+    #[test]
+    fn a_pool_can_continue_after_another_one() {
+        let mut old = Pool::new();
+        let mut used = ['a', 'b', 'c', 'd'].map(|name| old.add(name)).to_vec();
+        // The place of the first one is used again.
+        old.remove(used[0]);
+        used.push(old.add('e'));
+        old.remove(used[2]);
+
+        let mut new = Pool::new();
+        let first = new.add('a');
+        assert_eq!(first, used[0]);
+        new.continue_after(&old);
+        new.remove(first);
+        let added = ['v', 'w', 'x', 'y', 'z'].map(|name| new.add(name));
+        assert!(added.iter().all(|id| !used.contains(id)), "{added:?}");
+        assert_eq!(new.iter().count(), 5);
+    }
+
+    #[test]
+    fn a_table_does_not_give_old_values_to_a_new_entity() {
+        let mut pool = Pool::new();
+        let mut table = Table::new();
+        let (first, second) = (pool.add('a'), pool.add('b'));
+        table.set(second, 2);
+        table.set(first, 1);
+        assert_eq!(table.iter().map(|(_, value)| *value).collect::<Vec<_>>(), [1, 2]);
+
+        pool.remove(first);
+        let new = pool.add('c');
+        assert_eq!(table.get(new), None);
+        assert_eq!(table.get_mut(new), None);
+        assert_eq!(table.remove(new), None);
+        table.retain(|id| pool.get(id).is_some());
+        assert_eq!(table.ids(), [second]);
+        table.set(new, 3);
+        assert_eq!((table.get(first), table[new]), (None, 3));
+    }
+
+    #[test]
+    fn ids_survive_being_sent_as_one_number() {
+        let id = EntityId { index: 7, generation: 3 };
+        assert_eq!(EntityId::from_bits(id.to_bits()), id);
     }
 }

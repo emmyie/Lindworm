@@ -1,8 +1,8 @@
 use core::fmt;
-use core::ops::{Add, AddAssign, Mul, Neg, Sub, SubAssign};
+use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
-use crate::Fx;
 use crate::fx::narrow;
+use crate::{Angle, Fx};
 
 /// A 2D position, offset or velocity. Positive `y` points up.
 ///
@@ -67,6 +67,45 @@ impl Vec2 {
             self.normalized_or(Vec2::ZERO) * limit
         }
     }
+
+    /// How far this vector goes in the direction of `other`, times the length of
+    /// `other`.
+    #[track_caller]
+    pub fn dot(self, other: Vec2) -> Fx {
+        self.x * other.x + self.y * other.y
+    }
+
+    /// Turned counterclockwise around the origin.
+    #[track_caller]
+    pub fn turned_by(self, angle: Angle) -> Vec2 {
+        let direction = angle.direction();
+        Vec2::new(
+            self.x * direction.x - self.y * direction.y,
+            self.x * direction.y + self.y * direction.x,
+        )
+    }
+
+    /// The direction it points in. A zero vector points along positive `x`.
+    pub fn angle(self) -> Angle {
+        let (x, y) = (i64::from(self.x.raw()), i64::from(self.y.raw()));
+        // Turn it into the first quarter, then halve the range that is left.
+        let (quarter, along, up) = match (x > 0, y > 0) {
+            (true, _) if y >= 0 => (0, x, y),
+            (_, true) => (1, y, -x),
+            (false, _) if x < 0 => (2, -x, -y),
+            _ if y < 0 => (3, -y, x),
+            _ => return Angle::default(),
+        };
+        let mut angle = 0_u16;
+        for bit in (0..14).rev() {
+            let further = angle | 1 << bit;
+            let direction = Angle::from_raw(further).direction();
+            if up * i64::from(direction.x.raw()) >= along * i64::from(direction.y.raw()) {
+                angle = further;
+            }
+        }
+        Angle::from_raw(angle | quarter << 14)
+    }
 }
 
 impl Add for Vec2 {
@@ -93,6 +132,14 @@ impl Mul<Fx> for Vec2 {
     }
 }
 
+impl Div<Fx> for Vec2 {
+    type Output = Vec2;
+    #[track_caller]
+    fn div(self, divisor: Fx) -> Vec2 {
+        Vec2::new(self.x / divisor, self.y / divisor)
+    }
+}
+
 impl Neg for Vec2 {
     type Output = Vec2;
     #[track_caller]
@@ -113,6 +160,20 @@ impl SubAssign for Vec2 {
     fn sub_assign(&mut self, other: Vec2) {
         *self = *self - other;
     }
+}
+
+/// A constant position, offset or velocity.
+///
+/// ```
+/// use lindworm_sim::{Fx, Vec2, vec2};
+///
+/// assert_eq!(vec2!(1, -0.5), Vec2::new(Fx::ONE, Fx::ratio(-1, 2)));
+/// ```
+#[macro_export]
+macro_rules! vec2 {
+    ($x:literal, $y:literal) => {
+        $crate::Vec2::new($crate::fx!($x), $crate::fx!($y))
+    };
 }
 
 #[cfg(test)]
@@ -143,5 +204,27 @@ mod tests {
         assert_eq!(Vec2::ZERO.normalized_or(vec2(1, 0)), vec2(1, 0));
         assert_eq!(vec2(1, 1).clamp_length(Fx::int(2)), vec2(1, 1));
         assert_eq!(vec2(0, -9).clamp_length(Fx::int(2)), vec2(0, -2));
+    }
+
+    #[test]
+    fn angles_point_where_the_vector_points() {
+        let at = |x, y| Vec2::new(Fx::int(x), Fx::int(y)).angle().raw();
+        assert_eq!([at(5, 0), at(0, 3), at(-2, 0), at(0, -9)], [0, 0x4000, 0x8000, 0xC000]);
+        assert_eq!([at(1, 1), at(-1, 1), at(-1, -1), at(1, -1)], [0x2000, 0x6000, 0xA000, 0xE000]);
+        assert_eq!(at(0, 0), 0);
+        for raw in (0..=u16::MAX).step_by(97) {
+            let long = Angle::from_raw(raw).direction() * Fx::int(200);
+            let off = long.angle().raw().wrapping_sub(raw) as i16;
+            assert!(off.abs() <= 3, "{raw} came back as {}", long.angle().raw());
+        }
+    }
+
+    #[test]
+    fn turning_keeps_the_length() {
+        let quarter = Angle::from_raw(0x4000);
+        assert_eq!(
+            Vec2::new(Fx::int(3), Fx::ONE).turned_by(quarter),
+            Vec2::new(-Fx::ONE, Fx::int(3))
+        );
     }
 }

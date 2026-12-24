@@ -27,14 +27,6 @@ thread_local! {
     static RUNNING: Cell<Option<(u32, &'static str)>> = const { Cell::new(None) };
 }
 
-/// The tick and system running right now.
-///
-/// This is for panic hooks. In a browser a panic cannot be caught, so the hook
-/// is the only place that can report it.
-pub fn running_system() -> Option<(u32, &'static str)> {
-    RUNNING.get()
-}
-
 /// Advances the game by one tick, and catches panics where the platform can.
 ///
 /// # Errors

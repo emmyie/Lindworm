@@ -2,11 +2,10 @@ use crate::{StateHash, StateHasher};
 
 /// What one player does during one tick.
 ///
-/// It must fit in 64 bits, which keeps recordings small and easy to read.
+/// It must fit in 64 bits, which keeps recordings small.
 pub trait Input: Copy + Default + 'static {
     fn to_bits(self) -> u64;
-    /// The reverse of [`Input::to_bits`]. It must accept any value, because a
-    /// recording may be damaged or written by hand.
+    /// The reverse of [`Input::to_bits`]. It must accept any value.
     fn from_bits(bits: u64) -> Self;
 }
 
@@ -26,14 +25,18 @@ pub struct System<G: Game> {
 /// The complete state of a game, and the rules that change it.
 pub trait Game: Clone + StateHash + 'static {
     type Input: Input;
+    /// What a run starts from besides its seed, such as a scene. Use `()` for a game
+    /// that always starts the same way.
+    type Start: Clone + 'static;
 
     const NAME: &'static str;
     const PLAYERS: u32;
     /// Every rule, in the order it runs each tick.
     const SYSTEMS: &'static [System<Self>];
 
-    /// The state before the first tick. It may depend on nothing but `seed`.
-    fn new(seed: u64) -> Self;
+    /// The state before the first tick. It may depend on nothing but `seed` and
+    /// `start`.
+    fn new(seed: u64, start: &Self::Start) -> Self;
 }
 
 /// A running game: its state plus the tick number. Clone it for a snapshot.
@@ -44,8 +47,8 @@ pub struct Sim<G> {
 }
 
 impl<G: Game> Sim<G> {
-    pub fn new(seed: u64) -> Sim<G> {
-        Sim { tick: 0, game: G::new(seed) }
+    pub fn new(seed: u64, start: &G::Start) -> Sim<G> {
+        Sim { tick: 0, game: G::new(seed, start) }
     }
 
     /// How many ticks have been completed.

@@ -137,6 +137,75 @@ impl SubAssign for Fx {
     }
 }
 
+impl Fx {
+    /// Reads a decimal number such as `-1.25`. Reading what [`Fx`] prints gives
+    /// exactly the same value.
+    pub const fn parse(text: &str) -> Option<Fx> {
+        let bytes = text.as_bytes();
+        let negative = !bytes.is_empty() && bytes[0] == b'-';
+        let mut at = if negative { 1 } else { 0 };
+        let (mut whole, mut whole_digits) = (0_i64, 0);
+        while at < bytes.len() && bytes[at].is_ascii_digit() {
+            whole = whole * 10 + (bytes[at] - b'0') as i64;
+            whole_digits += 1;
+            // Far outside the range, and close to more than `whole` can hold.
+            if whole > 1_000_000 {
+                return None;
+            }
+            at += 1;
+        }
+        let (mut fraction, mut digits, mut place) = (0_i64, 0, 10_000);
+        if at < bytes.len() && bytes[at] == b'.' {
+            at += 1;
+            while at < bytes.len() && bytes[at].is_ascii_digit() {
+                // A sixth digit would change nothing.
+                fraction += (bytes[at] - b'0') as i64 * place;
+                place /= 10;
+                digits += 1;
+                at += 1;
+            }
+            if digits == 0 {
+                return None;
+            }
+        }
+        if whole_digits == 0 || at < bytes.len() {
+            return None;
+        }
+        // Printing rounds down, so reading rounds up.
+        let raw = (whole << 16) + ((fraction << 16) + 99_999) / 100_000;
+        let raw = if negative { -raw } else { raw };
+        if raw < i32::MIN as i64 || raw > i32::MAX as i64 {
+            return None;
+        }
+        Some(Fx(raw as i32))
+    }
+
+    /// Rounds toward negative infinity.
+    pub const fn floor(self) -> i32 {
+        self.0 >> 16
+    }
+}
+
+/// A constant number. One that does not fit fails the build.
+///
+/// ```
+/// use lindworm_sim::{Fx, fx};
+///
+/// const SPEED: Fx = fx!(4.5);
+/// assert_eq!(SPEED * fx!(-2), Fx::int(-9));
+/// ```
+#[macro_export]
+macro_rules! fx {
+    ($number:literal) => {
+        const {
+            match $crate::Fx::parse(stringify!($number)) {
+                Some(value) => value,
+                None => panic!("fx! needs a number from -32768 to 32767, such as 4.5"),
+            }
+        }
+    };
+}
+
 impl fmt::Display for Fx {
     /// Decimal with five digits, computed without floats.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -212,5 +281,18 @@ mod tests {
     #[should_panic(expected = "Fx division by zero")]
     fn division_by_zero_panics() {
         let _ = Fx::ONE / Fx::ZERO;
+    }
+
+    #[test]
+    fn printed_numbers_read_back_exactly() {
+        for raw in (-70_000..70_000).chain([i32::MIN, i32::MAX]) {
+            let value = Fx::from_raw(raw);
+            assert_eq!(Fx::parse(&value.to_string()), Some(value));
+        }
+        assert_eq!(Fx::parse("2.5"), Some(Fx::ratio(5, 2)));
+        assert_eq!(Fx::parse("-3"), Some(Fx::int(-3)));
+        for text in ["", "-", "1.", ".5", "1,5", "1e3", "+1", "40000"] {
+            assert_eq!(Fx::parse(text), None, "{text}");
+        }
     }
 }

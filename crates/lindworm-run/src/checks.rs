@@ -3,14 +3,10 @@ use std::fmt;
 
 use lindworm_sim::{Game, Sim};
 
-use crate::{Crash, Replay, step_or_crash};
+use crate::{Crash, Recording, step_or_crash};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum RunError {
-    WrongGame {
-        expected: &'static str,
-        found: String,
-    },
     Crash(Crash),
     /// Two runs that should be identical first differ after this many ticks.
     Diverged {
@@ -22,9 +18,6 @@ pub enum RunError {
 impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RunError::WrongGame { expected, found } => {
-                write!(f, "this replay is for `{found}`, but the game is `{expected}`")
-            }
             RunError::Crash(crash) => crash.fmt(f),
             RunError::Diverged { tick, check } => {
                 write!(f, "{check}: the state first differs after {tick} ticks")
@@ -40,15 +33,12 @@ impl std::error::Error for RunError {}
 ///
 /// # Errors
 ///
-/// If the recording is for another game, or if a rule panics.
-pub fn play<G: Game>(replay: &Replay) -> Result<Vec<u64>, RunError> {
-    if replay.game != G::NAME {
-        return Err(RunError::WrongGame { expected: G::NAME, found: replay.game.clone() });
-    }
-    let mut sim = Sim::<G>::new(replay.seed);
+/// If a rule panics.
+pub fn play<G: Game>(recording: &Recording<G>) -> Result<Vec<u64>, RunError> {
+    let mut sim = recording.first_state();
     let mut hashes = vec![sim.hash()];
-    for inputs in replay.ticks() {
-        step_or_crash(&mut sim, &inputs).map_err(RunError::Crash)?;
+    for inputs in recording.ticks() {
+        step_or_crash(&mut sim, inputs).map_err(RunError::Crash)?;
         hashes.push(sim.hash());
     }
     Ok(hashes)
@@ -80,13 +70,13 @@ pub fn compare(expected: &[u64], actual: &[u64], check: &'static str) -> Result<
 /// # Panics
 ///
 /// If `depth` is 0.
-pub fn check_rollback<G: Game>(replay: &Replay, depth: usize) -> Result<(), RunError> {
+pub fn check_rollback<G: Game>(recording: &Recording<G>, depth: usize) -> Result<(), RunError> {
     assert!(depth > 0, "rolling back 0 ticks checks nothing");
-    let expected = play::<G>(replay)?;
+    let expected = play(recording)?;
     let mut actual = vec![expected[0]];
-    let mut sim = Sim::<G>::new(replay.seed);
-    let mut recent: VecDeque<(Sim<G>, Vec<G::Input>)> = VecDeque::new();
-    for inputs in replay.ticks() {
+    let mut sim = recording.first_state();
+    let mut recent: VecDeque<(Sim<G>, &[G::Input])> = VecDeque::new();
+    for inputs in recording.ticks() {
         recent.push_back((sim.clone(), inputs));
         if recent.len() > depth {
             recent.pop_front();
@@ -108,15 +98,15 @@ pub fn check_rollback<G: Game>(replay: &Replay, depth: usize) -> Result<(), RunE
 /// # Errors
 ///
 /// If either result differs, or if [`play`] fails.
-pub fn check_independent<G: Game>(replay: &Replay) -> Result<(), RunError> {
-    let mut other = replay.clone();
+pub fn check_independent<G: Game>(recording: &Recording<G>) -> Result<(), RunError> {
+    let mut other = recording.clone();
     other.seed = other.seed.wrapping_add(1);
-    let expected = [play::<G>(replay)?, play::<G>(&other)?];
-    let mut sims = [Sim::<G>::new(replay.seed), Sim::<G>::new(other.seed)];
+    let expected = [play(recording)?, play(&other)?];
+    let mut sims = [recording.first_state(), other.first_state()];
     let mut actual = sims.each_ref().map(|sim| vec![sim.hash()]);
-    for inputs in replay.ticks() {
+    for inputs in recording.ticks() {
         for (sim, hashes) in sims.iter_mut().zip(&mut actual) {
-            step_or_crash(sim, &inputs).map_err(RunError::Crash)?;
+            step_or_crash(sim, inputs).map_err(RunError::Crash)?;
             hashes.push(sim.hash());
         }
     }
