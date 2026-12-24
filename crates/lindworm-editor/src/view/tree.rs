@@ -16,8 +16,9 @@ const INDENT: f32 = 16.0;
 #[derive(Default)]
 pub struct TreeState {
     filter: String,
-    /// Objects whose contents are hidden.
-    closed: HashSet<u64>,
+    /// The rows whose contents are hidden. The scene and the running game number
+    /// their objects apart, so each row says whether it is of the running game.
+    closed: HashSet<(bool, u64)>,
     /// Whether the pressed mouse button moves the selected objects.
     is_dragging: bool,
     menu_at: Rect,
@@ -27,6 +28,8 @@ pub struct TreeState {
     anchor: Option<u64>,
     /// What was selected when the tree was drawn the last time.
     seen: Vec<u32>,
+    /// Whether it showed the running game then.
+    showed_running: bool,
     /// Scroll to the current row when the tree is drawn next.
     must_show: bool,
     /// Whether a scene is being dragged out of the list of files.
@@ -80,7 +83,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         actions::perform(workspace, ui, Action::AddEmpty);
     }
     focus_on_click(workspace, ui, area, Focus::Tree);
-    follow_selection(workspace);
+    follow_selection(workspace, is_running);
 
     let mut top = area.cut_top(37.0).inset(8.0, 0.0);
     top.top += 6.0;
@@ -142,23 +145,55 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
 }
 
 /// Shows an object that was selected somewhere else, even in a closed one.
-fn follow_selection(workspace: &mut Workspace) {
-    if workspace.view.tree.seen == workspace.selection {
-        return;
-    }
-    workspace.view.tree.seen.clone_from(&workspace.selection);
-    let Some(last) = workspace.selection.last().copied() else { return };
-    if workspace.view.tree.current == Some(last.into()) {
-        return;
-    }
-    let mut outer = workspace.document.parent(last);
-    while let Some(id) = outer {
-        workspace.view.tree.closed.remove(&id.into());
-        outer = workspace.document.parent(id);
-    }
+fn follow_selection(workspace: &mut Workspace, is_running: bool) {
     let state = &mut workspace.view.tree;
-    (state.current, state.anchor) = (Some(last.into()), Some(last.into()));
+    if state.showed_running != is_running {
+        state.showed_running = is_running;
+        (state.current, state.anchor) = (None, None);
+    } else if state.seen == workspace.selection {
+        return;
+    }
+    state.seen.clone_from(&workspace.selection);
+    let moment = workspace.run.moment().filter(|_| is_running);
+    let Some((row, around)) = selected_row(workspace, moment) else { return };
+    let state = &mut workspace.view.tree;
+    for outer in around {
+        state.closed.remove(&(is_running, outer));
+    }
+    (state.current, state.anchor) = (Some(row), Some(row));
     state.must_show = true;
+}
+
+/// The row of what was selected last, and the rows around it. Nothing if the
+/// current row is about that object already. `moment` is what the list shows while
+/// a game runs.
+fn selected_row(workspace: &Workspace, moment: Option<&Moment>) -> Option<(u64, Vec<u64>)> {
+    let last = *workspace.selection.last()?;
+    let find = |key| moment?.objects.iter().find(|object| object.id == key);
+    // Several objects of a running game can come from one of the scene.
+    let origin = |key: u64| match moment {
+        Some(moment) => workspace.origin(moment, find(key)?),
+        None => u32::try_from(key).ok(),
+    };
+    if workspace.view.tree.current.and_then(origin) == Some(last) {
+        return None;
+    }
+    let row = match moment {
+        Some(moment) => {
+            let is_it = |object: &&ObjectInfo| workspace.origin(moment, object) == Some(last);
+            moment.objects.iter().find(is_it)?.id
+        }
+        None => last.into(),
+    };
+    let parent = |key: u64| match moment {
+        Some(_) => find(key)?.parent,
+        None => workspace.document.parent(u32::try_from(key).ok()?).map(u64::from),
+    };
+    // A damaged file could have objects inside of each other.
+    let objects = &workspace.document.scene().objects;
+    let most = moment.map_or(objects.len(), |moment| moment.objects.len());
+    let around = std::iter::successors(parent(row), |key| parent(*key)).take(most);
+    Some((row, around.collect()))
 }
 
 /// The arrow keys select another object, and open and close the ones that
@@ -177,23 +212,25 @@ fn walk(workspace: &mut Workspace, ui: &Ui, rows: &[Row], is_running: bool) {
         return;
     };
     let row = &rows[place];
-    let is_closed = workspace.view.tree.closed.contains(&row.key);
+    let is_closed = workspace.view.tree.closed.contains(&(is_running, row.key));
     if ui.input.key(Key::Up) {
         choose(workspace, ui, rows, place.saturating_sub(1), is_running);
     } else if ui.input.key(Key::Down) {
         choose(workspace, ui, rows, (place + 1).min(rows.len() - 1), is_running);
     } else if ui.input.key(Key::Left) {
         if row.has_contents && !is_closed {
-            workspace.view.tree.closed.insert(row.key);
+            workspace.view.tree.closed.insert((is_running, row.key));
         } else if let Some(outer) = rows[..place].iter().rposition(|other| other.depth < row.depth)
         {
             choose(workspace, ui, rows, outer, is_running);
         }
-    } else if ui.input.key(Key::Right)
-        && row.has_contents
-        && !workspace.view.tree.closed.remove(&row.key)
-    {
-        choose(workspace, ui, rows, place + 1, is_running);
+    } else if ui.input.key(Key::Right) && row.has_contents {
+        // It opens first, and then goes to what is inside.
+        if is_closed {
+            workspace.view.tree.closed.remove(&(is_running, row.key));
+        } else {
+            choose(workspace, ui, rows, place + 1, is_running);
+        }
     }
 }
 
@@ -252,7 +289,7 @@ fn show_row(
     let mut inside = line.inset(8.0, 0.0);
     inside.cut_left(row.depth as f32 * INDENT);
     let arrow = inside.cut_left(16.0);
-    let is_closed = workspace.view.tree.closed.contains(&row.key);
+    let is_closed = workspace.view.tree.closed.contains(&(is_running, row.key));
     if row.has_contents {
         let icon = if is_closed { Icon::ChevronRight } else { Icon::ChevronDown };
         ui.icon(arrow, icon, 13.0, ui.theme.muted);
@@ -284,8 +321,8 @@ fn show_row(
     }
 
     if row.has_contents && ui.clicks(arrow) {
-        if !workspace.view.tree.closed.remove(&row.key) {
-            workspace.view.tree.closed.insert(row.key);
+        if !workspace.view.tree.closed.remove(&(is_running, row.key)) {
+            workspace.view.tree.closed.insert((is_running, row.key));
         }
         return;
     }
@@ -433,24 +470,47 @@ fn finish_drag(workspace: &mut Workspace, ui: &Ui, target: Target, area: Rect) {
     if ui.input.held || !std::mem::take(&mut workspace.view.tree.is_dragging) {
         return;
     }
+    if area.contains(ui.input.mouse) {
+        drop_selected(workspace, target);
+    }
+}
+
+/// Moves the selected objects to where they were dropped.
+fn drop_selected(workspace: &mut Workspace, target: Target) {
     let document = &workspace.document;
     let moved = document.outermost(&workspace.selection);
-    let (parent, before) = match target {
+    let Some((parent, before)) = place_of_drop(document, &moved, target) else { return };
+    let changes = workspace.stage.put_into(document, &moved, parent, before);
+    let name = format!("Move {}", workspace.selection_name());
+    workspace.document.apply(&name, changes);
+}
+
+/// The object that dropped objects go into, and the one that they come before.
+/// Nothing if the tree would stay as it is, or an object would be inside itself.
+fn place_of_drop(
+    document: &Document,
+    moved: &[u32],
+    target: Target,
+) -> Option<(Option<u32>, Option<u32>)> {
+    let (parent, first) = match target {
         Target::Inside(id) => (Some(id), None),
         Target::Before(id) => (document.parent(id), Some(id)),
         Target::After(id) => (document.parent(id), next_sibling(document, id)),
         Target::End => (None, None),
     };
-    let is_inside_itself =
-        |outer: &u32| parent.is_some_and(|parent| document.is_inside(parent, *outer));
-    if !area.contains(ui.input.mouse) || moved.iter().any(is_inside_itself) {
-        return;
+    let is_around = |outer: &u32| parent.is_some_and(|parent| document.is_inside(parent, *outer));
+    if moved.iter().any(is_around) {
+        return None;
     }
-    // Next to one of the moved objects is where they already are.
-    let before = before.filter(|before| !moved.contains(before));
-    let changes = workspace.stage.put_into(document, &moved, parent, before);
-    let name = format!("Move {}", workspace.selection_name());
-    workspace.document.apply(&name, changes);
+    let siblings: Vec<u32> = document.children(parent).map(|object| object.id).collect();
+    let stays = |id: &&u32| !moved.contains(id);
+    // Next to a moved object means before the next one that stays.
+    let from_target = siblings.iter().skip_while(|id| Some(**id) != first);
+    let before = from_target.copied().find(|id| stays(&id));
+    let mut after: Vec<u32> = siblings.iter().filter(stays).copied().collect();
+    let place = after.iter().position(|id| Some(*id) == before).unwrap_or(after.len());
+    after.splice(place..place, moved.iter().copied());
+    (after != siblings).then_some((parent, before))
 }
 
 fn next_sibling(document: &Document, id: u32) -> Option<u32> {
@@ -525,7 +585,7 @@ fn add_scene_rows(
     for object in contents.get(&parent).into_iter().flatten() {
         let has_contents = contents.contains_key(&Some(object.id));
         rows.push(scene_row(workspace, object, depth, has_contents));
-        if has_contents && !workspace.view.tree.closed.contains(&object.id.into()) {
+        if has_contents && !workspace.view.tree.closed.contains(&(false, object.id.into())) {
             add_scene_rows(workspace, contents, Some(object.id), depth + 1, rows);
         }
     }
@@ -576,7 +636,7 @@ fn add_running_rows(
     for object in contents.get(&parent).into_iter().flatten() {
         let has_contents = contents.contains_key(&Some(object.id));
         rows.push(running_row(workspace, moment, object, depth, has_contents));
-        if has_contents && !workspace.view.tree.closed.contains(&object.id) {
+        if has_contents && !workspace.view.tree.closed.contains(&(true, object.id)) {
             add_running_rows(workspace, moment, contents, Some(object.id), depth + 1, rows);
         }
     }
@@ -628,4 +688,110 @@ pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon
         Icon::Box
     };
     (icon, has_own_code)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use lindworm_document::Change;
+
+    use super::*;
+    use crate::project::{Builder, Folder};
+
+    /// A project with four objects next to each other, saved.
+    fn four(name: &str) -> (Workspace, [u32; 4]) {
+        let root = std::env::temp_dir().join(format!("lindworm-{name}-{}", std::process::id()));
+        Folder::create(&root, "Tree").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let ids =
+            ["A", "B", "C", "D"].map(|name| workspace.add_object(name, None, [0.0; 2], Vec::new()));
+        workspace.save();
+        (workspace, ids)
+    }
+
+    /// The names of the four in the order of the scene.
+    fn order(workspace: &Workspace, ids: &[u32]) -> String {
+        let objects = workspace.document.scene().objects.iter();
+        let four = objects.filter(|object| ids.contains(&object.id));
+        four.map(|object| object.name.as_str()).collect()
+    }
+
+    #[test]
+    fn dropping_objects_onto_their_own_place_changes_nothing() {
+        use Target::{After, Before};
+        let (mut workspace, ids) = four("own-place");
+        let [a, b, c, _] = ids;
+        let revision = workspace.document.revision();
+        let cases: [(&[u32], &[Target]); 3] = [
+            (&[b], &[Before(b), After(b), After(a), Before(c)]),
+            (&[b, c], &[Before(b), Before(c), After(c), After(a)]),
+            (&[a], &[Before(a), Before(b)]),
+        ];
+        for (selection, targets) in cases {
+            for target in targets {
+                workspace.selection = selection.to_vec();
+                drop_selected(&mut workspace, *target);
+                assert_eq!(order(&workspace, &ids), "ABCD");
+            }
+        }
+        assert_eq!(workspace.document.revision(), revision, "nothing to undo");
+        assert!(workspace.is_saved());
+        fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
+
+    #[test]
+    fn a_circle_of_parents_does_not_hang() {
+        let (mut workspace, [a, b, ..]) = four("circle");
+        let inside = |object, parent| Change::Move { object, parent: Some(parent), place: 0 };
+        workspace.document.apply("Make a circle", [inside(a, b), inside(b, a)]);
+        workspace.selection = vec![a];
+        follow_selection(&mut workspace, false);
+        assert_eq!(workspace.view.tree.current, Some(a.into()));
+        fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
+
+    #[test]
+    fn the_rows_of_a_running_game_keep_their_own_numbers() {
+        let (mut workspace, [a, b, ..]) = four("running-rows");
+        let object = |id, scene_id, parent| ObjectInfo {
+            id,
+            scene_id,
+            part_of: None,
+            name: String::new(),
+            parent,
+        };
+        let objects = vec![
+            object(100, Some(a), None),
+            object(101, Some(b), Some(100)),
+            object(102, None, None),
+        ];
+        let moment = Moment { objects, ..Moment::default() };
+        workspace.selection = vec![b];
+        assert_eq!(selected_row(&workspace, Some(&moment)), Some((101, vec![100])));
+        // After a click on it, the arrow keys go on from there.
+        workspace.view.tree.current = Some(101);
+        assert_eq!(selected_row(&workspace, Some(&moment)), None);
+        fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
+
+    #[test]
+    fn a_drop_next_to_moved_objects_takes_the_next_one_that_stays() {
+        use Target::{After, Before};
+        let (mut workspace, ids) = four("next-to");
+        let [a, b, c, d] = ids;
+        for (selection, target, expected) in [
+            (vec![a, c], Before(a), "ACBD"),
+            (vec![a, c], After(a), "ACBD"),
+            (vec![b, d], Before(a), "BDAC"),
+            (vec![a], After(c), "BCAD"),
+            (vec![a], Target::End, "BCDA"),
+        ] {
+            workspace.selection = selection;
+            drop_selected(&mut workspace, target);
+            assert_eq!(order(&workspace, &ids), expected);
+            workspace.undo();
+        }
+        fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
 }
