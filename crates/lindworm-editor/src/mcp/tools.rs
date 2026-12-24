@@ -175,6 +175,24 @@ actions, which a game usually asks for. The others are: {}.",
     and null brings back the default.",
         "additionalProperties": { "type": "object" }
     });
+    let named = json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "object": { "type": "string", "description": "Name, id or path." },
+                "component": { "type": "string" },
+                "field": { "type": "string", "description": "Without it, all fields." }
+            },
+            "required": ["object", "component"],
+            "additionalProperties": false
+        }
+    });
+    let mut at_the_end = named.clone();
+    at_the_end["description"] =
+        "Values to tell at the end of each game, such as the health of the \
+hero. With `games`, also the smallest, middle and largest one, or how often each text was there."
+            .into();
     json!([
         tool(
             "project",
@@ -261,6 +279,7 @@ or first repeats a saved run. Give only `run` to see whether something changed s
                     "description": "Play this many games, each with the next seed. They are not saved. \
             Play a `seed` on its own to save it. Not together with `run`."
                 },
+                "values": at_the_end,
                 "note": { "type": "string", "description": "What this run is for, in a few words. The user sees it." }
             }),
             &[],
@@ -286,20 +305,7 @@ logged. Name objects to see all their values, and what changed in this tick.",
 tables skip ticks, so ask for a smaller range to see each one.",
             json!({
                 "run": run,
-                "values": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "object": { "type": "string", "description": "Name, id or path." },
-                            "component": { "type": "string" },
-                            "field": { "type": "string", "description": "Without it, all fields." }
-                        },
-                        "required": ["object", "component"],
-                        "additionalProperties": false
-                    }
-                },
+                "values": named,
                 "first": { "type": "integer", "minimum": 0, "description": "The first tick. Without it, 0." },
                 "last": { "type": "integer", "minimum": 0, "description": "The last tick. Without it, the end." }
             }),

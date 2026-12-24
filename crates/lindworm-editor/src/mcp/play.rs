@@ -10,6 +10,7 @@ use serde_json::Value;
 use super::game::{Game, Lost, find, names_of, several};
 use super::overview::{read_scene, with_level};
 use super::tools::{count, read};
+use super::values::{Asked, End, Wanted};
 use crate::project::{Folder, manual};
 use crate::runs::{Player, Runs, SavedRun, code_stamp};
 
@@ -29,6 +30,9 @@ struct Arguments {
     seed: Option<u64>,
     games: Option<u32>,
     level: Option<String>,
+    /// To tell at the end of each game.
+    #[serde(default)]
+    values: Vec<Wanted>,
     #[serde(default)]
     note: String,
 }
@@ -102,7 +106,7 @@ fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
 }
 
 pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { inputs: rows, run, until, seed, games, level, note } = read(arguments)?;
+    let Arguments { inputs: rows, run, until, seed, games, level, values, note } = read(arguments)?;
     if run.is_some() && seed.is_some() {
         return Err("A repeated run keeps its seed. Leave out `seed` or `run`.".to_owned());
     }
@@ -142,16 +146,18 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let bots = game.bots.clone();
     let orders = rows.iter().map(|row| Order::new(row, &bots, &scene.actions));
     let orders = orders.collect::<Result<Vec<_>, String>>()?;
+    let asked = Asked::new(&values, &game.components)?;
     // A repeated run keeps its level.
     let level = level.or_else(|| Scene::parse(&earlier.as_ref()?.0.scene).ok()?.level);
     let scene = with_level(scene, level)?;
     let seed = earlier.as_ref().map_or(seed.unwrap_or(1), |(run, _)| run.seed);
     if let Some(games) = games {
-        return Ok(warnings + &play_many(&mut game, &scene, seed, games, &orders));
+        return Ok(warnings + &play_many(&mut game, &scene, seed, games, &orders, &asked));
     }
     let repeated = inputs.len();
     let scene_text = scene.write();
     let mut played = Played::new(&mut game, seed, &scene_text, inputs, &orders);
+    let end = played.read_end(&mut game, &asked);
     let hashes = if played.is_lost { Ok(Vec::new()) } else { game.hashes() };
 
     let mut saved = SavedRun::new(Player::Ai, seed, &scene_text, &played.inputs);
@@ -182,6 +188,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     for hint in &played.hints {
         let _ = writeln!(text, "{hint}");
     }
+    if let Some(end) = end.filter(|end| !end.is_empty()) {
+        let _ = writeln!(text, "At the end: {}", asked.tell(&end));
+    }
     describe_log(&mut text, &saved.log);
     let printed = game.printed.trim();
     // A lost game takes its last lines along in its message.
@@ -196,15 +205,26 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
 }
 
 /// Plays the same orders with one seed after the other.
-fn play_many(game: &mut Game, scene: &Scene, first: u64, games: u32, orders: &[Order]) -> String {
+fn play_many(
+    game: &mut Game,
+    scene: &Scene,
+    first: u64,
+    games: u32,
+    orders: &[Order],
+    asked: &Asked,
+) -> String {
     let start = Instant::now();
     let scene_text = scene.write();
     let mut lines = String::new();
+    let mut ends: Vec<End> = Vec::new();
     let mut done = 0;
     let mut why = "";
     for seed in (first..).take(games as usize) {
-        let played = Played::new(game, seed, &scene_text, Vec::new(), orders);
-        let _ = writeln!(lines, "  seed {seed}: {}", sum_up(&played, scene));
+        let mut played = Played::new(game, seed, &scene_text, Vec::new(), orders);
+        let end = played.read_end(game, asked);
+        let told = end.as_ref().map(|end| asked.tell(end)).unwrap_or_default();
+        let _ = writeln!(lines, "  seed {seed}: {}", sum_up(&played, scene, &told));
+        ends.extend(end);
         done += 1;
         if played.is_lost {
             why = " The others were left out, because the game does not answer anymore.";
@@ -215,30 +235,38 @@ fn play_many(game: &mut Game, scene: &Scene, first: u64, games: u32, orders: &[O
             break;
         }
     }
-    let why = if done < games { why } else { "" };
-    format!(
-        "Played {}.{why} They are not saved. Play a `seed` on its own to look at it.\n{}",
-        count(done as usize, "game"),
-        lines.trim_end()
-    )
+    let mut text = format!("Played {}.", count(done as usize, "game"));
+    if done < games {
+        let next = first.saturating_add(u64::from(done));
+        let _ = write!(text, "{why} The next seed is {next}.");
+    }
+    let _ = writeln!(text, " They are not saved. Play a `seed` on its own to look at it.\n{lines}");
+    let all = asked.sum_up(&ends);
+    if !all.is_empty() {
+        let _ = writeln!(text, "In {}:\n{all}", count(ends.len(), "game"));
+    }
+    text.trim_end().to_owned()
 }
 
-/// How a game ended, in one line.
-fn sum_up(played: &Played, scene: &Scene) -> String {
+/// How a game ended, in one line. `values` are those that were asked for.
+fn sum_up(played: &Played, scene: &Scene, values: &str) -> String {
     let mut text = count(played.inputs.len(), "tick");
     if let Some(crash) = &played.crash {
         let message = crash.message.lines().next().unwrap_or_default();
         let _ = write!(text, ", crashed in tick {}: {message}", crash.tick);
     }
-    if let Some(problem) = &played.problem {
-        let _ = write!(text, ", {}", problem.trim_end_matches('.'));
+    for hint in &played.hints {
+        let _ = write!(text, ". {}", hint.trim_end_matches('.'));
+    }
+    if !values.is_empty() {
+        let _ = write!(text, ". {values}");
     }
     if let Some((tick, line)) = played.log.last() {
-        let _ = write!(text, ", last log line in tick {tick}: {line}");
+        let _ = write!(text, ". Last log line in tick {tick}: {line}");
     }
     let gone = played.last.as_ref().map(|last| gone(scene, &last.objects)).unwrap_or_default();
     if !gone.is_empty() {
-        let _ = write!(text, ", gone: {}", gone.join(", "));
+        let _ = write!(text, ". Gone: {}", gone.join(", "));
     }
     text
 }
@@ -252,8 +280,8 @@ struct Played {
     last: Option<Moment>,
     /// What the AI should know about its orders.
     hints: Vec<String>,
-    /// Why a bot could not go on. The rules are not to blame.
-    problem: Option<String>,
+    /// Whether a bot could not go on. The rules are not to blame.
+    has_failed: bool,
     /// Whether the game does not answer anymore.
     is_lost: bool,
 }
@@ -276,7 +304,7 @@ impl Played {
             Err(lost) => played.lose(lost),
         }
         for order in orders {
-            if played.is_lost || played.crash.is_some() || played.problem.is_some() {
+            if played.is_lost || played.crash.is_some() || played.has_failed {
                 break;
             }
             match order {
@@ -285,6 +313,18 @@ impl Played {
             }
         }
         played
+    }
+
+    /// Nothing if the game does not answer anymore.
+    fn read_end(&mut self, game: &mut Game, asked: &Asked) -> Option<End> {
+        let last = self.last.as_ref().filter(|_| !self.is_lost)?;
+        match asked.read(game, last) {
+            Ok(end) => Some(end),
+            Err(problem) => {
+                self.hints.push(format!("The values cannot be read: {problem}"));
+                None
+            }
+        }
     }
 
     fn take(&mut self, moment: Moment) {
@@ -356,9 +396,8 @@ impl Played {
             (end, Some(problem)) => {
                 self.is_lost = end.is_err();
                 self.last = end.ok();
-                let problem = format!("the bot `{bot}` failed after tick {now}: {problem}");
-                self.hints.push(format!("Then {problem}"));
-                self.problem = Some(problem);
+                self.hints.push(format!("The bot `{bot}` failed after tick {now}: {problem}"));
+                self.has_failed = true;
             }
             (Err(problem), None) => self.lose(Lost { tick: now as u32, problem }),
         }

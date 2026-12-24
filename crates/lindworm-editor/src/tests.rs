@@ -260,11 +260,34 @@ pub fn eager(world: &World) -> Option<Pad> {
         played.split_once("stopped after tick ").and_then(|(_, rest)| rest.split('.').next());
     let ticks = ticks.unwrap_or_else(|| panic!("the bot did not stop: {played}"));
     assert!(["10", "11"].contains(&ticks), "{played}");
-    let played = ask("play", json!({ "inputs": orders, "games": 3, "seed": 5 })).unwrap();
-    assert!(played.contains(&format!("seed 7: {ticks} ticks")), "{played}");
+    let values = json!([
+        { "object": "box", "component": "place", "field": "position" },
+        { "object": "box", "component": "place", "field": "angle" },
+        { "object": "Ghost", "component": "place", "field": "angle" }
+    ]);
+    let series = json!({ "inputs": orders, "games": 3, "seed": 5, "values": values });
+    let played = ask("play", series).unwrap();
+    let line =
+        format!("seed 7: {ticks} ticks. The bot `pilots::eager` stopped after tick {ticks}. ");
+    assert!(played.contains(&line), "{played}");
+    assert!(played.contains("\nIn 3 games:\n  box.place.position: "), "{played}");
+    assert!(
+        played.contains(" in 3\n  box.place.angle: smallest 0, middle 0, largest 0\n"),
+        "{played}"
+    );
+    assert!(played.contains("Ghost.place.angle: not there in 3 of 3"), "{played}");
+    let wrong = json!([{ "object": "box", "component": "place", "field": "hight" }]);
+    let problem = ask("play", json!({ "inputs": orders, "values": wrong })).unwrap_err();
+    assert!(problem.contains("no field called `hight`"), "{problem}");
+    // The end of a game is the same in a series and on its own.
+    let single = json!({ "run": "ai-2", "values": values });
+    let single = ask("play", single).unwrap();
+    let end = single.lines().find_map(|line| line.strip_prefix("At the end: ")).expect("values");
+    assert!(end.starts_with("box.place.position: 1"), "{single}");
+    assert!(played.contains(&format!("{ticks}. {end}")), "{played} but {single}");
     let listed = ask("project", json!({})).unwrap();
     assert!(listed.contains("Bots for `play`: pilots::eager"), "{listed}");
-    assert!(listed.contains("ai-2") && !listed.contains("ai-3"), "a series is not saved: {listed}");
+    assert!(listed.contains("ai-3") && !listed.contains("ai-4"), "a series is not saved: {listed}");
 
     // The log stays empty, so only the state tells that this changed something.
     let path = bench.workspace.folder.code_path("walker.rs");

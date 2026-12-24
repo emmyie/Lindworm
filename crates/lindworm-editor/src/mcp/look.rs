@@ -5,11 +5,11 @@ use lindworm_link::{Heard, Moment, ObjectInfo, Soundscape, ValueName, Watched};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::edits::no_such_field;
 use super::game::{Game, Repeated, find, id_of, label, names_of, several};
 use super::overview::{find_component, read_scene, with_level};
 use super::play::{describe_crash, describe_log, first_difference};
 use super::tools::read;
+use super::values::Wanted;
 use crate::project::Folder;
 use crate::runs::{Runs, SavedRun, code_stamp};
 use crate::stage::decimal;
@@ -154,14 +154,6 @@ struct History {
     last: Option<u32>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Wanted {
-    object: String,
-    component: String,
-    field: Option<String>,
-}
-
 pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
     let History { run, values, first, last } = read(arguments)?;
     if values.is_empty() {
@@ -181,22 +173,11 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
         let Followed { object, title, note } = follow(&moments, &wanted.object)?
             .ok_or_else(|| not_found(&moments, &wanted.object, first, last))?;
         notes.extend(note.filter(|note| !notes.contains(note)));
-        let component = find_component(&opened.game.components, &wanted.component)?;
-        let fields: Vec<&str> = match &wanted.field {
-            Some(field) if component.fields.iter().any(|known| known.name == *field) => vec![field],
-            Some(field) => {
-                let names = component.fields.iter().map(|known| known.name.as_str());
-                return Err(no_such_field(&component.name, field, names));
-            }
-            None => component.fields.iter().map(|field| field.name.as_str()).collect(),
-        };
+        let (component, fields) = wanted.fields(&opened.game.components)?;
         for field in fields {
-            titles.push(format!("{title}.{}.{field}", component.name));
-            names.push(ValueName {
-                object,
-                component: component.name.clone(),
-                field: field.to_owned(),
-            });
+            titles.push(format!("{title}.{component}.{field}"));
+            let (component, field) = (component.to_owned(), field.to_owned());
+            names.push(ValueName { object, component, field });
         }
     }
     let rows = opened.game.history(names, first, last)?;

@@ -11,6 +11,7 @@ mod play;
 mod protocol;
 mod tiles;
 mod tools;
+mod values;
 
 #[cfg(test)]
 pub use tools::call;
