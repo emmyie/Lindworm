@@ -124,7 +124,8 @@ impl Points {
         &self.0.corners
     }
 
-    /// The parts without dents. The numbers are places in [`Points::corners`].
+    /// The parts without dents. The numbers are places in the list of all corners,
+    /// counterclockwise.
     pub fn parts(&self) -> &[Vec<u8>] {
         &self.0.parts
     }
