@@ -52,7 +52,8 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 | Rule | Check |
 |---|---|
-| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, and Clippy denies the rest. Three modules with lists may use `usize` for indexing. Games are not checked for this. |
+| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, and Clippy denies the rest, apart from the [gaps](#what-clippy-misses). Three modules with lists may use `usize` for indexing. Games are not checked for this. |
+| No statics, no addresses as numbers, and nothing that asks for the platform | A search through the rules crates of the engine, in the checks of every pull request. |
 | Math and random numbers | Exact expected values, including edge cases, plus published PCG32 reference output. |
 | Same result everywhere | A bot plays the arena on Linux, on Windows and as WebAssembly, and the hash of every second is compared with stored ones. |
 | Snapshots are complete | Every tick, roll back 8 ticks, resimulate and compare hashes. |
@@ -71,4 +72,10 @@ An intended change to the rules can change the stored hashes. [Contributing](../
 - The same run after the rules or the engine changed.
 - Identical pixels on different machines.
 
-**Known gap.** Tested with Clippy 0.1.99: it misses comparisons between bare float literals, such as `1.5 > 1.0`. Review has to catch those.
+## What Clippy misses
+
+Review has to catch these in the rules crates of the engine. Tested with Clippy 0.1.99.
+
+- Comparisons between bare float literals, such as `1.5 > 1.0`.
+- Arithmetic on a `usize` that is not written down, such as `items.len() * 31`. Only the name of the type is denied. A result that can be larger than 32 bits differs on the web.
+- Sorting with `sort_by_key` where two entries can have the same key, if the order before it is not fixed either. `sort_unstable` and the like are denied.

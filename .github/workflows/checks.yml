@@ -129,6 +129,10 @@ jobs:
           RUSTDOCFLAGS: --deny warnings
       - name: Every rules crate bans the same types
         run: cmp crates/lindworm-sim/clippy.toml crates/lindworm-world/clippy.toml
+      - name: No rules crate has a static, an address as a number, or a question for the platform
+        run: |
+          unwanted='^\s*(pub(\([a-z]+\))? )?static |thread_local!|cfg!?\(.*(target_|windows|unix)|\.addr\(\)'
+          ! grep -rnE "$unwanted" crates/lindworm-sim/src crates/lindworm-world/src
 
   dependencies:
     name: Dependencies

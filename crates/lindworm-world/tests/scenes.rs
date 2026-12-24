@@ -230,9 +230,9 @@ fn a_new_level_only_leaves_the_main_scene() {
     run(&mut world, 1, &[Button::Enter]);
     let expected = ["Camera", "Score", "Kept", "field", "Grass", "Way back", "Sign", "Lamp"];
     let mut left = names(&world);
-    left.sort_unstable();
+    left.sort();
     let mut all = expected;
-    all.sort_unstable();
+    all.sort();
     assert_eq!((left, world.level()), (all.to_vec(), Some("field")));
     assert_eq!(named(&world, "Camera"), camera);
     assert_eq!(world.shape.ids().len(), 2, "tables forget what is gone");
