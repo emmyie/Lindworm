@@ -311,6 +311,9 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
                      everything."
                 );
             }
+            Tool::Select if workspace.view.scene.is_dragging() => {
+                "Shift keeps a move straight. Ctrl turns snapping off. Esc puts it back."
+            }
             Tool::Select => {
                 "Shift keeps a move straight. Alt moves a copy. Ctrl turns snapping off."
             }

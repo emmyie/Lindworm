@@ -26,7 +26,7 @@ The highlights show what you are looking at. They have the color of your theme w
 
 If objects cover each other, press the right mouse button and choose **Select what is below**. A selected object can still be dragged while others cover it. Only a selected background, which is large on the screen, leaves a drag to what lies on it.
 
-**Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it.
+**Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it. **Esc** while you drag puts everything back.
 
 | Held key | While you drag |
 |---|---|

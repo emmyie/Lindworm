@@ -28,6 +28,8 @@ pub struct SceneView {
     /// Points per unit.
     zoom: f32,
     gesture: Option<Gesture>,
+    /// The revision of the scene and the selection as the gesture found them.
+    before: (u64, Vec<u32>),
     /// Where the middle button went down in the window, and the camera then.
     pan: Option<([f32; 2], [f32; 2])>,
     /// Where the mouse is in the world, if it is over the scene.
@@ -86,6 +88,7 @@ impl Default for SceneView {
             camera: [0.0; 2],
             zoom: NORMAL_ZOOM,
             gesture: None,
+            before: (0, Vec::new()),
             pan: None,
             mouse: None,
             area: Rect::default(),
@@ -106,6 +109,11 @@ impl SceneView {
 
     pub fn middle(&self, snapped: bool) -> [f32; 2] {
         if snapped { self.camera.map(|value| snap(value, self.grid_step())) } else { self.camera }
+    }
+
+    /// Whether something is being dragged or drawn.
+    pub fn is_dragging(&self) -> bool {
+        self.gesture.is_some()
     }
 
     /// Points per unit.
@@ -333,6 +341,11 @@ fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
             return;
         }
         workspace.view.scene.gesture = start_gesture(workspace, ui, at);
+        let before = (workspace.document.revision(), workspace.selection.clone());
+        workspace.view.scene.before = before;
+    }
+    if ui.input.escape && workspace.view.scene.is_dragging() {
+        return put_back(workspace);
     }
     if !ui.drags(Id::new("scene"), area) {
         workspace.view.scene.gesture = None;
@@ -348,6 +361,17 @@ fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
     } else {
         finish(workspace, ui, gesture, at);
     }
+}
+
+/// Ends a drag without what it changed.
+fn put_back(workspace: &mut Workspace) {
+    workspace.view.scene.gesture = None;
+    let (revision, selection) = std::mem::take(&mut workspace.view.scene.before);
+    if workspace.document.revision() != revision {
+        workspace.document.undo();
+    }
+    workspace.selection = selection;
+    workspace.watch_selection();
 }
 
 /// A double click on a copy goes to its scene. Returns whether it did.
@@ -850,4 +874,27 @@ fn show_zoom(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let text = format!("{} %", decimal(zoom, 0));
     ui.text_at(row, &text, Style::Small, ui.theme.muted, 0.5);
     ui.tip(row, "Scroll to zoom, and drag with the middle mouse button to move the view");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trial::Bench;
+
+    #[test]
+    fn a_drag_that_is_given_up_changes_nothing() {
+        let mut bench = Bench::empty("put-back", "Put back");
+        let workspace = &mut bench.workspace;
+        let id = workspace.add_object("Box", None, [1.0, 2.0], Vec::new());
+        let before = workspace.document.all().clone();
+        workspace.view.scene.before = (workspace.document.revision(), vec![id]);
+        workspace.update_stage();
+        for x in [5.0, 9.0] {
+            let step = workspace.stage.move_to(&workspace.document, id, [x, 0.0]);
+            workspace.document.apply_during(7, "Move", [step]);
+        }
+        put_back(workspace);
+        assert_eq!(*workspace.document.all(), before);
+        assert_eq!(workspace.selection, [id]);
+    }
 }

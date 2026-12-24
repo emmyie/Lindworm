@@ -217,9 +217,11 @@ pub fn show(
     if ui.input.clicked {
         workspace.view.gesture = workspace.new_gesture();
     }
+    // While something is dragged, Esc gives that up and keeps the selection.
+    let is_given_up = ui.input.escape && workspace.view.scene.is_dragging();
     let action = if std::mem::take(&mut workspace.view.wants_to_quit) {
         Some(Action::Quit)
-    } else if workspace.view.dialogs.are_closed() {
+    } else if workspace.view.dialogs.are_closed() && !is_given_up {
         actions::pressed(workspace, ui, controls)
     } else {
         None
