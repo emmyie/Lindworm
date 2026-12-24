@@ -67,6 +67,8 @@ A scene is a file with objects, and every scene can have copies of others in it:
 
 ## Files
 
+The folders of animations, pictures and sounds start closed, so that the scenes stay in sight. Click a folder to open or close it.
+
 **+** above the list makes a scene, a component, a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
 
 If you rename a component, it changes `main.rs`, all your code and all scenes. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.

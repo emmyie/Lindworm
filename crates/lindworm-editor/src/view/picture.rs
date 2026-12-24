@@ -513,6 +513,8 @@ mod tests {
     fn enter_in_a_field_does_not_reach_the_files() {
         let mut bench = Bench::new("enter");
         bench.workspace.focus = Focus::Files;
+        // The folder starts closed.
+        files::reveal(&mut bench.workspace.view.files, "pictures/moth.png");
         bench.workspace.view.files.marked = Some("pictures".to_owned());
         let files = Rect { left: 0.0, ..AREA };
         let is_open = |bench: &Bench| {
