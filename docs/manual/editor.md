@@ -22,7 +22,9 @@ The highlights show what you are looking at. They have the color of your theme w
 
 **Make one.** Draw it with **B** (box), **O** (circle) or **T** (text), or press **+** above the list. The menu of the right mouse button puts it exactly where you clicked.
 
-**Select.** Click it in the scene or in the list. Shift or Ctrl selects several, and so does dragging over an empty part of the scene. If objects cover each other, press the right mouse button and choose **Select what is below**.
+**Select.** Click it in the scene or in the list. Shift or Ctrl selects several, and so does dragging over an empty part of the scene. A click takes what is on top there, also if something large below it is selected, such as a floor.
+
+If objects cover each other, press the right mouse button and choose **Select what is below**. A selected object can still be dragged while others cover it. Only a selected background, which is large on the screen, leaves a drag to what lies on it.
 
 **Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it.
 

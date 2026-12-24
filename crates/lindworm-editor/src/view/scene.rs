@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_ui::{Icon, Id, Key, Rect, Style, Tab, TabClick, Ui};
-use lindworm_world::SceneObject;
 
+use super::pick::{self, REACH};
 use super::tree::{is_round, object_icon};
 use super::{HEADER, action_button, action_menu, focus_on_click, inspector, paint};
 use crate::actions::{self, Action, ActionInfo, part};
@@ -19,10 +19,6 @@ const ZOOMS: [f32; 2] = [2.0, 2000.0];
 const HANDLE_GAP: f32 = 5.0;
 const HANDLE: f32 = 4.0;
 const TURN_HANDLE: f32 = 24.0;
-/// How far away a click still counts, in points.
-const REACH: f32 = 7.0;
-/// Whatever is larger on the screen is a background, and leaves the mouse to marks.
-const BACKGROUND: f32 = 160.0;
 
 pub struct SceneView {
     /// The camera and the zoom of the scenes that are not shown right now.
@@ -51,8 +47,11 @@ enum Gesture {
         has_moved: bool,
         /// Leaves the objects where they are, and moves copies of them.
         copies: bool,
-        /// Deselected at the end if nothing was moved.
-        clicked_again: Option<u32>,
+        /// What a click was meant for, if the press was on the selection. It is
+        /// selected at the end if nothing was moved.
+        clicked: Option<u32>,
+        /// Whether that click adds to the selection, or takes away from it.
+        adds: bool,
     },
     Resize {
         object: u32,
@@ -107,6 +106,11 @@ impl SceneView {
 
     pub fn middle(&self, snapped: bool) -> [f32; 2] {
         if snapped { self.camera.map(|value| snap(value, self.grid_step())) } else { self.camera }
+    }
+
+    /// Points per unit.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
     }
 
     pub fn menu_place(&self) -> Option<[f32; 2]> {
@@ -215,7 +219,7 @@ fn show_tabs(workspace: &mut Workspace, ui: &mut Ui, mut header: Rect) {
 fn open_menu(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) {
     workspace.focus = Focus::Panels;
     workspace.tool = Tool::Select;
-    match object_at(workspace, at) {
+    match pick::grabbed_at(workspace, at) {
         Some(object) if workspace.selection.contains(&object) => {}
         found => workspace.select(found),
     }
@@ -264,7 +268,7 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
 
 /// What is below the selected object at the place of the menu.
 pub fn object_below(workspace: &Workspace) -> Option<u32> {
-    let found = objects_at(workspace, workspace.view.scene.menu_place()?);
+    let found = pick::objects_at(workspace, workspace.view.scene.menu_place()?);
     let place = found.iter().position(|id| workspace.selection.contains(id))?;
     // After the lowest one, it starts at the top again.
     let below = found[(place + 1) % found.len()];
@@ -351,7 +355,7 @@ fn open_source(workspace: &mut Workspace, at: [f32; 2]) -> bool {
     if workspace.tool != Tool::Select || handle_at(workspace, at).is_some() {
         return false;
     }
-    let object = object_at(workspace, at).and_then(|id| workspace.document.scene().get(id));
+    let object = pick::object_at(workspace, at).and_then(|id| workspace.document.scene().get(id));
     let Some(from) = object.and_then(|object| object.from.clone()) else { return false };
     workspace.show_scene(&from);
     true
@@ -385,13 +389,16 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) -> Option
         });
     }
     let adds = ui.input.shift || ui.input.command;
-    let Some(object) = object_at(workspace, at) else {
+    let Some(object) = pick::grabbed_at(workspace, at) else {
         let before = if adds { workspace.selection.clone() } else { Vec::new() };
         workspace.select(None);
         workspace.selection.clone_from(&before);
         return Some(Gesture::Collect { from: at, before });
     };
     let was_selected = workspace.selection.contains(&object);
+    // Something else than what is dragged can be on top at this place.
+    let clicked = pick::object_at(workspace, at).filter(|_| was_selected);
+    let clicked = clicked.filter(|id| adds || !workspace.selection.contains(id));
     if !was_selected {
         if adds {
             workspace.toggle_selected(object);
@@ -404,7 +411,8 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) -> Option
         from: at,
         has_moved: false,
         copies: ui.input.alt,
-        clicked_again: (adds && was_selected).then_some(object),
+        clicked,
+        adds,
     })
 }
 
@@ -471,7 +479,7 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             let is_inside = |id: &u32| {
                 let sized = workspace.stage.sized(*id);
                 sized != Sized::Camera
-                    && is_in_reach(workspace, *id)
+                    && pick::is_in_reach(workspace, *id)
                     && workspace
                         .stage
                         .bounds(*id)
@@ -491,8 +499,12 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
 }
 
 fn finish(workspace: &mut Workspace, ui: &mut Ui, gesture: Gesture, at: [f32; 2]) {
-    if let Gesture::Move { clicked_again: Some(object), has_moved: false, .. } = gesture {
-        workspace.toggle_selected(object);
+    if let Gesture::Move { clicked: Some(object), adds, has_moved: false, .. } = gesture {
+        if adds {
+            workspace.toggle_selected(object);
+        } else {
+            workspace.select(Some(object));
+        }
     }
     let Gesture::Draw { from } = gesture else {
         workspace.watch_selection();
@@ -551,7 +563,7 @@ type PlacedHandle = (Handle, [f32; 2]);
 /// The handles of the selected object, if there is just one.
 fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     let &[object] = workspace.selection.as_slice() else { return None };
-    if !is_in_reach(workspace, object) {
+    if !pick::is_in_reach(workspace, object) {
         return None;
     }
     let sized = workspace.stage.sized(object);
@@ -600,107 +612,6 @@ fn handle_at(workspace: &Workspace, at: [f32; 2]) -> Option<(u32, Bounds, Handle
     found.map(|(handle, _)| (object, bounds, handle))
 }
 
-/// Whether the mouse can do anything with it in the scene.
-fn is_in_reach(workspace: &Workspace, id: u32) -> bool {
-    !workspace.stage.is_hidden(id) && !workspace.is_locked(id)
-}
-
-/// The object under the mouse. A selected one goes first, so that it can be
-/// moved even below others.
-fn object_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
-    let stage = &workspace.stage;
-    let is_solid = |id: &u32| {
-        !matches!(stage.sized(*id), Sized::Camera | Sized::Nothing) && is_in_reach(workspace, *id)
-    };
-    let selected = workspace.selection.iter().copied().filter(is_solid);
-    if let Some(selected) = selected.into_iter().find(|id| stage.bounds(*id).contains(at, 0.0)) {
-        return Some(selected);
-    }
-    objects_at(workspace, at).first().copied()
-}
-
-/// All objects at a point, the topmost first.
-fn objects_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
-    objects_among(workspace, &marks(workspace), at)
-}
-
-/// Like [`objects_at`], if the [`marks`] are known already.
-fn objects_among(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<u32> {
-    let stage = &workspace.stage;
-    let reach = REACH * 1.5 / workspace.view.scene.zoom;
-    let is_near = |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
-    let mut drawn = Vec::new();
-    let mut backgrounds = Vec::new();
-    for item in stage.scenery.items.iter().rev() {
-        let bounds = paint::bounds(item);
-        let Some(id) = stage.object(item.object).filter(|_| bounds.contains(at, 0.0)) else {
-            continue;
-        };
-        let smaller_side = bounds.half[0].min(bounds.half[1]) * 2.0;
-        // What is behind a background cannot be seen there.
-        if backgrounds.is_empty() && smaller_side * workspace.view.scene.zoom < BACKGROUND {
-            drawn.push(id);
-        } else {
-            backgrounds.push(id);
-        }
-    }
-    let marked = marks.iter().filter(is_near).map(|(id, _)| *id);
-    let mut found: Vec<u32> = Vec::new();
-    for id in drawn.into_iter().chain(marked).chain(backgrounds) {
-        if !found.contains(&id) && !workspace.is_locked(id) {
-            found.push(id);
-        }
-    }
-    found
-}
-
-/// An object that would be invisible without a mark, and where that mark is.
-type Mark = (u32, [f32; 2]);
-
-/// Finding the marks takes a while in a large scene, so that they are found once
-/// for all the places that are asked about.
-fn marks(workspace: &Workspace) -> Vec<Mark> {
-    let marked = marked_objects(workspace).into_iter();
-    marked.map(|id| (id, mark_place(workspace, id))).collect()
-}
-
-/// Where the mark of an object is. A camera has it at the corner of its frame,
-/// because its center is often where the player is.
-fn mark_place(workspace: &Workspace, id: u32) -> [f32; 2] {
-    let bounds = workspace.stage.bounds(id);
-    if !matches!(workspace.stage.sized(id), Sized::Camera) {
-        return bounds.center;
-    }
-    let [x, y] = bounds.corners()[0];
-    let point = 1.0 / workspace.view.scene.zoom;
-    [x + 10.0 * point, y + 16.0 * point]
-}
-
-/// Objects that would be invisible without a mark.
-fn marked_objects(workspace: &Workspace) -> Vec<u32> {
-    let stage = &workspace.stage;
-    let is_drawn =
-        |id: u32| stage.scenery.items.iter().any(|item| stage.object(item.object) == Some(id));
-    let needs_mark = |id: &u32| {
-        let is_unseen = match stage.sized(*id) {
-            Sized::Nothing | Sized::Camera | Sized::Collider => true,
-            Sized::Contents => !is_drawn(*id),
-            _ => false,
-        };
-        is_unseen && !stage.is_hidden(*id)
-    };
-    objects_with(workspace, "place").filter(needs_mark).collect()
-}
-
-/// The objects that have a component, also if a copy takes it from its scene.
-fn objects_with<'a>(
-    workspace: &'a Workspace,
-    component: &'a str,
-) -> impl Iterator<Item = u32> + 'a {
-    let has = |object: &&SceneObject| workspace.document.whole(object).part(component).is_some();
-    workspace.document.scene().objects.iter().filter(has).map(|object| object.id)
-}
-
 fn cursor_at(workspace: &Workspace, at: [f32; 2]) -> CursorIcon {
     match handle_at(workspace, at) {
         Some((_, _, Handle::Turn | Handle::Hinge)) => CursorIcon::Grab,
@@ -714,7 +625,7 @@ fn cursor_at(workspace: &Workspace, at: [f32; 2]) -> CursorIcon {
                 _ => CursorIcon::NwseResize,
             }
         }
-        None if object_at(workspace, at).is_some() => CursorIcon::Move,
+        None if pick::grabbed_at(workspace, at).is_some() => CursorIcon::Move,
         None => CursorIcon::Default,
     }
 }
@@ -737,11 +648,11 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
             paint::outline(&mut canvas, bounds, is_round, 1.5 * point, ui.theme.good);
         }
     }
-    for camera in objects_with(workspace, "camera").filter(|id| !stage.is_hidden(*id)) {
+    for camera in pick::objects_with(workspace, "camera").filter(|id| !stage.is_hidden(*id)) {
         let bounds = stage.bounds(camera);
         paint::outline(&mut canvas, bounds, false, 1.0 * point, ui.theme.muted.opacity(0.7));
     }
-    for id in objects_with(workspace, "hinge").filter(|id| !stage.is_hidden(*id)) {
+    for id in pick::objects_with(workspace, "hinge").filter(|id| !stage.is_hidden(*id)) {
         let is_selected = workspace.selection.contains(&id);
         let color = if is_selected { ui.accent } else { ui.theme.muted };
         draw_hinge(&mut canvas, workspace, ui, id, color);
@@ -757,7 +668,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
     }
     let is_idle = view.gesture.is_none() && is_over && workspace.tool == Tool::Select;
     if is_idle
-        && let Some(hovered) = object_at(workspace, at)
+        && let Some(hovered) = pick::object_at(workspace, at)
         && !workspace.selection.contains(&hovered)
         && handle_at(workspace, at).is_none()
     {
@@ -869,11 +780,11 @@ fn draw_hinge(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, id: u32, colo
 
 /// Icons for what cannot be seen in the game.
 fn show_markers(workspace: &Workspace, ui: &mut Ui, area: Rect) {
-    let marks = marks(workspace);
+    let marks = pick::marks(workspace);
     for &(id, place) in &marks {
         let object = workspace.document.scene().get(id);
         let is_selected = workspace.selection.contains(&id);
-        let top = objects_among(workspace, &marks, place).first().copied();
+        let top = pick::objects_among(workspace, &marks, place).first().copied();
         let is_covered = top.is_some_and(|top| top != id);
         if is_covered && !is_selected {
             continue;
@@ -938,33 +849,4 @@ fn show_zoom(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let text = format!("{} %", decimal(zoom, 0));
     ui.text_at(row, &text, Style::Small, ui.theme.muted, 0.5);
     ui.tip(row, "Scroll to zoom, and drag with the middle mouse button to move the view");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::project::{Builder, Folder};
-
-    #[test]
-    fn marks_leave_the_player_to_the_mouse() {
-        let root = std::env::temp_dir().join(format!("lindworm-marks-{}", std::process::id()));
-        Folder::create(&root, "Marks").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
-        let mut add = |name: &str, component: &str| {
-            let id = workspace.add_object(name, None, [0.0; 2], Vec::new());
-            workspace.add_component(component);
-            id
-        };
-        let camera = add("Camera", "camera");
-        let floor = add("Floor", "shape");
-        let player = add("Player", "shape");
-        let walls = add("Walls", "place");
-        workspace.set_fields("shape", "size", vec![(floor, "32 18".to_owned())], None);
-        workspace.select(None);
-        workspace.update(std::time::Duration::ZERO, lindworm_world::PadBits::default());
-
-        assert_eq!(object_at(&workspace, mark_place(&workspace, camera)), Some(camera));
-        assert_eq!(objects_at(&workspace, [0.0; 2]), [player, walls, floor]);
-        std::fs::remove_dir_all(root).unwrap();
-    }
 }

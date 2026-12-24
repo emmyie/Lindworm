@@ -1,0 +1,228 @@
+//! Which object of the scene is at a place.
+
+use lindworm_world::SceneObject;
+
+use super::paint;
+use crate::stage::Sized;
+use crate::workspace::Workspace;
+
+/// How far away a click still counts, in points.
+pub const REACH: f32 = 7.0;
+/// Whatever is larger on the screen is a background, and leaves the mouse to marks.
+const BACKGROUND: f32 = 160.0;
+
+/// One of the things that a point of the scene is on.
+struct Hit {
+    object: u32,
+    is_background: bool,
+}
+
+/// Whether the mouse can do anything with it in the scene.
+pub fn is_in_reach(workspace: &Workspace, id: u32) -> bool {
+    !workspace.stage.is_hidden(id) && !workspace.is_locked(id)
+}
+
+/// What a click at a point selects: whatever is on top there.
+pub fn object_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
+    objects_at(workspace, at).first().copied()
+}
+
+/// All objects at a point, the topmost first.
+pub fn objects_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
+    objects_among(workspace, &marks(workspace), at)
+}
+
+/// Like [`objects_at`], if the [`marks`] are known already.
+pub fn objects_among(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<u32> {
+    hits(workspace, marks, at).iter().map(|hit| hit.object).collect()
+}
+
+/// What dragging at a point moves. A selected object goes first, so that it can be
+/// moved even below others. A selected background does not go before what lies on
+/// it.
+pub fn grabbed_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
+    let hits = hits(workspace, &marks(workspace), at);
+    let is_selected = |id: &u32| workspace.selection.contains(id);
+    // A selected mark, or a small selected object, is what was pointed at.
+    let pointed = hits.iter().find(|hit| !hit.is_background && is_selected(&hit.object));
+    if let Some(hit) = pointed {
+        return Some(hit.object);
+    }
+    // A camera and an object with nothing to show are taken by their frame or mark
+    // only.
+    let covers = |id: &u32| {
+        !matches!(workspace.stage.sized(*id), Sized::Camera | Sized::Nothing)
+            && is_in_reach(workspace, *id)
+            && workspace.stage.bounds(*id).contains(at, 0.0)
+    };
+    let Some(selected) = workspace.selection.iter().copied().find(covers) else {
+        return hits.first().map(|hit| hit.object);
+    };
+    let half = workspace.stage.bounds(selected).half;
+    let top = hits.first().filter(|hit| {
+        is_background(workspace, half)
+            && !hit.is_background
+            && !workspace.document.is_inside(hit.object, selected)
+    });
+    Some(top.map_or(selected, |hit| hit.object))
+}
+
+fn is_background(workspace: &Workspace, half: [f32; 2]) -> bool {
+    half[0].min(half[1]) * 2.0 * workspace.view.scene.zoom() >= BACKGROUND
+}
+
+/// Small things that are drawn, then marks, then frames of cameras, then
+/// backgrounds. Locked objects are left out.
+fn hits(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<Hit> {
+    let stage = &workspace.stage;
+    let reach = REACH * 1.5 / workspace.view.scene.zoom();
+    let is_near = |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
+    let mut drawn = Vec::new();
+    let mut backgrounds = Vec::new();
+    for item in stage.scenery.items.iter().rev() {
+        let bounds = paint::bounds(item);
+        let Some(id) = stage.object(item.object).filter(|_| bounds.contains(at, 0.0)) else {
+            continue;
+        };
+        // What is behind a background cannot be seen there.
+        if backgrounds.is_empty() && !is_background(workspace, bounds.half) {
+            drawn.push(id);
+        } else {
+            backgrounds.push(id);
+        }
+    }
+    let marked = marks.iter().filter(is_near).map(|(id, _)| *id);
+    let front = drawn.into_iter().chain(marked).map(|object| Hit { object, is_background: false });
+    let back = backgrounds.into_iter().map(|object| Hit { object, is_background: true });
+    let mut found: Vec<Hit> = Vec::new();
+    for hit in front.chain(back) {
+        let is_known = found.iter().any(|other| other.object == hit.object);
+        if !is_known && !workspace.is_locked(hit.object) {
+            found.push(hit);
+        }
+    }
+    found
+}
+
+/// An object that would be invisible without a mark, and where that mark is.
+pub type Mark = (u32, [f32; 2]);
+
+/// Finding the marks takes a while in a large scene, so that they are found once
+/// for all the places that are asked about.
+pub fn marks(workspace: &Workspace) -> Vec<Mark> {
+    let marked = marked_objects(workspace).into_iter();
+    marked.map(|id| (id, mark_place(workspace, id))).collect()
+}
+
+/// Where the mark of an object is. A camera has it at the corner of its frame,
+/// because its center is often where the player is.
+fn mark_place(workspace: &Workspace, id: u32) -> [f32; 2] {
+    let bounds = workspace.stage.bounds(id);
+    if !matches!(workspace.stage.sized(id), Sized::Camera) {
+        return bounds.center;
+    }
+    let [x, y] = bounds.corners()[0];
+    let point = 1.0 / workspace.view.scene.zoom();
+    [x + 10.0 * point, y + 16.0 * point]
+}
+
+/// Objects that would be invisible without a mark.
+fn marked_objects(workspace: &Workspace) -> Vec<u32> {
+    let stage = &workspace.stage;
+    let is_drawn =
+        |id: u32| stage.scenery.items.iter().any(|item| stage.object(item.object) == Some(id));
+    let needs_mark = |id: &u32| {
+        let is_unseen = match stage.sized(*id) {
+            Sized::Nothing | Sized::Camera | Sized::Collider => true,
+            Sized::Contents => !is_drawn(*id),
+            _ => false,
+        };
+        is_unseen && !stage.is_hidden(*id)
+    };
+    objects_with(workspace, "place").filter(needs_mark).collect()
+}
+
+/// The objects that have a component, also if a copy takes it from its scene.
+pub fn objects_with<'a>(
+    workspace: &'a Workspace,
+    component: &'a str,
+) -> impl Iterator<Item = u32> + 'a {
+    let has = |object: &&SceneObject| workspace.document.whole(object).part(component).is_some();
+    workspace.document.scene().objects.iter().filter(has).map(|object| object.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::part;
+    use crate::trial::Bench;
+
+    fn update(workspace: &mut Workspace) {
+        workspace.select(None);
+        workspace.update(std::time::Duration::ZERO, lindworm_world::PadBits::default());
+    }
+
+    /// A box with its middle at a place. It is a background from 4 units on.
+    fn add_box(workspace: &mut Workspace, parent: Option<u32>, at: [f32; 2], size: &str) -> u32 {
+        workspace.add_object("Box", parent, at, vec![part("shape", &[("size", size)])])
+    }
+
+    #[test]
+    fn marks_leave_the_player_to_the_mouse() {
+        let mut bench = Bench::empty("marks", "Marks");
+        let workspace = &mut bench.workspace;
+        let mut add = |name: &str, component: &str| {
+            let id = workspace.add_object(name, None, [0.0; 2], Vec::new());
+            workspace.add_component(component);
+            id
+        };
+        let camera = add("Camera", "camera");
+        let floor = add("Floor", "shape");
+        let player = add("Player", "shape");
+        let walls = add("Walls", "place");
+        workspace.set_fields("shape", "size", vec![(floor, "32 18".to_owned())], None);
+        update(workspace);
+
+        assert_eq!(object_at(workspace, mark_place(workspace, camera)), Some(camera));
+        assert_eq!(objects_at(workspace, [0.0; 2]), [player, walls, floor]);
+    }
+
+    #[test]
+    fn a_selected_floor_does_not_cover_what_is_on_it() {
+        let mut bench = Bench::empty("floor", "Floor");
+        let workspace = &mut bench.workspace;
+        let floor = add_box(workspace, None, [0.0; 2], "32 18");
+        let wall = add_box(workspace, None, [5.0, 0.0], "2 2");
+        let camera = workspace.add_object("Camera", None, [0.0; 2], vec![part("camera", &[])]);
+        update(workspace);
+        workspace.select(Some(floor));
+
+        let mark = mark_place(workspace, camera);
+        for (at, expected) in [([5.0, 0.0], wall), (mark, camera), ([-5.0, 0.0], floor)] {
+            assert_eq!(object_at(workspace, at), Some(expected), "a click at {at:?}");
+            assert_eq!(grabbed_at(workspace, at), Some(expected), "a drag at {at:?}");
+        }
+    }
+
+    #[test]
+    fn a_selected_object_can_be_dragged_below_others() {
+        let mut bench = Bench::empty("below", "Below");
+        let workspace = &mut bench.workspace;
+        let lower = add_box(workspace, None, [0.0; 2], "2 2");
+        let upper = add_box(workspace, None, [1.0, 0.0], "2 2");
+        let spawn = workspace.add_object("Spawn", None, [10.0, 0.0], Vec::new());
+        let player = add_box(workspace, None, [10.0, 0.0], "1 1");
+        let house = add_box(workspace, None, [20.0, 0.0], "6 6");
+        let door = add_box(workspace, Some(house), [0.0; 2], "1 2");
+        update(workspace);
+
+        // What is clicked is on top, what is dragged is the selected one.
+        for (selected, at, top) in
+            [(lower, [0.5, 0.0], upper), (spawn, [10.0, 0.0], player), (house, [20.0, 0.0], door)]
+        {
+            workspace.select(Some(selected));
+            assert_eq!(object_at(workspace, at), Some(top), "a click at {at:?}");
+            assert_eq!(grabbed_at(workspace, at), Some(selected));
+        }
+    }
+}

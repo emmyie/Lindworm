@@ -11,6 +11,7 @@ mod game;
 mod input;
 mod inspector;
 pub mod paint;
+mod pick;
 mod picker;
 mod picture;
 mod runs;
