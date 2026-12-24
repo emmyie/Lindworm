@@ -70,9 +70,12 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut
     let (whole, area, spot) = place_picture(workspace, ui, rest, sheet)?;
     ui.picture(whole, spot, sheet.smooth);
     draw_cuts(ui, area, sheet);
+    // Marks can be left from when the picture was cut into more tiles. They would be
+    // drawn over what is below the picture.
+    let count = sheet.count();
     let state = &mut workspace.view.shown_file.picture.marks;
     if mode == Mode::Solid {
-        for (number, form) in &sheet.forms {
+        for (number, form) in sheet.forms.iter().filter(|(number, _)| **number < count) {
             fill_form(ui, cell(area, sheet, *number), *form, ui.theme.good.opacity(0.5));
         }
         let step = mark_solid(ui, area, sheet, state);
@@ -80,7 +83,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut
     }
     state.kind = state.kind.min(sheet.kinds.len().saturating_sub(1));
     if let Some(kind) = sheet.kinds.get(state.kind) {
-        for (number, joints) in &kind.tiles {
+        for (number, joints) in kind.tiles.iter().filter(|(number, _)| *number < count) {
             draw_joints(ui, cell(area, sheet, *number), *joints);
         }
     }
@@ -374,4 +377,44 @@ fn show_layouts(ui: &mut Ui, rest: &mut Rect, sheet: &Sheet, state: &mut MarkSta
         }
     }
     rest.cut_top(2.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use lindworm_app::{Controls, Screen};
+    use lindworm_ui::Theme;
+
+    use super::*;
+    use crate::pictures::tests::write;
+    use crate::trial::Bench;
+
+    /// How many shapes are drawn for a picture of four tiles, of which `marked` is
+    /// solid and of a kind.
+    fn drawn(workspace: &mut Workspace, mode: Mode, marked: Option<i32>) -> usize {
+        let mut sheet = Sheet { columns: 4, ..Sheet::new("land.png") };
+        sheet.forms.extend(marked.map(|tile| (tile, TileForm::FULL)));
+        let tiles = marked.map(|tile| (tile, Joints::default())).into_iter().collect();
+        sheet.kinds.push(TileKind { name: "wall".to_owned(), tiles });
+        workspace.view.shown_file.picture.marks.mode = mode;
+        let mut ui = Ui::new(Theme::default());
+        let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
+        ui.begin(&Controls::default(), screen, Duration::from_millis(16));
+        let mut rest = Rect::new(1000.0, 0.0, 280.0, 720.0);
+        show(workspace, &mut ui, &mut rest, &mut sheet);
+        ui.end().iter().map(|layer| layer.canvas.shapes.len()).sum()
+    }
+
+    #[test]
+    fn marks_of_tiles_that_are_gone_are_not_drawn() {
+        let mut bench = Bench::empty("gone-marks", "Gone marks");
+        write(&bench.workspace.folder, "land.png", 64, 16);
+        bench.workspace.look_at_files();
+        for mode in [Mode::Solid, Mode::Kinds] {
+            let bare = drawn(&mut bench.workspace, mode, None);
+            assert!(drawn(&mut bench.workspace, mode, Some(1)) > bare, "{mode:?}");
+            assert_eq!(drawn(&mut bench.workspace, mode, Some(9)), bare, "{mode:?}");
+        }
+    }
 }

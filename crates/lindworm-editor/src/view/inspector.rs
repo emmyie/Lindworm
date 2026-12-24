@@ -783,10 +783,13 @@ fn show_field(
             ui.switch(id, row, is_on).then(|| Edit::Text((!is_on).to_string()))
         }
         // What does not fit is kept as it was typed, so that it can be said.
-        FieldKind::Color => ui.color_field(id, row, read_color(text)).map(|new| match new {
-            Ok(new) => Edit::Color(new),
-            Err(typed) => Edit::Text(typed),
-        }),
+        FieldKind::Color => {
+            let color = value.as_deref().map(read_color);
+            ui.color_field(id, row, color, MIXED).map(|new| match new {
+                Ok(new) => Edit::Color(new),
+                Err(typed) => Edit::Text(typed),
+            })
+        }
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
         FieldKind::Picture => {
             if let Some(new) = choose_file(workspace, ui, id, row, Asset::Picture, value.as_deref())
@@ -1471,7 +1474,7 @@ mod tests {
     use std::time::Duration;
 
     use lindworm_app::{Controls, Screen};
-    use lindworm_ui::Theme;
+    use lindworm_ui::{Key, Theme};
     use lindworm_world::Scene;
 
     use super::*;
@@ -1533,6 +1536,38 @@ object 00000001 Pane
             object.part("shape").and_then(|part| part.field("color")).map(str::to_owned)
         };
         assert_eq!([set(1), set(2)], ["10203040", "102030"].map(|color| Some(color.to_owned())));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The field was filled with white, so that typing added to it.
+    #[test]
+    fn the_color_field_of_objects_that_differ_is_empty() {
+        let root = std::env::temp_dir().join(format!("lindworm-colors-{}", std::process::id()));
+        Folder::create(&root, "Colors").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let ids = ["ff0000", "00ff00"].map(|color| {
+            let shape = crate::actions::part("shape", &[("color", color)]);
+            workspace.add_object("Box", None, [0.0; 2], vec![shape])
+        });
+        workspace.selection = ids.to_vec();
+        let color = FieldInfo { name: "color".to_owned(), ..field(FieldKind::Color, None) };
+        let mut ui = Ui::new(Theme::default());
+        let mut frame = |click: bool, keys: Vec<Key>, text: &str| {
+            let screen = Screen { size: [400.0, 100.0], scale: 1.0 };
+            ui.begin(&Controls::default(), screen, Duration::from_millis(16));
+            (ui.input.mouse, ui.input.clicked) = ([250.0, 12.0], click);
+            (ui.input.keys, ui.input.text) = (keys, text.to_owned());
+            let row = Rect::new(0.0, 0.0, 300.0, ROW);
+            show_field(&mut workspace, &mut ui, row, "shape", &color);
+            ui.end();
+        };
+        frame(true, Vec::new(), "");
+        frame(false, vec![Key::End], "102030");
+        frame(false, vec![Key::Enter], "");
+        for id in ids {
+            let shape = workspace.document.scene().get(id).unwrap().part("shape").unwrap();
+            assert_eq!(shape.field("color"), Some("102030"));
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -532,19 +532,24 @@ impl Ui {
     /// A color that can be typed or picked. Returns the new one. Typed text that
     /// is not six digits comes back as it is, without a `#`, so that it can be
     /// refused with a message, or read in another way.
+    ///
+    /// Without a `color`, such as for things that differ, the field is empty and shows
+    /// `hint`.
     pub fn color_field(
         &mut self,
         id: Id,
         rect: Rect,
-        color: Color,
+        color: Option<Color>,
+        hint: &str,
     ) -> Option<Result<Color, String>> {
-        let text = format!("{:06x}", color.to_hex());
+        let text = color.map_or(String::new(), |color| format!("{:06x}", color.to_hex()));
         let mut field = rect;
         let swatch = field.cut_left(rect.height);
         field.cut_left(4.0);
-        let typed = self.text_field(id, field, &text, "");
+        let typed = self.text_field(id, field, &text, hint);
         let (corner, line) = (self.theme.corner, self.theme.raised_hover);
-        self.push(self.shape(swatch, color).rounded(corner).bordered(1.0, line));
+        let shown = color.unwrap_or(self.theme.field);
+        self.push(self.shape(swatch, shown).rounded(corner).bordered(1.0, line));
         let menu = id.with("picker");
         if self.hovers(swatch) {
             self.cursor = CursorIcon::Pointer;
@@ -553,7 +558,8 @@ impl Ui {
             self.open(menu);
         }
         let picked = self.menu_area(menu, rect, [232.0, 196.0], |ui, area| {
-            ui.color_picker(menu, area.inset(10.0, 10.0), color)
+            let start = color.unwrap_or(Color::hex(0xff_ff_ff));
+            ui.color_picker(menu, area.inset(10.0, 10.0), start)
         });
         let digits = typed.as_deref().map(|text| text.trim().trim_start_matches('#'));
         let typed = digits.map(|digits| {
@@ -1122,7 +1128,7 @@ mod tests {
         let mut bench = Bench::new();
         let draw = |bench: &mut Bench, input| {
             let white = Color::hex(0xffffff);
-            bench.frame(input, |ui| ui.color_field(Id::new("c"), FIELD, white))
+            bench.frame(input, |ui| ui.color_field(Id::new("c"), FIELD, Some(white), ""))
         };
         for (typed, expected) in [("#102030", Ok(Color::hex(0x102030))), ("red", Err("red"))] {
             draw(&mut bench, click(Rect::new(50.0, 0.0, 10.0, 20.0)));
