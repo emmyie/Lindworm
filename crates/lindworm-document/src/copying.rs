@@ -1,9 +1,10 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 
 use lindworm_world::{Part, Scene, SceneObject};
 
+use crate::document::numbered;
 use crate::{Change, Document};
 
 impl Document {
@@ -35,16 +36,18 @@ impl Document {
             new_ids.insert(object.id, self.new_id());
         }
         let mut outermost = Vec::new();
-        let mut names = Document::new(self.scene().clone());
+        // Each of the new ones needs a name that the others do not have either.
+        let names = self.scene().objects.iter().map(|object| object.name.clone());
+        let mut taken: HashSet<String> = names.collect();
         for object in &mut copied.objects {
             object.id = new_ids[&object.id];
             match object.parent.and_then(|old| new_ids.get(&old)) {
                 Some(new) => object.parent = Some(*new),
                 None => {
                     object.parent = parent;
-                    object.name = names.free_name(&object.name);
+                    object.name = numbered(&object.name, |name| taken.contains(name));
                     outermost.push(object.id);
-                    names.remember_name(object);
+                    taken.insert(object.name.clone());
                 }
             }
             // The copy of an object that points to another copied one points to
@@ -54,10 +57,6 @@ impl Document {
         let end = self.scene().objects.len();
         let objects = (end..).zip(copied.objects).collect::<Vec<_>>();
         (!objects.is_empty()).then_some((Change::Insert(objects), outermost))
-    }
-
-    fn remember_name(&mut self, object: &SceneObject) {
-        self.apply("", [Change::Insert(vec![(0, object.clone())])]);
     }
 
     /// Why a copied text cannot be pasted here: a scene would get inside of itself.
@@ -190,7 +189,8 @@ impl Document {
 
 /// The id that a value could be a reference to.
 fn reference(value: &str) -> Option<u32> {
-    (value.len() == 8).then(|| u32::from_str_radix(value, 16).ok()).flatten()
+    // Shorter numbers are ordinary values.
+    u32::from_str_radix(value, 16).ok().filter(|_| value.len() == 8)
 }
 
 fn relink(object: &mut SceneObject, new_ids: &HashMap<u32, u32>) {

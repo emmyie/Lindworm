@@ -13,8 +13,9 @@ use lindworm_world::{Part, Scene, SceneObject};
 use crate::actions::Request;
 use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
-use crate::code::{CodeFiles, find};
+use crate::code::{OpenCode, find, line_and_column};
 use crate::filing::FileSteps;
+use crate::findings::forget;
 use crate::lock::Lock;
 use crate::marks::{Mark, Marks};
 use crate::names;
@@ -116,11 +117,14 @@ pub struct Workspace {
     /// The locked objects with everything inside of them.
     locked: HashSet<u32>,
     pub builder: Builder,
+    /// The stamp of the code that the game was built from, for the runs that it
+    /// plays. The files may say something else by the time that one is saved.
+    built_code: u64,
     pub exporter: Exporter,
     pub run: Run,
     /// The saved runs, from the newest to the oldest.
     pub runs: Vec<Summary>,
-    pub code: CodeFiles,
+    pub code: OpenCode,
     /// Everything in the project's folder.
     pub files: Vec<FileEntry>,
     pub pictures: PictureFiles,
@@ -172,22 +176,21 @@ impl Workspace {
         let folder = Folder::open(root)?;
         let (file, document) = Files::open(&folder.scenes(), &folder.animations())?;
         let marks = Marks::open(folder.working_folder().join("marks"));
-        let files = folder.files();
-        let mut pictures = PictureFiles::default();
-        pictures.refresh(&folder, &files);
         let mut workspace = Workspace {
             stage: Stage::new(document.all()),
             staged: (document.revision(), document.name().to_owned()),
             open_scenes: vec![document.name().to_owned()],
             played_level: None,
             builder: builder(folder.clone()),
+            built_code: code_stamp(&folder),
             exporter: Exporter::new(folder.clone()),
             run: Run::new(folder.root()),
             runs: Runs::of(&folder).summaries(&[]),
-            files,
-            pictures,
-            code_files: folder.code_files(),
-            own_code: folder.own_code(),
+            // Filled right below, as after every change on the disk.
+            files: Vec::new(),
+            pictures: PictureFiles::default(),
+            code_files: Vec::new(),
+            own_code: Vec::new(),
             code_mentions: CodeMentions::default(),
             browse: None,
             file_steps: FileSteps::default(),
@@ -197,7 +200,7 @@ impl Workspace {
             file,
             folder,
             selection: Vec::new(),
-            code: CodeFiles::default(),
+            code: OpenCode::default(),
             refreshed: Instant::now(),
             screen: Screen::Scene,
             focus: Focus::Panels,
@@ -212,7 +215,7 @@ impl Workspace {
             _lock: lock,
         };
         workspace.look_at_marks();
-        workspace.look_at_code();
+        workspace.look_at_files();
         let saved = |path: &str| match path {
             SCENE_FILE => Some(workspace.document.all().write()),
             path => workspace.folder.read(path).ok(),
@@ -246,6 +249,7 @@ impl Workspace {
         self._lock = Lock::default();
     }
 
+    /// Builds the stage anew without what is hidden, and finds out what is locked.
     fn look_at_marks(&mut self) {
         let scene = self.document.scene();
         let hidden = self.marks.with_contents(Mark::Hidden, scene);
@@ -271,6 +275,7 @@ impl Workspace {
         self.holds_complaint = false;
         self.update_stage();
         if let Some(program) = self.builder.update() {
+            self.built_code = code_stamp(&self.folder);
             self.run.change_program(program);
         }
         if let Some((platform, result)) = self.exporter.update()
@@ -290,7 +295,8 @@ impl Workspace {
         if self.focus == Focus::Game && self.run.phase() != Phase::Running {
             self.focus = Focus::Panels;
         }
-        // What was selected before the run started, or before it was repeated.
+        // Nothing is watched yet if the object was selected before the run started,
+        // or before it was repeated.
         if self.run.watched().is_none() && !self.selection.is_empty() {
             self.watch_selection();
         }
@@ -362,7 +368,7 @@ impl Workspace {
         if kept.run.ticks() < SHORTEST_RUN && kept.run.crash.is_none() {
             return;
         }
-        kept.run.code = code_stamp(&self.folder);
+        kept.run.code = self.built_code;
         let runs = Runs::of(&self.folder);
         let result = match kept.name.clone() {
             Some(name) => runs.write(&name, &kept.run).map(|()| name),
@@ -585,8 +591,7 @@ impl Workspace {
         let name = self.name_at_cursor()?;
         let place = |file: &str, text: &str, name: &str| {
             let start = find::definition(text, name)?.start;
-            let line = text[..start].matches('\n').count() as u32 + 1;
-            let column = text[..start].rsplit('\n').next()?.chars().count() as u32 + 1;
+            let (line, column) = line_and_column(text, start);
             Some((file.to_owned(), line, column))
         };
         // A module or a table means the component.
@@ -774,7 +779,7 @@ impl Workspace {
         self.apply(&name, changes, gesture);
     }
 
-    fn apply(&mut self, name: &str, changes: Vec<Change>, gesture: Option<u64>) {
+    pub fn apply(&mut self, name: &str, changes: Vec<Change>, gesture: Option<u64>) {
         match gesture {
             Some(gesture) => self.document.apply_during(gesture, name, changes),
             None => self.document.apply(name, changes),
@@ -790,14 +795,8 @@ impl Workspace {
             let is_kept = |field: &&String| {
                 object.from.is_some() && component == "place" && *field == "position"
             };
-            changes.extend(fields.iter().filter(|field| !is_kept(field)).map(|field| {
-                Change::SetField {
-                    object: object.id,
-                    component: component.to_owned(),
-                    field: field.clone(),
-                    value: None,
-                }
-            }));
+            let given_up = fields.iter().filter(|field| !is_kept(field));
+            changes.extend(given_up.map(|field| forget(object.id, component, field)));
         }
         self.document.apply("Use the defaults", changes);
     }
@@ -961,19 +960,19 @@ impl Workspace {
         self.selection = new;
         true
     }
+}
 
-    /// Reads what was typed into a field. Returns nothing if it does not fit.
-    pub fn check(&self, kind: &FieldKind, text: &str) -> Option<String> {
-        use lindworm_world::{Angle, Color, Fx, Vec2};
-        match kind {
-            FieldKind::Number => stage::check::<Fx>(text),
-            FieldKind::Whole => stage::check::<i64>(text),
-            FieldKind::Vector => stage::check::<Vec2>(text),
-            FieldKind::Angle => stage::check::<Angle>(text),
-            FieldKind::Color => stage::check::<Color>(text),
-            FieldKind::Switch => stage::check::<bool>(text),
-            _ => Some(text.to_owned()),
-        }
+/// Reads what was typed into a field. Returns nothing if it does not fit.
+pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
+    use lindworm_world::{Angle, Color, Fx, Vec2};
+    match kind {
+        FieldKind::Number => stage::check::<Fx>(text),
+        FieldKind::Whole => stage::check::<i64>(text),
+        FieldKind::Vector => stage::check::<Vec2>(text),
+        FieldKind::Angle => stage::check::<Angle>(text),
+        FieldKind::Color => stage::check::<Color>(text),
+        FieldKind::Switch => stage::check::<bool>(text),
+        _ => Some(text.to_owned()),
     }
 }
 
@@ -982,6 +981,7 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::trial::Bench;
 
     /// The components of an object, in their order.
     fn components(workspace: &Workspace, id: u32) -> Vec<String> {
@@ -991,17 +991,16 @@ mod tests {
 
     #[test]
     fn components_can_be_put_in_order_and_copied() {
-        let root = std::env::temp_dir().join(format!("lindworm-order-{}", std::process::id()));
-        Folder::create(&root, "Order").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut bench = Bench::empty("order", "Order");
+        let workspace = &mut bench.workspace;
         let first = workspace.add_object("First", None, [0.0; 2], Vec::new());
         for component in ["shape", "collider", "body"] {
             workspace.add_component(component);
         }
         workspace.put_component("body", Some("shape"));
-        assert_eq!(components(&workspace, first), ["place", "body", "shape", "collider"]);
+        assert_eq!(components(workspace, first), ["place", "body", "shape", "collider"]);
         workspace.put_component("body", None);
-        assert_eq!(components(&workspace, first), ["place", "shape", "collider", "body"]);
+        assert_eq!(components(workspace, first), ["place", "shape", "collider", "body"]);
         let before = workspace.document.revision();
         workspace.put_component("shape", Some("collider"));
         assert_eq!(workspace.document.revision(), before, "it is there already");
@@ -1020,24 +1019,22 @@ mod tests {
             let object = workspace.document.scene().get(id).unwrap();
             assert_eq!(object.part("shape").unwrap().field("corner"), Some("0.25"));
         }
-        assert_eq!(components(&workspace, first), ["place", "shape", "collider", "body"]);
+        assert_eq!(components(workspace, first), ["place", "shape", "collider", "body"]);
 
         workspace.selection = vec![second];
         workspace.remove_component("place");
         workspace.add_component("place");
-        assert_eq!(components(&workspace, second), ["place", "shape"], "a place goes first");
+        assert_eq!(components(workspace, second), ["place", "shape"], "a place goes first");
         workspace.undo();
         workspace.undo();
-        assert_eq!(components(&workspace, second), ["place", "shape"]);
-        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(components(workspace, second), ["place", "shape"]);
     }
 
     /// What a copy takes from its scene stays, and its position is never given up.
     #[test]
     fn a_copy_keeps_the_components_of_its_scene() {
-        let root = std::env::temp_dir().join(format!("lindworm-copy-{}", std::process::id()));
-        Folder::create(&root, "Copy").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut bench = Bench::empty("copy", "Copy");
+        let workspace = &mut bench.workspace;
         workspace.new_scene("lamp", "scenes").unwrap();
         workspace.add_object("Unused", None, [0.0; 2], Vec::new());
         workspace.delete_selected();
@@ -1053,30 +1050,28 @@ mod tests {
         workspace.remove_component("shape");
         assert_eq!(workspace.document.revision(), before);
         assert!(workspace.notice.as_ref().unwrap().text.contains("comes from the scene lamp"));
-        assert_eq!(components(&workspace, copy), ["place"]);
+        assert_eq!(components(workspace, copy), ["place"]);
 
         workspace.set_fields("shape", "size", vec![(copy, "2 2".to_owned())], None);
         workspace.set_fields("place", "angle", vec![(copy, "90".to_owned())], None);
-        assert_eq!(components(&workspace, copy), ["place", "shape"]);
+        assert_eq!(components(workspace, copy), ["place", "shape"]);
         workspace.use_defaults("shape", &["size".to_owned()]);
         workspace.use_defaults("place", &["position".to_owned(), "angle".to_owned()]);
-        assert_eq!(components(&workspace, copy), ["place"]);
+        assert_eq!(components(workspace, copy), ["place"]);
         let place = workspace.document.scene().get(copy).unwrap().part("place").unwrap();
         assert_eq!(place.fields, [("position".to_owned(), "2 1".to_owned())]);
 
         // What it has in addition can go again.
         workspace.add_component("body");
         workspace.remove_component("body");
-        assert_eq!(components(&workspace, copy), ["place"]);
-        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(components(workspace, copy), ["place"]);
     }
 
     #[test]
     fn taking_the_other_version_tells_why_it_cannot() {
-        let root = std::env::temp_dir().join(format!("lindworm-other-{}", std::process::id()));
-        Folder::create(&root, "Other").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
-        fs::write(root.join(SCENE_FILE), "<<<<<<< HEAD\n").unwrap();
+        let mut bench = Bench::empty("other", "Other");
+        let workspace = &mut bench.workspace;
+        fs::write(bench.root.join(SCENE_FILE), "<<<<<<< HEAD\n").unwrap();
         workspace.look_at_others();
         workspace.add_object("Box", None, [0.0; 2], Vec::new());
         assert!(!workspace.save());
@@ -1087,32 +1082,30 @@ mod tests {
         assert!(workspace.view.dialogs.take().is_none(), "not the same question again");
         let notice = workspace.notice.as_ref().unwrap();
         assert!(notice.is_error && notice.text.contains("main.scene, line 1"), "{}", notice.text);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn every_problem_of_saving_is_told_and_stays() {
-        let root = std::env::temp_dir().join(format!("lindworm-unsaved-{}", std::process::id()));
-        Folder::create(&root, "Unsaved").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut bench = Bench::empty("unsaved", "Unsaved");
+        let workspace = &mut bench.workspace;
         workspace.new_component("Weight", "src").unwrap();
         assert!(workspace.save());
         workspace.code.current().unwrap().edit.insert("//\n");
         workspace.add_object("Box", None, [0.0; 2], Vec::new());
         let in_the_way = ["src/.weight.rs.new", "scenes/.main.scene.new"];
         for path in in_the_way {
-            fs::create_dir(root.join(path)).unwrap();
+            fs::create_dir(bench.root.join(path)).unwrap();
         }
         assert!(!workspace.save());
         let text = workspace.notice.as_ref().unwrap().text.clone();
         assert!(text.contains("weight.rs: ") && text.contains("Cannot save the scene"), "{text}");
-        fs::remove_dir(root.join(in_the_way[0])).unwrap();
+        fs::remove_dir(bench.root.join(in_the_way[0])).unwrap();
         assert!(!workspace.save());
 
         // A change to files cannot keep the scene saved, and says so to the end.
-        fs::remove_dir(root.join(in_the_way[1])).unwrap();
+        fs::remove_dir(bench.root.join(in_the_way[1])).unwrap();
         assert!(workspace.save());
-        fs::create_dir(root.join(in_the_way[1])).unwrap();
+        fs::create_dir(bench.root.join(in_the_way[1])).unwrap();
         workspace.new_component("Sway", "src").unwrap();
         workspace.say("Sway added");
         let notice = workspace.notice.as_ref().unwrap();
@@ -1120,14 +1113,12 @@ mod tests {
         workspace.update(Duration::ZERO, 0);
         workspace.say("Sway added");
         assert_eq!(workspace.notice.as_ref().unwrap().text, "Sway added");
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn a_hinge_that_hangs_on_itself_is_found_and_repaired() {
-        let root = std::env::temp_dir().join(format!("lindworm-loose-{}", std::process::id()));
-        Folder::create(&root, "Loose").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut bench = Bench::empty("loose", "Loose");
+        let workspace = &mut bench.workspace;
         let door = workspace.add_object("Door", None, [0.0; 2], Vec::new());
         let wall = workspace.add_object("Wall", None, [0.0; 2], Vec::new());
         workspace.selection = vec![door];
@@ -1143,6 +1134,5 @@ mod tests {
         assert!(workspace.findings().is_empty());
         workspace.undo();
         assert_eq!(workspace.findings().len(), 1);
-        std::fs::remove_dir_all(root).unwrap();
     }
 }

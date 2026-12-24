@@ -173,7 +173,8 @@ fn raw_text_start(rest: &str) -> Option<usize> {
 fn letter_length(rest: &str) -> Option<usize> {
     let mut letters = rest.strip_prefix('\'')?.chars();
     match letters.next()? {
-        '\\' => rest[2..].find('\'').map(|place| place + 3),
+        // What follows the backslash may be a quotation mark itself.
+        '\\' => rest.get(3..)?.find('\'').map(|place| place + 4),
         letter => letters.next().filter(|end| *end == '\'').map(|_| letter.len_utf8() + 2),
     }
 }
@@ -227,6 +228,9 @@ mod tests {
         );
         assert_eq!(kinds("r#\"a\"b\"#"), [("r#\"", Text), ("a\"b\"#", Text)]);
         assert_eq!(kinds("&'a str '\\n' 'ö'")[1..], [("'\\n'", Text), ("'ö'", Text)]);
+        let escaped = "f('\\'', '\\\\', '\\u{e9}') // c";
+        let texts = ["'\\''", "'\\\\'", "'\\u{e9}'", "// c"];
+        assert_eq!(kinds(escaped)[1..].iter().map(|(text, _)| *text).collect::<Vec<_>>(), texts);
     }
 
     #[test]

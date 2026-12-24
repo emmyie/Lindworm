@@ -1,6 +1,6 @@
 //! The pictures in a project, kept as they are on the disk.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::time::SystemTime;
 
@@ -45,8 +45,8 @@ impl PictureFiles {
 
     /// Loads what is new or has changed.
     pub fn refresh(&mut self, folder: &Folder, files: &[FileEntry]) {
-        let names: Vec<&str> = files.iter().filter_map(picture_name).collect();
-        let gone = |name: &String| !names.contains(&name.as_str());
+        let names: BTreeSet<&str> = files.iter().filter_map(picture_name).collect();
+        let gone = |name: &String| !names.contains(name.as_str());
         for name in self.known.keys().filter(|name| gone(name)).cloned().collect::<Vec<_>>() {
             self.known.remove(&name);
             self.loaded.remove(&name);
@@ -83,7 +83,7 @@ impl PictureFiles {
     /// A sprite with a picture, in a size that suits it.
     pub fn sprite(&self, sheet: &Sheet) -> Part {
         let [width, height] = self.loaded.size(&sheet.picture).unwrap_or([16, 16]);
-        let side = |pixels: u32, count: i32| (pixels as f32 / count.max(1) as f32).max(1.0);
+        let side = |pixels: u32, count: i32| (pixels as f32 / count as f32).max(1.0);
         let frame = [side(width, sheet.columns), side(height, sheet.rows)];
         let scale = (LARGEST_SPRITE / frame[0].max(frame[1])).min(1.0 / PIXELS_PER_UNIT);
         let size = crate::stage::vector(frame.map(|side| side * scale));

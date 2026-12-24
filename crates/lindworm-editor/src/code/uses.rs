@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use super::highlight::{TokenKind, highlight};
+use super::mentions::Texts;
 use crate::names::ComponentNames;
 
 /// The places in `code` that mean the module, or the component of the same name.
@@ -83,24 +83,15 @@ pub fn rename(code: &str, old: &ComponentNames, new: &ComponentNames) -> Option<
 
 /// Every name in the code, but not the words in comments and texts.
 fn identifiers(code: &str) -> Vec<Range<usize>> {
+    let code = Texts::of(code).code_only;
+    let is_part = |letter: char| letter.is_alphanumeric() || letter == '_';
     let mut found = Vec::new();
-    let mut start = 0;
-    for (line, tokens) in code.split('\n').zip(highlight(code)) {
-        let is_part = |letter: char| letter.is_alphanumeric() || letter == '_';
-        let is_words = |at: usize| {
-            let kind = tokens.iter().find(|(range, _)| range.contains(&at)).map(|(_, kind)| kind);
-            matches!(kind, Some(TokenKind::Comment | TokenKind::Text))
-        };
-        let mut at = 0;
-        while let Some(offset) = line[at..].find(is_part) {
-            let from = at + offset;
-            let length = line[from..].find(|letter| !is_part(letter));
-            at = length.map_or(line.len(), |length| from + length);
-            if !is_words(from) {
-                found.push(start + from..start + at);
-            }
-        }
-        start += line.len() + 1;
+    let mut at = 0;
+    while let Some(offset) = code[at..].find(is_part) {
+        let from = at + offset;
+        let length = code[from..].find(|letter| !is_part(letter));
+        at = length.map_or(code.len(), |length| from + length);
+        found.push(from..at);
     }
     found
 }

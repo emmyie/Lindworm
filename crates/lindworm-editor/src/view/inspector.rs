@@ -14,7 +14,7 @@ use crate::names::title;
 use crate::pictures;
 use crate::run::Phase;
 use crate::stage::decimal;
-use crate::workspace::{Focus, Screen, Workspace};
+use crate::workspace::{Focus, Screen, Workspace, check};
 
 const LABEL_WIDTH: f32 = 96.0;
 
@@ -730,7 +730,7 @@ fn change(workspace: &mut Workspace, component: &str, field: &FieldInfo, edit: &
     let edited: Vec<(u32, String)> = workspace.selected_whole().map(edited).collect();
     let mut values = Vec::new();
     for (id, new) in edited {
-        let Some(new) = workspace.check(&field.kind, &new) else {
+        let Some(new) = check(&field.kind, &new) else {
             let name = title(&field.name);
             return workspace.complain(format!("\u{201c}{new}\u{201d} does not fit {name}."));
         };

@@ -23,6 +23,24 @@ pub struct Finding {
     pub repair: Option<(&'static str, Repair)>,
 }
 
+/// Something that the game works without, with one line about it.
+pub fn warning(text: String, details: String) -> Finding {
+    Finding {
+        is_error: false,
+        text,
+        details: vec![details],
+        full: String::new(),
+        goal: Goal::Nowhere,
+        repair: None,
+    }
+}
+
+/// Gives a field its default again.
+pub fn forget(object: u32, component: &str, field: &str) -> Change {
+    let (component, field) = (component.to_owned(), field.to_owned());
+    Change::SetField { object, component, field, value: None }
+}
+
 /// Where a click leads.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Goal {
@@ -120,17 +138,16 @@ impl Workspace {
         let own = self.own_code.iter().filter(|own| own.exists);
         let own = own.filter(|own| own.components.iter().any(|name| self.is_block(name)));
         own.map(|own| {
-            let name = title(&own.module);
+            let text = format!("The engine has a component called {} as well", title(&own.module));
+            let details = format!(
+                "Give the one in src/{} another name. The code and all objects follow.",
+                own.file
+            );
             Finding {
                 is_error: true,
-                text: format!("The engine has a component called {name} as well"),
-                details: vec![format!(
-                    "Give the one in src/{} another name. The code and all objects follow.",
-                    own.file
-                )],
-                full: String::new(),
                 goal: Goal::Code(own.file.clone(), 1, 1),
                 repair: Some(("Rename it", Repair::RenameFile(format!("src/{}", own.file)))),
+                ..warning(text, details)
             }
         })
         .collect()
@@ -138,20 +155,20 @@ impl Workspace {
 
     fn missing_code(&self) -> Vec<Finding> {
         let missing = self.own_code.iter().filter(|own| !own.exists);
-        missing
-            .map(|own| Finding {
+        let finding = missing.map(|own| {
+            let text = format!("The code of {} is gone", title(&own.module));
+            let details = format!(
+                "There is no src/{} any more, but main.rs still lists it. Bring the file back, \
+                 or take it out of the game.",
+                own.file
+            );
+            Finding {
                 is_error: true,
-                text: format!("The code of {} is gone", title(&own.module)),
-                details: vec![format!(
-                    "There is no src/{} any more, but main.rs still lists it. Bring the file back, \
-                     or take it out of the game.",
-                    own.file
-                )],
-                full: String::new(),
-                goal: Goal::Nowhere,
                 repair: Some(("Take it out", Repair::ForgetCode(own.module.clone()))),
-            })
-            .collect()
+                ..warning(text, details)
+            }
+        });
+        finding.collect()
     }
 
     fn unknown_components(&self) -> Vec<Finding> {
@@ -184,13 +201,12 @@ impl Workspace {
                     scene: scene_name.to_owned(),
                     component: name.to_owned(),
                 };
+                let text = format!("The game has no component {}{place}", title(name));
+                let details = format!("It does nothing on {}.", names_of(scene, &objects));
                 findings.push(Finding {
-                    is_error: false,
-                    text: format!("The game has no component {}{place}", title(name)),
-                    details: vec![format!("It does nothing on {}.", names_of(scene, &objects))],
-                    full: String::new(),
                     goal: Goal::Objects(scene_name.to_owned(), objects),
                     repair: Some(("Remove it", repair)),
+                    ..warning(text, details)
                 });
             }
         }
@@ -217,14 +233,11 @@ impl Workspace {
             let scene_name = if issue.scene.is_empty() { MAIN } else { &issue.scene };
             // The scene may have changed since the game was started.
             let scene = self.document.get(scene_name);
-            let object = scene.and_then(|scene| scene.get(issue.object));
-            let part = object.and_then(|object| object.part(&issue.component));
-            let Some(object) = object.filter(|_| {
-                !issue.field.is_empty()
-                    && part.is_some_and(|part| part.field(&issue.field).is_some())
-            }) else {
+            let Some(object) = scene.and_then(|scene| scene.get(issue.object)) else { continue };
+            let part = object.part(&issue.component);
+            if part.and_then(|part| part.field(&issue.field)).is_none() {
                 continue;
-            };
+            }
             let (component, field) = (title(&issue.component), title(&issue.field).to_lowercase());
             let place = in_scene(self.document.all(), scene_name);
             findings.push(Finding {
@@ -258,13 +271,11 @@ impl Workspace {
             let place = in_scene(self.document.all(), name);
             let repair =
                 Repair::HangOnBackground { scene: name.to_owned(), objects: loose.clone() };
+            let text = format!("The hinge of {} hangs on itself{place}", names_of(scene, &loose));
             findings.push(Finding {
-                is_error: false,
-                text: format!("The hinge of {} hangs on itself{place}", names_of(scene, &loose)),
-                details: vec!["It holds nothing that way.".to_owned()],
-                full: String::new(),
                 goal: Goal::Objects(name.to_owned(), loose),
                 repair: Some(("Hang it on the background", repair)),
+                ..warning(text, "It holds nothing that way.".to_owned())
             });
         }
         findings
@@ -285,23 +296,12 @@ impl Workspace {
                 is_done.then(|| format!("{name} removed from all objects{place}"))
             }
             Repair::ForgetValue { scene, object, component, field } => {
-                let change = Change::SetField {
-                    object: *object,
-                    component: component.clone(),
-                    field: field.clone(),
-                    value: None,
-                };
                 let step = format!("Reset {}", title(field));
-                let is_done = self.apply_in(scene, &step, vec![change]);
+                let is_done = self.apply_in(scene, &step, vec![forget(*object, component, field)]);
                 is_done.then(|| format!("{} uses the default", title(field)))
             }
             Repair::HangOnBackground { scene, objects } => {
-                let changes = objects.iter().map(|object| Change::SetField {
-                    object: *object,
-                    component: "hinge".to_owned(),
-                    field: "to".to_owned(),
-                    value: None,
-                });
+                let changes = objects.iter().map(|object| forget(*object, "hinge", "to"));
                 let is_done = self.apply_in(scene, "Hang on the background", changes.collect());
                 let found = self.document.get(scene).filter(|_| is_done);
                 found.map(|found| format!("{} hangs on the background", names_of(found, objects)))

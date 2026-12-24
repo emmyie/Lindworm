@@ -139,7 +139,8 @@ impl Files {
         }
         for (picture, text) in &texts.sheets {
             match read_sheet(picture, text) {
-                Ok(sheet) => all.sheets.extend((!sheet.is_plain()).then_some(sheet)),
+                Ok(sheet) if sheet.is_plain() => {}
+                Ok(sheet) => all.sheets.push(sheet),
                 Err(problem) => _ = damaged.sheets.insert(picture.clone(), problem),
             }
         }
@@ -329,16 +330,20 @@ impl Folder<'_> {
             let path = self.path.join(format!("{name}{}", self.ending));
             fs::remove_file(&path)?;
             self.known.remove(&name);
-            // Only works for folders that are empty now.
             let folders = path.ancestors().skip(1).take_while(|at| at.starts_with(self.path));
-            folders.take_while(|folder| fs::remove_dir(folder).is_ok()).for_each(drop);
+            for folder in folders {
+                // Only works for folders that are empty now.
+                if fs::remove_dir(folder).is_err() {
+                    break;
+                }
+            }
         }
         Ok(())
     }
 }
 
 /// Reads all files with this ending in a folder. `before` is what their names start
-/// with.
+/// with. The macros that put these files into a game pick the same ones.
 fn read_folder(
     folder: &Path,
     ending: &str,

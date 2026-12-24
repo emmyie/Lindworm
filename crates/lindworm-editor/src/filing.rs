@@ -66,7 +66,7 @@ pub fn is_needed(path: &str) -> bool {
 
 /// Whether the editor writes this file or folder together with the scene.
 pub fn is_of_editor(path: &str) -> bool {
-    path == ANIMATIONS || files::is_inside(path, ANIMATIONS)
+    files::is_within(path, ANIMATIONS)
 }
 
 /// Whether a file or folder is only found under its name.
@@ -125,7 +125,7 @@ impl Workspace {
 
     fn cross_file_step(&mut self, tag: u64, forward: bool) -> Result<(), String> {
         let Some(step) = self.file_steps.steps.get_mut(&tag) else { return Ok(()) };
-        // It stayed as it was the last time.
+        // Going the other way failed the last time, so the files are there already.
         if step.is_made == forward {
             return Ok(());
         }
@@ -234,8 +234,7 @@ impl Workspace {
             return Err(format!("There already is code called {table}."));
         }
         // Code outside of `src` is never built.
-        let folder =
-            if folder == "src" || files::is_inside(folder, "src") { folder } else { "src" };
+        let folder = if files::is_within(folder, "src") { folder } else { "src" };
         let path = files::join(folder, &format!("{table}.rs"));
         let file = in_source(&path).unwrap_or(&path).to_owned();
         let before = self.read_main()?;
@@ -405,7 +404,7 @@ impl Workspace {
     /// Puts a file or folder into another folder. Returns the new path.
     pub fn move_file(&mut self, path: &str, folder: &str) -> Result<String, String> {
         let name = files::name(path);
-        if files::parent(path) == folder || path == folder || files::is_inside(folder, path) {
+        if files::parent(path) == folder || files::is_within(folder, path) {
             return Ok(path.to_owned());
         }
         if has_fixed_name(path) {
@@ -417,13 +416,11 @@ impl Workspace {
         if self.is_of_scenes(path) {
             return self.move_scenes(path, files::join(folder, name), "Move");
         }
-        let goes_to_source = folder == "src" || files::is_inside(folder, "src");
-        if in_source(path).is_some() && !goes_to_source {
+        if in_source(path).is_some() && !files::is_within(folder, "src") {
             return Err("Code has to stay in src, or it is not built.".to_owned());
         }
         let has_pictures = !self.pictures_in(path).is_empty();
-        if has_pictures && folder != pictures::FOLDER && !files::is_inside(folder, pictures::FOLDER)
-        {
+        if has_pictures && !files::is_within(folder, pictures::FOLDER) {
             return Err(
                 "Pictures have to stay in pictures, or the game does not find them.".to_owned()
             );
@@ -446,9 +443,7 @@ impl Workspace {
         // Compared with this, so that other line endings are no reason to write it.
         let unmoved = listing.text();
         for own in &self.own_code {
-            let file = format!("src/{}", own.file);
-            if file == path || files::is_inside(&file, path) {
-                let new = format!("{to}{}", &file[path.len()..]);
+            if let Some(new) = files::moved(&format!("src/{}", own.file), path, &to) {
                 listing.set_file(&own.module, in_source(&new).unwrap_or(&new));
             }
         }
@@ -482,10 +477,7 @@ impl Workspace {
 
     /// The names of the scenes that a file is, or that a folder has.
     fn scenes_at(&self, path: &str) -> Vec<String> {
-        let is_there = |name: &&str| {
-            let file = scene_path(name);
-            file == path || files::is_inside(&file, path)
-        };
+        let is_there = |name: &&str| files::is_within(&scene_path(name), path);
         let names = self.document.scenes().map(|(name, _)| name);
         names.filter(is_there).map(str::to_owned).collect()
     }
@@ -493,9 +485,8 @@ impl Workspace {
     /// Makes sure that the editor knows everything that is in a file or folder
     /// with scenes, so that all of it can go along.
     fn check_only_scenes(&self, path: &str) -> Result<(), String> {
-        let is_there = |entry: &files::FileEntry| {
-            !entry.is_folder && (entry.path == path || files::is_inside(&entry.path, path))
-        };
+        let is_there =
+            |entry: &files::FileEntry| !entry.is_folder && files::is_within(&entry.path, path);
         for entry in self.folder.files().into_iter().filter(is_there) {
             let Some(scene) = scene_name(&entry.path) else {
                 return Err(format!("{} is no scene. Move it elsewhere first.", entry.path));
@@ -705,10 +696,7 @@ impl Workspace {
 
     /// The modules in a file or folder.
     fn code_in(&self, path: &str) -> Vec<OwnCode> {
-        let is_in = |own: &&OwnCode| {
-            let file = format!("src/{}", own.file);
-            file == path || files::is_inside(&file, path)
-        };
+        let is_in = |own: &&OwnCode| files::is_within(&format!("src/{}", own.file), path);
         self.own_code.iter().filter(is_in).cloned().collect()
     }
 
@@ -841,86 +829,43 @@ pub fn checked_name(typed: &str) -> Result<&str, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
-    use std::{env, process};
-
     use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
     use lindworm_world::SceneObject;
 
     use super::*;
     use crate::actions::{Request, part};
     use crate::findings::Goal;
-    use crate::project::{Builder, Folder};
+    use crate::project::Builder;
     use crate::safety::Unsaved;
+    use crate::trial::Bench;
     use crate::view::Dialog;
     use crate::workspace::{Conflict, Keep};
 
-    /// A project in a folder of its own, which is deleted at the end.
-    struct Bench {
-        root: PathBuf,
-        workspace: Workspace,
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
-        }
+    /// A box with a component `weight`, which another one uses.
+    fn boxed(name: &str) -> Bench {
+        let mut bench = Bench::empty(name, "Trial");
+        let workspace = &mut bench.workspace;
+        workspace.add_object("Box", None, [0.0, 0.0], Vec::new());
+        workspace.new_component("Weight", "src").unwrap();
+        let values = vec![(workspace.selection[0], "7".to_owned())];
+        workspace.set_fields("weight", "speed", values, None);
+        workspace.selection.clear();
+        workspace.new_component("Sway", "src").unwrap();
+        let sway = workspace.code.current().unwrap();
+        sway.edit.move_to(usize::MAX, false);
+        sway.edit
+            .insert("\nfn heavy(world: &World) -> usize {\n    world.weight.iter().count()\n}\n");
+        assert!(workspace.save());
+        bench
     }
 
     impl Bench {
-        /// A box with a component `weight`, which another one uses.
-        fn new(name: &str) -> Bench {
-            let root = env::temp_dir().join(format!("lindworm-{name}-{}", process::id()));
-            Folder::create(&root, "Trial").unwrap();
-            let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
-            workspace.add_object("Box", None, [0.0, 0.0], Vec::new());
-            workspace.new_component("Weight", "src").unwrap();
-            let values = vec![(workspace.selection[0], "7".to_owned())];
-            workspace.set_fields("weight", "speed", values, None);
-            workspace.selection.clear();
-            workspace.new_component("Sway", "src").unwrap();
-            let sway = workspace.code.current().unwrap();
-            sway.edit.move_to(usize::MAX, false);
-            sway.edit.insert(
-                "\nfn heavy(world: &World) -> usize {\n    world.weight.iter().count()\n}\n",
-            );
-            assert!(workspace.save());
-            Bench { root, workspace }
-        }
-
-        /// All scenes and all files, with their content.
-        fn state(&self) -> Vec<(String, String)> {
-            let folder = &self.workspace.folder;
-            let mut state = vec![("scenes".to_owned(), self.workspace.document.all().write())];
-            for entry in folder.files() {
-                state.push((entry.path.clone(), folder.read(&entry.path).unwrap_or_default()));
-            }
-            assert!(self.workspace.is_saved(), "files and scene fit together on the disk");
-            state
-        }
-
-        /// Undoes and repeats the last step, and compares everything.
-        fn check_undo(&mut self, before: &[(String, String)]) {
-            let after = self.state();
-            assert_ne!(after, before);
-            self.workspace.undo().unwrap();
-            assert_eq!(self.state(), before);
-            self.workspace.redo().unwrap();
-            assert_eq!(self.state(), after);
-            self.workspace.undo().unwrap();
-            assert_eq!(self.state(), before);
-        }
-
         fn has_scene(&self, name: &str) -> bool {
             self.workspace.document.get(name).is_some()
         }
 
         fn main(&self) -> String {
             self.workspace.folder.read(MAIN_FILE).unwrap()
-        }
-
-        fn exists(&self, path: &str) -> bool {
-            Path::new(&self.root).join(path).exists()
         }
 
         fn has(&self, component: &str) -> bool {
@@ -933,7 +878,7 @@ mod tests {
         /// A door in the main scene leads to the portal, and the code adds and
         /// opens both.
         fn with_scenes(name: &str) -> Bench {
-            let mut bench = Bench::new(name);
+            let mut bench = boxed(name);
             let workspace = &mut bench.workspace;
             let mut known = lindworm_link::describe::<crate::stage::World>();
             let leads_to = FieldInfo {
@@ -1152,7 +1097,7 @@ mod tests {
 
     #[test]
     fn deleting_a_component_leaves_nothing_behind() {
-        let mut bench = Bench::new("deleting");
+        let mut bench = boxed("deleting");
         let before = bench.state();
         let deletion = bench.workspace.deletion("src/weight.rs").unwrap();
         assert_eq!(deletion.components, ["weight"]);
@@ -1170,7 +1115,7 @@ mod tests {
 
     #[test]
     fn renaming_a_component_reaches_everything() {
-        let mut bench = Bench::new("renaming");
+        let mut bench = boxed("renaming");
         let before = bench.state();
         let new = bench.workspace.rename_file("src/weight.rs", "Heavy thing").unwrap();
         assert_eq!(new, "src/heavy_thing.rs");
@@ -1193,7 +1138,7 @@ mod tests {
     /// The engine did not always have sprites.
     #[test]
     fn a_component_that_the_engine_has_as_well_can_be_renamed() {
-        let mut bench = Bench::new("old-names");
+        let mut bench = boxed("old-names");
         // As an older editor would have made it.
         for (path, old, new) in [
             (MAIN_FILE, "mod weight;", "mod sprite;"),
@@ -1204,7 +1149,7 @@ mod tests {
         ] {
             let text = bench.workspace.folder.read(path).unwrap();
             assert!(text.contains(old), "{path}: {text}");
-            bench.workspace.folder.write(path, &text.replace(old, new)).unwrap();
+            bench.workspace.folder.write(path, text.replace(old, new)).unwrap();
         }
         fs::rename(bench.root.join("src/weight.rs"), bench.root.join("src/sprite.rs")).unwrap();
         bench.workspace.let_go();
@@ -1223,7 +1168,7 @@ mod tests {
 
     #[test]
     fn files_can_be_put_into_folders() {
-        let mut bench = Bench::new("folders");
+        let mut bench = boxed("folders");
         bench.workspace.new_folder("things", "src").unwrap();
         let before = bench.state();
         let new = bench.workspace.move_file("src/weight.rs", "src/things").unwrap();
@@ -1250,7 +1195,7 @@ mod tests {
 
     #[test]
     fn copies_of_a_component_are_components() {
-        let mut bench = Bench::new("copies");
+        let mut bench = boxed("copies");
         let before = bench.state();
         let copy = bench.workspace.duplicate_file("src/weight.rs").unwrap();
         assert_eq!(copy, "src/weight_2.rs");
@@ -1262,7 +1207,7 @@ mod tests {
 
     #[test]
     fn a_rename_that_cannot_write_a_file_changes_nothing() {
-        let mut bench = Bench::new("half-rename");
+        let mut bench = boxed("half-rename");
         let before = bench.state();
         // In the way of the second of the files that are written.
         let in_the_way = bench.workspace.folder.path("src/.sway.rs.new");
@@ -1275,7 +1220,7 @@ mod tests {
 
     #[test]
     fn a_deletion_that_cannot_change_main_removes_nothing() {
-        let mut bench = Bench::new("half-delete");
+        let mut bench = boxed("half-delete");
         bench.workspace.new_folder("things", "src").unwrap();
         bench.workspace.move_file("src/weight.rs", "src/things").unwrap();
         // Too large to be kept, so that it could not come back.
@@ -1291,7 +1236,7 @@ mod tests {
 
     #[test]
     fn redoing_a_deletion_never_throws_away_new_work() {
-        let mut bench = Bench::new("redo-delete");
+        let mut bench = boxed("redo-delete");
         bench.workspace.delete_file("src/weight.rs").unwrap();
         bench.workspace.undo().unwrap();
         bench.workspace.folder.write("src/weight.rs", "// Worked on since then.\n").unwrap();
@@ -1304,7 +1249,7 @@ mod tests {
 
     #[test]
     fn undo_never_throws_away_new_work() {
-        let mut bench = Bench::new("new-work");
+        let mut bench = boxed("new-work");
         bench.workspace.new_component("Lantern", "src").unwrap();
         let lantern = bench.workspace.code.current().unwrap();
         lantern.edit.insert("// hours of work\n");
@@ -1318,7 +1263,7 @@ mod tests {
 
     #[test]
     fn code_whose_file_is_gone_can_be_taken_out() {
-        let mut bench = Bench::new("gone");
+        let mut bench = boxed("gone");
         fs::remove_file(bench.root.join("src/weight.rs")).unwrap();
         bench.workspace.look_at_files();
         let gone: Vec<&OwnCode> =
@@ -1331,7 +1276,7 @@ mod tests {
 
     #[test]
     fn code_that_changed_elsewhere_can_still_be_saved() {
-        let mut bench = Bench::new("conflict");
+        let mut bench = boxed("conflict");
         let workspace = &mut bench.workspace;
         let path = workspace.folder.code_path("sway.rs");
         for keep in [Keep::Mine, Keep::Theirs] {
@@ -1367,7 +1312,7 @@ mod tests {
 
     #[test]
     fn files_that_are_no_text_are_never_lost() {
-        let mut bench = Bench::new("no-text");
+        let mut bench = boxed("no-text");
         let workspace = &mut bench.workspace;
         let latin = b"// caf\xe9\n";
         let lamp = workspace.folder.code_path("lamp.rs");
@@ -1400,7 +1345,7 @@ mod tests {
 
     #[test]
     fn text_that_is_not_wanted_any_more_does_not_come_back() {
-        let mut bench = Bench::new("unwanted");
+        let mut bench = boxed("unwanted");
         let workspace = &mut bench.workspace;
         let is_left =
             |workspace: &Workspace| workspace.safety.left_behind(|_| None).unwrap().is_some();

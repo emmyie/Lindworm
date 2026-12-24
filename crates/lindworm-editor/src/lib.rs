@@ -28,6 +28,8 @@ mod sheets;
 mod stage;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trial;
 mod view;
 mod workspace;
 

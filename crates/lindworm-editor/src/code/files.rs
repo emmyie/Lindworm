@@ -6,6 +6,7 @@ use lindworm_ui::TextEdit;
 
 use super::highlight::{Token, highlight};
 use crate::project::Folder;
+use crate::project::files::moved;
 
 /// One open file.
 pub struct CodeFile {
@@ -122,14 +123,23 @@ impl CodeFile {
     }
 }
 
+/// The line and the column of a byte position, both from 1, as [`CodeFile::go_to`]
+/// takes them.
+pub fn line_and_column(text: &str, place: usize) -> (u32, u32) {
+    let before = &text[..place];
+    let line = before.matches('\n').count() as u32 + 1;
+    let column = before.rsplit('\n').next().unwrap_or_default().chars().count() as u32 + 1;
+    (line, column)
+}
+
 /// The open files, shown as tabs.
 #[derive(Default)]
-pub struct CodeFiles {
+pub struct OpenCode {
     pub open: Vec<CodeFile>,
     pub current: usize,
 }
 
-impl CodeFiles {
+impl OpenCode {
     pub fn current(&mut self) -> Option<&mut CodeFile> {
         self.open.get_mut(self.current)
     }
@@ -194,12 +204,8 @@ impl CodeFiles {
     /// `src`.
     pub fn follow(&mut self, folder: &Folder, from: &str, to: &str) {
         for file in &mut self.open {
-            let rest = file.name.strip_prefix(from).filter(|rest| {
-                // Not "moth_2.rs" for "moth".
-                rest.is_empty() || rest.starts_with('/')
-            });
-            if let Some(rest) = rest {
-                file.name = format!("{to}{rest}");
+            if let Some(name) = moved(&file.name, from, to) {
+                file.name = name;
                 file.path = folder.code_path(&file.name);
             }
         }

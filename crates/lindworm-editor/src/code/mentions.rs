@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::highlight::{TokenKind, highlight};
+use super::line_and_column;
 
 /// What a text in the code is the name of.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,9 +86,7 @@ pub fn mentions(code: &str) -> Vec<Mention> {
         } else {
             continue;
         };
-        let before = &code[..range.start];
-        let line = before.matches('\n').count() as u32 + 1;
-        let column = before.rsplit('\n').next().unwrap_or_default().chars().count() as u32 + 1;
+        let (line, column) = line_and_column(code, range.start);
         mentions.push(Mention { what, name: name.to_owned(), range, line, column });
     }
     mentions
@@ -105,15 +104,15 @@ pub fn rename(code: &str, what: Named, old: &str, new: &str) -> Option<String> {
 }
 
 /// The texts in some code, and what is left without them.
-struct Texts {
+pub(super) struct Texts {
     /// Where they are, without the quotation marks.
     found: Vec<Range<usize>>,
     /// The code with spaces in place of texts and comments.
-    code_only: String,
+    pub(super) code_only: String,
 }
 
 impl Texts {
-    fn of(code: &str) -> Texts {
+    pub(super) fn of(code: &str) -> Texts {
         let mut found = Vec::new();
         let mut code_only = code.as_bytes().to_vec();
         let mut start = 0;

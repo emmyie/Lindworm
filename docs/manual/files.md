@@ -12,7 +12,8 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `Cargo.toml` | The name of the game, and the libraries it uses |
 | `Cargo.lock` | The exact versions of those libraries |
 | `exports/` | Exported games. Git leaves them out. |
-| `.lindworm/`, `target/` | Built files and unsaved work. Git leaves them out, and you can delete them while the editor is closed. |
+| `.lindworm/` | What the editor keeps for itself: built programs, saved runs, which objects are hidden or locked, and work that is not saved yet. Git leaves it out. If you delete it, everything but the built programs is lost, so never do that while the editor is open. |
+| `target/` | Built files. Git leaves them out, and you can delete them while the editor is closed. |
 
 ## main.rs
 

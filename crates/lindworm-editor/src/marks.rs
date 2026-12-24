@@ -150,7 +150,8 @@ mod tests {
         let objects =
             vec![object(3, Some(2)), object(1, None), object(2, Some(1)), object(4, None)];
         let scene = Scene { objects, ..Scene::default() };
-        let file = std::env::temp_dir().join(format!("lindworm-marks-{}", std::process::id()));
+        let name = format!("lindworm-marks-file-{}", std::process::id());
+        let file = std::env::temp_dir().join(name);
         let mut marks = Marks::open(file.clone());
         marks.set(Mark::Hidden, &[1], true);
         marks.set(Mark::Locked, &[4, 9], true);

@@ -46,6 +46,19 @@ pub fn is_inside(path: &str, folder: &str) -> bool {
     folder.is_empty() || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// Whether something is this folder or file, or inside of it.
+pub fn is_within(path: &str, folder: &str) -> bool {
+    path == folder || is_inside(path, folder)
+}
+
+/// Where something is once `from`, which it is or is inside of, has gone to `to`.
+/// Nothing if it has nothing to do with `from`.
+pub fn moved(path: &str, from: &str, to: &str) -> Option<String> {
+    let rest = path.strip_prefix(from)?;
+    // Not "moth_2" for "moth".
+    (rest.is_empty() || rest.starts_with('/')).then(|| format!("{to}{rest}"))
+}
+
 /// One change. All paths are relative to the project.
 #[derive(Debug)]
 pub enum FileChange {

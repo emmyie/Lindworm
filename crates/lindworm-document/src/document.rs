@@ -28,13 +28,15 @@ fn replace_objects(name: &str, old: &Scene, new: &Scene) -> Option<Change> {
     })
 }
 
-/// What the user sees as one edit.
+/// What the user sees as one edit. It is in the list for undo or in the one for
+/// redo. Crossing over to the other one applies its changes, and swaps them for
+/// those that lead back.
 struct Step {
     name: String,
-    /// What to apply to go to the other side of this step, each with the scene that
-    /// was open.
+    /// What to apply to cross over, each with the scene that was open.
     changes: Vec<(String, Change)>,
-    /// The revision on the other side.
+    /// While it can be undone, the revision before the step, and while it can be
+    /// redone, the one after it.
     revision: u64,
     gesture: Option<u64>,
     tag: Option<u64>,
@@ -345,17 +347,19 @@ impl Document {
 
     /// `name`, or `name 2` and so on if there already is such an object.
     pub fn free_name(&self, name: &str) -> String {
-        let is_taken = |name: &str| self.scene().objects.iter().any(|object| object.name == name);
-        if !is_taken(name) {
-            return name.to_owned();
-        }
-        let base = name.trim_end_matches(|letter: char| letter.is_ascii_digit()).trim_end();
-        let base = if base.is_empty() { name } else { base };
-        (2..)
-            .map(|number| format!("{base} {number}"))
-            .find(|name| !is_taken(name))
-            .unwrap_or_default()
+        numbered(name, |name| self.scene().objects.iter().any(|object| object.name == name))
     }
+}
+
+/// The name, or if it is taken the same with a number.
+pub(crate) fn numbered(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    if !is_taken(name) {
+        return name.to_owned();
+    }
+    let base = name.trim_end_matches(|letter: char| letter.is_ascii_digit()).trim_end();
+    let base = if base.is_empty() { name } else { base };
+    let mut numbered = (2..).map(|number| format!("{base} {number}"));
+    numbered.find(|name| !is_taken(name)).expect("the search only ends with a name")
 }
 
 #[cfg(test)]

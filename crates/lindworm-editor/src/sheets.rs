@@ -14,7 +14,7 @@ use crate::code::mentions::{self, Mention, Named};
 use crate::names::title;
 use crate::pictures::{self, is_picture};
 use crate::project::FileChange;
-use crate::project::files::{is_inside, join, name, parent};
+use crate::project::files::{is_within, join, moved, name, parent};
 use crate::stage;
 use crate::view;
 use crate::workspace::{Focus, Workspace};
@@ -28,10 +28,7 @@ impl Workspace {
 
     pub fn set_sheet(&mut self, step: &str, sheet: Sheet, gesture: Option<u64>) {
         let change = Change::SetSheet { picture: sheet.picture.clone(), sheet: Some(sheet) };
-        match gesture {
-            Some(gesture) => self.document.apply_during(gesture, step, [change]),
-            None => self.document.apply(step, [change]),
-        };
+        self.apply(step, vec![change], gesture);
     }
 
     /// The sheet of a picture. One that was never used gets a guess.
@@ -105,10 +102,12 @@ impl Workspace {
         });
         changes.push(Change::SetSheet { picture: picture.to_owned(), sheet: Some(sheet) });
         // The same name in the code may mean another picture.
-        let sheets = &self.document.all().sheets;
-        let others = sheets.iter().filter(|sheet| sheet.picture != picture);
-        let mut others = others.filter(|sheet| self.pictures.exists(&sheet.picture));
-        let other = others.find(|sheet| sheet.clip(old).is_some());
+        let is_other = |sheet: &&Sheet| {
+            sheet.picture != picture
+                && self.pictures.exists(&sheet.picture)
+                && sheet.clip(old).is_some()
+        };
+        let other = self.document.all().sheets.iter().find(is_other);
         let other = other.map(|sheet| sheet.picture.clone());
         let step = format!("Rename {old} to {new}");
         if let Some(other) = other {
@@ -127,10 +126,10 @@ impl Workspace {
 
     /// The code keeps the name of an animation that another picture has as well.
     fn tell_what_still_plays(&mut self, name: &str, other: &str) {
-        let is_it =
-            |found: &&(&str, &Mention)| found.1.what == Named::Animation && found.1.name == name;
-        let found: Vec<_> = self.code_mentions.iter().collect();
-        let found: Vec<_> = found.iter().filter(is_it).collect();
+        let is_it = |(_, mention): &(&str, &Mention)| {
+            mention.what == Named::Animation && mention.name == name
+        };
+        let found: Vec<_> = self.code_mentions.iter().filter(is_it).collect();
         let Some((file, first)) = found.first() else { return };
         let more = match found.len() - 1 {
             0 => String::new(),
@@ -190,8 +189,7 @@ impl Workspace {
     pub fn add_pictures(&mut self, files: &[PathBuf]) {
         let marked = self.view.files.marked.clone().unwrap_or_default();
         let marked = if self.folder.path(&marked).is_dir() { &marked } else { parent(&marked) };
-        let is_there = marked == pictures::FOLDER || is_inside(marked, pictures::FOLDER);
-        let folder = if is_there { marked } else { pictures::FOLDER };
+        let folder = if is_within(marked, pictures::FOLDER) { marked } else { pictures::FOLDER };
         let mut changes = Vec::new();
         let mut added: Vec<String> = Vec::new();
         let mut problems = Vec::new();
@@ -205,7 +203,10 @@ impl Workspace {
             }
         }
         let Some(first) = added.first().cloned() else {
-            return problems.first().map_or((), |problem| self.complain(problem));
+            if let Some(problem) = problems.first() {
+                self.complain(problem);
+            }
+            return;
         };
         let what = match added.as_slice() {
             [one] => name(one).to_owned(),
@@ -273,16 +274,12 @@ impl Workspace {
     /// What pictures are called before and after a file or folder moves.
     pub fn moving_pictures(&self, from: &str, to: &str) -> Vec<(String, String)> {
         let files = self.files.iter().filter(|entry| !entry.is_folder);
-        let moved = files.filter_map(|entry| {
-            let rest = entry
-                .path
-                .strip_prefix(from)
-                .filter(|rest| rest.is_empty() || rest.starts_with('/'))?;
-            let to = format!("{to}{rest}");
+        let renamed = files.filter_map(|entry| {
+            let to = moved(&entry.path, from, to)?;
             let new = to.strip_prefix(pictures::FOLDER)?.strip_prefix('/')?;
             Some((pictures::picture_name(entry)?.to_owned(), new.to_owned()))
         });
-        moved.collect()
+        renamed.collect()
     }
 
     /// The pictures in a file or folder.
@@ -320,66 +317,30 @@ mod tests {
     use crate::findings::{Goal, Repair};
     use crate::pictures::tests::write;
     use crate::project::{Builder, Folder, MAIN_FILE};
+    use crate::trial::Bench;
 
-    /// A project in a folder of its own, which is deleted at the end.
-    struct Bench {
-        workspace: Workspace,
-    }
-
-    impl Drop for Bench {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(self.workspace.folder.root());
-        }
-    }
-
-    impl Bench {
-        /// Two moths with the same picture, whose rule plays its animations.
-        fn new(name: &str) -> Bench {
-            let root = std::env::temp_dir().join(format!("lindworm-{name}-{}", std::process::id()));
-            let folder = Folder::create(&root, "Moths").unwrap();
-            write(&folder, "moth.png", 64, 16);
-            let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
-            workspace.add_picture_object("moth.png", [0.0; 2]);
-            workspace.add_component("animation");
-            workspace.duplicate_selected(None);
-            let mut sheet = workspace.sheet("moth.png");
-            sheet.clips.push(Clip::new("fly", 0, 2));
-            workspace.set_sheet("Add animation", sheet, None);
-            let values = vec![(workspace.selection[0], "fly".to_owned())];
-            workspace.set_fields("animation", "frames", values, None);
-            workspace.new_code_file("Wings", "src").unwrap();
-            let code = "fn fly(world: &mut World) {\n    let _ = \"moth.png\";\n    \
+    /// Two moths with the same picture, whose rule plays its animations.
+    fn moths(name: &str) -> Bench {
+        let mut bench = Bench::empty(name, "Moths");
+        let workspace = &mut bench.workspace;
+        write(&workspace.folder, "moth.png", 64, 16);
+        workspace.look_at_files();
+        workspace.add_picture_object("moth.png", [0.0; 2]);
+        workspace.add_component("animation");
+        workspace.duplicate_selected(None);
+        let mut sheet = workspace.sheet("moth.png");
+        sheet.clips.push(Clip::new("fly", 0, 2));
+        workspace.set_sheet("Add animation", sheet, None);
+        let values = vec![(workspace.selection[0], "fly".to_owned())];
+        workspace.set_fields("animation", "frames", values, None);
+        workspace.new_code_file("Wings", "src").unwrap();
+        let code = "fn fly(world: &mut World) {\n    let _ = \"moth.png\";\n    \
                         world.animation[id].play(\"fly\");\n}\n";
-            workspace.code.current().unwrap().edit.insert(code);
-            assert!(workspace.save());
-            workspace.look_at_files();
-            assert_eq!(problems(&workspace), Vec::<String>::new());
-            Bench { workspace }
-        }
-
-        /// All scenes, the names of all files, and the code.
-        fn state(&self) -> (String, Vec<String>, String) {
-            assert!(self.workspace.is_saved(), "the files and the scene fit together");
-            let files = self.workspace.folder.files().into_iter().map(|file| file.path);
-            let code = self.workspace.folder.read("src/wings.rs").unwrap();
-            (self.workspace.document.all().write(), files.collect(), code)
-        }
-
-        fn exists(&self, path: &str) -> bool {
-            self.workspace.folder.path(path).exists()
-        }
-
-        /// Undoes and repeats the last step, and compares everything.
-        fn check_undo(&mut self, before: &(String, Vec<String>, String)) {
-            let after = self.state();
-            assert_ne!(after, *before);
-            self.workspace.undo().unwrap();
-            assert_eq!(self.state(), *before);
-            self.workspace.redo().unwrap();
-            assert_eq!(self.state(), after);
-            self.workspace.undo().unwrap();
-            assert_eq!(self.state(), *before);
-        }
+        workspace.code.current().unwrap().edit.insert(code);
+        assert!(workspace.save());
+        workspace.look_at_files();
+        assert_eq!(problems(workspace), Vec::<String>::new());
+        bench
     }
 
     fn problems(workspace: &Workspace) -> Vec<String> {
@@ -394,7 +355,7 @@ mod tests {
 
     #[test]
     fn everything_follows_a_renamed_picture() {
-        let mut bench = Bench::new("follow");
+        let mut bench = moths("follow");
         // The component of a game that is not built yet.
         let object = bench.workspace.selection[0];
         let part =
@@ -440,7 +401,7 @@ mod tests {
 
     #[test]
     fn moving_a_picture_leaves_main_as_it_is() {
-        let mut bench = Bench::new("endings");
+        let mut bench = moths("endings");
         let main = bench.workspace.folder.read(MAIN_FILE).unwrap().replace('\n', "\r\n");
         bench.workspace.folder.write(MAIN_FILE, &main).unwrap();
         bench.workspace.rename_file("pictures/moth.png", "owl").unwrap();
@@ -449,7 +410,7 @@ mod tests {
 
     #[test]
     fn a_refused_rename_leaves_the_picture_panel() {
-        let mut bench = Bench::new("refused");
+        let mut bench = moths("refused");
         write(&bench.workspace.folder, "bat.png", 16, 16);
         bench.workspace.look_at_files();
         let selection = bench.workspace.selection.clone();
@@ -462,7 +423,7 @@ mod tests {
 
     #[test]
     fn a_deleted_picture_takes_its_animations_along() {
-        let mut bench = Bench::new("delete-picture");
+        let mut bench = moths("delete-picture");
         let before = bench.state();
         let deletion = bench.workspace.deletion("pictures/moth.png").unwrap();
         assert_eq!(deletion.without_picture, ["Moth", "Moth 2"]);
@@ -482,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_renamed_animation_goes_on_everywhere() {
-        let mut bench = Bench::new("clips");
+        let mut bench = moths("clips");
         let before = bench.state();
         bench.workspace.rename_clip("moth.png", "fly", " glide ").unwrap();
         assert_eq!(bench.workspace.sheet("moth.png").clips[0].name, "glide");
@@ -513,7 +474,7 @@ mod tests {
 
     #[test]
     fn pictures_and_animations_change_in_all_scenes() {
-        let mut bench = Bench::new("two-scenes");
+        let mut bench = moths("two-scenes");
         let workspace = &mut bench.workspace;
         workspace.new_scene("nest", "scenes").unwrap();
         let top = workspace.document.scene().objects[0].id;
@@ -564,7 +525,7 @@ mod tests {
 
     #[test]
     fn a_damaged_file_is_the_only_problem() {
-        let mut bench = Bench::new("damaged");
+        let mut bench = moths("damaged");
         let file = bench.workspace.folder.path("animations/moth.png.frames");
         fs::write(&file, "lindworm-frames 1\n\n<<<<<<< HEAD\n").unwrap();
         bench.workspace.look_at_files();
@@ -582,7 +543,7 @@ mod tests {
 
     #[test]
     fn wrong_names_are_found() {
-        let mut bench = Bench::new("wrong-names");
+        let mut bench = moths("wrong-names");
         let workspace = &mut bench.workspace;
         workspace.show_code("wings.rs", None);
         workspace.code.current().unwrap().edit.insert("// animation\nfn a() { b.play(\"fyl\") }\n");
@@ -617,8 +578,19 @@ mod tests {
     }
 
     #[test]
+    fn without_any_animation_the_hint_for_code_names_no_picture() {
+        let mut bench = moths("no-animation");
+        let mut sheet = bench.workspace.sheet("moth.png");
+        sheet.clips.clear();
+        bench.workspace.set_sheet("Remove", sheet, None);
+        let findings = bench.workspace.findings();
+        let in_code = findings.iter().find(|finding| matches!(finding.goal, Goal::Code(..)));
+        assert_eq!(in_code.unwrap().details, ["Click a picture in Files to add one."]);
+    }
+
+    #[test]
     fn pictures_from_elsewhere_are_copied() {
-        let mut bench = Bench::new("adding");
+        let mut bench = moths("adding");
         let before = bench.state();
         let other = Folder::create(
             &std::env::temp_dir().join(format!("lindworm-elsewhere-{}", std::process::id())),

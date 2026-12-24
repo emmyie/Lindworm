@@ -8,7 +8,7 @@ use lindworm_link::{ComponentInfo, FieldKind};
 use lindworm_world::{Frames, MAIN, Scene, SceneObject, Sheet};
 
 use crate::code::mentions::{CodeMentions, Named};
-use crate::findings::{Finding, Goal, Repair, in_scene, names_of};
+use crate::findings::{Finding, Goal, Repair, in_scene, names_of, warning};
 use crate::names::title;
 use crate::pictures::{PictureFiles, is_picture as is_picture_file};
 use crate::project::{ANIMATIONS, SCENES};
@@ -52,8 +52,8 @@ pub struct SceneUse<'a> {
     pub name: &'a str,
 }
 
-/// For how many problems of one kind a similar name is searched. That takes long
-/// when a whole folder of pictures is gone.
+/// A similar picture is only searched for the first problems of a list. Searching
+/// takes long when a whole folder of pictures is gone.
 const HINTS: usize = 5;
 
 /// Every field of the scene that names a picture. The components of the game can
@@ -420,11 +420,15 @@ impl Checked<'_> {
                     (format!("There is no picture {name}"), format!("The code names it.{other}"))
                 }
                 Named::Animation if known.contains(&name) || !is_name(name) => continue,
-                // It can be in there.
+                // A damaged file may define this animation.
                 Named::Animation if !self.damaged.sheets.is_empty() => continue,
                 Named::Animation => (
                     format!("No picture has an animation called {name}"),
-                    what_there_is(name, &known),
+                    // There is no single picture that "it" could mean here.
+                    match known.as_slice() {
+                        [] => "Click a picture in Files to add one.".to_owned(),
+                        known => what_there_is(name, known),
+                    },
                 ),
                 // An empty one says that there is none.
                 Named::Scene if name.is_empty() || self.is_scene(name) => continue,
@@ -471,7 +475,7 @@ impl Checked<'_> {
     }
 
     /// Tells about a picture with almost the same name, if there is one. `place` is
-    /// how many problems of this kind came before.
+    /// how many problems came before in the same list.
     fn other_picture(&self, name: &str, place: usize) -> String {
         if place >= HINTS {
             return String::new();
@@ -488,17 +492,6 @@ fn sentence(text: &str) -> String {
     letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
 }
 
-fn warning(text: String, details: String) -> Finding {
-    Finding {
-        is_error: false,
-        text,
-        details: vec![details],
-        full: String::new(),
-        goal: Goal::Nowhere,
-        repair: None,
-    }
-}
-
 /// What helps somebody who used a wrong name for an animation.
 fn what_there_is(name: &str, known: &[&str]) -> String {
     match similar(name, known) {
@@ -513,10 +506,13 @@ fn what_there_is(name: &str, known: &[&str]) -> String {
 /// The name that is most like this one, if any is.
 fn similar<'a>(name: &str, known: &[&'a str]) -> Option<&'a str> {
     let file = |name: &str| name.rsplit('/').next().unwrap_or(name).to_lowercase();
-    let is_moved = known.iter().find(|other| file(other) == file(name));
-    let near = known.iter().map(|other| (typos(name, other), other));
+    // A file with the same name that was moved is surely the one.
+    if let Some(moved) = known.iter().find(|other| file(other) == file(name)) {
+        return Some(moved);
+    }
+    let near = known.iter().map(|other| (typos(name, other), *other));
     let near = near.filter(|(typos, _)| *typos <= 2 && *typos * 2 < name.chars().count());
-    is_moved.or(near.min_by_key(|(typos, _)| *typos).map(|(_, other)| other)).copied()
+    near.min_by_key(|(typos, _)| *typos).map(|(_, other)| other)
 }
 
 /// How many letters have to be added, removed or replaced. Letters in the wrong
