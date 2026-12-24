@@ -24,6 +24,7 @@ const TILE_SIGNS: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Painting {
+    pub scene: Option<String>,
     pub object: String,
     /// The lower left cell.
     at: [i32; 2],

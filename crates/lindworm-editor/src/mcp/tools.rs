@@ -93,7 +93,7 @@ fn changes(values: &Value) -> Value {
         },
         "object": { "type": "string", "description": "Name or id. For set, remove and paint." },
         "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
-        "scene": { "type": "string", "description": "Only for new_scene, rename_scene and remove_scene." },
+        "scene": { "type": "string", "description": "The scene that new_scene, rename_scene and remove_scene are about. For add, set, remove and paint, the scene of the object, if it is another one than the `scene` of the whole call." },
         "name": { "type": "string", "description": "The name of a new object, or a new name." },
         "parent": {
             "type": ["string", "null"],
@@ -192,9 +192,10 @@ Name components or objects to get only those, with every field, its meaning and 
             "edit_scene",
             "Change the scenes",
             "Adds, changes or removes objects of a scene, their components and values, whole \
-scenes, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit.",
+scenes, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit. \
+One call can make and fill many scenes: give each change its own `scene`.",
             json!({
-                "scene": { "type": "string", "description": "The scene that add, set and remove are about, such as levels/cave. Without it, main." },
+                "scene": { "type": "string", "description": "The scene that add, set, remove and paint are about if they do not name their own, such as levels/cave. Without it, main." },
                 "changes": {
                     "type": "array",
                     "items": {
@@ -516,7 +517,39 @@ mod tests {
         fs::write(root.join(".lindworm/runs"), "").unwrap();
         let played = ask("play", json!({ "inputs": [{ "ticks": 2 }] })).unwrap();
         assert!(played.contains("Cannot save the run: ") && played.contains("2 ticks"), "{played}");
+        many_scenes_are_filled_at_once(&root, &ask);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    fn many_scenes_are_filled_at_once(
+        root: &Path,
+        ask: &dyn Fn(&str, Value) -> Result<String, String>,
+    ) {
+        let room = |number: u32| {
+            let scene = format!("rooms/{number}");
+            // The next room is only made after this one.
+            let door = json!({ "door": { "leads_to": format!("rooms/{}", (number + 1) % 30) } });
+            [
+                json!({ "op": "new_scene", "scene": scene }),
+                json!({ "op": "add", "scene": scene, "name": "Room" }),
+                json!({ "op": "add", "scene": scene, "name": "Door", "parent": "Room", "components": door }),
+            ]
+        };
+        let mut rooms: Vec<Value> = (0..30).flat_map(room).collect();
+        rooms.push(json!({ "op": "add", "name": "Key" }));
+        let mut wrong = rooms.clone();
+        wrong.push(json!({ "op": "remove", "scene": "rooms/7", "object": "Key" }));
+        let problem = ask("edit_scene", json!({ "changes": wrong })).unwrap_err();
+        assert!(problem.contains("Change 92 in rooms/7 does not fit: "), "{problem}");
+        assert!(!root.join("scenes/rooms").exists(), "all of it or nothing");
+
+        let done = ask("edit_scene", json!({ "scene": "levels/cave", "changes": rooms })).unwrap();
+        assert!(done.contains("\nAdded Key (") && done.contains("\nrooms/7: 2 changes"), "{done}");
+        let shown = ask("project", json!({ "objects": ["Key"] })).unwrap();
+        assert!(shown.contains("in the scene levels/cave"), "{shown}");
+        let set = json!({ "op": "set", "scene": "rooms/7", "object": "Door", "name": "Way out" });
+        let done = ask("edit_scene", json!({ "changes": [set] })).unwrap();
+        assert!(done.contains("\nrooms/7: Changed Way out ("), "{done}");
     }
 
     /// Neither fewer frames nor a damaged file may cost an animation.

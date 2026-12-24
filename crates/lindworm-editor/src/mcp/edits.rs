@@ -24,15 +24,20 @@ type Values = BTreeMap<String, BTreeMap<String, Value>>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Arguments {
-    /// The scene that objects are added to, changed in and removed from.
+    /// The scene that objects are added to, changed in and removed from, unless a
+    /// change names its own.
     scene: Option<String>,
     changes: Vec<Edit>,
 }
+
+/// More lines than this are put together, with one for each scene.
+const MOST_LINES: usize = 40;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase", deny_unknown_fields)]
 enum Edit {
     Add {
+        scene: Option<String>,
         name: Option<String>,
         /// A scene to add a copy of.
         from: Option<String>,
@@ -41,6 +46,7 @@ enum Edit {
         components: Values,
     },
     Set {
+        scene: Option<String>,
         object: String,
         name: Option<String>,
         /// Nothing if it stays where it is, and `Some(None)` to move it out.
@@ -50,6 +56,7 @@ enum Edit {
         components: Values,
     },
     Remove {
+        scene: Option<String>,
         object: String,
         /// The object itself if this is empty.
         #[serde(default)]
@@ -79,6 +86,19 @@ enum Edit {
     RemoveAction {
         action: String,
     },
+}
+
+impl Edit {
+    /// The scene of the object it is about, if it names one.
+    fn own_scene(&self) -> Option<&str> {
+        match self {
+            Edit::Add { scene, .. } | Edit::Set { scene, .. } | Edit::Remove { scene, .. } => {
+                scene.as_deref()
+            }
+            Edit::Paint(painting) => painting.scene.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -125,12 +145,13 @@ pub fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 
 pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     let Arguments { scene, changes } = read(arguments)?;
-    let target = scene.as_deref().unwrap_or(MAIN);
     let mut game = Game::build(folder)?;
     let (mut file, mut document) = folder.open_files()?;
     let mut known = issues(&mut game, document.all())?;
     let mut done = Vec::new();
     for (edit, number) in changes.into_iter().zip(1..) {
+        let own_scene = edit.own_scene().map(str::to_owned);
+        let target = own_scene.as_deref().or(scene.as_deref()).unwrap_or(MAIN);
         let result = match edit {
             Edit::NewScene { scene } => new_scene(&mut document, file.damaged(), &scene),
             Edit::RenameScene { scene, name } => {
@@ -159,9 +180,11 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
             _ if !document.open(target) => Err(no_such_scene(document.all(), target)),
             _ => apply(folder, &mut document, &game.components, edit),
         };
-        done.push(result.map_err(|problem| {
-            format!("Change {number} does not fit: {problem}\nNothing was saved.")
-        })?);
+        let text = result.map_err(|problem| {
+            let place = own_scene.as_ref().map(|scene| format!(" in {scene}")).unwrap_or_default();
+            format!("Change {number}{place} does not fit: {problem}\nNothing was saved.")
+        })?;
+        done.push((own_scene, text));
     }
     // The game itself knows best which values it can read.
     let new = issues(&mut game, document.all())?;
@@ -177,7 +200,24 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
         return Ok("The scenes already were like this.".to_owned());
     }
     file.save(&document).map_err(|error| format!("Cannot save the scenes: {error}"))?;
-    Ok(format!("Saved.\n{}", done.join("\n")))
+    Ok(format!("Saved.\n{}", tell(&done).join("\n")))
+}
+
+/// One line for each change. If they are many, those that name their scene are only
+/// counted.
+fn tell(done: &[(Option<String>, String)]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for (scene, text) in done {
+        match scene {
+            Some(scene) if done.len() > MOST_LINES => *counts.entry(scene).or_default() += 1,
+            Some(scene) => lines.push(format!("{scene}: {text}")),
+            None => lines.push(text.clone()),
+        }
+    }
+    let counts = counts.into_iter().map(|(scene, count)| format!("{scene}: {count} changes"));
+    lines.extend(counts);
+    lines
 }
 
 fn issues(game: &mut Game, scene: &Scene) -> Result<Vec<IssueInfo>, String> {
@@ -350,7 +390,7 @@ fn apply(
         Edit::NewScene { .. } | Edit::RenameScene { .. } | Edit::RemoveScene { .. } => {
             unreachable!()
         }
-        Edit::Add { name, from, parent, components } => {
+        Edit::Add { name, from, parent, components, .. } => {
             let name = match (name, &from) {
                 (Some(name), _) => name,
                 (None, Some(from)) => {
@@ -371,7 +411,7 @@ fn apply(
             set(document, known, id, components)?;
             Ok(format!("Added {name} ({id:08x}){}", with_parts(document, id)))
         }
-        Edit::Set { object, name, parent, components } => {
+        Edit::Set { object, name, parent, components, .. } => {
             let id = find(document.scene(), &object)?;
             if let Some(name) = name {
                 document.apply("Rename", [Change::Rename { object: id, name }]);
@@ -389,7 +429,7 @@ fn apply(
             let name = document.scene().get(id).map_or(&object, |object| &object.name);
             Ok(format!("Changed {name} ({id:08x}){}", with_parts(document, id)))
         }
-        Edit::Remove { object, components } if components.is_empty() => {
+        Edit::Remove { object, components, .. } if components.is_empty() => {
             let id = find(document.scene(), &object)?;
             let all = document.with_contents(&[id]);
             let inside = match all.len() - 1 {
@@ -399,7 +439,7 @@ fn apply(
             document.apply("Remove", [Change::Remove(all)]);
             Ok(format!("Removed {object} ({id:08x}){inside}"))
         }
-        Edit::Remove { object, components } => {
+        Edit::Remove { object, components, .. } => {
             let id = find(document.scene(), &object)?;
             for component in &components {
                 let part = Change::RemovePart { object: id, component: component.clone() };

@@ -30,7 +30,7 @@ The editor does not have to be open. If it is, you see what the AI does right aw
 | Tool | What it does |
 |---|---|
 | `project` | Builds the game, and lists the components, the objects of all scenes, code files, pictures, sounds, runs, the actions of the player and everything that is wrong |
-| `edit_scene` | Adds, changes and removes objects, components, values and whole scenes, places copies of scenes, paints [maps](editor.md#maps), cuts pictures into frames and tiles, and sets the [keys of the player](input.md) |
+| `edit_scene` | Adds, changes and removes objects, components, values and whole scenes, also in many scenes at once, places copies of scenes, paints [maps](editor.md#maps), cuts pictures into frames and tiles, and sets the [keys of the player](input.md) |
 | `play` | Plays the game with its [actions](input.md), the keys and the mouse, much faster than you could. It can start in any scene, as **Play this scene** does. It can also repeat a run and say from which tick on it goes differently now, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) |
 | `look` | Shows one tick of a run, with all values and what is heard, or how the game starts with a scene as its level |
 | `history` | Shows how values changed during a run |
