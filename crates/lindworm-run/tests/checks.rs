@@ -20,11 +20,13 @@ const LATE_OVERFLOW: u8 = 3;
 /// Panics late, and when it is repeated, a little earlier.
 const UNSTEADY: u8 = 4;
 const COUNTS_COPIES: u8 = 5;
+const COUNTS_TICKS: u8 = 6;
 
 // Only one test uses each of these, because tests run at the same time.
 static HIDDEN: AtomicU32 = AtomicU32::new(0);
 static HAS_PANICKED: AtomicBool = AtomicBool::new(false);
 static COPIES: AtomicU32 = AtomicU32::new(0);
+static TICKS: AtomicU32 = AtomicU32::new(0);
 
 impl<const RULES: u8> Clone for Counter<RULES> {
     fn clone(&self) -> Self {
@@ -53,6 +55,9 @@ impl<const RULES: u8> Game for Counter<RULES> {
             name: "faulty",
             run: |game, tick| match RULES {
                 HIDDEN_GLOBAL => game.total += u64::from(HIDDEN.fetch_add(1, Ordering::Relaxed)),
+                COUNTS_TICKS => {
+                    TICKS.fetch_add(1, Ordering::Relaxed);
+                }
                 OVERFLOW if tick.number == 3 => panic!("planted"),
                 LATE_OVERFLOW if tick.number == 75 => panic!("planted"),
                 UNSTEADY if tick.number == 75 || HAS_PANICKED.load(Ordering::Relaxed) => {
@@ -185,4 +190,24 @@ fn a_tick_without_a_snapshot_copies_nothing() {
     };
     assert_eq!(copies(&mut history, 59), 0);
     assert_eq!(copies(&mut history, 1), 1, "the snapshot of tick 60");
+}
+
+#[test]
+fn a_known_state_saves_ticks_and_changes_nothing() {
+    let mut history = History::<Counter<COUNTS_TICKS>>::new(7, &100);
+    (0..200).for_each(|tick| history.push(&[Add(tick)]).unwrap());
+    let hashes = play(history.recording()).unwrap();
+    let start = TICKS.load(Ordering::Relaxed);
+    let mut known = history.at(0);
+    for tick in 0..=200 {
+        known = history.at_from(known, tick);
+        assert_eq!((known.tick(), known.hash()), (tick, hashes[tick as usize]));
+    }
+    let ticks = TICKS.load(Ordering::Relaxed) - start;
+    assert!(ticks <= 200, "each tick once, and not {ticks}");
+
+    for tick in [150, 149, 0, 60, 59, 61, 200, 3, 3] {
+        known = history.at_from(known, tick);
+        assert_eq!((known.tick(), known.hash()), (tick, hashes[tick as usize]));
+    }
 }

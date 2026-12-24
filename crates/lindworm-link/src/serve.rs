@@ -126,8 +126,16 @@ struct Host<W: Project> {
     /// The state one tick before the end, because a running game needs it for
     /// every tick while an object is watched.
     before_end: Option<Sim<W>>,
+    /// The past tick that was shown last. Mostly, the one after it comes next.
+    past: Option<Past<W>>,
     crash: Option<CrashInfo>,
     watched: Option<EntityId>,
+}
+
+struct Past<W: Project> {
+    now: Sim<W>,
+    /// One tick earlier, if it was needed.
+    before: Option<Sim<W>>,
 }
 
 impl<W: Project> Host<W> {
@@ -135,6 +143,7 @@ impl<W: Project> Host<W> {
         Host {
             history: History::new(0, &Scene::default()),
             before_end: None,
+            past: None,
             crash: None,
             watched: None,
         }
@@ -163,6 +172,7 @@ impl<W: Project> Host<W> {
                 let end = tick.min(self.history.last_tick());
                 self.history = look_back(|| self.history.branch(end))?;
                 self.before_end = None;
+                self.past = None;
                 self.crash = None;
                 self.show(tick)
             }
@@ -175,7 +185,7 @@ impl<W: Project> Host<W> {
                 send(&FromGame::Traces(traces))
             }
             ToGame::Values { tick } => {
-                let all = look_back(|| self.all_values(tick))?;
+                let all = self.all_values(tick)?;
                 send(&FromGame::Values(all))
             }
             ToGame::History { values, first, last } => {
@@ -194,6 +204,7 @@ impl<W: Project> Host<W> {
         let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
         self.before_end = None;
+        self.past = None;
         self.crash = None;
         let issues = issues.into_iter().map(|issue| IssueInfo {
             scene: issue.scene,
@@ -232,6 +243,8 @@ impl<W: Project> Host<W> {
             place: PANIC_PLACE.take(),
         });
         look_back(|| self.history.repair())?;
+        // Rules that go wrong when they are repeated can end earlier than before.
+        self.before_end = None;
         Ok(false)
     }
 
@@ -263,21 +276,44 @@ impl<W: Project> Host<W> {
         Ok(None)
     }
 
-    fn show(&self, tick: u32) -> io::Result<()> {
+    /// The state after a tick, and also the one before it if `needs_before`.
+    fn find(&mut self, tick: u32, needs_before: bool) -> io::Result<(&Sim<W>, Option<&Sim<W>>)> {
+        let earlier = tick.checked_sub(1).filter(|_| needs_before);
+        if tick == self.history.last_tick() {
+            if let (Some(earlier), None) = (earlier, &self.before_end) {
+                self.before_end = Some(look_back(|| self.history.at(earlier))?);
+            }
+            return Ok((self.history.end(), self.before_end.as_ref()));
+        }
+        let is_it = |past: &Past<W>| {
+            past.now.tick() == tick && (earlier.is_none() || past.before.is_some())
+        };
+        let past = match self.past.take() {
+            Some(past) if is_it(&past) => past,
+            past => look_back(|| self.repeat(past, tick, earlier))?,
+        };
+        let past = self.past.insert(past);
+        Ok((&past.now, past.before.as_ref()))
+    }
+
+    fn repeat(&self, last: Option<Past<W>>, tick: u32, earlier: Option<u32>) -> Past<W> {
+        let state = |tick| match last {
+            Some(last) => self.history.at_from(last.now, tick),
+            None => self.history.at(tick),
+        };
+        let Some(earlier) = earlier else { return Past { now: state(tick), before: None } };
+        let before = state(earlier);
+        Past { now: self.history.at_from(before.clone(), tick), before: Some(before) }
+    }
+
+    fn show(&mut self, tick: u32) -> io::Result<()> {
         let end = self.history.last_tick();
         let tick = tick.min(end);
-        let past;
-        let now = if tick == end {
-            self.history.end()
-        } else {
-            past = look_back(|| self.history.at(tick))?;
-            &past
-        };
+        let (watched, crash) = (self.watched, self.crash.clone());
+        let (now, before) = self.find(tick, watched.is_some())?;
         let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
-        let watched = match self.watched.filter(is_there) {
-            Some(id) => Some(self.watched_values(now, id)?),
-            None => None,
-        };
+        let watched = watched.filter(is_there);
+        let watched = watched.map(|id| values(now.game(), before.map(Sim::game), id));
         let world = now.game();
         let blocks = world.blocks();
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
@@ -298,33 +334,16 @@ impl<W: Project> Host<W> {
             log: blocks.log.lines().to_vec(),
             wish: blocks.keys.wish().map(wish),
             settings: settings(&blocks),
-            crash: self.crash.clone(),
+            crash,
         })))
     }
 
-    /// The values of one object in `now`, and what they were a tick earlier. Only
-    /// this needs that earlier state, which may take many ticks to repeat.
-    fn watched_values(&self, now: &Sim<W>, id: EntityId) -> io::Result<Watched> {
-        let replayed;
-        let before = match (&self.before_end, now.tick().checked_sub(1)) {
-            (Some(before), _) if now.tick() == self.history.last_tick() => Some(before),
-            (_, Some(earlier)) => {
-                replayed = look_back(|| self.history.at(earlier))?;
-                Some(&replayed)
-            }
-            (_, None) => None,
-        };
-        Ok(values(now.game(), before.map(Sim::game), id))
-    }
-
     /// The values of all objects after `tick` ticks.
-    fn all_values(&self, tick: u32) -> Vec<Watched> {
-        let tick = tick.min(self.history.last_tick());
-        let now = self.history.at(tick);
-        let before = tick.checked_sub(1).map(|before| self.history.at(before));
-        let before = before.as_ref().map(|sim| sim.game());
-        let objects = now.game().blocks().objects;
-        objects.iter().map(|(id, _)| values(now.game(), before, id)).collect()
+    fn all_values(&mut self, tick: u32) -> io::Result<Vec<Watched>> {
+        let (now, before) = self.find(tick.min(self.history.last_tick()), true)?;
+        let (now, before) = (now.game(), before.map(Sim::game));
+        let objects = now.blocks().objects;
+        Ok(objects.iter().map(|(id, _)| values(now, before, id)).collect())
     }
 
     /// One row for every tick from `first` to `last`, as far as the run goes. It

@@ -94,12 +94,34 @@ impl<G: Game> History<G> {
     /// If `tick` is after the end.
     pub fn at(&self, tick: u32) -> Sim<G> {
         assert!(tick <= self.last_tick(), "tick {tick} is after the end, {}", self.last_tick());
-        let mut sim = self.snapshots[(tick / SNAPSHOT_EVERY) as usize].clone();
+        let snapshot = self.snapshots[(tick / SNAPSHOT_EVERY) as usize].clone();
+        self.go_on(snapshot, tick)
+    }
+
+    /// Like [`History::at`], and quicker if `known` is a state of this run that is only
+    /// a few ticks earlier.
+    ///
+    /// # Panics
+    ///
+    /// If `tick` is after the end.
+    pub fn at_from(&self, known: Sim<G>, tick: u32) -> Sim<G> {
+        let snapshot = tick - tick % SNAPSHOT_EVERY;
+        if (snapshot..=tick).contains(&known.tick()) && tick <= self.last_tick() {
+            return self.go_on(known, tick);
+        }
+        self.at(tick)
+    }
+
+    fn go_on(&self, mut sim: Sim<G>, tick: u32) -> Sim<G> {
         while sim.tick() < tick {
-            let inputs = self.recording.inputs_at(sim.tick()).expect("every past tick has inputs");
-            sim.step(inputs);
+            self.repeat_next(&mut sim);
         }
         sim
+    }
+
+    fn repeat_next(&self, sim: &mut Sim<G>) {
+        let inputs = self.recording.inputs_at(sim.tick()).expect("every past tick has inputs");
+        sim.step(inputs);
     }
 
     /// Calls `visit` with the state after `first` ticks, and after every later one
@@ -116,8 +138,7 @@ impl<G: Game> History<G> {
         let mut sim = self.at(first);
         visit(&sim);
         while sim.tick() < last.min(self.last_tick()) {
-            let inputs = self.recording.inputs_at(sim.tick()).expect("every past tick has inputs");
-            sim.step(inputs);
+            self.repeat_next(&mut sim);
             visit(&sim);
         }
     }

@@ -214,6 +214,8 @@ impl Game {
         let (_, walker) = watched.parts.iter().find(|(name, _)| name == "walker").unwrap();
         assert_eq!((walker[1].now.as_str(), walker[1].before.as_deref()), ("5", Some("4")));
 
+        self.shows_the_same_in_any_order();
+
         let fields = vec![("place".to_owned(), "position".to_owned())];
         self.process.send(ToGame::Trace { object: hero.id, fields });
         let FromGame::Traces(traces) = self.next() else { panic!("no traces") };
@@ -276,6 +278,22 @@ impl Game {
                 Some(other) => panic!("unexpected: {other:?}"),
                 None => {}
             }
+        }
+    }
+
+    /// Going back always starts from a snapshot, and going forward from the last tick
+    /// that was shown.
+    fn shows_the_same_in_any_order(&mut self) {
+        let mut show = |tick: u32| {
+            self.process.send(ToGame::Show { tick });
+            format!("{:?}", self.moment())
+        };
+        let mut backward: Vec<String> = (0..=30).rev().map(&mut show).collect();
+        backward.reverse();
+        let forward: Vec<String> = (0..=30).map(&mut show).collect();
+        assert_eq!(forward, backward);
+        for tick in [7, 9, 9, 8, 30, 29, 0, 1] {
+            assert_eq!(show(tick), backward[tick as usize]);
         }
     }
 
