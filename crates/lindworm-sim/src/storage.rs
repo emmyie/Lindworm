@@ -106,6 +106,13 @@ impl<T> Pool<T> {
         self.free.extend(added);
     }
 
+    /// How many entities there are. Unlike counting them one by one, it takes the
+    /// same short time for any number.
+    pub fn count(&self) -> u32 {
+        // Every place without an entity is in `free`.
+        (self.slots.len() - self.free.len()) as u32
+    }
+
     pub fn get(&self, id: EntityId) -> Option<&T> {
         let slot = self.slots.get(id.index as usize)?;
         slot.value.as_ref().filter(|_| slot.generation == id.generation)
@@ -335,6 +342,7 @@ mod tests {
         assert_eq!(pool.get_mut(old), None);
         let values: Vec<char> = pool.iter().map(|(_, value)| *value).collect();
         assert_eq!(values, ['b', 'c'], "removing twice frees the slot once");
+        assert_eq!(pool.count(), 2);
     }
 
     #[test]
@@ -353,7 +361,7 @@ mod tests {
         new.remove(first);
         let added = ['v', 'w', 'x', 'y', 'z'].map(|name| new.add(name));
         assert!(added.iter().all(|id| !used.contains(id)), "{added:?}");
-        assert_eq!(new.iter().count(), 5);
+        assert_eq!((new.iter().count(), new.count()), (5, 5));
     }
 
     #[test]

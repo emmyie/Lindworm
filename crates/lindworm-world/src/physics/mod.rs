@@ -181,12 +181,18 @@ impl<'a> Group<'a> {
                 group.solver.parts.push(part);
             }
         }
+        // All bodies at once, so that the parts are only gone through once.
+        let mut spreads = List::new();
+        for _ in group.solver.movers.iter() {
+            spreads.push(Spread::default());
+        }
+        for part in group.solver.parts.iter().filter(|part| part.is_solid) {
+            spreads[part.mover].add(part);
+        }
         for (id, index) in &group.bodies {
             if !body[*id].upright {
-                let is_own = |part: &&Part| part.mover == *index && part.is_solid;
-                let spread = spread(group.solver.parts.iter().filter(is_own));
                 let mover = &mut group.solver.movers[*index];
-                mover.turn_lightness = mover.lightness.over(spread);
+                mover.turn_lightness = mover.lightness.over(spreads[*index].value());
             }
         }
         group
@@ -340,23 +346,32 @@ fn mover(body: &Body, position: Fine2, turn: u32) -> Mover {
 
 /// How much further a body is to turn than to move, for each unit of weight.
 /// It grows with the distance of its parts from the middle.
-fn spread<'a>(parts: impl Iterator<Item = &'a Part>) -> Fine {
-    let (mut sum, mut whole) = (Fine::ZERO, Fine::ZERO);
-    for part in parts {
+#[derive(Default)]
+struct Spread {
+    sum: Fine,
+    /// The area of all parts.
+    whole: Fine,
+}
+
+impl Spread {
+    fn add(&mut self, part: &Part) {
         let area = part.half.x * part.half.y;
         let own = if part.is_round {
             part.half.x * part.half.x * Fine::ratio(1, 2)
         } else {
             part.half.dot(part.half) * Fine::ratio(1, 3)
         };
-        sum += (own + part.offset.dot(part.offset)) * area;
-        whole += area;
+        self.sum += (own + part.offset.dot(part.offset)) * area;
+        self.whole += area;
     }
-    if sum == Fine::ZERO {
-        // As if it were a box with sides of 1.
-        return Fine::ratio(1, 6);
+
+    fn value(&self) -> Fine {
+        if self.sum == Fine::ZERO {
+            // As if it were a box with sides of 1.
+            return Fine::ratio(1, 6);
+        }
+        self.sum.over(self.whole)
     }
-    sum.over(whole)
 }
 
 fn write_back(

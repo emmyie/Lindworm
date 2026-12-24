@@ -478,3 +478,14 @@ fn a_mirrored_place_mirrors_the_sprite() {
     world.sprite[id].flip = true;
     assert!(!flip(&world));
 }
+
+#[test]
+fn a_circle_that_rules_make_of_parents_ends() {
+    let mut world = World::empty(0);
+    let [a, b, c] = ["A", "B", "C"].map(|name| world.objects.add(name));
+    for (inner, outer) in [(a, b), (b, a), (c, a)] {
+        world.objects.get_mut(inner).unwrap().parent = Some(outer);
+    }
+    // As many steps as there are objects.
+    assert_eq!(world.objects.parents(c).collect::<Vec<_>>(), [a, b, a]);
+}

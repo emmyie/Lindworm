@@ -116,6 +116,21 @@ fn history_finds_every_tick_and_branches_without_changing_the_past() {
 }
 
 #[test]
+fn walking_visits_the_ticks_that_were_asked_for() {
+    let mut history = History::<Counter<CORRECT>>::new(7, &100);
+    (0..200).for_each(|tick| history.push(&[Add(tick)]).unwrap());
+    let visited = |first, last| {
+        let mut ticks = Vec::new();
+        history.walk(first, last, |sim| ticks.push(sim.tick()));
+        ticks
+    };
+    assert_eq!(visited(58, 62), [58, 59, 60, 61, 62]);
+    assert_eq!(visited(198, u32::MAX), [198, 199, 200]);
+    assert_eq!(visited(7, 7), [7]);
+    assert!(visited(7, 6).is_empty());
+}
+
+#[test]
 #[cfg(panic = "unwind")]
 fn history_stops_before_a_crash() {
     let mut history = History::<Counter<OVERFLOW>>::new(7, &100);

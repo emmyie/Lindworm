@@ -262,10 +262,7 @@ impl<W: Project> Host<W> {
         last: u32,
     ) -> Vec<Vec<Option<String>>> {
         let mut rows = Vec::new();
-        self.history.walk(first.min(self.history.last_tick()), |sim| {
-            if sim.tick() > last {
-                return;
-            }
+        self.history.walk(first.min(self.history.last_tick()), last, |sim| {
             let world = sim.game();
             let tables = world.tables();
             let read = |wanted: &ValueName| {
@@ -283,7 +280,7 @@ impl<W: Project> Host<W> {
         let first = end.saturating_sub(LONGEST_TRACE);
         let mut path = Vec::new();
         let mut numbers: Vec<[Vec<Option<f32>>; 2]> = vec![Default::default(); fields.len()];
-        self.history.walk(first, |sim| {
+        self.history.walk(first, end, |sim| {
             let world = sim.game();
             let blocks = world.blocks();
             let place = blocks.place.get(id).map(|_| blocks.objects.place(blocks.place, id));

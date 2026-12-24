@@ -65,18 +65,21 @@ impl<G: Game> History<G> {
         sim
     }
 
-    /// Calls `visit` with the state after `first` ticks, and after every later one.
+    /// Calls `visit` with the state after `first` ticks, and after every later one
+    /// up to `last` or the end, whichever comes first. It is not called if `last` is
+    /// before `first`.
     ///
     /// # Panics
     ///
-    /// If `first` is after the end.
-    pub fn walk(&self, first: u32, mut visit: impl FnMut(&Sim<G>)) {
+    /// If `first` is after the end, unless `last` is before it.
+    pub fn walk(&self, first: u32, last: u32, mut visit: impl FnMut(&Sim<G>)) {
+        if last < first {
+            return;
+        }
         let mut sim = self.at(first);
         visit(&sim);
-        while let Some(inputs) = self.recording.inputs_at(sim.tick()) {
-            if sim.tick() == self.last_tick() {
-                break;
-            }
+        while sim.tick() < last.min(self.last_tick()) {
+            let inputs = self.recording.inputs_at(sim.tick()).expect("every past tick has inputs");
             sim.step(inputs);
             visit(&sim);
         }

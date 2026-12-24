@@ -123,10 +123,9 @@ impl Objects {
     /// The objects around this one, from the closest to the outermost.
     pub fn parents(&self, id: EntityId) -> impl Iterator<Item = EntityId> {
         let parent = |id: EntityId| self.get(id)?.parent;
-        let first = parent(id);
+        let parents = core::iter::successors(parent(id), move |id| parent(*id));
         // Rules could put an object inside itself, which must not go on forever.
-        let limit = if first.is_some() { self.iter().count() } else { 0 };
-        core::iter::successors(first, move |id| parent(*id)).take(limit)
+        (0..self.pool.count()).zip(parents).map(|(_, parent)| parent)
     }
 
     /// Where an object is in the world, including every object it is inside of.
