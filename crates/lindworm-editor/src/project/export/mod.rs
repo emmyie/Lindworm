@@ -210,6 +210,11 @@ pub fn use_tested_versions(folder: &Folder) -> io::Result<()> {
     lock::use_tested_versions(folder.root(), &engine_root())
 }
 
+/// The same for a project that is opened, if it has other versions of them.
+pub fn correct_versions(folder: &Folder) -> io::Result<()> {
+    lock::correct_versions(folder.root(), &engine_root())
+}
+
 /// Builds the program that an export is made of.
 fn compile(
     folder: &Folder,

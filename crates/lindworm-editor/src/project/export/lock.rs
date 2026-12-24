@@ -26,6 +26,18 @@ pub fn use_tested_versions(project: &Path, engine: &Path) -> io::Result<()> {
     replace(&path, |temporary| fs::write(temporary, &new))
 }
 
+/// Does the same if the game is locked to other versions of these libraries, which
+/// the engine may not accept. If not, the file stays as cargo wrote it, without the
+/// libraries that only the editor needs.
+pub fn correct_versions(project: &Path, engine: &Path) -> io::Result<()> {
+    let read = |folder: &Path| fs::read_to_string(folder.join("Cargo.lock"));
+    let (Ok(game), Ok(tested)) = (read(project), read(engine)) else { return Ok(()) };
+    if has_other_versions(&game, &tested) {
+        use_tested_versions(project, engine)?;
+    }
+    Ok(())
+}
+
 /// What a `[[package]]` of a lock file says.
 struct Package {
     name: String,
@@ -149,6 +161,17 @@ fn merge(game: &str, engine: &str) -> String {
     text + "\n"
 }
 
+/// Whether [`merge`] would change the version of a library that the game has.
+fn has_other_versions(game: &str, engine: &str) -> bool {
+    let (game, engine) = (Lock::read(game), Lock::read(engine));
+    let chosen = chosen_by(&game, &engine);
+    let is_chosen = |package: &Package| chosen.iter().any(|chosen| chosen.replaces(package));
+    let from_registry = game.packages.iter().filter(|package| package.source.is_some());
+    from_registry.filter(|package| !is_chosen(package)).any(|old| {
+        engine.packages.iter().any(|new| new.replaces(old) && new.version != old.version)
+    })
+}
+
 /// The libraries that the crates of the game ask for themselves.
 fn chosen_by<'a>(game: &'a Lock, engine: &Lock) -> Vec<&'a Package> {
     let is_of_engine =
@@ -260,6 +283,33 @@ mod tests {
             ("png", "0.18.1", true, &["log"]),
         ]);
         assert_eq!(merge(&game, &engine), expected);
+    }
+
+    #[test]
+    fn only_another_version_of_a_tested_library_needs_a_correction() {
+        let engine = lock(&[
+            ("editor", "0.1.6", false, &["png", "rope"]),
+            ("lindworm", "0.1.6", false, &["log", "png"]),
+            ("log", "0.4.20", true, &[]),
+            ("png", "0.18.1", true, &[]),
+            ("rope", "1.0.0", true, &[]),
+        ]);
+        let game = |log: &str, png: &str| {
+            lock(&[
+                ("game", "0.1.0", false, &["lindworm", "log"]),
+                ("lindworm", "0.1.5", false, &["log", "png"]),
+                ("log", log, true, &[]),
+                ("own", "2.0.0", true, &[]),
+                ("png", png, true, &[]),
+            ])
+        };
+        assert!(!has_other_versions(&game("0.4.20", "0.18.1"), &engine));
+        assert!(has_other_versions(&game("0.4.20", "0.18.0"), &engine));
+        assert!(has_other_versions(&game("0.4.20", "0.18.2"), &engine));
+        assert!(!has_other_versions(&game("0.4.30", "0.18.1"), &engine), "the game asks for it");
+        assert!(!has_other_versions(&game("0.4.20", "0.17.0"), &engine), "both can be there");
+        let corrected = merge(&game("0.4.20", "0.18.0"), &engine);
+        assert!(!has_other_versions(&corrected, &engine), "once is enough");
     }
 
     #[test]

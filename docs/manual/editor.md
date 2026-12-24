@@ -232,6 +232,8 @@ If a project was last opened with a newer version, the editor warns you before y
 
 An export from the command line and an [AI](ai.md) never upgrade a project. They only say that it can be.
 
+Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. If the project has other versions of the libraries that the engine uses, it gets the ones that the engine was tested with. Libraries that you added yourself keep their versions.
+
 ## All actions
 
 ### Project
