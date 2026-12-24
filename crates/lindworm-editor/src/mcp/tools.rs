@@ -1,3 +1,4 @@
+use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 
 use lindworm_world::{Button, Key, Sheet, TileForm};
@@ -332,7 +333,7 @@ pub fn call(name: &str, arguments: &Value, home: &Home) -> Option<Result<String,
         _ => return None,
     };
     Some(open(arguments, home).and_then(|opened| {
-        let answer = tool(&opened.folder, opened.rest);
+        let answer = guarded(|| tool(&opened.folder, opened.rest));
         if !opened.is_guessed {
             return answer;
         }
@@ -340,6 +341,16 @@ pub fn call(name: &str, arguments: &Value, home: &Home) -> Option<Result<String,
         let add = |text| format!("Project: {root}, the last one opened in the editor.\n\n{text}");
         answer.map(add).map_err(add)
     }))
+}
+
+/// A mistake in one tool must not take all of them away from the AI. They keep nothing
+/// in memory from one call to the next.
+fn guarded(tool: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+    panic::catch_unwind(AssertUnwindSafe(tool)).unwrap_or_else(|panic| {
+        let text = panic.downcast_ref::<String>().map(String::as_str);
+        let text = text.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("no reason");
+        Err(format!("This tool has a mistake and could not go on: {text}. Others still work."))
+    })
 }
 
 struct Opened {
@@ -608,7 +619,18 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "half a file");
         let played = ask("play", json!({ "games": 1, "inputs": [{ "ticks": 1 }] })).unwrap();
         assert!(played.contains("lamp.png counts as a single frame"), "{played}");
+        let last = json!({ "games": 2, "seed": u64::MAX, "inputs": [{ "ticks": 1 }] });
+        let played = ask("play", last).unwrap();
+        assert!(played.contains("\n  seed 0: 1 tick"), "it goes on from the start: {played}");
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_panic_in_a_tool_is_an_answer() {
+        let nothing: Vec<u32> = Vec::new();
+        let problem = guarded(|| Ok(nothing[2].to_string())).unwrap_err();
+        assert!(problem.contains("could not go on: index out of bounds"), "{problem}");
+        assert_eq!(guarded(|| Ok("fine".to_owned())), Ok("fine".to_owned()));
     }
 
     #[test]

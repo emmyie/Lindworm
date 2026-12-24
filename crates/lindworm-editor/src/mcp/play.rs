@@ -250,7 +250,8 @@ fn play_many(
     let mut last = Vec::new();
     let mut done = 0;
     let mut why = "";
-    for seed in (first..).take(games as usize) {
+    for number in 0..games {
+        let seed = first.wrapping_add(number.into());
         let mut played = Played::new(game, seed, &scene_text, Vec::new(), orders);
         let end = played.read_end(game, asked);
         let told = end.as_ref().map(|end| asked.tell(end)).unwrap_or_default();
@@ -269,7 +270,7 @@ fn play_many(
     }
     let mut text = format!("Played {}.", count(done as usize, "game"));
     if done < games {
-        let next = first.saturating_add(u64::from(done));
+        let next = first.wrapping_add(done.into());
         let _ = write!(text, "{why} The next seed is {next}.");
     }
     let _ = writeln!(text, " They are not saved. Play a `seed` on its own to look at it.\n{lines}");
