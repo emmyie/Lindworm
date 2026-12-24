@@ -131,6 +131,18 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
     assert_eq!(written, expected);
     assert!(ask("project", json!({})).unwrap().contains("walk (button): D, PadA"));
     repeat_with_an_added_action(&ask);
+
+    // The user can watch such a run too. A change of the project while it is open would
+    // repeat it with that change, so the run has to be opened after the last one.
+    bench.wait_for("the shorter list", |workspace| workspace.actions().0.len() == 2);
+    bench.frame(FRAME);
+    bench.workspace.open_run("ai-2");
+    bench.wait_for("its end", |workspace| {
+        workspace.run.is_settled() && workspace.run.ticks().1 == 10
+    });
+    bench.workspace.run.show(10);
+    bench.wait_for("its last tick", |workspace| workspace.run.ticks().0 == 10);
+    assert!((bench.position() - 1.0).abs() < 0.001, "{}", bench.position());
     bench.close();
 }
 

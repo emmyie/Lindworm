@@ -521,14 +521,17 @@ impl Workspace {
     /// Shows a saved run from its start.
     pub fn open_run(&mut self, name: &str) {
         match Runs::of(&self.folder).load(name) {
-            Ok(run) => {
+            Ok(mut run) => {
                 self.waiting_game = None;
                 self.sounds.forget_missing();
                 self.run.open(&run);
-                // One after the other, so that the run knows how it was played.
-                let run = run.with_actions(self.actions());
+                // One after the other, so that the run knows how it was played. Actions that
+                // its `changes` added are only known to the run itself.
+                if run.changes.is_empty() {
+                    run = run.with_actions(self.actions());
+                    self.run.change_scene(run.scene.clone(), &self.document.all().actions);
+                }
                 self.played_level = Scene::parse(&run.scene).ok().and_then(|scene| scene.level);
-                self.run.change_scene(run.scene.clone(), &self.document.all().actions);
                 self.screen = Screen::Play;
                 self.focus = Focus::Panels;
                 self.view.show_timeline();
