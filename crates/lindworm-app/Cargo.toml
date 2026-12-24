@@ -1,6 +1,6 @@
 [package]
 name = "lindworm-app"
-description = "Runs Lindworm games in a window or browser, with simple 2D shapes and input."
+description = "Opens a window or fills a browser page, collects input, and draws simple 2D shapes."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-bytemuck = { version = "1.25", features = ["derive"] }
+bytemuck = "1.25"
 lindworm-draw.workspace = true
 web-time = "1.1"
 winit = "0.30.13"

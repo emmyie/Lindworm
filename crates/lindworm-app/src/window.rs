@@ -28,16 +28,7 @@ pub trait Program: 'static {
 
     /// Called once per screen refresh. `elapsed` is the time since the last
     /// call. Returns what to draw, from back to front.
-    ///
-    /// # Errors
-    ///
-    /// An error closes the window and is returned by [`open_window`].
-    fn frame(
-        &mut self,
-        controls: &mut Controls,
-        screen: Screen,
-        elapsed: Duration,
-    ) -> Result<Vec<Layer>, String>;
+    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer>;
 
     /// The letters that the layers use, if any.
     fn atlas(&mut self) -> Option<&mut Atlas> {
@@ -76,9 +67,8 @@ pub struct Layer {
 ///
 /// # Errors
 ///
-/// If the window or graphics card cannot be used, or if the program stops with
-/// an error. In a browser this returns at once, and later problems are thrown as
-/// exceptions.
+/// If the window or graphics card cannot be used. In a browser this returns at
+/// once, and later problems are thrown as exceptions.
 pub fn open_window<P: Program>(program: P) -> Result<(), String> {
     let event_loop = EventLoop::with_user_event()
         .build()
@@ -130,8 +120,8 @@ struct App<P> {
 }
 
 impl<P: Program> App<P> {
-    fn frame(&mut self) -> Result<(), String> {
-        let Some(renderer) = &mut self.renderer else { return Ok(()) };
+    fn frame(&mut self) {
+        let Some(renderer) = &mut self.renderer else { return };
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame);
         self.last_frame = now;
@@ -139,7 +129,7 @@ impl<P: Program> App<P> {
         if let Some(drops) = &mut self.drops {
             self.controls.dropped_files.extend(drops.take());
         }
-        let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed)?;
+        let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed);
         renderer.window.set_cursor(self.controls.cursor);
         if self.controls.full_screen != self.is_full_screen {
             self.is_full_screen = self.controls.full_screen;
@@ -166,7 +156,6 @@ impl<P: Program> App<P> {
             pause_before_the_next_frame(now);
         }
         renderer.window.request_redraw();
-        Ok(())
     }
 
     fn stop(&mut self, event_loop: &ActiveEventLoop, failure: String) {
@@ -227,9 +216,8 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
             }
             WindowEvent::Occluded(is_covered) => self.is_covered = is_covered,
             WindowEvent::RedrawRequested => {
-                if let Err(failure) = self.frame() {
-                    self.stop(event_loop, failure);
-                } else if self.controls.quit {
+                self.frame();
+                if self.controls.quit {
                     event_loop.exit();
                 }
             }

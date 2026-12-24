@@ -21,10 +21,7 @@ macro_rules! start_scene {
     };
 }
 
-/// Runs a game. In the editor, the editor controls it and gives it the scenes. A
-/// game that was exported plays them in a window of its own.
-///
-/// Give it the world, and the path from this file to the main scene.
+// The same for an export. It is documented below, which is what code hints show.
 #[cfg(feature = "window")]
 #[macro_export]
 macro_rules! run {

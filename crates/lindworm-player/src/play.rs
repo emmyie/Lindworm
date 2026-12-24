@@ -82,12 +82,7 @@ impl<W: Project> Program for Player<W> {
         self.title.clone()
     }
 
-    fn frame(
-        &mut self,
-        controls: &mut Controls,
-        screen: Screen,
-        elapsed: Duration,
-    ) -> Result<Vec<Layer>, String> {
+    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
         let is_full =
             controls.pressed(KeyCode::F11) || controls.alt() && controls.pressed(KeyCode::Enter);
         controls.full_screen ^= is_full;
@@ -116,7 +111,7 @@ impl<W: Project> Program for Player<W> {
             show_crash(&mut canvas, crash);
         }
         let viewport = [0.0, 0.0, screen.size[0], screen.size[1]];
-        Ok(vec![Layer { viewport, canvas }])
+        vec![Layer { viewport, canvas }]
     }
 
     fn pictures(&mut self) -> Option<&mut Atlas> {

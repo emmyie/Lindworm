@@ -137,9 +137,13 @@ fn part(spot: Spot, frame: &FrameInfo) -> Option<Spot> {
     let count = |value: i32| u32::try_from(value).unwrap_or(1).max(1);
     let (columns, rows) = (count(frame.columns), count(frame.rows));
     let (width, height) = (spot.width / columns, spot.height / rows);
+    if width == 0 || height == 0 {
+        return None;
+    }
     // A number that is too high starts over, so that there is always something.
-    let number = frame.number.rem_euclid(columns.saturating_mul(rows).min(1 << 24) as i32) as u32;
-    (width > 0 && height > 0).then(|| Spot {
+    // There are no more frames than pixels, which an `i32` can count.
+    let number = frame.number.rem_euclid((columns * rows) as i32) as u32;
+    Some(Spot {
         left: spot.left + number % columns * width,
         top: spot.top + number / columns * height,
         width,
@@ -151,7 +155,9 @@ impl Image {
     fn read(file: &[u8]) -> Result<Image, String> {
         let problem = |error: png::DecodingError| format!("it is no PNG file: {error}");
         let mut decoder = png::Decoder::new(Cursor::new(file));
-        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        // Whatever the file has, it then comes as gray or colors with opacity.
+        let transformations = png::Transformations::normalize_to_color8();
+        decoder.set_transformations(transformations | png::Transformations::ALPHA);
         let mut reader = decoder.read_info().map_err(problem)?;
         // Before it needs any memory.
         let (width, height) = (reader.info().width, reader.info().height);
@@ -164,18 +170,11 @@ impl Image {
         let info = reader.next_frame(&mut read).map_err(problem)?;
         read.truncate(info.buffer_size());
         let pixels: Vec<[u8; 4]> = match info.color_type {
-            png::ColorType::Grayscale => read.iter().map(|&gray| [gray, gray, gray, 255]).collect(),
             png::ColorType::GrayscaleAlpha => {
                 read.as_chunks().0.iter().map(|&[gray, alpha]| [gray, gray, gray, alpha]).collect()
             }
-            png::ColorType::Rgb => read
-                .as_chunks()
-                .0
-                .iter()
-                .map(|&[red, green, blue]| [red, green, blue, 255])
-                .collect(),
             png::ColorType::Rgba => read.as_chunks().0.to_vec(),
-            png::ColorType::Indexed => return Err("its colors cannot be read".to_owned()),
+            _ => return Err("its colors cannot be read".to_owned()),
         };
         let pixels = pixels.into_iter().flat_map(multiplied).collect();
         Ok(Image { width: info.width, height: info.height, pixels })
@@ -218,6 +217,26 @@ mod tests {
         assert_eq!(place(-1), place(7));
         assert_eq!(part(spot, &frame(65, 1, 0)), None, "a frame has at least one pixel");
         assert_eq!(part(spot, &frame(0, -3, 0)), Some(spot), "nonsense shows the whole picture");
+    }
+
+    #[test]
+    fn files_without_opacity_or_color_are_read() {
+        let read = |color, bytes: &[u8]| {
+            let mut file = Vec::new();
+            let mut encoder = png::Encoder::new(&mut file, 1, 1);
+            encoder.set_color(color);
+            if color == png::ColorType::Indexed {
+                encoder.set_palette([10, 20, 30].as_slice());
+            }
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(bytes).unwrap();
+            writer.finish().unwrap();
+            Image::read(&file).unwrap().pixels
+        };
+        assert_eq!(read(png::ColorType::Grayscale, &[7]), [7, 7, 7, 255]);
+        assert_eq!(read(png::ColorType::GrayscaleAlpha, &[255, 128]), [128, 128, 128, 128]);
+        assert_eq!(read(png::ColorType::Rgb, &[1, 2, 3]), [1, 2, 3, 255]);
+        assert_eq!(read(png::ColorType::Indexed, &[0]), [10, 20, 30, 255]);
     }
 
     #[test]

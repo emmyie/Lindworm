@@ -241,12 +241,7 @@ impl Program for Editor {
         [1440, 860]
     }
 
-    fn frame(
-        &mut self,
-        controls: &mut Controls,
-        screen: Screen,
-        elapsed: Duration,
-    ) -> Result<Vec<Layer>, String> {
+    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
         self.refresh_theme();
         self.look_at_browse();
         let window = self.ui.begin(controls, screen, elapsed);
@@ -267,7 +262,7 @@ impl Program for Editor {
         }
         controls.cursor = self.ui.cursor;
         controls.quit |= self.must_quit;
-        Ok(self.ui.end())
+        self.ui.end()
     }
 
     fn atlas(&mut self) -> Option<&mut Atlas> {

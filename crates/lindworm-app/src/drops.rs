@@ -82,7 +82,8 @@ impl Drops {
 
     /// The files that were dropped since the last call.
     pub fn take(&mut self) -> Vec<PathBuf> {
-        // The window library receives the events of both. If that fails, it notices.
+        // The window library reads the connection that both share, also for this
+        // queue, so only what waits here is handled. It reports a broken connection.
         let _ = self.queue.dispatch_pending(&mut self.state);
         let files = self.state.take();
         let _ = self.queue.flush();
@@ -127,7 +128,13 @@ impl State {
 
     fn drop_files(&mut self, connection: &Connection) {
         let Some(offer) = self.dragged.take_if(|offer| offer.has_files) else { return };
-        let Ok(names) = read(&offer.offer, connection) else { return offer.offer.destroy() };
+        let names = match read(&offer.offer, connection) {
+            Ok(names) => names,
+            Err(error) => {
+                eprintln!("Cannot read the dropped files: {error}");
+                return offer.offer.destroy();
+            }
+        };
         // The names of an earlier one never came.
         if let Some(old) = self.dropped.replace(Dropped { offer, names }) {
             old.offer.offer.destroy();
@@ -146,8 +153,10 @@ fn read(offer: &WlDataOffer, connection: &Connection) -> io::Result<Receiver<Str
     let (sender, names) = mpsc::channel();
     thread::spawn(move || {
         let mut text = Vec::new();
-        if reader.read_to_end(&mut text).is_ok() {
-            let _ = sender.send(String::from_utf8_lossy(&text).into_owned());
+        match reader.read_to_end(&mut text) {
+            // The window may be gone already.
+            Ok(_) => drop(sender.send(String::from_utf8_lossy(&text).into_owned())),
+            Err(error) => eprintln!("Cannot read the dropped files: {error}"),
         }
     });
     Ok(names)

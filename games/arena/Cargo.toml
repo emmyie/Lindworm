@@ -21,4 +21,8 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+[profile.release]
+# Integer overflow in game rules is a bug, in tests of a release build too.
+overflow-checks = true
+
 [workspace]

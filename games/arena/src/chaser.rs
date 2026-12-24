@@ -32,7 +32,9 @@ pub struct Chaser {
 pub fn update(world: &mut World) {
     let target = world.player.ids().first().map(|id| world.objects.place(&world.place, *id));
     for (id, chaser) in world.chaser.iter_mut() {
-        chaser.stunned -= if chaser.stunned > Fx::ZERO { STEP } else { Fx::ZERO };
+        if chaser.stunned > Fx::ZERO {
+            chaser.stunned -= STEP;
+        }
         let is_stunned = chaser.stunned > Fx::ZERO;
         let color = if is_stunned { Color::WHITE } else { COLOR };
         world.shape[id].border_color = color;
@@ -64,7 +66,7 @@ pub fn is_wall(colliders: &Table<Collider>, bodies: &Table<Body>, id: EntityId) 
     colliders.get(id).is_some_and(|collider| collider.solid) && !bodies.has(id)
 }
 
-/// Something hit it, coming from the other side of `direction`.
+/// A bullet hit it, flying in `direction`.
 pub fn hit(world: &mut World, id: EntityId, direction: Vec2) {
     let chaser = &mut world.chaser[id];
     if chaser.health <= 0 {

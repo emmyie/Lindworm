@@ -64,7 +64,10 @@ impl Folder {
         let root =
             std::path::absolute(root).map_err(|error| format!("{}: {error}", root.display()))?;
         let folder = Folder { root };
-        let cargo = folder.read("Cargo.toml").map_err(|_| not_a_project(&folder.root))?;
+        let cargo = folder.read("Cargo.toml").map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => not_a_project(&folder.root),
+            _ => cargo_problem("read", &folder.root, &error),
+        })?;
         let engine = engine_path()?;
         // Someone may have written it in another way, such as `../../crates/lindworm`.
         let is_engine = |path: &str| {
@@ -77,7 +80,8 @@ impl Folder {
             return Err(not_a_project(&folder.root));
         }
         if correct != cargo {
-            folder.write("Cargo.toml", &correct).map_err(|error| error.to_string())?;
+            let written = folder.write("Cargo.toml", &correct);
+            written.map_err(|error| cargo_problem("write", &folder.root, &error))?;
         }
         folder.share_versions();
         Ok(folder)
@@ -97,7 +101,9 @@ impl Folder {
         let cargo = self.read("Cargo.toml").unwrap_or_default();
         let name = cargo.lines().find_map(|line| {
             let (key, value) = line.split_once('=')?;
-            (key.trim() == "name").then(|| value.trim().trim_matches('"').to_owned())
+            // Only what is in quotes, as a comment may follow.
+            let value = value.split(['"', '\'']).nth(1)?;
+            (key.trim() == "name").then(|| value.to_owned())
         });
         name.unwrap_or_else(|| "game".to_owned())
     }
@@ -111,7 +117,8 @@ impl Folder {
         self.root.join(ANIMATIONS)
     }
 
-    /// What the editor makes for itself. It can be deleted at any time.
+    /// What the editor makes for itself: built programs, runs, marks and unsaved
+    /// work. Only delete it while the editor is closed.
     pub fn working_folder(&self) -> PathBuf {
         self.root.join(".lindworm")
     }
@@ -129,12 +136,19 @@ impl Folder {
     /// follows right after it.
     pub fn files(&self) -> Vec<FileEntry> {
         let mut entries = Vec::new();
-        self.add_files("", &mut entries);
+        self.add_files("", &mut Vec::new(), &mut entries);
         entries
     }
 
-    fn add_files(&self, folder: &str, entries: &mut Vec<FileEntry>) {
+    /// `inside` has the folders that are being listed, without any links.
+    fn add_files(&self, folder: &str, inside: &mut Vec<PathBuf>, entries: &mut Vec<FileEntry>) {
         const HIDDEN: [&str; 3] = ["target", "Cargo.lock", "exports"];
+        let Ok(real) = self.path(folder).canonicalize() else { return };
+        // A link can lead back to a folder around this one, which would never end.
+        if inside.iter().any(|around| around.starts_with(&real)) {
+            return;
+        }
+        inside.push(real);
         let found = fs::read_dir(self.path(folder)).into_iter().flatten().flatten();
         let mut found: Vec<(bool, String)> = found
             .map(|entry| (entry.path().is_dir(), entry.file_name().to_string_lossy().into_owned()))
@@ -147,16 +161,17 @@ impl Folder {
             let path = files::join(folder, &name);
             entries.push(FileEntry { path: path.clone(), is_folder });
             if is_folder {
-                self.add_files(&path, entries);
+                self.add_files(&path, inside, entries);
             }
         }
+        inside.pop();
     }
 
     /// Every file in `src`, relative to it, in alphabetical order. The code can
     /// include any of them.
     pub fn source_files(&self) -> Vec<String> {
         let mut entries = Vec::new();
-        self.add_files("src", &mut entries);
+        self.add_files("src", &mut Vec::new(), &mut entries);
         let files = entries.iter().filter(|entry| !entry.is_folder);
         let mut found: Vec<String> =
             files.filter_map(|entry| entry.path.strip_prefix("src/")).map(str::to_owned).collect();
@@ -219,6 +234,11 @@ impl Folder {
     }
 }
 
+/// Says which file could not be read or written.
+fn cargo_problem(what: &str, root: &Path, error: &io::Error) -> String {
+    format!("Cannot {what} {}: {error}", root.join("Cargo.toml").display())
+}
+
 fn not_a_project(root: &Path) -> String {
     format!("{} is not a Lindworm project.", root.display())
 }
@@ -260,16 +280,23 @@ fn written(path: &Path) -> String {
 fn with_engine_path(cargo: &str, engine: &str, is_engine: impl Fn(&str) -> bool) -> Option<String> {
     let mut found = false;
     let mut correct = String::new();
-    for line in cargo.lines() {
+    for line in cargo.split_inclusive('\n') {
         let names_engine = line.split_once('=').is_some_and(|(name, _)| name.trim() == "lindworm");
         found |= names_engine;
         let path = line.split_once("path = \"").and_then(|(_, path)| path.split_once('"'));
-        if names_engine && !path.is_some_and(|(path, _)| is_engine(path)) {
-            correct.push_str(&format!("lindworm = {{ path = \"{engine}\" }}"));
-        } else {
-            correct.push_str(line);
+        match path {
+            _ if !names_engine => correct.push_str(line),
+            Some((path, _)) if is_engine(path) => correct.push_str(line),
+            // Only the path changes, so that what else was written there stays.
+            Some((path, _)) => {
+                let (old, new) = (format!("path = \"{path}\""), format!("path = \"{engine}\""));
+                correct.push_str(&line.replacen(&old, &new, 1));
+            }
+            None => {
+                let end = &line[line.trim_end().len()..];
+                correct.push_str(&format!("lindworm = {{ path = \"{engine}\" }}{end}"));
+            }
         }
-        correct.push('\n');
     }
     found.then_some(correct)
 }
@@ -289,5 +316,41 @@ mod tests {
         assert_eq!(with_engine_path(&cargo, "/new/place", is_engine), Some(cargo));
         let other = "[package]\nname = \"other\"\n";
         assert_eq!(with_engine_path(other, "/new/place", is_engine), None);
+
+        let own = "lindworm = { path = \"/old\", features = [\"window\"] } # mine\r\n";
+        let moved = with_engine_path(own, "/new", |_| false).unwrap();
+        assert_eq!(moved, own.replace("/old", "/new"));
+        let registry = with_engine_path("lindworm = \"0.1\"\r\n", "/new", |_| false);
+        assert_eq!(registry.as_deref(), Some("lindworm = { path = \"/new\" }\r\n"));
+    }
+
+    fn project(name: &str) -> (PathBuf, Folder) {
+        let root = std::env::temp_dir().join(format!("lindworm-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = Folder::create(&root, "Moth").unwrap();
+        (root, folder)
+    }
+
+    #[test]
+    fn the_package_name_ends_at_its_quote() {
+        let (root, folder) = project("package");
+        folder.write("Cargo.toml", "[package]\nname = \"moth\" # mine\n").unwrap();
+        assert_eq!(folder.package(), "moth");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_to_a_folder_around_it_is_not_followed() {
+        let (root, folder) = project("links");
+        folder.write("art/a.png", "").unwrap();
+        std::os::unix::fs::symlink("..", folder.path("art/back")).unwrap();
+        std::os::unix::fs::symlink("art", folder.path("same")).unwrap();
+        let listed: Vec<String> = folder.files().into_iter().map(|entry| entry.path).collect();
+        assert!(
+            listed.contains(&"art/back".to_owned()) && listed.contains(&"same/a.png".to_owned())
+        );
+        assert!(!listed.iter().any(|path| path.contains("back/")), "{listed:?}");
+        fs::remove_dir_all(root).unwrap();
     }
 }
