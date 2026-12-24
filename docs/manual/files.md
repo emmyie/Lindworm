@@ -63,7 +63,7 @@ object 9b1e0c44 Way out
 ```
 
 - Every object has a number that never changes, and a name.
-- `in` names the object that it is inside of.
+- `in` names the object that it is inside of. If there is no such object, or if the object would be inside of itself, the game reports it and puts the object on the outside.
 - `from` makes the object a copy of another scene, here `scenes/portal.scene`. It only lists the values that are its own.
 - Below that are the components, with the values that differ from their defaults.
 

@@ -190,14 +190,40 @@ impl<'scene> Loader<'_, 'scene> {
                 continue;
             }
             let parent = object.parent.and_then(|parent| self.objects.known(parent));
+            if let (Some(missing), None) = (object.parent, parent) {
+                let problem = format!("there is no object `{missing:08x}` for it to be inside of");
+                self.report(scene, object.id, "", "", problem);
+            }
             if let Some(added) = self.objects.get_mut(*id) {
                 added.parent = parent.or(part_of);
             }
         }
+        self.break_circles(scene, objects, &ids, part_of);
         for (object, id) in objects.iter().zip(ids) {
             self.fill(scene, object, id, within == Within::Copy(id));
         }
         self.objects.know(around);
+    }
+
+    /// Puts an object that is inside of itself, directly or through others, on the
+    /// outside. In each circle, that is the first one in the scene.
+    fn break_circles(
+        &mut self,
+        scene: &str,
+        objects: &[SceneObject],
+        ids: &[EntityId],
+        outside: Option<EntityId>,
+    ) {
+        for (object, id) in objects.iter().zip(ids) {
+            if !self.objects.parents(*id).any(|parent| parent == *id) {
+                continue;
+            }
+            if let Some(added) = self.objects.get_mut(*id) {
+                added.parent = outside;
+            }
+            let problem = "it is inside of itself, through the objects around it".to_owned();
+            self.report(scene, object.id, "", "", problem);
+        }
     }
 
     fn add(&mut self, object: &SceneObject, part_of: Option<EntityId>) -> EntityId {

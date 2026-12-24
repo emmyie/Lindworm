@@ -303,6 +303,71 @@ fn mistakes_are_reported_and_left_out() {
     }
 }
 
+/// Such as a bad merge leaves behind.
+#[test]
+fn objects_with_a_parent_that_cannot_be_are_put_outside() {
+    const PARTS: &str = "
+object 00000021 Below
+  in 00000023
+
+object 00000023 Left
+  in 00000024
+
+object 00000024 Right
+  in 00000023
+
+object 00000025 Alone
+  in 00000025
+";
+    // In a scene that is placed, it would be a second object at the top.
+    const LOST: &str = "
+object 00000022 Lost
+  in 000000ff
+";
+    let parent = |world: &World, name: &str| {
+        let object = world.objects.get(named(world, name)).unwrap();
+        object.parent.map(|parent| world.objects.name(parent).to_owned())
+    };
+    // The text that the parts are put after, and what "outside" then is.
+    let places = [
+        ("", "", None),
+        ("cave", "scene cave\n", Some("cave")),
+        ("portal", "scene portal\n", Some("Way out")),
+    ];
+    for (scene, header, outside) in places {
+        let lost = if scene == "portal" { "" } else { LOST };
+        let parts = format!("{PARTS}{lost}");
+        let mut text = match header {
+            "" => GAME.replacen("\nscene cave", &format!("{parts}\nscene cave"), 1),
+            _ => GAME.replacen(header, &format!("{header}{parts}"), 1),
+        };
+        text = text.replacen("\nobject", "\nlevel cave\n\nobject", 1);
+        let all = Scene::parse(&text).unwrap();
+        let issues = check::<World>(&all);
+        let mut found: Vec<(&str, u32, &str)> =
+            issues.iter().map(|issue| (&*issue.scene, issue.object, &*issue.problem)).collect();
+        found.sort_by_key(|(_, object, _)| *object);
+        // A scene that others have a copy of is checked once with each of them.
+        found.dedup();
+        let itself = "it is inside of itself, through the objects around it";
+        let mut expected = vec![(scene, 0x23, itself), (scene, 0x25, itself)];
+        if !lost.is_empty() {
+            expected
+                .insert(0, (scene, 0x22, "there is no object `000000ff` for it to be inside of"));
+        }
+        assert_eq!(found, expected);
+
+        let (mut world, _) = World::load(1, &all);
+        let lost = (!lost.is_empty()).then_some("Lost");
+        for name in ["Left", "Alone"].into_iter().chain(lost) {
+            assert_eq!(parent(&world, name).as_deref(), outside, "{name} in {scene:?}");
+        }
+        assert_eq!(parent(&world, "Right").as_deref(), Some("Left"));
+        assert_eq!(parent(&world, "Below").as_deref(), Some("Left"));
+        run(&mut world, 2, &[]);
+    }
+}
+
 #[test]
 #[should_panic(expected = "there is no scene called `moon`")]
 fn a_scene_that_does_not_exist_cannot_be_opened() {

@@ -174,6 +174,7 @@ impl Checked<'_> {
         findings.extend(self.damaged_sheets());
         findings.extend(self.broken_pictures());
         findings.extend(self.broken_copies());
+        findings.extend(self.wrong_parents());
         findings.extend(self.missing_scenes());
         findings.extend(self.missing_pictures());
         findings.extend(self.unknown_animations());
@@ -241,6 +242,38 @@ impl Checked<'_> {
                     ..warning(text + &in_scene(self.scene, name), details)
                 });
             }
+        }
+        findings
+    }
+
+    /// Objects that are inside of nothing, or of themselves. The game puts them on
+    /// the outside.
+    fn wrong_parents(&self) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        for (name, scene) in scenes_of(self.scene) {
+            let steps = scene.objects.len();
+            let is_wrong = |object: &&SceneObject| {
+                let next = |id: &u32| scene.get(*id)?.parent;
+                let mut parents = std::iter::successors(object.parent, next).take(steps);
+                let is_lost = object.parent.is_some_and(|parent| scene.get(parent).is_none());
+                is_lost || parents.any(|parent| parent == object.id)
+            };
+            let wrong = scene.objects.iter().filter(is_wrong).map(|object| object.id);
+            let wrong: Vec<u32> = wrong.collect();
+            if wrong.is_empty() {
+                continue;
+            }
+            let text = format!(
+                "{} cannot be inside of what the file says{}",
+                names_of(scene, &wrong),
+                in_scene(self.scene, name)
+            );
+            let details = "There is no such object, or it goes around in a circle. The game \
+                           puts what is concerned on the outside.";
+            findings.push(Finding {
+                goal: Goal::Objects(name.to_owned(), wrong),
+                ..warning(text, details.to_owned())
+            });
         }
         findings
     }
@@ -539,6 +572,25 @@ mod tests {
         let found: Vec<_> = uses.iter().map(|found| (found.field, found.name)).collect();
         assert_eq!(found, [("calm", "sit"), ("odd", "3")]);
         assert!(uses.iter().all(|found| found.picture == "moth.png"));
+    }
+
+    #[test]
+    fn objects_that_cannot_be_inside_of_what_the_file_says_are_found() {
+        let scene = Scene::parse(
+            "lindworm-scene 1\n\nobject 1 Box\n\nobject 2 Moth\n  in 1\n\nobject 3 Lost\n  in 9\n\n\
+             object 4 Hen\n  in 5\n\nobject 5 Egg\n  in 4\n",
+        );
+        let checked = Checked {
+            pictures: &PictureFiles::default(),
+            scene: &scene.unwrap(),
+            sheets: &[],
+            components: &[],
+            code: &CodeMentions::default(),
+            damaged: &Damaged::default(),
+        };
+        let goals: Vec<Goal> =
+            checked.wrong_parents().into_iter().map(|finding| finding.goal).collect();
+        assert_eq!(goals, [Goal::Objects("main".to_owned(), vec![3, 4, 5])]);
     }
 
     #[test]
