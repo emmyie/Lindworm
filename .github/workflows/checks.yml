@@ -5,10 +5,15 @@ on:
     # Push to ci/<anything> to test on every platform without a pull request.
     # For main, the Release workflow runs these checks.
     branches: ["ci/**"]
+  # Not for one into another branch. The release would take its result for that of
+  # the code on main, if it goes there later.
   pull_request:
+    branches: [main]
   schedule:
     # Weekly, to notice new security advisories and new versions of Rust.
     - cron: "17 6 * * 1"
+  # By hand on main, this fills the cache for all pull requests.
+  workflow_dispatch:
   workflow_call:
 
 permissions:
@@ -21,6 +26,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Nobody debugs these builds. Without this, they take less time and space.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  # The arena and the games that tests make and export are projects of their own,
+  # and each would build all libraries again. In one folder they share them, and
+  # the cache keeps them.
+  CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target
 
 jobs:
   test:
@@ -91,6 +102,8 @@ jobs:
       - name: The project itself did not change
         run: git diff --exit-code
 
+  # With the oldest Rust that the manual promises to support, which finds out
+  # whether that is true. Everything else uses the newest.
   lint:
     name: Lint
     runs-on: ubuntu-latest
@@ -99,8 +112,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup update stable --no-self-update
-      - run: rustup component add clippy rustfmt
+      - name: Install the oldest supported Rust
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal --component clippy,rustfmt --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -113,26 +129,6 @@ jobs:
           RUSTDOCFLAGS: --deny warnings
       - name: Every rules crate bans the same types
         run: cmp crates/lindworm-sim/clippy.toml crates/lindworm-world/clippy.toml
-
-  # The manual promises that the version in Cargo.toml is new enough.
-  oldest-rust:
-    name: Oldest supported Rust
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install it
-        run: |
-          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-          rustup toolchain install "$version" --profile minimal --no-self-update
-          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo check --workspace --all-targets --locked
-      - run: cargo check --manifest-path games/arena/Cargo.toml --all-targets --locked
 
   dependencies:
     name: Dependencies
@@ -167,7 +163,7 @@ jobs:
   passed:
     name: All checks passed
     if: always()
-    needs: [test, test-wasm, export, lint, oldest-rust, dependencies, workflows]
+    needs: [test, test-wasm, export, lint, dependencies, workflows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

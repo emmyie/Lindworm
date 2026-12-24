@@ -1,5 +1,6 @@
-# Checks every push to main, and publishes a release if the version is not
-# released yet. Only the owner can merge to main, so only the owner can release.
+# Checks every push to main, unless its pull request was checked with the same
+# code, and publishes a release if the version is not released yet. Only the owner
+# can merge to main, so only the owner can release.
 # Starting it by hand is a rehearsal: it builds everything and publishes nothing.
 # See docs/RELEASING.md.
 name: Release
@@ -22,7 +23,11 @@ jobs:
     name: Read the version
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # find out whether the checks have passed already
     outputs:
+      checked: ${{ steps.earlier.outputs.checked }}
       tag: ${{ steps.read.outputs.tag }}
       publish: ${{ steps.read.outputs.publish }}
       build: ${{ steps.read.outputs.build }}
@@ -53,15 +58,43 @@ jobs:
             echo "publish=$publish"
             echo "build=$build"
           } >> "$GITHUB_OUTPUT"
+      # A pull request is checked as if it were merged into main. If its branch had
+      # all of main in it, that was the code that is here now.
+      - name: Look for checks of the same code
+        id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          candidates=("$GITHUB_SHA")
+          if git merge-base --is-ancestor HEAD^1 HEAD^2 && git diff --quiet HEAD^2 HEAD; then
+            candidates+=("$(git rev-parse HEAD^2)")
+          fi
+          checked=false
+          # Older checks know nothing of new versions of Rust and new advisories.
+          since=$(date --utc --date '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          for commit in "${candidates[@]}"; do
+            passed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" \
+              -f head_sha="$commit" -f status=success -f created=">=$since" --jq .total_count)
+            if [ "$passed" -gt 0 ]; then
+              echo "The checks have passed for $commit, which is the same code."
+              checked=true
+            fi
+          done
+          echo "checked=$checked" >> "$GITHUB_OUTPUT"
 
   checks:
     name: Checks
+    needs: version
+    if: needs.version.outputs.checked != 'true'
     uses: $/.github/workflows/checks.yml
 
-  # No build cache here, so that a pull request can never affect a release.
+  # This does not wait for the checks, to save time. Publishing does.
+  # The cache holds the libraries, not the engine. Only runs on main save it, and
+  # GitHub keeps what a pull request saves away from main. So a pull request can
+  # never affect a release.
   editor:
     name: Pack the editor and the arena (${{ matrix.platform }})
-    needs: [version, checks]
+    needs: version
     if: needs.version.outputs.build == 'true'
     strategy:
       matrix:
@@ -83,11 +116,16 @@ jobs:
       PLATFORM: ${{ matrix.platform }}
       EXPORTS: ${{ matrix.exports }}
       NAME: lindworm-editor-${{ matrix.platform }}
+      # The arena uses the same libraries as the editor, and shares them here.
+      CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: tools/pack-editor.sh "$NAME"
       - name: Pack
         run: |
@@ -126,8 +164,12 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [version, editor]
-    if: needs.version.outputs.publish == 'true'
+    needs: [version, checks, editor]
+    # Without the first part, GitHub skips this job when it skips the checks.
+    if: >-
+      !cancelled() && needs.version.outputs.publish == 'true'
+      && needs.editor.result == 'success'
+      && (needs.checks.result == 'success' || needs.version.outputs.checked == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

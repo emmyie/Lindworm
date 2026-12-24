@@ -10,9 +10,9 @@ A release is made when `main` has a version number that is not released yet. Onl
 
 The [Release workflow](https://github.com/emmyie/Lindworm/actions/workflows/release.yml) does the rest:
 
-1. It runs all checks. If one fails, nothing is released.
-2. It packs the editor for Linux and Windows. Each packed editor then exports the arena, for its own system, and on Linux for the web too. `tools/pack-editor.sh <folder>` packs the editor on your computer.
-3. It tags the commit and publishes the release. The notes list every commit since the last release, so write commit messages that readers understand.
+1. It runs all checks. If one fails, nothing is released. If the checks of the pull request passed and nothing else was merged in between, that was the same code, and it is not checked again.
+2. At the same time, it packs the editor for Linux and Windows. Each packed editor then exports the arena, for its own system, and on Linux for the web too. `tools/pack-editor.sh <folder>` packs the editor on your computer.
+3. When all of that is done, it tags the commit and publishes the release. The notes list every commit since the last release, so write commit messages that readers understand.
 4. It moves the `stable` branch to the release.
 
 Do not push changes to `.github/workflows` until the release is out. GitHub would then refuse to let the workflow tag the older commit.
