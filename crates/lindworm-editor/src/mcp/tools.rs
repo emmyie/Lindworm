@@ -288,7 +288,7 @@ check of the game are saved. With the bot `random`, that finds mistakes in the r
                         "additionalProperties": false
                     }
                 },
-                "run": { "type": "string", "description": "A saved run to repeat before `inputs`." },
+                "run": { "type": "string", "description": "A saved run to repeat before `inputs`, or one for a test, such as bridge.run." },
                 "level": { "type": "string", "description": "A scene to start in, as the level inside of main. Without it, that of `run`, or none." },
                 "until": { "type": "integer", "minimum": 0, "description": "Repeat `run` only up to this tick." },
                 "seed": { "type": "integer", "minimum": 0, "description": "For other random numbers. Not together with `run`." },
@@ -307,7 +307,9 @@ check of the game are saved. With the bot `random`, that finds mistakes in the r
             \"components\": {\"player\": {\"speed\": 9}}}]. No file is changed, and only this call has them."
                 },
                 "values": at_the_end,
-                "note": { "type": "string", "description": "What this run is for, in a few words. The user sees it." }
+                "note": { "type": "string", "description": "What this run is for, in a few words. The user sees it." },
+                "keep": { "type": "string", "description": "Also write the run to the folder `runs` of the project under this name, such as falls-through-bridge. \
+            A test can repeat it from there, so that a mistake that was corrected does not come back. Not together with `games`." }
             }),
             &[],
         ),
@@ -561,10 +563,21 @@ mod tests {
         // What the player had chosen before a run is a part of its start.
         saved.scene = saved.scene.replacen('\n', "\n\nown_setting 3 gold\n", 1);
         runs.write("you-1", &saved).unwrap();
-        ask("play", json!({ "run": "you-1", "note": "with gold" })).unwrap();
+        let kept = json!({ "run": "you-1", "note": "with gold", "keep": "rich" });
+        let played = ask("play", kept.clone()).unwrap();
+        assert!(played.contains("include_str!(\"../runs/rich.run\")"), "{played}");
         let newest = runs.summaries(&[]).into_iter().find(|run| run.note == "with gold");
         let repeated = runs.load(&newest.expect("the run").listed.name).unwrap();
         assert!(repeated.scene.contains("\nown_setting 3 gold\n"), "{}", repeated.scene);
+        // It is also in the file for a test, which can be used like any other run.
+        assert_eq!(runs.load("rich.run").unwrap().scene, repeated.scene);
+        let listed = ask("project", json!({})).unwrap();
+        assert!(listed.contains("Runs that tests can repeat, in runs: rich.run\n"), "{listed}");
+        let again = ask("play", json!({ "run": "rich.run" })).unwrap();
+        assert!(again.contains("Compared with rich.run: The log is the same"), "{again}");
+        assert!(ask("play", kept).unwrap_err().contains("There is a file runs/rich.run already."));
+        let many = json!({ "games": 2, "keep": "many", "inputs": [{ "ticks": 1 }] });
+        assert!(ask("play", many).unwrap_err().contains("Only a single game"));
 
         // A file is in the way of the folder of the runs.
         fs::remove_dir_all(root.join(".lindworm/runs")).unwrap();

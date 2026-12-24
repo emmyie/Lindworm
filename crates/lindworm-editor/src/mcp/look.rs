@@ -15,7 +15,7 @@ use super::tools::read;
 use super::values::{Wanted, title_of};
 use super::when::Condition;
 use crate::project::Folder;
-use crate::runs::{Runs, SavedRun, code_stamp};
+use crate::runs::{Runs, SavedRun};
 use crate::stage::decimal;
 
 /// More objects are only counted.
@@ -368,7 +368,7 @@ impl Opened {
         describe_crash(&mut hint, run.lost());
         let ticks = inputs.len() as u32;
         let repeated = game.run(run.seed, &run.scene, inputs)?;
-        let has_new_code = run.code != code_stamp(folder);
+        let has_new_code = run.has_other_code(folder);
         hint.push_str(&differences(&run, &repeated, ticks, has_new_code));
         Ok(Opened { name, game, moment: repeated.moment, hint })
     }

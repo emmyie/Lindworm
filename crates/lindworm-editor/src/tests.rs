@@ -578,8 +578,6 @@ fn the_first_game_of_the_manual_works() {
         workspace.run.is_ready() && has("rain", "pause") && has("score", "points")
     });
 
-    run_the_tests_of(&bench.workspace.folder);
-
     bench.perform(Action::PlayOrStop);
     bench.wait_for("the first tick", |workspace| workspace.run.ticks().1 >= 1);
     bench.steer_until("a caught star", catch, |moment| points(moment) >= 1);
@@ -587,6 +585,18 @@ fn the_first_game_of_the_manual_works() {
     // Far to one side, the basket soon lets a star fall past.
     bench.steer_until("a new round", |_| hold(Button::Left), |moment| points(moment) == 0);
     assert_eq!(bench.workspace.run.crash(), None);
+
+    // One of the tests repeats this run.
+    bench.perform(Action::PlayOrStop);
+    bench.frame(FRAME);
+    bench.workspace.keep_for_test("you-1", "lost-star");
+    run_the_tests_of(&bench.workspace.folder);
+    bench.workspace.open_run("lost-star.run");
+    bench.wait_for("its end", |workspace| {
+        let (tick, end) = workspace.run.ticks();
+        end > 0 && tick == end
+    });
+    assert_eq!(points(bench.workspace.run.moment().expect("a run")), 0);
     bench.close();
 }
 
@@ -601,7 +611,9 @@ fn run_the_tests_of(folder: &Folder) {
     let [output, errors] =
         [&done.stdout, &done.stderr].map(|text| String::from_utf8_lossy(text).into_owned());
     assert!(done.status.success(), "{output}{errors}");
-    assert!(output.contains("test recipes::tests::stars_fall ... ok"), "{output}");
+    for test in ["tests::stars_fall", "old_mistakes::a_lost_star_starts_a_new_round"] {
+        assert!(output.contains(&format!("test recipes::{test} ... ok")), "{output}");
+    }
 }
 
 /// Whoever adds a field to a built-in component also has to explain it.

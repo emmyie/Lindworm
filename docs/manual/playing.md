@@ -29,6 +29,8 @@ A run is repeated with the code of today. If you changed a rule since then, it c
 
 An AI that [works on your game](ai.md) finds your runs there, and its own are in the same list.
 
+To keep a run for good, point at it and click **Keep it for a test**. It becomes a file of your project, and a [test](code.md#repeat-a-run-in-a-test) can repeat it. Click the file to watch it.
+
 ## Change something
 
 The game does not have to stop for a change:

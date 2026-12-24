@@ -11,6 +11,7 @@ use crate::filing::Deletion;
 use crate::names::{ComponentNames, time_since, title};
 use crate::project::SCENES;
 use crate::project::files::{is_inside, join, name};
+use crate::runs::Runs;
 use crate::safety::Rescue;
 use crate::upgrade::Upgrade;
 use crate::workspace::{Conflict, Focus, Keep, Workspace};
@@ -51,6 +52,7 @@ impl NewKind {
 pub enum Dialog {
     Search(Search),
     NewFile(NewFile),
+    KeepRun(KeptRun),
     Deleting(Deletion),
     /// Waits for a key for an action.
     NewKey(NewKey),
@@ -127,6 +129,18 @@ impl NewFile {
     }
 }
 
+/// A saved run that is about to get a file for a test.
+pub struct KeptRun {
+    run: String,
+    name: String,
+}
+
+impl KeptRun {
+    pub fn new(run: String) -> KeptRun {
+        KeptRun { run, name: String::new() }
+    }
+}
+
 /// Asks something in the middle of the window. Nothing else reacts meanwhile.
 pub fn dialog<T>(
     ui: &mut Ui,
@@ -193,6 +207,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
             search.map(Dialog::Search)
         }
         Dialog::NewFile(new) => ask_for_name(workspace, ui, new),
+        Dialog::KeepRun(kept) => ask_about_keeping(workspace, ui, kept),
         Dialog::Deleting(deletion) => ask_about_deleting(workspace, ui, deletion),
         Dialog::NewKey(new) => input::ask_for_key(workspace, ui, new).map(Dialog::NewKey),
         Dialog::Closing(file) => ask_about_closing(workspace, ui, file),
@@ -409,6 +424,43 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
         }),
     };
     workspace.check_done(made);
+    None
+}
+
+fn ask_about_keeping(workspace: &mut Workspace, ui: &mut Ui, mut kept: KeptRun) -> Option<Dialog> {
+    let field = Id::new("name of a kept run");
+    if !ui.is_typing() {
+        ui.type_in(field, &kept.name);
+    }
+    let answer = dialog(ui, "Keep this run for a test", [WIDTH, 212.0], |ui, mut area| {
+        let hint = "What went wrong, such as falls-through-bridge";
+        ui.live_field(field, area.cut_top(32.0), &mut kept.name, hint);
+        area.cut_top(10.0);
+        let file = match kept.name.trim() {
+            "" => None,
+            name => Some(Runs::of(&workspace.folder).name_to_keep(name)),
+        };
+        let about = "Writes a file with the scenes and everything that was pressed. A test can \
+                     repeat it, so that a mistake that was corrected does not come back.";
+        match &file {
+            Some(Err(problem)) => ui.paragraph(&mut area, problem, Style::Body, ui.theme.bad),
+            _ => ui.paragraph(&mut area, about, Style::Body, ui.theme.muted),
+        }
+        let clicked = buttons(ui, area, &["Cancel", "Keep"]);
+        let is_ready = matches!(file, Some(Ok(_)));
+        match clicked {
+            None if ui.input.key(Key::Enter) && is_ready => Some(1),
+            Some(1) if !is_ready => None,
+            clicked => clicked,
+        }
+    });
+    if answer.is_none() && !ui.input.escape {
+        return Some(Dialog::KeepRun(kept));
+    }
+    ui.finish_typing();
+    if answer == Some(1) {
+        workspace.keep_for_test(&kept.run, &kept.name);
+    }
     None
 }
 

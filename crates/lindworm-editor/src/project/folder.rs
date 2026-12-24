@@ -16,6 +16,8 @@ const IGNORED: &str = include_str!("../../template/gitignore");
 
 /// The scene that every game starts with.
 pub const SCENE_FILE: &str = "scenes/main.scene";
+/// The folder with runs that tests repeat.
+pub const RUNS: &str = "runs";
 /// The folder with a file for each scene.
 pub const SCENES: &str = "scenes";
 /// The folder with a file for each picture that has frames.

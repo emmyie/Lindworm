@@ -18,7 +18,7 @@ use crate::findings::Goal;
 use crate::fonts::FontFiles;
 use crate::names::time_since;
 use crate::pictures::PictureFiles;
-use crate::project::{ACTIONS, Folder};
+use crate::project::{ACTIONS, Folder, RUNS};
 use crate::runs::Runs;
 use crate::sounds::SoundFiles;
 use crate::stage::decimal;
@@ -445,6 +445,10 @@ fn line(text: &mut String, depth: usize, content: &str) {
 }
 
 fn list_runs(text: &mut String, runs: &Runs) {
+    let kept = runs.kept();
+    if !kept.is_empty() {
+        let _ = writeln!(text, "Runs that tests can repeat, in {RUNS}: {}", kept.join(", "));
+    }
     let list = runs.summaries(&[]);
     if list.is_empty() {
         text.push_str("No saved runs yet.\n");

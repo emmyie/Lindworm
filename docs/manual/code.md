@@ -640,8 +640,35 @@ mod tests {
 | `RandomPlayer::new(seed, &scenes().actions)` | Presses anything. `player.press()` gives the pad for the next tick. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
+| `kept_run::<World>(text, &scenes().actions)` | A recording from [a file](#repeat-a-run-in-a-test) |
+| `play_to_end(&recording)` | The game at the end of a recording, as a `Sim`. It fails if a rule panics, or if one of your checks does not hold. |
 | `play(&recording)` | A hash of the state before the first tick and after each one |
 
 The hashes tell whether a run still comes out as it did before, or on another computer: store them, and compare. A test that starts in a level, as **Play this scene** does, loads `Scene { level: Some("cave".to_owned()), ..scenes() }`.
 
 The [tests of the arena](../../games/arena/src/tests.rs) do all of this. [Its check](../../games/arena/src/checks.rs) holds while random keys are pressed, [its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.
+
+### Repeat a run in a test
+
+When you corrected a mistake, a test can repeat the run in which it happened, so that it never comes back. Point at the run under **Runs**, click **Keep it for a test**, and give it a name. An AI can do the same. That writes a [file](files.md#runs-that-tests-repeat) with the scenes and everything that was pressed, which this test reads:
+
+```rust
+#[cfg(test)]
+mod old_mistakes {
+    use lindworm::testing::{kept_run, play_to_end};
+
+    use crate::World;
+
+    #[test]
+    fn a_lost_star_starts_a_new_round() {
+        let scenes = lindworm::start_scene!("../scenes/main.scene").unwrap();
+        let text = include_str!("../runs/lost-star.run");
+        let run = kept_run::<World>(text, &scenes.actions).unwrap();
+        let end = play_to_end(&run).unwrap();
+        let (_, score) = end.game().score.iter().next().unwrap();
+        assert_eq!(score.points, 0);
+    }
+}
+```
+
+If the mistake was a crash, the test is done after `play_to_end`. When you change a rule, the run can go on differently, so only check what matters. To see what a run does, click its file in the list of files.

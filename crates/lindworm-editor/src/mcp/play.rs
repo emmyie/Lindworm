@@ -15,7 +15,7 @@ use super::overview::{read_scene, with_level};
 use super::states::compare_states;
 use super::tools::{count, read};
 use super::values::{Asked, End, Wanted};
-use crate::project::{Folder, manual};
+use crate::project::{Folder, RUNS, manual};
 use crate::runs::{Player, Runs, SavedRun, code_stamp};
 
 const LONGEST_RUN: usize = 10 * 60 * TICKS_PER_SECOND as usize;
@@ -46,6 +46,8 @@ struct Arguments {
     values: Vec<Wanted>,
     #[serde(default)]
     note: String,
+    /// The name of a file for a test.
+    keep: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -122,7 +124,7 @@ fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
 }
 
 pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { inputs: rows, run, until, seed, games, level, changes, values, note } =
+    let Arguments { inputs: rows, run, until, seed, games, level, changes, values, note, keep } =
         read(arguments)?;
     let edits: Vec<Edit> = read(Value::Array(changes.clone()))?;
     if run.is_some() && seed.is_some() {
@@ -137,7 +139,12 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     if games.is_some_and(|games| !(1..=MOST_GAMES).contains(&games)) {
         return Err(format!("`games` can be 1 to {MOST_GAMES}."));
     }
+    if keep.is_some() && games.is_some() {
+        return Err("Only a single game can be kept. Leave out `games` or `keep`.".to_owned());
+    }
     let runs = Runs::of(folder);
+    // Before a long game is played for nothing.
+    keep.as_ref().map(|name| runs.name_to_keep(name)).transpose()?;
     let (mut scene, mut warnings) = read_scene(folder)?;
     let mut earlier = match run {
         Some(name) => Some((runs.load(&name)?.with_actions(&scene.actions), name)),
@@ -208,6 +215,20 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let mut text = format!("{saved_as} {}", count(saved.ticks() as usize, "tick"));
     let seconds = saved.ticks() as f32 / TICKS_PER_SECOND as f32;
     let _ = writeln!(text, " ({seconds:.1} s), seed {seed}.");
+    match keep.map(|name| runs.keep(&saved, &name)) {
+        Some(Ok(file)) => {
+            let _ = writeln!(
+                text,
+                "A test can repeat it with kept_run::<World>(include_str!(\"../{RUNS}/{file}\"), \
+&scenes.actions). {}/code.md shows how under \"Repeat a run in a test\".",
+                manual()
+            );
+        }
+        Some(Err(problem)) => {
+            let _ = writeln!(text, "{problem}");
+        }
+        None => {}
+    }
     text.push_str(&warnings);
     describe_crash(&mut text, saved.crash.as_ref());
     describe_broken(&mut text, played.last.as_ref());

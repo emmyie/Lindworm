@@ -23,7 +23,7 @@ use crate::marks::{Mark, Marks};
 use crate::names;
 use crate::pictures::PictureFiles;
 use crate::progress::Progress;
-use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode, SCENE_FILE};
+use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode, RUNS, SCENE_FILE};
 use crate::run::{Phase, Run};
 use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
@@ -488,6 +488,16 @@ impl Workspace {
         self.runs = runs.summaries(&self.runs);
     }
 
+    /// Copies a saved run into a file that a test can repeat.
+    pub fn keep_for_test(&mut self, run: &str, name: &str) {
+        let runs = Runs::of(&self.folder);
+        let kept = runs.load(run).and_then(|run| runs.keep(&run, name));
+        if let Some(file) = self.check_done(kept) {
+            self.look_at_files();
+            self.say(format!("A test can repeat {RUNS}/{file} now. The manual shows how."));
+        }
+    }
+
     /// Shows a saved run from its start.
     pub fn open_run(&mut self, name: &str) {
         match Runs::of(&self.folder).load(name) {
@@ -502,7 +512,7 @@ impl Workspace {
                 self.screen = Screen::Play;
                 self.focus = Focus::Panels;
                 self.view.show_timeline();
-                if run.code != code_stamp(&self.folder) {
+                if run.has_other_code(&self.folder) {
                     self.say("The code changed since this run, so it can go differently");
                 }
             }

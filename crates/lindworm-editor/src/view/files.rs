@@ -10,7 +10,7 @@ use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::filing::{has_fixed_name, is_needed, is_of_editor};
 use crate::project::files::{is_inside, name, parent};
-use crate::project::{ACTIONS, ANIMATIONS, FileEntry, SCENES};
+use crate::project::{ACTIONS, ANIMATIONS, FileEntry, RUNS, SCENES};
 use crate::scenes::scene_name;
 use crate::stage::snap;
 use crate::used::Used;
@@ -216,6 +216,8 @@ fn open(workspace: &mut Workspace, entry: &FileEntry) {
         workspace.screen = Screen::Input;
     } else if let Some(code) = code_name(&entry.path) {
         workspace.show_code(code, None);
+    } else if let Some(run) = run_name(&entry.path) {
+        workspace.open_run(run);
     } else {
         let path = workspace.folder.path(&entry.path);
         actions::open_elsewhere(workspace, &path);
@@ -234,6 +236,12 @@ fn code_name(path: &str) -> Option<&str> {
     path.strip_prefix("src/").filter(|path| path.ends_with(".rs"))
 }
 
+/// What [`Runs`](crate::runs::Runs) calls a run for a test.
+fn run_name(path: &str) -> Option<&str> {
+    let name = path.strip_prefix(RUNS)?.strip_prefix('/')?;
+    Some(name).filter(|name| name.ends_with(".run") && !name.contains('/'))
+}
+
 fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
     match entry.path.to_lowercase().rsplit('.').next() {
         _ if entry.is_folder && workspace.view.files.closed.contains(&entry.path) => Icon::Folder,
@@ -245,6 +253,7 @@ fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
         Some("wav" | "ogg" | "mp3" | "flac") => Icon::Volume,
         Some("ttf" | "otf" | "woff" | "woff2") => Icon::Text,
         Some("frames") => Icon::Play,
+        Some("run") => Icon::Rewind,
         Some("actions") => Icon::Keyboard,
         _ => Icon::File,
     }
