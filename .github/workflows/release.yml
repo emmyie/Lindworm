@@ -12,8 +12,10 @@ on:
 permissions:
   contents: read
 
+# A rehearsal has a group of its own. In a shared one, it would cancel a release
+# that is waiting for its turn.
 concurrency:
-  group: release
+  group: release-${{ github.event_name }}
 
 jobs:
   version:
@@ -57,70 +59,29 @@ jobs:
     uses: $/.github/workflows/checks.yml
 
   # No build cache here, so that a pull request can never affect a release.
-  games:
-    name: Export the arena (${{ matrix.platform }})
-    needs: [version, checks]
-    if: needs.version.outputs.build == 'true'
-    strategy:
-      matrix:
-        include:
-          # An older Ubuntu, because the program needs at least the C library
-          # version it was built with.
-          - os: ubuntu-24.04
-            platform: linux
-          - os: windows-latest
-            platform: windows
-          - os: ubuntu-24.04
-            platform: web
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    env:
-      PLATFORM: ${{ matrix.platform }}
-      NAME: arena-${{ matrix.platform }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup update stable --no-self-update
-      - run: cargo run -p lindworm-editor --locked -- export games/arena "$PLATFORM"
-      - name: Pack
-        run: |
-          mv "games/arena/exports/$PLATFORM" "$NAME"
-          case "$PLATFORM" in
-            linux) tar -czf "$NAME.tar.gz" "$NAME" ;;
-            windows) 7z a "$NAME.zip" "$NAME" ;;
-            web) zip -r "$NAME.zip" "$NAME" ;;
-          esac
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: arena-${{ matrix.platform }}
-          path: |
-            arena-${{ matrix.platform }}.zip
-            arena-${{ matrix.platform }}.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-
   editor:
-    name: Pack the editor (${{ matrix.platform }})
+    name: Pack the editor and the arena (${{ matrix.platform }})
     needs: [version, checks]
     if: needs.version.outputs.build == 'true'
     strategy:
       matrix:
         include:
+          # An older Ubuntu, because the programs need at least the C library
+          # version they were built with. It also exports the arena for the web.
           - os: ubuntu-24.04
             platform: linux
+            exports: linux web
           - os: windows-latest
             platform: windows
+            exports: windows
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
     env:
       PLATFORM: ${{ matrix.platform }}
+      EXPORTS: ${{ matrix.exports }}
       NAME: lindworm-editor-${{ matrix.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -134,29 +95,43 @@ jobs:
             linux) tar -czf "$NAME.tar.gz" "$NAME" ;;
             windows) 7z a "$NAME.zip" "$NAME" ;;
           esac
-      - name: Export a game with nothing but the download
+      # A trial of the download, and the arena of the release.
+      - name: Export the arena with nothing but the download
         run: |
           cp -r "$NAME/arena" trial
-          "./$NAME/lindworm-editor" export trial "$PLATFORM"
+          "./$NAME/lindworm-editor" export trial $EXPORTS
           grep "$NAME/engine/crates/lindworm" trial/Cargo.toml
-          ls -l "trial/exports/$PLATFORM"
+          for platform in $EXPORTS; do
+            ls -l "trial/exports/$platform"
+          done
+      - name: Pack the arena
+        run: |
+          for platform in $EXPORTS; do
+            game="arena-$platform"
+            mv "trial/exports/$platform" "$game"
+            case "$platform" in
+              linux) tar -czf "$game.tar.gz" "$game" ;;
+              windows | web) 7z a "$game.zip" "$game" ;;
+            esac
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: lindworm-editor-${{ matrix.platform }}
+          name: ${{ env.NAME }}
           path: |
-            lindworm-editor-${{ matrix.platform }}.zip
-            lindworm-editor-${{ matrix.platform }}.tar.gz
+            ${{ env.NAME }}.*
+            arena-*.zip
+            arena-*.tar.gz
           if-no-files-found: error
           retention-days: 7
 
   publish:
     name: Publish the release
-    needs: [version, games, editor]
+    needs: [version, editor]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # create the tag, the release and the stable branch
+      contents: write # create the tag and the release, and move the stable branch
       id-token: write # sign the attestation
       attestations: write # store the attestation
     env:
@@ -202,10 +177,6 @@ jobs:
       - name: Point stable at the release
         if: ${{ !contains(needs.version.outputs.tag, '-') }}
         run: |
-          refs="repos/$GITHUB_REPOSITORY/git/refs"
-          if gh api "repos/$GITHUB_REPOSITORY/branches/stable" --silent 2>/dev/null; then
-            # Without force, this fails if stable would lose commits.
-            gh api --method PATCH "$refs/heads/stable" -f sha="$GITHUB_SHA" --silent
-          else
-            gh api --method POST "$refs" -f ref=refs/heads/stable -f sha="$GITHUB_SHA" --silent
-          fi
+          # Without force, this fails if stable would lose commits.
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/stable" \
+            -f sha="$GITHUB_SHA" --silent
