@@ -1,10 +1,16 @@
 //! Opens a window or fills a browser page, collects input, and draws shapes.
 //! Nothing here knows about games.
 
+#[cfg(target_family = "wasm")]
+mod browser;
 mod controls;
 mod renderer;
+#[cfg(not(target_family = "wasm"))]
+mod waiting;
 mod window;
 
+#[cfg(target_family = "wasm")]
+pub use browser::show_panics;
 pub use controls::Controls;
 pub use window::{Layer, Program, Screen, open_window};
 pub use winit::event::MouseButton;

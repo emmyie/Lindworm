@@ -2,7 +2,7 @@ use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
 use super::{HEADER, find, focus_on_click, has_controls, runs, show_picture, timeline};
-use crate::actions::{Action, COMMAND, keys};
+use crate::actions::{Action, keys};
 use crate::findings::{Finding, Goal, Repair};
 use crate::pictures::is_picture;
 use crate::run::Phase;
@@ -275,9 +275,7 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
             return format!("The game gets your keys. {freeze} freezes it, {stop} stops it.");
         }
         (Screen::Scene | Screen::Code, Focus::Tree) if !workspace.selection.is_empty() => {
-            return format!(
-                "Shift selects up to a row, {COMMAND} one more. Drag to put objects into others."
-            );
+            "Shift selects up to a row, Ctrl one more. Drag to put objects into others."
         }
         (_, Focus::Files) => {
             let rename = keys(Action::Rename);
@@ -309,9 +307,7 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
                 );
             }
             Tool::Select => {
-                return format!(
-                    "Shift keeps a move straight. Alt moves a copy. {COMMAND} turns snapping off."
-                );
+                "Shift keeps a move straight. Alt moves a copy. Ctrl turns snapping off."
             }
             Tool::Text => "Click where the text goes.",
             Tool::Box | Tool::Round => "Drag to draw. Shift keeps the sides equal.",

@@ -15,7 +15,7 @@ pub fn print_licenses() -> Result<(), String> {
 }
 
 /// Exports a project without opening a window. `names` are those of the folders
-/// that the games go to: `linux`, `macos`, `windows` and `web`.
+/// that the games go to: `linux`, `windows` and `web`.
 ///
 /// # Errors
 ///

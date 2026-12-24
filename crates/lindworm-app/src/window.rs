@@ -11,6 +11,8 @@ use lindworm_draw::{Atlas, Canvas};
 
 use crate::Controls;
 use crate::renderer::WindowRenderer;
+#[cfg(not(target_family = "wasm"))]
+use crate::waiting::wait_for;
 
 /// Something that fills a window, such as a game or a tool.
 pub trait Program: 'static {
@@ -179,7 +181,7 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
             let _ = ready.send_event(renderer.await);
         });
         #[cfg(not(target_family = "wasm"))]
-        let _ = ready.send_event(pollster::block_on(renderer));
+        let _ = ready.send_event(wait_for(renderer));
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, renderer: RendererResult) {

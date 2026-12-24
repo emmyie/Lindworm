@@ -11,15 +11,10 @@ repository.workspace = true
 [dependencies]
 lindworm-app.workspace = true
 lindworm-draw.workspace = true
-# Draws icons from outlines. The text library already uses it.
-zeno = "0.3.3"
+# Reads the fonts, and draws letters and icons.
+swash = "0.2.11"
 
 [dependencies.arboard]
 version = "3.7"
 default-features = false
 features = ["wayland-data-control"]
-
-[dependencies.cosmic-text]
-version = "0.19"
-default-features = false
-features = ["std", "swash"]

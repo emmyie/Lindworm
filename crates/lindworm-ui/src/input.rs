@@ -23,7 +23,7 @@ pub struct Input {
     pub command: bool,
     pub shift: bool,
     pub alt: bool,
-    /// Letters, or a slash, pressed together with Ctrl, or Command on a Mac.
+    /// Letters, or a slash, pressed together with Ctrl.
     pub shortcuts: Vec<char>,
 }
 

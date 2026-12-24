@@ -12,7 +12,6 @@ repository.workspace = true
 png = "0.18.1"
 
 [dependencies]
-base64 = "0.23"
 lindworm-app.workspace = true
 lindworm-document.workspace = true
 lindworm-draw.workspace = true

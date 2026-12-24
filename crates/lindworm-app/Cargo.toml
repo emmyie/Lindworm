@@ -20,9 +20,6 @@ default-features = false
 # The browser build uses WebGL 2, which is more widely available than WebGPU.
 features = ["std", "wgsl", "vulkan", "gles", "dx12", "webgl"]
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-pollster = "1.0"
-
 [target.'cfg(target_family = "wasm")'.dependencies]
 # The editor turns games into web pages with exactly this version.
 wasm-bindgen = "=0.2.130"

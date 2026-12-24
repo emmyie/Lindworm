@@ -2,7 +2,7 @@
 
 ## What you need
 
-- **Linux or Windows** with 64 bits, and a graphics card with Vulkan, DirectX 12 or OpenGL. On a Mac, [build the editor yourself](#build-it-yourself). Nobody has tested that yet.
+- **Linux or Windows** with 64 bits, and a graphics card with Vulkan, DirectX 12 or OpenGL. Macs are not supported.
 - **Rust 1.99 or newer**, from [rustup.rs](https://rustup.rs). On Windows, its installer also offers the build tools from Microsoft. Accept them, because Rust cannot build programs without them.
 
 ## Install the editor

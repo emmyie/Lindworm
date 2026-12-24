@@ -231,9 +231,6 @@ impl ActionInfo {
     }
 }
 
-/// The key that most shortcuts need.
-pub const COMMAND: &str = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
-
 /// What to press for an action.
 pub fn keys(action: Action) -> String {
     ActionInfo::of(action).shortcut.text()
@@ -243,8 +240,8 @@ impl Shortcut {
     pub fn text(self) -> String {
         match self {
             Shortcut::None => String::new(),
-            Shortcut::Command(letter) => format!("{COMMAND} {}", letter.to_uppercase()),
-            Shortcut::CommandShift(letter) => format!("{COMMAND} Shift {}", letter.to_uppercase()),
+            Shortcut::Command(letter) => format!("Ctrl {}", letter.to_uppercase()),
+            Shortcut::CommandShift(letter) => format!("Ctrl Shift {}", letter.to_uppercase()),
             Shortcut::Letter(letter) => letter.to_uppercase().collect(),
             Shortcut::Key(_, name) | Shortcut::Repeated(_, name) | Shortcut::Alt(_, name) => {
                 name.to_owned()
@@ -675,13 +672,7 @@ pub fn open_elsewhere(workspace: &mut Workspace, path: &Path) {
 
 /// Opens a file, a folder or a page in whatever program the system uses for it.
 pub fn open_with_system(path: &Path) -> Result<(), String> {
-    let program = if cfg!(windows) {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
+    let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
     let started = std::process::Command::new(program).arg(path).spawn();
     started.map(drop).map_err(|error| format!("Cannot open {}: {error}", path.display()))
 }

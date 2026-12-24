@@ -6,6 +6,7 @@ mod toolchain;
 mod web;
 mod windows;
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use std::{fs, io};
@@ -26,7 +27,6 @@ const START: &str = "lindworm::run!(World, \"../scenes/main.scene\")";
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Platform {
     Linux,
-    Mac,
     Windows,
     Web,
 }
@@ -36,8 +36,6 @@ impl Platform {
     pub fn all() -> &'static [Platform] {
         if cfg!(windows) {
             &[Platform::Windows, Platform::Web]
-        } else if cfg!(target_os = "macos") {
-            &[Platform::Mac, Platform::Windows, Platform::Web]
         } else {
             &[Platform::Linux, Platform::Windows, Platform::Web]
         }
@@ -50,7 +48,6 @@ impl Platform {
     pub fn name(self) -> &'static str {
         match self {
             Platform::Linux => "Linux",
-            Platform::Mac => "macOS",
             Platform::Windows => "Windows",
             Platform::Web => "Web",
         }
@@ -60,7 +57,6 @@ impl Platform {
     pub fn folder(self) -> &'static str {
         match self {
             Platform::Linux => "linux",
-            Platform::Mac => "macos",
             Platform::Windows => "windows",
             Platform::Web => "web",
         }
@@ -167,7 +163,7 @@ impl Exporter {
 /// The program or page that an export makes.
 fn goal(folder: &Folder, platform: Platform) -> PathBuf {
     let name = match platform {
-        Platform::Linux | Platform::Mac => folder.package(),
+        Platform::Linux => folder.package(),
         Platform::Windows => format!("{}.exe", folder.package()),
         Platform::Web => "index.html".to_owned(),
     };
@@ -209,12 +205,15 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
         .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
     cargo.args(["build", "--release", "--features", "lindworm/window", "--target", target]);
     cargo.args(["--message-format=json", "--color=never"]);
-    // Makes cargo notice a new file. See `pictures` in `lindworm-derive`.
+    // Makes cargo notice a new file. See `pictures` in `lindworm-derive`. The names
+    // themselves would be too long for a variable in a large project.
     let files = folder.files();
     let sheets = |file: &&FileEntry| files::is_inside(&file.path, ANIMATIONS);
     let sheets = files.iter().filter(sheets).map(|file| file.path.as_str());
     let pictures: Vec<&str> = files.iter().filter_map(picture_name).chain(sheets).collect();
-    cargo.env("LINDWORM_PICTURES", pictures.join("\n"));
+    let mut hasher = DefaultHasher::new();
+    pictures.hash(&mut hasher);
+    cargo.env("LINDWORM_PICTURES", hasher.finish().to_string());
     // Integer overflow in game rules is a bug, in exported games too.
     cargo.env("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "true");
     cargo.env("CARGO_PROFILE_RELEASE_LTO", "thin");

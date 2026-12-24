@@ -30,7 +30,7 @@ pub fn play<W: Project>(
     animations: &[(&str, &str)],
 ) -> io::Result<()> {
     #[cfg(target_family = "wasm")]
-    console_error_panic_hook::set_once();
+    lindworm_app::show_panics();
     let mut scene = Scene::parse(scene).map_err(io::Error::other)?;
     // Like the editor, which only looks into the folder.
     scene.sheets.clear();

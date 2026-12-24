@@ -62,15 +62,9 @@ impl Controls {
         self.letters.contains(&letter)
     }
 
-    /// Whether Ctrl is held, or Command on a Mac.
+    /// Whether Ctrl is held.
     pub fn command(&self) -> bool {
-        use KeyCode::{ControlLeft, ControlRight, SuperLeft, SuperRight};
-        let keys = if cfg!(target_os = "macos") {
-            [SuperLeft, SuperRight]
-        } else {
-            [ControlLeft, ControlRight]
-        };
-        keys.iter().any(|key| self.key(*key))
+        self.key(KeyCode::ControlLeft) || self.key(KeyCode::ControlRight)
     }
 
     pub fn shift(&self) -> bool {
