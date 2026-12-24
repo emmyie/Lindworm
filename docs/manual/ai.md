@@ -4,7 +4,7 @@ An AI such as Claude can work on your game together with you. It can play the ga
 
 ## Connect it
 
-The editor contains an MCP server. That is a program that gives an AI tools to use. Any AI app that supports MCP on your computer can start it.
+The editor contains an MCP server. That is a program that gives an AI tools to use. Any AI app that supports MCP on your computer can start it. The AI works on a project that exists, so make a new one in the editor's start screen first.
 
 For **Claude Code**, run this once in a terminal, with the path to your editor:
 

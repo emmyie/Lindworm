@@ -115,7 +115,7 @@ A table works like a map from objects to values:
 
 Rules use `Fx` and not `f32`, because a run has to give the same result on every computer.
 
-- `fx!(0.5)` writes a number down, and `vec2!(1, 0.5)` a vector.
+- `fx!(0.5)` writes a number down, and `vec2!(1, 0.5)` a vector. `vec2!` takes only numbers that are written out. For everything else, such as a variable, use `Vec2::new(x, y)`.
 - `Fx::int(points)` turns a whole number into one, and `Fx::ratio(1, 3)` makes a fraction.
 - `value.floor()` goes back to a whole number.
 - `STEP` is the length of a tick in seconds. Multiply everything that is "per second" by it.
