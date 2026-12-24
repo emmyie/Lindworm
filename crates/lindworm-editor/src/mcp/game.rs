@@ -9,14 +9,15 @@ use lindworm_link::{
 use lindworm_world::EntityId;
 
 use crate::project::{Folder, Problem, build_now};
+use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, lost_message};
 
-/// A tick that takes longer never ends.
+/// A tick, or the start of the game, that takes longer counts as an endless loop.
 const LONGEST_TICK: Duration = Duration::from_secs(5);
 /// Going through a long run once more.
 const LONGEST_ANSWER: Duration = Duration::from_secs(60);
 const MOST_PRINTED: usize = 4000;
 
-/// A game that runs without a window. Every question is answered at once.
+/// A game that runs without a window. Every call waits for the answer.
 pub struct Game {
     process: GameProcess,
     program: PathBuf,
@@ -111,12 +112,12 @@ impl Game {
                 Some(Received::Output(text)) => self.print(&text),
                 Some(Received::OtherVersion) => return Err(unexpected()),
                 Some(Received::Ended) => {
-                    return Err(format!("The game ended by itself.{}", self.printed_at_the_end()));
+                    return Err(lost_message(&format!("{ENDED_BY_ITSELF}."), &self.printed));
                 }
                 None => {}
             }
         }
-        Err("The game did not answer, perhaps because of an endless loop.".to_owned())
+        Err(format!("{NO_ANSWER}."))
     }
 
     fn print(&mut self, text: &str) {
@@ -124,13 +125,6 @@ impl Game {
         let too_much = self.printed.len().saturating_sub(MOST_PRINTED);
         let cut = (too_much..).find(|place| self.printed.is_char_boundary(*place));
         self.printed.drain(..cut.unwrap_or(0));
-    }
-
-    fn printed_at_the_end(&self) -> String {
-        match self.printed.trim() {
-            "" => String::new(),
-            text => format!(" It printed:\n{text}"),
-        }
     }
 
     /// Starts anew, and repeats these inputs up to the end or to a crash.

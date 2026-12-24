@@ -338,7 +338,9 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         Action::FreezeOrPlayOn => match phase {
             Phase::Stopped => false,
             Phase::Running => true,
-            Phase::Frozen => workspace.run.crash().is_none() || tick < end,
+            Phase::Frozen => {
+                workspace.run.is_ready() && (workspace.run.crash().is_none() || tick < end)
+            }
         },
         Action::WatchAgain => phase == Phase::Frozen && end > 0,
         Action::SlowMotion => phase != Phase::Stopped,

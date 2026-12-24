@@ -13,6 +13,20 @@ use crate::project::Folder;
 /// Of each player. The oldest ones are deleted first.
 const MOST_RUNS: usize = 20;
 
+// Why a game is gone. The window and the AI tools say the same, so that the runs
+// of both can be compared.
+pub const ENDED_BY_ITSELF: &str = "The game ended by itself";
+pub const NO_ANSWER: &str = "The game did not answer, perhaps because of an endless loop";
+
+/// The message of the crash of a lost game, with what it printed last. The list of
+/// runs only shows the first line, so the reason is all of that line.
+pub fn lost_message(reason: &str, printed: &str) -> String {
+    match printed.trim() {
+        "" => reason.to_owned(),
+        printed => format!("{reason}\nIt printed:\n{printed}"),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Player {
     User,
@@ -26,6 +40,11 @@ impl Player {
             Player::User => "you",
             Player::Ai => "ai",
         }
+    }
+
+    fn of(name: &str) -> Player {
+        let is_ai = name.split('-').next() == Some(Player::Ai.prefix());
+        if is_ai { Player::Ai } else { Player::User }
     }
 }
 
@@ -88,7 +107,7 @@ pub struct Summary {
     pub crash: Option<(u32, String)>,
 }
 
-/// A run in the list, from the newest to the oldest.
+/// A run in the list.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Listed {
     pub name: String,
@@ -110,6 +129,7 @@ impl Runs {
         self.folder.join(format!("{name}.json"))
     }
 
+    /// All runs, from the newest to the oldest.
     pub fn list(&self) -> Vec<Listed> {
         let files = fs::read_dir(&self.folder).into_iter().flatten().flatten();
         let mut runs: Vec<Listed> = files
@@ -124,18 +144,25 @@ impl Runs {
     }
 
     /// The same list with more about each run. What did not change since `known`
-    /// is not read again.
+    /// is not read again. A run that cannot be read says why in its note.
     pub fn summaries(&self, known: &[Summary]) -> Vec<Summary> {
         let summary = |listed: Listed| {
             if let Some(known) = known.iter().find(|known| known.listed == listed) {
-                return Some(known.clone());
+                return known.clone();
             }
-            let run = self.load(&listed.name).ok()?;
-            let ticks = run.ticks();
-            let crash = run.crash.map(|crash| (crash.tick, crash.message));
-            Some(Summary { listed, player: run.player, note: run.note, ticks, crash })
+            match self.load(&listed.name) {
+                Ok(run) => {
+                    let ticks = run.ticks();
+                    let crash = run.crash.map(|crash| (crash.tick, crash.message));
+                    Summary { listed, player: run.player, note: run.note, ticks, crash }
+                }
+                Err(note) => {
+                    let player = Player::of(&listed.name);
+                    Summary { listed, player, note, ticks: 0, crash: None }
+                }
+            }
         };
-        self.list().into_iter().filter_map(summary).collect()
+        self.list().into_iter().map(summary).collect()
     }
 
     /// # Errors
@@ -154,8 +181,8 @@ impl Runs {
         run.map_err(|problem| format!("Cannot read the run `{name}`: {problem}"))
     }
 
-    /// Saves a run under a new name, and returns that. Runs that are too old are
-    /// deleted.
+    /// Saves a run under a new name, and returns that. The oldest ones above
+    /// [`MOST_RUNS`] are deleted.
     pub fn add(&self, run: &SavedRun) -> io::Result<String> {
         let prefix = run.player.prefix();
         let is_own = |name: &str| name.split('-').next() == Some(prefix);
@@ -170,7 +197,9 @@ impl Runs {
         self.write(&name, run)?;
         let too_many = (numbers.len() + 1).saturating_sub(MOST_RUNS);
         for old in &numbers[..too_many] {
-            fs::remove_file(self.file(&format!("{prefix}-{old}")))?;
+            // The new run is saved, so this is no failure of saving. An old one
+            // that stays is tried again with the next.
+            let _ = fs::remove_file(self.file(&format!("{prefix}-{old}")));
         }
         Ok(name)
     }
@@ -205,7 +234,9 @@ fn number_of(name: &str) -> Option<u32> {
     number.parse().ok().filter(|_| is_known)
 }
 
-/// Different code has a different number.
+/// Changed files in `src` give another number. The manifest, the libraries and
+/// the engine are not part of it, so it can only tell why a run goes differently,
+/// not whether it does.
 pub fn code_stamp(project: &Folder) -> u64 {
     let mut hasher = DefaultHasher::new();
     for file in project.code_files() {
@@ -236,6 +267,31 @@ mod tests {
         let problem = runs.load("ai-1").unwrap_err();
         assert!(problem.contains("you-1"), "{problem}");
         assert!(runs.load("../you-1").is_err());
+        fs::remove_dir_all(runs.folder).unwrap();
+    }
+
+    #[test]
+    fn a_run_that_cannot_be_read_is_listed_with_the_reason() {
+        let runs = runs("damaged");
+        runs.add(&SavedRun::new(Player::User, 0, "", &[1])).unwrap();
+        fs::write(runs.file("ai-1"), "{}").unwrap();
+        let list = runs.summaries(&[]);
+        let damaged = list.iter().find(|run| run.listed.name == "ai-1").expect("in the list");
+        assert_eq!((list.len(), damaged.player), (2, Player::Ai));
+        assert!(damaged.note.contains("`ai-1`: it is damaged"), "{}", damaged.note);
+        fs::remove_dir_all(runs.folder).unwrap();
+    }
+
+    #[test]
+    fn a_run_is_saved_even_if_an_old_one_cannot_be_deleted() {
+        let runs = runs("stuck");
+        // A folder cannot be deleted like a file.
+        fs::create_dir_all(runs.file("you-1")).unwrap();
+        let run = SavedRun::new(Player::User, 0, "", &[1]);
+        for _ in 0..MOST_RUNS {
+            runs.add(&run).unwrap();
+        }
+        assert_eq!(runs.add(&run).unwrap(), format!("you-{}", MOST_RUNS + 2));
         fs::remove_dir_all(runs.folder).unwrap();
     }
 

@@ -1,6 +1,8 @@
 //! The whole way from an empty project to a game that runs, and what the manual
 //! says about it.
 
+mod lost;
+
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 

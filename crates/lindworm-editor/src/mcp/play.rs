@@ -149,7 +149,8 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     describe_log(&mut text, &saved.log);
     let printed = game.printed.trim();
-    if !printed.is_empty() {
+    let is_told = saved.crash.as_ref().is_some_and(|crash| crash.message.ends_with(printed));
+    if !printed.is_empty() && !is_told {
         let _ = writeln!(text, "The game printed:\n{printed}");
     }
     if let Some(last) = &played.last {
@@ -428,8 +429,15 @@ fn compare(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: u32) -> Str
     let mut text = format!("Compared with {name}:");
     match (crash(earlier), crash(now)) {
         (None, None) => {}
-        (Some(old), Some(new)) if old.tick == new.tick && old.message == new.message => {
+        (Some(old), Some(new)) if old.tick == new.tick && is_same_crash(&old, &new) => {
             text.push_str(" it still crashes in the same way.");
+        }
+        (Some(old), Some(new)) if old.tick == new.tick => {
+            let _ = write!(
+                text,
+                " it crashed in tick {} before too, but with another message.",
+                old.tick
+            );
         }
         (Some(old), Some(new)) => {
             let _ = write!(
@@ -460,6 +468,16 @@ fn compare(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: u32) -> Str
     text
 }
 
+fn is_same_crash(old: &CrashInfo, new: &CrashInfo) -> bool {
+    // The first line says why a game was lost. What it printed comes after it, and
+    // is no part of that.
+    let why = |crash: &CrashInfo| match crash.system.is_empty() {
+        true => crash.message.lines().next().unwrap_or_default().to_owned(),
+        false => crash.message.clone(),
+    };
+    old.system == new.system && why(old) == why(new)
+}
+
 /// The first line of two logs that is not the same up to this tick.
 pub fn first_difference<'a>(
     old: &'a [(u32, String)],
@@ -485,6 +503,7 @@ pub fn first_difference<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runs::lost_message;
 
     #[test]
     fn the_first_difference_counts() {
@@ -496,6 +515,22 @@ mod tests {
         assert_eq!(first_difference(&old, &new, 20), Some((7, None, Some("missed"))));
         assert_eq!(first_difference(&old, &new, 5), None);
         assert_eq!(first_difference(&old, &old[..1], 20), Some((9, Some("hit"), None)));
+    }
+
+    #[test]
+    fn what_a_lost_game_printed_is_not_how_it_crashed() {
+        let run = |system: &str, message: &str| {
+            let mut run = SavedRun::new(Player::Ai, 0, "", &[0, 0]);
+            let (system, message) = (system.to_owned(), message.to_owned());
+            run.crash = Some(CrashInfo { tick: 2, system, message, place: None });
+            run
+        };
+        let compared = |old: &SavedRun, new: &SavedRun| compare(old, "ai-1", new, 2);
+        let lost = run("", &lost_message("Gone.", "one"));
+        let same = compared(&lost, &run("", "Gone."));
+        assert!(same.contains("it still crashes in the same way."), "{same}");
+        let other = compared(&run("walk", "left\n1"), &run("walk", "left\n2"));
+        assert!(other.contains("tick 2 before too, but with another message."), "{other}");
     }
 
     #[test]

@@ -23,7 +23,7 @@ Freeze the game, and look at the **Timeline**:
 
 ## Runs you played before
 
-The editor keeps your last 20 runs in the project. Click one under **Runs** to watch it again. Freeze it to look at any moment, just like after playing it. If you play on from there, you get a new run, and the old one stays.
+The editor keeps your last 20 runs in the project. Click one under **Runs** to watch it again. Freeze it to look at any moment, just like after playing it. If you play on from there, you get a new run, and the old one stays. A run that cannot be read stays in the list, with the reason.
 
 A run is repeated with the code of today. If you changed a rule since then, it can go differently.
 
@@ -46,7 +46,7 @@ The result can also be a different one. If the change makes the player miss a pl
 
 If a rule makes a mistake that Rust notices, such as using an object that is gone, the game freezes at that tick. You see the message, the system and the line of code. Go back a few ticks to see how it came to that, correct the code, and press **Ctrl S**. The run is repeated, and goes on if the mistake is gone.
 
-If a rule never ends, the editor stops the game after a few seconds and tells you in which tick it happened.
+If a rule never ends, the editor stops the game after a few seconds and tells you in which tick it happened. The same goes for a game that ends by itself. What it printed stays under **Output**, and the last lines are saved with the run, so an AI can read them too.
 
 ## Why this works
 
