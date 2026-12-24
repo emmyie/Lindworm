@@ -36,13 +36,13 @@ impl CodeFile {
         self.edit.text().lines().nth(place) == self.saved.lines().nth(place)
     }
 
-    /// The colored parts of every line.
-    pub fn tokens(&mut self) -> &[Vec<Token>] {
+    /// The text, and the colored parts of every line of it.
+    pub fn highlighted(&mut self) -> (&str, &[Vec<Token>]) {
         if self.highlighted != self.edit.text() || self.tokens.is_empty() {
             self.edit.text().clone_into(&mut self.highlighted);
             self.tokens = highlight(&self.highlighted);
         }
-        &self.tokens
+        (self.edit.text(), &self.tokens)
     }
 
     /// Puts the cursor at a line and a column, both from 1.

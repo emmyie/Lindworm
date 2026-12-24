@@ -2,17 +2,17 @@ use std::collections::HashMap;
 
 use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::DrawnLook;
 use lindworm_ui::{Icon, Id, Key, Rect, Style, Tab, TabClick, Ui};
 use lindworm_world::SceneObject;
 
-use super::tree::object_icon;
+use super::tree::{is_round, object_icon};
 use super::{HEADER, action_button, action_menu, focus_on_click, inspector, paint};
-use crate::actions::{self, Action, part};
+use crate::actions::{self, Action, ActionInfo, part};
 use crate::stage::{Bounds, Sized, decimal, snap, vector};
 use crate::workspace::{Focus, Screen, Tool, Workspace};
 
-/// Points per unit when a scene is opened.
+/// Points per unit that the zoom calls 100 %. An empty scene is shown so; others
+/// are fitted into the view.
 const NORMAL_ZOOM: f32 = 40.0;
 const ZOOMS: [f32; 2] = [2.0, 2000.0];
 /// The distance of the handles from the object, and their size, in points.
@@ -309,12 +309,9 @@ fn nudge(workspace: &mut Workspace, ui: &Ui) {
         if !ui.input.key(key) || workspace.selection.is_empty() {
             continue;
         }
-        let moved = workspace.document.outermost(&workspace.selection);
-        let changes: Vec<_> = moved
+        let changes: Vec<_> = selected_places(workspace)
             .into_iter()
-            .filter(|id| !workspace.is_locked(*id))
-            .map(|id| {
-                let [left, up] = workspace.stage.position(id);
+            .map(|(id, [left, up])| {
                 workspace.stage.move_to(&workspace.document, id, [left + x * step, up + y * step])
             })
             .collect();
@@ -360,7 +357,7 @@ fn open_source(workspace: &mut Workspace, at: [f32; 2]) -> bool {
     true
 }
 
-/// The snapped point, unless Ctrl is held.
+/// The snapped point if snapping is on. Ctrl does the opposite of the setting.
 fn snapped(workspace: &Workspace, ui: &Ui, at: [f32; 2]) -> [f32; 2] {
     if workspace.snap != ui.input.command {
         at.map(|value| snap(value, workspace.view.scene.grid_step()))
@@ -624,12 +621,14 @@ fn object_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
 
 /// All objects at a point, the topmost first.
 fn objects_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
+    objects_among(workspace, &marks(workspace), at)
+}
+
+/// Like [`objects_at`], if the [`marks`] are known already.
+fn objects_among(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<u32> {
     let stage = &workspace.stage;
     let reach = REACH * 1.5 / workspace.view.scene.zoom;
-    let is_marked = |id: &u32| {
-        let [x, y] = mark_place(workspace, *id);
-        (x - at[0]).hypot(y - at[1]) < reach
-    };
+    let is_near = |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
     let mut drawn = Vec::new();
     let mut backgrounds = Vec::new();
     for item in stage.scenery.items.iter().rev() {
@@ -645,7 +644,7 @@ fn objects_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
             backgrounds.push(id);
         }
     }
-    let marked = marked_objects(workspace).into_iter().filter(is_marked);
+    let marked = marks.iter().filter(is_near).map(|(id, _)| *id);
     let mut found: Vec<u32> = Vec::new();
     for id in drawn.into_iter().chain(marked).chain(backgrounds) {
         if !found.contains(&id) && !workspace.is_locked(id) {
@@ -653,6 +652,16 @@ fn objects_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
         }
     }
     found
+}
+
+/// An object that would be invisible without a mark, and where that mark is.
+type Mark = (u32, [f32; 2]);
+
+/// Finding the marks takes a while in a large scene, so that they are found once
+/// for all the places that are asked about.
+fn marks(workspace: &Workspace) -> Vec<Mark> {
+    let marked = marked_objects(workspace).into_iter();
+    marked.map(|id| (id, mark_place(workspace, id))).collect()
 }
 
 /// Where the mark of an object is. A camera has it at the corner of its frame,
@@ -738,7 +747,8 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
         draw_hinge(&mut canvas, workspace, ui, id, color);
     }
     let is_idle = view.gesture.is_none() && is_over && workspace.tool == Tool::Select;
-    if let Some(hovered) = object_at(workspace, at).filter(|_| is_idle)
+    if is_idle
+        && let Some(hovered) = object_at(workspace, at)
         && !workspace.selection.contains(&hovered)
         && handle_at(workspace, at).is_none()
     {
@@ -807,10 +817,8 @@ fn outline_object(workspace: &Workspace, canvas: &mut Canvas, id: u32, width: f3
         let around = Bounds { half: [radius; 2], ..bounds };
         return paint::outline(canvas, around, true, width, color);
     }
-    let entity = stage.entity(id).map(|entity| entity.to_bits());
-    let is_round = stage.scenery.items.iter().any(|item| {
-        Some(item.object) == entity && matches!(item.look, DrawnLook::Shape { round: true, .. })
-    });
+    let object = workspace.document.scene().get(id);
+    let is_round = object.is_some_and(|object| is_round(&workspace.document.whole(object)));
     paint::outline(canvas, bounds, is_round, width, color);
 }
 
@@ -819,7 +827,7 @@ fn draw_handles(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, point: f32)
     let (fill, accent) = (ui.theme.window, ui.accent);
     for (handle, at) in handles {
         match handle {
-            // It is always there, not only as a handle.
+            // `draw_hinge` already draws a ring for every hinge.
             Handle::Hinge => {}
             Handle::Turn => {
                 let top = bounds.outer([0.0, bounds.half[1] + HANDLE_GAP * point]);
@@ -852,11 +860,12 @@ fn draw_hinge(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, id: u32, colo
 
 /// Icons for what cannot be seen in the game.
 fn show_markers(workspace: &Workspace, ui: &mut Ui, area: Rect) {
-    for id in marked_objects(workspace) {
+    let marks = marks(workspace);
+    for &(id, place) in &marks {
         let object = workspace.document.scene().get(id);
-        let place = mark_place(workspace, id);
         let is_selected = workspace.selection.contains(&id);
-        let is_covered = objects_at(workspace, place).first().is_some_and(|first| *first != id);
+        let top = objects_among(workspace, &marks, place).first().copied();
+        let is_covered = top.is_some_and(|top| top != id);
         if is_covered && !is_selected {
             continue;
         }
@@ -875,12 +884,12 @@ fn show_first_steps(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     ui.text_at(lines.cut_top(24.0), text, Style::Body, ui.theme.muted, 0.5);
     lines.cut_top(12.0);
     let mut buttons = lines.cut_top(30.0).middle(264.0, 30.0);
-    for (action, icon, name) in
-        [(Action::ToolBox, Icon::Stop, "Box  B"), (Action::ToolRound, Icon::Circle, "Circle  O")]
-    {
+    for (action, name) in [(Action::ToolBox, "Box"), (Action::ToolRound, "Circle")] {
+        let info = ActionInfo::of(action);
+        let text = format!("{name}  {}", info.shortcut.text());
         let button = buttons.cut_left(128.0);
         buttons.cut_left(8.0);
-        if ui.button(button, lindworm_ui::Button::Raised, Some(icon), name) {
+        if ui.button(button, lindworm_ui::Button::Raised, info.icon, &text) {
             actions::perform(workspace, ui, action);
         }
     }

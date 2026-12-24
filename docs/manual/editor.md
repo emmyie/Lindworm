@@ -30,7 +30,7 @@ The highlights show what you are looking at. They have the color of your theme w
 |---|---|
 | Shift | Moves in a straight line, or keeps the sides equal while you draw |
 | Alt | Moves a copy |
-| Ctrl | Does not snap to the grid |
+| Ctrl | Does not snap to the grid, or snaps if **Snap to grid** is off |
 
 **Move the view.** Scroll to zoom, and drag with the middle mouse button. **F** shows the selection, and **H** shows everything.
 
@@ -43,6 +43,7 @@ The buttons at the top of the inspector are the components of the object. Click 
 - Drag a number sideways to change it, or click it to type. **Tab** goes on to the next value.
 - The arrow next to a changed value sets it back to the default.
 - Right-click a component to copy it with its values, paste it onto another object, or remove it.
+- Drag a component by its name to change the order. A copy of a scene keeps the order of the scene.
 - If several objects are selected, a change goes to all of them.
 - Some components show a hint if something is missing, such as a body without a collider. The button next to it repairs that.
 

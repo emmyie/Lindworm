@@ -4,6 +4,7 @@ use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Style, Tab, Ui};
 use lindworm_world::MAIN;
 
 use super::dialogs::{Dialog, NewFile, NewKind};
+use super::tree::went_far;
 use super::{HEADER, focus_on_click, show_picture};
 use crate::actions::{self, Action, ActionInfo};
 use crate::filing::{has_fixed_name, is_needed, is_of_editor};
@@ -25,8 +26,8 @@ pub struct FilesState {
     closed: HashSet<String>,
     is_dragging: bool,
     menu_at: Rect,
-    /// Whether the marked file has to be scrolled into view.
-    is_hidden: bool,
+    /// Scroll to the marked file when the list is drawn next.
+    must_show: bool,
 }
 
 impl Default for FilesState {
@@ -38,7 +39,7 @@ impl Default for FilesState {
             closed: HashSet::from([ANIMATIONS.to_owned()]),
             is_dragging: false,
             menu_at: Rect::default(),
-            is_hidden: false,
+            must_show: false,
         }
     }
 }
@@ -89,7 +90,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     }
     let rows = shown_files(workspace);
     walk(workspace, ui, &rows, area);
-    if std::mem::take(&mut workspace.view.files.is_hidden) {
+    if std::mem::take(&mut workspace.view.files.must_show) {
         let marked = workspace.view.files.marked.as_ref();
         if let Some(place) = rows.iter().position(|row| Some(&row.path) == marked) {
             scroll_to(ui, area, place);
@@ -166,7 +167,9 @@ fn walk(workspace: &mut Workspace, ui: &mut Ui, rows: &[FileEntry], area: Rect) 
     } else if ui.input.key(Key::Down) {
         goal = (place + 1).min(rows.len() - 1);
     } else if ui.input.key(Key::Left) {
-        if !rows[place].is_folder || !workspace.view.files.closed.insert(marked.clone()) {
+        if rows[place].is_folder && !workspace.view.files.closed.contains(&marked) {
+            workspace.view.files.closed.insert(marked.clone());
+        } else {
             let folder = parent(&marked);
             goal = rows.iter().position(|row| row.path == folder).unwrap_or(place);
         }
@@ -315,8 +318,7 @@ fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntr
         }
     }
     if ui.drags(Id::new(("file", &entry.path)), line) {
-        let [x, y] = ui.drag_distance();
-        workspace.view.files.is_dragging |= x.hypot(y) > 5.0;
+        workspace.view.files.is_dragging |= went_far(ui);
         if !ui.input.held && !workspace.view.files.is_dragging && scene.is_some() {
             open(workspace, entry);
         }
@@ -333,9 +335,6 @@ fn finish_drag(workspace: &mut Workspace, ui: &Ui, target: &str, area: Rect) {
     let Some(marked) = workspace.view.files.marked.clone() else { return };
     if !area.contains(ui.input.mouse) {
         return drop_picture(workspace, ui.input.mouse, &marked);
-    }
-    if parent(&marked) == target {
-        return;
     }
     let result = workspace.move_file(&marked, target);
     if let Some(new) = workspace.check_done(result).filter(|new| *new != marked) {
@@ -402,12 +401,11 @@ fn rename(workspace: &mut Workspace, ui: &mut Ui, area: Rect, entry: &FileEntry)
     }
     let area = area.middle(area.width, 22.0);
     if let Some(typed) = ui.text_field(field, area, stem(entry), "Name") {
-        let had_objects = workspace.document.revision();
+        let before = workspace.document.revision();
         let result = workspace.rename_file(&entry.path, &typed);
         if let Some(new) = workspace.check_done(result) {
             // A scene always changes the document, also without any copies.
-            let everywhere =
-                workspace.document.revision() != had_objects && !is_inside(&new, SCENES);
+            let everywhere = workspace.document.revision() != before && !is_inside(&new, SCENES);
             let more = if everywhere { ", also on the objects that use it" } else { "" };
             workspace.say_with_undo(format!("Renamed to {}{more}", name(&new)));
             workspace.view.files.marked = Some(new);
@@ -431,7 +429,6 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
     let found = marked.and_then(|path| workspace.files.iter().find(|entry| entry.path == path));
     let found = found.cloned();
     let mut choices: Vec<(Choice, Entry)> = Vec::new();
-    let mut separate = false;
     if found.as_ref().is_some_and(|entry| !entry.is_folder) {
         let open = Entry { hint: "Enter".to_owned(), ..entry(Icon::External, "Open") };
         choices.push((Choice::Open, open));
@@ -451,34 +448,21 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
     }
     if let Some(found) = &found {
         let is_free = !is_needed(&found.path) && !is_of_editor(&found.path);
-        for action in [Action::Rename, Action::Duplicate] {
-            if action == Action::Duplicate && found.is_folder {
-                continue;
-            }
-            let info = ActionInfo::of(action);
-            let entry = Entry {
-                icon: info.icon,
-                text: info.name.to_owned(),
-                hint: info.shortcut.text(),
-                disabled: !is_free || action == Action::Rename && has_fixed_name(&found.path),
-                separate: action == Action::Rename,
-            };
-            choices.push((Choice::Do(action), entry));
+        let of_action = |action, disabled, separate| Entry {
+            disabled,
+            separate,
+            ..super::entry_for(workspace, ActionInfo::of(action))
+        };
+        let is_fixed = !is_free || has_fixed_name(&found.path);
+        choices.push((Choice::Do(Action::Rename), of_action(Action::Rename, is_fixed, true)));
+        if !found.is_folder {
+            let copy = of_action(Action::Duplicate, !is_free, false);
+            choices.push((Choice::Do(Action::Duplicate), copy));
         }
         choices.push((Choice::ShowElsewhere, entry(Icon::Folder, "Show in file manager")));
-        let info = ActionInfo::of(Action::Delete);
-        let delete = Entry {
-            icon: info.icon,
-            text: info.name.to_owned(),
-            hint: info.shortcut.text(),
-            disabled: !is_free,
-            separate: true,
-        };
+        let delete = of_action(Action::Delete, !is_free, true);
         choices.push((Choice::Do(Action::Delete), delete));
     } else {
-        separate = true;
-    }
-    if separate {
         let show = Entry { separate: true, ..entry(Icon::Folder, "Show in file manager") };
         choices.push((Choice::ShowElsewhere, show));
     }
@@ -517,5 +501,5 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
 pub fn reveal(state: &mut FilesState, path: &str) {
     state.closed.retain(|folder| !is_inside(path, folder));
     state.marked = Some(path.to_owned());
-    state.is_hidden = true;
+    state.must_show = true;
 }

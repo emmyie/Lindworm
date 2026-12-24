@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use lindworm_link::FrameInfo;
+use lindworm_link::{FrameInfo, number};
 use lindworm_ui::{Button, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
 use lindworm_world::{Clip, Fx, Sheet};
 
@@ -71,13 +71,13 @@ impl PictureState {
 /// of the panel change the same sheet.
 type Step = Option<&'static str>;
 
-/// A new name for the animation at a place.
-type Renamed = Option<(usize, String)>;
+/// An animation that gets another name: the old one and the new one.
+type Renamed = Option<(String, String)>;
 
 /// Returns whether a picture is open.
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) -> bool {
     let Some(name) = workspace.view.picture.open.clone() else { return false };
-    let is_there = workspace.pictures.names().any(|known| *known == name);
+    let is_there = workspace.pictures.exists(&name);
     if !is_there || workspace.view.picture.selection != workspace.selection {
         workspace.view.picture.close();
         return false;
@@ -106,15 +106,13 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) -> bool {
         if workspace.pictures.problem(&name).is_none() {
             step = show_clips(workspace, ui, &mut rest, &mut sheet, &mut renamed).or(step);
         }
-        let old =
-            renamed.and_then(|(place, new)| Some((sheet.clips.get(place)?.name.clone(), new)));
         if let Some(step) = step {
             // Everything up to the next click is undone at once.
             let gesture = workspace.view.gesture;
             workspace.set_sheet(step, sheet, Some(gesture));
         }
         // Also changes objects and code, and goes on from the sheet as it is now.
-        if let Some((old, new)) = old {
+        if let Some((old, new)) = renamed {
             let result = workspace.rename_clip(&name, &old, &new);
             workspace.check_done(result);
         }
@@ -141,7 +139,7 @@ fn show_title(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &S
     let Some([width, height]) = workspace.pictures.loaded.size(name) else { return };
     let mut text = format!("{width} x {height} pixels");
     if sheet.count() > 1 {
-        let side = |pixels: u32, count: i32| pixels / count.max(1).unsigned_abs();
+        let side = |pixels: u32, count: i32| pixels / count.unsigned_abs();
         let (one, other) = (side(width, sheet.columns), side(height, sheet.rows));
         text = format!("{text}, {} frames of {one} x {other}", sheet.count());
     }
@@ -265,18 +263,19 @@ fn show_cuts(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mu
         }
         rest.cut_top(6.0);
     }
-    let sides = [("Columns", sheet.columns, size[0]), ("Rows", sheet.rows, size[1])];
-    for (label, count, pixels) in sides {
-        let about = if label == "Columns" { "next to each other" } else { "below each other" };
-        let row = labeled(ui, rest, label, &format!("How many frames are {about}"));
+    let [width, height] = size;
+    let sides = [
+        ("Columns", "next to each other", "width", width, &mut sheet.columns),
+        ("Rows", "below each other", "height", height, &mut sheet.rows),
+    ];
+    for (label, way, side, pixels, count) in sides {
+        let row = labeled(ui, rest, label, &format!("How many frames are {way}"));
         let id = Id::new(("sheet", &sheet.picture, label));
-        if let Some(new) = whole_number(ui, id, row, None, count, [1, Sheet::MOST]) {
-            let side = if label == "Columns" { &mut sheet.columns } else { &mut sheet.rows };
-            *side = new;
+        if let Some(new) = whole_number(ui, id, row, None, *count, [1, Sheet::MOST]) {
+            *count = new;
             step = Some(CUT);
         }
         if pixels % count.unsigned_abs() != 0 {
-            let side = if label == "Columns" { "width" } else { "height" };
             let text = format!("The {side} of {pixels} cannot be divided by {count}.");
             show_note(ui, rest, &text);
         }
@@ -370,13 +369,10 @@ fn show_clips(
     step
 }
 
-/// `renamed` counts the animations that are left.
+/// A removed animation gets no new name.
 fn remove_clip(sheet: &mut Sheet, place: usize, renamed: &mut Renamed) {
-    sheet.clips.remove(place);
-    *renamed = renamed.take().filter(|(other, _)| *other != place);
-    if let Some((other, _)) = renamed.as_mut().filter(|(other, _)| *other > place) {
-        *other -= 1;
-    }
+    let removed = sheet.clips.remove(place);
+    renamed.take_if(|(old, _)| *old == removed.name);
 }
 
 fn show_faint(ui: &mut Ui, rest: &mut Rect, text: &str) {
@@ -433,7 +429,7 @@ fn show_clip(
         *removed = Some(place);
     }
     if let Some(name) = ui.text_field(name_field(sheet, place), row, &clip.name, "Name") {
-        *renamed = Some((place, name));
+        *renamed = Some((clip.name.clone(), name));
     }
     let last = sheet.count() - 1;
     let id = Id::new(("animation", &sheet.picture, place));
@@ -467,7 +463,7 @@ fn show_speed(ui: &mut Ui, mut row: Rect, id: Id, clip: &mut Clip) {
     let mut right = row.cut_right((row.width - 4.0) / 2.0);
     row.cut_right(4.0);
     ui.tip(row, "How many frames are shown in one second");
-    let now = seconds(clip.speed);
+    let now = number(clip.speed);
     let text = decimal(now, 2);
     let field = NumberField { text: &text, name: None, unit: "per s", part: None };
     let new = ui.number_field(id.with("speed"), row, field).and_then(|edit| match edit {
@@ -485,15 +481,11 @@ fn show_speed(ui: &mut Ui, mut row: Rect, id: Id, clip: &mut Clip) {
     clip.repeat ^= ui.switch(id.with("repeat"), switch, clip.repeat);
 }
 
-fn seconds(speed: Fx) -> f32 {
-    speed.to_string().parse().unwrap_or(0.0)
-}
-
 /// Plays the animation in a small box.
 fn show_preview(workspace: &Workspace, ui: &mut Ui, area: Rect, sheet: &Sheet, clip: &Clip) {
     ui.round(area, ui.theme.field);
     let time = workspace.view.picture.since.elapsed().as_secs_f32();
-    let frame = frame_of(sheet, clip.first + shown_after(clip, seconds(clip.speed), time));
+    let frame = frame_of(sheet, clip.first + shown_after(clip, number(clip.speed), time));
     let Some(spot) = workspace.pictures.loaded.spot(&frame) else { return };
     let [width, height] = [spot.width as f32, spot.height as f32];
     let room = area.width - 6.0;
@@ -613,15 +605,15 @@ mod tests {
     }
 
     #[test]
-    fn a_new_name_stays_with_its_animation() {
-        let clips = ["a", "b", "c"].map(|name| Clip::new(name, 0, 0));
-        let rest = |place: usize| {
+    fn a_removed_animation_takes_its_new_name_with_it() {
+        let clips = ["a", "b"].map(|name| Clip::new(name, 0, 0));
+        let new_name = |removed: usize| {
             let mut sheet = Sheet { clips: clips.to_vec(), ..Sheet::new("walk.png") };
-            let mut renamed = Some((1, "new".to_owned()));
-            remove_clip(&mut sheet, place, &mut renamed);
-            renamed.map(|(place, _)| sheet.clips[place].name.clone())
+            let mut renamed = Some(("b".to_owned(), "new".to_owned()));
+            remove_clip(&mut sheet, removed, &mut renamed);
+            renamed.is_some()
         };
-        assert_eq!([0, 1, 2].map(rest), [Some("b".to_owned()), None, Some("b".to_owned())]);
+        assert_eq!([0, 1].map(new_name), [true, false]);
     }
 
     #[test]

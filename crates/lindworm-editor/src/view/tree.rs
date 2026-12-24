@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use lindworm_document::Document;
 use lindworm_link::{Moment, ObjectInfo};
 use lindworm_ui::{Icon, Id, Key, ROW, Rect, Style, Tab, Ui};
-use lindworm_world::SceneObject;
+use lindworm_world::{Part, SceneObject};
 
 use super::{HEADER, action_menu, focus_on_click};
 use crate::actions::{self, Action};
@@ -89,8 +89,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     top.top += 6.0;
     top.height = 26.0;
     let mut filter = std::mem::take(&mut workspace.view.tree.filter);
-    let hint = if is_running { "Find by name" } else { "Find by name or component" };
-    ui.live_field(filter_field(), top, &mut filter, hint);
+    ui.live_field(filter_field(), top, &mut filter, "Find by name or component");
     if ui.input.escape && ui.is_typing_in(filter_field()) {
         filter.clear();
         ui.finish_typing();
@@ -104,8 +103,9 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         None => scene_rows(workspace),
     };
     if rows.is_empty() {
-        show_empty(workspace, ui, area);
-        return;
+        show_empty(workspace, ui, area, is_running);
+        // The menu adds the first object.
+        return show_menu(workspace, ui, area, is_running);
     }
     let list = Id::new(("tree", is_running));
     walk(workspace, ui, &rows, is_running);
@@ -118,9 +118,9 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     ui.scroll(list, area, |ui, content| {
         let mut target = None;
         let mut rest = Rect { height: f32::MAX, ..content };
-        for row in &rows {
+        for (place, row) in rows.iter().enumerate() {
             let line = rest.cut_top(ROW);
-            show_row(workspace, ui, line, row, &rows, is_running);
+            show_row(workspace, ui, line, &rows, place, is_running);
             if takes_scenes && line.contains(ui.input.mouse) {
                 let border = ui.shape(line.inset(5.0, 0.0), ui.accent.opacity(0.1));
                 ui.push(border.rounded(ui.theme.corner).bordered(1.5, ui.accent));
@@ -257,12 +257,14 @@ fn choose(workspace: &mut Workspace, ui: &Ui, rows: &[Row], place: usize, is_run
     }
 }
 
-fn show_empty(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
+fn show_empty(workspace: &mut Workspace, ui: &mut Ui, area: Rect, is_running: bool) {
     let mut lines = area.inset(16.0, 14.0);
-    let text = if workspace.view.tree.filter.is_empty() {
-        "Nothing here yet. Draw a shape in the scene, or press + for an empty object."
-    } else {
+    let text = if !searched(workspace).is_empty() {
         "No object fits."
+    } else if is_running {
+        "There are no objects in the game now."
+    } else {
+        "Nothing here yet. Draw a shape in the scene, or press + for an empty object."
     };
     ui.paragraph(&mut lines, text, Style::Body, ui.theme.faint);
 }
@@ -271,10 +273,11 @@ fn show_row(
     workspace: &mut Workspace,
     ui: &mut Ui,
     line: Rect,
-    row: &Row,
     rows: &[Row],
+    place: usize,
     is_running: bool,
 ) {
+    let row = &rows[place];
     let is_selected = match row.scene_id {
         Some(id) => workspace.selection.contains(&id),
         None => is_running && workspace.run.watched() == Some(row.key),
@@ -286,6 +289,19 @@ fn show_row(
     } else if ui.hovers(line) {
         ui.round(back, ui.theme.raised);
     }
+    let Some(arrow) = draw_row(workspace, ui, line, row, is_running) else { return };
+    use_row(workspace, ui, [line, arrow], rows, place, is_selected, is_running);
+}
+
+/// Draws what is in a row. Returns the place of its arrow, or nothing if the
+/// mouse is not for the row in this frame.
+fn draw_row(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    line: Rect,
+    row: &Row,
+    is_running: bool,
+) -> Option<Rect> {
     let mut inside = line.inset(8.0, 0.0);
     inside.cut_left(row.depth as f32 * INDENT);
     let arrow = inside.cut_left(16.0);
@@ -299,12 +315,13 @@ fn show_row(
     ui.icon(inside.cut_left(16.0), row.icon, 15.0, color);
     inside.cut_left(7.0);
     if let Some(id) = row.scene_id.filter(|id| workspace.view.renaming == Some(*id)) {
-        return rename(workspace, ui, inside, id, &row.name);
+        rename(workspace, ui, inside, id, &row.name);
+        return None;
     }
     if !is_running && let Some(id) = row.scene_id {
         let is_off = workspace.stage.is_hidden(id);
         if show_marks(workspace, ui, line, &mut inside, id) {
-            return;
+            return None;
         }
         show_from(ui, &mut inside, row);
         ui.text(
@@ -319,7 +336,20 @@ fn show_row(
         let color = if row.is_written { ui.theme.text } else { ui.theme.muted };
         ui.text(inside, &row.name, Style::Body, color);
     }
+    Some(arrow)
+}
 
+/// Does what the mouse asks of a row.
+fn use_row(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    [line, arrow]: [Rect; 2],
+    rows: &[Row],
+    place: usize,
+    is_selected: bool,
+    is_running: bool,
+) {
+    let row = &rows[place];
     if row.has_contents && ui.clicks(arrow) {
         if !workspace.view.tree.closed.remove(&(is_running, row.key)) {
             workspace.view.tree.closed.insert((is_running, row.key));
@@ -340,8 +370,7 @@ fn show_row(
             workspace.view.tree.current = Some(row.key);
             workspace.view.tree.anchor = Some(row.key);
         } else if ui.input.shift {
-            let place = rows.iter().position(|other| other.key == row.key);
-            choose(workspace, ui, rows, place.unwrap_or(0), false);
+            choose(workspace, ui, rows, place, false);
             return;
         } else if !is_selected {
             workspace.select(Some(id));
@@ -351,8 +380,7 @@ fn show_row(
         }
     }
     if ui.drags(Id::new(("row", id)), line) {
-        let [x, y] = ui.drag_distance();
-        workspace.view.tree.is_dragging |= x.hypot(y) > 5.0;
+        workspace.view.tree.is_dragging |= went_far(ui);
         // Only now it is clear that the other selected objects were not meant.
         if !ui.input.held && !workspace.view.tree.is_dragging && !ui.input.command {
             workspace.select(Some(id));
@@ -364,6 +392,13 @@ fn show_row(
         }
         workspace.view.tree.menu_at = ui.open_at_mouse(Id::new("object menu"));
     }
+}
+
+/// Whether the pressed mouse moved far enough to drag something, and not only to
+/// click it.
+pub fn went_far(ui: &Ui) -> bool {
+    let [x, y] = ui.drag_distance();
+    x.hypot(y) > 5.0
 }
 
 /// The scene of a copy, at the end of the row if there is room next to the name.
@@ -548,47 +583,69 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui, area: Rect, is_running: boo
     }
 }
 
-fn scene_rows(workspace: &Workspace) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let filter = workspace.view.tree.filter.to_lowercase();
-    let objects = &workspace.document.scene().objects;
-    if filter.is_empty() {
-        let known: HashSet<u32> = objects.iter().map(|object| object.id).collect();
-        let mut contents = Contents::new();
-        for object in objects {
-            let parent = object.parent.filter(|parent| known.contains(parent));
-            contents.entry(parent).or_default().push(object);
-        }
-        add_scene_rows(workspace, &contents, None, 0, &mut rows);
-        return rows;
-    }
-    for object in objects {
-        let has_part = |part: &lindworm_world::Part| fits(&part.component, &filter);
-        let whole = workspace.document.whole(object);
-        if object.name.to_lowercase().contains(&filter) || whole.parts.iter().any(has_part) {
-            rows.push(scene_row(workspace, object, 0, false));
-        }
-    }
-    rows
+/// What the list is searched for. Spaces around it are not meant.
+fn searched(workspace: &Workspace) -> String {
+    workspace.view.tree.filter.trim().to_lowercase()
 }
 
-/// The objects directly inside of each object, and those on the outside.
-type Contents<'a, K, T> = HashMap<Option<K>, Vec<&'a T>>;
+fn scene_rows(workspace: &Workspace) -> Vec<Row> {
+    let objects = &workspace.document.scene().objects;
+    let filter = searched(workspace);
+    if filter.is_empty() {
+        let keys: Vec<_> = objects
+            .iter()
+            .map(|object| (u64::from(object.id), object.parent.map(u64::from)))
+            .collect();
+        let is_closed = |key| workspace.view.tree.closed.contains(&(false, key));
+        let row = |(place, depth, has_contents): (usize, usize, bool)| {
+            scene_row(workspace, &objects[place], depth, has_contents)
+        };
+        return nest(&keys, is_closed).into_iter().map(row).collect();
+    }
+    let found =
+        objects.iter().filter(|object| is_found(workspace, &object.name, Some(object), &filter));
+    found.map(|object| scene_row(workspace, object, 0, false)).collect()
+}
 
-fn add_scene_rows(
+/// Whether a search means an object. `written` is what it is in a scene.
+fn is_found(
     workspace: &Workspace,
-    contents: &Contents<u32, SceneObject>,
-    parent: Option<u32>,
-    depth: usize,
-    rows: &mut Vec<Row>,
-) {
-    for object in contents.get(&parent).into_iter().flatten() {
-        let has_contents = contents.contains_key(&Some(object.id));
-        rows.push(scene_row(workspace, object, depth, has_contents));
-        if has_contents && !workspace.view.tree.closed.contains(&(false, object.id.into())) {
-            add_scene_rows(workspace, contents, Some(object.id), depth + 1, rows);
+    name: &str,
+    written: Option<&SceneObject>,
+    filter: &str,
+) -> bool {
+    // A `-` or `_` alone would fit every component.
+    let fits_part =
+        |part: &Part| filter.contains(char::is_alphanumeric) && fits(&part.component, filter);
+    name.to_lowercase().contains(filter)
+        || written
+            .is_some_and(|object| workspace.document.whole(object).parts.iter().any(fits_part))
+}
+
+/// The order of a tree: the places of the objects in the list, how deep each one
+/// is and whether it has contents. `keys` are each object and what it is inside
+/// of. What is inside of a missing object is on the outside.
+fn nest(keys: &[(u64, Option<u64>)], is_closed: impl Fn(u64) -> bool) -> Vec<(usize, usize, bool)> {
+    let known: HashSet<u64> = keys.iter().map(|(key, _)| *key).collect();
+    let mut contents: HashMap<Option<u64>, Vec<usize>> = HashMap::new();
+    for (place, (_, parent)) in keys.iter().enumerate() {
+        let parent = parent.filter(|parent| known.contains(parent));
+        contents.entry(parent).or_default().push(place);
+    }
+    // What comes next is at the end.
+    let mut next = Vec::new();
+    let outermost = contents.get(&None).into_iter().flatten();
+    next.extend(outermost.rev().map(|place| (*place, 0)));
+    let mut found = Vec::new();
+    while let Some((place, depth)) = next.pop() {
+        let key = keys[place].0;
+        let inside = contents.get(&Some(key));
+        found.push((place, depth, inside.is_some()));
+        if let Some(inside) = inside.filter(|_| !is_closed(key)) {
+            next.extend(inside.iter().rev().map(|place| (*place, depth + 1)));
         }
     }
+    found
 }
 
 fn scene_row(workspace: &Workspace, object: &SceneObject, depth: usize, has_contents: bool) -> Row {
@@ -607,39 +664,21 @@ fn scene_row(workspace: &Workspace, object: &SceneObject, depth: usize, has_cont
 }
 
 fn running_rows(workspace: &Workspace, moment: &Moment) -> Vec<Row> {
-    let filter = workspace.view.tree.filter.to_lowercase();
-    let mut rows = Vec::new();
+    let filter = searched(workspace);
     if filter.is_empty() {
-        let mut contents = Contents::new();
-        for object in &moment.objects {
-            contents.entry(object.parent).or_default().push(object);
-        }
-        add_running_rows(workspace, moment, &contents, None, 0, &mut rows);
-    } else {
-        for object in &moment.objects {
-            if object.name.to_lowercase().contains(&filter) {
-                rows.push(running_row(workspace, moment, object, 0, false));
-            }
-        }
+        let keys: Vec<_> = moment.objects.iter().map(|object| (object.id, object.parent)).collect();
+        let is_closed = |key| workspace.view.tree.closed.contains(&(true, key));
+        let row = |(place, depth, has_contents): (usize, usize, bool)| {
+            running_row(workspace, moment, &moment.objects[place], depth, has_contents)
+        };
+        return nest(&keys, is_closed).into_iter().map(row).collect();
     }
-    rows
-}
-
-fn add_running_rows(
-    workspace: &Workspace,
-    moment: &Moment,
-    contents: &Contents<u64, ObjectInfo>,
-    parent: Option<u64>,
-    depth: usize,
-    rows: &mut Vec<Row>,
-) {
-    for object in contents.get(&parent).into_iter().flatten() {
-        let has_contents = contents.contains_key(&Some(object.id));
-        rows.push(running_row(workspace, moment, object, depth, has_contents));
-        if has_contents && !workspace.view.tree.closed.contains(&(true, object.id)) {
-            add_running_rows(workspace, moment, contents, Some(object.id), depth + 1, rows);
-        }
-    }
+    let is_it = |object: &&ObjectInfo| {
+        let written = workspace.written(moment, object).map(|(_, written)| written);
+        is_found(workspace, &object.name, written, &filter)
+    };
+    let found = moment.objects.iter().filter(is_it);
+    found.map(|object| running_row(workspace, moment, object, 0, false)).collect()
 }
 
 fn running_row(
@@ -664,12 +703,17 @@ fn running_row(
     }
 }
 
+/// Whether it has a shape that is round.
+pub fn is_round(object: &SceneObject) -> bool {
+    object.part("shape").and_then(|part| part.field("form")) == Some("Round")
+}
+
 /// What the object is most of all, and whether the user wrote code for it.
 pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon, bool) {
     let Some(object) = object else { return (Icon::Box, false) };
     let object = workspace.document.whole(object);
     let has_own_code = object.parts.iter().any(|part| !workspace.is_block(&part.component));
-    let is_round = object.part("shape").and_then(|part| part.field("form")) == Some("Round");
+    let is_round = is_round(&object);
     let icon = if object.from.is_some() {
         Icon::Layers
     } else if object.part("camera").is_some() {
@@ -773,6 +817,51 @@ mod tests {
         workspace.view.tree.current = Some(101);
         assert_eq!(selected_row(&workspace, Some(&moment)), None);
         fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
+
+    #[test]
+    fn a_search_for_nothing_but_spaces_shows_the_tree() {
+        let (mut workspace, [a, b, ..]) = four("spaces");
+        let inside = Change::Move { object: b, parent: Some(a), place: 1 };
+        workspace.document.apply("Put inside", [inside]);
+        let depths = |workspace: &Workspace| {
+            scene_rows(workspace).iter().map(|row| row.depth).sum::<usize>()
+        };
+        for (filter, depth) in [(" ", 1), ("-", 0), (" b ", 0)] {
+            workspace.view.tree.filter = filter.to_owned();
+            assert_eq!(depths(&workspace), depth, "{filter:?}");
+        }
+        workspace.view.tree.filter = "-".to_owned();
+        assert!(scene_rows(&workspace).is_empty(), "no name has one");
+        fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
+
+    #[test]
+    fn a_running_object_is_found_by_the_components_that_it_has_in_the_scene() {
+        let (mut workspace, [a, b, ..]) = four("running-search");
+        workspace.selection = vec![b];
+        workspace.add_component("shape");
+        let object = |id, scene_id| ObjectInfo {
+            id,
+            scene_id: Some(scene_id),
+            part_of: None,
+            name: String::new(),
+            parent: None,
+        };
+        let objects = vec![object(100, a), object(101, b)];
+        let moment = Moment { objects, ..Moment::default() };
+        workspace.view.tree.filter = "shape".to_owned();
+        let keys: Vec<u64> = running_rows(&workspace, &moment).iter().map(|row| row.key).collect();
+        assert_eq!(keys, [101]);
+        fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
+
+    #[test]
+    fn contents_follow_what_they_are_in_unless_that_is_closed() {
+        let keys = [(1, Some(3)), (2, None), (3, None), (4, Some(9)), (5, Some(3))];
+        let all = [(1, 0, false), (2, 0, true), (0, 1, false), (4, 1, false), (3, 0, false)];
+        assert_eq!(nest(&keys, |_| false), all);
+        assert_eq!(nest(&keys, |_| true), [(1, 0, false), (2, 0, true), (3, 0, false)]);
     }
 
     #[test]

@@ -224,8 +224,7 @@ fn show_text(
     }
     let shift = file.shift;
     let selection = file.edit.selection();
-    let tokens = file.tokens().to_vec();
-    let text = file.edit.text();
+    let (text, tokens) = file.highlighted();
     ui.scroll(id, area, |ui, content| {
         let first = ((area.top - content.top) / LINE).max(0.0) as usize;
         let last = first + (area.height / LINE) as usize + 2;

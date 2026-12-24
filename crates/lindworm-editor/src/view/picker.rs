@@ -50,9 +50,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
     let [own, blocks] = offers(workspace, &typed);
     let is_known = ComponentNames::of_existing(&typed)
         .is_ok_and(|names| workspace.component(&names.table).is_some());
-    let can_create = !typed.is_empty() && !is_known;
+    // Without a name, a dialog asks for one.
+    let offers_new = typed.is_empty() || !is_known;
 
-    let rows = own.len() + blocks.len() + usize::from(can_create || typed.is_empty());
+    let rows = own.len() + blocks.len() + usize::from(offers_new);
     let headings = [&own, &blocks].iter().filter(|group| !group.is_empty()).count() + 1;
     let height = rows as f32 * TALL_ROW + headings as f32 * HEADING + 82.0;
     let size = [WIDTH, height.min(500.0)];
@@ -69,7 +70,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
         area.cut_top(3.0);
 
         let can_choose = |offer: &&Offer| !offer.is_there;
-        let choices = own.iter().chain(&blocks).filter(can_choose).count() + 1;
+        let free = own.iter().chain(&blocks).filter(can_choose).count();
+        let choices = free + usize::from(offers_new);
         let walks = ui.input.key(Key::Down) || ui.input.key(Key::Up);
         if ui.input.key(Key::Down) {
             picker.marked += 1;
@@ -77,7 +79,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
         if ui.input.key(Key::Up) {
             picker.marked = picker.marked.saturating_sub(1);
         }
-        picker.marked = picker.marked.min(choices - 1);
+        picker.marked = picker.marked.min(choices.saturating_sub(1));
         let is_done = ui.input.key(Key::Enter);
         let mut chosen = None;
         let list = menu().with("list");
@@ -110,7 +112,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
                     place += 1;
                 }
             }
-            if can_create || typed.is_empty() {
+            if offers_new {
                 show_heading(ui, &mut rest, "New");
                 let name = match typed.as_str() {
                     "" => "New component in Rust".to_owned(),
@@ -135,9 +137,14 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
         chosen
     });
     workspace.view.picker = picker;
-    match chosen.flatten() {
-        None => {}
-        Some(Chosen::Add(name)) => {
+    if let Some(chosen) = chosen.flatten() {
+        carry_out(workspace, ui, chosen, &typed);
+    }
+}
+
+fn carry_out(workspace: &mut Workspace, ui: &mut Ui, chosen: Chosen, typed: &str) {
+    match chosen {
+        Chosen::Add(name) => {
             workspace.add_component(&name);
             workspace.view.inspector.marked = Some(name.clone());
             if !ui.input.shift {
@@ -145,14 +152,14 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
                 ui.finish_typing();
             }
         }
-        Some(Chosen::Create) => {
+        Chosen::Create => {
             ui.close();
             ui.finish_typing();
             // Enter would also reach the new code, which is drawn after this.
             ui.input.keys.clear();
             // The dialog helps if there is no name, or one that cannot be used.
-            if typed.is_empty() || workspace.new_component(&typed, "src").is_err() {
-                let new = NewFile::new(NewKind::Component, "src".to_owned()).named(&typed);
+            if typed.is_empty() || workspace.new_component(typed, "src").is_err() {
+                let new = NewFile::new(NewKind::Component, "src".to_owned()).named(typed);
                 workspace.view.dialogs.open(Dialog::NewFile(new));
             }
         }
@@ -216,4 +223,42 @@ fn show_offer(ui: &mut Ui, row: Rect, icon: Icon, name: &str, about: &str, look:
     ui.text(inside, about, Style::Small, muted);
     ui.tip(row, about);
     look != Look::There && ui.clicks(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use lindworm_app::{Controls, Screen};
+    use lindworm_ui::Theme;
+
+    use super::*;
+    use crate::project::{Builder, Folder};
+
+    /// The name of a component that there is offers no new one, so the arrow keys
+    /// must not go past the last offer.
+    #[test]
+    fn the_arrow_keys_stop_at_the_last_row_that_is_there() {
+        let root = std::env::temp_dir().join(format!("lindworm-picker-{}", std::process::id()));
+        Folder::create(&root, "Picker").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let object = workspace.add_object("Thing", None, [0.0; 2], Vec::new());
+        let mut ui = Ui::new(Theme::default());
+        open(&mut workspace, &mut ui);
+        let mut frame = |text: &str, key: Option<Key>| {
+            let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
+            ui.begin(&Controls::default(), screen, Duration::from_millis(16));
+            text.clone_into(&mut ui.input.text);
+            ui.input.keys.extend(key);
+            show(&mut workspace, &mut ui, Rect::new(900.0, 100.0, 60.0, 24.0));
+            ui.end();
+        };
+        frame("collider", None);
+        for key in std::iter::repeat_n(Key::Down, 20).chain([Key::Enter]) {
+            frame("", Some(key));
+        }
+        let parts = workspace.document.scene().get(object).unwrap().parts.len();
+        assert_eq!(parts, 2, "its place, and what Enter added");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -1,5 +1,5 @@
-//! Everything the user can do, in one list. Menus, shortcuts and the search all
-//! come from it.
+//! Every command of the editor, in one list. Menus, shortcuts and the search all
+//! come from it. Dragging and typing in fields change the project without one.
 
 use std::path::{Path, PathBuf};
 
@@ -275,7 +275,9 @@ impl Shortcut {
     /// Whether it means something else while the user types.
     fn is_for_text(self) -> bool {
         match self {
-            Shortcut::Command(letter) | Shortcut::CommandShift(letter) => "zxcvad".contains(letter),
+            Shortcut::Command(letter) => "zxcvad".contains(letter),
+            // With Shift, only undoing has a counterpart: doing it again.
+            Shortcut::CommandShift(letter) => letter == 'z',
             Shortcut::Letter(_) | Shortcut::Repeated(..) => true,
             Shortcut::Key(code, _) => {
                 use KeyCode::{Delete, End, Escape, Home, Space};
@@ -303,7 +305,6 @@ pub fn pressed(workspace: &Workspace, ui: &Ui, controls: &Controls) -> Option<Ac
     found.or(redoes.then_some(Action::Redo))
 }
 
-/// Whether it can be done right now.
 pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
     let has_selection = !workspace.selection.is_empty();
     let phase = workspace.run.phase();
@@ -321,6 +322,10 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         Action::Cut | Action::Copy | Action::Duplicate | Action::Delete | Action::Rename => {
             match workspace.subject() {
                 Subject::Nothing => false,
+                // Folders cannot be copied.
+                Subject::File(path) if action == Action::Duplicate => {
+                    !workspace.folder.path(&path).is_dir()
+                }
                 Subject::File(_) => !matches!(action, Action::Cut | Action::Copy),
                 _ if action == Action::Rename => workspace.selection.len() == 1,
                 _ => has_selection,
@@ -363,7 +368,8 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
     }
 }
 
-/// The same for what means something else while code is written.
+/// For the actions that work on the text while code is written. `None` for all
+/// others.
 fn is_possible_in_code(edit: &TextEdit, action: Action) -> Option<bool> {
     match action {
         Action::Undo => Some(edit.can_undo()),
@@ -375,7 +381,7 @@ fn is_possible_in_code(edit: &TextEdit, action: Action) -> Option<bool> {
     }
 }
 
-/// Does it with the code. Returns whether it means something there.
+/// Does it with the code. Returns false if the action is not about text.
 fn perform_in_code(ui: &mut Ui, file: &mut CodeFile, action: Action) -> bool {
     let edit = &mut file.edit;
     match action {
@@ -517,8 +523,9 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             if let Some(part) = Workspace::copied_component(&text) {
                 if workspace.selection.is_empty() {
                     workspace.say("Select the object that gets the component first.");
+                } else {
+                    workspace.paste_component(&part);
                 }
-                workspace.paste_component(&part);
             } else if !workspace.paste(&text, workspace.view.place_for_new()) {
                 workspace.say("There is nothing copied that fits here.");
             }
@@ -605,6 +612,9 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
                 if let Some(file) = first {
                     workspace.show_code(&file, None);
                 }
+            } else {
+                // What is typed next goes into the open file.
+                workspace.focus = Focus::Code;
             }
         }
         Action::ShowPlay => show(workspace, Screen::Play),
@@ -704,12 +714,18 @@ pub fn open_elsewhere(workspace: &mut Workspace, path: &Path) {
 pub fn open_with_system(path: &Path) -> Result<(), String> {
     let program = if cfg!(windows) { "explorer" } else { "xdg-open" };
     let started = std::process::Command::new(program).arg(path).spawn();
-    started.map(drop).map_err(|error| format!("Cannot open {}: {error}", path.display()))
+    let mut child = started.map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+    // A program that has ended stays in the list of processes until it is waited for.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use lindworm_ui::Theme;
+
     use super::*;
+    use crate::project::{Builder, Folder};
 
     #[test]
     fn every_shortcut_does_one_thing() {
@@ -720,6 +736,33 @@ mod tests {
             });
             assert!(twin.is_none(), "{} and {}", info.name, twin.map_or("", |twin| twin.name));
         }
+    }
+
+    /// While code is written, Ctrl with these letters belongs to the text. With
+    /// Shift as well, most of them do not.
+    #[test]
+    fn a_shortcut_with_shift_works_in_the_code() {
+        assert!(Shortcut::Command('a').is_for_text());
+        assert!(!ActionInfo::of(Action::AddComponent).shortcut.is_for_text());
+        assert!(ActionInfo::of(Action::Redo).shortcut.is_for_text());
+    }
+
+    #[test]
+    fn code_that_is_shown_takes_the_keyboard_and_a_folder_is_not_copied() {
+        let root = std::env::temp_dir().join(format!("lindworm-actions-{}", std::process::id()));
+        Folder::create(&root, "Actions").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut ui = Ui::new(Theme::default());
+        workspace.show_code("main.rs", None);
+        perform(&mut workspace, &mut ui, Action::ShowScene);
+        perform(&mut workspace, &mut ui, Action::ShowCode);
+        assert!(workspace.focus == Focus::Code);
+
+        view::reveal(&mut workspace, "src");
+        assert!(!is_possible(&workspace, Action::Duplicate));
+        view::reveal(&mut workspace, "src/main.rs");
+        assert!(is_possible(&workspace, Action::Duplicate));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
