@@ -1,7 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use lindworm_link::{Heard, Moment, ObjectInfo, Soundscape, ValueName, Watched};
+use lindworm_link::{Heard, Mark, MarkForm, Moment, ObjectInfo, Soundscape, ValueName, Watched};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -16,6 +16,9 @@ use crate::stage::decimal;
 
 /// More objects are only counted.
 const MOST_OBJECTS: usize = 60;
+/// More objects are put into a table.
+const MOST_IN_FULL: usize = 5;
+const MOST_MARKS: usize = 20;
 const MOST_ROWS: usize = 60;
 /// A value that changes less often is shown at every change.
 const RARE: usize = 20;
@@ -59,6 +62,7 @@ pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
         describe_log(&mut text, &log);
     }
     describe_sounds(&mut text, &moment.sounds);
+    describe_marks(&mut text, &moment.scenery.marks);
     let is_wanted =
         |name: &str| components.is_empty() || components.iter().any(|known| known == name);
     if objects.is_empty() && components.is_empty() {
@@ -87,7 +91,15 @@ pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
         (has_any || !objects.is_empty()).then_some((object, values))
     });
     let with_values: Vec<_> = with_values.collect();
-    for (object, values) in with_values.iter().take(MOST_OBJECTS) {
+    if with_values.len() > MOST_IN_FULL {
+        let rows: Vec<Row> = with_values
+            .iter()
+            .map(|(object, values)| Row::new(object, values, &moment.objects, is_wanted))
+            .collect();
+        compare_objects(&mut text, &rows);
+        return Ok(text.trim_end().to_owned());
+    }
+    for (object, values) in &with_values {
         let _ = write!(text, "\n{}", label(object, &moment.objects));
         let parent = moment.objects.iter().find(|other| Some(other.id) == object.parent);
         if let Some(parent) = parent {
@@ -110,10 +122,80 @@ pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
             }
         }
     }
-    if with_values.len() > MOST_OBJECTS {
-        let _ = writeln!(text, "\n... and {} more objects.", with_values.len() - MOST_OBJECTS);
-    }
     Ok(text.trim_end().to_owned())
+}
+
+/// An object in a table, with its values by the names of component and field.
+struct Row {
+    label: String,
+    values: BTreeMap<String, String>,
+}
+
+impl Row {
+    fn new(
+        object: &ObjectInfo,
+        values: &Watched,
+        all: &[ObjectInfo],
+        is_wanted: impl Fn(&str) -> bool,
+    ) -> Row {
+        let parts = values.parts.iter().filter(|(name, _)| is_wanted(name));
+        let values = parts.flat_map(|(component, fields)| {
+            fields.iter().map(move |value| {
+                let now = if value.now.is_empty() { "nothing" } else { &value.now };
+                (format!("{component}.{}", value.field), now.to_owned())
+            })
+        });
+        Row { label: label(object, all), values: values.collect() }
+    }
+}
+
+/// One line for each object with only the values that are not the same for all.
+fn compare_objects(text: &mut String, rows: &[Row]) {
+    let names: BTreeSet<&String> = rows.iter().flat_map(|row| row.values.keys()).collect();
+    let is_same = |name: &&&String| {
+        let first = rows[0].values.get(**name);
+        first.is_some() && rows.iter().all(|row| row.values.get(**name) == first)
+    };
+    let (same, other): (Vec<&String>, Vec<&String>) = names.iter().partition(|name| is_same(name));
+    let _ = writeln!(text, "\n{} objects match. The id of one shows all about it.", rows.len());
+    if !same.is_empty() {
+        let same = same.iter().map(|name| format!("{name} {}", rows[0].values[*name]));
+        let _ = writeln!(text, "The same for all: {}", same.collect::<Vec<_>>().join(", "));
+    }
+    let titles: Vec<&str> = other.iter().map(|name| name.as_str()).collect();
+    let _ = writeln!(text, "object | {}", titles.join(" | "));
+    for row in rows.iter().take(MOST_OBJECTS) {
+        let values = other.iter().map(|name| row.values.get(*name).map_or("-", String::as_str));
+        let _ = writeln!(text, "{} | {}", row.label, values.collect::<Vec<_>>().join(" | "));
+    }
+    if rows.len() > MOST_OBJECTS {
+        let _ = writeln!(text, "... and {} more objects.", rows.len() - MOST_OBJECTS);
+    }
+}
+
+/// What rules drew with `world.debug`.
+fn describe_marks(text: &mut String, marks: &[Mark]) {
+    if marks.is_empty() {
+        return;
+    }
+    text.push_str("Drawn with world.debug:\n");
+    let at = |[x, y]: [f32; 2]| format!("{} {}", decimal(x, 2), decimal(y, 2));
+    for mark in marks.iter().take(MOST_MARKS) {
+        let about = match &mark.form {
+            MarkForm::Line { from, to } => format!("line from {} to {}", at(*from), at(*to)),
+            MarkForm::Rect { center, half } => {
+                format!("rect at {} of the size {}", at(*center), at(half.map(|half| half * 2.0)))
+            }
+            MarkForm::Circle { center, radius } => {
+                format!("circle at {} with the radius {}", at(*center), decimal(*radius, 2))
+            }
+            MarkForm::Text { center, text } => format!("text at {}: {text}", at(*center)),
+        };
+        let _ = writeln!(text, "  {about}");
+    }
+    if marks.len() > MOST_MARKS {
+        let _ = writeln!(text, "  ... and {} more", marks.len() - MOST_MARKS);
+    }
 }
 
 /// What there is to hear, such as `Heard: hit.wav, music.ogg (goes on)`.
@@ -412,6 +494,52 @@ mod tests {
         assert_eq!(followed("Wolf"), None);
         let problem = not_found(&moments, "Wolf", 0, 60);
         assert!(problem.contains("There are: Bat, 3 x Draugr."), "{problem}");
+    }
+
+    #[test]
+    fn many_objects_are_compared_in_a_table() {
+        let row = |number: usize| {
+            let mut values = BTreeMap::new();
+            values.insert("mob.speed".to_owned(), "2".to_owned());
+            values.insert("mob.health".to_owned(), (number % 9).to_string());
+            for name in ["armor", "until_it_bites", "damage", "wage", "target", "way"] {
+                values.insert(format!("mob.{name}"), "0".to_owned());
+            }
+            if number == 3 {
+                values.insert("lifetime.seconds".to_owned(), "1".to_owned());
+            }
+            Row { label: format!("Draugr (#{number}.0)"), values }
+        };
+        let rows: Vec<Row> = (0..70).map(row).collect();
+        let mut text = String::new();
+        compare_objects(&mut text, &rows);
+        assert!(text.contains("70 objects match.") && text.contains("mob.speed 2"), "{text}");
+        assert!(text.contains("\nobject | lifetime.seconds | mob.health\n"), "{text}");
+        assert!(text.contains("\nDraugr (#3.0) | 1 | 3\n"), "{text}");
+        assert!(text.contains("\nDraugr (#4.0) | - | 4\n"), "{text}");
+        assert!(text.ends_with("... and 10 more objects.\n"), "{text}");
+        assert!(text.len() < 2000, "{} characters", text.len());
+    }
+
+    #[test]
+    fn what_rules_draw_is_told() {
+        let mark = |form| Mark { color: [255; 4], form };
+        let mut marks = vec![
+            mark(MarkForm::Line { from: [0.0, 1.0], to: [2.5, 1.0] }),
+            mark(MarkForm::Rect { center: [1.0, 1.0], half: [2.0, 0.5] }),
+            mark(MarkForm::Circle { center: [1.0, 1.0], radius: 3.0 }),
+            mark(MarkForm::Text { center: [0.0, 0.0], text: "awake".to_owned() }),
+        ];
+        let mut text = String::new();
+        describe_marks(&mut text, &marks);
+        assert_eq!(
+            text,
+            "Drawn with world.debug:\n  line from 0 1 to 2.5 1\n  rect at 1 1 of the size 4 1\n  \
+             circle at 1 1 with the radius 3\n  text at 0 0: awake\n"
+        );
+        marks.extend(vec![marks[0].clone(); 30]);
+        describe_marks(&mut text, &marks);
+        assert!(text.ends_with("  ... and 14 more\n"), "{text}");
     }
 
     #[test]
