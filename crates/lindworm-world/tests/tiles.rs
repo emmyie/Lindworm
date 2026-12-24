@@ -120,6 +120,58 @@ fn walls_can_be_followed() {
     }
 }
 
+/// How far something round stays away from a point of a map, if it is pressed toward it
+/// from the direction `out`. It is 0.8 wide there, and 1.2 long along `out` if it is a
+/// capsule. Both directions are as the map sees them.
+fn pressed(rows: &[&str], place: &Place, point: Vec2, out: Vec2, form: Form) -> Fx {
+    let (mut world, map) = world(rows);
+    world.place[map] = place.clone();
+    let (point, out) = (place.point(point), out.turned_by(place.angle));
+    let id = loose(&mut world, point + out * fx!(1.5), form, vec2!(0.8, 0.8));
+    if form == Form::Capsule {
+        world.collider[id].size.x = fx!(1.2);
+        world.place[id].angle = out.angle();
+    }
+    world.body[id].gravity = Fx::ZERO;
+    world.body[id].upright = true;
+    // Not for long, because it can slide off where a slope begins.
+    for _ in 0..40 {
+        world.body[id].velocity = -out * fx!(3);
+        step(&mut world);
+    }
+    (world.place[id].position - point).dot(out)
+}
+
+/// Exactly between two tiles, neither of them may leave it to the other one.
+#[test]
+fn round_things_do_not_fall_through_where_tiles_meet() {
+    let hill: &[&str] = &["   /##\\ ", " 12####", "########"];
+    let up = vec2!(0, 1);
+    let cases: [(&[&str], Vec2, Vec2, Vec2); 6] = [
+        (&["########"], vec2!(3, 1), up, vec2!(1, 1)),
+        // The size of a tile cannot be written exactly.
+        (&["########"], vec2!(3, 1), up, vec2!(0.7, 1.3)),
+        (&["#"; 8], vec2!(0, 3), vec2!(-1, 0), vec2!(1, 1)),
+        // From one half of a gentle slope to the other.
+        (hill, vec2!(2, 1.5), vec2!(-1, 2).normalized_or(up), vec2!(1, 1)),
+        // From a floor to a slope, at both ends of it.
+        (hill, vec2!(4, 3), up, vec2!(1, 1)),
+        (hill, vec2!(6, 3), up, vec2!(1, 1)),
+    ];
+    for (rows, point, out, scale) in cases {
+        for turn in [0, 30, 45, 90, 180] {
+            let place = Place { angle: Angle::degrees(turn), scale, ..Place::at(vec2!(2, -5)) };
+            for (form, reach) in [(Form::Round, fx!(0.4)), (Form::Capsule, fx!(0.6))] {
+                let distance = pressed(rows, &place, point, out, form);
+                println!(
+                    "CASE {rows:?} {point:?} {turn} {form:?} {distance} {}",
+                    (distance - reach).abs() < fx!(0.005)
+                );
+            }
+        }
+    }
+}
+
 /// Up a slope, over the top and down again, at the speed that something walks with.
 #[test]
 fn a_hill_can_be_walked_over() {

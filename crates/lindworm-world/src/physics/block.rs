@@ -2,9 +2,9 @@
 
 use alloc::vec::Vec;
 
-use super::convex::{Convex, Corner};
+use super::convex::{Convex, Corner, is_between};
 use super::fine::{Fine, Fine2};
-use super::solid::{CLEARLY_CLOSER, Cut, Meeting, Ruler, Solid, unit};
+use super::solid::{CLEARLY_CLOSER, Meeting, Ruler, Solid, is_over, unit};
 use crate::Cell;
 use crate::tiles::{Edge, HalfPoint};
 
@@ -114,14 +114,17 @@ impl Block {
         }
         let nearest = self.sides.iter().filter(|side| height(side) > Fine::ZERO).map(|side| {
             let along = side.outward.left();
-            let way = (center - side.start).dot(along).clamp(Fine::ZERO, side.half + side.half);
+            let way = (center - side.start).dot(along);
+            let is_beside = !is_over(way, side.half, side.goes_on);
+            let way = way.clamp(Fine::ZERO, side.half + side.half);
             let point = side.start + along * way;
-            ((center - point).length(), way, point, side)
+            ((center - point).length(), is_beside, way, point, side)
         });
-        let (distance, way, point, side) = nearest.min_by_key(|(distance, ..)| *distance)?;
+        // Two sides can be equally far away at the corner between them.
+        let (distance, is_beside, way, point, side) =
+            nearest.min_by_key(|(distance, is_beside, ..)| (*distance, *is_beside))?;
         let gap = distance - radius;
-        let is_inside = way > Fine::ZERO && way < side.half + side.half;
-        if is_inside {
+        if !is_beside {
             // A side that is covered belongs to the tile that covers it.
             let meeting = Meeting { point, away: side.outward, gap, key: side.way << 3 };
             return side.is_open.then_some(meeting);
@@ -154,9 +157,7 @@ impl Block {
     /// Whether something can be pushed away from a corner in this direction.
     fn sticks_out(&self, corner: Fine2, away: Fine2) -> bool {
         let side = self.sides.iter().find(|side| side.start == corner);
-        side.and_then(|side| side.corner).is_some_and(|[first, last]| {
-            first.cross(away) >= Fine::ZERO && away.cross(last) >= Fine::ZERO
-        })
+        side.and_then(|side| side.corner).is_some_and(|ways| is_between(ways, away))
     }
 
     fn meet_box(&self, other: &Solid, near: Fine, found: &mut Vec<Meeting>) {
@@ -230,20 +231,12 @@ impl BlockSide {
             outward: self.outward,
             distance: Fine::ZERO,
             half: self.half,
+            goes_on: self.goes_on,
         };
-        ruler.measure(ends, near, |end, cut, point, gap| {
-            // Where the next tile goes on with the same side, it has a contact of its
-            // own. So a floor holds a box at its two ends, like one large box would.
-            let goes_on = match cut {
-                Cut::None => false,
-                Cut::Right => self.goes_on[0],
-                Cut::Left => self.goes_on[1],
-            };
-            if !goes_on {
-                let is_cut = if matches!(cut, Cut::None) { 0 } else { IS_CUT };
-                let key = self.way << 3 | is_cut | key >> 2 | end >> 4;
-                found.push(Meeting { point, away: self.outward, gap, key });
-            }
+        ruler.measure(ends, near, |end, is_cut, point, gap| {
+            let is_cut = if is_cut { IS_CUT } else { 0 };
+            let key = self.way << 3 | is_cut | key >> 2 | end >> 4;
+            found.push(Meeting { point, away: self.outward, gap, key });
         });
     }
 }

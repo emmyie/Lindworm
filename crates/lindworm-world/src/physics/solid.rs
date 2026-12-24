@@ -6,6 +6,11 @@ use super::fine::{Fine, Fine2};
 /// of one of the first. Without it, two sides could take turns.
 pub const CLEARLY_CLOSER: Fine = Fine::ratio(1, 1000);
 
+/// How far a side reaches over its end if another tile goes on with it there. Without
+/// it, something round exactly between the two could be next to both of them because of
+/// how places are rounded, and fall through.
+pub const SEAM: Fine = Fine::ratio(1, 1000);
+
 /// A collider at its place in the world.
 #[derive(Clone, Copy, Debug)]
 pub struct Solid {
@@ -57,35 +62,33 @@ pub struct Ruler {
     pub distance: Fine,
     /// Half of its length.
     pub half: Fine,
-}
-
-/// Which end of a [`Ruler`] something sticks out over.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Cut {
-    None,
-    /// The one on the left, seen in the direction in which the side points.
-    Left,
-    Right,
+    /// Whether the side of another tile goes on with it, at the right end and at the left
+    /// one. What sticks out there belongs to that tile.
+    pub goes_on: [bool; 2],
 }
 
 impl Ruler {
     /// Finds where the side of a box lies against this one, if its two ends are here.
     /// Both ends that are close enough are given to `found`, with their gaps. An end
-    /// that sticks out is cut off. The first number is 0 or 16, for the end.
+    /// that sticks out is cut off, or left out if another tile goes on there. So a floor
+    /// holds a box at its two ends, like one large box would. The first number is 0 or 16,
+    /// for the end, and the second one tells whether it was cut off.
     pub fn measure(
         &self,
         ends: [Fine2; 2],
         near: Fine,
-        mut found: impl FnMut(u32, Cut, Fine2, Fine),
+        mut found: impl FnMut(u32, bool, Fine2, Fine),
     ) {
         let across = self.outward.left();
         let at = ends.map(|end| (end - self.middle).dot(across));
-        if at.iter().all(|at| *at > self.half) || at.iter().all(|at| *at < -self.half) {
+        let [low, high] =
+            [-self.half - further(self.goes_on[0]), self.half + further(self.goes_on[1])];
+        if at.iter().all(|at| *at > high) || at.iter().all(|at| *at < low) {
             return;
         }
         for (end, own, start, stop) in [(0, at[0], ends[0], ends[1]), (16, at[1], ends[1], ends[0])]
         {
-            let cut = own.clamp(-self.half, self.half) - own;
+            let cut = own.clamp(low, high) - own;
             let point = if cut == Fine::ZERO {
                 start
             } else {
@@ -93,13 +96,13 @@ impl Ruler {
                 start + (stop - start) * cut.over((stop - start).dot(across))
             };
             let gap = (point - self.middle).dot(self.outward) - self.distance;
-            if gap <= near {
-                let cut = match cut {
-                    Fine::ZERO => Cut::None,
-                    cut if cut < Fine::ZERO => Cut::Left,
-                    _ => Cut::Right,
-                };
-                found(end, cut, point - self.outward * half(gap), gap);
+            let (is_cut, goes_on) = match cut {
+                Fine::ZERO => (false, false),
+                cut if cut > Fine::ZERO => (true, self.goes_on[0]),
+                _ => (true, self.goes_on[1]),
+            };
+            if gap <= near && !goes_on {
+                found(end, is_cut, point - self.outward * half(gap), gap);
             }
         }
     }
@@ -227,11 +230,26 @@ impl Solid {
     fn meet_at_side(&self, other: &Solid, side: &Side, near: Fine, mut found: impl FnMut(Meeting)) {
         let (ends, key) = other.facing(side.outward);
         let Side { outward, distance, half, .. } = *side;
-        let ruler = Ruler { middle: self.center, outward, distance, half };
+        let goes_on = [false; 2];
+        let ruler = Ruler { middle: self.center, outward, distance, half, goes_on };
         ruler.measure(ends, near, |end, _, point, gap| {
             found(Meeting { point, away: side.outward, gap, key: side.key | key | end });
         });
     }
+}
+
+/// Whether a point is over a side and not over its ends. `along` is how far it is from the
+/// start, `half` is half of the length, and `goes_on` is that of a [`Corner`].
+///
+/// [`Corner`]: super::convex::Corner
+pub fn is_over(along: Fine, half: Fine, goes_on: [bool; 2]) -> bool {
+    let [before, after] = goes_on.map(further);
+    along > -before && along < half + half + after
+}
+
+/// How far a side reaches over its end.
+fn further(goes_on: bool) -> Fine {
+    if goes_on { SEAM } else { Fine::ZERO }
 }
 
 fn half(value: Fine) -> Fine {

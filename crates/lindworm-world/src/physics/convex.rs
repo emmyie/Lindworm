@@ -8,7 +8,7 @@
 use alloc::vec::Vec;
 
 use super::fine::{Fine, Fine2};
-use super::solid::{CLEARLY_CLOSER, Cut, Meeting, Ruler, Solid, unit};
+use super::solid::{CLEARLY_CLOSER, Meeting, Ruler, SEAM, Solid, is_over, unit};
 
 /// How far a direction may be out of what a corner allows. Two sides that lie flat on
 /// each other never have exactly the same direction.
@@ -189,10 +189,7 @@ impl Convex {
 
     /// Whether something can be pushed away from one of the corners in this direction.
     fn sticks_out(&self, corner: &Corner, way: Fine2) -> bool {
-        self.is_circle()
-            || corner.leaves.is_some_and(|[first, last]| {
-                first.cross(way) >= -NEARLY && way.cross(last) >= -NEARLY
-            })
+        self.is_circle() || corner.leaves.is_some_and(|ways| is_between(ways, way))
     }
 
     /// Two forms that are apart without what rounds them.
@@ -236,7 +233,12 @@ impl Convex {
             let others = other.corners.iter();
             others.map(move |others| ((own.at - others.at).length(), Closest::Corners(own, others)))
         });
-        own_sides.chain(other_sides).chain(corners).min_by_key(|(distance, _)| *distance)
+        own_sides.chain(other_sides).chain(corners).min_by_key(|(distance, closest)| {
+            // What is over the end of a side is as far away from the corner there. The side
+            // has to win, also if the corner seems closer because of how places are rounded.
+            let is_corner = matches!(closest, Closest::Corners(..));
+            if is_corner { *distance + SEAM } else { *distance }
+        })
     }
 
     /// Finds where another form lies against the side of this one that begins at `start`.
@@ -265,18 +267,13 @@ impl Convex {
             outward,
             distance: Fine::ZERO,
             half: start.half,
+            goes_on: start.goes_on,
         };
         // The middle between what rounds the two, and not between their sides.
         let shift = outward * ((self.radius - other.radius) * Fine::ratio(1, 2));
-        ruler.measure([last.at, first.at], near + radius, |end, cut, point, gap| {
-            let is_cut = cut != Cut::None;
-            // The other tile or part has a contact of its own there.
-            let goes_on = match cut {
-                Cut::None => false,
-                Cut::Right => start.goes_on[0],
-                Cut::Left => start.goes_on[1],
-            };
-            if goes_on || is_cut && !first.is_open {
+        ruler.measure([last.at, first.at], near + radius, |end, is_cut, point, gap| {
+            // The other part has a contact of its own there.
+            if is_cut && !first.is_open {
                 return;
             }
             let corner = if end == 0 { last } else { first };
@@ -361,6 +358,11 @@ impl Weight {
     }
 }
 
+/// Whether a direction is one of those in which a corner lets things leave.
+pub fn is_between([first, last]: [Fine2; 2], way: Fine2) -> bool {
+    first.cross(way) >= -NEARLY && way.cross(last) >= -NEARLY
+}
+
 /// Two corners meet, and no side does.
 const AT_CORNERS: u32 = 1 << 24;
 
@@ -387,7 +389,7 @@ impl Corner {
     fn height_of(&self, point: Fine2) -> Option<Fine> {
         let along = (point - self.at).dot(self.outward.left());
         let height = self.gap_to(point);
-        let is_over = along > Fine::ZERO && along < self.half + self.half;
+        let is_over = is_over(along, self.half, self.goes_on);
         (is_over && height >= Fine::ZERO).then_some(height)
     }
 }
