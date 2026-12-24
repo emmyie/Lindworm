@@ -1,0 +1,69 @@
+lindworm-scene 1
+
+object 00000001 Room
+  from parts/room
+  place
+
+object 00000002 Gate 1
+  from parts/gate
+  place
+    position -14 7
+
+object 00000003 Gate 2
+  from parts/gate
+  place
+    position 14 7
+
+object 00000004 Gate 3
+  from parts/gate
+  place
+    position -14 -7
+
+object 00000005 Gate 4
+  from parts/gate
+  place
+    position 14 -7
+
+object 00000010 Title
+  place
+  title
+    leads_to arena1
+
+object 00000011 Band
+  in 00000010
+  place
+    position 0 0.2
+  shape
+    color 10131dcc
+    order 20
+    size 60 9
+
+object 00000012 Name
+  in 00000010
+  place
+    position 0 2
+  text
+    color 5ad1ff
+    order 21
+    size 4
+    text ARENA
+
+object 00000013 Start
+  in 00000010
+  place
+    position 0 -1
+  text
+    color e8ecf5
+    order 21
+    size 0.9
+    text Press Enter
+
+object 00000014 Keys
+  in 00000010
+  place
+    position 0 -3.2
+  text
+    color 8a93ad
+    order 21
+    size 0.5
+    text Walk with W A S D, aim with the mouse, shoot with a click or Space

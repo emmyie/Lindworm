@@ -1,0 +1,101 @@
+lindworm-scene 1
+
+object 00000001 Room
+  from parts/room
+  place
+
+object 00000002 HUD
+  from parts/hud
+  place
+
+object 00000003 Player
+  from parts/player
+  place
+    position -12 0
+
+object 00000004 Portal
+  from parts/portal
+  place
+    position 13 0
+  portal
+    leads_to arena3
+
+object 00000005 Waves
+  waves
+    first 10
+    more 6
+    haste 0.5
+
+object 00000011 Gate 1
+  from parts/gate
+  place
+    position 0 7
+
+object 00000012 Gate 2
+  from parts/gate
+  place
+    position 0 -7
+
+object 00000013 Gate 3
+  from parts/gate
+  place
+    position 14 7
+
+object 00000014 Gate 4
+  from parts/gate
+  place
+    position 14 -7
+
+object 00000021 Wall 1
+  from parts/wall
+  place
+    position 0 0
+    scale 6 1
+
+object 00000022 Wall 2
+  from parts/wall
+  place
+    position -6 3.5
+    scale 2 2
+
+object 00000023 Wall 3
+  from parts/wall
+  place
+    position 6 3.5
+    scale 2 2
+
+object 00000024 Wall 4
+  from parts/wall
+  place
+    position -6 -3.5
+    scale 2 2
+
+object 00000025 Wall 5
+  from parts/wall
+  place
+    position 6 -3.5
+    scale 2 2
+
+object 00000026 Wall 6
+  from parts/wall
+  place
+    position -10 5.5
+    scale 1 4
+
+object 00000027 Wall 7
+  from parts/wall
+  place
+    position -10 -5.5
+    scale 1 4
+
+object 00000028 Wall 8
+  from parts/wall
+  place
+    position 10 5.5
+    scale 1 4
+
+object 00000029 Wall 9
+  from parts/wall
+  place
+    position 10 -5.5
+    scale 1 4

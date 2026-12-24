@@ -1,0 +1,8 @@
+lindworm-scene 1
+
+object 00000001 Line
+  place
+  shape
+    color 232a3d
+    order -2
+    size 0.06 18

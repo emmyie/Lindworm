@@ -1,0 +1,9 @@
+lindworm-scene 1
+
+object 00000001 Heart
+  place
+  shape
+    color 5ad1ff
+    order 10
+    size 0.5 0.4
+  heart

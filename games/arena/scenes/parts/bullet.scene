@@ -1,0 +1,16 @@
+lindworm-scene 1
+
+object 00000001 Bullet
+  place
+  shape
+    color ffe08a
+    form Round
+    order 4
+    size 0.3 0.3
+  collider
+    form Round
+    size 0.3 0.3
+    solid false
+  body
+    gravity 0
+  bullet

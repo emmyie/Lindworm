@@ -1,15 +1,26 @@
 use lindworm::prelude::*;
 
-use crate::{World, chaser};
+use crate::World;
 
 /// Sends chasers through the gates, more in every wave. The next wave comes when
-/// all of them are gone.
+/// all of them are gone. Every arena has its own.
 #[derive(Component)]
 pub struct Waves {
     /// How many waves the player has to survive.
-    #[default(5)]
+    #[default(3)]
     #[range(1..=20)]
     pub count: i32,
+    /// How many chasers come in the first wave.
+    #[default(6)]
+    #[range(1..=50)]
+    pub first: i32,
+    /// How many more come with every wave.
+    #[default(4)]
+    #[range(0..=20)]
+    pub more: i32,
+    /// Makes all chasers faster, in units per second.
+    #[range(0..=5)]
+    pub haste: Fx,
     /// Seconds before each wave.
     #[default(1.25)]
     #[range(0..=10)]
@@ -27,13 +38,7 @@ pub struct Waves {
     /// Seconds until the next chaser or wave.
     #[hidden]
     pub countdown: Fx,
-    #[hidden]
-    pub kills: i32,
 }
-
-/// Chasers can come from here.
-#[derive(Component)]
-pub struct Gate;
 
 pub fn update(world: &mut World) {
     for id in world.waves.ids() {
@@ -43,18 +48,19 @@ pub fn update(world: &mut World) {
         } else if waves.waiting > 0 {
             waves.waiting -= 1;
             waves.countdown = waves.gap;
-            let number = waves.number;
-            open_a_gate(world, number);
+            // Later waves are a little faster.
+            let haste = waves.haste + Fx::ratio(waves.number, 3);
+            open_a_gate(world, haste);
         } else if world.chaser.ids().is_empty() && waves.number < waves.count {
             waves.number += 1;
-            waves.waiting = 2 + 4 * waves.number;
+            waves.waiting = waves.first + waves.more * (waves.number - 1);
             waves.countdown = waves.pause;
             world.log.write(format!("Wave {} begins", waves.number));
         }
     }
 }
 
-fn open_a_gate(world: &mut World, wave: i32) {
+fn open_a_gate(world: &mut World, haste: Fx) {
     let gates = world.gate.ids();
     if gates.is_empty() {
         return;
@@ -62,9 +68,9 @@ fn open_a_gate(world: &mut World, wave: i32) {
     let gate = gates[world.random.below(gates.len() as u32) as usize];
     let mut scatter = || world.random.between(fx!(-1), fx!(1));
     let scatter = Vec2::new(scatter(), scatter());
-    // Later waves are a little faster.
-    let speed = world.random.between(fx!(4), fx!(6)) + Fx::ratio(wave, 3);
-    chaser::appear(world, world.place[gate].position + scatter, speed);
+    let position = world.objects.place(&world.place, gate).position + scatter;
+    let chaser = world.add_scene("parts/chaser", position);
+    world.chaser[chaser].speed = world.random.between(fx!(4), fx!(6)) + haste;
 }
 
 /// Whether every chaser of the last wave is gone.

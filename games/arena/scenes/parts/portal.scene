@@ -1,0 +1,16 @@
+lindworm-scene 1
+
+object 00000001 Portal
+  place
+  shape
+    border 0.2
+    border_color 4a4275
+    color 26213d
+    form Round
+    order -1
+    size 1.8 2.4
+  collider
+    form Round
+    size 1.2 1.2
+    solid false
+  portal

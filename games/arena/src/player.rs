@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::{World, bullet, effects};
+use crate::{World, bullet, ending, game, shake, spark};
 
 /// Walks with W, A, S and D, looks at the mouse, and shoots with the left mouse
 /// button or the space bar.
@@ -18,9 +18,6 @@ pub struct Player {
     #[default(0.15)]
     #[range(0.05..=1)]
     pub reload: Fx,
-    /// How many hits it can take.
-    #[default(5)]
-    pub health: i32,
     /// Seconds after a hit during which nothing can hurt it.
     #[default(1)]
     #[range(0..=5)]
@@ -39,8 +36,8 @@ pub fn walk(world: &mut World) {
     for (id, player) in world.player.iter() {
         let velocity = &mut world.body[id].velocity;
         *velocity += (direction * player.speed - *velocity) * (player.grip * STEP);
-        let place = &mut world.place[id];
-        place.angle = (mouse - place.position).angle();
+        let position = world.objects.place(&world.place, id).position;
+        world.place[id].angle = (mouse - position).angle();
     }
 }
 
@@ -52,7 +49,7 @@ pub fn shoot(world: &mut World) {
             player.loading -= STEP;
         } else if is_shooting {
             player.loading = player.reload;
-            let place = &world.place[id];
+            let place = world.objects.place(&world.place, id);
             bullet::fire(world, place.point(vec2!(0.8, 0)), place.angle);
         }
     }
@@ -67,16 +64,19 @@ pub fn get_hurt(world: &mut World) {
         if player.safe > Fx::ZERO {
             player.safe -= STEP;
         } else if let Some(touch) = hit {
-            player.health -= 1;
             player.safe = player.safe_time;
-            let is_dead = player.health <= 0;
-            world.log.write(format!("The player is hit, health {}", player.health));
+            for (_, game) in world.game.iter_mut() {
+                game.health -= 1;
+            }
+            let health = game::health(world);
+            world.log.write(format!("The player is hit, health {health}"));
             world.body[id].velocity += touch.away * KNOCKBACK;
-            let position = world.place[id].position;
-            effects::burst(world, position, Color::hex(0x5AD1FF), 24, fx!(18));
-            effects::start_shaking(world);
-            if is_dead {
+            let position = world.objects.place(&world.place, id).position;
+            spark::burst(world, position, Color::hex(0x5AD1FF), 24, fx!(18));
+            shake::start(world);
+            if health <= 0 {
                 world.objects.remove(id);
+                ending::lose(world);
             }
         }
         flicker(world, id);

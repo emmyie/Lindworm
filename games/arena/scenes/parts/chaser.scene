@@ -1,0 +1,20 @@
+lindworm-scene 1
+
+object 00000001 Chaser
+  place
+  shape
+    border 0.24
+    border_color ff5d5d
+    color 1b2030
+    form Round
+    order 2
+    size 0.9 0.9
+  collider
+    form Round
+    friction 0
+    size 0.9 0.9
+  body
+    gravity 0
+    upright true
+    weight 0.5
+  chaser

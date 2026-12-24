@@ -1,0 +1,34 @@
+lindworm-scene 1
+
+object 00000001 Player
+  place
+  shape
+    color 5ad1ff
+    form Round
+    order 3
+  collider
+    form Round
+    friction 0
+  body
+    gravity 0
+    upright true
+  player
+
+object 00000002 Barrel
+  in 00000001
+  place
+    position 0.6 0
+  shape
+    color e8ecf5
+    corner 0.15
+    order 2
+    size 0.6 0.3
+
+object 00000003 Core
+  in 00000001
+  place
+  shape
+    color 2b86b8
+    form Round
+    order 4
+    size 0.55 0.55
