@@ -1,12 +1,15 @@
 //! Runs a game in its own process, the way the editor does. The game is this
 //! same program, started a second time.
 
+use std::io::Write;
 use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use lindworm::prelude::*;
-use lindworm_link::{FieldKind, FromGame, GameProcess, Moment, Received, ToGame};
+use lindworm_link::{FieldKind, FromGame, GameProcess, Moment, Received, ToGame, ValueName};
 
 /// Walks where the arrow keys point.
 #[derive(Component)]
@@ -27,6 +30,7 @@ fn walk(world: &mut World) {
         }
         if walker.steps == 5 {
             println!("five steps");
+            eprintln!("five more");
             world.log.write("five");
         }
     }
@@ -34,6 +38,35 @@ fn walk(world: &mut World) {
         world.place[EntityId::from_bits(77)].angle = Angle::degrees(1);
     }
     while world.keys.held(Button::Z) {}
+    if world.keys.pressed(Button::A) {
+        eprintln!("here");
+    }
+    if world.keys.pressed(Button::S) {
+        panic_only_when_repeated();
+    }
+    if world.keys.pressed(Button::W) {
+        end_with_last_words();
+    }
+}
+
+/// Set in a second program, which only writes what the game says last.
+const LAST_WORDS: &str = "LINDWORM_TEST_LAST_WORDS";
+
+/// Ends the game, while something is still on the way on the error stream. A second
+/// program holds that stream open, so that the words come late on every computer.
+fn end_with_last_words() {
+    let program = std::env::current_exe().expect("this program has a path");
+    let mut words = Command::new(program);
+    words.env(LAST_WORDS, "1").stdin(Stdio::null()).stdout(Stdio::null());
+    words.spawn().expect("the program starts");
+    std::process::exit(3);
+}
+
+/// Rules must not do this. It stands for one that goes wrong only when a tick is
+/// repeated, outside of where crashes are caught.
+fn panic_only_when_repeated() {
+    static SEEN: AtomicBool = AtomicBool::new(false);
+    assert!(!SEEN.swap(true, Ordering::Relaxed), "only the second time");
 }
 
 /// Walks to the right for three ticks, and fails where the walker began too far
@@ -62,6 +95,11 @@ object 0000002a Hero
 ";
 
 fn main() {
+    if std::env::var_os(LAST_WORDS).is_some() {
+        sleep(Duration::from_millis(300));
+        eprintln!("last words");
+        return;
+    }
     if std::env::var_os("LINDWORM_EDITOR").is_some() {
         lindworm::serve::<World>().expect("the editor is there");
         return;
@@ -72,7 +110,30 @@ fn main() {
     game.lets_bots_play();
     game.reports_crashes_with_their_place();
     game.can_be_ended_while_it_hangs();
+    Game::start().tells_everything_before_its_end();
+    Game::start().says_why_it_ends_outside_of_a_tick();
+    a_message_that_cannot_be_read_ends_it();
     println!("the link works");
+}
+
+/// Such as from an editor that was built with another version of the engine.
+fn a_message_that_cannot_be_read_ends_it() {
+    let program = std::env::current_exe().expect("this program has a path");
+    let mut game = Command::new(program);
+    game.env("LINDWORM_EDITOR", "1").stdin(Stdio::piped());
+    let mut game = game.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().expect("it starts");
+    let mut input = game.stdin.take().expect("a pipe");
+    // The mark of a message, its length, and a content that means nothing.
+    input.write_all(&[0xFF, b'L', b'W', 0xFE, 1, 0, 0, 0, 0xFF]).expect("the game reads");
+    // The input stays open, so only the message can end the game.
+    let start = Instant::now();
+    while game.try_wait().expect("the game can be asked").is_none() {
+        assert!(start.elapsed() < Duration::from_secs(10), "the game goes on");
+        sleep(Duration::from_millis(10));
+    }
+    let output = game.wait_with_output().expect("the game has ended");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("cannot read a message of the editor"), "{said}");
 }
 
 struct Game {
@@ -149,6 +210,9 @@ impl Game {
             (fifth.tick, fifth.end, fifth.log.as_slice()),
             (5, 30, ["five".to_owned()].as_slice())
         );
+        let watched = fifth.watched.as_ref().expect("the hero was there");
+        let (_, walker) = watched.parts.iter().find(|(name, _)| name == "walker").unwrap();
+        assert_eq!((walker[1].now.as_str(), walker[1].before.as_deref()), ("5", Some("4")));
 
         let fields = vec![("place".to_owned(), "position".to_owned())];
         self.process.send(ToGame::Trace { object: hero.id, fields });
@@ -159,6 +223,28 @@ impl Game {
         let axes: Vec<&str> = traces.fields.iter().map(|trace| trace.axis.as_str()).collect();
         assert_eq!(axes, ["x", "y"], "a vector has two graphs");
 
+        self.process.send(ToGame::Values { tick: 20 });
+        let FromGame::Values(all) = self.next() else { panic!("no values") };
+        assert_eq!(all.len(), 1);
+        let speed = ValueName {
+            object: hero.id,
+            component: "walker".to_owned(),
+            field: "speed".to_owned(),
+        };
+        self.process.send(ToGame::History { values: vec![speed], first: 3, last: 7 });
+        let FromGame::History(rows) = self.next() else { panic!("no history") };
+        assert_eq!(rows, vec![vec![Some("6".to_owned())]; 5]);
+        self.process.send(ToGame::Cut { tick: 10 });
+        assert_eq!(self.moment().end, 10);
+        // A tick that prints something, to know that all from before has arrived.
+        let here = Pad::new([Button::A].into_iter(), [0, 0]).to_bits();
+        self.process.send(ToGame::Step { input: here });
+        self.moment();
+        self.wait_for_text("here\n");
+        for line in ["five steps\n", "five more\n"] {
+            assert_eq!(self.printed.matches(line).count(), 1, "looking back prints nothing");
+        }
+
         // The same inputs with another scene end somewhere else.
         let faster = scene.replace("speed 6", "speed 8");
         self.process.send(ToGame::Run {
@@ -167,16 +253,24 @@ impl Game {
             inputs: vec![right; 30],
             show: 30,
         });
-        let printed = self.printed.matches("five steps\n").count();
-        assert_eq!(printed, 1, "looking at the past prints nothing");
         assert!(matches!(self.next(), FromGame::Started { .. }));
         let FromGame::Repeated { log } = self.next() else { panic!("not repeated") };
         assert_eq!(log, [(5, "five".to_owned())]);
         assert_eq!(self.repeated, 30);
         let x = self.moment().scenery.items[0].center[0];
         assert!((x - 5.0).abs() < 0.01, "{x}");
-        self.process.send(ToGame::Cut { tick: 10 });
-        assert_eq!(self.moment().end, 10);
+    }
+
+    fn wait_for_text(&mut self, text: &str) {
+        let start = Instant::now();
+        while !self.printed.contains(text) {
+            assert!(start.elapsed() < Duration::from_secs(10), "no `{text}`: {}", self.printed);
+            match self.process.wait(Duration::from_millis(100)) {
+                Some(Received::Output(more)) => self.printed.push_str(&more),
+                Some(other) => panic!("unexpected: {other:?}"),
+                None => {}
+            }
+        }
     }
 
     fn sends_scenes_and_levels(&mut self) {
@@ -226,15 +320,14 @@ impl Game {
         let problem = problem.expect("a mistake in the bot");
         assert!(problem.starts_with("too high (") && problem.contains("link.rs:"), "{problem}");
         assert_eq!(inputs, []);
-        // The tests that follow go on from ten ticks.
+    }
+
+    fn reports_crashes_with_their_place(&mut self) {
         let inputs = vec![0; 10];
         self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 10 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
         assert_eq!(self.moment().end, 10);
-    }
-
-    fn reports_crashes_with_their_place(&mut self) {
         let crash = Pad::new([Button::X].into_iter(), [0, 0]).to_bits();
         self.process.send(ToGame::Step { input: crash });
         let moment = self.moment();
@@ -251,19 +344,61 @@ impl Game {
     fn can_be_ended_while_it_hangs(mut self) {
         let endless = Pad::new([Button::Z].into_iter(), [0, 0]).to_bits();
         let (scene, inputs) = (SCENE.to_owned(), vec![0, 0, endless, 0]);
+        self.repeated = 0;
         self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
-        sleep(Duration::from_millis(200));
-        let mut repeated = 0;
-        while let Some(received) = self.process.receive() {
-            let Received::Message(FromGame::Repeating { tick }) = received else {
-                panic!("unexpected: {received:?}");
-            };
-            repeated = tick;
+        let start = Instant::now();
+        while self.repeated < 2 {
+            assert!(start.elapsed() < Duration::from_secs(10), "no second tick");
+            match self.process.wait(Duration::from_millis(100)) {
+                Some(Received::Message(FromGame::Repeating { tick })) => self.repeated = tick,
+                Some(other) => panic!("unexpected: {other:?}"),
+                None => {}
+            }
         }
-        assert_eq!(repeated, 2, "it hangs in the third tick");
+        // The game hangs in the third tick, so nothing follows.
+        let after = self.process.wait(Duration::from_millis(200));
+        assert!(after.is_none(), "{after:?}");
         let start = Instant::now();
         drop(self.process);
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    fn tells_everything_before_its_end(mut self) {
+        let end = Pad::new([Button::W].into_iter(), [0, 0]).to_bits();
+        let scene = SCENE.to_owned();
+        self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![end], show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        self.wait_for_the_end();
+        assert_eq!(self.printed, "last words\n");
+    }
+
+    fn says_why_it_ends_outside_of_a_tick(mut self) {
+        let once = Pad::new([Button::S].into_iter(), [0, 0]).to_bits();
+        let scene = SCENE.to_owned();
+        self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![once, 0], show: 2 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        self.moment();
+        // Looking at the first tick repeats it.
+        self.process.send(ToGame::Show { tick: 1 });
+        self.wait_for_the_end();
+        let why = "only the second time (";
+        assert!(self.printed.starts_with(why), "{}", self.printed);
+        assert!(self.printed.contains("link.rs:"), "{}", self.printed);
+    }
+
+    /// Takes what is printed until the game is gone.
+    fn wait_for_the_end(&mut self) {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            match self.process.wait(Duration::from_millis(100)) {
+                Some(Received::Output(text)) => self.printed.push_str(&text),
+                Some(Received::Ended) => return,
+                Some(other) => panic!("unexpected: {other:?}"),
+                None => {}
+            }
+        }
+        panic!("the game did not end");
     }
 }

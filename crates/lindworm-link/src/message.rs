@@ -95,8 +95,8 @@ pub enum FromGame {
         problem: Option<String>,
     },
     /// Whether ticks that were already done are now done again to look at them.
-    /// What they print was printed before. [`GameProcess`](crate::GameProcess)
-    /// takes care of this message.
+    /// What they print was printed before. It comes on standard output and on
+    /// standard error, and [`GameProcess`](crate::GameProcess) takes care of it.
     Past(bool),
     Moment(Box<Moment>),
     Traces(Traces),
@@ -133,7 +133,7 @@ pub struct ObjectInfo {
     pub parent: Option<u64>,
 }
 
-/// The values of the watched object.
+/// The values of one object after a tick.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Watched {
     pub object: u64,
@@ -153,6 +153,7 @@ pub struct Value {
 pub struct CrashInfo {
     /// The tick that could not be finished.
     pub tick: u32,
+    /// Empty if the editor made this itself, for a game that hung or was lost.
     pub system: String,
     pub message: String,
     /// The file and the line in the code.

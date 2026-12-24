@@ -8,6 +8,9 @@ use std::time::Duration;
 use crate::framing::{self, Piece, Splitter};
 use crate::{FromGame, ToGame};
 
+/// The version of the engine that this program was built with.
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Tells the game that the editor started it.
 pub(crate) const MARK_OF_THE_EDITOR: &str = "LINDWORM_EDITOR";
 
@@ -72,9 +75,12 @@ impl GameProcess {
         });
         let (sender, received) = mpsc::channel();
         let error_sender = sender.clone();
-        thread::spawn(move || read(errors, &error_sender));
+        let errors = thread::spawn(move || read(errors, &error_sender));
         thread::spawn(move || {
             read(output, &sender);
+            // A game often says why it ends on the error stream, which must be in first.
+            // The thread does not panic.
+            let _ = errors.join();
             // The editor may be gone already.
             let _ = sender.send(Received::Ended);
         });
@@ -117,6 +123,11 @@ fn read(mut from: impl Read, to: &Sender<Received>) {
                     continue;
                 }
                 Piece::Text(_) if is_past => continue,
+                // Messages of another version can be read as something else than what
+                // was meant, so the first one says which version it is.
+                Piece::Message(FromGame::Ready { engine, .. }) if engine != VERSION => {
+                    Received::OtherVersion
+                }
                 Piece::Message(message) => Received::Message(message),
                 Piece::Text(text) => Received::Output(text),
                 Piece::Unreadable => Received::OtherVersion,
@@ -125,5 +136,25 @@ fn read(mut from: impl Read, to: &Sender<Received>) {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_game_of_another_version_is_noticed() {
+        let ready = |engine: &str| {
+            let engine = engine.to_owned();
+            let ready = FromGame::Ready { engine, components: Vec::new(), bots: Vec::new() };
+            let mut bytes = Vec::new();
+            framing::write(&mut bytes, &ready).expect("memory takes all");
+            let (sender, received) = mpsc::channel();
+            read(bytes.as_slice(), &sender);
+            received.try_recv().expect("something came")
+        };
+        assert!(matches!(ready(VERSION), Received::Message(FromGame::Ready { .. })));
+        assert!(matches!(ready("0.0.1"), Received::OtherVersion));
     }
 }

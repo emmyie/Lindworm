@@ -78,6 +78,8 @@ pub fn picture(picture: &Picture) -> Scenery {
     }
 }
 
+// These three also are in `lindworm-draw`. A game that the editor builds does without
+// that crate and what it needs.
 pub(crate) fn number(value: Fx) -> f32 {
     value.raw() as f32 / 65_536.0
 }

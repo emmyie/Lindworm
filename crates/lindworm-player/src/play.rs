@@ -98,7 +98,7 @@ impl<W: Project> Program for Player<W> {
             self.clock -= tick;
             self.before.clone_from(&self.now);
             let pad = Pad::new(held_buttons(controls), self.mouse);
-            if let Err(crash) = step_or_crash(&mut self.now, &[pad]) {
+            if let Err(crash) = step(&mut self.now, pad) {
                 eprintln!("{crash}");
                 // The last good state stays on the screen.
                 self.now.clone_from(&self.before);
@@ -122,6 +122,12 @@ impl<W: Project> Program for Player<W> {
     fn pictures(&mut self) -> Option<&mut Atlas> {
         Some(self.pictures.atlas())
     }
+}
+
+/// Does one tick of the rules. A crash names that tick as the editor does, which
+/// counts the first one as 1.
+fn step<W: Project>(sim: &mut Sim<W>, pad: Pad) -> Result<(), Crash> {
+    step_or_crash(sim, &[pad]).map_err(|crash| Crash { tick: crash.tick + 1, ..crash })
 }
 
 fn scenery<W: Project>(sim: &Sim<W>) -> Scenery {
@@ -157,4 +163,28 @@ fn wrap(text: &str, letters: usize) -> Vec<String> {
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fails in its third tick.
+    fn fail(world: &mut World) {
+        assert!(world.tick < 3, "no further");
+    }
+
+    lindworm_world::project! {
+        components {}
+        systems { fail }
+    }
+
+    #[test]
+    fn a_crash_names_the_tick_that_could_not_be_done() {
+        let mut sim = Sim::<World>::new(0, &Scene::default());
+        assert!(step(&mut sim, Pad::default()).is_ok());
+        assert!(step(&mut sim, Pad::default()).is_ok());
+        let crash = step(&mut sim, Pad::default()).expect_err("the rule fails");
+        assert_eq!((crash.tick, crash.system), (3, "fail"));
+    }
 }
