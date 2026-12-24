@@ -22,7 +22,7 @@ An example comes with it: open the folder `arena`. It is a small shooter. Move w
 
 ## What it can do
 
-- **Build games from parts.** Objects, shapes, pictures with animations, text in any font, sound and music, physics with hinges and friction, and components of your own.
+- **Build games from parts.** Objects, shapes, pictures with animations, levels painted with tiles, text in any font, sound and music, physics with hinges and friction, and components of your own.
 - **Any key, any controller.** Say what the player can do, and choose the keys for it in the editor. Players can choose their own.
 - **Go back in time.** Freeze a game, drag the timeline, and see how each value changed. Watch the run again in slow motion.
 - **Change a running game.** Save a rule, and the editor repeats your run with it in moments.

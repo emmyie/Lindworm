@@ -282,6 +282,8 @@ pub fn talk(world: &mut World) {
 
 `letters_shown()` tells how many letters are there, for example to play a sound with each of them. Letters go on to appear while the game is paused, so that a conversation can stop everything else.
 
+In the [arena](../../games/arena), a little robot talks like this. `guide.rs` and the scene `parts/speech` show how its mouth and its voice go with the letters.
+
 A font has a name like a picture: `text.font = "title.ttf".into()`, or `"pixel"` and `"smooth"` for those of the engine.
 
 ### Wait for a while
@@ -520,7 +522,7 @@ pub fn earn(world: &mut World) {
 
 Whole numbers, `Fx`, `bool` and `String` can be saved. Ask for a value as what it was saved as: a number that is too large for an `i32` is `None` if you ask for one, so use `i64` for numbers above two billion.
 
-This also stays when the level changes, and after `world.restart()`. You do not have to write a file: an exported game does it within a second, and when it is closed.
+This also stays when the level changes, and after `world.restart()`. You do not have to write a file: an exported game does it within a second, and when it is closed. `best.rs` in the [arena](../../games/arena) keeps the best time and the most kills like this.
 
 In the editor, every run starts with nothing saved. To try out a shop, switch on **Game > Keep progress between runs**. Each run then starts with what the last one that you played had saved, together with its [settings](#let-the-player-choose-settings) and [volumes](sound.md#let-the-player-set-the-volume), but not with its keys. **Forget the kept progress** starts over. Runs that you [played before](playing.md#runs-you-played-before) always repeat with what they started with.
 
