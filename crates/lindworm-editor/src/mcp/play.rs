@@ -146,10 +146,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     // Before a long game is played for nothing.
     keep.as_ref().map(|name| runs.name_to_keep(name)).transpose()?;
     let (mut scene, mut warnings) = read_scene(folder)?;
-    let mut earlier = match run {
-        Some(name) => Some((runs.load(&name)?.with_actions(&scene.actions), name)),
-        None => None,
-    };
+    let earlier = run.map(|name| runs.load(&name).map(|run| (run, name))).transpose()?;
     if let (Some((run, name)), Some(until)) = (&earlier, until)
         && until > run.ticks()
     {
@@ -170,10 +167,12 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     if !edits.is_empty() {
         let tried = count(edits.len(), "change");
         scene = try_out(folder, &mut game, edits)?;
-        earlier = earlier.map(|(run, name)| (run.with_actions(&scene.actions), name));
         let _ =
             writeln!(warnings, "Played with {tried} that the files of the project do not have.");
     }
+    // Only now, because `changes` can add actions: presses of those would be lost if
+    // the run had been translated to the actions of the project first.
+    let earlier = earlier.map(|(run, name)| (run.with_actions(&scene.actions), name));
     let mut inputs = earlier.as_ref().map(|(run, _)| run.inputs()).unwrap_or_default();
     inputs.truncate(repeated);
     let bots = game.bots.clone();

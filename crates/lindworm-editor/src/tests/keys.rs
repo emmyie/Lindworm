@@ -130,5 +130,24 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
                     direction aim\n  RightStick\n";
     assert_eq!(written, expected);
     assert!(ask("project", json!({})).unwrap().contains("walk (button): D, PadA"));
+    repeat_with_an_added_action(&ask);
     bench.close();
+}
+
+/// Presses of an action that only `changes` add are still there when the run is
+/// looked at again.
+fn repeat_with_an_added_action(ask: &dyn Fn(&str, Value) -> Result<String, String>) {
+    ask("edit_scene", json!({ "changes": [{ "op": "remove_action", "action": "walk" }] })).unwrap();
+    let changes = json!([{ "op": "action", "action": "walk", "keys": ["D"] }]);
+    let inputs = json!([{ "ticks": 10, "held": ["walk"] }]);
+    ask("play", json!({ "inputs": inputs, "changes": changes })).unwrap();
+    // Ten steps to the right.
+    let shown = ask("look", json!({ "run": "ai-2", "objects": ["Hint"] })).unwrap();
+    assert!(shown.contains("position: 1.0"), "{shown}");
+    let values = json!([{ "object": "Hint", "component": "place", "field": "position" }]);
+    let table = ask("history", json!({ "run": "ai-2", "values": values })).unwrap();
+    assert!(table.lines().last().is_some_and(|row| row.starts_with("10 | 1.0")), "{table}");
+    let again = json!({ "run": "ai-2", "changes": changes, "values": values });
+    let played = ask("play", again).unwrap();
+    assert!(played.contains("At the end: Hint.place.position: 1.0"), "{played}");
 }

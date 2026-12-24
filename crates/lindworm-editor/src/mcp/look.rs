@@ -375,7 +375,11 @@ impl Opened {
         let name = name.or_else(|| runs.list().first().map(|run| run.name.clone()));
         let name = name.ok_or("There are no saved runs yet. `play` makes one.")?;
         let (all, _) = read_scene(folder)?;
-        let run = runs.load(&name)?.with_actions(&all.actions);
+        let mut run = runs.load(&name)?;
+        // Actions that its `changes` added are only known to the run itself.
+        if run.changes.is_empty() {
+            run = run.with_actions(&all.actions);
+        }
         let mut game = Game::build(folder)?;
         let inputs = run.inputs_to_show();
         let mut hint = String::new();
