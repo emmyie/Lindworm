@@ -147,7 +147,7 @@ fn follow_selection(workspace: &mut Workspace) {
 /// The arrow keys select another object, and open and close the ones that
 /// contain others.
 fn walk(workspace: &mut Workspace, ui: &Ui, rows: &[Row], is_running: bool) {
-    let is_blocked = ui.is_typing() || ui.has_menu() || workspace.view.has_dialog();
+    let is_blocked = ui.is_typing() || ui.has_menu() || !workspace.view.dialogs.are_closed();
     if workspace.focus != Focus::Tree || is_blocked {
         return;
     }

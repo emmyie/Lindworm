@@ -27,15 +27,14 @@ use lindworm_app::Controls;
 use lindworm_ui::{Entry, Icon, Id, Rect, Ui};
 
 use crate::actions::{self, Action, ActionInfo, Request};
-use crate::filing::Deletion;
 use crate::run::Phase;
-use crate::safety::Rescue;
-use crate::workspace::{Conflict, Focus, Screen, Workspace};
+use crate::workspace::{Focus, Screen, Workspace};
 
-pub use dialogs::{NewFile, NewKind};
+pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use find::FindBox;
 pub use game::pad;
 pub use scene::object_below;
+pub use search::Search;
 pub use start::{StartRequest, StartScreen};
 
 const TOP_BAR: f32 = 42.0;
@@ -70,23 +69,10 @@ pub struct ViewState {
     output_filter: String,
     /// The text of the problem that is shown in full.
     full_problem: Option<String>,
-    pub search: Option<String>,
-    marked: usize,
-    pub new_file: Option<NewFile>,
-    pub deleting: Option<Deletion>,
-    /// A file with unsaved changes that the user wants to close.
-    pub closing: Option<String>,
+    pub dialogs: Dialogs,
     find: find::FindState,
     /// Where the menu of the code opens.
     code_menu: Rect,
-    pub conflict: Option<Conflict>,
-    /// What the user wants although there is unsaved work.
-    pub leaving: Option<Request>,
-    /// What the last session did not save.
-    pub rescue: Option<Rescue>,
-    pub shows_shortcuts: bool,
-    pub shows_export: bool,
-    shortcuts_drawn: bool,
     /// Where the player's mouse is, in the units of a pad.
     game_mouse: [i16; 2],
     closed_sections: HashSet<String>,
@@ -115,19 +101,9 @@ impl Default for ViewState {
             output_lines: 0,
             output_filter: String::new(),
             full_problem: None,
-            search: None,
-            marked: 0,
-            new_file: None,
-            deleting: None,
-            closing: None,
+            dialogs: Dialogs::default(),
             find: find::FindState::default(),
             code_menu: Rect::default(),
-            conflict: None,
-            leaving: None,
-            rescue: None,
-            shows_shortcuts: false,
-            shows_export: false,
-            shortcuts_drawn: false,
             game_mouse: [0, 0],
             closed_sections: HashSet::new(),
         }
@@ -168,18 +144,6 @@ impl ViewState {
     fn show_problems(&mut self) {
         self.bottom_tab = bottom::BottomTab::Problems;
         self.bottom = self.bottom.max(140.0);
-    }
-
-    fn has_dialog(&self) -> bool {
-        self.search.is_some()
-            || self.new_file.is_some()
-            || self.deleting.is_some()
-            || self.closing.is_some()
-            || self.conflict.is_some()
-            || self.leaving.is_some()
-            || self.rescue.is_some()
-            || self.shows_shortcuts
-            || self.shows_export
     }
 }
 
@@ -235,7 +199,7 @@ pub fn show(
         workspace.view.gesture = workspace.new_gesture();
     }
     let mut request = None;
-    if !workspace.view.has_dialog()
+    if workspace.view.dialogs.are_closed()
         && let Some(action) = actions::pressed(workspace, ui, controls)
     {
         // What is still being typed belongs to what comes before the action.
@@ -251,9 +215,6 @@ pub fn show(
     show_columns(workspace, ui, window);
 
     toast::show(workspace, ui);
-    shortcuts::show(workspace, ui);
-    export::show(workspace, ui);
-    request = search::show(workspace, ui).or(request);
     dialogs::show(workspace, ui).or(request)
 }
 

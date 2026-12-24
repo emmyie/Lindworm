@@ -25,20 +25,30 @@ enum Goal {
     SelectWith(String),
 }
 
-/// The box that finds actions, objects and files by name.
-pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
-    let mut text = workspace.view.search.take()?;
+/// What was typed so far, and the place in the list.
+#[derive(Default)]
+pub struct Search {
+    text: String,
+    marked: usize,
+}
+
+/// The box that finds actions, objects and files by name. Returns the search as
+/// long as it goes on, and what the window has to do.
+pub fn show(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    search: Search,
+) -> (Option<Search>, Option<Request>) {
+    let Search { mut text, mut marked } = search;
     let id = Id::new("search everything");
     let field = id.with("field");
     if !ui.is_open(id) {
         ui.open(id);
         ui.type_in(field, "");
-        workspace.view.marked = 0;
     }
     let [width, _] = ui.window_size();
     // The menu opens below this line.
     let anchor = Rect::new((width - 560.0) / 2.0, 52.0, 560.0, 0.0);
-    let mut marked = workspace.view.marked;
     let goal = ui.menu_area(id, anchor, [560.0, 372.0], |ui, area| {
         let mut area = area.inset(8.0, 8.0);
         let hint = "Search actions, objects, components and files";
@@ -73,35 +83,35 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
         }
         chosen
     });
-    workspace.view.marked = marked;
-    match goal? {
-        None => workspace.view.search = Some(text),
-        Some(goal) => {
-            ui.close();
-            ui.finish_typing();
-            match goal {
-                Goal::Do(action) => return actions::perform(workspace, ui, action),
-                Goal::Open(file) => workspace.show_code(&file, None),
-                Goal::Add(component) => {
-                    workspace.add_component(&component);
-                    workspace.view.mark_component(&component);
-                    let name = title(&component);
-                    workspace
-                        .say_with_undo(format!("{name} added to {}", workspace.selection_name()));
-                }
-                Goal::SelectWith(component) => {
-                    let objects = &workspace.document.scene().objects;
-                    let has = objects.iter().filter(|object| object.part(&component).is_some());
-                    workspace.selection = has.map(|object| object.id).collect();
-                    workspace.watch_selection();
-                }
-                Goal::Select(object) => {
-                    workspace.select(Some(object));
-                    workspace.view.zoom_to = Some(vec![object]);
-                    if workspace.screen == Screen::Code {
-                        workspace.screen = Screen::Scene;
-                    }
-                }
+    // It was closed by a click elsewhere, or with Escape.
+    let Some(goal) = goal else { return (None, None) };
+    let Some(goal) = goal else { return (Some(Search { text, marked }), None) };
+    ui.close();
+    ui.finish_typing();
+    (None, reach(workspace, ui, goal))
+}
+
+fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> {
+    match goal {
+        Goal::Do(action) => return actions::perform(workspace, ui, action),
+        Goal::Open(file) => workspace.show_code(&file, None),
+        Goal::Add(component) => {
+            workspace.add_component(&component);
+            workspace.view.mark_component(&component);
+            let name = title(&component);
+            workspace.say_with_undo(format!("{name} added to {}", workspace.selection_name()));
+        }
+        Goal::SelectWith(component) => {
+            let objects = &workspace.document.scene().objects;
+            let has = objects.iter().filter(|object| object.part(&component).is_some());
+            workspace.selection = has.map(|object| object.id).collect();
+            workspace.watch_selection();
+        }
+        Goal::Select(object) => {
+            workspace.select(Some(object));
+            workspace.view.zoom_to = Some(vec![object]);
+            if workspace.screen == Screen::Code {
+                workspace.screen = Screen::Scene;
             }
         }
     }

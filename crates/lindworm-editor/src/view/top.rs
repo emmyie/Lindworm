@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use lindworm_ui::{Button, Entry, Icon, Id, Rect, Style, Ui};
 
+use super::Dialog;
 use super::{Around, Themes, entry_for};
 use crate::actions::{self, ACTIONS, Action, ActionInfo, Menu, Request};
 use crate::findings::Goal;
@@ -232,7 +233,7 @@ fn show_build(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     ui.tip(button, if is_export { "Show the export" } else { "Show the problems" });
     let is_clicked = ui.button(button, Button::Plain, None, "");
     if is_clicked && is_export {
-        workspace.view.shows_export = true;
+        workspace.view.dialogs.open(Dialog::Export);
     } else if is_clicked {
         workspace.view.show_problems();
         let first = findings.iter().find(|finding| finding.is_error);

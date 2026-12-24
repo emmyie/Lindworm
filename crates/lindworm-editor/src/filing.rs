@@ -494,6 +494,7 @@ mod tests {
     use super::*;
     use crate::actions::Request;
     use crate::project::{Builder, Folder};
+    use crate::view::Dialog;
     use crate::workspace::{Conflict, Keep};
 
     /// A project in a folder of its own, which is deleted at the end.
@@ -686,7 +687,9 @@ mod tests {
 
             assert!(!workspace.save());
             assert!(workspace.is_scene_saved(), "one file does not hold up the others");
-            let conflict = workspace.view.conflict.take().unwrap();
+            let Some(Dialog::Conflict(conflict)) = workspace.view.dialogs.take() else {
+                panic!("nobody was asked");
+            };
             assert_eq!(conflict, Conflict::Code("sway.rs".to_owned()));
             assert_eq!(fs::read_to_string(&path).unwrap(), "// theirs\n");
 

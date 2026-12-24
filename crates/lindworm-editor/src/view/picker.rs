@@ -1,7 +1,7 @@
 use lindworm_ui::{Icon, Id, Key, Rect, Style, Ui};
 
 use super::component_icon;
-use super::dialogs::{NewFile, NewKind};
+use super::dialogs::{Dialog, NewFile, NewKind};
 use crate::names::{ComponentNames, title};
 use crate::workspace::Workspace;
 
@@ -153,7 +153,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
             // The dialog helps if there is no name, or one that cannot be used.
             if typed.is_empty() || workspace.new_component(&typed, "src").is_err() {
                 let new = NewFile::new(NewKind::Component, "src".to_owned()).named(&typed);
-                workspace.view.new_file = Some(new);
+                workspace.view.dialogs.open(Dialog::NewFile(new));
             }
         }
     }

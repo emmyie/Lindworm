@@ -11,7 +11,7 @@ use crate::workspace::{Focus, Workspace};
 
 /// What the player holds down, for the next ticks.
 pub fn pad(workspace: &Workspace, controls: &Controls) -> u64 {
-    if workspace.focus != Focus::Game || workspace.view.has_dialog() {
+    if workspace.focus != Focus::Game || !workspace.view.dialogs.are_closed() {
         return Pad::default().to_bits();
     }
     Pad::new(held_buttons(controls), workspace.view.game_mouse).to_bits()

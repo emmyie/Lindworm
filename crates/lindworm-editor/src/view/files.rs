@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Style, Tab, Ui};
 
-use super::dialogs::{NewFile, NewKind};
+use super::dialogs::{Dialog, NewFile, NewKind};
 use super::{HEADER, focus_on_click};
 use crate::actions::{self, Action, ActionInfo};
 use crate::filing::is_needed;
@@ -46,7 +46,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let entries = kinds.map(|kind| entry(kind.icon(), kind.title()));
     if let Some(chosen) = ui.menu(menu, button, &entries) {
         let folder = folder_for_new(workspace);
-        workspace.view.new_file = Some(NewFile::new(kinds[chosen], folder));
+        workspace.view.dialogs.open(Dialog::NewFile(NewFile::new(kinds[chosen], folder)));
     }
     focus_on_click(workspace, ui, area, Focus::Files);
     if ui.clicks(area) {
@@ -119,7 +119,7 @@ fn shown_files(workspace: &Workspace) -> Vec<FileEntry> {
 
 /// The arrow keys mark another file, and open and close folders.
 fn walk(workspace: &mut Workspace, ui: &mut Ui, rows: &[FileEntry], area: Rect) {
-    let is_blocked = ui.is_typing() || ui.has_menu() || workspace.view.has_dialog();
+    let is_blocked = ui.is_typing() || ui.has_menu() || !workspace.view.dialogs.are_closed();
     if workspace.focus != Focus::Files || is_blocked {
         return;
     }
@@ -368,7 +368,7 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
                 (None, NewKind::Folder) => String::new(),
                 _ => folder_for_new(workspace),
             };
-            workspace.view.new_file = Some(NewFile::new(kind, folder));
+            workspace.view.dialogs.open(Dialog::NewFile(NewFile::new(kind, folder)));
         }
         (Choice::Do(action), _) => _ = actions::perform(workspace, ui, action),
         (Choice::ShowElsewhere, _) => {

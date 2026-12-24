@@ -24,7 +24,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     show_tabs(workspace, ui, area.cut_top(HEADER));
     focus_on_click(workspace, ui, area, Focus::Code);
     let is_active =
-        workspace.focus == Focus::Code && !ui.is_typing() && !workspace.view.has_dialog();
+        workspace.focus == Focus::Code && !ui.is_typing() && workspace.view.dialogs.are_closed();
     let Some(name) = workspace.code.current().map(|file| file.name.clone()) else {
         let text = "Open a file on the left, or make a component of your own.";
         ui.text_at(area, text, Style::Body, ui.theme.faint, 0.5);

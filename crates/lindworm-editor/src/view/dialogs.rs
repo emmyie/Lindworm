@@ -1,7 +1,10 @@
+use std::mem::discriminant;
+
 use lindworm_draw::Color;
 use lindworm_ui::{Button, Icon, Id, Key, Rect, Style, Ui};
 
-use super::files;
+use super::search::{self, Search};
+use super::{export, files, shortcuts};
 use crate::actions::{Action, Request, keys};
 use crate::filing::Deletion;
 use crate::names::{ComponentNames, time_since, title};
@@ -34,6 +37,55 @@ impl NewKind {
             NewKind::Code => Icon::FileCode,
             NewKind::Folder => Icon::NewFolder,
         }
+    }
+}
+
+/// Something in the middle of the window that has to be closed before anything
+/// else reacts.
+pub enum Dialog {
+    Search(Search),
+    NewFile(NewFile),
+    Deleting(Deletion),
+    /// A file with unsaved changes that the user wants to close.
+    Closing(String),
+    Conflict(Conflict),
+    /// What the user wants although there is unsaved work.
+    Leaving(Request),
+    /// What the last session did not save.
+    Rescue(Rescue),
+    Shortcuts {
+        is_new: bool,
+    },
+    Export,
+}
+
+/// Only the last one is shown. The others wait below it.
+#[derive(Default)]
+pub struct Dialogs {
+    open: Vec<Dialog>,
+}
+
+impl Dialogs {
+    /// Replaces one of the same kind, so that nothing is asked twice.
+    pub fn open(&mut self, dialog: Dialog) {
+        self.open.retain(|open| discriminant(open) != discriminant(&dialog));
+        self.open.push(dialog);
+    }
+
+    pub fn take(&mut self) -> Option<Dialog> {
+        self.open.pop()
+    }
+
+    pub fn are_closed(&self) -> bool {
+        self.open.is_empty()
+    }
+
+    pub fn has_rescue(&self) -> bool {
+        self.open.iter().any(|dialog| matches!(dialog, Dialog::Rescue(_)))
+    }
+
+    pub fn shows_export(&self) -> bool {
+        self.open.iter().any(|dialog| matches!(dialog, Dialog::Export))
     }
 }
 
@@ -105,29 +157,44 @@ fn paragraph(ui: &mut Ui, area: &mut Rect, text: &str, color: Color) {
     }
 }
 
-/// Returns what may be done now that the user answered.
+/// Shows the last dialog that was opened. Returns what the window has to do now
+/// that the user answered.
 pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
-    if let Some(conflict) = workspace.view.conflict.take() {
-        ask_about_conflict(workspace, ui, conflict);
+    let dialog = workspace.view.dialogs.take()?;
+    let place = workspace.view.dialogs.open.len();
+    let mut request = None;
+    // What is still open afterwards.
+    let dialog = match dialog {
+        Dialog::Search(search) => {
+            let (search, wanted) = search::show(workspace, ui, search);
+            request = wanted;
+            search.map(Dialog::Search)
+        }
+        Dialog::NewFile(new) => ask_for_name(workspace, ui, new),
+        Dialog::Deleting(deletion) => ask_about_deleting(workspace, ui, deletion),
+        Dialog::Closing(file) => ask_about_closing(workspace, ui, file),
+        Dialog::Conflict(conflict) => ask_about_conflict(workspace, ui, conflict),
+        Dialog::Leaving(wanted) => match ask_about_unsaved(workspace, ui) {
+            Some(may_leave) => {
+                request = may_leave.then_some(wanted);
+                None
+            }
+            None => Some(Dialog::Leaving(wanted)),
+        },
+        Dialog::Rescue(rescue) => ask_about_rescue(workspace, ui, rescue),
+        Dialog::Shortcuts { is_new } => {
+            shortcuts::show(ui, is_new).then_some(Dialog::Shortcuts { is_new: false })
+        }
+        Dialog::Export => export::show(workspace, ui).then_some(Dialog::Export),
+    };
+    if let Some(dialog) = dialog {
+        // Something else may have opened above it meanwhile.
+        workspace.view.dialogs.open.insert(place, dialog);
     }
-    if let Some(new) = workspace.view.new_file.take() {
-        ask_for_name(workspace, ui, new);
-    }
-    if let Some(file) = workspace.view.closing.take() {
-        ask_about_closing(workspace, ui, file);
-    }
-    if let Some(deletion) = workspace.view.deleting.take() {
-        ask_about_deleting(workspace, ui, deletion);
-    }
-    if let Some(rescue) = workspace.view.rescue.take() {
-        ask_about_rescue(workspace, ui, rescue);
-        return None;
-    }
-    let leaving = workspace.view.leaving.clone()?;
-    ask_about_unsaved(workspace, ui).then_some(leaving)
+    request
 }
 
-fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) {
+fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) -> Option<Dialog> {
     let mut names = Vec::new();
     names.extend(rescue.unsaved.scene.as_ref().map(|_| "the scene".to_owned()));
     names.extend(rescue.unsaved.code.iter().map(|(name, _)| name.clone()));
@@ -148,21 +215,26 @@ fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) {
         buttons(ui, area, &["Throw it away", "Bring it back"])
     });
     match answer {
-        None => workspace.view.rescue = Some(rescue),
+        None => return Some(Dialog::Rescue(rescue)),
         Some(1) => {
             let result = workspace.bring_back(&rescue.unsaved);
             if workspace.check_done(result).is_some() {
                 workspace.say("Your work is back. Save it to keep it.");
             } else {
                 // Otherwise the next copy would replace it.
-                workspace.view.rescue = Some(rescue);
+                return Some(Dialog::Rescue(rescue));
             }
         }
         Some(_) => workspace.safety.clear(),
     }
+    None
 }
 
-fn ask_about_conflict(workspace: &mut Workspace, ui: &mut Ui, conflict: Conflict) {
+fn ask_about_conflict(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    conflict: Conflict,
+) -> Option<Dialog> {
     let (name, text, names): (_, _, &[&str]) = match &conflict {
         Conflict::Scene => (
             "The scene",
@@ -184,14 +256,15 @@ fn ask_about_conflict(workspace: &mut Workspace, ui: &mut Ui, conflict: Conflict
     });
     match answer {
         _ if ui.input.escape => {}
-        None => workspace.view.conflict = Some(conflict),
+        None => return Some(Dialog::Conflict(conflict)),
         Some(0) => {}
         Some(place) if place + 1 == names.len() => workspace.resolve(conflict, Keep::Mine),
         Some(_) => workspace.resolve(conflict, Keep::Theirs),
     }
+    None
 }
 
-fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) {
+fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Option<Dialog> {
     let field = Id::new("name of a new file");
     if !ui.is_typing() {
         ui.type_in(field, &new.name);
@@ -252,11 +325,10 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) {
     });
     if ui.input.escape || answer == Some(0) {
         ui.finish_typing();
-        return;
+        return None;
     }
     if answer.is_none() {
-        workspace.view.new_file = Some(new);
-        return;
+        return Some(Dialog::NewFile(new));
     }
     ui.finish_typing();
     let made = match kind {
@@ -268,9 +340,14 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) {
         }),
     };
     workspace.check_done(made);
+    None
 }
 
-fn ask_about_deleting(workspace: &mut Workspace, ui: &mut Ui, deletion: Deletion) {
+fn ask_about_deleting(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    deletion: Deletion,
+) -> Option<Dialog> {
     let count = |number: usize, one: &str| {
         if number == 1 { format!("1 {one}") } else { format!("{number} {one}s") }
     };
@@ -332,22 +409,20 @@ fn ask_about_deleting(workspace: &mut Workspace, ui: &mut Ui, deletion: Deletion
         clicked.or(ui.input.key(Key::Enter).then_some(1))
     });
     if ui.input.escape || answer == Some(0) {
-        return;
+        return None;
     }
     if answer.is_none() {
-        workspace.view.deleting = Some(deletion);
-        return;
+        return Some(Dialog::Deleting(deletion));
     }
     let result = workspace.delete_file(path);
     if workspace.check_done(result).is_some() {
         workspace.say_with_undo(format!("{} deleted", name(path)));
     }
+    None
 }
 
-fn ask_about_closing(workspace: &mut Workspace, ui: &mut Ui, file: String) {
-    let Some(place) = workspace.code.open.iter().position(|open| open.name == file) else {
-        return;
-    };
+fn ask_about_closing(workspace: &mut Workspace, ui: &mut Ui, file: String) -> Option<Dialog> {
+    let place = workspace.code.open.iter().position(|open| open.name == file)?;
     let heading = format!("Save {file} first?");
     let answer = dialog(ui, &heading, [WIDTH, 136.0], |ui, mut area| {
         let text = "It has changes that are only here. They would be lost.";
@@ -357,14 +432,14 @@ fn ask_about_closing(workspace: &mut Workspace, ui: &mut Ui, file: String) {
     });
     match answer {
         _ if ui.input.escape => {}
-        None => workspace.view.closing = Some(file),
+        None => return Some(Dialog::Closing(file)),
         Some(0) => {}
         Some(1) => {
             workspace.code.close(place);
             workspace.update_safety_copy();
         }
         Some(_) if workspace.code.open[place].is_changed_elsewhere() => {
-            workspace.view.conflict = Some(Conflict::Code(file));
+            workspace.view.dialogs.open(Dialog::Conflict(Conflict::Code(file)));
         }
         Some(_) => {
             let saved = workspace.code.open[place].save();
@@ -373,11 +448,12 @@ fn ask_about_closing(workspace: &mut Workspace, ui: &mut Ui, file: String) {
             }
         }
     }
+    None
 }
 
-/// Asks what to do with unsaved work before it would be lost. Returns whether
-/// it was taken care of.
-fn ask_about_unsaved(workspace: &mut Workspace, ui: &mut Ui) -> bool {
+/// Asks what to do with unsaved work before it would be lost. Once the user has
+/// answered, it returns whether it was taken care of.
+fn ask_about_unsaved(workspace: &mut Workspace, ui: &mut Ui) -> Option<bool> {
     let clicked = dialog(ui, "Save your work?", [WIDTH, 150.0], |ui, mut area| {
         ui.icon(area.cut_left(20.0).cut_top(19.0), Icon::Warning, 16.0, ui.theme.warning);
         area.cut_left(6.0);
@@ -385,19 +461,37 @@ fn ask_about_unsaved(workspace: &mut Workspace, ui: &mut Ui) -> bool {
         paragraph(ui, &mut area, &text, ui.theme.muted);
         buttons(ui, area, &["Cancel", "Discard them", "Save"])
     });
-    if clicked.is_some() || ui.input.escape {
-        workspace.view.leaving = None;
-    }
     match clicked {
         Some(1) => {
             workspace.safety.clear();
-            true
+            Some(true)
         }
         Some(2) => {
             let is_saved = workspace.save();
             workspace.update_safety_copy();
-            is_saved
+            Some(is_saved)
         }
-        _ => false,
+        None if !ui.input.escape => None,
+        _ => Some(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_opens_later_does_not_replace_the_rescue() {
+        let mut dialogs = Dialogs::default();
+        let unsaved = crate::safety::Unsaved::default();
+        dialogs.open(Dialog::Rescue(Rescue { unsaved, since: None }));
+        // The window is closed twice.
+        for _ in 0..2 {
+            dialogs.open(Dialog::Leaving(Request::Quit));
+        }
+        assert!(matches!(dialogs.take(), Some(Dialog::Leaving(Request::Quit))));
+        assert!(dialogs.has_rescue());
+        assert!(matches!(dialogs.take(), Some(Dialog::Rescue(_))));
+        assert!(dialogs.are_closed());
     }
 }

@@ -18,7 +18,7 @@ use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode};
 use crate::run::{Phase, Run};
 use crate::safety::{SafetyCopy, Unsaved};
 use crate::stage::{self, Stage};
-use crate::view::ViewState;
+use crate::view::{Dialog, ViewState};
 
 /// How often to look for files that other programs changed.
 const REFRESH_EVERY: Duration = Duration::from_secs(1);
@@ -167,10 +167,10 @@ impl Workspace {
         };
         workspace.look_at_marks();
         let saved = |path: &str| workspace.folder.read(path).ok();
-        workspace.view.rescue = workspace.safety.left_behind(saved);
-        if workspace.view.rescue.is_none() {
+        match workspace.safety.left_behind(saved) {
+            Some(rescue) => workspace.view.dialogs.open(Dialog::Rescue(rescue)),
             // It is in the files already. Once they change, it would look new.
-            workspace.safety.clear();
+            None => workspace.safety.clear(),
         }
         Ok(workspace)
     }
@@ -201,7 +201,7 @@ impl Workspace {
             self.run.change_program(program);
         }
         if let Some((platform, result)) = self.exporter.update()
-            && !self.view.shows_export
+            && !self.view.dialogs.shows_export()
         {
             match result {
                 Ok(()) => self.say(format!("Exported for {}", platform.name())),
@@ -237,7 +237,7 @@ impl Workspace {
 
     /// Does nothing until the user has decided about what was left behind.
     pub fn update_safety_copy(&mut self) {
-        if self.view.rescue.is_none() {
+        if !self.view.dialogs.has_rescue() {
             let unsaved = self.unsaved();
             self.safety.write(unsaved);
         }
@@ -348,11 +348,13 @@ impl Workspace {
                 Err(error) => problem = Some(format!("Cannot save the scene: {error}")),
             }
         }
-        self.view.conflict = conflict;
-        match problem {
-            Some(problem) => self.complain(problem),
-            None if self.view.conflict.is_none() => self.say("Saved"),
-            None => {}
+        if let Some(problem) = problem {
+            self.complain(problem);
+        } else if conflict.is_none() {
+            self.say("Saved");
+        }
+        if let Some(conflict) = conflict {
+            self.view.dialogs.open(Dialog::Conflict(conflict));
         }
         self.is_saved()
     }
@@ -392,7 +394,7 @@ impl Workspace {
             self.update_safety_copy();
             return Some(request);
         }
-        self.view.leaving = Some(request);
+        self.view.dialogs.open(Dialog::Leaving(request));
         None
     }
 
@@ -413,7 +415,7 @@ impl Workspace {
     pub fn close_code(&mut self, place: usize) {
         match self.code.open.get(place) {
             Some(file) if file.is_saved() => self.code.close(place),
-            Some(file) => self.view.closing = Some(file.name.clone()),
+            Some(file) => self.view.dialogs.open(Dialog::Closing(file.name.clone())),
             None => {}
         }
     }

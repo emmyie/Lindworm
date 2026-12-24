@@ -13,7 +13,7 @@ use crate::marks::Mark;
 use crate::names::title;
 use crate::project::files::name;
 use crate::run::Phase;
-use crate::view::{self, FindBox, NewFile, NewKind};
+use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search};
 use crate::workspace::{Focus, Screen, Subject, Tool, Workspace};
 
 const ISSUES: &str = "https://github.com/emmyie/Lindworm/issues";
@@ -436,12 +436,12 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             return workspace.leave(Request::CloseProject);
         }
         Action::OpenProject => return Some(Request::Browse),
-        Action::Shortcuts => workspace.view.shows_shortcuts = true,
+        Action::Shortcuts => workspace.view.dialogs.open(Dialog::Shortcuts { is_new: true }),
         Action::Documentation => open_elsewhere(workspace, Path::new(DOCUMENTATION)),
         Action::ReportProblem => open_elsewhere(workspace, Path::new(ISSUES)),
         Action::NewTheme => return Some(Request::NewTheme),
         Action::Save => _ = workspace.save(),
-        Action::Export => workspace.view.shows_export = true,
+        Action::Export => workspace.view.dialogs.open(Dialog::Export),
         Action::ShowFolder => {
             let folder = workspace.folder.root().to_owned();
             open_elsewhere(workspace, &folder);
@@ -518,7 +518,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             Subject::Objects => workspace.delete_selected(),
             Subject::Component(component) => workspace.remove_component(&component),
             Subject::File(path) => match workspace.deletion(&path) {
-                Some(deletion) => workspace.view.deleting = Some(deletion),
+                Some(deletion) => workspace.view.dialogs.open(Dialog::Deleting(deletion)),
                 None => workspace.complain(format!("The game needs {}.", name(&path))),
             },
         },
@@ -553,7 +553,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         }
         Action::NewComponent => {
             let new = NewFile::new(NewKind::Component, "src".to_owned());
-            workspace.view.new_file = Some(new);
+            workspace.view.dialogs.open(Dialog::NewFile(new));
         }
         Action::AddEmpty => add(workspace, "Object", Vec::new()),
         Action::AddInside => {
@@ -579,7 +579,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             }
         }
         Action::ShowPlay => show(workspace, Screen::Play),
-        Action::Search => workspace.view.search = Some(String::new()),
+        Action::Search => workspace.view.dialogs.open(Dialog::Search(Search::default())),
         Action::Snap => workspace.snap = !workspace.snap,
         Action::Grid => workspace.view.grid = !workspace.view.grid,
         Action::Colliders => workspace.view.colliders = !workspace.view.colliders,

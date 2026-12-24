@@ -22,11 +22,8 @@ enum Wish {
     Play(Platform),
 }
 
-/// Asks what to export for, and shows how it goes.
-pub fn show(workspace: &mut Workspace, ui: &mut Ui) {
-    if !workspace.view.shows_export {
-        return;
-    }
+/// Asks what to export for, and shows how it goes. Returns whether it stays open.
+pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> bool {
     let about = ui.wrap(ABOUT, Style::Body, WIDTH - 40.0);
     let mut height = 40.0 + about.len() as f32 * 19.0 + 12.0 + 46.0 + 32.0;
     let mut rows = Vec::new();
@@ -63,8 +60,9 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) {
         }
         buttons(ui, area, &["Close"]).is_some()
     });
+    let mut stays = !(closed || ui.input.escape);
     match wish {
-        Some(Wish::Export(platform)) => export(workspace, platform),
+        Some(Wish::Export(platform)) => stays &= export(workspace, platform),
         Some(Wish::Stop(platform)) => workspace.exporter.stop(platform),
         Some(Wish::Show(platform)) => {
             let game = workspace.exporter.exported(platform);
@@ -75,9 +73,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) {
         Some(Wish::Play(platform)) => play(workspace, platform),
         None => {}
     }
-    if closed || ui.input.escape {
-        workspace.view.shows_export = false;
-    }
+    stays
 }
 
 fn show_platform(
@@ -136,17 +132,15 @@ fn show_platform(
     wish
 }
 
-/// Exports what the user sees, so everything is saved first.
-fn export(workspace: &mut Workspace, platform: Platform) {
+/// Exports what the user sees, so everything is saved first. Returns whether
+/// this dialog stays open. If saving fails, it would only hide the reason,
+/// except when that is a question above it.
+fn export(workspace: &mut Workspace, platform: Platform) -> bool {
     if !workspace.save() {
-        // The question about it would be below this dialog.
-        workspace.view.shows_export = false;
-        return;
+        return !workspace.view.dialogs.are_closed();
     }
-    if let Err(problem) = workspace.exporter.start(platform) {
-        workspace.view.shows_export = false;
-        workspace.complain(problem);
-    }
+    let started = workspace.exporter.start(platform);
+    workspace.check_done(started).is_some()
 }
 
 fn play(workspace: &mut Workspace, platform: Platform) {

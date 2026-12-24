@@ -1,7 +1,6 @@
 use lindworm_ui::{Icon, Id, Rect, Style, Ui};
 
 use crate::actions::{ACTIONS, Menu};
-use crate::workspace::Workspace;
 
 const SIZE: [f32; 2] = [960.0, 720.0];
 const LINE: f32 = 23.0;
@@ -28,10 +27,8 @@ const TYPING: [(&str, &str); 6] = [
 ];
 
 /// A page with all keys, made from the list of actions.
-pub fn show(workspace: &mut Workspace, ui: &mut Ui) {
-    if !workspace.view.shows_shortcuts {
-        return;
-    }
+/// Returns whether it stays open.
+pub fn show(ui: &mut Ui, is_new: bool) -> bool {
     let of_menu = |menu: Menu| {
         let with_key = ACTIONS.iter().filter(|info| info.menu == menu);
         let rows = with_key.map(|info| (info.name, info.shortcut.text()));
@@ -91,11 +88,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) {
     });
     let is_outside = ui.input.clicked && !area.contains(ui.input.mouse);
     // The click that opened it is still going on in the first frame.
-    let is_new = !std::mem::replace(&mut workspace.view.shortcuts_drawn, true);
-    if closed || ui.input.escape || is_outside && !is_new {
-        workspace.view.shows_shortcuts = false;
-        workspace.view.shortcuts_drawn = false;
-    }
+    !(closed || ui.input.escape || is_outside && !is_new)
 }
 
 fn show_key(ui: &mut Ui, mut row: Rect, name: &str, key: &str) {
