@@ -32,7 +32,7 @@ use crate::workspace::{Focus, Screen, Workspace};
 
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use find::FindBox;
-pub use game::pad;
+pub use game::{has_controls, pad};
 pub use scene::object_below;
 pub use search::Search;
 pub use start::{StartRequest, StartScreen};

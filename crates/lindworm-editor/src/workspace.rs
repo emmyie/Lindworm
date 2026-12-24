@@ -261,6 +261,9 @@ impl Workspace {
                     .map_err(|error| format!("{name}: {error}"))?,
             }
         }
+        if unsaved.scene.is_none() {
+            self.screen = Screen::Code;
+        }
         self.look_at_files();
         Ok(())
     }

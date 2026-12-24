@@ -1,7 +1,7 @@
 use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
-use super::{HEADER, find, focus_on_click, timeline};
+use super::{HEADER, find, focus_on_click, has_controls, timeline};
 use crate::actions::{Action, COMMAND, keys};
 use crate::findings::{Finding, Goal, Repair};
 use crate::run::Phase;
@@ -252,14 +252,14 @@ pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
         bar.cut_left(7.0);
         ui.text(bar, &notice.text, Style::Small, ui.theme.text);
     } else {
-        ui.text(bar, &hint(workspace), Style::Small, ui.theme.faint);
+        ui.text(bar, &hint(workspace, ui), Style::Small, ui.theme.faint);
     }
 }
 
 /// What the mouse and the keys do right now.
-fn hint(workspace: &Workspace) -> String {
+fn hint(workspace: &Workspace, ui: &Ui) -> String {
     let text = match (workspace.screen, workspace.focus) {
-        (_, Focus::Game) => {
+        _ if has_controls(workspace, ui) => {
             let [freeze, stop] = [Action::FreezeOrPlayOn, Action::PlayOrStop].map(keys);
             return format!("The game gets your keys. {freeze} freezes it, {stop} stops it.");
         }

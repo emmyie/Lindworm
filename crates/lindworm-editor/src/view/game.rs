@@ -9,9 +9,14 @@ use crate::actions::{Action, keys};
 use crate::run::Phase;
 use crate::workspace::{Focus, Workspace};
 
+/// Whether keys and mouse are for the game now, and not for the editor.
+pub fn has_controls(workspace: &Workspace, ui: &Ui) -> bool {
+    workspace.focus == Focus::Game && workspace.view.dialogs.are_closed() && !ui.is_typing()
+}
+
 /// What the player holds down, for the next ticks.
-pub fn pad(workspace: &Workspace, controls: &Controls) -> u64 {
-    if workspace.focus != Focus::Game || !workspace.view.dialogs.are_closed() {
+pub fn pad(workspace: &Workspace, ui: &Ui, controls: &Controls) -> u64 {
+    if !has_controls(workspace, ui) {
         return Pad::default().to_bits();
     }
     Pad::new(held_buttons(controls), workspace.view.game_mouse).to_bits()
@@ -68,7 +73,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let ink = Theme::text_on(canvas.background).opacity(0.6);
     ui.embed(area, canvas);
 
-    if workspace.focus == Focus::Game {
+    if has_controls(workspace, ui) {
         // The keys go to the game now, which must be easy to see.
         let border = ui.shape(area, Color::CLEAR).bordered(2.0, ui.accent);
         ui.push(border);

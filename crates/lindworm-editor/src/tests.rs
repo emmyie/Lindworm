@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use lindworm_app::{Controls, Screen as Window};
-use lindworm_ui::{Theme, Ui};
+use lindworm_ui::{Id, Theme, Ui};
 use lindworm_world::{Button, Input as _, Pad};
 
 use crate::actions::{self, ACTIONS, Action};
@@ -103,6 +103,10 @@ fn a_changed_rule_shows_the_same_moment_again() {
     bench.input = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
     bench.perform(Action::PlayOrStop);
     bench.wait_for("the first ticks", |workspace| workspace.run.ticks().1 >= 2);
+    assert!(view::has_controls(&bench.workspace, &bench.ui));
+    bench.ui.type_in(Id::new("a field"), "");
+    assert!(!view::has_controls(&bench.workspace, &bench.ui), "typing does not move the player");
+    bench.ui.finish_typing();
     // A fast screen shows several pictures per tick.
     let mut before = f32::MIN;
     while bench.workspace.run.ticks().1 < 60 {

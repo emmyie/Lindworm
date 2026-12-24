@@ -258,7 +258,7 @@ impl Program for Editor {
                 }
             }
             Place::Project(workspace) => {
-                workspace.update(elapsed, view::pad(workspace, controls));
+                workspace.update(elapsed, view::pad(workspace, &self.ui, controls));
                 let around = Around { themes: &self.themes, recent: &self.settings.recent };
                 let request = view::show(workspace, &mut self.ui, controls, &around, window);
                 if let Some(request) = request {
