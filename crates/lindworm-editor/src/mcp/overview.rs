@@ -89,6 +89,9 @@ fn overview(folder: &Folder, scene: &Scene, game: &Result<Game, String>) -> Stri
                 line(&mut text, 0, &format!("Warning: {warning}"));
             }
             list_components(&mut text, folder, &game.components);
+            if !game.bots.is_empty() {
+                let _ = writeln!(text, "\nBots for `play`: {}", game.bots.join(", "));
+            }
         }
         Err(problem) => line(&mut text, 0, problem),
     }

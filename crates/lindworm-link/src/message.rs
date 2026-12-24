@@ -16,6 +16,12 @@ pub enum ToGame {
     Step {
         input: u64,
     },
+    /// Lets a bot go on from the end for at most this many ticks, and shows the
+    /// new end.
+    Play {
+        bot: String,
+        ticks: u32,
+    },
     Show {
         tick: u32,
     },
@@ -58,6 +64,7 @@ pub enum FromGame {
     Ready {
         engine: String,
         components: Vec<ComponentInfo>,
+        bots: Vec<String>,
     },
     /// The run starts anew. This comes before the first tick.
     Started {
@@ -72,6 +79,20 @@ pub enum FromGame {
     /// with their ticks.
     Repeated {
         log: Vec<(u32, String)>,
+    },
+    /// A bot chose this input for the next tick. If nothing follows, the rules
+    /// hang in that tick.
+    Pressed {
+        input: u64,
+    },
+    /// The rules did the tick of a bot, and wrote these lines. If nothing
+    /// follows, the bot hangs.
+    Played {
+        log: Vec<String>,
+    },
+    /// [`ToGame::Play`] is over. If the code of the bot failed, this says why.
+    BotDone {
+        problem: Option<String>,
     },
     /// Whether ticks that were already done are now done again to look at them.
     /// What they print was printed before. [`GameProcess`](crate::GameProcess)

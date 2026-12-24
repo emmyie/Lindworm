@@ -21,6 +21,9 @@ run, so every run can be repeated and looked at tick by tick.\n\
 - To find a bug, look at a run where it happened, and follow the values with `history` and `look`. \
 The user's own runs are called you-1, you-2 and so on.\n\
 - After a fix, repeat that run with `play`. It uses the code and the scene as they are now.\n\
+- To get further than keys planned in advance can, let `play` use a bot: a function in the code of \
+the game that sees the world and chooses the keys in every tick. {manual}/code.md shows how to \
+write one.\n\
 - x goes right and y goes up. Angles are in degrees, counterclockwise.",
         manual = manual()
     )
@@ -122,7 +125,8 @@ changes are made in order and saved together, or not at all if one of them does 
             "Play the game",
             "Builds the game and plays it without a window, much faster than in real time. Saves \
 the run, so that you and the user can look at every tick of it later. Starts from the beginning, \
-or first repeats a saved run. Give only `run` to see whether something changed since then.",
+or first repeats a saved run. Give only `run` to see whether something changed since then. With \
+`games`, it plays many games with other random numbers, and tells how each one ended.",
             json!({
                 "inputs": {
                     "type": "array",
@@ -143,6 +147,11 @@ or first repeats a saved run. Give only `run` to see whether something changed s
                                     { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                                     { "type": "string" }
                                 ]
+                            },
+                            "bot": {
+                                "type": "string",
+                                "description": "A bot from the code of the game, which `project` lists. \
+            It chooses the keys and the mouse, so leave out `held` and `mouse`. It may stop before `ticks` are over."
                             }
                         },
                         "required": ["ticks"],
@@ -152,6 +161,13 @@ or first repeats a saved run. Give only `run` to see whether something changed s
                 "run": { "type": "string", "description": "A saved run to repeat before `inputs`." },
                 "until": { "type": "integer", "minimum": 0, "description": "Repeat `run` only up to this tick." },
                 "seed": { "type": "integer", "minimum": 0, "description": "For other random numbers. Not together with `run`." },
+                "games": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": play::MOST_GAMES,
+                    "description": "Play this many games, each with the next seed. They are not saved. \
+            Play a `seed` on its own to save it. Not together with `run`."
+                },
                 "note": { "type": "string", "description": "What this run is for, in a few words. The user sees it." }
             }),
             &[],

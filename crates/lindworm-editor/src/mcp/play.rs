@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::time::{Duration, Instant};
 
 use lindworm_link::{CrashInfo, Moment, ObjectInfo};
 use lindworm_world::{Button, Input, Pad, Scene};
@@ -8,12 +9,15 @@ use serde_json::Value;
 use super::game::{Game, Lost, find, names_of};
 use super::overview::read_scene;
 use super::tools::{count, read};
-use crate::project::Folder;
+use crate::project::{Folder, manual};
 use crate::runs::{Player, Runs, SavedRun, code_stamp};
 
 /// Ten minutes.
 const LONGEST_RUN: usize = 36_000;
 const MOST_LOG_LINES: usize = 60;
+pub const MOST_GAMES: u32 = 100;
+/// AI apps do not wait for an answer forever.
+const LONGEST_SERIES: Duration = Duration::from_secs(60);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +27,7 @@ struct Arguments {
     run: Option<String>,
     until: Option<u32>,
     seed: Option<u64>,
+    games: Option<u32>,
     #[serde(default)]
     note: String,
 }
@@ -34,6 +39,7 @@ struct Row {
     #[serde(default)]
     held: Vec<String>,
     mouse: Option<Mouse>,
+    bot: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -43,13 +49,57 @@ enum Mouse {
     Object(String),
 }
 
+/// A [`Row`] that fits the game.
+enum Order<'a> {
+    Keys { ticks: u32, held: Vec<Button>, mouse: Option<&'a Mouse> },
+    Bot { ticks: u32, name: &'a str },
+}
+
+impl<'a> Order<'a> {
+    fn new(row: &'a Row, bots: &'a [String]) -> Result<Order<'a>, String> {
+        let ticks = row.ticks;
+        let Some(wanted) = &row.bot else {
+            return Ok(Order::Keys { ticks, held: buttons(&row.held)?, mouse: row.mouse.as_ref() });
+        };
+        if !row.held.is_empty() || row.mouse.is_some() {
+            return Err(
+                "A bot chooses keys and mouse by itself. Leave out `held` and `mouse`, or `bot`."
+                    .to_owned(),
+            );
+        }
+        Ok(Order::Bot { ticks, name: find_bot(bots, wanted)? })
+    }
+}
+
+/// A bot can be named with its module or without it.
+fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
+    let is_wanted = |bot: &&String| *bot == wanted || bot.rsplit("::").next() == Some(wanted);
+    if let Some(bot) = bots.iter().find(is_wanted) {
+        return Ok(bot);
+    }
+    let known = match bots {
+        [] => "It has none yet.".to_owned(),
+        bots => format!("It has: {}.", bots.join(", ")),
+    };
+    Err(format!(
+        "The game has no bot called `{wanted}`. {known} {}/code.md shows how to write one.",
+        manual()
+    ))
+}
+
 pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { inputs: rows, run, until, seed, note } = read(arguments)?;
+    let Arguments { inputs: rows, run, until, seed, games, note } = read(arguments)?;
     if run.is_some() && seed.is_some() {
         return Err("A repeated run keeps its seed. Leave out `seed` or `run`.".to_owned());
     }
     if run.is_none() && until.is_some() {
         return Err("`until` says how much of `run` to repeat, so `run` is needed too.".to_owned());
+    }
+    if run.is_some() && games.is_some() {
+        return Err("Every game starts anew. Leave out `games` or `run`.".to_owned());
+    }
+    if games.is_some_and(|games| !(1..=MOST_GAMES).contains(&games)) {
+        return Err(format!("`games` can be 1 to {MOST_GAMES}."));
     }
     let runs = Runs::of(folder);
     let earlier = run.map(|name| Ok::<_, String>((runs.load(&name)?, name))).transpose()?;
@@ -64,25 +114,21 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     if all > LONGEST_RUN {
         return Err(format!("{all} ticks are too many. The most is {LONGEST_RUN}."));
     }
-    let rows = rows.iter().map(|row| Ok((row, buttons(&row.held)?)));
-    let rows = rows.collect::<Result<Vec<_>, String>>()?;
 
     let mut game = Game::build(folder)?;
-    let scene = read_scene(folder)?.write();
+    let bots = game.bots.clone();
+    let orders = rows.iter().map(|row| Order::new(row, &bots));
+    let orders = orders.collect::<Result<Vec<_>, String>>()?;
+    let scene = read_scene(folder)?;
     let seed = earlier.as_ref().map_or(seed.unwrap_or(1), |(run, _)| run.seed);
-    let mut played = Played { inputs, log: Vec::new(), crash: None, last: None };
-    let repeated = played.inputs.len();
-    match game.run(seed, &scene, played.inputs.clone()) {
-        Ok(result) => {
-            played.log = result.log;
-            played.take(result.moment);
-        }
-        Err(lost) => played.lose(lost),
+    if let Some(games) = games {
+        return Ok(play_many(&mut game, &scene, seed, games, &orders));
     }
-    let hints: Vec<String> =
-        rows.iter().filter_map(|(row, held)| played.go_on(&mut game, row, held)).collect();
+    let repeated = inputs.len();
+    let scene_text = scene.write();
+    let played = Played::new(&mut game, seed, &scene_text, inputs, &orders);
 
-    let mut saved = SavedRun::new(Player::Ai, seed, &scene, &played.inputs);
+    let mut saved = SavedRun::new(Player::Ai, seed, &scene_text, &played.inputs);
     saved.note = note;
     saved.log = played.log;
     saved.crash = played.crash;
@@ -95,7 +141,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     if let Some((earlier, earlier_name)) = &earlier {
         text.push_str(&compare(earlier, earlier_name, &saved, repeated as u32));
     }
-    for hint in hints {
+    for hint in &played.hints {
         let _ = writeln!(text, "{hint}");
     }
     describe_log(&mut text, &saved.log);
@@ -104,21 +150,97 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         let _ = writeln!(text, "The game printed:\n{printed}");
     }
     if let Some(last) = &played.last {
-        let scene = read_scene(folder)?;
         text.push_str(&describe_objects(&scene, &last.objects));
     }
     Ok(text.trim_end().to_owned())
 }
 
+/// Plays the same orders with one seed after the other.
+fn play_many(game: &mut Game, scene: &Scene, first: u64, games: u32, orders: &[Order]) -> String {
+    let start = Instant::now();
+    let scene_text = scene.write();
+    let mut lines = String::new();
+    let mut done = 0;
+    let mut why = "";
+    for seed in (first..).take(games as usize) {
+        let played = Played::new(game, seed, &scene_text, Vec::new(), orders);
+        let _ = writeln!(lines, "  seed {seed}: {}", sum_up(&played, scene));
+        done += 1;
+        if played.is_lost {
+            why = " The others were left out, because the game does not answer anymore.";
+            break;
+        }
+        if start.elapsed() > LONGEST_SERIES {
+            why = " The others were left out, because it took too long.";
+            break;
+        }
+    }
+    let why = if done < games { why } else { "" };
+    format!(
+        "Played {}.{why} They are not saved. Play a `seed` on its own to look at it.\n{}",
+        count(done as usize, "game"),
+        lines.trim_end()
+    )
+}
+
+/// How a game ended, in one line.
+fn sum_up(played: &Played, scene: &Scene) -> String {
+    let mut text = count(played.inputs.len(), "tick");
+    if let Some(crash) = &played.crash {
+        let message = crash.message.lines().next().unwrap_or_default();
+        let _ = write!(text, ", crashed in tick {}: {message}", crash.tick);
+    }
+    if let Some(problem) = &played.problem {
+        let _ = write!(text, ", {}", problem.trim_end_matches('.'));
+    }
+    if let Some((tick, line)) = played.log.last() {
+        let _ = write!(text, ", last log line in tick {tick}: {line}");
+    }
+    let gone = played.last.as_ref().map(|last| gone(scene, &last.objects)).unwrap_or_default();
+    if !gone.is_empty() {
+        let _ = write!(text, ", gone: {}", gone.join(", "));
+    }
+    text
+}
+
+#[derive(Default)]
 struct Played {
     /// Also the one of the tick that crashed.
     inputs: Vec<u64>,
     log: Vec<(u32, String)>,
     crash: Option<CrashInfo>,
     last: Option<Moment>,
+    /// What the AI should know about its orders.
+    hints: Vec<String>,
+    /// Why a bot could not go on. The rules are not to blame.
+    problem: Option<String>,
+    /// Whether the game does not answer anymore.
+    is_lost: bool,
 }
 
 impl Played {
+    /// Starts anew, repeats the inputs, and follows the orders.
+    fn new(game: &mut Game, seed: u64, scene: &str, inputs: Vec<u64>, orders: &[Order]) -> Played {
+        let mut played = Played { inputs, ..Played::default() };
+        match game.run(seed, scene, played.inputs.clone()) {
+            Ok(result) => {
+                played.log = result.log;
+                played.take(result.moment);
+            }
+            Err(lost) => played.lose(lost),
+        }
+        for order in orders {
+            if played.is_lost || played.crash.is_some() || played.problem.is_some() {
+                break;
+            }
+            match order {
+                Order::Keys { ticks, held, mouse } => played.press(game, *ticks, held, *mouse),
+                Order::Bot { ticks, name } => played.follow(game, *ticks, name),
+            }
+        }
+        played
+    }
+
     fn take(&mut self, moment: Moment) {
         if let Some(crash) = &moment.crash {
             self.inputs.truncate(crash.tick as usize);
@@ -128,18 +250,18 @@ impl Played {
     }
 
     fn lose(&mut self, lost: Lost) {
+        self.is_lost = true;
         self.inputs.truncate(lost.tick as usize);
         let system = String::new();
         self.crash =
             Some(CrashInfo { tick: lost.tick, system, message: lost.problem, place: None });
     }
 
-    /// Returns something the AI should know, if there is anything.
-    fn go_on(&mut self, game: &mut Game, row: &Row, held: &[Button]) -> Option<String> {
+    fn press(&mut self, game: &mut Game, ticks: u32, held: &[Button], mouse: Option<&Mouse>) {
         let mut is_found = false;
-        for _ in 0..row.ticks {
-            let last = self.last.as_ref().filter(|_| self.crash.is_none())?;
-            let target = row.mouse.as_ref().and_then(|mouse| place_of(last, mouse));
+        for _ in 0..ticks {
+            let Some(last) = self.last.as_ref().filter(|_| self.crash.is_none()) else { return };
+            let target = mouse.and_then(|mouse| place_of(last, mouse));
             is_found |= target.is_some();
             let mouse = target.map_or_else(|| self.mouse(), |target| in_view(last, target));
             let input = Pad::new(held.iter().copied(), mouse).to_bits();
@@ -155,12 +277,39 @@ impl Played {
                 Err(problem) => self.lose(Lost { tick: self.inputs.len() as u32, problem }),
             }
         }
-        match &row.mouse {
-            Some(Mouse::Object(wanted)) if !is_found => Some(format!(
+        if let Some(Mouse::Object(wanted)) = mouse
+            && !is_found
+        {
+            self.hints.push(format!(
                 "The mouse could not follow `{wanted}` up to tick {}, because no such object was drawn.",
                 self.inputs.len()
-            )),
-            _ => None,
+            ));
+        }
+    }
+
+    fn follow(&mut self, game: &mut Game, ticks: u32, bot: &str) {
+        let before = self.inputs.len();
+        let (run, end) = game.play(bot, ticks);
+        for (tick, lines) in (before as u32 + 1..).zip(run.logs) {
+            self.log.extend(lines.into_iter().map(|line| (tick, line)));
+        }
+        self.inputs.extend(run.inputs);
+        let now = self.inputs.len();
+        match (end, run.problem) {
+            (Ok(moment), None) => {
+                self.take(moment);
+                if self.crash.is_none() && now < before + ticks as usize {
+                    self.hints.push(format!("The bot `{bot}` stopped after tick {now}."));
+                }
+            }
+            (end, Some(problem)) => {
+                self.is_lost = end.is_err();
+                self.last = end.ok();
+                let problem = format!("the bot `{bot}` failed after tick {now}: {problem}");
+                self.hints.push(format!("Then {problem}"));
+                self.problem = Some(problem);
+            }
+            (Err(problem), None) => self.lose(Lost { tick: now as u32, problem }),
         }
     }
 
@@ -211,9 +360,7 @@ fn buttons(names: &[String]) -> Result<Vec<Button>, String> {
 fn describe_objects(scene: &Scene, objects: &[ObjectInfo]) -> String {
     let added = objects.iter().filter(|object| object.scene_id.is_none()).cloned();
     let added: Vec<ObjectInfo> = added.collect();
-    let is_there = |id: u32| objects.iter().any(|object| object.scene_id == Some(id));
-    let gone = scene.objects.iter().filter(|object| !is_there(object.id));
-    let gone: Vec<&str> = gone.map(|object| object.name.as_str()).collect();
+    let gone = gone(scene, objects);
     let mut text = String::from("At the end, the objects of the scene are there");
     if !gone.is_empty() {
         let _ = write!(text, " except {}", gone.join(", "));
@@ -223,6 +370,13 @@ fn describe_objects(scene: &Scene, objects: &[ObjectInfo]) -> String {
     }
     text.push_str(".\n");
     text
+}
+
+/// The objects of the scene that are not there anymore.
+fn gone<'a>(scene: &'a Scene, objects: &[ObjectInfo]) -> Vec<&'a str> {
+    let is_there = |id: u32| objects.iter().any(|object| object.scene_id == Some(id));
+    let gone = scene.objects.iter().filter(|object| !is_there(object.id));
+    gone.map(|object| object.name.as_str()).collect()
 }
 
 pub fn describe_crash(text: &mut String, crash: Option<&CrashInfo>) {
@@ -331,6 +485,15 @@ mod tests {
         assert_eq!(first_difference(&old, &new, 20), Some((7, None, Some("missed"))));
         assert_eq!(first_difference(&old, &new, 5), None);
         assert_eq!(first_difference(&old, &old[..1], 20), Some((9, Some("hit"), None)));
+    }
+
+    #[test]
+    fn bots_are_found_with_and_without_their_module() {
+        let bots = ["bots::careful".to_owned(), "bots::wild".to_owned()];
+        assert_eq!(find_bot(&bots, "wild"), Ok("bots::wild"));
+        assert_eq!(find_bot(&bots, "bots::careful"), Ok("bots::careful"));
+        let problem = find_bot(&bots, "ful").unwrap_err();
+        assert!(problem.contains("bots::careful, bots::wild"), "{problem}");
     }
 
     #[test]

@@ -14,7 +14,7 @@ A project is a normal folder with a normal Rust package. Everything in it is tex
 
 ## main.rs
 
-The editor adds and removes your components here. You only have to change it to add or sort systems:
+The editor adds and removes your components here. You only have to change it to add or sort systems, or to add [bots](code.md#bots):
 
 ```
 mod basket;

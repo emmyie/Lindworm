@@ -43,7 +43,8 @@ pub fn step_or_crash<G: Game>(sim: &mut Sim<G>, inputs: &[G::Input]) -> Result<(
     result.map_err(|panic| Crash { tick, system, message: message_of(&*panic) })
 }
 
-fn message_of(panic: &(dyn Any + Send)) -> String {
+/// What a caught panic says.
+pub fn message_of(panic: &(dyn Any + Send)) -> String {
     if let Some(text) = panic.downcast_ref::<&str>() {
         (*text).to_owned()
     } else if let Some(text) = panic.downcast_ref::<String>() {

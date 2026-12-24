@@ -187,6 +187,34 @@ fn share_the_project_with_an_ai(bench: &mut Bench) {
         end >= 60 && tick == end
     });
     assert_eq!(bench.workspace.runs.len(), 2, "looking at a run does not save it again");
+
+    let problem = ask("play", json!({ "inputs": [{ "ticks": 9, "bot": "eager" }] })).unwrap_err();
+    assert!(problem.contains("It has none yet"), "{problem}");
+    let folder = &bench.workspace.folder;
+    let code = "use lindworm::prelude::*;\n\nuse crate::World;\n
+pub fn eager(world: &World) -> Option<Pad> {
+    let (id, _) = world.walker.iter().next()?;
+    let place = world.place[id].position;
+    (place.x < fx!(1)).then(|| world.press(&[Button::Right], place))
+}\n";
+    fs::write(folder.code_path("pilots.rs"), code).unwrap();
+    let main = fs::read_to_string(folder.code_path("main.rs")).unwrap();
+    let main = main.replace("lindworm::project! {", "mod pilots;\n\nlindworm::project! {");
+    let main = main
+        .replace("physics,\n    }", "physics,\n    }\n    bots {\n        pilots::eager,\n    }");
+    fs::write(folder.code_path("main.rs"), main).unwrap();
+    let orders = json!([{ "ticks": 600, "bot": "eager" }]);
+    let played = ask("play", json!({ "inputs": orders })).unwrap();
+    // It walks one unit at 6 units per second. Rounding can cost one more tick.
+    let ticks =
+        played.split_once("stopped after tick ").and_then(|(_, rest)| rest.split('.').next());
+    let ticks = ticks.unwrap_or_else(|| panic!("the bot did not stop: {played}"));
+    assert!(["10", "11"].contains(&ticks), "{played}");
+    let played = ask("play", json!({ "inputs": orders, "games": 3, "seed": 5 })).unwrap();
+    assert!(played.contains(&format!("seed 7: {ticks} ticks")), "{played}");
+    let listed = ask("project", json!({})).unwrap();
+    assert!(listed.contains("Bots for `play`: pilots::eager"), "{listed}");
+    assert!(listed.contains("ai-2") && !listed.contains("ai-3"), "a series is not saved: {listed}");
 }
 
 /// Expects a frozen run whose object only moves to the right.

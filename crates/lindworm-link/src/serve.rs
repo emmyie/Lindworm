@@ -1,9 +1,10 @@
 use std::cell::RefCell;
 use std::io::{self, Read};
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver};
-use std::{panic, process, thread};
+use std::{process, thread};
 
-use lindworm_run::History;
+use lindworm_run::{History, message_of};
 use lindworm_world::{EntityId, Input, Pad, Project, Scene, Sim};
 
 use crate::describe::point;
@@ -38,7 +39,8 @@ pub fn serve<W: Project>() -> io::Result<()> {
     }));
     let messages = read_messages();
     let engine = env!("CARGO_PKG_VERSION").to_owned();
-    send(&FromGame::Ready { engine, components: describe::<W>() })?;
+    let bots = W::BOTS.iter().map(|(name, _)| (*name).to_owned()).collect();
+    send(&FromGame::Ready { engine, components: describe::<W>(), bots })?;
     let mut host = Host::<W>::new();
     for message in messages {
         host.handle(message)?;
@@ -99,6 +101,11 @@ impl<W: Project> Host<W> {
             }
             ToGame::Step { input } => {
                 self.step(input);
+                self.show(self.history.last_tick())
+            }
+            ToGame::Play { bot, ticks } => {
+                let problem = self.play(&bot, ticks)?;
+                send(&FromGame::BotDone { problem })?;
                 self.show(self.history.last_tick())
             }
             ToGame::Show { tick } => self.show(tick),
@@ -183,6 +190,37 @@ impl<W: Project> Host<W> {
             place: PANIC_PLACE.take(),
         });
         false
+    }
+
+    /// Returns what is wrong with the bot, if anything is.
+    fn play(&mut self, bot: &str, ticks: u32) -> io::Result<Option<String>> {
+        let Some((_, bot)) = W::BOTS.iter().find(|(name, _)| *name == bot) else {
+            return Ok(Some(format!("The game has no bot called `{bot}`.")));
+        };
+        if self.crash.is_some() {
+            return Ok(None);
+        }
+        for _ in 0..ticks {
+            let world = self.history.end().game();
+            let pad = match panic::catch_unwind(AssertUnwindSafe(|| bot(world))) {
+                Ok(Some(pad)) => pad,
+                Ok(None) => break,
+                Err(panic) => {
+                    let place = PANIC_PLACE.take();
+                    let place = place.map(|(file, line)| format!(" ({file}:{line})"));
+                    let place = place.unwrap_or_default();
+                    return Ok(Some(format!("{}{place}", message_of(&*panic))));
+                }
+            };
+            let input = pad.to_bits();
+            send(&FromGame::Pressed { input })?;
+            if !self.step(input) {
+                break;
+            }
+            let log = self.history.end().game().blocks().log.lines().to_vec();
+            send(&FromGame::Played { log })?;
+        }
+        Ok(None)
     }
 
     fn show(&self, tick: u32) -> io::Result<()> {

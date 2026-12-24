@@ -21,6 +21,8 @@ pub struct Game {
     process: GameProcess,
     program: PathBuf,
     pub components: Vec<ComponentInfo>,
+    /// Their paths in the code, such as `bots::careful`.
+    pub bots: Vec<String>,
     /// What the compiler complains about, even though it builds.
     pub warnings: Vec<String>,
     /// What the game printed since it started the last run.
@@ -32,6 +34,17 @@ pub struct Repeated {
     pub issues: Vec<IssueInfo>,
     pub log: Vec<(u32, String)>,
     pub moment: Moment,
+}
+
+/// What a bot did.
+#[derive(Default)]
+pub struct BotRun {
+    /// Also the one of a tick that could not be finished.
+    pub inputs: Vec<u64>,
+    /// What the rules wrote in each finished tick.
+    pub logs: Vec<Vec<String>>,
+    /// What is wrong with the code of the bot. The rules are not to blame.
+    pub problem: Option<String>,
 }
 
 /// The game hangs or ended by itself.
@@ -76,11 +89,15 @@ impl Game {
             process,
             program,
             components: Vec::new(),
+            bots: Vec::new(),
             warnings: warnings.collect(),
             printed: String::new(),
         };
         match game.next(LONGEST_TICK)? {
-            FromGame::Ready { components, .. } => game.components = components,
+            FromGame::Ready { components, bots, .. } => {
+                game.components = components;
+                game.bots = bots;
+            }
             _ => return Err(unexpected()),
         }
         Ok(game)
@@ -141,6 +158,31 @@ impl Game {
     pub fn step(&mut self, input: u64) -> Result<Moment, String> {
         self.process.send(ToGame::Step { input });
         self.moment(LONGEST_TICK)
+    }
+
+    /// Lets a bot go on for at most this many ticks. There is no moment if the
+    /// game was lost.
+    pub fn play(&mut self, bot: &str, ticks: u32) -> (BotRun, Result<Moment, String>) {
+        self.process.send(ToGame::Play { bot: bot.to_owned(), ticks });
+        let mut run = BotRun::default();
+        loop {
+            match self.next(LONGEST_TICK) {
+                Ok(FromGame::Pressed { input }) => run.inputs.push(input),
+                Ok(FromGame::Played { log }) => run.logs.push(log),
+                Ok(FromGame::BotDone { problem }) => {
+                    run.problem = problem;
+                    let moment = self.moment(LONGEST_ANSWER);
+                    return (run, moment);
+                }
+                Ok(_) => return (run, Err(unexpected())),
+                Err(problem) => {
+                    if run.inputs.len() == run.logs.len() {
+                        run.problem = Some(problem.clone());
+                    }
+                    return (run, Err(problem));
+                }
+            }
+        }
     }
 
     pub fn show(&mut self, tick: u32) -> Result<Moment, String> {

@@ -5,8 +5,8 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use lindworm::Input;
 use lindworm::prelude::*;
-use lindworm::{Input, Pad};
 use lindworm_link::{FieldKind, FromGame, GameProcess, Moment, Received, ToGame};
 
 /// Walks where the arrow keys point.
@@ -37,9 +37,18 @@ fn walk(world: &mut World) {
     while world.keys.held(Button::Z) {}
 }
 
+/// Walks to the right for three ticks, and fails where the walker began too far
+/// up.
+fn pilot(world: &World) -> Option<Pad> {
+    let place = &world.place[world.walker.ids()[0]];
+    assert!(place.position.y < fx!(5), "too high");
+    (world.tick < 3).then(|| world.press(&[Button::Right], vec2!(2, -5)))
+}
+
 lindworm::project! {
     components { walker: Walker }
     systems { walk, lindworm::physics }
+    bots { pilot }
 }
 
 const SCENE: &str = "lindworm-scene 1
@@ -60,6 +69,7 @@ fn main() {
     }
     let mut game = Game::start();
     game.runs_and_repeats();
+    game.lets_bots_play();
     game.reports_crashes_with_their_place();
     game.can_be_ended_while_it_hangs();
     println!("the link works");
@@ -77,7 +87,8 @@ impl Game {
         let program = std::env::current_exe().expect("this program has a path");
         let process = GameProcess::start(&program, Path::new(".")).expect("the game starts");
         let mut game = Game { process, printed: String::new(), repeated: 0 };
-        let FromGame::Ready { components, .. } = game.next() else { panic!("not ready") };
+        let FromGame::Ready { components, bots, .. } = game.next() else { panic!("not ready") };
+        assert_eq!(bots, ["pilot"]);
         let walker = components.iter().find(|component| component.name == "walker").unwrap();
         assert_eq!(walker.doc, "Walks where the arrow keys point.");
         let [speed, steps] = walker.fields.as_slice() else { panic!("two fields") };
@@ -165,6 +176,47 @@ impl Game {
         let x = self.moment().scenery.items[0].center[0];
         assert!((x - 5.0).abs() < 0.01, "{x}");
         self.process.send(ToGame::Cut { tick: 10 });
+        assert_eq!(self.moment().end, 10);
+    }
+
+    fn lets_bots_play(&mut self) {
+        let mut play = |scene: String| {
+            self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![], show: 0 });
+            assert!(matches!(self.next(), FromGame::Started { .. }));
+            assert!(matches!(self.next(), FromGame::Repeated { .. }));
+            self.moment();
+            self.process.send(ToGame::Play { bot: "pilot".to_owned(), ticks: 10 });
+            let mut inputs = Vec::new();
+            let mut ticks = 0;
+            loop {
+                match self.next() {
+                    FromGame::Pressed { input } => inputs.push(input),
+                    FromGame::Played { .. } => ticks += 1,
+                    FromGame::BotDone { problem } => {
+                        assert_eq!((inputs.len(), self.moment().end), (ticks, ticks as u32));
+                        return (inputs, problem);
+                    }
+                    other => panic!("unexpected: {other:?}"),
+                }
+            }
+        };
+        // The view is 10 high, and its middle is at 0.
+        let half = Pad::MOUSE_UNIT / 5;
+        let expected = Pad::new([Button::Right].into_iter(), [half * 2, -Pad::MOUSE_UNIT]);
+        let (inputs, problem) = play(SCENE.to_owned());
+        assert_eq!((inputs.len(), problem), (3, None), "it stops by itself");
+        let [x, y] = Pad::from_bits(inputs[0]).mouse();
+        assert!((x - half * 2).abs() <= 2 && y == expected.mouse()[1], "{x} {y}");
+
+        let (inputs, problem) = play(SCENE.replace("position 1 0", "position 1 6"));
+        let problem = problem.expect("a mistake in the bot");
+        assert!(problem.starts_with("too high (") && problem.contains("link.rs:"), "{problem}");
+        assert_eq!(inputs, []);
+        // The tests that follow go on from ten ticks.
+        let inputs = vec![0; 10];
+        self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 10 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
         assert_eq!(self.moment().end, 10);
     }
 

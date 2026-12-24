@@ -31,11 +31,13 @@ The editor does not have to be open. If it is, you see what the AI does right aw
 |---|---|
 | `project` | Builds the game, and lists the components, objects, code files, runs and mistakes in the code |
 | `edit_scene` | Adds, changes and removes objects, components and values |
-| `play` | Plays the game with the keys and the mouse, much faster than you could. It can also repeat a run, or go on from any tick of it |
+| `play` | Plays the game with the keys and the mouse, much faster than you could. It can also repeat a run, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) |
 | `look` | Shows one tick of a run, with all values |
 | `history` | Shows how values changed during a run |
 
 The tools ask your game which components it has. They also know the ones you write yourself.
+
+To react to what happens in the game, the AI writes a [bot](code.md#bots). You can ask for one, for example: "Write a bot that plays to the end, and tell me how often it wins in 40 games."
 
 The AI changes your code as files, which most AI apps for programming can do. An app that cannot do this can only change the scene.
 

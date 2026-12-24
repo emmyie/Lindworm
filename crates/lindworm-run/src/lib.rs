@@ -9,6 +9,6 @@ mod history;
 mod recording;
 
 pub use checks::{RunError, check_independent, check_rollback, compare, play};
-pub use crash::{Crash, step_or_crash};
+pub use crash::{Crash, message_of, step_or_crash};
 pub use history::History;
 pub use recording::Recording;

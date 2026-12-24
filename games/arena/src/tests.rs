@@ -6,11 +6,12 @@ use lindworm::testing::{Recording, check_independent, check_rollback};
 use lindworm::{Pad, Rng, Scene, Sim};
 
 use crate::World;
+use crate::bots::steer;
 
 const SCENE: &str = include_str!("../scenes/main.scene");
 /// One run that is won and one that is lost, with the hash of every second.
 const RUNS: [(&str, Player, &str); 2] = [
-    ("won", bot, include_str!("runs/won.txt")),
+    ("won", steer, include_str!("runs/won.txt")),
     ("lost", stand_still, include_str!("runs/lost.txt")),
 ];
 const SEED: u64 = 1;
@@ -31,39 +32,6 @@ fn start(seed: u64) -> Sim<World> {
 
 fn is_over(world: &World) -> bool {
     world.ending.iter().any(|(id, _)| world.place[id].position == Vec2::ZERO)
-}
-
-/// Keeps away from the chasers, stays near the middle, and shoots at the closest
-/// one.
-fn bot(world: &World) -> Pad {
-    let Some(player) = world.player.ids().first().map(|id| world.place[*id].position) else {
-        return Pad::default();
-    };
-    let chasers = world.chaser.ids().into_iter().map(|id| world.place[id].position - player);
-    let mut chasers: Vec<Vec2> = chasers.collect();
-    chasers.sort_by_key(|way| way.length_squared());
-
-    let mut wanted = player * fx!(-0.125);
-    for way in chasers.iter().filter(|way| way.is_within(fx!(5), Vec2::ZERO)) {
-        wanted += way.normalized_or(Vec2::ZERO) * fx!(-1);
-    }
-    if let Some(way) = chasers.first() {
-        wanted += way.normalized_or(Vec2::ZERO).turned_by(Angle::degrees(90)) * fx!(0.5);
-    }
-    let mut held = Vec::new();
-    for (part, more, less) in [(wanted.x, Button::D, Button::A), (wanted.y, Button::W, Button::S)] {
-        if part.abs() > fx!(0.3) {
-            held.push(if part > Fx::ZERO { more } else { less });
-        }
-    }
-    let aim = chasers.first().map_or(Vec2::ZERO, |way| *way);
-    if chasers.first().is_some_and(|way| way.is_within(fx!(11), Vec2::ZERO)) {
-        held.push(Button::MouseLeft);
-    }
-    // The view is 20 high, and its middle is the middle of the world.
-    let unit = Fx::int(Pad::MOUSE_UNIT.into()) / fx!(10);
-    let mouse = [player.x + aim.x, player.y + aim.y].map(|part| (part * unit).floor() as i16);
-    Pad::new(held.into_iter(), mouse)
 }
 
 /// Plays one game. Returns the recording, whether it was won, and the hash of
@@ -116,7 +84,7 @@ fn store_runs() {
 
 #[test]
 fn going_back_and_repeating_changes_nothing() {
-    let (recording, ..) = play(SEED, bot);
+    let (recording, ..) = play(SEED, steer);
     check_rollback(&recording, 8).unwrap();
     check_independent(&recording).unwrap();
 }
@@ -125,7 +93,7 @@ fn going_back_and_repeating_changes_nothing() {
 #[test]
 fn every_game_comes_to_an_end() {
     for seed in 1..=12 {
-        play(seed, bot);
+        play(seed, steer);
     }
 }
 

@@ -37,7 +37,7 @@ pub use lindworm_sim::{
 pub use objects::{Log, Object, Objects};
 pub use physics::{Moving, Touch, Touches, physics};
 pub use picture::{Item, Look, Picture};
-pub use project::{Blocks, Issue, Project, STEP, TICKS_PER_SECOND};
+pub use project::{Blocks, Bot, Issue, Project, STEP, TICKS_PER_SECOND};
 pub use scene::{Part, Scene, SceneError, SceneObject};
 
 /// What the macros need.

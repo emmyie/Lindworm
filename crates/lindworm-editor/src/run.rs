@@ -548,7 +548,12 @@ impl Run {
             FromGame::Traces(traces) => self.traces = Some(traces),
             FromGame::Moment(moment) => self.receive_moment(*moment),
             // Only the AI asks for these. See `mcp`.
-            FromGame::Past(_) | FromGame::Values(_) | FromGame::History(_) => {}
+            FromGame::Past(_)
+            | FromGame::Values(_)
+            | FromGame::History(_)
+            | FromGame::Pressed { .. }
+            | FromGame::Played { .. }
+            | FromGame::BotDone { .. } => {}
         }
     }
 
