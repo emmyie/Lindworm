@@ -937,9 +937,21 @@ impl Workspace {
         self.gestures
     }
 
+    /// An object of the open scene. The stage knows its place, which saves going through a
+    /// large scene for each of many objects. The scene may have changed since.
+    pub fn object(&self, id: u32) -> Option<&SceneObject> {
+        let scene = self.document.scene();
+        let known = self.stage.place_in_scene(id).and_then(|place| scene.objects.get(place));
+        known.filter(|object| object.id == id).or_else(|| scene.get(id))
+    }
+
+    pub fn selected(&self) -> impl Iterator<Item = &SceneObject> {
+        self.selection.iter().filter_map(|id| self.object(*id))
+    }
+
     /// The object that all others are compared with.
     pub fn first_selected(&self) -> Option<&SceneObject> {
-        self.document.scene().get(*self.selection.first()?)
+        self.object(*self.selection.first()?)
     }
 
     /// Like [`Workspace::first_selected`], with what a copy takes from its scene.
@@ -949,9 +961,7 @@ impl Workspace {
 
     /// The selected objects with everything that they have.
     pub fn selected_whole(&self) -> impl Iterator<Item = Cow<'_, SceneObject>> {
-        let scene = self.document.scene();
-        let selected = self.selection.iter().filter_map(|id| scene.get(*id));
-        selected.map(|object| self.document.whole(object))
+        self.selected().map(|object| self.document.whole(object))
     }
 
     /// "Lantern", or "3 objects".

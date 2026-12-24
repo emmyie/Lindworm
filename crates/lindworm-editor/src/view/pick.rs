@@ -1,6 +1,8 @@
 //! Which object of the scene is at a place.
 
-use lindworm_link::DrawnLook;
+use std::collections::HashMap;
+
+use lindworm_link::{Drawn, DrawnLook};
 use lindworm_world::SceneObject;
 
 use super::paint;
@@ -40,7 +42,7 @@ pub fn object_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
 
 /// All objects at a point, the topmost first.
 pub fn objects_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
-    let hits = hits(workspace, &marks(workspace), &frames_at(workspace, at), at);
+    let hits = all_hits(workspace, at);
     hits.iter().map(|hit| hit.object).collect()
 }
 
@@ -66,18 +68,12 @@ pub fn named_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
     found
 }
 
-/// What is on top at the place of one of the [`marks`]. Frames of cameras never
-/// cover a mark, and looking for them for every mark would take long.
-pub fn top_at_mark(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Option<u32> {
-    hits(workspace, marks, &[], at).first().map(|hit| hit.object)
-}
-
 /// What dragging at a point moves. A selected object goes first, so that it can be
 /// moved even below others. A selected background does not go before what lies on
 /// it, and a selected camera, which is taken from anywhere inside of its frame, not
 /// before anything small.
 pub fn grabbed_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
-    let hits = hits(workspace, &marks(workspace), &frames_at(workspace, at), at);
+    let hits = all_hits(workspace, at);
     let is_selected = |id: &u32| workspace.selection.contains(id);
     // A selected mark or frame, or a small selected object, is what was pointed at.
     let pointed = hits.iter().find(|hit| !hit.is_background && is_selected(&hit.object));
@@ -126,19 +122,36 @@ fn is_background(workspace: &Workspace, half: [f32; 2]) -> bool {
     half[0].min(half[1]) * 2.0 * workspace.view.scene.zoom() >= BACKGROUND
 }
 
+fn all_hits(workspace: &Workspace, at: [f32; 2]) -> Vec<Hit> {
+    let items = workspace.stage.scenery.items.iter().rev();
+    let items = items.map(|item| (item, paint::bounds(item)));
+    hits(workspace, items, &marks(workspace), &frames_at(workspace, at), at)
+}
+
+/// How far a mark reaches in the scene.
+fn reach_of_marks(workspace: &Workspace) -> f32 {
+    REACH * 1.5 / workspace.view.scene.zoom()
+}
+
 /// Small things that are drawn, then marks, then frames of cameras, then
-/// backgrounds, which maps always are. Locked objects are left out.
-fn hits(workspace: &Workspace, marks: &[Mark], frames: &[u32], at: [f32; 2]) -> Vec<Hit> {
+/// backgrounds, which maps always are. Locked objects are left out. `items` come from the
+/// front to the back.
+fn hits<'a>(
+    workspace: &Workspace,
+    items: impl Iterator<Item = (&'a Drawn, Bounds)>,
+    marks: &[Mark],
+    frames: &[u32],
+    at: [f32; 2],
+) -> Vec<Hit> {
     let stage = &workspace.stage;
     let zoom = workspace.view.scene.zoom();
-    let reach = REACH * 1.5 / zoom;
+    let reach = reach_of_marks(workspace);
     let is_near = |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
     // Next to a mark, small things are not made larger, so that it stays in reach.
     let by_mark = marks.iter().any(|mark| is_near(&mark));
     let mut drawn = Vec::new();
     let mut backgrounds = Vec::new();
-    for item in stage.scenery.items.iter().rev() {
-        let bounds = paint::bounds(item);
+    for (item, bounds) in items {
         let is_map = matches!(item.look, DrawnLook::Tiles(..));
         let is_form = matches!(&item.look, DrawnLook::Shape { corners, .. } if !corners.is_empty());
         let is_large = bounds.half.iter().all(|half| *half * zoom >= SMALLEST_HIT);
@@ -199,6 +212,81 @@ pub fn marks(workspace: &Workspace) -> Vec<Mark> {
     marked.map(|id| (id, mark_place(workspace, id))).collect()
 }
 
+/// The scene cut into squares. What is on top of each of many marks is found by looking
+/// only at what is in the same square.
+pub struct Squares<'a> {
+    workspace: &'a Workspace,
+    items: Vec<(&'a Drawn, Bounds)>,
+    side: f32,
+    squares: HashMap<[i32; 2], Square>,
+    /// What is in many squares, such as a floor. These are places in `items`.
+    large: Vec<usize>,
+}
+
+#[derive(Default)]
+struct Square {
+    marks: Vec<Mark>,
+    /// Places in `items`.
+    items: Vec<usize>,
+}
+
+impl<'a> Squares<'a> {
+    pub fn new(workspace: &'a Workspace, marks: &[Mark]) -> Squares<'a> {
+        const MANY: i64 = 16;
+        let reach = reach_of_marks(workspace);
+        let items = workspace.stage.scenery.items.iter().rev();
+        let items = items.map(|item| (item, paint::bounds(item))).collect();
+        let side = reach * 4.0;
+        let mut cut =
+            Squares { workspace, items, side, squares: HashMap::new(), large: Vec::new() };
+        for mark in marks {
+            let around = [-reach, reach].map(|way| mark.1.map(|at| at + way));
+            for square in cut.squares_of(around) {
+                cut.squares.entry(square).or_default().marks.push(*mark);
+            }
+        }
+        for place in 0..cut.items.len() {
+            let corners = cut.items[place].1.corners();
+            let end = |pick: fn(f32, f32) -> f32| {
+                [0, 1].map(|axis| corners.iter().map(|at| at[axis]).reduce(pick).unwrap_or(0.0))
+            };
+            let around = [end(f32::min), end(f32::max)];
+            let [low, high] = around.map(|at| cut.square_at(at));
+            let count = |axis: usize| i64::from(high[axis]) - i64::from(low[axis]) + 1;
+            if count(0) * count(1) > MANY {
+                cut.large.push(place);
+                continue;
+            }
+            for square in cut.squares_of(around) {
+                // Nobody asks about a square without marks.
+                if let Some(square) = cut.squares.get_mut(&square) {
+                    square.items.push(place);
+                }
+            }
+        }
+        cut
+    }
+
+    fn square_at(&self, at: [f32; 2]) -> [i32; 2] {
+        at.map(|at| (at / self.side).floor() as i32)
+    }
+
+    fn squares_of(&self, around: [[f32; 2]; 2]) -> impl Iterator<Item = [i32; 2]> + use<> {
+        let [low, high] = around.map(|at| self.square_at(at));
+        (low[1]..=high[1]).flat_map(move |y| (low[0]..=high[0]).map(move |x| [x, y]))
+    }
+
+    /// What is on top at the place of a mark. Frames of cameras never cover one, and
+    /// looking for them for every mark would take long.
+    pub fn top_at(&self, at: [f32; 2]) -> Option<u32> {
+        let square = self.squares.get(&self.square_at(at))?;
+        let mut places: Vec<usize> = square.items.iter().chain(&self.large).copied().collect();
+        places.sort_unstable();
+        let items = places.into_iter().map(|place| self.items[place]);
+        hits(self.workspace, items, &square.marks, &[], at).first().map(|hit| hit.object)
+    }
+}
+
 /// Where the mark of an object is. A camera has it at the corner of its frame,
 /// because its center is often where the player is.
 fn mark_place(workspace: &Workspace, id: u32) -> [f32; 2] {
@@ -218,10 +306,9 @@ fn marked_objects(workspace: &Workspace) -> Vec<u32> {
 /// Whether an object would be invisible without a mark.
 fn has_mark(workspace: &Workspace, id: u32) -> bool {
     let stage = &workspace.stage;
-    let is_drawn = || stage.scenery.items.iter().any(|item| stage.object(item.object) == Some(id));
     let is_unseen = match stage.sized(id) {
         Sized::Nothing | Sized::Camera | Sized::Collider => true,
-        Sized::Contents => !is_drawn(),
+        Sized::Contents => !stage.is_drawn(id),
         _ => false,
     };
     is_unseen && !stage.is_hidden(id)
@@ -270,6 +357,47 @@ mod tests {
 
         assert_eq!(object_at(workspace, mark_place(workspace, camera)), Some(camera));
         assert_eq!(objects_at(workspace, [0.0; 2]), [player, walls, floor]);
+    }
+
+    /// Boxes, marks and floors that lie over each other, some of them locked.
+    #[test]
+    fn squares_do_not_change_what_covers_a_mark() {
+        let mut bench = Bench::empty("squares", "Squares");
+        let workspace = &mut bench.workspace;
+        let mut random = lindworm_world::Rng::new(5, 0);
+        let mut number = |low: i32, high: i32| {
+            low as f32 + random.below((high - low) as u32 * 100) as f32 / 100.0
+        };
+        let mut locked = Vec::new();
+        for count in 0..300 {
+            let at = [number(-8, 8), number(-8, 8)];
+            let id = if count % 2 == 0 {
+                workspace.add_object("Spawn", None, at, Vec::new())
+            } else {
+                let most = if count % 25 == 0 { 9 } else { 2 };
+                let size = format!("{} {}", number(0, most), number(0, most));
+                let id = add_box(workspace, None, at, &size);
+                workspace.set_fields("place", "angle", vec![(id, number(0, 90).to_string())], None);
+                id
+            };
+            if count % 7 == 0 {
+                locked.push(id);
+            }
+        }
+        update(workspace);
+        workspace.toggle_mark(crate::marks::Mark::Locked, &locked);
+        update(workspace);
+        let marks = marks(workspace);
+        let squares = Squares::new(workspace, &marks);
+        let mut covered = 0;
+        for (id, place) in &marks {
+            let items = workspace.stage.scenery.items.iter().rev();
+            let items = items.map(|item| (item, paint::bounds(item)));
+            let top = hits(workspace, items, &marks, &[], *place).first().map(|hit| hit.object);
+            assert_eq!(squares.top_at(*place), top);
+            covered += u32::from(top != Some(*id));
+        }
+        assert!(marks.len() > 100 && covered > 20, "{covered} of {}", marks.len());
     }
 
     #[test]

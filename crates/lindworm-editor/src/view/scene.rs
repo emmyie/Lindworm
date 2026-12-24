@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
@@ -964,11 +964,12 @@ fn draw_hinge(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, id: u32, colo
 /// Icons for what cannot be seen in the game.
 fn show_markers(workspace: &Workspace, ui: &mut Ui, area: Rect) {
     let marks = pick::marks(workspace);
+    let squares = pick::Squares::new(workspace, &marks);
+    let selection: HashSet<u32> = workspace.selection.iter().copied().collect();
     for &(id, place) in &marks {
-        let object = workspace.document.scene().get(id);
-        let is_selected = workspace.selection.contains(&id);
-        let top = pick::top_at_mark(workspace, &marks, place);
-        let is_covered = top.is_some_and(|top| top != id);
+        let object = workspace.object(id);
+        let is_selected = selection.contains(&id);
+        let is_covered = squares.top_at(place).is_some_and(|top| top != id);
         if is_covered && !is_selected {
             continue;
         }

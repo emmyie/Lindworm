@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document};
-use lindworm_link::{DrawnLook, Scenery, number, point, radians};
+use lindworm_link::{Drawn, DrawnLook, Scenery, number, point, radians};
 use lindworm_player::Pictures;
 use lindworm_world::{
     Align, Cell, EntityId, FieldValue, Form, Fx, Objects, Outline, Part, Place, Points, Project,
@@ -26,7 +26,13 @@ const SMALLEST: f32 = 0.05;
 pub struct Stage {
     world: World,
     ids: HashMap<u32, EntityId>,
+    /// Where each object is in the list of the scene.
+    places: HashMap<u32, usize>,
+    /// Everything that is inside of a copy, also in others in there.
+    contents: HashMap<u32, Vec<EntityId>>,
     pub scenery: Scenery,
+    /// The objects that something in the scenery belongs to.
+    drawn: HashSet<u32>,
     /// What the user does not want to see at the moment.
     hidden: HashSet<u32>,
     /// The main scene, which is not on this stage, has a camera.
@@ -80,12 +86,32 @@ impl Stage {
         let (world, _) = World::load(0, scene);
         let own = world.objects.iter().filter(|(_, object)| object.part_of.is_none());
         let ids = own.filter_map(|(id, object)| Some((object.scene_id?, id))).collect();
+        let places = scene.objects.iter().zip(0..).map(|(object, place)| (object.id, place));
+        let mut contents: HashMap<u32, Vec<EntityId>> = HashMap::new();
+        for (id, _) in world.objects.iter().filter(|(_, object)| object.part_of.is_some()) {
+            if let Some(copy) = placed(&world.objects, id) {
+                contents.entry(copy).or_default().push(id);
+            }
+        }
         let mut scenery = lindworm_link::picture(&world.picture());
         if !hidden.is_empty() {
             let id = |entity| placed(&world.objects, EntityId::from_bits(entity));
             scenery.items.retain(|item| id(item.object).is_none_or(|id| !hidden.contains(&id)));
         }
-        Stage { world, ids, scenery, hidden, has_outer_camera: false }
+        let owner = |item: &Drawn| placed(&world.objects, EntityId::from_bits(item.object));
+        let drawn = scenery.items.iter().filter_map(owner).collect();
+        let places = places.collect();
+        Stage { world, ids, places, contents, scenery, drawn, hidden, has_outer_camera: false }
+    }
+
+    /// Whether something in the scenery belongs to the object.
+    pub fn is_drawn(&self, id: u32) -> bool {
+        self.drawn.contains(&id)
+    }
+
+    /// Where the object was in the list of the scene when the stage was built.
+    pub fn place_in_scene(&self, id: u32) -> Option<usize> {
+        self.places.get(&id).copied()
     }
 
     pub fn has_camera(&self) -> bool {
@@ -359,11 +385,7 @@ impl Stage {
     /// What has a size inside of a copy. The frame of a camera is not a part of how
     /// something looks.
     fn contents(&self, id: u32) -> impl Iterator<Item = Bounds> {
-        let top = self.entity(id);
-        let entities = self.world.objects.iter().map(|(entity, _)| entity);
-        let inside = entities.filter(move |entity| {
-            Some(*entity) != top && placed(&self.world.objects, *entity) == Some(id)
-        });
+        let inside = self.contents.get(&id).into_iter().flatten().copied();
         let sized = inside
             .filter(|entity| !matches!(self.sized_entity(*entity), Sized::Camera | Sized::Nothing));
         sized.map(|entity| self.entity_bounds(entity))

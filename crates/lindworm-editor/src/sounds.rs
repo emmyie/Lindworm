@@ -130,7 +130,7 @@ impl Workspace {
 
     /// How far away the sound of an object can be heard, if that is limited.
     pub fn reach_of(&self, id: u32) -> Option<f32> {
-        let object = self.document.whole(self.document.scene().get(id)?);
+        let object = self.document.whole(self.object(id)?);
         let reach = object.part("sound")?.field("reach")?.parse().ok();
         reach.filter(|reach| *reach > 0.0)
     }

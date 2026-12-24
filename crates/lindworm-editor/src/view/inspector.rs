@@ -389,9 +389,7 @@ fn show_section(
 /// Whether any selected object can lose the component. A copy keeps what its
 /// scene has.
 fn can_remove(workspace: &Workspace, component: &str) -> bool {
-    let scene = workspace.document.scene();
-    let mut selected = workspace.selection.iter().filter_map(|id| scene.get(*id));
-    selected.any(|object| {
+    workspace.selected().any(|object| {
         object.part(component).is_some() && !workspace.document.from_scene(object, component)
     })
 }
@@ -684,9 +682,7 @@ fn shared_value(
     component: &str,
     field: &FieldInfo,
 ) -> (Option<String>, bool) {
-    let scene = workspace.document.scene();
-    let selected = workspace.selection.iter().filter_map(|id| scene.get(*id));
-    let mut own = selected.filter_map(|object| object.part(component));
+    let mut own = workspace.selected().filter_map(|object| object.part(component));
     let is_set = own.any(|part| part.field(&field.name).is_some());
     let mut shared = None;
     for object in workspace.selected_whole() {
@@ -703,8 +699,7 @@ fn shared_value(
 /// What the button says that takes an own value away from the selected objects.
 /// There is none for the position of a copy, which its scene does not give.
 fn way_back(workspace: &Workspace, component: &str, field: &str) -> Option<&'static str> {
-    let scene = workspace.document.scene();
-    let selected = || workspace.selection.iter().filter_map(|id| scene.get(*id));
+    let selected = || workspace.selected();
     if (component, field) == ("place", "position") && selected().all(|object| object.from.is_some())
     {
         return None;
