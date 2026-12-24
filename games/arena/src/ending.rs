@@ -18,6 +18,7 @@ pub fn lose(world: &mut World) {
         text.text = "You died".to_owned();
         text.color = Color::hex(0xFF5D5D);
     }
+    world.sound[id].file = "lose.wav".into();
 }
 
 pub fn update(world: &mut World) {

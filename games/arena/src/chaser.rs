@@ -23,18 +23,17 @@ pub struct Chaser {
     /// How many hits it can take.
     #[default(2)]
     pub health: i32,
-    /// Seconds until it can steer again.
+    /// Runs until it can steer again.
     #[hidden]
-    pub stunned: Fx,
+    pub stunned: Timer,
 }
 
 pub fn update(world: &mut World) {
+    let shows_ways = world.game.iter().any(|(_, game)| game.shows_ways);
     let target = world.player.ids().first().map(|id| world.objects.place(&world.place, *id));
     for (id, chaser) in world.chaser.iter_mut() {
-        if chaser.stunned > Fx::ZERO {
-            chaser.stunned -= STEP;
-        }
-        let is_stunned = chaser.stunned > Fx::ZERO;
+        chaser.stunned.run();
+        let is_stunned = chaser.stunned.is_running();
         world.animation[id].play(if is_stunned { "hurt" } else { "hop" });
         // The picture looks to the right.
         let across = world.body[id].velocity.x;
@@ -57,6 +56,10 @@ pub fn update(world: &mut World) {
             // it ends.
             way = wall.away.turned_by(Angle::degrees(90)) - wall.away * fx!(0.2);
         }
+        if shows_ways {
+            let position = world.place[id].position;
+            world.debug.line(position, position + way * fx!(2), COLOR);
+        }
         let wanted = way * chaser.speed;
         let velocity = &mut world.body[id].velocity;
         *velocity += (wanted - *velocity) * (chaser.grip * STEP);
@@ -77,16 +80,20 @@ pub fn hit(world: &mut World, id: EntityId, direction: Vec2) {
         return;
     }
     chaser.health -= 1;
-    chaser.stunned = STUN;
+    chaser.stunned.start(STUN);
     let is_gone = chaser.health == 0;
     world.body[id].velocity += direction * KNOCKBACK;
+    let position = world.place[id].position;
     if is_gone {
         for (_, game) in world.game.iter_mut() {
             game.kills += 1;
         }
-        let position = world.place[id].position;
         spark::burst(world, position, COLOR, 14, fx!(13));
+        // The cloud has a sound of its own.
         world.add_scene("parts/puff", position);
         world.objects.remove(id);
+    } else {
+        let sound = Sound { volume: fx!(0.6), vary: fx!(0.1), ..Sound::of("hit.wav") };
+        world.sounds.play_at(sound, position);
     }
 }

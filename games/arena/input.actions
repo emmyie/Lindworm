@@ -19,6 +19,11 @@ button start
   PadA
   PadStart
 
-button change_shoot
-  K
-  PadY
+button pause
+  Escape
+  P
+  PadStart
+
+button back
+  Backspace
+  PadB

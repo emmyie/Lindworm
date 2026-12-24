@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::{World, bullet, ending, game, shake, spark};
+use crate::{World, bullet, ending, game, settings, spark};
 
 /// Walks, aims with the mouse or a stick, and shoots.
 #[derive(Component)]
@@ -21,12 +21,12 @@ pub struct Player {
     #[default(1)]
     #[range(0..=5)]
     pub safe_time: Fx,
-    /// Seconds until the next shot.
+    /// Runs until the next shot.
     #[hidden]
-    pub loading: Fx,
-    /// Seconds until it can be hurt again.
+    pub loading: Timer,
+    /// Runs until it can be hurt again.
     #[hidden]
-    pub safe: Fx,
+    pub safe: Timer,
     /// Whether it was aimed with a stick last, and not with the mouse.
     #[hidden]
     pub uses_stick: bool,
@@ -44,12 +44,16 @@ pub fn walk(world: &mut World) {
 
 pub fn aim(world: &mut World) {
     let stick = world.keys.direction_of("aim");
+    let stick_speed = settings::stick_speed(world);
     let mouse = world.mouse();
     let has_mouse_moved = world.keys.has_mouse_moved();
     for (id, player) in world.player.iter_mut() {
         if stick != Vec2::ZERO {
             player.uses_stick = true;
-            world.place[id].angle = stick.angle();
+            let angle = &mut world.place[id].angle;
+            // The shorter way around, as a part of a whole turn.
+            let way = Fx::from_raw((stick.angle() - *angle).raw().cast_signed().into());
+            *angle = angle.turned_by((way * stick_speed * stick_speed).raw() as i16);
         } else if has_mouse_moved {
             player.uses_stick = false;
         }
@@ -64,10 +68,9 @@ pub fn shoot(world: &mut World) {
     let is_shooting = world.keys.held("shoot");
     for id in world.player.ids() {
         let player = &mut world.player[id];
-        if player.loading > Fx::ZERO {
-            player.loading -= STEP;
-        } else if is_shooting {
-            player.loading = player.reload;
+        player.loading.run();
+        if is_shooting && !player.loading.is_running() {
+            player.loading.start(player.reload);
             let place = world.objects.place(&world.place, id);
             // From the end of the gun in the picture.
             bullet::fire(world, place.point(vec2!(0.75, -0.19)), place.angle);
@@ -81,10 +84,9 @@ pub fn get_hurt(world: &mut World) {
     for id in world.player.ids() {
         let hit = world.touches.of(id).find(|touch| world.chaser.has(touch.other)).copied();
         let player = &mut world.player[id];
-        if player.safe > Fx::ZERO {
-            player.safe -= STEP;
-        } else if let Some(touch) = hit {
-            player.safe = player.safe_time;
+        player.safe.run();
+        if let Some(touch) = hit.filter(|_| !player.safe.is_running()) {
+            player.safe.start(player.safe_time);
             for (_, game) in world.game.iter_mut() {
                 game.health -= 1;
             }
@@ -93,7 +95,8 @@ pub fn get_hurt(world: &mut World) {
             world.body[id].velocity += touch.away * KNOCKBACK;
             let position = world.objects.place(&world.place, id).position;
             spark::burst(world, position, Color::hex(0x5AD1FF), 24, fx!(18));
-            shake::start(world);
+            world.shake_camera(fx!(0.35) * settings::shake(world));
+            world.sounds.play("hurt.wav");
             if health <= 0 {
                 world.objects.remove(id);
                 ending::lose(world);
@@ -105,7 +108,7 @@ pub fn get_hurt(world: &mut World) {
 
 /// Shows that nothing can hurt the player.
 fn flicker(world: &mut World, player: EntityId) {
-    let is_faint = (world.player[player].safe * fx!(12)).floor() % 2 == 1;
+    let is_faint = (world.player[player].safe.left() * fx!(12)).floor() % 2 == 1;
     let opacity = if is_faint { fx!(0.35) } else { Fx::ONE };
     let sprite = &mut world.sprite[player];
     sprite.color = sprite.color.with_opacity(opacity);

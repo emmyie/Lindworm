@@ -745,11 +745,13 @@ dependencies = [
  "bytemuck",
  "libc",
  "lindworm-draw",
+ "lindworm-sound",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wayland-client",
  "web-time",
  "wgpu",
+ "windows",
  "winit",
 ]
 
@@ -801,6 +803,10 @@ dependencies = [
 
 [[package]]
 name = "lindworm-sim"
+version = "0.1.4"
+
+[[package]]
+name = "lindworm-sound"
 version = "0.1.4"
 
 [[package]]

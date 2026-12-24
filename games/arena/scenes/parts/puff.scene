@@ -8,4 +8,10 @@ object 00000001 Puff
     size 1.6 1.6
   animation
     frames vanish
-  puff
+  sound
+    file pop.wav
+    reach 30
+    vary 0.12
+    volume 0.6
+  lifetime
+    seconds 0

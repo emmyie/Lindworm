@@ -35,27 +35,30 @@ pub struct Waves {
     /// Chasers of this wave that have not appeared yet.
     #[hidden]
     pub waiting: i32,
-    /// Seconds until the next chaser or wave.
+    /// Runs until the next chaser or wave.
     #[hidden]
-    pub countdown: Fx,
+    pub countdown: Timer,
 }
 
 pub fn update(world: &mut World) {
     for id in world.waves.ids() {
         let waves = &mut world.waves[id];
-        if waves.countdown > Fx::ZERO {
-            waves.countdown -= STEP;
-        } else if waves.waiting > 0 {
+        waves.countdown.run();
+        if waves.countdown.is_running() {
+            continue;
+        }
+        if waves.waiting > 0 {
             waves.waiting -= 1;
-            waves.countdown = waves.gap;
+            waves.countdown.start(waves.gap);
             // Later waves are a little faster.
             let haste = waves.haste + Fx::ratio(waves.number, 3);
             open_a_gate(world, haste);
         } else if world.chaser.ids().is_empty() && waves.number < waves.count {
             waves.number += 1;
             waves.waiting = waves.first + waves.more * (waves.number - 1);
-            waves.countdown = waves.pause;
+            waves.countdown.start(waves.pause);
             world.log.write(format!("Wave {} begins", waves.number));
+            world.sounds.play("wave.wav");
         }
     }
 }

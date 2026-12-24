@@ -4,6 +4,9 @@ object 00000001 Ending
   place
   ending
     title 00000003
+  sound
+    file win.wav
+    volume 0.7
 
 object 00000002 Band
   in 00000001

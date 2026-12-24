@@ -1,0 +1,204 @@
+lindworm-scene 1
+
+object 00000001 Settings
+  place
+  menu
+    layer 2
+
+object 00000002 Backdrop
+  in 00000001
+  place
+  shape
+    color 10131d
+    order 30
+    size 60 24
+
+object 00000003 Title
+  in 00000001
+  place
+    position 0 8.7
+  text
+    color 5ad1ff
+    order 31
+    size 1.1
+    text Settings
+
+object 00000004 Hint
+  in 00000001
+  place
+    position 0 -9
+  text
+    color 8a93ad
+    order 31
+    size 0.45
+    text Left and right change it. {back} goes back.
+
+object 00000005 Picture
+  in 00000001
+  place
+    position -12.5 6.9
+  text
+    align Left
+    color 5ad1ff
+    order 31
+    size 0.5
+    text Picture
+
+object 00000010 Window mode
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 6.9
+  row
+    does FullScreen
+    label Window mode
+
+object 00000011 Resolution
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 5.92
+  row
+    does Resolution
+    label Resolution
+
+object 00000012 VSync
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 4.94
+  row
+    does Vsync
+    label VSync
+
+object 00000013 Camera shake
+  from parts/slider
+  in 00000001
+  place
+    position 2.5 3.96
+  row
+    does Shake
+    label Camera shake
+
+object 00000006 Sound
+  in 00000001
+  place
+    position -12.5 2.53
+  text
+    align Left
+    color 5ad1ff
+    order 31
+    size 0.5
+    text Sound
+
+object 00000014 Volume
+  from parts/slider
+  in 00000001
+  place
+    position 2.5 2.53
+  row
+    does Volume
+    label Volume
+
+object 00000015 Music
+  from parts/slider
+  in 00000001
+  place
+    position 2.5 1.55
+  row
+    does Music
+    label Music
+
+object 00000016 Effects
+  from parts/slider
+  in 00000001
+  place
+    position 2.5 0.57
+  row
+    does Effects
+    label Effects
+
+object 00000007 Aim
+  in 00000001
+  place
+    position -12.5 -0.86
+  text
+    align Left
+    color 5ad1ff
+    order 31
+    size 0.5
+    text Aim
+
+object 00000017 Mouse speed
+  from parts/slider
+  in 00000001
+  place
+    position 2.5 -0.86
+  row
+    does MouseSpeed
+    label Mouse speed
+
+object 00000018 Stick speed
+  from parts/slider
+  in 00000001
+  place
+    position 2.5 -1.84
+  row
+    does StickSpeed
+    label Stick speed
+
+object 00000008 Keys
+  in 00000001
+  place
+    position -12.5 -3.27
+  text
+    align Left
+    color 5ad1ff
+    order 31
+    size 0.5
+    text Keys
+
+object 00000019 Walk
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 -3.27
+  row
+    does KeysToWalk
+    label Walk
+
+object 0000001a Shoot
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 -4.25
+  row
+    does KeyToShoot
+    label Shoot
+
+object 0000001b Pause
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 -5.23
+  row
+    does KeyToPause
+    label Pause
+
+object 0000001c First keys again
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 -6.21
+  row
+    does FirstKeys
+    label First keys again
+
+object 0000001d Back
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 -7.64
+  row
+    does Back
+    label Back

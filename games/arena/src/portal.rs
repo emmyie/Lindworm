@@ -15,6 +15,12 @@ pub fn update(world: &mut World) {
     }
     for id in world.portal.ids() {
         world.animation[id].play("open");
+        if !world.sound.has(id) {
+            // It hums from where it is, for as long as it is there.
+            let (play, reach) = (Play::Loop, fx!(30));
+            let hum = Sound { play, reach, volume: fx!(0.3), ..Sound::of("portal.ogg") };
+            world.sound.set(id, hum);
+        }
         if world.touches.of(id).any(|touch| world.player.has(touch.other)) {
             world.open_level(world.portal[id].leads_to.clone());
         }
