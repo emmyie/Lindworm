@@ -118,7 +118,17 @@ Rules use `Fx` and not `f32`, because a run has to give the same result on every
 - `value.floor()` goes back to a whole number.
 - `STEP` is the length of a tick in seconds. Multiply everything that is "per second" by it.
 
-`HashMap`, clocks and files can also make a run come out differently. [Determinism rules](../DETERMINISM.md) has the full list.
+`HashMap`, clocks and files can also make a run come out differently. So can `usize`, if you calculate with it: it is smaller in a browser. Count with `i32` or `u32`, and use `usize` only as the place in a list. [Determinism rules](../DETERMINISM.md) has the full list.
+
+## Keep every value in the world
+
+Whatever a rule remembers belongs in a component, also if it is only there to save work. The editor goes back in a run by restoring the world and playing the ticks again. A value in a `static`, a `thread_local!` or a `OnceLock` stays as it was, so the past looks different from what happened, and the next game starts with what the last one left.
+
+- For something about one object, use a `#[hidden]` field of its component.
+- For something about the whole game, make a component and give it to an object of the main scene.
+- A `const` is fine, because it never changes.
+
+A [test](#tests) with `check_rollback` and `check_independent` finds most of these mistakes. It does not find a value that is worked out once and then stays, such as one in a `OnceLock`.
 
 ## Recipes
 
@@ -197,7 +207,7 @@ pub fn travel(world: &mut World) {
 }
 ```
 
-`open_level` waits until all systems of the tick are done. Then everything goes that is not a part of the main scene, and the new level comes. So the points of the player belong to an object of the main scene if they should last for more than one level.
+`open_level` waits until all systems of the tick are done, and until then `world.level()` is still the old one. Then everything goes that is not a part of the main scene, and the new level comes. So the points of the player belong to an object of the main scene if they should last for more than one level.
 
 To open the first level, let a rule of the main scene do it: `if world.level().is_none() { world.open_level("title"); }`.
 
