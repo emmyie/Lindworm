@@ -1,6 +1,5 @@
 use lindworm::prelude::*;
 
-use crate::chaser::is_wall;
 use crate::{World, waves};
 
 /// Plays well enough to win most games. Stops when the game is over.
@@ -48,9 +47,10 @@ fn leave(world: &World, player: EntityId) -> Pad {
     let mut way = (goal - position_of(world, player)).normalized_or(Vec2::ZERO);
     // Around a wall that is in the way, like a chaser. Always in the same direction,
     // or it would go back and forth in the middle of a wall.
-    let wall = world.touches.of(player).find(|touch| {
-        is_wall(&world.collider, &world.body, touch.other) && touch.away.dot(way) < Fx::ZERO
-    });
+    let wall = world
+        .touches
+        .of(player)
+        .find(|touch| world.tiles.has(touch.other) && touch.away.dot(way) < Fx::ZERO);
     if let Some(wall) = wall {
         way = wall.away.turned_by(Angle::degrees(90)) - wall.away * fx!(0.5);
     }

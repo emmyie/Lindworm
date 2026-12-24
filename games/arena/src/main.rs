@@ -2,7 +2,8 @@
 //!
 //! What can be seen is in `scenes`. `main` stays for the whole game, with the camera
 //! and [`game::Game`]. One level at a time is open inside of it: `title`, `arena1` to
-//! `arena3`, and `ending`. `pause` and `settings` lie over a level. The pieces of all of
+//! `arena3`, and `ending`. `pause` and `settings` lie over a level. The floor and the
+//! walls of a level are one map, painted with `pictures/tiles.png`. The pieces of all of
 //! them are in `scenes/parts`. Something is a scene of its own if it is placed more than
 //! once, added by rules, or opened as a level.
 
@@ -14,9 +15,11 @@ mod ending;
 mod game;
 mod gate;
 mod heart;
+mod hud;
 mod menu;
 mod player;
 mod portal;
+mod room;
 mod settings;
 mod spark;
 #[cfg(test)]
@@ -35,6 +38,8 @@ lindworm::project! {
         gate: gate::Gate,
         portal: portal::Portal,
         spark: spark::Spark,
+        room: room::Room,
+        hud: hud::Hud,
         heart: heart::Heart,
         counter: counter::Counter,
         ending: ending::Ending,
@@ -59,6 +64,8 @@ lindworm::project! {
         player::get_hurt,
         portal::update,
         spark::fade,
+        room::follow,
+        hud::update,
         heart::update,
         counter::update,
         ending::update,

@@ -2,6 +2,16 @@ lindworm-scene 1
 
 object 00000001 HUD
   place
+  hud
+
+object 00000002 Band
+  in 00000001
+  place
+    position 0 9.62
+  shape
+    color 10131dcc
+    order 8
+    size 60 0.76
 
 object 00000011 Heart 1
   from parts/heart
@@ -47,6 +57,7 @@ object 00000021 Wave
     position 0 9.62
   text
     color e8ecf5
+    order 9
     size 0.5
     text Wave 0/3
   counter
@@ -57,6 +68,7 @@ object 00000022 Kills
     position 14.4 9.62
   text
     color e8ecf5
+    order 9
     size 0.5
     text Kills 0
   counter

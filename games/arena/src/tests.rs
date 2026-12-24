@@ -226,9 +226,12 @@ fn random_input_never_breaks_the_rules() {
             sim.step(&[pad]);
             let world = sim.game();
             for id in world.player.ids().into_iter().chain(world.chaser.ids()) {
-                let Vec2 { x, y } = world.objects.place(&world.place, id).position;
-                let is_inside = x.abs() < fx!(16) && y.abs() < fx!(9);
-                assert!(is_inside, "seed {seed}, tick {}: {x} {y}", sim.tick());
+                let position = world.objects.place(&world.place, id).position;
+                let map = world.tiles.ids()[0];
+                let cell = world.cell_at(map, position);
+                let is_on_the_floor =
+                    world.tile(map, cell).is_some() && world.tile_kind(map, cell).is_none();
+                assert!(is_on_the_floor, "seed {seed}, tick {}: {position:?}", sim.tick());
             }
         }
     }

@@ -1,4 +1,3 @@
-use lindworm::Table;
 use lindworm::prelude::*;
 
 use crate::{World, spark};
@@ -47,9 +46,8 @@ pub fn update(world: &mut World) {
         };
         let mut way = way.normalized_or(Vec2::ZERO);
         let mut touches = world.touches.of(id);
-        let wall = touches.find(|touch| {
-            is_wall(&world.collider, &world.body, touch.other) && touch.away.dot(way) < Fx::ZERO
-        });
+        let wall =
+            touches.find(|touch| world.tiles.has(touch.other) && touch.away.dot(way) < Fx::ZERO);
         if let Some(wall) = wall {
             // All of them go around in the same direction, so that two never meet
             // head-on and block each other. They lean on the wall, to notice where
@@ -64,12 +62,6 @@ pub fn update(world: &mut World) {
         let velocity = &mut world.body[id].velocity;
         *velocity += (wanted - *velocity) * (chaser.grip * STEP);
     }
-}
-
-/// Whether it stops things and never moves. What touched something may be gone by
-/// now, and is no wall then.
-pub fn is_wall(colliders: &Table<Collider>, bodies: &Table<Body>, id: EntityId) -> bool {
-    colliders.get(id).is_some_and(|collider| collider.solid) && !bodies.has(id)
 }
 
 /// A bullet hit it, flying in `direction`.

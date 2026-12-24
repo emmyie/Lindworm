@@ -24,8 +24,9 @@ pub fn fire(world: &mut World, position: Vec2, angle: Angle) {
 pub fn update(world: &mut World) {
     for id in world.bullet.ids() {
         // It flies over what does not stop anything, such as the portal.
-        let is_target =
-            |other: &EntityId| !world.player.has(*other) && world.collider[*other].solid;
+        let is_target = |other: &EntityId| {
+            !world.player.has(*other) && world.collider.get(*other).is_none_or(|it| it.solid)
+        };
         let hit = world.touches.of(id).map(|touch| touch.other).find(is_target);
         if let Some(other) = hit.filter(|other| world.chaser.has(*other)) {
             let direction = world.body[id].velocity.normalized_or(Vec2::ZERO);

@@ -1,5 +1,6 @@
 use lindworm::prelude::*;
 
+use crate::hud::add_to_screen;
 use crate::{World, settings, title};
 
 const TEXT: Color = Color::hex(0xE8ECF5);
@@ -67,7 +68,7 @@ pub enum Does {
 pub fn update(world: &mut World) {
     let Some(menu) = top(world) else {
         if world.keys.pressed("pause") && !world.player.ids().is_empty() {
-            world.add_scene("pause", Vec2::ZERO);
+            add_to_screen(world, "pause");
             world.pause();
         }
         return;
@@ -140,7 +141,7 @@ fn press(world: &mut World, menu: EntityId, does: Does) {
         Does::GoOn | Does::Back => close(world, menu),
         Does::StartOver => world.restart(),
         Does::Settings => {
-            world.add_scene("settings", Vec2::ZERO);
+            add_to_screen(world, "settings");
         }
         Does::Quit => world.quit(),
         Does::FullScreen | Does::Resolution | Does::Vsync => settings::change(world, does, 1),
