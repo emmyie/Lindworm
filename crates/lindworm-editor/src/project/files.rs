@@ -53,6 +53,11 @@ pub enum FileChange {
         before: Option<String>,
         after: String,
     },
+    /// Makes a file that does not have to be text.
+    Add {
+        path: String,
+        content: Vec<u8>,
+    },
     /// Moves or renames a file or folder.
     Move {
         from: String,
@@ -142,6 +147,10 @@ impl FileChange {
                 expect(folder, path, before.as_deref())?;
                 write(&folder.path(path), after.as_bytes())
             }
+            FileChange::Add { path, content } => {
+                is_free(folder, path)?;
+                write(&folder.path(path), content)
+            }
             FileChange::Move { from, to } => rename(folder, from, to),
             FileChange::MakeFolder { path } => {
                 is_free(folder, path)?;
@@ -160,6 +169,12 @@ impl FileChange {
                     None => fs::remove_file(folder.path(path))
                         .map_err(|error| format!("{path}: {error}")),
                 }
+            }
+            FileChange::Add { path, content } => {
+                if fs::read(folder.path(path)).is_ok_and(|now| now != *content) {
+                    return Err(format!("{path} was changed since then."));
+                }
+                fs::remove_file(folder.path(path)).map_err(|error| format!("{path}: {error}"))
             }
             FileChange::Move { from, to } => rename(folder, to, from),
             // Only works while it is empty.

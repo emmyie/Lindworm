@@ -38,7 +38,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     };
     let fit = Fit::new(&scenery, [area.width, area.height]);
     let point = fit.point;
-    let mut canvas = fit.canvas(&scenery);
+    let mut canvas = fit.canvas(&scenery, &workspace.pictures.loaded);
 
     let mouse = ui.input.mouse;
     let from_middle = [mouse[0] - area.center()[0], area.center()[1] - mouse[1]];

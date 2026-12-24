@@ -46,6 +46,37 @@ Draws a box or a circle.
 | Border color | 23262d | |
 | Order | 0 | Shapes with a higher number are drawn on top |
 
+### Sprite
+
+Draws a picture, or one frame of it. **Files** has a **+** that [adds pictures](editor.md#pictures). Drag one from there into the scene.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Picture | nothing | A PNG file in the folder `pictures`. A pink box means that it is missing. |
+| Size | 1, 1 | Width and height of one frame |
+| Frame | 0 | Which frame is shown. They are counted from 0, from left to right and then from top to bottom. |
+| Flip | off | Shows it as in a mirror, for example to look to the left |
+| Color | ffffff | The picture is multiplied with this color, so white leaves it as it is |
+| Order | 0 | Like that of a shape |
+
+How many frames a picture has belongs to the picture itself, so that all sprites share it. Click the picture in **Files** to [cut it into frames](editor.md#pictures).
+
+### Animation
+
+Shows the frames of a **Sprite** one after the other while the game runs.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Frames | All frames | One of the animations of the picture, by its name |
+| Speed | 1 | From 0 to 4. 1 is as fast as the picture says, and 2 twice as fast. |
+| Time | | Only in a running game: how many frames have passed since it started |
+| Rest | | Only in a running game: a part of a frame that is too small for **Time** |
+| Over | | Only in a running game: whether the last frame was shown. An animation that repeats is never over. |
+
+The names, the frames and how fast they change [belong to the picture](editor.md#pictures).
+
+[Rules can change the animation](code.md#change-the-animation), for example when someone starts to walk.
+
 ### Text
 
 Writes text with the pixel font of the engine.

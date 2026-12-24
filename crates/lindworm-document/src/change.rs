@@ -1,4 +1,4 @@
-use lindworm_world::{Part, Scene, SceneObject};
+use lindworm_world::{Part, Scene, SceneObject, Sheet};
 
 /// One edit of a scene. Objects are named by their lasting ids.
 ///
@@ -37,6 +37,11 @@ pub enum Change {
         component: String,
         field: String,
         value: Option<String>,
+    },
+    /// Says how a picture is cut into frames. Without a sheet, it is one frame.
+    SetSheet {
+        picture: String,
+        sheet: Option<Sheet>,
     },
 }
 
@@ -83,6 +88,11 @@ impl Change {
                 let value = set(&mut part.fields, &field, value)?;
                 Some(Change::SetField { object, component, field, value })
             }
+            Change::SetSheet { picture, sheet } => {
+                let sheet = sheet.filter(|sheet| !sheet.is_plain());
+                let sheet = set_sheet(&mut scene.sheets, &picture, sheet)?;
+                Some(Change::SetSheet { picture, sheet })
+            }
         }
     }
 
@@ -95,6 +105,7 @@ impl Change {
                 Change::SetField { object: a, component: c, field: f, .. },
                 Change::SetField { object: b, component: d, field: g, .. },
             ) => (a, c, f) == (b, d, g),
+            (Change::SetSheet { picture: a, .. }, Change::SetSheet { picture: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -102,6 +113,22 @@ impl Change {
 
 fn find(scene: &mut Scene, id: u32) -> Option<&mut SceneObject> {
     scene.objects.iter_mut().find(|object| object.id == id)
+}
+
+/// Returns the old one, or nothing if the new one is the same.
+fn set_sheet(
+    sheets: &mut Vec<Sheet>,
+    picture: &str,
+    sheet: Option<Sheet>,
+) -> Option<Option<Sheet>> {
+    let place = sheets.iter().position(|sheet| sheet.picture == picture);
+    let old = place.map(|place| sheets.remove(place));
+    let is_same = old == sheet;
+    if let Some(sheet) = sheet {
+        sheets.push(Sheet { picture: picture.to_owned(), ..sheet });
+    }
+    sheets.sort_by(|one, other| one.picture.cmp(&other.picture));
+    (!is_same).then_some(old)
 }
 
 fn insert(scene: &mut Scene, objects: Vec<(usize, SceneObject)>) -> Option<Change> {

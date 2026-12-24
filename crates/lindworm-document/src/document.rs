@@ -57,9 +57,19 @@ impl Document {
         if scene == self.scene {
             return false;
         }
-        let old = self.scene.objects.iter().map(|object| object.id).collect();
-        let new = scene.objects.into_iter().enumerate().collect();
-        self.apply(name, [Change::Remove(old), Change::Insert(new)])
+        let mut changes = Vec::new();
+        for old in self.scene.sheets.iter().filter(|old| scene.sheet(&old.picture).is_none()) {
+            changes.push(Change::SetSheet { picture: old.picture.clone(), sheet: None });
+        }
+        for sheet in scene.sheets {
+            changes.push(Change::SetSheet { picture: sheet.picture.clone(), sheet: Some(sheet) });
+        }
+        if scene.objects != self.scene.objects {
+            let old = self.scene.objects.iter().map(|object| object.id).collect();
+            let new = scene.objects.into_iter().enumerate().collect();
+            changes.extend([Change::Remove(old), Change::Insert(new)]);
+        }
+        self.apply(name, changes)
     }
 
     /// Like [`Document::apply`], for something that goes on for a while, such as
@@ -215,7 +225,7 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lindworm_world::Part;
+    use lindworm_world::{Clip, Part, Sheet};
 
     fn object(id: u32, parent: Option<u32>) -> SceneObject {
         let part = Part { component: "place".to_owned(), fields: Vec::new() };
@@ -226,7 +236,30 @@ mod tests {
     fn document() -> Document {
         let objects =
             vec![object(1, None), object(2, Some(1)), object(3, Some(2)), object(4, None)];
-        Document::new(Scene { objects })
+        Document::new(Scene { objects, ..Scene::default() })
+    }
+
+    fn sheet(columns: i32) -> Sheet {
+        let clips = vec![Clip::new("fly", 0, columns - 1)];
+        Sheet { columns, clips, ..Sheet::new("moth.png") }
+    }
+
+    #[test]
+    fn a_plain_picture_leaves_nothing_behind() {
+        let mut document = document();
+        let picture = || "moth.png".to_owned();
+        let plain = Change::SetSheet { picture: picture(), sheet: Some(Sheet::new("moth.png")) };
+        assert!(!document.apply("Cut", [plain.clone()]));
+        for columns in 2..9 {
+            let cut = Change::SetSheet { picture: picture(), sheet: Some(sheet(columns)) };
+            assert!(document.apply_during(3, "Cut", [cut]));
+        }
+        assert!(document.apply("Join", [plain]));
+        assert_eq!(document.scene().sheets, []);
+        document.undo();
+        assert_eq!(document.scene().sheets, [sheet(8)]);
+        document.undo();
+        assert_eq!(document.scene().sheets, []);
     }
 
     fn set(object: u32, field: &str, value: &str) -> Change {
@@ -249,6 +282,7 @@ mod tests {
             Change::AddPart { object: 1, place: 0, part },
             Change::RemovePart { object: 1, component: "place".to_owned() },
             set(1, "position", "1 2"),
+            Change::SetSheet { picture: "moth.png".to_owned(), sheet: Some(sheet(4)) },
         ];
         for change in changes {
             let mut document = document();
@@ -347,7 +381,7 @@ mod tests {
     #[test]
     fn damaged_trees_do_no_harm() {
         let circle = vec![object(1, Some(2)), object(2, Some(1)), object(3, Some(99))];
-        let document = Document::new(Scene { objects: circle });
+        let document = Document::new(Scene { objects: circle, ..Scene::default() });
         assert!(!document.is_inside(1, 3));
         assert_eq!(document.parent(3), None, "a missing parent is no parent");
         assert_eq!(document.with_contents(&[1]), [1, 2]);

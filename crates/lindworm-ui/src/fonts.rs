@@ -1,18 +1,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use cosmic_text::{
-    Attrs, Buffer, CacheKey, Family, FontSystem, LayoutGlyph, Metrics, Shaping, SwashCache,
-    SwashContent, Weight, Wrap, fontdb,
-};
 use lindworm_draw::{Atlas, Spot};
-use zeno::{Cap, Fill, Join, Mask, Stroke, Transform};
+use swash::zeno::{Cap, Fill, Join, Mask, Stroke, Style as Drawn, Transform};
 
 use crate::Icon;
 use crate::icons::SMALL_WORM;
-
-const FONTS: [&[u8]; 2] =
-    [include_bytes!("../fonts/Inter.ttf"), include_bytes!("../fonts/JetBrainsMono.ttf")];
+use crate::line::{Font, Letters, Line, Look};
 
 const FIRST_ATLAS_SIZE: u32 = 1024;
 /// More than this is not supported by every graphics card.
@@ -46,39 +40,14 @@ impl Style {
         }
     }
 
-    fn attributes(self) -> Attrs<'static> {
-        let (family, weight) = match self {
-            Style::Body | Style::Small => ("Inter", 430),
-            Style::Strong | Style::Title => ("Inter", 600),
-            Style::Large => ("Inter", 650),
-            Style::Code | Style::SmallCode => ("JetBrains Mono", 430),
-        };
-        Attrs::new().family(Family::Name(family)).weight(Weight(weight))
-    }
-}
-
-/// One line of text, ready to draw. Lengths are in pixels.
-pub struct Line {
-    pub width: f32,
-    letters: Vec<LayoutGlyph>,
-}
-
-impl Line {
-    /// The distance from the start to a place in the text, counted in bytes.
-    pub fn position_of(&self, byte: usize) -> f32 {
-        let letter = self.letters.iter().find(|letter| byte < letter.end);
-        letter.map_or(self.width, |letter| {
-            // A place inside a ligature is part of the way through it.
-            let part = byte.saturating_sub(letter.start) as f32;
-            letter.x + letter.w * part / (letter.end - letter.start) as f32
-        })
-    }
-
-    /// The place in `text` that is closest to a distance from the start.
-    pub fn byte_at(&self, text: &str, distance: f32) -> usize {
-        let places = text.char_indices().map(|(byte, _)| byte).chain([text.len()]);
-        let off_by = |byte: &usize| (self.position_of(*byte) - distance).abs();
-        places.min_by(|a, b| off_by(a).total_cmp(&off_by(b))).unwrap_or(0)
+    /// The font and its weight. A normal text has 400, and a bold one 700.
+    fn font(self) -> (Font, u16) {
+        match self {
+            Style::Body | Style::Small => (Font::Inter, 430),
+            Style::Strong | Style::Title => (Font::Inter, 600),
+            Style::Large => (Font::Inter, 650),
+            Style::Code | Style::SmallCode => (Font::JetBrainsMono, 430),
+        }
     }
 }
 
@@ -90,8 +59,9 @@ pub(crate) struct Placed {
     pub spot: Spot,
 }
 
+/// The picture of a letter.
 #[derive(Clone, Copy)]
-struct Letter {
+struct Drawing {
     /// From the writing position to the top left of the picture.
     offset: [f32; 2],
     spot: Spot,
@@ -102,10 +72,9 @@ type Lines = HashMap<String, (Rc<Line>, u32)>;
 
 /// Turns text and icons into pictures, and remembers them.
 pub(crate) struct Fonts {
-    system: FontSystem,
-    drawer: SwashCache,
+    letters: Letters,
     pub atlas: Atlas,
-    letters: HashMap<CacheKey, Letter>,
+    drawings: HashMap<Look, Drawing>,
     icons: HashMap<(Icon, u32), Spot>,
     /// Lines by style and size in pixels.
     lines: HashMap<(Style, u32), Lines>,
@@ -114,13 +83,10 @@ pub(crate) struct Fonts {
 
 impl Fonts {
     pub fn new() -> Fonts {
-        let mut database = fontdb::Database::new();
-        FONTS.into_iter().for_each(|font| database.load_font_data(font.to_vec()));
         Fonts {
-            system: FontSystem::new_with_locale_and_db("en-US".to_owned(), database),
-            drawer: SwashCache::new(),
-            atlas: Atlas::new(FIRST_ATLAS_SIZE),
-            letters: HashMap::new(),
+            letters: Letters::new(),
+            atlas: Atlas::new(FIRST_ATLAS_SIZE, 1),
+            drawings: HashMap::new(),
             icons: HashMap::new(),
             lines: HashMap::new(),
             frame: 0,
@@ -145,15 +111,8 @@ impl Fonts {
             *used = self.frame;
             return line.clone();
         }
-        let mut buffer = Buffer::new_empty(Metrics::new(size, size * 1.5));
-        buffer.set_wrap(Wrap::None);
-        buffer.set_text(text, &style.attributes(), Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.system, false);
-        let line =
-            buffer.layout_runs().next().map_or(Line { width: 0.0, letters: Vec::new() }, |run| {
-                Line { width: run.line_w, letters: run.glyphs.to_vec() }
-            });
-        let line = Rc::new(line);
+        let (font, weight) = style.font();
+        let line = Rc::new(self.letters.line(text, font, weight, size));
         lines.insert(text.to_owned(), (line.clone(), self.frame));
         line
     }
@@ -168,36 +127,34 @@ impl Fonts {
         left: f32,
         middle: f32,
     ) -> Vec<Placed> {
-        // Whole pixels keep letters sharp.
         let base = (middle + style.size() * scale * CAPITAL_HEIGHT / 2.0).round();
         let mut placed = Vec::with_capacity(line.letters.len());
-        for glyph in &line.letters {
-            let glyph = glyph.physical((left, base), 1.0);
-            if let Some(Letter { offset, spot }) = self.letter(glyph.cache_key)
+        for letter in &line.letters {
+            let ([x, y], look) = letter.at([left, base], style.font().1, style.size() * scale);
+            if let Some(Drawing { offset, spot }) = self.drawing(look)
                 && spot.width > 0
             {
-                let (left, top) = (glyph.x as f32 + offset[0], glyph.y as f32 + offset[1]);
+                let (left, top) = (x as f32 + offset[0], y as f32 + offset[1]);
                 placed.push(Placed { left, top, spot });
             }
         }
         placed
     }
 
-    fn letter(&mut self, key: CacheKey) -> Option<Letter> {
-        if let Some(letter) = self.letters.get(&key) {
-            return Some(*letter);
+    fn drawing(&mut self, look: Look) -> Option<Drawing> {
+        if let Some(drawing) = self.drawings.get(&look) {
+            return Some(*drawing);
         }
-        let empty = Letter { offset: [0.0; 2], spot: Spot::default() };
-        let letter = match self.drawer.get_image_uncached(&mut self.system, key) {
-            Some(image) if image.content == SwashContent::Mask => {
+        let drawing = match self.letters.draw(look) {
+            Some(image) => {
                 let place = image.placement;
                 let spot = self.add(place.width, place.height, &image.data)?;
-                Letter { offset: [place.left as f32, -place.top as f32], spot }
+                Drawing { offset: [place.left as f32, -place.top as f32], spot }
             }
-            _ => empty,
+            None => Drawing { offset: [0.0; 2], spot: Spot::default() },
         };
-        self.letters.insert(key, letter);
-        Some(letter)
+        self.drawings.insert(look, drawing);
+        Some(drawing)
     }
 
     /// `size` is in pixels.
@@ -216,8 +173,8 @@ impl Fonts {
         if let Some(spot) = self.atlas.add(width, height, pixels) {
             return Some(spot);
         }
-        self.atlas = Atlas::new((self.atlas.size() * 2).min(LARGEST_ATLAS_SIZE));
-        self.letters.clear();
+        self.atlas = Atlas::new((self.atlas.size() * 2).min(LARGEST_ATLAS_SIZE), 1);
+        self.drawings.clear();
         self.icons.clear();
         self.atlas.add(width, height, pixels)
     }
@@ -236,7 +193,7 @@ pub(crate) fn draw_icon(icon: Icon, size: u32) -> Vec<u8> {
     let (path, style) = match icon {
         Icon::Worm if size <= LARGEST_SMALL_WORM => (SMALL_WORM, Fill::NonZero.into()),
         Icon::Worm => (icon.path(), Fill::NonZero.into()),
-        _ => (icon.path(), zeno::Style::from(stroke)),
+        _ => (icon.path(), Drawn::from(stroke)),
     };
     Mask::new(path)
         .style(style)

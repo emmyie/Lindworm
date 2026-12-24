@@ -29,8 +29,8 @@ The editor does not have to be open. If it is, you see what the AI does right aw
 
 | Tool | What it does |
 |---|---|
-| `project` | Builds the game, and lists the components, objects, code files, runs and mistakes in the code |
-| `edit_scene` | Adds, changes and removes objects, components and values |
+| `project` | Builds the game, and lists the components, objects, code files, pictures, runs and everything that is wrong |
+| `edit_scene` | Adds, changes and removes objects, components and values, and cuts pictures into frames |
 | `play` | Plays the game with the keys and the mouse, much faster than you could. It can also repeat a run, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) |
 | `look` | Shows one tick of a run, with all values |
 | `history` | Shows how values changed during a run |

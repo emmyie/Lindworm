@@ -11,6 +11,7 @@ mod game;
 mod inspector;
 mod paint;
 mod picker;
+mod picture;
 mod runs;
 mod scene;
 mod search;
@@ -30,6 +31,7 @@ use lindworm_ui::{Entry, Icon, Id, Rect, Ui};
 use crate::actions::{self, Action, ActionInfo, Request};
 use crate::run::Phase;
 use crate::workspace::{Focus, Screen, Workspace};
+use crate::{pictures, project};
 
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use find::FindBox;
@@ -64,6 +66,7 @@ pub struct ViewState {
     pub files: files::FilesState,
     pub inspector: inspector::InspectorState,
     picker: picker::Picker,
+    pub picture: picture::PictureState,
     bottom_tab: bottom::BottomTab,
     /// How many lines of output were there, to notice new ones.
     output_lines: usize,
@@ -98,6 +101,7 @@ impl Default for ViewState {
             files: files::FilesState::default(),
             inspector: inspector::InspectorState::default(),
             picker: picker::Picker::default(),
+            picture: picture::PictureState::default(),
             bottom_tab: bottom::BottomTab::Problems,
             output_lines: 0,
             output_filter: String::new(),
@@ -159,6 +163,22 @@ pub fn reveal(workspace: &mut Workspace, path: &str) {
     workspace.focus = Focus::Files;
 }
 
+/// Asks for a new name for a file, right in the list.
+pub fn rename_file(workspace: &mut Workspace, path: &str) {
+    reveal(workspace, path);
+    workspace.view.files.renaming = Some(path.to_owned());
+}
+
+/// Shows the frames and animations of a picture.
+pub fn show_picture(workspace: &mut Workspace, picture: &str) {
+    reveal(workspace, &project::files::join(pictures::FOLDER, picture));
+    workspace.view.picture.open(picture, &workspace.selection);
+    // There is no inspector next to the code.
+    if workspace.screen == Screen::Code {
+        workspace.screen = Screen::Scene;
+    }
+}
+
 /// Starts to look for an object.
 pub fn find_object(workspace: &mut Workspace, ui: &mut Ui) {
     tree::find(workspace, ui);
@@ -212,6 +232,9 @@ pub fn show(
         ui.finish_typing();
         request = actions::perform(workspace, ui, action);
     }
+    if !controls.dropped_files.is_empty() && workspace.view.dialogs.are_closed() {
+        workspace.add_pictures(&controls.dropped_files);
+    }
 
     ui.fill(window, ui.theme.window);
     let top = window.cut_top(TOP_BAR);
@@ -231,7 +254,6 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
     let left = window.cut_left(workspace.view.left);
     let border = window.cut_left(gap);
     ui.splitter(Id::new("left"), border, true, 1.0, &mut workspace.view.left, [150.0, half]);
-    show_left(workspace, ui, left);
 
     if workspace.screen == Screen::Code {
         let size = &mut workspace.view.beside_code;
@@ -250,12 +272,18 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
         ui.splitter(Id::new("right"), border, true, -1.0, size, [220.0, half]);
         inspector::show(workspace, ui, right);
     }
+    // After the inspector, so that what was typed there still belongs to the object
+    // or picture that it shows.
+    show_left(workspace, ui, left);
 
     let most = (window.height - 120.0).max(60.0);
     let below = window.cut_bottom(workspace.view.bottom);
     let border = window.cut_bottom(gap);
     let size = &mut workspace.view.bottom;
     ui.splitter(Id::new("bottom"), border, false, -1.0, size, [HEADER, most]);
+    if workspace.screen == Screen::Scene && ui.clicks(window) {
+        workspace.view.picture.close();
+    }
     match workspace.screen {
         Screen::Scene => scene::show(workspace, ui, window),
         Screen::Code => code::show(workspace, ui, window),
@@ -270,6 +298,9 @@ fn show_left(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let border = area.cut_bottom(ui.theme.gap);
     let size = &mut workspace.view.files_height;
     ui.splitter(Id::new("files"), border, false, -1.0, size, [HEADER, most]);
+    if ui.clicks(area) {
+        workspace.view.picture.close();
+    }
     tree::show(workspace, ui, area);
     files::show(workspace, ui, files);
 }
@@ -338,6 +369,8 @@ fn component_icon(name: &str) -> Icon {
     match name {
         "place" => Icon::Move,
         "shape" => Icon::Shapes,
+        "sprite" => Icon::Image,
+        "animation" => Icon::Play,
         "text" => Icon::Text,
         "body" => Icon::Body,
         "collider" => Icon::Collider,

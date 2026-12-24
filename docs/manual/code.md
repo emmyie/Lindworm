@@ -160,6 +160,39 @@ pub fn shoot(world: &mut World) {
 }
 ```
 
+### Change the animation
+
+`play` starts an animation of the picture by [its name](editor.md#pictures). If it is playing already, it just goes on, so you can call this in every tick.
+
+```rust
+pub fn animate(world: &mut World) {
+    let direction = world.keys.direction();
+    for id in world.basket.ids() {
+        if let Some(animation) = world.animation.get_mut(id) {
+            animation.play(if direction == Vec2::ZERO { "stand" } else { "walk" });
+        }
+        if let Some(sprite) = world.sprite.get_mut(id).filter(|_| direction.x != Fx::ZERO) {
+            sprite.flip = direction.x < Fx::ZERO;
+        }
+    }
+}
+```
+
+The editor lists a name that no picture has under **Problems**.
+
+An animation that does not repeat stays at its last frame. `is_over()` tells when that was shown, for example to remove an explosion, and `start_over()` shows it again. Without a name, `play(0..=3)` shows these frames again and again.
+
+A rule can also make an object with an animation:
+
+```rust
+pub fn explode(world: &mut World, position: Vec2) {
+    let id = world.objects.add("Explosion");
+    world.place.set(id, Place::at(position));
+    world.sprite.set(id, Sprite { picture: "explosion.png".into(), ..Sprite::default() });
+    world.animation.set(id, Animation::of("explode"));
+}
+```
+
 ### Wait for a while
 
 Count down in a hidden field. `Rain` in [Your first game](first-game.md#6-let-it-rain) does it.

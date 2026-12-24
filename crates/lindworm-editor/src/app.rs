@@ -29,7 +29,7 @@ pub struct Editor {
     theme_looked: Instant,
     place: Place,
     /// The system's window for choosing a folder, and what the folder is for.
-    browse: Option<(Browse, BrowseFor)>,
+    browse: Option<(Browse<PathBuf>, BrowseFor)>,
     must_quit: bool,
 }
 
@@ -139,7 +139,7 @@ impl Editor {
                 ("Open project", last.map_or_else(settings::projects_folder, Path::to_owned))
             }
         };
-        self.browse = Some((Browse::start(title, &folder), what));
+        self.browse = Some((Browse::for_folder(title, &folder), what));
     }
 
     /// Goes on when the user has chosen a folder.
@@ -273,6 +273,13 @@ impl Program for Editor {
 
     fn atlas(&mut self) -> Option<&mut Atlas> {
         Some(self.ui.atlas())
+    }
+
+    fn pictures(&mut self) -> Option<&mut Atlas> {
+        match &mut self.place {
+            Place::Start(_) => None,
+            Place::Project(workspace) => Some(workspace.pictures.loaded.atlas()),
+        }
     }
 
     fn may_close(&mut self) -> bool {

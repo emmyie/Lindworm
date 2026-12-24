@@ -28,7 +28,7 @@ body:
     attributes:
       label: Where?
       multiple: true
-      options: [Editor on Linux, Editor on Windows, Editor on macOS, Exported game, Browser]
+      options: [Editor on Linux, Editor on Windows, Exported game, Browser]
     validations:
       required: true
   - type: input

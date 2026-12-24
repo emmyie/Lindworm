@@ -50,6 +50,24 @@ The buttons at the top of the inspector are the components of the object. Click 
 
 The editor keeps the game in order while you do that. If you rename a component, it changes `main.rs`, all your code and the scene. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.
 
+## Pictures
+
+**Add pictures** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
+
+Drag a picture from the list into the scene to make an object with a [sprite](objects.md#sprite). A double click opens it in your drawing program. When you save it there, the scene and the running game show it at once.
+
+Click a picture to see how it is cut into frames, in place of the inspector:
+
+![The frames and animations of a picture](../images/picture.png)
+
+- **Columns** and **Rows** say how many frames there are. A row of three or more squares is cut by itself when you use it the first time.
+- **Smooth** blends the pixels of drawn or painted pictures. Leave it off for pixel art.
+- **Add** gives some of the frames a name, such as `walk`. Drag over the frames to choose them, and set how many are shown in a second, and whether they start over at the end.
+
+All objects with the picture share this. Choose one of the names in their **Animation**, or [start it from a rule](code.md#change-the-animation).
+
+You can rename pictures and animations at any time. The scene and your code follow.
+
 ## Code
 
 ![The code of a component, next to the scene](../images/code.png)
@@ -60,7 +78,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-Not only the compiler reports problems here, but also the scene: components that no longer exist, values that no longer fit, a hinge that hangs on itself. Most of these come with a button that repairs them.
+Not only the compiler reports problems here, but also the scene: components that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture or an animation that does not exist. Wrong names of pictures and animations are also found in your code. Most of these come with a button that repairs them.
 
 ## If something goes wrong
 
@@ -76,6 +94,7 @@ The editor keeps a copy of unsaved work and offers it the next time you open the
 | **Open project** | Ctrl O | |
 | **Save** | Ctrl S | Saves the scene and all code, and builds the game |
 | **Export** | Ctrl E | Makes a game that runs without the editor |
+| **Add pictures** | | Copies [PNG files](#pictures) into the project |
 | **Show folder** | | Opens the project in your file manager |
 | **Close project** | | |
 | **Quit** | Ctrl Q | |

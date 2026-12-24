@@ -2,6 +2,8 @@ use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_link::{Drawn, DrawnLook, Scenery};
 use lindworm_world::Pad;
 
+use crate::Pictures;
+
 /// Width by height of most screens.
 pub const NORMAL_RATIO: f32 = 16.0 / 9.0;
 
@@ -28,11 +30,11 @@ impl Fit {
     }
 
     /// The scenery as it is drawn into the area.
-    pub fn canvas(&self, scenery: &Scenery) -> Canvas {
+    pub fn canvas(&self, scenery: &Scenery, pictures: &Pictures) -> Canvas {
         let mut canvas = Canvas::new(self.half);
         canvas.camera = self.center;
         canvas.background = Color(scenery.background);
-        paint(&mut canvas, scenery);
+        paint(&mut canvas, scenery, pictures);
         canvas
     }
 
@@ -50,7 +52,7 @@ impl Fit {
 }
 
 /// Turns what a game wants to show into shapes.
-pub fn paint(canvas: &mut Canvas, scenery: &Scenery) {
+pub fn paint(canvas: &mut Canvas, scenery: &Scenery, pictures: &Pictures) {
     for item in &scenery.items {
         match &item.look {
             DrawnLook::Shape { round, corner, border, border_color } => {
@@ -61,6 +63,7 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery) {
                     .turned(item.angle);
                 canvas.shapes.push(shape);
             }
+            DrawnLook::Sprite(frame) => canvas.shapes.push(pictures.shape(item, frame)),
             DrawnLook::Text(words) => text(canvas, item, words),
         }
     }

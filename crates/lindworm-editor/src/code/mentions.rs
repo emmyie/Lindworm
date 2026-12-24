@@ -1,0 +1,223 @@
+//! Finds where code names pictures and their animations.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use super::highlight::{TokenKind, highlight};
+
+/// What a text in the code is the name of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Named {
+    Picture,
+    Animation,
+}
+
+/// A name between quotation marks.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Mention {
+    pub what: Named,
+    pub name: String,
+    /// Without the quotation marks, in bytes.
+    pub range: Range<usize>,
+    /// Both are counted from 1.
+    pub line: u32,
+    pub column: u32,
+}
+
+/// What all code files name. A file is only searched again when it changes.
+#[derive(Default)]
+pub struct CodeMentions {
+    /// The text of each file, and what is in it.
+    files: BTreeMap<String, (String, Vec<Mention>)>,
+}
+
+impl CodeMentions {
+    /// Takes the names and the texts of all files.
+    pub fn refresh(&mut self, files: impl Iterator<Item = (String, String)>) {
+        let mut old = std::mem::take(&mut self.files);
+        for (file, text) in files {
+            let known = old.remove(&file).filter(|(known, _)| *known == text);
+            let found = known.unwrap_or_else(|| {
+                let found = mentions(&text);
+                (text, found)
+            });
+            self.files.insert(file, found);
+        }
+    }
+
+    /// The names together with the file that they are in.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Mention)> {
+        let files = self.files.iter();
+        files.flat_map(|(file, (_, found))| found.iter().map(move |found| (file.as_str(), found)))
+    }
+}
+
+/// What starts an animation, up to its name.
+const STARTS: [&str; 2] = [".play(", "Animation::of("];
+
+/// Every text that ends like a picture, and every one that is given to a function
+/// that starts an animation.
+pub fn mentions(code: &str) -> Vec<Mention> {
+    let Texts { found, code_only } = Texts::of(code);
+    // Something else may have a function called `play` too.
+    let has_animations = code_only.to_lowercase().contains("animation");
+    let starts = STARTS.iter().flat_map(|start| code_only.match_indices(start));
+    let calls: Vec<Range<usize>> = starts
+        .filter(|_| has_animations)
+        .map(|(place, start)| inside(&code_only, place + start.len()))
+        .collect();
+    let mut mentions = Vec::new();
+    for range in found {
+        let name = &code[range.clone()];
+        let is_given = |call: &Range<usize>| {
+            call.contains(&range.start) && is_value(&code_only[call.clone()], &range, call.start)
+        };
+        let what = if is_picture_name(name) {
+            Named::Picture
+        } else if calls.iter().any(is_given) {
+            Named::Animation
+        } else {
+            continue;
+        };
+        let before = &code[..range.start];
+        let line = before.matches('\n').count() as u32 + 1;
+        let column = before.rsplit('\n').next().unwrap_or_default().chars().count() as u32 + 1;
+        mentions.push(Mention { what, name: name.to_owned(), range, line, column });
+    }
+    mentions
+}
+
+/// Returns the new code if the name was in it.
+pub fn rename(code: &str, what: Named, old: &str, new: &str) -> Option<String> {
+    let mut renamed = code.to_owned();
+    let mentions = mentions(code);
+    let old_ones = mentions.iter().filter(|mention| mention.what == what && mention.name == old);
+    for mention in old_ones.rev() {
+        renamed.replace_range(mention.range.clone(), new);
+    }
+    (renamed != code).then_some(renamed)
+}
+
+/// The texts in some code, and what is left without them.
+struct Texts {
+    /// Where they are, without the quotation marks.
+    found: Vec<Range<usize>>,
+    /// The code with spaces in place of texts and comments.
+    code_only: String,
+}
+
+impl Texts {
+    fn of(code: &str) -> Texts {
+        let mut found = Vec::new();
+        let mut code_only = code.as_bytes().to_vec();
+        let mut start = 0;
+        for (line, tokens) in code.split('\n').zip(highlight(code)) {
+            // The end of an opening quotation mark. What follows is its text.
+            let mut open: Option<(usize, String)> = None;
+            for (range, kind) in tokens {
+                if !matches!(kind, TokenKind::Text | TokenKind::Comment) {
+                    continue;
+                }
+                code_only[start + range.start..start + range.end].fill(b' ');
+                let text = &line[range.clone()];
+                // `r#"` opens a text that `"#` closes.
+                let signs = text.strip_prefix('r').and_then(|text| text.strip_suffix('"'));
+                match open.take() {
+                    Some((end, closing)) if end == range.start && kind == TokenKind::Text => {
+                        if text.ends_with(closing.as_str()) {
+                            let end = start + range.end - closing.len();
+                            found.push(start + range.start..end);
+                        }
+                    }
+                    _ if text == "\"" => open = Some((range.end, text.to_owned())),
+                    _ => open = signs.map(|signs| (range.end, format!("\"{signs}"))),
+                }
+            }
+            start += line.len() + 1;
+        }
+        // Only whole letters were replaced.
+        Texts { found, code_only: String::from_utf8(code_only).unwrap_or_default() }
+    }
+}
+
+/// From `start` to the bracket that closes what was opened right before it.
+fn inside(code: &str, start: usize) -> Range<usize> {
+    let mut depth = 1;
+    for (place, letter) in code[start..].char_indices() {
+        match letter {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return start..start + place;
+        }
+    }
+    start..code.len()
+}
+
+/// Whether a text can be what a call is given: the text alone, or what one way
+/// through an `if` or a `match` ends with. Others are compared with something, or
+/// go to another function. `start` is where the inside of the call starts.
+fn is_value(call: &str, range: &Range<usize>, start: usize) -> bool {
+    let before = call[..range.start - start].trim_end();
+    let after = call[(range.end - start).min(call.len())..].trim_start();
+    let is_alone = before.is_empty() || ["{", "=>", ";"].iter().any(|end| before.ends_with(end));
+    is_alone && (after.is_empty() || after.starts_with(['}', ',', '.']))
+}
+
+/// Such as `moth.png`, but not only `.png`, or a name with a part that is filled in.
+fn is_picture_name(name: &str) -> bool {
+    let stem = name.to_lowercase().strip_suffix(".png").map(str::to_owned);
+    stem.is_some_and(|stem| !stem.is_empty() && !stem.ends_with('/') && !stem.contains('{'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CODE: &str = r##"
+// It is never "old.png" or .play("comment").
+pub fn update(world: &mut World) {
+    let moth = Sprite { picture: "ö/moth.png".into(), ..Sprite::default() };
+    let file = format!("{name}.png");
+    let is_fast = world.keys.held(Button::Left);
+    world.animation[id].play(if state == "dead" { "fall" } else { "fly" });
+    world.animation.insert(id, Animation::of("hop"));
+    world.animation[id].play(match name.as_str() { "a" | "b" => "one", _ => "" });
+    world.animation[id].play(match kind { "Moth" if is_fast => "two", Some("dead") => r"three" });
+    world.animation[id].play(if name.starts_with("Big") { r#"four"# } else { pick("odd") });
+    log!("fly");
+    let is_picture = name.ends_with(".png");
+}
+"##;
+
+    fn names(what: Named) -> Vec<String> {
+        let found = mentions(CODE).into_iter().filter(|mention| mention.what == what);
+        found.map(|mention| mention.name).collect()
+    }
+
+    #[test]
+    fn names_in_code_are_found() {
+        assert_eq!(names(Named::Picture), ["ö/moth.png"]);
+        assert_eq!(
+            names(Named::Animation),
+            ["fall", "fly", "hop", "one", "", "two", "three", "four"]
+        );
+        let mention = &mentions(CODE)[0];
+        assert_eq!((mention.line, mention.column), (4, 35));
+        assert_eq!(&CODE[mention.range.clone()], "ö/moth.png");
+        assert_eq!(mentions("r#\"a.png\"#")[0].range, 3..8);
+        assert_eq!(mentions("sound.play(\"boom\")"), []);
+        assert_eq!(mentions("animation.play(\"\n\");\n\"a\""), [], "an odd text ends somewhere");
+    }
+
+    #[test]
+    fn only_the_names_themselves_are_renamed() {
+        let code = rename(CODE, Named::Animation, "fly", "glide").unwrap();
+        assert!(code.contains("{ \"glide\" }") && code.contains("log!(\"fly\")"));
+        let code = rename(CODE, Named::Picture, "ö/moth.png", "moon.png").unwrap();
+        assert!(code.contains("\"moon.png\".into()"));
+        assert_eq!(rename(CODE, Named::Picture, "old.png", "new.png"), None);
+    }
+}

@@ -210,7 +210,19 @@ pub struct Drawn {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum DrawnLook {
     Shape { round: bool, corner: f32, border: f32, border_color: [u8; 4] },
+    Sprite(FrameInfo),
     Text(String),
+}
+
+/// One frame of a picture. See [`lindworm_world::Frame`].
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct FrameInfo {
+    pub picture: String,
+    pub columns: i32,
+    pub rows: i32,
+    pub number: i32,
+    pub flip: bool,
+    pub smooth: bool,
 }
 
 /// A component that objects can have.
@@ -240,6 +252,8 @@ pub enum FieldKind {
     Angle,
     Color,
     Text,
+    Picture,
+    Frames,
     Object,
     Choice(Vec<String>),
     Hidden,

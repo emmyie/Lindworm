@@ -3,8 +3,10 @@
 
 mod input;
 mod paint;
+mod pictures;
 mod play;
 
 pub use input::held_buttons;
 pub use paint::{Fit, NORMAL_RATIO, between, paint};
+pub use pictures::{Pictures, TOO_MANY};
 pub use play::{LONGEST_CATCH_UP, new_seed, play};

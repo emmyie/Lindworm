@@ -1,4 +1,5 @@
 use alloc::borrow::ToOwned;
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -6,8 +7,10 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, Game, Table, Tick, Vec2};
 
 use crate::picture::view;
+use crate::sprite::{Animated, animate, begin_animations, sheet_of};
 use crate::{
-    AnyTable, Button, Camera, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene, Shape, Text,
+    AnyTable, Button, Camera, Frames, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene,
+    Shape, Sheet, Sprite, Text,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -20,6 +23,8 @@ pub struct Blocks<'a> {
     pub objects: &'a Objects,
     pub place: &'a Table<Place>,
     pub shape: &'a Table<Shape>,
+    pub sprite: &'a Table<Sprite>,
+    pub sheets: &'a [Sheet],
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub keys: &'a Keys,
@@ -39,6 +44,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn blocks(&self) -> Blocks<'_>;
 
     fn moving(&mut self) -> Moving<'_>;
+
+    fn animated(&mut self) -> Animated<'_>;
 
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
@@ -81,6 +88,10 @@ pub struct Beginning {
 impl Beginning {
     pub fn new(scene: &Scene) -> Beginning {
         Beginning { scene: Arc::new(scene.clone()), is_wanted: false }
+    }
+
+    pub fn sheets(&self) -> &[Sheet] {
+        &self.scene.sheets
     }
 
     pub fn ask(&mut self) {
@@ -146,7 +157,33 @@ pub fn load(world: &mut impl Project, scene: &Scene) -> Vec<Issue> {
             }
         }
     }
+    issues.extend(unknown_animations(world, scene));
+    // The world may not know its own scene yet.
+    begin_animations(world.animated(), &scene.sheets);
     issues
+}
+
+/// Animations of the scene with a name that their picture does not have.
+fn unknown_animations(world: &mut impl Project, scene: &Scene) -> Vec<Issue> {
+    let Animated { sprites, animations, .. } = world.animated();
+    let mut unknown = Vec::new();
+    for (id, animation) in animations.iter() {
+        let (Frames::Named(name), Some(sprite)) = (&animation.frames, sprites.get(id)) else {
+            continue;
+        };
+        let sheet = sheet_of(&scene.sheets, &sprite.picture);
+        if sheet.and_then(|sheet| sheet.clip(name)).is_none() {
+            let picture = &sprite.picture.0;
+            unknown.push((id, format!("`{name}` is not an animation of {picture}")));
+        }
+    }
+    let objects = world.blocks().objects;
+    let issue = |(id, problem)| {
+        let object = objects.get(id)?.scene_id?;
+        let (component, field) = ("animation".to_owned(), "frames".to_owned());
+        Some(Issue { object, component, field, problem })
+    };
+    unknown.into_iter().filter_map(issue).collect()
 }
 
 pub fn begin_tick(keys: &mut Keys, log: &mut Log, tick: &Tick<Pad>) {
@@ -170,8 +207,10 @@ pub fn end_system(world: &mut impl Project) {
     }
 }
 
-/// Catches values that were set for objects that were already gone.
+/// Goes on with all animations, and catches values that were set for objects that
+/// were already gone.
 pub fn end_tick(world: &mut impl Project) {
+    animate(world.animated());
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
 }
@@ -185,8 +224,8 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// Makes a `World` from the components and systems of a game.
 ///
 /// `World` is a plain struct with one public table per component. Next to the
-/// components of the game it has `place`, `shape`, `text`, `body`, `collider`,
-/// `hinge` and `camera`, and these fields:
+/// components of the game it has `place`, `shape`, `sprite`, `animation`, `text`,
+/// `body`, `collider`, `hinge` and `camera`, and these fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
 /// - `objects`: all objects with their names. Add and remove them here.
@@ -243,6 +282,8 @@ macro_rules! project {
         $crate::__world! {
             place: $crate::Place,
             shape: $crate::Shape,
+            sprite: $crate::Sprite,
+            animation: $crate::Animation,
             text: $crate::Text,
             body: $crate::Body,
             collider: $crate::Collider,
@@ -382,6 +423,8 @@ macro_rules! __world {
                     objects: &self.objects,
                     place: &self.place,
                     shape: &self.shape,
+                    sprite: &self.sprite,
+                    sheets: self.__beginning.sheets(),
                     text: &self.text,
                     camera: &self.camera,
                     keys: &self.keys,
@@ -397,6 +440,14 @@ macro_rules! __world {
                     collider: &self.collider,
                     hinge: &self.hinge,
                     touches: &mut self.touches,
+                }
+            }
+
+            fn animated(&mut self) -> $crate::__private::Animated<'_> {
+                $crate::__private::Animated {
+                    sprites: &mut self.sprite,
+                    animations: &mut self.animation,
+                    sheets: self.__beginning.sheets(),
                 }
             }
 

@@ -14,6 +14,7 @@ pub(crate) struct ShapePainter {
     /// Width and height of the target, for the shader.
     target_size: wgpu::Buffer,
     letters: wgpu::Texture,
+    pictures: wgpu::Texture,
     bindings: wgpu::BindGroup,
 }
 
@@ -22,7 +23,7 @@ impl ShapePainter {
         let shader = device.create_shader_module(wgpu::include_wgsl!("shapes.wgsl"));
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Unorm8x4, 6 => Unorm8x4
+            5 => Unorm8x4, 6 => Unorm8x4, 7 => Uint32
         ];
         // The format converts colors to sRGB itself, so it needs linear ones.
         let wants_linear = f64::from(u8::from(format != format.remove_srgb_suffix()));
@@ -64,10 +65,11 @@ impl ShapePainter {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let letters = letter_texture(device, 1);
-        let bindings = bind(device, &pipeline, &target_size, &letters);
+        let letters = atlas_texture(device, 1, LETTERS);
+        let pictures = atlas_texture(device, 1, PICTURES);
+        let bindings = bind(device, &pipeline, &target_size, &letters, &pictures);
         let buffer = shape_buffer(device, 1024);
-        ShapePainter { pipeline, buffer, target_size, letters, bindings }
+        ShapePainter { pipeline, buffer, target_size, letters, pictures, bindings }
     }
 
     /// Draws each layer into its viewport, from back to front, and leaves the
@@ -78,11 +80,7 @@ impl ShapePainter {
         queue: &wgpu::Queue,
         target: &wgpu::Texture,
         layers: &[Layer],
-        atlas: Option<&mut Atlas>,
     ) {
-        if let Some(atlas) = atlas {
-            self.upload_letters(device, queue, atlas);
-        }
         let shapes: Vec<Shape> = layers.iter().flat_map(to_pixels).collect();
         if self.buffer.size() < size_of_val(&shapes[..]) as u64 {
             self.buffer = shape_buffer(device, shapes.len().next_power_of_two());
@@ -117,31 +115,56 @@ impl ShapePainter {
         queue.submit([encoder.finish()]);
     }
 
-    fn upload_letters(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &mut Atlas) {
-        let size = atlas.size();
-        if self.letters.width() != size {
-            self.letters = letter_texture(device, size);
-            self.bindings = bind(device, &self.pipeline, &self.target_size, &self.letters);
+    /// Takes over what changed in the letters since the last time.
+    pub fn load_letters(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &mut Atlas) {
+        if self.letters.width() != atlas.size() {
+            self.letters = atlas_texture(device, atlas.size(), LETTERS);
+            self.bind_again(device);
         }
-        let Some((first_row, pixels)) = atlas.take_changes() else { return };
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d { x: 0, y: first_row, z: 0 },
-                ..self.letters.as_image_copy()
-            },
-            pixels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(size),
-                rows_per_image: None,
-            },
-            wgpu::Extent3d {
-                width: size,
-                height: pixels.len() as u32 / size,
-                depth_or_array_layers: 1,
-            },
-        );
+        upload(queue, &self.letters, atlas);
     }
+
+    /// The same for the pictures.
+    pub fn load_pictures(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &mut Atlas) {
+        // An old graphics card may only hold less. The pictures are missing then, but
+        // everything else goes on.
+        if atlas.size() > device.limits().max_texture_dimension_2d {
+            return;
+        }
+        if self.pictures.width() != atlas.size() {
+            self.pictures = atlas_texture(device, atlas.size(), PICTURES);
+            self.bind_again(device);
+        }
+        upload(queue, &self.pictures, atlas);
+    }
+
+    fn bind_again(&mut self, device: &wgpu::Device) {
+        let ShapePainter { pipeline, target_size, letters, pictures, .. } = self;
+        self.bindings = bind(device, pipeline, target_size, letters, pictures);
+    }
+}
+
+fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, atlas: &mut Atlas) {
+    let size = atlas.size();
+    let Some((first_row, pixels)) = atlas.take_changes() else { return };
+    let bytes_per_row = size * texture.format().block_copy_size(None).unwrap_or(1);
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d { x: 0, y: first_row, z: 0 },
+            ..texture.as_image_copy()
+        },
+        pixels,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(bytes_per_row),
+            rows_per_image: None,
+        },
+        wgpu::Extent3d {
+            width: size,
+            height: pixels.len() as u32 / bytes_per_row,
+            depth_or_array_layers: 1,
+        },
+    );
 }
 
 /// Converts a layer to pixels from the top left of the window, behind a box
@@ -187,14 +210,19 @@ fn shape_buffer(device: &wgpu::Device, shapes: usize) -> wgpu::Buffer {
     })
 }
 
-fn letter_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
+/// Only the opacity.
+const LETTERS: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+/// Not as sRGB, because the shader blends colors the way drawing programs do.
+const PICTURES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+fn atlas_texture(device: &wgpu::Device, size: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("letters"),
+        label: Some("atlas"),
         size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R8Unorm,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
         texture_binding_view_dimension: None,
@@ -206,7 +234,10 @@ fn bind(
     pipeline: &wgpu::RenderPipeline,
     target_size: &wgpu::Buffer,
     letters: &wgpu::Texture,
+    pictures: &wgpu::Texture,
 ) -> wgpu::BindGroup {
+    let letters = letters.create_view(&Default::default());
+    let pictures = pictures.create_view(&Default::default());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("shapes"),
         layout: &pipeline.get_bind_group_layout(0),
@@ -214,9 +245,11 @@ fn bind(
             wgpu::BindGroupEntry { binding: 0, resource: target_size.as_entire_binding() },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::TextureView(
-                    &letters.create_view(&Default::default()),
-                ),
+                resource: wgpu::BindingResource::TextureView(&letters),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&pictures),
             },
         ],
     })
@@ -330,7 +363,15 @@ impl WindowRenderer {
         Screen { size, scale: self.window.scale_factor() as f32 }
     }
 
-    pub fn draw(&mut self, layers: &[Layer], atlas: Option<&mut Atlas>) {
+    pub fn load_letters(&mut self, atlas: &mut Atlas) {
+        self.painter.load_letters(&self.device, &self.queue, atlas);
+    }
+
+    pub fn load_pictures(&mut self, atlas: &mut Atlas) {
+        self.painter.load_pictures(&self.device, &self.queue, atlas);
+    }
+
+    pub fn draw(&mut self, layers: &[Layer]) {
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
         let frame = match self.surface.get_current_texture() {
             Success(frame) | Suboptimal(frame) => frame,
@@ -338,7 +379,7 @@ impl WindowRenderer {
             // Hidden or busy: skip this frame.
             _ => return,
         };
-        self.painter.paint(&self.device, &self.queue, &frame.texture, layers, atlas);
+        self.painter.paint(&self.device, &self.queue, &frame.texture, layers);
         self.window.pre_present_notify();
         self.queue.present(frame);
     }

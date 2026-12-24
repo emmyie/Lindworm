@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 
 use lindworm_document::{Change, Document, SceneFile};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
-use lindworm_world::{Part, Scene, SceneObject};
+use lindworm_world::{Clip, Fx, Part, Scene, SceneObject, Sheet, is_clip_name};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::game::Game;
 use super::overview::{find_component, find_in_scene, no_such_object};
 use super::tools::read;
+use crate::pictures::picture_name;
 use crate::project::Folder;
 
 type Values = BTreeMap<String, BTreeMap<String, Value>>;
@@ -43,6 +44,25 @@ enum Edit {
         #[serde(default)]
         components: Vec<String>,
     },
+    Picture {
+        picture: String,
+        columns: Option<i32>,
+        rows: Option<i32>,
+        smooth: Option<bool>,
+        /// Nothing removes one.
+        #[serde(default)]
+        animations: BTreeMap<String, Option<ClipEdit>>,
+    },
+}
+
+/// What changes about an animation of a picture.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClipEdit {
+    /// The first and the last one.
+    frames: Option<[i32; 2]>,
+    speed: Option<f32>,
+    repeat: Option<bool>,
 }
 
 /// Tells `null` from a field that is missing.
@@ -53,11 +73,11 @@ fn given<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<String>>, D
 pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     let Arguments { changes } = read(arguments)?;
     let mut game = Game::build(folder)?;
-    let (mut file, mut document) = SceneFile::open(&folder.scene())?;
+    let (mut file, mut document) = SceneFile::open(&folder.scene(), &folder.animations())?;
     let known = issues(&mut game, document.scene())?;
     let mut done = Vec::new();
     for (edit, number) in changes.into_iter().zip(1..) {
-        let result = apply(&mut document, &game.components, edit);
+        let result = apply(folder, &mut document, &game.components, edit);
         done.push(result.map_err(|problem| {
             format!("Change {number} does not fit: {problem}\nNothing was saved.")
         })?);
@@ -91,8 +111,34 @@ fn describe(issue: &IssueInfo, scene: &Scene) -> String {
 }
 
 /// Returns what was done.
-fn apply(document: &mut Document, known: &[ComponentInfo], edit: Edit) -> Result<String, String> {
+fn apply(
+    folder: &Folder,
+    document: &mut Document,
+    known: &[ComponentInfo],
+    edit: Edit,
+) -> Result<String, String> {
     match edit {
+        Edit::Picture { picture, columns, rows, smooth, animations } => {
+            // Another way to write the same name would lead to a second file for it.
+            if !folder.files().iter().any(|file| picture_name(file) == Some(&picture)) {
+                return Err(format!("there is no picture `{picture}` in the folder pictures"));
+            }
+            let old = document.scene().sheet(&picture).cloned();
+            let mut sheet = old.unwrap_or_else(|| Sheet::new(&picture));
+            sheet.columns = columns.unwrap_or(sheet.columns);
+            sheet.rows = rows.unwrap_or(sheet.rows);
+            sheet.smooth = smooth.unwrap_or(sheet.smooth);
+            if [sheet.columns, sheet.rows].iter().any(|side| !(1..=Sheet::MOST).contains(side)) {
+                return Err(format!("columns and rows go from 1 to {}", Sheet::MOST));
+            }
+            for (name, edit) in animations {
+                change_clip(&mut sheet, &name, edit)?;
+            }
+            document.apply("Picture", [Change::SetSheet { picture, sheet: Some(sheet.clone()) }]);
+            let names: Vec<&str> = sheet.clips.iter().map(|clip| clip.name.as_str()).collect();
+            let has = if names.is_empty() { "no animations".to_owned() } else { names.join(", ") };
+            Ok(format!("Changed {}: {} frames, {has}", sheet.picture, sheet.count()))
+        }
         Edit::Add { name, parent, components } => {
             let parent = parent.map(|parent| find(document.scene(), &parent)).transpose()?;
             let id = document.new_id();
@@ -142,6 +188,33 @@ fn apply(document: &mut Document, known: &[ComponentInfo], edit: Edit) -> Result
             Ok(format!("Removed {} from {object} ({id:08x})", components.join(", ")))
         }
     }
+}
+
+fn change_clip(sheet: &mut Sheet, name: &str, edit: Option<ClipEdit>) -> Result<(), String> {
+    let Some(edit) = edit else {
+        sheet.clips.retain(|clip| clip.name != name);
+        return Ok(());
+    };
+    if !is_clip_name(name) {
+        return Err(format!("`{name}` is no name for an animation. It cannot start with a digit"));
+    }
+    let end = sheet.count() - 1;
+    if sheet.clip(name).is_none() {
+        sheet.clips.push(Clip::new(name, 0, end));
+    }
+    let Some(clip) = sheet.clips.iter_mut().find(|clip| clip.name == name) else { return Ok(()) };
+    if let Some([first, last]) = edit.frames {
+        if first < 0 || last < first || last > end {
+            return Err(format!("the frames of `{name}` have to be from 0 to {end}"));
+        }
+        (clip.first, clip.last) = (first, last);
+    }
+    if let Some(speed) = edit.speed {
+        let speed = Fx::parse(&speed.to_string()).filter(|speed| *speed >= Fx::ZERO);
+        clip.speed = speed.ok_or("the speed is a number of frames per second")?;
+    }
+    clip.repeat = edit.repeat.unwrap_or(clip.repeat);
+    Ok(())
 }
 
 fn with_parts(scene: &Scene, id: u32) -> String {

@@ -1,0 +1,254 @@
+use std::collections::BTreeMap;
+use std::io::Cursor;
+
+use lindworm_draw::{Atlas, Color, Shape, Spot};
+use lindworm_link::{Drawn, FrameInfo};
+
+/// Red, green, blue and opacity.
+const DEPTH: u32 = 4;
+const FIRST_SIZE: u32 = 512;
+/// Nearly every graphics card can hold this much.
+const LARGEST_SIZE: u32 = 4096;
+/// What is wrong with a picture that [`Pictures::is_left_out`].
+pub const TOO_MANY: &str = "all pictures together are too large";
+/// Marks a picture that is missing or broken.
+const MISSING: Color = Color::hex(0xFF_4F_D8);
+
+/// The pictures of a game, ready to be drawn.
+pub struct Pictures {
+    atlas: Atlas,
+    loaded: BTreeMap<String, Loaded>,
+    /// Whether another arrangement can show more than this one.
+    must_arrange: bool,
+}
+
+struct Loaded {
+    image: Image,
+    /// Nothing if there was no space left.
+    spot: Option<Spot>,
+}
+
+/// A decoded picture. The colors are already multiplied with the opacity, so that
+/// they can be blended.
+struct Image {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+impl Default for Pictures {
+    fn default() -> Pictures {
+        let atlas = Atlas::new(FIRST_SIZE, DEPTH);
+        Pictures { atlas, loaded: BTreeMap::new(), must_arrange: false }
+    }
+}
+
+impl Pictures {
+    /// Adds a PNG file, or replaces the one of that name. Call
+    /// [`arrange`](Self::arrange) after all of them.
+    ///
+    /// # Errors
+    ///
+    /// If it is no PNG file, or if it is too large. A picture that had the name
+    /// before is then still shown.
+    pub fn add(&mut self, name: &str, file: &[u8]) -> Result<(), String> {
+        let image = Image::read(file)?;
+        let old = self.loaded.insert(name.to_owned(), Loaded { image, spot: None });
+        // The atlas cannot give space back, so a replaced picture starts it over.
+        self.must_arrange |= old.is_some() || !self.place(name);
+        Ok(())
+    }
+
+    pub fn remove(&mut self, name: &str) {
+        self.loaded.remove(name);
+        self.must_arrange |= self.has_left_out();
+    }
+
+    /// Finds a place for all pictures, if some have none.
+    pub fn arrange(&mut self) {
+        if std::mem::take(&mut self.must_arrange) {
+            self.place_all();
+        }
+    }
+
+    fn has_left_out(&self) -> bool {
+        self.loaded.values().any(|loaded| loaded.spot.is_none())
+    }
+
+    /// Whether there was no space left for a picture.
+    pub fn is_left_out(&self, name: &str) -> bool {
+        self.loaded.get(name).is_some_and(|loaded| loaded.spot.is_none())
+    }
+
+    /// Width and height in pixels.
+    pub fn size(&self, name: &str) -> Option<[u32; 2]> {
+        self.loaded.get(name).map(|loaded| [loaded.image.width, loaded.image.height])
+    }
+
+    pub fn atlas(&mut self) -> &mut Atlas {
+        &mut self.atlas
+    }
+
+    fn place(&mut self, name: &str) -> bool {
+        let Some(loaded) = self.loaded.get_mut(name) else { return false };
+        let Image { width, height, pixels } = &loaded.image;
+        loaded.spot = self.atlas.add(*width, *height, pixels);
+        loaded.spot.is_some()
+    }
+
+    /// Fills a new atlas that is just large enough.
+    fn place_all(&mut self) {
+        let mut names: Vec<String> = self.loaded.keys().cloned().collect();
+        // Rows of similar height waste the least space.
+        names.sort_by_key(|name| std::cmp::Reverse(self.loaded[name].image.height));
+        let mut size = FIRST_SIZE;
+        loop {
+            self.atlas = Atlas::new(size, DEPTH);
+            let placed = names.iter().filter(|name| self.place(name)).count();
+            if placed == names.len() || size >= LARGEST_SIZE {
+                return;
+            }
+            size *= 2;
+        }
+    }
+
+    /// Where a frame is in the atlas. Nothing if there is nothing to show.
+    pub fn spot(&self, frame: &FrameInfo) -> Option<Spot> {
+        let spot = self.loaded.get(&frame.picture)?.spot?;
+        part(spot, frame)
+    }
+
+    /// The shape that shows a sprite.
+    pub(crate) fn shape(&self, item: &Drawn, frame: &FrameInfo) -> Shape {
+        let Some(spot) = self.spot(frame) else {
+            let width = item.half[0].min(item.half[1]) * 0.15;
+            return Shape::rect(item.center, item.half, MISSING.opacity(0.25))
+                .bordered(width, MISSING)
+                .turned(item.angle);
+        };
+        // A picture with a negative width is mirrored.
+        let half = [if frame.flip { -item.half[0] } else { item.half[0] }, item.half[1]];
+        Shape::picture(item.center, half, spot, frame.smooth, Color(item.color)).turned(item.angle)
+    }
+}
+
+/// Where one frame is. Nothing if the picture has fewer pixels than frames.
+fn part(spot: Spot, frame: &FrameInfo) -> Option<Spot> {
+    let count = |value: i32| u32::try_from(value).unwrap_or(1).max(1);
+    let (columns, rows) = (count(frame.columns), count(frame.rows));
+    let (width, height) = (spot.width / columns, spot.height / rows);
+    // A number that is too high starts over, so that there is always something.
+    let number = frame.number.rem_euclid(columns.saturating_mul(rows).min(1 << 24) as i32) as u32;
+    (width > 0 && height > 0).then(|| Spot {
+        left: spot.left + number % columns * width,
+        top: spot.top + number / columns * height,
+        width,
+        height,
+    })
+}
+
+impl Image {
+    fn read(file: &[u8]) -> Result<Image, String> {
+        let problem = |error: png::DecodingError| format!("it is no PNG file: {error}");
+        let mut decoder = png::Decoder::new(Cursor::new(file));
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        let mut reader = decoder.read_info().map_err(problem)?;
+        // Before it needs any memory.
+        let (width, height) = (reader.info().width, reader.info().height);
+        if width >= LARGEST_SIZE || height >= LARGEST_SIZE {
+            let most = LARGEST_SIZE - 1;
+            return Err(format!("it has {width} x {height} pixels, and only {most} x {most} fit"));
+        }
+        let size = reader.output_buffer_size().ok_or("it is too large")?;
+        let mut read = vec![0; size];
+        let info = reader.next_frame(&mut read).map_err(problem)?;
+        read.truncate(info.buffer_size());
+        let pixels: Vec<[u8; 4]> = match info.color_type {
+            png::ColorType::Grayscale => read.iter().map(|&gray| [gray, gray, gray, 255]).collect(),
+            png::ColorType::GrayscaleAlpha => {
+                read.as_chunks().0.iter().map(|&[gray, alpha]| [gray, gray, gray, alpha]).collect()
+            }
+            png::ColorType::Rgb => read
+                .as_chunks()
+                .0
+                .iter()
+                .map(|&[red, green, blue]| [red, green, blue, 255])
+                .collect(),
+            png::ColorType::Rgba => read.as_chunks().0.to_vec(),
+            png::ColorType::Indexed => return Err("its colors cannot be read".to_owned()),
+        };
+        let pixels = pixels.into_iter().flat_map(multiplied).collect();
+        Ok(Image { width: info.width, height: info.height, pixels })
+    }
+}
+
+fn multiplied([red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
+    let part = |color: u8| (u16::from(color) * u16::from(alpha)).div_ceil(255) as u8;
+    [part(red), part(green), part(blue), alpha]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture in which every pixel has the same color.
+    fn png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+        let mut file = Vec::new();
+        let mut encoder = png::Encoder::new(&mut file, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&color.repeat((width * height) as usize)).unwrap();
+        writer.finish().unwrap();
+        file
+    }
+
+    fn frame(columns: i32, rows: i32, number: i32) -> FrameInfo {
+        let picture = "a.png".to_owned();
+        FrameInfo { picture, columns, rows, number, flip: false, smooth: false }
+    }
+
+    #[test]
+    fn frames_are_counted_like_words_on_a_page() {
+        let spot = Spot { left: 100, top: 50, width: 64, height: 32 };
+        let place = |number| part(spot, &frame(4, 2, number)).map(|spot| (spot.left, spot.top));
+        assert_eq!(place(0), Some((100, 50)));
+        assert_eq!(place(3), Some((148, 50)));
+        assert_eq!(place(4), Some((100, 66)));
+        assert_eq!(place(8), place(0), "it starts over");
+        assert_eq!(place(-1), place(7));
+        assert_eq!(part(spot, &frame(65, 1, 0)), None, "a frame has at least one pixel");
+        assert_eq!(part(spot, &frame(0, -3, 0)), Some(spot), "nonsense shows the whole picture");
+    }
+
+    #[test]
+    fn pictures_can_be_replaced_and_the_space_grows() {
+        let mut pictures = Pictures::default();
+        for number in 0..5 {
+            pictures.add(&format!("{number}.png"), &png(300, 300, [200, 100, 0, 128])).unwrap();
+        }
+        pictures.arrange();
+        assert_eq!(pictures.atlas.size(), 1024);
+        assert!(pictures.loaded.values().all(|loaded| loaded.spot.is_some()));
+        assert_eq!(pictures.loaded["0.png"].image.pixels[..4], [101, 51, 0, 128]);
+
+        pictures.add("0.png", &png(16, 8, [255; 4])).unwrap();
+        assert_eq!(pictures.size("0.png"), Some([16, 8]));
+        assert!(pictures.add("0.png", b"text").is_err());
+        assert_eq!(pictures.size("0.png"), Some([16, 8]), "the last good one stays");
+        assert!(pictures.add("large.png", &png(5000, 1, [0; 4])).is_err());
+    }
+
+    #[test]
+    fn a_picture_that_was_left_out_comes_back() {
+        let mut pictures = Pictures::default();
+        for (name, height) in [("a", 2000), ("b", 2000), ("c", 2001)] {
+            pictures.add(name, &png(4000, height, [255; 4])).unwrap();
+        }
+        pictures.arrange();
+        let left_out = |pictures: &Pictures| ["a", "b", "c"].map(|name| pictures.is_left_out(name));
+        assert_eq!(left_out(&pictures), [false, true, false]);
+        pictures.remove("a");
+        pictures.arrange();
+        assert_eq!(left_out(&pictures), [false; 3]);
+    }
+}

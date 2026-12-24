@@ -10,7 +10,11 @@ use winit::window::{Fullscreen, Window, WindowId};
 use lindworm_draw::{Atlas, Canvas};
 
 use crate::Controls;
+#[cfg(target_os = "linux")]
+use crate::drops::Drops;
 use crate::renderer::WindowRenderer;
+#[cfg(not(target_family = "wasm"))]
+use crate::waiting::wait_for;
 
 /// Something that fills a window, such as a game or a tool.
 pub trait Program: 'static {
@@ -37,6 +41,11 @@ pub trait Program: 'static {
 
     /// The letters that the layers use, if any.
     fn atlas(&mut self) -> Option<&mut Atlas> {
+        None
+    }
+
+    /// The pictures that the layers use, if any.
+    fn pictures(&mut self) -> Option<&mut Atlas> {
         None
     }
 
@@ -82,6 +91,8 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         title: String::new(),
         is_full_screen: false,
         last_frame: Instant::now(),
+        #[cfg(target_os = "linux")]
+        drops: Drops::watch(event_loop.owned_display_handle()),
         #[cfg(not(target_family = "wasm"))]
         failure: None,
     };
@@ -109,6 +120,8 @@ struct App<P> {
     title: String,
     is_full_screen: bool,
     last_frame: Instant,
+    #[cfg(target_os = "linux")]
+    drops: Option<Drops>,
     #[cfg(not(target_family = "wasm"))]
     failure: Option<String>,
 }
@@ -119,6 +132,10 @@ impl<P: Program> App<P> {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame);
         self.last_frame = now;
+        #[cfg(target_os = "linux")]
+        if let Some(drops) = &mut self.drops {
+            self.controls.dropped_files.extend(drops.take());
+        }
         let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed)?;
         renderer.window.set_cursor(self.controls.cursor);
         if self.controls.full_screen != self.is_full_screen {
@@ -132,7 +149,13 @@ impl<P: Program> App<P> {
             renderer.window.set_title(&title);
             self.title = title;
         }
-        renderer.draw(&layers, self.program.atlas());
+        if let Some(letters) = self.program.atlas() {
+            renderer.load_letters(letters);
+        }
+        if let Some(pictures) = self.program.pictures() {
+            renderer.load_pictures(pictures);
+        }
+        renderer.draw(&layers);
         renderer.window.request_redraw();
         Ok(())
     }
@@ -168,7 +191,7 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
             let _ = ready.send_event(renderer.await);
         });
         #[cfg(not(target_family = "wasm"))]
-        let _ = ready.send_event(pollster::block_on(renderer));
+        let _ = ready.send_event(wait_for(renderer));
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, renderer: RendererResult) {

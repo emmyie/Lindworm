@@ -23,7 +23,7 @@ pub struct Input {
     pub command: bool,
     pub shift: bool,
     pub alt: bool,
-    /// Letters, or a slash, pressed together with Ctrl, or Command on a Mac.
+    /// Letters, or a slash, pressed together with Ctrl.
     pub shortcuts: Vec<char>,
 }
 
@@ -52,8 +52,11 @@ impl Input {
         } else {
             Vec::new()
         };
+        let buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
+        let is_click = buttons.iter().any(|button| controls.clicked(*button));
+        let mouse = if is_click { controls.click_pixels } else { controls.mouse_pixels };
         Input {
-            mouse: controls.mouse_pixels.map(|pixels| pixels / scale),
+            mouse: mouse.map(|pixels| pixels / scale),
             clicked: controls.clicked(MouseButton::Left),
             double_clicked: false,
             right_clicked: controls.clicked(MouseButton::Right),

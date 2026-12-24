@@ -11,15 +11,17 @@ mod edit;
 mod fonts;
 mod icons;
 mod input;
+mod line;
 mod rect;
 mod theme;
 mod ui;
 mod widgets;
 
 pub use edit::{Key, TextEdit};
-pub use fonts::{Line, Style};
+pub use fonts::Style;
 pub use icons::Icon;
 pub use input::Input;
+pub use line::Line;
 pub use rect::Rect;
 pub use theme::{THEMES, Theme};
 pub use ui::{Id, Ui};

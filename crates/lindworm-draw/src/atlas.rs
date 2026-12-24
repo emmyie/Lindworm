@@ -1,12 +1,14 @@
 use std::ops::Range;
 
-/// One picture that holds many letters, so that they can be drawn together.
-/// Every pixel is one byte of opacity.
+/// One picture that holds many letters or pictures, so that they can be drawn
+/// together.
 pub struct Atlas {
     /// The width and height.
     size: u32,
+    /// Bytes per pixel.
+    depth: u32,
     pixels: Vec<u8>,
-    /// Rows of letters of similar height.
+    /// Rows of similar height.
     shelves: Vec<Shelf>,
     changed: Range<u32>,
 }
@@ -14,7 +16,7 @@ pub struct Atlas {
 struct Shelf {
     top: u32,
     height: u32,
-    /// Where the next letter goes.
+    /// Where the next one goes.
     left: u32,
 }
 
@@ -28,9 +30,10 @@ pub struct Spot {
 }
 
 impl Atlas {
-    pub fn new(size: u32) -> Atlas {
-        let pixels = vec![0; (size * size) as usize];
-        Atlas { size, pixels, shelves: Vec::new(), changed: 0..size }
+    /// Letters need one byte per pixel for their opacity, and pictures four.
+    pub fn new(size: u32, depth: u32) -> Atlas {
+        let pixels = vec![0; (size * size * depth) as usize];
+        Atlas { size, depth, pixels, shelves: Vec::new(), changed: 0..size }
     }
 
     pub fn size(&self) -> u32 {
@@ -41,9 +44,10 @@ impl Atlas {
     ///
     /// # Panics
     ///
-    /// If `pixels` does not have one byte per pixel.
+    /// If `pixels` does not have the right number of bytes.
     pub fn add(&mut self, width: u32, height: u32, pixels: &[u8]) -> Option<Spot> {
-        assert_eq!(pixels.len(), (width * height) as usize, "one byte per pixel");
+        let bytes = width * height * self.depth;
+        assert_eq!(pixels.len(), bytes as usize, "{} bytes per pixel", self.depth);
         // One empty pixel between neighbors keeps them from bleeding together.
         let (full_width, full_height) = (width + 1, height + 1);
         let fits = |shelf: &Shelf| {
@@ -65,8 +69,9 @@ impl Atlas {
         let shelf = &mut self.shelves[index];
         let spot = Spot { left: shelf.left, top: shelf.top, width, height };
         shelf.left += full_width;
-        for (row, line) in (spot.top..).zip(pixels.chunks_exact(width.max(1) as usize)) {
-            let start = (row * self.size + spot.left) as usize;
+        let line_length = (width * self.depth).max(1) as usize;
+        for (row, line) in (spot.top..).zip(pixels.chunks_exact(line_length)) {
+            let start = ((row * self.size + spot.left) * self.depth) as usize;
             self.pixels[start..start + line.len()].copy_from_slice(line);
         }
         let bottom = spot.top + height;
@@ -82,8 +87,8 @@ impl Atlas {
     /// from there on.
     pub fn take_changes(&mut self) -> Option<(u32, &[u8])> {
         let rows = std::mem::take(&mut self.changed);
-        let start = (rows.start * self.size) as usize;
-        let end = (rows.end * self.size) as usize;
+        let start = (rows.start * self.size * self.depth) as usize;
+        let end = (rows.end * self.size * self.depth) as usize;
         (!rows.is_empty()).then(|| (rows.start, &self.pixels[start..end]))
     }
 }
@@ -94,7 +99,7 @@ mod tests {
 
     #[test]
     fn pictures_never_overlap_and_a_full_atlas_says_so() {
-        let mut atlas = Atlas::new(64);
+        let mut atlas = Atlas::new(64, 1);
         atlas.take_changes();
         let mut spots = Vec::new();
         for number in 1u8.. {

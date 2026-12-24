@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use lindworm_app::{Controls, CursorIcon, Layer, Screen};
-use lindworm_draw::{Atlas, Canvas, Color, Shape};
+use lindworm_draw::{Atlas, Canvas, Color, Shape, Spot};
 
 use crate::fonts::Fonts;
 use crate::{Icon, Input, Line, Rect, Style, TextEdit, Theme};
@@ -77,6 +77,8 @@ pub struct Ui {
     top_areas: Vec<Rect>,
     covered: Vec<Rect>,
 
+    /// Whether something was typed in when this frame began.
+    was_typing: bool,
     pub(crate) typing: Option<Typing>,
     /// A field that lost the user's attention before it could tell its text.
     pub(crate) finished: Option<Typing>,
@@ -88,6 +90,10 @@ pub struct Ui {
     pub(crate) open: Option<Id>,
     /// Whether the open menu was drawn this frame.
     pub(crate) open_drawn: bool,
+    /// Where it was drawn.
+    pub(crate) open_area: Rect,
+    /// Whether the user wants to leave the open menu in this frame.
+    pub(crate) leaves_menu: bool,
     pub(crate) scrolls: HashMap<Id, f32>,
     fades: HashMap<Id, (f32, bool)>,
     tip: Option<(Id, f32)>,
@@ -116,6 +122,7 @@ impl Ui {
             clip: Rect::default(),
             top_areas: Vec::new(),
             covered: Vec::new(),
+            was_typing: false,
             typing: None,
             finished: None,
             goes_on: false,
@@ -123,6 +130,8 @@ impl Ui {
             drag: None,
             open: None,
             open_drawn: false,
+            open_area: Rect::default(),
+            leaves_menu: false,
             scrolls: HashMap::new(),
             fades: HashMap::new(),
             tip: None,
@@ -145,6 +154,8 @@ impl Ui {
         self.seconds = elapsed.as_secs_f32().min(0.1);
         self.cursor = CursorIcon::Default;
         self.since_click += self.seconds;
+        self.was_typing = self.is_typing();
+        self.check_menu();
         if self.input.clicked {
             let [x, y] = [0, 1].map(|axis| self.input.mouse[axis] - self.last_click[axis]);
             self.input.double_clicked =
@@ -157,6 +168,20 @@ impl Ui {
         let area = Rect::new(0.0, 0.0, self.size[0], self.size[1]);
         self.clip = area;
         area
+    }
+
+    /// Escape or a click elsewhere closes the open menu, and does nothing else. A
+    /// right click can open another one.
+    fn check_menu(&mut self) {
+        let is_outside = !self.open_area.contains(self.input.mouse);
+        let is_click = self.input.clicked || self.input.right_clicked;
+        self.leaves_menu = self.open.is_some()
+            && self.drag.is_none()
+            && (self.input.escape || is_click && is_outside);
+        if self.leaves_menu {
+            self.input.clicked = false;
+            self.input.escape = false;
+        }
     }
 
     /// Ends the frame, and returns what to draw.
@@ -228,6 +253,12 @@ impl Ui {
         self.typing.is_some()
     }
 
+    /// Whether the keys of this frame belong to a text field, even if one of them
+    /// ended the typing.
+    pub fn was_typing(&self) -> bool {
+        self.was_typing || self.is_typing()
+    }
+
     /// Ends typing as if Enter was pressed. Call it before drawing the fields.
     pub fn finish_typing(&mut self) {
         self.finished = self.typing.take();
@@ -245,6 +276,8 @@ impl Ui {
     pub fn open(&mut self, id: Id) {
         self.open = Some(id);
         self.open_drawn = true;
+        // It counts from the next frame on, when the user can see it.
+        self.leaves_menu = false;
     }
 
     pub fn is_open(&self, id: Id) -> bool {
@@ -466,6 +499,13 @@ impl Ui {
             .map(|value| ((value * self.scale - pixels / 2.0).round() + pixels / 2.0) / self.scale);
         let half = [pixels / 2.0 / self.scale; 2];
         self.push(Shape::letter(self.to_canvas(center), half, spot, color));
+    }
+
+    /// Draws a picture from the atlas of the program.
+    pub fn picture(&mut self, rect: Rect, spot: Spot, smooth: bool) {
+        let half = [rect.width / 2.0, rect.height / 2.0];
+        let white = Color::hex(0xff_ff_ff);
+        self.push(Shape::picture(self.to_canvas(rect.center()), half, spot, smooth, white));
     }
 
     /// Canvases have their origin in the middle, and `y` goes up.

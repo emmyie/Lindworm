@@ -2,31 +2,55 @@ use std::io;
 use std::time::Duration;
 
 use lindworm_app::{Controls, KeyCode, Layer, Program, Screen, open_window};
-use lindworm_draw::{Canvas, Color};
+use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::Scenery;
 use lindworm_run::{Crash, step_or_crash};
-use lindworm_world::{Pad, Project, Scene, Sim, TICKS_PER_SECOND};
+use lindworm_world::{Pad, Project, Scene, Sheet, Sim, TICKS_PER_SECOND};
 use web_time::SystemTime;
 
-use crate::{Fit, between, held_buttons};
+use crate::{Fit, Pictures, TOO_MANY, between, held_buttons};
 
 /// After a pause longer than this, the game slows down instead of racing to
 /// catch up.
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 
 /// Plays a game in a window of its own, or in the whole page of a browser.
-/// `name` is the name of its package.
+/// `name` is the name of its package. The pictures are PNG files with their names,
+/// and the animations say how the pictures of these names are cut into frames.
 ///
 /// # Errors
 ///
 /// If the scene cannot be read, or if the window or the graphics card cannot be
 /// used. In a browser this returns at once, and later problems are thrown
 /// as exceptions.
-pub fn play<W: Project>(name: &str, scene: &str) -> io::Result<()> {
+pub fn play<W: Project>(
+    name: &str,
+    scene: &str,
+    files: &[(&str, &[u8])],
+    animations: &[(&str, &str)],
+) -> io::Result<()> {
     #[cfg(target_family = "wasm")]
-    console_error_panic_hook::set_once();
-    let scene = Scene::parse(scene).map_err(io::Error::other)?;
+    lindworm_app::show_panics();
+    let mut scene = Scene::parse(scene).map_err(io::Error::other)?;
+    // Like the editor, which only looks into the folder.
+    scene.sheets.clear();
+    for (picture, text) in animations {
+        match Sheet::parse(picture, text) {
+            Ok(sheet) => scene.sheets.push(sheet),
+            Err(problem) => eprintln!("{picture}.frames: {problem}"),
+        }
+    }
     let start = Sim::<W>::new(new_seed(), &scene);
+    let mut pictures = Pictures::default();
+    for (name, file) in files {
+        if let Err(problem) = pictures.add(name, file) {
+            eprintln!("{name}: {problem}");
+        }
+    }
+    pictures.arrange();
+    for (name, _) in files.iter().filter(|(name, _)| pictures.is_left_out(name)) {
+        eprintln!("{name}: {TOO_MANY}");
+    }
     let player = Player {
         title: title(name),
         before: start.clone(),
@@ -34,6 +58,7 @@ pub fn play<W: Project>(name: &str, scene: &str) -> io::Result<()> {
         clock: Duration::ZERO,
         mouse: [0, 0],
         crash: None,
+        pictures,
     };
     open_window(player).map_err(io::Error::other)
 }
@@ -59,6 +84,7 @@ struct Player<W: Project> {
     clock: Duration,
     mouse: [i16; 2],
     crash: Option<Crash>,
+    pictures: Pictures,
 }
 
 impl<W: Project> Program for Player<W> {
@@ -95,12 +121,16 @@ impl<W: Project> Program for Player<W> {
         let fit = Fit::new(&scenery, screen.size);
         let [x, y] = controls.mouse_pixels;
         self.mouse = fit.mouse([x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y]);
-        let mut canvas = fit.canvas(&scenery);
+        let mut canvas = fit.canvas(&scenery, &self.pictures);
         if let Some(crash) = &self.crash {
             show_crash(&mut canvas, crash);
         }
         let viewport = [0.0, 0.0, screen.size[0], screen.size[1]];
         Ok(vec![Layer { viewport, canvas }])
+    }
+
+    fn pictures(&mut self) -> Option<&mut Atlas> {
+        Some(self.pictures.atlas())
     }
 }
 

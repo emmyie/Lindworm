@@ -20,8 +20,9 @@ default-features = false
 # The browser build uses WebGL 2, which is more widely available than WebGPU.
 features = ["std", "wgsl", "vulkan", "gles", "dx12", "webgl"]
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
-pollster = "1.0"
+[target.'cfg(target_os = "linux")'.dependencies]
+# Reports dropped files. The window library already uses it.
+wayland-client = { version = "0.31.15", features = ["system"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 # The editor turns games into web pages with exactly this version.

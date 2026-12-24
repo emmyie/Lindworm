@@ -31,6 +31,8 @@ pub struct SceneView {
     pan: Option<([f32; 2], [f32; 2])>,
     /// Where the mouse is in the world, if it is over the scene.
     pub mouse: Option<[f32; 2]>,
+    /// The part of the window that shows the scene.
+    pub area: Rect,
     /// Where the menu was opened, in the window and in the world.
     menu: Option<(Rect, [f32; 2])>,
 }
@@ -81,6 +83,7 @@ impl Default for SceneView {
             gesture: None,
             pan: None,
             mouse: None,
+            area: Rect::default(),
             menu: None,
         }
     }
@@ -101,7 +104,7 @@ impl SceneView {
         steps.into_iter().find(|step| step * self.zoom >= 12.0).unwrap_or(100.0)
     }
 
-    fn to_world(&self, area: Rect, point: [f32; 2]) -> [f32; 2] {
+    pub fn to_world(&self, area: Rect, point: [f32; 2]) -> [f32; 2] {
         let [x, y] = area.center();
         [self.camera[0] + (point[0] - x) / self.zoom, self.camera[1] - (point[1] - y) / self.zoom]
     }
@@ -147,6 +150,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         focus_on_click(workspace, ui, area, Focus::Panels);
     }
     move_view(workspace, ui, area);
+    workspace.view.scene.area = area;
     let at = workspace.view.scene.to_world(area, mouse);
     let is_over = ui.hovers(area) && is_free;
     workspace.view.scene.mouse = is_over.then_some(at);
@@ -646,7 +650,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
     if workspace.view.grid {
         draw_grid(&mut canvas, view);
     }
-    lindworm_player::paint(&mut canvas, &workspace.stage.scenery);
+    lindworm_player::paint(&mut canvas, &workspace.stage.scenery, &workspace.pictures.loaded);
 
     let stage = &workspace.stage;
     if workspace.view.colliders {

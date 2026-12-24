@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Body, Button, Camera, Choice, Collider, Component, EntityId, Fx, Game, Kind, Pad, Place,
-    Project, STEP, Scene, Shape, Vec2, fx, vec2,
+    Animation, Body, Button, Camera, Choice, Collider, Component, EntityId, Frames, Fx, Game, Kind,
+    Look, Pad, Place, Project, STEP, Scene, Shape, Sprite, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback, play};
 
@@ -311,4 +311,170 @@ fn objects_added_after_a_restart_get_new_ids() {
 #[test]
 fn a_tick_is_a_sixtieth_of_a_second() {
     assert!((STEP * fx!(60) - fx!(1)).abs() < fx!(0.001));
+}
+
+const LANTERN: &str = "lindworm-scene 1
+
+picture lantern.png
+  columns 3
+  rows 2
+  smooth true
+  animation glow
+    frames 1 3
+    speed 10
+  animation go out
+    frames 4 5
+    speed 10
+    repeat false
+
+object 00000001 Lantern
+  place
+  sprite
+    picture lantern.png
+  animation
+    frames glow
+";
+
+#[test]
+fn animations_go_on_by_themselves() {
+    let scene = Scene::parse(LANTERN).unwrap();
+    assert_eq!(scene.write(), LANTERN);
+    let (mut world, issues) = World::load(1, &scene);
+    assert_eq!(issues, []);
+    let id = world.objects.from_scene(1).unwrap();
+    assert_eq!(world.sprite[id].frame, 1, "it is there before the first tick");
+    let mut frames = Vec::new();
+    for _ in 0..24 {
+        run(&mut world, 1, Pad::default());
+        frames.push(world.sprite[id].frame);
+    }
+    for (number, frame) in [1, 2, 3, 1].into_iter().enumerate() {
+        assert_eq!(frames[number * 6..][..6], [frame; 6], "{frames:?}");
+    }
+
+    world.animation[id].play("go out");
+    run(&mut world, 3, Pad::default());
+    assert_eq!(world.sprite[id].frame, 4);
+    // Asking for the same again does not start it over.
+    world.animation[id].play("go out");
+    run(&mut world, 8, Pad::default());
+    assert_eq!(world.sprite[id].frame, 5);
+    assert!(!world.animation[id].is_over());
+    run(&mut world, 8, Pad::default());
+    assert_eq!(world.sprite[id].frame, 5, "it stays at the last frame");
+    assert!(world.animation[id].is_over());
+    world.animation[id].start_over();
+    run(&mut world, 1, Pad::default());
+    assert_eq!((world.sprite[id].frame, world.animation[id].is_over()), (4, false));
+
+    let look = world.picture().items[0].look.clone();
+    let Look::Sprite(frame) = look else { panic!("{look:?}") };
+    assert_eq!((frame.columns, frame.rows, frame.smooth), (3, 2, true));
+}
+
+#[test]
+fn animations_lose_no_time() {
+    for (speed, last, rounds) in [(8, 3, 20), (60, 3, 150), (30, 1, 150), (7, 2, 23), (60, 1, 300)]
+    {
+        let glow = format!("frames 0 {last}\n    speed {speed}");
+        let scene = Scene::parse(&LANTERN.replace("frames 1 3\n    speed 10", &glow)).unwrap();
+        let (mut world, _) = World::load(1, &scene);
+        let id = world.objects.from_scene(1).unwrap();
+        let mut frames = Vec::new();
+        // The first tick after ten seconds begins the next round.
+        for _ in 0..=600 {
+            run(&mut world, 1, Pad::default());
+            frames.push(world.sprite[id].frame);
+        }
+        let done = frames.windows(2).filter(|pair| pair[0] == last && pair[1] == 0).count();
+        assert_eq!(done, rounds, "{speed} per second, {last} is the last");
+    }
+
+    // Four frames in half a second.
+    let once = LANTERN.replace("frames 4 5\n    speed 10", "frames 0 3\n    speed 8");
+    let once = once.replace("frames glow", "frames go out");
+    let (mut world, _) = World::load(1, &Scene::parse(&once).unwrap());
+    let id = world.objects.from_scene(1).unwrap();
+    run(&mut world, 29, Pad::default());
+    assert!(!world.animation[id].is_over());
+    run(&mut world, 1, Pad::default());
+    assert!(world.animation[id].is_over());
+}
+
+#[test]
+fn animations_can_do_without_names() {
+    let (mut world, _) = World::load(1, &Scene::parse(LANTERN).unwrap());
+    let id = world.objects.from_scene(1).unwrap();
+    let mut shown = |animation: Animation| {
+        world.animation.set(id, animation);
+        let mut frames = Vec::new();
+        for _ in 0..60 {
+            run(&mut world, 1, Pad::default());
+            frames.push(world.sprite[id].frame);
+        }
+        frames.dedup();
+        (frames, world.animation[id].is_over())
+    };
+    let all = Animation { speed: fx!(2), ..Animation::default() };
+    assert_eq!(shown(all).0[..8], [0, 1, 2, 3, 4, 5, 0, 1]);
+    assert_eq!(shown(Animation::of(2..=3)).0[..4], [2, 3, 2, 3]);
+    assert_eq!(shown(Animation::of("2-3")).0[..4], [2, 3, 2, 3]);
+    // The inspector and the rules can ask for nonsense.
+    let backwards =
+        Animation { frames: Frames::Range(9, 2), speed: fx!(-5), ..Animation::default() };
+    assert_eq!(shown(backwards).0, [9]);
+    assert!(!shown(Animation { speed: Fx::MAX, ..Animation::of(i32::MIN..=i32::MAX) }).1);
+    assert_eq!(shown(Animation::of("glwo")), (vec![0], true), "nothing waits for it forever");
+    assert_eq!(Frames::from("+2-+3"), Frames::Named("+2-+3".to_owned()));
+}
+
+#[test]
+fn a_restart_shows_the_first_frame_at_once() {
+    let (mut world, _) = World::load(1, &Scene::parse(LANTERN).unwrap());
+    run(&mut world, 9, Pad::default());
+    world.restart();
+    run(&mut world, 1, Pad::default());
+    let id = world.objects.from_scene(1).unwrap();
+    assert_eq!((world.sprite[id].frame, world.animation[id].time), (1, fx!(0)));
+}
+
+#[test]
+fn the_scene_can_only_name_animations_of_the_picture() {
+    let scene = Scene::parse(&LANTERN.replace("frames glow", "frames glwo")).unwrap();
+    let (_, issues) = World::load(1, &scene);
+    let issues: Vec<_> = issues.iter().map(|issue| (issue.object, &*issue.problem)).collect();
+    assert_eq!(issues, [(1, "`glwo` is not an animation of lantern.png")]);
+}
+
+#[test]
+fn damaged_pictures_are_refused() {
+    for (old, new, line) in [
+        ("columns 3", "columns 0", 4),
+        ("rows 2", "rows many", 5),
+        ("smooth true", "smooth maybe", 6),
+        ("animation glow", "animation 1st", 7),
+        ("animation go out", "animation glow", 10),
+        ("frames 1 3", "frames 1", 8),
+        ("speed 10", "speed -10", 9),
+        ("smooth true", "    speed 10", 6),
+    ] {
+        let error = Scene::parse(&LANTERN.replacen(old, new, 1)).unwrap_err();
+        assert_eq!(error.line, line, "{new}: {error}");
+    }
+}
+
+#[test]
+fn a_mirrored_place_mirrors_the_sprite() {
+    let mut world = World::empty(1);
+    let id = world.objects.add("Bat");
+    let flip = |world: &World| match &world.picture().items[0].look {
+        Look::Sprite(frame) => frame.flip,
+        other => panic!("{other:?}"),
+    };
+    world.place.set(id, Place { scale: vec2!(-2, 1), ..Place::default() });
+    world.sprite.set(id, Sprite { picture: "bat.png".into(), ..Sprite::default() });
+    assert!(flip(&world));
+    assert_eq!(world.picture().items[0].half, vec2!(1, 0.5));
+    world.sprite[id].flip = true;
+    assert!(!flip(&world));
 }

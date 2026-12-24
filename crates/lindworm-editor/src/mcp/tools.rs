@@ -24,6 +24,9 @@ The user's own runs are called you-1, you-2 and so on.\n\
 - To get further than keys planned in advance can, let `play` use a bot: a function in the code of \
 the game that sees the world and chooses the keys in every tick. {manual}/code.md shows how to \
 write one.\n\
+- Pictures are PNG files in the folder pictures. Put them there as files, and use `edit_scene` to \
+cut them into frames and to name their animations. Every picture has its own size and frames, so \
+look at the file first.\n\
 - x goes right and y goes up. Angles are in degrees, counterclockwise.",
         manual = manual()
     )
@@ -79,7 +82,7 @@ pub fn list() -> Value {
             "project",
             "Look at the project",
             "Builds the game and lists what it is made of: components with their fields, objects \
-in the scene, code files, saved runs, and what the compiler complains about. Name components or \
+in the scene, code files, pictures with their animations, saved runs, and what is wrong. Name components or \
 objects to get only those, with every field, its meaning and its value.",
             json!({
                 "components": texts("Components to describe in full, such as body."),
@@ -90,8 +93,8 @@ objects to get only those, with every field, its meaning and its value.",
         tool(
             "edit_scene",
             "Change the scene",
-            "Adds, changes or removes objects of the scene, their components and values. The \
-changes are made in order and saved together, or not at all if one of them does not fit.",
+            "Adds, changes or removes objects of the scene, their components and values, and \
+the animations of pictures. The changes are made in order and saved together, or not at all if one of them does not fit.",
             json!({
                 "changes": {
                     "type": "array",
@@ -99,10 +102,11 @@ changes are made in order and saved together, or not at all if one of them does 
                         "type": "object",
                         "properties": {
                             "op": {
-                                "enum": ["add", "set", "remove"],
+                                "enum": ["add", "set", "remove", "picture"],
                                 "description": "add: a new object with `name`. set: changes \
             `object`, and adds components that it does not have yet. remove: removes `object` with everything \
-            inside of it, or only its `components`."
+            inside of it, or only its `components`. picture: says how `picture` is cut into frames, and which \
+            of them are its `animations`. All objects with the picture share this."
                             },
                             "object": { "type": "string", "description": "Name or id. For set and remove." },
                             "name": { "type": "string", "description": "The name of a new object, or a new name." },
@@ -112,6 +116,23 @@ changes are made in order and saved together, or not at all if one of them does 
                             },
                             "components": {
                                 "anyOf": [values, texts("Only for remove: the names of components.")]
+                            },
+                            "picture": { "type": "string", "description": "Only for picture: the name of the file, such as player.png." },
+                            "columns": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Only for picture: how many frames are next to each other." },
+                            "rows": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Only for picture: how many rows of frames there are." },
+                            "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
+                            "animations": {
+                                "type": "object",
+                                "description": "Only for picture: animations by name. null removes one.",
+                                "additionalProperties": {
+                                    "type": ["object", "null"],
+                                    "properties": {
+                                        "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "The first and the last frame. They are counted from 0, from left to right and then from top to bottom." },
+                                        "speed": { "type": "number", "minimum": 0, "description": "Frames per second. 8 if it is left out." },
+                                        "repeat": { "type": "boolean", "description": "Whether it starts over at the end. true if it is left out." }
+                                    },
+                                    "additionalProperties": false
+                                }
                             }
                         },
                         "required": ["op"]

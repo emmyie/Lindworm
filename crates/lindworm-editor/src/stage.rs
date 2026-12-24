@@ -38,6 +38,7 @@ pub struct Bounds {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sized {
     Shape,
+    Sprite,
     Collider,
     Text,
     Camera,
@@ -92,6 +93,8 @@ impl Stage {
         let world = &self.world;
         if world.shape.has(entity) {
             Sized::Shape
+        } else if world.sprite.has(entity) {
+            Sized::Sprite
         } else if world.text.has(entity) {
             Sized::Text
         } else if world.collider.has(entity) {
@@ -119,6 +122,7 @@ impl Stage {
         let world = &self.world;
         match self.sized(id) {
             Sized::Shape => Some(point(world.shape.get(entity)?.size)),
+            Sized::Sprite => Some(point(world.sprite.get(entity)?.size)),
             Sized::Collider => Some(point(world.collider.get(entity)?.size)),
             Sized::Text => {
                 let text = world.text.get(entity)?;
@@ -193,15 +197,11 @@ impl Stage {
         match self.sized(id) {
             Sized::Shape => {
                 changes.push(set(id, "shape", "size", vector(size)));
-                // A collider that has the size of the shape keeps it.
-                let entity = self.entity(id);
-                let shape = entity.and_then(|entity| self.world.shape.get(entity));
-                let collider = entity.and_then(|entity| self.world.collider.get(entity));
-                if let (Some(shape), Some(collider)) = (shape, collider)
-                    && shape.size == collider.size
-                {
-                    changes.push(set(id, "collider", "size", vector(size)));
-                }
+                changes.extend(self.resize_collider(id, size));
+            }
+            Sized::Sprite => {
+                changes.push(set(id, "sprite", "size", vector(size)));
+                changes.extend(self.resize_collider(id, size));
             }
             Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
             Sized::Text => changes.push(set(id, "text", "size", decimal(size[1], 2))),
@@ -209,6 +209,13 @@ impl Stage {
             Sized::Nothing => {}
         }
         changes
+    }
+
+    /// A collider that has the size of the shape or sprite keeps it.
+    fn resize_collider(&self, id: u32, size: [f32; 2]) -> Option<Change> {
+        let entity = self.entity(id)?;
+        let is_same = point(self.world.collider.get(entity)?.size) == self.size(id, entity)?;
+        is_same.then(|| set(id, "collider", "size", vector(size)))
     }
 
     /// Puts objects inside of `parent` without moving them in the world. `before`

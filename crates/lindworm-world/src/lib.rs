@@ -23,6 +23,8 @@ mod physics;
 mod picture;
 mod project;
 mod scene;
+mod sheet;
+mod sprite;
 
 pub use blocks::{Body, Camera, Collider, Form, Hinge, Place, Shape, Text};
 pub use color::Color;
@@ -36,15 +38,18 @@ pub use lindworm_sim::{
 };
 pub use objects::{Log, Object, Objects};
 pub use physics::{Moving, Touch, Touches, physics};
-pub use picture::{Item, Look, Picture};
+pub use picture::{Frame, Item, Look, Picture};
 pub use project::{Blocks, Bot, Issue, Project, STEP, TICKS_PER_SECOND};
 pub use scene::{Part, Scene, SceneError, SceneObject};
+pub use sheet::{Clip, Sheet, is_clip_name};
+pub use sprite::{Animation, Frames, PictureFile, Sprite};
 
 /// What the macros need.
 #[doc(hidden)]
 pub mod __private {
     pub use crate::field::{unknown_field, write_field};
     pub use crate::project::{Beginning, begin_tick, end_system, end_tick, load, restart};
+    pub use crate::sprite::Animated;
     pub use alloc::format;
     pub use alloc::string::String;
     pub use alloc::vec::Vec;

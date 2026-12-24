@@ -9,6 +9,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+lindworm-derive = { workspace = true, optional = true }
 lindworm-link.workspace = true
 lindworm-player = { workspace = true, optional = true }
 lindworm-run.workspace = true
@@ -16,7 +17,7 @@ lindworm-world.workspace = true
 
 [features]
 # Lets a game run without the editor. Exported games are built with it.
-window = ["dep:lindworm-player"]
+window = ["dep:lindworm-derive", "dep:lindworm-player"]
 
 [[test]]
 name = "link"

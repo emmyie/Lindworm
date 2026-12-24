@@ -343,7 +343,7 @@ fn ask_about_deleting(
     let count = |number: usize, one: &str| {
         if number == 1 { format!("1 {one}") } else { format!("{number} {one}s") }
     };
-    let Deletion { path, files, components, objects, uses, can_undo } = &deletion;
+    let Deletion { path, files, components, objects, uses, without_picture, can_undo } = &deletion;
     let mut effects = Vec::new();
     if !components.is_empty() {
         effects.push("takes it out of main.rs".to_owned());
@@ -351,6 +351,12 @@ fn ask_about_deleting(
             0 => "changes no object, because none has it".to_owned(),
             1..4 => format!("removes it from {}", objects.join(", ")),
             many => format!("removes it from {many} objects"),
+        });
+    }
+    if !without_picture.is_empty() {
+        effects.push(match without_picture.len() {
+            1..4 => format!("leaves {} without a picture", without_picture.join(", ")),
+            many => format!("leaves {many} objects without a picture"),
         });
     }
     for (file, lines) in uses {

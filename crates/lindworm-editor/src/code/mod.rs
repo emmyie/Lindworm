@@ -3,6 +3,7 @@
 mod files;
 pub mod find;
 mod highlight;
+pub mod mentions;
 pub mod uses;
 
 pub use files::{CodeFile, CodeFiles};

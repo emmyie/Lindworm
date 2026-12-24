@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
@@ -19,10 +20,15 @@ pub struct Controls {
     pub text: String,
     /// The keys typed since the last frame, by what is printed on them.
     letters: Vec<char>,
+    /// Files that were dragged into the window since the last frame.
+    pub dropped_files: Vec<PathBuf>,
     /// Lines scrolled since the last frame. Positive is up.
     pub scrolled: f32,
     /// The mouse position in pixels, from the top left of the window.
     pub mouse_pixels: [f32; 2],
+    /// Where the mouse was when a button last went down. It can have moved on
+    /// since then, before the next frame.
+    pub click_pixels: [f32; 2],
     /// What the mouse pointer looks like. Resets every frame.
     pub cursor: CursorIcon,
     /// Set it to fill the whole screen.
@@ -58,15 +64,9 @@ impl Controls {
         self.letters.contains(&letter)
     }
 
-    /// Whether Ctrl is held, or Command on a Mac.
+    /// Whether Ctrl is held.
     pub fn command(&self) -> bool {
-        use KeyCode::{ControlLeft, ControlRight, SuperLeft, SuperRight};
-        let keys = if cfg!(target_os = "macos") {
-            [SuperLeft, SuperRight]
-        } else {
-            [ControlLeft, ControlRight]
-        };
-        keys.iter().any(|key| self.key(*key))
+        self.key(KeyCode::ControlLeft) || self.key(KeyCode::ControlRight)
     }
 
     pub fn shift(&self) -> bool {
@@ -104,6 +104,7 @@ impl Controls {
                 set(&mut self.buttons, *button, *state);
                 if *state == ElementState::Pressed {
                     self.clicked.insert(*button);
+                    self.click_pixels = self.mouse_pixels;
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -115,6 +116,7 @@ impl Controls {
             WindowEvent::CursorMoved { position, .. } => {
                 self.mouse_pixels = [position.x as f32, position.y as f32];
             }
+            WindowEvent::DroppedFile(path) => self.dropped_files.push(path.clone()),
             // Releases outside the window are never reported.
             WindowEvent::Focused(false) => {
                 self.keys.clear();
@@ -131,6 +133,7 @@ impl Controls {
         self.clicked.clear();
         self.text.clear();
         self.letters.clear();
+        self.dropped_files.clear();
         self.cursor = CursorIcon::Default;
         self.scrolled = 0.0;
     }

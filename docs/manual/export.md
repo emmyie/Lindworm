@@ -11,7 +11,6 @@ Press **Ctrl E** and choose what to export for. You can go on working meanwhile.
 | Linux | A program | Computers with 64 bits and the same or a newer C library than yours |
 | Windows | An `.exe` | Windows 10 and 11 with 64 bits |
 | Web | One `index.html` with the whole game | Browsers with WebGL 2. Upload it to a site such as itch.io, or open it from your disk. |
-| macOS | A program | Only from a Mac, and not tested yet |
 
 Next to each game is a `Licenses.txt`. It names the libraries that are part of the game. Most of their licenses ask you to include it when you share the game.
 
