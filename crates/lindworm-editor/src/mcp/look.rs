@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use lindworm_link::{Heard, Moment, ObjectInfo, Soundscape, ValueName, Watched};
@@ -18,7 +19,7 @@ const MOST_OBJECTS: usize = 60;
 const MOST_ROWS: usize = 60;
 /// A value that changes less often is shown at every change.
 const RARE: usize = 20;
-/// How many ticks to search for an object that is not there at the end.
+/// How many ticks to search for an object, besides the last one.
 const PLACES_TO_LOOK: u32 = 16;
 
 #[derive(Deserialize)]
@@ -172,10 +173,14 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
     if first > last {
         return Err(format!("`first` is {first}, which is after {last}."));
     }
+    let moments = opened.objects_between(first, last)?;
     let mut titles = Vec::new();
     let mut names = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
     for wanted in values {
-        let (object, title) = opened.find_between(&wanted.object, first, last)?;
+        let Followed { object, title, note } = follow(&moments, &wanted.object)?
+            .ok_or_else(|| not_found(&moments, &wanted.object, first, last))?;
+        notes.extend(note.filter(|note| !notes.contains(note)));
         let component = find_component(&opened.game.components, &wanted.component)?;
         let fields: Vec<&str> = match &wanted.field {
             Some(field) if component.fields.iter().any(|known| known.name == *field) => vec![field],
@@ -188,7 +193,7 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
         for field in fields {
             titles.push(format!("{title}.{}.{field}", component.name));
             names.push(ValueName {
-                object: object.id,
+                object,
                 component: component.name.clone(),
                 field: field.to_owned(),
             });
@@ -197,6 +202,7 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
     let rows = opened.game.history(names, first, last)?;
     let mut text = format!("{}, tick {first} to {last} of {}.\n", opened.name, opened.moment.end);
     text.push_str(&opened.hint);
+    text.extend(notes);
     text.push_str(&table(&titles, &rows, first));
     Ok(text)
 }
@@ -292,46 +298,71 @@ impl Opened {
         }
     }
 
-    /// An object that was there at some time, with what to call it. Of several that
-    /// rules added with this name, the first one.
-    fn find_between(
-        &mut self,
-        wanted: &str,
-        first: u32,
-        last: u32,
-    ) -> Result<(ObjectInfo, String), String> {
-        let mut seen = Vec::new();
+    /// The objects at some ticks of this range, beginning with the last one.
+    fn objects_between(&mut self, first: u32, last: u32) -> Result<Vec<Vec<ObjectInfo>>, String> {
         let mut ticks: Vec<u32> = (0..=PLACES_TO_LOOK)
             .rev()
             .map(|place| first + (last - first) * place / PLACES_TO_LOOK)
             .collect();
         ticks.dedup();
-        for tick in ticks {
-            let moment = self.game.show(tick)?;
-            let found = find(&moment.objects, wanted);
-            if let Some(problem) = several(&found, wanted, &moment.objects) {
-                return Err(problem);
-            }
-            if let [object, ..] = found.as_slice() {
-                // Those that rules added or that came with a copy often share a name.
-                let title = match object.scene_id.filter(|_| object.part_of.is_none()) {
-                    Some(_) => object.name.clone(),
-                    None => label(object, &moment.objects),
-                };
-                return Ok(((*object).clone(), title));
-            }
-            for object in moment.objects {
-                if !seen.iter().any(|known: &ObjectInfo| id_of(known) == id_of(&object)) {
-                    seen.push(object);
-                }
-            }
-        }
-        Err(format!(
-            "No `{wanted}` was found from tick {first} to {last}. There are: {}. Something that \
-was only there for a short time can be found with `look`, which tells its id.",
-            names_of(&seen, &seen)
-        ))
+        ticks.into_iter().map(|tick| Ok(self.game.show(tick)?.objects)).collect()
     }
+}
+
+/// The object that a table is about.
+#[derive(PartialEq, Debug)]
+struct Followed {
+    object: u64,
+    title: String,
+    /// Says so if other objects could have been meant too.
+    note: Option<String>,
+}
+
+/// Finds an object in the first of these moments that has it. Of several that rules
+/// added with this name, it is the first one.
+fn follow(moments: &[Vec<ObjectInfo>], wanted: &str) -> Result<Option<Followed>, String> {
+    let mut followed = None;
+    let mut matching = BTreeSet::new();
+    for objects in moments {
+        let found = find(objects, wanted);
+        matching.extend(found.iter().map(|object| object.id));
+        if followed.is_some() {
+            continue;
+        }
+        if let Some(problem) = several(&found, wanted, objects) {
+            return Err(problem);
+        }
+        followed = found.first().map(|object| (*object, label(object, objects)));
+    }
+    let Some((object, label)) = followed else { return Ok(None) };
+    let others = matching.len() - 1;
+    let note = (others > 0).then(|| {
+        let objects = if others == 1 { "object was" } else { "objects were" };
+        format!(
+            "At least {others} more {objects} called `{wanted}`. This follows only {label}. For \
+another one, give its id, which `look` tells.\n"
+        )
+    });
+    // Those that rules added or that came with a copy often share a name.
+    let title = match object.scene_id.filter(|_| object.part_of.is_none()) {
+        Some(_) => object.name.clone(),
+        None => label,
+    };
+    Ok(Some(Followed { object: object.id, title, note }))
+}
+
+fn not_found(moments: &[Vec<ObjectInfo>], wanted: &str, first: u32, last: u32) -> String {
+    let mut seen: Vec<ObjectInfo> = Vec::new();
+    for object in moments.iter().flatten() {
+        if !seen.iter().any(|known| id_of(known) == id_of(object)) {
+            seen.push(object.clone());
+        }
+    }
+    format!(
+        "No `{wanted}` was found from tick {first} to {last}. There are: {}. Something that \
+was only there for a short time can be found with `look`, which tells its id.",
+        names_of(&seen, &seen)
+    )
 }
 
 /// What the AI should know if the run, repeated up to `ticks`, may not be what was
@@ -374,6 +405,33 @@ deterministic.\n",
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An object that rules added.
+    fn added(id: u64, name: &str) -> ObjectInfo {
+        ObjectInfo { id, name: name.to_owned(), scene_id: None, part_of: None, parent: None }
+    }
+
+    #[test]
+    fn a_table_says_that_others_had_the_same_name() {
+        let bat = added(9, "Bat");
+        // The last moment comes first. One Draugr is there in both.
+        let end = vec![bat.clone(), added(2, "Draugr"), added(3, "Draugr")];
+        let before = vec![bat, added(1, "Draugr"), added(2, "Draugr")];
+        let moments = [end, before];
+        let followed = |wanted: &str| follow(&moments, wanted).unwrap();
+
+        let draugr = followed("Draugr").unwrap();
+        assert_eq!((draugr.object, draugr.title.as_str()), (2, "Draugr (#2.0)"));
+        let note = draugr.note.unwrap();
+        assert!(note.contains("At least 2 more objects were called `Draugr`"), "{note}");
+        assert!(note.contains("only Draugr (#2.0)") && note.contains("give its id"), "{note}");
+
+        assert_eq!(followed("#1.0").map(|one| (one.object, one.note)), Some((1, None)));
+        assert_eq!(followed("Bat").map(|one| (one.object, one.note)), Some((9, None)));
+        assert_eq!(followed("Wolf"), None);
+        let problem = not_found(&moments, "Wolf", 0, 60);
+        assert!(problem.contains("There are: Bat, 3 x Draugr."), "{problem}");
+    }
 
     #[test]
     fn long_tables_keep_rare_changes() {
