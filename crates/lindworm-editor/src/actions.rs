@@ -694,4 +694,13 @@ mod tests {
             assert!(twin.is_none(), "{} and {}", info.name, twin.map_or("", |twin| twin.name));
         }
     }
+
+    #[test]
+    fn every_action_is_in_the_list() {
+        assert_eq!(
+            ACTIONS.len(),
+            Action::ReportProblem as usize + 1,
+            "is the last one still the last?"
+        );
+    }
 }

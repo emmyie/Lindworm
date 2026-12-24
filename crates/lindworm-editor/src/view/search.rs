@@ -3,7 +3,7 @@ use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Ui};
 use super::component_icon;
 use super::tree::object_icon;
 use crate::actions::{self, ACTIONS, Action, Request};
-use crate::names::title;
+use crate::names::{fits, title};
 use crate::workspace::{Screen, Workspace};
 
 /// Something that can be found, and what choosing it does.
@@ -153,6 +153,7 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
         // The words around the name would fit too often.
         let rank_of = |shown: &str| {
             let by_name = rank(&name, text).filter(|rank| *rank < LETTERS_ONLY);
+            let by_name = by_name.or(fits(&info.name, text).then_some(0));
             by_name.or(rank(shown, text).filter(|rank| *rank == 0))
         };
         if workspace.selection.iter().any(lacks) {

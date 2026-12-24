@@ -62,6 +62,13 @@ pub fn type_name(table: &str) -> String {
     table.split('_').map(title).collect()
 }
 
+/// Whether a search means this component. "Fire fly", "firefly" and `fire_fly`
+/// are all the same.
+pub fn fits(component: &str, search: &str) -> bool {
+    let letters = |text: &str| text.replace([' ', '_', '-'], "").to_lowercase();
+    letters(component).contains(&letters(search))
+}
+
 /// How a component is called in the code.
 #[derive(PartialEq, Debug)]
 pub struct ComponentNames {
@@ -167,6 +174,14 @@ mod tests {
         for typed in ["Lindworm", "Build", "Match", "Nul"] {
             assert!(package(typed).is_err(), "{typed}");
         }
+    }
+
+    #[test]
+    fn a_search_finds_every_way_to_write_a_name() {
+        for typed in ["Fire fly", "FireFly", "fire_fly", "firef", "", "e f"] {
+            assert!(fits("fire_fly", typed), "{typed}");
+        }
+        assert!(!fits("fire_fly", "fire fox"));
     }
 
     #[test]

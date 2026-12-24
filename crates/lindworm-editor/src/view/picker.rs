@@ -2,7 +2,7 @@ use lindworm_ui::{Icon, Id, Key, Rect, Style, Ui};
 
 use super::component_icon;
 use super::dialogs::{Dialog, NewFile, NewKind};
-use crate::names::{ComponentNames, title};
+use crate::names::{ComponentNames, fits, title};
 use crate::workspace::Workspace;
 
 const WIDTH: f32 = 350.0;
@@ -170,7 +170,7 @@ fn offers(workspace: &Workspace, typed: &str) -> [Vec<Offer>; 2] {
     let mut groups = [Vec::new(), Vec::new()];
     for info in workspace.components() {
         let about = info.doc.lines().next().unwrap_or_default().to_owned();
-        let is_named = title(&info.name).to_lowercase().contains(&filter);
+        let is_named = fits(&info.name, typed);
         if is_named || about.to_lowercase().contains(&filter) {
             let is_there = have_all(&info.name);
             let group = &mut groups[usize::from(workspace.is_block(&info.name))];

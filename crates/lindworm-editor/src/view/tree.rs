@@ -8,6 +8,7 @@ use lindworm_world::SceneObject;
 use super::{HEADER, action_menu, focus_on_click};
 use crate::actions::{self, Action};
 use crate::marks::Mark;
+use crate::names::fits;
 use crate::workspace::{Focus, Screen, Workspace};
 
 const INDENT: f32 = 16.0;
@@ -77,7 +78,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     top.top += 6.0;
     top.height = 26.0;
     let mut filter = std::mem::take(&mut workspace.view.tree.filter);
-    ui.live_field(filter_field(), top, &mut filter, "Find by name or component");
+    let hint = if is_running { "Find by name" } else { "Find by name or component" };
+    ui.live_field(filter_field(), top, &mut filter, hint);
     if ui.input.escape && ui.is_typing_in(filter_field()) {
         filter.clear();
         ui.finish_typing();
@@ -479,7 +481,7 @@ fn scene_rows(workspace: &Workspace) -> Vec<Row> {
         return rows;
     }
     for object in objects {
-        let has_part = |part: &lindworm_world::Part| part.component.contains(&filter);
+        let has_part = |part: &lindworm_world::Part| fits(&part.component, &filter);
         if object.name.to_lowercase().contains(&filter) || object.parts.iter().any(has_part) {
             rows.push(scene_row(workspace, object, 0, false));
         }
