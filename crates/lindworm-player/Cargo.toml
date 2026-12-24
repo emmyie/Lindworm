@@ -1,0 +1,20 @@
+[package]
+name = "lindworm-player"
+description = "Shows a Lindworm game and lets people play it, in the editor or in a window of its own."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+lindworm-app.workspace = true
+lindworm-draw.workspace = true
+lindworm-link.workspace = true
+lindworm-run.workspace = true
+lindworm-world.workspace = true
+web-time = "1.1"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+console_error_panic_hook = "0.1.7"

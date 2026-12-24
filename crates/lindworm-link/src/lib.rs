@@ -1,0 +1,23 @@
+//! Connects the editor with a game that runs in its own process.
+//!
+//! The game calls [`serve`] and does nothing on its own. The editor starts it as
+//! a [`GameProcess`], sends [`ToGame`] messages and gets [`FromGame`] messages
+//! back. A game that crashes or hangs therefore never stops the editor.
+//!
+//! The game keeps the whole run, so that every tick can be shown again. The
+//! editor keeps the scene and the inputs, which is enough to repeat the run
+//! after the game was built anew.
+
+mod describe;
+mod framing;
+mod message;
+mod process;
+mod serve;
+
+pub use describe::{describe, picture};
+pub use message::{
+    ComponentInfo, CrashInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FieldTrace, FromGame,
+    IssueInfo, Moment, ObjectInfo, Scenery, ToGame, Traces, Value, Watched,
+};
+pub use process::{GameProcess, Received};
+pub use serve::serve;

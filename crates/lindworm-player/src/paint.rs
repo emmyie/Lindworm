@@ -1,0 +1,138 @@
+use lindworm_draw::{Canvas, Color, Shape};
+use lindworm_link::{Drawn, DrawnLook, Scenery};
+use lindworm_world::Pad;
+
+/// Width by height of most screens.
+const NORMAL_RATIO: f32 = 16.0 / 9.0;
+
+/// How a scenery fits into an area of the screen.
+#[derive(Clone, Copy, Debug)]
+pub struct Fit {
+    /// How much of the world one pixel covers.
+    pub point: f32,
+    center: [f32; 2],
+    half: [f32; 2],
+    /// Half of the height that the camera asks for.
+    camera_half: f32,
+}
+
+impl Fit {
+    /// `size` is the width and height of the area in pixels.
+    pub fn new(scenery: &Scenery, size: [f32; 2]) -> Fit {
+        let half = size.map(|side| side / 2.0);
+        let camera_half = (scenery.height / 2.0).max(0.01);
+        // A narrow area shows more above and below instead of cutting off the sides.
+        let pixels = (half[1] / camera_half).min(half[0] / camera_half / NORMAL_RATIO);
+        let point = 1.0 / pixels.max(0.01);
+        Fit { point, center: scenery.center, half: half.map(|side| side * point), camera_half }
+    }
+
+    /// The scenery as it is drawn into the area.
+    pub fn canvas(&self, scenery: &Scenery) -> Canvas {
+        let mut canvas = Canvas::new(self.half);
+        canvas.camera = self.center;
+        canvas.background = Color(scenery.background);
+        paint(&mut canvas, scenery);
+        canvas
+    }
+
+    /// The place in the world at a distance from the middle of the area, in
+    /// pixels. Positive `y` is up.
+    pub fn world(&self, from_middle: [f32; 2]) -> [f32; 2] {
+        [0, 1].map(|axis| self.center[axis] + from_middle[axis] * self.point)
+    }
+
+    /// The same distance in the units of a [`Pad`].
+    pub fn mouse(&self, from_middle: [f32; 2]) -> [i16; 2] {
+        let unit = f32::from(Pad::MOUSE_UNIT) * self.point / self.camera_half;
+        from_middle.map(|distance| (distance * unit) as i16)
+    }
+}
+
+/// Turns what a game wants to show into shapes.
+pub fn paint(canvas: &mut Canvas, scenery: &Scenery) {
+    for item in &scenery.items {
+        match &item.look {
+            DrawnLook::Shape { round, corner, border, border_color } => {
+                let corner = if *round { item.half[0].min(item.half[1]) } else { *corner };
+                let shape = Shape::rect(item.center, item.half, Color(item.color))
+                    .rounded(corner)
+                    .bordered(*border, Color(*border_color))
+                    .turned(item.angle);
+                canvas.shapes.push(shape);
+            }
+            DrawnLook::Text(words) => text(canvas, item, words),
+        }
+    }
+}
+
+fn text(canvas: &mut Canvas, item: &Drawn, words: &str) {
+    let first = canvas.shapes.len();
+    canvas.text([0.0, 0.0], item.half[1] * 2.0, Color(item.color), words);
+    let (sine, cosine) = item.angle.sin_cos();
+    for shape in &mut canvas.shapes[first..] {
+        let [x, y] = shape.center;
+        let center =
+            [item.center[0] + x * cosine - y * sine, item.center[1] + x * sine + y * cosine];
+        *shape = Shape { center, ..shape.turned(item.angle) };
+    }
+}
+
+/// A scenery `part` of the way from one tick to the next, so that movement is
+/// smooth on every screen.
+pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
+    let mix = |from: f32, to: f32| from + (to - from) * part;
+    let point = |from: [f32; 2], to: [f32; 2]| [mix(from[0], to[0]), mix(from[1], to[1])];
+    let mut old = before.items.iter().peekable();
+    let mut items = now.items.clone();
+    for item in &mut items {
+        // Both lists are in the same order as long as nothing changes it.
+        let same = |other: &&Drawn| other.object == item.object;
+        let found = old.next_if(same).or_else(|| before.items.iter().find(same));
+        if let Some(from) = found {
+            item.center = point(from.center, item.center);
+            // The short way around.
+            let turn = (item.angle - from.angle + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            item.angle = from.angle + turn * part;
+            item.half = point(from.half, item.half);
+        }
+    }
+    Scenery {
+        center: point(before.center, now.center),
+        height: mix(before.height, now.height),
+        background: now.background,
+        items,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scenery(object: u64, x: f32, angle: f32) -> Scenery {
+        let look = DrawnLook::Text(String::new());
+        let item = Drawn { object, center: [x, 0.0], angle, half: [1.0; 2], color: [0; 4], look };
+        Scenery { center: [x, 0.0], height: 10.0, background: [0; 4], items: vec![item] }
+    }
+
+    #[test]
+    fn movement_between_ticks_is_smooth() {
+        let half = between(&scenery(1, 0.0, 0.1), &scenery(1, 4.0, 6.2), 0.5);
+        assert_eq!((half.center[0], half.items[0].center[0]), (2.0, 2.0));
+        assert!(half.items[0].angle.abs() < 0.1, "it turns the short way");
+        let new = between(&scenery(1, 0.0, 0.0), &scenery(2, 4.0, 1.0), 0.5);
+        assert_eq!(new.items[0].center[0], 4.0, "a new object does not fly in");
+    }
+
+    #[test]
+    fn the_mouse_points_to_the_same_place_as_the_picture() {
+        let scenery = scenery(1, 3.0, 0.0);
+        let fit = Fit::new(&scenery, [1600.0, 900.0]);
+        assert_eq!(fit.world([0.0, 450.0]), [3.0, 5.0], "the upper end of the view");
+        assert_eq!(fit.mouse([0.0, 450.0]), [0, Pad::MOUSE_UNIT]);
+        let narrow = Fit::new(&scenery, [800.0, 900.0]);
+        assert_eq!(narrow.world([400.0, 0.0])[0], fit.world([800.0, 0.0])[0]);
+    }
+}

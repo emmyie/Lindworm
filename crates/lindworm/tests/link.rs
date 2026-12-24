@@ -1,0 +1,203 @@
+//! Runs a game in its own process, the way the editor does. The game is this
+//! same program, started a second time.
+
+use std::path::Path;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use lindworm::prelude::*;
+use lindworm::{Input, Pad};
+use lindworm_link::{FieldKind, FromGame, GameProcess, Moment, Received, ToGame};
+
+/// Walks where the arrow keys point.
+#[derive(Component)]
+struct Walker {
+    #[default(3)]
+    #[range(0..=10)]
+    speed: Fx,
+    #[hidden]
+    steps: u32,
+}
+
+fn walk(world: &mut World) {
+    let direction = world.keys.direction();
+    for (id, walker) in world.walker.iter_mut() {
+        world.place[id].position += direction * walker.speed * STEP;
+        if direction != Vec2::ZERO {
+            walker.steps += 1;
+        }
+        if walker.steps == 5 {
+            println!("five steps");
+            world.log.write("five");
+        }
+    }
+    if world.keys.pressed(Button::X) {
+        world.place[EntityId::from_bits(77)].angle = Angle::degrees(1);
+    }
+    while world.keys.held(Button::Z) {}
+}
+
+lindworm::project! {
+    components { walker: Walker }
+    systems { walk, lindworm::physics }
+}
+
+const SCENE: &str = "lindworm-scene 1
+
+object 0000002a Hero
+  place
+    position 1 0
+  shape
+  walker
+    speed 6
+    wings 2
+";
+
+fn main() {
+    if std::env::var_os("LINDWORM_EDITOR").is_some() {
+        lindworm::serve::<World>().expect("the editor is there");
+        return;
+    }
+    let mut game = Game::start();
+    game.runs_and_repeats();
+    game.reports_crashes_with_their_place();
+    game.can_be_ended_while_it_hangs();
+    println!("the link works");
+}
+
+struct Game {
+    process: GameProcess,
+    printed: String,
+    /// The last tick that was done again.
+    repeated: u32,
+}
+
+impl Game {
+    fn start() -> Game {
+        let program = std::env::current_exe().expect("this program has a path");
+        let process = GameProcess::start(&program, Path::new(".")).expect("the game starts");
+        let mut game = Game { process, printed: String::new(), repeated: 0 };
+        let FromGame::Ready { components, .. } = game.next() else { panic!("not ready") };
+        let walker = components.iter().find(|component| component.name == "walker").unwrap();
+        assert_eq!(walker.doc, "Walks where the arrow keys point.");
+        let [speed, steps] = walker.fields.as_slice() else { panic!("two fields") };
+        assert_eq!((speed.default.as_str(), speed.range), ("3", Some([0.0, 10.0])));
+        assert_eq!(steps.kind, FieldKind::Hidden);
+        game
+    }
+
+    fn next(&mut self) -> FromGame {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10) {
+            match self.process.receive() {
+                Some(Received::Message(FromGame::Repeating { tick })) => self.repeated = tick,
+                Some(Received::Message(message)) => return message,
+                Some(Received::Output(text)) => self.printed.push_str(&text),
+                Some(other) => panic!("unexpected: {other:?}"),
+                None => sleep(Duration::from_millis(1)),
+            }
+        }
+        panic!("the game does not answer");
+    }
+
+    fn moment(&mut self) -> Moment {
+        match self.next() {
+            FromGame::Moment(moment) => *moment,
+            other => panic!("expected a moment, got {other:?}"),
+        }
+    }
+
+    fn runs_and_repeats(&mut self) {
+        let scene = SCENE.to_owned();
+        self.process.send(ToGame::Run { seed: 1, scene: scene.clone(), inputs: vec![], show: 0 });
+        let FromGame::Started { issues } = self.next() else { panic!("not started") };
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!((issues[0].object, issues[0].field.as_str()), (0x2a, "wings"));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let hero = self.moment().objects[0].clone();
+        assert_eq!((hero.name.as_str(), hero.scene_id), ("Hero", Some(0x2a)));
+
+        self.process.send(ToGame::Watch { object: Some(hero.id) });
+        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let mut last = Moment::default();
+        for _ in 0..30 {
+            self.process.send(ToGame::Step { input: right });
+            last = self.moment();
+        }
+        assert_eq!((last.tick, last.end), (30, 30));
+        let x = last.scenery.items[0].center[0];
+        assert!((x - 4.0).abs() < 0.01, "half a second at 6 per second from 1: {x}");
+        let watched = last.watched.expect("the hero is watched");
+        let (_, walker) = watched.parts.iter().find(|(name, _)| name == "walker").unwrap();
+        assert_eq!((walker[1].now.as_str(), walker[1].before.as_deref()), ("30", Some("29")));
+        assert_eq!(walker[0].before, None, "the speed stays the same");
+
+        self.process.send(ToGame::Show { tick: 5 });
+        let fifth = self.moment();
+        assert_eq!(
+            (fifth.tick, fifth.end, fifth.log.as_slice()),
+            (5, 30, ["five".to_owned()].as_slice())
+        );
+
+        let fields = vec![("place".to_owned(), "position".to_owned())];
+        self.process.send(ToGame::Trace { object: hero.id, fields });
+        let FromGame::Traces(traces) = self.next() else { panic!("no traces") };
+        assert_eq!((traces.first, traces.path.len()), (0, 31));
+        assert_eq!(traces.path[5], Some(fifth.scenery.items[0].center));
+        assert_eq!(traces.fields[0].values[0], Some(1.0));
+        let axes: Vec<&str> = traces.fields.iter().map(|trace| trace.axis.as_str()).collect();
+        assert_eq!(axes, ["x", "y"], "a vector has two graphs");
+
+        // The same inputs with another scene end somewhere else.
+        let faster = scene.replace("speed 6", "speed 8");
+        self.process.send(ToGame::Run {
+            seed: 1,
+            scene: faster,
+            inputs: vec![right; 30],
+            show: 30,
+        });
+        let printed = self.printed.matches("five steps\n").count();
+        assert_eq!(printed, 1, "looking at the past prints nothing");
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        let FromGame::Repeated { log } = self.next() else { panic!("not repeated") };
+        assert_eq!(log, [(5, "five".to_owned())]);
+        assert_eq!(self.repeated, 30);
+        let x = self.moment().scenery.items[0].center[0];
+        assert!((x - 5.0).abs() < 0.01, "{x}");
+        self.process.send(ToGame::Cut { tick: 10 });
+        assert_eq!(self.moment().end, 10);
+    }
+
+    fn reports_crashes_with_their_place(&mut self) {
+        let crash = Pad::new([Button::X].into_iter(), [0, 0]).to_bits();
+        self.process.send(ToGame::Step { input: crash });
+        let moment = self.moment();
+        let crash = moment.crash.expect("the rules stopped");
+        assert_eq!((moment.end, crash.tick, crash.system.as_str()), (10, 11, "walk"));
+        assert!(crash.message.contains("has no Place"), "{}", crash.message);
+        let (file, line) = crash.place.expect("a place");
+        let code = include_str!("link.rs").lines().nth(line as usize - 1).unwrap();
+        assert!(file.ends_with("link.rs") && code.contains("from_bits(77)"), "{file}:{line}");
+        self.process.send(ToGame::Show { tick: 9 });
+        assert_eq!(self.moment().tick, 9, "the past can still be seen");
+    }
+
+    fn can_be_ended_while_it_hangs(mut self) {
+        let endless = Pad::new([Button::Z].into_iter(), [0, 0]).to_bits();
+        let (scene, inputs) = (SCENE.to_owned(), vec![0, 0, endless, 0]);
+        self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        sleep(Duration::from_millis(200));
+        let mut repeated = 0;
+        while let Some(received) = self.process.receive() {
+            let Received::Message(FromGame::Repeating { tick }) = received else {
+                panic!("unexpected: {received:?}");
+            };
+            repeated = tick;
+        }
+        assert_eq!(repeated, 2, "it hangs in the third tick");
+        let start = Instant::now();
+        drop(self.process);
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+}

@@ -1,0 +1,24 @@
+[package]
+name = "lindworm"
+description = "Everything a game made with the Lindworm editor needs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+lindworm-link.workspace = true
+lindworm-player = { workspace = true, optional = true }
+lindworm-run.workspace = true
+lindworm-world.workspace = true
+
+[features]
+# Lets a game run without the editor. Exported games are built with it.
+window = ["dep:lindworm-player"]
+
+[[test]]
+name = "link"
+# The test starts itself as the game.
+harness = false
