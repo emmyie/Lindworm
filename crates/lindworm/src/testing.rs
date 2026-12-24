@@ -15,7 +15,7 @@
 //! that would take long to get to.
 //!
 //! [`broken_check`] asks all [checks](crate::Check) of the game, and a [`Trial`] does so
-//! after every tick.
+//! after every tick. A [`RandomPlayer`] presses anything, to find what breaks them.
 //!
 //! [`play`] gives the hash after every tick, to store and [`compare`] with later.
 //! [`check_rollback`] notices state that a snapshot misses, and
@@ -45,6 +45,7 @@
 pub use lindworm_run::{
     Crash, Recording, RunError, check_independent, check_rollback, compare, play,
 };
+pub use lindworm_world::RandomPlayer;
 use lindworm_world::{Pad, Project, Scene, Tick};
 
 /// The first check of the game that this world does not pass, with what it says.

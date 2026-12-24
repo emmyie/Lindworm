@@ -2,7 +2,9 @@ use std::fmt::Write;
 
 use lindworm_document::{Damaged, sheet_file};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo, number};
-use lindworm_world::{Action, ActionKind, Actions, Clip, MAIN, Scene, SceneObject, Sheet};
+use lindworm_world::{
+    Action, ActionKind, Actions, Clip, MAIN, RandomPlayer, Scene, SceneObject, Sheet,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -181,9 +183,9 @@ fn overview(
                 line(&mut text, 0, &format!("Warning: {warning}"));
             }
             list_components(&mut text, folder, &game.components);
-            if !game.bots.is_empty() {
-                let _ = writeln!(text, "\nBots for `play`: {}", game.bots.join(", "));
-            }
+            let bots = game.bots.iter().map(|bot| format!("{bot}, ")).collect::<String>();
+            let random = RandomPlayer::NAME;
+            let _ = writeln!(text, "\nBots for `play`: {bots}{random} (presses anything)");
             if !game.checks.is_empty() {
                 let _ = writeln!(text, "\nChecked after every tick: {}", game.checks.join(", "));
             }

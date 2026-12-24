@@ -247,7 +247,8 @@ One call can make and fill many scenes: give each change its own `scene`.",
             "Builds the game and plays it without a window, much faster than in real time. Saves \
 the run, so that you and the user can look at every tick of it later. Starts from the beginning, \
 or first repeats a saved run. Give only `run` to see whether something changed since then, and from which tick on. With \
-`games`, it plays many games with other random numbers, and tells how each one ended.",
+`games`, it plays many games with other random numbers, and tells how each one ended. Those that crash or break a \
+check of the game are saved. With the bot `random`, that finds mistakes in the rules.",
             json!({
                 "inputs": {
                     "type": "array",

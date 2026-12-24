@@ -2,8 +2,10 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use lindworm_link::{BrokenCheck, CrashInfo, Hashes, Moment, ObjectInfo};
-use lindworm_world::{ActionKind, Actions, Button, Pad, PadBits, Scene, TICKS_PER_SECOND, Ways};
+use lindworm_link::{BrokenCheck, CrashInfo, Moment, ObjectInfo};
+use lindworm_world::{
+    ActionKind, Actions, Button, Pad, PadBits, RandomPlayer, Scene, TICKS_PER_SECOND, Ways,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -21,6 +23,8 @@ const MOST_LOG_LINES: usize = 60;
 /// Longer changes of an earlier run are not written out.
 const LONGEST_CHANGES: usize = 1000;
 pub const MOST_GAMES: u32 = 100;
+/// Of the games that failed in a series. More of them rarely show something new.
+const MOST_SAVED: usize = 3;
 /// AI apps do not wait for an answer forever.
 const LONGEST_SERIES: Duration = Duration::from_secs(60);
 
@@ -102,13 +106,18 @@ fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
     if let Some(bot) = bots.iter().find(is_wanted) {
         return Ok(bot);
     }
+    if wanted == RandomPlayer::NAME {
+        return Ok(RandomPlayer::NAME);
+    }
     let known = match bots {
         [] => "It has none yet.".to_owned(),
         bots => format!("It has: {}.", bots.join(", ")),
     };
     Err(format!(
-        "The game has no bot called `{wanted}`. {known} {}/code.md shows how to write one.",
-        manual()
+        "The game has no bot called `{wanted}`. {known} {}/code.md shows how to write one. \
+         `{}` is always there, and presses anything.",
+        manual(),
+        RandomPlayer::NAME
     ))
 }
 
@@ -168,30 +177,29 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let level = level.or_else(|| Scene::parse(&earlier.as_ref()?.0.scene).ok()?.level);
     let scene = with_level(scene, level)?;
     let seed = earlier.as_ref().map_or(seed.unwrap_or(1), |(run, _)| run.seed);
-    if let Some(games) = games {
-        return Ok(warnings + &play_many(&mut game, &scene, seed, games, &orders, &asked));
-    }
     let scene_text = scene.write();
+    let code = code_stamp(folder);
+    let save = |game: &mut Game, played: &mut Played, seed: u64, note: String| {
+        let mut run = played.finish(game, seed, &scene_text);
+        (run.note, run.code, run.changes) = (note, code, changes.clone());
+        (runs.add(&run), run)
+    };
+    if let Some(games) = games {
+        let save = |game: &mut Game, played: &mut Played, seed: u64| {
+            let note = format!("Seed {seed} of {games} games. {note}");
+            match save(game, played, seed, note.trim_end().to_owned()).0 {
+                Ok(name) => format!("Saved as {name}"),
+                Err(error) => format!("Cannot save it: {error}"),
+            }
+        };
+        let series = Series { scene: &scene, first: seed, games, orders: &orders, asked: &asked };
+        return Ok(warnings + &play_many(&mut game, &series, &save));
+    }
     let mut played = Played::new(&mut game, seed, &scene_text, inputs, &orders);
     let end = played.read_end(&mut game, &asked);
-    let hashes = if played.is_lost { Ok(Hashes::default()) } else { game.hashes() };
-
-    played.hints.extend(game.strays());
-
-    let mut saved = SavedRun::new(Player::Ai, seed, &scene_text, &played.inputs);
-    saved.note = note;
-    saved.log = played.log;
-    saved.crash = played.crash;
-    saved.code = code_stamp(folder);
-    saved.changes = changes;
-    match hashes {
-        Ok(hashes) => (saved.hashes, saved.tables) = (hashes.all, hashes.tables),
-        Err(problem) => {
-            played.hints.push(format!("Going through the run once more failed: {problem}"));
-        }
-    }
+    let (name, saved) = save(&mut game, &mut played, seed, note);
     // The game was played. What came out of it is told even if it cannot be kept.
-    let saved_as = match runs.add(&saved) {
+    let saved_as = match name {
         Ok(name) => format!("Saved as {name}:"),
         Err(error) => format!("Cannot save the run: {error}. It had"),
     };
@@ -238,28 +246,43 @@ Give them again to keep them{what}\n"
     )
 }
 
-/// Plays the same orders with one seed after the other.
-fn play_many(
-    game: &mut Game,
-    scene: &Scene,
+/// The same orders with one seed after the other.
+struct Series<'a> {
+    scene: &'a Scene,
     first: u64,
     games: u32,
-    orders: &[Order],
-    asked: &Asked,
+    orders: &'a [Order<'a>],
+    asked: &'a Asked,
+}
+
+/// `save` keeps a game that failed, and tells where.
+fn play_many(
+    game: &mut Game,
+    series: &Series,
+    save: &dyn Fn(&mut Game, &mut Played, u64) -> String,
 ) -> String {
+    let Series { scene, first, games, orders, asked } = *series;
     let start = Instant::now();
     let scene_text = scene.write();
     let mut lines = String::new();
     let mut ends: Vec<End> = Vec::new();
     let mut last = Vec::new();
     let mut done = 0;
+    let mut failed = 0;
     let mut why = "";
     for number in 0..games {
         let seed = first.wrapping_add(number.into());
         let mut played = Played::new(game, seed, &scene_text, Vec::new(), orders);
         let end = played.read_end(game, asked);
         let told = end.as_ref().map(|end| asked.tell(end)).unwrap_or_default();
-        let _ = writeln!(lines, "  seed {seed}: {}", sum_up(&played, scene, &told));
+        let mut line = sum_up(&played, scene, &told);
+        if played.has_broken_rules() {
+            failed += 1;
+            if failed <= MOST_SAVED {
+                let _ = write!(line, ". {}", save(game, &mut played, seed));
+            }
+        }
+        let _ = writeln!(lines, "  seed {seed}: {line}");
         ends.extend(end);
         last = played.last.map(|last| last.objects).unwrap_or_default();
         done += 1;
@@ -277,7 +300,12 @@ fn play_many(
         let next = first.wrapping_add(done.into());
         let _ = write!(text, "{why} The next seed is {next}.");
     }
-    let _ = writeln!(text, " They are not saved. Play a `seed` on its own to look at it.\n{lines}");
+    let _ = match failed {
+        0 => write!(text, " They are not saved."),
+        1 => write!(text, " One failed."),
+        _ => write!(text, " {failed} failed, and the first {} are saved.", failed.min(MOST_SAVED)),
+    };
+    let _ = writeln!(text, " Play a `seed` on its own to look at it.\n{lines}");
     let all = asked.sum_up(&ends);
     if !all.is_empty() {
         let _ = write!(text, "In {}:\n{all}", count(ends.len(), "game"));
@@ -359,6 +387,28 @@ impl Played {
             }
         }
         played
+    }
+
+    /// The run as far as it was played, with a hash for each tick.
+    fn finish(&mut self, game: &mut Game, seed: u64, scene: &str) -> SavedRun {
+        let mut run = SavedRun::new(Player::Ai, seed, scene, &self.inputs);
+        run.log.clone_from(&self.log);
+        run.crash.clone_from(&self.crash);
+        if self.is_lost {
+            return run;
+        }
+        match game.hashes() {
+            Ok(hashes) => (run.hashes, run.tables) = (hashes.all, hashes.tables),
+            Err(problem) => {
+                self.hints.push(format!("Going through the run once more failed: {problem}"));
+            }
+        }
+        self.hints.extend(game.strays());
+        run
+    }
+
+    fn has_broken_rules(&self) -> bool {
+        self.crash.is_some() || self.last.as_ref().is_some_and(|last| last.broken.is_some())
     }
 
     /// Nothing if the game does not answer anymore.

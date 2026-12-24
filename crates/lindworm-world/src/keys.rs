@@ -317,6 +317,11 @@ impl StateHash for Keys {
 }
 
 impl Keys {
+    /// Everything that the player can do.
+    pub fn actions(&self) -> &Actions {
+        &self.actions
+    }
+
     pub(crate) fn know(&mut self, actions: &Actions) {
         self.actions = Arc::new(actions.clone());
     }

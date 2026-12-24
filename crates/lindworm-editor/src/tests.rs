@@ -327,10 +327,21 @@ pub fn eager(world: &World) -> Option<Pad> {
     assert!(lines == 2 && played.contains(&format!("{ticks} ticks, broke")), "{played}");
     let listed = ask("project", json!({})).unwrap();
     assert!(listed.contains("Checked after every tick: pilots::stays_near"), "{listed}");
+    // The random player finds it as well, and what it did can be repeated.
+    let anything = json!([{ "ticks": 1200, "bot": "random" }]);
+    let found = ask("play", json!({ "inputs": anything, "games": 5 })).unwrap();
+    let (line, _) = found.split_once(". Saved as ai-6\n").expect("the first that failed");
+    let (_, broken) = line.rsplit_once("`pilots::stays_near` in ").expect("the check");
+    let again = ask("play", json!({ "run": "ai-6" })).unwrap();
+    assert!(again.contains(broken) && again.contains("The state is the same on all "), "{again}");
     let seen = ask("look", json!({ "run": "ai-2", "tick": 1 })).unwrap();
     assert!(seen.contains("The check `pilots::stays_near` does not hold in tick "), "{seen}");
     fs::write(&path, code).unwrap();
     fs::write(folder.code_path("main.rs"), main).unwrap();
+    for number in 4..=9 {
+        // The next steps count on from the third.
+        let _ = fs::remove_file(folder.root().join(format!(".lindworm/runs/ai-{number}.json")));
+    }
 
     try_changes_with_an_ai(bench, &ask);
 

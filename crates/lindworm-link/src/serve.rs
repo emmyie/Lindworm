@@ -5,7 +5,9 @@ use std::sync::mpsc::{self, Receiver};
 use std::{process, thread};
 
 use lindworm_run::{History, message_of};
-use lindworm_world::{Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, Scene, Sim};
+use lindworm_world::{
+    Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, RandomPlayer, Scene, Sim,
+};
 
 use crate::describe::{point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
@@ -133,6 +135,9 @@ struct Host<W: Project> {
     broken: Option<BrokenCheck>,
     watched: Option<EntityId>,
 }
+
+/// Decides what to press, as a [`Bot`](lindworm_world::Bot) does.
+type Choose<W> = Box<dyn FnMut(&W) -> Option<Pad>>;
 
 struct Past<W: Project> {
     now: Sim<W>,
@@ -276,15 +281,20 @@ impl<W: Project> Host<W> {
 
     /// Returns what is wrong with the bot, if anything is.
     fn play(&mut self, bot: &str, ticks: u32) -> io::Result<Option<String>> {
-        let Some((_, bot)) = W::BOTS.iter().find(|(name, _)| *name == bot) else {
-            return Ok(Some(format!("The game has no bot called `{bot}`.")));
+        let mut choose: Choose<W> = match W::BOTS.iter().find(|(name, _)| *name == bot) {
+            Some((_, bot)) => Box::new(bot),
+            None if bot == RandomPlayer::NAME => {
+                let mut player = self.random_player();
+                Box::new(move |_| Some(player.press()))
+            }
+            None => return Ok(Some(format!("The game has no bot called `{bot}`."))),
         };
         if self.crash.is_some() {
             return Ok(None);
         }
         for _ in 0..ticks {
             let world = self.history.end().game();
-            let pad = match panic::catch_unwind(AssertUnwindSafe(|| bot(world))) {
+            let pad = match panic::catch_unwind(AssertUnwindSafe(|| choose(world))) {
                 Ok(Some(pad)) => pad,
                 Ok(None) => break,
                 Err(panic) => {
@@ -300,6 +310,13 @@ impl<W: Project> Host<W> {
             send(&FromGame::Played { log })?;
         }
         Ok(None)
+    }
+
+    /// One that does something else if it goes on from another tick.
+    fn random_player(&self) -> RandomPlayer {
+        let end = self.history.end();
+        let seed = self.history.recording().seed.wrapping_add(u64::from(end.tick()) << 32);
+        RandomPlayer::new(seed, end.game().blocks().keys.actions())
     }
 
     /// The state after a tick, and also the one before it if `needs_before`.

@@ -520,7 +520,9 @@ bots {
 }
 ```
 
-A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs. Only when an AI plays many games in a row are they not saved.
+A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs. When an AI plays many games in a row, only the first ones that crash or break a [check](#checks) are saved.
+
+One bot is always there. `random` presses anything, with the keys, the mouse and your actions, and finds situations that nobody thought of. Together with checks it is a good way to look for mistakes: "Play 50 games with the random bot, and tell me what goes wrong."
 
 ## Checks
 
@@ -596,6 +598,7 @@ mod tests {
 | `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
 | `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. |
 | `broken_check(sim.game())` | The first of your [checks](#checks) that does not hold. A `Trial` asks them after every tick, and fails. |
+| `RandomPlayer::new(seed, &scenes().actions)` | Presses anything. `player.press()` gives the pad for the next tick. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
 | `play(&recording)` | A hash of the state before the first tick and after each one |

@@ -4,8 +4,10 @@
 use std::collections::BTreeSet;
 
 use lindworm::prelude::*;
-use lindworm::testing::{Recording, Trial, broken_check, check_independent, check_rollback};
-use lindworm::{Rng, Scene, Sim, Ways, Wish};
+use lindworm::testing::{
+    RandomPlayer, Recording, Trial, broken_check, check_independent, check_rollback,
+};
+use lindworm::{Scene, Sim, Wish};
 
 use crate::bots::steer;
 use crate::menu::Does;
@@ -204,23 +206,11 @@ fn chasers_do_not_block_each_other_behind_a_wall() {
 #[test]
 fn random_input_never_breaks_the_rules() {
     for (seed, arena) in (0..15).zip(ARENAS.iter().cycle()) {
-        let mut random = Rng::new(seed, 99);
-        let mut sim = Sim::<World>::new(seed, &scenes_at(arena));
-        let mut pad = Pad::default();
+        let scenes = scenes_at(arena);
+        let mut player = RandomPlayer::new(seed, &scenes.actions);
+        let mut sim = Sim::<World>::new(seed, &scenes);
         while sim.tick() < 1_500 {
-            // Holding keys for a while gets further than pure noise.
-            if random.below(20) == 0 {
-                let bits = random.next_u32();
-                let held = (0..3).filter(|place| bits >> place & 1 == 1);
-                let mouse = [random.next_u32(), random.next_u32()].map(|part| part as i16);
-                let [walk, aim] = [random.next_u32(), random.next_u32()].map(u32::to_le_bytes);
-                let mut ways = Ways::default();
-                for (way, bytes) in ways.iter_mut().zip([walk, aim]) {
-                    *way = [bytes[0] as i8, bytes[1] as i8];
-                }
-                pad = Pad::new([].into_iter(), mouse).with_actions(held, ways);
-            }
-            sim.step(&[pad]);
+            sim.step(&[player.press()]);
             assert_eq!(broken_check(sim.game()), None, "seed {seed}, tick {}", sim.tick());
         }
     }
