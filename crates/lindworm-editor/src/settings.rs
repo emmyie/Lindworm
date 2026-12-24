@@ -191,11 +191,19 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_read_is_not_written_over() {
-        let folder = env::temp_dir();
-        // A folder stands for a file that is there and gives an error.
-        assert!(Settings::load_from(&folder).save().is_err());
-        let missing = folder.join("lindworm-no-settings");
-        assert!(Settings::load_from(&missing).unreadable.is_none());
+        let folder = env::temp_dir().join(format!("lindworm-settings-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("settings");
+        let missing = Settings::load_from(&file);
+        // This is no text, and gives an error on every system.
+        fs::write(&file, [0xFF]).unwrap();
+        let damaged = Settings::load_from(&file);
+        fs::remove_dir_all(&folder).unwrap();
+
+        assert!(missing.unreadable.is_none());
+        // Checked first, because saving would write the real settings.
+        assert!(damaged.unreadable.is_some());
+        assert!(damaged.save().is_err());
     }
 
     #[test]
