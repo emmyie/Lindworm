@@ -13,6 +13,7 @@ use crate::marks::Mark;
 use crate::names::title;
 use crate::project::files::name;
 use crate::run::Phase;
+use crate::upgrade;
 use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search};
 use crate::workspace::{Focus, Screen, Subject, Tool, Workspace};
 
@@ -26,6 +27,7 @@ pub enum Action {
     OpenProject,
     Export,
     ShowFolder,
+    UndoUpgrade,
     AddPictures,
     NewScene,
     CloseProject,
@@ -155,6 +157,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
         info(Action::AddPictures, "Add pictures", Some(Icon::Image), Menu::Project, NO_KEY),
         info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
+        info(Action::UndoUpgrade, "Undo upgrade", None, Menu::Project, NO_KEY),
         info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
         info(Action::Quit, "Quit", Some(Icon::Power), Menu::Project, Command('q')),
 
@@ -363,6 +366,7 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         | Action::LinesDown
         | Action::CloseCode
         | Action::OpenCodeElsewhere => is_code,
+        Action::UndoUpgrade => upgrade::can_undo(&workspace.folder),
         Action::GoToDefinition => is_code && workspace.name_at_cursor().is_some(),
         _ => true,
     }
@@ -470,6 +474,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             let folder = workspace.folder.root().to_owned();
             open_elsewhere(workspace, &folder);
         }
+        Action::UndoUpgrade => workspace.undo_upgrade(),
         Action::Find if workspace.screen != Screen::Code => view::find_object(workspace, ui),
         Action::Find => view::open_find(workspace, ui, FindBox::Find),
         Action::Replace => view::open_find(workspace, ui, FindBox::Replace),

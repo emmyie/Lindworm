@@ -30,6 +30,7 @@ mod stage;
 mod tests;
 #[cfg(test)]
 mod trial;
+mod upgrade;
 mod view;
 mod workspace;
 

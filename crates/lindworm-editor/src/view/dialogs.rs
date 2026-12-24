@@ -11,6 +11,7 @@ use crate::names::{ComponentNames, time_since, title};
 use crate::project::SCENES;
 use crate::project::files::{is_inside, join, name};
 use crate::safety::Rescue;
+use crate::upgrade::Upgrade;
 use crate::workspace::{Conflict, Focus, Keep, Workspace};
 
 const WIDTH: f32 = 440.0;
@@ -57,6 +58,10 @@ pub enum Dialog {
     Leaving(Request),
     /// What the last session did not save.
     Rescue(Rescue),
+    /// The project is from an older version.
+    Upgrade(Upgrade),
+    /// The version of the newer editor that the project was last opened with.
+    TooNew(String),
     Shortcuts {
         is_new: bool,
     },
@@ -196,6 +201,14 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
             None => Some(Dialog::Leaving(wanted)),
         },
         Dialog::Rescue(rescue) => ask_about_rescue(workspace, ui, rescue),
+        Dialog::Upgrade(upgrade) => ask_about_upgrade(workspace, ui, upgrade),
+        Dialog::TooNew(version) => match ask_about_newer(ui, &version) {
+            Some(opens_anyway) => {
+                request = (!opens_anyway).then_some(Request::CloseProject);
+                None
+            }
+            None => Some(Dialog::TooNew(version)),
+        },
         Dialog::Shortcuts { is_new } => {
             shortcuts::show(ui, is_new).then_some(Dialog::Shortcuts { is_new: false })
         }
@@ -239,6 +252,48 @@ fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) -> O
         Some(_) => workspace.safety.clear(),
     }
     None
+}
+
+fn ask_about_upgrade(workspace: &mut Workspace, ui: &mut Ui, upgrade: Upgrade) -> Option<Dialog> {
+    let version = env!("CARGO_PKG_VERSION");
+    let start = format!("It is from {}. For {version}, this changes:", upgrade.from);
+    let steps: Vec<String> = upgrade.steps.iter().map(|step| format!("- {step}")).collect();
+    let end = "The old files are kept, and Undo upgrade brings them back. If your code uses \
+               something that is gone, Problems says what to write instead."
+        .to_owned();
+    let height = height_for(ui, steps.iter().chain([&start, &end])) + 16.0;
+    let answer = dialog(ui, "Upgrade this project?", [WIDTH, height], |ui, mut area| {
+        ui.paragraph(&mut area, &start, Style::Body, ui.theme.muted);
+        area.cut_top(8.0);
+        for step in &steps {
+            ui.paragraph(&mut area, step, Style::Body, ui.theme.text);
+        }
+        area.cut_top(8.0);
+        ui.paragraph(&mut area, &end, Style::Body, ui.theme.muted);
+        buttons(ui, area, &["Not now", "Upgrade"])
+    });
+    match answer {
+        None => return Some(Dialog::Upgrade(upgrade)),
+        Some(1) => workspace.upgrade(&upgrade),
+        Some(_) => {}
+    }
+    None
+}
+
+/// Returns whether the user wants to open the project anyway, once they answered.
+fn ask_about_newer(ui: &mut Ui, version: &str) -> Option<bool> {
+    let text = format!(
+        "It was last opened with Lindworm {version}, and this is {}. What is new in it may be \
+         missing here, and saving can lose it.",
+        env!("CARGO_PKG_VERSION")
+    );
+    let height = height_for(ui, [&text]);
+    let answer =
+        dialog(ui, "This project is from a newer version", [WIDTH, height], |ui, mut area| {
+            ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
+            buttons(ui, area, &["Open anyway", "Close it"])
+        });
+    answer.map(|place| place == 0)
 }
 
 fn ask_about_conflict(

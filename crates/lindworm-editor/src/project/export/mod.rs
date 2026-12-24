@@ -3,7 +3,6 @@
 mod job;
 mod licenses;
 mod lock;
-mod manifest;
 mod toolchain;
 mod web;
 mod windows;
@@ -18,7 +17,7 @@ use toolchain::Toolchain;
 
 use super::builder::{Problem, read_output};
 use super::folder::engine_root;
-use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, SCENES, files};
+use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, SCENES, files, manifest};
 use crate::pictures::picture_name;
 use crate::{names, programs};
 
@@ -206,6 +205,11 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
     write_files(folder, platform, &program, target, job)
 }
 
+/// Makes a project use the versions of libraries that the engine was tested with.
+pub fn use_tested_versions(folder: &Folder) -> io::Result<()> {
+    lock::use_tested_versions(folder.root(), &engine_root())
+}
+
 /// Builds the program that an export is made of.
 fn compile(
     folder: &Folder,
@@ -214,8 +218,7 @@ fn compile(
     target: &str,
     job: &Job,
 ) -> Result<PathBuf, String> {
-    lock::use_tested_versions(folder.root(), &engine_root())
-        .map_err(|error| format!("Cargo.lock: {error}"))?;
+    use_tested_versions(folder).map_err(|error| format!("Cargo.lock: {error}"))?;
     let mut cargo = programs::command("cargo");
     cargo
         .current_dir(folder.root())

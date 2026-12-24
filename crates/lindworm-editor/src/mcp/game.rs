@@ -10,6 +10,7 @@ use lindworm_world::EntityId;
 
 use crate::project::{Folder, Problem, build_now};
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, lost_message};
+use crate::upgrade;
 
 /// A tick, or the start of the game, that takes longer counts as an endless loop.
 const LONGEST_TICK: Duration = Duration::from_secs(5);
@@ -313,6 +314,9 @@ fn describe(problems: &[Problem]) -> String {
         text.push_str(if full.is_empty() { &problem.text } else { full });
         for detail in problem.details.iter().filter(|_| full.is_empty()) {
             text.push_str(&format!("\n  {detail}"));
+        }
+        if let Some(advice) = upgrade::explanation(&problem.text).filter(|_| !full.is_empty()) {
+            text.push_str(&format!("\n{advice}"));
         }
         text.push_str("\n\n");
     }

@@ -25,6 +25,7 @@ use crate::run::{Phase, Run};
 use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
 use crate::stage::{self, Stage};
+use crate::upgrade::{self, Age, Upgrade};
 use crate::view::{Dialog, ViewState};
 
 /// How often to look for files that other programs changed.
@@ -233,7 +234,50 @@ impl Workspace {
                 ));
             }
         }
+        workspace.look_at_age();
         Ok(workspace)
+    }
+
+    /// Asks about an upgrade if the project is from another version.
+    fn look_at_age(&mut self) {
+        match upgrade::age_of(&self.folder) {
+            Age::Same => {}
+            Age::Newer(version) => self.view.dialogs.open(Dialog::TooNew(version)),
+            // Only the version is written, which needs no question.
+            Age::Older(upgrade) if upgrade.steps.is_empty() => {
+                let written = upgrade.apply(&self.folder);
+                self.check_done(written);
+            }
+            // Work that is brought back is as old as the project, and would get in
+            // the way. There is another chance the next time.
+            Age::Older(_) if self.view.dialogs.has_rescue() => {}
+            Age::Older(upgrade) => self.view.dialogs.open(Dialog::Upgrade(upgrade)),
+        }
+    }
+
+    pub fn upgrade(&mut self, upgrade: &Upgrade) {
+        let applied = upgrade.apply(&self.folder);
+        if self.check_done(applied).is_some() {
+            self.look_at_files();
+            self.say(
+                "The project is upgraded. Undo upgrade in its menu brings the old files back.",
+            );
+        }
+    }
+
+    pub fn undo_upgrade(&mut self) {
+        let undone = upgrade::undo(&self.folder);
+        let Some(changed) = self.check_done(undone) else { return };
+        self.look_at_files();
+        if changed.is_empty() {
+            self.say("The files are as they were before the upgrade.");
+        } else {
+            self.complain(format!(
+                "These files changed since the upgrade, and stay: {}. Their old versions are in {}.",
+                changed.join(", "),
+                upgrade::KEPT
+            ));
+        }
     }
 
     /// Whether this is the project that is in `root`, however that is written.

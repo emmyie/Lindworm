@@ -110,6 +110,18 @@ If you have more than one scene, a problem says which one it is in. Click it to 
 
 The editor keeps a copy of unsaved work and offers it the next time you open the project. A game that crashes or hangs does not take the editor with it.
 
+## Projects of other versions
+
+If a project was last opened with an older version of the editor, the editor asks whether to upgrade it, and lists what that would change. If you choose **Not now**, it asks again the next time.
+
+An upgrade gives your code the new names of things that were renamed in the engine. If your code uses something that is gone, **Problems** says what to write instead.
+
+The old version of every file that an upgrade changes stays in `.lindworm/before-upgrade`. **Undo upgrade** in the project menu brings them back. A file that you changed since then stays as it is.
+
+If a project was last opened with a newer version, the editor warns you before you change anything. The version is in the `Cargo.toml` of the project.
+
+An export from the command line and an [AI](ai.md) never upgrade a project. They only say that it can be.
+
 ## All actions
 
 ### Project
@@ -123,6 +135,7 @@ The editor keeps a copy of unsaved work and offers it the next time you open the
 | **New scene** | | Makes a [scene](objects.md#scenes), and opens it in a tab |
 | **Add pictures** | | Copies [PNG files](#pictures) into the project |
 | **Show folder** | | Opens the project in your file manager |
+| **Undo upgrade** | | Brings back the files as they were before the last [upgrade](#projects-of-other-versions) |
 | **Close project** | | |
 | **Quit** | Ctrl Q | |
 

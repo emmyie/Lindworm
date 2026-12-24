@@ -17,6 +17,7 @@ use crate::pictures::PictureFiles;
 use crate::project::Folder;
 use crate::runs::Runs;
 use crate::stage::decimal;
+use crate::upgrade;
 
 /// A bigger scene is only listed in part.
 const MOST_OBJECTS: usize = 150;
@@ -151,6 +152,9 @@ fn overview(
     issues: &[IssueInfo],
 ) -> String {
     let mut text = format!("{} in {}\n", folder.name(), folder.root().display());
+    if let Some(note) = upgrade::note(folder) {
+        line(&mut text, 0, &note);
+    }
     match game {
         Ok(game) => {
             text.push_str("The code builds.\n");

@@ -81,6 +81,16 @@ pub fn rename(code: &str, old: &ComponentNames, new: &ComponentNames) -> Option<
     Some(code)
 }
 
+/// Gives everything of one name another one, whatever it is. Returns the new code if
+/// there was something to rename.
+pub fn rename_word(code: &str, old: &str, new: &str) -> Option<String> {
+    let mut renamed = code.to_owned();
+    for range in identifiers(code).into_iter().rev().filter(|range| &code[range.clone()] == old) {
+        renamed.replace_range(range, new);
+    }
+    (renamed != code).then_some(renamed)
+}
+
 /// Every name in the code, but not the words in comments and texts.
 fn identifiers(code: &str) -> Vec<Range<usize>> {
     let code = Texts::of(code).code_only;

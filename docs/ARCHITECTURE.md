@@ -124,6 +124,10 @@ Only `Change` values modify the scenes, and applying one gives back the change t
 
 The editor reads `main.rs` line by line to add, rename and remove components. It does not parse Rust, and leaves everything alone that it does not recognize. The compiler has the last word: its messages are shown in the code and under **Problems**.
 
+### Projects of older versions
+
+`upgrade.rs` compares the version in the `Cargo.toml` of a project with that of the editor. It plans all changes before the user is asked, and keeps the old files for **Undo upgrade**. If you rename something that games use, add it to `RENAMES` there. If you remove something, add it to `GONE` with what to write instead.
+
 ### The interface
 
 The panels are drawn anew every frame by plain functions, straight from the state of the `Workspace`. There are no widgets with a copy of it. A panel only remembers what it needs to notice that something changed elsewhere, such as which objects were selected. All colors come from a `Theme`.
