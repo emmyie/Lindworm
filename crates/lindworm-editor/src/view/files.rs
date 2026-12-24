@@ -1,0 +1,387 @@
+use std::collections::HashSet;
+
+use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Style, Tab, Ui};
+
+use super::dialogs::{NewFile, NewKind};
+use super::{HEADER, focus_on_click};
+use crate::actions::{self, Action, ActionInfo};
+use crate::filing::is_needed;
+use crate::project::FileEntry;
+use crate::project::files::{is_inside, name, parent};
+use crate::workspace::{Focus, Screen, Workspace};
+
+const INDENT: f32 = 16.0;
+
+/// The list of files, apart from the files themselves.
+#[derive(Default)]
+pub struct FilesState {
+    /// The path that Delete, Rename and the arrow keys are about.
+    pub marked: Option<String>,
+    pub renaming: Option<String>,
+    /// Folders whose contents are hidden.
+    closed: HashSet<String>,
+    is_dragging: bool,
+    menu_at: Rect,
+}
+
+/// What the menu of a file offers.
+#[derive(Clone, Copy, PartialEq)]
+enum Choice {
+    Open,
+    New(NewKind),
+    Do(Action),
+    ShowElsewhere,
+}
+
+pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
+    ui.fill(area, ui.theme.panel);
+    let (mut rest, _) = ui.tabs(area.cut_top(HEADER), &[Tab::new("Files")], 0);
+    rest.cut_right(5.0);
+    let menu = Id::new("new file");
+    let button = rest.cut_right(26.0).middle(26.0, 26.0);
+    if ui.icon_button(button, Icon::Plus, "New file or folder", ui.is_open(menu)) {
+        ui.open(menu);
+    }
+    let kinds = [NewKind::Component, NewKind::Code, NewKind::Folder];
+    let entries = kinds.map(|kind| entry(kind.icon(), kind.title()));
+    if let Some(chosen) = ui.menu(menu, button, &entries) {
+        let folder = folder_for_new(workspace);
+        workspace.view.new_file = Some(NewFile::new(kinds[chosen], folder));
+    }
+    focus_on_click(workspace, ui, area, Focus::Files);
+    if ui.clicks(area) {
+        workspace.view.files.marked = None;
+    }
+
+    // Without any code, the first step is not obvious.
+    let mut below = Rect::default();
+    if workspace.own_code.is_empty() && area.height > 130.0 {
+        below = area.cut_bottom(38.0).inset(12.0, 5.0);
+    }
+    let rows = shown_files(workspace);
+    walk(workspace, ui, &rows, area);
+    ui.scroll(Id::new("files"), area, |ui, content| {
+        let mut rest = Rect { height: f32::MAX, ..content };
+        rest.cut_top(5.0);
+        let mut target = String::new();
+        for row in &rows {
+            let line = rest.cut_top(ROW);
+            show_row(workspace, ui, line, row);
+            if workspace.view.files.is_dragging && line.contains(ui.input.mouse) {
+                let folder = if row.is_folder { &row.path } else { parent(&row.path) };
+                folder.clone_into(&mut target);
+                if row.is_folder {
+                    let border = ui.shape(line.inset(5.0, 0.0), ui.accent.opacity(0.1));
+                    ui.push(border.rounded(ui.theme.corner).bordered(1.5, ui.accent));
+                }
+            }
+        }
+        finish_drag(workspace, ui, &target, area);
+        rest.top - content.top + 8.0
+    });
+    if below.height > 0.0 {
+        let text = ActionInfo::of(Action::NewComponent).name;
+        if ui.button(below, lindworm_ui::Button::Raised, Some(Icon::Plus), text) {
+            actions::perform(workspace, ui, Action::NewComponent);
+        }
+    }
+    if ui.hovers(area) && ui.input.right_clicked {
+        let menu = Id::new("file menu");
+        if !ui.is_open(menu) {
+            workspace.focus = Focus::Files;
+            workspace.view.files.marked = None;
+            open_menu(workspace, ui);
+        }
+    }
+    show_menu(workspace, ui);
+}
+
+fn entry(icon: Icon, text: &str) -> Entry {
+    Entry { icon: Some(icon), text: text.to_owned(), ..Entry::default() }
+}
+
+/// The folder of the marked file, or `src`.
+pub fn folder_for_new(workspace: &Workspace) -> String {
+    let marked = workspace.view.files.marked.as_deref();
+    let marked = marked.and_then(|path| workspace.files.iter().find(|entry| entry.path == path));
+    match marked {
+        Some(entry) if entry.is_folder => entry.path.clone(),
+        Some(entry) => parent(&entry.path).to_owned(),
+        None => "src".to_owned(),
+    }
+}
+
+fn shown_files(workspace: &Workspace) -> Vec<FileEntry> {
+    let closed = &workspace.view.files.closed;
+    let is_hidden = |entry: &&FileEntry| closed.iter().any(|folder| is_inside(&entry.path, folder));
+    workspace.files.iter().filter(|entry| !is_hidden(entry)).cloned().collect()
+}
+
+/// The arrow keys mark another file, and open and close folders.
+fn walk(workspace: &mut Workspace, ui: &mut Ui, rows: &[FileEntry], area: Rect) {
+    let is_blocked = ui.is_typing() || ui.has_menu() || workspace.view.has_dialog();
+    if workspace.focus != Focus::Files || is_blocked {
+        return;
+    }
+    let Some(marked) = workspace.view.files.marked.clone() else { return };
+    let Some(place) = rows.iter().position(|row| row.path == marked) else { return };
+    let mut goal = place;
+    if ui.input.key(Key::Up) {
+        goal = place.saturating_sub(1);
+    } else if ui.input.key(Key::Down) {
+        goal = (place + 1).min(rows.len() - 1);
+    } else if ui.input.key(Key::Left) {
+        if !rows[place].is_folder || !workspace.view.files.closed.insert(marked.clone()) {
+            let folder = parent(&marked);
+            goal = rows.iter().position(|row| row.path == folder).unwrap_or(place);
+        }
+    } else if ui.input.key(Key::Right) {
+        workspace.view.files.closed.remove(&marked);
+    } else if ui.input.key(Key::Enter) {
+        open(workspace, &rows[place]);
+        if workspace.screen == Screen::Code {
+            workspace.focus = Focus::Code;
+        }
+        return;
+    }
+    if goal != place {
+        workspace.view.files.marked = Some(rows[goal].path.clone());
+        ui.scroll_to(Id::new("files"), area.height, goal as f32 * ROW + 5.0, ROW);
+    }
+}
+
+/// Shows a file, or opens or closes a folder.
+fn open(workspace: &mut Workspace, entry: &FileEntry) {
+    if entry.is_folder {
+        if !workspace.view.files.closed.remove(&entry.path) {
+            workspace.view.files.closed.insert(entry.path.clone());
+        }
+    } else if entry.path == "scenes/main.scene" {
+        workspace.screen = Screen::Scene;
+    } else if let Some(code) = code_name(&entry.path) {
+        workspace.show_code(code, None);
+    } else {
+        let path = workspace.folder.path(&entry.path);
+        actions::open_elsewhere(workspace, &path);
+    }
+}
+
+/// What the code panel calls this file.
+fn code_name(path: &str) -> Option<&str> {
+    path.strip_prefix("src/").filter(|path| path.ends_with(".rs"))
+}
+
+fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
+    match entry.path.rsplit('.').next() {
+        _ if entry.is_folder && workspace.view.files.closed.contains(&entry.path) => Icon::Folder,
+        _ if entry.is_folder => Icon::FolderOpen,
+        Some("rs") => Icon::FileCode,
+        Some("scene") => Icon::Layers,
+        Some("toml") => Icon::Settings,
+        Some("png" | "jpg" | "jpeg" | "webp" | "gif") => Icon::Image,
+        _ => Icon::File,
+    }
+}
+
+fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntry) {
+    let code = code_name(&entry.path);
+    let is_scene = entry.path == "scenes/main.scene";
+    let is_marked = workspace.focus == Focus::Files
+        && workspace.view.files.marked.as_ref() == Some(&entry.path);
+    let is_shown = match workspace.screen {
+        Screen::Scene => is_scene,
+        Screen::Code => {
+            workspace.code.current().is_some_and(|file| Some(file.name.as_str()) == code)
+        }
+        Screen::Play => false,
+    };
+    let open_file = workspace.code.open.iter().find(|file| Some(file.name.as_str()) == code);
+    let is_saved =
+        open_file.is_none_or(|file| file.is_saved()) && (!is_scene || workspace.is_scene_saved());
+
+    let back = line.inset(5.0, 0.0);
+    let hovered = ui.hovers(line);
+    if is_marked {
+        let shape = ui.shape(back, ui.accent.opacity(0.26));
+        ui.push(shape.rounded(ui.theme.corner).bordered(1.0, ui.accent.opacity(0.55)));
+    } else if is_shown {
+        ui.round(back, ui.accent.opacity(0.14));
+    } else if hovered {
+        ui.round(back, ui.theme.raised);
+    }
+    let mut row = line.inset(8.0, 0.0);
+    row.cut_left(entry.depth() as f32 * INDENT);
+    let arrow = row.cut_left(14.0);
+    if entry.is_folder {
+        let is_closed = workspace.view.files.closed.contains(&entry.path);
+        let icon = if is_closed { Icon::ChevronRight } else { Icon::ChevronDown };
+        ui.icon(arrow, icon, 13.0, ui.theme.muted);
+    }
+    row.cut_left(3.0);
+    let color = if code.is_some() { ui.accent } else { ui.theme.muted };
+    let icon = icon_of(workspace, entry);
+    ui.icon(row.cut_left(16.0), icon, 15.0, color);
+    row.cut_left(7.0);
+    if workspace.view.files.renaming.as_ref() == Some(&entry.path) {
+        return rename(workspace, ui, row, entry);
+    }
+    let more = row.cut_right(22.0).middle(22.0, 22.0);
+    let on_more = hovered && more.contains(ui.input.mouse);
+    if hovered {
+        ui.icon_button(more, Icon::More, "", false);
+    } else if !is_saved {
+        ui.push(ui.shape(more.middle(7.0, 7.0), ui.theme.warning).rounded(3.5));
+    }
+    ui.text(row, entry.name(), Style::Body, ui.theme.text);
+
+    if hovered && (ui.input.right_clicked || on_more && ui.input.clicked) {
+        workspace.focus = Focus::Files;
+        workspace.view.files.marked = Some(entry.path.clone());
+        open_menu(workspace, ui);
+        return;
+    }
+    if ui.clicks(line) {
+        // The first click on a folder closes or opens it right away.
+        open(workspace, entry);
+        workspace.focus = Focus::Files;
+        workspace.view.files.marked = Some(entry.path.clone());
+        if ui.input.double_clicked && workspace.screen == Screen::Code && code.is_some() {
+            workspace.focus = Focus::Code;
+        }
+    }
+    if ui.drags(Id::new(("file", &entry.path)), line) {
+        let [x, y] = ui.drag_distance();
+        workspace.view.files.is_dragging |= x.hypot(y) > 5.0;
+    }
+}
+
+fn finish_drag(workspace: &mut Workspace, ui: &Ui, target: &str, area: Rect) {
+    if ui.input.held || !std::mem::take(&mut workspace.view.files.is_dragging) {
+        return;
+    }
+    let Some(marked) = workspace.view.files.marked.clone() else { return };
+    if !area.contains(ui.input.mouse) || parent(&marked) == target {
+        return;
+    }
+    let result = workspace.move_file(&marked, target);
+    if let Some(new) = workspace.check_done(result).filter(|new| *new != marked) {
+        workspace.say_with_undo(format!("{} moved to {}", name(&new), folder_name(target)));
+        workspace.view.files.marked = Some(new);
+    }
+}
+
+fn folder_name(path: &str) -> &str {
+    if path.is_empty() { "the project" } else { path }
+}
+
+/// The name without `.rs`, which code always has.
+fn stem(entry: &FileEntry) -> &str {
+    let name = entry.name();
+    if entry.is_folder { name } else { name.strip_suffix(".rs").unwrap_or(name) }
+}
+
+fn rename(workspace: &mut Workspace, ui: &mut Ui, area: Rect, entry: &FileEntry) {
+    let field = Id::new(("rename file", &entry.path));
+    if !ui.is_typing() {
+        ui.type_in(field, stem(entry));
+    }
+    let area = area.middle(area.width, 22.0);
+    if let Some(typed) = ui.text_field(field, area, stem(entry), "Name") {
+        let had_objects = workspace.document.revision();
+        let result = workspace.rename_file(&entry.path, &typed);
+        if let Some(new) = workspace.check_done(result) {
+            let everywhere = workspace.document.revision() != had_objects;
+            let more = if everywhere { ", also on the objects that have it" } else { "" };
+            workspace.say_with_undo(format!("Renamed to {}{more}", name(&new)));
+            workspace.view.files.marked = Some(new);
+        }
+    }
+    if !ui.is_typing() {
+        workspace.view.files.renaming = None;
+    }
+}
+
+fn open_menu(workspace: &mut Workspace, ui: &mut Ui) {
+    let [left, top] = ui.input.mouse;
+    workspace.view.files.menu_at = Rect::new(left, top, 0.0, 0.0);
+    ui.open(Id::new("file menu"));
+}
+
+fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
+    let menu = Id::new("file menu");
+    if !ui.is_open(menu) {
+        return;
+    }
+    let marked = workspace.view.files.marked.clone();
+    let found = marked.and_then(|path| workspace.files.iter().find(|entry| entry.path == path));
+    let found = found.cloned();
+    let mut choices: Vec<(Choice, Entry)> = Vec::new();
+    let mut separate = false;
+    if found.as_ref().is_some_and(|entry| !entry.is_folder) {
+        let open = Entry { hint: "Enter".to_owned(), ..entry(Icon::External, "Open") };
+        choices.push((Choice::Open, open));
+    } else {
+        for kind in [NewKind::Component, NewKind::Code, NewKind::Folder] {
+            choices.push((Choice::New(kind), entry(kind.icon(), kind.title())));
+        }
+    }
+    if let Some(found) = &found {
+        let is_free = !is_needed(&found.path);
+        for action in [Action::Rename, Action::Duplicate] {
+            if action == Action::Duplicate && found.is_folder {
+                continue;
+            }
+            let info = ActionInfo::of(action);
+            let entry = Entry {
+                icon: info.icon,
+                text: info.name.to_owned(),
+                hint: info.shortcut.text(),
+                disabled: !is_free,
+                separate: action == Action::Rename,
+            };
+            choices.push((Choice::Do(action), entry));
+        }
+        choices.push((Choice::ShowElsewhere, entry(Icon::Folder, "Show in file manager")));
+        let info = ActionInfo::of(Action::Delete);
+        let delete = Entry {
+            icon: info.icon,
+            text: info.name.to_owned(),
+            hint: info.shortcut.text(),
+            disabled: !is_free,
+            separate: true,
+        };
+        choices.push((Choice::Do(Action::Delete), delete));
+    } else {
+        separate = true;
+    }
+    if separate {
+        let show = Entry { separate: true, ..entry(Icon::Folder, "Show in file manager") };
+        choices.push((Choice::ShowElsewhere, show));
+    }
+    let entries: Vec<Entry> = choices.iter().map(|(_, entry)| entry.clone()).collect();
+    let anchor = workspace.view.files.menu_at;
+    let Some(chosen) = ui.menu(menu, anchor, &entries) else { return };
+    match (choices[chosen].0, &found) {
+        (Choice::Open, Some(entry)) => open(workspace, entry),
+        (Choice::New(kind), _) => {
+            let folder = match (&found, kind) {
+                (None, NewKind::Folder) => String::new(),
+                _ => folder_for_new(workspace),
+            };
+            workspace.view.new_file = Some(NewFile::new(kind, folder));
+        }
+        (Choice::Do(action), _) => _ = actions::perform(workspace, ui, action),
+        (Choice::ShowElsewhere, _) => {
+            let path = found.map_or(String::new(), |entry| parent(&entry.path).to_owned());
+            let folder = workspace.folder.path(&path);
+            actions::open_elsewhere(workspace, &folder);
+        }
+        (Choice::Open, None) => {}
+    }
+}
+
+/// Shows a file in the list, also if it is in a closed folder.
+pub fn reveal(state: &mut FilesState, path: &str) {
+    state.closed.retain(|folder| !is_inside(path, folder));
+    state.marked = Some(path.to_owned());
+}

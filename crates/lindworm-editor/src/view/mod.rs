@@ -1,0 +1,381 @@
+//! What the editor looks like. Each panel has its own file, reads the
+//! [`Workspace`] and changes it only in answer to the user.
+
+mod bottom;
+mod code;
+mod dialogs;
+mod export;
+mod files;
+mod find;
+mod game;
+mod inspector;
+mod paint;
+mod picker;
+mod scene;
+mod search;
+mod shortcuts;
+mod start;
+mod timeline;
+mod toast;
+mod top;
+mod tree;
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use lindworm_app::Controls;
+use lindworm_ui::{Entry, Icon, Id, Rect, Ui};
+
+use crate::actions::{self, Action, ActionInfo, Request};
+use crate::filing::Deletion;
+use crate::run::Phase;
+use crate::safety::Rescue;
+use crate::workspace::{Focus, Screen, Workspace};
+
+pub use dialogs::{NewFile, NewKind};
+pub use find::FindBox;
+pub use game::pad;
+pub use scene::object_below;
+pub use start::{StartRequest, StartScreen};
+
+const TOP_BAR: f32 = 42.0;
+const STATUS_BAR: f32 = 24.0;
+/// The row with the tabs of a panel.
+const HEADER: f32 = 33.0;
+
+/// Sizes, open menus and everything else that is not worth saving.
+pub struct ViewState {
+    left: f32,
+    right: f32,
+    bottom: f32,
+    files_height: f32,
+    /// The width of the view next to the code.
+    beside_code: f32,
+    pub grid: bool,
+    pub colliders: bool,
+    pub paths: bool,
+    scene: scene::SceneView,
+    /// Objects to show as large as possible, or everything if there are none.
+    pub zoom_to: Option<Vec<u32>>,
+    /// Starts anew with every click, so that each drag is undone at once.
+    gesture: u64,
+    tree: tree::TreeState,
+    renaming: Option<u32>,
+    pub files: files::FilesState,
+    pub inspector: inspector::InspectorState,
+    picker: picker::Picker,
+    bottom_tab: bottom::BottomTab,
+    /// How many lines of output were there, to notice new ones.
+    output_lines: usize,
+    output_filter: String,
+    /// The text of the problem that is shown in full.
+    full_problem: Option<String>,
+    pub search: Option<String>,
+    marked: usize,
+    pub new_file: Option<NewFile>,
+    pub deleting: Option<Deletion>,
+    /// A file with unsaved changes that the user wants to close.
+    pub closing: Option<String>,
+    find: find::FindState,
+    /// Where the menu of the code opens.
+    code_menu: Rect,
+    pub ask_about_overwriting: bool,
+    /// What the user wants although there is unsaved work.
+    pub leaving: Option<Request>,
+    /// What the last session did not save.
+    pub rescue: Option<Rescue>,
+    pub shows_shortcuts: bool,
+    pub shows_export: bool,
+    shortcuts_drawn: bool,
+    /// Where the player's mouse is, in the units of a pad.
+    game_mouse: [i16; 2],
+    closed_sections: HashSet<String>,
+}
+
+impl Default for ViewState {
+    fn default() -> ViewState {
+        ViewState {
+            left: 236.0,
+            right: 292.0,
+            bottom: 176.0,
+            files_height: 290.0,
+            beside_code: 430.0,
+            grid: true,
+            colliders: false,
+            paths: true,
+            scene: scene::SceneView::default(),
+            zoom_to: Some(Vec::new()),
+            gesture: 0,
+            tree: tree::TreeState::default(),
+            renaming: None,
+            files: files::FilesState::default(),
+            inspector: inspector::InspectorState::default(),
+            picker: picker::Picker::default(),
+            bottom_tab: bottom::BottomTab::Problems,
+            output_lines: 0,
+            output_filter: String::new(),
+            full_problem: None,
+            search: None,
+            marked: 0,
+            new_file: None,
+            deleting: None,
+            closing: None,
+            find: find::FindState::default(),
+            code_menu: Rect::default(),
+            ask_about_overwriting: false,
+            leaving: None,
+            rescue: None,
+            shows_shortcuts: false,
+            shows_export: false,
+            shortcuts_drawn: false,
+            game_mouse: [0, 0],
+            closed_sections: HashSet::new(),
+        }
+    }
+}
+
+impl ViewState {
+    pub fn start_renaming(&mut self, id: u32) {
+        self.renaming = Some(id);
+    }
+
+    pub fn marked_file(&self) -> Option<String> {
+        self.files.marked.clone()
+    }
+
+    pub fn marked_component(&self) -> Option<String> {
+        self.inspector.marked.clone()
+    }
+
+    pub fn mark_component(&mut self, component: &str) {
+        self.inspector.marked = Some(component.to_owned());
+    }
+
+    /// Where new objects appear.
+    pub fn middle_of_scene(&self, snap: bool) -> [f32; 2] {
+        self.scene.middle(snap)
+    }
+
+    /// Where the menu of the scene was opened, as long as it is used.
+    pub fn place_for_new(&self) -> Option<[f32; 2]> {
+        self.scene.menu_place()
+    }
+
+    pub fn show_timeline(&mut self) {
+        self.bottom_tab = bottom::BottomTab::Timeline;
+    }
+
+    fn show_problems(&mut self) {
+        self.bottom_tab = bottom::BottomTab::Problems;
+        self.bottom = self.bottom.max(140.0);
+    }
+
+    fn has_dialog(&self) -> bool {
+        self.search.is_some()
+            || self.new_file.is_some()
+            || self.deleting.is_some()
+            || self.closing.is_some()
+            || self.ask_about_overwriting
+            || self.leaving.is_some()
+            || self.rescue.is_some()
+            || self.shows_shortcuts
+            || self.shows_export
+    }
+}
+
+/// Marks a file in the list.
+pub fn reveal(workspace: &mut Workspace, path: &str) {
+    files::reveal(&mut workspace.view.files, path);
+    workspace.focus = Focus::Files;
+}
+
+/// Starts to look for an object.
+pub fn find_object(workspace: &mut Workspace, ui: &mut Ui) {
+    tree::find(workspace, ui);
+}
+
+/// Starts to look for something in the open code, or in all of it.
+pub fn open_find(workspace: &mut Workspace, ui: &mut Ui, which: FindBox) {
+    find::open(workspace, ui, which);
+}
+
+pub fn open_find_everywhere(workspace: &mut Workspace, ui: &mut Ui) {
+    workspace.view.bottom_tab = bottom::BottomTab::Find;
+    workspace.view.bottom = workspace.view.bottom.max(140.0);
+    find::open_everywhere(workspace, ui);
+}
+
+/// The themes to choose from.
+pub struct Themes {
+    pub names: Vec<String>,
+    pub current: String,
+}
+
+/// What the project knows about the rest of the editor.
+pub struct Around<'a> {
+    pub themes: &'a Themes,
+    /// The projects that were opened last, this one included.
+    pub recent: &'a [PathBuf],
+}
+
+/// Shows an open project in the whole window.
+pub fn show(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    controls: &Controls,
+    around: &Around,
+    mut window: Rect,
+) -> Option<Request> {
+    ui.accent = match workspace.run.phase() {
+        Phase::Stopped => ui.theme.accent,
+        Phase::Running => ui.theme.live,
+        Phase::Frozen => ui.theme.past,
+    };
+    if ui.input.clicked {
+        workspace.view.gesture = workspace.new_gesture();
+    }
+    let mut request = None;
+    if !workspace.view.has_dialog()
+        && let Some(action) = actions::pressed(workspace, ui, controls)
+    {
+        // What is still being typed belongs to what comes before the action.
+        ui.finish_typing();
+        request = actions::perform(workspace, ui, action);
+    }
+
+    ui.fill(window, ui.theme.window);
+    let top = window.cut_top(TOP_BAR);
+    request = top::show(workspace, ui, around, top).or(request);
+    let status = window.cut_bottom(STATUS_BAR);
+    bottom::status_bar(workspace, ui, status);
+    show_columns(workspace, ui, window);
+
+    toast::show(workspace, ui);
+    shortcuts::show(workspace, ui);
+    export::show(workspace, ui);
+    request = search::show(workspace, ui).or(request);
+    dialogs::show(workspace, ui).or(request)
+}
+
+fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
+    let gap = ui.theme.gap;
+    let half = window.width / 2.0;
+
+    let left = window.cut_left(workspace.view.left);
+    let border = window.cut_left(gap);
+    ui.splitter(Id::new("left"), border, true, 1.0, &mut workspace.view.left, [150.0, half]);
+    show_left(workspace, ui, left);
+
+    if workspace.screen == Screen::Code {
+        let size = &mut workspace.view.beside_code;
+        let right = window.cut_right(*size);
+        let border = window.cut_right(gap);
+        ui.splitter(Id::new("beside code"), border, true, -1.0, size, [200.0, half]);
+        if workspace.run.moment().is_some() {
+            game::show(workspace, ui, right);
+        } else {
+            scene::show(workspace, ui, right);
+        }
+    } else {
+        let size = &mut workspace.view.right;
+        let right = window.cut_right(*size);
+        let border = window.cut_right(gap);
+        ui.splitter(Id::new("right"), border, true, -1.0, size, [220.0, half]);
+        inspector::show(workspace, ui, right);
+    }
+
+    let most = (window.height - 120.0).max(60.0);
+    let below = window.cut_bottom(workspace.view.bottom);
+    let border = window.cut_bottom(gap);
+    let size = &mut workspace.view.bottom;
+    ui.splitter(Id::new("bottom"), border, false, -1.0, size, [HEADER, most]);
+    match workspace.screen {
+        Screen::Scene => scene::show(workspace, ui, window),
+        Screen::Code => code::show(workspace, ui, window),
+        Screen::Play => game::show(workspace, ui, window),
+    }
+    bottom::show(workspace, ui, below);
+}
+
+fn show_left(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
+    let most = (area.height - 120.0).max(60.0);
+    let files = area.cut_bottom(workspace.view.files_height);
+    let border = area.cut_bottom(ui.theme.gap);
+    let size = &mut workspace.view.files_height;
+    ui.splitter(Id::new("files"), border, false, -1.0, size, [HEADER, most]);
+    tree::show(workspace, ui, area);
+    files::show(workspace, ui, files);
+}
+
+/// A click in a panel takes the keyboard from the code and the game.
+fn focus_on_click(workspace: &mut Workspace, ui: &Ui, area: Rect, focus: Focus) {
+    if ui.clicks(area) {
+        workspace.focus = focus;
+    }
+}
+
+fn entry_for(workspace: &Workspace, info: &ActionInfo) -> Entry {
+    let is_on = actions::is_on(workspace, info.action);
+    Entry {
+        icon: if is_on { Some(Icon::Check) } else { info.icon },
+        text: info.name.to_owned(),
+        hint: info.shortcut.text(),
+        disabled: !actions::is_possible(workspace, info.action),
+        separate: false,
+    }
+}
+
+/// A menu with some of the actions, and which of them have a line above.
+fn action_menu(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    id: Id,
+    anchor: Rect,
+    list: &[(Action, bool)],
+) -> Option<Action> {
+    if !ui.is_open(id) {
+        return None;
+    }
+    let entry = |(action, separate): &(Action, bool)| Entry {
+        separate: *separate,
+        ..entry_for(workspace, ActionInfo::of(*action))
+    };
+    let entries: Vec<Entry> = list.iter().map(entry).collect();
+    ui.menu(id, anchor, &entries).map(|chosen| list[chosen].0)
+}
+
+/// A button for an action, explained by its name and shortcut.
+fn action_button(workspace: &Workspace, ui: &mut Ui, rect: Rect, action: Action) -> bool {
+    let info = ActionInfo::of(action);
+    let shortcut = info.shortcut.text();
+    let tip = if shortcut.is_empty() {
+        info.name.to_owned()
+    } else {
+        format!("{} ({shortcut})", info.name)
+    };
+    let is_possible = actions::is_possible(workspace, action);
+    let is_frozen = workspace.run.phase() == Phase::Frozen && !workspace.run.is_watching();
+    let icon = match info.icon {
+        _ if action == Action::FreezeOrPlayOn && is_frozen => Icon::Play,
+        icon => icon.unwrap_or(Icon::More),
+    };
+    if !is_possible {
+        ui.tip(rect, &tip);
+        ui.icon(rect, icon, 16.0, ui.theme.faint);
+        return false;
+    }
+    ui.icon_button(rect, icon, &tip, actions::is_on(workspace, action))
+}
+
+fn component_icon(name: &str) -> Icon {
+    match name {
+        "place" => Icon::Move,
+        "shape" => Icon::Shapes,
+        "text" => Icon::Text,
+        "body" => Icon::Body,
+        "collider" => Icon::Collider,
+        "hinge" => Icon::Hinge,
+        "camera" => Icon::Camera,
+        _ => Icon::Braces,
+    }
+}

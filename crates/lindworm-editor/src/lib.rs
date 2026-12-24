@@ -1,0 +1,27 @@
+//! The editor: a scene, code and a running game in one window.
+//!
+//! `workspace` holds everything about the open project, `actions` lists
+//! everything the user can do, and `view` draws it. The game runs in its own
+//! process, see `run`.
+
+mod actions;
+mod app;
+mod browse;
+mod code;
+mod command;
+mod filing;
+mod findings;
+mod marks;
+mod names;
+mod project;
+mod run;
+mod safety;
+mod settings;
+mod stage;
+#[cfg(test)]
+mod tests;
+mod view;
+mod workspace;
+
+pub use app::Editor;
+pub use command::export;

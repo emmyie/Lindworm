@@ -1,0 +1,90 @@
+# Project files
+
+A project is a normal folder with a normal Rust package. Everything in it is text, so you can read it, compare it, and keep it in Git.
+
+| File | What it is |
+|---|---|
+| `scenes/main.scene` | The scene |
+| `src/main.rs` | The list of all components and systems |
+| `src/*.rs` | Your code |
+| `Cargo.toml` | The name of the game, and the libraries it uses |
+| `Cargo.lock` | The exact versions of those libraries |
+| `exports/` | Exported games. Git leaves them out. |
+| `.lindworm/`, `target/` | Built files and unsaved work. Git leaves them out, and you can delete them while the editor is closed. |
+
+## main.rs
+
+The editor adds and removes your components here. You only have to change it to add or sort systems:
+
+```
+mod basket;
+
+lindworm::project! {
+    components {
+        basket: basket::Basket,
+    }
+    // They run one after the other, 60 times per second.
+    systems {
+        basket::update,
+        lindworm::physics,
+    }
+}
+
+fn main() -> std::io::Result<()> {
+    lindworm::run!(World, "../scenes/main.scene")
+}
+```
+
+`basket: basket::Basket` makes the table `world.basket`. The last line starts the game with its scene, which becomes part of the program.
+
+## The scene
+
+```
+lindworm-scene 1
+
+object 3fa91c02 Lantern
+  place
+    position 3 0.5
+  shape
+    color ffd766
+
+object 00c4e871 Glow
+  in 3fa91c02
+  place
+```
+
+- Every object has a number that never changes, and a name.
+- `in` names the object that it is inside of.
+- Below that are the components, with the values that differ from their defaults.
+
+Only one person at a time should change a scene, but if two did, Git can often merge it. Don't change the file with another program while the editor has it open.
+
+## Cargo.toml
+
+You can add any Rust library here. Rules should only use libraries that give the same result on every computer, so avoid those that work with `f32`, clocks or random numbers of their own.
+
+The path to `lindworm` leads to the engine on your computer. The editor corrects it if you open the project somewhere else.
+
+## Themes
+
+The button with the palette changes the look of the editor. There are four themes: Graphite, Viper, Ember and Paper. **Make your own theme** writes a new file and opens it. The editor shows every change as soon as you save the file.
+
+```
+base = 1f2430
+accent = ffb454
+contrast = 1.0
+corner = 5
+gap = 1
+```
+
+Only `base` and `accent` are needed, and all other colors follow from them. `contrast`, `corner` and `gap` are numbers from 0 to 20.
+
+You can also set any single color by its name:
+
+- Surfaces: `window`, `bar`, `panel`, `raised`, `raised_hover`, `field`, `line`
+- Text: `text`, `muted`, `faint`
+- What you are looking at: `accent` for the scene, `live` for the running game, `past` for a frozen one
+- Messages: `good`, `warning`, `bad`
+- Code: `code_keyword`, `code_type`, `code_function`, `code_text`, `code_number`, `code_comment`
+
+Themes are in `~/.config/lindworm/themes`, or in `%APPDATA%\lindworm\themes` on Windows. To share one, send the file.

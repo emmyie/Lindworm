@@ -1,0 +1,683 @@
+//! Everything the user can do, in one list. Menus, shortcuts and the search all
+//! come from it.
+
+use std::path::{Path, PathBuf};
+
+use lindworm_app::{Controls, KeyCode};
+use lindworm_ui::{Icon, Input, TextEdit, Ui};
+use lindworm_world::Part;
+
+use crate::code::CodeFile;
+use crate::filing::is_needed;
+use crate::marks::Mark;
+use crate::names::title;
+use crate::project::files::name;
+use crate::run::Phase;
+use crate::view::{self, FindBox, NewFile, NewKind};
+use crate::workspace::{Focus, Screen, Subject, Tool, Workspace};
+
+const ISSUES: &str = "https://github.com/emmyie/Lindworm/issues";
+const DOCUMENTATION: &str = "https://github.com/emmyie/Lindworm/tree/main/docs";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    Save,
+    NewProject,
+    OpenProject,
+    Export,
+    ShowFolder,
+    CloseProject,
+    Quit,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    Duplicate,
+    Delete,
+    SelectAll,
+    SelectNothing,
+    Rename,
+    AddEmpty,
+    AddInside,
+    AddBox,
+    AddRound,
+    AddText,
+    AddCamera,
+    Hide,
+    Lock,
+    SelectBelow,
+    AddComponent,
+    NewComponent,
+    ToolSelect,
+    ToolBox,
+    ToolRound,
+    ToolText,
+    ShowScene,
+    ShowCode,
+    ShowPlay,
+    Search,
+    Snap,
+    Grid,
+    Colliders,
+    ZoomToSelection,
+    ZoomToAll,
+    Find,
+    Replace,
+    FindEverywhere,
+    GoToLine,
+    GoToDefinition,
+    CommentLines,
+    LinesUp,
+    LinesDown,
+    CloseCode,
+    OpenCodeElsewhere,
+    NewTheme,
+    PlayOrStop,
+    FreezeOrPlayOn,
+    WatchAgain,
+    SlowMotion,
+    StepBack,
+    StepForward,
+    TenBack,
+    TenForward,
+    ToStart,
+    ToEnd,
+    PreviousEvent,
+    NextEvent,
+    Build,
+    Documentation,
+    Shortcuts,
+    ReportProblem,
+}
+
+/// Where an action is found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Menu {
+    Project,
+    Edit,
+    Object,
+    Code,
+    View,
+    Game,
+    Help,
+    /// Only in the search.
+    None,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shortcut {
+    None,
+    Command(char),
+    CommandShift(char),
+    /// Only while nothing is typed.
+    Letter(char),
+    Key(KeyCode, &'static str),
+    /// Works again and again while it is held.
+    Repeated(KeyCode, &'static str),
+    /// Together with Alt.
+    Alt(KeyCode, &'static str),
+}
+
+pub struct ActionInfo {
+    pub action: Action,
+    pub name: &'static str,
+    pub icon: Option<Icon>,
+    pub menu: Menu,
+    pub shortcut: Shortcut,
+}
+
+const fn info(
+    action: Action,
+    name: &'static str,
+    icon: Option<Icon>,
+    menu: Menu,
+    shortcut: Shortcut,
+) -> ActionInfo {
+    ActionInfo { action, name, icon, menu, shortcut }
+}
+
+#[rustfmt::skip]
+pub const ACTIONS: &[ActionInfo] = {
+    use Shortcut::{Alt, Command, CommandShift, Key, Letter, Repeated};
+    const NO_KEY: Shortcut = Shortcut::None;
+    &[
+        info(Action::NewProject, "New project", Some(Icon::Plus), Menu::Project, NO_KEY),
+        info(Action::OpenProject, "Open project", Some(Icon::FolderOpen), Menu::Project, Command('o')),
+        info(Action::Save, "Save", Some(Icon::Save), Menu::Project, Command('s')),
+        info(Action::Export, "Export", Some(Icon::Export), Menu::Project, Command('e')),
+        info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
+        info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
+        info(Action::Quit, "Quit", Some(Icon::Power), Menu::Project, Command('q')),
+
+        info(Action::Undo, "Undo", Some(Icon::Undo), Menu::Edit, Command('z')),
+        info(Action::Redo, "Redo", Some(Icon::Redo), Menu::Edit, CommandShift('z')),
+        info(Action::Cut, "Cut", None, Menu::Edit, Command('x')),
+        info(Action::Copy, "Copy", Some(Icon::Copy), Menu::Edit, Command('c')),
+        info(Action::Paste, "Paste", None, Menu::Edit, Command('v')),
+        info(Action::Duplicate, "Duplicate", None, Menu::Edit, Command('d')),
+        info(Action::Delete, "Delete", Some(Icon::Trash), Menu::Edit, Key(KeyCode::Delete, "Delete")),
+        info(Action::SelectAll, "Select all", None, Menu::Edit, Command('a')),
+        info(Action::SelectNothing, "Select nothing", None, Menu::Edit, Key(KeyCode::Escape, "Esc")),
+
+        info(Action::AddEmpty, "Add empty object", Some(Icon::Plus), Menu::Object, CommandShift('n')),
+        info(Action::AddInside, "Add object inside", None, Menu::Object, NO_KEY),
+        info(Action::AddBox, "Add box", Some(Icon::Stop), Menu::Object, NO_KEY),
+        info(Action::AddRound, "Add circle", Some(Icon::Circle), Menu::Object, NO_KEY),
+        info(Action::AddText, "Add text", Some(Icon::Text), Menu::Object, NO_KEY),
+        info(Action::AddCamera, "Add camera", Some(Icon::Camera), Menu::Object, NO_KEY),
+        info(Action::Rename, "Rename", None, Menu::Object, Key(KeyCode::F2, "F2")),
+        info(Action::Hide, "Hide in the editor", Some(Icon::EyeOff), Menu::Object, CommandShift('h')),
+        info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, Command('l')),
+        info(Action::SelectBelow, "Select what is below", Some(Icon::Below), Menu::None, NO_KEY),
+        info(Action::AddComponent, "Add component", Some(Icon::Shapes), Menu::Object, CommandShift('a')),
+
+        info(Action::NewComponent, "New component in Rust", Some(Icon::Braces), Menu::Code, NO_KEY),
+        info(Action::Find, "Find", Some(Icon::Search), Menu::Code, Command('f')),
+        info(Action::Replace, "Replace", None, Menu::Code, Command('h')),
+        info(Action::FindEverywhere, "Find in all code", None, Menu::Code, CommandShift('f')),
+        info(Action::GoToLine, "Go to line", None, Menu::Code, Command('g')),
+        info(Action::GoToDefinition, "Go to where it is made", Some(Icon::Target), Menu::Code, Key(KeyCode::F12, "F12")),
+        info(Action::CommentLines, "Comment lines", None, Menu::Code, Command('/')),
+        info(Action::LinesUp, "Move lines up", None, Menu::Code, Alt(KeyCode::ArrowUp, "Alt Up")),
+        info(Action::LinesDown, "Move lines down", None, Menu::Code, Alt(KeyCode::ArrowDown, "Alt Down")),
+        info(Action::CloseCode, "Close file", Some(Icon::Close), Menu::Code, Command('w')),
+        info(Action::OpenCodeElsewhere, "Open code in your own editor", Some(Icon::External), Menu::Code, NO_KEY),
+
+        info(Action::ShowScene, "Show scene", Some(Icon::Shapes), Menu::View, Key(KeyCode::F1, "F1")),
+        info(Action::ShowCode, "Show code", Some(Icon::Code), Menu::View, Key(KeyCode::F3, "F3")),
+        info(Action::ShowPlay, "Show game", Some(Icon::Rewind), Menu::View, Key(KeyCode::F4, "F4")),
+        info(Action::Search, "Search for anything", Some(Icon::Search), Menu::View, Command('p')),
+        info(Action::Snap, "Snap to grid", Some(Icon::Snap), Menu::View, Letter('n')),
+        info(Action::Grid, "Grid", Some(Icon::Grid), Menu::View, Letter('g')),
+        info(Action::Colliders, "Outlines of colliders", Some(Icon::Collider), Menu::View, Letter('c')),
+        info(Action::ZoomToSelection, "Zoom to selection", Some(Icon::Crosshair), Menu::View, Letter('f')),
+        info(Action::ZoomToAll, "Zoom to everything", Some(Icon::Maximize), Menu::View, Letter('h')),
+        info(Action::NewTheme, "Make your own theme", Some(Icon::Palette), Menu::View, NO_KEY),
+
+        info(Action::PlayOrStop, "Play or stop", Some(Icon::Play), Menu::Game, Key(KeyCode::F5, "F5")),
+        info(Action::FreezeOrPlayOn, "Freeze or play on", Some(Icon::Pause), Menu::Game, Key(KeyCode::F6, "F6")),
+        info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, Key(KeyCode::Space, "Space")),
+        info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, Letter('m')),
+        info(Action::StepBack, "One tick back", Some(Icon::StepBack), Menu::Game, Letter(',')),
+        info(Action::StepForward, "One tick forward", Some(Icon::StepForward), Menu::Game, Letter('.')),
+        info(Action::TenBack, "Ten ticks back", None, Menu::Game, Repeated(KeyCode::PageUp, "Page Up")),
+        info(Action::TenForward, "Ten ticks forward", None, Menu::Game, Repeated(KeyCode::PageDown, "Page Down")),
+        info(Action::ToStart, "To the start of the run", None, Menu::Game, Key(KeyCode::Home, "Home")),
+        info(Action::ToEnd, "To the end of the run", None, Menu::Game, Key(KeyCode::End, "End")),
+        info(Action::PreviousEvent, "Previous event", Some(Icon::PreviousEvent), Menu::Game, NO_KEY),
+        info(Action::NextEvent, "Next event", Some(Icon::NextEvent), Menu::Game, NO_KEY),
+        info(Action::Build, "Build again", Some(Icon::Hammer), Menu::Game, Command('b')),
+
+        info(Action::Documentation, "Documentation", Some(Icon::External), Menu::Help, NO_KEY),
+        info(Action::Shortcuts, "Keys and mouse", Some(Icon::Keyboard), Menu::Help, NO_KEY),
+        info(Action::ReportProblem, "Report a problem", Some(Icon::Bug), Menu::Help, NO_KEY),
+
+        info(Action::ToolSelect, "Select and move", Some(Icon::Select), Menu::None, Letter('v')),
+        info(Action::ToolBox, "Draw a box", Some(Icon::Stop), Menu::None, Letter('b')),
+        info(Action::ToolRound, "Draw a circle", Some(Icon::Circle), Menu::None, Letter('o')),
+        info(Action::ToolText, "Write text", Some(Icon::Text), Menu::None, Letter('t')),
+    ]
+};
+
+impl ActionInfo {
+    pub fn of(action: Action) -> &'static ActionInfo {
+        let found = ACTIONS.iter().find(|info| info.action == action);
+        found.unwrap_or(&ACTIONS[0])
+    }
+}
+
+impl Shortcut {
+    pub fn text(self) -> String {
+        let command = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        match self {
+            Shortcut::None => String::new(),
+            Shortcut::Command(letter) => format!("{command} {}", letter.to_uppercase()),
+            Shortcut::CommandShift(letter) => format!("{command} Shift {}", letter.to_uppercase()),
+            Shortcut::Letter(letter) => letter.to_uppercase().collect(),
+            Shortcut::Key(_, name) | Shortcut::Repeated(_, name) | Shortcut::Alt(_, name) => {
+                name.to_owned()
+            }
+        }
+    }
+
+    fn is_pressed(self, input: &Input, controls: &Controls) -> bool {
+        match self {
+            Shortcut::None => false,
+            // On many keyboards, a slash needs Shift.
+            Shortcut::Command(letter) => {
+                input.shortcut(letter) && !(input.shift && letter.is_alphabetic())
+            }
+            Shortcut::CommandShift(letter) => input.shortcut(letter) && input.shift,
+            Shortcut::Letter(letter) => input.text.chars().any(|typed| typed == letter),
+            Shortcut::Key(code, _) => controls.pressed(code) && !input.alt,
+            Shortcut::Repeated(code, _) => controls.typed(code) && !input.alt,
+            Shortcut::Alt(code, _) => controls.typed(code) && input.alt,
+        }
+    }
+
+    /// Whether it means something else while the user types.
+    fn is_for_text(self) -> bool {
+        match self {
+            Shortcut::Command(letter) | Shortcut::CommandShift(letter) => "zxcvad".contains(letter),
+            Shortcut::Letter(_) | Shortcut::Repeated(..) => true,
+            Shortcut::Key(code, _) => {
+                use KeyCode::{Delete, End, Escape, Home, Space};
+                matches!(code, Delete | Escape | Space | Home | End)
+            }
+            Shortcut::Alt(..) | Shortcut::None => false,
+        }
+    }
+}
+
+/// The action whose shortcut was pressed.
+pub fn pressed(workspace: &Workspace, ui: &Ui, controls: &Controls) -> Option<Action> {
+    let is_typing =
+        ui.is_typing() || ui.has_menu() || matches!(workspace.focus, Focus::Code | Focus::Game);
+    let is_pressed = |info: &&ActionInfo| {
+        // Whoever has just opened a file may start to type.
+        let is_letter = matches!(info.shortcut, Shortcut::Letter(_));
+        let is_blocked = is_typing && info.shortcut.is_for_text()
+            || is_letter && workspace.focus == Focus::Files;
+        info.shortcut.is_pressed(&ui.input, controls) && !is_blocked
+    };
+    let found = ACTIONS.iter().find(is_pressed).map(|info| info.action);
+    // Many programs use this one instead.
+    let redoes = !is_typing && ui.input.shortcut('y');
+    found.or(redoes.then_some(Action::Redo))
+}
+
+/// Whether it can be done right now.
+pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
+    let has_selection = !workspace.selection.is_empty();
+    let phase = workspace.run.phase();
+    let (tick, end) = workspace.run.ticks();
+    if workspace.focus == Focus::Code
+        && let Some(file) = workspace.code.open.get(workspace.code.current)
+        && let Some(is_possible) = is_possible_in_code(&file.edit, action)
+    {
+        return is_possible;
+    }
+    let is_code = workspace.screen == Screen::Code && !workspace.code.open.is_empty();
+    match action {
+        Action::Undo => workspace.document.next_undo().is_some(),
+        Action::Redo => workspace.document.next_redo().is_some(),
+        Action::Cut | Action::Copy | Action::Duplicate | Action::Delete | Action::Rename => {
+            match workspace.subject() {
+                Subject::Nothing => false,
+                Subject::File(_) => !matches!(action, Action::Cut | Action::Copy),
+                _ if action == Action::Rename => workspace.selection.len() == 1,
+                _ => has_selection,
+            }
+        }
+        Action::AddComponent | Action::Hide | Action::Lock => has_selection,
+        Action::SelectBelow => view::object_below(workspace).is_some(),
+        Action::AddInside => workspace.selection.len() == 1,
+        Action::PlayOrStop => workspace.run.is_ready() || phase != Phase::Stopped,
+        Action::FreezeOrPlayOn => match phase {
+            Phase::Stopped => false,
+            Phase::Running => true,
+            Phase::Frozen => workspace.run.crash().is_none() || tick < end,
+        },
+        Action::WatchAgain => phase == Phase::Frozen && end > 0,
+        Action::SlowMotion => phase != Phase::Stopped,
+        Action::StepBack | Action::TenBack | Action::ToStart => phase == Phase::Frozen && tick > 0,
+        Action::TenForward | Action::ToEnd => phase == Phase::Frozen && tick < end,
+        Action::StepForward => {
+            phase == Phase::Frozen && (tick < end || workspace.run.crash().is_none())
+        }
+        Action::PreviousEvent => workspace.run.log().iter().any(|(at, _)| *at < tick),
+        Action::NextEvent => workspace.run.log().iter().any(|(at, _)| *at > tick),
+        Action::Replace
+        | Action::GoToLine
+        | Action::CommentLines
+        | Action::LinesUp
+        | Action::LinesDown
+        | Action::CloseCode
+        | Action::OpenCodeElsewhere => is_code,
+        Action::GoToDefinition => is_code && workspace.definition_at_cursor().is_some(),
+        _ => true,
+    }
+}
+
+/// The same for what means something else while code is written.
+fn is_possible_in_code(edit: &TextEdit, action: Action) -> Option<bool> {
+    match action {
+        Action::Undo => Some(edit.can_undo()),
+        Action::Redo => Some(edit.can_redo()),
+        Action::Cut | Action::Copy | Action::Delete => Some(!edit.selection().is_empty()),
+        Action::Paste | Action::Duplicate | Action::SelectAll => Some(true),
+        Action::Rename => Some(false),
+        _ => None,
+    }
+}
+
+/// Does it with the code. Returns whether it means something there.
+fn perform_in_code(ui: &mut Ui, file: &mut CodeFile, action: Action) -> bool {
+    let edit = &mut file.edit;
+    match action {
+        Action::Undo => _ = edit.undo(),
+        Action::Redo => _ = edit.redo(),
+        Action::Copy => ui.copy(edit.selected()),
+        Action::Cut => {
+            ui.copy(edit.selected());
+            edit.insert("");
+        }
+        Action::Paste => edit.insert(&ui.paste()),
+        Action::Delete => edit.insert(""),
+        Action::Duplicate => edit.duplicate_lines(),
+        Action::SelectAll => edit.select_all(),
+        Action::CommentLines => edit.comment_lines("//"),
+        Action::LinesUp => edit.shift_lines(true),
+        Action::LinesDown => edit.shift_lines(false),
+        _ => return false,
+    }
+    file.must_show_cursor = true;
+    true
+}
+
+/// Whether something that can be switched is on.
+pub fn is_on(workspace: &Workspace, action: Action) -> bool {
+    match action {
+        Action::Snap => workspace.snap,
+        Action::Grid => workspace.view.grid,
+        Action::Colliders => workspace.view.colliders,
+        Action::WatchAgain => workspace.run.is_watching(),
+        Action::SlowMotion => workspace.run.is_slow(),
+        Action::ToolSelect => workspace.tool == Tool::Select,
+        Action::ToolBox => workspace.tool == Tool::Box,
+        Action::ToolRound => workspace.tool == Tool::Round,
+        Action::ToolText => workspace.tool == Tool::Text,
+        Action::Hide => are_marked(workspace, Mark::Hidden),
+        Action::Lock => are_marked(workspace, Mark::Locked),
+        _ => false,
+    }
+}
+
+fn are_marked(workspace: &Workspace, mark: Mark) -> bool {
+    let mut selected = workspace.selection.iter();
+    !workspace.selection.is_empty() && selected.all(|id| workspace.marks.is_marked(mark, *id))
+}
+
+/// What the window itself has to do afterwards.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Request {
+    Quit,
+    CloseProject,
+    /// Lets the user choose a folder first.
+    Browse,
+    Open(PathBuf),
+    NewTheme,
+    /// The place in the list of themes.
+    UseTheme(usize),
+}
+
+/// Does it, if it is possible.
+pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option<Request> {
+    if !is_possible(workspace, action) {
+        return None;
+    }
+    if workspace.focus == Focus::Code
+        && let Some(file) = workspace.code.current()
+        && perform_in_code(ui, file, action)
+    {
+        return None;
+    }
+    match action {
+        Action::Quit => return workspace.leave(Request::Quit),
+        Action::CloseProject | Action::NewProject => {
+            return workspace.leave(Request::CloseProject);
+        }
+        Action::OpenProject => return Some(Request::Browse),
+        Action::Shortcuts => workspace.view.shows_shortcuts = true,
+        Action::Documentation => open_elsewhere(workspace, Path::new(DOCUMENTATION)),
+        Action::ReportProblem => open_elsewhere(workspace, Path::new(ISSUES)),
+        Action::NewTheme => return Some(Request::NewTheme),
+        Action::Save => _ = workspace.save(),
+        Action::Export => workspace.view.shows_export = true,
+        Action::ShowFolder => {
+            let folder = workspace.folder.root().to_owned();
+            open_elsewhere(workspace, &folder);
+        }
+        Action::Find if workspace.screen != Screen::Code => view::find_object(workspace, ui),
+        Action::Find => view::open_find(workspace, ui, FindBox::Find),
+        Action::Replace => view::open_find(workspace, ui, FindBox::Replace),
+        Action::GoToLine => view::open_find(workspace, ui, FindBox::GoToLine),
+        Action::FindEverywhere => view::open_find_everywhere(workspace, ui),
+        Action::GoToDefinition => {
+            if let Some((file, line, column)) = workspace.definition_at_cursor() {
+                workspace.show_code(&file, Some((line, column)));
+            }
+        }
+        Action::CommentLines | Action::LinesUp | Action::LinesDown => {}
+        Action::CloseCode => workspace.close_code(workspace.code.current),
+        Action::OpenCodeElsewhere => {
+            if let Some(file) = workspace.code.current() {
+                let name = file.name.clone();
+                let path = workspace.folder.code_path(&name);
+                open_elsewhere(workspace, &path);
+            }
+        }
+        Action::Undo => {
+            if let Some(text) = workspace.undo() {
+                workspace.say(text);
+            }
+        }
+        Action::Redo => {
+            if let Some(text) = workspace.redo() {
+                workspace.say(text);
+            }
+        }
+        Action::Copy | Action::Cut => {
+            if let Subject::Component(component) = workspace.subject() {
+                if let Some(text) = workspace.copy_component(&component) {
+                    ui.copy(&text);
+                }
+                if action == Action::Cut {
+                    workspace.remove_component(&component);
+                } else {
+                    workspace.say(format!("{} copied, with its values", title(&component)));
+                }
+            } else {
+                ui.copy(&workspace.document.copy(&workspace.selection));
+                if action == Action::Cut {
+                    workspace.delete_selected();
+                }
+            }
+        }
+        Action::Paste => {
+            let text = ui.paste();
+            if let Some(part) = Workspace::copied_component(&text) {
+                if workspace.selection.is_empty() {
+                    workspace.say("Select the object that gets the component first.");
+                }
+                workspace.paste_component(&part);
+            } else if !workspace.paste(&text, workspace.view.place_for_new()) {
+                workspace.say("There is nothing copied that fits here.");
+            }
+        }
+        Action::Duplicate => match workspace.subject() {
+            Subject::File(path) => {
+                let copy = workspace.duplicate_file(&path);
+                if let Some(copy) = workspace.check_done(copy) {
+                    workspace.say_with_undo(format!("{} made", name(&copy)));
+                    view::reveal(workspace, &copy);
+                }
+            }
+            _ => workspace.duplicate_selected(None),
+        },
+        Action::Delete => match workspace.subject() {
+            Subject::Nothing => {}
+            Subject::Objects => workspace.delete_selected(),
+            Subject::Component(component) => workspace.remove_component(&component),
+            Subject::File(path) => match workspace.deletion(&path) {
+                Some(deletion) => workspace.view.deleting = Some(deletion),
+                None => workspace.complain(format!("The game needs {}.", name(&path))),
+            },
+        },
+        Action::SelectAll => {
+            // What is out of reach is not meant.
+            let objects = workspace.document.scene().objects.iter().map(|object| object.id);
+            let is_free = |id: &u32| !workspace.is_locked(*id) && !workspace.stage.is_hidden(*id);
+            workspace.selection = objects.filter(is_free).collect();
+        }
+        Action::SelectNothing => {
+            if workspace.tool == Tool::Select {
+                workspace.select(None);
+            }
+            workspace.tool = Tool::Select;
+        }
+        Action::Rename => match workspace.subject() {
+            Subject::File(path) if is_needed(&path) => {
+                workspace.complain(format!("The game needs {} to have this name.", name(&path)));
+            }
+            Subject::File(path) => workspace.view.files.renaming = Some(path),
+            _ => workspace.view.start_renaming(workspace.selection[0]),
+        },
+        Action::Hide => workspace.toggle_mark(Mark::Hidden, &workspace.selection.clone()),
+        Action::Lock => workspace.toggle_mark(Mark::Locked, &workspace.selection.clone()),
+        Action::SelectBelow => workspace.select(view::object_below(workspace)),
+        Action::AddComponent => {
+            if workspace.screen == Screen::Code {
+                show(workspace, Screen::Scene);
+            }
+            workspace.view.inspector.shows_start = workspace.run.phase() != Phase::Stopped;
+            workspace.view.inspector.wants_picker = true;
+        }
+        Action::NewComponent => {
+            let new = NewFile::new(NewKind::Component, "src".to_owned());
+            workspace.view.new_file = Some(new);
+        }
+        Action::AddEmpty => add(workspace, "Object", Vec::new()),
+        Action::AddInside => {
+            let parent = workspace.selection[0];
+            workspace.add_object("Object", Some(parent), [0.0, 0.0], Vec::new());
+        }
+        Action::AddBox => add(workspace, "Box", vec![part("shape", &[])]),
+        Action::AddRound => add(workspace, "Circle", vec![part("shape", &[("form", "Round")])]),
+        Action::AddText => add(workspace, "Text", vec![part("text", &[])]),
+        Action::AddCamera => add(workspace, "Camera", vec![part("camera", &[])]),
+        Action::ToolSelect => workspace.tool = Tool::Select,
+        Action::ToolBox => workspace.tool = Tool::Box,
+        Action::ToolRound => workspace.tool = Tool::Round,
+        Action::ToolText => workspace.tool = Tool::Text,
+        Action::ShowScene => show(workspace, Screen::Scene),
+        Action::ShowCode => {
+            show(workspace, Screen::Code);
+            if workspace.code.open.is_empty() {
+                let first = workspace.code_files.first().cloned();
+                if let Some(file) = first {
+                    workspace.show_code(&file, None);
+                }
+            }
+        }
+        Action::ShowPlay => show(workspace, Screen::Play),
+        Action::Search => workspace.view.search = Some(String::new()),
+        Action::Snap => workspace.snap = !workspace.snap,
+        Action::Grid => workspace.view.grid = !workspace.view.grid,
+        Action::Colliders => workspace.view.colliders = !workspace.view.colliders,
+        Action::ZoomToSelection => workspace.view.zoom_to = Some(workspace.selection.clone()),
+        Action::ZoomToAll => workspace.view.zoom_to = Some(Vec::new()),
+        Action::PlayOrStop => {
+            if workspace.run.phase() == Phase::Stopped {
+                play(workspace);
+            } else {
+                workspace.run.stop();
+                show(workspace, Screen::Scene);
+            }
+        }
+        Action::FreezeOrPlayOn => {
+            if workspace.run.phase() == Phase::Running || workspace.run.is_watching() {
+                workspace.run.freeze();
+                workspace.focus = Focus::Panels;
+            } else {
+                workspace.run.play_on();
+                workspace.focus = Focus::Game;
+            }
+        }
+        Action::WatchAgain if workspace.run.is_watching() => workspace.run.freeze(),
+        Action::WatchAgain => workspace.run.watch_again(),
+        Action::SlowMotion => workspace.run.toggle_slow_motion(),
+        Action::StepBack => workspace.run.show(workspace.run.ticks().0 - 1),
+        Action::StepForward => workspace.run.step(0),
+        Action::TenBack => workspace.run.show(workspace.run.ticks().0.saturating_sub(10)),
+        Action::TenForward => workspace.run.show(workspace.run.ticks().0 + 10),
+        Action::ToStart => workspace.run.show(0),
+        Action::ToEnd => workspace.run.show(u32::MAX),
+        Action::PreviousEvent => {
+            let tick = workspace.run.ticks().0;
+            let events = workspace.run.log().iter().rev();
+            if let Some(event) = events.map(|(at, _)| *at).find(|at| *at < tick) {
+                workspace.run.show(event);
+            }
+        }
+        Action::NextEvent => {
+            let tick = workspace.run.ticks().0;
+            if let Some(event) = workspace.run.log().iter().map(|(at, _)| *at).find(|at| *at > tick)
+            {
+                workspace.run.show(event);
+            }
+        }
+        Action::Build => workspace.builder.build(),
+    }
+    None
+}
+
+fn show(workspace: &mut Workspace, screen: Screen) {
+    workspace.screen = screen;
+    workspace.focus = Focus::Panels;
+}
+
+fn play(workspace: &mut Workspace) {
+    let scene = workspace.document.scene().write();
+    workspace.run.play(lindworm_player::new_seed(), scene);
+    if workspace.screen == Screen::Scene {
+        workspace.screen = Screen::Play;
+    }
+    workspace.focus = Focus::Game;
+    workspace.view.show_timeline();
+}
+
+fn add(workspace: &mut Workspace, name: &str, parts: Vec<Part>) {
+    let place = workspace.view.place_for_new();
+    let place = place.unwrap_or_else(|| workspace.view.middle_of_scene(workspace.snap));
+    workspace.add_object(name, None, place, parts);
+    if workspace.screen == Screen::Play {
+        workspace.screen = Screen::Scene;
+    }
+}
+
+pub fn part(component: &str, fields: &[(&str, &str)]) -> Part {
+    let fields = fields.iter().map(|(name, value)| ((*name).into(), (*value).into())).collect();
+    Part { component: component.to_owned(), fields }
+}
+
+/// Opens a file, a folder or a page in whatever program the system uses for it.
+pub fn open_elsewhere(workspace: &mut Workspace, path: &Path) {
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    if let Err(error) = std::process::Command::new(program).arg(path).spawn() {
+        workspace.complain(format!("Cannot open {}: {error}", path.display()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_shortcut_does_one_thing() {
+        for (place, info) in ACTIONS.iter().enumerate() {
+            let twin = ACTIONS[place + 1..].iter().find(|other| {
+                other.action == info.action
+                    || other.shortcut == info.shortcut && info.shortcut != Shortcut::None
+            });
+            assert!(twin.is_none(), "{} and {}", info.name, twin.map_or("", |twin| twin.name));
+        }
+    }
+}

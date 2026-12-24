@@ -1,0 +1,162 @@
+use std::fs;
+use std::path::PathBuf;
+
+use lindworm_ui::TextEdit;
+
+use super::highlight::{Token, highlight};
+use crate::project::Folder;
+
+/// One open file.
+pub struct CodeFile {
+    /// Relative to `src`.
+    pub name: String,
+    path: PathBuf,
+    pub edit: TextEdit,
+    /// What the file on disk contains, as far as the editor knows.
+    saved: String,
+    highlighted: String,
+    tokens: Vec<Vec<Token>>,
+    /// Scroll to the cursor when the file is shown next.
+    pub must_show_cursor: bool,
+    /// How far long lines are moved to the left, in points.
+    pub shift: f32,
+}
+
+impl CodeFile {
+    pub fn is_saved(&self) -> bool {
+        self.edit.text() == self.saved
+    }
+
+    /// Whether a line, counted from 1, is still what was saved. If not, problems
+    /// that the compiler found there may be solved already.
+    pub fn is_same_line(&self, line: u32) -> bool {
+        let place = line.saturating_sub(1) as usize;
+        self.edit.text().lines().nth(place) == self.saved.lines().nth(place)
+    }
+
+    /// The colored parts of every line.
+    pub fn tokens(&mut self) -> &[Vec<Token>] {
+        if self.highlighted != self.edit.text() || self.tokens.is_empty() {
+            self.edit.text().clone_into(&mut self.highlighted);
+            self.tokens = highlight(&self.highlighted);
+        }
+        &self.tokens
+    }
+
+    /// Puts the cursor at a line and a column, both from 1.
+    pub fn go_to(&mut self, line: u32, column: u32) {
+        let text = self.edit.text();
+        let start: usize =
+            text.split_inclusive('\n').take(line.saturating_sub(1) as usize).map(str::len).sum();
+        let in_line = text[start..].lines().next().unwrap_or_default();
+        let column = column.saturating_sub(1) as usize;
+        let offset = in_line.char_indices().nth(column).map_or(in_line.len(), |(place, _)| place);
+        self.edit.move_to(start + offset, false);
+        self.must_show_cursor = true;
+    }
+
+    pub fn save(&mut self) -> Result<(), String> {
+        let on_disk = fs::read_to_string(&self.path).unwrap_or_default();
+        if on_disk.replace("\r\n", "\n") != self.saved {
+            return Err(format!("{} was changed by another program.", self.name));
+        }
+        fs::write(&self.path, self.edit.text())
+            .map_err(|error| format!("{}: {error}", self.name))?;
+        self.edit.text().clone_into(&mut self.saved);
+        Ok(())
+    }
+
+    /// Takes over what another program wrote, unless there are changes here.
+    fn refresh(&mut self) {
+        let Ok(on_disk) = fs::read_to_string(&self.path) else { return };
+        let on_disk = on_disk.replace("\r\n", "\n");
+        if on_disk != self.saved && self.is_saved() {
+            let cursor = self.edit.cursor();
+            self.edit = TextEdit::new(on_disk.as_str());
+            self.edit.move_to(cursor.min(on_disk.len()), false);
+            self.saved = on_disk;
+        }
+    }
+}
+
+/// The open files, shown as tabs.
+#[derive(Default)]
+pub struct CodeFiles {
+    pub open: Vec<CodeFile>,
+    pub current: usize,
+}
+
+impl CodeFiles {
+    pub fn current(&mut self) -> Option<&mut CodeFile> {
+        self.open.get_mut(self.current)
+    }
+
+    /// Shows a file, and opens it first if needed.
+    pub fn show(&mut self, folder: &Folder, name: &str) -> Result<&mut CodeFile, String> {
+        let found = self.open.iter().position(|file| file.name == name);
+        self.current = match found {
+            Some(place) => place,
+            None => {
+                let path = folder.code_path(name);
+                let text = fs::read_to_string(&path).map_err(|error| format!("{name}: {error}"))?;
+                let text = text.replace("\r\n", "\n");
+                self.open.push(CodeFile {
+                    name: name.to_owned(),
+                    path,
+                    edit: TextEdit::new(text.as_str()),
+                    saved: text,
+                    highlighted: String::new(),
+                    tokens: Vec::new(),
+                    must_show_cursor: true,
+                    shift: 0.0,
+                });
+                self.open.len() - 1
+            }
+        };
+        Ok(&mut self.open[self.current])
+    }
+
+    pub fn close(&mut self, place: usize) {
+        self.open.remove(place);
+        if self.current > place || self.current == self.open.len() {
+            self.current = self.current.saturating_sub(1);
+        }
+    }
+
+    /// Closes the files that are gone. What was never saved stays open.
+    pub fn close_deleted(&mut self) {
+        for place in (0..self.open.len()).rev() {
+            let file = &self.open[place];
+            if file.is_saved() && !file.path.exists() {
+                self.close(place);
+            }
+        }
+    }
+
+    /// Follows a file or folder that has a new place. Both paths are relative to
+    /// `src`.
+    pub fn follow(&mut self, folder: &Folder, from: &str, to: &str) {
+        for file in &mut self.open {
+            let rest = file.name.strip_prefix(from).filter(|rest| {
+                // Not "moth_2.rs" for "moth".
+                rest.is_empty() || rest.starts_with('/')
+            });
+            if let Some(rest) = rest {
+                file.name = format!("{to}{rest}");
+                file.path = folder.code_path(&file.name);
+            }
+        }
+    }
+
+    pub fn are_saved(&self) -> bool {
+        self.open.iter().all(CodeFile::is_saved)
+    }
+
+    pub fn save_all(&mut self) -> Result<(), String> {
+        self.open.iter_mut().filter(|file| !file.is_saved()).try_for_each(CodeFile::save)
+    }
+
+    pub fn refresh(&mut self) {
+        self.open.iter_mut().for_each(CodeFile::refresh);
+    }
+}

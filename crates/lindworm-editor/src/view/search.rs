@@ -1,0 +1,198 @@
+use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Ui};
+
+use super::component_icon;
+use super::tree::object_icon;
+use crate::actions::{self, ACTIONS, Action, Request};
+use crate::names::title;
+use crate::workspace::{Screen, Workspace};
+
+/// Something that can be found, and what choosing it does.
+struct Found {
+    entry: Entry,
+    goal: Goal,
+    /// Better matches have lower numbers.
+    rank: u32,
+}
+
+#[derive(Clone)]
+enum Goal {
+    Do(Action),
+    Select(u32),
+    Open(String),
+    /// Gives a component to the selected objects.
+    Add(String),
+    /// Selects everything that has a component.
+    SelectWith(String),
+}
+
+/// The box that finds actions, objects and files by name.
+pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
+    let mut text = workspace.view.search.take()?;
+    let id = Id::new("search everything");
+    let field = id.with("field");
+    if !ui.is_open(id) {
+        ui.open(id);
+        ui.type_in(field, "");
+        workspace.view.marked = 0;
+    }
+    let [width, _] = ui.window_size();
+    // The menu opens below this line.
+    let anchor = Rect::new((width - 560.0) / 2.0, 52.0, 560.0, 0.0);
+    let mut marked = workspace.view.marked;
+    let goal = ui.menu_area(id, anchor, [560.0, 372.0], |ui, area| {
+        let mut area = area.inset(8.0, 8.0);
+        let hint = "Search actions, objects, components and files";
+        if ui.live_field(field, area.cut_top(32.0), &mut text, hint) {
+            marked = 0;
+        }
+        area.cut_top(6.0);
+        let found = find(workspace, &text);
+        if ui.input.key(Key::Down) {
+            marked += 1;
+        }
+        if ui.input.key(Key::Up) {
+            marked = marked.saturating_sub(1);
+        }
+        marked = marked.min(found.len().saturating_sub(1));
+        let list = id.with("list");
+        if ui.input.key(Key::Down) || ui.input.key(Key::Up) {
+            ui.scroll_to(list, area.height, marked as f32 * ROW, ROW);
+        }
+        let mut chosen = None;
+        ui.scroll(list, area, |ui, content| {
+            let mut rest = Rect { height: f32::MAX, ..content };
+            for (place, item) in found.iter().enumerate() {
+                if ui.entry(rest.cut_top(ROW), &item.entry, place == marked) {
+                    chosen = Some(item.goal.clone());
+                }
+            }
+            rest.top - content.top
+        });
+        if ui.input.key(Key::Enter) {
+            chosen = found.get(marked).map(|item| item.goal.clone());
+        }
+        chosen
+    });
+    workspace.view.marked = marked;
+    match goal? {
+        None => workspace.view.search = Some(text),
+        Some(goal) => {
+            ui.close();
+            ui.finish_typing();
+            match goal {
+                Goal::Do(action) => return actions::perform(workspace, ui, action),
+                Goal::Open(file) => workspace.show_code(&file, None),
+                Goal::Add(component) => {
+                    workspace.add_component(&component);
+                    workspace.view.mark_component(&component);
+                    let name = title(&component);
+                    workspace
+                        .say_with_undo(format!("{name} added to {}", workspace.selection_name()));
+                }
+                Goal::SelectWith(component) => {
+                    let objects = &workspace.document.scene().objects;
+                    let has = objects.iter().filter(|object| object.part(&component).is_some());
+                    workspace.selection = has.map(|object| object.id).collect();
+                    workspace.watch_selection();
+                }
+                Goal::Select(object) => {
+                    workspace.select(Some(object));
+                    workspace.view.zoom_to = Some(vec![object]);
+                    if workspace.screen == Screen::Code {
+                        workspace.screen = Screen::Scene;
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
+    let mut found = Vec::new();
+    let mut add_ranked = |rank, name: &str, icon: Option<Icon>, hint: String, goal: Goal| {
+        if let Some(rank) = rank {
+            let entry = Entry { icon, text: name.to_owned(), hint, ..Entry::default() };
+            found.push(Found { entry, goal, rank });
+        }
+    };
+    let mut add = |name: &str, icon: Option<Icon>, hint: String, goal: Goal| {
+        add_ranked(rank(name, text), name, icon, hint, goal);
+    };
+    for info in ACTIONS.iter().filter(|info| info.action != Action::Search) {
+        if actions::is_possible(workspace, info.action) {
+            add(info.name, info.icon, info.shortcut.text(), Goal::Do(info.action));
+        }
+    }
+    for object in &workspace.document.scene().objects {
+        let icon = object_icon(workspace, Some(object)).0;
+        add(&object.name, Some(icon), "Object".to_owned(), Goal::Select(object.id));
+    }
+    for file in &workspace.code_files {
+        add(file, Some(Icon::FileCode), "Code".to_owned(), Goal::Open(file.clone()));
+    }
+    // Only for a search, because there are many.
+    let components = if text.trim().is_empty() { &[] } else { workspace.components() };
+    let objects = &workspace.document.scene().objects;
+    for info in components {
+        let (name, icon) = (title(&info.name), Some(component_icon(&info.name)));
+        let lacks = |id: &u32| {
+            let object = workspace.document.scene().get(*id);
+            object.is_some_and(|object| object.part(&info.name).is_none())
+        };
+        // The words around the name would fit too often.
+        let rank_of = |shown: &str| {
+            let by_name = rank(&name, text).filter(|rank| *rank < LETTERS_ONLY);
+            by_name.or(rank(shown, text).filter(|rank| *rank == 0))
+        };
+        if workspace.selection.iter().any(lacks) {
+            let shown = format!("Add {name} to {}", workspace.selection_name());
+            let goal = Goal::Add(info.name.clone());
+            add_ranked(rank_of(&shown), &shown, icon, "Component".to_owned(), goal);
+        }
+        let count = objects.iter().filter(|object| object.part(&info.name).is_some()).count();
+        if count > 0 {
+            let shown = format!("Select all with {name}");
+            let goal = Goal::SelectWith(info.name.clone());
+            add_ranked(rank_of(&shown), &shown, icon, count.to_string(), goal);
+        }
+    }
+    found.sort_by_key(|item| item.rank);
+    found
+}
+
+/// The rank if the letters are there, but not next to each other.
+const LETTERS_ONLY: u32 = 3;
+
+/// How well a name fits what was typed. The letters only have to be in the
+/// right order, so "zts" finds "Zoom to selection".
+fn rank(name: &str, typed: &str) -> Option<u32> {
+    let name = name.to_lowercase();
+    let typed = typed.trim().to_lowercase();
+    if let Some(place) = name.find(&typed) {
+        let starts_word = place == 0 || !name[..place].ends_with(char::is_alphanumeric);
+        return Some(if place == 0 {
+            0
+        } else if starts_word {
+            1
+        } else {
+            2
+        });
+    }
+    let mut letters = name.chars();
+    let is_found = |wanted: char| letters.any(|letter| letter == wanted);
+    typed.chars().filter(|letter| !letter.is_whitespace()).all(is_found).then_some(LETTERS_ONLY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_start_of_a_name_fits_best() {
+        let ranks = ["Zoom", "Fast zoom", "Azoom", "Z o o m"].map(|name| rank(name, "zoom "));
+        assert_eq!(ranks, [Some(0), Some(1), Some(2), Some(3)]);
+        assert_eq!(rank("Zoom to selection", "zts"), Some(3));
+        assert_eq!(rank("Save", "sx"), None);
+    }
+}

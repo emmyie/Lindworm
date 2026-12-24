@@ -1,0 +1,249 @@
+use std::path::PathBuf;
+
+use lindworm_ui::{Button, Entry, Icon, Id, Rect, Style, Ui};
+
+use super::{Around, Themes, entry_for};
+use crate::actions::{self, ACTIONS, Action, ActionInfo, Menu, Request};
+use crate::findings::Goal;
+use crate::names::title;
+use crate::run::Phase;
+use crate::workspace::{Screen, Workspace};
+
+const MENUS: [(&str, Menu); 6] = [
+    ("Edit", Menu::Edit),
+    ("Object", Menu::Object),
+    ("Code", Menu::Code),
+    ("View", Menu::View),
+    ("Game", Menu::Game),
+    ("Help", Menu::Help),
+];
+/// How many other projects the menu lists.
+const MOST_RECENT: usize = 5;
+
+pub fn show(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    around: &Around,
+    mut bar: Rect,
+) -> Option<Request> {
+    ui.fill(bar, ui.theme.bar);
+    let whole = bar;
+    bar.cut_left(10.0);
+    let mark = bar.cut_left(26.0);
+    ui.icon(mark, Icon::Worm, 22.0, ui.accent);
+    bar.cut_left(4.0);
+
+    let mut chosen = None;
+    let saved = if workspace.is_saved() { "" } else { " \u{2022}" };
+    let name = format!("{}{saved}", workspace.folder.name());
+    let mut other = None;
+    let others = around.recent.iter().filter(|root| *root != workspace.folder.root());
+    let others: Vec<&PathBuf> = others.take(MOST_RECENT).collect();
+    match menu(workspace, ui, &mut bar, &name, Menu::Project, &others) {
+        Some(Chosen::Action(action)) => chosen = Some(action),
+        Some(Chosen::Project(root)) => other = Some(root),
+        None => {}
+    }
+    for (name, which) in MENUS {
+        if let Some(Chosen::Action(action)) = menu(workspace, ui, &mut bar, name, which, &[]) {
+            chosen = Some(action);
+        }
+    }
+    show_screens(workspace, ui, whole);
+
+    bar.cut_right(10.0);
+    chosen = show_play_buttons(workspace, ui, &mut bar).or(chosen);
+    bar.cut_right(6.0);
+    let search = bar.cut_right(30.0).middle(30.0, 28.0);
+    if super::action_button(workspace, ui, search, Action::Search) {
+        chosen = Some(Action::Search);
+    }
+    let look = bar.cut_right(30.0).middle(30.0, 28.0);
+    if ui.icon_button(look, Icon::Palette, "Theme", false) {
+        ui.open(Id::new("themes"));
+    }
+    let theme = show_themes(ui, look, around.themes);
+
+    show_build(workspace, ui, bar);
+    if theme.is_some() {
+        return theme;
+    }
+    if let Some(root) = other {
+        return workspace.leave(Request::Open(root));
+    }
+    chosen.and_then(|action| actions::perform(workspace, ui, action))
+}
+
+fn show_themes(ui: &mut Ui, button: Rect, themes: &Themes) -> Option<Request> {
+    let mut entries: Vec<Entry> = Vec::new();
+    for name in &themes.names {
+        let icon = (*name == themes.current).then_some(Icon::Check);
+        entries.push(Entry { icon, text: name.clone(), ..Entry::default() });
+    }
+    let new = ActionInfo::of(Action::NewTheme);
+    entries.push(Entry {
+        icon: new.icon,
+        text: new.name.to_owned(),
+        separate: true,
+        ..Entry::default()
+    });
+    let chosen = ui.menu(Id::new("themes"), button, &entries)?;
+    let is_theme = chosen < themes.names.len();
+    Some(if is_theme { Request::UseTheme(chosen) } else { Request::NewTheme })
+}
+
+enum Chosen {
+    Action(Action),
+    /// Another project, which is opened instead.
+    Project(PathBuf),
+}
+
+fn menu(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    bar: &mut Rect,
+    name: &str,
+    which: Menu,
+    projects: &[&PathBuf],
+) -> Option<Chosen> {
+    let style = if which == Menu::Project { Style::Strong } else { Style::Body };
+    let width = ui.text_width(name, style) + 18.0;
+    let button = bar.cut_left(width).middle(width, 28.0);
+    let id = Id::new(("menu", which as u32));
+    let is_open = ui.is_open(id);
+    let hovered = ui.hovers(button);
+    if hovered || is_open {
+        ui.round(button, ui.theme.raised);
+    }
+    let color =
+        if hovered || is_open || which == Menu::Project { ui.theme.text } else { ui.theme.muted };
+    ui.text_at(button, name, style, color, 0.5);
+    if ui.clicks(button) {
+        ui.open(id);
+    }
+    if !ui.is_open(id) {
+        return None;
+    }
+    let infos: Vec<_> = ACTIONS.iter().filter(|info| info.menu == which).collect();
+    let mut entries: Vec<Entry> = infos.iter().map(|info| entry_for(workspace, info)).collect();
+    // They go below the two entries that are about other projects, too.
+    let start = 2.min(entries.len());
+    if which == Menu::Project {
+        entries[start].separate = true;
+    }
+    for (place, root) in projects.iter().enumerate() {
+        let name = root.file_name().unwrap_or_default().to_string_lossy();
+        let entry = Entry { text: title(&name), hint: "Open".to_owned(), ..Entry::default() };
+        entries.insert(start + place, entry);
+    }
+    let chosen = ui.menu(id, button, &entries)?;
+    let project = chosen.checked_sub(start).and_then(|place| projects.get(place));
+    if let Some(root) = project {
+        return Some(Chosen::Project((*root).clone()));
+    }
+    let place = if chosen < start { chosen } else { chosen - projects.len() };
+    Some(Chosen::Action(infos[place].action))
+}
+
+/// The switch between the three screens, in the middle of the window.
+fn show_screens(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
+    let screens = [
+        (Icon::Shapes, "Scene", Screen::Scene, Action::ShowScene),
+        (Icon::Code, "Code", Screen::Code, Action::ShowCode),
+        (Icon::Rewind, "Play", Screen::Play, Action::ShowPlay),
+    ];
+    let mut group = bar.middle(264.0, 30.0);
+    ui.round(group, ui.theme.field);
+    for (icon, name, screen, action) in screens {
+        let button = group.cut_left(88.0).inset(2.0, 2.0);
+        let look = if workspace.screen == screen { Button::On } else { Button::Plain };
+        if ui.button(button, look, Some(icon), name) {
+            actions::perform(workspace, ui, action);
+        }
+    }
+}
+
+fn show_play_buttons(workspace: &Workspace, ui: &mut Ui, bar: &mut Rect) -> Option<Action> {
+    let mut chosen = None;
+    let phase = workspace.run.phase();
+    let is_watching = workspace.run.is_watching();
+    let (icon, text, action) = match phase {
+        Phase::Frozen if is_watching => (Icon::Pause, "Freeze", Action::FreezeOrPlayOn),
+        Phase::Stopped => (Icon::Play, "Play", Action::PlayOrStop),
+        Phase::Running => (Icon::Pause, "Freeze", Action::FreezeOrPlayOn),
+        Phase::Frozen => (Icon::Play, "Play on", Action::FreezeOrPlayOn),
+    };
+    // The newest code is not in it.
+    let is_old = phase == Phase::Stopped && workspace.builder.has_errors();
+    let is_possible = actions::is_possible(workspace, action);
+    let text = if is_old && is_possible { "Play old build" } else { text };
+    let width = ui.button_width(Some(icon), text);
+    let main = bar.cut_right(width).middle(width, 28.0);
+    let look = match (is_possible, is_old) {
+        (false, _) => Button::Raised,
+        (true, true) => Button::Careful,
+        (true, false) => Button::Main,
+    };
+    if is_old {
+        ui.tip(main, "The code has errors, so this is the game as it was before them.");
+    }
+    if ui.button(main, look, Some(icon), text) && is_possible {
+        chosen = Some(action);
+    }
+    if phase != Phase::Stopped {
+        bar.cut_right(6.0);
+        let width = ui.button_width(Some(Icon::Stop), "Stop");
+        let stop = bar.cut_right(width).middle(width, 28.0);
+        if ui.button(stop, Button::Raised, Some(Icon::Stop), "Stop") {
+            chosen = Some(Action::PlayOrStop);
+        }
+    }
+    chosen
+}
+
+/// What cargo is doing, or how it went.
+fn show_build(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
+    let findings = workspace.findings();
+    let errors = findings.iter().filter(|finding| finding.is_error).count();
+    let theme = &ui.theme;
+    let (icon, text, color) = if let Some(time) = workspace.builder.building_for() {
+        let seconds = time.as_secs();
+        let text = match (workspace.run.is_ready(), seconds) {
+            (false, _) => format!("First build, {seconds} s"),
+            (true, _) => "Building".to_owned(),
+        };
+        (Icon::Hammer, text, theme.warning)
+    } else if let Some((platform, _, time)) = workspace.exporter.progress() {
+        let text = format!("Exporting for {}, {} s", platform.name(), time.as_secs());
+        (Icon::Export, text, theme.warning)
+    } else if errors > 0 {
+        let text = if errors == 1 { "1 error".to_owned() } else { format!("{errors} errors") };
+        (Icon::Error, text, theme.bad)
+    } else {
+        let time = workspace.builder.last.map_or(0.0, |(time, _)| time.as_secs_f32());
+        let text =
+            if time < 0.2 { "Up to date".to_owned() } else { format!("Built in {time:.1} s") };
+        (Icon::Check, text, theme.good)
+    };
+    let width = ui.text_width(&text, Style::Small);
+    let mut area = bar;
+    let button = area.cut_right(width + 36.0).middle(width + 36.0, 28.0);
+    let is_export = icon == Icon::Export;
+    ui.tip(button, if is_export { "Show the export" } else { "Show the problems" });
+    let is_clicked = ui.button(button, Button::Plain, None, "");
+    if is_clicked && is_export {
+        workspace.view.shows_export = true;
+    } else if is_clicked {
+        workspace.view.show_problems();
+        let first = findings.iter().find(|finding| finding.is_error);
+        if let Some(Goal::Code(file, line, column)) = first.map(|finding| &finding.goal) {
+            workspace.show_code(file, Some((*line, *column)));
+        }
+    }
+    let mut area = button;
+    area.cut_right(8.0);
+    let words = area.cut_right(width);
+    ui.text(words, &text, Style::Small, ui.theme.muted);
+    area.cut_right(6.0);
+    ui.icon(area.cut_right(14.0), icon, 14.0, color);
+}

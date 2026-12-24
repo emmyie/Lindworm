@@ -1,0 +1,264 @@
+# Writing code
+
+The rules of a game are Rust. You write them in the editor, or in any other program: the editor notices when a file changes, and builds it.
+
+A component has two parts, usually in one file: a **struct** with its data, and a **system** with its rule. [Your first game](first-game.md) shows how to make one. The examples on this page use the components of that game.
+
+## Components
+
+```rust
+/// Shown in the editor when you add the component.
+#[derive(Component)]
+pub struct Ghost {
+    /// Shown when the mouse is over the field.
+    #[default(4)]
+    #[range(0..=10)]
+    pub speed: Fx,
+    pub mood: Mood,
+    /// Any object in the scene.
+    pub target: Option<EntityId>,
+    /// Only for the rules. The editor does not show it.
+    #[hidden]
+    pub time_left: Fx,
+}
+
+#[derive(Choice, Default)]
+pub enum Mood {
+    #[default]
+    Calm,
+    Angry,
+}
+```
+
+These types can be fields:
+
+| Type | In the editor |
+|---|---|
+| `Fx` | A number with a fraction. A slider if it has a `#[range(…)]`. |
+| `i32`, `u8` and other whole numbers up to 64 bits | A whole number |
+| `bool` | A switch |
+| `Vec2` | `x` and `y` |
+| `Angle` | Degrees |
+| `Color` | A color |
+| `String` | Text |
+| `Option<EntityId>` | Another object, picked from a list |
+| An enum with `#[derive(Choice, Default)]` | A list to choose from |
+
+A `#[hidden]` field can also be a list of these, such as `Vec<EntityId>`. Without `#[default(…)]`, numbers start at 0 and switches are off.
+
+If you rename a field, scenes that still have the old name show up under **Problems**, where one click repairs them.
+
+## Systems
+
+A system is a function that gets the world. `main.rs` lists all of them, and they run one after the other, 60 times per second:
+
+```
+systems {
+    basket::update,
+    rain::update,
+    score::update,
+    star::update,
+    lindworm::physics,
+}
+```
+
+The order matters. Rules that push bodies belong before `lindworm::physics`. Rules that react to touches can go after it, so that they see the touches of the same tick.
+
+The editor adds the `update` function of a new component by itself. A component without a rule does not need one, and one file can have several systems. Add them to the list by hand.
+
+## The world
+
+| In the world | What it is |
+|---|---|
+| `world.place`, `world.shape`, `world.rain`, … | A table for each component, built-in ones and yours |
+| `world.objects` | All objects, with their names |
+| `world.keys` | What the player presses |
+| `world.mouse()` | Where the mouse points in the world |
+| `world.touches` | What touched what in the last physics |
+| `world.random` | Random numbers |
+| `world.log` | Notes for the timeline |
+| `world.tick` | The number of this tick, starting at 1 |
+| `world.restart()` | Starts the scene again after this tick |
+
+A table works like a map from objects to values:
+
+| Code | What it does |
+|---|---|
+| `world.rain[id]` | The value. It stops the game if the object has none. |
+| `world.rain.get(id)` | The value, or `None` |
+| `world.rain.has(id)` | Whether the object has the component |
+| `world.rain.set(id, …)` | Adds the component, or replaces it |
+| `world.rain.remove(id)` | Takes it away |
+| `world.rain.iter()`, `iter_mut()` | All objects with the component, and their values |
+| `world.rain.ids()` | A list of those objects |
+
+**Rust complains that `world` is borrowed?** Loop over `ids()`. That list is a copy, so you can change everything inside of the loop.
+
+## Numbers
+
+Rules use `Fx` and not `f32`, because a run has to give the same result on every computer.
+
+- `fx!(0.5)` writes a number down, and `vec2!(1, 0.5)` a vector.
+- `Fx::int(points)` turns a whole number into one, and `Fx::ratio(1, 3)` makes a fraction.
+- `value.floor()` goes back to a whole number.
+- `STEP` is the length of a tick in seconds. Multiply everything that is "per second" by it.
+
+`HashMap`, clocks and files can also make a run come out differently. [Determinism rules](../DETERMINISM.md) has the full list.
+
+## Recipes
+
+### React to a key
+
+`held` is true as long as a key is down, `pressed` only in the tick it goes down, and `released` only when it is let go.
+
+```rust
+pub fn hurry(world: &mut World) {
+    let is_fast = world.keys.held(Button::Shift);
+    for (_, basket) in world.basket.iter_mut() {
+        basket.speed = if is_fast { fx!(20) } else { fx!(12) };
+    }
+    if world.keys.pressed(Button::R) {
+        world.restart();
+    }
+}
+```
+
+There are the letters `W A S D Q E R F G T Z X C V`, the digits `Digit1` to `Digit5`, the arrows `Left Right Up Down`, `Space`, `Enter`, `Shift`, `Control`, `Tab`, `Escape`, and `MouseLeft`, `MouseRight`, `MouseMiddle`.
+
+### Jump
+
+An object stands on something if a touch points up, away from the ground.
+
+```rust
+pub fn jump(world: &mut World) {
+    for id in world.basket.ids() {
+        let is_on_ground = world.touches.of(id).any(|touch| touch.away.y > fx!(0.5));
+        if is_on_ground && world.keys.pressed(Button::Space) {
+            world.body[id].velocity.y = fx!(10);
+        }
+    }
+}
+```
+
+### Look at the mouse, and shoot
+
+```rust
+pub fn shoot(world: &mut World) {
+    for id in world.basket.ids() {
+        let position = world.place[id].position;
+        let direction = (world.mouse() - position).normalized_or(vec2!(1, 0));
+        world.place[id].angle = direction.angle();
+        if world.keys.pressed(Button::MouseLeft) {
+            let size = vec2!(0.2, 0.2);
+            let shot = world.objects.add("Shot");
+            world.place.set(shot, Place::at(position + direction));
+            world.shape.set(shot, Shape { form: Form::Round, size, ..Shape::default() });
+            let velocity = direction * fx!(15);
+            world.body.set(shot, Body { velocity, gravity: Fx::ZERO, ..Body::default() });
+        }
+    }
+}
+```
+
+### Wait for a while
+
+Count down in a hidden field. `Rain` in [Your first game](first-game.md#6-let-it-rain) does it.
+
+### Put an object inside of another one
+
+```rust
+pub fn give_it_a_hat(world: &mut World) {
+    let Some(basket) = world.objects.find("Basket") else { return };
+    let hat = world.objects.add("Hat");
+    world.place.set(hat, Place::at(vec2!(0, 0.5)));
+    world.shape.set(hat, Shape { size: vec2!(1, 0.5), ..Shape::default() });
+    if let Some(object) = world.objects.get_mut(hat) {
+        object.parent = Some(basket);
+    }
+}
+```
+
+`world.place` is relative to the outer object. `world.objects.place(&world.place, hat)` gives the place in the world.
+
+### Remove things that are out of sight
+
+```rust
+pub fn tidy_up(world: &mut World) {
+    for id in world.star.ids() {
+        if !world.place[id].position.is_within(fx!(30), Vec2::ZERO) {
+            world.objects.remove(id);
+        }
+    }
+}
+```
+
+Removed objects are gone once the current system is done, together with everything inside of them.
+
+### Move the camera smoothly
+
+```rust
+pub fn follow(world: &mut World) {
+    let Some(basket) = world.objects.find("Basket") else { return };
+    let goal = world.place[basket].position;
+    for id in world.camera.ids() {
+        let camera = &mut world.place[id];
+        camera.position += (goal - camera.position) * fx!(0.1);
+    }
+}
+```
+
+### Do something at random
+
+```rust
+pub fn twinkle(world: &mut World) {
+    for id in world.star.ids() {
+        // Once per second on average.
+        if world.random.below(60) == 0 {
+            let part = world.random.between(fx!(0), fx!(1));
+            world.shape[id].color = Color::hex(0xFFD766).mix(Color::WHITE, part);
+        }
+    }
+}
+```
+
+## Find mistakes
+
+- `world.log.write(format!("…"))` leaves a mark on the timeline, together with the tick.
+- `println!` writes to the **Output** panel.
+- If a rule panics, the game stops at that tick. You see the line of code, and can go back to what happened before.
+
+[Playing and looking back](playing.md) shows what you can do with a frozen game.
+
+## Tests
+
+A game is an ordinary Rust project, so `cargo test` works in its folder. Tests can play it without a window, faster than in real time:
+
+```rust
+#[cfg(test)]
+mod tests {
+    use lindworm::testing::{Recording, check_independent, check_rollback};
+    use lindworm::{Pad, Scene, Sim};
+
+    use crate::World;
+    use lindworm::prelude::*;
+
+    #[test]
+    fn stars_fall() {
+        let scene = Scene::parse(include_str!("../scenes/main.scene")).unwrap();
+        let mut sim = Sim::<World>::new(1, &scene);
+        let mut recording = Recording::new(1, &scene);
+        let hold_left = Pad::new([Button::Left].into_iter(), [0, 0]);
+        for _ in 0..60 {
+            sim.step(&[hold_left]);
+            recording.push(&[hold_left]);
+        }
+        assert_eq!(sim.game().star.ids().len(), 1);
+
+        // The run gives the same result every time.
+        check_rollback(&recording, 8).unwrap();
+        check_independent(&recording).unwrap();
+    }
+}
+```
+
+The [tests of the arena](../../games/arena/src/tests.rs) go further. A bot plays whole games, and stored hashes show whether they come out the same on every system.

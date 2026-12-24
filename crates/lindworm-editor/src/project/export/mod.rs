@@ -1,0 +1,273 @@
+//! Makes programs that run without the editor.
+
+mod job;
+mod licenses;
+mod toolchain;
+mod web;
+mod windows;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant, SystemTime};
+use std::{fs, io};
+
+use job::{Job, Message, Remote};
+use toolchain::Toolchain;
+
+use super::builder::read_output;
+use super::{Folder, MAIN_FILE};
+use crate::names;
+
+/// Older projects start their game with this, which only works in the editor.
+const OLD_START: &str = "lindworm::serve::<World>()";
+const START: &str = "lindworm::run!(World, \"../scenes/main.scene\")";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Platform {
+    Linux,
+    Mac,
+    Windows,
+    Web,
+}
+
+impl Platform {
+    /// What this computer can export for, starting with itself.
+    pub fn all() -> &'static [Platform] {
+        if cfg!(windows) {
+            &[Platform::Windows, Platform::Web]
+        } else if cfg!(target_os = "macos") {
+            &[Platform::Mac, Platform::Windows, Platform::Web]
+        } else {
+            &[Platform::Linux, Platform::Windows, Platform::Web]
+        }
+    }
+
+    pub fn is_here(self) -> bool {
+        self == Platform::all()[0]
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Platform::Linux => "Linux",
+            Platform::Mac => "macOS",
+            Platform::Windows => "Windows",
+            Platform::Web => "Web",
+        }
+    }
+
+    /// Where its exports go, inside of `exports`.
+    pub fn folder(self) -> &'static str {
+        match self {
+            Platform::Linux => "linux",
+            Platform::Mac => "macos",
+            Platform::Windows => "windows",
+            Platform::Web => "web",
+        }
+    }
+}
+
+struct Running {
+    platform: Platform,
+    since: Instant,
+    step: String,
+    remote: Remote,
+}
+
+/// Exports one platform after the other, while the user can go on working.
+pub struct Exporter {
+    folder: Folder,
+    running: Option<Running>,
+    waiting: Vec<Platform>,
+    failed: Vec<(Platform, String)>,
+}
+
+impl Exporter {
+    pub fn new(folder: Folder) -> Exporter {
+        Exporter { folder, running: None, waiting: Vec::new(), failed: Vec::new() }
+    }
+
+    /// Exports what is saved, as soon as nothing else is being exported.
+    ///
+    /// # Errors
+    ///
+    /// If the game cannot start without the editor.
+    pub fn start(&mut self, platform: Platform) -> Result<(), String> {
+        make_independent(&self.folder)?;
+        self.failed.retain(|(other, _)| *other != platform);
+        if self.is_running(platform) || self.waiting.contains(&platform) {
+            return Ok(());
+        }
+        self.waiting.push(platform);
+        self.start_next();
+        Ok(())
+    }
+
+    fn start_next(&mut self) {
+        if self.running.is_some() || self.waiting.is_empty() {
+            return;
+        }
+        let platform = self.waiting.remove(0);
+        let folder = self.folder.clone();
+        let remote = job::start(move |job| export(&folder, platform, job));
+        let step = "Starting".to_owned();
+        self.running = Some(Running { platform, since: Instant::now(), step, remote });
+    }
+
+    pub fn stop(&mut self, platform: Platform) {
+        self.waiting.retain(|other| *other != platform);
+        self.running.take_if(|running| running.platform == platform);
+        self.start_next();
+    }
+
+    /// Call it every frame. Tells when an export ended, and what went wrong.
+    pub fn update(&mut self) -> Option<(Platform, Result<(), String>)> {
+        let running = self.running.as_mut()?;
+        while let Some(message) = running.remote.next() {
+            match message {
+                Message::Step(step) => running.step = step,
+                Message::Done(result) => {
+                    let platform = running.platform;
+                    self.failed.extend(result.clone().err().map(|problem| (platform, problem)));
+                    self.running = None;
+                    self.start_next();
+                    return Some((platform, result));
+                }
+            }
+        }
+        None
+    }
+
+    pub fn is_running(&self, platform: Platform) -> bool {
+        self.running.as_ref().is_some_and(|running| running.platform == platform)
+    }
+
+    pub fn is_waiting(&self, platform: Platform) -> bool {
+        self.waiting.contains(&platform)
+    }
+
+    /// What is being exported, what it is doing, and for how long already.
+    pub fn progress(&self) -> Option<(Platform, &str, Duration)> {
+        let running = self.running.as_ref()?;
+        Some((running.platform, &running.step, running.since.elapsed()))
+    }
+
+    pub fn problem(&self, platform: Platform) -> Option<&str> {
+        self.failed.iter().find(|(other, _)| *other == platform).map(|(_, text)| text.as_str())
+    }
+
+    /// The exported game, and when it was made.
+    pub fn exported(&self, platform: Platform) -> Option<(PathBuf, SystemTime)> {
+        let path = goal(&self.folder, platform);
+        let changed = fs::metadata(&path).and_then(|data| data.modified()).ok()?;
+        Some((path, changed))
+    }
+}
+
+/// The program or page that an export makes.
+fn goal(folder: &Folder, platform: Platform) -> PathBuf {
+    let name = match platform {
+        Platform::Linux | Platform::Mac => folder.package(),
+        Platform::Windows => format!("{}.exe", folder.package()),
+        Platform::Web => "index.html".to_owned(),
+    };
+    folder.path("exports").join(platform.folder()).join(name)
+}
+
+/// Changes how the game starts, if it still does it in the old way.
+fn make_independent(folder: &Folder) -> Result<(), String> {
+    let main = folder.read(MAIN_FILE).map_err(|error| format!("{MAIN_FILE}: {error}"))?;
+    if main.contains("lindworm::run!") {
+        return Ok(());
+    }
+    if !main.contains(OLD_START) {
+        return Err(format!("{MAIN_FILE} has to start the game with {START}."));
+    }
+    let main = main.replace(OLD_START, START);
+    folder.write(MAIN_FILE, &main).map_err(|error| format!("{MAIN_FILE}: {error}"))
+}
+
+fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> {
+    let toolchain = Toolchain::find(folder.root(), job)?;
+    let target = match platform {
+        Platform::Windows if !cfg!(windows) => windows::TARGET,
+        Platform::Web => web::TARGET,
+        _ => &toolchain.host,
+    };
+    toolchain.add_target(target, platform.name(), job)?;
+
+    let mut cargo = Command::new("cargo");
+    cargo
+        .current_dir(folder.root())
+        .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
+    cargo.args(["build", "--release", "--features", "lindworm/window", "--target", target]);
+    cargo.args(["--message-format=json", "--color=never"]);
+    // Integer overflow in game rules is a bug, in exported games too.
+    cargo.env("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "true");
+    cargo.env("CARGO_PROFILE_RELEASE_LTO", "thin");
+    // For the web, this happens later. What it takes away is needed until then.
+    let strip = if platform == Platform::Web { "none" } else { "symbols" };
+    cargo.env("CARGO_PROFILE_RELEASE_STRIP", strip);
+    if platform == Platform::Windows {
+        windows::prepare(&mut cargo, &toolchain, &folder.working_folder(), job)?;
+    }
+    let finished = read_output(&job.run(&mut cargo)?);
+    let Some(program) = finished.program else {
+        let error = finished.problems.iter().find(|problem| problem.is_error);
+        return Err(error.map_or("cargo made no program.".to_owned(), |error| {
+            let place = error.place.as_ref();
+            let place = place.map(|(file, line, _)| format!(" ({file}, line {line})"));
+            let details = error.details.join("\n");
+            format!("{}{}\n{details}", error.text, place.unwrap_or_default()).trim().to_owned()
+        }));
+    };
+
+    job.say("Writing the files");
+    let goal = goal(folder, platform);
+    let exports = folder.path("exports");
+    let place = goal.parent().unwrap_or(&exports);
+    let cannot_write = |error: io::Error| format!("Cannot write to {}: {error}", place.display());
+    fs::create_dir_all(place).map_err(cannot_write)?;
+    // They are large, and can be made again at any time.
+    fs::write(exports.join(".gitignore"), "*\n").map_err(cannot_write)?;
+    let licenses = licenses::collect(folder.root(), target, job)?;
+    fs::write(place.join("Licenses.txt"), licenses).map_err(cannot_write)?;
+    if platform == Platform::Web {
+        let page = web::page(&program, &names::title(&folder.package()))?;
+        replace(&goal, |new| fs::write(new, &page)).map_err(cannot_write)
+    } else {
+        replace(&goal, |new| fs::copy(&program, new).map(drop)).map_err(cannot_write)
+    }
+}
+
+/// Puts a new file in the place of an old one, which may be running.
+fn replace(path: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    write(Path::new(&new))?;
+    fs::rename(new, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_start_is_replaced_and_an_unknown_one_is_not() {
+        let root = std::env::temp_dir().join(format!("lindworm-start-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = Folder::create(&root, "Night garden").unwrap();
+        assert_eq!(folder.package(), "night-garden");
+        let new = folder.read(MAIN_FILE).unwrap();
+        make_independent(&folder).unwrap();
+        assert_eq!(folder.read(MAIN_FILE).unwrap(), new);
+
+        folder.write(MAIN_FILE, &new.replace(START, OLD_START)).unwrap();
+        make_independent(&folder).unwrap();
+        assert_eq!(folder.read(MAIN_FILE).unwrap(), new);
+
+        folder.write(MAIN_FILE, "fn main() {}").unwrap();
+        assert!(make_independent(&folder).is_err());
+        assert_eq!(folder.read(MAIN_FILE).unwrap(), "fn main() {}");
+        fs::remove_dir_all(root).unwrap();
+    }
+}

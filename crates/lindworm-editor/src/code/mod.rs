@@ -1,0 +1,9 @@
+//! The code files of a project while they are edited.
+
+mod files;
+pub mod find;
+mod highlight;
+pub mod uses;
+
+pub use files::{CodeFile, CodeFiles};
+pub use highlight::TokenKind;

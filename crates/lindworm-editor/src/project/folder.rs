@@ -1,0 +1,262 @@
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use super::FileEntry;
+use super::files;
+use super::listing::Listing;
+use crate::names;
+
+const CARGO: &str = include_str!("../../template/Cargo.toml");
+const MAIN: &str = include_str!("../../template/main.rs");
+const SCENE: &str = include_str!("../../template/main.scene");
+const IGNORED: &str = include_str!("../../template/gitignore");
+
+/// The list of everything that a game is made of.
+pub const MAIN_FILE: &str = "src/main.rs";
+
+/// A module that `main.rs` names.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct OwnCode {
+    pub module: String,
+    /// Relative to `src`.
+    pub file: String,
+    pub exists: bool,
+    pub components: Vec<String>,
+}
+
+/// The folder of a game.
+#[derive(Clone, Debug)]
+pub struct Folder {
+    root: PathBuf,
+}
+
+impl Folder {
+    /// Makes a new project without any objects or components.
+    pub fn create(root: &Path, name: &str) -> Result<Folder, String> {
+        let package = names::package(name)?;
+        let is_empty = fs::read_dir(root).map_or(true, |mut entries| entries.next().is_none());
+        if !is_empty {
+            return Err(format!("{} already exists and is not empty.", root.display()));
+        }
+        let engine = engine_path()?;
+        let folder = Folder { root: root.to_owned() };
+        let cargo = CARGO.replace("{name}", &package).replace("{engine}", &engine);
+        let files = [
+            ("Cargo.toml", cargo.as_str()),
+            ("src/main.rs", MAIN),
+            ("scenes/main.scene", SCENE),
+            (".gitignore", IGNORED),
+        ];
+        for (path, content) in files {
+            folder.write(path, content).map_err(|error| format!("Cannot write {path}: {error}"))?;
+        }
+        folder.share_versions();
+        Ok(folder)
+    }
+
+    pub fn open(root: &Path) -> Result<Folder, String> {
+        let root =
+            std::path::absolute(root).map_err(|error| format!("{}: {error}", root.display()))?;
+        let folder = Folder { root };
+        let cargo = folder.read("Cargo.toml").map_err(|_| not_a_project(&folder.root))?;
+        let engine = engine_path()?;
+        // Someone may have written it in another way, such as `../../crates/lindworm`.
+        let is_engine = |path: &str| {
+            let path = folder.root.join(path).canonicalize();
+            path.is_ok_and(|path| written(&path) == engine)
+        };
+        let correct = with_engine_path(&cargo, &engine, is_engine);
+        let correct = correct.ok_or_else(|| not_a_project(&folder.root))?;
+        if !folder.scene().exists() {
+            return Err(not_a_project(&folder.root));
+        }
+        if correct != cargo {
+            folder.write("Cargo.toml", &correct).map_err(|error| error.to_string())?;
+        }
+        folder.share_versions();
+        Ok(folder)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The name for people.
+    pub fn name(&self) -> String {
+        names::title(&self.root.file_name().unwrap_or_default().to_string_lossy())
+    }
+
+    /// The name for cargo, which is also that of the program.
+    pub fn package(&self) -> String {
+        let cargo = self.read("Cargo.toml").unwrap_or_default();
+        let name = cargo.lines().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == "name").then(|| value.trim().trim_matches('"').to_owned())
+        });
+        name.unwrap_or_else(|| "game".to_owned())
+    }
+
+    pub fn scene(&self) -> PathBuf {
+        self.root.join("scenes/main.scene")
+    }
+
+    /// What the editor makes for itself. It can be deleted at any time.
+    pub fn working_folder(&self) -> PathBuf {
+        self.root.join(".lindworm")
+    }
+
+    /// Where something in the project is.
+    pub fn path(&self, path: &str) -> PathBuf {
+        self.root.join(path)
+    }
+
+    pub fn code_path(&self, file: &str) -> PathBuf {
+        self.root.join("src").join(file)
+    }
+
+    /// Everything in the project that is worth showing. What is in a folder
+    /// follows right after it.
+    pub fn files(&self) -> Vec<FileEntry> {
+        let mut entries = Vec::new();
+        self.add_files("", &mut entries);
+        entries
+    }
+
+    fn add_files(&self, folder: &str, entries: &mut Vec<FileEntry>) {
+        const HIDDEN: [&str; 3] = ["target", "Cargo.lock", "exports"];
+        let found = fs::read_dir(self.path(folder)).into_iter().flatten().flatten();
+        let mut found: Vec<(bool, String)> = found
+            .map(|entry| (entry.path().is_dir(), entry.file_name().to_string_lossy().into_owned()))
+            .filter(|(_, name)| !name.starts_with('.'))
+            .filter(|(_, name)| !(folder.is_empty() && HIDDEN.contains(&name.as_str())))
+            .collect();
+        // Folders come first.
+        found.sort_by_key(|(is_folder, name)| (!is_folder, name.to_lowercase()));
+        for (is_folder, name) in found {
+            let path = files::join(folder, &name);
+            entries.push(FileEntry { path: path.clone(), is_folder });
+            if is_folder {
+                self.add_files(&path, entries);
+            }
+        }
+    }
+
+    /// The code files relative to `src`, in alphabetical order.
+    pub fn code_files(&self) -> Vec<String> {
+        let mut entries = Vec::new();
+        self.add_files("src", &mut entries);
+        let files = entries.iter().filter(|entry| !entry.is_folder);
+        let mut code: Vec<String> = files
+            .filter_map(|entry| entry.path.strip_prefix("src/"))
+            .filter(|path| path.ends_with(".rs"))
+            .map(str::to_owned)
+            .collect();
+        code.sort();
+        code
+    }
+
+    /// The code that `main.rs` uses.
+    pub fn own_code(&self) -> Vec<OwnCode> {
+        let listing = Listing::new(&self.read(MAIN_FILE).unwrap_or_default());
+        let components = listing.components();
+        let own_code = listing.modules().into_iter().map(|module| {
+            let file = module.file.unwrap_or_else(|| {
+                let in_folder = format!("{}/mod.rs", module.name);
+                let is_there = self.code_path(&in_folder).exists();
+                if is_there { in_folder } else { format!("{}.rs", module.name) }
+            });
+            let from_it = components.iter().filter(|listed| listed.module == module.name);
+            OwnCode {
+                components: from_it.map(|listed| listed.component.clone()).collect(),
+                exists: self.code_path(&file).exists(),
+                file,
+                module: module.name,
+            }
+        });
+        own_code.collect()
+    }
+
+    pub fn read(&self, path: &str) -> io::Result<String> {
+        fs::read_to_string(self.root.join(path))
+    }
+
+    pub fn write(&self, path: &str, content: &str) -> io::Result<()> {
+        let path = self.root.join(path);
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(path, content)
+    }
+
+    /// Uses the versions of other packages that the engine was tested with. They
+    /// are on this computer already, so that a new project builds offline.
+    fn share_versions(&self) {
+        let target = self.root.join("Cargo.lock");
+        if !target.exists() {
+            // Without it, cargo looks for the newest versions itself.
+            let _ = fs::copy(engine_root().join("Cargo.lock"), target);
+        }
+    }
+}
+
+fn not_a_project(root: &Path) -> String {
+    format!("{} is not a Lindworm project.", root.display())
+}
+
+/// Where the source of the engine is.
+pub(super) fn engine_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The `lindworm` crate next to the editor's own source.
+fn engine_path() -> Result<String, String> {
+    let path = engine_root().join("crates/lindworm");
+    let path = path.canonicalize().map_err(|_| {
+        format!("The source of the engine is missing. It was at {}.", path.display())
+    })?;
+    Ok(written(&path))
+}
+
+/// A path the way `Cargo.toml` needs it.
+fn written(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    // What Windows puts in front of long paths, which cargo does not accept.
+    path.trim_start_matches("//?/").to_owned()
+}
+
+/// Points a `Cargo.toml` to the engine. Returns nothing if it does not use it.
+/// `is_engine` tells whether a path already leads there.
+fn with_engine_path(cargo: &str, engine: &str, is_engine: impl Fn(&str) -> bool) -> Option<String> {
+    let mut found = false;
+    let mut correct = String::new();
+    for line in cargo.lines() {
+        let names_engine = line.split_once('=').is_some_and(|(name, _)| name.trim() == "lindworm");
+        found |= names_engine;
+        let path = line.split_once("path = \"").and_then(|(_, path)| path.split_once('"'));
+        if names_engine && !path.is_some_and(|(path, _)| is_engine(path)) {
+            correct.push_str(&format!("lindworm = {{ path = \"{engine}\" }}"));
+        } else {
+            correct.push_str(line);
+        }
+        correct.push('\n');
+    }
+    found.then_some(correct)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_path_is_corrected() {
+        let cargo = CARGO.replace("{engine}", "/old/place");
+        let correct = with_engine_path(&cargo, "/new/place", |_| false).unwrap();
+        assert!(correct.contains("lindworm = { path = \"/new/place\" }\n"));
+        assert!(!correct.contains("/old/place"));
+        assert_eq!(correct.lines().count(), cargo.lines().count());
+        let is_engine = |path: &str| path == "/old/place";
+        assert_eq!(with_engine_path(&cargo, "/new/place", is_engine), Some(cargo));
+        let other = "[package]\nname = \"other\"\n";
+        assert_eq!(with_engine_path(other, "/new/place", is_engine), None);
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "lindworm-editor"
+description = "Makes games with Lindworm: scenes, components in Rust, and runs that can be rewound."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = "0.23"
+lindworm-app.workspace = true
+lindworm-document.workspace = true
+lindworm-draw.workspace = true
+lindworm-link.workspace = true
+lindworm-player.workspace = true
+lindworm-ui.workspace = true
+lindworm-world.workspace = true
+miniz_oxide = "0.9"
+rfd = "0.18.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+trash = "5.4.2"
+# Has to be the same version as `wasm-bindgen` in `lindworm-app`.
+wasm-bindgen-cli-support = "=0.2.130"

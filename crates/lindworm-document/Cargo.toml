@@ -1,0 +1,12 @@
+[package]
+name = "lindworm-document"
+description = "A scene while it is edited: changes, undo, copying and files."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+lindworm-world.workspace = true

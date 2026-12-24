@@ -1,0 +1,55 @@
+# Physics
+
+`lindworm::physics` is a system like any other. It moves everything with a **Body**, keeps solid things apart, and finds out what touches what. [Objects and components](objects.md#body) lists all fields.
+
+## Which parts do I need?
+
+| To get | Give it |
+|---|---|
+| A wall or a floor | Shape, Collider |
+| Something that falls and can be pushed | Shape, Collider, Body |
+| Something seen from above | The same, with **Gravity** 0. Some **Drag** makes it stop by itself. |
+| A person | The same, with **Upright** on |
+| A coin, a goal or a trap | Shape, Collider with **Solid** off |
+| A door, a wheel or a seesaw | Shape, Collider, Body, Hinge |
+
+An object without a body never moves by itself, and nothing can push it.
+
+## Weight and falling over
+
+- What matters is the difference in **Weight**. A heavy box pushes a light one away and hardly slows down.
+- A box falls over once its middle is no longer supported.
+- **Friction** decides whether things slide or grip. Between two objects, both count, and if one has 0 they slide.
+- **Bounce** at 1 keeps all speed, and at 0 the object stays where it lands.
+
+## Several colliders
+
+Put objects with colliders inside of an object with a body, and they all move as one. This way you can build any form out of boxes and circles. An inner object with a body of its own moves by itself.
+
+## Hinges
+
+A hinge holds one point of its object. **At** is that point, seen from the middle of the object, so a door of width 2 hangs at `-1, 0`. **To** is what it hangs on, and the two do not stop each other.
+
+A seesaw is a long box with Body, Collider and Hinge, and nothing in **To**. Put a heavy ball on one side, and it tips over. With some **Spring**, it swings back.
+
+## Touches
+
+`world.touches` holds what touched during the last physics. Both objects need a collider.
+
+| Code | What it gives |
+|---|---|
+| `world.touches.of(id)` | Everything that touches this object |
+| `world.touches.between(a, b)` | The touch of these two, or `None` |
+| `touch.other` | The other object |
+| `touch.away` | The direction away from the other one, with length 1. It points up if this object stands on the other. |
+| `touch.is_new` | Whether they did not touch in the tick before |
+
+## Moving bodies with rules
+
+Change `world.body[id].velocity`, and let the physics do the rest. If you change `world.place[id].position` instead, the object jumps there, and may end up inside of something.
+
+## Limits
+
+- Something fast and small can jump through a thin wall, if it moves further than its own size in one tick. At 60 ticks per second, a ball of size 0.2 is safe up to about 12 units per second. Make walls thicker, or the ball larger.
+- A platform that is moved by a rule does not carry what stands on it.
+- A round collider is always a circle, even if the shape is a pill.

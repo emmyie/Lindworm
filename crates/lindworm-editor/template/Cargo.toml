@@ -1,0 +1,18 @@
+[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The editor corrects this path when it opens the project.
+lindworm = { path = "{engine}" }
+
+[profile.dev]
+# A changed run is repeated from its start, which must not take long.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[workspace]

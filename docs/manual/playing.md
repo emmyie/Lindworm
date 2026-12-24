@@ -1,0 +1,47 @@
+# Playing and looking back
+
+The editor records every run while you play. You can go back to any moment, look at every value, change something, and see the same moment again with the change.
+
+## Play
+
+**F5** starts the game, and stops it again. While it runs, it gets your keys. **F6** freezes it and lets it go on.
+
+You play what is in the editor right now, even if the scene is not saved. If the code has mistakes, you play the last version without them.
+
+## Go back
+
+Freeze the game, and look at the **Timeline**:
+
+![The timeline of a frozen game, with marks for each caught star and the values of the selected one](../images/timeline.png)
+
+- **Drag** along the timeline to see any moment. The keys `,` and `.` go one tick back or forward, **Page Up** and **Page Down** ten, and **Home** and **End** to the start and the end. A second has 60 ticks.
+- **Space** shows the run again from there, and stops it. **M** makes it four times slower. Slow motion also works while you play, with the button in the timeline.
+- **White marks** are the lines your rules wrote with `world.log.write`. Move the mouse over one to read it, and use the buttons to jump from one to the next.
+- **Select an object** to see how its values changed over time. The game shows the path it took. This works for objects that are already gone, too.
+- The inspector shows all values under **Now**. Those that changed in this tick are marked, together with what they were before.
+- **Play on from here**, or F6, goes on from the moment you see. What came after it is forgotten.
+
+## Change something
+
+The game does not have to stop for a change:
+
+- **Code:** change a rule and press **Ctrl S**.
+- **Scene:** move an object, or change a value in the inspector under **At the start**.
+
+The editor then starts the game again in the background, presses the same keys at the same ticks, and shows you the same moment. This takes a fraction of a second for most runs.
+
+This makes it easy to get a jump right, for example. Jump once, freeze, go back to the middle of the jump, and change the gravity until the path looks right.
+
+The result can also be a different one. If the change makes the player miss a platform, the rest of the run is about a player who fell.
+
+## When the game stops by itself
+
+If a rule makes a mistake that Rust notices, such as using an object that is gone, the game freezes at that tick. You see the message, the system and the line of code. Go back a few ticks to see how it came to that, correct the code, and press **Ctrl S**. The run is repeated, and goes on if the mistake is gone.
+
+If a rule never ends, the editor stops the game after a few seconds and tells you in which tick it happened.
+
+## Why this works
+
+A game is only allowed to change through its rules, its random numbers and your keys. The random numbers come from the run itself, so the same keys always give the same game. [Determinism rules](../DETERMINISM.md) lists what rules have to avoid for this, and [Architecture](../ARCHITECTURE.md) shows how it is built.
+
+If a run ever comes out differently the second time, that is a bug in the engine or in a rule. [Please report it](https://github.com/emmyie/Lindworm/issues) if it is the engine.

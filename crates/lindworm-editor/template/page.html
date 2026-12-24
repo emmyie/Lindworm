@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{title}</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+      canvas { display: block; width: 100% !important; height: 100% !important; outline: none; }
+      #problem {
+        position: fixed; inset: 0; margin: 0; padding: 15vh 10vw; background: #14161bd9;
+        color: #e8ecf5; font: 18px/1.5 system-ui, sans-serif; white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="problem" hidden></p>
+    <script>
+      // The game writes what went wrong to the console right before it stops.
+      let last;
+      const report = console.error;
+      console.error = (...parts) => {
+        last = String(parts[0]);
+        report(...parts);
+      };
+      const show = (problem) => {
+        const place = document.getElementById("problem");
+        // Below the first line is only where it happened in the program.
+        const text = String(last ?? problem).split("\n\nStack:")[0];
+        place.textContent = "The game stopped.\n\n" + text;
+        place.hidden = false;
+      };
+      addEventListener("error", (event) => show(event.error ?? event.message));
+      addEventListener("unhandledrejection", (event) => show(event.reason));
+    </script>
+    <script>{script}</script>
+    <script>
+      (async () => {
+        const packed = Uint8Array.from(atob("{program}"), (letter) => letter.charCodeAt(0));
+        const unpack = new DecompressionStream("deflate");
+        const program = new Response(new Blob([packed]).stream().pipeThrough(unpack));
+        await wasm_bindgen({ module_or_path: await program.arrayBuffer() });
+      })();
+    </script>
+  </body>
+</html>

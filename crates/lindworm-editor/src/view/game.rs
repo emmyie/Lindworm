@@ -1,0 +1,173 @@
+use lindworm_app::Controls;
+use lindworm_draw::{Canvas, Color, Shape};
+use lindworm_player::{Fit, held_buttons};
+use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
+use lindworm_world::{Input as _, Pad};
+
+use super::{HEADER, focus_on_click, paint};
+use crate::run::Phase;
+use crate::workspace::{Focus, Workspace};
+
+/// What the player holds down, for the next ticks.
+pub fn pad(workspace: &Workspace, controls: &Controls) -> u64 {
+    if workspace.focus != Focus::Game || workspace.view.has_dialog() {
+        return Pad::default().to_bits();
+    }
+    Pad::new(held_buttons(controls), workspace.view.game_mouse).to_bits()
+}
+
+pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
+    let header = area.cut_top(HEADER);
+    let (mut rest, _) = ui.tabs(header, &[Tab { icon: Some(Icon::Play), ..Tab::new("Game") }], 0);
+    rest.cut_right(6.0);
+    let button = rest.cut_right(26.0).middle(26.0, 26.0);
+    let is_on = workspace.view.paths;
+    if ui.icon_button(button, Icon::Body, "Show the path of the selected object", is_on) {
+        workspace.view.paths = !is_on;
+    }
+
+    let Some(scenery) = workspace.run.scenery() else {
+        ui.fill(area, ui.theme.window);
+        return show_not_running(workspace, ui, area);
+    };
+    let fit = Fit::new(&scenery, [area.width, area.height]);
+    let point = fit.point;
+    let mut canvas = fit.canvas(&scenery);
+
+    let mouse = ui.input.mouse;
+    let from_middle = [mouse[0] - area.center()[0], area.center()[1] - mouse[1]];
+    workspace.view.game_mouse = fit.mouse(from_middle);
+    let at = fit.world(from_middle);
+
+    let is_frozen = workspace.run.phase() == Phase::Frozen;
+    if is_frozen {
+        focus_on_click(workspace, ui, area, Focus::Panels);
+        let found = paint::item_at(&scenery, at, 3.0 * point);
+        if let Some(item) = found.filter(|_| ui.hovers(area)) {
+            let color = ui.accent.opacity(0.6);
+            let outline = paint::bounds(item);
+            paint::outline(&mut canvas, outline, is_round(item), point, color);
+        }
+        if ui.clicks(area) {
+            let object = found.map(|item| item.object);
+            workspace.select_running(object);
+        }
+    } else {
+        focus_on_click(workspace, ui, area, Focus::Game);
+    }
+    if workspace.view.paths && is_frozen {
+        draw_path(workspace, ui, &mut canvas, point);
+    }
+    let misses_path = workspace.view.paths && is_frozen && workspace.run.watched().is_none();
+    let watched = workspace.run.watched();
+    for item in scenery.items.iter().filter(|item| Some(item.object) == watched) {
+        let outline = paint::bounds(item);
+        paint::outline(&mut canvas, outline, is_round(item), 1.5 * point, ui.accent);
+    }
+    let ink = Theme::text_on(canvas.background).opacity(0.6);
+    ui.embed(area, canvas);
+
+    if workspace.focus == Focus::Game {
+        // The keys go to the game now, which must be easy to see.
+        let border = ui.shape(area, Color::CLEAR).bordered(2.0, ui.accent);
+        ui.push(border);
+    } else if !is_frozen || misses_path {
+        let hint = Rect::new(area.left, area.bottom() - 34.0, area.width, 24.0);
+        let text = if is_frozen {
+            "Click an object to see the line it moved along"
+        } else {
+            "Click to play with the keyboard"
+        };
+        ui.text_at(hint, text, Style::Body, ink, 0.5);
+    }
+    show_trouble(workspace, ui, area);
+}
+
+fn is_round(item: &lindworm_link::Drawn) -> bool {
+    matches!(item.look, lindworm_link::DrawnLook::Shape { round: true, .. })
+}
+
+/// Where the selected object was, and in fainter color where it will be.
+fn draw_path(workspace: &Workspace, ui: &Ui, canvas: &mut Canvas, point: f32) {
+    let Some(traces) = workspace.run.traces() else { return };
+    let now = workspace.run.ticks().0.saturating_sub(traces.first) as usize;
+    let mut last: Option<[f32; 2]> = None;
+    for (tick, place) in traces.path.iter().enumerate() {
+        let Some(place) = place else {
+            last = None;
+            continue;
+        };
+        let Some(from) = last else {
+            last = Some(*place);
+            continue;
+        };
+        let length = (place[0] - from[0]).hypot(place[1] - from[1]);
+        // Short pieces would only cost time.
+        if length < 5.0 * point && tick != now {
+            continue;
+        }
+        // Not transparent, because the pieces overlap.
+        let color = canvas.background.mix(ui.accent, if tick <= now { 0.85 } else { 0.3 });
+        canvas.shapes.push(Shape::line(from, *place, 2.0 * point, color));
+        last = Some(*place);
+    }
+}
+
+fn show_not_running(workspace: &Workspace, ui: &mut Ui, area: Rect) {
+    let mut lines = area.middle(420.0, 60.0);
+    let (title, text) = if let Some(failure) = workspace.run.failure() {
+        ("There is no game to play", failure.to_owned())
+    } else if workspace.builder.building_for().is_some() && !workspace.run.is_ready() {
+        let text = "The first build also builds the engine. Later ones only take a moment.";
+        ("The game is being built", text.to_owned())
+    } else if !workspace.run.is_ready() {
+        ("The game does not build", "The problems are listed below.".to_owned())
+    } else {
+        ("Not running", "Press F5 to play.".to_owned())
+    };
+    ui.text_at(lines.cut_top(28.0), title, Style::Title, ui.theme.text, 0.5);
+    for line in ui.wrap(&text, Style::Body, lines.width) {
+        ui.text_at(lines.cut_top(20.0), &line, Style::Body, ui.theme.muted, 0.5);
+    }
+}
+
+/// Tells why the game cannot go on, at the moment where that matters.
+fn show_trouble(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
+    let (tick, end) = workspace.run.ticks();
+    let crash = workspace.run.crash().filter(|_| tick == end).cloned();
+    let (title, text, place) = match (crash, workspace.run.failure()) {
+        // The crash may be of an older build.
+        (_, Some(failure)) => ("The game was lost".to_owned(), failure.to_owned(), None),
+        (Some(crash), None) => (
+            format!("`{}` stopped in tick {}", crash.system, crash.tick),
+            crash.message,
+            crash.place,
+        ),
+        (None, None) => return,
+    };
+    let width = (area.width - 24.0).min(560.0);
+    let lines = ui.wrap(&text, Style::Body, width - 60.0);
+    let height = 46.0 + lines.len() as f32 * 19.0;
+    let card = Rect::new(area.left + 12.0, area.bottom() - height - 12.0, width, height);
+    ui.floating_box(card);
+    let mut inside = card.inset(12.0, 8.0);
+    ui.icon(inside.cut_left(18.0).cut_top(24.0), Icon::Error, 17.0, ui.theme.bad);
+    inside.cut_left(9.0);
+    let mut title_row = inside.cut_top(24.0);
+    if let Some((file, line)) = place {
+        let file = file.replace('\\', "/");
+        let name = file.strip_prefix("src/").unwrap_or(&file).to_owned();
+        if workspace.code_files.contains(&name) {
+            let text = format!("{name}:{line}");
+            let button = title_row.cut_right(ui.button_width(Some(Icon::FileCode), &text));
+            if ui.button(button, lindworm_ui::Button::Raised, Some(Icon::FileCode), &text) {
+                workspace.show_code(&name, Some((line, 1)));
+            }
+        }
+    }
+    ui.text(title_row, &title, Style::Strong, ui.theme.text);
+    inside.cut_top(3.0);
+    for line in lines {
+        ui.text(inside.cut_top(19.0), &line, Style::Body, ui.theme.muted);
+    }
+}

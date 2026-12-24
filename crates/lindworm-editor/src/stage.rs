@@ -1,0 +1,469 @@
+//! Where the objects of a scene are, and the changes that move them.
+//!
+//! The editor has a world of its own with nothing but the building blocks. It is
+//! never run, so scenes can be seen and edited while the code does not build.
+
+use std::collections::{HashMap, HashSet};
+
+use lindworm_document::{Change, Document};
+use lindworm_link::Scenery;
+use lindworm_world::{Angle, EntityId, FieldValue, Form, Fx, Objects, Place, Project, Scene, Vec2};
+
+lindworm_world::project! {
+    components {}
+    systems {}
+}
+
+/// The smallest size that dragging can make.
+const SMALLEST: f32 = 0.05;
+
+pub struct Stage {
+    world: World,
+    ids: HashMap<u32, EntityId>,
+    pub scenery: Scenery,
+    /// What the user does not want to see at the moment.
+    hidden: HashSet<u32>,
+}
+
+/// A box around an object in the world, turned like the object.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bounds {
+    pub center: [f32; 2],
+    /// In radians.
+    pub angle: f32,
+    pub half: [f32; 2],
+}
+
+/// What dragging a corner changes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sized {
+    Shape,
+    Collider,
+    Text,
+    Camera,
+    /// It has nothing to show, only a place.
+    Nothing,
+}
+
+impl Stage {
+    pub fn new(scene: &Scene) -> Stage {
+        Stage::without(scene, HashSet::new())
+    }
+
+    pub fn without(scene: &Scene, hidden: HashSet<u32>) -> Stage {
+        // What the game's own components hold does not matter here.
+        let (world, _) = World::load(0, scene);
+        let ids = world.objects.iter().filter_map(|(id, object)| Some((object.scene_id?, id)));
+        let ids = ids.collect();
+        let mut scenery = lindworm_link::picture(&world.picture());
+        if !hidden.is_empty() {
+            let id = |entity| world.objects.get(EntityId::from_bits(entity))?.scene_id;
+            scenery.items.retain(|item| id(item.object).is_none_or(|id| !hidden.contains(&id)));
+        }
+        Stage { world, ids, scenery, hidden }
+    }
+
+    pub fn is_hidden(&self, id: u32) -> bool {
+        self.hidden.contains(&id)
+    }
+
+    pub fn entity(&self, id: u32) -> Option<EntityId> {
+        self.ids.get(&id).copied()
+    }
+
+    /// The object of the scene that something in the scenery belongs to.
+    pub fn object(&self, entity: u64) -> Option<u32> {
+        self.world.objects.get(EntityId::from_bits(entity))?.scene_id
+    }
+
+    /// Where the object is in the world.
+    pub fn place(&self, id: u32) -> Place {
+        let entity = self.entity(id);
+        entity.map(|entity| self.world.objects.place(&self.world.place, entity)).unwrap_or_default()
+    }
+
+    /// Where things inside of `parent` are measured from.
+    fn outer(&self, parent: Option<u32>) -> Place {
+        parent.map(|parent| self.place(parent)).unwrap_or_default()
+    }
+
+    pub fn sized(&self, id: u32) -> Sized {
+        let Some(entity) = self.entity(id) else { return Sized::Nothing };
+        let world = &self.world;
+        if world.shape.has(entity) {
+            Sized::Shape
+        } else if world.text.has(entity) {
+            Sized::Text
+        } else if world.collider.has(entity) {
+            Sized::Collider
+        } else if world.camera.has(entity) {
+            Sized::Camera
+        } else {
+            Sized::Nothing
+        }
+    }
+
+    pub fn bounds(&self, id: u32) -> Bounds {
+        let place = self.place(id);
+        let size = self.entity(id).and_then(|entity| self.size(id, entity)).unwrap_or([0.0; 2]);
+        let scale = point(place.scale);
+        Bounds {
+            center: point(place.position),
+            angle: radians(place.angle),
+            half: [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0),
+        }
+    }
+
+    /// Width and height, without the scale of the object.
+    fn size(&self, id: u32, entity: EntityId) -> Option<[f32; 2]> {
+        let world = &self.world;
+        match self.sized(id) {
+            Sized::Shape => Some(point(world.shape.get(entity)?.size)),
+            Sized::Collider => Some(point(world.collider.get(entity)?.size)),
+            Sized::Text => {
+                let text = world.text.get(entity)?;
+                let height = number(text.size);
+                Some([lindworm_draw::Canvas::text_width(height, &text.text), height])
+            }
+            // A common shape of screens.
+            Sized::Camera => {
+                let height = number(world.camera.get(entity)?.height);
+                Some([height * 16.0 / 9.0, height])
+            }
+            Sized::Nothing => None,
+        }
+    }
+
+    /// Every collider as a box in the world, and whether it is round.
+    pub fn colliders(&self) -> impl Iterator<Item = (Bounds, bool)> {
+        let is_shown = |(entity, _): &(EntityId, &_)| {
+            let object = self.world.objects.get(*entity);
+            object.and_then(|object| object.scene_id).is_none_or(|id| !self.is_hidden(id))
+        };
+        self.world.collider.iter().filter(is_shown).map(|(entity, collider)| {
+            let place = self.world.objects.place(&self.world.place, entity);
+            let (size, scale) = (point(collider.size), point(place.scale));
+            let mut half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
+            let is_round = collider.form == Form::Round;
+            if is_round {
+                half = [half[0].max(half[1]); 2];
+            }
+            let bounds =
+                Bounds { center: point(place.position), angle: radians(place.angle), half };
+            (bounds, is_round)
+        })
+    }
+
+    /// The point where a hinge holds the object, and the middle of the other
+    /// object that it hangs on.
+    pub fn hinge(&self, id: u32) -> Option<([f32; 2], Option<[f32; 2]>)> {
+        let hinge = self.world.hinge.get(self.entity(id)?)?;
+        let other = hinge.to.map(|to| self.world.objects.place(&self.world.place, to));
+        Some((point(self.place(id).point(hinge.at)), other.map(|place| point(place.position))))
+    }
+
+    /// Holds an object at another point in the world.
+    pub fn hinge_at(&self, id: u32, at: [f32; 2]) -> Change {
+        let place = self.place(id);
+        set(id, "hinge", "at", vector(point(place.inner_distance(to_vec(at) - place.position))))
+    }
+
+    /// Puts an object at a place in the world.
+    pub fn move_to(&self, document: &Document, id: u32, position: [f32; 2]) -> Change {
+        let outer = self.outer(document.parent(id));
+        let distance = to_vec(position) - outer.position;
+        set(id, "place", "position", vector(point(outer.inner_distance(distance))))
+    }
+
+    /// Turns an object to an angle in the world, in radians.
+    pub fn turn_to(&self, document: &Document, id: u32, angle: f32) -> Change {
+        let outer = radians(self.outer(document.parent(id)).angle);
+        let degrees = (angle - outer).to_degrees().rem_euclid(360.0);
+        set(id, "place", "angle", decimal(degrees, 1))
+    }
+
+    /// Gives an object a new size, and puts its middle at a place.
+    pub fn resize_to(&self, document: &Document, id: u32, bounds: Bounds) -> Vec<Change> {
+        let scale = point(self.place(id).scale);
+        let size = [0, 1].map(|axis| {
+            let scale = if scale[axis] == 0.0 { 1.0 } else { scale[axis].abs() };
+            bounds.half[axis] * 2.0 / scale
+        });
+        let mut changes = vec![self.move_to(document, id, bounds.center)];
+        match self.sized(id) {
+            Sized::Shape => {
+                changes.push(set(id, "shape", "size", vector(size)));
+                // A collider that has the size of the shape keeps it.
+                let entity = self.entity(id);
+                let shape = entity.and_then(|entity| self.world.shape.get(entity));
+                let collider = entity.and_then(|entity| self.world.collider.get(entity));
+                if let (Some(shape), Some(collider)) = (shape, collider)
+                    && shape.size == collider.size
+                {
+                    changes.push(set(id, "collider", "size", vector(size)));
+                }
+            }
+            Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
+            Sized::Text => changes.push(set(id, "text", "size", decimal(size[1], 2))),
+            Sized::Camera => changes.push(set(id, "camera", "height", decimal(size[1], 2))),
+            Sized::Nothing => {}
+        }
+        changes
+    }
+
+    /// Puts objects inside of `parent` without moving them in the world. `before`
+    /// is the object that they come before, or nothing for the end.
+    pub fn put_into(
+        &self,
+        document: &Document,
+        ids: &[u32],
+        parent: Option<u32>,
+        before: Option<u32>,
+    ) -> Vec<Change> {
+        let order = |id: u32| document.scene().objects.iter().position(|object| object.id == id);
+        let end = document.scene().objects.len();
+        let outer = self.outer(parent);
+        let mut changes = Vec::new();
+        for id in ids {
+            // Every move shifts the ones that follow. Objects from before the
+            // target leave a gap, so that the target moves up by one.
+            let target = before.and_then(order).unwrap_or(end);
+            let own = order(*id).unwrap_or(end);
+            let earlier = ids.iter().take_while(|other| *other != id);
+            let from_after =
+                earlier.filter(|id| order(**id).is_some_and(|at| at >= target)).count();
+            let place = if own < target { target - 1 } else { target + from_after };
+            if document.parent(*id) != parent {
+                let global = self.place(*id);
+                let inner = outer.inner_distance(global.position - outer.position);
+                let angle = radians(global.angle - outer.angle).to_degrees();
+                changes.push(set(*id, "place", "position", vector(point(inner))));
+                changes.push(set(*id, "place", "angle", decimal(angle, 1)));
+                let scale = divide(point(global.scale), point(outer.scale));
+                changes.push(set(*id, "place", "scale", vector(scale)));
+            }
+            changes.push(Change::Move { object: *id, parent, place });
+        }
+        changes
+    }
+}
+
+impl Bounds {
+    /// A point from the world, seen from the middle of the box.
+    pub fn inner(&self, at: [f32; 2]) -> [f32; 2] {
+        turn([at[0] - self.center[0], at[1] - self.center[1]], -self.angle)
+    }
+
+    /// The reverse of [`Bounds::inner`].
+    pub fn outer(&self, inner: [f32; 2]) -> [f32; 2] {
+        let turned = turn(inner, self.angle);
+        [turned[0] + self.center[0], turned[1] + self.center[1]]
+    }
+
+    pub fn contains(&self, at: [f32; 2], margin: f32) -> bool {
+        let inner = self.inner(at);
+        (0..2).all(|axis| inner[axis].abs() <= self.half[axis] + margin)
+    }
+
+    pub fn corners(&self) -> [[f32; 2]; 4] {
+        [[-1.0, 1.0], [1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]]
+            .map(|side: [f32; 2]| self.outer([side[0] * self.half[0], side[1] * self.half[1]]))
+    }
+
+    /// Moves the side or corner in the direction `side` to a point in the world.
+    /// The other side stays, or moves the other way with `both_sides`.
+    pub fn drag(&self, side: [f32; 2], to: [f32; 2], ratio: bool, both_sides: bool) -> Bounds {
+        let inner = self.inner(to);
+        let mut half = self.half;
+        for axis in 0..2 {
+            if side[axis] != 0.0 {
+                let reach = inner[axis] * side[axis];
+                let half_size = if both_sides { reach } else { (reach + self.half[axis]) / 2.0 };
+                half[axis] = half_size.max(SMALLEST / 2.0);
+            }
+        }
+        if ratio && self.half.iter().all(|half| *half > 0.0) {
+            let growth = [0, 1].map(|axis| half[axis] / self.half[axis]);
+            let growth = match (side[0] != 0.0, side[1] != 0.0) {
+                (true, false) => growth[0],
+                (false, true) => growth[1],
+                _ => growth[0].max(growth[1]),
+            };
+            half = self.half.map(|half| half * growth);
+        }
+        let shift = [0, 1]
+            .map(|axis| if both_sides { 0.0 } else { side[axis] * (half[axis] - self.half[axis]) });
+        Bounds { center: self.outer(shift), half, ..*self }
+    }
+}
+
+pub fn set(object: u32, component: &str, field: &str, value: String) -> Change {
+    let (component, field) = (component.to_owned(), field.to_owned());
+    Change::SetField { object, component, field, value: Some(value) }
+}
+
+/// The closest point on a grid.
+pub fn snap(value: f32, step: f32) -> f32 {
+    (value / step).round() * step
+}
+
+/// A number the way it is stored, with at most this many digits after the point.
+pub fn decimal(value: f32, digits: usize) -> String {
+    let text = format!("{:.digits$}", value.clamp(-32_000.0, 32_000.0));
+    let short = if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        text.as_str()
+    };
+    if short == "-0" { "0".to_owned() } else { short.to_owned() }
+}
+
+pub fn vector([x, y]: [f32; 2]) -> String {
+    format!("{} {}", decimal(x, 3), decimal(y, 3))
+}
+
+fn turn([x, y]: [f32; 2], angle: f32) -> [f32; 2] {
+    let (sin, cos) = angle.sin_cos();
+    [x * cos - y * sin, x * sin + y * cos]
+}
+
+fn divide(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+    [0, 1].map(|axis| if b[axis] == 0.0 { a[axis] } else { a[axis] / b[axis] })
+}
+
+fn number(value: Fx) -> f32 {
+    lindworm_draw::to_f32(value)
+}
+
+fn point(value: Vec2) -> [f32; 2] {
+    lindworm_draw::to_point(value)
+}
+
+fn to_vec(point: [f32; 2]) -> Vec2 {
+    lindworm_draw::from_point(point)
+}
+
+fn radians(angle: Angle) -> f32 {
+    lindworm_draw::to_radians(angle)
+}
+
+/// Reads a value the way the game will, and returns it in its shortest form.
+pub fn check<T: FieldValue>(text: &str) -> Option<String> {
+    let objects = Objects::new();
+    T::from_text(text.trim(), &objects).map(|value| value.to_text(&objects))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCENE: &str = "lindworm-scene 1
+
+object 00000001 Cart
+  place
+    position 10 0
+    angle 90
+    scale 2 2
+  shape
+    size 4 2
+
+object 00000002 Lamp
+  in 00000001
+  place
+    position 1 0
+  shape
+  collider
+
+object 00000003 Moon
+  place
+    position -5 3
+";
+
+    fn document() -> Document {
+        Document::new(Scene::parse(SCENE).unwrap())
+    }
+
+    fn close(a: [f32; 2], b: [f32; 2]) -> bool {
+        (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01
+    }
+
+    #[test]
+    fn objects_go_where_the_mouse_is_wherever_they_belong() {
+        let mut document = document();
+        let stage = Stage::new(document.scene());
+        assert!(close(stage.bounds(2).center, [10.0, 2.0]));
+        document.apply("Move", [stage.move_to(&document, 2, [7.0, 4.0])]);
+        let stage = Stage::new(document.scene());
+        assert!(close(stage.bounds(2).center, [7.0, 4.0]), "{:?}", stage.bounds(2));
+        document.apply("Turn", [stage.turn_to(&document, 2, 0.0)]);
+        assert_eq!(Stage::new(document.scene()).bounds(2).angle, 0.0);
+    }
+
+    #[test]
+    fn changing_the_parent_keeps_the_place() {
+        let mut document = document();
+        let stage = Stage::new(document.scene());
+        let before = stage.bounds(2);
+        document.apply("Move", stage.put_into(&document, &[2], None, Some(1)));
+        let order: Vec<u32> = document.scene().objects.iter().map(|object| object.id).collect();
+        assert_eq!((order, document.parent(2)), (vec![2, 1, 3], None));
+        let after = Stage::new(document.scene()).bounds(2);
+        assert!(close(before.center, after.center) && close(before.half, after.half), "{after:?}");
+        assert!((before.angle - after.angle).abs() < 0.01);
+    }
+
+    #[test]
+    fn several_objects_keep_their_order_when_they_move() {
+        let objects = (1..=5).map(|id| format!("object {id:08x} {id}\n")).collect::<String>();
+        let scene = Scene::parse(&format!("lindworm-scene 1\n{objects}")).unwrap();
+        for (moved, before, expected) in [
+            (vec![1, 2], Some(5), [3, 4, 1, 2, 5]),
+            (vec![4, 5], Some(2), [1, 4, 5, 2, 3]),
+            (vec![1, 5], Some(3), [2, 1, 5, 3, 4]),
+            (vec![2, 3], None, [1, 4, 5, 2, 3]),
+        ] {
+            let mut document = Document::new(scene.clone());
+            let stage = Stage::new(document.scene());
+            document.apply("Move", stage.put_into(&document, &moved, None, before));
+            let order: Vec<u32> = document.scene().objects.iter().map(|object| object.id).collect();
+            assert_eq!(order, expected, "{moved:?} before {before:?}");
+        }
+    }
+
+    #[test]
+    fn dragging_a_corner_keeps_the_opposite_one() {
+        let bounds = Bounds { center: [0.0, 0.0], angle: 0.0, half: [1.0, 1.0] };
+        let wider = bounds.drag([1.0, 0.0], [3.0, 9.0], false, false);
+        assert_eq!((wider.center, wider.half), ([1.0, 0.0], [2.0, 1.0]));
+        let both = bounds.drag([1.0, 1.0], [3.0, 2.0], false, true);
+        assert_eq!((both.center, both.half), ([0.0, 0.0], [3.0, 2.0]));
+        let ratio = bounds.drag([1.0, 1.0], [3.0, 1.0], true, false);
+        assert_eq!((ratio.center, ratio.half), ([1.0, 1.0], [2.0, 2.0]));
+        let turned = Bounds { angle: std::f32::consts::FRAC_PI_2, ..bounds };
+        let corner = turned.outer([-1.0, -1.0]);
+        let larger = turned.drag([1.0, 1.0], [-4.0, 5.0], false, false);
+        assert!(close(larger.outer([-larger.half[0], -larger.half[1]]), corner), "{larger:?}");
+        let tiny = bounds.drag([1.0, 0.0], [-9.0, 0.0], false, false);
+        assert!(tiny.half[0] > 0.0, "it cannot be turned inside out");
+    }
+
+    #[test]
+    fn a_collider_keeps_the_size_of_its_shape() {
+        let mut document = document();
+        let stage = Stage::new(document.scene());
+        let bounds = Bounds { half: [2.0, 3.0], ..stage.bounds(2) };
+        document.apply("Resize", stage.resize_to(&document, 2, bounds));
+        let lamp = document.scene().get(2).unwrap();
+        assert_eq!(lamp.part("shape").unwrap().field("size"), Some("2 3"));
+        assert_eq!(lamp.part("collider").unwrap().field("size"), Some("2 3"));
+    }
+
+    #[test]
+    fn numbers_are_written_short() {
+        assert_eq!(decimal(1.500_01, 3), "1.5");
+        assert_eq!(decimal(-0.0001, 3), "0");
+        assert_eq!(decimal(100.0, 3), "100");
+        assert_eq!(check::<Fx>(" 04.50 "), Some("4.5".to_owned()));
+        assert_eq!(check::<Fx>("four"), None);
+    }
+}

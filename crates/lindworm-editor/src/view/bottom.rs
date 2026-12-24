@@ -1,0 +1,282 @@
+use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
+
+use super::toast::is_toast;
+use super::{HEADER, find, focus_on_click, timeline};
+use crate::findings::{Finding, Goal, Repair};
+use crate::run::Phase;
+use crate::stage::decimal;
+use crate::workspace::{Focus, Screen, Tool, Workspace};
+
+const OUTPUT_LINE: f32 = 18.0;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum BottomTab {
+    Problems,
+    Output,
+    Timeline,
+    /// What was found in all code.
+    Find,
+}
+
+pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
+    ui.fill(area, ui.theme.panel);
+    let findings = workspace.findings();
+    let count = findings.len();
+    let tabs = [
+        Tab { icon: Some(Icon::Warning), count, ..Tab::new("Problems") },
+        Tab { icon: Some(Icon::Terminal), ..Tab::new("Output") },
+        Tab { icon: Some(Icon::Clock), ..Tab::new("Timeline") },
+        Tab { icon: Some(Icon::Search), ..Tab::new("Find") },
+    ];
+    let all = [BottomTab::Problems, BottomTab::Output, BottomTab::Timeline, BottomTab::Find];
+    let current = all.iter().position(|tab| *tab == workspace.view.bottom_tab).unwrap_or(0);
+    let (rest, clicked) = ui.tabs(area.cut_top(HEADER), &tabs, current);
+    if let Some(clicked) = clicked {
+        workspace.view.bottom_tab = all[clicked];
+    }
+    if area.height < 10.0 {
+        return;
+    }
+    focus_on_click(workspace, ui, area, Focus::Panels);
+    match workspace.view.bottom_tab {
+        BottomTab::Problems => show_problems(workspace, ui, area, &findings),
+        BottomTab::Output => show_output(workspace, ui, rest, area),
+        BottomTab::Timeline => timeline::show(workspace, ui, rest, area),
+        BottomTab::Find => find::show_everywhere(workspace, ui, rest, area),
+    }
+}
+
+fn show_empty(ui: &mut Ui, area: Rect, text: &str) {
+    ui.text(Rect { height: 34.0, ..area }.inset(16.0, 0.0), text, Style::Body, ui.theme.faint);
+}
+
+fn show_problems(workspace: &mut Workspace, ui: &mut Ui, area: Rect, findings: &[Finding]) {
+    if findings.is_empty() {
+        return show_empty(ui, area, "No problems.");
+    }
+    let mut repair = None;
+    ui.scroll(Id::new("problems"), area, |ui, content| {
+        let mut rest = Rect { height: f32::MAX, ..content };
+        rest.cut_top(5.0);
+        for finding in findings {
+            repair = show_finding(workspace, ui, &mut rest, finding).or(repair.take());
+            rest.cut_top(3.0);
+        }
+        rest.top - content.top + 6.0
+    });
+    if let Some(repair) = repair {
+        workspace.repair(&repair);
+    }
+}
+
+/// Returns the repair if its button was clicked.
+fn show_finding(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    rest: &mut Rect,
+    finding: &Finding,
+) -> Option<Repair> {
+    let row = rest.cut_top(ROW).inset(6.0, 0.0);
+    let is_link = finding.goal != Goal::Nowhere;
+    if ui.hovers(row) && is_link {
+        ui.round(row, ui.theme.raised);
+    }
+    let mut inside = row.inset(8.0, 0.0);
+    let (icon, color) = if finding.is_error {
+        (Icon::Error, ui.theme.bad)
+    } else {
+        (Icon::Warning, ui.theme.warning)
+    };
+    ui.icon(inside.cut_left(16.0), icon, 15.0, color);
+    inside.cut_left(8.0);
+
+    let mut buttons = Rect::default();
+    let mut repair = None;
+    if let Some((text, action)) = &finding.repair {
+        let width = ui.text_width(text, Style::Body) + 18.0;
+        buttons = inside.cut_right(width);
+        if ui.button(buttons.middle(width, 22.0), Button::Raised, None, text) {
+            repair = Some(action.clone());
+        }
+    }
+    let is_open = workspace.view.full_problem.as_ref() == Some(&finding.full);
+    if !finding.full.is_empty() {
+        let text = if is_open { "Less" } else { "Details" };
+        let width = ui.text_width("Details", Style::Body) + 14.0;
+        buttons = inside.cut_right(width);
+        let look = if is_open { Button::On } else { Button::Plain };
+        ui.tip(buttons, "What the compiler wrote");
+        if ui.button(buttons.middle(width, 22.0), look, None, text) {
+            workspace.view.full_problem = (!is_open).then(|| finding.full.clone());
+        }
+    }
+    let place = match &finding.goal {
+        Goal::Code(file, line, _) => format!("{file}:{line}"),
+        _ => String::new(),
+    };
+    if !place.is_empty() {
+        inside.cut_right(8.0);
+        let area = inside.cut_right(ui.text_width(&place, Style::SmallCode));
+        ui.text(area, &place, Style::SmallCode, ui.theme.faint);
+    }
+    inside.cut_right(12.0);
+    ui.text(inside, &finding.text, Style::Body, ui.theme.text);
+    if ui.clicks(row) && !buttons.contains(ui.input.mouse) && repair.is_none() {
+        match &finding.goal {
+            Goal::Nowhere => {}
+            Goal::Code(file, line, column) => workspace.show_code(file, Some((*line, *column))),
+            Goal::Objects(objects) => {
+                workspace.selection.clone_from(objects);
+                workspace.watch_selection();
+                workspace.screen = Screen::Scene;
+            }
+        }
+    }
+
+    let text_area = |row: Rect| Rect { left: row.left + 38.0, width: row.width - 48.0, ..row };
+    if is_open && !finding.full.is_empty() {
+        let mut lines = finding.full.trim_end().lines();
+        // The first line is above already.
+        lines.next();
+        let count = lines.clone().count() as f32;
+        let back = text_area(Rect { height: count * 16.0 + 12.0, ..*rest });
+        ui.round(back, ui.theme.field);
+        let copy = Rect::new(back.right() - 30.0, back.top + 4.0, 26.0, 24.0);
+        rest.cut_top(6.0);
+        for line in lines {
+            let mut row = text_area(rest.cut_top(16.0));
+            row.cut_left(8.0);
+            ui.text(row, line, Style::SmallCode, ui.theme.muted);
+        }
+        rest.cut_top(8.0);
+        if ui.icon_button(copy, Icon::Copy, "Copy all of it", false) {
+            ui.copy(&finding.full);
+            workspace.say("Copied");
+        }
+        return repair;
+    }
+    for detail in &finding.details {
+        for line in ui.wrap(detail, Style::Small, rest.width - 60.0) {
+            ui.text(text_area(rest.cut_top(17.0)), &line, Style::Small, ui.theme.muted);
+        }
+    }
+    repair
+}
+
+fn show_output(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
+    let mut row = header.inset(6.0, 0.0);
+    let clear = row.cut_right(28.0).middle(26.0, 26.0);
+    let copy = row.cut_right(28.0).middle(26.0, 26.0);
+    row.cut_right(6.0);
+    let width = row.width.min(240.0);
+    let field = row.cut_right(width).middle(width, 26.0);
+    let mut filter = std::mem::take(&mut workspace.view.output_filter);
+    ui.live_field(Id::new("filter output"), field, &mut filter, "Only lines with");
+    let wanted = filter.trim().to_lowercase();
+    let fits = |line: &&String| wanted.is_empty() || line.to_lowercase().contains(&wanted);
+    let lines: Vec<&String> = workspace.run.output().iter().filter(fits).collect();
+    let copied = ui.icon_button(copy, Icon::Copy, "Copy these lines", false);
+    let cleared = ui.icon_button(clear, Icon::Broom, "Clear", false);
+    if copied {
+        let text: Vec<&str> = lines.iter().map(|line| line.trim_end()).collect();
+        ui.copy(&text.join("\n"));
+    }
+
+    let id = Id::new("output");
+    let count = lines.len();
+    if count == 0 {
+        let text = if workspace.run.output().is_empty() {
+            "What the game prints with `println!` is listed here."
+        } else {
+            "No line fits."
+        };
+        show_empty(ui, area, text);
+    }
+    let was_at_end = ui.scrolled(id) + area.height + OUTPUT_LINE * 2.0 >= ui.scrolled_height(id);
+    let is_new = std::mem::replace(&mut workspace.view.output_lines, count) != count;
+    if is_new && was_at_end {
+        ui.scroll_to(id, area.height, count as f32 * OUTPUT_LINE + 12.0, 0.0);
+    }
+    ui.scroll(id, area, |ui, content| {
+        let first = ((area.top - content.top) / OUTPUT_LINE).max(0.0) as usize;
+        let many = (area.height / OUTPUT_LINE) as usize + 2;
+        for (number, line) in lines.iter().enumerate().skip(first).take(many) {
+            let top = content.top + 6.0 + number as f32 * OUTPUT_LINE;
+            let row = Rect::new(area.left, top, area.width, OUTPUT_LINE).inset(14.0, 0.0);
+            ui.text(row, line.trim_end(), Style::SmallCode, ui.theme.text);
+        }
+        count as f32 * OUTPUT_LINE + 12.0
+    });
+    workspace.view.output_filter = filter;
+    if copied {
+        workspace.say("Copied");
+    }
+    if cleared {
+        workspace.run.clear_output();
+    }
+}
+
+pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
+    ui.fill(bar, ui.theme.bar);
+    // The color of time, over the whole width.
+    let phase = workspace.run.phase();
+    let glow = ui.fade(Id::new("status glow"), phase != Phase::Stopped);
+    ui.fill(Rect { height: 1.0, ..bar }, ui.accent.opacity(0.75 * glow));
+    let mut bar = bar.inset(12.0, 0.0);
+
+    let (tick, end) = workspace.run.ticks();
+    let mut state = match phase {
+        Phase::Stopped => "Editing".to_owned(),
+        Phase::Running => format!("Running, tick {tick}"),
+        Phase::Frozen if workspace.run.is_watching() => format!("Watching tick {tick} of {end}"),
+        Phase::Frozen => format!("Frozen at tick {tick} of {end}"),
+    };
+    if phase != Phase::Stopped && workspace.run.is_slow() {
+        state += ", slow motion";
+    }
+    let width = ui.text_width(&state, Style::Small);
+    let area = bar.cut_right(width);
+    ui.text(area, &state, Style::Small, ui.accent);
+    bar.cut_right(8.0);
+    ui.push(ui.shape(bar.cut_right(7.0).middle(7.0, 7.0), ui.accent).rounded(3.5));
+    bar.cut_right(18.0);
+    if let Some([x, y]) = workspace.view.scene.mouse.filter(|_| workspace.screen == Screen::Scene) {
+        let place = format!("{}, {}", decimal(x, 2), decimal(y, 2));
+        ui.text_at(bar.cut_right(110.0), &place, Style::Small, ui.theme.muted, 1.0);
+        bar.cut_right(18.0);
+    }
+
+    if let Some(notice) = workspace.notice.as_ref().filter(|notice| !is_toast(notice)) {
+        ui.icon(bar.cut_left(14.0), Icon::Check, 13.0, ui.theme.good);
+        bar.cut_left(7.0);
+        ui.text(bar, &notice.text, Style::Small, ui.theme.text);
+    } else {
+        ui.text(bar, hint(workspace), Style::Small, ui.theme.faint);
+    }
+}
+
+/// What the mouse and the keys do right now.
+fn hint(workspace: &Workspace) -> &'static str {
+    match (workspace.screen, workspace.focus) {
+        (_, Focus::Game) => "The game gets your keys. F6 freezes it, F5 stops it.",
+        (Screen::Scene | Screen::Code, Focus::Tree) if !workspace.selection.is_empty() => {
+            "Shift selects up to a row, Ctrl one more. Drag to put objects into others."
+        }
+        (_, Focus::Files) => "Enter opens it, F2 renames it. Drag files into folders.",
+        (_, Focus::Component) => {
+            "Ctrl C copies it with its values, Delete removes it. Drag it to change the order."
+        }
+        (Screen::Code, _) => "Ctrl S saves and builds. A running game goes on with the new code.",
+        (Screen::Play, _) => "Click an object to follow its values. Space shows the run again.",
+        (Screen::Scene, _) => match workspace.tool {
+            Tool::Select if workspace.selection.is_empty() => {
+                "B draws a box, O a circle, T writes text. Ctrl P finds everything."
+            }
+            Tool::Select => {
+                "Shift keeps a move straight. Alt moves a copy. Ctrl turns snapping off."
+            }
+            Tool::Text => "Click where the text goes.",
+            Tool::Box | Tool::Round => "Drag to draw. Shift keeps the sides equal.",
+        },
+    }
+}
