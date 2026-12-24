@@ -226,6 +226,25 @@ fn a_ball_lands_on_the_floor_and_bounces() {
 }
 
 #[test]
+fn a_bounce_above_one_throws_nothing_higher_than_it_fell_from() {
+    let mut world = World::empty(0);
+    let floor = world.objects.add("Floor");
+    world.place.set(floor, Place::at(vec2!(0, -1)));
+    world.collider.set(floor, Collider { size: vec2!(20, 2), ..Collider::default() });
+    let ball = world.objects.add("Ball");
+    world.place.set(ball, Place::at(vec2!(0, 3)));
+    world.collider.set(ball, Collider { form: lindworm::Form::Round, ..Collider::default() });
+    world.body.set(ball, Body { gravity: fx!(20), bounce: fx!(7), ..Body::default() });
+    let mut highest = fx!(0);
+    for _ in 0..600 {
+        run(&mut world, 1, Pad::default());
+        highest = highest.max(world.place[ball].position.y);
+    }
+    // A little more than the start at 3, because the pushes are a little soft.
+    assert!(highest < fx!(4), "{highest}");
+}
+
+#[test]
 fn a_scene_keeps_what_the_game_does_not_know() {
     let text = NIGHT.replace("  moth\n", "  wasp\n    sting 4\n  moth\n    wings 2\n");
     let scene = Scene::parse(&text).unwrap();

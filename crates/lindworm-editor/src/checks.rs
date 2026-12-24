@@ -4,17 +4,36 @@
 use std::collections::BTreeMap;
 
 use lindworm_document::{Change, Damaged};
-use lindworm_link::{ComponentInfo, FieldKind};
+use lindworm_link::{ComponentInfo, FieldInfo, FieldKind};
 use lindworm_world::{FontFile, Frames, MAIN, Piece, Scene, SceneObject, Sheet, TileKind, pieces};
 
 use crate::assets::Asset;
 use crate::code::mentions::{CodeMentions, Named};
 use crate::findings::{Finding, Goal, Repair, in_scene, names_of, warning};
 use crate::fonts::FontFiles;
-use crate::names::title;
+use crate::names::{is_of_engine, title};
 use crate::pictures::PictureFiles;
 use crate::project::{ACTIONS, ANIMATIONS, SCENES};
 use crate::sounds::SoundFiles;
+use crate::stage::decimal;
+
+/// Fields of the engine whose range is no limit, but only where their slider ends: a
+/// longer lifetime and a wider text are fine.
+const ONLY_SLIDERS: [(&str, &str); 2] = [("lifetime", "seconds"), ("text", "width")];
+
+/// The range that a value leaves, such as `from 0 to 1`, if it may not. That is
+/// only so for the engine: in the code of a game, a range is where a slider ends.
+pub fn broken_range(component: &str, field: &FieldInfo, value: &str) -> Option<String> {
+    let [low, high] = field.range?;
+    let is_limit =
+        is_of_engine(component) && !ONLY_SLIDERS.contains(&(component, field.name.as_str()));
+    let value: f32 = value.trim().parse().ok()?;
+    // The ends are stored in steps of 1/65536, so 0.1 can be a little below 0.1.
+    let step = 1.0 / 65_536.0;
+    let is_outside = value < low - step || value > high + step;
+    let range = || format!("from {} to {}", decimal(low, 3), decimal(high, 3));
+    (is_limit && is_outside).then(range)
+}
 
 /// Everything that knows something about what has a name.
 pub struct Checked<'a> {
@@ -242,6 +261,7 @@ impl Checked<'_> {
         findings.extend(self.missing_files(Asset::Sound));
         findings.extend(self.missing_files(Asset::Font));
         findings.extend(self.unknown_animations());
+        findings.extend(self.values_out_of_range());
         findings.extend(self.wrong_names_in_code());
         findings.extend(self.sheets_that_do_not_fit());
         findings
@@ -486,6 +506,44 @@ impl Checked<'_> {
                     repair: Some(("Show all frames", repair)),
                     ..warning(text, what_there_is(name, &known))
                 });
+            }
+        }
+        findings
+    }
+
+    fn values_out_of_range(&self) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        for (scene_name, scene) in scenes_of(self.scene) {
+            for object in &scene.objects {
+                for part in &object.parts {
+                    let component = part.component.as_str();
+                    let Some(info) = self.components.iter().find(|info| info.name == component)
+                    else {
+                        continue;
+                    };
+                    for (field, value) in &part.fields {
+                        let found = info.fields.iter().find(|known| known.name == *field);
+                        let range = found.and_then(|found| broken_range(component, found, value));
+                        let Some(range) = range else { continue };
+                        let text = format!(
+                            "{}: {component}.{field} is {value}, and goes {range}{}",
+                            object.name,
+                            in_scene(self.scene, scene_name)
+                        );
+                        let repair = Repair::ForgetValue {
+                            scene: scene_name.to_owned(),
+                            object: object.id,
+                            component: component.to_owned(),
+                            field: field.clone(),
+                        };
+                        let details = "The engine is not made for values outside of this range.";
+                        findings.push(Finding {
+                            goal: Goal::Objects(scene_name.to_owned(), vec![object.id]),
+                            repair: Some(("Use the default", repair)),
+                            ..warning(text, details.to_owned())
+                        });
+                    }
+                }
             }
         }
         findings
@@ -779,6 +837,26 @@ mod tests {
         let goals: Vec<Goal> =
             checked.wrong_parents().into_iter().map(|finding| finding.goal).collect();
         assert_eq!(goals, [Goal::Objects("main".to_owned(), vec![3, 4, 5])]);
+    }
+
+    #[test]
+    fn values_outside_of_their_range_are_found() {
+        let scene = Scene::parse(
+            "lindworm-scene 1\n\nobject 1 Ball\n  body\n    bounce 7\n    weight 0.1\n",
+        );
+        let known = lindworm_link::describe::<crate::stage::World>();
+        let checked = Checked {
+            pictures: &PictureFiles::default(),
+            sounds: &SoundFiles::default(),
+            fonts: &FontFiles::default(),
+            scene: &scene.unwrap(),
+            sheets: &[],
+            components: &known,
+            code: &CodeMentions::default(),
+            damaged: &Damaged::default(),
+        };
+        let found: Vec<String> = checked.findings().into_iter().map(|found| found.text).collect();
+        assert_eq!(found, ["Ball: body.bounce is 7, and goes from 0 to 1"]);
     }
 
     #[test]

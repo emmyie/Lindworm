@@ -571,7 +571,7 @@ fn mover(body: &Body, position: Fine2, turn: u32) -> Mover {
         turn_lightness: Fine::ZERO,
         gravity: body.gravity.into(),
         drag: body.drag.into(),
-        bounce: body.bounce.into(),
+        bounce: body.bounce.clamp(Fx::ZERO, Fx::ONE).into(),
         along: Fine2::from_turn(turn),
     }
 }

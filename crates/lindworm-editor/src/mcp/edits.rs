@@ -19,7 +19,7 @@ use super::overview::{
 use super::tiles::{self, KindEdit, Painting};
 use super::tools::read;
 use crate::assets::Asset;
-use crate::checks::{cut_kinds, missing_solid_tile};
+use crate::checks::{broken_range, cut_kinds, missing_solid_tile};
 use crate::filing::{checked_name, renaming_scenes};
 use crate::findings::forget;
 use crate::outline::MOST_TRACED;
@@ -679,6 +679,11 @@ fn set(
             };
             let value = to_text(&value, &found.kind, document.scene())
                 .map_err(|problem| format!("{component}.{field}: {problem}"))?;
+            if let Some(text) = &value
+                && let Some(range) = broken_range(&component, found, text)
+            {
+                return Err(format!("{component}.{field}: {text} is not {range}"));
+            }
             // What a copy leaves out comes from its scene, not from the default.
             let is_copy = document.scene().get(object).is_some_and(|object| object.from.is_some());
             let value = value.filter(|value| is_copy || *value != found.default);
@@ -816,6 +821,41 @@ mod tests {
         assert!(problem.contains("these kinds have tiles that do not exist: wall."), "{problem}");
         let gone = json!({ "wall": { "tiles": { "3": null } } });
         edit(json!({ "columns": 2, "solid": { "none": "2-3" }, "kinds": gone })).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The range in the code of a game is where its slider ends.
+    #[test]
+    fn values_of_the_engine_stay_in_their_range() {
+        let root = env::temp_dir().join(format!("lindworm-ranges-{}", process::id()));
+        let folder = Folder::create(&root, "Ranges").unwrap();
+        let mut known = lindworm_link::describe::<crate::stage::World>();
+        let speed = FieldInfo {
+            name: "speed".to_owned(),
+            doc: String::new(),
+            kind: FieldKind::Number,
+            range: Some([0.0, 10.0]),
+            default: "1".to_owned(),
+        };
+        let own =
+            ComponentInfo { name: "walker".to_owned(), doc: String::new(), fields: vec![speed] };
+        known.push(own);
+        let mut document = Document::new(Scene::default());
+        let mut add = |components: Value| {
+            let change = json!({ "op": "add", "name": "Box", "components": components });
+            apply(&folder, &mut document, &known, serde_json::from_value(change).unwrap())
+        };
+        for (field, value, range) in [
+            ("weight", json!(-5), "from 0.1 to 20"),
+            ("bounce", json!(7), "from 0 to 1"),
+            ("gravity", json!(-20), "from 0 to 60"),
+        ] {
+            let problem = add(json!({ "body": { field: value } })).unwrap_err();
+            assert_eq!(problem, format!("body.{field}: {value} is not {range}"));
+        }
+        add(json!({ "body": { "weight": 0.1, "bounce": 1 }, "lifetime": { "seconds": 60 } }))
+            .unwrap();
+        add(json!({ "walker": { "speed": 30 } })).unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
 
