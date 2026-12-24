@@ -4,7 +4,7 @@ use lindworm_document::Change;
 use lindworm_player::KeyReader;
 use lindworm_world::{Action, ActionKind, Actions, Binding, is_action_name};
 
-use crate::code::mentions::Named;
+use crate::code::mentions::{self, Named};
 use crate::workspace::Workspace;
 
 impl Workspace {
@@ -109,9 +109,33 @@ impl Workspace {
         let files = self.renaming_in_code(Named::Action, &renamed)?;
         if files.is_empty() {
             self.document.apply(&step, changes);
-            return Ok(());
+        } else {
+            self.change_files(&step, files, changes)?;
         }
-        self.change_files(&step, files, changes)
+        self.tell_where_code_still_says(old);
+        Ok(())
+    }
+
+    /// A text that may be meant as the action stays in the code, because it could as
+    /// well be the name of something else.
+    fn tell_where_code_still_says(&mut self, name: &str) {
+        /// More do not fit into a message.
+        const MOST: usize = 6;
+        let mut places = Vec::new();
+        for file in &self.code_files {
+            let lines = mentions::unclear_lines(&self.code_text(file), name);
+            places.extend(lines.into_iter().map(|line| format!("{file}, line {line}")));
+        }
+        if places.is_empty() {
+            return;
+        }
+        let more = match places.len().saturating_sub(MOST) {
+            0 => String::new(),
+            more => format!("; and {more} more"),
+        };
+        places.truncate(MOST);
+        let places = places.join("; ");
+        self.say_with_undo(format!("The code still has \"{name}\" in: {places}{more}"));
     }
 }
 
@@ -153,5 +177,27 @@ mod tests {
         assert!(renamed.contains("write(\"action\""), "other texts stay: {renamed}");
         assert!(workspace.document.all().write().contains("text Press {jump}"));
         bench.check_undo(&before);
+    }
+
+    #[test]
+    fn a_new_name_reaches_lists_for_act_and_tells_about_the_rest() {
+        let mut bench = Bench::empty("rename-listed-action", "Names");
+        let workspace = &mut bench.workspace;
+        let code = "fn bot(world: &World) {\n    \
+                    let held: &[&str] = if is_close { &[\"action\"] } else { &[] };\n    \
+                    world.act(held, &[], at)\n}\n\
+                    fn test() {\n    press(&mut sim, &[\"action\"]);\n    \
+                    world.sounds.play(\"action\");\n}\n";
+        workspace.folder.write("src/bot.rs", code).unwrap();
+        workspace.look_at_files();
+        workspace.add_action(ActionKind::Button, Vec::new());
+        assert!(workspace.save());
+
+        workspace.rename_action("action", "jump").unwrap();
+        let renamed = workspace.folder.read("src/bot.rs").unwrap();
+        assert!(renamed.contains("{ &[\"jump\"] }"), "{renamed}");
+        assert!(renamed.contains("press(&mut sim, &[\"action\"])"), "{renamed}");
+        let notice = workspace.notice.as_ref().expect("a message");
+        assert!(notice.text.ends_with(": bot.rs, line 6"), "{}", notice.text);
     }
 }

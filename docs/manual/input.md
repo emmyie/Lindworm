@@ -41,7 +41,7 @@ pub fn walk_and_jump(world: &mut World) {
 | `world.keys.direction_of("move")` | Where it points. The length is 0 if nobody touches it, and 1 at most. With a stick, it can be anything between, for walking slowly. |
 | `world.keys.has_mouse_moved()` | Whether the mouse was moved in this tick, for games that can be aimed with the mouse or with a stick |
 
-If you rename an action on the page, your code and all texts follow. If your code asks for one that does not exist, **Problems** says so. A game that still does it stops there, and lists the actions that there are.
+If you rename an action on the page, all texts follow, and so does your code where it names the action in `keys.pressed` and the like, in `act`, or in a list that a `let` keeps for `act`. A message tells where else your code still has the old name as a text, so that you can look at those places. If your code asks for one that does not exist, **Problems** says so. A game that still does it stops there, and lists the actions that there are.
 
 ## Show the key in a text
 

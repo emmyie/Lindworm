@@ -90,6 +90,7 @@ pub fn mentions(code: &str) -> Vec<Mention> {
     };
     let (sounds, scenes) = (calls_of(&SOUND_STARTS), calls_of(&SCENE_STARTS));
     let (actions, acts) = (calls_of(&ACTION_STARTS), calls_of(&ACT));
+    let bound = bound_for(&code_only, &acts);
     // Something else may have a function called `play` too.
     let has_animations = code_only.to_lowercase().contains("animation");
     let animations = if has_animations { calls_of(&STARTS) } else { Vec::new() };
@@ -102,6 +103,10 @@ pub fn mentions(code: &str) -> Vec<Mention> {
         let is_listed = |call: &Range<usize>| {
             call.contains(&range.start) && is_in_list(&code_only[call.start..range.start])
         };
+        let is_bound = |statement: &Range<usize>| {
+            statement.contains(&range.start)
+                && is_in_bound_list(&code_only[statement.start..range.start])
+        };
         let what = if let Some(asset) = asset_of(name) {
             asset.named()
         } else if sounds.iter().any(is_given) {
@@ -110,7 +115,10 @@ pub fn mentions(code: &str) -> Vec<Mention> {
             Named::Scene
         } else if animations.iter().any(is_given) {
             Named::Animation
-        } else if actions.iter().any(is_given) || acts.iter().any(is_listed) {
+        } else if actions.iter().any(is_given)
+            || acts.iter().any(is_listed)
+            || bound.iter().any(is_bound)
+        {
             Named::Action
         } else {
             continue;
@@ -119,6 +127,15 @@ pub fn mentions(code: &str) -> Vec<Mention> {
         mentions.push(Mention { what, name: name.to_owned(), range, line, column });
     }
     mentions
+}
+
+/// The lines with a text that is just this name, where nothing tells what it means.
+pub fn unclear_lines(code: &str, name: &str) -> Vec<u32> {
+    let known: Vec<usize> = mentions(code).iter().map(|mention| mention.range.start).collect();
+    let found = Texts::of(code).found.into_iter();
+    let unclear =
+        found.filter(|range| &code[range.clone()] == name && !known.contains(&range.start));
+    unclear.map(|range| line_and_column(code, range.start).0).collect()
 }
 
 /// Returns the new code if the name was in it.
@@ -237,6 +254,92 @@ fn is_in_list(before: &str) -> bool {
     before.ends_with(['[', ',']) || before.strip_suffix('(').is_some_and(|rest| !is_call(rest))
 }
 
+/// The statements that bind a name which `act` then gets for what is held or steered,
+/// such as `let held = if is_close { &["shoot"] } else { &[] };`.
+fn bound_for(code_only: &str, acts: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut statements = Vec::new();
+    for call in acts {
+        let given = arguments(&code_only[call.clone()]).into_iter().take(2);
+        let names = given.map(|given| given.trim().trim_start_matches('&'));
+        statements.extend(names.filter_map(|name| binding(&code_only[..call.start], name)));
+    }
+    statements
+}
+
+/// What a call is given, apart at the commas that are not inside of brackets.
+fn arguments(call: &str) -> Vec<&str> {
+    let mut depth = 0;
+    call.split(|letter| {
+        match letter {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+        letter == ',' && depth == 0
+    })
+    .collect()
+}
+
+/// The last `let` of this name in the function that `before` ends in.
+fn binding(before: &str, name: &str) -> Option<Range<usize>> {
+    let is_of_name = |place: &usize| {
+        let rest = before[place + "let ".len()..].trim_start();
+        let rest = rest.strip_prefix("mut ").unwrap_or(rest);
+        rest.strip_prefix(name).is_some_and(|rest| rest.trim_start().starts_with([':', '=']))
+    };
+    let start = before.rmatch_indices("let ").map(|(place, _)| place).find(is_of_name)?;
+    let is_same_function = !before[start..].contains("fn ");
+    is_same_function.then(|| start..start + statement_length(&before[start..]))
+}
+
+/// Up to the `;` that ends it, and not one inside of a block or an array type.
+fn statement_length(code: &str) -> usize {
+    let mut depth = 0;
+    let end = code.find(|letter| {
+        match letter {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+        letter == ';' && depth == 0
+    });
+    end.unwrap_or(code.len())
+}
+
+/// Whether the next text is in a list that is itself what a statement binds, or what
+/// one way through it ends with, and not one that is asked something or given to a
+/// function.
+fn is_in_bound_list(before: &str) -> bool {
+    let Some(mut open) = open_bracket(before) else { return false };
+    // A way to steer is a pair in the list: `("move", way)`.
+    let is_call = |rest: &str| rest.ends_with(|last: char| last.is_alphanumeric() || last == '_');
+    if before[open..].starts_with('(') && !is_call(&before[..open]) {
+        let Some(outer) = open_bracket(&before[..open]) else { return false };
+        open = outer;
+    }
+    if !before[open..].starts_with('[') {
+        return false;
+    }
+    let start = before[..open].trim_end().trim_end_matches("vec!").trim_end();
+    let start = start.trim_end_matches('&').trim_end();
+    let is_compared = ["==", "!=", "<=", ">="].iter().any(|sign| start.ends_with(sign));
+    start.ends_with("=>") || start.ends_with(['=', '{']) && !is_compared
+}
+
+/// The last bracket in `code` that is not closed.
+fn open_bracket(code: &str) -> Option<usize> {
+    let mut depth = 0;
+    let open = code.char_indices().rev().find(|(_, letter)| {
+        match letter {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' => depth -= 1,
+            _ => {}
+        }
+        depth < 0
+    });
+    open.map(|(place, _)| place)
+}
+
 /// Whether it is a name such as `moth.png`. It is not if there is only the ending, or if
 /// a part is filled in.
 fn asset_of(name: &str) -> Option<Asset> {
@@ -325,6 +428,25 @@ pub fn update(world: &mut World) {
             mentions(code).into_iter().map(|found| (found.what, found.name)).collect();
         let actions = ["jump", "move", "shoot", "jump", "move", "jump"];
         assert_eq!(found, actions.map(|name| (Named::Action, name.to_owned())));
+    }
+
+    #[test]
+    fn lists_that_are_bound_for_act_name_actions() {
+        let code = r#"
+            fn bot() {
+                let held: &[&str] = if is_close { &["shoot"] } else { &[] };
+                let ways = vec![("move", way)];
+                let other = pick(&["not"], ["nor"].contains(&x), map["no"], "none");
+                world.act(held, &ways, aim);
+                world.act(other, &[], aim);
+            }
+            fn next(held: &[&str]) {
+                let names = ["sound"];
+                world.act(held, &[], aim);
+            }
+        "#;
+        let found: Vec<_> = mentions(code).into_iter().map(|found| found.name).collect();
+        assert_eq!(found, ["shoot", "move"]);
     }
 
     #[test]
