@@ -87,15 +87,17 @@ fn show_controls(workspace: &mut Workspace, ui: &mut Ui, header: Rect) {
     if workspace.run.moment().is_none() {
         return;
     }
-    row.cut_left(12.0);
     let (tick, end) = workspace.run.ticks();
-    let seconds = tick as f32 / TICKS_PER_SECOND as f32;
-    let text = format!("Tick {tick}");
+    // In a narrow panel, the number needs the gap too.
+    let number_width = ui.text_width(&tick.to_string(), Style::Strong);
+    row.cut_left((row.width - number_width).clamp(2.0, 12.0));
+    let (text, time) = tick_texts(ui, tick, row.width);
     let width = ui.text_width(&text, Style::Strong) + 10.0;
     ui.text(row.cut_left(width), &text, Style::Strong, ui.accent);
-    let time = format!("{seconds:.2} s");
-    let width = ui.text_width(&time, Style::Small) + 16.0;
-    ui.text(row.cut_left(width), &time, Style::Small, ui.theme.muted);
+    if let Some(time) = time {
+        let width = ui.text_width(&time, Style::Small) + 16.0;
+        ui.text(row.cut_left(width), &time, Style::Small, ui.theme.muted);
+    }
 
     row.cut_right(8.0);
     let text = "Play on from here";
@@ -112,6 +114,20 @@ fn show_controls(workspace: &mut Workspace, ui: &mut Ui, header: Rect) {
     let events = workspace.run.log().iter().filter(|(at, _)| *at == tick);
     let events: Vec<&str> = events.map(|(_, text)| text.as_str()).collect();
     ui.text(row, &events.join("   "), Style::Small, ui.theme.text);
+}
+
+/// The tick and its time in seconds, as far as there is room for them. The time goes
+/// first, and then the word "Tick", so that the number is never cut.
+fn tick_texts(ui: &mut Ui, tick: u32, room: f32) -> (String, Option<String>) {
+    let text = format!("Tick {tick}");
+    let width = ui.text_width(&text, Style::Strong);
+    if width > room {
+        return (tick.to_string(), None);
+    }
+    let seconds = tick as f32 / TICKS_PER_SECOND as f32;
+    let time = format!("{seconds:.2} s");
+    let fits = width + 10.0 + ui.text_width(&time, Style::Small) <= room;
+    (text, fits.then_some(time))
 }
 
 fn show_ruler(workspace: &mut Workspace, ui: &mut Ui, area: Rect, axis: Axis) {
@@ -238,5 +254,21 @@ fn show_graph(
         let bottom = height(known.fold(start, f32::min));
         ui.fill(Rect::new(left, top - 0.75, PIECE, bottom - top + 1.5), ui.accent.opacity(0.85));
         before = Some(last_value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_ui::Theme;
+
+    use super::*;
+
+    #[test]
+    fn the_tick_number_is_never_cut() {
+        let mut ui = Ui::new(Theme::default());
+        let mut at = |room| tick_texts(&mut ui, 888, room);
+        assert_eq!(at(300.0), ("Tick 888".to_owned(), Some("14.80 s".to_owned())));
+        assert_eq!(at(80.0), ("Tick 888".to_owned(), None));
+        assert_eq!(at(31.0), ("888".to_owned(), None));
     }
 }
