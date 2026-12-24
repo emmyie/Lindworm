@@ -59,7 +59,8 @@ pub enum Screen {
 /// What another program wrote to while it has unsaved changes here.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Conflict {
-    Scene,
+    /// The names of the files of scenes, sheets and actions that both sides changed.
+    Scene(Vec<String>),
     /// The name of the file relative to `src`.
     Code(String),
 }
@@ -168,6 +169,8 @@ pub struct Workspace {
     pub file_steps: FileSteps,
     pub safety: SafetyCopy,
     refreshed: Instant,
+    /// While the mouse is held, something may be dragged or painted.
+    pub is_mouse_held: bool,
     /// The components of the blocks, for when there is no game yet.
     blocks: Vec<ComponentInfo>,
     pub screen: Screen,
@@ -239,6 +242,7 @@ impl Workspace {
             selection: Vec::new(),
             code: OpenCode::default(),
             refreshed: Instant::now(),
+            is_mouse_held: false,
             screen: Screen::Scene,
             focus: Focus::Panels,
             tool: Tool::Select,
@@ -453,15 +457,9 @@ impl Workspace {
 
     /// Follows what other programs, such as an AI, did to the scene and the runs.
     fn look_at_others(&mut self) {
-        if self.are_scenes_saved() {
-            match self.file.take_from_disk(&mut self.document) {
-                Ok(true) => {
-                    self.say_with_undo("Another program changed the scenes");
-                    self.look_at_files();
-                }
-                Ok(false) => {}
-                Err(problem) => self.complain(self.in_project(problem)),
-            }
+        // A drag is one step to undo, and another step in its middle would cut it apart.
+        if !self.is_mouse_held {
+            self.take_from_others();
         }
         let runs = Runs::of(&self.folder).summaries(&self.runs);
         let newest = runs.first().filter(|run| run.player == Player::Ai && run.is_readable);
@@ -476,6 +474,18 @@ impl Workspace {
     fn in_project(&self, problem: String) -> String {
         let root = format!("{}{MAIN_SEPARATOR}", self.folder.root().display());
         problem.replacen(&root, "", 1)
+    }
+
+    fn take_from_others(&mut self) {
+        let before = self.document.revision();
+        let result = self.file.take_from_disk(&mut self.document);
+        if self.document.revision() != before {
+            self.say_with_undo("Another program changed the scenes");
+            self.look_at_files();
+        }
+        if let Err(problem) = result {
+            self.complain(self.in_project(problem));
+        }
     }
 
     /// Saves what the user played, for later and for an AI.
@@ -675,15 +685,24 @@ impl Workspace {
                 problems.extend(file.save().err());
             }
         }
+        let before = self.document.revision();
         if !self.are_scenes_saved() {
-            match self.file.save(&self.document) {
+            match self.file.save(&mut self.document) {
                 Ok(()) => {}
-                Err(SaveError::Changed) => conflict = conflict.or(Some(Conflict::Scene)),
+                Err(SaveError::Changed(files)) => {
+                    conflict = conflict.or(Some(Conflict::Scene(files)));
+                }
                 Err(error) => problems.push(format!("Cannot save the scene: {error}")),
             }
         }
+        let has_taken = self.document.revision() != before;
+        if has_taken {
+            self.look_at_files();
+        }
         if !problems.is_empty() {
             self.complain(problems.join(". "));
+        } else if conflict.is_none() && has_taken {
+            self.say_with_undo("Saved, with what another program changed");
         } else if conflict.is_none() {
             self.say("Saved");
         }
@@ -696,11 +715,14 @@ impl Workspace {
     /// Ends a conflict, and saves the rest.
     pub fn resolve(&mut self, conflict: Conflict, keep: Keep) {
         let result = match (conflict, keep) {
-            (Conflict::Scene, Keep::Mine) => {
-                let result = self.file.overwrite(&self.document);
-                result.map_err(|error| format!("Cannot save the scene: {error}"))
+            (Conflict::Scene(files), Keep::Mine) => {
+                match self.file.save_over(&mut self.document, &files) {
+                    // `save` below asks about those that were changed since then.
+                    Ok(()) | Err(SaveError::Changed(_)) => Ok(()),
+                    Err(error) => Err(format!("Cannot save the scene: {error}")),
+                }
             }
-            (Conflict::Scene, Keep::Theirs) => {
+            (Conflict::Scene(_), Keep::Theirs) => {
                 let result = self.file.take_theirs(&mut self.document);
                 result.map_err(|problem| self.in_project(problem))
             }
@@ -1255,12 +1277,80 @@ mod tests {
         workspace.add_object("Box", None, [0.0; 2], Vec::new());
         assert!(!workspace.save());
         let asked = workspace.view.dialogs.take();
-        assert!(matches!(asked, Some(Dialog::Conflict(Conflict::Scene))));
+        let Some(Dialog::Conflict(conflict)) = asked else { panic!("nothing was asked") };
+        assert_eq!(conflict, Conflict::Scene(vec!["main.scene".to_owned()]));
         workspace.notice = None;
-        workspace.resolve(Conflict::Scene, Keep::Theirs);
+        workspace.resolve(conflict, Keep::Theirs);
         assert!(workspace.view.dialogs.take().is_none(), "not the same question again");
         let notice = workspace.notice.as_ref().unwrap();
         assert!(notice.is_error && notice.text.contains("main.scene, line 1"), "{}", notice.text);
+    }
+
+    /// A scene file with one object of this name.
+    fn scene_with(name: &str) -> String {
+        format!("lindworm-scene 1\n\nobject 00000001 {name}\n")
+    }
+
+    fn first_name(workspace: &Workspace, scene: &str) -> String {
+        workspace.document.get(scene).unwrap().objects[0].name.clone()
+    }
+
+    #[test]
+    fn saving_only_asks_about_what_both_sides_changed() {
+        let mut bench = Bench::empty("beside", "Beside");
+        let scene = |name: &str| bench.root.join(format!("scenes/{name}.scene"));
+        let (main, cave, hut) = (scene("main"), scene("cave"), scene("hut"));
+        fs::write(&cave, scene_with("Cave")).unwrap();
+        let workspace = &mut bench.workspace;
+        workspace.look_at_others();
+        workspace.add_object("Box", None, [0.0; 2], Vec::new());
+
+        // Not in the middle of a drag, which would be cut into two steps.
+        workspace.is_mouse_held = true;
+        fs::write(&hut, scene_with("Hut")).unwrap();
+        workspace.look_at_others();
+        assert!(workspace.document.get("hut").is_none());
+        workspace.is_mouse_held = false;
+        fs::remove_file(&hut).unwrap();
+
+        fs::write(&cave, scene_with("Sun")).unwrap();
+        assert!(workspace.save(), "nothing was changed on both sides");
+        assert_eq!(fs::read_to_string(&cave).unwrap(), scene_with("Sun"));
+        assert_eq!(first_name(workspace, "cave"), "Sun");
+        assert!(fs::read_to_string(&main).unwrap().contains(" Box\n"));
+
+        // New and removed scenes come and go at once, although something is unsaved.
+        workspace.add_object("Ball", None, [0.0; 2], Vec::new());
+        fs::write(&hut, scene_with("Hut")).unwrap();
+        workspace.look_at_others();
+        assert!(workspace.files.iter().any(|entry| entry.path == "scenes/hut.scene"));
+        fs::remove_file(&hut).unwrap();
+        workspace.look_at_others();
+        assert!(workspace.document.get("hut").is_none() && !workspace.is_saved());
+        assert!(workspace.view.dialogs.take().is_none());
+
+        // Both change the main scene, and only one of them the cave.
+        fs::write(&main, scene_with("Moon")).unwrap();
+        fs::write(&cave, scene_with("Cave")).unwrap();
+        assert!(!workspace.save());
+        let Some(Dialog::Conflict(conflict)) = workspace.view.dialogs.take() else { panic!() };
+        assert_eq!(conflict, Conflict::Scene(vec!["main.scene".to_owned()]));
+        workspace.resolve(conflict, Keep::Mine);
+        assert!(workspace.is_saved() && workspace.view.dialogs.take().is_none());
+        assert_eq!(fs::read_to_string(&cave).unwrap(), scene_with("Cave"));
+        assert!(fs::read_to_string(&main).unwrap().contains(" Ball\n"));
+
+        // Taking the other version keeps what only the editor changed.
+        workspace.add_object("Kite", None, [0.0; 2], Vec::new());
+        assert!(workspace.document.open("cave"));
+        workspace.add_object("Bat", None, [0.0; 2], Vec::new());
+        fs::write(&main, scene_with("Moon")).unwrap();
+        assert!(!workspace.save());
+        let Some(Dialog::Conflict(conflict)) = workspace.view.dialogs.take() else { panic!() };
+        workspace.resolve(conflict, Keep::Theirs);
+        assert!(workspace.is_saved());
+        assert_eq!(fs::read_to_string(&main).unwrap(), scene_with("Moon"));
+        assert!(fs::read_to_string(&cave).unwrap().contains(" Bat\n"));
     }
 
     #[test]

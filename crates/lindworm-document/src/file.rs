@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -7,6 +7,7 @@ use std::{fmt, fs, io};
 use lindworm_world::{Actions, MAIN, Scene, SceneError, Sheet};
 
 use crate::Document;
+use crate::piece::Piece;
 
 const SHEET: &str = ".frames";
 const SCENE: &str = ".scene";
@@ -20,7 +21,8 @@ pub struct Files {
     /// What the files are known to contain.
     known: Texts,
     saved: Scene,
-    saved_revision: u64,
+    /// The revision of the document that is like `saved`, if one of them is.
+    saved_revision: Option<u64>,
     /// Something that another program wrote and that is not a scene.
     refused: Option<Texts>,
     /// What is wrong with some of the files. They stay as they are.
@@ -50,15 +52,15 @@ struct Texts {
 
 #[derive(Debug)]
 pub enum SaveError {
-    /// Another program changed the files.
-    Changed,
+    /// Another program changed these files, which also have unsaved changes.
+    Changed(Vec<String>),
     File(io::Error),
 }
 
 impl fmt::Display for SaveError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SaveError::Changed => f.write_str("another program changed the file"),
+            SaveError::Changed(files) => write!(f, "another program changed {}", files.join(", ")),
             SaveError::File(error) => write!(f, "{error}"),
         }
     }
@@ -96,12 +98,19 @@ impl Files {
             actions: actions.to_owned(),
             known: Texts::default(),
             saved: Scene::default(),
-            saved_revision: 0,
+            saved_revision: Some(0),
             refused: None,
             damaged: Damaged::default(),
         };
         files.known = files.read().map_err(|error| error.to_string())?;
-        let (all, damaged) = files.parse(&files.known)?;
+        let (all, damaged) = files.parse(&files.known);
+        let main = Piece::Scene(MAIN.to_owned());
+        if !files.known.scenes.contains_key(MAIN) {
+            return Err(format!("{} is missing", files.path(&main).display()));
+        }
+        if let Some(problem) = damaged.of(&main) {
+            return Err(format!("{}, {problem}", files.path(&main).display()));
+        }
         files.damaged = damaged;
         files.saved = all.clone();
         Ok((files, Document::new(all)))
@@ -112,7 +121,7 @@ impl Files {
     }
 
     pub fn is_saved(&self, document: &Document) -> bool {
-        document.revision() == self.saved_revision
+        self.saved_revision == Some(document.revision())
     }
 
     /// Whether this one scene is the same as in its file.
@@ -136,16 +145,13 @@ impl Files {
         Ok(texts)
     }
 
-    fn parse(&self, texts: &Texts) -> Result<(Scene, Damaged), String> {
-        let path = |name: &str| self.scenes.join(scene_file(name));
-        let main = texts.scenes.get(MAIN);
-        let main = main.ok_or_else(|| format!("{} is missing", path(MAIN).display()))?;
-        let main = read_scene(main);
-        let main = main.map_err(|error| format!("{}, {error}", path(MAIN).display()))?;
-        let mut all = Scene { objects: main.objects, ..Scene::default() };
+    /// The scenes that these texts stand for, without the damaged ones.
+    fn parse(&self, texts: &Texts) -> (Scene, Damaged) {
+        let mut all = Scene::default();
         let mut damaged = Damaged::default();
-        for (name, text) in texts.scenes.iter().filter(|(name, _)| *name != MAIN) {
+        for (name, text) in &texts.scenes {
             match read_scene(text) {
+                Ok(scene) if name == MAIN => all.objects = scene.objects,
                 Ok(scene) => {
                     let scene = Scene { objects: scene.objects, ..Scene::default() };
                     all.others.push((name.clone(), scene));
@@ -165,31 +171,79 @@ impl Files {
             Some(Err(problem)) => damaged.actions = Some(problem),
             None => {}
         }
-        Ok((all, damaged))
+        (all, damaged)
     }
 
-    /// Like `parse`, but does not let another program damage a file that was fine.
-    fn parse_new(&self, texts: &Texts) -> Result<(Scene, Damaged), String> {
-        let (all, damaged) = self.parse(texts)?;
-        let scene = first_new(&damaged.scenes, &texts.scenes, &self.known.scenes);
-        let scene = scene.map(|(name, problem)| (self.scenes.join(scene_file(name)), problem));
-        let sheet = first_new(&damaged.sheets, &texts.sheets, &self.known.sheets);
-        let sheet = sheet.map(|(name, problem)| (self.animations.join(sheet_file(name)), problem));
-        let is_new = texts.actions != self.known.actions;
-        let actions = damaged.actions.as_ref().filter(|_| is_new);
-        let actions = actions.map(|problem| (self.actions.clone(), problem));
-        match scene.or(sheet).or(actions) {
-            Some((path, problem)) => Err(format!("{}, {problem}", path.display())),
-            None => Ok((all, damaged)),
+    fn path(&self, piece: &Piece) -> PathBuf {
+        match piece {
+            Piece::Scene(name) => self.scenes.join(scene_file(name)),
+            Piece::Sheet(picture) => self.animations.join(sheet_file(picture)),
+            Piece::Actions => self.actions.clone(),
         }
     }
 
-    /// Takes over what another program wrote, as a step that can be undone.
-    /// Returns whether there was anything.
+    /// The name of the file of a piece, as the user knows it.
+    fn file_name(&self, piece: &Piece) -> String {
+        match piece {
+            Piece::Scene(name) => scene_file(name),
+            Piece::Sheet(picture) => sheet_file(picture),
+            Piece::Actions => {
+                self.actions.file_name().unwrap_or_default().to_string_lossy().into_owned()
+            }
+        }
+    }
+
+    /// What is on the disk now, and which pieces of it another program changed.
+    fn news(&self, texts: Texts) -> News {
+        let (all, damaged) = self.parse(&texts);
+        let changed = texts.changed_since(&self.known);
+        News { texts, all, damaged, changed }
+    }
+
+    /// Whether a piece of the news can be taken over without losing anything.
+    fn is_free(&self, document: &Document, news: &News, piece: &Piece) -> bool {
+        let mine = document.all();
+        news.damaged.of(piece).is_none()
+            && (piece.is_same(mine, &self.saved) || piece.is_same(mine, &news.all))
+    }
+
+    /// Puts these pieces of the news into the document, as one step.
+    fn take(&mut self, document: &mut Document, news: &News, pieces: &[&Piece]) -> bool {
+        let mut all = document.all().clone();
+        let mut has_other_content = false;
+        for piece in pieces {
+            piece.copy(&news.all, &mut all);
+            has_other_content |= !piece.is_same(&self.saved, &news.all);
+            piece.copy(&news.all, &mut self.saved);
+            self.known.copy(piece, &news.texts);
+            self.damaged.copy(piece, &news.damaged);
+        }
+        let has_changed = document.replace("Change by another program", all);
+        if *document.all() == self.saved {
+            self.saved_revision = Some(document.revision());
+        } else if has_other_content {
+            self.saved_revision = None;
+        }
+        has_changed
+    }
+
+    /// The first of these pieces that is damaged, as a message that names its file.
+    fn first_damaged(&self, news: &News) -> Result<(), String> {
+        let found = news.changed.iter().find_map(|piece| Some((piece, news.damaged.of(piece)?)));
+        match found {
+            Some((piece, problem)) => Err(format!("{}, {problem}", self.path(piece).display())),
+            None => Ok(()),
+        }
+    }
+
+    /// Takes over what another program wrote, as a step that can be undone. What
+    /// has unsaved changes stays, and [`Files::save`] asks about it. Returns whether
+    /// the document changed.
     ///
     /// # Errors
     ///
-    /// If it is not a scene. The same text is only refused once.
+    /// If one of the files is damaged now. The others are taken over all the same,
+    /// and the same texts are only refused once.
     pub fn take_from_disk(&mut self, document: &mut Document) -> Result<bool, String> {
         // They may be gone, or be written right now.
         let Ok(texts) = self.read() else { return Ok(false) };
@@ -197,23 +251,17 @@ impl Files {
         if is_gone || texts == self.known || self.refused.as_ref() == Some(&texts) {
             return Ok(false);
         }
-        let (all, damaged) = match self.parse_new(&texts) {
-            Ok(parsed) => parsed,
-            Err(problem) => {
-                self.refused = Some(texts);
-                return Err(problem);
-            }
-        };
-        let has_changed = document.replace("Change by another program", all);
-        self.known = texts;
-        self.damaged = damaged;
-        self.refused = None;
-        self.remember(document);
-        Ok(has_changed)
+        let news = self.news(texts);
+        let free = news.changed.iter().filter(|piece| self.is_free(document, &news, piece));
+        let free: Vec<&Piece> = free.collect();
+        let has_changed = self.take(document, &news, &free);
+        let problem = self.first_damaged(&news);
+        self.refused = problem.is_err().then_some(news.texts);
+        problem.map(|()| has_changed)
     }
 
-    /// Like [`Files::take_from_disk`], for somebody who asks for what is there. What
-    /// cannot be taken over is told, also if that was done before.
+    /// Takes over all that another program changed, also where there are unsaved
+    /// changes, which undo brings back.
     ///
     /// # Errors
     ///
@@ -225,39 +273,52 @@ impl Files {
             return Err(format!("{} is missing", self.scenes.join(scene_file(MAIN)).display()));
         }
         self.refused = None;
-        self.take_from_disk(document).map(|_| ())
+        let news = self.news(texts);
+        let good = news.changed.iter().filter(|piece| news.damaged.of(piece).is_none());
+        let good: Vec<&Piece> = good.collect();
+        self.take(document, &news, &good);
+        self.first_damaged(&news)
     }
 
+    /// Writes the files, after taking over what another program changed where
+    /// there is nothing unsaved.
+    ///
     /// # Errors
     ///
-    /// If a file cannot be written, or if one changed since it was last read or
+    /// If a file cannot be written, or if both sides changed one. Then no file is
     /// written.
-    pub fn save(&mut self, document: &Document) -> Result<(), SaveError> {
-        let texts = self.read().map_err(SaveError::File)?;
-        if self.would_lose(&texts) {
-            return Err(SaveError::Changed);
-        }
-        self.overwrite(document).map_err(SaveError::File)
+    pub fn save(&mut self, document: &mut Document) -> Result<(), SaveError> {
+        self.save_over(document, &[])
     }
 
-    /// Whether writing would lose what another program did to the files.
-    fn would_lose(&self, now: &Texts) -> bool {
-        if !now.scenes.is_empty() {
-            return *now != self.known;
-        }
-        // Scenes that are gone lose nothing by being written again, but the sheets and
-        // the actions can still have been changed.
-        now.actions.is_some() && now.actions != self.known.actions
-            || now.sheets.iter().any(|(picture, text)| self.known.sheets.get(picture) != Some(text))
-    }
-
-    /// Saves even if another program changed the files. New ones that it made stay,
-    /// and are taken over the next time.
+    /// Like [`Files::save`], but keeps the editor's version of these files, which
+    /// [`SaveError::Changed`] named.
     ///
     /// # Errors
     ///
-    /// If a file cannot be written.
-    pub fn overwrite(&mut self, document: &Document) -> io::Result<()> {
+    /// Like [`Files::save`], for all other files.
+    pub fn save_over(
+        &mut self,
+        document: &mut Document,
+        names: &[String],
+    ) -> Result<(), SaveError> {
+        let news = self.news(self.read().map_err(SaveError::File)?);
+        let (free, both): (Vec<&Piece>, Vec<&Piece>) =
+            news.changed.iter().partition(|piece| self.is_free(document, &news, piece));
+        self.take(document, &news, &free);
+        let asked: Vec<String> = both.iter().map(|piece| self.file_name(piece)).collect();
+        if asked.iter().any(|name| !names.contains(name)) {
+            return Err(SaveError::Changed(asked));
+        }
+        // A damaged file that the document lacks stays, and is not asked about again.
+        for piece in both.into_iter().filter(|piece| news.damaged.of(piece).is_some()) {
+            self.known.copy(piece, &news.texts);
+            self.damaged.copy(piece, &news.damaged);
+        }
+        self.write(document).map_err(SaveError::File)
+    }
+
+    fn write(&mut self, document: &Document) -> io::Result<()> {
         let all = document.all();
         let sheets = all.sheets.iter().map(|sheet| (sheet.picture.as_str(), sheet.write()));
         let is_plain = |picture: &str, content: &Content| {
@@ -320,8 +381,79 @@ impl Files {
     }
 
     fn remember(&mut self, document: &Document) {
-        self.saved_revision = document.revision();
+        self.saved_revision = Some(document.revision());
         self.saved.clone_from(document.all());
+    }
+}
+
+/// The files as they are now, and what another program changed in them.
+struct News {
+    texts: Texts,
+    /// The scenes that they stand for.
+    all: Scene,
+    damaged: Damaged,
+    changed: Vec<Piece>,
+}
+
+impl Texts {
+    fn content(&self, piece: &Piece) -> Option<&Content> {
+        match piece {
+            Piece::Scene(name) => self.scenes.get(name),
+            Piece::Sheet(picture) => self.sheets.get(picture),
+            Piece::Actions => self.actions.as_ref(),
+        }
+    }
+
+    /// The pieces whose files are not as they were.
+    fn changed_since(&self, before: &Texts) -> Vec<Piece> {
+        let mut pieces: BTreeSet<Piece> = BTreeSet::from([Piece::Actions]);
+        for texts in [self, before] {
+            pieces.extend(texts.scenes.keys().cloned().map(Piece::Scene));
+            pieces.extend(texts.sheets.keys().cloned().map(Piece::Sheet));
+        }
+        // Without the main scene, something like a whole folder was removed. That is
+        // not taken over, and writing it all again loses nothing.
+        let is_gone = !self.scenes.contains_key(MAIN);
+        pieces.retain(|piece| {
+            let now = self.content(piece);
+            now != before.content(piece) && (now.is_some() || !is_gone)
+        });
+        pieces.into_iter().collect()
+    }
+
+    fn copy(&mut self, piece: &Piece, from: &Texts) {
+        let content = from.content(piece).cloned();
+        match piece {
+            Piece::Scene(name) => put(&mut self.scenes, name, content),
+            Piece::Sheet(picture) => put(&mut self.sheets, picture, content),
+            Piece::Actions => self.actions = content,
+        }
+    }
+}
+
+impl Damaged {
+    fn of(&self, piece: &Piece) -> Option<&String> {
+        match piece {
+            Piece::Scene(name) => self.scenes.get(name),
+            Piece::Sheet(picture) => self.sheets.get(picture),
+            Piece::Actions => self.actions.as_ref(),
+        }
+    }
+
+    fn copy(&mut self, piece: &Piece, from: &Damaged) {
+        let problem = from.of(piece).cloned();
+        match piece {
+            Piece::Scene(name) => put(&mut self.scenes, name, problem),
+            Piece::Sheet(picture) => put(&mut self.sheets, picture, problem),
+            Piece::Actions => self.actions = problem,
+        }
+    }
+}
+
+fn put<T>(map: &mut BTreeMap<String, T>, name: &str, value: Option<T>) {
+    match value {
+        Some(value) => _ = map.insert(name.to_owned(), value),
+        None => _ = map.remove(name),
     }
 }
 
@@ -339,15 +471,6 @@ fn read_actions(content: &Content) -> Result<Actions, String> {
 
 fn problem(error: &SceneError) -> String {
     format!("line {}: {}", error.line, error.problem)
-}
-
-/// The first damaged file that was not like this before.
-fn first_new<'a>(
-    damaged: &'a BTreeMap<String, String>,
-    now: &BTreeMap<String, Content>,
-    before: &BTreeMap<String, Content>,
-) -> Option<(&'a String, &'a String)> {
-    damaged.iter().find(|(name, _)| now.get(*name) != before.get(*name))
 }
 
 /// A folder with one file for each scene or picture.
@@ -598,7 +721,7 @@ mod tests {
         document.undo();
         assert!(file.is_saved(&document), "going back to the saved state is not a change");
         document.redo();
-        file.save(&document).unwrap();
+        file.save(&mut document).unwrap();
         assert!(file.is_saved(&document));
         assert_eq!(
             Files::open(&folder, &folder.join("animations"), &folder.join("input.actions"))
@@ -608,10 +731,14 @@ mod tests {
             document.scene()
         );
 
+        document.apply("Rename", [Change::Rename { object: 1, name: "Sun".to_owned() }]);
         fs::write(&path, "lindworm-scene 1\n").unwrap();
-        assert!(matches!(file.save(&document), Err(SaveError::Changed)));
-        file.overwrite(&document).unwrap();
-        file.save(&document).unwrap();
+        let Err(SaveError::Changed(files)) = file.save(&mut document) else { panic!("saved") };
+        assert_eq!(files, ["main.scene"]);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "lindworm-scene 1\n");
+        file.save_over(&mut document, &files).unwrap();
+        file.save(&mut document).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("object 00000001 Sun"));
         fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -632,7 +759,7 @@ mod tests {
         assert!(file.is_saved(&document) && document.scene().objects[0].name == "Moon");
         document.undo();
         assert!(!file.is_saved(&document) && document.scene().objects[0].name == "Moth");
-        file.save(&document).unwrap();
+        file.save(&mut document).unwrap();
 
         fs::write(&path, "half a scene").unwrap();
         assert!(file.take_from_disk(&mut document).is_err());
@@ -662,32 +789,37 @@ mod tests {
             Change::SetSheet { picture: picture.to_owned(), sheet }
         };
         document.apply("Cut", [cut("moth.png", 4), cut("sky/bat.png", 2)]);
-        file.save(&document).unwrap();
+        file.save(&mut document).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "lindworm-scene 1\n");
         let moth = animations.join("moth.png.frames");
         let text = "lindworm-frames 1\n\ncolumns 4\n\nanimation walk\n  frames 0 3\n";
         assert_eq!(fs::read_to_string(&moth).unwrap(), text);
         assert_eq!(open().unwrap().1.all(), document.all());
 
-        // Another program, such as Git, changes one of them.
+        // Another program, such as Git, changes one that is also changed here.
         let other = "lindworm-frames 1\n\nrows 1\ncolumns 6\n";
         fs::write(&moth, other).unwrap();
-        assert!(matches!(file.save(&document), Err(SaveError::Changed)));
-        assert_eq!(file.take_from_disk(&mut document), Ok(true));
+        document.apply("Cut", [cut("moth.png", 5)]);
+        let Err(SaveError::Changed(files)) = file.save(&mut document) else { panic!("saved") };
+        assert_eq!(files, ["moth.png.frames"]);
+        assert_eq!(file.take_from_disk(&mut document), Ok(false), "it stays as it is here");
+        assert_eq!(file.take_theirs(&mut document), Ok(()));
         assert_eq!(document.all().sheet("moth.png").map(|sheet| sheet.columns), Some(6));
         let gone = Change::SetSheet { picture: "sky/bat.png".to_owned(), sheet: None };
         document.apply("Join", [gone]);
-        file.save(&document).unwrap();
+        file.save(&mut document).unwrap();
         assert!(!animations.join("sky").exists(), "no empty folders stay");
         assert_eq!(fs::read_to_string(&moth).unwrap(), other, "it says the same");
 
-        // Another program removes the scene, and also changes a sheet.
+        // Another program removes the scene, and also changes a sheet. Something else
+        // is unsaved, so that saving writes at all.
         fs::remove_file(&path).unwrap();
-        file.save(&document).unwrap();
-        fs::remove_file(&path).unwrap();
+        document.apply("Cut", [cut("sky/bat.png", 2)]);
         fs::write(&moth, "lindworm-frames 1\n\ncolumns 2\n").unwrap();
-        assert!(matches!(file.save(&document), Err(SaveError::Changed)));
+        file.save(&mut document).unwrap();
+        assert!(path.exists(), "writing a scene again loses nothing");
         assert_eq!(fs::read_to_string(&moth).unwrap(), "lindworm-frames 1\n\ncolumns 2\n");
+        assert_eq!(document.all().sheet("moth.png").map(|sheet| sheet.columns), Some(2));
 
         fs::remove_dir_all(&folder).unwrap();
     }
@@ -700,32 +832,35 @@ mod tests {
         let path = folder.join("input.actions");
         let open = || Files::open(&folder, &folder.join("animations"), &path).unwrap();
         let (mut files, mut document) = open();
-        files.overwrite(&document).unwrap();
+        files.save(&mut document).unwrap();
         assert!(!path.exists(), "a game without actions has no such file");
 
         let text = "lindworm-actions 1\n\nbutton jump\n  Space\n";
         let set = |text: &str| Change::SetActions(Actions::parse(text).unwrap());
         document.apply("Add jump", [set(text)]);
         assert!(!files.are_actions_saved(&document));
-        files.save(&document).unwrap();
+        files.save(&mut document).unwrap();
         assert!(files.are_actions_saved(&document));
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
         assert_eq!(open().1.all(), document.all());
 
-        // Another program, such as Git, changes it.
+        // Another program, such as Git, changes it while it is changed here.
         let other = text.replace("Space", "PadA");
         fs::write(&path, &other).unwrap();
-        assert!(matches!(files.save(&document), Err(SaveError::Changed)));
+        document.apply("Change jump", [set(&text.replace("Space", "Enter"))]);
+        let Err(SaveError::Changed(names)) = files.save(&mut document) else { panic!("saved") };
+        assert_eq!(names, ["input.actions"]);
+        document.undo();
         assert_eq!(files.take_from_disk(&mut document), Ok(true));
         assert_eq!(document.all().actions.write(), other);
 
         // A damaged file is left alone.
         let damaged = other.replace("PadA", "PadQ");
         fs::write(&path, &damaged).unwrap();
-        let (mut files, document) = open();
+        let (mut files, mut document) = open();
         let problem = files.damaged().actions.clone().unwrap();
         assert!(problem.contains("line 4") && document.all().actions.0.is_empty(), "{problem}");
-        files.overwrite(&document).unwrap();
+        files.save(&mut document).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
         fs::remove_dir_all(&folder).unwrap();
     }
@@ -747,7 +882,7 @@ mod tests {
         // A folder is in the way of the scene, but not of the other files.
         let in_the_way = folder.join(".main.scene.new");
         fs::create_dir(&in_the_way).unwrap();
-        let Err(SaveError::File(error)) = file.save(&document) else { panic!("it was saved") };
+        let Err(SaveError::File(error)) = file.save(&mut document) else { panic!("it was saved") };
         assert!(error.to_string().contains("main.scene: "), "{error}");
         assert!(!file.is_saved(&document));
         assert_eq!(fs::read_to_string(&path).unwrap(), "lindworm-scene 1\n");
@@ -755,7 +890,7 @@ mod tests {
         assert!(names(&animations).is_empty(), "{:?}", names(&animations));
 
         fs::remove_dir(&in_the_way).unwrap();
-        file.save(&document).unwrap();
+        file.save(&mut document).unwrap();
         assert!(file.is_saved(&document));
         assert_eq!(names(&folder), ["animations", "input.actions", "main.scene"]);
         assert_eq!(names(&animations), ["moth.png.frames"]);
@@ -779,12 +914,12 @@ mod tests {
         }
         symlink(&scenes, other.join("back")).unwrap();
         let open = Files::open(&scenes, &root.join("animations"), &root.join("input.actions"));
-        let (mut files, document) = open.unwrap();
+        let (mut files, mut document) = open.unwrap();
         let names: Vec<&str> = document.scenes().map(|(name, _)| name).collect();
         assert_eq!(names, ["main", "c/gate", "rooms/cave"]);
         assert!(files.damaged().scenes["old"].contains("a link to a file that is not there"));
 
-        files.save(&document).unwrap();
+        files.save(&mut document).unwrap();
         assert!(scenes.join("old.scene").is_symlink(), "it stays for the user to repair");
         fs::remove_dir_all(&root).unwrap();
     }
@@ -878,7 +1013,7 @@ mod tests {
             Change::SetSheet { picture: picture.to_owned(), sheet }
         };
         document.apply("Cut", [cut("bat.png", 3)]);
-        file.save(&document).unwrap();
+        file.save(&mut document).unwrap();
         assert_eq!(fs::read(&moth).unwrap(), marks);
         assert!(plain.exists(), "nobody asked to remove it");
 
@@ -888,7 +1023,8 @@ mod tests {
         let (mut other, all) =
             Files::open(&folder, &animations, &folder.join("input.actions")).unwrap();
         assert_eq!(other.damaged().scenes["cafe"], "line 3: this is no text in UTF-8");
-        other.overwrite(&all).unwrap();
+        let mut all = all;
+        other.save(&mut all).unwrap();
         assert_eq!(fs::read(folder.join("cafe.scene")).unwrap(), latin);
         fs::remove_file(folder.join("cafe.scene")).unwrap();
 
@@ -897,10 +1033,10 @@ mod tests {
         let problem = file.take_from_disk(&mut document).unwrap_err();
         assert!(problem.ends_with("bat.png.frames, line 2: expected a number from 1 to 64"));
         assert_eq!(document.all().sheet("bat.png").map(|sheet| sheet.columns), Some(3));
-        file.overwrite(&document).unwrap();
+        file.save_over(&mut document, &["bat.png.frames".to_owned()]).unwrap();
 
         document.apply("Cut", [cut("moth.png", 4)]);
-        file.save(&document).unwrap();
+        file.save(&mut document).unwrap();
         assert!(file.damaged().sheets.is_empty());
         assert_eq!(fs::read_to_string(&moth).unwrap(), "lindworm-frames 1\n\ncolumns 4\n");
         fs::remove_dir_all(&folder).unwrap();
@@ -934,7 +1070,7 @@ mod tests {
             Change::RenameScene { name: cave, new: moved },
         ];
         document.apply("Change", changes);
-        files.save(&document).unwrap();
+        files.save(&mut document).unwrap();
         assert!(!scenes.join("rooms").exists() && scenes.join("caves/cave.scene").exists());
         assert_eq!(fs::read_to_string(scenes.join("torn.scene")).unwrap(), marks);
         assert_eq!(open().1.all(), document.all());
@@ -942,17 +1078,16 @@ mod tests {
         let unsaved = ["main", "gate", "rooms/cave", "caves/cave"]
             .map(|name| !files.is_scene_saved(&document, name));
         assert_eq!(unsaved, [false, true, true, true]);
-        files.save(&document).unwrap();
+        files.save(&mut document).unwrap();
         assert_eq!(open().1.all(), document.all());
 
         // Another program adds one while there is unsaved work.
         document.redo();
         write("hut", &named("Hut"));
-        assert!(matches!(files.save(&document), Err(SaveError::Changed)));
-        files.overwrite(&document).unwrap();
-        assert!(scenes.join("hut.scene").exists() && document.get("hut").is_none());
         assert_eq!(files.take_from_disk(&mut document), Ok(true));
-        assert!(document.get("hut").is_some() && document.get("gate").is_some());
+        assert!(document.get("hut").is_some() && !files.is_saved(&document));
+        files.save(&mut document).unwrap();
+        assert!(scenes.join("hut.scene").exists() && document.get("gate").is_some());
         fs::remove_dir_all(&root).unwrap();
     }
 }

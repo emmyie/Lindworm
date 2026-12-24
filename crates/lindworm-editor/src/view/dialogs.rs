@@ -315,21 +315,38 @@ fn ask_about_newer(ui: &mut Ui, version: &str) -> Option<bool> {
     answer.map(|place| place == 0)
 }
 
+/// The heading and the text of the question about files that both sides changed.
+fn conflict_texts(conflict: &Conflict) -> (String, String) {
+    let files = match conflict {
+        Conflict::Scene(files) => files.as_slice(),
+        Conflict::Code(name) => std::slice::from_ref(name),
+    };
+    let (heading, what, they, versions) = match files {
+        [file] => {
+            (format!("{file} was changed elsewhere"), "this file".to_owned(), "it", "version")
+        }
+        _ => {
+            let heading = format!("{} files were changed elsewhere", files.len());
+            (heading, files.join(", "), "they", "versions")
+        }
+    };
+    let text = format!(
+        "Another program wrote to {what} while {they} had unsaved changes here. If you take the \
+         other {versions}, Undo brings yours back."
+    );
+    (heading, text)
+}
+
 fn ask_about_conflict(
     workspace: &mut Workspace,
     ui: &mut Ui,
     conflict: Conflict,
 ) -> Option<Dialog> {
-    let name = match &conflict {
-        Conflict::Scene => "The scene",
-        Conflict::Code(name) => name,
-    };
+    let (heading, text) = conflict_texts(&conflict);
     // No Enter here: either answer gives up one of the two versions.
-    let text = "Another program wrote to this file while it had unsaved changes here. If you take \
-                the other version, Undo brings yours back.";
-    let heading = format!("{name} was changed elsewhere");
-    let answer = dialog(ui, &heading, [WIDTH, 164.0], |ui, mut area| {
-        ui.paragraph(&mut area, text, Style::Body, ui.theme.muted);
+    let height = height_for(ui, [&text]);
+    let answer = dialog(ui, &heading, [WIDTH, height], |ui, mut area| {
+        ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
         buttons(ui, area, &["Cancel", "Take the other", "Keep mine"])
     });
     match answer {

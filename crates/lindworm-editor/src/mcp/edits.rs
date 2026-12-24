@@ -179,7 +179,7 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     if document.revision() == 0 {
         return Ok("The scenes already were like this.".to_owned());
     }
-    file.save(&document).map_err(|error| format!("Cannot save the scenes: {error}"))?;
+    file.save(&mut document).map_err(|error| format!("Cannot save the scenes: {error}"))?;
     Ok(format!("Saved.\n{}", tell(&done).join("\n")))
 }
 

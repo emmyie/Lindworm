@@ -259,6 +259,7 @@ impl Program for Editor {
             }
             Place::Project(workspace) => {
                 workspace.keys.read(controls);
+                workspace.is_mouse_held = self.ui.input.held;
                 workspace.update(elapsed, view::pad(workspace, &self.ui));
                 let around = Around {
                     themes: &self.themes,
