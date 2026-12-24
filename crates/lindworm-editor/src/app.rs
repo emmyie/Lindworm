@@ -280,6 +280,11 @@ impl Program for Editor {
     fn may_close(&mut self) -> bool {
         match &mut self.place {
             Place::Start(_) => true,
+            // Closes in the next frame, after the field has handed over its text.
+            Place::Project(workspace) if self.ui.is_typing() => {
+                workspace.view.wants_to_quit = true;
+                false
+            }
             Place::Project(workspace) => workspace.leave(Request::Quit).is_some(),
         }
     }

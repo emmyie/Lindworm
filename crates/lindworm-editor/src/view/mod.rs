@@ -64,6 +64,8 @@ pub struct ViewState {
     gesture: u64,
     tree: tree::TreeState,
     renaming: Option<u32>,
+    /// The window was asked to close while something was typed.
+    pub wants_to_quit: bool,
     pub files: files::FilesState,
     pub inspector: inspector::InspectorState,
     picker: picker::Picker,
@@ -99,6 +101,7 @@ impl Default for ViewState {
             gesture: 0,
             tree: tree::TreeState::default(),
             renaming: None,
+            wants_to_quit: false,
             files: files::FilesState::default(),
             inspector: inspector::InspectorState::default(),
             picker: picker::Picker::default(),
@@ -221,7 +224,7 @@ pub fn show(
     ui: &mut Ui,
     controls: &Controls,
     around: &Around,
-    mut window: Rect,
+    window: Rect,
 ) -> Option<Request> {
     ui.accent = match workspace.run.phase() {
         Phase::Stopped => ui.theme.accent,
@@ -231,24 +234,43 @@ pub fn show(
     if ui.input.clicked {
         workspace.view.gesture = workspace.new_gesture();
     }
-    let mut request = None;
-    if workspace.view.dialogs.are_closed()
-        && let Some(action) = actions::pressed(workspace, ui, controls)
-    {
-        // What is still being typed belongs to what comes before the action.
-        ui.finish_typing();
-        request = actions::perform(workspace, ui, action);
-    }
+    let action = if std::mem::take(&mut workspace.view.wants_to_quit) {
+        Some(Action::Quit)
+    } else if workspace.view.dialogs.are_closed() {
+        actions::pressed(workspace, ui, controls)
+    } else {
+        None
+    };
     if !controls.dropped_files.is_empty() && workspace.view.dialogs.are_closed() {
         workspace.add_pictures(&controls.dropped_files);
+    }
+    draw_and_perform(workspace, ui, around, window, action)
+}
+
+/// Draws the window, and does what a shortcut asked for only afterwards. By then,
+/// every field has handed over what was typed into it, so that saving includes it
+/// and hiding a panel does not lose it.
+fn draw_and_perform(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    around: &Around,
+    mut window: Rect,
+    action: Option<Action>,
+) -> Option<Request> {
+    if action.is_some() {
+        ui.finish_typing();
     }
 
     ui.fill(window, ui.theme.window);
     let top = window.cut_top(TOP_BAR);
-    request = top::show(workspace, ui, around, top).or(request);
     let status = window.cut_bottom(STATUS_BAR);
     bottom::status_bar(workspace, ui, status);
     show_columns(workspace, ui, window);
+    // After the panels, for the same reason: its buttons and menus act at once.
+    let mut request = top::show(workspace, ui, around, top);
+    if let Some(action) = action {
+        request = actions::perform(workspace, ui, action).or(request);
+    }
 
     toast::show(workspace, ui);
     dialogs::show(workspace, ui).or(request)
@@ -384,5 +406,61 @@ fn component_icon(name: &str) -> Icon {
         "hinge" => Icon::Hinge,
         "camera" => Icon::Camera,
         _ => Icon::Braces,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+    use std::{env, fs, process};
+
+    use lindworm_app::Screen as Window;
+    use lindworm_ui::Theme;
+
+    use super::*;
+    use crate::project::Builder;
+    use crate::project::{Folder, SCENE_FILE};
+
+    /// One frame of the whole window, with letters typed and an action pressed.
+    fn frame(workspace: &mut Workspace, ui: &mut Ui, text: &str, action: Option<Action>) {
+        let mut controls = Controls::default();
+        text.clone_into(&mut controls.text);
+        let screen = Window { size: [1440.0, 860.0], scale: 1.0 };
+        let window = ui.begin(&controls, screen, Duration::from_millis(16));
+        let themes = Themes { names: Vec::new(), current: String::new() };
+        let around = Around { themes: &themes, recent: &[] };
+        draw_and_perform(workspace, ui, &around, window, action);
+        ui.end();
+    }
+
+    #[test]
+    fn an_action_waits_for_what_is_still_being_typed() {
+        let root = env::temp_dir().join(format!("lindworm-typing-{}", process::id()));
+        Folder::create(&root, "Typing").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut ui = Ui::new(Theme::default());
+        let id = workspace.add_object("First", None, [0.0; 2], Vec::new());
+        let name = |workspace: &Workspace| workspace.document.scene().get(id).unwrap().name.clone();
+
+        // Renaming in the tree, and saving.
+        workspace.view.start_renaming(id);
+        frame(&mut workspace, &mut ui, "", None);
+        frame(&mut workspace, &mut ui, "Moon", None);
+        frame(&mut workspace, &mut ui, "", Some(Action::Save));
+        let saved = fs::read_to_string(root.join(SCENE_FILE)).unwrap();
+        assert!(saved.contains("Moon"), "{saved}");
+        assert!(workspace.is_saved());
+        frame(&mut workspace, &mut ui, "", None);
+        assert!(!ui.is_typing(), "the renaming is over");
+        assert_eq!(name(&workspace), "Moon");
+
+        // The name in the inspector, and an action that hides the inspector.
+        ui.type_in(Id::new(("name", id)), "Moon");
+        frame(&mut workspace, &mut ui, "", None);
+        frame(&mut workspace, &mut ui, "Sun", None);
+        frame(&mut workspace, &mut ui, "", Some(Action::ShowCode));
+        assert!(workspace.screen == Screen::Code);
+        assert_eq!(name(&workspace), "Sun");
+        fs::remove_dir_all(root).unwrap();
     }
 }

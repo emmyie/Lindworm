@@ -248,9 +248,11 @@ impl Ui {
         [0, 1].map(|axis| self.input.mouse[axis] - from[axis])
     }
 
-    /// Whether letters go to a text field, and are not shortcuts.
+    /// Whether letters go to a text field, and are not shortcuts. This lasts until
+    /// a field that was told to finish has handed over its text, so that nobody
+    /// starts the same field anew before that.
     pub fn is_typing(&self) -> bool {
-        self.typing.is_some()
+        self.typing.is_some() || self.finished.is_some()
     }
 
     /// Whether the keys of this frame belong to a text field, even if one of them
