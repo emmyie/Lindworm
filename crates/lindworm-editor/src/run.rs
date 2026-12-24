@@ -11,6 +11,8 @@ use lindworm_link::{
 use lindworm_player::{LONGEST_CATCH_UP, between};
 use lindworm_world::TICKS_PER_SECOND;
 
+use crate::runs::{Player, SavedRun};
+
 /// Ticks that were asked for but did not come yet. With more, the game is too
 /// slow, and waits instead of falling behind.
 const MOST_OPEN_QUESTIONS: u32 = 6;
@@ -30,6 +32,14 @@ pub enum Phase {
     Frozen,
 }
 
+/// A run that should be saved.
+pub struct Kept {
+    pub run: SavedRun,
+    /// Where it was saved before it went on.
+    pub name: Option<String>,
+    number: u32,
+}
+
 /// The game of a project, whether it is being played or not.
 pub struct Run {
     folder: PathBuf,
@@ -38,6 +48,14 @@ pub struct Run {
     is_ready: bool,
     components: Vec<ComponentInfo>,
     phase: Phase,
+
+    /// Counts the runs, so that a new one is not saved over the last.
+    number: u32,
+    /// The name it was saved under.
+    name: Option<String>,
+    /// Something was played that is not saved yet.
+    must_keep: bool,
+    kept: Option<Kept>,
 
     // Enough to repeat the run.
     seed: u64,
@@ -83,6 +101,10 @@ impl Run {
             is_ready: false,
             components: Vec::new(),
             phase: Phase::Stopped,
+            number: 0,
+            name: None,
+            must_keep: false,
+            kept: None,
             seed: 0,
             scene: String::new(),
             inputs: Vec::new(),
@@ -191,16 +213,35 @@ impl Run {
     // What the user does
 
     pub fn play(&mut self, seed: u64, scene: String) {
+        self.begin(seed, scene, Vec::new());
+        self.phase = Phase::Running;
+    }
+
+    /// Shows a saved run from its start, as it was played.
+    pub fn open(&mut self, run: &SavedRun) {
+        let mut inputs = run.inputs();
+        if let Some(crash) = run.crash.as_ref().filter(|crash| crash.system.is_empty()) {
+            // It hung here, and would do so again.
+            inputs.truncate(crash.tick.saturating_sub(1) as usize);
+        }
+        self.begin(run.seed, run.scene.clone(), inputs);
+        self.phase = Phase::Frozen;
+        self.is_watching = true;
+    }
+
+    fn begin(&mut self, seed: u64, scene: String, inputs: Vec<u64>) {
+        self.keep(None);
+        self.number += 1;
+        self.name = None;
         self.seed = seed;
         self.scene = scene;
-        self.inputs.clear();
+        self.inputs = inputs;
         self.log.clear();
         self.output.clear();
         self.tick = 0;
         self.moment = None;
         self.previous = None;
         self.traces = None;
-        self.phase = Phase::Running;
         self.is_watching = false;
         self.must_repeat = true;
         self.must_show = false;
@@ -212,6 +253,7 @@ impl Run {
     }
 
     pub fn stop(&mut self) {
+        self.keep(None);
         self.phase = Phase::Stopped;
         self.is_watching = false;
         self.watched = None;
@@ -283,12 +325,46 @@ impl Run {
     }
 
     fn cut(&mut self, tick: u32) {
+        if (tick as usize) < self.inputs.len() {
+            // From here on, it is another run.
+            self.number += 1;
+            self.name = None;
+        }
         self.inputs.truncate(tick as usize);
         self.log.retain(|(logged, _)| *logged <= tick);
         self.logged_until = tick;
         self.tick = tick;
         self.traces = None;
         self.ask(ToGame::Cut { tick });
+    }
+
+    /// Copies what was played since the last time, so that it can be saved. Ticks
+    /// that nobody saw yet are left out. `lost` is why the game is gone.
+    fn keep(&mut self, lost: Option<&str>) {
+        let Some(moment) = self.moment.as_ref().filter(|_| self.must_keep) else { return };
+        self.must_keep = false;
+        let crash = moment.crash.clone().or_else(|| {
+            let message = lost?.to_owned();
+            Some(CrashInfo { tick: moment.end + 1, system: String::new(), message, place: None })
+        });
+        let seen = crash.as_ref().map_or(moment.end, |crash| crash.tick) as usize;
+        let inputs = &self.inputs[..seen.min(self.inputs.len())];
+        let mut run = SavedRun::new(Player::User, self.seed, &self.scene, inputs);
+        run.log.clone_from(&self.log);
+        run.crash = crash;
+        self.kept = Some(Kept { run, name: self.name.clone(), number: self.number });
+    }
+
+    /// The run that should be saved now, if there is one.
+    pub fn take_kept(&mut self) -> Option<Kept> {
+        self.kept.take()
+    }
+
+    /// Remembers where a run was saved, to save the same one there again.
+    pub fn was_saved(&mut self, kept: &Kept, name: String) {
+        if kept.number == self.number {
+            self.name = Some(name);
+        }
     }
 
     /// The object whose values are shown.
@@ -356,6 +432,7 @@ impl Run {
 
     fn push(&mut self, input: u64) {
         self.inputs.push(input);
+        self.must_keep = true;
         self.ask(ToGame::Step { input });
     }
 
@@ -383,6 +460,7 @@ impl Run {
         } else if self.is_watching && !self.must_show && !self.must_trace {
             self.watch_on(elapsed);
         } else if self.open_questions == 0 {
+            self.keep(None);
             if std::mem::take(&mut self.must_show) {
                 self.ask(ToGame::Show { tick: self.tick });
             } else if std::mem::take(&mut self.must_trace) {
@@ -534,6 +612,7 @@ impl Run {
         let Some(end) = end.filter(|_| !is_new) else {
             return self.fail(&format!("{reason}."));
         };
+        self.keep(Some(&format!("{reason}.")));
         self.inputs.truncate(end as usize);
         self.start_process();
         self.phase = Phase::Frozen;

@@ -21,6 +21,12 @@ Freeze the game, and look at the **Timeline**:
 - The inspector shows all values under **Now**. Those that changed in this tick are marked, together with what they were before.
 - **Play on from here**, or F6, goes on from the moment you see. What came after it is forgotten.
 
+## Runs you played before
+
+The editor keeps your last 20 runs in the project. Click one under **Runs** to watch it again. Freeze it to look at any moment, just like after playing it. If you play on from there, you get a new run, and the old one stays.
+
+A run is repeated with the code of today. If you changed a rule since then, it can go differently.
+
 ## Change something
 
 The game does not have to stop for a change:

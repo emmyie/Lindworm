@@ -85,6 +85,7 @@ pub enum Action {
     ToEnd,
     PreviousEvent,
     NextEvent,
+    ShowRuns,
     Build,
     Documentation,
     Shortcuts,
@@ -207,6 +208,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::ToEnd, "To the end of the run", None, Menu::Game, Key(KeyCode::End, "End")),
         info(Action::PreviousEvent, "Previous event", Some(Icon::PreviousEvent), Menu::Game, NO_KEY),
         info(Action::NextEvent, "Next event", Some(Icon::NextEvent), Menu::Game, NO_KEY),
+        info(Action::ShowRuns, "Saved runs", Some(Icon::Rewind), Menu::Game, NO_KEY),
         info(Action::Build, "Build again", Some(Icon::Hammer), Menu::Game, Command('b')),
 
         info(Action::Documentation, "Documentation", Some(Icon::External), Menu::Help, NO_KEY),
@@ -438,6 +440,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::OpenProject => return Some(Request::Browse),
         Action::Shortcuts => workspace.view.dialogs.open(Dialog::Shortcuts { is_new: true }),
         Action::Documentation => open_elsewhere(workspace, Path::new(DOCUMENTATION)),
+        Action::ShowRuns => workspace.view.show_runs(),
         Action::ReportProblem => open_elsewhere(workspace, Path::new(ISSUES)),
         Action::NewTheme => return Some(Request::NewTheme),
         Action::Save => _ = workspace.save(),
