@@ -10,6 +10,8 @@ use winit::window::{Fullscreen, Window, WindowId};
 use lindworm_draw::{Atlas, Canvas};
 
 use crate::Controls;
+#[cfg(target_os = "linux")]
+use crate::drops::Drops;
 use crate::renderer::WindowRenderer;
 #[cfg(not(target_family = "wasm"))]
 use crate::waiting::wait_for;
@@ -89,6 +91,8 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         title: String::new(),
         is_full_screen: false,
         last_frame: Instant::now(),
+        #[cfg(target_os = "linux")]
+        drops: Drops::watch(event_loop.owned_display_handle()),
         #[cfg(not(target_family = "wasm"))]
         failure: None,
     };
@@ -116,6 +120,8 @@ struct App<P> {
     title: String,
     is_full_screen: bool,
     last_frame: Instant,
+    #[cfg(target_os = "linux")]
+    drops: Option<Drops>,
     #[cfg(not(target_family = "wasm"))]
     failure: Option<String>,
 }
@@ -126,6 +132,10 @@ impl<P: Program> App<P> {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame);
         self.last_frame = now;
+        #[cfg(target_os = "linux")]
+        if let Some(drops) = &mut self.drops {
+            self.controls.dropped_files.extend(drops.take());
+        }
         let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed)?;
         renderer.window.set_cursor(self.controls.cursor);
         if self.controls.full_screen != self.is_full_screen {

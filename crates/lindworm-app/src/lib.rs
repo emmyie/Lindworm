@@ -4,6 +4,8 @@
 #[cfg(target_family = "wasm")]
 mod browser;
 mod controls;
+#[cfg(target_os = "linux")]
+mod drops;
 mod renderer;
 #[cfg(not(target_family = "wasm"))]
 mod waiting;

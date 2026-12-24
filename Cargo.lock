@@ -940,6 +940,7 @@ dependencies = [
  "lindworm-draw",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wayland-client",
  "web-time",
  "wgpu",
  "winit",

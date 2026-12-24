@@ -52,7 +52,7 @@ The editor keeps the game in order while you do that. If you rename a component,
 
 ## Pictures
 
-**Add pictures** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window, but not on Linux with Wayland. Or save them into the folder yourself: the editor finds them.
+**Add pictures** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
 
 Drag a picture from the list into the scene to make an object with a [sprite](objects.md#sprite). A double click opens it in your drawing program. When you save it there, the scene and the running game show it at once.
 

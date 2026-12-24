@@ -20,8 +20,7 @@ pub struct Controls {
     pub text: String,
     /// The keys typed since the last frame, by what is printed on them.
     letters: Vec<char>,
-    /// Files that were dragged into the window since the last frame. Some systems
-    /// never report any, such as Linux with Wayland.
+    /// Files that were dragged into the window since the last frame.
     pub dropped_files: Vec<PathBuf>,
     /// Lines scrolled since the last frame. Positive is up.
     pub scrolled: f32,

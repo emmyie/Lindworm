@@ -217,7 +217,8 @@ impl Workspace {
         match problems.first() {
             Some(problem) => self.complain(format!("{what} added, but not all: {problem}")),
             None if is_new => {
-                self.say_with_undo(format!("{what} added. Drag it into the scene to use it"));
+                let them = if added.len() == 1 { "it" } else { "them" };
+                self.say_with_undo(format!("{what} added. Drag {them} into the scene"));
             }
             None => self.say(format!("Already in the project: {what}")),
         }
