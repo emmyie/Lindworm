@@ -264,8 +264,32 @@ pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     }
 }
 
+/// Why the selected object cannot be seen or taken in the scene, if it cannot.
+fn out_of_reach(workspace: &Workspace) -> Option<String> {
+    let &[id] = workspace.selection.as_slice() else { return None };
+    let name = &workspace.document.scene().get(id)?.name;
+    let text = if workspace.stage.is_hidden(id) {
+        format!("{name} is hidden in the editor. {} shows it.", keys(Action::Hide))
+    } else if workspace.is_locked(id) {
+        let unlock = keys(Action::Lock);
+        format!("{name} is locked, so the mouse leaves it alone here. {unlock} unlocks it.")
+    } else if !workspace.view.scene.sees(&workspace.stage.bounds(id)) {
+        format!("{name} is outside of the view. {} shows it.", keys(Action::ZoomToSelection))
+    } else {
+        return None;
+    };
+    Some(text)
+}
+
 /// What the mouse and the keys do right now.
 fn hint(workspace: &Workspace, ui: &Ui) -> String {
+    let in_scene = matches!(workspace.focus, Focus::Panels | Focus::Tree);
+    if workspace.screen == Screen::Scene
+        && in_scene
+        && let Some(why) = out_of_reach(workspace)
+    {
+        return why;
+    }
     let text = match (workspace.screen, workspace.focus) {
         _ if has_controls(workspace, ui) => {
             let [freeze, stop] = [Action::FreezeOrPlayOn, Action::PlayOrStop].map(keys);

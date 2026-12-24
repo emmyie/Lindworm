@@ -111,6 +111,17 @@ impl SceneView {
         if snapped { self.camera.map(|value| snap(value, self.grid_step())) } else { self.camera }
     }
 
+    /// Whether any of a box is in the view.
+    pub fn sees(&self, bounds: &Bounds) -> bool {
+        let half = [self.area.width, self.area.height].map(|side| side / 2.0 / self.zoom);
+        let corners = bounds.corners();
+        (0..2).all(|axis| {
+            let from_middle = corners.map(|corner| corner[axis] - self.camera[axis]);
+            from_middle.iter().any(|at| *at > -half[axis])
+                && from_middle.iter().any(|at| *at < half[axis])
+        })
+    }
+
     /// Whether something is being dragged or drawn.
     pub fn is_dragging(&self) -> bool {
         self.gesture.is_some()
@@ -882,6 +893,19 @@ fn show_zoom(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
 mod tests {
     use super::*;
     use crate::trial::Bench;
+
+    #[test]
+    fn a_box_is_seen_as_long_as_a_part_of_it_is_in_the_view() {
+        // 10 units in each direction at 40 points for a unit.
+        let view = SceneView { area: Rect::new(0.0, 0.0, 400.0, 400.0), ..SceneView::default() };
+        let sees = |center, half| view.sees(&Bounds { center, angle: 0.0, half });
+        assert!(sees([0.0, 0.0], [1.0, 1.0]));
+        assert!(sees([5.5, 0.0], [1.0, 1.0]), "half of it");
+        assert!(sees([0.0, 0.0], [50.0, 50.0]), "larger than the view");
+        assert!(sees([4.0, -4.0], [0.0, 0.0]), "an object with only a place");
+        assert!(!sees([7.0, 0.0], [1.0, 1.0]));
+        assert!(!sees([0.0, -7.0], [1.0, 1.0]));
+    }
 
     #[test]
     fn a_drag_that_is_given_up_changes_nothing() {
