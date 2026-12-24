@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use lindworm_link::{ComponentInfo, Moment, ObjectInfo, ValueName};
+use lindworm_link::{ComponentInfo, Moment, ObjectInfo, ValueName, Whose};
 use serde::Deserialize;
 
 use super::edits::no_such_field;
@@ -80,7 +80,7 @@ impl ValueOf {
     /// Nothing if there is no such object. Of several with a name, the first one counts.
     fn name(&self, objects: &[ObjectInfo]) -> Option<ValueName> {
         let object = match &self.object {
-            Some(wanted) => Some(find(objects, wanted).first()?.id),
+            Some(wanted) => Some(Whose::Object(find(objects, wanted).first()?.id)),
             None => None,
         };
         Some(ValueName { object, component: self.component.clone(), field: self.field.clone() })
@@ -114,7 +114,7 @@ impl Asked {
         if there.is_empty() {
             return Ok(vec![None; names.len()]);
         }
-        let mut rows = game.history(there, last.tick, last.tick)?;
+        let (mut rows, _) = game.history(there, last.tick, last.tick)?;
         let mut texts = rows.pop().unwrap_or_default().into_iter();
         Ok(names.into_iter().map(|name| name.and_then(|_| texts.next().flatten())).collect())
     }

@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use lindworm_link::{Heard, Mark, MarkForm, Moment, ObjectInfo, Soundscape, ValueName, Watched};
+use lindworm_link::{
+    Heard, Mark, MarkForm, Moment, Named, ObjectInfo, Soundscape, ValueName, Watched, Whose,
+};
+use lindworm_world::EntityId;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -20,6 +23,8 @@ const MOST_OBJECTS: usize = 60;
 /// More objects are put into a table.
 const MOST_IN_FULL: usize = 5;
 const MOST_MARKS: usize = 20;
+/// More objects that had a name one after the other are only counted.
+const MOST_OWNERS: usize = 8;
 const MOST_ROWS: usize = 60;
 /// A value that changes less often is shown at every change.
 const RARE: usize = 20;
@@ -260,19 +265,20 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
             ),
             None => None,
         };
-        let object = followed.as_ref().map(|followed| followed.object);
+        let object = followed.as_ref().map(|followed| &followed.whose);
         let owner = followed.as_ref().map(|followed| followed.title.as_str());
         let (component, fields) = wanted.fields(&opened.game.components)?;
         for field in fields {
             let when = wanted.when.as_deref().map(Condition::parse).transpose()?;
             columns.push((title_of(owner, component, field), when));
             let (component, field) = (component.to_owned(), field.to_owned());
-            names.push(ValueName { object, component, field });
+            names.push(ValueName { object: object.cloned(), component, field });
         }
         let note = followed.and_then(|followed| followed.note);
         notes.extend(note.filter(|note| !notes.contains(note)));
     }
-    let rows = opened.game.history(names, first, last)?;
+    let (rows, named) = opened.game.history(names, first, last)?;
+    notes.extend(named.iter().filter_map(|named| who_was(named, &moments)));
     let mut text = format!("{}, tick {first} to {last} of {}.\n", opened.name, opened.moment.end);
     text.push_str(&opened.hint);
     text.extend(opened.game.strays().map(|strays| strays + "\n"));
@@ -401,19 +407,22 @@ impl Opened {
 /// The object that a table is about.
 #[derive(PartialEq, Debug)]
 struct Followed {
-    object: u64,
+    whose: Whose,
     title: String,
     /// Says so if other objects could have been meant too.
     note: Option<String>,
 }
 
 /// Finds an object in the first of these moments that has it. Of several that rules
-/// added with this name, it is the first one.
+/// added with this name, it is the first one. If there never are several at once, it is
+/// whichever has the name, so that a player is followed from level to level.
 fn follow(moments: &[Vec<ObjectInfo>], wanted: &str) -> Result<Option<Followed>, String> {
     let mut followed = None;
+    let mut are_several = false;
     let mut matching = BTreeSet::new();
     for objects in moments {
         let found = find(objects, wanted);
+        are_several |= found.len() > 1;
         matching.extend(found.iter().map(|object| object.id));
         if followed.is_some() {
             continue;
@@ -424,6 +433,10 @@ fn follow(moments: &[Vec<ObjectInfo>], wanted: &str) -> Result<Option<Followed>,
         followed = found.first().map(|object| (*object, label(object, objects)));
     }
     let Some((object, label)) = followed else { return Ok(None) };
+    if !are_several && object.name.eq_ignore_ascii_case(wanted.trim()) {
+        let (whose, title) = (Whose::Name(object.name.clone()), object.name.clone());
+        return Ok(Some(Followed { whose, title, note: None }));
+    }
     let others = matching.len() - 1;
     let note = (others > 0).then(|| {
         let objects = if others == 1 { "object was" } else { "objects were" };
@@ -437,7 +450,32 @@ another one, give its id, which `look` tells.\n"
         Some(_) => object.name.clone(),
         None => label,
     };
-    Ok(Some(Followed { object: object.id, title, note }))
+    Ok(Some(Followed { whose: Whose::Object(object.id), title, note }))
+}
+
+/// What to know about a name that was not the name of a single object all the time.
+fn who_was(named: &Named, moments: &[Vec<ObjectInfo>]) -> Option<String> {
+    let Named { name, objects, most } = named;
+    if objects.len() < 2 && *most < 2 {
+        return None;
+    }
+    let known = |id: u64| moments.iter().flatten().find(|object| object.id == id);
+    let id = |id: u64| known(id).map_or_else(|| format!("{:?}", EntityId::from_bits(id)), id_of);
+    let shown = objects.iter().take(MOST_OWNERS);
+    let shown: Vec<String> =
+        shown.map(|(tick, object)| format!("{} from tick {tick}", id(*object))).collect();
+    let mut text = format!("`{name}` was {}", shown.join(", "));
+    if objects.len() > MOST_OWNERS {
+        let _ = write!(text, ", and then {} more", objects.len() - MOST_OWNERS);
+    }
+    if *most > 1 {
+        let _ = write!(
+            text,
+            ". Up to {most} objects had this name at once. This follows one until it is gone, and \
+             then the next. For another one, give its id, which `look` tells"
+        );
+    }
+    Some(text + ".\n")
 }
 
 fn not_found(moments: &[Vec<ObjectInfo>], wanted: &str, first: u32, last: u32) -> String {
@@ -510,16 +548,40 @@ mod tests {
         let followed = |wanted: &str| follow(&moments, wanted).unwrap();
 
         let draugr = followed("Draugr").unwrap();
-        assert_eq!((draugr.object, draugr.title.as_str()), (2, "Draugr (#2.0)"));
+        assert_eq!((draugr.whose, draugr.title.as_str()), (Whose::Object(2), "Draugr (#2.0)"));
         let note = draugr.note.unwrap();
         assert!(note.contains("At least 2 more objects were called `Draugr`"), "{note}");
         assert!(note.contains("only Draugr (#2.0)") && note.contains("give its id"), "{note}");
 
-        assert_eq!(followed("#1.0").map(|one| (one.object, one.note)), Some((1, None)));
-        assert_eq!(followed("Bat").map(|one| (one.object, one.note)), Some((9, None)));
+        let whose = |wanted: &str| followed(wanted).map(|one| (one.whose, one.note));
+        assert_eq!(whose("#1.0"), Some((Whose::Object(1), None)));
+        assert_eq!(whose("bat"), Some((Whose::Name("Bat".to_owned()), None)));
         assert_eq!(followed("Wolf"), None);
         let problem = not_found(&moments, "Wolf", 0, 60);
         assert!(problem.contains("There are: Bat, 3 x Draugr."), "{problem}");
+    }
+
+    #[test]
+    fn a_name_can_go_from_one_object_to_the_next() {
+        let player = ObjectInfo { scene_id: Some(0xAB), ..added(4, "Player") };
+        let moments = [vec![player], vec![added(2, "Player")]];
+        let followed = follow(&moments, "player").unwrap().unwrap();
+        assert_eq!(followed.whose, Whose::Name("Player".to_owned()));
+
+        let named = |objects: &[(u32, u64)], most| Named {
+            name: "Player".to_owned(),
+            objects: objects.to_vec(),
+            most,
+        };
+        assert_eq!(who_was(&named(&[(0, 2)], 1), &moments), None);
+        let told = who_was(&named(&[(0, 2), (60, 3), (90, 4)], 1), &moments).unwrap();
+        let expected = "`Player` was #2.0 from tick 0, #3.0 from tick 60, 000000ab from tick 90.\n";
+        assert_eq!(told, expected);
+        let told = who_was(&named(&[(0, 2)], 3), &moments).unwrap();
+        assert!(told.contains("Up to 3 objects") && told.contains("give its id"), "{told}");
+        let many: Vec<(u32, u64)> = (0..20).map(|number| (number, u64::from(number))).collect();
+        let told = who_was(&named(&many, 1), &moments).unwrap();
+        assert!(told.ends_with("#7.0 from tick 7, and then 12 more.\n"), "{told}");
     }
 
     #[test]

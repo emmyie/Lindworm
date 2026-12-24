@@ -5,15 +5,15 @@ use std::sync::mpsc::{self, Receiver};
 use std::{process, thread};
 
 use lindworm_run::{History, message_of};
-use lindworm_world::{Cells, EntityId, Field, Kind, Pad, PadBits, Project, Scene, Sim};
+use lindworm_world::{Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, Scene, Sim};
 
 use crate::describe::{point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
 use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
-    CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, ObjectInfo, TableHashes, ToGame,
-    Traces, Value, ValueName, Watched, describe, picture,
+    CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, Named, ObjectInfo, Rows,
+    TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, describe, picture,
 };
 
 thread_local! {
@@ -195,9 +195,9 @@ impl<W: Project> Host<W> {
                 send(&FromGame::Values(all))
             }
             ToGame::History { values, first, last } => {
-                let history = look_back(|| self.values_over_time(&values, first, last))?;
+                let (rows, named) = look_back(|| self.values_over_time(&values, first, last))?;
                 self.tell_strays()?;
-                send(&FromGame::History(history))
+                send(&FromGame::History { rows, named })
             }
             ToGame::Hashes => {
                 let hashes = look_back(|| self.hashes())?;
@@ -366,29 +366,35 @@ impl<W: Project> Host<W> {
 
     /// One row for every tick from `first` to `last`, as far as the run goes. It
     /// stops there, so that a question about early ticks of a long run is quick.
-    fn values_over_time(
-        &self,
-        wanted: &[ValueName],
-        first: u32,
-        last: u32,
-    ) -> Vec<Vec<Option<String>>> {
+    fn values_over_time(&self, wanted: &[ValueName], first: u32, last: u32) -> (Rows, Vec<Named>) {
         let mut rows = Vec::new();
+        let mut named = names_in(wanted);
         self.history.walk(first.min(self.history.last_tick()), last, |sim| {
             let world = sim.game();
             let tables = world.tables();
+            for named in &mut named {
+                follow(named, sim.tick(), world.blocks().objects);
+            }
             let read = |wanted: &ValueName| {
                 let (_, table) = tables.iter().find(|(name, _)| *name == wanted.component)?;
-                let Some(object) = wanted.object.map(EntityId::from_bits) else {
-                    let objects = world.blocks().objects.iter();
-                    return Some(objects.filter(|(id, _)| table.has(*id)).count().to_string());
+                let object = match &wanted.object {
+                    None => {
+                        let objects = world.blocks().objects.iter();
+                        return Some(objects.filter(|(id, _)| table.has(*id)).count().to_string());
+                    }
+                    Some(Whose::Object(object)) => *object,
+                    Some(Whose::Name(name)) => {
+                        named.iter().find(|named| named.name == *name)?.objects.last()?.1
+                    }
                 };
+                let object = EntityId::from_bits(object);
                 let text = table.read(object, &wanted.field, world.blocks().objects)?;
                 let field = table.fields().iter().find(|field| field.name == wanted.field)?;
                 Some(shown(field, text))
             };
             rows.push(wanted.iter().map(read).collect());
         });
-        rows
+        (rows, named)
     }
 
     fn hashes(&self) -> Hashes {
@@ -443,6 +449,29 @@ impl<W: Project> Host<W> {
             }
         }
         traces
+    }
+}
+
+/// Every name in a question, once.
+fn names_in(wanted: &[ValueName]) -> Vec<Named> {
+    let mut names: Vec<Named> = Vec::new();
+    for value in wanted {
+        let Some(Whose::Name(name)) = &value.object else { continue };
+        if names.iter().all(|named| named.name != *name) {
+            names.push(Named { name: name.clone(), ..Named::default() });
+        }
+    }
+    names
+}
+
+/// Goes on with the next object of this name if the last one is gone.
+fn follow(named: &mut Named, tick: u32, all: &Objects) {
+    let Named { name, objects, most } = named;
+    let has_name = all.iter().filter(|(_, object)| object.name == *name);
+    let there: Vec<u64> = has_name.map(|(id, _)| id.to_bits()).collect();
+    *most = there.len().max(*most);
+    if objects.last().is_none_or(|(_, last)| !there.contains(last)) {
+        objects.extend(there.first().map(|first| (tick, *first)));
     }
 }
 

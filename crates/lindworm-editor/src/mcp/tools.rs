@@ -190,7 +190,7 @@ actions, which a game usually asks for. The others are: {}.",
         "items": {
             "type": "object",
             "properties": {
-                "object": { "type": "string", "description": "Name, id or path. Without it, how many objects have the component." },
+                "object": { "type": "string", "description": "Name, id or path. A name is followed from one object to the next, such as the player of each level. Without it, how many objects have the component." },
                 "component": { "type": "string" },
                 "field": { "type": "string", "description": "Without it, all fields." }
             },
@@ -552,6 +552,8 @@ mod tests {
         let table = ask("history", values("Way on/Glow")).unwrap();
         assert!(table.contains("levels/cave/Way on/Glow (#"), "the level was kept: {table}");
 
+        a_name_is_followed_through_levels(&root, &ask);
+
         // A file is in the way of the folder of the runs.
         fs::remove_dir_all(root.join(".lindworm/runs")).unwrap();
         fs::write(root.join(".lindworm/runs"), "").unwrap();
@@ -559,6 +561,35 @@ mod tests {
         assert!(played.contains("Cannot save the run: ") && played.contains("2 ticks"), "{played}");
         many_scenes_are_filled_at_once(&root, &ask);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    fn a_name_is_followed_through_levels(
+        root: &Path,
+        ask: &dyn Fn(&str, Value) -> Result<String, String>,
+    ) {
+        let changes = ["one", "two"].iter().zip([1, 2]).flat_map(|(level, x)| {
+            let components = json!({ "place": { "position": [x, 0] } });
+            [
+                json!({ "op": "new_scene", "scene": level }),
+                json!({ "op": "add", "scene": level, "name": "Runner", "components": components }),
+            ]
+        });
+        ask("edit_scene", json!({ "changes": changes.collect::<Vec<_>>() })).unwrap();
+        let rule = "\nfn go_on(world: &mut World) {\n    if world.tick == 4 {\n        \
+                    world.open_level(\"two\");\n    }\n}\n";
+        let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        let main = main.replacen("systems {", "systems {\n        go_on,", 1).replacen(
+            "lindworm::project!",
+            "use lindworm::prelude::*;\n\nlindworm::project!",
+            1,
+        );
+        fs::write(root.join("src/main.rs"), main + rule).unwrap();
+
+        ask("play", json!({ "level": "one", "inputs": [{ "ticks": 9 }] })).unwrap();
+        let place = json!([{ "object": "Runner", "component": "place", "field": "position" }]);
+        let table = ask("history", json!({ "values": place })).unwrap();
+        assert!(table.contains("`Runner` was #") && table.contains(" from tick 4."), "{table}");
+        assert!(table.contains("\n0 | 1 0\n4 | 2 0\n9 | 2 0\n"), "{table}");
     }
 
     fn many_scenes_are_filled_at_once(

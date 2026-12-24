@@ -60,10 +60,31 @@ pub enum ToGame {
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct ValueName {
     /// Without one, the value is how many objects have the component.
-    pub object: Option<u64>,
+    pub object: Option<Whose>,
     pub component: String,
     /// Empty without an object.
     pub field: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Whose {
+    Object(u64),
+    /// Of the first object with this name, and when that one is gone, of the next.
+    Name(String),
+}
+
+/// One entry per tick with one text per value, or nothing if the object or the component
+/// was not there.
+pub type Rows = Vec<Vec<Option<String>>>;
+
+/// The objects behind a [`Whose::Name`].
+#[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Named {
+    pub name: String,
+    /// Each one with the tick from which on it was followed.
+    pub objects: Vec<(u32, u64)>,
+    /// How many had the name at the same time, at most.
+    pub most: usize,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -111,12 +132,14 @@ pub enum FromGame {
     /// The answer to [`ToGame::Trace`] with `after`.
     MoreTraces(Traces),
     Values(Vec<Watched>),
-    /// One entry per tick with one text per value, or nothing if the object or
-    /// the component was not there.
-    History(Vec<Vec<Option<String>>>),
+    History {
+        rows: Rows,
+        /// One for each name in the question.
+        named: Vec<Named>,
+    },
     Hashes(Hashes),
-    /// The run came out differently when its ticks were done again, from at most a second
-    /// before this tick on. This comes before the answer that needed those ticks.
+    /// The run came out differently when its ticks were done again, from shortly before
+    /// this tick on. This comes before the answer that needed those ticks.
     DoesNotRepeat {
         tick: u32,
     },

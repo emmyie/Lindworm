@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use lindworm::prelude::*;
 use lindworm_link::{
-    FieldKind, FromGame, GameProcess, Hashes, Moment, Received, ToGame, ValueName,
+    FieldKind, FromGame, GameProcess, Hashes, Moment, Received, ToGame, ValueName, Whose,
 };
 
 /// Walks where the arrow keys point.
@@ -48,6 +48,14 @@ fn walk(world: &mut World) {
         world.walker.iter_mut().for_each(|(_, walker)| {
             walker.steps = 100 + TIMES.fetch_add(1, Ordering::Relaxed);
         });
+    }
+    if world.keys.pressed(Button::E) {
+        if let Some(old) = world.objects.find("Spark") {
+            world.objects.remove(old);
+        }
+        let position = vec2!(1, 0) * Fx::int(world.tick as i32);
+        let new = world.objects.add("Spark");
+        world.place.set(new, Place { position, ..Place::default() });
     }
     if world.keys.pressed(Button::S) {
         panic_only_when_repeated();
@@ -115,6 +123,7 @@ fn main() {
     let mut game = Game::start();
     game.runs_and_repeats();
     game.sends_scenes_and_levels();
+    game.follows_a_name();
     game.lets_bots_play();
     game.tells_that_a_run_does_not_repeat();
     game.reports_crashes_with_their_place();
@@ -247,7 +256,7 @@ impl Game {
         let FromGame::Values(all) = self.next() else { panic!("no values") };
         assert_eq!(all.len(), 1);
         let speed = ValueName {
-            object: Some(hero.id),
+            object: Some(Whose::Object(hero.id)),
             component: "walker".to_owned(),
             field: "speed".to_owned(),
         };
@@ -257,7 +266,8 @@ impl Game {
         };
         let values = vec![speed, count("walker"), count("text"), count("nonsense")];
         self.process.send(ToGame::History { values, first: 3, last: 7 });
-        let FromGame::History(rows) = self.next() else { panic!("no history") };
+        let FromGame::History { rows, named } = self.next() else { panic!("no history") };
+        assert!(named.is_empty());
         let row = [Some("6"), Some("1"), Some("0"), None].map(|text| text.map(str::to_owned));
         assert_eq!(rows, vec![row.to_vec(); 5]);
         self.process.send(ToGame::Hashes);
@@ -351,6 +361,34 @@ impl Game {
         let [hero, level, post] = moment.objects.as_slice() else { panic!("{moment:?}") };
         assert_eq!((hero.part_of, level.name.as_str()), (None, "cave"));
         assert_eq!((moment.level, post.part_of), (Some(level.id), Some(level.id)));
+    }
+
+    /// In every tick with E, another spark takes the place of the last one.
+    fn follows_a_name(&mut self) {
+        let [nothing, new] = [vec![], vec![Button::E]]
+            .map(|held: Vec<Button>| Pad::new(held.into_iter(), [0, 0]).to_bits());
+        let inputs = vec![nothing, new, nothing, new, nothing];
+        self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        self.moment();
+        let value = |name: &str| ValueName {
+            object: Some(Whose::Name(name.to_owned())),
+            component: "place".to_owned(),
+            field: "position".to_owned(),
+        };
+        let values = vec![value("Spark"), value("Hero"), value("Nobody")];
+        self.process.send(ToGame::History { values, first: 0, last: 5 });
+        let FromGame::History { rows, named } = self.next() else { panic!("no history") };
+        let places: Vec<Option<&str>> = rows.iter().map(|row| row[0].as_deref()).collect();
+        assert_eq!(places, [None, None, Some("2 0"), Some("2 0"), Some("4 0"), Some("4 0")]);
+        assert!(rows.iter().all(|row| row[1].is_some() && row[2].is_none()));
+        let [spark, hero, nobody] = named.as_slice() else { panic!("{named:?}") };
+        let ticks: Vec<u32> = spark.objects.iter().map(|(tick, _)| *tick).collect();
+        assert_eq!((ticks.as_slice(), spark.most), ([2, 4].as_slice(), 1));
+        assert_ne!(spark.objects[0].1, spark.objects[1].1);
+        assert_eq!((hero.objects.len(), hero.most), (1, 1));
+        assert_eq!((nobody.objects.len(), nobody.most), (0, 0));
     }
 
     fn lets_bots_play(&mut self) {

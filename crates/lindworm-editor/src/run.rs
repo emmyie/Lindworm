@@ -736,7 +736,7 @@ impl Run {
             // Only the AI asks for these. See `mcp`.
             FromGame::Past(_)
             | FromGame::Values(_)
-            | FromGame::History(_)
+            | FromGame::History { .. }
             | FromGame::Hashes(_)
             | FromGame::Pressed { .. }
             | FromGame::Played { .. }

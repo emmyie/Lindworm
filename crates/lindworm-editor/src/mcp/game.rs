@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use lindworm_link::{
-    ComponentInfo, FromGame, GameProcess, Hashes, IssueInfo, Moment, ObjectInfo, Received, ToGame,
-    ValueName, Watched,
+    ComponentInfo, FromGame, GameProcess, Hashes, IssueInfo, Moment, Named, ObjectInfo, Received,
+    Rows, ToGame, ValueName, Watched,
 };
 use lindworm_world::{EntityId, PadBits};
 
@@ -242,10 +242,10 @@ impl Game {
         values: Vec<ValueName>,
         first: u32,
         last: u32,
-    ) -> Result<Vec<Vec<Option<String>>>, String> {
+    ) -> Result<(Rows, Vec<Named>), String> {
         self.process.send(ToGame::History { values, first, last });
         match self.next(LONGEST_ANSWER)? {
-            FromGame::History(rows) => Ok(rows),
+            FromGame::History { rows, named } => Ok((rows, named)),
             _ => Err(unexpected()),
         }
     }

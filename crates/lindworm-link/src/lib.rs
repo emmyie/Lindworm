@@ -19,8 +19,9 @@ pub use describe::{describe, number, picture, point, radians, settings, soundsca
 pub use hashes::{Hashes, TableHashes};
 pub use message::{
     ComponentInfo, CrashInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FieldTrace, FrameInfo,
-    FromGame, Going, Heard, IssueInfo, Mark, MarkForm, Moment, ObjectInfo, PointerInfo, Scenery,
-    SettingsInfo, Soundscape, TileChunk, ToGame, Traces, Value, ValueName, Watched, WishInfo,
+    FromGame, Going, Heard, IssueInfo, Mark, MarkForm, Moment, Named, ObjectInfo, PointerInfo,
+    Rows, Scenery, SettingsInfo, Soundscape, TileChunk, ToGame, Traces, Value, ValueName, Watched,
+    Whose, WishInfo,
 };
 pub use process::{GameProcess, Received, hide_console};
 pub use serve::serve;
