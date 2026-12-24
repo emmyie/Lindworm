@@ -31,6 +31,8 @@ const PATIENCE: Duration = Duration::from_secs(4);
 /// Instead of [`PATIENCE`] while the graphs are made, which goes through up to
 /// thousands of ticks without a word.
 const TRACE_PATIENCE: Duration = Duration::from_secs(60);
+/// A run that is repeated in less time than this only seems to blink.
+const A_MOMENT: Duration = Duration::from_millis(300);
 const MOST_OUTPUT_LINES: usize = 2000;
 /// In bytes. A longer line is cut, and [`CUT`] says so.
 const LONGEST_OUTPUT_LINE: usize = 10_000;
@@ -104,6 +106,7 @@ pub struct Run {
     last_answer: Instant,
     /// The last tick that was done again while a run is repeated.
     repeated: Option<u32>,
+    repeats_since: Instant,
 
     watched: Option<u64>,
     traces: Option<Traces>,
@@ -157,6 +160,7 @@ impl Run {
             open_questions: 0,
             last_answer: Instant::now(),
             repeated: None,
+            repeats_since: Instant::now(),
             watched: None,
             traces: None,
             must_trace: false,
@@ -184,6 +188,13 @@ impl Run {
 
     pub fn is_slow(&self) -> bool {
         self.is_slow
+    }
+
+    /// How far the game has come with doing the run again, and how far it has to go.
+    /// Nothing if that only takes a moment.
+    pub fn repeating(&self) -> Option<(u32, u32)> {
+        let done = self.repeated.filter(|_| self.repeats_since.elapsed() > A_MOMENT)?;
+        Some((done, self.inputs.len() as u32))
     }
 
     /// Whether there is a program that can be played.
@@ -628,6 +639,7 @@ impl Run {
         self.must_show = false;
         self.distrust_traces();
         self.repeated = Some(0);
+        self.repeats_since = Instant::now();
         self.send_watch();
         // A game that was just playing goes on from its end.
         let show = if self.phase == Phase::Running { u32::MAX } else { self.tick };
@@ -1012,6 +1024,20 @@ mod tests {
         }
         run.receive_message(FromGame::Traces(Traces::default()));
         assert_eq!(run.open_traces, 1, "the game is still busy with the second");
+    }
+
+    #[test]
+    fn a_long_repetition_tells_how_far_it_is() {
+        let mut run = Run::new(Path::new("."));
+        run.phase = Phase::Frozen;
+        run.inputs = vec![PadBits::default(); 9];
+        run.repeat();
+        assert_eq!(run.repeating(), None, "it has just begun");
+        run.repeats_since = Instant::now().checked_sub(2 * A_MOMENT).unwrap();
+        run.receive_message(FromGame::Repeating { tick: 4 });
+        assert_eq!(run.repeating(), Some((4, 9)));
+        run.receive_message(FromGame::Moment(Box::default()));
+        assert_eq!(run.repeating(), None);
     }
 
     #[test]

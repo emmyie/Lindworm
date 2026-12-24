@@ -36,7 +36,7 @@ The game does not have to stop for a change:
 - **Code:** change a rule and press **Ctrl S**.
 - **Scene:** move an object, or change a value in the inspector under **At the start**.
 
-The editor then starts the game again in the background, presses the same keys at the same ticks, and shows you the same moment. This takes a fraction of a second for most runs.
+The editor then starts the game again in the background, presses the same keys at the same ticks, and shows you the same moment. For most runs, this takes a fraction of a second. For a long one, the line at the bottom shows how far it has come.
 
 This makes it easy to get a jump right, for example. Jump once, freeze, go back to the middle of the jump, and change the gravity until the path looks right.
 

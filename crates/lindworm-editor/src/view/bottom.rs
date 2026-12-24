@@ -241,8 +241,10 @@ pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     let mut bar = bar.inset(12.0, 0.0);
 
     let (tick, end) = workspace.run.ticks();
+    let repeating = workspace.run.repeating().filter(|_| phase != Phase::Stopped);
     let mut state = match phase {
         Phase::Stopped => "Editing".to_owned(),
+        _ if let Some((done, all)) = repeating => format!("Repeating, tick {done} of {all}"),
         Phase::Running => format!("Running, tick {tick}"),
         Phase::Frozen if workspace.run.is_watching() => format!("Watching tick {tick} of {end}"),
         Phase::Frozen => format!("Frozen at tick {tick} of {end}"),
