@@ -63,7 +63,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         return show_values(workspace, ui, area);
     }
     if workspace.selection.is_empty() {
-        return show_nothing(workspace, ui, area);
+        return match workspace.run.watched().filter(|_| has_run) {
+            Some(_) => show_elsewhere(workspace, ui, area),
+            None => show_nothing(workspace, ui, area),
+        };
     }
     show_title(workspace, ui, area.cut_top(44.0));
     if show_source(workspace, ui, &mut area) {
@@ -92,6 +95,23 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         rest.top - content.top + 12.0
     });
     show_component_menu(workspace, ui, &shared);
+}
+
+/// For an object of the running game that is not in the scene that is open.
+fn show_elsewhere(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
+    let mut rest = area.inset(16.0, 14.0);
+    let Some((scene, _)) = workspace.watched_elsewhere() else {
+        let text = "The rules made this object, so it has no values at the start.";
+        return ui.paragraph(&mut rest, text, Style::Body, ui.theme.faint);
+    };
+    let text = format!("The values that this object starts with are in the scene {scene}.");
+    ui.paragraph(&mut rest, &text, Style::Body, ui.theme.faint);
+    rest.cut_top(10.0);
+    let text = "Open scene";
+    let button = rest.cut_top(26.0).cut_left(ui.text_width(text, Style::Body) + 20.0);
+    if ui.button(button, Button::Raised, None, text) {
+        workspace.show_written();
+    }
 }
 
 /// What can be done while no object is selected.
@@ -1238,6 +1258,25 @@ fn show_link(
     chosen
 }
 
+/// Says where a running object comes from, if it is not in the open scene. Returns whether
+/// the user wants to go there.
+fn show_origin(workspace: &Workspace, ui: &mut Ui, row: &mut Rect, scene: Option<&str>) -> bool {
+    let Some(scene) = scene else {
+        let text = "made by the rules";
+        let note = row.cut_right(ui.text_width(text, Style::Small));
+        ui.text(note, text, Style::Small, ui.theme.faint);
+        return false;
+    };
+    if scene == workspace.document.name() {
+        return false;
+    }
+    let text = format!("in {scene}");
+    let width = ui.text_width(&text, Style::Body) + 14.0;
+    let button = row.cut_right(width).middle(width, 24.0);
+    ui.tip(button, "Open that scene, with the values that the object starts with");
+    ui.button(button, Button::Plain, None, &text)
+}
+
 /// The values of an object in the running game.
 fn show_values(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let moment = workspace.run.moment();
@@ -1270,16 +1309,11 @@ fn show_values(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let (icon, _) = object_icon(workspace, written.as_ref().map(|(_, object)| object));
     ui.icon(row.cut_left(20.0), icon, 18.0, ui.accent);
     row.cut_left(8.0);
+    if show_origin(workspace, ui, &mut row, written.as_ref().map(|(scene, _)| scene.as_str())) {
+        return workspace.show_written();
+    }
     let name = object.map(|object| object.name).unwrap_or_default();
     ui.text(row, &name, Style::Strong, ui.theme.text);
-    let note = match &written {
-        None => Some("added by the rules".to_owned()),
-        Some((scene, _)) if scene != workspace.document.name() => Some(format!("in {scene}")),
-        Some(_) => None,
-    };
-    if let Some(note) = note {
-        ui.text_at(row, &note, Style::Small, ui.theme.faint, 1.0);
-    }
     let written = written.as_ref().map(|(scene, object)| (scene.as_str(), object.id));
 
     ui.scroll(Id::new("values"), area, |ui, content| {
