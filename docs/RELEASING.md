@@ -5,9 +5,10 @@ A release is made when `main` has a version number that is not released yet. Onl
 ## Steps
 
 1. Update everything, because outdated versions can have security problems. Run `rustup update`, and write the version of Rust into `rust-version` in the root `Cargo.toml` and into [Installing](manual/install.md). Run `cargo update`, and again in `games/arena`. `cargo update --dry-run --verbose` then shows what is still held back, such as `wasm-bindgen`, whose version is fixed in two files.
-2. Set `version` in the root `Cargo.toml`, for example to `0.1.0`. Write the same version into `[package.metadata.lindworm]` in `games/arena/Cargo.toml`.
-3. Run `cargo check`, and again in `games/arena`. This updates both `Cargo.lock` files.
-4. Commit the four files to `main` with the message `Release 0.1.0`.
+2. Open the arena of the last release with the new editor, and check that it builds. `git archive v0.1.0 games/arena | tar -x -C <folder>` makes a copy of it. Do this after the updates, because a project keeps the versions of its libraries in its own `Cargo.lock`.
+3. Set `version` in the root `Cargo.toml`, for example to `0.1.0`. Write the same version into `[package.metadata.lindworm]` in `games/arena/Cargo.toml`.
+4. Run `cargo check`, and again in `games/arena`. This updates both `Cargo.lock` files.
+5. Commit the four files to `main` with the message `Release 0.1.0`.
 
 The [Release workflow](https://github.com/emmyie/Lindworm/actions/workflows/release.yml) does the rest:
 
