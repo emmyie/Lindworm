@@ -40,6 +40,11 @@ pub trait Program: 'static {
         None
     }
 
+    /// The pictures that the layers use, if any.
+    fn pictures(&mut self) -> Option<&mut Atlas> {
+        None
+    }
+
     /// Called when the user wants to close the window. A program can refuse, for
     /// example to ask about unsaved work first, and set [`Controls::quit`] later.
     fn may_close(&mut self) -> bool {
@@ -132,7 +137,13 @@ impl<P: Program> App<P> {
             renderer.window.set_title(&title);
             self.title = title;
         }
-        renderer.draw(&layers, self.program.atlas());
+        if let Some(letters) = self.program.atlas() {
+            renderer.load_letters(letters);
+        }
+        if let Some(pictures) = self.program.pictures() {
+            renderer.load_pictures(pictures);
+        }
+        renderer.draw(&layers);
         renderer.window.request_redraw();
         Ok(())
     }

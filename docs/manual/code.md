@@ -160,6 +160,26 @@ pub fn shoot(world: &mut World) {
 }
 ```
 
+### Change the animation
+
+`play` starts with the first of these frames. If they are playing already, they just go on, so you can call it in every tick.
+
+```rust
+pub fn animate(world: &mut World) {
+    let direction = world.keys.direction();
+    for id in world.basket.ids() {
+        if let Some(animation) = world.animation.get_mut(id) {
+            animation.play(if direction == Vec2::ZERO { 0..=0 } else { 1..=4 });
+        }
+        if let Some(sprite) = world.sprite.get_mut(id).filter(|_| direction.x != Fx::ZERO) {
+            sprite.flip = direction.x < Fx::ZERO;
+        }
+    }
+}
+```
+
+If `repeat` is off, `is_over()` tells when the last frame was shown, for example to remove an explosion.
+
 ### Wait for a while
 
 Count down in a hidden field. `Rain` in [Your first game](first-game.md#6-let-it-rain) does it.

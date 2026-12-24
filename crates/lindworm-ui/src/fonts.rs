@@ -119,7 +119,7 @@ impl Fonts {
         Fonts {
             system: FontSystem::new_with_locale_and_db("en-US".to_owned(), database),
             drawer: SwashCache::new(),
-            atlas: Atlas::new(FIRST_ATLAS_SIZE),
+            atlas: Atlas::new(FIRST_ATLAS_SIZE, 1),
             letters: HashMap::new(),
             icons: HashMap::new(),
             lines: HashMap::new(),
@@ -216,7 +216,7 @@ impl Fonts {
         if let Some(spot) = self.atlas.add(width, height, pixels) {
             return Some(spot);
         }
-        self.atlas = Atlas::new((self.atlas.size() * 2).min(LARGEST_ATLAS_SIZE));
+        self.atlas = Atlas::new((self.atlas.size() * 2).min(LARGEST_ATLAS_SIZE), 1);
         self.letters.clear();
         self.icons.clear();
         self.atlas.add(width, height, pixels)

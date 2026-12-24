@@ -6,8 +6,10 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, Game, Table, Tick, Vec2};
 
 use crate::picture::view;
+use crate::sprite::animate;
 use crate::{
-    AnyTable, Button, Camera, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene, Shape, Text,
+    Animation, AnyTable, Button, Camera, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene,
+    Shape, Sprite, Text,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -20,6 +22,7 @@ pub struct Blocks<'a> {
     pub objects: &'a Objects,
     pub place: &'a Table<Place>,
     pub shape: &'a Table<Shape>,
+    pub sprite: &'a Table<Sprite>,
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub keys: &'a Keys,
@@ -39,6 +42,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn blocks(&self) -> Blocks<'_>;
 
     fn moving(&mut self) -> Moving<'_>;
+
+    fn animated(&mut self) -> (&mut Table<Sprite>, &mut Table<Animation>);
 
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
@@ -170,8 +175,11 @@ pub fn end_system(world: &mut impl Project) {
     }
 }
 
-/// Catches values that were set for objects that were already gone.
+/// Goes on with all animations, and catches values that were set for objects that
+/// were already gone.
 pub fn end_tick(world: &mut impl Project) {
+    let (sprites, animations) = world.animated();
+    animate(sprites, animations);
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
 }
@@ -185,8 +193,8 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// Makes a `World` from the components and systems of a game.
 ///
 /// `World` is a plain struct with one public table per component. Next to the
-/// components of the game it has `place`, `shape`, `text`, `body`, `collider`,
-/// `hinge` and `camera`, and these fields:
+/// components of the game it has `place`, `shape`, `sprite`, `animation`, `text`,
+/// `body`, `collider`, `hinge` and `camera`, and these fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
 /// - `objects`: all objects with their names. Add and remove them here.
@@ -243,6 +251,8 @@ macro_rules! project {
         $crate::__world! {
             place: $crate::Place,
             shape: $crate::Shape,
+            sprite: $crate::Sprite,
+            animation: $crate::Animation,
             text: $crate::Text,
             body: $crate::Body,
             collider: $crate::Collider,
@@ -382,6 +392,7 @@ macro_rules! __world {
                     objects: &self.objects,
                     place: &self.place,
                     shape: &self.shape,
+                    sprite: &self.sprite,
                     text: &self.text,
                     camera: &self.camera,
                     keys: &self.keys,
@@ -398,6 +409,12 @@ macro_rules! __world {
                     hinge: &self.hinge,
                     touches: &mut self.touches,
                 }
+            }
+
+            fn animated(
+                &mut self,
+            ) -> (&mut $crate::Table<$crate::Sprite>, &mut $crate::Table<$crate::Animation>) {
+                (&mut self.sprite, &mut self.animation)
             }
 
             fn tables(

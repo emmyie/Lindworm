@@ -9,6 +9,7 @@ use super::{HEADER, component_icon, focus_on_click, picker};
 use crate::actions::{self, Action, ActionInfo};
 use crate::findings::{Repair, hangs_on_itself};
 use crate::names::title;
+use crate::pictures;
 use crate::run::Phase;
 use crate::stage::decimal;
 use crate::workspace::{Focus, Screen, Workspace};
@@ -600,6 +601,7 @@ fn show_field(
             ui.color_field(id, row, color).map(|new| Edit::Color(write_color(new, color)))
         }
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
+        FieldKind::Picture => show_picture(workspace, ui, id, row, text).map(Edit::Text),
         FieldKind::Object => show_link(workspace, ui, id, row, component, text).map(Edit::Text),
         FieldKind::Text | FieldKind::Hidden => {
             let hint = if value.is_none() { MIXED } else { "" };
@@ -748,6 +750,44 @@ fn show_choice(ui: &mut Ui, id: Id, row: Rect, text: &str, names: &[String]) -> 
     let shown = if text.is_empty() { MIXED.to_owned() } else { title(text) };
     drop_down(ui, id, row, &shown, None);
     ui.menu(id, row, &entries).map(|chosen| names[chosen].clone())
+}
+
+/// A field for the name of a picture.
+fn show_picture(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    text: &str,
+) -> Option<String> {
+    let names: Vec<String> = workspace.pictures.names().cloned().collect();
+    let entry = |name: &String| Entry {
+        icon: (name == text).then_some(Icon::Check),
+        text: name.clone(),
+        ..Entry::default()
+    };
+    let mut entries: Vec<Entry> = names.iter().map(entry).collect();
+    entries.push(Entry {
+        icon: Some(Icon::Folder),
+        text: "Open the folder".to_owned(),
+        separate: !names.is_empty(),
+        ..Entry::default()
+    });
+    let shown = if text.is_empty() { "None" } else { text };
+    drop_down(ui, id, row, shown, Some(Icon::Image));
+    if let Some(problem) = workspace.pictures.problem(text) {
+        ui.tip(row, problem);
+    }
+    let chosen = ui.menu(id, row, &entries)?;
+    if chosen < names.len() {
+        return Some(names[chosen].clone());
+    }
+    let folder = workspace.folder.path(pictures::FOLDER);
+    if let Err(error) = std::fs::create_dir_all(&folder) {
+        workspace.complain(format!("{}: {error}", folder.display()));
+    }
+    actions::open_elsewhere(workspace, &folder);
+    None
 }
 
 /// A field that opens a menu.

@@ -50,6 +50,8 @@ The buttons at the top of the inspector are the components of the object. Click 
 
 The editor keeps the game in order while you do that. If you rename a component, it changes `main.rs`, all your code and the scene. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.
 
+Drag a picture from the folder `pictures` into the scene to make an object with a [sprite](objects.md#sprite). If the picture is a row of squares, each of them becomes a frame. A double click opens it in your drawing program. When you save it there, the scene and the running game show it at once.
+
 ## Code
 
 ![The code of a component, next to the scene](../images/code.png)

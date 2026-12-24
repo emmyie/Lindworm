@@ -275,6 +275,13 @@ impl Program for Editor {
         Some(self.ui.atlas())
     }
 
+    fn pictures(&mut self) -> Option<&mut Atlas> {
+        match &mut self.place {
+            Place::Start(_) => None,
+            Place::Project(workspace) => Some(workspace.pictures.loaded.atlas()),
+        }
+    }
+
     fn may_close(&mut self) -> bool {
         match &mut self.place {
             Place::Start(_) => true,

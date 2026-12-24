@@ -25,7 +25,7 @@ const CODE: &str = include_str!("../../../docs/manual/code.md");
 const EDITOR: &str = include_str!("../../../docs/manual/editor.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 /// The components that come with the engine. They are listed first.
-const BUILT_IN: usize = 7;
+const BUILT_IN: usize = 9;
 
 struct Bench {
     workspace: Workspace,

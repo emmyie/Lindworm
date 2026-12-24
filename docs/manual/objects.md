@@ -46,6 +46,36 @@ Draws a box or a circle.
 | Border color | 23262d | |
 | Order | 0 | Shapes with a higher number are drawn on top |
 
+### Sprite
+
+Draws a picture. Put PNG files into the folder `pictures` of your project, and drag one from **Files** into the scene.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Picture | nothing | A file in the folder `pictures`. A pink box means that it is missing. |
+| Size | 1, 1 | Width and height of one frame |
+| Columns | 1 | How many frames are next to each other in the picture |
+| Rows | 1 | How many rows of frames it has |
+| Frame | 0 | Which frame is shown. They are counted from 0, from left to right and then from top to bottom. |
+| Flip | off | Shows it as in a mirror, for example to look to the left |
+| Smooth | off | Blends the pixels of drawn or painted pictures. Leave it off for pixel art. |
+| Color | ffffff | The picture is multiplied with this color, so white leaves it as it is |
+| Order | 0 | Like that of a shape |
+
+### Animation
+
+Shows the frames of a **Sprite** one after the other while the game runs.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| First | 0 | The frame it starts with |
+| Last | 0 | The frame it ends with |
+| Speed | 8 | Frames per second, from 0 to 30 |
+| Repeat | on | Starts over after the last frame. If it is off, it stays there. |
+| Time | | Only in a running game: how many frames have passed since it started |
+
+[Rules can change the animation](code.md#change-the-animation), for example when someone starts to walk.
+
 ### Text
 
 Writes text with the pixel font of the engine.

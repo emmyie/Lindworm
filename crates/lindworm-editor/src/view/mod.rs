@@ -338,6 +338,8 @@ fn component_icon(name: &str) -> Icon {
     match name {
         "place" => Icon::Move,
         "shape" => Icon::Shapes,
+        "sprite" => Icon::Image,
+        "animation" => Icon::Play,
         "text" => Icon::Text,
         "body" => Icon::Body,
         "collider" => Icon::Collider,

@@ -209,6 +209,7 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Angle => "degrees".to_owned(),
             FieldKind::Color => "color such as ffdf9a, or with opacity ffdf9a80".to_owned(),
             FieldKind::Text => "text".to_owned(),
+            FieldKind::Picture => "PNG file in the folder pictures, such as player.png".to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),
             FieldKind::Choice(names) => names.join(" or "),
             FieldKind::Hidden => String::new(),

@@ -65,7 +65,8 @@ Each component has a `Table`, which is a list with one row per index. Rules chan
 1. Take over the inputs, and clear the log.
 2. Run each system in the order of the list.
 3. After each system, take out the objects it removed, with all their components and everything inside of them.
-4. If a rule asked for a restart, load the scene again. Ticks and random numbers go on.
+4. Go on with all animations, which choose the frames of their sprites.
+5. If a rule asked for a restart, load the scene again. Ticks and random numbers go on.
 
 ### Scenes
 
@@ -86,9 +87,11 @@ Physics is a system like any other, and uses the same integers. In each tick it 
 
 1. `lindworm-app` measures how much time has passed since the last frame.
 2. For each tick that is due, the player reads the keys and calls `step`.
-3. The world is turned into a **`Scenery`**: a list of shapes and texts from the bottom to the top, with nothing about graphics cards in it.
+3. The world is turned into a **`Scenery`**: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it.
 4. The picture blends the last two ticks, so motion looks smooth at any refresh rate.
-5. `lindworm-app` draws all shapes of a frame in one go. The graphics card works out the edges, corners and borders of each.
+5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.
+
+Rules and sceneries only know the names of pictures. `lindworm-player` loads the files and puts them into one large picture for the graphics card. The editor reads them from the project, and exported games contain them.
 
 ## How the editor works
 
@@ -121,7 +124,7 @@ The panels are drawn anew every frame by plain functions, straight from the stat
 
 ## How a game is exported
 
-An export is an ordinary release build with the feature `window`, which adds the window and puts the scene into the program. The editor adds what a system needs:
+An export is an ordinary release build with the feature `window`, which adds the window and puts the scene and the pictures into the program. The editor adds what a system needs:
 
 - **Windows, from another system:** the linker that comes with Rust, and import libraries from Rust's own download server. No other compiler is needed.
 - **Web:** `wasm-bindgen` as a library. The game is compressed and put into the page, so that it is a single file that also works without a server.

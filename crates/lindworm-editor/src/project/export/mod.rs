@@ -16,6 +16,7 @@ use toolchain::Toolchain;
 use super::builder::read_output;
 use super::folder::engine_root;
 use super::{Folder, MAIN_FILE};
+use crate::pictures::picture_name;
 use crate::{names, programs};
 
 /// Older projects start their game with this, which only works in the editor.
@@ -208,6 +209,10 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
         .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
     cargo.args(["build", "--release", "--features", "lindworm/window", "--target", target]);
     cargo.args(["--message-format=json", "--color=never"]);
+    // Makes cargo notice a new picture. See `pictures` in `lindworm-derive`.
+    let files = folder.files();
+    let pictures: Vec<&str> = files.iter().filter_map(picture_name).collect();
+    cargo.env("LINDWORM_PICTURES", pictures.join("\n"));
     // Integer overflow in game rules is a bug, in exported games too.
     cargo.env("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "true");
     cargo.env("CARGO_PROFILE_RELEASE_LTO", "thin");

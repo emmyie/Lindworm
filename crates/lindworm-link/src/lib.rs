@@ -16,8 +16,8 @@ mod serve;
 
 pub use describe::{describe, picture};
 pub use message::{
-    ComponentInfo, CrashInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FieldTrace, FromGame,
-    IssueInfo, Moment, ObjectInfo, Scenery, ToGame, Traces, Value, ValueName, Watched,
+    ComponentInfo, CrashInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FieldTrace, FrameInfo,
+    FromGame, IssueInfo, Moment, ObjectInfo, Scenery, ToGame, Traces, Value, ValueName, Watched,
 };
 pub use process::{GameProcess, Received, hide_console};
 pub use serve::serve;

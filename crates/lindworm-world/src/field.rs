@@ -28,6 +28,8 @@ pub enum Kind {
     Angle,
     Color,
     Text,
+    /// The name of a file in the folder `pictures`.
+    Picture,
     /// Another object, or none.
     Object,
     /// One of these.
@@ -67,6 +69,7 @@ pub fn write_field<T: FieldValue>(
         Kind::Angle => "an angle in degrees",
         Kind::Color => "a color such as `ffdf9a`",
         Kind::Text => "a text",
+        Kind::Picture => "the name of a picture",
         Kind::Object => "an object in this scene",
         Kind::Choice(_) => "one of its choices",
         Kind::Hidden => "nothing",

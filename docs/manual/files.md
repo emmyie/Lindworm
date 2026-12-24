@@ -5,6 +5,7 @@ A project is a normal folder with a normal Rust package. Everything in it is tex
 | File | What it is |
 |---|---|
 | `scenes/main.scene` | The scene |
+| `pictures/` | PNG files for [sprites](objects.md#sprite). They become part of exported games. |
 | `src/main.rs` | The list of all components and systems |
 | `src/*.rs` | Your code |
 | `Cargo.toml` | The name of the game, and the libraries it uses |
@@ -57,7 +58,7 @@ object 00c4e871 Glow
 - `in` names the object that it is inside of.
 - Below that are the components, with the values that differ from their defaults.
 
-Only one person at a time should change a scene, but if two did, Git can often merge it. Don't change the file with another program while the editor has it open.
+Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes the file while the editor has it open, the editor shows that at once, and **Undo** takes it back. If you have unsaved changes, it asks which version to keep when you save.
 
 ## Cargo.toml
 

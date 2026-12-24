@@ -6,8 +6,11 @@ use super::dialogs::{Dialog, NewFile, NewKind};
 use super::{HEADER, focus_on_click};
 use crate::actions::{self, Action, ActionInfo};
 use crate::filing::is_needed;
-use crate::project::files::{is_inside, name, parent};
+use crate::names::title;
+use crate::pictures::picture_name;
+use crate::project::files::{self, is_inside, name, parent};
 use crate::project::{FileEntry, SCENE_FILE};
+use crate::stage::snap;
 use crate::workspace::{Focus, Screen, Workspace};
 
 const INDENT: f32 = 16.0;
@@ -241,8 +244,11 @@ fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntr
         return;
     }
     if ui.clicks(line) {
-        // The first click on a folder closes or opens it right away.
-        open(workspace, entry);
+        // The first click on a folder closes or opens it right away. A picture may be
+        // on its way into the scene, and needs a second one.
+        if picture_name(entry).is_none() || ui.input.double_clicked {
+            open(workspace, entry);
+        }
         workspace.focus = Focus::Files;
         workspace.view.files.marked = Some(entry.path.clone());
         if ui.input.double_clicked && workspace.screen == Screen::Code && code.is_some() {
@@ -260,7 +266,10 @@ fn finish_drag(workspace: &mut Workspace, ui: &Ui, target: &str, area: Rect) {
         return;
     }
     let Some(marked) = workspace.view.files.marked.clone() else { return };
-    if !area.contains(ui.input.mouse) || parent(&marked) == target {
+    if !area.contains(ui.input.mouse) {
+        return drop_picture(workspace, ui.input.mouse, &marked);
+    }
+    if parent(&marked) == target {
         return;
     }
     let result = workspace.move_file(&marked, target);
@@ -268,6 +277,23 @@ fn finish_drag(workspace: &mut Workspace, ui: &Ui, target: &str, area: Rect) {
         workspace.say_with_undo(format!("{} moved to {}", name(&new), folder_name(target)));
         workspace.view.files.marked = Some(new);
     }
+}
+
+/// Makes an object from a picture that was dragged into the scene.
+fn drop_picture(workspace: &mut Workspace, mouse: [f32; 2], path: &str) {
+    let area = workspace.view.scene.area;
+    if workspace.screen == Screen::Play || !area.contains(mouse) {
+        return;
+    }
+    let file = workspace.files.iter().find(|file| file.path == path);
+    let Some(name) = file.and_then(picture_name).map(str::to_owned) else {
+        return workspace.complain("Only PNG files from the folder pictures can go into the scene");
+    };
+    let at = workspace.view.scene.to_world(area, mouse).map(|value| snap(value, 0.25));
+    let sprite = workspace.pictures.sprite(&name);
+    let stem = files::name(&name).rsplit_once('.').map_or("", |(stem, _)| stem);
+    workspace.add_object(&title(&stem.replace('-', "_")), None, at, vec![sprite]);
+    workspace.focus = Focus::Panels;
 }
 
 fn folder_name(path: &str) -> &str {

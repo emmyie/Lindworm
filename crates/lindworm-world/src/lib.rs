@@ -23,6 +23,7 @@ mod physics;
 mod picture;
 mod project;
 mod scene;
+mod sprite;
 
 pub use blocks::{Body, Camera, Collider, Form, Hinge, Place, Shape, Text};
 pub use color::Color;
@@ -36,9 +37,10 @@ pub use lindworm_sim::{
 };
 pub use objects::{Log, Object, Objects};
 pub use physics::{Moving, Touch, Touches, physics};
-pub use picture::{Item, Look, Picture};
+pub use picture::{Frame, Item, Look, Picture};
 pub use project::{Blocks, Bot, Issue, Project, STEP, TICKS_PER_SECOND};
 pub use scene::{Part, Scene, SceneError, SceneObject};
+pub use sprite::{Animation, PictureFile, Sprite};
 
 /// What the macros need.
 #[doc(hidden)]

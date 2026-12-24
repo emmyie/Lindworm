@@ -14,6 +14,7 @@ lindworm-draw.workspace = true
 lindworm-link.workspace = true
 lindworm-run.workspace = true
 lindworm-world.workspace = true
+png = "0.18.1"
 web-time = "1.1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]

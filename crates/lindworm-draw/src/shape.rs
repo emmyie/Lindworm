@@ -2,14 +2,15 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::{Color, Spot};
 
-/// A box with styled corners, or a letter from an [`Atlas`](crate::Atlas).
+/// A box with styled corners, or a letter or picture from an
+/// [`Atlas`](crate::Atlas).
 ///
 /// Lengths use the units of the canvas it is drawn on.
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable, Debug)]
 #[repr(C)]
 pub struct Shape {
     pub center: [f32; 2],
-    /// Half the width and height.
+    /// Half the width and height. A picture with a negative width is mirrored.
     pub half: [f32; 2],
     /// Cosine and sine of the angle, counterclockwise.
     pub turn: [f32; 2],
@@ -21,12 +22,19 @@ pub struct Shape {
     pub corners: [f32; 4],
     /// Left, bottom, right and top of the area outside of which nothing shows.
     pub clip: [f32; 4],
-    /// Place of a letter in the atlas in pixels: left, top, width and height.
-    /// The width is 0 for a box.
-    pub letter: [f32; 4],
+    /// Place in the atlas in pixels: left, top, width and height.
+    pub spot: [f32; 4],
     pub fill: Color,
     pub border_color: Color,
+    /// What it is made of: one of the numbers below, which the shader knows too.
+    /// The functions of this type choose the right one.
+    pub source: u32,
 }
+
+const BOX: u32 = 0;
+const LETTER: u32 = 1;
+const PIXEL_PICTURE: u32 = 2;
+const SMOOTH_PICTURE: u32 = 3;
 
 /// Larger than any canvas, and still exact enough for the graphics card.
 const NO_CLIP: [f32; 4] = [-1e9, -1e9, 1e9, 1e9];
@@ -41,9 +49,10 @@ impl Shape {
             blur: 0.0,
             corners: [0.0; 4],
             clip: NO_CLIP,
-            letter: [0.0; 4],
+            spot: [0.0; 4],
             fill,
             border_color: Color::CLEAR,
+            source: BOX,
         }
     }
 
@@ -62,8 +71,20 @@ impl Shape {
     }
 
     pub const fn letter(center: [f32; 2], half: [f32; 2], spot: Spot, color: Color) -> Shape {
-        let letter = [spot.left as f32, spot.top as f32, spot.width as f32, spot.height as f32];
-        Shape { letter, ..Shape::rect(center, half, color) }
+        Shape { spot: numbers(spot), source: LETTER, ..Shape::rect(center, half, color) }
+    }
+
+    /// The picture is multiplied with the color. Without `smooth`, its pixels stay
+    /// sharp squares.
+    pub const fn picture(
+        center: [f32; 2],
+        half: [f32; 2],
+        spot: Spot,
+        smooth: bool,
+        color: Color,
+    ) -> Shape {
+        let source = if smooth { SMOOTH_PICTURE } else { PIXEL_PICTURE };
+        Shape { spot: numbers(spot), source, ..Shape::rect(center, half, color) }
     }
 
     pub const fn rounded(self, radius: f32) -> Shape {
@@ -77,4 +98,8 @@ impl Shape {
     pub fn turned(self, radians: f32) -> Shape {
         Shape { turn: [radians.cos(), radians.sin()], ..self }
     }
+}
+
+const fn numbers(spot: Spot) -> [f32; 4] {
+    [spot.left as f32, spot.top as f32, spot.width as f32, spot.height as f32]
 }

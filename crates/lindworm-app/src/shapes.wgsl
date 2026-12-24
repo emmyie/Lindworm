@@ -1,5 +1,5 @@
-// Draws boxes with round or cut corners, borders and blur, and letters from a
-// texture. All lengths are in pixels, from the top left of the target.
+// Draws boxes with round or cut corners, borders and blur, and letters and
+// pictures from textures. All lengths are in pixels, from the top left of the target.
 
 struct Shape {
     @location(0) center_half: vec4f,
@@ -8,10 +8,17 @@ struct Shape {
     // Top left, top right, bottom right, bottom left. Negative means cut.
     @location(2) corners: vec4f,
     @location(3) clip: vec4f,
-    @location(4) letter: vec4f,
+    @location(4) spot: vec4f,
     @location(5) fill: vec4f,
     @location(6) border_color: vec4f,
+    @location(7) source: u32,
 }
+
+// What a shape is made of. The same numbers as in `shape.rs`.
+const BOX = 0u;
+const LETTER = 1u;
+const PIXEL_PICTURE = 2u;
+const SMOOTH_PICTURE = 3u;
 
 struct Corner {
     @builtin(position) position: vec4f,
@@ -21,13 +28,15 @@ struct Corner {
     @location(2) @interpolate(flat) border_blur: vec2f,
     @location(3) @interpolate(flat) corners: vec4f,
     @location(4) @interpolate(flat) clip: vec4f,
-    @location(5) @interpolate(flat) letter: vec4f,
+    @location(5) @interpolate(flat) spot: vec4f,
     @location(6) @interpolate(flat) fill: vec4f,
     @location(7) @interpolate(flat) border_color: vec4f,
+    @location(8) @interpolate(flat) source: u32,
 }
 
 @group(0) @binding(0) var<uniform> target_size: vec4f;
 @group(0) @binding(1) var letters: texture_2d<f32>;
+@group(0) @binding(2) var pictures: texture_2d<f32>;
 
 // Whether the target turns linear colors into sRGB by itself.
 override wants_linear: bool = false;
@@ -40,10 +49,9 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     let side = vec2f(select(-1.0, 1.0, right), select(-1.0, 1.0, bottom));
 
     let blur = shape.turn_border_blur.w;
-    let is_letter = shape.letter.z > 0.0;
     // Room for the soft edge. Letters have theirs in the texture.
-    let margin = select(1.0 + blur, 0.0, is_letter);
-    let local = side * (shape.center_half.zw + margin);
+    let margin = select(1.0 + blur, 0.0, shape.source == LETTER);
+    let local = side * (abs(shape.center_half.zw) + margin);
     let turn = shape.turn_border_blur.xy;
     let offset = vec2f(local.x * turn.x - local.y * turn.y, local.x * turn.y + local.y * turn.x);
     let point = (shape.center_half.xy + offset) / target_size.xy;
@@ -55,9 +63,10 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     corner.border_blur = shape.turn_border_blur.zw;
     corner.corners = shape.corners;
     corner.clip = shape.clip;
-    corner.letter = shape.letter;
+    corner.spot = shape.spot;
     corner.fill = shape.fill;
     corner.border_color = shape.border_color;
+    corner.source = shape.source;
     return corner;
 }
 
@@ -74,6 +83,39 @@ fn distance_to_edge(local: vec2f, half: vec2f, corners: vec4f) -> f32 {
     return select(round, max(round, straight), cut > 0.0);
 }
 
+// One pixel of a picture. Beyond the edge of its frame, the last one goes on, so
+// that nothing of the next frame shows.
+fn picture_pixel(spot: vec4f, place: vec2f) -> vec4f {
+    let inside = clamp(place, vec2f(0.0), spot.zw - 1.0);
+    return textureLoad(pictures, vec2i(spot.xy + inside), 0);
+}
+
+// The color of a picture, already multiplied with its opacity.
+fn picture_color(corner: Corner) -> vec4f {
+    let spot = corner.spot;
+    // From the middle of the first pixel. The half is negative if it is mirrored.
+    let place = (corner.local / corner.half * 0.5 + 0.5) * spot.zw - 0.5;
+    let first = floor(place);
+    var part = place - first;
+    if corner.source == PIXEL_PICTURE {
+        // Blends over just one pixel of the screen, so that all squares look equally
+        // large, and move without jumping.
+        let width = max(spot.zw / (abs(corner.half) * 2.0), vec2f(0.0001));
+        part = clamp((part - 0.5) / width + 0.5, vec2f(0.0), vec2f(1.0));
+    }
+    let top = mix(
+        picture_pixel(spot, first),
+        picture_pixel(spot, first + vec2f(1.0, 0.0)),
+        part.x,
+    );
+    let bottom = mix(
+        picture_pixel(spot, first + vec2f(0.0, 1.0)),
+        picture_pixel(spot, first + vec2f(1.0, 1.0)),
+        part.x,
+    );
+    return mix(top, bottom, part.y);
+}
+
 fn to_linear(color: vec3f) -> vec3f {
     let low = color / 12.92;
     let high = pow((color + 0.055) / 1.055, vec3f(2.4));
@@ -87,13 +129,18 @@ fn fragment(corner: Corner) -> @location(0) vec4f {
         discard;
     }
     var color = corner.fill;
-    if corner.letter.z > 0.0 {
-        let place = (corner.local / corner.half * 0.5 + 0.5) * corner.letter.zw;
-        let inside = clamp(floor(place), vec2f(0.0), corner.letter.zw - 1.0);
-        let ink = textureLoad(letters, vec2i(corner.letter.xy + inside), 0).r;
+    if corner.source == LETTER {
+        let place = (corner.local / corner.half * 0.5 + 0.5) * corner.spot.zw;
+        let inside = clamp(floor(place), vec2f(0.0), corner.spot.zw - 1.0);
+        let ink = textureLoad(letters, vec2i(corner.spot.xy + inside), 0).r;
         // Light letters on a dark background look too thin without this.
         let light = dot(color.rgb, vec3f(0.299, 0.587, 0.114));
         color.a *= pow(ink, mix(1.0, 0.78, light));
+    } else if corner.source != BOX {
+        let found = picture_color(corner);
+        let past = abs(corner.local) - abs(corner.half);
+        let edge = clamp(0.5 - max(past.x, past.y), 0.0, 1.0);
+        color = vec4f(color.rgb * found.rgb / max(found.a, 0.0001), color.a * found.a * edge);
     } else {
         let distance = distance_to_edge(corner.local, corner.half, corner.corners);
         let border = corner.border_blur.x;

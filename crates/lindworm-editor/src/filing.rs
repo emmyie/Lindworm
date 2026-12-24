@@ -144,6 +144,7 @@ impl Workspace {
     /// Looks at what is on the disk now.
     pub fn look_at_files(&mut self) {
         self.files = self.folder.files();
+        self.pictures.refresh(&self.folder, &self.files);
         self.code_files = self.folder.code_files();
         self.own_code = self.folder.own_code();
         self.code.refresh();

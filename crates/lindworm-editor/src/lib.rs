@@ -14,6 +14,7 @@ mod findings;
 mod marks;
 mod mcp;
 mod names;
+mod pictures;
 mod programs;
 mod project;
 mod run;

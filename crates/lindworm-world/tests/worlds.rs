@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Body, Button, Camera, Choice, Collider, Component, EntityId, Fx, Game, Kind, Pad, Place,
-    Project, STEP, Scene, Shape, Vec2, fx, vec2,
+    Animation, Body, Button, Camera, Choice, Collider, Component, EntityId, Fx, Game, Kind, Look,
+    Pad, Place, Project, STEP, Scene, Shape, Sprite, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback, play};
 
@@ -311,4 +311,61 @@ fn objects_added_after_a_restart_get_new_ids() {
 #[test]
 fn a_tick_is_a_sixtieth_of_a_second() {
     assert!((STEP * fx!(60) - fx!(1)).abs() < fx!(0.001));
+}
+
+#[test]
+fn animations_go_on_by_themselves() {
+    let mut world = World::empty(1);
+    let id = world.objects.add("Lantern");
+    world.place.set(id, Place::default());
+    world.sprite.set(id, Sprite { columns: 4, ..Sprite::default() });
+    // Every frame stays for 6 ticks.
+    world
+        .animation
+        .set(id, Animation { first: 1, last: 3, speed: fx!(10), ..Animation::default() });
+    let mut frames = Vec::new();
+    for _ in 0..24 {
+        run(&mut world, 1, Pad::default());
+        frames.push(world.sprite[id].frame);
+    }
+    for (number, frame) in [1, 2, 3, 1].into_iter().enumerate() {
+        // The number of a tick is not exact, so a frame may come one tick later.
+        assert_eq!(frames[number * 6 + 1..number * 6 + 6], [frame; 5], "{frames:?}");
+    }
+
+    let animation = &mut world.animation[id];
+    animation.repeat = false;
+    animation.play(4..=5);
+    run(&mut world, 3, Pad::default());
+    assert_eq!(world.sprite[id].frame, 4);
+    // Asking for the same again does not start it over.
+    world.animation[id].play(4..=5);
+    run(&mut world, 8, Pad::default());
+    assert_eq!(world.sprite[id].frame, 5);
+    assert!(!world.animation[id].is_over());
+    run(&mut world, 8, Pad::default());
+    assert_eq!(world.sprite[id].frame, 5, "it stays at the last frame");
+    assert!(world.animation[id].is_over());
+
+    // The inspector allows a last frame before the first one.
+    let backwards = Animation { first: 9, last: 2, speed: fx!(-5), ..Animation::default() };
+    world.animation.set(id, backwards);
+    run(&mut world, 100, Pad::default());
+    assert_eq!(world.sprite[id].frame, 9, "nonsense shows the first frame");
+}
+
+#[test]
+fn a_mirrored_place_mirrors_the_sprite() {
+    let mut world = World::empty(1);
+    let id = world.objects.add("Bat");
+    let flip = |world: &World| match &world.picture().items[0].look {
+        Look::Sprite(frame) => frame.flip,
+        other => panic!("{other:?}"),
+    };
+    world.place.set(id, Place { scale: vec2!(-2, 1), ..Place::default() });
+    world.sprite.set(id, Sprite { picture: "bat.png".into(), ..Sprite::default() });
+    assert!(flip(&world));
+    assert_eq!(world.picture().items[0].half, vec2!(1, 0.5));
+    world.sprite[id].flip = true;
+    assert!(!flip(&world));
 }

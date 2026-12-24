@@ -3,9 +3,22 @@
 use std::time::SystemTime;
 
 /// Fields that every world already has.
-const TAKEN: [&str; 13] = [
-    "place", "shape", "text", "body", "collider", "hinge", "camera", "tick", "objects", "keys",
-    "random", "touches", "log",
+const TAKEN: [&str; 15] = [
+    "place",
+    "shape",
+    "sprite",
+    "animation",
+    "text",
+    "body",
+    "collider",
+    "hinge",
+    "camera",
+    "tick",
+    "objects",
+    "keys",
+    "random",
+    "touches",
+    "log",
 ];
 
 /// Everything that Rust uses itself or keeps for later.

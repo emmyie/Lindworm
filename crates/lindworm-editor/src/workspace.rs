@@ -14,6 +14,7 @@ use crate::code::{CodeFiles, find};
 use crate::filing::FileSteps;
 use crate::marks::{Mark, Marks};
 use crate::names;
+use crate::pictures::PictureFiles;
 use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode};
 use crate::run::{Phase, Run};
 use crate::runs::{Player, Runs, Summary, code_stamp};
@@ -113,6 +114,7 @@ pub struct Workspace {
     pub code: CodeFiles,
     /// Everything in the project's folder.
     pub files: Vec<FileEntry>,
+    pub pictures: PictureFiles,
     /// The code files relative to `src`.
     pub code_files: Vec<String>,
     pub own_code: Vec<OwnCode>,
@@ -149,6 +151,9 @@ impl Workspace {
         let folder = Folder::open(root)?;
         let (file, document) = SceneFile::open(&folder.scene())?;
         let marks = Marks::open(folder.working_folder().join("marks"));
+        let files = folder.files();
+        let mut pictures = PictureFiles::default();
+        pictures.refresh(&folder, &files);
         let mut workspace = Workspace {
             stage: Stage::new(document.scene()),
             stage_revision: document.revision(),
@@ -156,7 +161,8 @@ impl Workspace {
             exporter: Exporter::new(folder.clone()),
             run: Run::new(folder.root()),
             runs: Runs::of(&folder).summaries(&[]),
-            files: folder.files(),
+            files,
+            pictures,
             code_files: folder.code_files(),
             own_code: folder.own_code(),
             file_steps: FileSteps::default(),
