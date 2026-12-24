@@ -230,7 +230,7 @@ impl Scene {
             }
             if indent.is_empty() && Chosen::WORDS.contains(&word) {
                 let read = all.chosen.read(content);
-                read.ok_or_else(|| error("expected a number and the name of a setting"))?;
+                read.ok_or_else(|| error("expected a setting or something that was saved"))?;
                 continue;
             }
             if indent.is_empty() && word == "level" {

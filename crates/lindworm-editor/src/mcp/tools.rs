@@ -575,6 +575,8 @@ mod tests {
         assert!(listed.contains("Runs that tests can repeat, in runs: rich.run\n"), "{listed}");
         let again = ask("play", json!({ "run": "rich.run" })).unwrap();
         assert!(again.contains("Compared with rich.run: The log is the same"), "{again}");
+        let seen = ask("look", json!({ "run": "rich.run" })).unwrap();
+        assert!(seen.contains("Kept when the game is closed: own_setting 3 gold\n"), "{seen}");
         assert!(ask("play", kept).unwrap_err().contains("There is a file runs/rich.run already."));
         let many = json!({ "games": 2, "keep": "many", "inputs": [{ "ticks": 1 }] });
         assert!(ask("play", many).unwrap_err().contains("Only a single game"));

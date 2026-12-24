@@ -1,5 +1,5 @@
-//! What the player chose in the last run, for the next one to start with. An exported
-//! game always remembers it, and the editor only if the user wants that.
+//! What the player chose and reached in the last run, for the next one to start with. An
+//! exported game always remembers it, and the editor only if the user wants that.
 
 use std::fs;
 use std::path::PathBuf;

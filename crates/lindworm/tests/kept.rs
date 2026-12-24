@@ -1,7 +1,7 @@
 //! A run in a file, and the test that repeats it.
 
 use lindworm::prelude::*;
-use lindworm::testing::{RandomPlayer, Recording, kept_run, play, play_to_end};
+use lindworm::testing::{RandomPlayer, Recording, check_rollback, kept_run, play, play_to_end};
 use lindworm::{Actions, RunFile, Scene, Sim};
 
 /// Walks to the right as long as the key is held.
@@ -17,6 +17,8 @@ mod walker {
         for id in world.walker.ids() {
             if world.keys.held("go") {
                 world.place[id].position.x += world.walker[id].speed * STEP;
+                let steps = world.saved.get("steps").unwrap_or(0);
+                world.saved.set("steps", steps + 1);
             }
             assert!(world.place[id].position.x < fx!(3), "it fell off");
         }
@@ -94,6 +96,17 @@ fn an_action_in_another_place_still_does_the_same() {
     let end = play_to_end(&run).unwrap();
     let (_, place) = end.game().place.iter().next().unwrap();
     assert!(place.position.x > fx!(0.9), "{}", place.position.x);
+}
+
+#[test]
+fn a_run_starts_with_what_was_saved_before_it() {
+    let far =
+        walk(10).replacen("lindworm-scene 1\n", "lindworm-scene 1\n\nsaved steps = 40000\n", 1);
+    let run = kept_run::<World>(&far, &scenes().actions).unwrap();
+    assert_eq!(play_to_end(&run).unwrap().game().saved.get("steps"), Some(40_010));
+    check_rollback(&run, 8).unwrap();
+    let new = kept_run::<World>(&walk(10), &scenes().actions).unwrap();
+    assert_ne!(play(&new).unwrap()[70], play(&run).unwrap()[70], "it is a part of the state");
 }
 
 #[test]

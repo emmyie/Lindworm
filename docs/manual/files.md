@@ -109,7 +109,7 @@ lindworm-scene 1
 
 - The seed gives the random numbers.
 - Each `pressed` has a number of ticks, and then what was held down during them as up to three hexadecimal numbers. Without any, nothing was held.
-- The rest are the scenes as above, with everything else that the run started from: the actions, the pictures that are cut into frames, all other scenes, and what the player had chosen.
+- The rest are the scenes as above, with everything else that the run started from: the actions, the pictures that are cut into frames, all other scenes, and what the game had [saved](code.md#save-progress).
 
 If you rename a component or a field, the test tells which value does not fit the code any more. Change its name in this file too.
 

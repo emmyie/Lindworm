@@ -79,7 +79,7 @@ pub fn quieter(world: &mut World) {
 
 The volumes stay when the level changes, and after `world.restart()`, like all [settings](code.md#let-the-player-choose-settings). An exported game also remembers them until the next time. So only set them when the player asks for it: a rule that sets them at every start would undo what the player chose. To make a single sound quieter for good, change its own **Volume**.
 
-While you play in the editor, every run starts with full volumes, unless you [keep the settings between runs](code.md#let-the-player-choose-settings).
+While you play in the editor, every run starts with full volumes, unless you [keep the progress between runs](code.md#save-progress).
 
 ## In the editor
 

@@ -13,8 +13,8 @@ use crate::timer::{Aging, end_lifetimes};
 use crate::writing::write_on;
 use crate::{
     AnyTable, Button, Camera, Chosen, Collider, DebugDrawing, Keys, Log, Mapped, Moving, Objects,
-    Pad, Picture, Place, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text,
-    Tiles,
+    Pad, Picture, Place, Saved, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite,
+    Text, Tiles,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -38,15 +38,20 @@ pub struct Blocks<'a> {
     pub sounds: &'a Sounds,
     pub keys: &'a Keys,
     pub settings: &'a Settings,
+    pub saved: &'a Saved,
     pub log: &'a Log,
     pub debug: &'a DebugDrawing,
     pub is_paused: bool,
 }
 
 impl Blocks<'_> {
-    /// What the player chose, for the next game to start with.
+    /// What the player chose and reached, for the next game to start with.
     pub fn chosen(&self) -> Chosen {
-        Chosen { volumes: self.sounds.volumes(), settings: self.settings.clone() }
+        Chosen {
+            volumes: self.sounds.volumes(),
+            settings: self.settings.clone(),
+            saved: self.saved.clone(),
+        }
     }
 }
 
@@ -209,12 +214,18 @@ pub struct Pause {
 hash_fields!(Pause { is_wanted, is_on });
 
 /// What the player can do and wants, before anything else is there.
-pub fn prepare(keys: &mut Keys, sounds: &mut Sounds, settings: &mut Settings, scenes: &Scene) {
+pub fn prepare(
+    keys: &mut Keys,
+    sounds: &mut Sounds,
+    (settings, saved): (&mut Settings, &mut Saved),
+    scenes: &Scene,
+) {
     keys.know(&scenes.actions);
     for (group, volume) in &scenes.chosen.volumes {
         sounds.set_volume(group, *volume);
     }
     settings.clone_from(&scenes.chosen.settings);
+    saved.clone_from(&scenes.chosen.saved);
 }
 
 pub fn begin_tick(
@@ -280,6 +291,7 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// - `random`: random numbers that are the same when a run is repeated.
 /// - `touches`: what touched during the last [`physics`](crate::physics).
 /// - `settings`: what the player chose, such as a full screen.
+/// - `saved`: progress that stays when the game is closed.
 /// - `sounds`: play sounds and music here.
 /// - `log`: write a line to the editor.
 /// - `debug`: draw lines over the game that only the editor shows.
@@ -381,6 +393,7 @@ macro_rules! __world {
             pub objects: $crate::Objects,
             pub keys: $crate::Keys,
             pub settings: $crate::Settings,
+            pub saved: $crate::Saved,
             pub random: $crate::Rng,
             pub touches: $crate::Touches,
             pub sounds: $crate::Sounds,
@@ -396,7 +409,7 @@ macro_rules! __world {
         impl $crate::StateHash for World {
             fn hash_into(&self, hasher: &mut $crate::StateHasher) {
                 let World {
-                    tick, objects, keys, settings, random, touches, sounds, log, debug,
+                    tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
                     $($table,)*
                     __pause,
                     // It is the same after every tick of a run.
@@ -406,6 +419,7 @@ macro_rules! __world {
                 $crate::StateHash::hash_into(objects, hasher);
                 $crate::StateHash::hash_into(keys, hasher);
                 $crate::StateHash::hash_into(settings, hasher);
+                $crate::StateHash::hash_into(saved, hasher);
                 $crate::StateHash::hash_into(random, hasher);
                 $crate::StateHash::hash_into(touches, hasher);
                 $crate::StateHash::hash_into(sounds, hasher);
@@ -424,6 +438,7 @@ macro_rules! __world {
                     objects: $crate::Objects::new(),
                     keys: ::core::default::Default::default(),
                     settings: ::core::default::Default::default(),
+                    saved: ::core::default::Default::default(),
                     random: $crate::Rng::new(seed, 0),
                     touches: ::core::default::Default::default(),
                     sounds: ::core::default::Default::default(),
@@ -449,8 +464,8 @@ macro_rules! __world {
                 scenes: $crate::__private::Arc<$crate::Scene>,
             ) -> (World, $crate::__private::Vec<$crate::Issue>) {
                 let mut world = World::empty(seed);
-                let World { keys, sounds, settings, .. } = &mut world;
-                $crate::__private::prepare(keys, sounds, settings, &scenes);
+                let World { keys, sounds, settings, saved, .. } = &mut world;
+                $crate::__private::prepare(keys, sounds, (settings, saved), &scenes);
                 let issues = $crate::__private::load(&mut world, &scenes);
                 world.__beginning = $crate::__private::Beginning::new(scenes);
                 (world, issues)
@@ -674,6 +689,7 @@ macro_rules! __world {
                             tick: world.tick,
                             keys: world.keys.clone(),
                             settings: world.settings.clone(),
+                            saved: world.saved.clone(),
                             random: world.random.clone(),
                             // The music goes on, and volumes stay as they are.
                             sounds: world.sounds.clone(),
@@ -712,6 +728,7 @@ macro_rules! __world {
                     sounds: &self.sounds,
                     keys: &self.keys,
                     settings: &self.settings,
+                    saved: &self.saved,
                     log: &self.log,
                     debug: &self.debug,
                     is_paused: self.__pause.is_on,

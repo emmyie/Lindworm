@@ -23,6 +23,7 @@ const MOST_OBJECTS: usize = 60;
 /// More objects are put into a table.
 const MOST_IN_FULL: usize = 5;
 const MOST_MARKS: usize = 20;
+const MOST_PROGRESS: usize = 20;
 /// More objects that had a name one after the other are only counted.
 const MOST_OWNERS: usize = 8;
 const MOST_ROWS: usize = 60;
@@ -70,6 +71,7 @@ pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     describe_sounds(&mut text, &moment.sounds);
     describe_marks(&mut text, &moment.scenery.marks);
+    describe_progress(&mut text, &moment.chosen);
     let is_wanted =
         |name: &str| components.is_empty() || components.iter().any(|known| known == name);
     if objects.is_empty() && components.is_empty() {
@@ -351,6 +353,19 @@ struct Opened {
     moment: Moment,
     /// What the AI should know about it.
     hint: String,
+}
+
+/// What an exported game would find again the next time.
+fn describe_progress(text: &mut String, lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    let shown: Vec<&str> = lines.iter().take(MOST_PROGRESS).map(String::as_str).collect();
+    let more = match lines.len() - shown.len() {
+        0 => String::new(),
+        more => format!(", and {more} more"),
+    };
+    let _ = writeln!(text, "Kept when the game is closed: {}{more}", shown.join(", "));
 }
 
 impl Opened {

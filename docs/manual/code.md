@@ -82,6 +82,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
 | `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
 | `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
+| `world.saved` | [Progress](#save-progress) that stays when the game is closed |
 | `world.random` | Random numbers |
 | `world.log` | Notes for the timeline |
 | `world.debug` | [Lines and circles](#see-what-a-rule-is-doing) that only the editor shows |
@@ -489,9 +490,39 @@ pub fn shake_as_chosen(world: &mut World) {
 
 Settings stay when the level changes, and after `world.restart()`. An exported game also remembers them until the next time, together with the [volumes](sound.md#let-the-player-set-the-volume) and the [keys](input.md#let-the-player-choose-other-keys). In the editor, every run starts with the values above, and the window of the editor never changes.
 
-Some games also keep progress in settings, such as gold or what is unlocked. To try that in the editor, switch on **Game > Keep settings between runs**. Each run then starts with the settings and volumes from the end of the last one that you played. **Forget the kept settings** starts over. The keys are not kept, and runs that you [played before](playing.md#runs-you-played-before) always repeat with what they started with.
-
 The [arena](../../games/arena) has a whole menu for all of this, for keys, controllers and the mouse. Take `menu.rs`, `settings.rs` and the scenes `settings`, `pause` and `parts/setting` from there if you need one.
+
+### Save progress
+
+What is in `world.saved` stays when the game is closed, such as gold, best scores and what is unlocked. Give every value a name:
+
+```rust
+pub fn earn(world: &mut World) {
+    if world.keys.pressed("sell") {
+        let gold = world.saved.get("gold").unwrap_or(0);
+        world.saved.set("gold", gold + 50);
+    }
+    if world.keys.pressed("hire") {
+        let mut heroes = world.saved.list::<String>("heroes");
+        heroes.push("mage".to_owned());
+        world.saved.set_list("heroes", heroes);
+    }
+}
+```
+
+| Code | What it does |
+|---|---|
+| `world.saved.get("gold")` | The value, or `None` if it was never saved |
+| `world.saved.set("gold", 50)` | Saves it, in place of the last one |
+| `world.saved.list::<i32>("best")` | A list, which is empty if it was never saved |
+| `world.saved.set_list("best", [30, 20])` | Saves a list, in place of the last one |
+| `world.saved.remove("gold")`, `clear()` | Forgets one value or all of them |
+
+Whole numbers, `Fx`, `bool` and `String` can be saved. Ask for a value as what it was saved as: a number that is too large for an `i32` is `None` if you ask for one, so use `i64` for numbers above two billion.
+
+This also stays when the level changes, and after `world.restart()`. You do not have to write a file: an exported game does it within a second, and when it is closed.
+
+In the editor, every run starts with nothing saved. To try out a shop, switch on **Game > Keep progress between runs**. Each run then starts with what the last one that you played had saved, together with its [settings](#let-the-player-choose-settings) and [volumes](sound.md#let-the-player-set-the-volume), but not with its keys. **Forget the kept progress** starts over. Runs that you [played before](playing.md#runs-you-played-before) always repeat with what they started with.
 
 ### Do something at random
 

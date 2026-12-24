@@ -26,8 +26,8 @@ struct Gone {
 }
 
 /// Names that the engine did not use itself at first.
-const NEW_NAMES: [&str; 5] = ["sound", "sounds", "lifetime", "debug", "settings"];
-const NAME_IS_TAKEN: &str = "Since Lindworm 0.1.5, every world has something with this name. Give \
+const NEW_NAMES: [&str; 6] = ["sound", "sounds", "lifetime", "debug", "settings", "saved"];
+const NAME_IS_TAKEN: &str = "In newer versions of Lindworm, every world has something with this name. Give \
                              your component another one, in main.rs and in the scenes.";
 
 const GONE: &[Gone] = &[

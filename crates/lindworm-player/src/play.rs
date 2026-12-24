@@ -18,8 +18,12 @@ use crate::{
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 /// What the keys that the player chose are saved as.
 const CHOSEN_KEYS: &str = "keys";
-/// What the volumes and the settings that the player chose are saved as.
+/// What the volumes and the settings that the player chose are saved as, together with
+/// the progress in the game.
 const CHOSEN: &str = "settings";
+/// Rules can save something in every tick, which is no reason to write to the disk that
+/// often. A page in a browser can be gone at any moment, and does not write to it itself.
+const SAVE_EVERY: Duration = Duration::from_secs(if cfg!(target_family = "wasm") { 0 } else { 1 });
 
 /// Plays a game in a window of its own, or in the whole page of a browser.
 /// `name` is the name of its package. The pictures, sounds and fonts are files with
@@ -58,6 +62,7 @@ pub fn play<W: Project>(
         title: title(name),
         saved_keys: keys.chosen(),
         saved,
+        since_saving: SAVE_EVERY,
         settings: lindworm_link::settings(&start.game().blocks()),
         keys,
         before: start.clone(),
@@ -134,6 +139,7 @@ struct Player<W: Project> {
     keys: KeyReader,
     saved_keys: Actions,
     saved: Chosen,
+    since_saving: Duration,
     /// What the window and the mouse follow.
     settings: SettingsInfo,
     before: Sim<W>,
@@ -199,7 +205,10 @@ impl<W: Project> Program for Player<W> {
             }
         }
 
-        self.save_chosen();
+        self.since_saving += elapsed;
+        if self.since_saving >= SAVE_EVERY {
+            self.save_chosen();
+        }
         self.follow_settings(controls);
 
         let part = (self.clock.as_secs_f32() / tick.as_secs_f32()).min(1.0);
@@ -229,6 +238,12 @@ impl<W: Project> Program for Player<W> {
     }
 }
 
+impl<W: Project> Drop for Player<W> {
+    fn drop(&mut self) {
+        self.save_chosen();
+    }
+}
+
 impl<W: Project> Player<W> {
     fn save_keys(&mut self) {
         let chosen = self.keys.chosen();
@@ -247,9 +262,10 @@ impl<W: Project> Player<W> {
             return;
         }
         if let Err(problem) = storage::save(&self.package, CHOSEN, &chosen.lines().join("\n")) {
-            eprintln!("Cannot save the settings: {problem}");
+            eprintln!("Cannot save the settings and the progress: {problem}");
         }
         self.saved = chosen;
+        self.since_saving = Duration::ZERO;
     }
 
     /// Changes the window when the player chose something else for it. If something else

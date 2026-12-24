@@ -98,8 +98,8 @@ pub enum Action {
     WatchAgain,
     SlowMotion,
     Mute,
-    KeepSettings,
-    ForgetSettings,
+    KeepProgress,
+    ForgetProgress,
     StepBack,
     StepForward,
     TenBack,
@@ -231,8 +231,8 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, Key(KeyCode::Space, "Space")),
         info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, Letter('m')),
         info(Action::Mute, "Mute the game", Some(Icon::VolumeOff), Menu::Game, NO_KEY),
-        info(Action::KeepSettings, "Keep settings between runs", None, Menu::Game, NO_KEY),
-        info(Action::ForgetSettings, "Forget the kept settings", None, Menu::Game, NO_KEY),
+        info(Action::KeepProgress, "Keep progress between runs", None, Menu::Game, NO_KEY),
+        info(Action::ForgetProgress, "Forget the kept progress", None, Menu::Game, NO_KEY),
         info(Action::StepBack, "One tick back", Some(Icon::StepBack), Menu::Game, Letter(',')),
         info(Action::StepForward, "One tick forward", Some(Icon::StepForward), Menu::Game, Letter('.')),
         info(Action::TenBack, "Ten ticks back", None, Menu::Game, Repeated(KeyCode::PageUp, "Page Up")),
@@ -392,7 +392,7 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         Action::WatchAgain => phase == Phase::Frozen && end > 0,
         Action::SlowMotion => phase != Phase::Stopped,
         // At its end, a run would bring them back.
-        Action::ForgetSettings => phase == Phase::Stopped && !workspace.progress.is_empty(),
+        Action::ForgetProgress => phase == Phase::Stopped && !workspace.progress.is_empty(),
         Action::StepBack | Action::TenBack | Action::ToStart => phase == Phase::Frozen && tick > 0,
         Action::TenForward | Action::ToEnd => phase == Phase::Frozen && tick < end,
         Action::StepForward => {
@@ -457,7 +457,7 @@ pub fn is_on(workspace: &Workspace, action: Action) -> bool {
         Action::Grid => workspace.view.grid,
         Action::Colliders => workspace.view.colliders,
         Action::Mute => workspace.sounds.loudness.is_muted,
-        Action::KeepSettings => workspace.progress.is_on(),
+        Action::KeepProgress => workspace.progress.is_on(),
         Action::WatchAgain => workspace.run.is_watching(),
         Action::SlowMotion => workspace.run.is_slow(),
         Action::ToolSelect => workspace.tool == Tool::Select,
@@ -726,8 +726,8 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::SlowMotion => workspace.run.toggle_slow_motion(),
         // Remembered by the window, for all projects.
         Action::Mute => workspace.sounds.loudness.is_muted ^= true,
-        Action::KeepSettings => workspace.progress.toggle(),
-        Action::ForgetSettings => {
+        Action::KeepProgress => workspace.progress.toggle(),
+        Action::ForgetProgress => {
             workspace.progress.forget();
             workspace.say("The next run starts as if it was the first");
         }

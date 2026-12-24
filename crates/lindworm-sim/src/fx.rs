@@ -1,5 +1,6 @@
 use core::fmt;
 use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
+use core::str::FromStr;
 
 /// A fixed-point number: 32 bits, 16 of them after the point.
 ///
@@ -278,6 +279,15 @@ impl fmt::Display for Fx {
         let raw = u64::from(self.0.unsigned_abs());
         let fraction = ((raw & 0xFFFF) * 100_000) >> 16;
         write!(f, "{sign}{}.{fraction:05}", raw >> 16)
+    }
+}
+
+impl FromStr for Fx {
+    type Err = &'static str;
+
+    /// Like [`Fx::parse`].
+    fn from_str(text: &str) -> Result<Fx, &'static str> {
+        Fx::parse(text).ok_or("expected a decimal number")
     }
 }
 

@@ -328,8 +328,8 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Next event** | | |
 | **Saved runs** | | Lists the last runs, [yours and those of an AI](playing.md#runs-you-played-before) |
 | **Mute the game** | | Turns its [sound](sound.md#in-the-editor) off and on, only in the editor |
-| **Keep settings between runs** | | Each run starts with the [settings](code.md#let-the-player-choose-settings) and volumes from the end of the last one, as in an exported game |
-| **Forget the kept settings** | | The next run starts as if it was the first |
+| **Keep progress between runs** | | Each run starts with what the last one [saved](code.md#save-progress), and with its settings and volumes, as in an exported game |
+| **Forget the kept progress** | | The next run starts as if it was the first |
 | **Build again** | Ctrl B | The editor also builds by itself after every change to the code |
 
 ### Help
