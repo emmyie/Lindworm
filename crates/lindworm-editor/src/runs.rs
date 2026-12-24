@@ -5,14 +5,21 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use std::{fs, io};
 
-use lindworm_link::CrashInfo;
-use lindworm_world::{Actions, Pad, PadBits, Scene};
+use lindworm_link::{CrashInfo, TableHashes};
+use lindworm_world::{Actions, Pad, PadBits, RunFile, Scene, TICKS_PER_SECOND};
+use serde::de::{Deserializer, Error};
 use serde::{Deserialize, Serialize};
 
-use crate::project::Folder;
+use crate::filing::checked_name;
+use crate::project::{Folder, RUNS};
 
 /// Of each player. The oldest ones are deleted first.
 const MOST_RUNS: usize = 20;
+/// In ticks, which is a whole day. Nobody played a file that says more.
+const LONGEST: u64 = 24 * 60 * 60 * TICKS_PER_SECOND as u64;
+
+/// The end of the names of runs for tests.
+const KEPT: &str = ".run";
 
 // Why a game is gone. The window and the AI tools say the same, so that the runs
 // of both can be compared.
@@ -58,6 +65,15 @@ struct Row {
     input: PadBits,
 }
 
+fn read_rows<'a, D: Deserializer<'a>>(file: D) -> Result<Vec<Row>, D::Error> {
+    let rows = Vec::<Row>::deserialize(file)?;
+    let ticks: u64 = rows.iter().map(|row| u64::from(row.ticks)).sum();
+    if ticks > LONGEST {
+        return Err(D::Error::custom(format!("nobody played {ticks} ticks")));
+    }
+    Ok(rows)
+}
+
 impl From<Row> for Vec<u128> {
     fn from(row: Row) -> Vec<u128> {
         let [start, more, others] = row.input;
@@ -87,11 +103,22 @@ pub struct SavedRun {
     pub note: String,
     pub seed: u64,
     pub scene: String,
+    #[serde(deserialize_with = "read_rows")]
     inputs: Vec<Row>,
     pub log: Vec<(u32, String)>,
     pub crash: Option<CrashInfo>,
     /// Tells whether the code is still the same. See [`code_stamp`].
     pub code: u64,
+    /// One number for the state on every tick, to find where another run differs. Only
+    /// the runs of an AI have them. See [`lindworm_link::Hashes`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hashes: Vec<u32>,
+    /// The same for each component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<TableHashes>,
+    /// What an AI only tried out. The scenes of the project do not have it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<serde_json::Value>,
 }
 
 impl SavedRun {
@@ -112,6 +139,9 @@ impl SavedRun {
             log: Vec::new(),
             crash: None,
             code: 0,
+            hashes: Vec::new(),
+            tables: Vec::new(),
+            changes: Vec::new(),
         }
     }
 
@@ -154,6 +184,24 @@ impl SavedRun {
         }
         inputs
     }
+
+    /// Whether the code is another one than in this run. A run that was kept for a test
+    /// does not know.
+    pub fn has_other_code(&self, project: &Folder) -> bool {
+        self.code != 0 && self.code != code_stamp(project)
+    }
+
+    fn from_file(text: &str) -> Result<SavedRun, String> {
+        let RunFile { seed, scenes, pads } = RunFile::parse(text)?;
+        let inputs: Vec<PadBits> = pads.into_iter().map(Pad::to_bits).collect();
+        Ok(SavedRun::new(Player::User, seed, &scenes.write(), &inputs))
+    }
+
+    fn to_file(&self) -> Result<String, String> {
+        let scenes = Scene::parse(&self.scene).map_err(|error| error.to_string())?;
+        let pads = self.inputs().into_iter().map(Pad::from_bits).collect();
+        Ok(RunFile { seed: self.seed, scenes, pads }.write())
+    }
 }
 
 /// What the list of runs shows.
@@ -180,11 +228,13 @@ pub struct Listed {
 #[derive(Clone)]
 pub struct Runs {
     folder: PathBuf,
+    /// Those that tests repeat. They are a part of the project, and stay.
+    kept: PathBuf,
 }
 
 impl Runs {
     pub fn of(project: &Folder) -> Runs {
-        Runs { folder: project.working_folder().join("runs") }
+        Runs { folder: project.working_folder().join("runs"), kept: project.path(RUNS) }
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -234,11 +284,57 @@ impl Runs {
         self.list().into_iter().map(summary).collect()
     }
 
+    /// The files with runs for tests, such as `bridge.run`.
+    pub fn kept(&self) -> Vec<String> {
+        let files = fs::read_dir(&self.kept).into_iter().flatten().flatten();
+        let names = files.map(|file| file.file_name().to_string_lossy().into_owned());
+        let mut names: Vec<String> = names.filter(|name| name.ends_with(KEPT)).collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// The name of the file that a run gets when it is kept for a test.
+    ///
+    /// # Errors
+    ///
+    /// If it cannot have this name.
+    pub fn name_to_keep(&self, typed: &str) -> Result<String, String> {
+        let name = checked_name(typed.trim().trim_end_matches(KEPT))?;
+        let file = format!("{name}{KEPT}");
+        if self.kept.join(&file).exists() {
+            return Err(format!("There is a file {RUNS}/{file} already."));
+        }
+        Ok(file)
+    }
+
+    /// Writes a run for a test, and returns the name of the file.
+    ///
+    /// # Errors
+    ///
+    /// If it cannot have this name, or if it cannot be written.
+    pub fn keep(&self, run: &SavedRun, typed: &str) -> Result<String, String> {
+        let file = self.name_to_keep(typed)?;
+        let text = run.to_file()?;
+        let written = fs::create_dir_all(&self.kept)
+            .and_then(|()| lindworm_document::write_file(&self.kept.join(&file), text.as_bytes()));
+        written.map_err(|error| format!("Cannot write {RUNS}/{file}: {error}"))?;
+        Ok(file)
+    }
+
+    /// `name` can also be one of [`Runs::kept`].
+    ///
     /// # Errors
     ///
     /// If there is no such run, with the names of those that exist.
     pub fn load(&self, name: &str) -> Result<SavedRun, String> {
-        let names: Vec<String> = self.list().into_iter().map(|run| run.name).collect();
+        let mut names: Vec<String> = self.list().into_iter().map(|run| run.name).collect();
+        let kept = self.kept();
+        if kept.iter().any(|known| known == name) {
+            let text = fs::read_to_string(self.kept.join(name)).map_err(|error| error.to_string());
+            let run = text.and_then(|text| SavedRun::from_file(&text));
+            return run.map_err(|problem| format!("Cannot read {RUNS}/{name}: {problem}"));
+        }
+        names.extend(kept);
         if !names.iter().any(|known| known == name) {
             let known = if names.is_empty() { "none yet".to_owned() } else { names.join(", ") };
             return Err(format!("There is no run called `{name}`. Saved runs: {known}."));
@@ -309,14 +405,16 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("lindworm-runs-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
-        Runs { folder }
+        Runs { kept: folder.join("for tests"), folder }
     }
 
     #[test]
     fn a_saved_run_has_the_same_inputs() {
         let runs = runs("same");
         let inputs = [0, 0, 7, 7, 7, 0].map(|number| [number, u128::MAX, number]);
-        let run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
+        let mut run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
+        run.hashes = vec![7, u32::MAX];
+        run.tables = vec![TableHashes::new("place", &[], &[7, 7, 9])];
         assert_eq!((run.inputs(), run.ticks()), (inputs.to_vec(), 6));
         let name = runs.add(&run).unwrap();
         assert_eq!((name.as_str(), runs.load(&name)), ("you-1", Ok(run)));
@@ -326,11 +424,33 @@ mod tests {
         fs::remove_dir_all(runs.folder).unwrap();
     }
 
+    #[test]
+    fn a_run_for_a_test_can_be_opened_like_the_others() {
+        let runs = runs("kept");
+        let inputs = [0, 0, 7, 7].map(|number| [number, 0, number]);
+        let mut run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
+        run.code = 5;
+        assert_eq!(runs.keep(&run, " Lost star "), Ok("Lost star.run".to_owned()));
+        assert_eq!(runs.kept(), ["Lost star.run"]);
+        assert_eq!(runs.load("Lost star.run"), Ok(SavedRun { code: 0, ..run.clone() }));
+        assert!(runs.list().is_empty(), "it does not count as one of the last runs");
+        assert!(runs.keep(&run, "Lost star.run").unwrap_err().contains("already"));
+        assert!(runs.keep(&run, "../star").is_err() && runs.load("../you-1.run").is_err());
+        fs::write(runs.kept.join("odd.run"), "nonsense").unwrap();
+        let problem = runs.load("odd.run").unwrap_err();
+        assert_eq!(problem, "Cannot read runs/odd.run: the run has no scenes");
+        fs::remove_dir_all(runs.folder).unwrap();
+    }
+
     /// The user keeps runs for a long time.
     #[test]
     fn runs_of_older_versions_can_be_read() {
         let run = SavedRun::new(Player::User, 3, "", &[[7, 0, 0], [u128::MAX, 0, 0]]);
         let text = serde_json::to_string(&run).unwrap();
+        assert!(
+            !text.contains("hashes") && !text.contains("tables"),
+            "older versions had none: {text}"
+        );
         let old = text.replace(",0,0]", "]");
         assert!(old.contains(&format!("[[1,7],[1,{}]]", u128::MAX)), "{old}");
         assert_eq!(serde_json::from_str::<SavedRun>(&old).unwrap(), run);
@@ -347,6 +467,14 @@ mod tests {
         let damaged = list.iter().find(|run| run.listed.name == "ai-1").expect("in the list");
         assert_eq!((list.len(), damaged.player), (2, Player::Ai));
         assert!(damaged.note.contains("`ai-1`: it is damaged"), "{}", damaged.note);
+
+        let run = serde_json::to_string(&SavedRun::new(Player::Ai, 0, "", &[[1, 0, 0]])).unwrap();
+        let endless = run.replace("[[1,1,0,0]]", "[[4000000000,1,0,0],[4000000000,2,0,0]]");
+        assert_ne!(run, endless);
+        fs::write(runs.file("ai-1"), endless).unwrap();
+        let list = runs.summaries(&[]);
+        let damaged = list.iter().find(|run| run.listed.name == "ai-1").expect("in the list");
+        assert!(damaged.note.contains("nobody played 8000000000 ticks"), "{}", damaged.note);
         fs::remove_dir_all(runs.folder).unwrap();
     }
 

@@ -1,11 +1,11 @@
 use lindworm_world::{
-    Align, Angle, Blocks, EntityId, Field, Fx, Kind, Look, Picture, Pointer, Project, Scene, Vec2,
-    Wish,
+    Align, Angle, Blocks, Cell, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer,
+    Project, Scene, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
     ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark, MarkForm,
-    PointerInfo, Scenery, SettingsInfo, Soundscape, WishInfo,
+    PointerInfo, Scenery, SettingsInfo, Soundscape, TileChunk, WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -43,7 +43,10 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Text => FieldKind::Text,
         Kind::Picture => FieldKind::Picture,
         Kind::Sound => FieldKind::Sound,
+        Kind::Font => FieldKind::Font,
         Kind::Scene => FieldKind::Scene,
+        Kind::Tiles => FieldKind::Tiles,
+        Kind::Points => FieldKind::Points,
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),
@@ -83,28 +86,22 @@ pub fn picture(picture: &Picture) -> Scenery {
         half: point(item.half),
         color: item.color.0,
         look: match &item.look {
-            Look::Shape { form, corner, border, border_color } => DrawnLook::Shape {
-                round: *form == lindworm_world::Form::Round,
+            Look::Shape { form, corners, corner, border, border_color } => DrawnLook::Shape {
+                round: matches!(form, Form::Round | Form::Capsule),
+                corners: corners.iter().map(|at| point(*at)).collect(),
                 corner: number(*corner),
                 border: number(*border),
                 border_color: border_color.0,
             },
-            Look::Sprite(frame) => DrawnLook::Sprite(FrameInfo {
-                picture: frame.picture.clone(),
-                columns: frame.columns,
-                rows: frame.rows,
-                number: frame.number,
-                flip: frame.flip,
-                smooth: frame.smooth,
-            }),
-            Look::Text(text, align) => {
-                let anchor = match align {
-                    Align::Left => -1.0,
-                    Align::Center => 0.0,
-                    Align::Right => 1.0,
+            Look::Sprite(sprite) => DrawnLook::Sprite(frame(sprite)),
+            Look::Tiles(tile, cells) => {
+                let chunk = |(corner, tiles): (Cell, &[u16])| TileChunk {
+                    corner: [corner.x, corner.y],
+                    tiles: tiles.to_vec(),
                 };
-                DrawnLook::Text(text.clone(), anchor)
+                DrawnLook::Tiles(frame(tile), cells.chunks().map(chunk).collect())
             }
+            Look::Text(writing) => DrawnLook::Text(words(writing)),
         },
     });
     Scenery {
@@ -113,6 +110,43 @@ pub fn picture(picture: &Picture) -> Scenery {
         background: picture.background.0,
         items: items.collect(),
         marks: picture.marks.iter().map(mark).collect(),
+    }
+}
+
+fn words(writing: &Writing) -> Words {
+    let across = match writing.align {
+        Align::Left => -1.0,
+        Align::Center => 0.0,
+        Align::Right => 1.0,
+    };
+    let up = match writing.vertical {
+        Vertical::Top => 1.0,
+        Vertical::Middle => 0.0,
+        Vertical::Bottom => -1.0,
+    };
+    Words {
+        text: writing.text.clone(),
+        font: writing.font.clone(),
+        anchor: [across, up],
+        outline: number(writing.outline),
+        outline_color: writing.outline_color.0,
+        shadow: point(writing.shadow),
+        shadow_color: writing.shadow_color.0,
+        shown: writing.shown,
+        pictures: writing.pictures.iter().map(frame).collect(),
+        keys: Vec::new(),
+        area: None,
+    }
+}
+
+fn frame(frame: &Frame) -> FrameInfo {
+    FrameInfo {
+        picture: frame.picture.clone(),
+        columns: frame.columns,
+        rows: frame.rows,
+        number: frame.number,
+        flip: frame.flip,
+        smooth: frame.smooth,
     }
 }
 

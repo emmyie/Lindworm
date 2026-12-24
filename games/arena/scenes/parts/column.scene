@@ -1,0 +1,13 @@
+lindworm-scene 1
+
+object 00000001 Column
+  place
+  sprite
+    order 1
+    picture column.png
+    size 4 1.25
+  collider
+    form Capsule
+    size 4 1.2
+    friction 0
+  rock

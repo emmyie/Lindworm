@@ -1,7 +1,7 @@
-use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
+use lindworm_ui::{Button, Entry, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
-use super::{HEADER, find, focus_on_click, has_controls, runs, show_file, timeline};
+use super::{HEADER, drawing, find, focus_on_click, has_controls, pick, runs, show_file, timeline};
 use crate::actions::{Action, keys};
 use crate::assets::Asset;
 use crate::findings::{Finding, Goal, Repair};
@@ -10,11 +10,15 @@ use crate::stage::decimal;
 use crate::workspace::{Focus, Screen, Tool, Workspace};
 
 const OUTPUT_LINE: f32 = 18.0;
+/// The height of a line below the first one of a problem.
+const DETAIL_LINE: f32 = 17.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum BottomTab {
     Problems,
     Output,
+    /// What the rules wrote, with the tick.
+    Log,
     Timeline,
     /// What was found in all code.
     Find,
@@ -28,6 +32,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let tabs = [
         Tab { icon: Some(Icon::Warning), count, ..Tab::new("Problems") },
         Tab { icon: Some(Icon::Terminal), ..Tab::new("Output") },
+        Tab { icon: Some(Icon::Text), ..Tab::new("Log") },
         Tab { icon: Some(Icon::Clock), ..Tab::new("Timeline") },
         Tab { icon: Some(Icon::Rewind), ..Tab::new("Runs") },
         Tab { icon: Some(Icon::Search), ..Tab::new("Find") },
@@ -35,6 +40,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let all = [
         BottomTab::Problems,
         BottomTab::Output,
+        BottomTab::Log,
         BottomTab::Timeline,
         BottomTab::Runs,
         BottomTab::Find,
@@ -51,6 +57,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     match workspace.view.bottom_tab {
         BottomTab::Problems => show_problems(workspace, ui, area, &findings),
         BottomTab::Output => show_output(workspace, ui, rest, area),
+        BottomTab::Log => show_log(workspace, ui, rest, area),
         BottomTab::Timeline => timeline::show(workspace, ui, rest, area),
         BottomTab::Runs => runs::show(workspace, ui, area),
         BottomTab::Find => find::show_everywhere(workspace, ui, rest, area),
@@ -88,9 +95,16 @@ fn show_finding(
     finding: &Finding,
 ) -> Option<Repair> {
     let row = rest.cut_top(ROW).inset(6.0, 0.0);
+    let is_open = workspace.view.full_problem.as_ref() == Some(&finding.full);
+    let details = if is_open { &[][..] } else { &finding.details };
+    let width = rest.width - 60.0;
+    let details: Vec<String> =
+        details.iter().flat_map(|detail| ui.wrap(detail, Style::Small, width)).collect();
+    // The lines below belong to the problem, and are as good to click as the first.
+    let whole = Rect { height: row.height + details.len() as f32 * DETAIL_LINE, ..row };
     let is_link = finding.goal != Goal::Nowhere;
-    if ui.hovers(row) && is_link {
-        ui.round(row, ui.theme.raised);
+    if ui.hovers(whole) && is_link {
+        ui.round(whole, ui.theme.raised);
     }
     let mut inside = row.inset(8.0, 0.0);
     let (icon, color) = if finding.is_error {
@@ -106,11 +120,19 @@ fn show_finding(
     if let Some((text, action)) = &finding.repair {
         let width = ui.text_width(text, Style::Body) + 18.0;
         buttons = inside.cut_right(width);
-        if ui.button(buttons.middle(width, 22.0), Button::Raised, None, text) {
-            repair = Some(action.clone());
-        }
+        let button = buttons.middle(width, 22.0);
+        let is_clicked = ui.button(button, Button::Raised, None, text);
+        repair = match action {
+            Repair::Choose(ways) => {
+                let menu = Id::new(("ways to repair", &finding.text));
+                if is_clicked {
+                    ui.open(menu);
+                }
+                choose(ui, menu, button, ways)
+            }
+            action => is_clicked.then(|| action.clone()),
+        };
     }
-    let is_open = workspace.view.full_problem.as_ref() == Some(&finding.full);
     if !finding.full.is_empty() {
         let text = if is_open { "Less" } else { "Details" };
         let width = ui.text_width("Details", Style::Body) + 14.0;
@@ -129,7 +151,7 @@ fn show_finding(
     }
     inside.cut_right(12.0);
     ui.text(inside, &finding.text, Style::Body, ui.theme.text);
-    if ui.clicks(row) && !buttons.contains(ui.input.mouse) && repair.is_none() {
+    if ui.clicks(whole) && !buttons.contains(ui.input.mouse) && repair.is_none() {
         match &finding.goal {
             Goal::Nowhere => {}
             Goal::Code(file, line, column) => workspace.show_code(file, Some((*line, *column))),
@@ -139,6 +161,7 @@ fn show_finding(
                 workspace.watch_selection();
             }
             Goal::File(asset, name) => show_file(workspace, *asset, name),
+            Goal::Tick(tick) => workspace.run.show(*tick),
         }
     }
 
@@ -164,36 +187,40 @@ fn show_finding(
         }
         return repair;
     }
-    for detail in &finding.details {
-        for line in ui.wrap(detail, Style::Small, rest.width - 60.0) {
-            ui.text(text_area(rest.cut_top(17.0)), &line, Style::Small, ui.theme.muted);
-        }
+    for line in details {
+        let area = text_area(rest.cut_top(DETAIL_LINE));
+        ui.text(area, &line, Style::Small, ui.theme.muted);
     }
     repair
+}
+
+/// The menu of a button that can repair something in several ways. The last one is to give up.
+fn choose(ui: &mut Ui, menu: Id, button: Rect, ways: &[(String, Repair)]) -> Option<Repair> {
+    let last = ways.len() - 1;
+    let entry = |(number, (text, _)): (usize, &(String, Repair))| Entry {
+        text: text.clone(),
+        separate: number == last,
+        ..Entry::default()
+    };
+    let entries: Vec<Entry> = ways.iter().enumerate().map(entry).collect();
+    ui.menu(menu, button, &entries).map(|chosen| ways[chosen].1.clone())
 }
 
 fn show_output(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
     let mut row = header.inset(6.0, 0.0);
     let clear = row.cut_right(28.0).middle(26.0, 26.0);
-    let copy = row.cut_right(28.0).middle(26.0, 26.0);
-    row.cut_right(6.0);
-    let width = row.width.min(240.0);
-    let field = row.cut_right(width).middle(width, 26.0);
-    let mut filter = std::mem::take(&mut workspace.view.output_filter);
-    ui.live_field(Id::new("filter output"), field, &mut filter, "Only lines with");
-    let wanted = filter.trim().to_lowercase();
-    let fits = |line: &&String| wanted.is_empty() || line.to_lowercase().contains(&wanted);
-    let lines: Vec<&String> = workspace.run.output().iter().filter(fits).collect();
-    let copied = ui.icon_button(copy, Icon::Copy, "Copy these lines", false);
-    let cleared = ui.icon_button(clear, Icon::Broom, "Clear", false);
-    if copied {
-        let text: Vec<&str> = lines.iter().map(|line| line.trim_end()).collect();
-        ui.copy(&text.join("\n"));
-    }
-
     let id = Id::new("output");
-    let count = lines.len();
-    if count == 0 {
+    let fits = show_filter(ui, id, row, &mut workspace.view.output_filter);
+    let lines: Vec<&str> = workspace
+        .run
+        .output()
+        .iter()
+        .map(|line| line.trim_end())
+        .filter(|line| fits(line))
+        .collect();
+    let copied = copy_button(ui, row, || lines.join("\n"));
+    let cleared = ui.icon_button(clear, Icon::Broom, "Clear", false);
+    if lines.is_empty() {
         let text = if workspace.run.output().is_empty() {
             "What the game prints with `println!` is listed here."
         } else {
@@ -201,28 +228,111 @@ fn show_output(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect)
         };
         show_empty(ui, area, text);
     }
-    let was_at_end = ui.scrolled(id) + area.height + OUTPUT_LINE * 2.0 >= ui.scrolled_height(id);
-    let is_new = std::mem::replace(&mut workspace.view.output_lines, count) != count;
-    if is_new && was_at_end {
-        ui.scroll_to(id, area.height, count as f32 * OUTPUT_LINE + 12.0, 0.0);
-    }
-    ui.scroll(id, area, |ui, content| {
-        let first = ((area.top - content.top) / OUTPUT_LINE).max(0.0) as usize;
-        let many = (area.height / OUTPUT_LINE) as usize + 2;
-        for (number, line) in lines.iter().enumerate().skip(first).take(many) {
-            let top = content.top + 6.0 + number as f32 * OUTPUT_LINE;
-            let row = Rect::new(area.left, top, area.width, OUTPUT_LINE).inset(14.0, 0.0);
-            ui.text(row, line.trim_end(), Style::SmallCode, ui.theme.text);
-        }
-        count as f32 * OUTPUT_LINE + 12.0
+    show_lines(ui, id, area, lines.len(), &mut workspace.view.output_lines, |ui, number, row| {
+        ui.text(row.inset(14.0, 0.0), lines[number], Style::SmallCode, ui.theme.text);
     });
-    workspace.view.output_filter = filter;
     if copied {
         workspace.say("Copied");
     }
     if cleared {
         workspace.run.clear_output();
     }
+}
+
+/// The log of the run. A click shows the tick of a line.
+fn show_log(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
+    let row = header.inset(6.0, 0.0);
+    let id = Id::new("log");
+    let fits = show_filter(ui, id, row, &mut workspace.view.log_filter);
+    let log = workspace.run.log();
+    let lines: Vec<&(u32, String)> = log.iter().filter(|(_, line)| fits(line)).collect();
+    let copied = copy_button(ui, row, || {
+        let lines = lines.iter().map(|(tick, line)| format!("{tick}: {line}"));
+        lines.collect::<Vec<_>>().join("\n")
+    });
+    if lines.is_empty() {
+        let text = if log.is_empty() {
+            "What rules write with `world.log.write` is listed here."
+        } else {
+            "No line fits."
+        };
+        show_empty(ui, area, text);
+    }
+    let shown = (workspace.run.phase() == Phase::Frozen).then(|| workspace.run.ticks().0);
+    let mut clicked = None;
+    show_lines(ui, id, area, lines.len(), &mut workspace.view.log_lines, |ui, number, row| {
+        let (tick, line) = lines[number];
+        let is_shown = shown == Some(*tick);
+        let back = row.inset(6.0, 0.0);
+        if ui.hovers(back) || is_shown {
+            ui.round(back, if is_shown { ui.accent.opacity(0.18) } else { ui.theme.raised });
+        }
+        let mut inside = back.inset(8.0, 0.0);
+        let color = if is_shown { ui.accent } else { ui.theme.faint };
+        ui.text_at(inside.cut_left(52.0), &tick.to_string(), Style::SmallCode, color, 1.0);
+        inside.cut_left(14.0);
+        ui.text(inside, line, Style::SmallCode, ui.theme.text);
+        if ui.clicks(back) {
+            clicked = Some(*tick);
+        }
+    });
+    if copied {
+        workspace.say("Copied");
+    }
+    if let Some(tick) = clicked {
+        workspace.run.show(tick);
+    }
+}
+
+/// A field at the right end of a row. Returns whether a line has what is typed there.
+fn show_filter(
+    ui: &mut Ui,
+    id: Id,
+    mut row: Rect,
+    filter: &mut String,
+) -> impl Fn(&str) -> bool + use<> {
+    // The button to copy is there.
+    row.cut_right(34.0);
+    let width = row.width.min(240.0);
+    let field = row.cut_right(width).middle(width, 26.0);
+    ui.live_field(id.with("filter"), field, filter, "Only lines with");
+    let wanted = filter.trim().to_lowercase();
+    move |line| wanted.is_empty() || line.to_lowercase().contains(&wanted)
+}
+
+fn copy_button(ui: &mut Ui, mut row: Rect, text: impl Fn() -> String) -> bool {
+    let copy = row.cut_right(28.0).middle(26.0, 26.0);
+    let is_clicked = ui.icon_button(copy, Icon::Copy, "Copy these lines", false);
+    if is_clicked {
+        ui.copy(&text());
+    }
+    is_clicked
+}
+
+/// A list of which only the lines in sight are drawn. If its end is in sight, it stays
+/// there when lines are added. `known` is how many there were in the last frame.
+fn show_lines(
+    ui: &mut Ui,
+    id: Id,
+    area: Rect,
+    count: usize,
+    known: &mut usize,
+    mut show_line: impl FnMut(&mut Ui, usize, Rect),
+) {
+    let was_at_end = ui.scrolled(id) + area.height + OUTPUT_LINE * 2.0 >= ui.scrolled_height(id);
+    let is_new = std::mem::replace(known, count) != count;
+    if is_new && was_at_end {
+        ui.scroll_to(id, area.height, count as f32 * OUTPUT_LINE + 12.0, 0.0);
+    }
+    ui.scroll(id, area, |ui, content| {
+        let first = ((area.top - content.top) / OUTPUT_LINE).max(0.0) as usize;
+        let many = (area.height / OUTPUT_LINE) as usize + 2;
+        for number in (first..count).take(many) {
+            let top = content.top + 6.0 + number as f32 * OUTPUT_LINE;
+            show_line(ui, number, Rect::new(area.left, top, area.width, OUTPUT_LINE));
+        }
+        count as f32 * OUTPUT_LINE + 12.0
+    });
 }
 
 pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
@@ -234,8 +344,10 @@ pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     let mut bar = bar.inset(12.0, 0.0);
 
     let (tick, end) = workspace.run.ticks();
+    let repeating = workspace.run.repeating().filter(|_| phase != Phase::Stopped);
     let mut state = match phase {
         Phase::Stopped => "Editing".to_owned(),
+        _ if let Some((done, all)) = repeating => format!("Repeating, tick {done} of {all}"),
         Phase::Running => format!("Running, tick {tick}"),
         Phase::Frozen if workspace.run.is_watching() => format!("Watching tick {tick} of {end}"),
         Phase::Frozen => format!("Frozen at tick {tick} of {end}"),
@@ -264,8 +376,32 @@ pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     }
 }
 
+/// Why the selected object cannot be seen or taken in the scene, if it cannot.
+fn out_of_reach(workspace: &Workspace) -> Option<String> {
+    let &[id] = workspace.selection.as_slice() else { return None };
+    let name = &workspace.document.scene().get(id)?.name;
+    let text = if workspace.stage.is_hidden(id) {
+        format!("{name} is hidden in the editor. {} shows it.", keys(Action::Hide))
+    } else if workspace.is_locked(id) {
+        let unlock = keys(Action::Lock);
+        format!("{name} is locked, so the mouse leaves it alone here. {unlock} unlocks it.")
+    } else if !workspace.view.scene.sees(&workspace.stage.bounds(id)) {
+        format!("{name} is outside of the view. {} shows it.", keys(Action::ZoomToSelection))
+    } else {
+        return None;
+    };
+    Some(text)
+}
+
 /// What the mouse and the keys do right now.
 fn hint(workspace: &Workspace, ui: &Ui) -> String {
+    let in_scene = matches!(workspace.focus, Focus::Panels | Focus::Tree);
+    if workspace.screen == Screen::Scene
+        && in_scene
+        && let Some(why) = out_of_reach(workspace)
+    {
+        return why;
+    }
     let text = match (workspace.screen, workspace.focus) {
         _ if has_controls(workspace, ui) => {
             let [freeze, stop] = [Action::FreezeOrPlayOn, Action::PlayOrStop].map(keys);
@@ -302,6 +438,9 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
         }
         (Screen::Play, _) => return play_hint(workspace.run.phase()),
         (Screen::Scene, _) => match workspace.tool {
+            Tool::Select if workspace.view.scene.draws_box() => {
+                "Selects what is inside of the box. Shift or Ctrl keeps what was selected before."
+            }
             Tool::Select if workspace.selection.is_empty() => {
                 let tools = [Action::ToolBox, Action::ToolRound, Action::ToolText];
                 let [draw_box, round, text] = tools.map(keys);
@@ -311,14 +450,36 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
                      everything."
                 );
             }
+            Tool::Select if workspace.view.scene.is_dragging() => {
+                "Shift keeps a move straight. Ctrl turns snapping off. Esc puts it back."
+            }
+            Tool::Select if shows_corners(workspace) => {
+                "Drag the dots to move corners and to make new ones. The right button removes a \
+                 corner."
+            }
             Tool::Select => {
                 "Shift keeps a move straight. Alt moves a copy. Ctrl turns snapping off."
             }
             Tool::Text => "Click where the text goes.",
-            Tool::Box | Tool::Round => "Drag to draw. Shift keeps the sides equal.",
+            Tool::Paint => {
+                "The right button erases. Shift paints a rectangle, and Alt takes tiles from the \
+                 map. Esc ends painting."
+            }
+            Tool::Form(_) => "Drag to draw. Shift keeps the sides equal.",
+            Tool::Free if drawing::has_begun(workspace) => {
+                "Click the first corner or press Enter to close it. The right button takes a \
+                 corner back. Esc starts over."
+            }
+            Tool::Free => "Click corner by corner, or hold the button and draw.",
         },
     };
     text.to_owned()
+}
+
+/// Whether the corners of a free form can be moved.
+fn shows_corners(workspace: &Workspace) -> bool {
+    let &[id] = workspace.selection.as_slice() else { return false };
+    pick::is_in_reach(workspace, id) && drawing::edited(workspace, id).is_some()
 }
 
 /// What can be done with the game on the screen for it.
@@ -332,5 +493,54 @@ fn play_hint(phase: Phase) -> String {
             let again = keys(Action::WatchAgain);
             format!("Click an object to follow its values. {again} shows the run again.")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use lindworm_app::{Controls, Screen as Window};
+    use lindworm_link::{BrokenCheck, Moment};
+    use lindworm_ui::Theme;
+
+    use super::*;
+    use crate::trial::Bench;
+
+    #[test]
+    fn a_broken_check_leads_to_its_tick() {
+        let mut bench = Bench::empty("broken-check", "Trial");
+        let workspace = &mut bench.workspace;
+        let (check, message) = ("checks::lives".to_owned(), "health is -3".to_owned());
+        let broken = Some(BrokenCheck { tick: 42, check, message });
+        workspace.run.pretend(Moment { end: 90, broken, ..Moment::default() }, &[]);
+        let findings = workspace.findings();
+        let finding = findings.iter().find(|finding| finding.goal == Goal::Tick(42)).unwrap();
+        assert_eq!(finding.text, "The check checks::lives does not hold in tick 42");
+        assert_eq!(finding.details, ["health is -3"]);
+    }
+
+    #[test]
+    fn a_click_in_the_log_goes_to_its_tick() {
+        let mut bench = Bench::empty("log", "Trial");
+        let workspace = &mut bench.workspace;
+        let log = [(7, "Caught a star"), (30, "Lost"), (60, "Caught two stars")];
+        workspace.run.pretend(Moment { end: 90, ..Moment::default() }, &log);
+        workspace.view.open_bottom(BottomTab::Log);
+        let mut ui = Ui::new(Theme::default());
+        // Clicks into a row of the list, counted from 0.
+        let mut click = |workspace: &mut Workspace, row: usize| {
+            let window = Window { size: [900.0, 200.0], scale: 1.0 };
+            let area = ui.begin(&Controls::default(), window, Duration::from_millis(16));
+            ui.input.mouse = [300.0, HEADER + 6.0 + (row as f32 + 0.5) * OUTPUT_LINE];
+            ui.input.clicked = true;
+            show(workspace, &mut ui, area);
+            ui.end();
+            workspace.run.wanted_tick()
+        };
+        assert_eq!([0, 2, 1].map(|row| click(workspace, row)), [7, 60, 30]);
+        assert_eq!(click(workspace, 3), 30, "there is no fourth line");
+        workspace.view.log_filter = " caught".to_owned();
+        assert_eq!([1, 0].map(|row| click(workspace, row)), [60, 7]);
     }
 }

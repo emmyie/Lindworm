@@ -1,10 +1,13 @@
+use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 
-use lindworm_world::{Button, Key, Sheet};
+use lindworm_world::{Button, Key, Points, Sheet, TileForm};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{Home, edits, look, overview, play};
+use crate::layout::Layout;
+use crate::outline::MOST_TRACED;
 use crate::project::{Folder, manual};
 
 /// What an AI should know before it uses the tools.
@@ -27,8 +30,18 @@ write one.\n\
 - Pictures are PNG files in the folder pictures. Put them there as files, and use `edit_scene` to \
 cut them into frames and to name their animations. Every picture has its own size and frames, so \
 look at the file first.\n\
+- Make floors, walls and levels as maps, and not of many objects: one object with the component \
+tiles, whose cells the change `paint` of `edit_scene` fills. Which tiles are solid, and which make up a \
+kind such as wall, belongs to the picture.\n\
+- A shape and a collider have one of the forms Box, Round, Capsule, Triangle, Ramp, Diamond and \
+Hexagon, or are Free and go around their own `points`, with dents if you like. Use one free form for \
+a hill, a rock or a bowl, and not many boxes. For the collider of a sprite, let the change `trace` of \
+`edit_scene` find the points.\n\
 - Sounds are WAV or OGG files in the folder sounds. Rules play them with \
 world.sounds.play(\"jump.wav\"), and the component `sound` plays one for an object.\n\
+- A text can have the font pixel or smooth, or a TTF or OTF file in the folder fonts. Its `width` \
+breaks long lines, and marks in braces change it: {{#ff5555}} and {{#}} for a color, {{coin.png}} for a \
+picture, {{jump}} for the key of an action. With a `speed` it appears letter by letter.\n\
 - x goes right and y goes up. Angles are in degrees, counterclockwise.",
         manual = manual()
     )
@@ -65,8 +78,98 @@ fn tool(name: &str, title: &str, about: &str, fields: Value, needed: &[&str]) ->
     })
 }
 
+fn texts(about: &str) -> Value {
+    json!({ "type": "array", "items": { "type": "string" }, "description": about })
+}
+
+/// What a change to the scenes can have.
+fn changes(values: &Value) -> Value {
+    let mut changes = json!({
+        "op": {
+            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action"],
+            "description": "add: a new object with `name`, or with `from` a copy of that \
+        scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
+        new_scene: makes the empty `scene`; only one with a single object at the top can be placed. \
+        rename_scene: gives `scene` the new `name`. remove_scene: deletes `scene`. set: changes \
+        `object`, and adds components that it does not have yet. remove: removes `object` with everything \
+        inside of it, or only its `components`. picture: says how `picture` is cut into frames, and which \
+        of them are its `animations`. If the frames are tiles, it also says which ones are `solid` and which \
+        ones make up `kinds`. All objects with the picture share this. paint: fills cells of the map of \
+        `object`, which needs the component tiles with a picture. Give `at` and `size` with a `tile`, or \
+        `cells` with a `legend`. Look at the object with `project` to see the map in the same signs. trace: makes the collider of `object` a free form that goes around \
+        what its picture shows, with at most so many `corners`, and tells its points. action: adds `action`, or \
+        changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
+        world.keys.direction_of(\"move\"). remove_action: removes `action`."
+        },
+        "object": { "type": "string", "description": "Name or id. For set, remove, paint and trace." },
+        "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
+        "scene": { "type": "string", "description": "The scene that new_scene, rename_scene and remove_scene are about. For add, set, remove, paint and trace, the scene of the object, if it is another one than the `scene` of the whole call." },
+        "name": { "type": "string", "description": "The name of a new object, or a new name." },
+        "parent": {
+            "type": ["string", "null"],
+            "description": "Name or id of the object it is inside of, or null for none."
+        },
+        "components": {
+            "anyOf": [values, texts("Only for remove: the names of components.")]
+        },
+        "picture": { "type": "string", "description": "Only for picture: the name of the file, such as player.png." },
+        "action": { "type": "string", "description": "Only for action and remove_action: its name, such as jump." },
+        "kind": { "enum": ["button", "direction"], "description": "Only for action. A new one that leaves it out is a button." },
+        "keys": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
+        },
+        "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
+        "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
+        "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
+        "animations": {
+            "type": "object",
+            "description": "Only for picture: animations by name. null removes one.",
+            "additionalProperties": {
+                "type": ["object", "null"],
+                "properties": {
+                    "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "The first and the last frame. They are counted from 0, from left to right and then from top to bottom. A new animation that leaves it out has all frames." },
+                    "speed": { "type": "number", "minimum": 0, "description": "Frames per second. If it is left out, a new animation has 8, and another keeps its speed." },
+                    "repeat": { "type": "boolean", "description": "Whether it starts over at the end. If it is left out, a new animation does, and another stays as it is." }
+                },
+                "additionalProperties": false
+            }
+        }
+    });
+    let more = json!({
+        "solid": {
+            "type": "object",
+            "description": format!("Only for picture: which tiles things cannot go through, by the solid part of the tile, such as {{\"full\": \"0-3 7\"}}. `none` takes it away. The names say where the solid part is. Two directions are a slope, and low and high are the halves of a gentle slope that is two tiles long: {}.", TileForm::all().map(TileForm::name).collect::<Vec<_>>().join(", ")),
+            "additionalProperties": { "type": "string" }
+        },
+        "kinds": {
+            "type": "object",
+            "description": "Only for picture: tiles that belong together by the name of their kind, such as wall. Whoever paints with the kind gets the right edges and corners. null removes one.",
+            "additionalProperties": {
+                "type": ["object", "null"],
+                "properties": {
+                    "layouts": { "type": "object", "description": format!("Blocks of tiles in the picture, with the number of their upper left tile, such as {{\"3x3\": 0}}. {}.", Layout::ALL.map(|layout| format!("{}: {}", layout.name(), layout.about())).join(". ")), "additionalProperties": { "type": "integer", "minimum": 0 } },
+                    "tiles": { "type": "object", "description": "Single tiles by number, with the three rows of cells around them. # is where the kind goes on, and the middle is the tile itself, so \"... ### ###\" is the upper side of a wall. null takes one out of the kind.", "additionalProperties": { "type": ["string", "null"] } }
+                },
+                "additionalProperties": false
+            }
+        },
+        "at": { "type": "array", "items": { "type": "integer" }, "minItems": 2, "maxItems": 2, "description": "Only for paint: the lower left cell, as [x, y]. The lower left corner of the cell [0, 0] is at the place of the object." },
+        "size": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "Only for paint: how many cells to the right and up. Smaller `cells` repeat in it, beginning at the upper left. Without it, as many as there are `cells`, or a single one." },
+        "tile": { "type": ["integer", "string", "null"], "description": "Only for paint: the name of a kind, the number of a tile, text such as 7ft1 for the tile 7 mirrored and then turned by one quarter, or null for empty cells." },
+        "cells": texts("Only for paint: rows from top to bottom, with one sign for each cell, such as [\"####\", \"#..#\"]."),
+        "component": { "enum": ["collider", "shape"], "description": "Only for trace: what goes around the picture. Without it, the collider, which is added if there is none." },
+        "corners": { "type": "integer", "minimum": 3, "maximum": Points::MOST, "description": format!("Only for trace: the most corners that it can have, {MOST_TRACED} without it. 6 to 12 are enough for most things, and are quick.") },
+        "legend": { "type": "object", "description": "Only for paint: what each sign in `cells` stands for, as in `tile`. A space leaves the cell as it is.", "additionalProperties": { "type": ["integer", "string", "null"] } }
+    });
+    for (name, field) in more.as_object().into_iter().flatten() {
+        changes[name] = field.clone();
+    }
+    changes
+}
+
 pub fn list() -> Value {
-    let texts = |about: &str| json!({ "type": "array", "items": { "type": "string" }, "description": about });
     let run = json!({
         "type": "string",
         "description": "The name of a saved run, such as you-3 or ai-1. Without it, the newest one."
@@ -81,8 +184,33 @@ actions, which a game usually asks for. The others are: {}.",
         "type": "object",
         "description": "Component names, each with its fields and values, such as \
     {\"place\": {\"position\": [3, 0.5]}, \"body\": {}}. Fields that are left out keep their value, \
-    and null brings back the default.",
+    and null brings back the default. A new collider without `form`, `size` and `points` takes those of \
+    the shape. `points` alone make the form Free.",
         "additionalProperties": { "type": "object" }
+    });
+    let named = json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "object": { "type": "string", "description": "Name, id or path. A name is followed from one object to the next, such as the player of each level. Without it, how many objects have the component." },
+                "component": { "type": "string" },
+                "field": { "type": "string", "description": "Without it, all fields." }
+            },
+            "required": ["component"],
+            "additionalProperties": false
+        }
+    });
+    let mut at_the_end = named.clone();
+    at_the_end["description"] =
+        "Values to tell at the end of each game, such as the health of the \
+hero. With `games`, also the smallest, middle and largest one, or how often each text was there."
+            .into();
+    let mut followed = named;
+    followed["items"]["properties"]["when"] = json!({
+        "type": "string",
+        "description": "Lists the ticks where this is true instead of every value: < 20, >= 3, = true, \
+    != nothing. For a vector, one of its numbers: y < -5."
     });
     json!([
         tool(
@@ -90,10 +218,10 @@ actions, which a game usually asks for. The others are: {}.",
             "Look at the project",
             "Builds the game and lists what it is made of: components with their fields, the \
 objects of all scenes, code files, pictures with their animations, sounds, saved runs, and what is wrong. \
-Name components or objects to get only those, with every field, its meaning and its value.",
+Name components, objects or scenes to get only those, with every field, its meaning and its value.",
             json!({
                 "components": texts("Components to describe in full, such as body."),
-                "objects": texts("Objects of any scene to show with all values, by name or id.")
+                "objects": texts("Objects of any scene to show with all values, by name or id. The name of a scene lists what is in it.")
             }),
             &[],
         ),
@@ -101,62 +229,15 @@ Name components or objects to get only those, with every field, its meaning and 
             "edit_scene",
             "Change the scenes",
             "Adds, changes or removes objects of a scene, their components and values, whole \
-scenes, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit.",
+scenes, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit. \
+One call can make and fill many scenes: give each change its own `scene`.",
             json!({
-                "scene": { "type": "string", "description": "The scene that add, set and remove are about, such as levels/cave. Without it, main." },
+                "scene": { "type": "string", "description": "The scene that add, set, remove, paint and trace are about if they do not name their own, such as levels/cave. Without it, main." },
                 "changes": {
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": {
-                            "op": {
-                                "enum": ["add", "set", "remove", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action"],
-                                "description": "add: a new object with `name`, or with `from` a copy of that \
-            scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
-            new_scene: makes the empty `scene`; only one with a single object at the top can be placed. \
-            rename_scene: gives `scene` the new `name`. remove_scene: deletes `scene`. set: changes \
-            `object`, and adds components that it does not have yet. remove: removes `object` with everything \
-            inside of it, or only its `components`. picture: says how `picture` is cut into frames, and which \
-            of them are its `animations`. All objects with the picture share this. action: adds `action`, or \
-            changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
-            world.keys.direction_of(\"move\"). remove_action: removes `action`."
-                            },
-                            "object": { "type": "string", "description": "Name or id. For set and remove." },
-                            "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
-                            "scene": { "type": "string", "description": "Only for new_scene, rename_scene and remove_scene." },
-                            "name": { "type": "string", "description": "The name of a new object, or a new name." },
-                            "parent": {
-                                "type": ["string", "null"],
-                                "description": "Name or id of the object it is inside of, or null for none."
-                            },
-                            "components": {
-                                "anyOf": [values, texts("Only for remove: the names of components.")]
-                            },
-                            "picture": { "type": "string", "description": "Only for picture: the name of the file, such as player.png." },
-                            "action": { "type": "string", "description": "Only for action and remove_action: its name, such as jump." },
-                            "kind": { "enum": ["button", "direction"], "description": "Only for action. A new one that leaves it out is a button." },
-                            "keys": {
-                                "type": "array",
-                                "items": { "type": "string" },
-                                "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
-                            },
-                            "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
-                            "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
-                            "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
-                            "animations": {
-                                "type": "object",
-                                "description": "Only for picture: animations by name. null removes one.",
-                                "additionalProperties": {
-                                    "type": ["object", "null"],
-                                    "properties": {
-                                        "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "The first and the last frame. They are counted from 0, from left to right and then from top to bottom. A new animation that leaves it out has all frames." },
-                                        "speed": { "type": "number", "minimum": 0, "description": "Frames per second. If it is left out, a new animation has 8, and another keeps its speed." },
-                                        "repeat": { "type": "boolean", "description": "Whether it starts over at the end. If it is left out, a new animation does, and another stays as it is." }
-                                    },
-                                    "additionalProperties": false
-                                }
-                            }
-                        },
+                        "properties": changes(&values),
                         "required": ["op"]
                     }
                 }
@@ -168,8 +249,9 @@ scenes, the animations of pictures, and the actions of the player. The changes a
             "Play the game",
             "Builds the game and plays it without a window, much faster than in real time. Saves \
 the run, so that you and the user can look at every tick of it later. Starts from the beginning, \
-or first repeats a saved run. Give only `run` to see whether something changed since then. With \
-`games`, it plays many games with other random numbers, and tells how each one ended.",
+or first repeats a saved run. Give only `run` to see whether something changed since then, and from which tick on. With \
+`games`, it plays many games with other random numbers, and tells how each one ended. Those that crash or break a \
+check of the game are saved. With the bot `random`, that finds mistakes in the rules.",
             json!({
                 "inputs": {
                     "type": "array",
@@ -206,7 +288,7 @@ or first repeats a saved run. Give only `run` to see whether something changed s
                         "additionalProperties": false
                     }
                 },
-                "run": { "type": "string", "description": "A saved run to repeat before `inputs`." },
+                "run": { "type": "string", "description": "A saved run to repeat before `inputs`, or one for a test, such as bridge.run." },
                 "level": { "type": "string", "description": "A scene to start in, as the level inside of main. Without it, that of `run`, or none." },
                 "until": { "type": "integer", "minimum": 0, "description": "Repeat `run` only up to this tick." },
                 "seed": { "type": "integer", "minimum": 0, "description": "For other random numbers. Not together with `run`." },
@@ -217,7 +299,17 @@ or first repeats a saved run. Give only `run` to see whether something changed s
                     "description": "Play this many games, each with the next seed. They are not saved. \
             Play a `seed` on its own to save it. Not together with `run`."
                 },
-                "note": { "type": "string", "description": "What this run is for, in a few words. The user sees it." }
+                "changes": {
+                    "type": "array",
+                    "items": { "type": "object" },
+                    "description": "Changes to the scenes to try out, in the form of `changes` of \
+            `edit_scene`, such as [{\"op\": \"set\", \"scene\": \"parts/player\", \"object\": \"Player\", \
+            \"components\": {\"player\": {\"speed\": 9}}}]. No file is changed, and only this call has them."
+                },
+                "values": at_the_end,
+                "note": { "type": "string", "description": "What this run is for, in a few words. The user sees it." },
+                "keep": { "type": "string", "description": "Also write the run to the folder `runs` of the project under this name, such as falls-through-bridge. \
+            A test can repeat it from there, so that a mistake that was corrected does not come back. Not together with `games`." }
             }),
             &[],
         ),
@@ -239,23 +331,11 @@ logged. Name objects to see all their values, and what changed in this tick.",
             "history",
             "Follow values",
             "Shows how values changed during a saved run, as a table with one row per tick. Long \
-tables skip ticks, so ask for a smaller range to see each one.",
+tables skip ticks, so ask for a smaller range to see each one. It also counts the objects with a component, and \
+finds the ticks where something is true.",
             json!({
                 "run": run,
-                "values": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "object": { "type": "string", "description": "Name, id or path." },
-                            "component": { "type": "string" },
-                            "field": { "type": "string", "description": "Without it, all fields." }
-                        },
-                        "required": ["object", "component"],
-                        "additionalProperties": false
-                    }
-                },
+                "values": followed,
                 "first": { "type": "integer", "minimum": 0, "description": "The first tick. Without it, 0." },
                 "last": { "type": "integer", "minimum": 0, "description": "The last tick. Without it, the end." }
             }),
@@ -275,7 +355,7 @@ pub fn call(name: &str, arguments: &Value, home: &Home) -> Option<Result<String,
         _ => return None,
     };
     Some(open(arguments, home).and_then(|opened| {
-        let answer = tool(&opened.folder, opened.rest);
+        let answer = guarded(|| tool(&opened.folder, opened.rest));
         if !opened.is_guessed {
             return answer;
         }
@@ -283,6 +363,16 @@ pub fn call(name: &str, arguments: &Value, home: &Home) -> Option<Result<String,
         let add = |text| format!("Project: {root}, the last one opened in the editor.\n\n{text}");
         answer.map(add).map_err(add)
     }))
+}
+
+/// A mistake in one tool must not take all of them away from the AI. They keep nothing
+/// in memory from one call to the next.
+fn guarded(tool: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+    panic::catch_unwind(AssertUnwindSafe(tool)).unwrap_or_else(|panic| {
+        let text = panic.downcast_ref::<String>().map(String::as_str);
+        let text = text.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("no reason");
+        Err(format!("This tool has a mistake and could not go on: {text}. Others still work."))
+    })
 }
 
 struct Opened {
@@ -458,7 +548,8 @@ mod tests {
             "{seen}"
         );
         assert!(!seen.contains("The code changed"), "{seen}");
-        ask("play", json!({ "run": "ai-1" })).unwrap();
+        let again = ask("play", json!({ "run": "ai-1" })).unwrap();
+        assert!(again.contains("The state is the same on all "), "{again}");
         let problem = ask("play", json!({ "run": "ai-1", "until": 3 })).unwrap_err();
         assert!(problem.contains("ai-1 has no tick 3. It ends after 2."), "{problem}");
         let values = |object: &str| json!({ "run": "ai-2", "values": [{ "object": object, "component": "shape" }] });
@@ -467,12 +558,115 @@ mod tests {
         let table = ask("history", values("Way on/Glow")).unwrap();
         assert!(table.contains("levels/cave/Way on/Glow (#"), "the level was kept: {table}");
 
+        a_name_is_followed_through_levels(&root, &ask);
+
+        // What the player had chosen before a run is a part of its start.
+        saved.scene = saved.scene.replacen('\n', "\n\nown_setting 3 gold\n", 1);
+        runs.write("you-1", &saved).unwrap();
+        let kept = json!({ "run": "you-1", "note": "with gold", "keep": "rich" });
+        let played = ask("play", kept.clone()).unwrap();
+        assert!(played.contains("include_str!(\"../runs/rich.run\")"), "{played}");
+        let newest = runs.summaries(&[]).into_iter().find(|run| run.note == "with gold");
+        let repeated = runs.load(&newest.expect("the run").listed.name).unwrap();
+        assert!(repeated.scene.contains("\nown_setting 3 gold\n"), "{}", repeated.scene);
+        // It is also in the file for a test, which can be used like any other run.
+        assert_eq!(runs.load("rich.run").unwrap().scene, repeated.scene);
+        let listed = ask("project", json!({})).unwrap();
+        assert!(listed.contains("Runs that tests can repeat, in runs: rich.run\n"), "{listed}");
+        let again = ask("play", json!({ "run": "rich.run" })).unwrap();
+        assert!(again.contains("Compared with rich.run: The log is the same"), "{again}");
+        let seen = ask("look", json!({ "run": "rich.run" })).unwrap();
+        assert!(seen.contains("Kept when the game is closed: own_setting 3 gold\n"), "{seen}");
+        assert!(ask("play", kept).unwrap_err().contains("There is a file runs/rich.run already."));
+        let many = json!({ "games": 2, "keep": "many", "inputs": [{ "ticks": 1 }] });
+        assert!(ask("play", many).unwrap_err().contains("Only a single game"));
+
         // A file is in the way of the folder of the runs.
         fs::remove_dir_all(root.join(".lindworm/runs")).unwrap();
         fs::write(root.join(".lindworm/runs"), "").unwrap();
         let played = ask("play", json!({ "inputs": [{ "ticks": 2 }] })).unwrap();
         assert!(played.contains("Cannot save the run: ") && played.contains("2 ticks"), "{played}");
+        many_scenes_are_filled_at_once(&root, &ask);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    fn a_name_is_followed_through_levels(
+        root: &Path,
+        ask: &dyn Fn(&str, Value) -> Result<String, String>,
+    ) {
+        let changes = ["one", "two"].iter().zip([1, 2]).flat_map(|(level, x)| {
+            let components = json!({ "place": { "position": [x, 0] } });
+            [
+                json!({ "op": "new_scene", "scene": level }),
+                json!({ "op": "add", "scene": level, "name": "Runner", "components": components }),
+            ]
+        });
+        ask("edit_scene", json!({ "changes": changes.collect::<Vec<_>>() })).unwrap();
+        let rule = "\nfn go_on(world: &mut World) {\n    if world.tick == 4 {\n        \
+                    world.open_level(\"two\");\n    }\n}\n";
+        let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        let main = main.replacen("systems {", "systems {\n        go_on,", 1).replacen(
+            "lindworm::project!",
+            "use lindworm::prelude::*;\n\nlindworm::project!",
+            1,
+        );
+        fs::write(root.join("src/main.rs"), main + rule).unwrap();
+
+        ask("play", json!({ "level": "one", "inputs": [{ "ticks": 9 }] })).unwrap();
+        let place = json!([{ "object": "Runner", "component": "place", "field": "position" }]);
+        let table = ask("history", json!({ "values": place })).unwrap();
+        assert!(table.contains("`Runner` was #") && table.contains(" from tick 4."), "{table}");
+        assert!(table.contains("\n0 | 1 0\n4 | 2 0\n9 | 2 0\n"), "{table}");
+    }
+
+    fn many_scenes_are_filled_at_once(
+        root: &Path,
+        ask: &dyn Fn(&str, Value) -> Result<String, String>,
+    ) {
+        let room = |number: u32| {
+            let scene = format!("rooms/{number}");
+            // The next room is only made after this one.
+            let door = json!({ "door": { "leads_to": format!("rooms/{}", (number + 1) % 30) } });
+            [
+                json!({ "op": "new_scene", "scene": scene }),
+                json!({ "op": "add", "scene": scene, "name": "Room" }),
+                json!({ "op": "add", "scene": scene, "name": "Door", "parent": "Room", "components": door }),
+            ]
+        };
+        let mut rooms: Vec<Value> = (0..30).flat_map(room).collect();
+        rooms.push(json!({ "op": "add", "name": "Key" }));
+        let mut wrong = rooms.clone();
+        wrong.push(json!({ "op": "remove", "scene": "rooms/7", "object": "Key" }));
+        let problem = ask("edit_scene", json!({ "changes": wrong })).unwrap_err();
+        assert!(problem.contains("Change 92 in rooms/7 does not fit: "), "{problem}");
+        assert!(!root.join("scenes/rooms").exists(), "all of it or nothing");
+
+        let done = ask("edit_scene", json!({ "scene": "levels/cave", "changes": rooms })).unwrap();
+        assert!(done.contains("\nAdded Key (") && done.contains("\nrooms/7: 2 changes"), "{done}");
+        let shown = ask("project", json!({ "objects": ["Key"] })).unwrap();
+        assert!(shown.contains("in the scene levels/cave"), "{shown}");
+        let set = json!({ "op": "set", "scene": "rooms/7", "object": "Door", "name": "Way out" });
+        let done = ask("edit_scene", json!({ "changes": [set] })).unwrap();
+        assert!(done.contains("\nrooms/7: Changed Way out ("), "{done}");
+        big_scenes_can_be_listed(ask);
+    }
+
+    fn big_scenes_can_be_listed(ask: &dyn Fn(&str, Value) -> Result<String, String>) {
+        let coin =
+            |number: u32| json!({ "op": "add", "scene": "mine", "name": format!("Coin {number}") });
+        let mut changes = vec![json!({ "op": "new_scene", "scene": "mine" })];
+        changes.extend((0..160).map(coin));
+        changes.push(json!({ "op": "new_scene", "scene": "zoo" }));
+        changes.push(json!({ "op": "add", "scene": "zoo", "name": "Bear" }));
+        ask("edit_scene", json!({ "changes": changes })).unwrap();
+        let all = ask("project", json!({})).unwrap();
+        assert!(all.contains("\nmine (160 objects, not all listed):\n"), "{all}");
+        assert!(all.contains("\nTo see all of a scene, name it in `objects`.\n"), "{all}");
+        assert!(all.contains("\nzoo: Bear (") && !all.contains("Coin 159"), "{all}");
+        let mine = ask("project", json!({ "objects": ["mine"] })).unwrap();
+        assert!(mine.starts_with("mine:\n  Coin 0 (") && mine.contains("\n  Coin 159 ("), "{mine}");
+        let problem = ask("project", json!({ "objects": ["zoos"] })).unwrap_err();
+        assert!(problem.contains("There is no scene called `zoos`."), "{problem}");
     }
 
     /// Neither fewer frames nor a damaged file may cost an animation.
@@ -499,7 +693,18 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "half a file");
         let played = ask("play", json!({ "games": 1, "inputs": [{ "ticks": 1 }] })).unwrap();
         assert!(played.contains("lamp.png counts as a single frame"), "{played}");
+        let last = json!({ "games": 2, "seed": u64::MAX, "inputs": [{ "ticks": 1 }] });
+        let played = ask("play", last).unwrap();
+        assert!(played.contains("\n  seed 0: 1 tick"), "it goes on from the start: {played}");
         fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_panic_in_a_tool_is_an_answer() {
+        let nothing: Vec<u32> = Vec::new();
+        let problem = guarded(|| Ok(nothing[2].to_string())).unwrap_err();
+        assert!(problem.contains("could not go on: index out of bounds"), "{problem}");
+        assert_eq!(guarded(|| Ok("fine".to_owned())), Ok("fine".to_owned()));
     }
 
     #[test]

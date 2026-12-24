@@ -4,10 +4,13 @@ use std::collections::HashMap;
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
-use lindworm_world::{MAIN, SceneObject, is_clip_name};
+use lindworm_world::{Cells, FontFile, MAIN, Points, SceneObject, is_clip_name};
 
 use super::tree::{object_icon, went_far};
-use super::{HEADER, component_icon, focus_on_click, picker, show_file, shown};
+use super::{
+    HEADER, asset_icon, component_icon, drawing, focus_on_click, font, painting, picker, show_file,
+    shown,
+};
 use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::findings::{Repair, hangs_on_itself};
@@ -17,6 +20,9 @@ use crate::stage::decimal;
 use crate::workspace::{Focus, Screen, Workspace, check};
 
 const LABEL_WIDTH: f32 = 96.0;
+/// The room at both sides of a row, and for the button that takes a value back.
+const SIDE: f32 = 12.0;
+const BESIDE: f32 = 22.0;
 
 const CHIP: f32 = 25.0;
 
@@ -63,7 +69,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         return show_values(workspace, ui, area);
     }
     if workspace.selection.is_empty() {
-        return show_nothing(workspace, ui, area);
+        return match workspace.run.watched().filter(|_| has_run) {
+            Some(_) => show_elsewhere(workspace, ui, area),
+            None => show_nothing(workspace, ui, area),
+        };
     }
     show_title(workspace, ui, area.cut_top(44.0));
     if show_source(workspace, ui, &mut area) {
@@ -94,15 +103,37 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     show_component_menu(workspace, ui, &shared);
 }
 
+/// For an object of the running game that is not in the scene that is open.
+fn show_elsewhere(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
+    let mut rest = area.inset(16.0, 14.0);
+    let Some((scene, _)) = workspace.watched_elsewhere() else {
+        let text = "The rules made this object, so it has no values at the start.";
+        return ui.paragraph(&mut rest, text, Style::Body, ui.theme.faint);
+    };
+    let text = format!("The values that this object starts with are in the scene {scene}.");
+    ui.paragraph(&mut rest, &text, Style::Body, ui.theme.faint);
+    rest.cut_top(10.0);
+    let text = "Open scene";
+    let button = rest.cut_top(26.0).cut_left(ui.text_width(text, Style::Body) + 20.0);
+    if ui.button(button, Button::Raised, None, text) {
+        workspace.show_written();
+    }
+}
+
 /// What can be done while no object is selected.
 fn show_nothing(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let mut rest = area.inset(16.0, 14.0);
     let text = "Select an object to see and change what it is made of, or add one:";
     ui.paragraph(&mut rest, text, Style::Body, ui.theme.faint);
     rest.cut_top(10.0);
-    for action in
-        [Action::AddBox, Action::AddRound, Action::AddText, Action::AddCamera, Action::AddEmpty]
-    {
+    for action in [
+        Action::AddBox,
+        Action::AddRound,
+        Action::AddText,
+        Action::AddCamera,
+        Action::AddMap,
+        Action::AddEmpty,
+    ] {
         let entry = super::entry_for(workspace, ActionInfo::of(action));
         if ui.entry(rest.cut_top(ROW + 2.0).inset(-8.0, 0.0), &entry, false) {
             actions::perform(workspace, ui, action);
@@ -364,9 +395,7 @@ fn show_section(
 /// Whether any selected object can lose the component. A copy keeps what its
 /// scene has.
 fn can_remove(workspace: &Workspace, component: &str) -> bool {
-    let scene = workspace.document.scene();
-    let mut selected = workspace.selection.iter().filter_map(|id| scene.get(*id));
-    selected.any(|object| {
+    workspace.selected().any(|object| {
         object.part(component).is_some() && !workspace.document.from_scene(object, component)
     })
 }
@@ -577,6 +606,9 @@ fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compo
     if !is_shown {
         return;
     }
+    if component == "tiles" {
+        painting::show_palette(workspace, ui, rest);
+    }
     let is_built = info.is_some();
     let mut fields = match info {
         Some(info) => info.fields,
@@ -586,6 +618,9 @@ fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compo
     if component == "sprite" {
         limit_frame(workspace, &mut fields);
     }
+    if matches!(component, "shape" | "collider") {
+        keep_what_the_form_uses(workspace, component, &mut fields);
+    }
     if fields.iter().all(|field| field.kind == FieldKind::Hidden) {
         let row = rest.cut_top(ROW).inset(18.0, 0.0);
         let text =
@@ -593,7 +628,8 @@ fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compo
         ui.text(row, text, Style::Small, ui.theme.faint);
     }
     for field in fields.iter().filter(|field| field.kind != FieldKind::Hidden) {
-        let row = rest.cut_top(ROW + 3.0);
+        let height = height_of(workspace, ui, rest.width, component, field);
+        let row = rest.cut_top(height + 3.0);
         show_field(workspace, ui, row, component, field);
     }
     rest.cut_top(7.0);
@@ -607,6 +643,22 @@ fn limit_frame(workspace: &Workspace, fields: &mut [FieldInfo]) {
     let picture = sprite.and_then(|sprite| sprite.field("picture")).unwrap_or_default();
     let count = workspace.sheet(picture).count();
     frame.range = (count > 1).then(|| [0.0, (count - 1) as f32]);
+}
+
+/// A free form has points, and every other one a size. Only a box has corners that can be
+/// round.
+fn keep_what_the_form_uses(workspace: &Workspace, component: &str, fields: &mut Vec<FieldInfo>) {
+    let form = fields.iter().find(|field| field.name == "form");
+    // What differs between the selected objects can be anything.
+    let Some(form) = form.and_then(|field| shared_value(workspace, component, field).0) else {
+        return fields.retain(|field| field.name != "points");
+    };
+    fields.retain(|field| match field.name.as_str() {
+        "size" => form != "Free",
+        "points" => form == "Free",
+        "corner" => form == "Box",
+        _ => true,
+    });
 }
 
 fn unknown_fields(workspace: &Workspace, component: &str) -> Vec<FieldInfo> {
@@ -637,9 +689,7 @@ fn shared_value(
     component: &str,
     field: &FieldInfo,
 ) -> (Option<String>, bool) {
-    let scene = workspace.document.scene();
-    let selected = workspace.selection.iter().filter_map(|id| scene.get(*id));
-    let mut own = selected.filter_map(|object| object.part(component));
+    let mut own = workspace.selected().filter_map(|object| object.part(component));
     let is_set = own.any(|part| part.field(&field.name).is_some());
     let mut shared = None;
     for object in workspace.selected_whole() {
@@ -656,8 +706,7 @@ fn shared_value(
 /// What the button says that takes an own value away from the selected objects.
 /// There is none for the position of a copy, which its scene does not give.
 fn way_back(workspace: &Workspace, component: &str, field: &str) -> Option<&'static str> {
-    let scene = workspace.document.scene();
-    let selected = || workspace.selection.iter().filter_map(|id| scene.get(*id));
+    let selected = || workspace.selected();
     if (component, field) == ("place", "position") && selected().all(|object| object.from.is_some())
     {
         return None;
@@ -668,6 +717,25 @@ fn way_back(workspace: &Workspace, component: &str, field: &str) -> Option<&'sta
         copies if copies == selected().count() => "Use the value of the scene",
         _ => "Use the default, or the value of the scene",
     })
+}
+
+/// A text is as high as its lines. What the game does not know can be anything.
+fn height_of(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    width: f32,
+    component: &str,
+    field: &FieldInfo,
+) -> f32 {
+    let first = workspace.selection.first();
+    let Some(&first) = first.filter(|_| has_lines(workspace, component, field)) else { return ROW };
+    let text = shared_value(workspace, component, field).0.unwrap_or_default();
+    let id = field_id(first, component, &field.name);
+    ui.lines_height(id, width - 2.0 * SIDE - LABEL_WIDTH - BESIDE, &text)
+}
+
+fn has_lines(workspace: &Workspace, component: &str, field: &FieldInfo) -> bool {
+    field.kind == FieldKind::Text && workspace.component(component).is_some()
 }
 
 fn show_field(
@@ -681,13 +749,13 @@ fn show_field(
     let Some(&first) = workspace.selection.first() else { return };
     let (value, is_set) = shared_value(workspace, component, field);
     let hovered = ui.hovers(row);
-    let mut row = row.inset(12.0, 1.5);
-    let label = row.cut_left(LABEL_WIDTH);
+    let mut row = row.inset(SIDE, 1.5);
+    let label = Rect { height: ROW, ..row.cut_left(LABEL_WIDTH) };
     let color = if is_set { ui.theme.text } else { ui.theme.muted };
     let shown = Rect { left: label.left + 7.0, width: label.width - 11.0, ..label };
     ui.text(shown, &title(&field.name), Style::Body, color);
     ui.tip(label, &field.doc);
-    let revert = row.cut_right(20.0);
+    let revert = Rect { height: ROW, ..row.cut_right(BESIDE - 2.0) };
     if is_set
         && hovered
         && let Some(tip) = way_back(workspace, component, &field.name)
@@ -715,10 +783,13 @@ fn show_field(
             ui.switch(id, row, is_on).then(|| Edit::Text((!is_on).to_string()))
         }
         // What does not fit is kept as it was typed, so that it can be said.
-        FieldKind::Color => ui.color_field(id, row, read_color(text)).map(|new| match new {
-            Ok(new) => Edit::Color(new),
-            Err(typed) => Edit::Text(typed),
-        }),
+        FieldKind::Color => {
+            let color = value.as_deref().map(read_color);
+            ui.color_field(id, row, color, MIXED).map(|new| match new {
+                Ok(new) => Edit::Color(new),
+                Err(typed) => Edit::Text(typed),
+            })
+        }
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
         FieldKind::Picture => {
             if let Some(new) = choose_file(workspace, ui, id, row, Asset::Picture, value.as_deref())
@@ -727,6 +798,7 @@ fn show_field(
             }
             None
         }
+        FieldKind::Font => choose_font(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Sound => show_sound(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Frames => show_frames(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Object => {
@@ -734,14 +806,88 @@ fn show_field(
             show_link(workspace, ui, id, row, component, name, value.as_deref()).map(Edit::Text)
         }
         FieldKind::Scene => choose_scene(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
+        FieldKind::Tiles => {
+            show_tiles(ui, row, value.as_deref());
+            None
+        }
+        FieldKind::Points => {
+            show_points(workspace, ui, row, component, value.as_deref());
+            None
+        }
+        FieldKind::Text if has_lines(workspace, component, field) => {
+            let hint = if value.is_none() { MIXED } else { "" };
+            ui.tip(row, "Enter keeps it. Shift Enter starts a new line.");
+            ui.lines_field(id, row, text, hint).map(Edit::Text)
+        }
         FieldKind::Text | FieldKind::Hidden => {
             let hint = if value.is_none() { MIXED } else { "" };
             ui.text_field(id, row, text, hint).map(Edit::Text)
         }
     };
-    if let Some(edit) = edit {
-        change(workspace, component, field, &edit, step);
+    match edit {
+        Some(Edit::Text(form)) if is_form(component, field) => {
+            drawing::change_form(workspace, component, &form);
+        }
+        Some(edit) => change(workspace, component, field, &edit, step),
+        None => {}
     }
+}
+
+fn is_form(component: &str, field: &FieldInfo) -> bool {
+    matches!(component, "shape" | "collider") && field.name == "form"
+}
+
+/// How many corners a free form has, and what can be done with them. They are moved in
+/// the scene.
+fn show_points(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    mut row: Rect,
+    component: &str,
+    value: Option<&str>,
+) {
+    let count = value.map(|text| Points::parse(text).map_or(0, |points| points.iter().count()));
+    let text = match count {
+        None => MIXED.to_owned(),
+        Some(0) => "None yet".to_owned(),
+        Some(count) => format!("{count} corners"),
+    };
+    // These two are only for the forms that the engine itself knows.
+    if matches!(component, "shape" | "collider") {
+        let has_corners = count.is_none_or(|count| count > 3);
+        if has_corners && ui.icon_button(row.cut_right(24.0), Icon::Broom, "Fewer corners", false) {
+            drawing::fewer_corners(workspace, component);
+        }
+        let has_picture = workspace.first_whole().is_some_and(|object| {
+            let picture = object.part("sprite").and_then(|sprite| sprite.field("picture"));
+            picture.is_some_and(|picture| !picture.is_empty())
+        });
+        let tip = "Find the outline of the picture";
+        if has_picture && ui.icon_button(row.cut_right(24.0), Icon::Image, tip, false) {
+            drawing::trace(workspace, component);
+        }
+        let is_single = workspace.selection.len() == 1;
+        if is_single && ui.icon_button(row.cut_right(24.0), Icon::Free, "Draw it anew", false) {
+            drawing::start(workspace, Some(component));
+        }
+        if ui.clicks(row) {
+            drawing::choose(workspace, component);
+        }
+    }
+    let left = Rect { left: row.left + 7.0, width: row.width - 7.0, ..row };
+    ui.text(left, &text, Style::Body, ui.theme.muted);
+}
+
+/// How many tiles a map has. They are painted in the scene.
+fn show_tiles(ui: &mut Ui, row: Rect, value: Option<&str>) {
+    let count = value.map(|text| Cells::parse(text).map_or(0, |cells| cells.iter().count()));
+    let text = match count {
+        None => MIXED.to_owned(),
+        Some(0) => "No tiles yet".to_owned(),
+        Some(1) => "1 tile".to_owned(),
+        Some(count) => format!("{count} tiles"),
+    };
+    ui.text(row.inset(7.0, 0.0), &text, Style::Body, ui.theme.muted);
 }
 
 /// Changes a field of every selected object, or of none if the value does not
@@ -952,6 +1098,19 @@ fn show_sound(
     choose_file(workspace, ui, id, row, Asset::Sound, value)
 }
 
+/// A field for the name of a font. Every game has some, which are no files.
+fn choose_font(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    value: Option<&str>,
+) -> Option<String> {
+    let built_in = std::iter::once("").chain(FontFile::BUILT_IN);
+    let built_in = built_in.map(|name| (name.to_owned(), font::label(name).to_owned())).collect();
+    choose_of(workspace, ui, id, row, (Asset::Font, built_in), value)
+}
+
 /// A field for the name of a picture or a sound. `value` is nothing if the selected
 /// objects differ.
 fn choose_file(
@@ -962,15 +1121,33 @@ fn choose_file(
     asset: Asset,
     value: Option<&str>,
 ) -> Option<String> {
+    choose_of(workspace, ui, id, row, (asset, Vec::new()), value)
+}
+
+/// `others` are names that can be chosen next to the files, and what they are called.
+fn choose_of(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    (asset, others): (Asset, Vec<(String, String)>),
+    value: Option<&str>,
+) -> Option<String> {
     let text = value.unwrap_or_default();
-    let names = workspace.assets(asset);
-    let entry = |name: &String| checked(name == text, name);
+    let files = workspace.assets(asset);
+    let is_there = files.iter().any(|name| name == text);
+    let called = others.iter().find(|(name, _)| name == text).map(|(_, label)| label.clone());
+    let files = files.into_iter().map(|name| (name.clone(), name));
+    let names: Vec<(String, String)> = others.into_iter().chain(files).collect();
+    let entry =
+        |(name, label): &(String, String)| checked(value == Some(name.as_str()), label.as_str());
     let mut entries: Vec<Entry> = names.iter().map(entry).collect();
-    let is_there = names.iter().any(|name| name == text);
-    let (icon, show, add) = match asset {
-        Asset::Picture => (Icon::Image, "Edit its frames", "Add pictures"),
-        Asset::Sound => (Icon::Volume, "Show it", "Add sounds"),
+    let (show, add) = match asset {
+        Asset::Picture => ("Edit its frames", "Add pictures"),
+        Asset::Sound => ("Show it", "Add sounds"),
+        Asset::Font => ("Show it", "Add fonts"),
     };
+    let icon = asset_icon(asset);
     let more = [
         (icon, show, !is_there),
         (Icon::Plus, add, false),
@@ -985,8 +1162,7 @@ fn choose_file(
     }));
     let shown = match value {
         None => MIXED,
-        Some("") => "None",
-        Some(name) => name,
+        Some(name) => called.as_deref().unwrap_or(if name.is_empty() { "None" } else { name }),
     };
     drop_down(ui, id, row, shown, Some(icon));
     if let Some(problem) = workspace.problem_of(asset, text) {
@@ -994,7 +1170,7 @@ fn choose_file(
     }
     let chosen = ui.menu(id, row, &entries)?;
     match chosen.checked_sub(names.len()) {
-        None => return Some(names[chosen].clone()),
+        None => return Some(names[chosen].0.clone()),
         Some(0) => show_file(workspace, asset, text),
         Some(1) => workspace.browse_for_files(Some(asset)),
         Some(_) => {
@@ -1142,6 +1318,25 @@ fn show_link(
     chosen
 }
 
+/// Says where a running object comes from, if it is not in the open scene. Returns whether
+/// the user wants to go there.
+fn show_origin(workspace: &Workspace, ui: &mut Ui, row: &mut Rect, scene: Option<&str>) -> bool {
+    let Some(scene) = scene else {
+        let text = "made by the rules";
+        let note = row.cut_right(ui.text_width(text, Style::Small));
+        ui.text(note, text, Style::Small, ui.theme.faint);
+        return false;
+    };
+    if scene == workspace.document.name() {
+        return false;
+    }
+    let text = format!("in {scene}");
+    let width = ui.text_width(&text, Style::Body) + 14.0;
+    let button = row.cut_right(width).middle(width, 24.0);
+    ui.tip(button, "Open that scene, with the values that the object starts with");
+    ui.button(button, Button::Plain, None, &text)
+}
+
 /// The values of an object in the running game.
 fn show_values(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let moment = workspace.run.moment();
@@ -1174,16 +1369,11 @@ fn show_values(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let (icon, _) = object_icon(workspace, written.as_ref().map(|(_, object)| object));
     ui.icon(row.cut_left(20.0), icon, 18.0, ui.accent);
     row.cut_left(8.0);
+    if show_origin(workspace, ui, &mut row, written.as_ref().map(|(scene, _)| scene.as_str())) {
+        return workspace.show_written();
+    }
     let name = object.map(|object| object.name).unwrap_or_default();
     ui.text(row, &name, Style::Strong, ui.theme.text);
-    let note = match &written {
-        None => Some("added by the rules".to_owned()),
-        Some((scene, _)) if scene != workspace.document.name() => Some(format!("in {scene}")),
-        Some(_) => None,
-    };
-    if let Some(note) = note {
-        ui.text_at(row, &note, Style::Small, ui.theme.faint, 1.0);
-    }
     let written = written.as_ref().map(|(scene, object)| (scene.as_str(), object.id));
 
     ui.scroll(Id::new("values"), area, |ui, content| {
@@ -1284,7 +1474,7 @@ mod tests {
     use std::time::Duration;
 
     use lindworm_app::{Controls, Screen};
-    use lindworm_ui::Theme;
+    use lindworm_ui::{Key, Theme};
     use lindworm_world::Scene;
 
     use super::*;
@@ -1346,6 +1536,38 @@ object 00000001 Pane
             object.part("shape").and_then(|part| part.field("color")).map(str::to_owned)
         };
         assert_eq!([set(1), set(2)], ["10203040", "102030"].map(|color| Some(color.to_owned())));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The field was filled with white, so that typing added to it.
+    #[test]
+    fn the_color_field_of_objects_that_differ_is_empty() {
+        let root = std::env::temp_dir().join(format!("lindworm-colors-{}", std::process::id()));
+        Folder::create(&root, "Colors").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let ids = ["ff0000", "00ff00"].map(|color| {
+            let shape = crate::actions::part("shape", &[("color", color)]);
+            workspace.add_object("Box", None, [0.0; 2], vec![shape])
+        });
+        workspace.selection = ids.to_vec();
+        let color = FieldInfo { name: "color".to_owned(), ..field(FieldKind::Color, None) };
+        let mut ui = Ui::new(Theme::default());
+        let mut frame = |click: bool, keys: Vec<Key>, text: &str| {
+            let screen = Screen { size: [400.0, 100.0], scale: 1.0 };
+            ui.begin(&Controls::default(), screen, Duration::from_millis(16));
+            (ui.input.mouse, ui.input.clicked) = ([250.0, 12.0], click);
+            (ui.input.keys, ui.input.text) = (keys, text.to_owned());
+            let row = Rect::new(0.0, 0.0, 300.0, ROW);
+            show_field(&mut workspace, &mut ui, row, "shape", &color);
+            ui.end();
+        };
+        frame(true, Vec::new(), "");
+        frame(false, vec![Key::End], "102030");
+        frame(false, vec![Key::Enter], "");
+        for id in ids {
+            let shape = workspace.document.scene().get(id).unwrap().part("shape").unwrap();
+            assert_eq!(shape.field("color"), Some("102030"));
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

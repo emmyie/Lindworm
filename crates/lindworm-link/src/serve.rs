@@ -5,21 +5,31 @@ use std::sync::mpsc::{self, Receiver};
 use std::{process, thread};
 
 use lindworm_run::{History, message_of};
-use lindworm_world::{EntityId, Pad, PadBits, Project, Scene, Sim};
+use lindworm_world::{
+    Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, RandomPlayer, Scene, Sim,
+};
 
 use crate::describe::{point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
+use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
-    CrashInfo, FieldTrace, FromGame, IssueInfo, Moment, ObjectInfo, ToGame, Traces, Value,
-    ValueName, Watched, describe, picture,
+    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, Named, ObjectInfo,
+    Rows, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, describe, picture,
 };
-
-/// A longer run is only traced in its last part.
-const LONGEST_TRACE: u32 = 20_000;
 
 thread_local! {
     static PANIC_PLACE: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
+}
+
+/// A table that misses an object only knows its number. This puts the name in front
+/// of it, so that `#4.0 has no Coin` becomes `Star (#4.0) has no Coin`.
+fn name_object(message: &mut String, objects: &Objects) {
+    let is_about = |id: EntityId| message.starts_with(&format!("{id:?} has no "));
+    let found = objects.iter().find(|(id, object)| is_about(*id) && !object.name.is_empty());
+    let Some((id, object)) = found else { return };
+    let number = format!("{id:?}");
+    *message = message.replacen(&number, &format!("{} ({number})", object.name), 1);
 }
 
 /// Lets the editor run this game. The process ends when the editor is done with it.
@@ -52,7 +62,8 @@ fn answer_the_editor<W: Project>() -> io::Result<()> {
     let messages = read_messages();
     let engine = VERSION.to_owned();
     let bots = W::BOTS.iter().map(|(name, _)| (*name).to_owned()).collect();
-    send(&FromGame::Ready { engine, components: describe::<W>(), bots })?;
+    let checks = W::CHECKS.iter().map(|(name, _)| (*name).to_owned()).collect();
+    send(&FromGame::Ready { engine, components: describe::<W>(), bots, checks })?;
     let mut host = Host::<W>::new();
     for message in messages {
         host.handle(message)?;
@@ -124,10 +135,24 @@ fn send_past(starts: bool) -> io::Result<()> {
 struct Host<W: Project> {
     history: History<W>,
     /// The state one tick before the end, because a running game needs it for
-    /// every tick.
+    /// every tick while an object is watched.
     before_end: Option<Sim<W>>,
+    /// The past tick that was shown last. Mostly, the one after it comes next.
+    past: Option<Past<W>>,
+    /// Where the run strays when it is repeated, if the editor was told so.
+    told_strays: Option<u32>,
     crash: Option<CrashInfo>,
+    broken: Option<BrokenCheck>,
     watched: Option<EntityId>,
+}
+
+/// Decides what to press, as a [`Bot`](lindworm_world::Bot) does.
+type Choose<W> = Box<dyn FnMut(&W) -> Option<Pad>>;
+
+struct Past<W: Project> {
+    now: Sim<W>,
+    /// One tick earlier, if it was needed.
+    before: Option<Sim<W>>,
 }
 
 impl<W: Project> Host<W> {
@@ -135,7 +160,10 @@ impl<W: Project> Host<W> {
         Host {
             history: History::new(0, &Scene::default()),
             before_end: None,
+            past: None,
+            told_strays: None,
             crash: None,
+            broken: None,
             watched: None,
         }
     }
@@ -147,7 +175,10 @@ impl<W: Project> Host<W> {
                 self.show(show)
             }
             ToGame::Step { input } => {
-                self.step(input);
+                let before = self.watched.map(|_| self.history.end().clone());
+                if self.step(input)? {
+                    self.before_end = before;
+                }
                 self.show(self.history.last_tick())
             }
             ToGame::Play { bot, ticks } => {
@@ -158,36 +189,61 @@ impl<W: Project> Host<W> {
             ToGame::Show { tick } => self.show(tick),
             ToGame::Cut { tick } => {
                 let end = tick.min(self.history.last_tick());
-                self.history = look_back(|| self.history.branch(end))?;
+                look_back(|| self.history.cut(end))?;
                 self.before_end = None;
+                self.past = None;
                 self.crash = None;
+                self.broken.take_if(|broken| broken.tick > end);
                 self.show(tick)
             }
             ToGame::Watch { object } => {
                 self.watched = object.map(EntityId::from_bits);
                 Ok(())
             }
-            ToGame::Trace { object, fields } => {
-                let traces = look_back(|| self.trace(EntityId::from_bits(object), fields))?;
-                send(&FromGame::Traces(traces))
+            ToGame::Trace { object, fields, after } => {
+                let object = EntityId::from_bits(object);
+                let traces = look_back(|| self.trace(object, fields, after))?;
+                self.tell_strays()?;
+                send(&match after {
+                    Some(_) => FromGame::MoreTraces(traces),
+                    None => FromGame::Traces(traces),
+                })
             }
             ToGame::Values { tick } => {
-                let all = look_back(|| self.all_values(tick))?;
+                let all = self.all_values(tick)?;
                 send(&FromGame::Values(all))
             }
             ToGame::History { values, first, last } => {
-                let history = look_back(|| self.values_over_time(&values, first, last))?;
-                send(&FromGame::History(history))
+                let (rows, named) = look_back(|| self.values_over_time(&values, first, last))?;
+                self.tell_strays()?;
+                send(&FromGame::History { rows, named })
+            }
+            ToGame::Hashes => {
+                let hashes = look_back(|| self.hashes())?;
+                self.tell_strays()?;
+                send(&FromGame::Hashes(hashes))
             }
         }
+    }
+
+    fn tell_strays(&mut self) -> io::Result<()> {
+        let strays = self.history.strays_from();
+        if let Some(tick) = strays.filter(|_| strays != self.told_strays) {
+            send(&FromGame::DoesNotRepeat { tick })?;
+        }
+        self.told_strays = strays;
+        Ok(())
     }
 
     fn run(&mut self, seed: u64, scene: &str, inputs: &[PadBits]) -> io::Result<()> {
         let scene = Scene::parse(scene).map_err(io::Error::other)?;
         let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
+        self.told_strays = None;
         self.before_end = None;
+        self.past = None;
         self.crash = None;
+        self.broken = None;
         let issues = issues.into_iter().map(|issue| IssueInfo {
             scene: issue.scene,
             object: issue.object,
@@ -198,7 +254,7 @@ impl<W: Project> Host<W> {
         send(&FromGame::Started { issues: issues.collect() })?;
         let mut log = Vec::new();
         for input in inputs {
-            if !self.step(*input) {
+            if !self.step(*input)? {
                 break;
             }
             let tick = self.history.last_tick();
@@ -210,14 +266,16 @@ impl<W: Project> Host<W> {
     }
 
     /// Returns whether the rules could go on.
-    fn step(&mut self, input: PadBits) -> bool {
+    fn step(&mut self, input: PadBits) -> io::Result<bool> {
         if self.crash.is_some() {
-            return false;
+            return Ok(false);
         }
-        let before = self.history.end().clone();
-        let Err(crash) = self.history.push(&[Pad::from_bits(input)]) else {
-            self.before_end = Some(before);
-            return true;
+        let Err(crash) = self.history.push_or_break(&[Pad::from_bits(input)]) else {
+            self.before_end = None;
+            if self.broken.is_none() {
+                self.broken = broken_check(self.history.end());
+            }
+            return Ok(true);
         };
         self.crash = Some(CrashInfo {
             tick: crash.tick + 1,
@@ -225,29 +283,44 @@ impl<W: Project> Host<W> {
             message: crash.message,
             place: PANIC_PLACE.take(),
         });
-        false
+        look_back(|| self.history.repair())?;
+        // Only now is the world whole again, to ask it for names.
+        let objects = self.history.end().game().blocks().objects;
+        if let Some(crash) = &mut self.crash {
+            name_object(&mut crash.message, objects);
+        }
+        // Rules that go wrong when they are repeated can end earlier than before.
+        self.before_end = None;
+        Ok(false)
     }
 
     /// Returns what is wrong with the bot, if anything is.
     fn play(&mut self, bot: &str, ticks: u32) -> io::Result<Option<String>> {
-        let Some((_, bot)) = W::BOTS.iter().find(|(name, _)| *name == bot) else {
-            return Ok(Some(format!("The game has no bot called `{bot}`.")));
+        let mut choose: Choose<W> = match W::BOTS.iter().find(|(name, _)| *name == bot) {
+            Some((_, bot)) => Box::new(bot),
+            None if bot == RandomPlayer::NAME => {
+                let mut player = self.random_player();
+                Box::new(move |_| Some(player.press()))
+            }
+            None => return Ok(Some(format!("The game has no bot called `{bot}`."))),
         };
         if self.crash.is_some() {
             return Ok(None);
         }
         for _ in 0..ticks {
             let world = self.history.end().game();
-            let pad = match panic::catch_unwind(AssertUnwindSafe(|| bot(world))) {
+            let pad = match panic::catch_unwind(AssertUnwindSafe(|| choose(world))) {
                 Ok(Some(pad)) => pad,
                 Ok(None) => break,
                 Err(panic) => {
-                    return Ok(Some(format!("{}{}", message_of(&*panic), place_of_panic())));
+                    let mut message = message_of(&*panic);
+                    name_object(&mut message, world.blocks().objects);
+                    return Ok(Some(format!("{message}{}", place_of_panic())));
                 }
             };
             let input = pad.to_bits();
             send(&FromGame::Pressed { input })?;
-            if !self.step(input) {
+            if !self.step(input)? {
                 break;
             }
             let log = self.history.end().game().blocks().log.lines().to_vec();
@@ -256,21 +329,51 @@ impl<W: Project> Host<W> {
         Ok(None)
     }
 
-    fn show(&self, tick: u32) -> io::Result<()> {
+    /// One that does something else if it goes on from another tick.
+    fn random_player(&self) -> RandomPlayer {
+        let end = self.history.end();
+        let seed = self.history.recording().seed.wrapping_add(u64::from(end.tick()) << 32);
+        RandomPlayer::new(seed, end.game().blocks().keys.actions())
+    }
+
+    /// The state after a tick, and also the one before it if `needs_before`.
+    fn find(&mut self, tick: u32, needs_before: bool) -> io::Result<(&Sim<W>, Option<&Sim<W>>)> {
+        let earlier = tick.checked_sub(1).filter(|_| needs_before);
+        if tick == self.history.last_tick() {
+            if let (Some(earlier), None) = (earlier, &self.before_end) {
+                self.before_end = Some(look_back(|| self.history.at(earlier))?);
+            }
+            return Ok((self.history.end(), self.before_end.as_ref()));
+        }
+        let is_it = |past: &Past<W>| {
+            past.now.tick() == tick && (earlier.is_none() || past.before.is_some())
+        };
+        let past = match self.past.take() {
+            Some(past) if is_it(&past) => past,
+            past => look_back(|| self.repeat(past, tick, earlier))?,
+        };
+        let past = self.past.insert(past);
+        Ok((&past.now, past.before.as_ref()))
+    }
+
+    fn repeat(&self, last: Option<Past<W>>, tick: u32, earlier: Option<u32>) -> Past<W> {
+        let state = |tick| match last {
+            Some(last) => self.history.at_from(last.now, tick),
+            None => self.history.at(tick),
+        };
+        let Some(earlier) = earlier else { return Past { now: state(tick), before: None } };
+        let before = state(earlier);
+        Past { now: self.history.at_from(before.clone(), tick), before: Some(before) }
+    }
+
+    fn show(&mut self, tick: u32) -> io::Result<()> {
         let end = self.history.last_tick();
         let tick = tick.min(end);
-        let past;
-        let now = if tick == end {
-            self.history.end()
-        } else {
-            past = look_back(|| self.history.at(tick))?;
-            &past
-        };
+        let (watched, crash, broken) = (self.watched, self.crash.clone(), self.broken.clone());
+        let (now, before) = self.find(tick, watched.is_some())?;
         let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
-        let watched = match self.watched.filter(is_there) {
-            Some(id) => Some(self.watched_values(now, id)?),
-            None => None,
-        };
+        let watched = watched.filter(is_there);
+        let watched = watched.map(|id| values(now.game(), before.map(Sim::game), id));
         let world = now.game();
         let blocks = world.blocks();
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
@@ -291,60 +394,73 @@ impl<W: Project> Host<W> {
             log: blocks.log.lines().to_vec(),
             wish: blocks.keys.wish().map(wish),
             settings: settings(&blocks),
-            crash: self.crash.clone(),
+            chosen: blocks.chosen().lines(),
+            crash,
+            broken,
         })))
     }
 
-    /// The values of one object in `now`, and what they were a tick earlier. Only
-    /// this needs that earlier state, which may take many ticks to repeat.
-    fn watched_values(&self, now: &Sim<W>, id: EntityId) -> io::Result<Watched> {
-        let replayed;
-        let before = match (&self.before_end, now.tick().checked_sub(1)) {
-            (Some(before), _) if now.tick() == self.history.last_tick() => Some(before),
-            (_, Some(earlier)) => {
-                replayed = look_back(|| self.history.at(earlier))?;
-                Some(&replayed)
-            }
-            (_, None) => None,
-        };
-        Ok(values(now.game(), before.map(Sim::game), id))
-    }
-
     /// The values of all objects after `tick` ticks.
-    fn all_values(&self, tick: u32) -> Vec<Watched> {
-        let tick = tick.min(self.history.last_tick());
-        let now = self.history.at(tick);
-        let before = tick.checked_sub(1).map(|before| self.history.at(before));
-        let before = before.as_ref().map(|sim| sim.game());
-        let objects = now.game().blocks().objects;
-        objects.iter().map(|(id, _)| values(now.game(), before, id)).collect()
+    fn all_values(&mut self, tick: u32) -> io::Result<Vec<Watched>> {
+        let (now, before) = self.find(tick.min(self.history.last_tick()), true)?;
+        let (now, before) = (now.game(), before.map(Sim::game));
+        let objects = now.blocks().objects;
+        Ok(objects.iter().map(|(id, _)| values(now, before, id)).collect())
     }
 
     /// One row for every tick from `first` to `last`, as far as the run goes. It
     /// stops there, so that a question about early ticks of a long run is quick.
-    fn values_over_time(
-        &self,
-        wanted: &[ValueName],
-        first: u32,
-        last: u32,
-    ) -> Vec<Vec<Option<String>>> {
+    fn values_over_time(&self, wanted: &[ValueName], first: u32, last: u32) -> (Rows, Vec<Named>) {
         let mut rows = Vec::new();
+        let mut named = names_in(wanted);
         self.history.walk(first.min(self.history.last_tick()), last, |sim| {
             let world = sim.game();
             let tables = world.tables();
+            for named in &mut named {
+                follow(named, sim.tick(), world.blocks().objects);
+            }
             let read = |wanted: &ValueName| {
                 let (_, table) = tables.iter().find(|(name, _)| *name == wanted.component)?;
-                let object = EntityId::from_bits(wanted.object);
-                table.read(object, &wanted.field, world.blocks().objects)
+                let object = match &wanted.object {
+                    None => {
+                        let objects = world.blocks().objects.iter();
+                        return Some(objects.filter(|(id, _)| table.has(*id)).count().to_string());
+                    }
+                    Some(Whose::Object(object)) => *object,
+                    Some(Whose::Name(name)) => {
+                        named.iter().find(|named| named.name == *name)?.objects.last()?.1
+                    }
+                };
+                let object = EntityId::from_bits(object);
+                let text = table.read(object, &wanted.field, world.blocks().objects)?;
+                let field = table.fields().iter().find(|field| field.name == wanted.field)?;
+                Some(shown(field, text))
             };
             rows.push(wanted.iter().map(read).collect());
         });
-        rows
+        (rows, named)
     }
 
-    fn trace(&self, id: EntityId, fields: Vec<(String, String)>) -> Traces {
+    fn hashes(&self) -> Hashes {
+        let end = self.history.end().game();
+        let mut all = Vec::new();
+        let mut tables: Vec<Vec<u16>> = vec![Vec::new(); end.tables().len()];
+        self.history.walk(0, u32::MAX, |sim| {
+            all.push(sim.hash() as u32);
+            for ((_, table), hashes) in sim.game().tables().iter().zip(&mut tables) {
+                hashes.push(table.hash() as u16);
+            }
+        });
+        let named = end.tables().into_iter().zip(tables);
+        let tables =
+            named.map(|((name, table), hashes)| TableHashes::new(name, table.fields(), &hashes));
+        Hashes { all, tables: tables.collect() }
+    }
+
+    fn trace(&self, id: EntityId, fields: Vec<(String, String)>, after: Option<u32>) -> Traces {
         let end = self.history.last_tick();
-        let first = end.saturating_sub(LONGEST_TRACE);
+        let wanted = after.map_or(0, |after| after.saturating_add(1).min(end));
+        let first = end.saturating_sub(LONGEST_TRACE).max(wanted);
         let mut path = Vec::new();
         let mut numbers: Vec<[Vec<Option<f32>>; 2]> = vec![Default::default(); fields.len()];
         self.history.walk(first, end, |sim| {
@@ -380,11 +496,57 @@ impl<W: Project> Host<W> {
     }
 }
 
+/// The first check that finds something wrong. One that panics is broken as well, and
+/// must not end the game.
+fn broken_check<W: Project>(sim: &Sim<W>) -> Option<BrokenCheck> {
+    W::CHECKS.iter().find_map(|(name, check)| {
+        let said = panic::catch_unwind(AssertUnwindSafe(|| check(sim.game())));
+        let message = said.unwrap_or_else(|panic| {
+            Some(format!("it stopped: {}{}", message_of(&*panic), place_of_panic()))
+        })?;
+        Some(BrokenCheck { tick: sim.tick(), check: (*name).to_owned(), message })
+    })
+}
+
+/// Every name in a question, once.
+fn names_in(wanted: &[ValueName]) -> Vec<Named> {
+    let mut names: Vec<Named> = Vec::new();
+    for value in wanted {
+        let Some(Whose::Name(name)) = &value.object else { continue };
+        if names.iter().all(|named| named.name != *name) {
+            names.push(Named { name: name.clone(), ..Named::default() });
+        }
+    }
+    names
+}
+
+/// Goes on with the next object of this name if the last one is gone.
+fn follow(named: &mut Named, tick: u32, all: &Objects) {
+    let Named { name, objects, most } = named;
+    let has_name = all.iter().filter(|(_, object)| object.name == *name);
+    let there: Vec<u64> = has_name.map(|(id, _)| id.to_bits()).collect();
+    *most = there.len().max(*most);
+    if objects.last().is_none_or(|(_, last)| !there.contains(last)) {
+        objects.extend(there.first().map(|first| (tick, *first)));
+    }
+}
+
 fn as_number(text: &str) -> Option<f32> {
     match text {
         "true" => Some(1.0),
         "false" => Some(0.0),
         _ => text.parse().ok().filter(|value: &f32| value.is_finite()),
+    }
+}
+
+/// A value the way people read it. A map can have many thousands of tiles.
+fn shown(field: &Field, text: String) -> String {
+    if field.kind != Kind::Tiles {
+        return text;
+    }
+    match Cells::parse(&text).map_or(0, |cells| cells.iter().count()) {
+        1 => "1 tile".to_owned(),
+        count => format!("{count} tiles"),
     }
 }
 
@@ -395,15 +557,33 @@ fn values<W: Project>(now: &W, before: Option<&W>, id: EntityId) -> Watched {
         if !table.has(id) {
             continue;
         }
-        let value = |field: &lindworm_world::Field| {
+        let value = |field: &Field| {
             let text = table.read(id, field.name, now.blocks().objects).unwrap_or_default();
             let old = old_tables
                 .as_ref()
                 .and_then(|(tables, objects)| tables[place].1.read(id, field.name, objects));
-            let before = old.filter(|old| *old != text);
-            Value { field: field.name.to_owned(), now: text, before }
+            let before = old.filter(|old| *old != text).map(|old| shown(field, old));
+            Value { field: field.name.to_owned(), now: shown(field, text), before }
         };
         parts.push((name.to_owned(), table.fields().iter().map(value).collect()));
     }
     Watched { object: id.to_bits(), parts }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crash_names_the_object_that_lacks_a_component() {
+        let mut objects = Objects::new();
+        let (star, nameless) = (objects.add("Star"), objects.add(""));
+        let named = |id: EntityId| {
+            let mut message = format!("{id:?} has no Coin.");
+            name_object(&mut message, &objects);
+            message
+        };
+        assert_eq!(named(star), "Star (#0.0) has no Coin.");
+        assert_eq!(named(nameless), "#1.0 has no Coin.");
+    }
 }

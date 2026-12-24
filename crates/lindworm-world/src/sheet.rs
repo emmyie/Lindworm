@@ -1,17 +1,19 @@
 use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use lindworm_sim::Fx;
 
-use crate::SceneError;
 use crate::field::short;
+use crate::{Joints, SceneError, TileForm, TileKind};
 
 const HEADER: &str = "lindworm-frames 1";
 
-/// How a picture is cut into frames, and what its animations are called. All
-/// sprites with this picture share it.
+/// How a picture is cut into frames, and what its animations are called. If the
+/// frames are tiles, it also says which of them are solid, and which belong together.
+/// All sprites and maps with this picture share it.
 ///
 /// The editor keeps it in a file of its own, such as
 /// `animations/player.png.frames`.
@@ -46,6 +48,10 @@ pub struct Sheet {
     /// Blends the pixels of drawn or painted pictures.
     pub smooth: bool,
     pub clips: Vec<Clip>,
+    /// The solid part of each tile that has one, by its number.
+    pub forms: BTreeMap<i32, TileForm>,
+    /// Tiles that choose their own edges.
+    pub kinds: Vec<TileKind>,
 }
 
 /// An animation of a picture.
@@ -77,7 +83,15 @@ impl Sheet {
     /// A picture that is one single frame.
     pub fn new(picture: &str) -> Sheet {
         let picture = picture.to_owned();
-        Sheet { picture, columns: 1, rows: 1, smooth: false, clips: Vec::new() }
+        Sheet {
+            picture,
+            columns: 1,
+            rows: 1,
+            smooth: false,
+            clips: Vec::new(),
+            forms: BTreeMap::new(),
+            kinds: Vec::new(),
+        }
     }
 
     /// Whether the picture is a single frame, not smoothed and without animations,
@@ -93,6 +107,20 @@ impl Sheet {
 
     pub fn clip(&self, name: &str) -> Option<&Clip> {
         self.clips.iter().find(|clip| clip.name == name)
+    }
+
+    pub fn kind(&self, name: &str) -> Option<&TileKind> {
+        self.kinds.iter().find(|kind| kind.name == name)
+    }
+
+    /// The kind that a tile belongs to. If there are several, the first one counts.
+    pub fn kind_of(&self, number: i32) -> Option<&TileKind> {
+        self.kinds.iter().find(|kind| kind.joints(number).is_some())
+    }
+
+    /// Which part of a tile is solid, if any.
+    pub fn form(&self, number: i32) -> Option<TileForm> {
+        self.forms.get(&number).copied()
     }
 
     /// # Errors
@@ -114,7 +142,8 @@ impl Sheet {
         let mut text = format!("{HEADER}\n");
         let mut has_gap = false;
         for line in self.lines() {
-            if !has_gap || line.starts_with("animation ") {
+            let is_part = ["animation ", "kind "].iter().any(|word| line.starts_with(word));
+            if !has_gap || is_part {
                 text.push('\n');
                 has_gap = true;
             }
@@ -135,6 +164,13 @@ impl Sheet {
         if self.smooth {
             lines.push("smooth true".to_owned());
         }
+        for form in TileForm::all() {
+            let tiles = self.forms.iter().filter(|(_, other)| **other == form);
+            let tiles = ranges(tiles.map(|(number, _)| *number));
+            if !tiles.is_empty() {
+                lines.push(format!("solid {}{tiles}", form.name()));
+            }
+        }
         for clip in &self.clips {
             lines.push(format!("animation {}", clip.name));
             lines.push(format!("  frames {} {}", clip.first, clip.last));
@@ -143,6 +179,12 @@ impl Sheet {
             }
             if !clip.repeat {
                 lines.push("  repeat false".to_owned());
+            }
+        }
+        for kind in &self.kinds {
+            lines.push(format!("kind {}", kind.name));
+            for (number, joints) in &kind.tiles {
+                lines.push(format!("  tile {number} {}", joints.write()));
             }
         }
         lines
@@ -167,7 +209,32 @@ impl Sheet {
                 );
             }
             (0, "animation") => self.clips.push(Clip::new(rest, 0, 0)),
-            (0, _) => return Err("expected `columns`, `rows`, `smooth` or `animation`"),
+            (0, "solid") => self.read_solid(rest)?,
+            (0, "kind") if self.kind(rest).is_some() => {
+                return Err("the picture already has a kind of tiles with this name");
+            }
+            (0, "kind") if !is_clip_name(rest) => {
+                return Err(
+                    "expected a name without quotes or backslashes that starts with no digit",
+                );
+            }
+            (0, "kind") => {
+                self.kinds.push(TileKind { name: rest.to_owned(), tiles: Vec::new() });
+            }
+            (0, _) => {
+                return Err("expected `columns`, `rows`, `smooth`, `animation`, `solid` or `kind`");
+            }
+            (2, "tile") => {
+                let kind = self.kinds.last_mut().ok_or("expected a `kind` first")?;
+                let (number, joints) = rest.split_once(' ').ok_or("expected a tile")?;
+                let joints = Joints::parse(joints);
+                let joints = joints.ok_or("expected nine signs, such as `... ### ###`")?;
+                let number = frame(number)?;
+                if kind.joints(number).is_some() {
+                    return Err("the kind already has this tile");
+                }
+                kind.tiles.push((number, joints));
+            }
             (2, _) => {
                 let clip = self.clips.last_mut().ok_or("expected an `animation` first")?;
                 match word {
@@ -188,6 +255,35 @@ impl Sheet {
         }
         Ok(())
     }
+
+    /// Such as `full 0-3 7`.
+    fn read_solid(&mut self, text: &str) -> Result<(), &'static str> {
+        let (name, tiles) = text.split_once(' ').ok_or("expected a form and its tiles")?;
+        let form = TileForm::named(name).ok_or("there is no solid form with this name")?;
+        for tiles in tiles.split_whitespace() {
+            let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
+            for number in frame(first)?..=frame(last)? {
+                self.forms.insert(number, form);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Numbers from the lowest to the highest, with a space before each, such as
+/// ` 0-3 7`.
+fn ranges(numbers: impl Iterator<Item = i32>) -> String {
+    let mut ranges: Vec<[i32; 2]> = Vec::new();
+    for number in numbers {
+        match ranges.last_mut() {
+            Some([_, last]) if *last + 1 == number => *last = number,
+            _ => ranges.push([number; 2]),
+        }
+    }
+    let write = |[first, last]: &[i32; 2]| {
+        if first == last { format!(" {first}") } else { format!(" {first}-{last}") }
+    };
+    ranges.iter().map(write).collect()
 }
 
 /// Whether an animation can have this name. It cannot start with a digit, because
@@ -210,4 +306,52 @@ fn frame(text: &str) -> Result<i32, &'static str> {
 
 fn switch(text: &str) -> Result<bool, &'static str> {
     text.parse().map_err(|_| "expected `true` or `false`")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_with_tiles_is_written_as_it_was_read() {
+        let text = "lindworm-frames 1
+
+columns 8
+rows 4
+solid full 0-3 7
+solid bottom-right 9
+
+animation flow
+  frames 20 23
+
+kind wall
+  tile 0 ... .## .##
+  tile 1 ... ### ###
+
+kind water
+  tile 20 ### ### ###
+";
+        let sheet = Sheet::parse("land.png", text).unwrap();
+        assert_eq!(sheet.write(), text);
+        assert_eq!(sheet.form(2), Some(TileForm::FULL));
+        assert_eq!((sheet.form(4), sheet.form(9)), (None, TileForm::named("bottom-right")));
+        assert_eq!(sheet.kind_of(20).map(|kind| kind.name.as_str()), Some("water"));
+        let corner = sheet.kind("wall").and_then(|kind| kind.joints(0)).unwrap();
+        assert!(corner.has([1, -1]) && !corner.has([-1, 0]));
+    }
+
+    #[test]
+    fn mistakes_in_tiles_are_found() {
+        for (line, problem) in [
+            ("solid full", "expected a form and its tiles"),
+            ("solid round 1", "there is no solid form with this name"),
+            ("solid full 1-x", "expected the number of a frame, counted from 0"),
+            ("  tile 1 ### ### ###", "expected a `kind` first"),
+            ("kind 3", "expected a name without quotes or backslashes that starts with no digit"),
+            ("kind a\n  tile 1 ###", "expected nine signs, such as `... ### ###`"),
+        ] {
+            let error = Sheet::parse("land.png", &format!("lindworm-frames 1\n{line}\n"));
+            assert_eq!(error.unwrap_err().problem, problem, "{line}");
+        }
+    }
 }

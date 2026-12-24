@@ -2,6 +2,7 @@ use lindworm_ui::{Icon, Id, ROW, Rect, Style, Ui};
 use lindworm_world::TICKS_PER_SECOND;
 
 use super::bottom::show_empty;
+use super::dialogs::{Dialog, KeptRun};
 use crate::names::time_since;
 use crate::runs::{Player, Summary};
 use crate::workspace::Workspace;
@@ -11,7 +12,12 @@ const PLAYER: f32 = 46.0;
 const LENGTH: f32 = 70.0;
 const TIME: f32 = 120.0;
 
-/// Lists the saved runs. A click shows one again.
+enum Click {
+    Show,
+    Keep,
+}
+
+/// Lists the saved runs. A click shows one again, and a button keeps it for a test.
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     if workspace.runs.is_empty() {
         let text = "What you play is kept here once you freeze or stop it, and so is what an AI \
@@ -23,23 +29,33 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
         let mut rest = content;
         rest.cut_top(5.0);
         for run in &workspace.runs {
-            if show_run(ui, rest.cut_top(ROW).inset(6.0, 0.0), run) {
-                chosen = Some(run.listed.name.clone());
+            if let Some(click) = show_run(ui, rest.cut_top(ROW).inset(6.0, 0.0), run) {
+                chosen = Some((run.listed.name.clone(), click));
             }
         }
         rest.top - content.top + 6.0
     });
-    if let Some(name) = chosen {
-        workspace.open_run(&name);
+    match chosen {
+        Some((name, Click::Show)) => workspace.open_run(&name),
+        Some((name, Click::Keep)) => {
+            workspace.view.dialogs.open(Dialog::KeepRun(KeptRun::new(name)));
+        }
+        None => {}
     }
 }
 
-/// Returns whether it was clicked.
-fn show_run(ui: &mut Ui, row: Rect, run: &Summary) -> bool {
+fn show_run(ui: &mut Ui, row: Rect, run: &Summary) -> Option<Click> {
     if ui.hovers(row) {
         ui.round(row, ui.theme.raised);
     }
     let mut inside = row.inset(8.0, 0.0);
+    let button = inside.cut_right(24.0).middle(24.0, 24.0);
+    if run.is_readable
+        && ui.hovers(row)
+        && ui.icon_button(button, Icon::Save, "Keep it for a test", false)
+    {
+        return Some(Click::Keep);
+    }
     let (icon, color) = match &run.crash {
         Some(_) => (Icon::Error, ui.theme.bad),
         None if !run.is_readable => (Icon::Warning, ui.theme.warning),
@@ -66,6 +82,7 @@ fn show_run(ui: &mut Ui, row: Rect, run: &Summary) -> bool {
     // The row may be too narrow for all of it.
     let tip =
         if about.is_empty() { "Show it again. Freeze it to look at any moment." } else { &about };
+    let row = Rect { width: button.left - row.left, ..row };
     ui.tip(row, tip);
-    ui.clicks(row)
+    ui.clicks(row).then_some(Click::Show)
 }

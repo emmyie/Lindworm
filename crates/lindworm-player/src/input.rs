@@ -1,7 +1,7 @@
 use lindworm_app::{Controls, KeyCode, MouseButton, PadButton};
-use lindworm_link::{DrawnLook, Scenery, WishInfo};
+use lindworm_link::{DrawnLook, KeyInfo, Scenery, WishInfo};
 use lindworm_world::{
-    Action, ActionKind, Actions, Binding, Button, Key, Pad, Stick, Ways, way_of_keys,
+    Action, ActionKind, Actions, Binding, Button, Key, Pad, Piece, Stick, Ways, pieces, way_of_keys,
 };
 
 /// A stick that nobody touches is rarely exactly in its middle, and does not always
@@ -224,39 +224,44 @@ impl KeyReader {
         }
     }
 
-    // The names of keys in texts
+    // The keys in texts
 
     /// Puts the keys into texts that name an action, such as `Press {jump}`.
     pub fn fill_in(&self, scenery: &mut Scenery) {
         for item in &mut scenery.items {
-            if let DrawnLook::Text(text, _) = &mut item.look
-                && text.contains('{')
+            if let DrawnLook::Text(words) = &mut item.look
+                && words.text.contains('{')
             {
-                *text = self.filled(text);
+                words.keys = self.keys_in(&words.text);
             }
         }
     }
 
-    fn filled(&self, text: &str) -> String {
-        let mut filled = text.to_owned();
-        for action in &self.now.0 {
-            let name = format!("{{{}}}", action.name);
-            if filled.contains(&name) {
-                filled = filled.replace(&name, &self.label(action));
-            }
-        }
-        filled
+    fn keys_in(&self, text: &str) -> Vec<KeyInfo> {
+        let key = |piece| match piece {
+            Piece::Action(name) => Some(self.key_for(self.now.get(name)?)),
+            _ => None,
+        };
+        pieces(text).into_iter().filter_map(key).collect()
     }
 
-    fn label(&self, action: &Action) -> String {
+    fn key_for(&self, action: &Action) -> KeyInfo {
+        let (name, label) = self.label(action);
+        KeyInfo { action: action.name.clone(), name, label }
+    }
+
+    /// The name of the key, and what people call it.
+    fn label(&self, action: &Action) -> (String, String) {
         let asked = self.asked.as_ref().filter(|asked| asked.action == action.name);
         if let Some(asked) = asked.filter(|asked| !asked.is_done) {
             let keys = asked.choosing.keys.iter().map(|key| key.label());
-            return keys.chain(["(press a key)"]).collect::<Vec<_>>().join(" ");
+            let label = keys.chain(["(press a key)"]).collect::<Vec<_>>().join(" ");
+            return (String::new(), label);
         }
         let fits = |binding: &&Binding| binding.is_on_controller() == self.uses_controller;
         let binding = action.bindings.iter().find(fits).or(action.bindings.first());
-        binding.map_or_else(|| "-".to_owned(), |binding| binding.label())
+        let of = |binding: &Binding| (binding.write(), binding.label());
+        binding.map_or_else(|| (String::new(), "-".to_owned()), of)
     }
 }
 
@@ -449,7 +454,9 @@ button shoot
     }
 
     fn text(reader: &KeyReader) -> String {
-        reader.filled("{move}, {shoot}, {other}")
+        let keys = reader.keys_in("{move}, {shoot}, {other}");
+        assert!(keys.iter().all(|key| key.action != "other"), "there is no such action");
+        keys.into_iter().map(|key| key.label).collect::<Vec<_>>().join(", ")
     }
 
     #[test]
@@ -469,17 +476,17 @@ button shoot
     #[test]
     fn a_player_can_choose_another_key() {
         let mut reader = reader();
-        assert_eq!(text(&reader), "W A S D, Left click, {other}");
+        assert_eq!(text(&reader), "W A S D, Left click");
         // The key that opened the question does not answer it.
         hold(&mut reader, &[Key::K]);
         reader.grant(&WishInfo::NewKey("shoot".to_owned()));
         assert_eq!(hold(&mut reader, &[Key::K]), Pad::default());
-        assert_eq!(text(&reader), "W A S D, (press a key), {other}");
+        assert_eq!(text(&reader), "W A S D, (press a key)");
         // It must be let go before it does anything.
         assert_eq!(hold(&mut reader, &[Key::K, Key::F]), Pad::default());
         assert_eq!(hold(&mut reader, &[Key::F]), Pad::default());
         hold(&mut reader, &[]);
-        assert_eq!(text(&reader), "W A S D, F, {other}");
+        assert_eq!(text(&reader), "W A S D, F");
         assert!(hold(&mut reader, &[Key::F]) != Pad::default());
         assert_eq!(hold(&mut reader, &[Key::PadRightTrigger]), doing(true, [0, 0]), "it stays");
 
@@ -488,9 +495,9 @@ button shoot
         assert_eq!(saved.0.len(), 1);
         let mut next = self::reader();
         next.take_over(&saved);
-        assert_eq!(text(&next), "W A S D, F, {other}");
+        assert_eq!(text(&next), "W A S D, F");
         next.grant(&WishInfo::FirstKeys);
-        assert_eq!(text(&next), "W A S D, Left click, {other}");
+        assert_eq!(text(&next), "W A S D, Left click");
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Actions of the player in a real game, whose names and keys change while it runs.
 
-use lindworm_world::{Action as KeyAction, ActionKind, Actions, Binding, Key, PadBits, Ways};
+use lindworm_world::{
+    Action as KeyAction, ActionKind, Actions, Binding, Key, PadBits, Piece, Ways, pieces,
+};
 
 use super::*;
 use crate::runs::Runs;
@@ -46,10 +48,14 @@ fn doing(place: u32) -> PadBits {
 fn shown_text(workspace: &Workspace) -> String {
     let mut scenery = workspace.run.scenery().expect("a run");
     workspace.keys.fill_in(&mut scenery);
-    match &scenery.items[0].look {
-        DrawnLook::Text(text, _) => text.clone(),
-        _ => panic!("it is a text"),
-    }
+    let DrawnLook::Text(words) = &scenery.items[0].look else { panic!("it is a text") };
+    let key = |action| words.keys.iter().find(|key| key.action == action);
+    let shown = pieces(&words.text).into_iter().map(|piece| match piece {
+        Piece::Letters(letters) => letters.to_owned(),
+        Piece::Action(action) => key(action).map_or(action.to_owned(), |key| key.label.clone()),
+        _ => panic!("nothing else is in it"),
+    });
+    shown.collect()
 }
 
 #[test]
@@ -124,5 +130,36 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
                     direction aim\n  RightStick\n";
     assert_eq!(written, expected);
     assert!(ask("project", json!({})).unwrap().contains("walk (button): D, PadA"));
+    repeat_with_an_added_action(&ask);
+
+    // The user can watch such a run too. A change of the project while it is open would
+    // repeat it with that change, so the run has to be opened after the last one.
+    bench.wait_for("the shorter list", |workspace| workspace.actions().0.len() == 2);
+    bench.frame(FRAME);
+    bench.workspace.open_run("ai-2");
+    bench.wait_for("its end", |workspace| {
+        workspace.run.is_settled() && workspace.run.ticks().1 == 10
+    });
+    bench.workspace.run.show(10);
+    bench.wait_for("its last tick", |workspace| workspace.run.ticks().0 == 10);
+    assert!((bench.position() - 1.0).abs() < 0.001, "{}", bench.position());
     bench.close();
+}
+
+/// Presses of an action that only `changes` add are still there when the run is
+/// looked at again.
+fn repeat_with_an_added_action(ask: &dyn Fn(&str, Value) -> Result<String, String>) {
+    ask("edit_scene", json!({ "changes": [{ "op": "remove_action", "action": "walk" }] })).unwrap();
+    let changes = json!([{ "op": "action", "action": "walk", "keys": ["D"] }]);
+    let inputs = json!([{ "ticks": 10, "held": ["walk"] }]);
+    ask("play", json!({ "inputs": inputs, "changes": changes })).unwrap();
+    // Ten steps to the right.
+    let shown = ask("look", json!({ "run": "ai-2", "objects": ["Hint"] })).unwrap();
+    assert!(shown.contains("position: 1.0"), "{shown}");
+    let values = json!([{ "object": "Hint", "component": "place", "field": "position" }]);
+    let table = ask("history", json!({ "run": "ai-2", "values": values })).unwrap();
+    assert!(table.lines().last().is_some_and(|row| row.starts_with("10 | 1.0")), "{table}");
+    let again = json!({ "run": "ai-2", "changes": changes, "values": values });
+    let played = ask("play", again).unwrap();
+    assert!(played.contains("At the end: Hint.place.position: 1.0"), "{played}");
 }

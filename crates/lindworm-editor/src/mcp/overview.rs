@@ -2,33 +2,40 @@ use std::fmt::Write;
 
 use lindworm_document::{Damaged, sheet_file};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo, number};
-use lindworm_world::{Action, ActionKind, Actions, Clip, MAIN, Scene, SceneObject};
+use lindworm_world::{
+    Action, ActionKind, Actions, Clip, MAIN, RandomPlayer, Scene, SceneObject, Sheet,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::edits::describe_issue;
 use super::game::Game;
+use super::tiles;
 use super::tools::{count, read};
 use crate::checks::Checked;
 use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
+use crate::fonts::FontFiles;
 use crate::names::time_since;
 use crate::pictures::PictureFiles;
-use crate::project::{ACTIONS, Folder};
+use crate::project::{ACTIONS, Folder, RUNS};
 use crate::runs::Runs;
 use crate::sounds::SoundFiles;
 use crate::stage::decimal;
 use crate::upgrade;
 use crate::view::length;
 
-/// A bigger scene is only listed in part.
+/// Of all scenes together. The others are only counted.
 const MOST_OBJECTS: usize = 150;
+/// Of a single scene that was asked for.
+const MOST_OF_ONE: usize = 500;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Arguments {
     #[serde(default)]
     components: Vec<String>,
+    /// A scene can be named too.
     #[serde(default)]
     objects: Vec<String>,
 }
@@ -53,12 +60,19 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     for wanted in &objects {
         let mut found = Vec::new();
+        for (name, other) in scenes(&scene).filter(|(name, _)| name == wanted) {
+            let mut listed = String::new();
+            list_scene(&mut listed, &scene, name, other, &mut { MOST_OF_ONE });
+            found.push(listed);
+        }
         for (name, other) in scenes(&scene) {
             let objects = find_in_scene(other, wanted);
-            found.extend(objects.into_iter().map(|object| show(object, name, other)));
+            found
+                .extend(objects.into_iter().map(|object| show(object, name, other, &scene.sheets)));
         }
         if found.is_empty() {
-            return Err(no_such_object(&scene, wanted));
+            let problem = no_such_object(&scene, wanted);
+            return Err(format!("{problem} {}", no_such_scene(&scene, wanted)));
         }
         for object in found {
             text.push_str(&object);
@@ -170,8 +184,11 @@ fn overview(
                 line(&mut text, 0, &format!("Warning: {warning}"));
             }
             list_components(&mut text, folder, &game.components);
-            if !game.bots.is_empty() {
-                let _ = writeln!(text, "\nBots for `play`: {}", game.bots.join(", "));
+            let bots = game.bots.iter().map(|bot| format!("{bot}, ")).collect::<String>();
+            let random = RandomPlayer::NAME;
+            let _ = writeln!(text, "\nBots for `play`: {bots}{random} (presses anything)");
+            if !game.checks.is_empty() {
+                let _ = writeln!(text, "\nChecked after every tick: {}", game.checks.join(", "));
             }
         }
         Err(problem) => line(&mut text, 0, problem),
@@ -185,9 +202,13 @@ fn overview(
     let mut sounds = SoundFiles::default();
     pictures.refresh(folder, &folder.files());
     sounds.refresh(folder, &folder.files());
+    let mut fonts = FontFiles::default();
+    fonts.refresh(folder, &folder.files());
     list_pictures(&mut text, &pictures, scene);
     list_sounds(&mut text, &sounds);
-    list_problems(&mut text, folder, (&pictures, &sounds), scene, damaged, &components, issues);
+    list_fonts(&mut text, &fonts);
+    let files = (&pictures, &sounds, &fonts);
+    list_problems(&mut text, folder, files, scene, damaged, &components, issues);
     list_runs(&mut text, &Runs::of(folder));
     text.trim_end().to_owned()
 }
@@ -214,16 +235,37 @@ with main, which stays while rules change the level in it with `world.open_level
 `portal scene` marks a copy of the scene portal, which `edit_scene` places with `from`.\n",
     );
     let mut left = MOST_OBJECTS;
+    let mut is_cut = false;
     for (name, scene) in scenes(all) {
-        let count = scene.objects.len();
-        let cut = if count > left {
-            format!(" ({count} objects, not all listed)")
-        } else {
-            String::new()
-        };
-        let _ = writeln!(text, "{name}{cut}:");
-        add_objects(text, all, scene, None, 1, &mut left);
+        is_cut |= list_scene(text, all, name, scene, &mut left);
     }
+    if is_cut {
+        text.push_str("To see all of a scene, name it in `objects`.\n");
+    }
+}
+
+/// Takes the number of its objects from `left`. Returns whether there were too many.
+fn list_scene(text: &mut String, all: &Scene, name: &str, scene: &Scene, left: &mut usize) -> bool {
+    if let [object] = scene.objects.as_slice() {
+        let _ = writeln!(text, "{name}: {}", about_object(all, object));
+        return false;
+    }
+    let count = scene.objects.len();
+    let is_cut = count > *left;
+    let cut = if is_cut { format!(" ({count} objects, not all listed)") } else { String::new() };
+    let _ = writeln!(text, "{name}{cut}:");
+    add_objects(text, all, scene, None, 1, left);
+    is_cut
+}
+
+/// Such as `Way out (00000003): portal scene, place, sprite`.
+fn about_object(all: &Scene, object: &SceneObject) -> String {
+    let mut parts = components_of(all, object).join(", ");
+    if let Some(from) = &object.from {
+        parts = format!("{from} scene, {parts}");
+    }
+    let about = format!("{} ({:08x}): {parts}", object.name, object.id);
+    about.trim_end_matches([':', ',', ' ']).to_owned()
 }
 
 fn list_pictures(text: &mut String, pictures: &PictureFiles, scene: &Scene) {
@@ -248,11 +290,27 @@ fn list_sounds(text: &mut String, sounds: &SoundFiles) {
     }
 }
 
+fn list_fonts(text: &mut String, fonts: &FontFiles) {
+    if fonts.names().next().is_some() {
+        text.push_str("Fonts in the folder fonts:\n");
+    }
+    for name in fonts.names() {
+        let about = match (fonts.problem(name), fonts.loaded.squares(name)) {
+            (Some(problem), _) => format!("cannot be used, because {problem}"),
+            (None, Some(squares)) => {
+                format!("made of squares, a capital letter is {squares} of them high")
+            }
+            (None, None) => "smooth".to_owned(),
+        };
+        line(text, 1, &format!("{name}: {about}"));
+    }
+}
+
 /// What is wrong in any scene, and with the names in the code.
 fn list_problems(
     text: &mut String,
     folder: &Folder,
-    (pictures, sounds): (&PictureFiles, &SoundFiles),
+    (pictures, sounds, fonts): (&PictureFiles, &SoundFiles, &FontFiles),
     all: &Scene,
     damaged: &Damaged,
     known: &[ComponentInfo],
@@ -264,6 +322,7 @@ fn list_problems(
     let checked = Checked {
         pictures,
         sounds,
+        fonts,
         scene: all,
         sheets: &all.sheets,
         components: known,
@@ -317,7 +376,7 @@ fn about_picture(pictures: &PictureFiles, scene: &Scene, name: &str) -> String {
         let Clip { name, first, last, .. } = clip;
         let _ = write!(about, ", {name} {first}-{last} ({speed} per second{once})");
     }
-    about
+    about + &tiles::about_tiles(sheet)
 }
 
 fn list_components(text: &mut String, folder: &Folder, components: &[ComponentInfo]) {
@@ -376,12 +435,7 @@ fn add_objects(
             return;
         }
         *left -= 1;
-        let mut parts = components_of(all, object).join(", ");
-        if let Some(from) = &object.from {
-            parts = format!("{from} scene, {parts}");
-        }
-        let about = format!("{} ({:08x}): {parts}", object.name, object.id);
-        line(text, depth, about.trim_end_matches([':', ',', ' ']));
+        line(text, depth, &about_object(all, object));
         add_objects(text, all, scene, Some(object.id), depth + 1, left);
     }
 }
@@ -391,6 +445,10 @@ fn line(text: &mut String, depth: usize, content: &str) {
 }
 
 fn list_runs(text: &mut String, runs: &Runs) {
+    let kept = runs.kept();
+    if !kept.is_empty() {
+        let _ = writeln!(text, "Runs that tests can repeat, in {RUNS}: {}", kept.join(", "));
+    }
     let list = runs.summaries(&[]);
     if list.is_empty() {
         text.push_str("No saved runs yet.\n");
@@ -428,8 +486,15 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Text => "text".to_owned(),
             FieldKind::Picture => "PNG file in the folder pictures, such as player.png".to_owned(),
             FieldKind::Sound => "WAV or OGG file in the folder sounds, such as jump.wav".to_owned(),
+            FieldKind::Font => "pixel, smooth, or a TTF or OTF file in the folder fonts, such as \
+                                title.ttf. Without a name, small capitals"
+                .to_owned(),
             FieldKind::Frames => "an animation of the picture, such as walk".to_owned(),
             FieldKind::Scene => "the name of a scene, such as cave".to_owned(),
+            FieldKind::Tiles => "a map. Change it with `paint` of `edit_scene`".to_owned(),
+            FieldKind::Points => "points in units, seen from the place of the object, such as \
+                                  `0 0, 4 0, 4 2.5` or [[0, 0], [4, 0], [4, 2.5]]"
+                .to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),
             FieldKind::Choice(names) => names.join(" or "),
             FieldKind::Hidden => String::new(),
@@ -447,7 +512,7 @@ fn describe(component: &ComponentInfo) -> String {
 }
 
 /// An object of a scene with every value that is written there.
-fn show(object: &SceneObject, name: &str, scene: &Scene) -> String {
+fn show(object: &SceneObject, name: &str, scene: &Scene, sheets: &[Sheet]) -> String {
     let mut text = format!("{} ({:08x})", object.name, object.id);
     if name != MAIN {
         let _ = write!(text, " in the scene {name}");
@@ -464,6 +529,10 @@ fn show(object: &SceneObject, name: &str, scene: &Scene) -> String {
     for part in &object.parts {
         line(&mut text, 1, &part.component);
         for (field, value) in &part.fields {
+            if (part.component.as_str(), field.as_str()) == ("tiles", "cells") {
+                line(&mut text, 2, &format!("cells: {}", tiles::drawn(part, sheets)));
+                continue;
+            }
             line(&mut text, 2, &format!("{field}: {value}"));
         }
     }

@@ -4,7 +4,7 @@ An AI such as Claude can work on your game together with you. It can play the ga
 
 ## Connect it
 
-The editor contains an MCP server. That is a program that gives an AI tools to use. Any AI app that supports MCP on your computer can start it.
+The editor contains an MCP server. That is a program that gives an AI tools to use. Any AI app that supports MCP on your computer can start it. The AI works on a project that exists, so make a new one in the editor's start screen first.
 
 For **Claude Code**, run this once in a terminal, with the path to your editor:
 
@@ -29,17 +29,17 @@ The editor does not have to be open. If it is, you see what the AI does right aw
 
 | Tool | What it does |
 |---|---|
-| `project` | Builds the game, and lists the components, the objects of all scenes, code files, pictures, sounds, runs, the actions of the player and everything that is wrong |
-| `edit_scene` | Adds, changes and removes objects, components, values and whole scenes, places copies of scenes, cuts pictures into frames, and sets the [keys of the player](input.md) |
-| `play` | Plays the game with its [actions](input.md), the keys and the mouse, much faster than you could. It can start in any scene, as **Play this scene** does. It can also repeat a run, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) |
+| `project` | Builds the game, and lists the components, the objects of all scenes, code files, pictures, sounds, fonts, runs, the actions of the player and everything that is wrong |
+| `edit_scene` | Adds, changes and removes objects, components, values and whole scenes, also in many scenes at once, places copies of scenes, paints [maps](editor.md#maps), finds the [outline of a picture](editor.md#free-forms) for a collider, cuts pictures into frames and tiles, and sets the [keys of the player](input.md) |
+| `play` | Plays the game with its [actions](input.md), the keys and the mouse, much faster than you could. It can start in any scene, as **Play this scene** does. It can also repeat a run and say from which tick on, and in which components, it goes differently now, go on from any tick of it, or play many games in a row with a [bot](code.md#bots) and tell how chosen values ended in them. It tells when one of your [checks](code.md#checks) does not hold. It can try out changes to the scenes without saving them, and keep a run for a [test](code.md#repeat-a-run-in-a-test) |
 | `look` | Shows one tick of a run, with all values and what is heard, or how the game starts with a scene as its level |
-| `history` | Shows how values changed during a run |
+| `history` | Shows how values and the number of objects changed during a run, and finds the ticks where something was true, such as a health below 20. It follows a name from level to level |
 
 The tools also know the components you write yourself.
 
 While a game runs, several objects can have the same name, for example in two copies of a scene. The AI then tells them apart by their path, such as `levels/cave/Way out/Sign`: the level and the copy that the object came with, and its name.
 
-To react to what happens in the game, the AI writes a [bot](code.md#bots). You can ask for one, for example: "Write a bot that plays to the end, and tell me how often it wins in 40 games."
+To react to what happens in the game, the AI writes a [bot](code.md#bots). You can ask for one, for example: "Write a bot that plays to the end, and tell me how often it wins in 40 games." To look for mistakes, let it play with the bot `random`, which presses anything. The first games that crash or break a [check](code.md#checks) are saved, so that you can see what happened.
 
 The AI changes your code as files, which most AI apps for programming can do. An app that cannot do this can only change the scene.
 

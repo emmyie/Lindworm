@@ -251,11 +251,27 @@ impl Ui {
     /// Text that can be clicked and changed. Returns the new text after Enter or
     /// a click elsewhere.
     pub fn text_field(&mut self, id: Id, rect: Rect, text: &str, hint: &str) -> Option<String> {
+        let ends = self.input.key(Key::Enter);
+        let typed = self.typed_text(id, rect, text, ends);
+        match &typed {
+            Some(typed) => self.draw_field(rect, typed, hint),
+            None => self.draw_field_or_typing(id, rect, text, hint),
+        }
+        typed.filter(|new| new != text)
+    }
+
+    /// Starts typing in a field after a click, and returns what was typed once that is
+    /// over.
+    pub(crate) fn typed_text(
+        &mut self,
+        id: Id,
+        rect: Rect,
+        text: &str,
+        ends: bool,
+    ) -> Option<String> {
         let before = self.next_field(id, text);
         if self.finished.as_ref().is_some_and(|typing| typing.id == id) {
-            let new = self.finished.take().map(|typing| typing.edit.text().to_owned());
-            self.draw_field(rect, text, hint);
-            return new.filter(|new| new != text);
+            return self.finished.take().map(|typing| typing.edit.text().to_owned());
         }
         if self.clicks(rect) && !self.is_typing_in(id) {
             self.type_in(id, text);
@@ -264,16 +280,14 @@ impl Ui {
             let tab = self.take_tab();
             if self.input.escape {
                 self.typing = None;
-            } else if left || tab || self.input.key(Key::Enter) {
+            } else if left || tab || ends {
                 let typing = self.typing.take()?;
                 if tab {
                     self.type_in_neighbor(before);
                 }
-                self.draw_field(rect, typing.edit.text(), hint);
-                return Some(typing.edit.text().to_owned()).filter(|new| new != text);
+                return Some(typing.edit.text().to_owned());
             }
         }
-        self.draw_field_or_typing(id, rect, text, hint);
         None
     }
 
@@ -336,7 +350,7 @@ impl Ui {
         self.typing.as_ref().is_some_and(|typing| typing.id == id)
     }
 
-    fn draw_field(&mut self, rect: Rect, text: &str, hint: &str) {
+    pub(crate) fn draw_field(&mut self, rect: Rect, text: &str, hint: &str) {
         self.round(rect, self.theme.field);
         let (text, color) =
             if text.is_empty() { (hint, self.theme.faint) } else { (text, self.theme.text) };
@@ -518,19 +532,24 @@ impl Ui {
     /// A color that can be typed or picked. Returns the new one. Typed text that
     /// is not six digits comes back as it is, without a `#`, so that it can be
     /// refused with a message, or read in another way.
+    ///
+    /// Without a `color`, such as for things that differ, the field is empty and shows
+    /// `hint`.
     pub fn color_field(
         &mut self,
         id: Id,
         rect: Rect,
-        color: Color,
+        color: Option<Color>,
+        hint: &str,
     ) -> Option<Result<Color, String>> {
-        let text = format!("{:06x}", color.to_hex());
+        let text = color.map_or(String::new(), |color| format!("{:06x}", color.to_hex()));
         let mut field = rect;
         let swatch = field.cut_left(rect.height);
         field.cut_left(4.0);
-        let typed = self.text_field(id, field, &text, "");
+        let typed = self.text_field(id, field, &text, hint);
         let (corner, line) = (self.theme.corner, self.theme.raised_hover);
-        self.push(self.shape(swatch, color).rounded(corner).bordered(1.0, line));
+        let shown = color.unwrap_or(self.theme.field);
+        self.push(self.shape(swatch, shown).rounded(corner).bordered(1.0, line));
         let menu = id.with("picker");
         if self.hovers(swatch) {
             self.cursor = CursorIcon::Pointer;
@@ -539,7 +558,8 @@ impl Ui {
             self.open(menu);
         }
         let picked = self.menu_area(menu, rect, [232.0, 196.0], |ui, area| {
-            ui.color_picker(menu, area.inset(10.0, 10.0), color)
+            let start = color.unwrap_or(Color::hex(0xff_ff_ff));
+            ui.color_picker(menu, area.inset(10.0, 10.0), start)
         });
         let digits = typed.as_deref().map(|text| text.trim().trim_start_matches('#'));
         let typed = digits.map(|digits| {
@@ -1108,7 +1128,7 @@ mod tests {
         let mut bench = Bench::new();
         let draw = |bench: &mut Bench, input| {
             let white = Color::hex(0xffffff);
-            bench.frame(input, |ui| ui.color_field(Id::new("c"), FIELD, white))
+            bench.frame(input, |ui| ui.color_field(Id::new("c"), FIELD, Some(white), ""))
         };
         for (typed, expected) in [("#102030", Ok(Color::hex(0x102030))), ("red", Err("red"))] {
             draw(&mut bench, click(Rect::new(50.0, 0.0, 10.0, 20.0)));

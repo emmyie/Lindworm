@@ -11,6 +11,7 @@ pub struct Input {
     /// The second click of two in a row, at the same place.
     pub double_clicked: bool,
     pub right_clicked: bool,
+    pub right_held: bool,
     /// The left button is down.
     pub held: bool,
     pub middle_clicked: bool,
@@ -60,6 +61,7 @@ impl Input {
             clicked: controls.clicked(MouseButton::Left),
             double_clicked: false,
             right_clicked: controls.clicked(MouseButton::Right),
+            right_held: controls.button(MouseButton::Right),
             held: controls.button(MouseButton::Left),
             middle_clicked: controls.clicked(MouseButton::Middle),
             middle_held: controls.button(MouseButton::Middle),

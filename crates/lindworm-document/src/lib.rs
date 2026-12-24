@@ -9,6 +9,7 @@ mod change;
 mod copying;
 mod document;
 mod file;
+mod piece;
 
 pub use change::Change;
 pub use document::{Document, NextStep};

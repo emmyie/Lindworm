@@ -5,7 +5,7 @@ use lindworm_link::{Moment, ObjectInfo};
 use lindworm_ui::{Icon, Id, Key, ROW, Rect, Style, Tab, Ui};
 use lindworm_world::{Part, SceneObject};
 
-use super::{HEADER, action_menu, focus_on_click};
+use super::{HEADER, action_menu, drawing, focus_on_click};
 use crate::actions::{self, Action};
 use crate::marks::Mark;
 use crate::names::fits;
@@ -36,6 +36,8 @@ pub struct TreeState {
     pub incoming: bool,
     /// Where it would go: into an object, or to the end of the list.
     pub dropped_on: Option<Option<u32>>,
+    /// The object whose row the mouse is on, which the scene shows.
+    pub pointed_at: Option<u32>,
 }
 
 /// One line of the tree. It is an object of the scene or of the running game.
@@ -84,6 +86,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     }
     focus_on_click(workspace, ui, area, Focus::Tree);
     follow_selection(workspace, is_running);
+    workspace.view.tree.pointed_at = None;
 
     let mut top = area.cut_top(37.0).inset(8.0, 0.0);
     top.top += 6.0;
@@ -289,6 +292,9 @@ fn show_row(
     } else if ui.hovers(line) {
         ui.round(back, ui.theme.raised);
     }
+    if ui.hovers(line) && !is_running {
+        workspace.view.tree.pointed_at = row.scene_id;
+    }
     let Some(arrow) = draw_row(workspace, ui, line, row, is_running) else { return };
     use_row(workspace, ui, [line, arrow], rows, place, is_selected, is_running);
 }
@@ -384,6 +390,8 @@ fn use_row(
         // Only now it is clear that the other selected objects were not meant.
         if !ui.input.held && !workspace.view.tree.is_dragging && !ui.input.command {
             workspace.select(Some(id));
+            let bounds = workspace.stage.bounds(id);
+            workspace.view.scene.bring_into_view(&bounds);
         }
     }
     if ui.hovers(line) && ui.input.right_clicked {
@@ -703,17 +711,12 @@ fn running_row(
     }
 }
 
-/// Whether it has a shape that is round.
-pub fn is_round(object: &SceneObject) -> bool {
-    object.part("shape").and_then(|part| part.field("form")) == Some("Round")
-}
-
 /// What the object is most of all, and whether the user wrote code for it.
 pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon, bool) {
     let Some(object) = object else { return (Icon::Box, false) };
     let object = workspace.document.whole(object);
     let has_own_code = object.parts.iter().any(|part| !workspace.is_block(&part.component));
-    let is_round = is_round(&object);
+    let form = drawing::form_of(&object);
     let icon = if object.from.is_some() {
         Icon::Layers
     } else if object.part("camera").is_some() {
@@ -722,10 +725,10 @@ pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon
         Icon::Text
     } else if object.part("sprite").is_some() {
         Icon::Image
-    } else if is_round {
-        Icon::Circle
-    } else if object.part("shape").is_some() {
-        Icon::Stop
+    } else if object.part("tiles").is_some() {
+        Icon::Tiles
+    } else if let Some(form) = form {
+        drawing::icon_of(form)
     } else if object.part("sound").is_some() {
         Icon::Volume
     } else if has_own_code {

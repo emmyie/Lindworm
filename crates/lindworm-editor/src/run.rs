@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lindworm_link::{
-    ComponentInfo, CrashInfo, FieldKind, FromGame, GameProcess, IssueInfo, Moment, Received,
-    Scenery, Soundscape, ToGame, Traces, WishInfo,
+    BrokenCheck, ComponentInfo, CrashInfo, FieldKind, FromGame, GameProcess, IssueInfo, Moment,
+    Received, Scenery, Soundscape, ToGame, Traces, WishInfo,
 };
 use lindworm_player::{LONGEST_CATCH_UP, between};
-use lindworm_world::{Actions, Pad, PadBits, Scene, TICKS_PER_SECOND};
+use lindworm_world::{Actions, Chosen, Pad, PadBits, Scene, TICKS_PER_SECOND};
 
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, Player, SavedRun, lost_message};
 
@@ -22,13 +22,21 @@ const TICK: Duration = Duration::from_nanos(1_000_000_000 / TICKS_PER_SECOND as 
 const SLOWDOWN: u32 = 4;
 /// How long a frame waits for a tick. Most only take a fraction of this.
 const LONGEST_WAIT: Duration = Duration::from_millis(2);
+/// How long a frame reads what the game sent. A game can print faster than that, and
+/// the rest is for the next frame.
+const LONGEST_READ: Duration = Duration::from_millis(4);
 /// A game that says nothing for this long hangs, and is ended. The AI tools wait a
 /// little longer for each tick. See `mcp/game.rs`.
 const PATIENCE: Duration = Duration::from_secs(4);
 /// Instead of [`PATIENCE`] while the graphs are made, which goes through up to
 /// thousands of ticks without a word.
 const TRACE_PATIENCE: Duration = Duration::from_secs(60);
+/// A run that is repeated in less time than this only seems to blink.
+const A_MOMENT: Duration = Duration::from_millis(300);
 const MOST_OUTPUT_LINES: usize = 2000;
+/// In bytes. A longer line is cut, and [`CUT`] says so.
+const LONGEST_OUTPUT_LINE: usize = 10_000;
+const CUT: char = '\u{2026}';
 /// How many of the lines that a lost game printed last are saved with its run, and
 /// how many letters of each.
 const LAST_LINES: usize = 10;
@@ -46,6 +54,8 @@ pub struct Kept {
     pub run: SavedRun,
     /// Where it was saved before it went on.
     pub name: Option<String>,
+    /// What the player had chosen at its end, as in [`Moment::chosen`].
+    pub chosen: Vec<String>,
     number: u32,
 }
 
@@ -72,6 +82,7 @@ pub struct Run {
     inputs: Vec<PadBits>,
     /// What the inputs mean, as the scene says it.
     actions: Actions,
+    chosen: Chosen,
     /// The inputs as they were with other lists of actions. When an action is removed,
     /// what was played with it is lost, unless that is undone.
     older_inputs: Vec<(Actions, Vec<PadBits>)>,
@@ -98,14 +109,20 @@ pub struct Run {
     last_answer: Instant,
     /// The last tick that was done again while a run is repeated.
     repeated: Option<u32>,
+    repeats_since: Instant,
 
     watched: Option<u64>,
     traces: Option<Traces>,
     must_trace: bool,
     /// Traces were asked for and did not come yet.
     open_traces: u32,
+    /// How many of those are about the run as it was before it changed.
+    old_traces: u32,
+    /// The traces are about the run as it is, so a tick can be added to them.
+    can_extend: bool,
 
     pub issues: Vec<IssueInfo>,
+    strays_from: Option<u32>,
     log: Vec<(u32, String)>,
     output: Vec<String>,
     /// The game was started again after it was lost, and repeats the run. What it
@@ -132,6 +149,7 @@ impl Run {
             scene: String::new(),
             inputs: Vec::new(),
             actions: Actions::default(),
+            chosen: Chosen::default(),
             older_inputs: Vec::new(),
             wish: None,
             tick: 0,
@@ -146,11 +164,15 @@ impl Run {
             open_questions: 0,
             last_answer: Instant::now(),
             repeated: None,
+            repeats_since: Instant::now(),
             watched: None,
             traces: None,
             must_trace: false,
             open_traces: 0,
+            old_traces: 0,
+            can_extend: false,
             issues: Vec::new(),
+            strays_from: None,
             log: Vec::new(),
             output: Vec::new(),
             is_after_loss: false,
@@ -172,6 +194,13 @@ impl Run {
         self.is_slow
     }
 
+    /// How far the game has come with doing the run again, and how far it has to go.
+    /// Nothing if that only takes a moment.
+    pub fn repeating(&self) -> Option<(u32, u32)> {
+        let done = self.repeated.filter(|_| self.repeats_since.elapsed() > A_MOMENT)?;
+        Some((done, self.inputs.len() as u32))
+    }
+
     /// Whether there is a program that can be played.
     pub fn is_ready(&self) -> bool {
         self.is_ready
@@ -188,14 +217,35 @@ impl Run {
         &self.components
     }
 
+    /// A frozen run that nobody played.
+    #[cfg(test)]
+    pub fn pretend(&mut self, moment: Moment, log: &[(u32, &str)]) {
+        self.is_ready = true;
+        self.phase = Phase::Frozen;
+        self.moment = Some(moment);
+        self.log = log.iter().map(|(tick, line)| (*tick, (*line).to_owned())).collect();
+    }
+
+    /// The tick that the game was asked for, which it may not have shown yet.
+    #[cfg(test)]
+    pub fn wanted_tick(&self) -> u32 {
+        self.tick
+    }
+
     /// As if a game with these components was built.
     #[cfg(test)]
     pub fn know_components(&mut self, components: Vec<ComponentInfo>) {
         self.components = components;
+        self.is_ready = true;
     }
 
     pub fn moment(&self) -> Option<&Moment> {
         self.moment.as_ref().filter(|_| self.phase != Phase::Stopped)
+    }
+
+    /// The first check of the game that did not hold in this run.
+    pub fn broken_check(&self) -> Option<&BrokenCheck> {
+        self.moment()?.broken.as_ref()
     }
 
     /// The tick on the screen, and the last tick of the run.
@@ -205,6 +255,11 @@ impl Run {
 
     pub fn crash(&self) -> Option<&CrashInfo> {
         self.moment()?.crash.as_ref()
+    }
+
+    /// See [`FromGame::DoesNotRepeat`].
+    pub fn strays_from(&self) -> Option<u32> {
+        self.strays_from
     }
 
     pub fn failure(&self) -> Option<&str> {
@@ -279,7 +334,8 @@ impl Run {
         self.number += 1;
         self.name = None;
         self.seed = seed;
-        self.actions = Scene::parse(&scene).map(|scene| scene.actions).unwrap_or_default();
+        let start = Scene::parse(&scene).unwrap_or_default();
+        (self.actions, self.chosen) = (start.actions, start.chosen);
         self.scene = scene;
         self.inputs = inputs;
         self.older_inputs.clear();
@@ -302,6 +358,11 @@ impl Run {
         if self.process.is_none() {
             self.start_process();
         }
+    }
+
+    /// What the player had chosen before the run.
+    pub fn chosen_before(&self) -> &Chosen {
+        &self.chosen
     }
 
     pub fn stop(&mut self) {
@@ -397,6 +458,7 @@ impl Run {
         self.log.retain(|(logged, _)| *logged <= tick);
         self.tick = tick;
         self.traces = None;
+        self.distrust_traces();
         if self.must_repeat || self.open_questions > 0 {
             // Answers may still come that are about what was cut off. Only repeating
             // what is left gives the right log and picture.
@@ -420,7 +482,8 @@ impl Run {
         let mut run = SavedRun::new(Player::User, self.seed, &self.scene, inputs);
         run.log.clone_from(&self.log);
         run.crash = crash;
-        self.kept = Some(Kept { run, name: self.name.clone(), number: self.number });
+        let chosen = moment.chosen.clone();
+        self.kept = Some(Kept { run, name: self.name.clone(), chosen, number: self.number });
     }
 
     /// The run that should be saved now, if there is one.
@@ -500,6 +563,7 @@ impl Run {
         self.open_questions = 0;
         self.repeated = None;
         self.open_traces = 0;
+        self.distrust_traces();
         self.failure = None;
         self.last_answer = Instant::now();
         let Some(program) = &self.program else { return };
@@ -537,9 +601,7 @@ impl Run {
 
     /// Call it every frame. `input` is what the player does now.
     pub fn update(&mut self, elapsed: Duration, input: PadBits) {
-        while let Some(received) = self.process.as_ref().and_then(GameProcess::receive) {
-            self.receive(received);
-        }
+        self.read(|run| run.process.as_ref()?.receive());
         self.look_for_trouble();
         if !self.is_ready || self.phase == Phase::Stopped {
             return;
@@ -562,9 +624,20 @@ impl Run {
             self.keep(None);
             if std::mem::take(&mut self.must_show) {
                 self.ask(ToGame::Show { tick: self.tick });
-            } else if std::mem::take(&mut self.must_trace) {
+            } else if self.must_trace && self.open_traces == 0 {
+                self.must_trace = false;
                 self.ask_for_traces();
             }
+        }
+    }
+
+    /// Takes what came, but not for longer than a frame can wait.
+    fn read(&mut self, next: impl Fn(&Run) -> Option<Received>) {
+        let start = Instant::now();
+        while start.elapsed() < LONGEST_READ
+            && let Some(received) = next(self)
+        {
+            self.receive(received);
         }
     }
 
@@ -596,7 +669,9 @@ impl Run {
     fn repeat(&mut self) {
         self.must_repeat = false;
         self.must_show = false;
+        self.distrust_traces();
         self.repeated = Some(0);
+        self.repeats_since = Instant::now();
         self.send_watch();
         // A game that was just playing goes on from its end.
         let show = if self.phase == Phase::Running { u32::MAX } else { self.tick };
@@ -605,8 +680,21 @@ impl Run {
         self.must_trace = true;
     }
 
+    /// The run is no longer the one that they are about.
+    fn distrust_traces(&mut self) {
+        self.can_extend = false;
+        self.old_traces = self.open_traces;
+    }
+
+    /// The last tick of the graphs, if only what came after it is missing.
+    fn traced_up_to(&self) -> Option<u32> {
+        let traces = self.traces().filter(|_| self.can_extend && self.open_traces == 0)?;
+        Some(traces.last()).filter(|last| *last < self.ticks().1)
+    }
+
     fn ask_for_traces(&mut self) {
         let Some(object) = self.watched else { return };
+        let after = self.traced_up_to();
         // The object may have lost some components, or may be gone at this moment.
         let fields = self.components.iter().flat_map(|component| {
             let numbers = component.fields.iter().filter(|field| has_graph(&field.kind));
@@ -614,7 +702,7 @@ impl Run {
         });
         let fields = fields.collect();
         self.open_traces += 1;
-        self.send(ToGame::Trace { object, fields });
+        self.send(ToGame::Trace { object, fields, after });
     }
 
     fn receive(&mut self, received: Received) {
@@ -638,8 +726,10 @@ impl Run {
                 self.components = components;
                 self.is_ready = true;
             }
+            FromGame::DoesNotRepeat { tick } => self.strays_from = Some(tick),
             FromGame::Started { issues } => {
                 self.issues = issues;
+                self.strays_from = None;
                 if !self.is_after_loss {
                     self.output.clear();
                 }
@@ -647,18 +737,36 @@ impl Run {
             FromGame::Repeating { tick } => self.repeated = Some(tick),
             FromGame::Repeated { log } => self.log = log,
             FromGame::Traces(traces) => {
-                self.open_traces = self.open_traces.saturating_sub(1);
+                self.can_extend = self.has_new_traces();
                 self.traces = Some(traces);
+            }
+            FromGame::MoreTraces(more) => {
+                let is_new = self.has_new_traces() && self.can_extend;
+                let known = self.traces.as_mut().filter(|_| is_new);
+                if !known.is_some_and(|known| known.append(more)) {
+                    // Such as an object that lost a component. All of it is needed.
+                    self.can_extend = false;
+                    self.must_trace = true;
+                }
             }
             FromGame::Moment(moment) => self.receive_moment(*moment),
             // Only the AI asks for these. See `mcp`.
             FromGame::Past(_)
             | FromGame::Values(_)
-            | FromGame::History(_)
+            | FromGame::History { .. }
+            | FromGame::Hashes(_)
             | FromGame::Pressed { .. }
             | FromGame::Played { .. }
             | FromGame::BotDone { .. } => {}
         }
+    }
+
+    /// Counts an answer. Returns whether it is about the run as it is now.
+    fn has_new_traces(&mut self) -> bool {
+        self.open_traces = self.open_traces.saturating_sub(1);
+        let is_new = self.old_traces == 0;
+        self.old_traces = self.old_traces.saturating_sub(1);
+        is_new
     }
 
     fn receive_moment(&mut self, moment: Moment) {
@@ -720,10 +828,11 @@ impl Run {
 
     fn print(&mut self, text: &str) {
         for part in text.split_inclusive('\n') {
-            match self.output.last_mut() {
-                Some(line) if !line.ends_with('\n') => line.push_str(part),
-                _ => self.output.push(part.to_owned()),
+            if self.output.last().is_none_or(|line| line.ends_with('\n')) {
+                self.output.push(String::new());
             }
+            let line = self.output.last_mut().expect("there is one now");
+            add_to_line(line, part);
         }
         let too_many = self.output.len().saturating_sub(MOST_OUTPUT_LINES);
         self.output.drain(..too_many);
@@ -791,6 +900,21 @@ impl Run {
     }
 }
 
+fn add_to_line(line: &mut String, part: &str) {
+    let room = LONGEST_OUTPUT_LINE.saturating_sub(line.len());
+    if part.len() <= room {
+        line.push_str(part);
+        return;
+    }
+    if !line.ends_with(CUT) {
+        line.push_str(&part[..part.floor_char_boundary(room)]);
+        line.push(CUT);
+    }
+    if part.ends_with('\n') {
+        line.push('\n');
+    }
+}
+
 /// Colors and links also look like numbers, but a graph of them says nothing.
 fn has_graph(kind: &FieldKind) -> bool {
     use FieldKind::{Angle, Number, Switch, Vector, Whole};
@@ -810,6 +934,32 @@ mod tests {
             run.print(text);
         }
         assert_eq!(run.output(), ["one\n", "two\n", "three"]);
+    }
+
+    #[test]
+    fn a_game_that_never_stops_printing_does_not_hold_up_a_frame() {
+        let mut run = Run::new(Path::new("."));
+        let start = Instant::now();
+        run.read(|_| {
+            assert!(start.elapsed() < Duration::from_secs(10), "the frame does not end");
+            Some(Received::Output("again\n".to_owned()))
+        });
+        assert!(!run.output().is_empty() && run.output().len() <= MOST_OUTPUT_LINES);
+    }
+
+    #[test]
+    fn a_line_without_an_end_is_cut() {
+        let mut run = Run::new(Path::new("."));
+        // Its letters take two bytes, so the limit is inside of one.
+        run.print("x");
+        for _ in 0..3 {
+            run.print(&"\u{f6}".repeat(LONGEST_OUTPUT_LINE / 2));
+        }
+        run.print("the end\nnext");
+        let [line, next] = run.output() else { panic!("two lines") };
+        assert_eq!(line.len(), LONGEST_OUTPUT_LINE - 1 + CUT.len_utf8() + 1);
+        assert!(line.ends_with("\u{f6}\u{2026}\n"));
+        assert_eq!(next, "next");
     }
 
     #[test]
@@ -889,6 +1039,15 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_does_not_repeat_is_known_until_the_next_one() {
+        let mut run = Run::new(Path::new("."));
+        run.receive_message(FromGame::DoesNotRepeat { tick: 120 });
+        assert_eq!(run.strays_from(), Some(120));
+        run.receive_message(FromGame::Started { issues: Vec::new() });
+        assert_eq!(run.strays_from(), None);
+    }
+
+    #[test]
     fn graphs_of_two_objects_both_have_to_arrive() {
         let mut run = Run::new(Path::new("."));
         for object in [1, 2] {
@@ -897,6 +1056,54 @@ mod tests {
         }
         run.receive_message(FromGame::Traces(Traces::default()));
         assert_eq!(run.open_traces, 1, "the game is still busy with the second");
+    }
+
+    #[test]
+    fn a_long_repetition_tells_how_far_it_is() {
+        let mut run = Run::new(Path::new("."));
+        run.phase = Phase::Frozen;
+        run.inputs = vec![PadBits::default(); 9];
+        run.repeat();
+        assert_eq!(run.repeating(), None, "it has just begun");
+        run.repeats_since = Instant::now().checked_sub(2 * A_MOMENT).unwrap();
+        run.receive_message(FromGame::Repeating { tick: 4 });
+        assert_eq!(run.repeating(), Some((4, 9)));
+        run.receive_message(FromGame::Moment(Box::default()));
+        assert_eq!(run.repeating(), None);
+    }
+
+    #[test]
+    fn a_step_only_adds_a_tick_to_the_graphs() {
+        let traces = |first: u32, ticks: usize| {
+            let path = (0..ticks).map(|tick| Some([first as f32 + tick as f32, 0.0])).collect();
+            Traces { object: 7, first, path, fields: Vec::new() }
+        };
+        let mut run = Run::new(Path::new("."));
+        (run.phase, run.watched) = (Phase::Frozen, Some(7));
+        let at_the_end = |end: u32| Some(Moment { tick: end, end, ..Moment::default() });
+        run.moment = at_the_end(2);
+        assert_eq!(run.traced_up_to(), None);
+        run.ask_for_traces();
+        run.receive_message(FromGame::Traces(traces(0, 3)));
+        assert_eq!(run.traced_up_to(), None, "nothing is missing");
+
+        run.moment = at_the_end(3);
+        assert_eq!(run.traced_up_to(), Some(2));
+        run.ask_for_traces();
+        run.receive_message(FromGame::MoreTraces(traces(3, 1)));
+        assert_eq!(run.traces(), Some(&traces(0, 4)));
+
+        // The answer is about the run before it changed, and so is what it has.
+        run.moment = at_the_end(4);
+        run.ask_for_traces();
+        run.repeat();
+        run.must_trace = false;
+        run.receive_message(FromGame::MoreTraces(traces(4, 1)));
+        assert_eq!((run.traces(), run.must_trace), (Some(&traces(0, 4)), true));
+        assert_eq!(run.traced_up_to(), None);
+        run.ask_for_traces();
+        run.receive_message(FromGame::Traces(traces(0, 5)));
+        assert!(run.can_extend && run.open_traces == 0);
     }
 
     #[test]

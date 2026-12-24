@@ -9,8 +9,8 @@ use lindworm_world::{Actions, Chosen, Pad, Project, Scene, Sim, TICKS_PER_SECOND
 use web_time::SystemTime;
 
 use crate::{
-    Fit, KeyReader, NORMAL_RATIO, Pictures, SoundPlayer, TOO_MANY, between, hold_mouse,
-    paint_crosshair,
+    Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, TOO_MANY, between,
+    hold_mouse, paint_crosshair,
 };
 
 /// After a pause longer than this, the game slows down instead of racing to
@@ -18,12 +18,16 @@ use crate::{
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 /// What the keys that the player chose are saved as.
 const CHOSEN_KEYS: &str = "keys";
-/// What the volumes and the settings that the player chose are saved as.
+/// What the volumes and the settings that the player chose are saved as, together with
+/// the progress in the game.
 const CHOSEN: &str = "settings";
+/// Rules can save something in every tick, which is no reason to write to the disk that
+/// often. A page in a browser can be gone at any moment, and does not write to it itself.
+const SAVE_EVERY: Duration = Duration::from_secs(if cfg!(target_family = "wasm") { 0 } else { 1 });
 
 /// Plays a game in a window of its own, or in the whole page of a browser.
-/// `name` is the name of its package. The pictures and sounds are files with their
-/// names.
+/// `name` is the name of its package. The pictures, sounds and fonts are files with
+/// their names.
 ///
 /// # Errors
 ///
@@ -35,6 +39,7 @@ pub fn play<W: Project>(
     scene: Result<Scene, String>,
     pictures: &[(&str, &[u8])],
     sounds: &[(&str, &[u8])],
+    fonts: &[(&str, &[u8])],
 ) -> io::Result<()> {
     #[cfg(target_family = "wasm")]
     lindworm_app::show_panics();
@@ -44,6 +49,7 @@ pub fn play<W: Project>(
     let start = Sim::<W>::new(new_seed(), &scene);
     let pictures = read_pictures(pictures);
     let sounds = read_sounds(sounds);
+    let fonts = read_fonts(fonts);
     let mut keys = KeyReader::new(&scene.actions);
     let chosen = storage::load(name, CHOSEN_KEYS).map(|text| Actions::parse(&text));
     match chosen {
@@ -56,6 +62,7 @@ pub fn play<W: Project>(
         title: title(name),
         saved_keys: keys.chosen(),
         saved,
+        since_saving: SAVE_EVERY,
         settings: lindworm_link::settings(&start.game().blocks()),
         keys,
         before: start.clone(),
@@ -65,6 +72,7 @@ pub fn play<W: Project>(
         crash: None,
         pictures,
         sounds,
+        fonts,
     };
     open_window(player).map_err(io::Error::other)
 }
@@ -102,6 +110,16 @@ fn read_sounds(files: &[(&str, &[u8])]) -> SoundPlayer {
     sounds
 }
 
+fn read_fonts(files: &[(&str, &[u8])]) -> Fonts {
+    let mut fonts = Fonts::default();
+    for (name, file) in files {
+        if let Err(problem) = fonts.add(name, file) {
+            eprintln!("{name}: {problem}");
+        }
+    }
+    fonts
+}
+
 /// A seed that differs every time.
 pub fn new_seed() -> u64 {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
@@ -121,6 +139,7 @@ struct Player<W: Project> {
     keys: KeyReader,
     saved_keys: Actions,
     saved: Chosen,
+    since_saving: Duration,
     /// What the window and the mouse follow.
     settings: SettingsInfo,
     before: Sim<W>,
@@ -131,6 +150,7 @@ struct Player<W: Project> {
     crash: Option<Crash>,
     pictures: Pictures,
     sounds: SoundPlayer,
+    fonts: Fonts,
 }
 
 impl<W: Project> Program for Player<W> {
@@ -185,7 +205,10 @@ impl<W: Project> Program for Player<W> {
             }
         }
 
-        self.save_chosen();
+        self.since_saving += elapsed;
+        if self.since_saving >= SAVE_EVERY {
+            self.save_chosen();
+        }
         self.follow_settings(controls);
 
         let part = (self.clock.as_secs_f32() / tick.as_secs_f32()).min(1.0);
@@ -195,7 +218,9 @@ impl<W: Project> Program for Player<W> {
         let [x, y] = controls.mouse_pixels;
         let from_middle = [x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y];
         self.mouse = fit.mouse(from_middle);
-        let mut canvas = fit.canvas(&scenery, &self.pictures);
+        self.fonts.begin_frame();
+        let media = Media { pictures: &self.pictures, fonts: &self.fonts };
+        let mut canvas = fit.canvas(&scenery, media);
         if self.settings.pointer == PointerInfo::Crosshair && self.crash.is_none() {
             paint_crosshair(&mut canvas, fit.world(from_middle));
         }
@@ -207,6 +232,16 @@ impl<W: Project> Program for Player<W> {
 
     fn pictures(&mut self) -> Option<&mut Atlas> {
         Some(self.pictures.atlas())
+    }
+
+    fn signs(&mut self) -> Option<&mut Atlas> {
+        Some(self.fonts.atlas())
+    }
+}
+
+impl<W: Project> Drop for Player<W> {
+    fn drop(&mut self) {
+        self.save_chosen();
     }
 }
 
@@ -223,15 +258,15 @@ impl<W: Project> Player<W> {
     }
 
     fn save_chosen(&mut self) {
-        let blocks = self.now.game().blocks();
-        let chosen = Chosen { volumes: blocks.sounds.volumes(), settings: blocks.settings.clone() };
+        let chosen = self.now.game().blocks().chosen();
         if chosen == self.saved {
             return;
         }
         if let Err(problem) = storage::save(&self.package, CHOSEN, &chosen.lines().join("\n")) {
-            eprintln!("Cannot save the settings: {problem}");
+            eprintln!("Cannot save the settings and the progress: {problem}");
         }
         self.saved = chosen;
+        self.since_saving = Duration::ZERO;
     }
 
     /// Changes the window when the player chose something else for it. If something else

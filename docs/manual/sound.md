@@ -1,6 +1,6 @@
 # Sound and music
 
-Put WAV or OGG files into the folder `sounds` of your project. **Add pictures or sounds** in the menu of the **+** above the files copies them there. You can also drag them from your file manager into the window.
+Put WAV or OGG files into the folder `sounds` of your project. **Add pictures, sounds or fonts** in the menu of the **+** above the files copies them there. You can also drag them from your file manager into the window.
 
 WAV suits short sounds, because it is quick to read. OGG suits music, because the files are much smaller. The common kinds of WAV work: 8, 16, 24 and 32 bits, with one or two channels.
 
@@ -79,7 +79,7 @@ pub fn quieter(world: &mut World) {
 
 The volumes stay when the level changes, and after `world.restart()`, like all [settings](code.md#let-the-player-choose-settings). An exported game also remembers them until the next time. So only set them when the player asks for it: a rule that sets them at every start would undo what the player chose. To make a single sound quieter for good, change its own **Volume**.
 
-While you play in the editor, every run starts with full volumes.
+While you play in the editor, every run starts with full volumes, unless you [keep the progress between runs](code.md#save-progress).
 
 ## In the editor
 

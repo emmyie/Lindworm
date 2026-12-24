@@ -1,14 +1,21 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_ui::{Icon, Id, Key, Rect, Style, Tab, TabClick, Ui};
-use lindworm_world::SceneObject;
+use lindworm_ui::{Entry, Icon, Id, Key, Rect, Style, Tab, TabClick, Ui};
+use lindworm_world::{FieldValue, Form, Fx, Objects, Points, Vec2};
 
-use super::tree::{is_round, object_icon};
-use super::{HEADER, action_button, action_menu, focus_on_click, inspector, paint};
+use super::cameras;
+use super::hand::Hand;
+use super::pick::{self, REACH};
+use super::tree::object_icon;
+use super::under::{self, Choice};
+use super::{
+    HEADER, action_button, drawing, entry_for, focus_on_click, inspector, paint, painting,
+};
 use crate::actions::{self, Action, ActionInfo, part};
-use crate::stage::{Bounds, Sized, decimal, snap, vector};
+use crate::fonts::new_text;
+use crate::stage::{Bounds, Figure, Sized, decimal, snap, vector};
 use crate::workspace::{Focus, Screen, Tool, Workspace};
 
 /// Points per unit that the zoom calls 100 %. An empty scene is shown so; others
@@ -17,12 +24,10 @@ const NORMAL_ZOOM: f32 = 40.0;
 const ZOOMS: [f32; 2] = [2.0, 2000.0];
 /// The distance of the handles from the object, and their size, in points.
 const HANDLE_GAP: f32 = 5.0;
+/// The same around a free form, whose corners have handles of their own.
+const FREE_GAP: f32 = 15.0;
 const HANDLE: f32 = 4.0;
 const TURN_HANDLE: f32 = 24.0;
-/// How far away a click still counts, in points.
-const REACH: f32 = 7.0;
-/// Whatever is larger on the screen is a background, and leaves the mouse to marks.
-const BACKGROUND: f32 = 160.0;
 
 pub struct SceneView {
     /// The camera and the zoom of the scenes that are not shown right now.
@@ -32,14 +37,20 @@ pub struct SceneView {
     /// Points per unit.
     zoom: f32,
     gesture: Option<Gesture>,
-    /// Where the middle button went down in the window, and the camera then.
+    /// The selection as the gesture found it.
+    before: Vec<u32>,
+    /// Where the view was taken hold of in the window, and the camera then.
     pan: Option<([f32; 2], [f32; 2])>,
+    /// Space, which takes hold of the view.
+    pub hand: Hand,
     /// Where the mouse is in the world, if it is over the scene.
     pub mouse: Option<[f32; 2]>,
     /// The part of the window that shows the scene.
     pub area: Rect,
     /// Where the menu was opened, in the window and in the world.
     menu: Option<(Rect, [f32; 2])>,
+    /// The objects that were under the mouse then, which the menu names.
+    under_menu: Vec<u32>,
 }
 
 /// What the pressed mouse button does.
@@ -51,8 +62,11 @@ enum Gesture {
         has_moved: bool,
         /// Leaves the objects where they are, and moves copies of them.
         copies: bool,
-        /// Deselected at the end if nothing was moved.
-        clicked_again: Option<u32>,
+        /// What a click was meant for, if the press was on the selection. It is
+        /// selected at the end if nothing was moved.
+        clicked: Option<u32>,
+        /// Whether that click adds to the selection, or takes away from it.
+        adds: bool,
     },
     Resize {
         object: u32,
@@ -60,6 +74,19 @@ enum Gesture {
         side: [f32; 2],
         /// From the mouse to the exact corner.
         offset: [f32; 2],
+        /// How a free form looked before.
+        figure: Option<Figure>,
+    },
+    /// Moves a corner of a free form.
+    Corner {
+        object: u32,
+        component: &'static str,
+        corners: Vec<[f32; 2]>,
+        place: usize,
+        /// Where the corner was, and the mouse.
+        start: [f32; 2],
+        from: [f32; 2],
+        has_moved: bool,
     },
     Turn {
         object: u32,
@@ -77,6 +104,8 @@ enum Gesture {
     Collect {
         from: [f32; 2],
         before: Vec<u32>,
+        /// What the box was started on. A click selects it.
+        clicked: Option<u32>,
     },
 }
 
@@ -87,10 +116,13 @@ impl Default for SceneView {
             camera: [0.0; 2],
             zoom: NORMAL_ZOOM,
             gesture: None,
+            before: Vec::new(),
             pan: None,
+            hand: Hand::default(),
             mouse: None,
             area: Rect::default(),
             menu: None,
+            under_menu: Vec::new(),
         }
     }
 }
@@ -109,12 +141,49 @@ impl SceneView {
         if snapped { self.camera.map(|value| snap(value, self.grid_step())) } else { self.camera }
     }
 
+    /// Whether any of a box is in the view.
+    pub fn sees(&self, bounds: &Bounds) -> bool {
+        let half = [self.area.width, self.area.height].map(|side| side / 2.0 / self.zoom);
+        let corners = bounds.corners();
+        (0..2).all(|axis| {
+            let from_middle = corners.map(|corner| corner[axis] - self.camera[axis]);
+            from_middle.iter().any(|at| *at > -half[axis])
+                && from_middle.iter().any(|at| *at < half[axis])
+        })
+    }
+
+    /// Moves to the middle of a box of which nothing is in the view.
+    pub fn bring_into_view(&mut self, bounds: &Bounds) {
+        if !self.sees(bounds) {
+            self.camera = bounds.center;
+        }
+    }
+
+    /// Whether something is being dragged or drawn.
+    pub fn is_dragging(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    pub fn draws_box(&self) -> bool {
+        matches!(self.gesture, Some(Gesture::Collect { .. }))
+    }
+
+    /// Whether the mouse is for moving the view.
+    fn holds_view(&self) -> bool {
+        self.hand.is_held() || self.pan.is_some()
+    }
+
+    /// Points per unit.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
     pub fn menu_place(&self) -> Option<[f32; 2]> {
         self.menu.map(|(_, at)| at)
     }
 
     /// The finest grid that is still easy to see.
-    fn grid_step(&self) -> f32 {
+    pub fn grid_step(&self) -> f32 {
         let steps = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
         steps.into_iter().find(|step| step * self.zoom >= 12.0).unwrap_or(100.0)
     }
@@ -141,7 +210,11 @@ impl SceneView {
         self.camera = [0, 1].map(|axis| (least(axis) + most(axis)) / 2.0);
         let size = [0, 1].map(|axis| (most(axis) - least(axis)).max(1.0));
         let fits = (area.width / size[0]).min(area.height / size[1]) * 0.8;
-        self.zoom = fits.clamp(ZOOMS[0], NORMAL_ZOOM * 3.0);
+        // Places alone have no size to fill the view with, such as the one object of
+        // a new scene.
+        let has_size = boxes.iter().any(|bounds| bounds.half != [0.0; 2]);
+        let most = if has_size { NORMAL_ZOOM * 3.0 } else { NORMAL_ZOOM };
+        self.zoom = fits.clamp(ZOOMS[0], most);
     }
 }
 
@@ -154,7 +227,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         let boxes: Vec<Bounds> = wanted.map(|id| workspace.stage.bounds(id)).collect();
         workspace.view.scene.show_all(area, &boxes);
     }
-    let tools = Rect::new(area.left + 10.0, area.top + 10.0, 230.0, 36.0);
+    let tools = Rect::new(area.left + 10.0, area.top + 10.0, 318.5, 36.0);
     let zoom = Rect::new(area.right() - 112.0, area.top + 10.0, 102.0, 36.0);
     let mouse = ui.input.mouse;
     let is_free = !tools.contains(mouse) && !zoom.contains(mouse);
@@ -162,18 +235,30 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         focus_on_click(workspace, ui, area, Focus::Panels);
     }
     move_view(workspace, ui, area);
+    if workspace.tool == Tool::Paint && painting::map(workspace).is_none() {
+        workspace.tool = Tool::Select;
+    }
+    let was_drawing = workspace.tool == Tool::Free;
     workspace.view.scene.area = area;
     let at = workspace.view.scene.to_world(area, mouse);
     let is_over = ui.hovers(area) && is_free;
     workspace.view.scene.mouse = is_over.then_some(at);
-    if is_free || workspace.view.scene.gesture.is_some() {
+    // A drag that has started goes on, also while the view is moved below it.
+    let holds_view = workspace.view.scene.holds_view();
+    if workspace.tool == Tool::Paint {
+        let canvas = if is_free && !holds_view { area } else { Rect::default() };
+        painting::use_mouse(workspace, ui, canvas, at);
+    } else if workspace.tool == Tool::Free {
+        let canvas = if is_free && !holds_view { area } else { Rect::default() };
+        drawing::use_mouse(workspace, ui, canvas, at);
+    } else if workspace.view.scene.gesture.is_some() || is_free && !holds_view {
         use_mouse(workspace, ui, area, at);
     }
     if workspace.screen == Screen::Scene && workspace.focus == Focus::Panels && !ui.is_typing() {
         nudge(workspace, ui);
     }
 
-    let canvas = draw(workspace, ui, area, at, is_over);
+    let canvas = draw(workspace, ui, area, at, is_over && !holds_view);
     ui.embed(area, canvas);
     ui.clipped(area, |ui| show_markers(workspace, ui, area));
     if workspace.document.scene().objects.is_empty() && workspace.view.scene.gesture.is_none() {
@@ -181,8 +266,14 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     }
     show_tools(workspace, ui, tools);
     show_zoom(workspace, ui, zoom);
-    if is_over && ui.input.right_clicked {
-        open_menu(workspace, ui, at);
+    let has_own_use = matches!(workspace.tool, Tool::Paint | Tool::Free) || was_drawing;
+    if is_over && ui.input.right_clicked && !has_own_use {
+        match handle_at(workspace, at) {
+            Some((object, _, Handle::Corner(place))) => {
+                drawing::remove_corner(workspace, object, place);
+            }
+            _ => open_menu(workspace, ui, at),
+        }
     }
     show_menu(workspace, ui);
 }
@@ -215,18 +306,18 @@ fn show_tabs(workspace: &mut Workspace, ui: &mut Ui, mut header: Rect) {
 fn open_menu(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) {
     workspace.focus = Focus::Panels;
     workspace.tool = Tool::Select;
-    match object_at(workspace, at) {
+    match pick::grabbed_at(workspace, at) {
         Some(object) if workspace.selection.contains(&object) => {}
         found => workspace.select(found),
     }
+    workspace.view.scene.under_menu = pick::named_at(workspace, at);
     let at = snapped(workspace, ui, at);
     workspace.view.scene.menu = Some((ui.open_at_mouse(Id::new("scene menu")), at));
 }
 
 fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
-    const FOR_OBJECT: [(Action, bool); 14] = [
+    const FOR_OBJECT: [(Action, bool); 13] = [
         (Action::AddComponent, false),
-        (Action::SelectBelow, false),
         (Action::Rename, true),
         (Action::Duplicate, false),
         (Action::Cut, false),
@@ -240,11 +331,12 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
         (Action::ZoomToSelection, true),
         (Action::Delete, true),
     ];
-    const FOR_NOTHING: [(Action, bool); 8] = [
+    const FOR_NOTHING: [(Action, bool); 9] = [
         (Action::AddBox, false),
         (Action::AddRound, false),
         (Action::AddText, false),
         (Action::AddCamera, false),
+        (Action::AddMap, false),
         (Action::AddEmpty, false),
         (Action::Paste, true),
         (Action::SelectAll, true),
@@ -254,24 +346,19 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
     let Some((anchor, _)) = workspace.view.scene.menu else { return };
     let is_empty = workspace.selection.is_empty();
     let list: &[(Action, bool)] = if is_empty { &FOR_NOTHING } else { &FOR_OBJECT };
-    if let Some(action) = action_menu(workspace, ui, menu, anchor, list) {
-        actions::perform(workspace, ui, action);
+    let under = workspace.view.scene.under_menu.clone();
+    match under::menu(workspace, ui, menu, anchor, &under, list) {
+        Some(Choice::Select(object)) => workspace.select(Some(object)),
+        Some(Choice::Do(action)) => _ = actions::perform(workspace, ui, action),
+        None => {}
     }
     if !ui.is_open(menu) {
         workspace.view.scene.menu = None;
     }
 }
 
-/// What is below the selected object at the place of the menu.
-pub fn object_below(workspace: &Workspace) -> Option<u32> {
-    let found = objects_at(workspace, workspace.view.scene.menu_place()?);
-    let place = found.iter().position(|id| workspace.selection.contains(id))?;
-    // After the lowest one, it starts at the top again.
-    let below = found[(place + 1) % found.len()];
-    (found.len() > 1).then_some(below)
-}
-
-/// Scrolling zooms toward the mouse, and the middle button moves the view.
+/// Scrolling zooms toward the mouse. The middle button moves the view, and so does
+/// the left one while Space is held.
 fn move_view(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let mouse = ui.input.mouse;
     let hovered = ui.hovers(area);
@@ -283,7 +370,13 @@ fn move_view(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
         let after = view.to_world(area, mouse);
         view.camera = [0, 1].map(|axis| view.camera[axis] + before[axis] - after[axis]);
     }
-    if ui.input.middle_clicked && hovered {
+    // Not over the buttons, where the scene does not see the mouse.
+    let is_held = view.hand.is_held() && view.mouse.is_some();
+    if is_held {
+        ui.cursor = CursorIcon::Grab;
+    }
+    if ui.input.middle_clicked && hovered || ui.input.clicked && is_held {
+        view.hand.drag();
         view.pan = Some((mouse, view.camera));
     }
     if let Some((from, camera)) = view.pan {
@@ -292,7 +385,9 @@ fn move_view(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
             camera[1] + (mouse[1] - from[1]) / view.zoom,
         ];
         ui.cursor = CursorIcon::Grabbing;
-        if !ui.input.middle_held {
+        // While something else is dragged, the left button does not move the view.
+        let by_left = ui.input.held && view.gesture.is_none();
+        if !ui.input.middle_held && !by_left {
             view.pan = None;
         }
     }
@@ -329,6 +424,10 @@ fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
             return;
         }
         workspace.view.scene.gesture = start_gesture(workspace, ui, at);
+        workspace.view.scene.before.clone_from(&workspace.selection);
+    }
+    if ui.input.escape && workspace.view.scene.is_dragging() {
+        return put_back(workspace);
     }
     if !ui.drags(Id::new("scene"), area) {
         workspace.view.scene.gesture = None;
@@ -346,19 +445,28 @@ fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
     }
 }
 
+/// Ends a drag without what it changed.
+fn put_back(workspace: &mut Workspace) {
+    workspace.view.scene.gesture = None;
+    drawing::end_moving(workspace, false);
+    workspace.document.give_up(workspace.view.gesture);
+    workspace.selection = std::mem::take(&mut workspace.view.scene.before);
+    workspace.watch_selection();
+}
+
 /// A double click on a copy goes to its scene. Returns whether it did.
 fn open_source(workspace: &mut Workspace, at: [f32; 2]) -> bool {
     if workspace.tool != Tool::Select || handle_at(workspace, at).is_some() {
         return false;
     }
-    let object = object_at(workspace, at).and_then(|id| workspace.document.scene().get(id));
+    let object = pick::object_at(workspace, at).and_then(|id| workspace.document.scene().get(id));
     let Some(from) = object.and_then(|object| object.from.clone()) else { return false };
     workspace.show_scene(&from);
     true
 }
 
 /// The snapped point if snapping is on. Ctrl does the opposite of the setting.
-fn snapped(workspace: &Workspace, ui: &Ui, at: [f32; 2]) -> [f32; 2] {
+pub fn snapped(workspace: &Workspace, ui: &Ui, at: [f32; 2]) -> [f32; 2] {
     if workspace.snap != ui.input.command {
         at.map(|value| snap(value, workspace.view.scene.grid_step()))
     } else {
@@ -380,18 +488,35 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) -> Option
             Handle::Side(side) => {
                 let corner = start.outer([side[0] * start.half[0], side[1] * start.half[1]]);
                 let offset = [corner[0] - at[0], corner[1] - at[1]];
-                Gesture::Resize { object, start, side, offset }
+                let figure = workspace.stage.free_figure(object);
+                Gesture::Resize { object, start, side, offset, figure }
+            }
+            Handle::Corner(place) => {
+                let (component, corners) = drawing::edited(workspace, object)?;
+                let start = *corners.get(place)?;
+                let (from, has_moved) = (at, false);
+                Gesture::Corner { object, component, corners, place, start, from, has_moved }
+            }
+            Handle::Between(before, start) => {
+                let (component, mut corners) = drawing::edited(workspace, object)?;
+                let (place, from, has_moved) = (before + 1, at, false);
+                corners.insert(place, start);
+                Gesture::Corner { object, component, corners, place, start, from, has_moved }
             }
         });
     }
     let adds = ui.input.shift || ui.input.command;
-    let Some(object) = object_at(workspace, at) else {
+    let grabbed = pick::grabbed_at(workspace, at);
+    let Some(object) = grabbed.filter(|id| !pick::starts_box(workspace, *id)) else {
         let before = if adds { workspace.selection.clone() } else { Vec::new() };
         workspace.select(None);
         workspace.selection.clone_from(&before);
-        return Some(Gesture::Collect { from: at, before });
+        return Some(Gesture::Collect { from: at, before, clicked: grabbed });
     };
     let was_selected = workspace.selection.contains(&object);
+    // Something else than what is dragged can be on top at this place.
+    let clicked = pick::object_at(workspace, at).filter(|_| was_selected);
+    let clicked = clicked.filter(|id| adds || !workspace.selection.contains(id));
     if !was_selected {
         if adds {
             workspace.toggle_selected(object);
@@ -404,7 +529,8 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) -> Option
         from: at,
         has_moved: false,
         copies: ui.input.alt,
-        clicked_again: (adds && was_selected).then_some(object),
+        clicked,
+        adds,
     })
 }
 
@@ -422,7 +548,7 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             let mut way = [at[0] - from[0], at[1] - from[1]];
             // A click with an unsteady hand is not a move.
             if !*has_moved {
-                if way[0].hypot(way[1]) * zoom <= 4.0 {
+                if is_click(&at, from, zoom) {
                     return;
                 }
                 *has_moved = true;
@@ -445,13 +571,32 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             });
             (if *copies { "Duplicate" } else { "Move" }, moved.collect())
         }
-        Gesture::Resize { object, start, side, offset } => {
+        Gesture::Corner { object, component, corners, place, start, from, has_moved } => {
+            let way = [at[0] - from[0], at[1] - from[1]];
+            *has_moved |= !is_click(&at, from, zoom);
+            if *has_moved {
+                corners[*place] = snapped(workspace, ui, [start[0] + way[0], start[1] + way[1]]);
+                drawing::move_corners(workspace, *object, component, corners);
+            }
+            return;
+        }
+        Gesture::Resize { object, start, side, offset, figure } => {
             let corner = [at[0] + offset[0], at[1] + offset[1]];
             // On a turned object, the lines of the grid mean nothing.
             let corner = if start.angle == 0.0 { snapped(workspace, ui, corner) } else { corner };
-            let keeps_ratio = ui.input.shift || workspace.stage.sized(*object) == Sized::Camera;
+            let sized = workspace.stage.sized(*object);
+            let is_text = sized == Sized::Text;
+            let is_one_side = side.contains(&0.0);
+            let keeps_ratio = ui.input.shift && !(is_text && is_one_side)
+                || sized == Sized::Camera
+                || is_text && !is_one_side;
             let bounds = start.drag(*side, corner, keeps_ratio, ui.input.alt);
-            ("Resize", workspace.stage.resize_to(&workspace.document, *object, bounds))
+            let (stage, document) = (&workspace.stage, &workspace.document);
+            if is_text && is_one_side {
+                ("Change the width of", stage.widen_text(document, *object, bounds))
+            } else {
+                ("Resize", stage.resize_to(document, *object, bounds, figure.as_ref()))
+            }
         }
         Gesture::Turn { object, start, from } => {
             let around = workspace.stage.position(*object);
@@ -465,23 +610,12 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             let at = snapped(workspace, ui, at);
             ("Move hinge of", vec![workspace.stage.hinge_at(*object, at)])
         }
-        Gesture::Collect { from, before } => {
+        Gesture::Collect { from, before, .. } => {
             let area = between(*from, at);
+            let inside = pick::objects_inside(workspace, area);
             let objects = workspace.document.scene().objects.iter().map(|object| object.id);
-            let is_inside = |id: &u32| {
-                let sized = workspace.stage.sized(*id);
-                sized != Sized::Camera
-                    && is_in_reach(workspace, *id)
-                    && workspace
-                        .stage
-                        .bounds(*id)
-                        .corners()
-                        .iter()
-                        .all(|at| area.contains(*at, 0.0))
-            };
-            let found: Vec<u32> =
-                objects.filter(|id| before.contains(id) || is_inside(id)).collect();
-            workspace.selection = found;
+            workspace.selection =
+                objects.filter(|id| before.contains(id) || inside.contains(id)).collect();
             return;
         }
         Gesture::Draw { .. } => return,
@@ -490,29 +624,49 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
     workspace.document.apply_during(workspace.view.gesture, &name, changes);
 }
 
+/// Whether the mouse moved so little that an unsteady hand explains it.
+pub fn is_click(at: &[f32; 2], from: &[f32; 2], zoom: f32) -> bool {
+    (at[0] - from[0]).hypot(at[1] - from[1]) * zoom <= 4.0
+}
+
 fn finish(workspace: &mut Workspace, ui: &mut Ui, gesture: Gesture, at: [f32; 2]) {
-    if let Gesture::Move { clicked_again: Some(object), has_moved: false, .. } = gesture {
-        workspace.toggle_selected(object);
+    match &gesture {
+        Gesture::Move { clicked: Some(object), adds, has_moved: false, .. } => {
+            if *adds {
+                workspace.toggle_selected(*object);
+            } else {
+                workspace.select(Some(*object));
+            }
+        }
+        // A box that was hardly drawn was a click on what it started on.
+        Gesture::Collect { from, before, clicked: Some(object) }
+            if is_click(&at, from, workspace.view.scene.zoom) =>
+        {
+            workspace.selection.clone_from(before);
+            workspace.toggle_selected(*object);
+        }
+        Gesture::Corner { .. } => drawing::end_moving(workspace, true),
+        _ => {}
     }
     let Gesture::Draw { from } = gesture else {
         workspace.watch_selection();
         return;
     };
     let tool = std::mem::replace(&mut workspace.tool, Tool::Select);
-    if tool == Tool::Text {
-        let id = workspace.add_object("Text", None, from, vec![part("text", &[])]);
+    let Tool::Form(form) = tool else {
+        let id = workspace.add_object("Text", None, from, vec![new_text()]);
         ui.type_in(inspector::field_id(id, "text", "text"), "Text");
         return;
-    }
+    };
     let drawn = drawn_box(workspace, ui, from, at);
     let size = drawn.half.map(|half| half * 2.0);
     // A click without dragging gives a normal size.
     let is_click = size.iter().any(|size| size * workspace.view.scene.zoom < 4.0);
-    let (center, size) = if is_click { (from, [1.0, 1.0]) } else { (drawn.center, size) };
-    let size = vector(size);
-    let (name, form) = if tool == Tool::Box { ("Box", "Box") } else { ("Circle", "Round") };
-    let shape = part("shape", &[("form", form), ("size", &size)]);
-    workspace.add_object(name, None, center, vec![shape]);
+    let (center, size) =
+        if is_click { (from, drawing::normal_size(form)) } else { (drawn.center, size) };
+    let written = form.to_text(&Objects::new());
+    let shape = part("shape", &[("form", &written), ("size", &vector(size))]);
+    workspace.add_object(drawing::name_of(form), None, center, vec![shape]);
 }
 
 /// What dragging with a drawing tool makes. Shift keeps it square.
@@ -543,6 +697,10 @@ enum Handle {
     /// Where a hinge holds the object.
     Hinge,
     Side([f32; 2]),
+    /// A corner of a free form.
+    Corner(usize),
+    /// The place between a corner of a free form and the next one.
+    Between(usize, [f32; 2]),
 }
 
 /// A handle and where it is in the world.
@@ -551,7 +709,7 @@ type PlacedHandle = (Handle, [f32; 2]);
 /// The handles of the selected object, if there is just one.
 fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     let &[object] = workspace.selection.as_slice() else { return None };
-    if !is_in_reach(workspace, object) {
+    if !pick::is_in_reach(workspace, object) {
         return None;
     }
     let sized = workspace.stage.sized(object);
@@ -560,11 +718,19 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     }
     let bounds = workspace.stage.bounds(object);
     let zoom = workspace.view.scene.zoom;
-    let gap = HANDLE_GAP / zoom;
-    let outside = bounds.half.map(|half| half + gap);
+    let free = drawing::edited(workspace, object);
+    let has_free_size = workspace.stage.free_figure(object).is_some();
+    let gap = if has_free_size { FREE_GAP } else { HANDLE_GAP } / zoom;
+    // Handles do not crowd a tiny object, which would leave nothing to move it by.
+    let outside = pick::large_enough(workspace, bounds).half.map(|half| half + gap);
     let mut found = Vec::new();
     if let Some((at, _)) = workspace.stage.hinge(object) {
         found.push((Handle::Hinge, at));
+    }
+    if let Some((_, corners)) = &free {
+        found.extend(corners.iter().enumerate().map(|(place, at)| (Handle::Corner(place), *at)));
+        let between = drawing::between(corners, zoom).into_iter();
+        found.extend(between.map(|(place, at)| (Handle::Between(place, at), at)));
     }
     for side in [
         [-1.0, 1.0],
@@ -578,9 +744,15 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     ] {
         let is_corner = side[0] != 0.0 && side[1] != 0.0;
         // Next to small objects there is no room for more than corners.
-        let has_room = bounds.half.iter().all(|half| half * zoom > 14.0);
-        let has_handle = is_corner || has_room && matches!(sized, Sized::Shape | Sized::Collider);
-        if has_handle && sized != Sized::Contents {
+        let has_room = bounds.half.iter().all(|half| half * zoom > 14.0) && !has_free_size;
+        let has_sides = match sized {
+            Sized::Shape | Sized::Collider => has_room,
+            // Its lines can be longer or shorter, and are as high as their letters.
+            Sized::Text => side[0] != 0.0 && bounds.half[0] * zoom > 14.0,
+            _ => false,
+        };
+        let has_handle = is_corner || has_sides;
+        if has_handle && !matches!(sized, Sized::Contents | Sized::Tiles) {
             let at = bounds.outer([side[0] * outside[0], side[1] * outside[1]]);
             found.push((Handle::Side(side), at));
         }
@@ -600,110 +772,10 @@ fn handle_at(workspace: &Workspace, at: [f32; 2]) -> Option<(u32, Bounds, Handle
     found.map(|(handle, _)| (object, bounds, handle))
 }
 
-/// Whether the mouse can do anything with it in the scene.
-fn is_in_reach(workspace: &Workspace, id: u32) -> bool {
-    !workspace.stage.is_hidden(id) && !workspace.is_locked(id)
-}
-
-/// The object under the mouse. A selected one goes first, so that it can be
-/// moved even below others.
-fn object_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
-    let stage = &workspace.stage;
-    let is_solid = |id: &u32| {
-        !matches!(stage.sized(*id), Sized::Camera | Sized::Nothing) && is_in_reach(workspace, *id)
-    };
-    let selected = workspace.selection.iter().copied().filter(is_solid);
-    if let Some(selected) = selected.into_iter().find(|id| stage.bounds(*id).contains(at, 0.0)) {
-        return Some(selected);
-    }
-    objects_at(workspace, at).first().copied()
-}
-
-/// All objects at a point, the topmost first.
-fn objects_at(workspace: &Workspace, at: [f32; 2]) -> Vec<u32> {
-    objects_among(workspace, &marks(workspace), at)
-}
-
-/// Like [`objects_at`], if the [`marks`] are known already.
-fn objects_among(workspace: &Workspace, marks: &[Mark], at: [f32; 2]) -> Vec<u32> {
-    let stage = &workspace.stage;
-    let reach = REACH * 1.5 / workspace.view.scene.zoom;
-    let is_near = |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
-    let mut drawn = Vec::new();
-    let mut backgrounds = Vec::new();
-    for item in stage.scenery.items.iter().rev() {
-        let bounds = paint::bounds(item);
-        let Some(id) = stage.object(item.object).filter(|_| bounds.contains(at, 0.0)) else {
-            continue;
-        };
-        let smaller_side = bounds.half[0].min(bounds.half[1]) * 2.0;
-        // What is behind a background cannot be seen there.
-        if backgrounds.is_empty() && smaller_side * workspace.view.scene.zoom < BACKGROUND {
-            drawn.push(id);
-        } else {
-            backgrounds.push(id);
-        }
-    }
-    let marked = marks.iter().filter(is_near).map(|(id, _)| *id);
-    let mut found: Vec<u32> = Vec::new();
-    for id in drawn.into_iter().chain(marked).chain(backgrounds) {
-        if !found.contains(&id) && !workspace.is_locked(id) {
-            found.push(id);
-        }
-    }
-    found
-}
-
-/// An object that would be invisible without a mark, and where that mark is.
-type Mark = (u32, [f32; 2]);
-
-/// Finding the marks takes a while in a large scene, so that they are found once
-/// for all the places that are asked about.
-fn marks(workspace: &Workspace) -> Vec<Mark> {
-    let marked = marked_objects(workspace).into_iter();
-    marked.map(|id| (id, mark_place(workspace, id))).collect()
-}
-
-/// Where the mark of an object is. A camera has it at the corner of its frame,
-/// because its center is often where the player is.
-fn mark_place(workspace: &Workspace, id: u32) -> [f32; 2] {
-    let bounds = workspace.stage.bounds(id);
-    if !matches!(workspace.stage.sized(id), Sized::Camera) {
-        return bounds.center;
-    }
-    let [x, y] = bounds.corners()[0];
-    let point = 1.0 / workspace.view.scene.zoom;
-    [x + 10.0 * point, y + 16.0 * point]
-}
-
-/// Objects that would be invisible without a mark.
-fn marked_objects(workspace: &Workspace) -> Vec<u32> {
-    let stage = &workspace.stage;
-    let is_drawn =
-        |id: u32| stage.scenery.items.iter().any(|item| stage.object(item.object) == Some(id));
-    let needs_mark = |id: &u32| {
-        let is_unseen = match stage.sized(*id) {
-            Sized::Nothing | Sized::Camera | Sized::Collider => true,
-            Sized::Contents => !is_drawn(*id),
-            _ => false,
-        };
-        is_unseen && !stage.is_hidden(*id)
-    };
-    objects_with(workspace, "place").filter(needs_mark).collect()
-}
-
-/// The objects that have a component, also if a copy takes it from its scene.
-fn objects_with<'a>(
-    workspace: &'a Workspace,
-    component: &'a str,
-) -> impl Iterator<Item = u32> + 'a {
-    let has = |object: &&SceneObject| workspace.document.whole(object).part(component).is_some();
-    workspace.document.scene().objects.iter().filter(has).map(|object| object.id)
-}
-
 fn cursor_at(workspace: &Workspace, at: [f32; 2]) -> CursorIcon {
     match handle_at(workspace, at) {
-        Some((_, _, Handle::Turn | Handle::Hinge)) => CursorIcon::Grab,
+        Some((_, _, Handle::Turn | Handle::Hinge | Handle::Corner(_))) => CursorIcon::Grab,
+        Some((_, _, Handle::Between(..))) => CursorIcon::Copy,
         Some((_, bounds, Handle::Side(side))) => {
             // The direction on the screen, in eighths of a turn.
             let angle = side[1].atan2(side[0]) + bounds.angle;
@@ -714,8 +786,10 @@ fn cursor_at(workspace: &Workspace, at: [f32; 2]) -> CursorIcon {
                 _ => CursorIcon::NwseResize,
             }
         }
-        None if object_at(workspace, at).is_some() => CursorIcon::Move,
-        None => CursorIcon::Default,
+        None => match pick::grabbed_at(workspace, at) {
+            Some(id) if !pick::starts_box(workspace, id) => CursorIcon::Move,
+            _ => CursorIcon::Default,
+        },
     }
 }
 
@@ -729,19 +803,20 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
     if workspace.view.grid {
         draw_grid(&mut canvas, view);
     }
-    lindworm_player::paint(&mut canvas, &workspace.stage.scenery, &workspace.pictures.loaded);
+    lindworm_player::paint(&mut canvas, &workspace.stage.scenery, workspace.media());
 
     let stage = &workspace.stage;
     if workspace.view.colliders {
-        for (bounds, is_round) in stage.colliders() {
-            paint::outline(&mut canvas, bounds, is_round, 1.5 * point, ui.theme.good);
+        for figure in stage.colliders() {
+            paint::outline_figure(&mut canvas, &figure, 1.5 * point, ui.theme.good);
         }
+        painting::draw_solid(&mut canvas, workspace, 1.5 * point, ui.theme.good);
     }
-    for camera in objects_with(workspace, "camera").filter(|id| !stage.is_hidden(*id)) {
-        let bounds = stage.bounds(camera);
-        paint::outline(&mut canvas, bounds, false, 1.0 * point, ui.theme.muted.opacity(0.7));
+    for camera in pick::objects_with(workspace, "camera").filter(|id| !stage.is_hidden(*id)) {
+        let color = cameras::frame_color(workspace, ui, camera);
+        paint::outline(&mut canvas, stage.bounds(camera), false, 1.0 * point, color);
     }
-    for id in objects_with(workspace, "hinge").filter(|id| !stage.is_hidden(*id)) {
+    for id in pick::objects_with(workspace, "hinge").filter(|id| !stage.is_hidden(*id)) {
         let is_selected = workspace.selection.contains(&id);
         let color = if is_selected { ui.accent } else { ui.theme.muted };
         draw_hinge(&mut canvas, workspace, ui, id, color);
@@ -756,20 +831,38 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
         }
     }
     let is_idle = view.gesture.is_none() && is_over && workspace.tool == Tool::Select;
-    if is_idle
-        && let Some(hovered) = object_at(workspace, at)
-        && !workspace.selection.contains(&hovered)
-        && handle_at(workspace, at).is_none()
-    {
+    let under_mouse = (is_idle && handle_at(workspace, at).is_none())
+        .then(|| pick::object_at(workspace, at))
+        .flatten()
+        // A map is under the mouse nearly everywhere.
+        .filter(|id| stage.sized(*id) != Sized::Tiles);
+    // Or what the mouse points at in the list of objects.
+    let listed = workspace.view.tree.pointed_at.filter(|id| !stage.is_hidden(*id));
+    let hovered = under_mouse.or(listed).filter(|id| !workspace.selection.contains(id));
+    if let Some(hovered) = hovered {
         let color = ui.accent.opacity(0.55);
         outline_object(workspace, &mut canvas, hovered, point, color);
     }
     for id in &workspace.selection {
         outline_object(workspace, &mut canvas, *id, 1.5 * point, ui.accent);
+        // The collider of a sprite would not be seen otherwise.
+        if let Some(figure) = drawing::edited(workspace, *id).and_then(|(part, _)| {
+            (part == "collider" && stage.sized(*id) != Sized::Collider && !stage.is_hidden(*id))
+                .then(|| stage.free(*id, part))?
+        }) {
+            paint::outline_figure(&mut canvas, &figure, 1.5 * point, ui.theme.good);
+        }
     }
+    drawing::draw_refused(&mut canvas, workspace, ui, point);
     // While something is dragged, the handles would only be in the way.
-    if view.gesture.is_none() {
+    if view.gesture.is_none() && !matches!(workspace.tool, Tool::Paint | Tool::Free) {
         draw_handles(&mut canvas, workspace, ui, point);
+    }
+    if workspace.tool == Tool::Paint {
+        painting::draw(&mut canvas, workspace, ui, is_over.then_some(at), point);
+    }
+    if workspace.tool == Tool::Free {
+        drawing::draw(&mut canvas, workspace, ui, is_over.then_some(at), point);
     }
     match &view.gesture {
         Some(Gesture::Collect { from, .. }) => {
@@ -777,17 +870,32 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
             canvas.rect(bounds.center, bounds.half, ui.accent.opacity(0.1));
             paint::outline(&mut canvas, bounds, false, point, ui.accent);
         }
-        Some(Gesture::Draw { from }) if workspace.tool != Tool::Text => {
-            let bounds = drawn_box(workspace, ui, *from, at);
-            let is_round = workspace.tool == Tool::Round;
-            let corner = if is_round { bounds.half[0].min(bounds.half[1]) } else { 0.0 };
-            let fill = Shape::rect(bounds.center, bounds.half, ui.accent.opacity(0.25));
-            canvas.shapes.push(fill.rounded(corner));
-            paint::outline(&mut canvas, bounds, is_round, 1.5 * point, ui.accent);
+        Some(Gesture::Draw { from }) => {
+            if let Tool::Form(form) = workspace.tool {
+                let bounds = drawn_box(workspace, ui, *from, at);
+                draw_new(&mut canvas, ui, bounds, form, point);
+            }
         }
         _ => {}
     }
     canvas
+}
+
+/// A form while it is drawn.
+fn draw_new(canvas: &mut Canvas, ui: &Ui, bounds: Bounds, form: Form, point: f32) {
+    let is_round = matches!(form, Form::Round | Form::Capsule);
+    let one = Vec2::new(Fx::ONE, Fx::ONE);
+    let corners = form.outline(one, &Points::default(), one).corners;
+    let corners = corners.into_iter().map(lindworm_link::point).collect();
+    let figure = Figure { bounds, is_round, corners };
+    let corner = if is_round { bounds.half[0].min(bounds.half[1]) } else { 0.0 };
+    let fill = Shape::rect(bounds.center, bounds.half, ui.accent.opacity(0.25)).rounded(corner);
+    if figure.corners.is_empty() {
+        canvas.shapes.push(fill);
+    } else {
+        canvas.form(fill, &figure.corners);
+    }
+    paint::outline_figure(canvas, &figure, 1.5 * point, ui.accent);
 }
 
 fn draw_grid(canvas: &mut Canvas, view: &SceneView) {
@@ -820,24 +928,26 @@ fn draw_grid(canvas: &mut Canvas, view: &SceneView) {
 
 fn outline_object(workspace: &Workspace, canvas: &mut Canvas, id: u32, width: f32, color: Color) {
     let stage = &workspace.stage;
-    let bounds = stage.bounds(id);
+    let bounds = pick::large_enough(workspace, stage.bounds(id));
     if stage.sized(id) == Sized::Nothing {
         let radius = 13.0 / workspace.view.scene.zoom;
         let around = Bounds { half: [radius; 2], ..bounds };
         return paint::outline(canvas, around, true, width, color);
     }
-    let object = workspace.document.scene().get(id);
-    let is_round = object.is_some_and(|object| is_round(&workspace.document.whole(object)));
-    paint::outline(canvas, bounds, is_round, width, color);
+    let figure =
+        stage.figure(id).unwrap_or(Figure { bounds, is_round: false, corners: Vec::new() });
+    paint::outline_figure(canvas, &Figure { bounds, ..figure }, width, color);
 }
 
 fn draw_handles(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, point: f32) {
     let Some((_, bounds, handles)) = handles(workspace) else { return };
     let (fill, accent) = (ui.theme.window, ui.accent);
-    for (handle, at) in handles {
+    for (handle, at) in handles.into_iter().rev() {
         match handle {
             // `draw_hinge` already draws a ring for every hinge.
             Handle::Hinge => {}
+            Handle::Corner(_) => drawing::draw_corner(canvas, ui, at, point),
+            Handle::Between(..) => drawing::draw_between(canvas, ui, at, point),
             Handle::Turn => {
                 let top = bounds.outer([0.0, bounds.half[1] + HANDLE_GAP * point]);
                 canvas.shapes.push(Shape::line(top, at, point, accent));
@@ -869,12 +979,13 @@ fn draw_hinge(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, id: u32, colo
 
 /// Icons for what cannot be seen in the game.
 fn show_markers(workspace: &Workspace, ui: &mut Ui, area: Rect) {
-    let marks = marks(workspace);
+    let marks = pick::marks(workspace);
+    let squares = pick::Squares::new(workspace, &marks);
+    let selection: HashSet<u32> = workspace.selection.iter().copied().collect();
     for &(id, place) in &marks {
-        let object = workspace.document.scene().get(id);
-        let is_selected = workspace.selection.contains(&id);
-        let top = objects_among(workspace, &marks, place).first().copied();
-        let is_covered = top.is_some_and(|top| top != id);
+        let object = workspace.object(id);
+        let is_selected = selection.contains(&id);
+        let is_covered = squares.top_at(place).is_some_and(|top| top != id);
         if is_covered && !is_selected {
             continue;
         }
@@ -882,6 +993,7 @@ fn show_markers(workspace: &Workspace, ui: &mut Ui, area: Rect) {
         let (icon, _) = object_icon(workspace, object);
         let color = if is_selected { ui.accent } else { ui.theme.muted };
         ui.icon(Rect::new(x - 8.0, y - 8.0, 16.0, 16.0), icon, 16.0, color);
+        cameras::show_label(workspace, ui, id, [x, y]);
     }
 }
 
@@ -907,24 +1019,51 @@ fn show_first_steps(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
 fn show_tools(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     ui.floating_box(area);
     let mut row = area.inset(5.0, 4.0);
-    let groups: [&[Action]; 2] = [
-        &[Action::ToolSelect, Action::ToolBox, Action::ToolRound, Action::ToolText],
-        &[Action::Snap, Action::Grid, Action::Colliders],
-    ];
-    for (place, group) in groups.into_iter().enumerate() {
-        if place > 0 {
-            row.cut_left(5.0);
-            let line = row.cut_left(1.0);
-            ui.fill(line.inset(0.0, 5.0), ui.theme.raised_hover);
-            row.cut_left(5.0);
+    show_buttons(
+        workspace,
+        ui,
+        &mut row,
+        &[Action::ToolSelect, Action::ToolBox, Action::ToolRound],
+    );
+    show_more_forms(workspace, ui, row.cut_left(28.0));
+    row.cut_left(1.5);
+    show_buttons(workspace, ui, &mut row, &[Action::ToolFree, Action::ToolText, Action::ToolPaint]);
+    row.cut_left(5.0);
+    let line = row.cut_left(1.0);
+    ui.fill(line.inset(0.0, 5.0), ui.theme.raised_hover);
+    row.cut_left(5.0);
+    show_buttons(workspace, ui, &mut row, &[Action::Snap, Action::Grid, Action::Colliders]);
+}
+
+fn show_buttons(workspace: &mut Workspace, ui: &mut Ui, row: &mut Rect, buttons: &[Action]) {
+    for action in buttons {
+        let button = row.cut_left(28.0);
+        row.cut_left(1.5);
+        if action_button(workspace, ui, button, *action) {
+            actions::perform(workspace, ui, *action);
         }
-        for action in group {
-            let button = row.cut_left(28.0);
-            row.cut_left(1.5);
-            if action_button(workspace, ui, button, *action) {
-                actions::perform(workspace, ui, *action);
-            }
-        }
+    }
+}
+
+/// A button with a menu of the forms that are used less often. It shows the one that is
+/// drawn right now.
+fn show_more_forms(workspace: &mut Workspace, ui: &mut Ui, button: Rect) {
+    let forms = &drawing::DRAWN[2..];
+    let drawn = forms.iter().find(|(_, form, _)| workspace.tool == Tool::Form(*form));
+    let icon = drawn.map_or(Icon::Shapes, |(_, form, _)| drawing::icon_of(*form));
+    let menu = Id::new("more forms");
+    if ui.icon_button(button, icon, "More shapes", drawn.is_some()) {
+        ui.open(menu);
+    }
+    let entries: Vec<Entry> = forms
+        .iter()
+        .map(|(action, _, name)| {
+            let entry = entry_for(workspace, ActionInfo::of(*action));
+            Entry { text: (*name).to_owned(), ..entry }
+        })
+        .collect();
+    if let Some(chosen) = ui.menu(menu, button, &entries) {
+        actions::perform(workspace, ui, forms[chosen].0);
     }
 }
 
@@ -937,34 +1076,122 @@ fn show_zoom(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let zoom = workspace.view.scene.zoom / NORMAL_ZOOM * 100.0;
     let text = format!("{} %", decimal(zoom, 0));
     ui.text_at(row, &text, Style::Small, ui.theme.muted, 0.5);
-    ui.tip(row, "Scroll to zoom, and drag with the middle mouse button to move the view");
+    ui.tip(
+        row,
+        "Scroll to zoom. Drag with the middle mouse button, or with Space held, to move the view",
+    );
 }
 
 #[cfg(test)]
 mod tests {
+    use lindworm_ui::Theme;
+
     use super::*;
-    use crate::project::{Builder, Folder};
+    use crate::trial::Bench;
 
     #[test]
-    fn marks_leave_the_player_to_the_mouse() {
-        let root = std::env::temp_dir().join(format!("lindworm-marks-{}", std::process::id()));
-        Folder::create(&root, "Marks").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
-        let mut add = |name: &str, component: &str| {
-            let id = workspace.add_object(name, None, [0.0; 2], Vec::new());
-            workspace.add_component(component);
-            id
-        };
-        let camera = add("Camera", "camera");
-        let floor = add("Floor", "shape");
-        let player = add("Player", "shape");
-        let walls = add("Walls", "place");
-        workspace.set_fields("shape", "size", vec![(floor, "32 18".to_owned())], None);
-        workspace.select(None);
-        workspace.update(std::time::Duration::ZERO, lindworm_world::PadBits::default());
+    fn a_box_is_seen_as_long_as_a_part_of_it_is_in_the_view() {
+        // 10 units in each direction at 40 points for a unit.
+        let view = SceneView { area: Rect::new(0.0, 0.0, 400.0, 400.0), ..SceneView::default() };
+        let sees = |center, half| view.sees(&Bounds { center, angle: 0.0, half });
+        assert!(sees([0.0, 0.0], [1.0, 1.0]));
+        assert!(sees([5.5, 0.0], [1.0, 1.0]), "half of it");
+        assert!(sees([0.0, 0.0], [50.0, 50.0]), "larger than the view");
+        assert!(sees([4.0, -4.0], [0.0, 0.0]), "an object with only a place");
+        assert!(!sees([7.0, 0.0], [1.0, 1.0]));
+        assert!(!sees([0.0, -7.0], [1.0, 1.0]));
+    }
 
-        assert_eq!(object_at(&workspace, mark_place(&workspace, camera)), Some(camera));
-        assert_eq!(objects_at(&workspace, [0.0; 2]), [player, walls, floor]);
-        std::fs::remove_dir_all(root).unwrap();
+    #[test]
+    fn the_view_moves_only_to_what_is_outside_of_it() {
+        let mut view =
+            SceneView { area: Rect::new(0.0, 0.0, 400.0, 400.0), ..SceneView::default() };
+        let small = |center| Bounds { center, angle: 0.0, half: [1.0; 2] };
+        view.bring_into_view(&small([5.5, 0.0]));
+        assert_eq!(view.camera, [0.0; 2], "half of it is in the view");
+        view.bring_into_view(&small([30.0, -20.0]));
+        assert_eq!((view.camera, view.zoom), ([30.0, -20.0], NORMAL_ZOOM));
+    }
+
+    #[test]
+    fn a_scene_with_nothing_but_a_place_is_not_zoomed_in() {
+        let mut view = SceneView::default();
+        let area = Rect::new(0.0, 0.0, 900.0, 600.0);
+        let place = |center| Bounds { center, angle: 0.0, half: [0.0; 2] };
+        view.show_all(area, &[place([3.0, 2.0])]);
+        assert_eq!((view.camera, view.zoom), ([3.0, 2.0], NORMAL_ZOOM));
+        view.show_all(area, &[Bounds { half: [0.5; 2], ..place([0.0; 2]) }]);
+        assert_eq!(view.zoom, NORMAL_ZOOM * 3.0);
+    }
+
+    /// What is selected after the button went down at one place and up at another.
+    fn drag(workspace: &mut Workspace, ui: &mut Ui, from: [f32; 2], to: [f32; 2]) -> Vec<u32> {
+        workspace.view.gesture = workspace.new_gesture();
+        let mut gesture = start_gesture(workspace, ui, from).unwrap();
+        follow(workspace, ui, &mut gesture, to);
+        finish(workspace, ui, gesture, to);
+        workspace.update_stage();
+        workspace.selection.clone()
+    }
+
+    #[test]
+    fn a_drag_on_a_floor_draws_a_box_and_a_click_selects_it() {
+        let mut bench = Bench::empty("floor-box", "Floor box");
+        let workspace = &mut bench.workspace;
+        let mut ui = Ui::new(Theme::default());
+        let mut add = |at, size| {
+            workspace.add_object("Box", None, at, vec![part("shape", &[("size", size)])])
+        };
+        let (floor, wall) = (add([0.0; 2], "32 18"), add([5.0, 0.0], "2 2"));
+        workspace.select(None);
+        workspace.update_stage();
+
+        assert_eq!(drag(workspace, &mut ui, [2.0, -3.0], [8.0, 3.0]), [wall]);
+        assert_eq!(workspace.stage.position(floor), [0.0; 2], "the floor stays");
+
+        assert_eq!(drag(workspace, &mut ui, [-5.0, 0.0], [-5.0, 0.05]), [floor], "a click");
+        assert_eq!(drag(workspace, &mut ui, [-5.0, 0.0], [-3.0, 0.0]), [floor]);
+        assert_eq!(workspace.stage.position(floor), [2.0, 0.0], "selected, it is moved");
+
+        workspace.select(Some(wall));
+        ui.input.shift = true;
+        assert_eq!(drag(workspace, &mut ui, [-5.0, 0.0], [-5.0, 0.0]), [wall, floor]);
+    }
+
+    #[test]
+    fn the_view_is_let_go_with_the_button_that_moves_it() {
+        let mut bench = Bench::empty("let-go", "Let go");
+        let workspace = &mut bench.workspace;
+        let mut ui = Ui::new(Theme::default());
+        ui.input.held = true;
+        let mut is_moving_with = |gesture| {
+            workspace.view.scene.gesture = gesture;
+            workspace.view.scene.pan = Some(([0.0; 2], [0.0; 2]));
+            move_view(workspace, &mut ui, Rect::default());
+            workspace.view.scene.pan.is_some()
+        };
+
+        assert!(is_moving_with(None), "the left button, as Space lets it");
+        // The middle button was let go, and the left one goes on with its drag.
+        assert!(!is_moving_with(Some(Gesture::Draw { from: [0.0; 2] })));
+    }
+
+    #[test]
+    fn a_drag_that_is_given_up_changes_nothing() {
+        let mut bench = Bench::empty("put-back", "Put back");
+        let workspace = &mut bench.workspace;
+        let id = workspace.add_object("Box", None, [1.0, 2.0], Vec::new());
+        let before = workspace.document.all().clone();
+        (workspace.view.scene.before, workspace.view.gesture) = (vec![id], 7);
+        workspace.update_stage();
+        for x in [5.0, 9.0] {
+            let step = workspace.stage.move_to(&workspace.document, id, [x, 0.0]);
+            workspace.document.apply_during(7, "Move", [step]);
+        }
+        put_back(workspace);
+        assert_eq!(*workspace.document.all(), before);
+        assert_eq!(workspace.selection, [id]);
+        // Ctrl Y does not bring back what was given up.
+        assert_eq!(workspace.document.next_redo(), None);
     }
 }

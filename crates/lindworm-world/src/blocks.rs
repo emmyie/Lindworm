@@ -1,8 +1,6 @@
-use alloc::string::String;
-
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::{Choice, Color, Component};
+use crate::{Color, Component, Form, Points};
 
 /// Where the object is. If the object is inside another one, this is relative
 /// to that one.
@@ -33,19 +31,12 @@ impl Place {
 
     /// Where a point is, if it is relative to this place.
     pub fn point(&self, inner: Vec2) -> Vec2 {
-        let turned = turned(multiply(inner, self.scale), self.angle);
-        Vec2::new(
-            self.position.x.saturating_add(turned.x),
-            self.position.y.saturating_add(turned.y),
-        )
+        moved(self.position, turned(multiply(inner, self.scale), self.angle))
     }
 
     /// The reverse of [`Place::point`].
     pub fn inner_point(&self, outer: Vec2) -> Vec2 {
-        self.inner_distance(Vec2::new(
-            outer.x.saturating_sub(self.position.x),
-            outer.y.saturating_sub(self.position.y),
-        ))
+        self.inner_distance(distance(self.position, outer))
     }
 
     /// The opposite of what [`Place::point`] does to a distance. A place without
@@ -56,6 +47,16 @@ impl Place {
             |value: Fx, by: Fx| if by == Fx::ZERO { Fx::ZERO } else { value.saturating_div(by) };
         Vec2::new(divide(turned.x, self.scale.x), divide(turned.y, self.scale.y))
     }
+}
+
+/// Stops at the edge of what numbers can say.
+pub(crate) fn moved(position: Vec2, way: Vec2) -> Vec2 {
+    Vec2::new(position.x.saturating_add(way.x), position.y.saturating_add(way.y))
+}
+
+/// The way from one position to another. It is cut if it is too long for numbers.
+pub(crate) fn distance(from: Vec2, to: Vec2) -> Vec2 {
+    Vec2::new(to.x.saturating_sub(from.x), to.y.saturating_sub(from.y))
 }
 
 fn multiply(a: Vec2, b: Vec2) -> Vec2 {
@@ -70,6 +71,99 @@ fn turned(vector: Vec2, angle: Angle) -> Vec2 {
         x.saturating_mul(direction.x).saturating_sub(y.saturating_mul(direction.y)),
         x.saturating_mul(direction.y).saturating_add(y.saturating_mul(direction.x)),
     )
+}
+
+/// Draws a box, a circle or another form in one color.
+#[derive(Component, Debug)]
+pub struct Shape {
+    pub form: Form,
+    /// Width and height. A free form has the size that its points give it.
+    #[default(1, 1)]
+    pub size: Vec2,
+    /// What a free form goes around, seen from the place of the object.
+    pub points: Points,
+    #[default(0xC9CDD6)]
+    pub color: Color,
+    /// How round the corners of a box are.
+    #[range(0..=1)]
+    pub corner: Fx,
+    /// The width of a line around the shape.
+    #[range(0..=1)]
+    pub border: Fx,
+    #[default(0x23262D)]
+    pub border_color: Color,
+    /// Whatever has a higher number is drawn on top.
+    pub order: i32,
+}
+
+/// Lets the object move by itself. Together with a collider, solid things stop
+/// it, and it falls over if it is not supported.
+///
+/// Colliders of objects inside of it belong to the body, unless they have one of
+/// their own.
+///
+/// Something that moves further than its own size in one tick can jump through
+/// a thin wall.
+#[derive(Component, Debug)]
+pub struct Body {
+    /// Units per second.
+    pub velocity: Vec2,
+    /// Degrees per second, counterclockwise.
+    pub spin: Fx,
+    /// How heavy it is. Light things are easy to push by heavy ones, and hardly
+    /// push them back.
+    #[default(1)]
+    #[range(0.1..=20)]
+    pub weight: Fx,
+    /// How fast it speeds up downward, in units per second, every second. 0 is
+    /// for games that are seen from above.
+    #[default(20)]
+    #[range(0..=60)]
+    pub gravity: Fx,
+    /// How quickly it loses speed and spin. At 0 it never does.
+    #[range(0..=20)]
+    pub drag: Fx,
+    /// How much speed it keeps when it hits something.
+    #[range(0..=1)]
+    pub bounce: Fx,
+    /// Whether it stays upright when something hits it, such as a person who must
+    /// not fall over.
+    pub upright: bool,
+}
+
+/// Notices when the object touches others that have a collider.
+#[derive(Component, Debug)]
+pub struct Collider {
+    pub form: Form,
+    /// Width and height. A round collider uses the larger one for both, and a free one
+    /// has the size that its points give it.
+    #[default(1, 1)]
+    pub size: Vec2,
+    /// What a free form goes around, seen from the place of the object. All of its
+    /// inside is solid.
+    pub points: Points,
+    /// Whether bodies are stopped by it. If not, touches are only noticed.
+    #[default(true)]
+    pub solid: bool,
+    /// How well it grips what it touches. At 0, everything slides off.
+    #[default(0.5)]
+    #[range(0..=1)]
+    pub friction: Fx,
+}
+
+/// Holds the object at one point, so that it can only turn around it, such as a
+/// seesaw, a door or a wheel. The object needs a body.
+#[derive(Component, Debug)]
+pub struct Hinge {
+    /// What it hangs on. Without anything, it hangs on the background. The two do
+    /// not stop each other.
+    pub to: Option<EntityId>,
+    /// The point that is held, seen from the middle of the object.
+    pub at: Vec2,
+    /// How strongly it turns back to the angle it had at the start, in swings per
+    /// second. At 0 it turns freely.
+    #[range(0..=5)]
+    pub spring: Fx,
 }
 
 #[cfg(test)]
@@ -122,126 +216,4 @@ mod tests {
                 .inner_distance(most);
         }
     }
-}
-
-/// The outline of a shape or a collider.
-#[derive(Choice, Default, Debug)]
-pub enum Form {
-    #[default]
-    Box,
-    /// A circle, or a pill if the width and the height differ.
-    Round,
-}
-
-/// Draws a box or a circle.
-#[derive(Component, Debug)]
-pub struct Shape {
-    pub form: Form,
-    /// Width and height.
-    #[default(1, 1)]
-    pub size: Vec2,
-    #[default(0xC9CDD6)]
-    pub color: Color,
-    /// How round the corners of a box are.
-    #[range(0..=1)]
-    pub corner: Fx,
-    /// The width of a line around the shape.
-    #[range(0..=1)]
-    pub border: Fx,
-    #[default(0x23262D)]
-    pub border_color: Color,
-    /// Whatever has a higher number is drawn on top.
-    pub order: i32,
-}
-
-/// Writes text.
-#[derive(Component, Debug)]
-pub struct Text {
-    #[default("Text")]
-    pub text: String,
-    /// The height of a line.
-    #[default(1)]
-    #[range(0..=4)]
-    pub size: Fx,
-    pub color: Color,
-    /// Which part of the text is at the place of the object.
-    pub align: Align,
-    /// Whatever has a higher number is drawn on top.
-    #[default(10)]
-    pub order: i32,
-}
-
-/// Which part of a text stays where it is when the text gets longer.
-#[derive(Choice, Default, Debug)]
-pub enum Align {
-    Left,
-    #[default]
-    Center,
-    Right,
-}
-
-/// Lets the object move by itself. Together with a collider, solid things stop
-/// it, and it falls over if it is not supported.
-///
-/// Colliders of objects inside of it belong to the body, unless they have one of
-/// their own.
-///
-/// Something that moves further than its own size in one tick can jump through
-/// a thin wall.
-#[derive(Component, Debug)]
-pub struct Body {
-    /// Units per second.
-    pub velocity: Vec2,
-    /// Degrees per second, counterclockwise.
-    pub spin: Fx,
-    /// How heavy it is. Light things are easy to push by heavy ones, and hardly
-    /// push them back.
-    #[default(1)]
-    #[range(0.1..=20)]
-    pub weight: Fx,
-    /// How fast it speeds up downward, in units per second, every second. 0 is
-    /// for games that are seen from above.
-    #[default(20)]
-    #[range(0..=60)]
-    pub gravity: Fx,
-    /// How quickly it loses speed and spin. At 0 it never does.
-    #[range(0..=20)]
-    pub drag: Fx,
-    /// How much speed it keeps when it hits something.
-    #[range(0..=1)]
-    pub bounce: Fx,
-    /// Whether it stays upright when something hits it, such as a person who must
-    /// not fall over.
-    pub upright: bool,
-}
-
-/// Notices when the object touches others that have a collider.
-#[derive(Component, Debug)]
-pub struct Collider {
-    pub form: Form,
-    /// Width and height. A round collider uses the larger one for both.
-    #[default(1, 1)]
-    pub size: Vec2,
-    /// Whether bodies are stopped by it. If not, touches are only noticed.
-    #[default(true)]
-    pub solid: bool,
-    /// How well it grips what it touches. At 0, everything slides off.
-    #[default(0.5)]
-    #[range(0..=1)]
-    pub friction: Fx,
-}
-
-/// Holds the object at one point, so that it can only turn around it, such as a
-/// seesaw, a door or a wheel. The object needs a body.
-#[derive(Component, Debug)]
-pub struct Hinge {
-    /// What it hangs on. Without anything, it hangs on the background. The two do
-    /// not stop each other.
-    pub to: Option<EntityId>,
-    /// The point that is held, seen from the middle of the object.
-    pub at: Vec2,
-    /// How strongly it turns back to the angle it had at the start, in swings per
-    /// second. At 0 it turns freely.
-    #[range(0..=5)]
-    pub spring: Fx,
 }

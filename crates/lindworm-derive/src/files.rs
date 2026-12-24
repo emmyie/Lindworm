@@ -16,6 +16,13 @@ pub fn sounds() -> Result<TokenStream> {
     })
 }
 
+pub fn fonts() -> Result<TokenStream> {
+    contents("fonts", |name| {
+        let name = name.to_lowercase();
+        name.ends_with(".ttf") || name.ends_with(".otf")
+    })
+}
+
 /// The names of files, and what is in them.
 fn contents(folder: &str, is_wanted: fn(&str) -> bool) -> Result<TokenStream> {
     let files = files(folder, is_wanted)?.into_iter();
@@ -78,7 +85,7 @@ fn files(folder: &str, is_wanted: fn(&str) -> bool) -> Result<Vec<(String, Strin
     let folder = project()?.join(folder);
     let mut found = Vec::new();
     if folder.is_dir() {
-        find(&folder, "", is_wanted, &mut found)
+        find(&folder, "", is_wanted, &mut Vec::new(), &mut found)
             .map_err(|error| problem(format!("{}: {error}", folder.display())))?;
     }
     found.sort();
@@ -86,12 +93,21 @@ fn files(folder: &str, is_wanted: fn(&str) -> bool) -> Result<Vec<(String, Strin
     Ok(files.collect())
 }
 
+/// `before` is what the names in this folder start with, and `around` are the folders
+/// that it is in.
 fn find(
     folder: &Path,
     before: &str,
     is_wanted: fn(&str) -> bool,
+    around: &mut Vec<PathBuf>,
     found: &mut Vec<(String, PathBuf)>,
 ) -> io::Result<()> {
+    let real = folder.canonicalize()?;
+    if around.contains(&real) {
+        // A link that leads back would never end.
+        return Ok(());
+    }
+    around.push(real);
     for entry in fs::read_dir(folder)? {
         let path = entry?.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -101,10 +117,12 @@ fn find(
         }
         let name = format!("{before}{name}");
         if path.is_dir() {
-            find(&path, &format!("{name}/"), is_wanted, found)?;
-        } else if is_wanted(&name) {
+            find(&path, &format!("{name}/"), is_wanted, around, found)?;
+        } else if is_wanted(&name) && path.exists() {
+            // The editor tells about links that lead nowhere.
             found.push((name, path));
         }
     }
+    around.pop();
     Ok(())
 }

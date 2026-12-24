@@ -3,6 +3,7 @@
 
 mod keys;
 mod lost;
+mod progress;
 
 use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
@@ -45,7 +46,22 @@ impl Bench {
     /// Makes an empty project in a folder of its own and builds it.
     fn new(name: &str) -> Bench {
         let root = env::temp_dir().join(format!("lindworm-editor-{name}-{}", process::id()));
+        Bench::open(&Folder::create(&root, name).unwrap())
+    }
+
+    /// The same with a file of code that has a rule called `update`.
+    fn with_rule(name: &str, code: &str) -> Bench {
+        let root = env::temp_dir().join(format!("lindworm-editor-{name}-{}", process::id()));
         let folder = Folder::create(&root, name).unwrap();
+        fs::write(folder.code_path(&format!("{name}.rs")), code).unwrap();
+        let main = fs::read_to_string(folder.code_path("main.rs")).unwrap();
+        let rules = format!("lindworm::physics,\n        {name}::update,");
+        let main = main.replace("lindworm::physics,", &rules);
+        fs::write(folder.code_path("main.rs"), format!("{main}\nmod {name};\n")).unwrap();
+        Bench::open(&folder)
+    }
+
+    fn open(folder: &Folder) -> Bench {
         let workspace = Workspace::open(folder.root()).unwrap();
         let mut bench =
             Bench { workspace, ui: Ui::new(Theme::default()), input: PadBits::default() };
@@ -208,6 +224,31 @@ fn share_the_project_with_an_ai(bench: &mut Bench) {
     let x: f32 = last.split(' ').next().unwrap().parse().unwrap();
     assert!((x - 6.0).abs() < 0.01, "{table}");
 
+    let right = json!([
+        { "object": "box", "component": "place", "field": "position", "when": "x > 3" },
+        { "component": "place", "when": "= 1" },
+        { "component": "walker" }
+    ]);
+    let told = ask("history", json!({ "values": right, "last": 60 })).unwrap();
+    let start = told.split_once("place.position x > 3: once\n  from tick ");
+    let start: u32 = start.unwrap().1.split_once(" to the end").unwrap().0.parse().unwrap();
+    let place = |tick: u32| {
+        let table = json!({ "values": position, "first": tick, "last": tick });
+        let table = ask("history", table).unwrap();
+        let row = table.lines().last().and_then(|row| row.split_once(" | ")).expect("a row");
+        row.1.split(' ').next().unwrap().parse::<f32>().unwrap()
+    };
+    assert!(place(start) > 3.0 && place(start - 1) <= 3.0, "{told}");
+    let whole =
+        json!([{ "object": "box", "component": "place", "field": "position", "when": "> 3" }]);
+    let problem = ask("history", json!({ "values": whole })).unwrap_err();
+    assert!(problem.contains("for a vector, `x > 3`"), "{problem}");
+    assert!(told.contains("number of place = 1: once\n  from tick 0 to the end"), "{told}");
+    assert!(told.contains("tick | number of walker\n0 | 1\n60 | 1\n"), "{told}");
+    let whose = json!([{ "component": "place", "field": "position" }]);
+    let problem = ask("history", json!({ "values": whose })).unwrap_err();
+    assert!(problem.contains("Whose `position`?"), "{problem}");
+
     let add = |name: &str, components: Value| {
         ask(
             "edit_scene",
@@ -260,11 +301,135 @@ pub fn eager(world: &World) -> Option<Pad> {
         played.split_once("stopped after tick ").and_then(|(_, rest)| rest.split('.').next());
     let ticks = ticks.unwrap_or_else(|| panic!("the bot did not stop: {played}"));
     assert!(["10", "11"].contains(&ticks), "{played}");
-    let played = ask("play", json!({ "inputs": orders, "games": 3, "seed": 5 })).unwrap();
-    assert!(played.contains(&format!("seed 7: {ticks} ticks")), "{played}");
+    let values = json!([
+        { "object": "box", "component": "place", "field": "position" },
+        { "object": "box", "component": "place", "field": "angle" },
+        { "object": "Ghost", "component": "place", "field": "angle" }
+    ]);
+    let series = json!({ "inputs": orders, "games": 3, "seed": 5, "values": values });
+    let played = ask("play", series).unwrap();
+    let line =
+        format!("seed 7: {ticks} ticks. The bot `pilots::eager` stopped after tick {ticks}. ");
+    assert!(played.contains(&line), "{played}");
+    assert!(played.contains("\nIn 3 games:\n  box.place.position: "), "{played}");
+    assert!(
+        played.contains(" in 3\n  box.place.angle: smallest 0, middle 0, largest 0\n"),
+        "{played}"
+    );
+    assert!(played.contains("Ghost.place.angle: not there in 3 of 3"), "{played}");
+    let told = "No game had Ghost.place.angle. The last one ended with: ";
+    assert!(played.contains(told) && played.contains(", Signpost, Lamp"), "{played}");
+    let wrong = json!([{ "object": "box", "component": "place", "field": "hight" }]);
+    let problem = ask("play", json!({ "inputs": orders, "values": wrong })).unwrap_err();
+    assert!(problem.contains("no field called `hight`"), "{problem}");
+    // The end of a game is the same in a series and on its own.
+    let single = json!({ "run": "ai-2", "values": values });
+    let single = ask("play", single).unwrap();
+    let end = single.lines().find_map(|line| line.strip_prefix("At the end: ")).expect("values");
+    assert!(end.starts_with("box.place.position: 1"), "{single}");
+    assert!(played.contains(&format!("{ticks}. {end}")), "{played} but {single}");
     let listed = ask("project", json!({})).unwrap();
     assert!(listed.contains("Bots for `play`: pilots::eager"), "{listed}");
-    assert!(listed.contains("ai-2") && !listed.contains("ai-3"), "a series is not saved: {listed}");
+    assert!(listed.contains("ai-3") && !listed.contains("ai-4"), "a series is not saved: {listed}");
+
+    let path = folder.code_path("pilots.rs");
+    let check = "\npub fn stays_near(world: &World) -> Option<String> {
+    let (id, _) = world.walker.iter().next()?;
+    let x = world.place[id].position.x;
+    (x > fx!(0.5)).then(|| format!(\"at {x}\"))\n}\n";
+    fs::write(&path, code.to_owned() + check).unwrap();
+    let main = fs::read_to_string(folder.code_path("main.rs")).unwrap();
+    let list = "pilots::eager,\n    }\n    checks {\n        pilots::stays_near,\n    }";
+    let checked = main.replace("pilots::eager,\n    }", list);
+    fs::write(folder.code_path("main.rs"), checked).unwrap();
+    let played = ask("play", json!({ "inputs": orders, "games": 2 })).unwrap();
+    let lines = played.matches(", broke the check `pilots::stays_near` in tick ").count();
+    assert!(lines == 2 && played.contains(&format!("{ticks} ticks, broke")), "{played}");
+    let listed = ask("project", json!({})).unwrap();
+    assert!(listed.contains("Checked after every tick: pilots::stays_near"), "{listed}");
+    // The random player finds it as well, and what it did can be repeated.
+    let anything = json!([{ "ticks": 1200, "bot": "random" }]);
+    let found = ask("play", json!({ "inputs": anything, "games": 5 })).unwrap();
+    let (line, _) = found.split_once(". Saved as ai-6\n").expect("the first that failed");
+    let (_, broken) = line.rsplit_once("`pilots::stays_near` in ").expect("the check");
+    let again = ask("play", json!({ "run": "ai-6" })).unwrap();
+    assert!(again.contains(broken) && again.contains("The state is the same on all "), "{again}");
+    let seen = ask("look", json!({ "run": "ai-2", "tick": 1 })).unwrap();
+    assert!(seen.contains("The check `pilots::stays_near` does not hold in tick "), "{seen}");
+    fs::write(&path, code).unwrap();
+    fs::write(folder.code_path("main.rs"), main).unwrap();
+    for number in 4..=9 {
+        // The next steps count on from the third.
+        let _ = fs::remove_file(folder.root().join(format!(".lindworm/runs/ai-{number}.json")));
+    }
+
+    try_changes_with_an_ai(bench, &ask);
+
+    // The log stays empty, so only the state tells that this changed something.
+    let path = bench.workspace.folder.code_path("walker.rs");
+    let code = fs::read_to_string(&path).unwrap();
+    fs::write(&path, code.replace("* fx!(2)", "* fx!(3)")).unwrap();
+    let played = ask("play", json!({ "run": "ai-1" })).unwrap();
+    assert!(
+        played.contains("The log is the same. The first tick with another state is "),
+        "{played}"
+    );
+    let (_, first) = played.split_once("another state is ").unwrap();
+    let (first, components) = first.split_once(". ").unwrap();
+    assert_eq!(
+        components.lines().next(),
+        Some(format!("Other values: `place` from tick {first} on.").as_str())
+    );
+
+    // A field that nothing uses changes the state from the start on, but not the rest.
+    let code = fs::read_to_string(&path).unwrap();
+    fs::write(&path, code.replace("pub speed: Fx,", "pub speed: Fx,\n    pub height: Fx,"))
+        .unwrap();
+    let played = ask("play", json!({ "run": "ai-1" })).unwrap();
+    assert!(played.contains("another one from the start on"), "{played}");
+    assert!(played.contains(&format!("Other values: `place` from tick {first} on. ")), "{played}");
+    assert!(played.contains("Not compared: `walker`, which has other fields now."), "{played}");
+}
+
+/// Plays with a scene that the files do not have.
+fn try_changes_with_an_ai(bench: &mut Bench, ask: &dyn Fn(&str, Value) -> Result<String, String>) {
+    let scene = bench.workspace.folder.root().join("scenes/main.scene");
+    let before = fs::read_to_string(&scene).unwrap();
+    let place = |x: i32| {
+        let components = json!({ "place": { "position": [x, 7] } });
+        json!([{ "op": "set", "object": "Signpost", "components": components }])
+    };
+    let values = json!([{ "object": "Signpost", "component": "place", "field": "position" }]);
+    let tried = json!({ "inputs": [{ "ticks": 5 }], "changes": place(4), "values": values });
+    let played = ask("play", tried).unwrap();
+    assert!(played.contains("Saved as ai-4"), "{played}");
+    assert!(played.contains("with 1 change that the files of the project do not have"), "{played}");
+    assert!(played.contains("At the end: Signpost.place.position: 4 7"), "{played}");
+    assert_eq!(fs::read_to_string(&scene).unwrap(), before);
+    let seen = ask("look", json!({ "run": "ai-4", "objects": ["Signpost"] })).unwrap();
+    assert!(seen.contains("position: 4 7"), "{seen}");
+
+    let without = ask("play", json!({ "run": "ai-4", "values": values })).unwrap();
+    assert!(without.contains("Signpost.place.position: 1 2.5"), "{without}");
+    let changes = place(4).to_string();
+    let told = format!("Give them again to keep them: {changes}\n");
+    assert!(without.contains(&told), "{without}");
+    assert!(without.contains("because the scenes were changed"), "{without}");
+    let with = ask("play", json!({ "run": "ai-4", "changes": place(4) })).unwrap();
+    assert!(with.contains("The state is the same on all 5 ticks"), "{with}");
+    assert!(!with.contains("Give them again"), "{with}");
+
+    let wrong = json!([{ "op": "set", "object": "Signpost", "components": { "place": { "angle": "up" } } }]);
+    let problem = ask("play", json!({ "inputs": [{ "ticks": 5 }], "changes": wrong })).unwrap_err();
+    assert!(problem.contains("The game cannot use this:"), "{problem}");
+
+    let path = bench.workspace.folder.code_path("main.rs");
+    let main = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{main}\nfn broken() {{\n")).unwrap();
+    let problem = ask("edit_scene", json!({ "changes": place(4) })).unwrap_err();
+    assert!(problem.starts_with("The code does not build:"), "{problem}");
+    assert!(problem.ends_with("\nNothing was saved."), "{problem}");
+    fs::write(&path, main).unwrap();
 }
 
 /// Cuts a picture into frames, and uses their names in the same step.
@@ -362,7 +527,7 @@ fn draw_the_first_game(bench: &mut Bench) {
 /// The points that the score of the first game shows.
 fn points(moment: &Moment) -> i32 {
     let text = |look: &DrawnLook| match look {
-        DrawnLook::Text(text, _) => text.parse().ok(),
+        DrawnLook::Text(words) => words.text.parse().ok(),
         _ => None,
     };
     moment.scenery.items.iter().find_map(|item| text(&item.look)).expect("the score")
@@ -411,9 +576,10 @@ fn the_first_game_of_the_manual_works() {
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
     fs::write(recipes, examples_in(&format!("{CODE}\n{INPUT}\n{SOUND}"))).unwrap();
-    // Two of the examples have a component of their own.
+    // Three of the examples have a component of their own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
-    let own = "components {\n        portal: recipes::Portal,\n        wand: recipes::Wand,";
+    let own = "components {\n        portal: recipes::Portal,\n        talk: recipes::Talk,\n        \
+               wand: recipes::Wand,";
     let main = main.replacen("components {", own, 1);
     bench.workspace.folder.write(MAIN_FILE, &main).unwrap();
     bench.wait_for("the rules of the manual", |workspace| {
@@ -424,8 +590,6 @@ fn the_first_game_of_the_manual_works() {
         workspace.run.is_ready() && has("rain", "pause") && has("score", "points")
     });
 
-    run_the_tests_of(&bench.workspace.folder);
-
     bench.perform(Action::PlayOrStop);
     bench.wait_for("the first tick", |workspace| workspace.run.ticks().1 >= 1);
     bench.steer_until("a caught star", catch, |moment| points(moment) >= 1);
@@ -433,6 +597,18 @@ fn the_first_game_of_the_manual_works() {
     // Far to one side, the basket soon lets a star fall past.
     bench.steer_until("a new round", |_| hold(Button::Left), |moment| points(moment) == 0);
     assert_eq!(bench.workspace.run.crash(), None);
+
+    // One of the tests repeats this run.
+    bench.perform(Action::PlayOrStop);
+    bench.frame(FRAME);
+    bench.workspace.keep_for_test("you-1", "lost-star");
+    run_the_tests_of(&bench.workspace.folder);
+    bench.workspace.open_run("lost-star.run");
+    bench.wait_for("its end", |workspace| {
+        let (tick, end) = workspace.run.ticks();
+        end > 0 && tick == end
+    });
+    assert_eq!(points(bench.workspace.run.moment().expect("a run")), 0);
     bench.close();
 }
 
@@ -447,7 +623,9 @@ fn run_the_tests_of(folder: &Folder) {
     let [output, errors] =
         [&done.stdout, &done.stderr].map(|text| String::from_utf8_lossy(text).into_owned());
     assert!(done.status.success(), "{output}{errors}");
-    assert!(output.contains("test recipes::tests::stars_fall ... ok"), "{output}");
+    for test in ["tests::stars_fall", "old_mistakes::a_lost_star_starts_a_new_round"] {
+        assert!(output.contains(&format!("test recipes::{test} ... ok")), "{output}");
+    }
 }
 
 /// Whoever adds a field to a built-in component also has to explain it.

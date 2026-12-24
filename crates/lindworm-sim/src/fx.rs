@@ -1,5 +1,6 @@
 use core::fmt;
 use core::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
+use core::str::FromStr;
 
 /// A fixed-point number: 32 bits, 16 of them after the point.
 ///
@@ -254,9 +255,16 @@ impl Fx {
 /// ```
 #[macro_export]
 macro_rules! fx {
+    // Apart, because `stringify` puts a space after a minus that another macro wrote.
+    (-$number:literal) => {
+        $crate::fx!(@ concat!("-", stringify!($number)))
+    };
     ($number:literal) => {
+        $crate::fx!(@ stringify!($number))
+    };
+    (@ $text:expr) => {
         const {
-            match $crate::Fx::parse(stringify!($number)) {
+            match $crate::Fx::parse($text) {
                 Some(value) => value,
                 None => panic!("fx! needs a number from -32768 to 32767, such as 4.5"),
             }
@@ -271,6 +279,15 @@ impl fmt::Display for Fx {
         let raw = u64::from(self.0.unsigned_abs());
         let fraction = ((raw & 0xFFFF) * 100_000) >> 16;
         write!(f, "{sign}{}.{fraction:05}", raw >> 16)
+    }
+}
+
+impl FromStr for Fx {
+    type Err = &'static str;
+
+    /// Like [`Fx::parse`].
+    fn from_str(text: &str) -> Result<Fx, &'static str> {
+        Fx::parse(text).ok_or("expected a decimal number")
     }
 }
 

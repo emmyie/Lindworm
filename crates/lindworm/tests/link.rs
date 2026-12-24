@@ -4,12 +4,14 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use lindworm::prelude::*;
-use lindworm_link::{FieldKind, FromGame, GameProcess, Moment, Received, ToGame, ValueName};
+use lindworm_link::{
+    FieldKind, FromGame, GameProcess, Hashes, Moment, Received, ToGame, ValueName, Whose,
+};
 
 /// Walks where the arrow keys point.
 #[derive(Component)]
@@ -40,6 +42,20 @@ fn walk(world: &mut World) {
     while world.keys.held(Button::Z) {}
     if world.keys.pressed(Button::A) {
         eprintln!("here");
+    }
+    if world.keys.held(Button::Q) {
+        static TIMES: AtomicU32 = AtomicU32::new(0);
+        world.walker.iter_mut().for_each(|(_, walker)| {
+            walker.steps = 100 + TIMES.fetch_add(1, Ordering::Relaxed);
+        });
+    }
+    if world.keys.pressed(Button::E) {
+        if let Some(old) = world.objects.find("Spark") {
+            world.objects.remove(old);
+        }
+        let position = vec2!(1, 0) * Fx::int(world.tick as i32);
+        let new = world.objects.add("Spark");
+        world.place.set(new, Place { position, ..Place::default() });
     }
     if world.keys.pressed(Button::S) {
         panic_only_when_repeated();
@@ -81,6 +97,18 @@ lindworm::project! {
     components { walker: Walker }
     systems { walk, lindworm::physics }
     bots { pilot }
+    checks { is_low, is_near }
+}
+
+fn is_low(world: &World) -> Option<String> {
+    let place = world.walker.iter().map(|(id, _)| &world.place[id]).next()?;
+    assert!(place.position.y < fx!(15), "out of sight");
+    None
+}
+
+fn is_near(world: &World) -> Option<String> {
+    let place = world.walker.iter().map(|(id, _)| &world.place[id]).next()?;
+    (place.position.x > fx!(10)).then(|| format!("{} is too far", place.position.x))
 }
 
 const SCENE: &str = "lindworm-scene 1
@@ -107,7 +135,10 @@ fn main() {
     let mut game = Game::start();
     game.runs_and_repeats();
     game.sends_scenes_and_levels();
+    game.follows_a_name();
+    game.remembers_a_broken_check();
     game.lets_bots_play();
+    game.tells_that_a_run_does_not_repeat();
     game.reports_crashes_with_their_place();
     game.can_be_ended_while_it_hangs();
     Game::start().tells_everything_before_its_end();
@@ -148,8 +179,10 @@ impl Game {
         let program = std::env::current_exe().expect("this program has a path");
         let process = GameProcess::start(&program, Path::new(".")).expect("the game starts");
         let mut game = Game { process, printed: String::new(), repeated: 0 };
-        let FromGame::Ready { components, bots, .. } = game.next() else { panic!("not ready") };
-        assert_eq!(bots, ["pilot"]);
+        let FromGame::Ready { components, bots, checks, .. } = game.next() else {
+            panic!("not ready")
+        };
+        assert_eq!((bots.as_slice(), checks.len()), (["pilot".to_owned()].as_slice(), 2));
         let walker = components.iter().find(|component| component.name == "walker").unwrap();
         assert_eq!(walker.doc, "Walks where the arrow keys point.");
         let [speed, steps] = walker.fields.as_slice() else { panic!("two fields") };
@@ -214,9 +247,20 @@ impl Game {
         let (_, walker) = watched.parts.iter().find(|(name, _)| name == "walker").unwrap();
         assert_eq!((walker[1].now.as_str(), walker[1].before.as_deref()), ("5", Some("4")));
 
+        self.shows_the_same_in_any_order();
+
         let fields = vec![("place".to_owned(), "position".to_owned())];
-        self.process.send(ToGame::Trace { object: hero.id, fields });
+        let trace = |after| ToGame::Trace { object: hero.id, fields: fields.clone(), after };
+        self.process.send(trace(None));
         let FromGame::Traces(traces) = self.next() else { panic!("no traces") };
+        self.process.send(trace(Some(12)));
+        let FromGame::MoreTraces(rest) = self.next() else { panic!("no traces") };
+        assert_eq!((rest.first, rest.path.len()), (13, 18));
+        let mut both = traces.clone();
+        both.path.truncate(13);
+        both.fields.iter_mut().for_each(|trace| trace.values.truncate(13));
+        assert!(both.append(rest) && both == traces);
+        assert!(!both.append(traces.clone()), "these ticks are known");
         assert_eq!((traces.first, traces.path.len()), (0, 31));
         assert_eq!(traces.path[5], Some(fifth.scenery.items[0].center));
         assert_eq!(traces.fields[0].values[0], Some(1.0));
@@ -227,13 +271,30 @@ impl Game {
         let FromGame::Values(all) = self.next() else { panic!("no values") };
         assert_eq!(all.len(), 1);
         let speed = ValueName {
-            object: hero.id,
+            object: Some(Whose::Object(hero.id)),
             component: "walker".to_owned(),
             field: "speed".to_owned(),
         };
-        self.process.send(ToGame::History { values: vec![speed], first: 3, last: 7 });
-        let FromGame::History(rows) = self.next() else { panic!("no history") };
-        assert_eq!(rows, vec![vec![Some("6".to_owned())]; 5]);
+        let count = |component: &str| {
+            let (component, field) = (component.to_owned(), String::new());
+            ValueName { object: None, component, field }
+        };
+        let values = vec![speed, count("walker"), count("text"), count("nonsense")];
+        self.process.send(ToGame::History { values, first: 3, last: 7 });
+        let FromGame::History { rows, named } = self.next() else { panic!("no history") };
+        assert!(named.is_empty());
+        let row = [Some("6"), Some("1"), Some("0"), None].map(|text| text.map(str::to_owned));
+        assert_eq!(rows, vec![row.to_vec(); 5]);
+        self.process.send(ToGame::Hashes);
+        let FromGame::Hashes(Hashes { mut all, tables }) = self.next() else { panic!("no hashes") };
+        assert_eq!(all.len(), 31, "the start and each tick");
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 31, "the hero moves in each tick");
+        let table = |name: &str| tables.iter().find(|table| table.component == name).unwrap();
+        assert_eq!(table("place").first_difference(table("place")), None);
+        assert_eq!(table("text").first_difference(table("sound")), None, "nothing has them");
+        assert_eq!(table("place").first_difference(table("text")), Some(0));
         self.process.send(ToGame::Cut { tick: 10 });
         assert_eq!(self.moment().end, 10);
         // A tick that prints something, to know that all from before has arrived.
@@ -273,6 +334,36 @@ impl Game {
         }
     }
 
+    /// Going back always starts from a snapshot, and going forward from the last tick
+    /// that was shown.
+    fn shows_the_same_in_any_order(&mut self) {
+        let mut show = |tick: u32| {
+            self.process.send(ToGame::Show { tick });
+            format!("{:?}", self.moment())
+        };
+        let mut backward: Vec<String> = (0..=30).rev().map(&mut show).collect();
+        backward.reverse();
+        let forward: Vec<String> = (0..=30).map(&mut show).collect();
+        assert_eq!(forward, backward);
+        for tick in [7, 9, 9, 8, 30, 29, 0, 1] {
+            assert_eq!(show(tick), backward[tick as usize]);
+        }
+    }
+
+    fn tells_that_a_run_does_not_repeat(&mut self) {
+        let strange = Pad::new([Button::Q].into_iter(), [0, 0]).to_bits();
+        let inputs = vec![strange; 130];
+        self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        self.moment();
+        self.process.send(ToGame::Hashes);
+        assert!(matches!(self.next(), FromGame::DoesNotRepeat { tick: 60 }));
+        assert!(matches!(self.next(), FromGame::Hashes(_)));
+        self.process.send(ToGame::Hashes);
+        assert!(matches!(self.next(), FromGame::Hashes(_)), "it is told once");
+    }
+
     fn sends_scenes_and_levels(&mut self) {
         let scene =
             format!("{SCENE}\nlevel cave\n\nscene cave\n\nobject 00000001 Post\n  place\n  flag\n");
@@ -285,6 +376,62 @@ impl Game {
         let [hero, level, post] = moment.objects.as_slice() else { panic!("{moment:?}") };
         assert_eq!((hero.part_of, level.name.as_str()), (None, "cave"));
         assert_eq!((moment.level, post.part_of), (Some(level.id), Some(level.id)));
+    }
+
+    /// In every tick with E, another spark takes the place of the last one.
+    fn follows_a_name(&mut self) {
+        let [nothing, new] = [vec![], vec![Button::E]]
+            .map(|held: Vec<Button>| Pad::new(held.into_iter(), [0, 0]).to_bits());
+        let inputs = vec![nothing, new, nothing, new, nothing];
+        self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        self.moment();
+        let value = |name: &str| ValueName {
+            object: Some(Whose::Name(name.to_owned())),
+            component: "place".to_owned(),
+            field: "position".to_owned(),
+        };
+        let values = vec![value("Spark"), value("Hero"), value("Nobody")];
+        self.process.send(ToGame::History { values, first: 0, last: 5 });
+        let FromGame::History { rows, named } = self.next() else { panic!("no history") };
+        let places: Vec<Option<&str>> = rows.iter().map(|row| row[0].as_deref()).collect();
+        assert_eq!(places, [None, None, Some("2 0"), Some("2 0"), Some("4 0"), Some("4 0")]);
+        assert!(rows.iter().all(|row| row[1].is_some() && row[2].is_none()));
+        let [spark, hero, nobody] = named.as_slice() else { panic!("{named:?}") };
+        let ticks: Vec<u32> = spark.objects.iter().map(|(tick, _)| *tick).collect();
+        assert_eq!((ticks.as_slice(), spark.most), ([2, 4].as_slice(), 1));
+        assert_ne!(spark.objects[0].1, spark.objects[1].1);
+        assert_eq!((hero.objects.len(), hero.most), (1, 1));
+        assert_eq!((nobody.objects.len(), nobody.most), (0, 0));
+    }
+
+    fn remembers_a_broken_check(&mut self) {
+        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let mut play = |scene: String, inputs: Vec<_>| {
+            self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
+            assert!(matches!(self.next(), FromGame::Started { .. }));
+            assert!(matches!(self.next(), FromGame::Repeated { .. }));
+            self.moment()
+        };
+        let moment = play(SCENE.replace("position 1 0", "position 1 20"), vec![right]);
+        let broken = moment.broken.expect("a check that panics");
+        assert_eq!((broken.tick, broken.check.as_str()), (1, "is_low"));
+        let said = "it stopped: out of sight (";
+        assert!(broken.message.starts_with(said) && broken.message.contains("link.rs:"));
+
+        // From 1 to 10 with 6 units per second.
+        let moment = play(SCENE.to_owned(), vec![right; 120]);
+        assert_eq!((moment.tick, moment.end), (0, 120), "the run goes on");
+        let broken = moment.broken.expect("it walks too far");
+        assert!((90..=92).contains(&broken.tick) && broken.check == "is_near", "{broken:?}");
+        assert!(broken.message.starts_with("10.") && broken.message.ends_with(" is too far"));
+        for (cut, is_broken) in [(100, true), (broken.tick, true), (broken.tick - 1, false)] {
+            self.process.send(ToGame::Cut { tick: cut });
+            assert_eq!(self.moment().broken.is_some(), is_broken, "cut at {cut}");
+        }
+        self.process.send(ToGame::Step { input: right });
+        assert_eq!(self.moment().broken, Some(broken));
     }
 
     fn lets_bots_play(&mut self) {
@@ -323,7 +470,9 @@ impl Game {
     }
 
     fn reports_crashes_with_their_place(&mut self) {
-        let inputs = vec![Pad::default().to_bits(); 10];
+        let inputs = vec![Pad::new([Button::Right].into_iter(), [0, 0]).to_bits(); 10];
+        let printed = |game: &Game| game.printed.matches("five steps\n").count();
+        let before = printed(self);
         self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 10 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
@@ -337,6 +486,7 @@ impl Game {
         let (file, line) = crash.place.expect("a place");
         let code = include_str!("link.rs").lines().nth(line as usize - 1).unwrap();
         assert!(file.ends_with("link.rs") && code.contains("from_bits(77)"), "{file}:{line}");
+        assert_eq!(printed(self), before + 1, "going back to the last good tick prints nothing");
         self.process.send(ToGame::Show { tick: 9 });
         assert_eq!(self.moment().tick, 9, "the past can still be seen");
     }

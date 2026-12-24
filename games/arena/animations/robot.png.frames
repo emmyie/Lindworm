@@ -1,0 +1,11 @@
+lindworm-frames 1
+
+columns 8
+
+animation talk
+  frames 0 2
+  speed 10
+
+animation listen
+  frames 3 7
+  speed 4

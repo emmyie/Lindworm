@@ -5,7 +5,7 @@
 
 use lindworm_document::{Change, scene_file};
 use lindworm_link::{Moment, ObjectInfo};
-use lindworm_world::{MAIN, Scene, SceneObject};
+use lindworm_world::{Chosen, MAIN, Scene, SceneObject};
 
 use crate::actions::part;
 use crate::filing::checked_name;
@@ -150,9 +150,12 @@ impl Workspace {
     }
 
     /// Where an object of the running game is written: the name of the scene, and
-    /// the object in it. There is nothing for what the rules added.
+    /// the object in it. There is nothing for what the rules made themselves.
     pub fn written(&self, moment: &Moment, object: &ObjectInfo) -> Option<(&str, &SceneObject)> {
-        let id = object.scene_id?;
+        let Some(id) = object.scene_id else {
+            let is_level = moment.level == Some(object.id);
+            return if is_level { None } else { self.scene_with_top(&object.name) };
+        };
         let found = |name| {
             let (name, scene) = self.document.scenes().find(|(other, _)| *other == name)?;
             Some((name, scene.get(id)?))
@@ -165,7 +168,8 @@ impl Workspace {
         }
         // Inside of a copy. It can be written in the scene of the copy, or in one
         // that this scene is a copy of.
-        let mut from = self.written(moment, around)?.1.from.as_deref();
+        let (scene, copy) = self.written(moment, around)?;
+        let mut from = if around.scene_id.is_none() { Some(scene) } else { copy.from.as_deref() };
         for _ in self.document.scenes() {
             let top = self.document.get(from?)?.top()?;
             if let Some(found) = from.and_then(found).filter(|(_, object)| object.id != top.id) {
@@ -174,6 +178,32 @@ impl Workspace {
             from = top.from.as_deref();
         }
         None
+    }
+
+    /// A copy that rules add has the name of the object at the top of its scene. Nothing if
+    /// several scenes have the same.
+    fn scene_with_top(&self, name: &str) -> Option<(&str, &SceneObject)> {
+        let others = self.document.scenes().filter(|(scene, _)| *scene != MAIN);
+        let tops = others.filter_map(|(scene, objects)| Some((scene, objects.top()?)));
+        let mut found = tops.filter(|(_, top)| top.name == name);
+        let first = found.next();
+        first.filter(|_| found.next().is_none())
+    }
+
+    /// Goes to where the object that is watched in the running game is written.
+    pub fn show_written(&mut self) {
+        let Some((scene, object)) = self.watched_elsewhere() else { return };
+        self.show_scene(&scene);
+        self.select(Some(object));
+    }
+
+    /// The scene and the object that the watched one is written as, if it is not in the
+    /// scene that is open.
+    pub fn watched_elsewhere(&self) -> Option<(String, u32)> {
+        let moment = self.run.moment()?;
+        let object = moment.objects.iter().find(|object| Some(object.id) == self.run.watched())?;
+        let (scene, object) = self.written(moment, object)?;
+        (scene != self.document.name()).then(|| (scene.to_owned(), object.id))
     }
 
     /// The object of the open scene that a running one is.
@@ -231,10 +261,10 @@ impl Workspace {
         files
     }
 
-    /// Everything a run starts from.
-    pub fn scene_to_play(&self) -> String {
+    /// Everything a run starts from. `chosen` is what the player chose before it.
+    pub fn scene_to_play(&self, chosen: Chosen) -> String {
         let level = self.played_level.clone().filter(|level| self.document.get(level).is_some());
-        Scene { level, ..self.document.all().clone() }.write()
+        Scene { level, chosen, ..self.document.all().clone() }.write()
     }
 
     /// Which scene the button that plays a single one is about.
@@ -321,7 +351,7 @@ mod tests {
         workspace.show_scene("levels/cave");
         assert_eq!(workspace.single_scene(), Some("levels/cave"));
         workspace.played_level = Some("levels/cave".to_owned());
-        let played = Scene::parse(&workspace.scene_to_play()).unwrap();
+        let played = Scene::parse(&workspace.scene_to_play(Chosen::default())).unwrap();
         assert_eq!((played.level.as_deref(), played.others.len()), (Some("levels/cave"), 2));
         workspace.close_scene(2);
         assert_eq!(workspace.document.name(), "Night gate");
@@ -410,19 +440,37 @@ object 00000002 Glow
             object(4, Some(2), Some(2), "Way out"),
             object(5, Some(2), Some(4), "Glow"),
             object(6, None, None, "Spark"),
+            // Added by the rules, as a copy of a scene.
+            object(7, None, None, "Portal"),
+            object(8, Some(2), Some(7), "Glow"),
         ];
         let moment = Moment { level: Some(2), objects, ..Moment::default() };
         let scene = |object| workspace.written(&moment, object).map_or("", |(scene, _)| scene);
         let scenes: Vec<&str> = moment.objects.iter().map(scene).collect();
-        assert_eq!(scenes, ["main", "", "cave", "cave", "portal", ""]);
+        assert_eq!(scenes, ["main", "", "cave", "cave", "portal", "", "portal", "portal"]);
         let origins = |workspace: &Workspace| {
             let origin = |object| workspace.origin(&moment, object);
             moment.objects.iter().filter_map(origin).collect::<Vec<_>>()
         };
-        for (open, expected) in [("main", vec![1]), ("cave", vec![1, 2]), ("portal", vec![2])] {
+        for (open, expected) in [("main", vec![1]), ("cave", vec![1, 2]), ("portal", vec![2, 1, 2])]
+        {
             workspace.show_scene(open);
             assert_eq!(origins(&workspace), expected, "{open}");
         }
+
+        workspace.show_scene("main");
+        workspace.run.pretend(moment.clone(), &[]);
+        workspace.select_running(Some(8));
+        assert_eq!(workspace.watched_elsewhere(), Some(("portal".to_owned(), 2)));
+        workspace.show_written();
+        assert_eq!((workspace.document.name(), &workspace.selection), ("portal", &vec![2]));
+
+        // With two that could be it, there is none.
+        let copy = workspace.document.get("portal").unwrap().clone();
+        let copy = Change::AddScene { name: "gate".to_owned(), scene: copy };
+        workspace.document.apply("Copy", [copy]);
+        assert!(workspace.written(&moment, &moment.objects[6]).is_none());
+        assert!(workspace.written(&moment, &moment.objects[7]).is_none());
         fs::remove_dir_all(root).unwrap();
     }
 

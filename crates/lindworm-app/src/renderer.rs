@@ -16,8 +16,12 @@ struct ShapePainter {
     target_size: wgpu::Buffer,
     letters: wgpu::Texture,
     pictures: wgpu::Texture,
+    /// The corners of all forms of the frame.
+    corners: wgpu::Texture,
+    /// The letters of games.
+    signs: wgpu::Texture,
     bindings: wgpu::BindGroup,
-    /// It was said that the pictures are too large, which is enough once.
+    /// It was said that something is too large, which is enough once.
     has_told_too_large: bool,
 }
 
@@ -70,7 +74,10 @@ impl ShapePainter {
         });
         let letters = atlas_texture(device, 1, LETTERS);
         let pictures = atlas_texture(device, 1, PICTURES);
-        let bindings = bind(device, &pipeline, &target_size, &letters, &pictures);
+        let corners = corner_texture(device, 1);
+        let signs = atlas_texture(device, 1, LETTERS);
+        let textures = [&letters, &pictures, &corners, &signs];
+        let bindings = bind(device, &pipeline, &target_size, textures);
         let buffer = shape_buffer(device, 1024);
         let has_told_too_large = false;
         ShapePainter {
@@ -79,6 +86,8 @@ impl ShapePainter {
             target_size,
             letters,
             pictures,
+            corners,
+            signs,
             bindings,
             has_told_too_large,
         }
@@ -93,7 +102,13 @@ impl ShapePainter {
         target: &wgpu::Texture,
         layers: &[Layer],
     ) {
-        let shapes: Vec<Shape> = layers.iter().flat_map(to_pixels).collect();
+        let (mut shapes, mut corners) = (Vec::new(), Vec::new());
+        for layer in layers {
+            let before = corners.len();
+            shapes.extend(to_pixels(layer).map(|shape| shape.after_corners(before)));
+            corners.extend_from_slice(&layer.canvas.corners);
+        }
+        self.load_corners(device, queue, corners);
         if self.buffer.size() < size_of_val(&shapes[..]) as u64 {
             self.buffer = shape_buffer(device, shapes.len().next_power_of_two());
         }
@@ -139,17 +154,7 @@ impl ShapePainter {
     /// Like [`load_letters`](Self::load_letters), but leaves out what the graphics
     /// card cannot hold.
     pub fn load_pictures(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &mut Atlas) {
-        // An old graphics card may only hold less. The pictures are missing then, but
-        // everything else goes on.
-        let (size, most) = (atlas.size(), device.limits().max_texture_dimension_2d);
-        if size > most {
-            if !self.has_told_too_large {
-                eprintln!(
-                    "The pictures need {size} x {size} pixels, and this graphics card can \
-                     only hold {most} x {most}. Sprites are not shown right."
-                );
-                self.has_told_too_large = true;
-            }
+        if self.is_too_large(device, atlas, "pictures") {
             return;
         }
         if self.pictures.width() != atlas.size() {
@@ -159,9 +164,64 @@ impl ShapePainter {
         upload(queue, &self.pictures, atlas);
     }
 
+    /// The same for the letters of a game.
+    pub fn load_signs(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &mut Atlas) {
+        if self.is_too_large(device, atlas, "letters") {
+            return;
+        }
+        if self.signs.width() != atlas.size() {
+            self.signs = atlas_texture(device, atlas.size(), LETTERS);
+            self.bind_again(device);
+        }
+        upload(queue, &self.signs, atlas);
+    }
+
+    /// An old graphics card may only hold less than an atlas has. `what` it is made of is
+    /// not shown right then, but everything else goes on.
+    fn is_too_large(&mut self, device: &wgpu::Device, atlas: &Atlas, what: &str) -> bool {
+        let (size, most) = (atlas.size(), device.limits().max_texture_dimension_2d);
+        if size > most && !self.has_told_too_large {
+            eprintln!(
+                "The {what} need {size} x {size} pixels, and this graphics card can only hold \
+                 {most} x {most}. They are not shown right."
+            );
+            self.has_told_too_large = true;
+        }
+        size > most
+    }
+
+    fn load_corners(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mut corners: Vec<[f32; 2]>,
+    ) {
+        if corners.is_empty() {
+            return;
+        }
+        let rows = corners.len().div_ceil(CORNERS_IN_ROW as usize) as u32;
+        // What does not fit would be about as many corners as the screen has pixels.
+        let rows = rows.min(device.limits().max_texture_dimension_2d);
+        if self.corners.height() < rows {
+            self.corners = corner_texture(device, rows.next_power_of_two());
+            self.bind_again(device);
+        }
+        corners.resize((rows * CORNERS_IN_ROW) as usize, [0.0; 2]);
+        queue.write_texture(
+            self.corners.as_image_copy(),
+            bytemuck::cast_slice(&corners),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(CORNERS_IN_ROW * size_of::<[f32; 2]>() as u32),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d { width: CORNERS_IN_ROW, height: rows, depth_or_array_layers: 1 },
+        );
+    }
+
     fn bind_again(&mut self, device: &wgpu::Device) {
-        let ShapePainter { pipeline, target_size, letters, pictures, .. } = self;
-        self.bindings = bind(device, pipeline, target_size, letters, pictures);
+        let ShapePainter { pipeline, target_size, letters, pictures, corners, signs, .. } = self;
+        self.bindings = bind(device, pipeline, target_size, [letters, pictures, corners, signs]);
     }
 }
 
@@ -236,10 +296,25 @@ const LETTERS: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// Not as sRGB, because the shader blends colors the way drawing programs do.
 const PICTURES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// How many corners are next to each other in their texture.
+const CORNERS_IN_ROW: u32 = 1024;
+
+fn corner_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
+    texture(device, [CORNERS_IN_ROW, rows], wgpu::TextureFormat::Rg32Float)
+}
+
 fn atlas_texture(device: &wgpu::Device, size: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+    texture(device, [size; 2], format)
+}
+
+fn texture(
+    device: &wgpu::Device,
+    [width, height]: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("atlas"),
-        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        label: Some("shapes"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -250,29 +325,24 @@ fn atlas_texture(device: &wgpu::Device, size: u32, format: wgpu::TextureFormat) 
     })
 }
 
+/// The textures get the numbers from 1 on.
 fn bind(
     device: &wgpu::Device,
     pipeline: &wgpu::RenderPipeline,
     target_size: &wgpu::Buffer,
-    letters: &wgpu::Texture,
-    pictures: &wgpu::Texture,
+    textures: [&wgpu::Texture; 4],
 ) -> wgpu::BindGroup {
-    let letters = letters.create_view(&Default::default());
-    let pictures = pictures.create_view(&Default::default());
+    let views = textures.map(|texture| texture.create_view(&Default::default()));
+    let size = wgpu::BindGroupEntry { binding: 0, resource: target_size.as_entire_binding() };
+    let textures = views.iter().zip(1..).map(|(view, binding)| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    });
+    let entries: Vec<wgpu::BindGroupEntry> = std::iter::once(size).chain(textures).collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("shapes"),
         layout: &pipeline.get_bind_group_layout(0),
-        entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: target_size.as_entire_binding() },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(&letters),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(&pictures),
-            },
-        ],
+        entries: &entries,
     })
 }
 
@@ -420,6 +490,10 @@ impl WindowRenderer {
 
     pub fn load_pictures(&mut self, atlas: &mut Atlas) {
         self.painter.load_pictures(&self.device, &self.queue, atlas);
+    }
+
+    pub fn load_signs(&mut self, atlas: &mut Atlas) {
+        self.painter.load_signs(&self.device, &self.queue, atlas);
     }
 
     /// Returns whether the window shows a new picture now.

@@ -4,17 +4,21 @@ use std::{fs, io};
 use lindworm_document::{Document, Files};
 
 use super::FileEntry;
+use super::export::correct_versions;
 use super::files;
 use super::listing::Listing;
 use crate::names;
 
 const CARGO: &str = include_str!("../../template/Cargo.toml");
+const LINTS: &str = include_str!("../../template/clippy.toml");
 const MAIN: &str = include_str!("../../template/main.rs");
 const EMPTY_SCENE: &str = include_str!("../../template/main.scene");
 const IGNORED: &str = include_str!("../../template/gitignore");
 
 /// The scene that every game starts with.
 pub const SCENE_FILE: &str = "scenes/main.scene";
+/// The folder with runs that tests repeat.
+pub const RUNS: &str = "runs";
 /// The folder with a file for each scene.
 pub const SCENES: &str = "scenes";
 /// The folder with a file for each picture that has frames.
@@ -56,6 +60,7 @@ impl Folder {
             .replace("{version}", env!("CARGO_PKG_VERSION"));
         let files = [
             ("Cargo.toml", cargo.as_str()),
+            ("clippy.toml", LINTS),
             (MAIN_FILE, MAIN),
             (SCENE_FILE, EMPTY_SCENE),
             (".gitignore", IGNORED),
@@ -238,16 +243,20 @@ impl Folder {
     }
 
     /// Uses the versions of other packages that the engine was tested with. They
-    /// are on this computer already, so that a new project builds offline.
+    /// are on this computer already, so that a new project builds offline. The engine
+    /// asks for an exact version of some, so that a project with others does not build.
     fn share_versions(&self) {
         let target = self.root.join("Cargo.lock");
-        if !target.exists() {
-            // A copy that stops halfway must not be taken for the file. Without it,
-            // cargo looks for the newest versions itself.
-            let unfinished = self.root.join("Cargo.lock.new");
-            if fs::copy(engine_root().join("Cargo.lock"), &unfinished).is_ok() {
-                let _ = fs::rename(unfinished, target);
-            }
+        if target.exists() {
+            // If the file cannot be used, cargo says why.
+            let _ = correct_versions(self);
+            return;
+        }
+        // A copy that stops halfway must not be taken for the file. Without it, cargo
+        // looks for the newest versions itself.
+        let unfinished = self.root.join("Cargo.lock.new");
+        if fs::copy(engine_root().join("Cargo.lock"), &unfinished).is_ok() {
+            let _ = fs::rename(unfinished, target);
         }
     }
 }
@@ -347,6 +356,38 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let folder = Folder::create(&root, "Moth").unwrap();
         (root, folder)
+    }
+
+    /// 0.1.5 had an older `wasm-bindgen`, and its projects did not build with 0.1.6.
+    #[test]
+    fn a_project_with_older_libraries_gets_the_tested_ones() {
+        const LOCKED: &str = "\
+version = 4
+
+[[package]]
+name = \"own\"
+version = \"2.0.0\"
+source = \"registry+https://github.com/rust-lang/crates.io-index\"
+";
+        const OLDER: &str = "
+[[package]]
+name = \"wasm-bindgen\"
+version = \"0.2.1\"
+source = \"registry+https://github.com/rust-lang/crates.io-index\"
+";
+        let (root, folder) = project("versions");
+        folder.write("Cargo.lock", LOCKED).unwrap();
+        Folder::open(&root).unwrap();
+        assert_eq!(folder.read("Cargo.lock").unwrap(), LOCKED, "nothing is older");
+
+        folder.write("Cargo.lock", format!("{LOCKED}{OLDER}")).unwrap();
+        Folder::open(&root).unwrap();
+        let locked = folder.read("Cargo.lock").unwrap();
+        assert!(locked.contains("name = \"own\"\nversion = \"2.0.0\"\n"), "{locked}");
+        assert!(locked.contains("name = \"wasm-bindgen\"\n"), "{locked}");
+        let older = "name = \"wasm-bindgen\"\nversion = \"0.2.1\"\n";
+        assert!(!locked.contains(older), "{locked}");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

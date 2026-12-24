@@ -205,6 +205,37 @@ fn a_shake_moves_the_picture_and_not_the_mouse() {
 }
 
 #[test]
+fn what_is_inside_of_the_camera_does_not_shake() {
+    let points = "object 00000006 Panel
+  in 00000001
+  place
+    position 4 3
+
+object 00000007 Points
+  in 00000006
+  place
+    position 0 1
+  text
+    text 12
+
+picture smoke.png";
+    let scene = Scene::parse(&GAME.replace("picture smoke.png", points)).unwrap();
+    assert_eq!(World::load(1, &scene).1, []);
+    let mut sim = Sim::new(1, &scene);
+    press(&mut sim, &[]);
+    let on_screen = |sim: &Sim<World>| {
+        let picture = sim.game().picture();
+        let points = sim.game().objects.find("Points").unwrap();
+        let item = picture.items.iter().find(|item| item.object == points).unwrap();
+        item.center - picture.center
+    };
+    assert_eq!(on_screen(&sim), vec2!(4, 4));
+    press(&mut sim, &[Button::Space]);
+    assert_ne!(sim.game().picture().center, Vec2::ZERO, "it shakes");
+    assert_eq!(on_screen(&sim), vec2!(4, 4));
+}
+
+#[test]
 fn a_pause_stops_everything_but_the_menu() {
     let mut sim = start();
     press(&mut sim, &[]);

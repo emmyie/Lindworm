@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::World;
+use crate::{World, rising};
 
 /// Sends chasers through the gates, more in every wave. The next wave comes when
 /// all of them are gone. Every arena has its own.
@@ -57,7 +57,11 @@ pub fn update(world: &mut World) {
             waves.number += 1;
             waves.waiting = waves.first + waves.more * (waves.number - 1);
             waves.countdown.start(waves.pause);
-            world.log.write(format!("Wave {} begins", waves.number));
+            let number = waves.number;
+            let is_last = number > 1 && number == waves.count;
+            world.log.write(format!("Wave {number} begins"));
+            let words = if is_last { "Last wave".to_owned() } else { format!("Wave {number}") };
+            rising::announce(world, words);
             world.sounds.play("wave.wav");
         }
     }

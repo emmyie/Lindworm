@@ -1,0 +1,120 @@
+//! Maps that are painted with tiles.
+
+mod cells;
+mod form;
+mod kind;
+
+use alloc::vec::Vec;
+
+use lindworm_sim::{EntityId, Fx, Table, Vec2};
+
+pub use cells::{Cell, Cells, Tile};
+pub(crate) use form::HalfPoint;
+pub use form::{Edge, TileForm, edges};
+pub use kind::{Joints, Paint, TileKind, kind_of, paint};
+
+use crate::picture::length;
+use crate::sprite::sheet_of;
+use crate::{Blocks, Color, Component, PictureFile, Place, Project, Sheet};
+
+/// Fills a grid with tiles from a picture, for floors, walls and whole levels. Which
+/// tiles are solid is a part of the picture.
+///
+/// The lower left corner of the cell 0, 0 is at the place of the object.
+#[derive(Component, Debug)]
+pub struct Tiles {
+    /// A PNG file in the folder `pictures`. Each of its frames is a tile.
+    pub picture: PictureFile,
+    /// Width and height of one tile.
+    #[default(1, 1)]
+    pub size: Vec2,
+    /// The picture is multiplied with this color, so white leaves it as it is.
+    #[default(0xFFFFFF)]
+    pub color: Color,
+    /// Whatever has a higher number is drawn on top.
+    pub order: i32,
+    /// How well solid tiles grip what touches them. At 0, everything slides off.
+    #[default(0.5)]
+    #[range(0..=1)]
+    pub friction: Fx,
+    /// Which tile is where.
+    pub cells: Cells,
+}
+
+impl Tiles {
+    /// The solid part of the tile in a cell, with its corners counterclockwise.
+    pub(crate) fn corners(&self, sheet: Option<&Sheet>, cell: Cell) -> Option<Vec<HalfPoint>> {
+        let tile = self.cells.get(cell)?;
+        Some(sheet?.form(tile.number)?.corners_of(tile))
+    }
+
+    /// The place of a map and the size of its tiles, as everything has to see them that asks
+    /// where a cell is. A map is never mirrored, so neither the scale nor the size has a sign.
+    pub fn grid(&self, place: &Place) -> (Place, Vec2) {
+        let unsigned = |value: Vec2| Vec2::new(length(value.x), length(value.y));
+        (Place { scale: unsigned(place.scale), ..place.clone() }, unsigned(self.size))
+    }
+}
+
+/// What painting a map needs.
+pub struct Mapped<'a> {
+    pub tiles: &'a mut Table<Tiles>,
+    pub sheets: &'a [Sheet],
+}
+
+/// The cell of a map that a place in the world is in.
+#[track_caller]
+pub fn cell_at(world: &impl Project, map: EntityId, position: Vec2) -> Cell {
+    let Blocks { objects, place, tiles, .. } = world.blocks();
+    let (place, size) = tiles[map].grid(&objects.place(place, map));
+    let inner = place.inner_point(position);
+    let cell = |inner: Fx, size: Fx| {
+        if size == Fx::ZERO { 0 } else { inner.saturating_div(size).floor() }
+    };
+    Cell::new(cell(inner.x, size.x), cell(inner.y, size.y))
+}
+
+/// Where the middle of a cell is in the world.
+#[track_caller]
+pub fn cell_center(world: &impl Project, map: EntityId, cell: Cell) -> Vec2 {
+    let Blocks { objects, place, tiles, .. } = world.blocks();
+    let (place, size) = tiles[map].grid(&objects.place(place, map));
+    let most = Fx::MAX.floor() - 1;
+    let middle = |cell: i32, size: Fx| {
+        (Fx::int(cell.clamp(-most, most)) + Fx::ratio(1, 2)).saturating_mul(size)
+    };
+    let inner = Vec2::new(middle(cell.x, size.x), middle(cell.y, size.y));
+    place.point(inner)
+}
+
+#[track_caller]
+pub fn tile_kind(world: &impl Project, map: EntityId, cell: Cell) -> Option<&str> {
+    let Blocks { tiles, sheets, .. } = world.blocks();
+    let tiles = &tiles[map];
+    kind_of(sheet_of(sheets, &tiles.picture), tiles.cells.get(cell)?)
+}
+
+#[track_caller]
+pub fn cells_of_kind(world: &impl Project, map: EntityId, kind: &str) -> Vec<Cell> {
+    let Blocks { tiles, sheets, .. } = world.blocks();
+    let tiles = &tiles[map];
+    let sheet = sheet_of(sheets, &tiles.picture);
+    let found = tiles.cells.iter().filter(|(_, tile)| kind_of(sheet, *tile) == Some(kind));
+    let mut found: Vec<Cell> = found.map(|(cell, _)| cell).collect();
+    // By rows and not by chunks, which nobody could make sense of.
+    found.sort_by_key(|cell| (cell.y, cell.x));
+    found
+}
+
+/// # Panics
+///
+/// If the picture has no such kind of tiles.
+#[track_caller]
+pub fn set_tile(world: &mut impl Project, map: EntityId, cell: Cell, new: Paint) {
+    let Mapped { tiles, sheets } = world.mapped();
+    let map = &mut tiles[map];
+    let sheet = sheet_of(sheets, &map.picture);
+    if let Err(kind) = paint(&mut map.cells, sheet, &[(cell, new)]) {
+        panic!("{} has no kind of tiles called `{kind}`", map.picture.0);
+    }
+}

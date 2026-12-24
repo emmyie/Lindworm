@@ -16,9 +16,9 @@ Freeze the game, and look at the **Timeline**:
 
 - **Drag** along the timeline to see any moment. The keys `,` and `.` go one tick back or forward, **Page Up** and **Page Down** ten, and **Home** and **End** to the start and the end. A second has 60 ticks.
 - **Space** shows the run again from there, and stops it. **M** makes it four times slower. Slow motion also works while you play, with the button in the timeline.
-- **White marks** are the lines your rules wrote with `world.log.write`. Move the mouse over one to read it, and use the buttons to jump from one to the next.
+- **White marks** are the lines your rules wrote with `world.log.write`. Move the mouse over one to read it, and use the buttons to jump from one to the next. The tab **Log** lists all of them, also only those with a certain word. Click a line to see its tick.
 - **Select an object** to see how its values changed over time. The game shows the path it took. This works for objects that are already gone, too.
-- The inspector shows all values under **Now**. Those that changed in this tick are marked, together with what they were before.
+- The inspector shows all values under **Now**. Those that changed in this tick are marked, together with what they were before. If the object comes from another scene, its name is next to it. Click it to go to the values that the object starts with. This also works for objects that rules added, as long as they still have the name from their scene.
 - **Play on from here**, or F6, goes on from the moment you see, as a new run.
 
 ## Runs you played before
@@ -29,6 +29,8 @@ A run is repeated with the code of today. If you changed a rule since then, it c
 
 An AI that [works on your game](ai.md) finds your runs there, and its own are in the same list.
 
+To keep a run for good, point at it and click **Keep it for a test**. It becomes a file of your project, and a [test](code.md#repeat-a-run-in-a-test) can repeat it. Click the file to watch it.
+
 ## Change something
 
 The game does not have to stop for a change:
@@ -36,7 +38,7 @@ The game does not have to stop for a change:
 - **Code:** change a rule and press **Ctrl S**.
 - **Scene:** move an object, or change a value in the inspector under **At the start**.
 
-The editor then starts the game again in the background, presses the same keys at the same ticks, and shows you the same moment. This takes a fraction of a second for most runs.
+The editor then starts the game again in the background, presses the same keys at the same ticks, and shows you the same moment. For most runs, this takes a fraction of a second. For a long one, the line at the bottom shows how far it has come.
 
 This makes it easy to get a jump right, for example. Jump once, freeze, go back to the middle of the jump, and change the gravity until the path looks right.
 
@@ -52,4 +54,4 @@ If a rule never ends, the editor stops the game after a few seconds and tells yo
 
 A game is only allowed to change through its rules, its random numbers and your keys. A controller counts as keys too. The random numbers come from the run itself, so the same keys always give the same game. [Determinism rules](../DETERMINISM.md) lists what rules have to avoid for this, and [Architecture](../ARCHITECTURE.md) shows how it is built.
 
-If a run ever comes out differently the second time, that is a bug in the engine or in a rule. [Please report it](https://github.com/emmyie/Lindworm/issues) if it is the engine.
+If a run ever comes out differently the second time, that is a bug in the engine or in a rule. The editor compares while it draws the graphs of an object, and tells you under **Problems** that the run does not repeat, and from about which tick on. Mostly, a rule keeps something [outside of the world](code.md#keep-every-value-in-the-world). [Please report it](https://github.com/emmyie/Lindworm/issues) if it is the engine.

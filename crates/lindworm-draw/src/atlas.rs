@@ -83,6 +83,19 @@ impl Atlas {
         Some(spot)
     }
 
+    /// Makes it twice as wide and high. Everything stays in its place.
+    pub fn grow(&mut self) {
+        let old = std::mem::take(&mut self.pixels);
+        let size = self.size * 2;
+        self.pixels = vec![0; (size * size * self.depth) as usize];
+        let line = (self.size * self.depth) as usize;
+        for (from, to) in old.chunks_exact(line).zip(self.pixels.chunks_exact_mut(line * 2)) {
+            to[..line].copy_from_slice(from);
+        }
+        self.size = size;
+        self.changed = 0..size;
+    }
+
     /// The rows that changed since the last call: the first row, and the pixels
     /// from there on.
     pub fn take_changes(&mut self) -> Option<(u32, &[u8])> {
@@ -120,5 +133,19 @@ mod tests {
         }
         assert!(atlas.take_changes().is_some());
         assert!(atlas.take_changes().is_none());
+    }
+
+    #[test]
+    fn an_atlas_grows_around_what_it_has() {
+        let mut atlas = Atlas::new(4, 1);
+        let first = atlas.add(2, 2, &[1, 2, 3, 4]).unwrap();
+        assert_eq!(atlas.add(3, 2, &[5; 6]), None);
+        atlas.take_changes();
+        atlas.grow();
+        let second = atlas.add(3, 2, &[5; 6]).unwrap();
+        assert_eq!((first.left, first.top, second.left, second.top), (0, 0, 3, 0));
+        let (row, pixels) = atlas.take_changes().unwrap();
+        assert_eq!((row, pixels.len()), (0, 64));
+        assert_eq!(pixels[..16], [1, 2, 0, 5, 5, 5, 0, 0, 3, 4, 0, 5, 5, 5, 0, 0]);
     }
 }

@@ -7,14 +7,16 @@ use lindworm_app::{Controls, KeyCode};
 use lindworm_ui::{Icon, Input, TextEdit, Ui};
 use lindworm_world::{PadBits, Part};
 
+use crate::brush::{Stamp, Way};
 use crate::code::CodeFile;
 use crate::filing::{has_fixed_name, keep_as_it_is};
+use crate::fonts::new_text;
 use crate::marks::Mark;
 use crate::names::title;
 use crate::project::files::name;
 use crate::run::Phase;
 use crate::upgrade;
-use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search};
+use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search, drawing, painting};
 use crate::workspace::{Focus, Screen, Subject, Tool, Workspace};
 
 const ISSUES: &str = "https://github.com/emmyie/Lindworm/issues";
@@ -48,9 +50,9 @@ pub enum Action {
     AddRound,
     AddText,
     AddCamera,
+    AddMap,
     Hide,
     Lock,
-    SelectBelow,
     AddComponent,
     MakeScene,
     Unlink,
@@ -58,7 +60,17 @@ pub enum Action {
     ToolSelect,
     ToolBox,
     ToolRound,
+    ToolCapsule,
+    ToolTriangle,
+    ToolRamp,
+    ToolDiamond,
+    ToolHexagon,
+    ToolFree,
     ToolText,
+    ToolPaint,
+    Erase,
+    FlipTiles,
+    TurnTiles,
     ShowScene,
     ShowCode,
     ShowInput,
@@ -86,6 +98,8 @@ pub enum Action {
     WatchAgain,
     SlowMotion,
     Mute,
+    KeepProgress,
+    ForgetProgress,
     StepBack,
     StepForward,
     TenBack,
@@ -157,7 +171,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::Save, "Save", Some(Icon::Save), Menu::Project, Command('s')),
         info(Action::Export, "Export", Some(Icon::Export), Menu::Project, Command('e')),
         info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
-        info(Action::AddFiles, "Add pictures or sounds", Some(Icon::Image), Menu::Project, NO_KEY),
+        info(Action::AddFiles, "Add pictures, sounds or fonts", Some(Icon::Image), Menu::Project, NO_KEY),
         info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
         info(Action::UndoUpgrade, "Undo upgrade", None, Menu::Project, NO_KEY),
         info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
@@ -179,10 +193,10 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::AddRound, "Add circle", Some(Icon::Circle), Menu::Object, NO_KEY),
         info(Action::AddText, "Add text", Some(Icon::Text), Menu::Object, NO_KEY),
         info(Action::AddCamera, "Add camera", Some(Icon::Camera), Menu::Object, NO_KEY),
+        info(Action::AddMap, "Add map of tiles", Some(Icon::Tiles), Menu::Object, NO_KEY),
         info(Action::Rename, "Rename", None, Menu::Object, Key(KeyCode::F2, "F2")),
         info(Action::Hide, "Hide in the editor", Some(Icon::EyeOff), Menu::Object, CommandShift('h')),
         info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, Command('l')),
-        info(Action::SelectBelow, "Select what is below", Some(Icon::Below), Menu::None, NO_KEY),
         info(Action::AddComponent, "Add component", Some(Icon::Shapes), Menu::Object, CommandShift('a')),
         info(Action::MakeScene, "Make a scene from this", Some(Icon::Layers), Menu::Object, NO_KEY),
         info(Action::Unlink, "Unlink from its scene", None, Menu::Object, NO_KEY),
@@ -217,6 +231,8 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, Key(KeyCode::Space, "Space")),
         info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, Letter('m')),
         info(Action::Mute, "Mute the game", Some(Icon::VolumeOff), Menu::Game, NO_KEY),
+        info(Action::KeepProgress, "Keep progress between runs", None, Menu::Game, NO_KEY),
+        info(Action::ForgetProgress, "Forget the kept progress", None, Menu::Game, NO_KEY),
         info(Action::StepBack, "One tick back", Some(Icon::StepBack), Menu::Game, Letter(',')),
         info(Action::StepForward, "One tick forward", Some(Icon::StepForward), Menu::Game, Letter('.')),
         info(Action::TenBack, "Ten ticks back", None, Menu::Game, Repeated(KeyCode::PageUp, "Page Up")),
@@ -235,7 +251,17 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::ToolSelect, "Select and move", Some(Icon::Select), Menu::None, Letter('v')),
         info(Action::ToolBox, "Draw a box", Some(Icon::Stop), Menu::None, Letter('b')),
         info(Action::ToolRound, "Draw a circle", Some(Icon::Circle), Menu::None, Letter('o')),
+        info(Action::ToolCapsule, "Draw a capsule", Some(Icon::Capsule), Menu::None, NO_KEY),
+        info(Action::ToolTriangle, "Draw a triangle", Some(Icon::Triangle), Menu::None, NO_KEY),
+        info(Action::ToolRamp, "Draw a ramp", Some(Icon::Ramp), Menu::None, NO_KEY),
+        info(Action::ToolDiamond, "Draw a diamond", Some(Icon::Diamond), Menu::None, NO_KEY),
+        info(Action::ToolHexagon, "Draw a hexagon", Some(Icon::Hexagon), Menu::None, NO_KEY),
+        info(Action::ToolFree, "Draw a free form", Some(Icon::Free), Menu::None, Letter('d')),
         info(Action::ToolText, "Write text", Some(Icon::Text), Menu::None, Letter('t')),
+        info(Action::ToolPaint, "Paint tiles", Some(Icon::Brush), Menu::None, Letter('p')),
+        info(Action::Erase, "Erase tiles", Some(Icon::Eraser), Menu::None, Letter('e')),
+        info(Action::FlipTiles, "Mirror the tiles in the brush", Some(Icon::Flip), Menu::None, Letter('x')),
+        info(Action::TurnTiles, "Turn the tiles in the brush", Some(Icon::Turn), Menu::None, Letter('r')),
     ]
 };
 
@@ -295,10 +321,15 @@ impl Shortcut {
     }
 }
 
+/// Whether keys such as letters and Space are for a text field, a menu, the code or
+/// the game.
+pub fn keys_are_taken(workspace: &Workspace, ui: &Ui) -> bool {
+    ui.is_typing() || ui.has_menu() || matches!(workspace.focus, Focus::Code | Focus::Game)
+}
+
 /// The action whose shortcut was pressed.
 pub fn pressed(workspace: &Workspace, ui: &Ui, controls: &Controls) -> Option<Action> {
-    let is_typing =
-        ui.is_typing() || ui.has_menu() || matches!(workspace.focus, Focus::Code | Focus::Game);
+    let is_typing = keys_are_taken(workspace, ui);
     let is_pressed = |info: &&ActionInfo| {
         // Whoever has just opened a file may start to type.
         let is_letter = matches!(info.shortcut, Shortcut::Letter(_));
@@ -339,7 +370,11 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
             }
         }
         Action::AddComponent | Action::Hide | Action::Lock => has_selection,
-        Action::SelectBelow => view::object_below(workspace).is_some(),
+        Action::ToolPaint => painting::any_map(workspace).is_some(),
+        Action::Erase => workspace.tool == Tool::Paint,
+        Action::FlipTiles | Action::TurnTiles => {
+            workspace.tool == Tool::Paint && painting::has_stamp(workspace)
+        }
         Action::AddInside | Action::MakeScene => workspace.selection.len() == 1,
         Action::Unlink => {
             workspace.selection.len() == 1
@@ -356,13 +391,20 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         },
         Action::WatchAgain => phase == Phase::Frozen && end > 0,
         Action::SlowMotion => phase != Phase::Stopped,
+        // At its end, a run would bring them back.
+        Action::ForgetProgress => phase == Phase::Stopped && !workspace.progress.is_empty(),
         Action::StepBack | Action::TenBack | Action::ToStart => phase == Phase::Frozen && tick > 0,
         Action::TenForward | Action::ToEnd => phase == Phase::Frozen && tick < end,
         Action::StepForward => {
             phase == Phase::Frozen && (tick < end || workspace.run.crash().is_none())
         }
-        Action::PreviousEvent => workspace.run.log().iter().any(|(at, _)| *at < tick),
-        Action::NextEvent => workspace.run.log().iter().any(|(at, _)| *at > tick),
+        // The log of a stopped run is still there, but no tick of it can be shown.
+        Action::PreviousEvent => {
+            phase != Phase::Stopped && workspace.run.log().iter().any(|(at, _)| *at < tick)
+        }
+        Action::NextEvent => {
+            phase != Phase::Stopped && workspace.run.log().iter().any(|(at, _)| *at > tick)
+        }
         Action::Replace
         | Action::GoToLine
         | Action::CommentLines
@@ -420,12 +462,22 @@ pub fn is_on(workspace: &Workspace, action: Action) -> bool {
         Action::Grid => workspace.view.grid,
         Action::Colliders => workspace.view.colliders,
         Action::Mute => workspace.sounds.loudness.is_muted,
+        Action::KeepProgress => workspace.progress.is_on(),
         Action::WatchAgain => workspace.run.is_watching(),
         Action::SlowMotion => workspace.run.is_slow(),
         Action::ToolSelect => workspace.tool == Tool::Select,
-        Action::ToolBox => workspace.tool == Tool::Box,
-        Action::ToolRound => workspace.tool == Tool::Round,
+        Action::ToolBox
+        | Action::ToolRound
+        | Action::ToolCapsule
+        | Action::ToolTriangle
+        | Action::ToolRamp
+        | Action::ToolDiamond
+        | Action::ToolHexagon => {
+            drawing::drawn_by(action).is_some_and(|(form, _)| workspace.tool == Tool::Form(form))
+        }
+        Action::ToolFree => workspace.tool == Tool::Free,
         Action::ToolText => workspace.tool == Tool::Text,
+        Action::ToolPaint => workspace.tool == Tool::Paint,
         Action::Hide => are_marked(workspace, Mark::Hidden),
         Action::Lock => are_marked(workspace, Mark::Locked),
         _ => false,
@@ -501,6 +553,8 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
                 open_elsewhere(workspace, &path);
             }
         }
+        // A stroke would go on with the next move of the mouse, and be back.
+        Action::Undo if painting::give_up(workspace) => {}
         Action::Undo => {
             if let Some(text) = workspace.undo() {
                 workspace.say(text);
@@ -566,10 +620,19 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             workspace.selection = objects.filter(is_free).collect();
         }
         Action::SelectNothing => {
+            // While something is painted, Esc only gives that up.
+            if painting::give_up(workspace) {
+                return None;
+            }
             if workspace.tool == Tool::Select {
                 workspace.select(None);
             }
-            workspace.tool = Tool::Select;
+            // Esc first throws away what was begun, and then ends drawing.
+            if drawing::has_begun(workspace) {
+                drawing::start_over(workspace);
+            } else {
+                drawing::stop(workspace);
+            }
         }
         Action::Rename => match workspace.subject() {
             Subject::File(path) if has_fixed_name(&path) => {
@@ -580,7 +643,6 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         },
         Action::Hide => workspace.toggle_mark(Mark::Hidden, &workspace.selection.clone()),
         Action::Lock => workspace.toggle_mark(Mark::Locked, &workspace.selection.clone()),
-        Action::SelectBelow => workspace.select(view::object_below(workspace)),
         Action::AddComponent => {
             if !workspace.screen.has_inspector() {
                 show(workspace, Screen::Scene);
@@ -608,12 +670,27 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         }
         Action::AddBox => add(workspace, "Box", vec![part("shape", &[])]),
         Action::AddRound => add(workspace, "Circle", vec![part("shape", &[("form", "Round")])]),
-        Action::AddText => add(workspace, "Text", vec![part("text", &[])]),
+        Action::AddText => add(workspace, "Text", vec![new_text()]),
         Action::AddCamera => add(workspace, "Camera", vec![part("camera", &[])]),
+        Action::AddMap => add_map(workspace),
         Action::ToolSelect => workspace.tool = Tool::Select,
-        Action::ToolBox => workspace.tool = Tool::Box,
-        Action::ToolRound => workspace.tool = Tool::Round,
+        Action::ToolBox
+        | Action::ToolRound
+        | Action::ToolCapsule
+        | Action::ToolTriangle
+        | Action::ToolRamp
+        | Action::ToolDiamond
+        | Action::ToolHexagon => {
+            if let Some((form, _)) = drawing::drawn_by(action) {
+                workspace.tool = Tool::Form(form);
+            }
+        }
+        Action::ToolFree => drawing::start(workspace, None),
         Action::ToolText => workspace.tool = Tool::Text,
+        Action::ToolPaint => painting::choose_way(workspace, Way::Brush),
+        Action::Erase => painting::choose_way(workspace, Way::Eraser),
+        Action::FlipTiles => painting::change_stamp(workspace, Stamp::flipped),
+        Action::TurnTiles => painting::change_stamp(workspace, Stamp::turned),
         Action::ShowScene => show(workspace, Screen::Scene),
         Action::ShowCode => {
             show(workspace, Screen::Code);
@@ -660,6 +737,11 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::SlowMotion => workspace.run.toggle_slow_motion(),
         // Remembered by the window, for all projects.
         Action::Mute => workspace.sounds.loudness.is_muted ^= true,
+        Action::KeepProgress => workspace.progress.toggle(),
+        Action::ForgetProgress => {
+            workspace.progress.forget();
+            workspace.say("The next run starts as if it was the first");
+        }
         Action::StepBack => workspace.run.show(workspace.run.ticks().0 - 1),
         Action::StepForward => workspace.run.step(PadBits::default()),
         Action::TenBack => workspace.run.show(workspace.run.ticks().0.saturating_sub(10)),
@@ -709,7 +791,10 @@ pub fn play(workspace: &mut Workspace, level: Option<String>) {
         return workspace.say("The game starts as soon as the new code is built");
     }
     workspace.played_level = level;
-    let scene = workspace.scene_to_play();
+    // A game that still runs ends here, so that the new one starts with its settings.
+    workspace.run.stop();
+    workspace.keep_run();
+    let scene = workspace.scene_to_play(workspace.progress.for_next_run());
     // Without the keys that were chosen in the last game.
     workspace.use_first_keys();
     workspace.sounds.forget_missing();
@@ -728,6 +813,16 @@ fn add(workspace: &mut Workspace, name: &str, parts: Vec<Part>) {
     if workspace.screen == Screen::Play {
         workspace.screen = Screen::Scene;
     }
+}
+
+/// A map that uses the picture whose tiles are known already, so that it can be painted
+/// right away.
+fn add_map(workspace: &mut Workspace) {
+    let sheets = &workspace.document.all().sheets;
+    let known = sheets.iter().find(|sheet| !sheet.kinds.is_empty() || !sheet.forms.is_empty());
+    let picture = known.map(|sheet| sheet.picture.clone());
+    let fields: Vec<(&str, &str)> = picture.iter().map(|name| ("picture", &**name)).collect();
+    add(workspace, "Map", vec![part("tiles", &fields)]);
 }
 
 pub fn part(component: &str, fields: &[(&str, &str)]) -> Part {
@@ -794,6 +889,18 @@ mod tests {
         view::reveal(&mut workspace, "src/main.rs");
         assert!(is_possible(&workspace, Action::Duplicate));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_run_has_no_events_to_go_to() {
+        let mut bench = crate::trial::Bench::empty("stopped-events", "Events");
+        let workspace = &mut bench.workspace;
+        let moment = lindworm_link::Moment { end: 90, ..Default::default() };
+        workspace.run.pretend(moment, &[(7, "Caught a star")]);
+        assert!(is_possible(workspace, Action::NextEvent));
+        workspace.run.stop();
+        assert!(!is_possible(workspace, Action::NextEvent));
+        assert!(!is_possible(workspace, Action::PreviousEvent));
     }
 
     #[test]

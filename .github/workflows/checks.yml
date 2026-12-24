@@ -52,6 +52,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
       - run: cargo test --manifest-path games/arena/Cargo.toml --locked
+      # Players get a release build, which must not come to another state.
+      - run: cargo test --manifest-path games/arena/Cargo.toml --release --locked
 
   test-wasm:
     name: Test (WebAssembly)
@@ -129,6 +131,12 @@ jobs:
           RUSTDOCFLAGS: --deny warnings
       - name: Every rules crate bans the same types
         run: cmp crates/lindworm-sim/clippy.toml crates/lindworm-world/clippy.toml
+      - name: The arena bans the same types as a new game
+        run: cmp crates/lindworm-editor/template/clippy.toml games/arena/clippy.toml
+      - name: No rules crate has a static, an address as a number, or a question for the platform
+        run: |
+          unwanted='^\s*(pub(\([a-z]+\))? )?static |thread_local!|cfg!?\(.*(target_|windows|unix)|\.addr\(\)'
+          ! grep -rnE "$unwanted" crates/lindworm-sim/src crates/lindworm-world/src
 
   dependencies:
     name: Dependencies
@@ -138,7 +146,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-deny
       - run: cargo deny --locked check
@@ -152,7 +160,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: zizmor
       - run: zizmor .github

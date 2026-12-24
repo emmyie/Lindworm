@@ -11,20 +11,27 @@ Only one editor at a time can have a project open, so that two never write over 
 - **Objects** on the left lists what is in the scene. **Files** below it holds the code.
 - The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, or the running game under **Play**. Switch at the top, or with F1, F3, F8 and F4.
 - The **Inspector** on the right shows what the selected object is made of.
-- The panel at the bottom has the **Problems**, the **Output** of the game, the **Timeline**, your last **Runs**, and what you **Find** in the code.
+- The panel at the bottom has the **Problems**, the **Output** of the game, the **Log** of your rules, the **Timeline**, your last **Runs**, and what you **Find** in the code.
 - The line at the very bottom tells what the keys do where you are now.
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
 
-**Ctrl P** finds everything: actions, scenes, the objects in all of them, components and files.
+**Ctrl P** finds everything: actions, scenes, the objects in all of them, components and files. For a component, it lists every scene that has it, and selects all objects with it there.
 
 ## Objects
 
-**Make one.** Draw it with **B** (box), **O** (circle) or **T** (text), or press **+** above the list. The menu of the right mouse button puts it exactly where you clicked.
+**Make one.** Draw it with **B** (box), **O** (circle), **D** ([any form](#free-forms)) or **T** (text), or press **+** above the list. The menu of the right mouse button puts it exactly where you clicked.
 
-**Select.** Click it in the scene or in the list. Shift or Ctrl selects several, and so does dragging over an empty part of the scene. If objects cover each other, press the right mouse button and choose **Select what is below**.
+**Select.** Click it in the scene or in the list. Shift or Ctrl selects several.
 
-**Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it.
+- Drag to draw a box, and it selects everything inside. Start on an empty place, or on something large such as a floor.
+- A large object is only dragged once it is selected. Click it first.
+- If objects cover each other, press the right mouse button. The menu starts with the names of everything under the mouse. A selected object can be dragged even if something covers it.
+- Objects that are tiny on the screen can be clicked a little next to them.
+
+**Cameras.** Click a camera at the line of its frame or at its name. Once it is selected, you can also drag it from inside the frame. The game looks through the first camera of the main scene, or through the first of the level if the main scene has none. The others are fainter and say **not used**.
+
+**Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it. Pull a [text](#fonts) at its left or right side to make its lines shorter or longer. **Esc** while you drag puts everything back.
 
 | Held key | While you drag |
 |---|---|
@@ -32,9 +39,36 @@ The highlights show what you are looking at. They have the color of your theme w
 | Alt | Moves a copy |
 | Ctrl | Does not snap to the grid, or snaps if **Snap to grid** is off |
 
-**Move the view.** Scroll to zoom, and drag with the middle mouse button. **F** shows the selection, and **H** shows everything.
+**Move the view.** Scroll to zoom, and drag with the middle mouse button. Without one, such as on a laptop, hold **Space** and drag. A tap on Space still watches a run again. **F** shows the selection, and **H** shows everything.
+
+**Find.** Point at an object in the list, and the scene outlines it. Click it, and the view moves to it if it is outside. **F** zooms to the selected one. If it is outside of the view, hidden or locked, the line at the very bottom says so.
 
 **Sort.** Drag objects in the list to change their order, or onto another object to put them inside. The eye hides an object in the editor only, and the lock keeps the mouse from selecting it.
+
+### Free forms
+
+The button next to the circle has more shapes: a capsule, a triangle, a ramp, a diamond and a hexagon. For everything else there is **Draw a free form** (**D**):
+
+- **Corner by corner.** Click each corner. The first one, a double click or Enter closes the form. The right button takes the last corner back.
+- **By hand.** Hold the button and draw around it. The line becomes a form with a few corners.
+
+![A free form with a dot at every corner](../images/forms.png)
+
+While a free form is selected, it has a dot at every corner:
+
+- Drag a dot to move the corner, and one of the small dots between them to make a new corner.
+- The right button removes a corner.
+- The squares around it change the size of the whole form.
+
+Lines cannot cross each other. While they do, they are red, and the form stays as it was.
+
+In the inspector, **Form** turns any shape or collider into a free one that looks the same, so that you can go on from there. The buttons next to **Points** draw it anew, find the outline of the picture, or leave out the corners that matter least.
+
+**Form** also turns a free form into a box or one of the other forms, with the same width and height and in the same place. For that, the object moves to the middle of the free form. It does not move if something else would move on the screen with it: a sprite, a text, a camera, a map, a hinge, an object inside of it, or a shape or collider that is not free. A copy of a scene does not move either. The new form is then around the place of the object, and can jump. If you choose **Free** again, your corners come back, unless you have changed the form or the size in between.
+
+**Find the outline of the picture** is for objects with a sprite. It goes around everything that can be seen in the frame, along its largest part. Do that once for the collider, and then correct it by hand. With several objects selected, it does this for each one, and names those for which it cannot.
+
+If the shape and the collider of an object have the same corners, both change together. If they differ, click the number of corners in the inspector to see the dots of that one.
 
 ## Components
 
@@ -63,6 +97,10 @@ A scene is a file with objects, and every scene can have copies of others in it:
 
 ## Files
 
+The folders of animations, pictures, sounds and fonts start closed, so that the scenes stay in sight. Click a folder to open or close it.
+
+**Where is it used**, in the menu of a right click, lists the objects of all scenes that use a picture, a sound, a font, a scene or the components of a code file, and the places in your code that name it. Look there before you delete something.
+
 **+** above the list makes a scene, a component, a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
 
 If you rename a component, it changes `main.rs`, all your code and all scenes. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.
@@ -76,7 +114,7 @@ Scenes are renamed, copied, moved and deleted in the same way, also a whole fold
 
 ## Pictures
 
-**Add pictures or sounds** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
+**Add pictures, sounds or fonts** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
 
 Drag a picture from the list into the scene to make an object with a [sprite](objects.md#sprite). A double click opens it in your drawing program. When you save it there, the scene and the running game show it at once.
 
@@ -88,15 +126,81 @@ Click a picture to see how it is cut into frames, in place of the inspector:
 - **Smooth** blends the pixels of drawn or painted pictures. Leave it off for pixel art.
 - **Add** gives some of the frames a name, such as `walk`. Drag over the frames to choose them, and set how many are shown in a second, and whether they start over at the end.
 
+The buttons **Solid** and **Kinds** above the frames are for pictures with [tiles](#maps).
+
 All objects with the picture share this. Choose one of the names in their **Animation**, or [start it from a rule](code.md#change-the-animation).
 
 You can rename pictures and animations at any time. All scenes and your code follow.
 
+## Maps
+
+A map is a grid that you paint with tiles. One large map is easier to make, and faster, than hundreds of small objects.
+
+**Start one.**
+
+1. Add a picture with all your tiles, and set its **Columns** and **Rows** so that every tile is a frame of its own.
+2. Press **Add map of tiles** in the menu **Object**, and choose the picture in its component **Tiles**.
+3. Press **P** and paint.
+
+![A map while it is painted. The tiles are in the inspector on the right](../images/maps.png)
+
+**Paint.** Choose in the inspector what you paint with: a [kind of tiles](#kinds-of-tiles), or tiles from the picture. Drag over several of them to paint them all at once. In a larger area, they repeat.
+
+| Mouse | What it does |
+|---|---|
+| Left button | Paints |
+| Right button | Erases |
+| Shift and drag | Fills a rectangle, or empties it with the right button |
+| Alt and drag | Takes tiles from the map, to paint a copy of them somewhere else |
+
+The buttons above the tiles are the brush, the rectangle, a bucket that fills everything of the same kind, and the eraser. With the rectangle, you drag without Shift. One rectangle has no more than 100000 cells, and the bucket stops after as many. **X** mirrors the tiles in the brush, and **R** turns them.
+
+Each stroke is one step for **Undo**. **Esc** while you paint puts back what the stroke changed, and otherwise it ends painting. Choosing another tool ends a stroke and keeps what it painted.
+
+**Move it.** Click the map to select it, and then drag it. A map that is not selected stays where it is, so that you can drag over it to select what stands on it. To keep the mouse away from it entirely, use **Lock against the mouse**.
+
+### Solid tiles
+
+![The solid tiles of a picture in green, and a kind of tiles in blue](../images/tiles.png)
+
+Click the picture in **Files**, and then **Solid**. Choose a form, and drag over the tiles that have it: whole tiles, halves, and slopes, also gentle ones that are two tiles long. A second click takes it away again. This counts for every map with the picture.
+
+**Outlines of colliders** (**C**) draws a green line around everything that is solid.
+
+### Kinds of tiles
+
+A kind is made of all tiles of a wall, or of a lake. When you paint with it, every tile finds its edges and corners by itself, and so do the tiles next to it.
+
+Click the picture in **Files**, and then **Kinds**. **Add** makes a kind. Then tell it which tile goes where:
+
+- **With a layout**, if your tiles are drawn as a block. Choose it, and click the upper left tile of the block in the picture.
+
+| Layout | Tiles in the picture |
+|---|---|
+| **3x3** | The corners, the sides and the middle of a block |
+| **4x4** | The same, with a last column for upright walls that are one tile thick, a last row for flat ones, and a single tile in the corner |
+| **inside** | 2x2 tiles with the corners that go inward |
+
+- **By hand.** Click the middle of a tile to add it, and then its edges and corners where the kind goes on. They are blue. The right end of a wall, for example, only goes on to the left.
+
+If no tile fits exactly, the closest one is used, so a few are enough to begin with. If several fit, they are mixed, which makes a long wall less even. Rules also know the kinds [by their names](code.md#maps).
+
 ## Sounds
 
-**Add pictures or sounds** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
+**Add pictures, sounds or fonts** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
 
 You can rename sounds at any time too. [Sound and music](sound.md) has the rest.
+
+## Fonts
+
+A [text](objects.md#text) can use one of the fonts that every game has, or your own. **Add pictures, sounds or fonts** also copies TTF and OTF files, into the folder `fonts`. Click one in the list to see how it looks. Drag it into the scene to make a text with it, or choose it as the **Font** of any text.
+
+![A text with a font, colors, a picture and an outline](../images/text.png)
+
+- The editor sees by itself whether a font is made of squares, as fonts for pixel art are. Its letters then stay sharp, and its page tells how many squares high a capital letter is. Such a font looks best if each square is as large as a pixel of your pictures.
+- All other fonts are smooth in every size.
+- Pull a text at its left or right side to choose how long its lines are. A corner makes the letters larger, and the lines stay the same.
+- You can rename fonts at any time. All scenes and your code follow.
 
 ## Code
 
@@ -108,7 +212,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-**Problems** lists what the compiler reports, and mistakes in all your scenes: components that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 
@@ -128,6 +232,8 @@ If a project was last opened with a newer version, the editor warns you before y
 
 An export from the command line and an [AI](ai.md) never upgrade a project. They only say that it can be.
 
+Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. If the project has other versions of the libraries that the engine uses, it gets the ones that the engine was tested with. Libraries that you added yourself keep their versions.
+
 ## All actions
 
 ### Project
@@ -139,7 +245,7 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Save** | Ctrl S | Saves the scene and all code, and builds the game |
 | **Export** | Ctrl E | Makes a game that runs without the editor |
 | **New scene** | | Makes a [scene](objects.md#scenes), and opens it in a tab |
-| **Add pictures or sounds** | | Copies [PNG](#pictures), [WAV and OGG files](#sounds) into the project |
+| **Add pictures, sounds or fonts** | | Copies [PNG](#pictures), [WAV and OGG](#sounds), [TTF and OTF files](#fonts) into the project |
 | **Show folder** | | Opens the project in your file manager |
 | **Undo upgrade** | | Brings back the files as they were before the last [upgrade](#projects-of-other-versions) |
 | **Close project** | | |
@@ -169,6 +275,7 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Add circle** | | |
 | **Add text** | | |
 | **Add camera** | | |
+| **Add map of tiles** | | See [Maps](#maps) |
 | **Rename** | F2 | |
 | **Hide in the editor** | Ctrl Shift H | The game still shows it |
 | **Lock against the mouse** | Ctrl L | It can no longer be clicked in the scene, for example a background |
@@ -227,6 +334,8 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Next event** | | |
 | **Saved runs** | | Lists the last runs, [yours and those of an AI](playing.md#runs-you-played-before) |
 | **Mute the game** | | Turns its [sound](sound.md#in-the-editor) off and on, only in the editor |
+| **Keep progress between runs** | | Each run starts with what the last one [saved](code.md#save-progress), and with its settings and volumes, as in an exported game |
+| **Forget the kept progress** | | The next run starts as if it was the first |
 | **Build again** | Ctrl B | The editor also builds by itself after every change to the code |
 
 ### Help
@@ -241,8 +350,17 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 
 | Action | Key | |
 |---|---|---|
-| **Select what is below** | | If objects cover each other. In the menu of the right mouse button. |
 | **Select and move** | V | |
 | **Draw a box** | B | Shift makes a square |
 | **Draw a circle** | O | Shift makes it even |
+| **Draw a capsule** | | From the button for more shapes, like the next four |
+| **Draw a triangle** | | |
+| **Draw a ramp** | | |
+| **Draw a diamond** | | |
+| **Draw a hexagon** | | |
+| **Draw a free form** | D | [Corner by corner or by hand](#free-forms) |
 | **Write text** | T | |
+| **Paint tiles** | P | Paints the selected [map](#maps), or the first one of the scene |
+| **Erase tiles** | E | While you paint |
+| **Mirror the tiles in the brush** | X | While you paint |
+| **Turn the tiles in the brush** | R | While you paint |

@@ -2,7 +2,7 @@
 //! scene and the files, each with a way to repair it if there is one.
 
 use lindworm_document::Change;
-use lindworm_link::{FieldKind, IssueInfo};
+use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
 use lindworm_world::{MAIN, Scene, SceneObject};
 
 use crate::assets::Asset;
@@ -11,7 +11,7 @@ use crate::filing::removing;
 use crate::names::title;
 use crate::project::MAIN_FILE;
 use crate::view;
-use crate::workspace::Workspace;
+use crate::workspace::{Workspace, check};
 
 pub struct Finding {
     pub is_error: bool,
@@ -36,6 +36,16 @@ pub fn warning(text: String, details: String) -> Finding {
     }
 }
 
+/// What it means if a run comes out differently when its ticks are done again. `tick`
+/// is the first one that was compared and was different.
+pub fn why_it_strays(tick: u32) -> String {
+    format!(
+        "From about tick {tick} on, it came out differently when its ticks were played again, so \
+         looking back does not show what happened. A rule uses something outside of the world, \
+         such as a `static`, a clock or a `HashMap`."
+    )
+}
+
 /// Gives a field its default again.
 pub fn forget(object: u32, component: &str, field: &str) -> Change {
     let (component, field) = (component.to_owned(), field.to_owned());
@@ -52,6 +62,8 @@ pub enum Goal {
     Objects(String, Vec<u32>),
     /// The page of a picture or a sound.
     File(Asset, String),
+    /// Of the run that is shown.
+    Tick(u32),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -68,6 +80,12 @@ pub enum Repair {
     ForgetSheet(String),
     /// Asks for a new name for a file.
     RenameFile(String),
+    /// Moves the values of a field that is gone to another one, wherever they fit.
+    MoveValues { component: String, field: String, to: String },
+    /// Forgets the values of a field that is gone, in all scenes.
+    ForgetValues { component: String, field: String },
+    /// Lets the user choose one of these.
+    Choose(Vec<(String, Repair)>),
 }
 
 /// Says which scene a problem is in, once there is more than one.
@@ -98,6 +116,11 @@ pub fn hangs_on_itself(object: &SceneObject) -> bool {
     to.is_some_and(|to| u32::from_str_radix(to, 16) == Ok(object.id))
 }
 
+/// Whether objects can have a value for it.
+fn has_field(component: &ComponentInfo, field: &str) -> bool {
+    component.fields.iter().any(|known| known.name == field && known.kind != FieldKind::Hidden)
+}
+
 impl Workspace {
     pub fn findings(&self) -> Vec<Finding> {
         let mut findings = self.missing_code();
@@ -123,15 +146,24 @@ impl Workspace {
             });
         }
         findings.extend(self.unknown_components());
+        findings.extend(self.values_without_a_field());
         findings.extend(self.values_that_do_not_fit());
         findings.extend(self.loose_hinges());
-        let (pictures, sounds) = (&self.pictures, &self.sounds);
+        let (pictures, sounds, fonts) = (&self.pictures, &self.sounds, &self.fonts);
         let scene = self.document.all();
         let (components, damaged) = (self.components(), self.damaged_files());
         let (sheets, code) = (&scene.sheets, &self.code_mentions);
-        let checked = Checked { pictures, sounds, scene, sheets, components, code, damaged };
+        let checked = Checked { pictures, sounds, fonts, scene, sheets, components, code, damaged };
         findings.extend(checked.findings());
         findings.extend(self.sounds_not_there(&findings));
+        findings.extend(self.scenes_damaged_just_now(&findings));
+        let does_not_repeat =
+            |tick| warning("This run does not repeat".into(), why_it_strays(tick));
+        findings.extend(self.run.strays_from().map(does_not_repeat));
+        findings.extend(self.run.broken_check().map(|broken| {
+            let text = format!("The check {} does not hold in tick {}", broken.check, broken.tick);
+            Finding { goal: Goal::Tick(broken.tick), ..warning(text, broken.message.clone()) }
+        }));
         findings
     }
 
@@ -143,6 +175,18 @@ impl Workspace {
         let missing =
             missing.filter(|text| !known.iter().any(|known| known.text.starts_with(text)));
         missing.map(|text| warning(text, "The game wanted to play it.".to_owned())).collect()
+    }
+
+    /// Another program damaged these while the project was open, so the editor did not
+    /// take them over. `known` is what was found already.
+    fn scenes_damaged_just_now(&self, known: &[Finding]) -> Vec<Finding> {
+        let found = self.unreadable_scenes.iter().map(|(path, problem)| {
+            let details =
+                format!("In {problem}. Until it is repaired, the editor keeps what it had.");
+            Finding { is_error: true, ..warning(format!("{path} is damaged"), details) }
+        });
+        let found = found.filter(|new| !known.iter().any(|old| old.text == new.text));
+        found.collect()
     }
 
     /// A newer engine can bring a component that the game already has.
@@ -239,7 +283,10 @@ impl Workspace {
         let issues = &self.run.issues;
         for (place, issue) in issues.iter().enumerate() {
             // A scene that others have a copy of is checked once with each of them.
-            if issues[..place].contains(issue) || self.is_checked_already(issue) {
+            if issues[..place].contains(issue)
+                || self.is_checked_already(issue)
+                || self.is_field_gone(issue)
+            {
                 continue;
             }
             let scene_name = if issue.scene.is_empty() { MAIN } else { &issue.scene };
@@ -270,6 +317,145 @@ impl Workspace {
             });
         }
         findings
+    }
+
+    /// Whether the game has the component, but without such a field.
+    fn is_field_gone(&self, issue: &IssueInfo) -> bool {
+        let component = self.component(&issue.component).filter(|_| !issue.field.is_empty());
+        component.is_some_and(|component| !has_field(component, &issue.field))
+    }
+
+    /// Usually the field has another name now. Everything that still has the old one is a
+    /// single problem.
+    fn values_without_a_field(&self) -> Vec<Finding> {
+        if !self.run.is_ready() {
+            return Vec::new();
+        }
+        let mut gone: Vec<(&str, &str)> = Vec::new();
+        let objects = self.document.scenes().flat_map(|(_, scene)| &scene.objects);
+        for part in objects.flat_map(|object| &object.parts) {
+            let Some(component) = self.component(&part.component) else { continue };
+            for (field, _) in part.fields.iter().filter(|(field, _)| !has_field(component, field)) {
+                let found = (part.component.as_str(), field.as_str());
+                if !gone.contains(&found) {
+                    gone.push(found);
+                }
+            }
+        }
+        gone.into_iter()
+            .filter_map(|(component, field)| self.field_gone(component, field))
+            .collect()
+    }
+
+    fn field_gone(&self, component: &str, field: &str) -> Option<Finding> {
+        let values = self.values_of(component, field);
+        let (first, ..) = *values.first()?;
+        let here = values.iter().filter(|(scene, ..)| *scene == first);
+        let here: Vec<u32> = here.map(|(_, object, _)| *object).collect();
+        let mut scenes: Vec<&str> = values.iter().map(|(scene, ..)| *scene).collect();
+        scenes.dedup();
+        let names = names_of(self.document.get(first)?, &here);
+        let (place, others) = match scenes.len() - 1 {
+            0 => (in_scene(self.document.all(), first), String::new()),
+            1 => (String::new(), format!(" in {first}, and in {}", scenes[1])),
+            more => (String::new(), format!(" in {first}, and in {more} more scenes")),
+        };
+
+        let named = |field: &str| (component.to_owned(), field.to_owned());
+        let fields = self.component(component).into_iter().flat_map(|component| &component.fields);
+        let fields =
+            fields.filter(|to| values.iter().any(|value| self.can_move(value, component, to)));
+        let mut ways: Vec<(String, Repair)> = fields
+            .map(|to| {
+                let ((component, field), to) = (named(field), to.name.clone());
+                (format!("Move to {}", title(&to)), Repair::MoveValues { component, field, to })
+            })
+            .collect();
+        let (component_name, field_name) = named(field);
+        let forget = Repair::ForgetValues { component: component_name, field: field_name };
+        let repair = if ways.is_empty() {
+            ("Remove the values", forget)
+        } else {
+            ways.push(("Remove them".to_owned(), forget));
+            ("Move the values", Repair::Choose(ways))
+        };
+        let text =
+            format!("{} has no field {}{place}", title(component), title(field).to_lowercase());
+        let details = format!("The game leaves out the values of {names}{others}.");
+        Some(Finding {
+            goal: Goal::Objects(first.to_owned(), here),
+            repair: Some(repair),
+            ..warning(text, details)
+        })
+    }
+
+    /// Every value of a field: the scene, the object and the text.
+    fn values_of(&self, component: &str, field: &str) -> Vec<(&str, u32, &str)> {
+        let mut values = Vec::new();
+        for (name, scene) in self.document.scenes() {
+            for object in &scene.objects {
+                let part = object.part(component);
+                let value = part.and_then(|part| part.field(field));
+                values.extend(value.map(|value| (name, object.id, value)));
+            }
+        }
+        values
+    }
+
+    /// Whether a value fits to a field that its object has not set yet.
+    fn can_move(&self, value: &(&str, u32, &str), component: &str, to: &FieldInfo) -> bool {
+        let (scene, object, text) = *value;
+        let object = self.document.get(scene).and_then(|scene| scene.get(object));
+        let is_set = object
+            .and_then(|object| object.part(component))
+            .is_some_and(|part| part.field(&to.name).is_some());
+        !is_set
+            && match &to.kind {
+                FieldKind::Hidden => false,
+                FieldKind::Choice(names) => names.iter().any(|name| name == text),
+                FieldKind::Picture => Asset::Picture.is(text),
+                FieldKind::Sound => Asset::Sound.is(text),
+                FieldKind::Scene => self.document.get(text).is_some(),
+                FieldKind::Object => text.len() == 8 && u32::from_str_radix(text, 16).is_ok(),
+                kind => check(kind, text).is_some(),
+            }
+    }
+
+    /// Returns what to say about it, if anything changed.
+    fn move_values(&mut self, component: &str, field: &str, to: &str) -> Option<String> {
+        let info = self.component(component)?.fields.iter().find(|field| field.name == to)?;
+        let values = self.values_of(component, field);
+        let all = values.len();
+        let values: Vec<_> =
+            values.into_iter().filter(|value| self.can_move(value, component, info)).collect();
+        let changes = values.iter().map(|(scene, object, value)| {
+            let (component_name, to) = (component.to_owned(), to.to_owned());
+            let value = Some((*value).to_owned());
+            let set =
+                Change::SetField { object: *object, component: component_name, field: to, value };
+            Change::In {
+                scene: (*scene).to_owned(),
+                changes: vec![forget(*object, component, field), set],
+            }
+        });
+        let (changes, moved): (Vec<Change>, usize) = (changes.collect(), values.len());
+        let step = format!("Move {} to {}", title(field), title(to));
+        let is_done = self.document.apply(&step, changes);
+        let stay = match all - moved {
+            0 => String::new(),
+            1 => ". One does not fit there".to_owned(),
+            stay => format!(". {stay} do not fit there"),
+        };
+        let moved = if moved == 1 { "The value".to_owned() } else { format!("{moved} values") };
+        is_done.then(|| format!("{moved} moved to {}{stay}", title(to)))
+    }
+
+    fn forget_values(&mut self, component: &str, field: &str) -> bool {
+        let changes = self.values_of(component, field).into_iter().map(|(scene, object, _)| {
+            Change::In { scene: scene.to_owned(), changes: vec![forget(object, component, field)] }
+        });
+        let changes: Vec<Change> = changes.collect();
+        self.document.apply(&format!("Remove {}", title(field)), changes)
     }
 
     fn loose_hinges(&self) -> Vec<Finding> {
@@ -323,6 +509,13 @@ impl Workspace {
                 let is_done = self.document.apply("Remove the animations", [change]);
                 is_done.then(|| format!("The animations of {picture} are removed"))
             }
+            Repair::MoveValues { component, field, to } => self.move_values(component, field, to),
+            Repair::ForgetValues { component, field } => {
+                let is_done = self.forget_values(component, field);
+                is_done.then(|| format!("The values of {} are removed", title(field)))
+            }
+            // The panel shows them.
+            Repair::Choose(_) => None,
             Repair::RenameFile(path) => {
                 view::rename_file(self, path);
                 None
@@ -336,5 +529,119 @@ impl Workspace {
     /// Changes a scene, which does not have to be the open one.
     fn apply_in(&mut self, scene: &str, step: &str, changes: Vec<Change>) -> bool {
         self.document.apply(step, [Change::In { scene: scene.to_owned(), changes }])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::part;
+    use crate::trial::Bench;
+
+    /// What a game knows whose mobs have these fields.
+    fn components(fields: &[(&str, FieldKind)]) -> Vec<ComponentInfo> {
+        let field = |(name, kind): &(&str, FieldKind)| FieldInfo {
+            name: (*name).to_owned(),
+            doc: String::new(),
+            kind: kind.clone(),
+            range: None,
+            default: String::new(),
+        };
+        let mob = fields.iter().map(field).collect();
+        let place = vec![field(&("position", FieldKind::Vector))];
+        let components = [("place", place), ("mob", mob)].into_iter();
+        let info = |(name, fields): (&str, _)| ComponentInfo {
+            name: name.to_owned(),
+            doc: String::new(),
+            fields,
+        };
+        components.map(info).collect()
+    }
+
+    fn about_speed(scene: &str, object: u32) -> IssueInfo {
+        IssueInfo {
+            scene: scene.to_owned(),
+            object,
+            component: "mob".to_owned(),
+            field: "speed".to_owned(),
+            problem: "there is no field called `speed`".to_owned(),
+        }
+    }
+
+    /// The finding, with what its menu says.
+    fn found(workspace: &Workspace) -> (Finding, Vec<(String, Repair)>) {
+        let mut findings = workspace.findings();
+        assert_eq!(findings.len(), 1, "one for all objects");
+        let finding = findings.remove(0);
+        let ways = match &finding.repair {
+            Some((_, Repair::Choose(ways))) => ways.clone(),
+            _ => Vec::new(),
+        };
+        (finding, ways)
+    }
+
+    #[test]
+    fn the_values_of_a_renamed_field_move_in_one_step() {
+        let mut bench = Bench::empty("renamed-field", "Renamed");
+        let workspace = &mut bench.workspace;
+        for number in 0..18 {
+            let mob = part("mob", &[("speed", &format!("2.{number}"))]);
+            workspace.add_object(&format!("Mob {number}"), None, [0.0; 2], vec![mob]);
+        }
+        let cave = Change::AddScene { name: "cave".to_owned(), scene: Scene::default() };
+        workspace.document.apply("Add", [cave]);
+        workspace.document.open("cave");
+        // One has the new field already, and the value of the other fits nowhere.
+        let set = part("mob", &[("speed", "3"), ("pace", "4")]);
+        let odd = part("mob", &[("speed", "fast")]);
+        for part in [set, odd] {
+            workspace.add_object("Bat", None, [0.0; 2], vec![part]);
+        }
+        let kinds =
+            [("pace", FieldKind::Number), ("angry", FieldKind::Switch), ("way", FieldKind::Vector)];
+        workspace.run.know_components(components(&kinds));
+        // The game says the same once it runs, which must not be listed again.
+        let issues = workspace.values_of("mob", "speed").into_iter();
+        workspace.run.issues = issues.map(|(scene, id, _)| about_speed(scene, id)).collect();
+
+        let (finding, ways) = found(workspace);
+        assert_eq!(finding.text, "Mob has no field speed");
+        let details =
+            "The game leaves out the values of Mob 0, Mob 1 and 16 more in main, and in cave.";
+        assert_eq!(finding.details, [details]);
+        let names: Vec<&str> = ways.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["Move to Pace", "Remove them"]);
+
+        let before = workspace.document.all().write();
+        let cave = |workspace: &Workspace| workspace.document.get("cave").unwrap().write();
+        let before_in_cave = cave(workspace);
+        workspace.repair(&ways[0].1);
+        let after = workspace.document.all().write();
+        assert_eq!(after, before.replace("speed 2.", "pace 2."));
+        assert_eq!(cave(workspace), before_in_cave, "nothing there can move");
+        let left = workspace.values_of("mob", "speed");
+        assert_eq!(left.iter().map(|(.., text)| *text).collect::<Vec<_>>(), ["3", "fast"]);
+
+        workspace.undo().unwrap();
+        assert_eq!(workspace.document.all().write(), before);
+
+        let (.., ways) = found(workspace);
+        workspace.repair(&ways[1].1);
+        assert!(workspace.values_of("mob", "speed").is_empty());
+        assert_eq!(workspace.findings().len(), 0);
+    }
+
+    #[test]
+    fn values_that_fit_to_no_field_can_only_be_removed() {
+        let mut bench = Bench::empty("lost-field", "Lost");
+        let workspace = &mut bench.workspace;
+        workspace.add_object("Mob", None, [0.0; 2], vec![part("mob", &[("speed", "2")])]);
+        let kinds = [("cry", FieldKind::Sound), ("seen", FieldKind::Hidden)];
+        workspace.run.know_components(components(&kinds));
+        let (finding, _) = found(workspace);
+        let (name, repair) = finding.repair.unwrap();
+        assert_eq!(name, "Remove the values");
+        workspace.repair(&repair);
+        assert_eq!(workspace.findings().len(), 0);
     }
 }

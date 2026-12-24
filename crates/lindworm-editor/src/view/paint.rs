@@ -1,19 +1,63 @@
 //! Finds and marks things in what a game shows.
 
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, DrawnLook, Scenery};
-use lindworm_player::text_middle;
+use lindworm_link::{Drawn, DrawnLook, Scenery, TileChunk};
+use lindworm_world::Cells;
 
-use crate::stage::Bounds;
+use crate::stage::{Bounds, Figure};
 
 /// The box of something in a scenery.
 pub fn bounds(item: &Drawn) -> Bounds {
     let (mut center, mut half) = (item.center, item.half);
-    if let DrawnLook::Text(words, anchor) = &item.look {
-        half[0] = Canvas::text_width(half[1] * 2.0, words) / 2.0;
-        center = text_middle(item, words, *anchor);
+    if let DrawnLook::Tiles(_, chunks) = &item.look {
+        return around_tiles(item, chunks);
+    }
+    if let DrawnLook::Text(words) = &item.look
+        && let Some(area) = words.area
+    {
+        [center, half] = area;
     }
     Bounds { center, angle: item.angle, half }
+}
+
+/// A box around all tiles of a map.
+fn around_tiles(item: &Drawn, chunks: &[TileChunk]) -> Bounds {
+    let side = Cells::CHUNK_SIDE;
+    let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
+    for chunk in chunks {
+        for (_, at) in chunk.tiles.iter().zip(0..).filter(|(bits, _)| **bits != 0) {
+            let cell = [chunk.corner[0] + at % side, chunk.corner[1] + at / side];
+            low = [0, 1].map(|axis| low[axis].min(cell[axis]));
+            high = [0, 1].map(|axis| high[axis].max(cell[axis] + 1));
+        }
+    }
+    let corner = Bounds { center: item.center, angle: item.angle, half: item.half };
+    if low[0] > high[0] {
+        return Bounds { half: [0.0; 2], ..corner };
+    }
+    // `half` is half of a tile.
+    let middle = [0, 1].map(|axis| (low[axis] + high[axis]) as f32 * item.half[axis]);
+    let half = [0, 1].map(|axis| ((high[axis] - low[axis]) as f32 * item.half[axis]).abs());
+    Bounds { center: corner.outer(middle), half, ..corner }
+}
+
+/// Whether something in a scenery is at this point. The empty cells of a map are not, and
+/// neither is what is only in the box around a form.
+pub fn is_at(item: &Drawn, at: [f32; 2], margin: f32) -> bool {
+    let DrawnLook::Tiles(_, chunks) = &item.look else {
+        let figure = figure(item);
+        // What is thinner than the margin is taken by its box.
+        let is_large = figure.bounds.half.iter().all(|half| *half > margin * 2.0);
+        return figure.bounds.contains(at, margin) && (!is_large || figure.contains(at));
+    };
+    let corner = Bounds { center: item.center, angle: item.angle, half: item.half };
+    let inner = corner.inner(at);
+    let [x, y] = [0, 1].map(|axis| (inner[axis] / (item.half[axis] * 2.0)).floor() as i32);
+    let side = Cells::CHUNK_SIDE;
+    let wanted = [x.div_euclid(side) * side, y.div_euclid(side) * side];
+    let place = usize::try_from(y.rem_euclid(side) * side + x.rem_euclid(side));
+    let chunk = chunks.iter().find(|chunk| chunk.corner == wanted);
+    chunk.zip(place.ok()).is_some_and(|(chunk, place)| chunk.tiles.get(place) > Some(&0))
 }
 
 /// A line around a box. `width` is in the units of the canvas.
@@ -27,7 +71,28 @@ pub fn outline(canvas: &mut Canvas, bounds: Bounds, is_round: bool, width: f32, 
     canvas.shapes.push(shape);
 }
 
+/// The outline of something in a scenery.
+pub fn figure(item: &Drawn) -> Figure {
+    let (is_round, corners) = match &item.look {
+        DrawnLook::Shape { round, corners, .. } => (*round, corners.clone()),
+        _ => (false, Vec::new()),
+    };
+    Figure { bounds: bounds(item), is_round, corners }
+}
+
+/// Like [`outline`], for any form.
+pub fn outline_figure(canvas: &mut Canvas, figure: &Figure, width: f32, color: Color) {
+    let Figure { bounds, is_round, corners } = figure;
+    if corners.is_empty() {
+        return outline(canvas, *bounds, *is_round, width, color);
+    }
+    let half = bounds.half.map(|half| half + width / 2.0);
+    let shape =
+        Shape::rect(bounds.center, half, Color::CLEAR).bordered(width, color).turned(bounds.angle);
+    canvas.form(shape, corners);
+}
+
 /// The topmost thing at a point in the world.
 pub fn item_at(scenery: &Scenery, at: [f32; 2], margin: f32) -> Option<&Drawn> {
-    scenery.items.iter().rev().find(|item| bounds(item).contains(at, margin))
+    scenery.items.iter().rev().find(|item| is_at(item, at, margin))
 }

@@ -259,6 +259,9 @@ impl Program for Editor {
             }
             Place::Project(workspace) => {
                 workspace.keys.read(controls);
+                // Once for all the places of the window that show the game's letters.
+                workspace.fonts.loaded.begin_frame();
+                workspace.is_mouse_held = self.ui.input.held;
                 workspace.update(elapsed, view::pad(workspace, &self.ui));
                 let around = Around {
                     themes: &self.themes,
@@ -290,6 +293,13 @@ impl Program for Editor {
         match &mut self.place {
             Place::Start(_) => None,
             Place::Project(workspace) => Some(workspace.pictures.loaded.atlas()),
+        }
+    }
+
+    fn signs(&mut self) -> Option<&mut Atlas> {
+        match &mut self.place {
+            Place::Start(_) => None,
+            Place::Project(workspace) => Some(workspace.fonts.loaded.atlas()),
         }
     }
 

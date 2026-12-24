@@ -1,14 +1,17 @@
 # Project files
 
-A project is a normal folder with a normal Rust package. Everything in it apart from pictures and sounds is text, so you can read it, compare it, and keep it in Git.
+A project is a normal folder with a normal Rust package. Everything in it apart from pictures, sounds and fonts is text, so you can read it, compare it, and keep it in Git.
 
 | File | What it is |
 |---|---|
 | `scenes/*.scene` | The scenes, one in each file. `main.scene` is the one that every game starts with. |
 | `pictures/` | PNG files for [sprites](objects.md#sprite). They become part of exported games. |
+| `pictures/keys/` | Pictures for the [keys in texts](input.md#show-the-key-in-a-text), if your game has some |
 | `sounds/` | WAV and OGG files for [sounds and music](sound.md). They become part of exported games too. |
-| `animations/` | How each picture is cut into frames, and the names of its animations. The editor writes these files, one for each picture that needs it. |
+| `fonts/` | TTF and OTF files for [texts](editor.md#fonts). They become part of exported games too. |
+| `animations/` | How each picture is cut into frames, the names of its animations, and which of its frames are [solid tiles](editor.md#solid-tiles) or belong to a [kind](editor.md#kinds-of-tiles). The editor writes these files, one for each picture that needs it. |
 | `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |
+| `runs/*.run` | [Runs that tests repeat](#runs-that-tests-repeat). Click one to watch it. |
 | `src/main.rs` | The list of all components and systems |
 | `src/*.rs` | Your code |
 | `Cargo.toml` | The name of the game, and the libraries it uses |
@@ -19,7 +22,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 
 ## main.rs
 
-The editor adds and removes your components here. You only have to change it to add or sort systems, or to add [bots](code.md#bots):
+The editor adds and removes your components here. You only have to change it to add or sort systems, or to add [bots](code.md#bots) and [checks](code.md#checks):
 
 ```
 mod basket;
@@ -69,8 +72,10 @@ object 9b1e0c44 Way out
 - `in` names the object that it is inside of. If there is no such object, or if the object would be inside of itself, the game reports it and puts the object on the outside.
 - `from` makes the object a copy of another scene, here `scenes/portal.scene`. It only lists the values that are its own.
 - Below that are the components, with the values that differ from their defaults.
+- The points of a [free form](editor.md#free-forms) are pairs of x and y with commas between them, such as `points 0 0, 4 0, 4 2.5`. They are counted from the place of the object.
+- A [map](objects.md#tiles) has one line for each row of cells, from top to bottom. It begins with the column and the row of its first cell, and then come the numbers of the tiles. `7*4` stands for four times the same, `.` for an empty cell, `7f` for a mirrored tile, and `7t1` for one that is turned by a quarter.
 
-Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes a scene file while the editor has it open, the editor shows that at once, and **Undo** takes it back. If you have unsaved changes, it asks which version to keep when you save.
+Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes, adds or removes a scene file while the editor has the project open, the editor shows that at once, and **Undo** takes it back. Only for a scene that you also changed and did not save, it asks which version to keep when you save.
 
 ## input.actions
 
@@ -87,6 +92,26 @@ button jump
 ```
 
 `button` and `direction` start an action. Below it is one line for each key. A direction has a stick, or four keys for up, left, down and right. Keys have the names of their places on a US keyboard, and the names of everything on a controller start with `Pad`.
+
+## Runs that tests repeat
+
+A [test](code.md#repeat-a-run-in-a-test) can play a run from a file. It has its own copy of the scenes, so it stays the same when you change a level.
+
+```
+lindworm-run 1
+
+seed 7
+pressed 60
+pressed 3 1
+
+lindworm-scene 1
+```
+
+- The seed gives the random numbers.
+- Each `pressed` has a number of ticks, and then what was held down during them as up to three hexadecimal numbers. Without any, nothing was held.
+- The rest are the scenes as above, with everything else that the run started from: the actions, the pictures that are cut into frames, all other scenes, and what the game had [saved](code.md#save-progress).
+
+If you rename a component or a field, the test tells which value does not fit the code any more. Change its name in this file too.
 
 ## Cargo.toml
 

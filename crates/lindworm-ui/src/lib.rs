@@ -13,6 +13,7 @@ mod icons;
 mod input;
 mod line;
 mod rect;
+mod rows;
 mod theme;
 mod ui;
 mod widgets;

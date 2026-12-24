@@ -15,6 +15,9 @@ pub struct Game {
     pub shows_ways: bool,
     #[hidden]
     pub kills: i32,
+    /// Ticks spent in the arenas so far. A pause does not count.
+    #[hidden]
+    pub time: i32,
 }
 
 /// Opens the first level, unless one is open already, as with "Play this scene".
@@ -27,10 +30,25 @@ pub fn open_first_level(world: &mut World) {
     }
 }
 
+/// The clock runs while the player is in an arena.
+pub fn count_time(world: &mut World) {
+    if world.player.ids().is_empty() {
+        return;
+    }
+    for (_, game) in world.game.iter_mut() {
+        game.time += 1;
+    }
+}
+
 pub fn health(world: &World) -> i32 {
     world.game.iter().next().map_or(0, |(_, game)| game.health)
 }
 
 pub fn kills(world: &World) -> i32 {
     world.game.iter().next().map_or(0, |(_, game)| game.kills)
+}
+
+/// In ticks.
+pub fn time(world: &World) -> i32 {
+    world.game.iter().next().map_or(0, |(_, game)| game.time)
 }

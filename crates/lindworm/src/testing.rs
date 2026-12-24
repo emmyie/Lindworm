@@ -7,9 +7,18 @@
 //! - [`start_scene!`](crate::start_scene) gives what the game starts from, with all
 //!   scenes and animations. [`check`](crate::check) lists what in it does not fit
 //!   the code.
-//! - [`Sim`](crate::Sim) is a running game. `step` does one tick with what the
+//! - [`Sim`] is a running game. `step` does one tick with what the
 //!   player presses, `game` is the world to look at, and `hash` sums it up.
 //! - [`Recording`] keeps the seed and every input, which is enough to repeat a run.
+//!
+//! A [`Trial`] is a game whose world a test can change, to try a rule in a situation
+//! that would take long to get to.
+//!
+//! [`kept_run`] reads a run that the editor kept in a file, and [`play_to_end`] repeats
+//! it, so that a mistake that was corrected once does not come back.
+//!
+//! [`broken_check`] asks all [checks](crate::Check) of the game, and a [`Trial`] does so
+//! after every tick. A [`RandomPlayer`] presses anything, to find what breaks them.
 //!
 //! [`play`] gives the hash after every tick, to store and [`compare`] with later.
 //! [`check_rollback`] notices state that a snapshot misses, and
@@ -36,6 +45,121 @@
 //! check_independent(&recording).unwrap();
 //! ```
 
+use lindworm_run::step_or_crash;
 pub use lindworm_run::{
     Crash, Recording, RunError, check_independent, check_rollback, compare, play,
 };
+pub use lindworm_world::RandomPlayer;
+use lindworm_world::{Actions, Issue, MAIN, Pad, Project, RunFile, Scene, Sim, Tick};
+
+/// Reads a run from a [`RunFile`]. `actions` are those that the game has now, because its
+/// rules ask for these.
+///
+/// # Errors
+///
+/// If the text is not a run, or if the scenes in it do not fit the code any more. Without
+/// that, a renamed field would lose its values, and the run would test something else.
+pub fn kept_run<W: Project>(text: &str, actions: &Actions) -> Result<Recording<W>, String> {
+    let run = RunFile::parse(text)?.with_actions(actions);
+    if let Some(issue) = lindworm_world::check::<W>(&run.scenes).first() {
+        let problem = describe(issue, &run.scenes);
+        return Err(format!("the scenes of the run do not fit the code. {problem}"));
+    }
+    let mut recording = Recording::new(run.seed, &run.scenes);
+    run.pads.iter().for_each(|pad| recording.push(&[*pad]));
+    Ok(recording)
+}
+
+/// Such as `cave: Guard.walker.speed: it has no such field`.
+fn describe(issue: &Issue, all: &Scene) -> String {
+    let scene = if issue.scene.is_empty() { Some(all) } else { all.other(&issue.scene) };
+    let object = scene.and_then(|scene| scene.get(issue.object));
+    let name = object.map_or("", |object| &object.name);
+    let place = [name, &issue.component, &issue.field];
+    let place: Vec<&str> = place.into_iter().filter(|part| !part.is_empty()).collect();
+    let scene = if issue.scene.is_empty() { MAIN } else { &issue.scene };
+    format!("{scene}: {}: {}", place.join("."), issue.problem)
+}
+
+/// Repeats a run, and gives the game as it is at its end.
+///
+/// # Errors
+///
+/// If a rule panics or a [check](crate::Check) of the game does not hold, with the tick.
+pub fn play_to_end<W: Project>(recording: &Recording<W>) -> Result<Sim<W>, String> {
+    let mut sim = recording.first_state();
+    for pads in recording.ticks() {
+        step_or_crash(&mut sim, pads).map_err(|crash| crash.to_string())?;
+        if let Some(problem) = broken_check(sim.game()) {
+            return Err(format!("tick {} broke the check {problem}", sim.tick()));
+        }
+    }
+    Ok(sim)
+}
+
+/// The first check of the game that this world does not pass, with what it says.
+pub fn broken_check<W: Project>(world: &W) -> Option<String> {
+    W::CHECKS.iter().find_map(|(name, check)| Some(format!("{name}: {}", check(world)?)))
+}
+
+/// A game whose world can be changed between two ticks. Use it to test one rule: put
+/// the objects where they have to be, do a few ticks, and look at what came of it.
+///
+/// Inputs alone do not repeat such a run. For a recording, use a [`Sim`].
+///
+/// ```
+/// use lindworm::prelude::*;
+/// use lindworm::testing::Trial;
+/// use lindworm::Scene;
+///
+/// # lindworm::project! { components {} systems { lindworm::physics } }
+/// let mut trial = Trial::<World>::new(1, &Scene::default());
+/// let stone = trial.world.objects.add("Stone");
+/// trial.world.place.set(stone, Place::default());
+/// trial.world.body.set(stone, Body::default());
+/// trial.world.collider.set(stone, Collider::default());
+/// trial.wait(60);
+/// assert!(trial.world.place[stone].position.y < fx!(-1));
+/// ```
+#[derive(Clone)]
+pub struct Trial<W> {
+    pub world: W,
+    tick: u32,
+}
+
+impl<W: Project> Trial<W> {
+    /// A game before its first tick, like that of [`Sim::new`](crate::Sim::new).
+    pub fn new(seed: u64, scenes: &Scene) -> Trial<W> {
+        Trial { world: W::new(seed, scenes), tick: 0 }
+    }
+
+    /// How many ticks have been done.
+    pub fn tick(&self) -> u32 {
+        self.tick
+    }
+
+    /// Does one tick with what the player presses, in the way the game does it.
+    ///
+    /// # Panics
+    ///
+    /// If a [check](crate::Check) of the game does not hold afterwards.
+    #[track_caller]
+    pub fn step(&mut self, pad: Pad) {
+        let tick = Tick { number: self.tick, inputs: &[pad] };
+        for system in W::SYSTEMS {
+            (system.run)(&mut self.world, &tick);
+        }
+        self.tick += 1;
+        if let Some(problem) = broken_check(&self.world) {
+            panic!("tick {} broke the check {problem}", self.tick);
+        }
+    }
+
+    /// Does some ticks without a key.
+    #[track_caller]
+    pub fn wait(&mut self, ticks: u32) {
+        for _ in 0..ticks {
+            self.step(Pad::default());
+        }
+    }
+}

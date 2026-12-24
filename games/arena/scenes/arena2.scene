@@ -1,12 +1,35 @@
 lindworm-scene 1
 
-object 00000001 Room
-  from parts/room
+object 00000001 Map
   place
-
-object 00000002 HUD
-  from parts/hud
-  place
+    position -18 -10
+  tiles
+    picture tiles.png
+    order -3
+    friction 0
+    cells
+      0 19 46 44 55 53*2 52 54 52 54*2 30*2 54*3 55 53*2 30 53 54 52 54*2 52 55 54 55 53*2 55 30 53 52 43 46
+      0 18 46 34 64 65 66 67 66 67 64 65 66 67 68 69 64 65 66 67 64 65 64 65 66 67 64 65 66 67 66 67 66 67 64 65 28 47
+      0 17 46 34 56 57 56 57 56 57 58 59 56 57 56 57 58 59 62 63 58 59 58 59 56 57 62 63 58 59 58 59 58 59 58 59 28 47
+      0 16 46 34 64 65 64 65 64 3 66 67 64 65 64 65 66 67 70 71 66 67 66 67 64 65 70 71 66 67 3 67 66 67 66 67 28 46
+      0 15 46 34 56 57 58 59 60 6 56 57 58 59 56 57 58 59 56 57 56 57 58 59 62 63 56 57 56 57 6 57 62 63 58 59 28 46
+      0 14 46 34 64 65 66 67 68 6 64 65 66 16 18 65 66 67 64 65 64 65 66 67 70 16 18 65 64 65 6 65 70 71 66 67 28 46
+      0 13 46 34 58 59 58 59 62 1 60 61 56 11 15 57 58 59 56 57 56 57 62 63 60 11 15 59 58 59 1 57 56 57 58 59 28 47
+      0 12 46 34 66 67 66 67 70 71 68 69 64 65 64 65 66 67 64 65 64 65 70 71 68 69 66 67 66 67 64 65 64 65 66 67 28 47
+      0 11 47 34 58 59 56 57 58 59 58 59 56 57 60 61 58 59 58 59 56 57 62 63 56 57 62 63 58 59 60 61 56 57 56 57 28 46
+      0 10 46 34 66 67 64 65 66 67 66 67 64 65 68 69 66 16 35*4 18 71 64 65 70 71 66 67 68 69 64 65 64 65 28 46
+      0 9 46 34 58 59 56 57 56 57 56 57 56 57 58 59 58 11 30 55*2 52 15 57 58 59 56 57 58 59 56 57 56 57 58 59 28 46
+      0 8 46 34 66 67 64 65 64 65 64 65 64 65 66 67 66 67 66 67 64 65 64 65 66 67 64 65 66 67 64 65 64 65 66 67 28 46
+      0 7 47 34 60 61 60 61 56 57 62 63 58 59 56 57 56 57 56 57 56 57 56 57 58 59 56 57 56 57 56 57 56 57 58 59 28 46
+      0 6 46 34 68 69 68 69 64 3 70 71 66 16 18 65 64 65 64 65 64 65 64 65 66 16 18 65 64 65 3 65 64 65 66 67 28 46
+      0 5 46 34 56 57 58 59 58 6 62 63 58 11 15 59 58 59 56 57 58 59 58 59 56 11 15 59 56 57 6 59 58 59 56 57 28 46
+      0 4 47 34 64 65 66 67 66 6 70 71 66 67 66 67 66 67 64 65 66 67 66 67 64 65 66 67 64 65 6 67 66 67 64 65 28 46
+      0 3 46 34 60 61 56 57 56 1 58 59 58 59 58 59 58 59 58 59 56 57 58 59 58 59 58 59 56 57 1 57 56 57 62 63 28 47
+      0 2 46 34 68 69 64 65 64 65 66 67 66 67 66 67 66 67 66 67 64 65 66 67 66 67 66 67 64 65 64 65 64 65 70 71 28 46
+      0 1 46 34 58 59 56 57 58 59 60 61 58 59 56 57 56 57 56 57 58 59 62 63 58 59 58 59 56 57 62 63 56 57 58 59 28 46
+      0 0 46 45 35*32 42 46
+  room
+    size 35 20
 
 object 00000003 Player
   from parts/player
@@ -25,6 +48,11 @@ object 00000005 Waves
     first 10
     more 6
     haste 0.5
+
+object 00000006 Guide
+  guide
+    goodbye Nicely done! Take the {#9be88f}portal{#}, there is only one arena left.
+    hello More of them this time. Let them run around a {#ffe08a}pillar{#}, and shoot when they come out.
 
 object 00000011 Gate 1
   from parts/gate
@@ -46,74 +74,24 @@ object 00000014 Gate 4
   place
     position 14 -7
 
-object 00000021 Wall 1
-  from parts/wall
+object 00000021 Pillar 1
+  from parts/pillar
   place
-    position 0 0
-    scale 6 1
-  sprite
-    picture wall-6x1.png
+    position -7 0
 
-object 00000022 Wall 2
-  from parts/wall
+object 00000022 Pillar 2
+  from parts/pillar
   place
-    position -6 3.5
-    scale 2 2
-  sprite
-    picture wall-2x2.png
+    position 7 0
 
-object 00000023 Wall 3
-  from parts/wall
+object 00000023 Column 1
+  from parts/column
   place
-    position 6 3.5
-    scale 2 2
-  sprite
-    picture wall-2x2.png
+    angle 12
+    position 0.5 3.6
 
-object 00000024 Wall 4
-  from parts/wall
+object 00000024 Column 2
+  from parts/column
   place
-    position -6 -3.5
-    scale 2 2
-  sprite
-    picture wall-2x2.png
-
-object 00000025 Wall 5
-  from parts/wall
-  place
-    position 6 -3.5
-    scale 2 2
-  sprite
-    picture wall-2x2.png
-
-object 00000026 Wall 6
-  from parts/wall
-  place
-    position -10 5.5
-    scale 1 4
-  sprite
-    picture wall-1x4.png
-
-object 00000027 Wall 7
-  from parts/wall
-  place
-    position -10 -5.5
-    scale 1 4
-  sprite
-    picture wall-1x4.png
-
-object 00000028 Wall 8
-  from parts/wall
-  place
-    position 10 5.5
-    scale 1 4
-  sprite
-    picture wall-1x4.png
-
-object 00000029 Wall 9
-  from parts/wall
-  place
-    position 10 -5.5
-    scale 1 4
-  sprite
-    picture wall-1x4.png
+    angle -12
+    position -0.5 -3.8

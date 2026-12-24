@@ -54,17 +54,29 @@ Where the object is. Every object that is drawn or moves needs one.
 
 ### Shape
 
-Draws a box or a circle.
+Draws a box, a circle or another form in one color.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Form | Box | Box or Round. A round shape is a circle, or a pill if its sides differ. |
+| Form | Box | One of the forms below |
 | Size | 1, 1 | Width and height |
+| Points | nothing | The corners of a free form, which has no size. [Draw them](editor.md#free-forms) in the scene. |
 | Color | c9cdd6 | Two more digits at the end make it see-through |
 | Corner | 0 | How round the corners of a box are, from 0 to 1 |
 | Border | 0 | The width of the line around the shape, from 0 to 1 |
 | Border color | 23262d | |
 | Order | 0 | Whatever has a higher number is drawn on top: shapes, sprites and texts |
+
+| Form | |
+|---|---|
+| Box | |
+| Round | A circle, or a pill if its sides differ |
+| Capsule | A pill along the longer side. Good for people, because it does not get caught at edges. |
+| Triangle | With the tip at the top |
+| Ramp | Goes up to the right. With a **Scale** of -1, 1 it goes up to the left. |
+| Diamond | |
+| Hexagon | Two of its six corners are at the left and right. If all sides should be equal, the width is 1.155 times the height. |
+| Free | Goes around its own points: a hill, a rock, a bowl. It has up to 64 corners, and can have dents. |
 
 ### Sprite
 
@@ -95,17 +107,65 @@ Shows the frames of a **Sprite** one after the other while the game runs.
 
 [Rules can change the animation](code.md#change-the-animation), for example when someone starts to walk.
 
-### Text
+### Tiles
 
-Writes text with the pixel font of the engine.
+A map: a grid that you paint with small pictures, for floors, walls and whole levels. [Paint a map](editor.md#maps) shows how.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Text | Text | |
-| Size | 1 | The height of a line, from 0 to 4 |
-| Align | Center | Which part of the text is at the place of the object: its left end, its center or its right end. The rest moves when the text gets longer. |
+| Picture | nothing | A PNG file in the folder `pictures`. Each of its frames is a tile. |
+| Size | 1, 1 | Width and height of one tile |
+| Color | ffffff | The picture is multiplied with this color, so white leaves it as it is |
+| Order | 0 | Like that of a shape. A floor needs a lower number than what stands on it. |
+| Friction | 0.5 | How well solid tiles grip what touches them. At 0, everything slides off. |
+| Cells | | Which tile is where. You paint this. |
+
+- The lower left corner of the first cell is at the place of the object.
+- A map is never mirrored: with a **Scale** below zero, its own or that of an object around it, it is as large as with the same number above zero.
+- Which tiles are solid belongs to the picture, so that it is the same in all maps. A map needs no **Collider**. With one that has **Solid** off, nothing stops at its tiles.
+- One object is one layer. For something that hangs over the player, add a second map with a higher **Order**.
+- [Rules can read and change maps](code.md#maps) while the game runs.
+
+### Text
+
+Writes text, in one or more lines.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Text | Text | **Enter** keeps what you typed. **Shift Enter** starts a new line. |
+| Font | Small capitals | One of the fonts that every game has, or a [file of your own](editor.md#fonts). A text that you add in the editor starts with **Pixel**. |
+| Size | 1 | The height of a capital letter, from 0 to 4 |
+| Width | 0 | Lines that would be longer go on in the next one. With 0, they are as long as their words. |
 | Color | ffffff | |
+| Align | Center | Which part of the text is at the place of the object: its left end, its center or its right end. The rest moves when the text gets longer. |
+| Vertical | Middle | The same from top to bottom, for when it gets more lines |
+| Outline | 0 | The width of a line around all letters, from 0 to 0.5. It makes a text readable on any background. |
+| Outline color | 000000 | |
+| Shadow | 0, 0 | How far away the shadow is. With 0 and 0 there is none. |
+| Shadow color | 000000 | |
+| Speed | 0 | How many letters appear per second, from 0 to 60. With 0, all of them are there at once. [Rules](code.md#write-letter-by-letter) can wait for the end. |
 | Order | 10 | Like that of a shape, so that text is on top of most shapes |
+| Shown | | Only in a running game: how many letters have appeared since it started |
+
+**Fonts.** Every game has three:
+
+| Font | What it is for |
+|---|---|
+| Small capitals | Short words and numbers in games with few pixels. It writes everything in capitals. |
+| Pixel | Pixel art. It has small letters too. |
+| Smooth | Everything that is not pixel art. It stays smooth in every size. |
+
+They have the letters of all languages that use the Latin alphabet, Greek and Cyrillic, and many signs, such as `€ → ♥ ★ ✓`. If a font does not have a letter, another one steps in. Languages that are written from right to left do not work yet.
+
+**Marks** in braces change a part of a text, or put something else into it:
+
+| Mark | What it does |
+|---|---|
+| `{#ff5555}` | Goes on in this color, until `{#}` |
+| `{coin.png}` | A [picture](editor.md#pictures), as high as a capital letter. `{coin.png 3}` is one frame of it. |
+| `{jump}` | [The key](input.md#show-the-key-in-a-text) for the action `jump` |
+
+So `Pay {#ffcc33}20{#} {coin.png} with {buy}` shows a yellow 20, a coin and a key.
 
 ### Body
 
@@ -127,8 +187,9 @@ The part of an object that touches others. It can differ from the shape.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Form | Box | Box or Round |
+| Form | Box | The same [forms](#shape) as for a shape. Only a round one is always a circle. |
 | Size | 1, 1 | Width and height. Round ones use the larger of the two. |
+| Points | nothing | The corners of a free form. The editor can also [find them in the picture](editor.md#free-forms). |
 | Solid | on | Stops bodies. If it is off, touches are only noticed, as for a coin or a goal. |
 | Friction | 0.5 | How well it grips, from 0 to 1. At 0, everything slides off. |
 

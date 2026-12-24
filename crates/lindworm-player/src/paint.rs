@@ -1,8 +1,8 @@
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, DrawnLook, Mark, MarkForm, Scenery};
-use lindworm_world::Pad;
+use lindworm_link::{Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, TileChunk};
+use lindworm_world::{Cells, Pad, Tile};
 
-use crate::Pictures;
+use crate::{Media, Pictures, TileLook};
 
 /// Width by height of most screens.
 pub const NORMAL_RATIO: f32 = 16.0 / 9.0;
@@ -30,11 +30,11 @@ impl Fit {
     }
 
     /// The scenery as it is drawn into the area.
-    pub fn canvas(&self, scenery: &Scenery, pictures: &Pictures) -> Canvas {
+    pub fn canvas(&self, scenery: &Scenery, media: Media) -> Canvas {
         let mut canvas = Canvas::new(self.half);
         canvas.camera = self.center;
         canvas.background = Color(scenery.background);
-        paint(&mut canvas, scenery, pictures);
+        paint(&mut canvas, scenery, media);
         paint_marks(&mut canvas, &scenery.marks, self.point);
         canvas
     }
@@ -53,21 +53,67 @@ impl Fit {
 }
 
 /// Turns what a game wants to show into shapes.
-pub fn paint(canvas: &mut Canvas, scenery: &Scenery, pictures: &Pictures) {
+pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: Media) {
     for item in &scenery.items {
         match &item.look {
-            DrawnLook::Shape { round, corner, border, border_color } => {
+            DrawnLook::Shape { round, corners, corner, border, border_color } => {
                 let corner = if *round { item.half[0].min(item.half[1]) } else { *corner };
                 let shape = Shape::rect(item.center, item.half, Color(item.color))
                     .rounded(corner)
                     .bordered(*border, Color(*border_color))
                     .turned(item.angle);
-                canvas.shapes.push(shape);
+                if corners.is_empty() {
+                    canvas.shapes.push(shape);
+                } else {
+                    canvas.form(shape, corners);
+                }
             }
             DrawnLook::Sprite(frame) => canvas.shapes.push(pictures.shape(item, frame)),
-            DrawnLook::Text(words, anchor) => text(canvas, item, words, *anchor),
+            DrawnLook::Tiles(frame, chunks) => tiles(canvas, item, (frame, chunks), pictures),
+            DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),
         }
     }
+}
+
+/// Every tile of a map that can be seen.
+fn tiles(
+    canvas: &mut Canvas,
+    item: &Drawn,
+    (frame, chunks): (&FrameInfo, &[TileChunk]),
+    pictures: &Pictures,
+) {
+    let side = Cells::CHUNK_SIDE;
+    let (sine, cosine) = item.angle.sin_cos();
+    // From tiles, counted from the corner of the map, to the world.
+    let place = |[x, y]: [f32; 2]| {
+        let [x, y] = [x * 2.0 * item.half[0], y * 2.0 * item.half[1]];
+        [item.center[0] + x * cosine - y * sine, item.center[1] + x * sine + y * cosine]
+    };
+    let radius = |tiles: f32| (item.half[0].hypot(item.half[1])) * tiles;
+    let is_seen = |center: [f32; 2], radius: f32| {
+        (0..2).all(|axis| {
+            (center[axis] - canvas.camera[axis]).abs() <= canvas.view_half[axis] + radius
+        })
+    };
+    let Drawn { center, half, angle, color, .. } = *item;
+    let look = TileLook { center, half, angle, color: Color(color) };
+    let mut shapes = Vec::new();
+    for chunk in chunks {
+        let [left, bottom] = chunk.corner;
+        let middle = [left, bottom].map(|corner| (corner + side / 2) as f32);
+        if !is_seen(place(middle), radius(side as f32)) {
+            continue;
+        }
+        for (bits, at) in chunk.tiles.iter().zip(0..) {
+            let Some(tile) = Tile::from_bits(*bits) else { continue };
+            let center =
+                place([left + at % side, bottom + at / side].map(|cell| cell as f32 + 0.5));
+            if is_seen(center, radius(1.0)) {
+                shapes.push(pictures.tile(TileLook { center, ..look }, frame, tile));
+            }
+        }
+    }
+    canvas.shapes.extend(shapes);
 }
 
 /// Lines as thin as those of the editor, however much of the world can be seen.
@@ -99,30 +145,17 @@ fn paint_marks(canvas: &mut Canvas, marks: &[Mark], point: f32) {
     }
 }
 
-/// The middle of a text whose place can be at one of its ends.
-pub fn text_middle(item: &Drawn, words: &str, anchor: f32) -> [f32; 2] {
-    let way = -anchor * Canvas::text_width(item.half[1] * 2.0, words) / 2.0;
-    let (sine, cosine) = item.angle.sin_cos();
-    [item.center[0] + way * cosine, item.center[1] + way * sine]
-}
-
-fn text(canvas: &mut Canvas, item: &Drawn, words: &str, anchor: f32) {
-    let middle = text_middle(item, words, anchor);
-    let first = canvas.shapes.len();
-    canvas.text([0.0, 0.0], item.half[1] * 2.0, Color(item.color), words);
-    let (sine, cosine) = item.angle.sin_cos();
-    for shape in &mut canvas.shapes[first..] {
-        let [x, y] = shape.center;
-        let center = [middle[0] + x * cosine - y * sine, middle[1] + x * sine + y * cosine];
-        *shape = Shape { center, ..shape.turned(item.angle) };
-    }
-}
+/// Something that comes further than this in a single tick did not move there, but was
+/// put there. In heights of the view.
+const JUMP: f32 = 0.5;
 
 /// A scenery `part` of the way from one tick to the next, so that movement is
 /// smooth on every screen.
 pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
     let mix = |from: f32, to: f32| from + (to - from) * part;
     let point = |from: [f32; 2], to: [f32; 2]| [mix(from[0], to[0]), mix(from[1], to[1])];
+    let jumped =
+        |from: [f32; 2], to: [f32; 2]| (to[0] - from[0]).hypot(to[1] - from[1]) > JUMP * now.height;
     let mut next = before.items.iter();
     let mut items = now.items.clone();
     for item in &mut items {
@@ -137,7 +170,7 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
             }
             None => before.items.iter().find(same),
         };
-        if let Some(from) = found {
+        if let Some(from) = found.filter(|from| !jumped(from.center, item.center)) {
             item.center = point(from.center, item.center);
             // The short way around.
             let turn = (item.angle - from.angle + std::f32::consts::PI)
@@ -147,8 +180,9 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
             item.half = point(from.half, item.half);
         }
     }
+    let has_cut = jumped(before.center, now.center);
     Scenery {
-        center: point(before.center, now.center),
+        center: if has_cut { now.center } else { point(before.center, now.center) },
         height: mix(before.height, now.height),
         background: now.background,
         items,
@@ -161,7 +195,7 @@ mod tests {
     use super::*;
 
     fn scenery(object: u64, x: f32, angle: f32) -> Scenery {
-        let look = DrawnLook::Text(String::new(), 0.0);
+        let look = DrawnLook::Text(Default::default());
         let item = Drawn { object, center: [x, 0.0], angle, half: [1.0; 2], color: [0; 4], look };
         Scenery { center: [x, 0.0], height: 10.0, items: vec![item], ..Scenery::default() }
     }
@@ -173,6 +207,17 @@ mod tests {
         assert!(half.items[0].angle.abs() < 0.1, "it turns the short way");
         let new = between(&scenery(1, 0.0, 0.0), &scenery(2, 4.0, 1.0), 0.5);
         assert_eq!(new.items[0].center[0], 4.0, "a new object does not fly in");
+    }
+
+    #[test]
+    fn a_jump_across_the_screen_is_not_smooth() {
+        // The view is 10 units high.
+        let place = |x: f32| {
+            let half = between(&scenery(1, 0.0, 0.0), &scenery(1, x, 1.0), 0.5);
+            (half.center[0], half.items[0].center[0], half.items[0].angle > 0.9)
+        };
+        assert_eq!(place(4.9), (2.45, 2.45, false));
+        assert_eq!(place(-5.1), (-5.1, -5.1, true));
     }
 
     #[test]

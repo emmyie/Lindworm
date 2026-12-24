@@ -1,0 +1,37 @@
+lindworm-scene 1
+
+object 00000001 Speech
+  place
+  shape
+    color 10131dd9
+    corner 0.3
+    order 14
+    size 19 2.6
+  speech
+    face 00000002
+    words 00000003
+
+object 00000002 Robot
+  in 00000001
+  place
+    position -7.9 0
+  sprite
+    order 15
+    picture robot.png
+    size 2.2 2.2
+  animation
+    frames listen
+
+object 00000003 Words
+  in 00000001
+  place
+    position -6.2 0
+  text
+    align Left
+    color e8ecf5
+    font pixel
+    order 15
+    size 0.45
+    speed 32
+    text Hello! These words appear letter by letter, and go on in the next line.
+    width 15.2

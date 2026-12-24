@@ -2,15 +2,21 @@
 //! [`Workspace`] and changes it only in answer to the user.
 
 mod bottom;
+mod cameras;
 mod code;
 mod dialogs;
+pub mod drawing;
 mod export;
 mod files;
 mod find;
+mod font;
 mod game;
+mod hand;
 mod input;
 mod inspector;
 pub mod paint;
+pub mod painting;
+mod pick;
 mod picker;
 mod picture;
 mod runs;
@@ -20,10 +26,12 @@ mod shortcuts;
 mod shown;
 mod sound;
 mod start;
+mod tile_marks;
 mod timeline;
 mod toast;
 mod top;
 mod tree;
+mod under;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -40,7 +48,6 @@ pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
 pub use game::{has_controls, hold_mouse, pad};
-pub use scene::object_below;
 pub use search::Search;
 pub use sound::length;
 pub use start::{StartRequest, StartScreen};
@@ -63,6 +70,8 @@ pub struct ViewState {
     pub colliders: bool,
     pub paths: bool,
     scene: scene::SceneView,
+    painting: painting::PaintState,
+    drawing: drawing::Drawing,
     /// Objects to show as large as possible, or everything if there are none.
     pub zoom_to: Option<Vec<u32>>,
     /// Starts anew with every click, so that each drag is undone at once.
@@ -80,6 +89,9 @@ pub struct ViewState {
     /// How many lines of output were there, to notice new ones.
     output_lines: usize,
     output_filter: String,
+    /// The same for the log of the run.
+    log_lines: usize,
+    log_filter: String,
     /// The text of the problem that is shown in full.
     full_problem: Option<String>,
     pub dialogs: Dialogs,
@@ -105,6 +117,8 @@ impl Default for ViewState {
             colliders: false,
             paths: true,
             scene: scene::SceneView::default(),
+            painting: painting::PaintState::default(),
+            drawing: drawing::Drawing::default(),
             zoom_to: Some(Vec::new()),
             gesture: 0,
             tree: tree::TreeState::default(),
@@ -117,6 +131,8 @@ impl Default for ViewState {
             bottom_tab: bottom::BottomTab::Problems,
             output_lines: 0,
             output_filter: String::new(),
+            log_lines: 0,
+            log_filter: String::new(),
             full_problem: None,
             dialogs: Dialogs::default(),
             find: find::FindState::default(),
@@ -216,10 +232,14 @@ pub fn show(
     if ui.input.clicked {
         workspace.view.gesture = workspace.new_gesture();
     }
+    painting::end_left_stroke(&mut workspace.view.painting);
+    // While something is dragged, Esc gives that up and keeps the selection.
+    let is_given_up = ui.input.escape && workspace.view.scene.is_dragging();
     let action = if std::mem::take(&mut workspace.view.wants_to_quit) {
         Some(Action::Quit)
-    } else if workspace.view.dialogs.are_closed() {
-        actions::pressed(workspace, ui, controls)
+    } else if workspace.view.dialogs.are_closed() && !is_given_up {
+        let pressed = actions::pressed(workspace, ui, controls);
+        hand::use_space(workspace, ui, controls, pressed)
     } else {
         None
     };
@@ -389,6 +409,7 @@ fn component_icon(name: &str) -> Icon {
         "shape" => Icon::Shapes,
         "sprite" => Icon::Image,
         "animation" => Icon::Play,
+        "tiles" => Icon::Tiles,
         "text" => Icon::Text,
         "body" => Icon::Body,
         "collider" => Icon::Collider,
@@ -397,6 +418,14 @@ fn component_icon(name: &str) -> Icon {
         "sound" => Icon::Volume,
         "lifetime" => Icon::Clock,
         _ => Icon::Braces,
+    }
+}
+
+fn asset_icon(asset: Asset) -> Icon {
+    match asset {
+        Asset::Picture => Icon::Image,
+        Asset::Sound => Icon::Volume,
+        Asset::Font => Icon::Text,
     }
 }
 

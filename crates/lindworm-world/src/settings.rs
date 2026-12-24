@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Fx, hash_fields};
 
+use crate::Saved;
 use crate::field::short;
 use crate::text::{escape, unescape};
 
@@ -95,18 +96,19 @@ impl Settings {
     }
 }
 
-/// Everything that the player chose in a game, for the next one to start with. It is
-/// a part of the start of a run, because rules can read it.
+/// Everything that the player chose and reached in a game, for the next one to start
+/// with. It is a part of the start of a run, because rules can read it.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Chosen {
     /// Groups of sounds, and how loud they are.
     pub volumes: Vec<(String, Fx)>,
     pub settings: Settings,
+    pub saved: Saved,
 }
 
 impl Chosen {
     /// The words that its lines start with.
-    pub const WORDS: [&'static str; 3] = ["volume", "setting", "own_setting"];
+    pub const WORDS: [&'static str; 4] = ["volume", "setting", "own_setting", Saved::WORD];
 
     /// One line for each choice, such as `volume 0.5 music`.
     pub fn lines(&self) -> Vec<String> {
@@ -120,12 +122,15 @@ impl Chosen {
         let line = |(word, name, value): (&str, &str, Fx)| {
             format!("{word} {} {}", short(&value, Fx::parse), escape(name))
         };
-        all.map(line).collect()
+        all.map(line).chain(self.saved.lines()).collect()
     }
 
     /// Takes over one of the [`lines`](Chosen::lines). Returns nothing if it does not
     /// make sense.
     pub fn read(&mut self, line: &str) -> Option<()> {
+        if let Some(rest) = line.strip_prefix(Saved::WORD).and_then(|rest| rest.strip_prefix(' ')) {
+            return self.saved.read(rest);
+        }
         let mut words = line.splitn(3, ' ');
         let (word, value) = (words.next()?, Fx::parse(words.next()?)?);
         let name = unescape(words.next()?);
@@ -157,7 +162,9 @@ mod tests {
         settings.set("shake", fx!(0.2));
         settings.set("two words", fx!(-3));
         let volumes = [("music".to_owned(), fx!(0.5))].into();
-        let chosen = Chosen { volumes, settings };
+        let mut saved = Saved::default();
+        saved.set("gold", 40_000);
+        let chosen = Chosen { volumes, settings, saved };
         let mut read = Chosen::default();
         for line in chosen.lines() {
             read.read(&line).unwrap();

@@ -26,9 +26,14 @@ struct Gone {
 }
 
 /// Names that the engine did not use itself at first.
-const NEW_NAMES: [&str; 5] = ["sound", "sounds", "lifetime", "debug", "settings"];
-const NAME_IS_TAKEN: &str = "Since Lindworm 0.1.5, every world has something with this name. Give \
+const NEW_NAMES: [&str; 7] = ["sound", "sounds", "lifetime", "debug", "settings", "saved", "tiles"];
+const NAME_IS_TAKEN: &str = "In newer versions of Lindworm, every world has something with this name. Give \
                              your component another one, in main.rs and in the scenes.";
+/// Methods that every world did not have at first. A game may have its own.
+const NEW_METHODS: [&str; 6] =
+    ["cell_at", "cell_center", "tile", "tile_kind", "cells_of", "set_tile"];
+const METHOD_IS_TAKEN: &str = "In newer versions of Lindworm, every world has a method with this name. Give \
+                               yours another one, also where it is called.";
 
 const GONE: &[Gone] = &[
     Gone {
@@ -100,6 +105,11 @@ pub fn explanation(problem: &str) -> Option<&'static str> {
     let is_taken = |name: &str| problem == format!("field `{name}` is already declared");
     if NEW_NAMES.iter().any(|name| is_taken(name)) {
         return Some(NAME_IS_TAKEN);
+    }
+    let is_defined_twice =
+        |name: &str| problem == format!("duplicate definitions with name `{name}`");
+    if NEW_METHODS.iter().any(|name| is_defined_twice(name)) {
+        return Some(METHOD_IS_TAKEN);
     }
     let is_about = |gone: &&Gone| gone.complaint.iter().all(|part| problem.contains(part));
     GONE.iter().find(is_about).map(|gone| gone.advice)
@@ -542,5 +552,9 @@ lindworm = { path = \"where/it/was\" }
         let taken = explanation("field `lifetime` is already declared");
         assert!(taken.unwrap().contains("another one"));
         assert_eq!(explanation("field `moth` is already declared"), None);
+        assert!(explanation("field `tiles` is already declared").is_some());
+        let taken = explanation("duplicate definitions with name `set_tile`");
+        assert!(taken.unwrap().contains("another one"));
+        assert_eq!(explanation("duplicate definitions with name `fly`"), None);
     }
 }

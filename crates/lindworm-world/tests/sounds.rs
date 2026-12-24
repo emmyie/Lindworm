@@ -3,7 +3,7 @@
 
 extern crate lindworm_world as lindworm;
 
-use lindworm::{Button, Chosen, Fx, Pad, Play, Project, Scene, Settings, Sound, fx, vec2};
+use lindworm::{Button, Chosen, Fx, Pad, Play, Project, Saved, Scene, Settings, Sound, fx, vec2};
 use lindworm_run::{History, check_independent, check_rollback};
 
 fn make_noise(world: &mut World) {
@@ -183,7 +183,11 @@ fn a_game_starts_with_what_was_chosen_the_last_time() {
     let volumes = vec![("music".to_owned(), fx!(0.3)), ("my voices".to_owned(), Fx::ZERO)];
     let mut settings = Settings::default();
     settings.set("shake", fx!(0.5));
-    let chosen = Chosen { volumes: volumes.clone(), settings: settings.clone() };
+    let mut saved = Saved::default();
+    saved.set("gold", 40_000);
+    saved.set_list("heroes", ["the knight", "the mage"]);
+    let chosen =
+        Chosen { volumes: volumes.clone(), settings: settings.clone(), saved: saved.clone() };
     let scene = Scene { chosen, ..Scene::parse(GAME).unwrap() };
     assert_eq!(Scene::parse(&scene.write()).unwrap(), scene);
     let mut history = History::<World>::new(1, &scene);
@@ -193,6 +197,7 @@ fn a_game_starts_with_what_was_chosen_the_last_time() {
     let end = history.at(3);
     assert_eq!(end.game().sounds.volumes(), volumes);
     assert_eq!(end.game().settings, settings);
+    assert_eq!(end.game().saved, saved);
     let music = &end.game().soundscape().going.pop().unwrap().heard;
     assert_eq!((music.file.as_str(), music.volume), ("theme.ogg", fx!(0.3) * fx!(0.5)));
 }

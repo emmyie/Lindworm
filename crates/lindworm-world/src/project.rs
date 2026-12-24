@@ -2,16 +2,19 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Fx, Game, Table, Tick, Vec2, hash_fields};
+use lindworm_sim::{EntityId, Fx, Game, Table, Tick, Vec2, hash_fields};
 
 use crate::camera::{Filming, move_cameras, view};
 use crate::load::find;
+use crate::physics::near;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
+use crate::writing::write_on;
 use crate::{
-    AnyTable, Button, Camera, DebugDrawing, Keys, Log, Moving, Objects, Pad, Picture, Place, Scene,
-    Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text,
+    AnyTable, Button, Camera, Chosen, Collider, DebugDrawing, Keys, Log, Mapped, Moving, Objects,
+    Pad, Picture, Place, Saved, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite,
+    Text, Tiles,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -27,15 +30,29 @@ pub struct Blocks<'a> {
     pub shape: &'a Table<Shape>,
     pub sprite: &'a Table<Sprite>,
     pub sheets: &'a [Sheet],
+    pub tiles: &'a Table<Tiles>,
+    pub collider: &'a Table<Collider>,
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub sound: &'a Table<Sound>,
     pub sounds: &'a Sounds,
     pub keys: &'a Keys,
     pub settings: &'a Settings,
+    pub saved: &'a Saved,
     pub log: &'a Log,
     pub debug: &'a DebugDrawing,
     pub is_paused: bool,
+}
+
+impl Blocks<'_> {
+    /// What the player chose and reached, for the next game to start with.
+    pub fn chosen(&self) -> Chosen {
+        Chosen {
+            volumes: self.sounds.volumes(),
+            settings: self.settings.clone(),
+            saved: self.saved.clone(),
+        }
+    }
 }
 
 /// Plays a game in place of a person. It looks at the world and decides what to
@@ -43,10 +60,17 @@ pub struct Blocks<'a> {
 /// returns nothing.
 pub type Bot<W> = fn(&W) -> Option<Pad>;
 
+/// Says what is wrong with the world, or nothing if all is well. The editor and the tests
+/// ask it after every tick, but exported games do not.
+pub type Check<W> = fn(&W) -> Option<String>;
+
 /// A world made with [`project!`](crate::project).
 pub trait Project: Game<Input = Pad, Start = Scene> {
     /// Every bot with its path in the code.
     const BOTS: &'static [(&'static str, Bot<Self>)];
+
+    /// Every check with its path in the code.
+    const CHECKS: &'static [(&'static str, Check<Self>)];
 
     fn blocks(&self) -> Blocks<'_>;
 
@@ -60,6 +84,10 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     fn filming(&mut self) -> Filming<'_>;
 
+    fn mapped(&mut self) -> Mapped<'_>;
+
+    fn texts(&mut self) -> &mut Table<Text>;
+
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
 
@@ -70,6 +98,13 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         let blocks = self.blocks();
         let (center, camera) = view(&blocks);
         center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+    }
+
+    /// Every object with a [`Collider`] that is not further away from a place than `radius`,
+    /// the closest first. It counts from the edge of the collider, solid or not. Maps are
+    /// not included. This looks at all colliders, also at those that a rule just moved.
+    fn near(&self, position: Vec2, radius: Fx) -> Vec<EntityId> {
+        near(&self.blocks(), position, radius)
     }
 
     /// What a [`Bot`] presses: it holds these buttons down, and points the mouse
@@ -179,12 +214,18 @@ pub struct Pause {
 hash_fields!(Pause { is_wanted, is_on });
 
 /// What the player can do and wants, before anything else is there.
-pub fn prepare(keys: &mut Keys, sounds: &mut Sounds, settings: &mut Settings, scenes: &Scene) {
+pub fn prepare(
+    keys: &mut Keys,
+    sounds: &mut Sounds,
+    (settings, saved): (&mut Settings, &mut Saved),
+    scenes: &Scene,
+) {
     keys.know(&scenes.actions);
     for (group, volume) in &scenes.chosen.volumes {
         sounds.set_volume(group, *volume);
     }
     settings.clone_from(&scenes.chosen.settings);
+    saved.clone_from(&scenes.chosen.saved);
 }
 
 pub fn begin_tick(
@@ -216,7 +257,7 @@ pub fn end_system(world: &mut impl Project) {
 }
 
 /// Does what no rule has to think of: plays the sounds of new objects, removes those
-/// whose time is over, goes on with all animations, and moves the camera. In the end it
+/// whose time is over, goes on with all animations and texts, and moves the camera. In the end it
 /// catches values that were set for objects that were already gone.
 pub fn end_tick(world: &mut impl Project) {
     play_objects(world.sounding());
@@ -226,6 +267,7 @@ pub fn end_tick(world: &mut impl Project) {
         animate(world.animated());
         move_cameras(world.filming());
     }
+    write_on(world.texts());
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
 }
@@ -239,8 +281,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// Makes a `World` from the components and systems of a game.
 ///
 /// `World` is a plain struct with one public table per component. Next to the
-/// components of the game it has `place`, `shape`, `sprite`, `animation`, `text`,
-/// `body`, `collider`, `hinge`, `camera`, `sound` and `lifetime`, and these fields:
+/// components of the game it has `place`, `shape`, `sprite`, `animation`, `tiles`,
+/// `text`, `body`, `collider`, `hinge`, `camera`, `sound` and `lifetime`, and these
+/// fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
 /// - `objects`: all objects with their names. Add and remove them here.
@@ -248,6 +291,7 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// - `random`: random numbers that are the same when a run is repeated.
 /// - `touches`: what touched during the last [`physics`](crate::physics).
 /// - `settings`: what the player chose, such as a full screen.
+/// - `saved`: progress that stays when the game is closed.
 /// - `sounds`: play sounds and music here.
 /// - `log`: write a line to the editor.
 /// - `debug`: draw lines over the game that only the editor shows.
@@ -265,6 +309,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 ///
 /// After the systems, there can be a list of [bots](Bot), such as
 /// `bots { bots::careful }`. An AI can let them play.
+///
+/// At the end, there can be a list of [checks](Check), such as
+/// `checks { checks::nobody_is_in_a_wall }`, for what has to be true after every tick.
 ///
 /// ```
 /// use lindworm_world::{Component, Fx, Project, STEP, vec2};
@@ -303,12 +350,14 @@ macro_rules! project {
         $(always { $($always:path),* $(,)? })?
         systems { $($system:path),* $(,)? }
         $(bots { $($bot:path),* $(,)? })?
+        $(checks { $($check:path),* $(,)? })?
     ) => {
         $crate::__world! {
             place: $crate::Place,
             shape: $crate::Shape,
             sprite: $crate::Sprite,
             animation: $crate::Animation,
+            tiles: $crate::Tiles,
             text: $crate::Text,
             body: $crate::Body,
             collider: $crate::Collider,
@@ -323,6 +372,8 @@ macro_rules! project {
             $($system),*
             ;
             $($($bot),*)?
+            ;
+            $($($check),*)?
         }
     };
 }
@@ -332,7 +383,7 @@ macro_rules! project {
 macro_rules! __world {
     (
         $($table:ident: $component:ty,)* ;
-        $($always:path),* ; $($system:path),* ; $($bot:path),*
+        $($always:path),* ; $($system:path),* ; $($bot:path),* ; $($check:path),*
     ) => {
         /// The state of the game: every object, one table for each component,
         /// and what the player does.
@@ -342,6 +393,7 @@ macro_rules! __world {
             pub objects: $crate::Objects,
             pub keys: $crate::Keys,
             pub settings: $crate::Settings,
+            pub saved: $crate::Saved,
             pub random: $crate::Rng,
             pub touches: $crate::Touches,
             pub sounds: $crate::Sounds,
@@ -357,7 +409,7 @@ macro_rules! __world {
         impl $crate::StateHash for World {
             fn hash_into(&self, hasher: &mut $crate::StateHasher) {
                 let World {
-                    tick, objects, keys, settings, random, touches, sounds, log, debug,
+                    tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
                     $($table,)*
                     __pause,
                     // It is the same after every tick of a run.
@@ -367,6 +419,7 @@ macro_rules! __world {
                 $crate::StateHash::hash_into(objects, hasher);
                 $crate::StateHash::hash_into(keys, hasher);
                 $crate::StateHash::hash_into(settings, hasher);
+                $crate::StateHash::hash_into(saved, hasher);
                 $crate::StateHash::hash_into(random, hasher);
                 $crate::StateHash::hash_into(touches, hasher);
                 $crate::StateHash::hash_into(sounds, hasher);
@@ -385,6 +438,7 @@ macro_rules! __world {
                     objects: $crate::Objects::new(),
                     keys: ::core::default::Default::default(),
                     settings: ::core::default::Default::default(),
+                    saved: ::core::default::Default::default(),
                     random: $crate::Rng::new(seed, 0),
                     touches: ::core::default::Default::default(),
                     sounds: ::core::default::Default::default(),
@@ -410,8 +464,8 @@ macro_rules! __world {
                 scenes: $crate::__private::Arc<$crate::Scene>,
             ) -> (World, $crate::__private::Vec<$crate::Issue>) {
                 let mut world = World::empty(seed);
-                let World { keys, sounds, settings, .. } = &mut world;
-                $crate::__private::prepare(keys, sounds, settings, &scenes);
+                let World { keys, sounds, settings, saved, .. } = &mut world;
+                $crate::__private::prepare(keys, sounds, (settings, saved), &scenes);
                 let issues = $crate::__private::load(&mut world, &scenes);
                 world.__beginning = $crate::__private::Beginning::new(scenes);
                 (world, issues)
@@ -492,6 +546,87 @@ macro_rules! __world {
                 self.__pause.is_wanted
             }
 
+            /// The cell of a map that a place in the world is in, also if there is no
+            /// tile.
+            ///
+            /// # Panics
+            ///
+            /// If the object has no [`Tiles`]($crate::Tiles). This goes for everything
+            /// about maps.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cell_at(
+                &self,
+                map: $crate::EntityId,
+                position: $crate::Vec2,
+            ) -> $crate::Cell {
+                $crate::__private::cell_at(self, map, position)
+            }
+
+            /// Where the middle of a cell is in the world.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cell_center(
+                &self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+            ) -> $crate::Vec2 {
+                $crate::__private::cell_center(self, map, cell)
+            }
+
+            /// The tile in a cell of a map.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn tile(
+                &self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+            ) -> Option<$crate::Tile> {
+                self.tiles[map].cells.get(cell)
+            }
+
+            /// Which kind of tile is in a cell of a map, such as `wall`. The kinds are
+            /// a part of the picture.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn tile_kind(
+                &self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+            ) -> Option<&str> {
+                $crate::__private::tile_kind(self, map, cell)
+            }
+
+            /// Every cell of a map with this kind of tile, row by row from the lower
+            /// left.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cells_of(
+                &self,
+                map: $crate::EntityId,
+                kind: &str,
+            ) -> $crate::__private::Vec<$crate::Cell> {
+                $crate::__private::cells_of_kind(self, map, kind)
+            }
+
+            /// Changes a cell of a map: to a kind such as `"wall"`, which chooses the
+            /// tile that fits, to exactly the tile with a number, or to nothing with
+            /// `None`. The edges of the tiles around it follow.
+            ///
+            /// # Panics
+            ///
+            /// If the picture has no such kind.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn set_tile(
+                &mut self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+                new: impl Into<$crate::Paint>,
+            ) {
+                $crate::__private::set_tile(self, map, cell, new.into());
+            }
+
             /// Shakes the picture for a moment. `strength` is how far it moves at
             /// first: for a view that is 20 high, 0.3 is a lot.
             #[allow(dead_code, reason = "not every game needs it")]
@@ -554,6 +689,7 @@ macro_rules! __world {
                             tick: world.tick,
                             keys: world.keys.clone(),
                             settings: world.settings.clone(),
+                            saved: world.saved.clone(),
                             random: world.random.clone(),
                             // The music goes on, and volumes stay as they are.
                             sounds: world.sounds.clone(),
@@ -573,6 +709,8 @@ macro_rules! __world {
         impl $crate::Project for World {
             const BOTS: &'static [(&'static str, $crate::Bot<World>)] =
                 &[$((stringify!($bot), $bot)),*];
+            const CHECKS: &'static [(&'static str, $crate::Check<World>)] =
+                &[$((stringify!($check), $check)),*];
 
             fn blocks(&self) -> $crate::Blocks<'_> {
                 $crate::Blocks {
@@ -582,12 +720,15 @@ macro_rules! __world {
                     shape: &self.shape,
                     sprite: &self.sprite,
                     sheets: self.__beginning.sheets(),
+                    tiles: &self.tiles,
+                    collider: &self.collider,
                     text: &self.text,
                     camera: &self.camera,
                     sound: &self.sound,
                     sounds: &self.sounds,
                     keys: &self.keys,
                     settings: &self.settings,
+                    saved: &self.saved,
                     log: &self.log,
                     debug: &self.debug,
                     is_paused: self.__pause.is_on,
@@ -601,8 +742,21 @@ macro_rules! __world {
                     body: &mut self.body,
                     collider: &self.collider,
                     hinge: &self.hinge,
+                    tiles: &self.tiles,
+                    sheets: self.__beginning.sheets(),
                     touches: &mut self.touches,
                 }
+            }
+
+            fn mapped(&mut self) -> $crate::Mapped<'_> {
+                $crate::Mapped {
+                    tiles: &mut self.tiles,
+                    sheets: self.__beginning.sheets(),
+                }
+            }
+
+            fn texts(&mut self) -> &mut $crate::Table<$crate::Text> {
+                &mut self.text
             }
 
             fn animated(&mut self) -> $crate::__private::Animated<'_> {

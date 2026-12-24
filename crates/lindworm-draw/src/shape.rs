@@ -22,7 +22,8 @@ pub struct Shape {
     pub corners: [f32; 4],
     /// Left, bottom, right and top of the area outside of which nothing shows.
     pub clip: [f32; 4],
-    /// Place in the atlas in pixels: left, top, width and height.
+    /// Place in the atlas in pixels: left, top, width and height. For a form with corners
+    /// of its own, the place of the first one in the list of the canvas, and their number.
     pub spot: [f32; 4],
     pub fill: Color,
     pub border_color: Color,
@@ -35,6 +36,16 @@ const BOX: u32 = 0;
 const LETTER: u32 = 1;
 const PIXEL_PICTURE: u32 = 2;
 const SMOOTH_PICTURE: u32 = 3;
+const PIXEL_TILE: u32 = 4;
+const SMOOTH_TILE: u32 = 5;
+const FORM: u32 = 6;
+const SMOOTH_SIGN: u32 = 7;
+const SIGN_LINE: u32 = 8;
+const PIXEL_SIGN: u32 = 9;
+
+/// How far the picture of a [smooth sign](Shape::smooth_sign) reaches out from its edge,
+/// in pixels of the atlas. The shader knows this number too.
+pub const SIGN_REACH: u32 = 12;
 
 /// Larger than any canvas, and still exact enough for the graphics card.
 const NO_CLIP: [f32; 4] = [-1e9, -1e9, 1e9, 1e9];
@@ -74,6 +85,30 @@ impl Shape {
         Shape { spot: numbers(spot), source: LETTER, ..Shape::rect(center, half, color) }
     }
 
+    /// A letter of a game, which is sharp in any size. Its picture does not say how much of
+    /// a pixel is filled, but how far it is from the edge: 0 is [`SIGN_REACH`] pixels
+    /// outside of the letter, and 255 as many inside. `growth` makes it wider on all sides.
+    pub const fn smooth_sign(
+        center: [f32; 2],
+        half: [f32; 2],
+        spot: Spot,
+        growth: f32,
+        color: Color,
+    ) -> Shape {
+        let shape = Shape::rect(center, half, color).bordered(growth, Color::CLEAR);
+        Shape { spot: numbers(spot), source: SMOOTH_SIGN, ..shape }
+    }
+
+    /// Only what `growth` adds to a [smooth sign](Shape::smooth_sign).
+    pub const fn sign_line(self) -> Shape {
+        Shape { source: SIGN_LINE, ..self }
+    }
+
+    /// A letter of a game made of squares, which stay sharp.
+    pub const fn pixel_sign(center: [f32; 2], half: [f32; 2], spot: Spot, color: Color) -> Shape {
+        Shape { spot: numbers(spot), source: PIXEL_SIGN, ..Shape::rect(center, half, color) }
+    }
+
     /// The picture is multiplied with the color. Without `smooth`, its pixels stay
     /// sharp squares.
     pub const fn picture(
@@ -85,6 +120,30 @@ impl Shape {
     ) -> Shape {
         let source = if smooth { SMOOTH_PICTURE } else { PIXEL_PICTURE };
         Shape { spot: numbers(spot), source, ..Shape::rect(center, half, color) }
+    }
+
+    /// Like [`Shape::picture`], for a piece that others are placed next to. Its edges are
+    /// not softened, because the background would shine through between two of them.
+    pub const fn tile(
+        center: [f32; 2],
+        half: [f32; 2],
+        spot: Spot,
+        smooth: bool,
+        color: Color,
+    ) -> Shape {
+        let source = if smooth { SMOOTH_TILE } else { PIXEL_TILE };
+        Shape { source, ..Shape::picture(center, half, spot, smooth, color) }
+    }
+
+    pub(crate) const fn with_corners(self, first: usize, count: usize) -> Shape {
+        Shape { spot: [first as f32, count as f32, 0.0, 0.0], source: FORM, ..self }
+    }
+
+    /// The same shape on a canvas whose list of corners comes after this many others.
+    pub fn after_corners(self, others: usize) -> Shape {
+        let [first, count, ..] = self.spot;
+        let is_form = self.source == FORM;
+        if is_form { self.with_corners(first as usize + others, count as usize) } else { self }
     }
 
     pub const fn rounded(self, radius: f32) -> Shape {

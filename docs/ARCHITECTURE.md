@@ -83,17 +83,27 @@ How a picture is cut into frames, and what its animations are called, belongs to
 
 `input.actions` lists what the player can do, and the keys for it. In memory it is a part of the main `Scene`, like the sheets, so every run contains the list that it was played with. The outside turns keys, mouse and controllers into actions, and an input only says which of them were done. A run therefore stays the same with other keys. If the list itself changed since a run, `Actions::since` says which action is which, and the inputs are translated before they are repeated.
 
-Rules can ask for a new key, but this only leaves the game as a `Wish`, like the lines of the log. The outside waits for the key, and puts its name into texts such as `Press {jump}`. The state of a game never has the key in it.
+Rules can ask for a new key, but this only leaves the game as a `Wish`, like the lines of the log. The outside waits for the key, and tells whoever draws the text what to put into `Press {jump}`. The state of a game never has the key in it.
 
 ### Physics
 
 Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
 
+### Maps
+
+A map is one object with one component, `Tiles`, and not an object for each tile. Its cells are kept in chunks of 16 x 16, which copies share until one of them changes. A snapshot of a large map therefore costs almost nothing, and a rule that changes a tile copies one chunk.
+
+What a tile is belongs to its picture: the solid forms and the kinds are in the `Sheet`. `paint` in `tiles/kind.rs` puts tiles into cells and fits those of a kind to their neighbors. The editor, the AI tools and the rules all call this one function.
+
+A collider with corners is one or more parts without dents (`Convex`), each with a radius that is 0 for all but circles and capsules. `Points` cuts a free form into such parts when it is made, so the physics never has to. Parts know which of their sides are inside of the form, and never push at those. Boxes, circles and tiles among themselves have shorter ways of their own.
+
+For the physics, each solid tile is a block with few corners. The blocks know which of their sides are covered by the tile next to them, and never push at those. This is what keeps things from getting caught between two tiles, which happens if a floor is made of separate boxes.
+
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
 - **`Recording`** is a seed, all scenes and every input. An input is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, and one for a switch between a window and a full screen.
-- **`History`** is a run that can be looked at on any tick. It stores a snapshot every 60 ticks, and repeats the inputs in between. If a rule panics, it keeps the last good state.
+- **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. If a rule panics, it gets back to the last good state in the same way.
 - **`Crash`** says which system panicked in which tick.
 
 ## How a game is shown
@@ -101,10 +111,21 @@ Physics is a system like any other, and calculates with whole numbers too. In ea
 1. `lindworm-app` measures how much time has passed since the last frame.
 2. For each tick that is due, the player reads the keys and controllers, and calls `step`.
 3. The world is turned into a **`Scenery`**: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it.
-4. The picture blends the last two ticks, so motion looks smooth at any refresh rate. The editor then puts the debug lines on top, which exported games throw away.
+4. The picture blends the last two ticks, so motion looks smooth at any refresh rate. What moved further than half the height of the view in one tick was put there by a rule, and is shown at its new place at once. The editor then puts the debug lines on top, which exported games throw away.
 5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.
 
 Rules and sceneries only know the names of pictures. `lindworm-player` loads the files and puts them into one large picture for the graphics card. The editor reads them from the project, and exported games contain them.
+
+### Texts
+
+Rules know what a text says and how many letters of it have appeared, but never how large it is: that depends on the font, and measuring one needs numbers with fractions that differ between computers. So `pieces` in `writing.rs` splits a text at its marks for the rules, and `lindworm-player` puts the letters into lines when it draws.
+
+`Fonts` reads TTF and OTF files. It keeps a picture of each letter that was needed, in a large picture of their own with one byte per pixel:
+
+- **Smooth fonts:** each pixel tells how far away the edge of the letter is. The graphics card finds the edge between the pixels, so one picture is enough for every size, and outlines are only another distance.
+- **Fonts made of squares:** one pixel for each square. The editor and the game find out by themselves that a font is one, because all of its edges are straight and on a common grid.
+
+The two fonts `pixel` and `smooth` are made by `tools/make-fonts.py` from fonts with a free license. It leaves out the letters that few games need, so that a game on the web stays small.
 
 ### What is heard
 
@@ -159,7 +180,7 @@ The panels are drawn anew every frame by plain functions, straight from the stat
 
 ## How a game is exported
 
-An export is an ordinary release build with the feature `window`, which adds the window and puts the scenes, the pictures with their animations and the sounds into the program. The editor adds what a system needs:
+An export is an ordinary release build with the feature `window`, which adds the window and puts the scenes, the pictures with their animations, the sounds and the fonts into the program. The editor adds what a system needs:
 
 - **Windows, from another system:** the linker that comes with Rust, and import libraries from Rust's own download server. No other compiler is needed.
 - **Web:** `wasm-bindgen` as a library. The game is compressed and put into the page, so that it is a single file that also works without a server.

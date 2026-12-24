@@ -6,8 +6,14 @@
 use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document};
-use lindworm_link::{Scenery, number, point, radians};
-use lindworm_world::{Align, EntityId, FieldValue, Form, Fx, Objects, Place, Project, Scene, Vec2};
+use lindworm_link::{Drawn, DrawnLook, Scenery, number, point, radians};
+use lindworm_player::{KeyReader, Media, Pictures};
+use lindworm_world::{
+    Align, Cell, EntityId, FieldValue, Form, Fx, Objects, Outline, Part, Place, Points, Project,
+    Scene, Sheet, Tiles, Vec2, Vertical, edges,
+};
+
+use crate::outline::{self, At};
 
 lindworm_world::project! {
     components {}
@@ -20,9 +26,19 @@ const SMALLEST: f32 = 0.05;
 pub struct Stage {
     world: World,
     ids: HashMap<u32, EntityId>,
+    /// Where each object is in the list of the scene.
+    places: HashMap<u32, usize>,
+    /// Everything that is inside of a copy, also in others in there.
+    contents: HashMap<u32, Vec<EntityId>>,
     pub scenery: Scenery,
+    /// The objects that something in the scenery belongs to.
+    drawn: HashSet<u32>,
+    /// The middle of each text, and half its width and height, once they are measured.
+    texts: HashMap<u64, [[f32; 2]; 2]>,
     /// What the user does not want to see at the moment.
     hidden: HashSet<u32>,
+    /// The main scene, which is not on this stage, has a camera.
+    pub has_outer_camera: bool,
 }
 
 /// A box around an object in the world, turned like the object.
@@ -34,6 +50,17 @@ pub struct Bounds {
     pub half: [f32; 2],
 }
 
+/// The outline of a shape or a collider in the world.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Figure {
+    /// The box around it.
+    pub bounds: Bounds,
+    pub is_round: bool,
+    /// In halves of the width and height of the box. There are none if it is a box itself,
+    /// or round.
+    pub corners: Vec<At>,
+}
+
 /// What dragging a corner changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sized {
@@ -42,6 +69,8 @@ pub enum Sized {
     Collider,
     Text,
     Camera,
+    /// Painted, and not resized. It can be moved and turned.
+    Tiles,
     /// A copy with nothing to show itself, but with things inside of it that have.
     /// It can be moved and turned, but not resized.
     Contents,
@@ -59,12 +88,70 @@ impl Stage {
         let (world, _) = World::load(0, scene);
         let own = world.objects.iter().filter(|(_, object)| object.part_of.is_none());
         let ids = own.filter_map(|(id, object)| Some((object.scene_id?, id))).collect();
+        let places = scene.objects.iter().zip(0..).map(|(object, place)| (object.id, place));
+        let mut contents: HashMap<u32, Vec<EntityId>> = HashMap::new();
+        for (id, _) in world.objects.iter().filter(|(_, object)| object.part_of.is_some()) {
+            if let Some(copy) = placed(&world.objects, id) {
+                contents.entry(copy).or_default().push(id);
+            }
+        }
         let mut scenery = lindworm_link::picture(&world.picture());
         if !hidden.is_empty() {
             let id = |entity| placed(&world.objects, EntityId::from_bits(entity));
             scenery.items.retain(|item| id(item.object).is_none_or(|id| !hidden.contains(&id)));
         }
-        Stage { world, ids, scenery, hidden }
+        let owner = |item: &Drawn| placed(&world.objects, EntityId::from_bits(item.object));
+        let drawn = scenery.items.iter().filter_map(owner).collect();
+        let places = places.collect();
+        Stage {
+            world,
+            ids,
+            places,
+            contents,
+            scenery,
+            drawn,
+            texts: HashMap::new(),
+            hidden,
+            has_outer_camera: false,
+        }
+    }
+
+    /// Whether something in the scenery belongs to the object.
+    pub fn is_drawn(&self, id: u32) -> bool {
+        self.drawn.contains(&id)
+    }
+
+    /// Where the object was in the list of the scene when the stage was built.
+    pub fn place_in_scene(&self, id: u32) -> Option<usize> {
+        self.places.get(&id).copied()
+    }
+
+    /// Finds out how large the texts are, and which keys they show. All of their letters
+    /// are there from the start.
+    pub fn measure(&mut self, keys: &KeyReader, media: Media) {
+        for item in &mut self.scenery.items {
+            if let DrawnLook::Text(words) = &mut item.look {
+                words.shown = None;
+            }
+        }
+        keys.fill_in(&mut self.scenery);
+        media.fonts.measure(&mut self.scenery, media.pictures);
+        let texts = self.scenery.items.iter().filter_map(|item| match &item.look {
+            DrawnLook::Text(words) => Some((item.object, words.area?)),
+            _ => None,
+        });
+        self.texts = texts.collect();
+    }
+
+    pub fn has_camera(&self) -> bool {
+        self.world.camera.iter().next().is_some()
+    }
+
+    /// Whether the game looks through this camera. It takes the first one, and
+    /// those of the main scene are there before those of a level.
+    pub fn is_looked_through(&self, id: u32) -> bool {
+        let first = self.world.camera.iter().next().map(|(entity, _)| entity);
+        !self.has_outer_camera && first.is_some() && first == self.entity(id)
     }
 
     pub fn is_hidden(&self, id: u32) -> bool {
@@ -113,6 +200,8 @@ impl Stage {
             Sized::Sprite
         } else if world.text.has(entity) {
             Sized::Text
+        } else if world.tiles.get(entity).is_some_and(|tiles| !tiles.cells.is_empty()) {
+            Sized::Tiles
         } else if world.collider.has(entity) {
             Sized::Collider
         } else if world.camera.has(entity) {
@@ -131,33 +220,211 @@ impl Stage {
     }
 
     fn entity_bounds(&self, entity: EntityId) -> Bounds {
+        if self.sized_entity(entity) == Sized::Tiles
+            && let Some(area) = self.world.tiles.get(entity).and_then(|tiles| tiles.cells.bounds())
+        {
+            return self.around_cells(entity, area);
+        }
+        if let Some(figure) = self.entity_figure(entity) {
+            return figure.bounds;
+        }
         let place = self.world.objects.place(&self.world.place, entity);
+        let angle = radians(place.angle);
+        if self.sized_entity(entity) == Sized::Text
+            && let Some(&[center, half]) = self.texts.get(&entity.to_bits())
+        {
+            return Bounds { center, angle, half };
+        }
         let size = self.size(entity).unwrap_or([0.0; 2]);
         let scale = point(place.scale);
         let half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
-        let bounds = Bounds { center: point(place.position), angle: radians(place.angle), half };
-        let is_text = self.sized_entity(entity) == Sized::Text;
-        let anchor = if is_text { self.anchor(entity) } else { 0.0 };
-        Bounds { center: bounds.outer([-anchor * half[0], 0.0]), ..bounds }
+        Bounds { center: point(place.position), angle, half }
     }
 
-    /// Which part of a text is at the place of its object, as in [`DrawnLook::Text`].
-    fn anchor(&self, entity: EntityId) -> f32 {
-        match self.world.text.get(entity).map(|text| text.align) {
-            Some(Align::Left) => -1.0,
-            Some(Align::Right) => 1.0,
-            Some(Align::Center) | None => 0.0,
+    /// The outline of what an object shows, if that is a shape or else its collider.
+    pub fn figure(&self, id: u32) -> Option<Figure> {
+        self.entity_figure(self.entity(id)?)
+    }
+
+    fn entity_figure(&self, entity: EntityId) -> Option<Figure> {
+        let component = match self.sized_entity(entity) {
+            Sized::Shape => "shape",
+            Sized::Collider => "collider",
+            _ => return None,
+        };
+        self.figure_of(entity, component)
+    }
+
+    fn figure_of(&self, entity: EntityId, component: &str) -> Option<Figure> {
+        let (form, size, points) = self.form_of(entity, component)?;
+        let place = self.world.objects.place(&self.world.place, entity);
+        let Outline { middle, size, corners } = form.outline(size, points, place.scale);
+        let (size, scale) = (point(size), point(place.scale));
+        let mut half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
+        // A round collider is a circle.
+        if form == Form::Round && component == "collider" {
+            half = [half[0].max(half[1]); 2];
         }
+        let bounds =
+            Bounds { center: point(place.point(middle)), angle: radians(place.angle), half };
+        let is_round = matches!(form, Form::Round | Form::Capsule);
+        Some(Figure { bounds, is_round, corners: corners.into_iter().map(point).collect() })
+    }
+
+    fn form_of(&self, entity: EntityId, component: &str) -> Option<(Form, Vec2, &Points)> {
+        let world = &self.world;
+        if component == "shape" {
+            world.shape.get(entity).map(|shape| (shape.form, shape.size, &shape.points))
+        } else {
+            let collider = world.collider.get(entity).filter(|_| component == "collider");
+            collider.map(|collider| (collider.form, collider.size, &collider.points))
+        }
+    }
+
+    /// The corners of a free form in the world, in the order in which they are written.
+    /// Nothing if the component has another form, or no points.
+    pub fn corners(&self, id: u32, component: &str) -> Option<Vec<At>> {
+        let entity = self.entity(id)?;
+        let (form, _, points) = self.form_of(entity, component)?;
+        let place = self.place(id);
+        let corners: Vec<At> = points.iter().map(|at| point(place.point(at))).collect();
+        (form == Form::Free && !corners.is_empty()).then_some(corners)
+    }
+
+    /// What a free form has to go around to look like the form that it is now.
+    pub fn corners_like(&self, id: u32, component: &str) -> Option<Vec<At>> {
+        const ROUND: usize = 12;
+        let entity = self.entity(id)?;
+        if self.form_of(entity, component)?.0 == Form::Free {
+            return self.corners(id, component);
+        }
+        let Figure { bounds, is_round, corners } = self.figure_of(entity, component)?;
+        let [width, height] = bounds.half;
+        if !is_round && corners.is_empty() {
+            return Some(bounds.corners().to_vec());
+        }
+        let inner: Vec<At> = if is_round {
+            // Two half circles, which make a whole one if the sides are equal.
+            let radius = width.min(height);
+            let ends = [width - radius, height - radius];
+            let corner = |place: usize| {
+                let angle = (place as f32 + 0.5) / ROUND as f32 * std::f32::consts::TAU;
+                let way = [angle.cos(), angle.sin()];
+                [0, 1].map(|axis| way[axis] * radius + ends[axis].copysign(way[axis]))
+            };
+            (0..ROUND).map(corner).collect()
+        } else {
+            corners.into_iter().map(|[x, y]| [x * width, y * height]).collect()
+        };
+        Some(inner.into_iter().map(|at| bounds.outer(at)).collect())
+    }
+
+    /// Makes a shape or a collider go around these points in the world. If the object has
+    /// both and they are the same, they stay the same.
+    pub fn go_around(&self, id: u32, component: &str, corners: &[At]) -> Vec<Change> {
+        let place = self.place(id);
+        let inner = corners.iter().map(|at| point(place.inner_point(to_vec(*at))));
+        let text = points_text(&inner.collect::<Vec<At>>());
+        let mut changes = Vec::new();
+        for part in [Some(component), self.twin(id, component)].into_iter().flatten() {
+            changes.push(set(id, part, "form", "Free".to_owned()));
+            changes.push(set(id, part, "points", text.clone()));
+        }
+        changes
+    }
+
+    /// Whether an object can go around these points in the world.
+    pub fn accepts(&self, id: u32, corners: &[At]) -> bool {
+        let place = self.place(id);
+        let inner = corners.iter().map(|at| point(place.inner_point(to_vec(*at))));
+        outline::is_form(&inner.collect::<Vec<At>>())
+    }
+
+    /// Whether points are written in a component, also if its form does not use them.
+    pub fn has_points(&self, id: u32, component: &str) -> bool {
+        let form = self.entity(id).and_then(|entity| self.form_of(entity, component));
+        form.is_some_and(|(_, _, points)| !points.is_empty())
+    }
+
+    /// How a component looks, if it is a free form with points.
+    pub fn free(&self, id: u32, component: &str) -> Option<Figure> {
+        self.corners(id, component)?;
+        self.figure_of(self.entity(id)?, component)
+    }
+
+    /// A size in the world, as an object has to write it.
+    pub fn unscaled(&self, id: u32, size: [f32; 2]) -> [f32; 2] {
+        divide(size, point(self.place(id).scale)).map(f32::abs)
+    }
+
+    /// The outline of what the sprite of an object shows, in the world.
+    pub fn traced(&self, id: u32, pictures: &Pictures, most: usize) -> Result<Vec<At>, String> {
+        let entity = self.entity(id).ok_or("There is no such object")?;
+        let sprites = self.scenery.items.iter().filter(|item| item.object == entity.to_bits());
+        let mut sprites = sprites.filter_map(|item| match &item.look {
+            DrawnLook::Sprite(frame) => Some((item, frame)),
+            _ => None,
+        });
+        let (item, frame) =
+            sprites.next().ok_or("It shows no picture whose outline could be found")?;
+        let seen = pictures.seen(frame);
+        let seen = seen.ok_or_else(|| format!("The picture {} is missing", frame.picture))?;
+        let line = outline::trace(&seen);
+        let line = line.ok_or_else(|| format!("Nothing can be seen in {}", frame.picture))?;
+        let bounds = Bounds { center: item.center, angle: item.angle, half: item.half };
+        let mirror = if frame.flip { -1.0 } else { 1.0 };
+        let pixel = [bounds.half[0] / seen.width as f32, bounds.half[1] / seen.height as f32];
+        let line: Vec<At> = line
+            .into_iter()
+            .map(|[x, y]| {
+                let x = (x * 2.0 - seen.width as f32) * pixel[0] * mirror;
+                [x, (seen.height as f32 - y * 2.0) * pixel[1]]
+            })
+            .collect();
+        // Close enough that no step between pixels is left, and at large pictures no
+        // detail that nobody would notice.
+        let pixels = (seen.width.max(seen.height) as f32 / 50.0).max(0.9);
+        let closeness = pixels * 2.0 * pixel[0].max(pixel[1]);
+        let found = outline::few(&line, closeness, most);
+        let found = found.ok_or_else(|| format!("What {} shows is too small", frame.picture))?;
+        let straight = outline::straightened(&found, pixel.map(|half| half * 2.0));
+        Ok(straight.into_iter().map(|at| bounds.outer(at)).collect())
+    }
+
+    /// The collider that looks like the shape of the same object, or the other way round.
+    fn twin(&self, id: u32, component: &str) -> Option<&'static str> {
+        let entity = self.entity(id)?;
+        let twin = if component == "shape" { "collider" } else { "shape" };
+        let is_same = self.form_of(entity, component)? == self.form_of(entity, twin)?;
+        is_same.then_some(twin)
+    }
+
+    /// Whether a point is on what an object shows, and not only inside of the box around
+    /// it.
+    pub fn is_on(&self, id: u32, at: At) -> bool {
+        self.figure(id).is_none_or(|figure| figure.contains(at))
+    }
+
+    /// Which part of a text is at the place of its object, as in [`lindworm_link::Words`].
+    fn anchor(&self, entity: EntityId) -> [f32; 2] {
+        let Some(text) = self.world.text.get(entity) else { return [0.0; 2] };
+        let across = match text.align {
+            Align::Left => -1.0,
+            Align::Center => 0.0,
+            Align::Right => 1.0,
+        };
+        let up = match text.vertical {
+            Vertical::Top => 1.0,
+            Vertical::Middle => 0.0,
+            Vertical::Bottom => -1.0,
+        };
+        [across, up]
     }
 
     /// What has a size inside of a copy. The frame of a camera is not a part of how
     /// something looks.
     fn contents(&self, id: u32) -> impl Iterator<Item = Bounds> {
-        let top = self.entity(id);
-        let entities = self.world.objects.iter().map(|(entity, _)| entity);
-        let inside = entities.filter(move |entity| {
-            Some(*entity) != top && placed(&self.world.objects, *entity) == Some(id)
-        });
+        let inside = self.contents.get(&id).into_iter().flatten().copied();
         let sized = inside
             .filter(|entity| !matches!(self.sized_entity(*entity), Sized::Camera | Sized::Nothing));
         sized.map(|entity| self.entity_bounds(entity))
@@ -187,19 +454,88 @@ impl Stage {
         match self.sized_entity(entity) {
             Sized::Shape => Some(point(world.shape.get(entity)?.size)),
             Sized::Sprite => Some(point(world.sprite.get(entity)?.size)),
-            Sized::Collider => Some(point(world.collider.get(entity)?.size)),
-            Sized::Text => {
-                let text = world.text.get(entity)?;
-                let height = number(text.size);
-                Some([lindworm_draw::Canvas::text_width(height, &text.text), height])
-            }
+            // Until it is measured.
+            Sized::Text => world.text.get(entity).map(|text| [number(text.size); 2]),
             // A common shape of screens.
             Sized::Camera => {
                 let height = number(world.camera.get(entity)?.height);
                 Some([height * lindworm_player::NORMAL_RATIO, height])
             }
-            Sized::Contents | Sized::Nothing => None,
+            Sized::Collider | Sized::Tiles | Sized::Contents | Sized::Nothing => None,
         }
+    }
+
+    /// The map of an object with its tiles, and what is known about their picture.
+    pub fn map(&self, id: u32) -> Option<(EntityId, &Tiles, Option<&Sheet>)> {
+        let entity = self.entity(id)?;
+        let tiles = self.world.tiles.get(entity)?;
+        Some((entity, tiles, self.sheet_of(tiles)))
+    }
+
+    fn sheet_of(&self, tiles: &Tiles) -> Option<&Sheet> {
+        let sheets = self.world.blocks().sheets;
+        sheets.iter().find(|sheet| sheet.picture == tiles.picture.0)
+    }
+
+    /// The place where the cells of a map begin, and the way from one cell to the next
+    /// one to the right and up.
+    fn grid_of(&self, map: EntityId) -> (Bounds, [f32; 2]) {
+        let place = self.world.objects.place(&self.world.place, map);
+        let (place, size) = self.world.tiles[map].grid(&place);
+        let (size, scale) = (point(size), point(place.scale));
+        let corner =
+            Bounds { center: point(place.position), angle: radians(place.angle), half: [0.0; 2] };
+        (corner, [size[0] * scale[0], size[1] * scale[1]])
+    }
+
+    /// The cell of a map at a point in the world.
+    pub fn cell_at(&self, map: EntityId, at: [f32; 2]) -> Cell {
+        self.world.cell_at(map, to_vec(at))
+    }
+
+    /// A box around the cells of a map between two corners.
+    pub fn around_cells(&self, map: EntityId, [low, high]: [Cell; 2]) -> Bounds {
+        let (corner, side) = self.grid_of(map);
+        let sum = [low.x + high.x + 1, low.y + high.y + 1].map(|sum| sum as f32 / 2.0);
+        let count = [high.x - low.x + 1, high.y - low.y + 1].map(|count| count as f32);
+        Bounds {
+            center: corner.outer([sum[0] * side[0], sum[1] * side[1]]),
+            half: [0, 1].map(|axis| count[axis] * side[axis] / 2.0),
+            ..corner
+        }
+    }
+
+    /// The sides of solid tiles that things can touch, as lines in the world. Only those
+    /// of cells that are at least partly in `view`.
+    pub fn solid_sides(&self, view: Bounds) -> Vec<[[f32; 2]; 2]> {
+        let mut sides = Vec::new();
+        for (entity, tiles) in self.world.tiles.iter() {
+            let is_hidden =
+                placed(&self.world.objects, entity).is_some_and(|id| self.is_hidden(id));
+            let Some(sheet) = self.sheet_of(tiles).filter(|_| !is_hidden) else { continue };
+            let (corner, side) = self.grid_of(entity);
+            let corners = view.corners().map(|corner| self.cell_at(entity, corner));
+            let [xs, ys] = [corners.map(|cell| cell.x), corners.map(|cell| cell.y)];
+            let least = |values: [i32; 4]| values.into_iter().fold(i32::MAX, i32::min);
+            let most = |values: [i32; 4]| values.into_iter().fold(i32::MIN, i32::max);
+            let low = Cell::new(least(xs), least(ys));
+            let high = Cell::new(most(xs), most(ys));
+            let corners_at = |cell| {
+                let tile = tiles.cells.get(cell)?;
+                Some(sheet.form(tile.number)?.corners_of(tile))
+            };
+            for (cell, _) in tiles.cells.within(low, high) {
+                // Corners are counted in halves of a tile.
+                let place = |[x, y]: [i8; 2]| {
+                    let [x, y] = [(x, cell.x), (y, cell.y)]
+                        .map(|(half, cell)| cell as f32 + f32::from(half) / 2.0);
+                    corner.outer([x * side[0], y * side[1]])
+                };
+                let open = edges(cell, corners_at).into_iter().filter(|edge| edge.is_open);
+                sides.extend(open.map(|edge| [place(edge.start), place(edge.end)]));
+            }
+        }
+        sides
     }
 
     /// The part of the world that a camera stays inside of, if it has edges on all
@@ -211,23 +547,13 @@ impl Stage {
         half.iter().all(|half| *half > 0.0).then_some(bounds)
     }
 
-    /// Every collider as a box in the world, and whether it is round.
-    pub fn colliders(&self) -> impl Iterator<Item = (Bounds, bool)> {
+    /// The outline of every collider.
+    pub fn colliders(&self) -> impl Iterator<Item = Figure> {
         let is_shown = |(entity, _): &(EntityId, &_)| {
             placed(&self.world.objects, *entity).is_none_or(|id| !self.is_hidden(id))
         };
-        self.world.collider.iter().filter(is_shown).map(|(entity, collider)| {
-            let place = self.world.objects.place(&self.world.place, entity);
-            let (size, scale) = (point(collider.size), point(place.scale));
-            let mut half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
-            let is_round = collider.form == Form::Round;
-            if is_round {
-                half = [half[0].max(half[1]); 2];
-            }
-            let bounds =
-                Bounds { center: point(place.position), angle: radians(place.angle), half };
-            (bounds, is_round)
-        })
+        let shown = self.world.collider.iter().filter(is_shown);
+        shown.filter_map(|(entity, _)| self.figure_of(entity, "collider"))
     }
 
     /// The point where a hinge holds the object, and the middle of the other
@@ -257,16 +583,28 @@ impl Stage {
         set(id, "place", "angle", decimal(degrees, 1))
     }
 
-    /// Gives an object a new size, and puts its middle at a place.
-    pub fn resize_to(&self, document: &Document, id: u32, bounds: Bounds) -> Vec<Change> {
+    /// Gives an object a new size, and puts its middle at a place. `start` is how it
+    /// looked before, if it is a free form: its points move, and not its place.
+    pub fn resize_to(
+        &self,
+        document: &Document,
+        id: u32,
+        bounds: Bounds,
+        start: Option<&Figure>,
+    ) -> Vec<Change> {
+        if let Some(start) = start {
+            let component = if self.sized(id) == Sized::Shape { "shape" } else { "collider" };
+            let half = bounds.half;
+            let corners = start.corners.iter().map(|[x, y]| [x * half[0], y * half[1]]);
+            let corners: Vec<At> = corners.map(|at| bounds.outer(at)).collect();
+            return self.go_around(id, component, &corners);
+        }
         let scale = point(self.place(id).scale);
         let size = [0, 1].map(|axis| {
             let scale = if scale[axis] == 0.0 { 1.0 } else { scale[axis].abs() };
             bounds.half[axis] * 2.0 / scale
         });
-        let anchor = self.entity(id).filter(|_| self.sized(id) == Sized::Text);
-        let anchor = anchor.map_or(0.0, |entity| self.anchor(entity));
-        let place = bounds.outer([anchor * bounds.half[0], 0.0]);
+        let place = self.place_in_text(id, bounds).unwrap_or(bounds.center);
         let mut changes = vec![self.move_to(document, id, place)];
         match self.sized(id) {
             Sized::Shape => {
@@ -278,17 +616,56 @@ impl Stage {
                 changes.extend(self.resize_collider(id, size));
             }
             Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
-            Sized::Text => changes.push(set(id, "text", "size", decimal(size[1], 2))),
+            Sized::Text => changes.extend(self.resize_text(id, bounds, size[0])),
             Sized::Camera => changes.push(set(id, "camera", "height", decimal(size[1], 2))),
-            Sized::Contents | Sized::Nothing => {}
+            Sized::Tiles | Sized::Contents | Sized::Nothing => {}
         }
         changes
+    }
+
+    /// Where the place of a text is if its lines are inside of these bounds.
+    fn place_in_text(&self, id: u32, bounds: Bounds) -> Option<At> {
+        let entity = self.entity(id).filter(|_| self.sized(id) == Sized::Text)?;
+        let anchor = self.anchor(entity);
+        Some(bounds.outer([0, 1].map(|axis| anchor[axis] * bounds.half[axis])))
+    }
+
+    /// Makes the letters of a text larger, and its width with them, so that the lines end
+    /// where they did.
+    fn resize_text(&self, id: u32, bounds: Bounds, width: f32) -> Vec<Change> {
+        let text = self.entity(id).and_then(|entity| self.world.text.get(entity));
+        let Some(text) = text else { return Vec::new() };
+        let growth = bounds.half[1] / self.bounds(id).half[1].max(0.001);
+        let mut changes = vec![set(id, "text", "size", decimal(number(text.size) * growth, 3))];
+        if text.width > Fx::ZERO {
+            changes.push(set(id, "text", "width", decimal(width, 3)));
+        }
+        changes
+    }
+
+    /// Gives the lines of a text another width. `bounds` are as high as the text was before
+    /// that.
+    pub fn widen_text(&self, document: &Document, id: u32, bounds: Bounds) -> Vec<Change> {
+        let place = self.place_in_text(id, bounds).unwrap_or(bounds.center);
+        let scale = point(self.place(id).scale)[0].abs();
+        let width = bounds.half[0] * 2.0 / if scale == 0.0 { 1.0 } else { scale };
+        vec![self.move_to(document, id, place), set(id, "text", "width", decimal(width, 2))]
+    }
+
+    /// How an object looks if its size is that of a free form, for [`Stage::resize_to`].
+    pub fn free_figure(&self, id: u32) -> Option<Figure> {
+        match self.sized(id) {
+            Sized::Shape => self.free(id, "shape"),
+            Sized::Collider => self.free(id, "collider"),
+            _ => None,
+        }
     }
 
     /// A collider that has the size of the shape or sprite keeps it.
     fn resize_collider(&self, id: u32, size: [f32; 2]) -> Option<Change> {
         let entity = self.entity(id)?;
-        let is_same = point(self.world.collider.get(entity)?.size) == self.size(entity)?;
+        let collider = self.world.collider.get(entity).filter(|known| known.form != Form::Free)?;
+        let is_same = point(collider.size) == self.size(entity)?;
         is_same.then(|| set(id, "collider", "size", vector(size)))
     }
 
@@ -343,6 +720,17 @@ fn placed(objects: &Objects, entity: EntityId) -> Option<u32> {
         object = objects.get(outer)?;
     }
     object.scene_id
+}
+
+impl Figure {
+    pub fn contains(&self, at: At) -> bool {
+        if self.corners.is_empty() {
+            return self.bounds.contains(at, 0.0);
+        }
+        let ([x, y], half) = (self.bounds.inner(at), self.bounds.half);
+        let has_size = half.iter().all(|half| *half > 0.0);
+        has_size && outline::contains(&self.corners, [x / half[0], y / half[1]])
+    }
 }
 
 impl Bounds {
@@ -419,6 +807,24 @@ pub fn vector([x, y]: [f32; 2]) -> String {
     format!("{} {}", decimal(x, 3), decimal(y, 3))
 }
 
+/// The fields of a collider that looks like a shape.
+pub fn collider_like(shape: &Part) -> Vec<(String, String)> {
+    let mut fields = shape.fields.clone();
+    fields.retain(|(name, _)| matches!(name.as_str(), "form" | "size" | "points"));
+    // A round shape is a pill if its sides differ. A round collider is always a circle.
+    let size = shape.field("size").and_then(|size| size.split_once(' '));
+    let form = fields.iter_mut().find(|(name, value)| name == "form" && value == "Round");
+    if let Some((_, form)) = form.filter(|_| size.is_some_and(|(x, y)| x != y)) {
+        *form = "Capsule".to_owned();
+    }
+    fields
+}
+
+/// Points the way a scene stores them.
+pub fn points_text(points: &[At]) -> String {
+    points.iter().map(|at| vector(*at)).collect::<Vec<_>>().join(", ")
+}
+
 fn turn([x, y]: [f32; 2], angle: f32) -> [f32; 2] {
     let (sin, cos) = angle.sin_cos();
     [x * cos - y * sin, x * sin + y * cos]
@@ -446,7 +852,8 @@ pub fn check<T: FieldValue>(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::Fx;
+    use lindworm_player::Fonts;
+    use lindworm_world::{Actions, Fx};
 
     use super::*;
 
@@ -492,6 +899,27 @@ object 00000003 Moon
         assert_eq!(Stage::new(document.scene()).bounds(2).angle, 0.0);
     }
 
+    /// A map is never mirrored, so a cell is where it is seen.
+    #[test]
+    fn the_cells_of_a_map_do_not_care_about_the_sign_of_its_scale() {
+        let grid = |scale: &str| {
+            let scene = format!(
+                "lindworm-scene 1\n\nobject 00000001 Map\n  place\n    position 3 1\n    \
+                 scale {scale}\n  tiles\n    size 1 0.5\n    cells\n      0 0 0*2\n"
+            );
+            let stage = Stage::new(&Scene::parse(&scene).unwrap());
+            let map = stage.map(1).unwrap().0;
+            let cell = Cell::new(1, 0);
+            let bounds = stage.around_cells(map, [cell, cell]);
+            assert_eq!(stage.cell_at(map, bounds.center), cell);
+            (bounds.center, bounds.half)
+        };
+        assert_eq!(grid("2 2"), ([6.0, 1.5], [1.0, 0.5]));
+        for scale in ["-2 2", "2 -2", "-2 -2"] {
+            assert_eq!(grid(scale), grid("2 2"), "{scale}");
+        }
+    }
+
     #[test]
     fn changing_the_parent_keeps_the_place() {
         let mut document = document();
@@ -523,6 +951,89 @@ object 00000003 Moon
         }
     }
 
+    /// A turned, mirrored and larger object with a free form, 4 wide and 2 high.
+    const RAMP: &str = "lindworm-scene 1
+
+object 00000001 Ramp
+  place
+    position 10 5
+    angle 90
+    scale -2 2
+  shape
+    form Free
+    points 0 0, 4 0, 4 2
+  collider
+    form Free
+    points 0 0, 4 0, 4 2
+";
+
+    fn points(document: &Document, component: &str) -> String {
+        let part = document.scene().get(1).unwrap().part(component).unwrap();
+        part.field("points").unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_free_form_is_where_its_corners_are() {
+        let document = Document::new(Scene::parse(RAMP).unwrap());
+        let stage = Stage::new(document.scene());
+        let corners = stage.corners(1, "shape").unwrap();
+        // To the left of its place, and then turned by a quarter.
+        let expected = [[10.0, 5.0], [10.0, -3.0], [6.0, -3.0]];
+        assert!(corners.iter().zip(expected).all(|(a, b)| close(*a, b)), "{corners:?}");
+        let bounds = stage.bounds(1);
+        assert!(close(bounds.center, [8.0, 1.0]) && close(bounds.half, [4.0, 2.0]), "{bounds:?}");
+        assert!(stage.is_on(1, [9.5, -2.0]) && !stage.is_on(1, [6.5, 4.0]), "only the ramp itself");
+    }
+
+    #[test]
+    fn corners_come_back_to_the_same_points() {
+        let mut document = Document::new(Scene::parse(RAMP).unwrap());
+        let stage = Stage::new(document.scene());
+        let mut corners = stage.corners(1, "shape").unwrap();
+        document.apply("Same", stage.go_around(1, "shape", &corners));
+        assert_eq!(points(&document, "shape"), "0 0, 4 0, 4 2");
+        corners[2] = [6.0, 1.0];
+        document.apply("Corner", stage.go_around(1, "shape", &corners));
+        assert_eq!(points(&document, "shape"), "0 0, 4 0, 2 2");
+        assert_eq!(points(&document, "collider"), "0 0, 4 0, 2 2", "it was the same before");
+    }
+
+    #[test]
+    fn resizing_a_free_form_moves_its_points_and_not_its_place() {
+        let mut document = Document::new(Scene::parse(RAMP).unwrap());
+        // As while dragging: every step begins at the same start.
+        let start = Stage::new(document.scene());
+        let (bounds, figure) = (start.bounds(1), start.free_figure(1).unwrap());
+        for width in [0.01, 3.0, 8.0] {
+            let stage = Stage::new(document.scene());
+            let wider = Bounds { half: [width, 2.0], ..bounds };
+            document.apply("Resize", stage.resize_to(&document, 1, wider, Some(&figure)));
+        }
+        assert_eq!(points(&document, "shape"), "-2 0, 6 0, 6 2");
+        assert_eq!(points(&document, "collider"), points(&document, "shape"));
+        assert_eq!(Stage::new(document.scene()).position(1), [10.0, 5.0]);
+    }
+
+    #[test]
+    fn every_form_can_become_a_free_one() {
+        for form in ["Box", "Round", "Capsule", "Triangle", "Ramp", "Diamond", "Hexagon"] {
+            let scene = format!(
+                "lindworm-scene 1\n\nobject 00000001 It\n  place\n    position 3 1\n    angle 30\n  \
+                 shape\n    form {form}\n    size 2 5\n"
+            );
+            let mut document = Document::new(Scene::parse(&scene).unwrap());
+            let stage = Stage::new(document.scene());
+            let before = stage.bounds(1);
+            let corners = stage.corners_like(1, "shape").unwrap();
+            assert!(stage.accepts(1, &corners), "{form}: {corners:?}");
+            document.apply("Free", stage.go_around(1, "shape", &corners));
+            let after = Stage::new(document.scene()).bounds(1);
+            // The corners of a round form are a little inside of the box around it.
+            let is_alike = (0..2).all(|axis| (before.half[axis] - after.half[axis]).abs() < 0.05);
+            assert!(is_alike && close(before.center, after.center), "{form}: {after:?}");
+        }
+    }
+
     #[test]
     fn dragging_a_corner_keeps_the_opposite_one() {
         let bounds = Bounds { center: [0.0, 0.0], angle: 0.0, half: [1.0, 1.0] };
@@ -545,7 +1056,7 @@ object 00000003 Moon
         let mut document = document();
         let stage = Stage::new(document.scene());
         let bounds = Bounds { half: [2.0, 3.0], ..stage.bounds(2) };
-        document.apply("Resize", stage.resize_to(&document, 2, bounds));
+        document.apply("Resize", stage.resize_to(&document, 2, bounds, None));
         let lamp = document.scene().get(2).unwrap();
         assert_eq!(lamp.part("shape").unwrap().field("size"), Some("2 3"));
         assert_eq!(lamp.part("collider").unwrap().field("size"), Some("2 3"));
@@ -606,7 +1117,7 @@ object 00000003 Right
                  angle 90\n  text\n    align {align}\n    text Some words\n"
             );
             let mut document = Document::new(Scene::parse(&text).unwrap());
-            let stage = Stage::new(document.scene());
+            let stage = measured(&document);
             let bounds = stage.bounds(1);
             let drawn = crate::view::paint::bounds(&stage.scenery.items[0]);
             assert!(close(bounds.center, drawn.center), "{align}: {bounds:?} {drawn:?}");
@@ -614,10 +1125,40 @@ object 00000003 Right
             assert!(close(bounds.center, [3.0, 2.0 - anchor * bounds.half[0]]), "{bounds:?}");
 
             let half = [bounds.half[0] * 2.0, bounds.half[1] * 2.0];
-            document.apply("Resize", stage.resize_to(&document, 1, Bounds { half, ..bounds }));
-            let resized = Stage::new(document.scene()).bounds(1);
+            document
+                .apply("Resize", stage.resize_to(&document, 1, Bounds { half, ..bounds }, None));
+            let resized = measured(&document).bounds(1);
             assert!(close(resized.center, bounds.center), "{align}: {resized:?}");
             assert!(close(resized.half, half), "{align}: {resized:?}");
+        }
+    }
+
+    fn measured(document: &Document) -> Stage {
+        let mut stage = Stage::new(document.scene());
+        let media = Media { pictures: &Pictures::default(), fonts: &Fonts::default() };
+        stage.measure(&KeyReader::new(&Actions::default()), media);
+        stage
+    }
+
+    /// The other side of it stays where it is, whichever part is at the place of the object.
+    #[test]
+    fn a_text_gets_as_wide_as_its_frame() {
+        for vertical in ["Top", "Middle", "Bottom"] {
+            let text = format!(
+                "lindworm-scene 1\n\nobject 00000001 Text\n  place\n    scale 2 2\n  text\n    \
+                 font smooth\n    text Some words that need two lines\n    vertical {vertical}\n"
+            );
+            let mut document = Document::new(Scene::parse(&text).unwrap());
+            let stage = measured(&document);
+            let before = stage.bounds(1);
+            let left = before.center[0] - before.half[0];
+            let narrow = before.drag([1.0, 0.0], [left + 24.0, 0.0], false, false);
+            document.apply("Narrow", stage.widen_text(&document, 1, narrow));
+            let after = measured(&document).bounds(1);
+            assert!(close([after.half[0], after.center[0]], [12.0, left + 12.0]), "{after:?}");
+            assert!(after.half[1] > 2.0 * before.half[1], "it has two lines: {after:?}");
+            let text = document.scene().get(1).unwrap().part("text").unwrap();
+            assert_eq!(text.field("width"), Some("12"));
         }
     }
 
@@ -675,7 +1216,7 @@ object 00000004 Flat
             stage.hinge(2);
             document.apply("Hinge", [stage.hinge_at(2, [-40_000.0, 40_000.0])]);
             document.apply("Move", [stage.move_to(&document, id, [40_000.0, -40_000.0])]);
-            document.apply("Resize", stage.resize_to(&document, id, bounds));
+            document.apply("Resize", stage.resize_to(&document, id, bounds, None));
             document.apply("Turn", [stage.turn_to(&document, id, 1.0)]);
         }
         let stage = Stage::new(document.scene());

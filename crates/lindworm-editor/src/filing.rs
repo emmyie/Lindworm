@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::ErrorKind;
 
 use lindworm_document::{Change, Document};
 use lindworm_link::ComponentInfo;
@@ -53,6 +54,8 @@ pub struct Deletion {
     pub without_picture: Vec<String>,
     /// The objects that play one of the deleted sounds.
     pub without_sound: Vec<String>,
+    /// The objects that write with one of the deleted fonts.
+    pub without_font: Vec<String>,
     /// Whether it is about scenes, which do not go to the trash.
     pub is_of_scenes: bool,
     /// The scenes that stay and have copies of a deleted one.
@@ -96,7 +99,8 @@ fn in_source(path: &str) -> Option<&str> {
     path.strip_prefix("src/")
 }
 
-/// Whether the game has to be built again. It gets pictures and sounds without that.
+/// Whether the game has to be built again. It gets pictures, sounds and fonts
+/// without that.
 fn changes_code(change: &FileChange) -> bool {
     let is_code = |path: &String| path == "src" || in_source(path).is_some();
     match change {
@@ -205,13 +209,33 @@ impl Workspace {
     /// Looks at what is on the disk now.
     pub fn look_at_files(&mut self) {
         self.files = self.with_unsaved_scenes(self.folder.files());
+        self.unreadable_scenes = self.find_unreadable_scenes();
         self.pictures.refresh(&self.folder, &self.files);
         self.sounds.refresh(&self.folder, &self.files);
+        self.fonts.refresh(&self.folder, &self.files);
         self.code_files = self.folder.code_files();
         self.own_code = self.folder.own_code();
         self.code.refresh();
         self.code.close_deleted();
         self.look_at_code();
+        self.measure_texts();
+    }
+
+    fn find_unreadable_scenes(&self) -> Vec<(String, String)> {
+        let scenes = self.files.iter().filter(|entry| scene_name(&entry.path).is_some());
+        let problems = scenes.filter_map(|entry| {
+            // A scene that was never saved has no file yet.
+            let text = fs::read_to_string(self.folder.path(&entry.path));
+            let problem = match text {
+                Ok(text) => Scene::parse(&text)
+                    .err()
+                    .map(|error| format!("line {}: {}", error.line, error.problem)),
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                Err(error) => Some(error.to_string()),
+            };
+            Some((entry.path.clone(), problem?))
+        });
+        problems.collect()
     }
 
     /// Finds out which files, animations, scenes and actions the code names.
@@ -359,11 +383,14 @@ impl Workspace {
         else {
             let name = checked_name(typed)?;
             let is_file = !self.folder.path(path).is_dir();
-            let is_code = path.ends_with(".rs") && !name.ends_with(".rs");
+            // Without their ending, code is not built and a kept run is none.
+            let lost = [".rs", ".run"]
+                .into_iter()
+                .find(|kind| path.ends_with(kind) && !name.ends_with(kind));
             let asset = Asset::of(path).filter(|asset| is_file && !asset.is(name));
             let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
-            let name = if is_code {
-                format!("{name}.rs")
+            let name = if let Some(kind) = lost {
+                format!("{name}{kind}")
             } else if asset.is_some() {
                 format!("{name}.{ending}")
             } else {
@@ -702,6 +729,7 @@ impl Workspace {
             uses: uses_of_it,
             without_picture: self.users_of(Asset::Picture, path),
             without_sound: self.users_of(Asset::Sound, path),
+            without_font: self.users_of(Asset::Font, path),
             can_undo: Kept::fits(&self.folder, path)?,
             ..Deletion::default()
         })
@@ -845,11 +873,21 @@ pub fn removing(scene: &Scene, components: &[&String]) -> Vec<Change> {
     changes
 }
 
+/// In bytes.
+const LONGEST_NAME: usize = 200;
+
 /// A name for a file or folder that is not code.
 pub fn checked_name(typed: &str) -> Result<&str, String> {
     let name = typed.trim();
     if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':', '"', '<', '>']) {
         return Err("Use a name without dots at the start and without / \\ : \" < >.".to_owned());
+    }
+    if name.contains(char::is_control) {
+        return Err("Use a name without line breaks and other invisible characters.".to_owned());
+    }
+    // Systems take 255, and the ending has to fit as well.
+    if name.len() > LONGEST_NAME {
+        return Err(format!("Use a name of at most {LONGEST_NAME} letters."));
     }
     Ok(name)
 }
@@ -865,8 +903,19 @@ mod tests {
     use crate::project::Builder;
     use crate::safety::Unsaved;
     use crate::trial::Bench;
+    use crate::used::{Place, Used};
     use crate::view::Dialog;
     use crate::workspace::{Conflict, Keep};
+
+    #[test]
+    fn names_have_to_fit_every_system() {
+        assert_eq!(checked_name(" the cave "), Ok("the cave"));
+        assert!(checked_name(&"a".repeat(LONGEST_NAME)).is_ok());
+        for wrong in [".moth", "a/b", "a\0b", "two\nlines", &"\u{f6}".repeat(LONGEST_NAME / 2 + 1)]
+        {
+            assert!(checked_name(wrong).is_err(), "{wrong:?}");
+        }
+    }
 
     /// Otherwise a running game would wait for a build that never comes while the code
     /// has errors.
@@ -923,7 +972,7 @@ mod tests {
         /// Also a `portal`, and `levels/cave` with a weight and a copy of the portal.
         /// A door in the main scene leads to the portal, and the code adds and
         /// opens both.
-        fn with_scenes(name: &str) -> Bench {
+        pub(crate) fn with_scenes(name: &str) -> Bench {
             let mut bench = boxed(name);
             let workspace = &mut bench.workspace;
             let mut known = lindworm_link::describe::<crate::stage::World>();
@@ -986,6 +1035,34 @@ mod tests {
             let leads_to = door.and_then(|door| door.field("leads_to"));
             (copy.from.clone().unwrap(), leads_to.unwrap().to_owned())
         }
+    }
+
+    #[test]
+    fn everything_that_uses_a_file_is_found() {
+        let bench = Bench::with_scenes("users");
+        let users = |used: Used| {
+            let places = bench.workspace.places_that_use(used).into_iter();
+            let shown = places.map(|place| match place {
+                Place::Object(scene, id) => {
+                    let scene_of_it = bench.workspace.document.get(&scene).unwrap();
+                    format!("{scene}: {}", scene_of_it.get(id).unwrap().name)
+                }
+                Place::Code(file, line, _) => {
+                    let code = bench.workspace.code_text(&file);
+                    format!("{file}: {}", code.lines().nth(line as usize - 1).unwrap().trim())
+                }
+            });
+            shown.collect::<Vec<_>>()
+        };
+        let portal =
+            ["main: Exit", "levels/cave: Way out", "sway.rs: world.add_scene(\"portal\", AT);"];
+        assert_eq!(users(Used::Scene("portal")), portal);
+        assert_eq!(
+            users(Used::Scene("levels/cave")),
+            ["sway.rs: world.open_level(\"levels/cave\");"]
+        );
+        assert_eq!(users(Used::Code("weight.rs")).len(), 2, "one in each of two scenes");
+        assert!(users(Used::Asset(Asset::Sound, "portal")).is_empty());
     }
 
     #[test]
@@ -1249,6 +1326,15 @@ mod tests {
         let code = bench.workspace.folder.read(&copy).unwrap();
         assert!(code.contains("pub struct Weight2 {") && code.contains("in world.weight_2.iter()"));
         bench.check_undo(&before);
+    }
+
+    #[test]
+    fn a_renamed_run_stays_a_run() {
+        let mut bench = boxed("rename-run");
+        let workspace = &mut bench.workspace;
+        workspace.folder.write("runs/fall.run", "").unwrap();
+        let new = workspace.rename_file("runs/fall.run", "long fall").unwrap();
+        assert_eq!(new, "runs/long fall.run");
     }
 
     #[test]

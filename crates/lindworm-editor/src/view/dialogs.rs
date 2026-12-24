@@ -11,6 +11,7 @@ use crate::filing::Deletion;
 use crate::names::{ComponentNames, time_since, title};
 use crate::project::SCENES;
 use crate::project::files::{is_inside, join, name};
+use crate::runs::Runs;
 use crate::safety::Rescue;
 use crate::upgrade::Upgrade;
 use crate::workspace::{Conflict, Focus, Keep, Workspace};
@@ -51,6 +52,7 @@ impl NewKind {
 pub enum Dialog {
     Search(Search),
     NewFile(NewFile),
+    KeepRun(KeptRun),
     Deleting(Deletion),
     /// Waits for a key for an action.
     NewKey(NewKey),
@@ -127,6 +129,18 @@ impl NewFile {
     }
 }
 
+/// A saved run that is about to get a file for a test.
+pub struct KeptRun {
+    run: String,
+    name: String,
+}
+
+impl KeptRun {
+    pub fn new(run: String) -> KeptRun {
+        KeptRun { run, name: String::new() }
+    }
+}
+
 /// Asks something in the middle of the window. Nothing else reacts meanwhile.
 pub fn dialog<T>(
     ui: &mut Ui,
@@ -193,6 +207,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
             search.map(Dialog::Search)
         }
         Dialog::NewFile(new) => ask_for_name(workspace, ui, new),
+        Dialog::KeepRun(kept) => ask_about_keeping(workspace, ui, kept),
         Dialog::Deleting(deletion) => ask_about_deleting(workspace, ui, deletion),
         Dialog::NewKey(new) => input::ask_for_key(workspace, ui, new).map(Dialog::NewKey),
         Dialog::Closing(file) => ask_about_closing(workspace, ui, file),
@@ -300,21 +315,38 @@ fn ask_about_newer(ui: &mut Ui, version: &str) -> Option<bool> {
     answer.map(|place| place == 0)
 }
 
+/// The heading and the text of the question about files that both sides changed.
+fn conflict_texts(conflict: &Conflict) -> (String, String) {
+    let files = match conflict {
+        Conflict::Scene(files) => files.as_slice(),
+        Conflict::Code(name) => std::slice::from_ref(name),
+    };
+    let (heading, what, they, versions) = match files {
+        [file] => {
+            (format!("{file} was changed elsewhere"), "this file".to_owned(), "it", "version")
+        }
+        _ => {
+            let heading = format!("{} files were changed elsewhere", files.len());
+            (heading, files.join(", "), "they", "versions")
+        }
+    };
+    let text = format!(
+        "Another program wrote to {what} while {they} had unsaved changes here. If you take the \
+         other {versions}, Undo brings yours back."
+    );
+    (heading, text)
+}
+
 fn ask_about_conflict(
     workspace: &mut Workspace,
     ui: &mut Ui,
     conflict: Conflict,
 ) -> Option<Dialog> {
-    let name = match &conflict {
-        Conflict::Scene => "The scene",
-        Conflict::Code(name) => name,
-    };
+    let (heading, text) = conflict_texts(&conflict);
     // No Enter here: either answer gives up one of the two versions.
-    let text = "Another program wrote to this file while it had unsaved changes here. If you take \
-                the other version, Undo brings yours back.";
-    let heading = format!("{name} was changed elsewhere");
-    let answer = dialog(ui, &heading, [WIDTH, 164.0], |ui, mut area| {
-        ui.paragraph(&mut area, text, Style::Body, ui.theme.muted);
+    let height = height_for(ui, [&text]);
+    let answer = dialog(ui, &heading, [WIDTH, height], |ui, mut area| {
+        ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
         buttons(ui, area, &["Cancel", "Take the other", "Keep mine"])
     });
     match answer {
@@ -412,6 +444,43 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
     None
 }
 
+fn ask_about_keeping(workspace: &mut Workspace, ui: &mut Ui, mut kept: KeptRun) -> Option<Dialog> {
+    let field = Id::new("name of a kept run");
+    if !ui.is_typing() {
+        ui.type_in(field, &kept.name);
+    }
+    let answer = dialog(ui, "Keep this run for a test", [WIDTH, 212.0], |ui, mut area| {
+        let hint = "What went wrong, such as falls-through-bridge";
+        ui.live_field(field, area.cut_top(32.0), &mut kept.name, hint);
+        area.cut_top(10.0);
+        let file = match kept.name.trim() {
+            "" => None,
+            name => Some(Runs::of(&workspace.folder).name_to_keep(name)),
+        };
+        let about = "Writes a file with the scenes and everything that was pressed. A test can \
+                     repeat it, so that a mistake that was corrected does not come back.";
+        match &file {
+            Some(Err(problem)) => ui.paragraph(&mut area, problem, Style::Body, ui.theme.bad),
+            _ => ui.paragraph(&mut area, about, Style::Body, ui.theme.muted),
+        }
+        let clicked = buttons(ui, area, &["Cancel", "Keep"]);
+        let is_ready = matches!(file, Some(Ok(_)));
+        match clicked {
+            None if ui.input.key(Key::Enter) && is_ready => Some(1),
+            Some(1) if !is_ready => None,
+            clicked => clicked,
+        }
+    });
+    if answer.is_none() && !ui.input.escape {
+        return Some(Dialog::KeepRun(kept));
+    }
+    ui.finish_typing();
+    if answer == Some(1) {
+        workspace.keep_for_test(&kept.run, &kept.name);
+    }
+    None
+}
+
 fn ask_about_deleting(
     workspace: &mut Workspace,
     ui: &mut Ui,
@@ -431,7 +500,11 @@ fn ask_about_deleting(
             many => format!("removes it from {many} objects"),
         });
     }
-    let left = [(&deletion.without_picture, "picture"), (&deletion.without_sound, "sound")];
+    let left = [
+        (&deletion.without_picture, "picture"),
+        (&deletion.without_sound, "sound"),
+        (&deletion.without_font, "font"),
+    ];
     for (objects, what) in left.into_iter().filter(|(objects, _)| !objects.is_empty()) {
         effects.push(match objects.len() {
             1..4 => format!("leaves {} without a {what}", objects.join(", ")),

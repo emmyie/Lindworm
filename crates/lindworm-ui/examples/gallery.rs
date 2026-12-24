@@ -100,7 +100,7 @@ impl Program for Gallery {
         if let Some(volume) = ui.slider(Id::new("volume"), row(), self.volume) {
             self.volume = volume;
         }
-        if let Some(Ok(color)) = ui.color_field(Id::new("color"), row(), self.color) {
+        if let Some(Ok(color)) = ui.color_field(Id::new("color"), row(), Some(self.color), "") {
             self.color = color;
         }
         let mut buttons = row();

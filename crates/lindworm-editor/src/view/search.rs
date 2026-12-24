@@ -1,10 +1,11 @@
 use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Ui};
 
 use super::tree::object_icon;
-use super::{component_icon, show_file};
+use super::{asset_icon, component_icon, show_file};
 use crate::actions::{self, ACTIONS, Action, Request};
 use crate::assets::Asset;
 use crate::names::title;
+use crate::used::Place;
 use crate::workspace::{Screen, Workspace};
 
 /// Something that can be found, and what choosing it does.
@@ -26,8 +27,10 @@ enum Goal {
     ShowFile(Asset, String),
     /// Gives a component to the selected objects.
     Add(String),
-    /// Selects everything that has a component.
-    SelectWith(String),
+    /// Selects everything in a scene that has a component.
+    SelectWith(String, String),
+    /// A file of the code, the line and the column.
+    OpenAt(String, u32, u32),
 }
 
 /// What was typed so far, and the place in the list.
@@ -35,6 +38,14 @@ enum Goal {
 pub struct Search {
     text: String,
     marked: usize,
+    /// What a file is called, and all that uses it. Then the list has nothing else.
+    users: Option<(String, Vec<Place>)>,
+}
+
+impl Search {
+    pub fn users_of(name: &str, places: Vec<Place>) -> Search {
+        Search { users: Some((name.to_owned(), places)), ..Search::default() }
+    }
 }
 
 /// The box that finds actions, scenes, objects and files by name. Returns the search as
@@ -44,7 +55,7 @@ pub fn show(
     ui: &mut Ui,
     search: Search,
 ) -> (Option<Search>, Option<Request>) {
-    let Search { mut text, mut marked } = search;
+    let Search { mut text, mut marked, users } = search;
     let id = Id::new("search everything");
     let field = id.with("field");
     if !ui.is_open(id) {
@@ -56,12 +67,18 @@ pub fn show(
     let anchor = Rect::new((width - 560.0) / 2.0, 52.0, 560.0, 0.0);
     let goal = ui.menu_area(id, anchor, [560.0, 372.0], |ui, area| {
         let mut area = area.inset(8.0, 8.0);
-        let hint = "Search actions, scenes, objects, components and files";
-        if ui.live_field(field, area.cut_top(32.0), &mut text, hint) {
+        let hint = match &users {
+            Some((name, _)) => format!("Search what uses {name}"),
+            None => "Search actions, scenes, objects, components and files".to_owned(),
+        };
+        if ui.live_field(field, area.cut_top(32.0), &mut text, &hint) {
             marked = 0;
         }
         area.cut_top(6.0);
-        let found = find(workspace, &text);
+        let found = match &users {
+            Some((_, places)) => find_among(workspace, places, &text),
+            None => find(workspace, &text),
+        };
         if ui.input.key(Key::Down) {
             marked += 1;
         }
@@ -90,7 +107,7 @@ pub fn show(
     });
     // It was closed by a click elsewhere, or with Escape.
     let Some(goal) = goal else { return (None, None) };
-    let Some(goal) = goal else { return (Some(Search { text, marked }), None) };
+    let Some(goal) = goal else { return (Some(Search { text, marked, users }), None) };
     ui.close();
     ui.finish_typing();
     (None, reach(workspace, ui, goal))
@@ -100,6 +117,7 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
     match goal {
         Goal::Do(action) => return actions::perform(workspace, ui, action),
         Goal::Open(file) => workspace.show_code(&file, None),
+        Goal::OpenAt(file, line, column) => workspace.show_code(&file, Some((line, column))),
         Goal::ShowFile(asset, name) => show_file(workspace, asset, &name),
         Goal::Add(component) => {
             workspace.add_component(&component);
@@ -107,11 +125,20 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
             let name = title(&component);
             workspace.say_with_undo(format!("{name} added to {}", workspace.selection_name()));
         }
-        Goal::SelectWith(component) => {
+        Goal::SelectWith(scene, component) => {
+            let is_other = scene != workspace.document.name();
+            if is_other {
+                workspace.document.open(&scene);
+                workspace.update_stage();
+                show_scene_view(workspace);
+            }
             let objects = &workspace.document.scene().objects;
             let has = objects.iter().filter(|object| object.part(&component).is_some());
             workspace.selection = has.map(|object| object.id).collect();
             workspace.watch_selection();
+            if is_other {
+                workspace.view.zoom_to = Some(workspace.selection.clone());
+            }
         }
         Goal::Show(scene) => workspace.show_scene(&scene),
         Goal::Select(scene, object) => {
@@ -120,12 +147,39 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
             workspace.update_stage();
             workspace.select(Some(object));
             workspace.view.zoom_to = Some(vec![object]);
-            if !workspace.screen.has_inspector() {
-                workspace.screen = Screen::Scene;
-            }
+            show_scene_view(workspace);
         }
     }
     None
+}
+
+fn show_scene_view(workspace: &mut Workspace) {
+    if !workspace.screen.has_inspector() {
+        workspace.screen = Screen::Scene;
+    }
+}
+
+/// Those of the places that fit the text, with the names of the scene and the object, in
+/// their order.
+fn find_among(workspace: &Workspace, places: &[Place], text: &str) -> Vec<Found> {
+    let entry = |place: &Place| match place {
+        Place::Object(scene, id) => {
+            let object = workspace.document.get(scene)?.get(*id)?;
+            let icon = Some(object_icon(workspace, Some(object)).0);
+            let entry = Entry { icon, text: object.name.clone(), ..Entry::default() };
+            Some((Entry { hint: scene.clone(), ..entry }, Goal::Select(scene.clone(), *id)))
+        }
+        Place::Code(file, line, column) => {
+            let (icon, hint) = (Some(Icon::FileCode), format!("Line {line}"));
+            let entry = Entry { icon, text: file.clone(), hint, ..Entry::default() };
+            Some((entry, Goal::OpenAt(file.clone(), *line, *column)))
+        }
+    };
+    let found = places.iter().filter_map(entry).filter_map(|(entry, goal)| {
+        let rank = rank(&entry.text, text).or(rank(&entry.hint, text))?;
+        Some(Found { entry, goal, rank })
+    });
+    found.collect()
 }
 
 fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
@@ -165,7 +219,7 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
     // The rest only for a search, because there is much of it.
     let is_empty = text.trim().is_empty();
     for asset in Asset::ALL.into_iter().filter(|_| !is_empty) {
-        let icon = if asset == Asset::Sound { Icon::Volume } else { Icon::Image };
+        let icon = asset_icon(asset);
         for name in workspace.assets(asset) {
             let goal = Goal::ShowFile(asset, name.clone());
             add(&name, Some(icon), title(asset.word()), goal);
@@ -173,6 +227,7 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
     }
     let components = if is_empty { &[] } else { workspace.components() };
     let objects = &workspace.document.scene().objects;
+    let others: Vec<_> = workspace.document.scenes().filter(|(name, _)| *name != open).collect();
     for info in components {
         let (name, icon) = (title(&info.name), Some(component_icon(&info.name)));
         let lacks = |id: &u32| {
@@ -192,8 +247,17 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
         let count = objects.iter().filter(|object| object.part(&info.name).is_some()).count();
         if count > 0 {
             let shown = format!("Select all with {name}");
-            let goal = Goal::SelectWith(info.name.clone());
+            let goal = Goal::SelectWith(open.to_owned(), info.name.clone());
             add_ranked(rank_of(&shown), &shown, icon, count.to_string(), goal);
+        }
+        for (scene_name, scene) in others.iter().filter(|_| rank_of(&name).is_some()) {
+            let has_it = scene.objects.iter().filter(|object| object.part(&info.name).is_some());
+            let count = has_it.count();
+            if count > 0 {
+                let goal = Goal::SelectWith((*scene_name).to_owned(), info.name.clone());
+                let shown = format!("{name} in {scene_name}");
+                add_ranked(rank_of(&shown), &shown, icon, count.to_string(), goal);
+            }
         }
     }
     found.sort_by_key(|item| item.rank);
@@ -228,7 +292,29 @@ fn rank(name: &str, typed: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    use lindworm_ui::Theme;
+
     use super::*;
+    use crate::trial::Bench;
+
+    #[test]
+    fn components_are_found_in_all_scenes() {
+        let mut bench = Bench::with_scenes("search");
+        let workspace = &mut bench.workspace;
+        let shown = |workspace: &Workspace, text: &str| -> Vec<String> {
+            let found = find(workspace, text).into_iter();
+            found.map(|found| format!("{} {}", found.entry.text, found.entry.hint)).collect()
+        };
+        assert_eq!(workspace.document.name(), "main");
+        let found = shown(workspace, "place");
+        for wanted in ["Select all with Place 2", "Place in portal 1", "Place in levels/cave 2"] {
+            assert!(found.iter().any(|found| found == wanted), "{wanted} is not in {found:?}");
+        }
+        let goal = Goal::SelectWith("levels/cave".to_owned(), "place".to_owned());
+        assert!(reach(workspace, &mut Ui::new(Theme::default()), goal).is_none());
+        assert_eq!((workspace.document.name(), workspace.selection.len()), ("levels/cave", 2));
+        assert!(shown(workspace, "place").contains(&"Place in main 2".to_owned()));
+    }
 
     #[test]
     fn the_start_of_a_name_fits_best() {

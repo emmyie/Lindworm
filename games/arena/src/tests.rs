@@ -4,8 +4,10 @@
 use std::collections::BTreeSet;
 
 use lindworm::prelude::*;
-use lindworm::testing::{Recording, check_independent, check_rollback};
-use lindworm::{Game, Rng, Scene, Sim, Tick, Ways, Wish};
+use lindworm::testing::{
+    RandomPlayer, Recording, Trial, broken_check, check_independent, check_rollback,
+};
+use lindworm::{Scene, Sim, Wish};
 
 use crate::bots::steer;
 use crate::menu::Does;
@@ -125,7 +127,14 @@ fn the_portals_lead_through_every_arena() {
     let played = play(SEED, steer);
     assert_eq!(played.levels, ["title", "arena1", "arena2", "arena3", "ending"]);
     // The kills of all arenas are counted together: 30, 48 and 63 chasers.
-    assert_eq!(game::kills(played.end.game()), 141);
+    let world = played.end.game();
+    assert_eq!(game::kills(world), 141);
+    let time = game::time(world);
+    assert!(time > 30 * SECOND as i32 && time < played.end.tick() as i32);
+    assert_eq!(
+        (world.saved.get("best_time"), world.saved.get("most_kills")),
+        (Some(time), Some(141))
+    );
 }
 
 #[test]
@@ -184,54 +193,142 @@ fn bullets_do_not_fly_through_walls() {
     assert!(furthest > fx!(9) && furthest < fx!(11), "{furthest}");
 }
 
-/// If each took the shorter way, they would meet in the middle and stop.
+/// If each took the shorter way, they would meet in the middle and stop. The same goes for
+/// one that turned around in a corner before.
 #[test]
 fn chasers_do_not_block_each_other_behind_a_wall() {
-    let (mut world, _) = World::load(SEED, &scenes_at("arena3"));
-    for id in world.waves.ids() {
-        world.waves.remove(id);
-    }
-    // Below the wall under the player, one on each side of its middle.
-    let places = [vec2!(-0.6, -5), vec2!(0.6, -5)];
-    let chasers = places.map(|place| world.add_scene("parts/chaser", place));
-    for number in 0..2 * SECOND {
-        for system in World::SYSTEMS {
-            (system.run)(&mut world, &Tick { number, inputs: &[Pad::default()] });
+    for turns in [[0, 0], [0, 1], [1, 0], [2, 1]] {
+        let mut trial = Trial::<World>::new(SEED, &scenes_at("arena3"));
+        for id in trial.world.waves.ids() {
+            trial.world.waves.remove(id);
+        }
+        // Below the wall under the player, one on each side of its middle.
+        let places = [vec2!(-0.6, -5), vec2!(0.6, -5)];
+        let chasers = places.map(|place| trial.world.add_scene("parts/chaser", place));
+        for (id, turns) in chasers.into_iter().zip(turns) {
+            trial.world.chaser[id].turns = turns;
+        }
+        trial.wait(2 * SECOND);
+        for id in chasers {
+            let place = trial.world.place[id].position;
+            assert!(place.y > fx!(-4), "{turns:?}: {place:?}");
         }
     }
-    for id in chasers {
-        assert!(world.place[id].position.y > fx!(-4), "{:?}", world.place[id].position);
+}
+
+/// Around a rock that stands at the edge, one side leads into a corner.
+#[test]
+fn chasers_find_out_of_the_corner_beside_a_cliff() {
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+    for id in trial.world.waves.ids() {
+        trial.world.waves.remove(id);
     }
+    let player = trial.world.player.ids()[0];
+    trial.world.place[player].position = vec2!(-13, 8.4);
+    trial.world.add_scene("parts/chaser", vec2!(-2, 8.4));
+    let health = game::health(&trial.world);
+    trial.wait(5 * SECOND);
+    assert!(game::health(&trial.world) < health);
+}
+
+#[test]
+fn the_robot_talks_twice_in_every_arena() {
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+    let words = |world: &World| {
+        let (_, speech) = world.speech.iter().next()?;
+        speech.words.map(|text| world.text[text].text.clone())
+    };
+    let (_, guide) = trial.world.guide.iter().next().unwrap();
+    let (hello, goodbye) = (guide.hello.clone(), guide.goodbye.clone());
+    trial.wait(1);
+    assert_eq!(words(&trial.world), Some(hello));
+
+    // It leaves some time after the last word, and comes back when the fight is over.
+    for id in trial.world.waves.ids() {
+        trial.world.waves[id].countdown.start(fx!(60));
+    }
+    trial.wait(15 * SECOND);
+    assert_eq!(words(&trial.world), None);
+    for id in trial.world.waves.ids() {
+        let waves = &mut trial.world.waves[id];
+        (waves.number, waves.waiting) = (waves.count, 0);
+    }
+    trial.wait(1);
+    assert_eq!(words(&trial.world), Some(goodbye));
+}
+
+#[test]
+fn a_lucky_hit_pushes_the_others_away() {
+    let speed_after = |luck: Fx| {
+        let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+        for id in trial.world.waves.ids() {
+            trial.world.waves.remove(id);
+        }
+        let hit = trial.world.add_scene("parts/chaser", vec2!(3, 0));
+        let other = trial.world.add_scene("parts/chaser", vec2!(5, 0));
+        for id in [hit, other] {
+            trial.world.chaser[id].speed = Fx::ZERO;
+        }
+        let bullet = trial.world.add_scene("parts/bullet", vec2!(2.3, 0));
+        trial.world.bullet[bullet].luck = luck;
+        trial.world.body[bullet].velocity = vec2!(1, 0);
+        trial.wait(SECOND / 6);
+        (trial.world.chaser.has(hit), trial.world.body[other].velocity.x > fx!(1))
+    };
+    assert_eq!(speed_after(fx!(0)), (true, false));
+    assert_eq!(speed_after(fx!(1)), (false, true));
+}
+
+/// The best results stay when the next round starts.
+#[test]
+fn the_best_results_are_kept() {
+    let lose = |trial: &mut Trial<World>, kills: i32, time: i32| {
+        for (_, game) in trial.world.game.iter_mut() {
+            (game.health, game.kills, game.time) = (0, kills, time);
+        }
+        let player = trial.world.player.ids()[0];
+        trial.world.objects.remove(player);
+        crate::ending::lose(&mut trial.world);
+        trial.wait(1);
+        let (_, ending) = trial.world.ending.iter().next().unwrap();
+        trial.world.text[ending.record.unwrap()].text.clone()
+    };
+    let again = |trial: &mut Trial<World>| {
+        for _ in 0..2 {
+            let start = trial.world.act(&["start"], &[], Vec2::ZERO);
+            trial.step(start);
+            trial.wait(1);
+        }
+    };
+    let mut trial = Trial::<World>::new(SEED, &scenes());
+    again(&mut trial);
+    assert_eq!(lose(&mut trial, 12, 500), "Most kills so far!");
+    again(&mut trial);
+    assert_eq!(lose(&mut trial, 9, 400), "");
+    // Only a game that is won has a time.
+    assert_eq!(crate::best::words(&trial.world), "Most kills {#ffe08a}12{#}");
 }
 
 #[test]
 fn random_input_never_breaks_the_rules() {
     for (seed, arena) in (0..15).zip(ARENAS.iter().cycle()) {
-        let mut random = Rng::new(seed, 99);
-        let mut sim = Sim::<World>::new(seed, &scenes_at(arena));
-        let mut pad = Pad::default();
+        let scenes = scenes_at(arena);
+        let mut player = RandomPlayer::new(seed, &scenes.actions);
+        let mut sim = Sim::<World>::new(seed, &scenes);
         while sim.tick() < 1_500 {
-            // Holding keys for a while gets further than pure noise.
-            if random.below(20) == 0 {
-                let bits = random.next_u32();
-                let held = (0..3).filter(|place| bits >> place & 1 == 1);
-                let mouse = [random.next_u32(), random.next_u32()].map(|part| part as i16);
-                let [walk, aim] = [random.next_u32(), random.next_u32()].map(u32::to_le_bytes);
-                let mut ways = Ways::default();
-                for (way, bytes) in ways.iter_mut().zip([walk, aim]) {
-                    *way = [bytes[0] as i8, bytes[1] as i8];
-                }
-                pad = Pad::new([].into_iter(), mouse).with_actions(held, ways);
-            }
-            sim.step(&[pad]);
-            let world = sim.game();
-            for id in world.player.ids().into_iter().chain(world.chaser.ids()) {
-                let Vec2 { x, y } = world.objects.place(&world.place, id).position;
-                let is_inside = x.abs() < fx!(16) && y.abs() < fx!(9);
-                assert!(is_inside, "seed {seed}, tick {}: {x} {y}", sim.tick());
-            }
+            sim.step(&[player.press()]);
+            assert_eq!(broken_check(sim.game()), None, "seed {seed}, tick {}", sim.tick());
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "tick 1 broke the check checks::everyone_is_on_the_floor: Player is at")]
+fn a_player_outside_of_the_arena_is_noticed() {
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+    let player = trial.world.player.ids()[0];
+    trial.world.place[player].position = vec2!(100, 0);
+    trial.wait(1);
 }
 
 /// Every file is played in a run that is won or in one that is lost.
@@ -366,17 +463,14 @@ fn the_title_leads_to_the_game_and_out_of_it() {
 #[test]
 fn the_player_turns_to_the_stick() {
     let angle_after = |speed: Fx, ticks: u32| {
-        let (mut world, _) = World::load(SEED, &scenes_at("arena1"));
+        let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+        let world = &mut trial.world;
         world.settings.set("stick_speed", speed);
         let id = world.player.ids()[0];
         world.place[id].angle = Angle::degrees(170);
         let pad = world.act(&[], &[("aim", Angle::degrees(-170).direction())], Vec2::ZERO);
-        for number in 1..=ticks {
-            for system in World::SYSTEMS {
-                (system.run)(&mut world, &Tick { number, inputs: &[pad] });
-            }
-        }
-        world.place[id].angle
+        (0..ticks).for_each(|_| trial.step(pad));
+        trial.world.place[id].angle
     };
     let is_near = |angle: Angle, degrees: i32| {
         let off = angle.raw().wrapping_sub(Angle::degrees(degrees).raw()).cast_signed();

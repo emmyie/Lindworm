@@ -130,7 +130,7 @@ impl Workspace {
 
     /// How far away the sound of an object can be heard, if that is limited.
     pub fn reach_of(&self, id: u32) -> Option<f32> {
-        let object = self.document.whole(self.document.scene().get(id)?);
+        let object = self.document.whole(self.object(id)?);
         let reach = object.part("sound")?.field("reach")?.parse().ok();
         reach.filter(|reach| *reach > 0.0)
     }
@@ -252,7 +252,9 @@ pub mod tests {
         fs::write(path("bell.ogg"), "no music").unwrap();
         bench.workspace.add_files(&[path("bell.wav")]);
         assert!(bench.exists("sounds/bell.wav") && bench.workspace.sounds.exists("bell.wav"));
-        for (name, problem) in [("bell.mp3", "no PNG, WAV or OGG"), ("bell.ogg", "neither a WAV")] {
+        for (name, problem) in
+            [("bell.mp3", "no PNG, WAV, OGG, TTF"), ("bell.ogg", "neither a WAV")]
+        {
             bench.workspace.add_files(&[path(name)]);
             let notice = bench.workspace.notice.as_ref().unwrap();
             assert!(notice.is_error && notice.text.contains(problem), "{}", notice.text);

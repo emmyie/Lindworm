@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, hash_fields};
 
+use super::block::Block;
+use super::convex::Convex;
 use super::fine::{Fine, Fine2};
 use super::list::List;
 use super::solid::{Meeting, Solid};
@@ -36,6 +38,10 @@ const FASTEST_WAY_OUT: Fine = Fine::ratio(4, 1);
 const SLOWEST_BOUNCE: Fine = Fine::ratio(1, 2);
 
 const FASTEST: Fine = Fine::ratio(2000, 1);
+
+/// Contacts of the same sides and corners are one if they are this close. Those of a map
+/// can also be far apart, because all of its tiles have the same sides.
+const SAME_PLACE: Fine = Fine::ratio(1, 500);
 
 /// How strongly pushes correct something that is out of place.
 struct Softness {
@@ -100,6 +106,11 @@ pub struct Part {
     pub is_solid: bool,
     /// The root of its friction. Two of them make the friction of a contact.
     pub grip: Fine,
+    /// For a tile, which part of its box is solid. It is always the second of a pair.
+    pub block: Option<Block>,
+    /// For everything that is neither a box nor a circle nor a tile: its form inside of
+    /// that box. Whatever meets one of these also has it.
+    pub convex: Option<Convex>,
 }
 
 /// Two parts that could meet during the tick.
@@ -107,6 +118,10 @@ pub struct Pair {
     pub parts: [u32; 2],
     /// Whether they stop each other. If not, touches are only noticed.
     pub is_solid: bool,
+    /// Whether one of them is neither a box nor a circle nor a tile.
+    pub is_convex: bool,
+    /// Whether one of them has a body. If not, they meet in all small steps or in none.
+    pub can_move: bool,
     /// Set once they touched: from the second toward the first.
     pub touch: Option<Fine2>,
 }
@@ -128,7 +143,7 @@ pub struct Pin {
 #[derive(Clone)]
 pub struct Grip {
     objects: [EntityId; 2],
-    key: u8,
+    key: u32,
     push: Fine,
     rub: Fine,
 }
@@ -136,7 +151,7 @@ hash_fields!(Grip { objects, key, push, rub });
 
 struct Contact {
     pair: u32,
-    key: u8,
+    key: u32,
     movers: [u32; 2],
     /// From the middle of each mover to the contact.
     arms: [Fine2; 2],
@@ -211,6 +226,15 @@ impl Part {
         let along = Fine2::from_turn(mover.turn.wrapping_add(self.turn));
         Solid { center: mover.point(self.offset), along, half, is_round }
     }
+
+    /// The same box, circle or tile as a list of corners.
+    pub fn as_convex(&self) -> Convex {
+        match &self.block {
+            Some(block) => block.convex(),
+            None if self.is_round => Convex::circle(self.half.x),
+            None => Convex::rect(self.half),
+        }
+    }
 }
 
 /// How fast the first of two movers leaves the second at a point.
@@ -228,14 +252,14 @@ impl Solver {
     /// this returns the ones for the next.
     pub fn run(&mut self, grips: &[Grip]) -> Vec<Grip> {
         let mut grips = grips.to_vec();
-        for _ in 0..STEPS {
+        for step in 0..STEPS {
             for mover in self.movers.iter_mut() {
                 mover.speed_up();
             }
             for pin in &self.pins {
                 pin.swing_back(&mut self.movers);
             }
-            let mut contacts = self.find_contacts(&grips);
+            let mut contacts = self.find_contacts(&grips, step == 0);
             let Solver { movers, pairs, pins, .. } = self;
 
             for contact in &contacts {
@@ -275,15 +299,24 @@ impl Solver {
     }
 
     /// Finds out where solid parts meet, and notices the other touches.
-    fn find_contacts(&mut self, grips: &[Grip]) -> Vec<Contact> {
+    fn find_contacts(&mut self, grips: &[Grip], is_first_step: bool) -> Vec<Contact> {
         let Solver { movers, parts, pairs, .. } = self;
         let mut solids = List::new();
+        let mut forms = List::new();
         for part in parts.iter() {
-            solids.push(part.solid(movers));
+            let solid = part.solid(movers);
+            solids.push(solid);
+            forms.push(part.convex.as_ref().map(|convex| convex.placed(&solid)));
         }
         let mut contacts = Vec::new();
         let mut meetings = Vec::new();
+        let mut last = None;
+        // Where the first of the contacts of these two objects is.
+        let mut first = 0;
         for (index, pair) in (0..).zip(pairs.iter_mut()) {
+            if !pair.can_move && !is_first_step {
+                continue;
+            }
             let [a, b] = pair.parts;
             let near = if pair.is_solid {
                 let haste = |part: &Part| movers[part.mover].haste(part.reach);
@@ -292,7 +325,16 @@ impl Solver {
                 Fine::ZERO
             };
             meetings.clear();
-            solids[a].meet(&solids[b], near, &mut meetings);
+            match (&forms[a], &forms[b], &parts[b].block) {
+                (Some(first), Some(second), _) if pair.is_convex => {
+                    first.meet(second, near, false, &mut meetings);
+                    if !pair.is_solid && meetings.is_empty() {
+                        first.meet(second, near, true, &mut meetings);
+                    }
+                }
+                (_, _, Some(block)) => block.meet(&solids[b], &solids[a], near, &mut meetings),
+                _ => solids[a].meet(&solids[b], near, &mut meetings),
+            }
             if !pair.is_solid {
                 if let Some(meeting) = meetings.iter().find(|meeting| meeting.gap < Fine::ZERO) {
                     pair.touch.get_or_insert(meeting.away);
@@ -300,8 +342,16 @@ impl Solver {
                 continue;
             }
             let ends = [&parts[a], &parts[b]];
+            let objects = Some(ends.map(|part| part.object));
+            if last != objects {
+                (last, first) = (objects, contacts.len());
+            }
             for meeting in &meetings {
-                contacts.push(Contact::new(index, ends, meeting, movers, grips));
+                let contact = Contact::new(index, ends, meeting, movers, grips);
+                // Two tiles or two parts of a form can have the same corner.
+                if !contacts.iter().skip(first).any(|other| contact.is_same(other)) {
+                    contacts.push(contact);
+                }
             }
         }
         contacts
@@ -343,6 +393,11 @@ impl Contact {
             push: before.map_or(Fine::ZERO, |grip| grip.push),
             rub: before.map_or(Fine::ZERO, |grip| grip.rub),
         }
+    }
+
+    /// Whether it was found twice, for the same two objects.
+    fn is_same(&self, other: &Contact) -> bool {
+        self.key == other.key && (self.arms[0] - other.arms[0]).length() < SAME_PLACE
     }
 
     /// How fast the two move apart here.

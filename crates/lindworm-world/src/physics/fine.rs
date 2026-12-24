@@ -26,6 +26,11 @@ impl Fine {
         Fx::from_raw(raw.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     }
 
+    /// The next whole number below, or the closest one that fits.
+    pub fn floor(self) -> i32 {
+        (self.0 >> 32) as i32
+    }
+
     pub const fn plus(self, other: Fine) -> Fine {
         Fine(self.0.saturating_add(other.0))
     }
@@ -152,6 +157,12 @@ impl Fine2 {
         }
         // So small that the arc and the line next to it are the same.
         coarse + coarse.left() * Fine(i64::from(rest)).times(Fine::TURN)
+    }
+
+    /// With the signs of another one.
+    pub fn signed_as(self, other: Fine2) -> Fine2 {
+        let signed = |value: Fine, sign: Fine| if sign < Fine::ZERO { -value } else { value };
+        Fine2::new(signed(self.x, other.x), signed(self.y, other.y))
     }
 
     pub fn to_vec(self) -> Vec2 {

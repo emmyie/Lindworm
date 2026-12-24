@@ -1,4 +1,4 @@
-# Types that can make game rules differ between runs or platforms.
+# What can make game rules differ between runs or platforms.
 # Every rules crate of the engine has a copy of this file.
 disallowed-types = [
     { path = "f32", reason = "use Fx" },
@@ -9,4 +9,13 @@ disallowed-types = [
     { path = "std::collections::HashSet", reason = "iteration order varies: use Pool or BTreeSet" },
     { path = "std::time::Instant", reason = "rules only know the tick number" },
     { path = "std::time::SystemTime", reason = "rules only know the tick number" },
+]
+disallowed-methods = [
+    { path = "slice::sort_unstable", reason = "ties come out in any order: use sort" },
+    { path = "slice::sort_unstable_by", reason = "ties come out in any order: use sort_by" },
+    { path = "slice::sort_unstable_by_key", reason = "ties come out in any order: use sort_by_key" },
+    { path = "core::ops::Add::add", reason = "hides float arithmetic: use +" },
+    { path = "core::ops::Sub::sub", reason = "hides float arithmetic: use -" },
+    { path = "core::ops::Mul::mul", reason = "hides float arithmetic: use *" },
+    { path = "core::ops::Div::div", reason = "hides float arithmetic: use /" },
 ]

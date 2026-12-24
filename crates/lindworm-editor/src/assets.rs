@@ -1,5 +1,5 @@
-//! Files in a project that objects and code name: pictures and sounds. All of them can
-//! be added, moved, renamed and deleted in the same way.
+//! Files in a project that objects and code name: pictures, sounds and fonts. All of them
+//! can be added, moved, renamed and deleted in the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -9,11 +9,11 @@ use std::time::SystemTime;
 use lindworm_app::sound;
 use lindworm_document::Change;
 use lindworm_link::FieldKind;
-use lindworm_player::Pictures;
+use lindworm_player::{Fonts, Pictures};
 use lindworm_world::Sheet;
 
 use crate::browse::Browse;
-use crate::checks::uses_of_assets;
+use crate::checks::{texts_with_pictures, uses_of_assets};
 use crate::code::mentions::Named;
 use crate::project::files::{is_within, join, moved, name, parent};
 use crate::project::{FileChange, FileEntry, Folder};
@@ -25,10 +25,11 @@ use crate::workspace::{Focus, Workspace};
 pub enum Asset {
     Picture,
     Sound,
+    Font,
 }
 
 impl Asset {
-    pub const ALL: [Asset; 2] = [Asset::Picture, Asset::Sound];
+    pub const ALL: [Asset; 3] = [Asset::Picture, Asset::Sound, Asset::Font];
 
     /// What the kind of a file is, by its name.
     pub fn of(file: &str) -> Option<Asset> {
@@ -40,6 +41,7 @@ impl Asset {
         match self {
             Asset::Picture => "pictures",
             Asset::Sound => "sounds",
+            Asset::Font => "fonts",
         }
     }
 
@@ -47,6 +49,7 @@ impl Asset {
         match self {
             Asset::Picture => "picture",
             Asset::Sound => "sound",
+            Asset::Font => "font",
         }
     }
 
@@ -54,6 +57,7 @@ impl Asset {
         match self {
             Asset::Picture => &["png"],
             Asset::Sound => &["wav", "ogg"],
+            Asset::Font => &["ttf", "otf"],
         }
     }
 
@@ -80,6 +84,7 @@ impl Asset {
         match self {
             Asset::Picture => FieldKind::Picture,
             Asset::Sound => FieldKind::Sound,
+            Asset::Font => FieldKind::Font,
         }
     }
 
@@ -88,6 +93,7 @@ impl Asset {
         match self {
             Asset::Picture => Named::Picture,
             Asset::Sound => Named::Sound,
+            Asset::Font => Named::Font,
         }
     }
 
@@ -96,6 +102,7 @@ impl Asset {
         match self {
             Asset::Picture => Pictures::default().add(file, content),
             Asset::Sound => sound::read(content).map(drop),
+            Asset::Font => Fonts::check(content),
         }
     }
 }
@@ -159,6 +166,7 @@ impl Workspace {
         match asset {
             Asset::Picture => self.pictures.names().cloned().collect(),
             Asset::Sound => self.sounds.names().cloned().collect(),
+            Asset::Font => self.fonts.names().cloned().collect(),
         }
     }
 
@@ -167,6 +175,7 @@ impl Workspace {
         match asset {
             Asset::Picture => self.pictures.problem(name),
             Asset::Sound => self.sounds.problem(name),
+            Asset::Font => self.fonts.problem(name),
         }
     }
 
@@ -188,7 +197,7 @@ impl Workspace {
         }
     }
 
-    /// Copies pictures and sounds into the project.
+    /// Copies pictures, sounds and fonts into the project.
     pub fn add_files(&mut self, files: &[PathBuf]) {
         let mut changes = Vec::new();
         let mut added: Vec<String> = Vec::new();
@@ -238,8 +247,8 @@ impl Workspace {
         taken: &[String],
     ) -> Result<(String, Option<FileChange>), String> {
         let file_name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let asset =
-            Asset::of(&file_name).ok_or(format!("{file_name} is no PNG, WAV or OGG file."))?;
+        let asset = Asset::of(&file_name)
+            .ok_or(format!("{file_name} is no PNG, WAV, OGG, TTF or OTF file."))?;
         if let Ok(inside) = file.strip_prefix(self.folder.path(asset.folder())) {
             let inside = inside.to_string_lossy().replace('\\', "/");
             return Ok((asset.path_of(&inside), None));
@@ -298,13 +307,18 @@ impl Workspace {
         let new_name = |old: &str| renamed.iter().find(|(name, _)| name == old).map(|(_, new)| new);
         let mut changes = self.in_every_scene(|scene| {
             let found = uses_of_assets(asset, scene, self.components());
-            let set = found.filter_map(|found| {
+            let set = found.filter(|found| !found.is_mark).filter_map(|found| {
                 let new = new_name(found.name)?.clone();
                 Some(stage::set(found.object.id, found.component, found.field, new))
             });
             set.collect()
         });
         if asset == Asset::Picture {
+            changes.extend(self.in_every_scene(|scene| {
+                let mut texts: Vec<_> = texts_with_pictures(scene, self.components()).collect();
+                texts.retain(|text| renamed.iter().any(|(old, _)| text.shows(old)));
+                texts.iter().map(|text| text.renamed(renamed)).collect()
+            }));
             for (old, new) in renamed {
                 if let Some(sheet) = self.document.all().sheet(old) {
                     changes.push(Change::SetSheet { picture: old.clone(), sheet: None });

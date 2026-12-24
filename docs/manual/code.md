@@ -48,7 +48,7 @@ These types can be fields:
 
 A `#[hidden]` field can also be a list of these, such as `Vec<EntityId>`. Without `#[default(…)]`, numbers start at 0 and switches are off.
 
-If you rename a field, scenes that still have the old name show up under **Problems**, where one click repairs them.
+If you rename a field, the scenes still have their values under the old name. **Problems** lists it once for all of them. Click **Move the values** and choose the new field, and every object in every scene keeps its value. Fields where none of the values fit are not offered.
 
 ## Systems
 
@@ -78,13 +78,16 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.objects` | All objects, with their names |
 | `world.keys` | What the [player does](input.md) |
 | `world.mouse()` | Where the mouse points in the world |
-| `world.touches` | What touched what in the last physics |
+| `world.touches` | What [touched what](physics.md#touches) in the last physics |
+| `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
 | `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
 | `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
+| `world.saved` | [Progress](#save-progress) that stays when the game is closed |
 | `world.random` | Random numbers |
 | `world.log` | Notes for the timeline |
 | `world.debug` | [Lines and circles](#see-what-a-rule-is-doing) that only the editor shows |
 | `world.tick` | The number of this tick, starting at 1 |
+| `world.tile_kind(map, cell)` | What is in a cell of a [map](#maps) |
 | `world.add_scene("bullet", position)` | Adds a copy of a [scene](objects.md#scenes), and returns its outermost object |
 | `world.open_level("cave")` | Changes the level after this tick |
 | `world.level()` | The name of the level that is open, or `None` |
@@ -112,12 +115,22 @@ A table works like a map from objects to values:
 
 Rules use `Fx` and not `f32`, because a run has to give the same result on every computer.
 
-- `fx!(0.5)` writes a number down, and `vec2!(1, 0.5)` a vector.
+- `fx!(0.5)` writes a number down, and `vec2!(1, 0.5)` a vector. `vec2!` takes only numbers that are written out. For everything else, such as a variable, use `Vec2::new(x, y)`.
 - `Fx::int(points)` turns a whole number into one, and `Fx::ratio(1, 3)` makes a fraction.
 - `value.floor()` goes back to a whole number.
 - `STEP` is the length of a tick in seconds. Multiply everything that is "per second" by it.
 
-`HashMap`, clocks and files can also make a run come out differently. [Determinism rules](../DETERMINISM.md) has the full list.
+`HashMap`, clocks and files can also make a run come out differently. So can `usize`, if you calculate with it: it is smaller in a browser. Count with `i32` or `u32`, and use `usize` only as the place in a list. In a new project, `cargo clippy` reports all of these, except for files and `usize`. An older one gets that with the `[lints.clippy]` part of `Cargo.toml` and the file `clippy.toml` of [the arena](../../games/arena). [Determinism rules](../DETERMINISM.md) has the full list.
+
+## Keep every value in the world
+
+Whatever a rule remembers belongs in a component, also if it is only there to save work. The editor goes back in a run by restoring the world and playing the ticks again. A value in a `static`, a `thread_local!` or a `OnceLock` stays as it was, so the past looks different from what happened, and the next game starts with what the last one left.
+
+- For something about one object, use a `#[hidden]` field of its component.
+- For something about the whole game, make a component and give it to an object of the main scene.
+- A `const` is fine, because it never changes.
+
+A [test](#tests) with `check_rollback` and `check_independent` finds most of these mistakes. It does not find a value that is worked out once and then stays, such as one in a `OnceLock`.
 
 ## Recipes
 
@@ -196,7 +209,7 @@ pub fn travel(world: &mut World) {
 }
 ```
 
-`open_level` waits until all systems of the tick are done. Then everything goes that is not a part of the main scene, and the new level comes. So the points of the player belong to an object of the main scene if they should last for more than one level.
+`open_level` waits until all systems of the tick are done, and until then `world.level()` is still the old one. Then everything goes that is not a part of the main scene, and the new level comes. So the points of the player belong to an object of the main scene if they should last for more than one level.
 
 To open the first level, let a rule of the main scene do it: `if world.level().is_none() { world.open_level("title"); }`.
 
@@ -234,6 +247,44 @@ pub fn explode(world: &mut World, position: Vec2) {
     world.lifetime.set(id, Lifetime::of(Fx::ZERO));
 }
 ```
+
+### Write letter by letter
+
+A [text](objects.md#text) with a **Speed** appears letter by letter, as in a conversation. `say` gives it other words, and starts again from the first letter. If it says the same already, it just goes on.
+
+```rust
+#[derive(Component)]
+pub struct Talk {
+    #[hidden]
+    pub line: i32,
+}
+
+const LINES: [&str; 3] = [
+    "Who goes there?",
+    "Ah, it is you! Take this {coin.png}.",
+    "Press {#ffcc33}{jump}{#} to reach the roof.",
+];
+
+pub fn talk(world: &mut World) {
+    let is_next = world.keys.pressed("jump");
+    for (id, talk) in world.talk.iter_mut() {
+        let Some(text) = world.text.get_mut(id) else { continue };
+        if is_next && !text.is_over() {
+            // Whoever is in a hurry gets the rest of the line at once.
+            text.finish();
+        } else if is_next && talk.line + 1 < LINES.len() as i32 {
+            talk.line += 1;
+        }
+        text.say(LINES[talk.line as usize]);
+    }
+}
+```
+
+`letters_shown()` tells how many letters are there, for example to play a sound with each of them. Letters go on to appear while the game is paused, so that a conversation can stop everything else.
+
+In the [arena](../../games/arena), a little robot talks like this. `guide.rs` and the scene `parts/speech` show how its mouth and its voice go with the letters.
+
+A font has a name like a picture: `text.font = "title.ttf".into()`, or `"pixel"` and `"smooth"` for those of the engine.
 
 ### Wait for a while
 
@@ -274,6 +325,21 @@ pub fn cast(world: &mut World) {
 | `timer.stop()` | Ends it before its time |
 
 If something should only be gone after a while, it needs no rule at all. Give it a [Lifetime](objects.md#lifetime).
+
+### Make a form with corners
+
+```rust
+pub fn drop_a_rock(world: &mut World) {
+    let points = Points::new([vec2!(-1, -0.5), vec2!(1, -0.5), vec2!(0.5, 0.6), vec2!(-0.4, 0.8)]);
+    let rock = world.objects.add("Rock");
+    world.place.set(rock, Place::at(vec2!(0, 6)));
+    world.shape.set(rock, Shape { form: Form::Free, points: points.clone(), ..Shape::default() });
+    world.collider.set(rock, Collider { form: Form::Free, points, ..Collider::default() });
+    world.body.set(rock, Body::default());
+}
+```
+
+`Points::new` stops the game if lines cross. For points that a rule works out, there is `Points::try_new`, which returns a `Result`.
 
 ### Put an object inside of another one
 
@@ -322,7 +388,42 @@ pub fn follow(world: &mut World) {
 
 The camera moves at the end of each tick, after all rules. When it gets something new to follow after nothing, or after something that is gone, it is there at once.
 
-`world.shake_camera(fx!(0.3))` shakes the picture for a moment, for example when something explodes. The number is how far it moves at first. Only the picture shakes: the place of the mouse stays the same.
+`world.shake_camera(fx!(0.3))` shakes the picture for a moment, for example when something explodes. The number is how far it moves at first. Only the picture shakes: the place of the mouse stays the same, and so does what is inside of the camera.
+
+### Maps
+
+A cell of a [map](objects.md#tiles) has a whole number for its column and one for its row, counted from the place of the object. Rules know the tiles by their number in the picture, and by the name of their [kind](editor.md#kinds-of-tiles).
+
+| Code | What it does |
+|---|---|
+| `world.cell_at(map, position)` | The cell at a place in the world |
+| `world.cell_center(map, cell)` | Where the middle of a cell is in the world |
+| `world.tile_kind(map, cell)` | The name of the kind that is there, such as `Some("wall")` |
+| `world.cells_of(map, "gold")` | All cells with this kind, from the lowest row to the highest |
+| `world.set_tile(map, cell, "wall")` | Puts the tile of a kind there that fits, and fits those around it |
+| `world.set_tile(map, cell, 7)` | Puts exactly this tile there |
+| `world.set_tile(map, cell, None)` | Empties the cell |
+| `world.tiles[map].cells.get(cell)` | The tile itself, or `None` |
+| `cell.beside(1, 0)` | The next cell to the right |
+
+Here, a star breaks the wall that it falls on. It touches the map as a whole, and the tile is a little further on, against `away`:
+
+```rust
+pub fn break_walls(world: &mut World) {
+    for id in world.star.ids() {
+        let hit = world.touches.of(id).find(|touch| world.tiles.has(touch.other));
+        let Some(hit) = hit else { continue };
+        let inside = world.place[id].position - hit.away * fx!(0.5);
+        let cell = world.cell_at(hit.other, inside);
+        if world.tile_kind(hit.other, cell) == Some("wall") {
+            world.set_tile(hit.other, cell, None);
+        }
+        world.objects.remove(id);
+    }
+}
+```
+
+What changes is a part of the run: it goes back when you go back on the timeline, and it is there again when the run is repeated. The scene stays as you painted it.
 
 ### Pause
 
@@ -393,6 +494,38 @@ Settings stay when the level changes, and after `world.restart()`. An exported g
 
 The [arena](../../games/arena) has a whole menu for all of this, for keys, controllers and the mouse. Take `menu.rs`, `settings.rs` and the scenes `settings`, `pause` and `parts/setting` from there if you need one.
 
+### Save progress
+
+What is in `world.saved` stays when the game is closed, such as gold, best scores and what is unlocked. Give every value a name:
+
+```rust
+pub fn earn(world: &mut World) {
+    if world.keys.pressed("sell") {
+        let gold = world.saved.get("gold").unwrap_or(0);
+        world.saved.set("gold", gold + 50);
+    }
+    if world.keys.pressed("hire") {
+        let mut heroes = world.saved.list::<String>("heroes");
+        heroes.push("mage".to_owned());
+        world.saved.set_list("heroes", heroes);
+    }
+}
+```
+
+| Code | What it does |
+|---|---|
+| `world.saved.get("gold")` | The value, or `None` if it was never saved |
+| `world.saved.set("gold", 50)` | Saves it, in place of the last one |
+| `world.saved.list::<i32>("best")` | A list, which is empty if it was never saved |
+| `world.saved.set_list("best", [30, 20])` | Saves a list, in place of the last one |
+| `world.saved.remove("gold")`, `clear()` | Forgets one value or all of them |
+
+Whole numbers, `Fx`, `bool` and `String` can be saved. Ask for a value as what it was saved as: a number that is too large for an `i32` is `None` if you ask for one, so use `i64` for numbers above two billion.
+
+This also stays when the level changes, and after `world.restart()`. You do not have to write a file: an exported game does it within a second, and when it is closed. `best.rs` in the [arena](../../games/arena) keeps the best time and the most kills like this.
+
+In the editor, every run starts with nothing saved. To try out a shop, switch on **Game > Keep progress between runs**. Each run then starts with what the last one that you played had saved, together with its [settings](#let-the-player-choose-settings) and [volumes](sound.md#let-the-player-set-the-volume), but not with its keys. **Forget the kept progress** starts over. Runs that you [played before](playing.md#runs-you-played-before) always repeat with what they started with.
+
 ### Do something at random
 
 ```rust
@@ -410,7 +543,7 @@ pub fn twinkle(world: &mut World) {
 ## Find mistakes
 
 - `world.log.write(format!("…"))` leaves a mark on the timeline, together with the tick.
-- `println!` writes to the **Output** panel.
+- `println!` writes to the **Output** panel. It keeps the last 2,000 lines, and cuts very long ones.
 - If a rule panics, the game stops at that tick. You see the line of code, and can go back to what happened before.
 
 [Playing and looking back](playing.md) shows what you can do with a frozen game.
@@ -459,11 +592,36 @@ bots {
 }
 ```
 
-A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs. Only when an AI plays many games in a row are they not saved.
+A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs. When an AI plays many games in a row, only the first ones that crash or break a [check](#checks) are saved.
+
+One bot is always there. `random` presses anything, with the keys, the mouse and your actions, and finds situations that nobody thought of. Together with checks it is a good way to look for mistakes: "Play 50 games with the random bot, and tell me what goes wrong."
+
+## Checks
+
+A check says what has to be true after every tick, whatever the player does. It is a function that looks at the world, and returns what is wrong or `None`:
+
+```rust
+/// Nobody steers the basket out of the picture.
+pub fn basket_is_in_sight(world: &World) -> Option<String> {
+    let (id, _) = world.basket.iter().next()?;
+    let x = world.place[id].position.x;
+    (x.abs() > fx!(20)).then(|| format!("the basket is at {x}"))
+}
+```
+
+List your checks in `main.rs`, after the systems and the bots:
+
+```
+checks {
+    checks::basket_is_in_sight,
+}
+```
+
+From then on, every run is checked: when you play, when an [AI](ai.md) plays, and in [tests](#tests) with a `Trial`. The game goes on, and the first tick where a check does not hold is listed under **Problems**. Click it to see that tick. A check cannot change the world, and exported games do without them.
 
 ## Tests
 
-A game is an ordinary Rust project, so `cargo test` works in its folder. Tests can play it without a window, much faster than in real time. Put them at the end of a file of your code:
+A game is an ordinary Rust project, so `cargo test` works in its folder. On a computer where you never opened the project in the editor, run `lindworm-editor setup path/to/game` first, so that cargo finds the engine. Tests can play it without a window, much faster than in real time. Put them at the end of a file of your code:
 
 ```rust
 #[cfg(test)]
@@ -510,10 +668,40 @@ mod tests {
 | `sim.step(&[pad])` | Plays one tick with what is pressed |
 | `sim.game()` | The [world](#the-world), to look at |
 | `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
+| `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. |
+| `broken_check(sim.game())` | The first of your [checks](#checks) that does not hold. A `Trial` asks them after every tick, and fails. |
+| `RandomPlayer::new(seed, &scenes().actions)` | Presses anything. `player.press()` gives the pad for the next tick. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
+| `kept_run::<World>(text, &scenes().actions)` | A recording from [a file](#repeat-a-run-in-a-test) |
+| `play_to_end(&recording)` | The game at the end of a recording, as a `Sim`. It fails if a rule panics, or if one of your checks does not hold. |
 | `play(&recording)` | A hash of the state before the first tick and after each one |
 
 The hashes tell whether a run still comes out as it did before, or on another computer: store them, and compare. A test that starts in a level, as **Play this scene** does, loads `Scene { level: Some("cave".to_owned()), ..scenes() }`.
 
-The [tests of the arena](../../games/arena/src/tests.rs) do all of this. [Its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.
+The [tests of the arena](../../games/arena/src/tests.rs) do all of this. [Its check](../../games/arena/src/checks.rs) holds while random keys are pressed, [its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.
+
+### Repeat a run in a test
+
+When you corrected a mistake, a test can repeat the run in which it happened, so that it never comes back. Point at the run under **Runs**, click **Keep it for a test**, and give it a name. An AI can do the same. That writes a [file](files.md#runs-that-tests-repeat) with the scenes and everything that was pressed, which this test reads:
+
+```rust
+#[cfg(test)]
+mod old_mistakes {
+    use lindworm::testing::{kept_run, play_to_end};
+
+    use crate::World;
+
+    #[test]
+    fn a_lost_star_starts_a_new_round() {
+        let scenes = lindworm::start_scene!("../scenes/main.scene").unwrap();
+        let text = include_str!("../runs/lost-star.run");
+        let run = kept_run::<World>(text, &scenes.actions).unwrap();
+        let end = play_to_end(&run).unwrap();
+        let (_, score) = end.game().score.iter().next().unwrap();
+        assert_eq!(score.points, 0);
+    }
+}
+```
+
+If the mistake was a crash, the test is done after `play_to_end`. When you change a rule, the run can go on differently, so only check what matters. To see what a run does, click its file in the list of files.

@@ -20,27 +20,34 @@ mod color;
 mod component;
 mod debug;
 mod field;
+mod form;
 mod keys;
 mod load;
 mod objects;
 mod physics;
 mod picture;
 mod project;
+mod random_player;
+mod run_file;
+mod saved;
 mod scene;
 mod settings;
 mod sheet;
 mod sound;
 mod sprite;
 mod text;
+mod tiles;
 mod timer;
+mod writing;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
-pub use blocks::{Align, Body, Collider, Form, Hinge, Place, Shape, Text};
+pub use blocks::{Body, Collider, Hinge, Place, Shape};
 pub use camera::Camera;
 pub use color::Color;
 pub use component::{AnyTable, Component};
 pub use debug::{DebugDrawing, Mark, MarkForm};
 pub use field::{Field, FieldValue, Kind};
+pub use form::{Form, Outline, Points};
 pub use keys::{Asked, Button, Keys, Pad, PadBits, Pointer, Ways, Wish, way_of_keys};
 pub use lindworm_derive::{Choice, Component};
 pub use lindworm_sim::{
@@ -50,14 +57,21 @@ pub use lindworm_sim::{
 pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
 pub use physics::{Moving, Touch, Touches, physics};
-pub use picture::{Frame, Item, Look, Picture};
-pub use project::{Blocks, Bot, Project, STEP, TICKS_PER_SECOND};
+pub use picture::{Frame, Item, Look, Picture, Writing};
+pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
+pub use random_player::RandomPlayer;
+pub use run_file::RunFile;
+pub use saved::Saved;
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
 pub use settings::{Chosen, Settings};
 pub use sheet::{Clip, Sheet, is_clip_name};
 pub use sound::{Going, Heard, Play, Sound, SoundFile, Sounds, Soundscape};
 pub use sprite::{Animation, Frames, PictureFile, Sprite};
+pub use tiles::{
+    Cell, Cells, Edge, Joints, Mapped, Paint, Tile, TileForm, TileKind, Tiles, edges, paint,
+};
 pub use timer::{Lifetime, Timer};
+pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
 
 /// What the macros need.
 #[doc(hidden)]
@@ -70,6 +84,7 @@ pub mod __private {
     };
     pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;
+    pub use crate::tiles::{cell_at, cell_center, cells_of_kind, set_tile, tile_kind};
     pub use crate::timer::Aging;
     pub use alloc::format;
     pub use alloc::string::String;

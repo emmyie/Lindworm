@@ -1,6 +1,6 @@
 use alloc::string::String;
 
-use lindworm_sim::{EntityId, StateHash, Table};
+use lindworm_sim::{EntityId, StateHash, StateHasher, Table};
 
 use crate::{Field, Objects};
 
@@ -41,6 +41,9 @@ pub trait AnyTable {
         objects: &Objects,
     ) -> Result<(), String>;
 
+    /// Sums up all values, to compare them with those of another tick or run.
+    fn hash(&self) -> u64;
+
     /// Drops the values of objects that are gone.
     fn clean_up(&mut self, objects: &Objects);
 }
@@ -77,6 +80,12 @@ impl<T: Component> AnyTable for Table<T> {
     ) -> Result<(), String> {
         let component = self.get_mut(id).ok_or("the object does not have this component")?;
         component.write(field, text, objects)
+    }
+
+    fn hash(&self) -> u64 {
+        let mut hasher = StateHasher::new();
+        self.hash_into(&mut hasher);
+        hasher.finish()
     }
 
     fn clean_up(&mut self, objects: &Objects) {

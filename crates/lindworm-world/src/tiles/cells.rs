@@ -1,0 +1,361 @@
+#![expect(clippy::disallowed_types, reason = "turns places in a chunk into usize")]
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use lindworm_sim::{StateHash, StateHasher, hash_fields};
+
+use crate::{FieldValue, Kind, Objects, Sheet};
+
+/// Width and height of a chunk.
+const SIDE: i32 = 16;
+/// Cells further away than this do not exist.
+const FURTHEST: i32 = 32_000;
+
+/// One square of the grid of a map. `x` goes right and `y` goes up, and the lower
+/// left corner of the cell 0, 0 is where the object is.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug)]
+pub struct Cell {
+    pub x: i32,
+    pub y: i32,
+}
+hash_fields!(Cell { x, y });
+
+impl Cell {
+    pub const fn new(x: i32, y: i32) -> Cell {
+        Cell { x, y }
+    }
+
+    /// The cell that is this many further to the right and further up.
+    pub const fn beside(self, right: i32, up: i32) -> Cell {
+        Cell { x: self.x.saturating_add(right), y: self.y.saturating_add(up) }
+    }
+}
+
+/// A tile, the way it was placed: first mirrored, and then turned.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Tile {
+    /// Which frame of the picture it is. They are counted from 0, from left to right
+    /// and then from top to bottom.
+    pub number: i32,
+    /// Whether left and right are swapped.
+    pub flip: bool,
+    /// Quarter turns counterclockwise, from 0 to 3.
+    pub turns: u8,
+}
+
+impl Tile {
+    pub const fn new(number: i32) -> Tile {
+        Tile { number, flip: false, turns: 0 }
+    }
+
+    /// Everything in 16 bits. 0 is for an empty cell: 13 bits for the number from 1,
+    /// one for `flip`, and two for `turns`.
+    pub const fn to_bits(self) -> u16 {
+        let most = Sheet::MOST * Sheet::MOST - 1;
+        let number = if self.number < 0 {
+            0
+        } else if self.number > most {
+            most
+        } else {
+            self.number
+        };
+        (number + 1) as u16 | (self.flip as u16) << 13 | (self.turns as u16 % 4) << 14
+    }
+
+    /// The reverse of [`Tile::to_bits`].
+    pub const fn from_bits(bits: u16) -> Option<Tile> {
+        let number = (bits & 0x1FFF) as i32;
+        if number == 0 {
+            return None;
+        }
+        Some(Tile { number: number - 1, flip: bits >> 13 & 1 == 1, turns: (bits >> 14) as u8 })
+    }
+
+    /// Such as `7`, or `7ft2` if it is mirrored and turned twice.
+    pub fn write(self) -> String {
+        let flip = if self.flip { "f" } else { "" };
+        match self.turns {
+            0 => format!("{}{flip}", self.number),
+            turns => format!("{}{flip}t{turns}", self.number),
+        }
+    }
+
+    /// The reverse of [`Tile::write`].
+    pub fn parse(text: &str) -> Option<Tile> {
+        let (text, turns) = match text.split_once('t') {
+            Some((text, turns)) => (text, turns.parse().ok().filter(|turns| *turns < 4)?),
+            None => (text, 0),
+        };
+        let (number, flip) = match text.strip_suffix('f') {
+            Some(number) => (number, true),
+            None => (text, false),
+        };
+        let number = number.parse().ok()?;
+        (0..Sheet::MOST * Sheet::MOST).contains(&number).then_some(Tile { number, flip, turns })
+    }
+}
+
+type Chunk = [u16; (SIDE * SIDE) as usize];
+
+/// Which tile is in which cell.
+///
+/// They are kept in chunks of 16 x 16 cells. Copies share all chunks until one of
+/// them changes, so that a snapshot of a large map costs almost nothing.
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+pub struct Cells {
+    /// By row and column of the chunk. None of them is empty, so that equal maps are
+    /// always stored in the same way.
+    chunks: Arc<BTreeMap<[i32; 2], Arc<Chunk>>>,
+}
+
+/// The chunk of a cell, and its place there.
+fn locate(cell: Cell) -> ([i32; 2], usize) {
+    let place = cell.y.rem_euclid(SIDE) * SIDE + cell.x.rem_euclid(SIDE);
+    ([cell.y.div_euclid(SIDE), cell.x.div_euclid(SIDE)], place as usize)
+}
+
+/// All cells of a chunk, in the order in which they are stored.
+fn cells_of([row, column]: [i32; 2]) -> impl Iterator<Item = Cell> {
+    (0..SIDE * SIDE)
+        .map(move |place| Cell::new(column * SIDE + place % SIDE, row * SIDE + place / SIDE))
+}
+
+impl Cells {
+    /// Whether a map can have a tile there.
+    pub fn is_possible(cell: Cell) -> bool {
+        let is_near = |value: i32| (-FURTHEST..FURTHEST).contains(&value);
+        is_near(cell.x) && is_near(cell.y)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty()
+    }
+
+    pub fn get(&self, cell: Cell) -> Option<Tile> {
+        let (chunk, place) = locate(cell);
+        Tile::from_bits(self.chunks.get(&chunk)?[place])
+    }
+
+    /// Places a tile, or takes it away. Nothing happens in cells that are too far
+    /// away.
+    pub fn set(&mut self, cell: Cell, tile: Option<Tile>) {
+        let bits = tile.map_or(0, Tile::to_bits);
+        // Looking first keeps the chunks shared if nothing changes.
+        if self.get(cell).map_or(0, Tile::to_bits) == bits || !Cells::is_possible(cell) {
+            return;
+        }
+        let (key, place) = locate(cell);
+        let chunks = Arc::make_mut(&mut self.chunks);
+        let chunk = Arc::make_mut(
+            chunks.entry(key).or_insert_with(|| Arc::new([0; (SIDE * SIDE) as usize])),
+        );
+        chunk[place] = bits;
+        if bits == 0 && chunk.iter().all(|bits| *bits == 0) {
+            chunks.remove(&key);
+        }
+    }
+
+    /// Every cell with a tile.
+    pub fn iter(&self) -> impl Iterator<Item = (Cell, Tile)> {
+        self.chunks.iter().flat_map(|(key, chunk)| filled(*key, chunk))
+    }
+
+    /// Every cell with a tile from the lower left cell `low` to the upper right cell
+    /// `high`, both included.
+    pub fn within(&self, low: Cell, high: Cell) -> impl Iterator<Item = (Cell, Tile)> {
+        let ([first, left], _) = locate(low);
+        let ([last, right], _) = locate(high);
+        // A range that ends before it starts would panic. Its cells are left out below.
+        let (last, right) = (last.max(first), right.max(left));
+        let chunks = self.chunks.range([first, left]..=[last, right]);
+        let chunks = chunks.filter(move |([_, column], _)| (left..=right).contains(column));
+        chunks.flat_map(|(key, chunk)| filled(*key, chunk)).filter(move |(cell, _)| {
+            (low.x..=high.x).contains(&cell.x) && (low.y..=high.y).contains(&cell.y)
+        })
+    }
+
+    /// The lower left and the upper right cell of a box around all tiles.
+    pub fn bounds(&self) -> Option<[Cell; 2]> {
+        let around = |[low, high]: [Cell; 2], (cell, _): (Cell, Tile)| {
+            [
+                Cell::new(low.x.min(cell.x), low.y.min(cell.y)),
+                Cell::new(high.x.max(cell.x), high.y.max(cell.y)),
+            ]
+        };
+        let (first, _) = self.iter().next()?;
+        Some(self.iter().fold([first; 2], around))
+    }
+
+    /// Every chunk for drawing: its lower left cell, and [`Tile::to_bits`] for each
+    /// cell, row by row from the bottom.
+    pub fn chunks(&self) -> impl Iterator<Item = (Cell, &[u16])> {
+        self.chunks
+            .iter()
+            .map(|([row, column], chunk)| (Cell::new(column * SIDE, row * SIDE), &chunk[..]))
+    }
+
+    /// How many cells are next to each other in a chunk.
+    pub const CHUNK_SIDE: i32 = SIDE;
+
+    /// The text of a scene file: one line for each row with tiles, from top to bottom.
+    /// It starts with the first cell, and then come the tiles. `.` is an empty cell, and
+    /// `7*4` stands for four times the same.
+    pub fn write(&self) -> String {
+        let mut rows: BTreeMap<i32, BTreeMap<i32, Tile>> = BTreeMap::new();
+        for (cell, tile) in self.iter() {
+            rows.entry(cell.y).or_default().insert(cell.x, tile);
+        }
+        let mut text = String::new();
+        for (y, row) in rows.iter().rev() {
+            let mut next = row.keys().next().copied().unwrap_or(0);
+            text.push_str(&format!("\n{next} {y}"));
+            let mut runs: Vec<(Option<Tile>, i32)> = Vec::new();
+            for (x, tile) in row {
+                if *x > next {
+                    runs.push((None, x - next));
+                }
+                match runs.last_mut() {
+                    Some((last, count)) if *last == Some(*tile) => *count += 1,
+                    _ => runs.push((Some(*tile), 1)),
+                }
+                next = x + 1;
+            }
+            for (tile, count) in runs {
+                let name = tile.map_or_else(|| ".".into(), Tile::write);
+                match count {
+                    1 => text.push_str(&format!(" {name}")),
+                    _ => text.push_str(&format!(" {name}*{count}")),
+                }
+            }
+        }
+        text
+    }
+
+    /// The reverse of [`Cells::write`], or nothing if the text makes no sense.
+    pub fn parse(text: &str) -> Option<Cells> {
+        let mut cells = Cells::default();
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let mut words = line.split_whitespace();
+            let mut cell = Cell::new(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+            for word in words {
+                let (name, count) = match word.split_once('*') {
+                    Some((name, count)) => (name, count.parse::<u16>().ok()?),
+                    None => (word, 1),
+                };
+                let tile = if name == "." { None } else { Some(Tile::parse(name)?) };
+                for _ in 0..count {
+                    if tile.is_some() && !Cells::is_possible(cell) {
+                        return None;
+                    }
+                    if tile.is_some() {
+                        cells.set(cell, tile);
+                    }
+                    cell = cell.beside(1, 0);
+                }
+            }
+        }
+        Some(cells)
+    }
+}
+
+fn filled(key: [i32; 2], chunk: &Chunk) -> impl Iterator<Item = (Cell, Tile)> {
+    let tiles = chunk.iter().map(|bits| Tile::from_bits(*bits));
+    cells_of(key).zip(tiles).filter_map(|(cell, tile)| Some((cell, tile?)))
+}
+
+impl StateHash for Cells {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        (self.chunks.len() as u32).hash_into(hasher);
+        for (key, chunk) in self.chunks.iter() {
+            key.iter().for_each(|part| part.hash_into(hasher));
+            chunk.iter().for_each(|bits| bits.hash_into(hasher));
+        }
+    }
+}
+
+impl FieldValue for Cells {
+    const KIND: Kind = Kind::Tiles;
+
+    fn to_text(&self, _: &Objects) -> String {
+        self.write()
+    }
+
+    fn from_text(text: &str, _: &Objects) -> Option<Cells> {
+        Cells::parse(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::Rng;
+
+    use super::*;
+
+    #[test]
+    fn every_tile_fits_into_16_bits() {
+        for number in [0, 1, 4095] {
+            for (flip, turns) in [(false, 0), (true, 0), (false, 3), (true, 2)] {
+                let tile = Tile { number, flip, turns };
+                assert_eq!(Tile::from_bits(tile.to_bits()), Some(tile));
+                assert_eq!(Tile::parse(&tile.write()), Some(tile));
+            }
+        }
+        assert_eq!(Tile::from_bits(0), None);
+        assert_eq!(Tile::parse("4096"), None);
+        assert_eq!(Tile::parse("3t4"), None);
+    }
+
+    #[test]
+    fn a_map_is_written_as_someone_would_draw_it() {
+        let mut cells = Cells::default();
+        for x in -3..3 {
+            cells.set(Cell::new(x, 1), Some(Tile::new(4)));
+        }
+        cells.set(Cell::new(-20, 0), Some(Tile { flip: true, ..Tile::new(9) }));
+        cells.set(Cell::new(40, 0), Some(Tile { turns: 1, ..Tile::new(9) }));
+        let text = "\n-3 1 4*6\n-20 0 9f .*59 9t1";
+        assert_eq!(cells.write(), text);
+        assert_eq!(Cells::parse(text), Some(cells));
+        assert_eq!(Cells::parse(""), Some(Cells::default()));
+        for wrong in ["1", "a 1 2", "0 0 x", "0 0 3*", "0 0 -1", "99999 0 1"] {
+            assert_eq!(Cells::parse(wrong), None, "{wrong}");
+        }
+    }
+
+    /// Compared with a plain list, with negative cells and the borders of chunks.
+    #[test]
+    fn cells_are_found_again_and_leave_nothing_behind() {
+        let mut random = Rng::new(5, 0);
+        let mut cells = Cells::default();
+        let mut plain: BTreeMap<[i32; 2], Tile> = BTreeMap::new();
+        let mut number = |most: i32| random.below(most as u32) as i32;
+        for _ in 0..4_000 {
+            let cell = Cell::new(number(50) - 25, number(50) - 25);
+            let tile = (number(3) > 0).then(|| Tile::new(number(40)));
+            cells.set(cell, tile);
+            match tile {
+                Some(tile) => plain.insert([cell.y, cell.x], tile),
+                None => plain.remove(&[cell.y, cell.x]),
+            };
+        }
+        let sorted = |found: &mut dyn Iterator<Item = (Cell, Tile)>| {
+            let mut found: Vec<_> = found.map(|(cell, tile)| ([cell.y, cell.x], tile)).collect();
+            found.sort_by_key(|(cell, _)| *cell);
+            found
+        };
+        assert_eq!(sorted(&mut cells.iter()), plain.clone().into_iter().collect::<Vec<_>>());
+        let (low, high) = (Cell::new(-17, -2), Cell::new(16, 9));
+        let is_inside = |[y, x]: &[i32; 2]| (-17..=16).contains(x) && (-2..=9).contains(y);
+        let expected: Vec<_> = plain.iter().filter(|(cell, _)| is_inside(cell)).collect();
+        let found = sorted(&mut cells.within(low, high));
+        assert_eq!(found.iter().map(|(cell, tile)| (cell, tile)).collect::<Vec<_>>(), expected);
+        for cell in plain.keys() {
+            cells.set(Cell::new(cell[1], cell[0]), None);
+        }
+        assert_eq!(cells, Cells::default());
+    }
+}

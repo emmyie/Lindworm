@@ -2,17 +2,21 @@
 
 use std::time::Instant;
 
+use lindworm_draw::Spot;
 use lindworm_link::{FrameInfo, number};
 use lindworm_ui::{Button, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Ui};
 use lindworm_world::{Clip, Fx, Sheet};
 
 use super::shown::show_note;
+use super::tile_marks::{self, MarkState, Mode};
 use crate::stage::decimal;
 use crate::workspace::Workspace;
 
 const LABEL_WIDTH: f32 = 96.0;
 /// The most height that the whole picture takes up.
-const HIGHEST: f32 = 240.0;
+const HIGHEST: f32 = 300.0;
+/// The space around the picture, next to that of its panel.
+const AROUND: f32 = 4.0;
 const CARD: f32 = 98.0;
 const PREVIEW: f32 = 54.0;
 /// How long the last frame stays before an animation that does not repeat is
@@ -25,18 +29,19 @@ pub struct PictureState {
     /// Where that drag started.
     first: i32,
     since: Instant,
+    pub(super) marks: MarkState,
 }
 
 impl Default for PictureState {
     fn default() -> PictureState {
-        PictureState { clip: 0, first: 0, since: Instant::now() }
+        PictureState { clip: 0, first: 0, since: Instant::now(), marks: MarkState::default() }
     }
 }
 
 /// What the user did to a sheet, for the list of steps that can be undone. One
 /// click can end the typing in a field and also change something else, so all parts
 /// of the panel change the same sheet.
-type Step = Option<&'static str>;
+pub(super) type Step = Option<&'static str>;
 
 /// An animation that gets another name: the old one and the new one.
 type Renamed = Option<(String, String)>;
@@ -47,10 +52,19 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, name: &str)
     let state = &mut workspace.view.shown_file.picture;
     state.clip = state.clip.min(last);
     show_size(workspace, ui, rest, &sheet);
-    let mut step = show_frames(workspace, ui, rest, &mut sheet);
+    let marks = &mut workspace.view.shown_file.picture.marks;
+    if sheet.count() > 1 {
+        tile_marks::show_modes(ui, rest, marks);
+    }
+    let is_animated = marks.mode == Mode::Animations || sheet.count() == 1;
+    let mut step = if is_animated {
+        show_frames(workspace, ui, rest, &mut sheet)
+    } else {
+        tile_marks::show(workspace, ui, rest, &mut sheet)
+    };
     step = show_cuts(workspace, ui, rest, &mut sheet).or(step);
     let mut renamed = None;
-    if workspace.pictures.problem(name).is_none() {
+    if is_animated && workspace.pictures.problem(name).is_none() {
         step = show_clips(workspace, ui, rest, &mut sheet, &mut renamed).or(step);
     }
     if let Some(step) = step {
@@ -82,20 +96,25 @@ fn show_size(workspace: &Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &Sheet)
     rest.cut_top(8.0);
 }
 
-fn frame_of(sheet: &Sheet, number: i32) -> FrameInfo {
+pub(super) fn frame_of(sheet: &Sheet, number: i32) -> FrameInfo {
     let Sheet { columns, rows, smooth, .. } = *sheet;
     FrameInfo { picture: sheet.picture.clone(), columns, rows, number, flip: false, smooth }
 }
 
-/// The whole picture with lines between its frames. Dragging over them chooses the
-/// frames of the marked animation.
-fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut Sheet) -> Step {
+/// Room for a picture as large as it fits: all of it, the part with frames, and where its
+/// pixels are.
+pub(super) fn place_picture(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    rest: &mut Rect,
+    sheet: &Sheet,
+) -> Option<(Rect, Rect, Spot)> {
     let [width, height] = workspace.pictures.loaded.size(&sheet.picture)?.map(|side| side as f32);
     let one = Sheet { columns: 1, rows: 1, ..sheet.clone() };
     let spot = workspace.pictures.loaded.spot(&frame_of(&one, 0))?;
-    let room = rest.width - 24.0 - 12.0;
+    let room = rest.width - 2.0 * (AROUND + AROUND);
     let scale = whole_steps((room / width).min(HIGHEST / height), ui.scale());
-    let back = rest.cut_top(height * scale + 12.0).inset(12.0, 0.0);
+    let back = rest.cut_top(height * scale + 2.0 * AROUND).inset(AROUND, 0.0);
     rest.cut_top(8.0);
     ui.round(back, ui.theme.field);
     let whole = back.middle(width * scale, height * scale);
@@ -104,6 +123,26 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
         height: whole.height * used(height, sheet.rows),
         ..whole
     };
+    Some((whole, area, spot))
+}
+
+/// The lines between the frames of a picture.
+pub(super) fn draw_cuts(ui: &mut Ui, area: Rect, sheet: &Sheet) {
+    let line = ui.theme.text.opacity(0.22);
+    for column in 1..sheet.columns {
+        let left = area.left + area.width * column as f32 / sheet.columns as f32;
+        ui.fill(Rect { left: left - 0.5, width: 1.0, ..area }, line);
+    }
+    for row in 1..sheet.rows {
+        let top = area.top + area.height * row as f32 / sheet.rows as f32;
+        ui.fill(Rect { top: top - 0.5, height: 1.0, ..area }, line);
+    }
+}
+
+/// The whole picture with lines between its frames. Dragging over them chooses the
+/// frames of the marked animation.
+fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut Sheet) -> Step {
+    let (whole, area, spot) = place_picture(workspace, ui, rest, sheet)?;
     let place = workspace.view.shown_file.picture.clip;
     let marked = sheet.clips.get(place);
     let numbers = marked.map_or(0..0, |clip| clip.first..clip.last.min(sheet.count() - 1) + 1);
@@ -114,15 +153,7 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
     if sheet.count() == 1 {
         return None;
     }
-    let line = ui.theme.text.opacity(0.22);
-    for column in 1..sheet.columns {
-        let left = area.left + area.width * column as f32 / sheet.columns as f32;
-        ui.fill(Rect { left: left - 0.5, width: 1.0, ..area }, line);
-    }
-    for row in 1..sheet.rows {
-        let top = area.top + area.height * row as f32 / sheet.rows as f32;
-        ui.fill(Rect { top: top - 0.5, height: 1.0, ..area }, line);
-    }
+    draw_cuts(ui, area, sheet);
     for number in numbers {
         let shape = ui.shape(cell(area, sheet, number), ui.accent.opacity(0.0));
         ui.push(shape.bordered(1.5, ui.accent));
@@ -144,19 +175,19 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
 
 /// Which part of a side the frames take up. All of them have the same number of
 /// whole pixels, so some can be left over at the end.
-fn used(pixels: f32, count: i32) -> f32 {
+pub(super) fn used(pixels: f32, count: i32) -> f32 {
     let frame = (pixels / count as f32).floor();
     if frame >= 1.0 { frame * count as f32 / pixels } else { 1.0 }
 }
 
 /// Pixels that are larger than one of the screen all get the same size.
-fn whole_steps(scale: f32, pixels_per_point: f32) -> f32 {
+pub(super) fn whole_steps(scale: f32, pixels_per_point: f32) -> f32 {
     let pixels = scale * pixels_per_point;
     if pixels > 1.0 { pixels.floor() / pixels_per_point } else { scale }
 }
 
 /// Where a frame is, if the picture fills `area`.
-fn cell(area: Rect, sheet: &Sheet, number: i32) -> Rect {
+pub(super) fn cell(area: Rect, sheet: &Sheet, number: i32) -> Rect {
     let width = area.width / sheet.columns as f32;
     let height = area.height / sheet.rows as f32;
     let left = area.left + (number % sheet.columns) as f32 * width;
@@ -164,7 +195,7 @@ fn cell(area: Rect, sheet: &Sheet, number: i32) -> Rect {
 }
 
 /// The frame at a place, or the closest one.
-fn frame_at(area: Rect, sheet: &Sheet, [x, y]: [f32; 2]) -> i32 {
+pub(super) fn frame_at(area: Rect, sheet: &Sheet, [x, y]: [f32; 2]) -> i32 {
     let steps = |part: f32, count: i32| ((part * count as f32) as i32).clamp(0, count - 1);
     let row = steps((y - area.top) / area.height, sheet.rows);
     row * sheet.columns + steps((x - area.left) / area.width, sheet.columns)
@@ -301,7 +332,7 @@ fn remove_clip(sheet: &mut Sheet, place: usize, renamed: &mut Renamed) {
     renamed.take_if(|(old, _)| *old == removed.name);
 }
 
-fn show_faint(ui: &mut Ui, rest: &mut Rect, text: &str) {
+pub(super) fn show_faint(ui: &mut Ui, rest: &mut Rect, text: &str) {
     for line in ui.wrap(text, Style::Small, rest.width - 24.0) {
         ui.text(rest.cut_top(17.0).inset(12.0, 0.0), &line, Style::Small, ui.theme.faint);
     }
@@ -444,9 +475,9 @@ mod tests {
 
     const AREA: Rect = Rect { left: 1000.0, top: 0.0, width: 280.0, height: 720.0 };
     /// Inside of the first frame.
-    const FIRST_FRAME: [f32; 2] = [1060.0, HEADER + 90.0];
+    const FIRST_FRAME: [f32; 2] = [1060.0, HEADER + 136.0];
     /// The row below the picture, the columns and the rows.
-    const SMOOTH: [f32; 2] = [1118.0, HEADER + 134.0 + 2.5 * (ROW + 3.0)];
+    const SMOOTH: [f32; 2] = [1118.0, HEADER + 182.0 + 2.5 * (ROW + 3.0)];
 
     /// The panel of a picture with four frames and an animation, which an object
     /// plays.
@@ -513,6 +544,8 @@ mod tests {
     fn enter_in_a_field_does_not_reach_the_files() {
         let mut bench = Bench::new("enter");
         bench.workspace.focus = Focus::Files;
+        // The folder starts closed.
+        files::reveal(&mut bench.workspace.view.files, "pictures/moth.png");
         bench.workspace.view.files.marked = Some("pictures".to_owned());
         let files = Rect { left: 0.0, ..AREA };
         let is_open = |bench: &Bench| {

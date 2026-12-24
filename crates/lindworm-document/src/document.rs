@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use lindworm_world::{MAIN, Scene, SceneObject};
 
 use crate::Change;
@@ -13,6 +15,19 @@ pub struct Document {
     redo: Vec<Step>,
     revision: u64,
     last_revision: u64,
+}
+
+/// What each object is in. It answers for many objects at once without a search for
+/// each of them.
+struct Nesting(HashMap<u32, u32>);
+
+impl Nesting {
+    /// An object, what it is in, what that is in, and so on.
+    fn from(&self, id: u32) -> impl Iterator<Item = u32> {
+        // A damaged file could have an object inside itself.
+        let steps = self.0.len() + 1;
+        std::iter::successors(Some(id), |id| self.0.get(id).copied()).take(steps)
+    }
 }
 
 /// What makes the objects of a scene the same as in another one.
@@ -235,6 +250,16 @@ impl Document {
         Some(name)
     }
 
+    /// Takes back what a gesture changed, as if it had not been made, so that there
+    /// is nothing to redo. Returns whether the gesture had changed anything.
+    pub fn give_up(&mut self, gesture: u64) -> bool {
+        let Some(step) = self.undo.pop_if(|step| step.gesture == Some(gesture)) else {
+            return false;
+        };
+        self.cross(step);
+        true
+    }
+
     pub fn redo(&mut self) -> Option<String> {
         let step = self.redo.pop()?;
         let (step, name) = self.cross(step);
@@ -304,15 +329,27 @@ impl Document {
     /// The objects among `ids` that are not inside of another one of them, in the
     /// order of the scene.
     pub fn outermost(&self, ids: &[u32]) -> Vec<u32> {
-        let is_inner = |id: u32| ids.iter().any(|outer| *outer != id && self.is_inside(id, *outer));
+        let ids: HashSet<u32> = ids.iter().copied().collect();
+        let nesting = self.nesting();
+        let is_inner =
+            |id: u32| nesting.from(id).skip(1).any(|outer| outer != id && ids.contains(&outer));
         let objects = self.scene().objects.iter().map(|object| object.id);
         objects.filter(|id| ids.contains(id) && !is_inner(*id)).collect()
     }
 
     /// These objects and everything inside of them, in the order of the scene.
     pub fn with_contents(&self, ids: &[u32]) -> Vec<u32> {
+        let ids: HashSet<u32> = ids.iter().copied().collect();
+        let nesting = self.nesting();
         let objects = self.scene().objects.iter().map(|object| object.id);
-        objects.filter(|id| ids.iter().any(|outer| self.is_inside(*id, *outer))).collect()
+        objects.filter(|id| nesting.from(*id).any(|outer| ids.contains(&outer))).collect()
+    }
+
+    fn nesting(&self) -> Nesting {
+        let objects = &self.scene().objects;
+        let there: HashSet<u32> = objects.iter().map(|object| object.id).collect();
+        let parent = |object: &SceneObject| object.parent.filter(|parent| there.contains(parent));
+        Nesting(objects.iter().filter_map(|object| Some((object.id, parent(object)?))).collect())
     }
 
     /// Whether a copy of a scene can be put into the scene that is open.
@@ -473,6 +510,22 @@ mod tests {
     }
 
     #[test]
+    fn a_gesture_that_is_given_up_cannot_be_redone() {
+        let mut document = document();
+        let rename = |name: &str| Change::Rename { object: 1, name: name.to_owned() };
+        document.apply("Rename", [rename("Sun")]);
+        let before = (document.scene().clone(), document.revision());
+        document.apply_during(3, "Move", [set(1, "position", "1 2")]);
+        document.apply_during(3, "Move", [set(1, "position", "3 4")]);
+
+        assert!(!document.give_up(2), "another gesture made no changes");
+        assert!(document.give_up(3));
+        assert_eq!((document.scene(), document.revision()), (&before.0, before.1));
+        assert_eq!(document.next_redo(), None);
+        assert_eq!(document.next_undo().map(|step| step.name), Some("Rename"));
+    }
+
+    #[test]
     fn one_gesture_is_one_step() {
         let mut document = document();
         document.apply("Rename", [Change::Rename { object: 1, name: "Sun".to_owned() }]);
@@ -518,6 +571,31 @@ mod tests {
         assert_eq!(document.outermost(&[3, 1, 4]), [1, 4]);
         assert!(document.is_inside(3, 1) && !document.is_inside(1, 3));
         assert_eq!(document.children(None).map(|object| object.id).collect::<Vec<_>>(), [1, 4]);
+    }
+
+    #[test]
+    fn many_objects_are_looked_at_like_a_single_one() {
+        // Every fifth is on the outside, 13 is in something that is gone, and 1, 2 and 4
+        // are in a circle.
+        let parent = |id: u32| match id {
+            1 | 2 => Some(id * 2),
+            4 => Some(1),
+            13 => Some(99),
+            _ if id.is_multiple_of(5) => None,
+            _ => Some(id * 7 % 40 + 1),
+        };
+        let objects = (1..=40).map(|id| object(id, parent(id))).collect();
+        let document = Document::new(Scene { objects, ..Scene::default() });
+        for step in 1..12 {
+            let ids: Vec<u32> = (1..100).step_by(step).collect();
+            let all = || document.scene().objects.iter().map(|object| object.id);
+            let is_in = |id: u32, outer: &u32| document.is_inside(id, *outer);
+            let inside = all().filter(|id| ids.iter().any(|outer| is_in(*id, outer)));
+            assert_eq!(document.with_contents(&ids), inside.collect::<Vec<_>>());
+            let is_inner = |id: u32| ids.iter().any(|outer| *outer != id && is_in(id, outer));
+            let outer = all().filter(|id| ids.contains(id) && !is_inner(*id));
+            assert_eq!(document.outermost(&ids), outer.collect::<Vec<_>>());
+        }
     }
 
     #[test]

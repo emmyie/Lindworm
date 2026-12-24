@@ -17,3 +17,4 @@ lindworm-run.workspace = true
 [lints.clippy]
 float_arithmetic = "deny"
 disallowed_types = "deny"
+disallowed_methods = "deny"

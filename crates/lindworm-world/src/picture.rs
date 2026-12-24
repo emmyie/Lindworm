@@ -3,9 +3,13 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
+use crate::blocks::moved;
 use crate::camera::{shaken, view};
 use crate::sprite::sheet_of;
-use crate::{Align, Blocks, Color, Form, Mark, Place, Sheet, Sprite};
+use crate::{
+    Align, Blocks, Cells, Color, Form, Mark, Outline, Piece, Place, Sheet, Sprite, Text, Tiles,
+    Vertical, pieces,
+};
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
 /// than the world does, so any program can draw it.
@@ -21,13 +25,15 @@ pub struct Picture {
     pub marks: Vec<Mark>,
 }
 
-/// One shape, sprite or text.
+/// One shape, sprite, map or text.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
     pub object: EntityId,
     pub center: Vec2,
     pub angle: Angle,
-    /// Half the width and height. For a text, `y` is half the height of a line.
+    /// Half the width and height. For a text, `y` is half the height of a capital letter,
+    /// and `x` is half of how wide a line can be, or 0. For a map, it is half of a tile,
+    /// and the center is the corner where its cells begin.
     pub half: Vec2,
     pub color: Color,
     pub look: Look,
@@ -37,13 +43,37 @@ pub struct Item {
 pub enum Look {
     Shape {
         form: Form,
+        /// Where a form with straight sides has its corners, in halves of the width and
+        /// height. A box has none here, and neither has something round.
+        corners: Vec<Vec2>,
         corner: Fx,
         border: Fx,
         border_color: Color,
     },
     Sprite(Frame),
+    /// Every tile is a frame of the picture. The number of the frame means nothing.
+    Tiles(Frame, Cells),
+    Text(Writing),
+}
+
+/// What a text says, and how it looks.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Writing {
+    /// With the marks that [`pieces`] finds.
+    pub text: String,
+    /// A file in the folder `fonts`, or as in [`FontFile`](crate::FontFile).
+    pub font: String,
     /// The place of the item is at this part of the text.
-    Text(String, Align),
+    pub align: Align,
+    pub vertical: Vertical,
+    pub outline: Fx,
+    pub outline_color: Color,
+    pub shadow: Vec2,
+    pub shadow_color: Color,
+    /// How many letters have appeared. Nothing if all are there.
+    pub shown: Option<u32>,
+    /// The pictures between the letters, in their order.
+    pub pictures: Vec<Frame>,
 }
 
 /// One frame of a picture.
@@ -71,6 +101,47 @@ impl Frame {
             smooth: sheet.is_some_and(|sheet| sheet.smooth),
         }
     }
+
+    fn of_mark(picture: &str, number: i32, sheets: &[Sheet]) -> Frame {
+        let sprite = Sprite { picture: picture.into(), frame: number, ..Sprite::default() };
+        Frame::new(&sprite, sheet_of(sheets, &sprite.picture), false)
+    }
+
+    fn of_tiles(tiles: &Tiles, sheet: Option<&Sheet>) -> Frame {
+        let sprite = Sprite { picture: tiles.picture.clone(), ..Sprite::default() };
+        Frame::new(&sprite, sheet, false)
+    }
+}
+
+impl Writing {
+    fn new(text: &Text, place: &Place, sheets: &[Sheet]) -> Writing {
+        let picture = |piece: &Piece| match piece {
+            Piece::Picture(name, number) => Some(Frame::of_mark(name, *number, sheets)),
+            _ => None,
+        };
+        let scale = line_scale(place);
+        Writing {
+            text: text.text.clone(),
+            font: text.font.0.clone(),
+            align: text.align,
+            vertical: text.vertical,
+            outline: text.outline.saturating_mul(scale),
+            outline_color: text.outline_color,
+            shadow: Vec2::new(
+                text.shadow.x.saturating_mul(scale),
+                text.shadow.y.saturating_mul(scale),
+            ),
+            shadow_color: text.shadow_color,
+            shown: (!text.is_over()).then(|| text.letters_shown()),
+            pictures: pieces(&text.text).iter().filter_map(picture).collect(),
+        }
+    }
+}
+
+/// How much wider lines get. They follow the smaller side, so that they have the same
+/// width everywhere.
+fn line_scale(place: &Place) -> Fx {
+    length(place.scale.x).min(length(place.scale.y))
 }
 
 impl Picture {
@@ -80,15 +151,19 @@ impl Picture {
         let mut items: Vec<(i32, Item)> = Vec::new();
         for (id, shape) in blocks.shape.iter() {
             let place = place_of(id);
-            // Lines follow the smaller side, so that they keep the same width.
-            let scale = length(place.scale.x).min(length(place.scale.y));
+            let scale = line_scale(&place);
+            let Outline { middle, size, corners } =
+                shape.form.outline(shape.size, &shape.points, place.scale);
             let look = Look::Shape {
                 form: shape.form,
+                corners,
                 corner: shape.corner.saturating_mul(scale),
                 border: shape.border.saturating_mul(scale),
                 border_color: shape.border_color,
             };
-            items.push((shape.order, item(id, &place, shape.size, shape.color, look)));
+            let center = place.point(middle);
+            let item = item(id, &place, size, shape.color, look);
+            items.push((shape.order, Item { center, ..item }));
         }
         for (id, sprite) in blocks.sprite.iter() {
             let place = place_of(id);
@@ -96,25 +171,41 @@ impl Picture {
             let look = Look::Sprite(Frame::new(sprite, sheet, place.scale.x < Fx::ZERO));
             items.push((sprite.order, item(id, &place, sprite.size, sprite.color, look)));
         }
+        for (id, tiles) in blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty()) {
+            let sheet = sheet_of(blocks.sheets, &tiles.picture);
+            let look = Look::Tiles(Frame::of_tiles(tiles, sheet), tiles.cells.clone());
+            let (place, size) = tiles.grid(&place_of(id));
+            items.push((tiles.order, item(id, &place, size, tiles.color, look)));
+        }
         for (id, text) in blocks.text.iter() {
-            let size = Vec2::new(Fx::ZERO, text.size);
-            let look = Look::Text(text.text.clone(), text.align);
-            items.push((text.order, item(id, &place_of(id), size, text.color, look)));
+            let place = place_of(id);
+            let size = Vec2::new(text.width, text.size);
+            let look = Look::Text(Writing::new(text, &place, blocks.sheets));
+            items.push((text.order, item(id, &place, size, text.color, look)));
         }
         // Objects with the same order keep the order of their ids.
         items.sort_by_key(|(order, item)| (*order, item.object));
-        let items = items.into_iter().map(|(_, item)| item).collect();
+        let mut items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
         let shaken = shaken(blocks, &camera);
-        let center =
-            Vec2::new(center.x.saturating_add(shaken.x), center.y.saturating_add(shaken.y));
+        if shaken != Vec2::ZERO {
+            // What the camera takes along has a fixed place on the screen.
+            for item in items.iter_mut().filter(|item| is_in_camera(blocks, item.object)) {
+                item.center = moved(item.center, shaken);
+            }
+        }
         Picture {
-            center,
+            center: moved(center, shaken),
             height: camera.height,
             background: camera.background,
             items,
             marks: blocks.debug.marks().to_vec(),
         }
     }
+}
+
+fn is_in_camera(blocks: &Blocks, object: EntityId) -> bool {
+    let camera = blocks.camera.iter().next().map(|(id, _)| id);
+    Some(object) == camera || blocks.objects.parents(object).any(|outer| Some(outer) == camera)
 }
 
 /// An item that is `size` large before the scale of its place.
@@ -126,6 +217,6 @@ fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -
 
 /// Without the sign. Unlike [`Fx::abs`], it works for every number, also for
 /// [`Fx::MIN`].
-fn length(value: Fx) -> Fx {
+pub(crate) fn length(value: Fx) -> Fx {
     value.max(-Fx::MAX).abs()
 }

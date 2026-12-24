@@ -38,13 +38,18 @@ pub trait Program: 'static {
     /// call. Returns what to draw, from back to front.
     fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer>;
 
-    /// The letters that the layers use, if any.
+    /// The letters of the program itself that the layers use, if any.
     fn atlas(&mut self) -> Option<&mut Atlas> {
         None
     }
 
     /// The pictures that the layers use, if any.
     fn pictures(&mut self) -> Option<&mut Atlas> {
+        None
+    }
+
+    /// The letters of a game that the layers use, if any.
+    fn signs(&mut self) -> Option<&mut Atlas> {
         None
     }
 
@@ -190,6 +195,9 @@ impl<P: Program> App<P> {
         }
         if let Some(pictures) = self.program.pictures() {
             renderer.load_pictures(pictures);
+        }
+        if let Some(signs) = self.program.signs() {
+            renderer.load_signs(signs);
         }
         let has_drawn = renderer.draw(&layers);
         // The layers were still made for what was there before.

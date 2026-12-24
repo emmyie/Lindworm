@@ -8,11 +8,26 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use super::job::Job;
+use crate::assets::Asset;
 use crate::programs;
+use crate::project::files::is_inside;
 use crate::project::folder::engine_root;
+use crate::project::{FileEntry, Folder};
 
 const RUST: &str = include_str!("../../../template/rust-license.txt");
 const LINDWORM: &str = include_str!("../../../../../LICENSE");
+
+/// Every game has them.
+const GAME_FONTS: [(&str, &str); 2] = [
+    (
+        "Ark Pixel (the font pixel of games)",
+        include_str!("../../../../lindworm-player/fonts/Pixel-OFL.txt"),
+    ),
+    (
+        "Inter and Noto Sans Symbols (the font smooth of games)",
+        include_str!("../../../../lindworm-player/fonts/Smooth-OFL.txt"),
+    ),
+];
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -55,16 +70,31 @@ struct Kind {
 }
 
 /// For an exported game.
-pub fn of_game(project: &Path, target: &str, job: &Job) -> Result<String, String> {
+pub fn of_game(folder: &Folder, target: &str, job: &Job) -> Result<String, String> {
+    let project = folder.root();
     let metadata = read(project, &["--features", "exported"], target, job)?;
-    Ok(write(&metadata, project, &[]))
+    let own = of_assets(project, &folder.files());
+    let own = own.iter().map(|(file, text)| (file.as_str(), text.as_str()));
+    let others: Vec<(&str, &str)> = GAME_FONTS.into_iter().chain(own).collect();
+    Ok(write(&metadata, project, &others))
+}
+
+/// The text files next to pictures, sounds and fonts. That is where the author of the
+/// game keeps the licenses of those that somebody else made.
+fn of_assets(project: &Path, files: &[FileEntry]) -> Vec<(String, String)> {
+    let is_text = |file: &&FileEntry| {
+        let is_with_assets = Asset::ALL.iter().any(|asset| is_inside(&file.path, asset.folder()));
+        !file.is_folder && is_with_assets && file.path.to_lowercase().ends_with(".txt")
+    };
+    let texts = files.iter().filter(is_text);
+    texts.filter_map(|file| Some((file.path.clone(), text(&project.join(&file.path))?))).collect()
 }
 
 /// For the editor itself.
 pub fn of_editor(target: &str, job: &Job) -> Result<String, String> {
     let project = engine_root().join("crates/lindworm-editor");
     let metadata = read(&project, &["--locked"], target, job)?;
-    let others = [
+    let own = [
         ("Inter (font)", include_str!("../../../../lindworm-ui/fonts/Inter-OFL.txt")),
         (
             "JetBrains Mono (font)",
@@ -72,7 +102,7 @@ pub fn of_editor(target: &str, job: &Job) -> Result<String, String> {
         ),
         ("Lucide (icons)", include_str!("../../../../lindworm-ui/lucide-LICENSE.txt")),
     ];
-    Ok(write(&metadata, &project, &others))
+    Ok(write(&metadata, &project, &[own.as_slice(), &GAME_FONTS].concat()))
 }
 
 fn read(folder: &Path, options: &[&str], target: &str, job: &Job) -> Result<Metadata, String> {
@@ -210,6 +240,18 @@ mod tests {
         let licenses = write(&metadata, &root.join("link"), &[]);
         assert!(!licenses.contains("moth"), "{licenses}");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_licenses_of_assets_are_the_text_files_next_to_them() {
+        let project = engine_root().join("games/arena");
+        let files =
+            ["fonts", "fonts/PressStart2P.ttf", "fonts/PressStart2P-license.txt", "src/a.txt"];
+        let entry = |path: &str| FileEntry { path: path.to_owned(), is_folder: path == "fonts" };
+        let found = of_assets(&project, &files.map(entry));
+        let [(file, text)] = found.as_slice() else { panic!("{found:?}") };
+        assert_eq!(file, "fonts/PressStart2P-license.txt");
+        assert!(text.contains("SIL OPEN FONT LICENSE"), "{text}");
     }
 
     #[test]
