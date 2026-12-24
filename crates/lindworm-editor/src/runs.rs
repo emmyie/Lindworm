@@ -6,13 +6,16 @@ use std::time::SystemTime;
 use std::{fs, io};
 
 use lindworm_link::{CrashInfo, TableHashes};
-use lindworm_world::{Actions, Pad, PadBits, Scene};
+use lindworm_world::{Actions, Pad, PadBits, Scene, TICKS_PER_SECOND};
+use serde::de::{Deserializer, Error};
 use serde::{Deserialize, Serialize};
 
 use crate::project::Folder;
 
 /// Of each player. The oldest ones are deleted first.
 const MOST_RUNS: usize = 20;
+/// In ticks, which is a whole day. Nobody played a file that says more.
+const LONGEST: u64 = 24 * 60 * 60 * TICKS_PER_SECOND as u64;
 
 // Why a game is gone. The window and the AI tools say the same, so that the runs
 // of both can be compared.
@@ -58,6 +61,15 @@ struct Row {
     input: PadBits,
 }
 
+fn read_rows<'a, D: Deserializer<'a>>(file: D) -> Result<Vec<Row>, D::Error> {
+    let rows = Vec::<Row>::deserialize(file)?;
+    let ticks: u64 = rows.iter().map(|row| u64::from(row.ticks)).sum();
+    if ticks > LONGEST {
+        return Err(D::Error::custom(format!("nobody played {ticks} ticks")));
+    }
+    Ok(rows)
+}
+
 impl From<Row> for Vec<u128> {
     fn from(row: Row) -> Vec<u128> {
         let [start, more, others] = row.input;
@@ -87,6 +99,7 @@ pub struct SavedRun {
     pub note: String,
     pub seed: u64,
     pub scene: String,
+    #[serde(deserialize_with = "read_rows")]
     inputs: Vec<Row>,
     pub log: Vec<(u32, String)>,
     pub crash: Option<CrashInfo>,
@@ -366,6 +379,14 @@ mod tests {
         let damaged = list.iter().find(|run| run.listed.name == "ai-1").expect("in the list");
         assert_eq!((list.len(), damaged.player), (2, Player::Ai));
         assert!(damaged.note.contains("`ai-1`: it is damaged"), "{}", damaged.note);
+
+        let run = serde_json::to_string(&SavedRun::new(Player::Ai, 0, "", &[[1, 0, 0]])).unwrap();
+        let endless = run.replace("[[1,1,0,0]]", "[[4000000000,1,0,0],[4000000000,2,0,0]]");
+        assert_ne!(run, endless);
+        fs::write(runs.file("ai-1"), endless).unwrap();
+        let list = runs.summaries(&[]);
+        let damaged = list.iter().find(|run| run.listed.name == "ai-1").expect("in the list");
+        assert!(damaged.note.contains("nobody played 8000000000 ticks"), "{}", damaged.note);
         fs::remove_dir_all(runs.folder).unwrap();
     }
 
