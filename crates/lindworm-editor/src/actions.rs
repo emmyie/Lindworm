@@ -559,7 +559,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
                 workspace.complain(keep_as_it_is(&path));
             }
             Subject::File(path) => workspace.view.files.renaming = Some(path),
-            _ => workspace.view.start_renaming(workspace.selection[0]),
+            _ => workspace.view.renaming = Some(workspace.selection[0]),
         },
         Action::Hide => workspace.toggle_mark(Mark::Hidden, &workspace.selection.clone()),
         Action::Lock => workspace.toggle_mark(Mark::Locked, &workspace.selection.clone()),

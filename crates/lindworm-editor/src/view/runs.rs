@@ -2,7 +2,8 @@ use lindworm_ui::{Icon, Id, ROW, Rect, Style, Ui};
 use lindworm_world::TICKS_PER_SECOND;
 
 use super::bottom::show_empty;
-use crate::runs::{Player, Summary, ago};
+use crate::names::time_since;
+use crate::runs::{Player, Summary};
 use crate::workspace::Workspace;
 
 /// The columns, from the left.
@@ -52,7 +53,7 @@ fn show_run(ui: &mut Ui, row: Rect, run: &Summary) -> bool {
     ui.text(inside.cut_left(PLAYER), player, Style::Strong, ui.theme.text);
     let seconds = run.ticks as f32 / TICKS_PER_SECOND as f32;
     ui.text(inside.cut_left(LENGTH), &format!("{seconds:.1} s"), Style::Body, ui.theme.muted);
-    ui.text(inside.cut_left(TIME), &ago(run.listed.saved), Style::Body, ui.theme.muted);
+    ui.text(inside.cut_left(TIME), &time_since(run.listed.saved), Style::Body, ui.theme.muted);
     let mut about = run.note.clone();
     if let Some((tick, message)) = &run.crash {
         let message = message.lines().next().unwrap_or_default();

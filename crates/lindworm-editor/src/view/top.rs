@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use lindworm_ui::{Button, Entry, Icon, Id, Rect, Style, Ui};
 
 use super::Dialog;
-use super::{Around, Themes, entry_for};
+use super::{Around, entry_for};
 use crate::actions::{self, ACTIONS, Action, ActionInfo, Menu, Request};
 use crate::findings::Goal;
 use crate::names::title;
@@ -63,7 +63,7 @@ pub fn show(
     if ui.icon_button(look, Icon::Palette, "Theme", false) {
         ui.open(Id::new("themes"));
     }
-    let theme = show_themes(ui, look, around.themes);
+    let theme = show_themes(ui, look, around);
 
     show_build(workspace, ui, bar);
     if theme.is_some() {
@@ -75,10 +75,10 @@ pub fn show(
     chosen.and_then(|action| actions::perform(workspace, ui, action))
 }
 
-fn show_themes(ui: &mut Ui, button: Rect, themes: &Themes) -> Option<Request> {
+fn show_themes(ui: &mut Ui, button: Rect, around: &Around) -> Option<Request> {
     let mut entries: Vec<Entry> = Vec::new();
-    for name in &themes.names {
-        let icon = (*name == themes.current).then_some(Icon::Check);
+    for name in around.themes {
+        let icon = (name == around.theme).then_some(Icon::Check);
         entries.push(Entry { icon, text: name.clone(), ..Entry::default() });
     }
     let new = ActionInfo::of(Action::NewTheme);
@@ -89,7 +89,7 @@ fn show_themes(ui: &mut Ui, button: Rect, themes: &Themes) -> Option<Request> {
         ..Entry::default()
     });
     let chosen = ui.menu(Id::new("themes"), button, &entries)?;
-    let is_theme = chosen < themes.names.len();
+    let is_theme = chosen < around.themes.len();
     Some(if is_theme { Request::UseTheme(chosen) } else { Request::NewTheme })
 }
 

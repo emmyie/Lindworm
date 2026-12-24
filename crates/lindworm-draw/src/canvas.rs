@@ -24,20 +24,9 @@ impl Canvas {
     /// Writes blocky letters, digits and common signs, centered on `center`.
     /// Letters become capitals, and other characters are left blank.
     pub fn text(&mut self, center: [f32; 2], height: f32, color: Color, text: &str) {
-        let left = center[0] - Canvas::text_width(height, text) / 2.0;
-        self.text_from([left, center[1]], height, color, text);
-    }
-
-    pub fn text_width(height: f32, text: &str) -> f32 {
-        let columns: usize = text.chars().map(|letter| font::width(letter) + 1).sum();
-        columns.saturating_sub(1) as f32 * height / font::HEIGHT as f32
-    }
-
-    /// Like [`Canvas::text`], but `start` is the middle of the left edge.
-    pub fn text_from(&mut self, start: [f32; 2], height: f32, color: Color, text: &str) {
         let pixel = height / font::HEIGHT as f32;
-        let mut left = start[0];
-        let top = start[1] + height / 2.0;
+        let mut left = center[0] - Canvas::text_width(height, text) / 2.0;
+        let top = center[1] + height / 2.0;
         for letter in text.chars() {
             for (column, row) in font::pixels(letter) {
                 let x = left + (column as f32 + 0.5) * pixel;
@@ -46,5 +35,10 @@ impl Canvas {
             }
             left += (font::width(letter) + 1) as f32 * pixel;
         }
+    }
+
+    pub fn text_width(height: f32, text: &str) -> f32 {
+        let columns: usize = text.chars().map(|letter| font::width(letter) + 1).sum();
+        columns.saturating_sub(1) as f32 * height / font::HEIGHT as f32
     }
 }

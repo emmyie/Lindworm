@@ -161,12 +161,6 @@ fn buttons_with(ui: &mut Ui, mut area: Rect, names: &[&str], main: Button) -> Op
     clicked
 }
 
-fn paragraph(ui: &mut Ui, area: &mut Rect, text: &str, color: Color) {
-    for line in ui.wrap(text, Style::Body, area.width) {
-        ui.text(area.cut_top(LINE), &line, Style::Body, color);
-    }
-}
-
 /// Shows the last dialog that was opened. Returns what the window has to do now
 /// that the user answered.
 pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
@@ -219,9 +213,9 @@ fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) -> O
         height += ui.wrap(text, Style::Body, WIDTH - 56.0).len() as f32 * LINE;
     }
     let answer = dialog(ui, "Bring back your work?", [WIDTH, height], |ui, mut area| {
-        paragraph(ui, &mut area, &text, ui.theme.muted);
+        ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
         area.cut_top(8.0);
-        paragraph(ui, &mut area, end, ui.theme.muted);
+        ui.paragraph(&mut area, end, Style::Body, ui.theme.muted);
         buttons(ui, area, &["Throw it away", "Bring it back"])
     });
     match answer {
@@ -253,7 +247,7 @@ fn ask_about_conflict(
                 the other version, Undo brings yours back.";
     let heading = format!("{name} was changed elsewhere");
     let answer = dialog(ui, &heading, [WIDTH, 164.0], |ui, mut area| {
-        paragraph(ui, &mut area, text, ui.theme.muted);
+        ui.paragraph(&mut area, text, Style::Body, ui.theme.muted);
         buttons(ui, area, &["Cancel", "Take the other", "Keep mine"])
     });
     match answer {
@@ -315,12 +309,12 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
             }
         };
         match &problem {
-            Some(problem) => paragraph(ui, &mut area, problem, ui.theme.bad),
-            None => paragraph(ui, &mut area, &about, ui.theme.muted),
+            Some(problem) => ui.paragraph(&mut area, problem, Style::Body, ui.theme.bad),
+            None => ui.paragraph(&mut area, &about, Style::Body, ui.theme.muted),
         }
         if kind == NewKind::Component && !workspace.selection.is_empty() {
             let text = format!("Goes to {}.", workspace.selection_name());
-            paragraph(ui, &mut area, &text, ui.theme.muted);
+            ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
         }
         let clicked = buttons(ui, area, &["Cancel", "Create"]);
         let is_ready = problem.is_none() && !is_empty(&new.name);
@@ -418,18 +412,18 @@ fn ask_about_deleting(
     let heading = format!("Delete {}?", name(path));
     let answer = dialog(ui, &heading, [WIDTH, height], |ui, mut area| {
         if !intro.is_empty() {
-            paragraph(ui, &mut area, &intro, ui.theme.muted);
+            ui.paragraph(&mut area, &intro, Style::Body, ui.theme.muted);
         }
         for effect in &effects {
             let dot = Rect { height: LINE, ..area }.cut_left(14.0).middle(4.0, 4.0);
             ui.push(ui.shape(dot, ui.theme.muted).rounded(2.0));
             let mut text = area;
             text.cut_left(16.0);
-            paragraph(ui, &mut text, effect, ui.theme.text);
+            ui.paragraph(&mut text, effect, Style::Body, ui.theme.text);
             area.cut_top(text.top - area.top);
         }
         area.cut_top(8.0);
-        paragraph(ui, &mut area, &end, ui.theme.muted);
+        ui.paragraph(&mut area, &end, Style::Body, ui.theme.muted);
         let clicked = buttons_with(ui, area, &["Cancel", "Delete"], Button::Danger);
         clicked.or(ui.input.key(Key::Enter).then_some(1))
     });
@@ -451,7 +445,7 @@ fn ask_about_closing(workspace: &mut Workspace, ui: &mut Ui, file: String) -> Op
     let heading = format!("Save {file} first?");
     let answer = dialog(ui, &heading, [WIDTH, 136.0], |ui, mut area| {
         let text = "It has changes that are only here. They would be lost.";
-        paragraph(ui, &mut area, text, ui.theme.muted);
+        ui.paragraph(&mut area, text, Style::Body, ui.theme.muted);
         let clicked = buttons(ui, area, &["Cancel", "Throw away", "Save"]);
         clicked.or(ui.input.key(Key::Enter).then_some(2))
     });
@@ -483,7 +477,7 @@ fn ask_about_unsaved(workspace: &mut Workspace, ui: &mut Ui) -> Option<bool> {
         ui.icon(area.cut_left(20.0).cut_top(19.0), Icon::Warning, 16.0, ui.theme.warning);
         area.cut_left(6.0);
         let text = format!("{} has changes that are not saved.", workspace.folder.name());
-        paragraph(ui, &mut area, &text, ui.theme.muted);
+        ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
         buttons(ui, area, &["Cancel", "Discard them", "Save"])
     });
     match clicked {

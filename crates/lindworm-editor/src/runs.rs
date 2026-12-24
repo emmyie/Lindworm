@@ -229,19 +229,6 @@ impl Runs {
     }
 }
 
-/// `3 minutes ago`, or `1 day ago`.
-pub fn ago(time: SystemTime) -> String {
-    let seconds = time.elapsed().unwrap_or_default().as_secs();
-    let (number, unit) = match seconds {
-        0..60 => return "just now".to_owned(),
-        60..3600 => (seconds / 60, "minute"),
-        3600..86_400 => (seconds / 3600, "hour"),
-        _ => (seconds / 86_400, "day"),
-    };
-    let plural = if number == 1 { "" } else { "s" };
-    format!("{number} {unit}{plural} ago")
-}
-
 /// The number in a name such as `ai-12`.
 fn number_of(name: &str) -> Option<u32> {
     let (player, number) = name.split_once('-')?;

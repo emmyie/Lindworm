@@ -35,11 +35,12 @@ use crate::{pictures, project};
 
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
-pub use find::FindBox;
+pub use find::{FindBox, open as open_find};
 pub use game::{has_controls, pad};
 pub use scene::object_below;
 pub use search::Search;
 pub use start::{StartRequest, StartScreen};
+pub use tree::find as find_object;
 
 const TOP_BAR: f32 = 42.0;
 const STATUS_BAR: f32 = 24.0;
@@ -63,7 +64,8 @@ pub struct ViewState {
     /// Starts anew with every click, so that each drag is undone at once.
     gesture: u64,
     tree: tree::TreeState,
-    renaming: Option<u32>,
+    /// The object that is renamed in the list.
+    pub renaming: Option<u32>,
     /// The window was asked to close while something was typed.
     pub wants_to_quit: bool,
     pub files: files::FilesState,
@@ -126,22 +128,6 @@ impl ViewState {
         self.zoom_to = (!self.scene.change(old, new)).then(Vec::new);
     }
 
-    pub fn start_renaming(&mut self, id: u32) {
-        self.renaming = Some(id);
-    }
-
-    pub fn marked_file(&self) -> Option<String> {
-        self.files.marked.clone()
-    }
-
-    pub fn marked_component(&self) -> Option<String> {
-        self.inspector.marked.clone()
-    }
-
-    pub fn mark_component(&mut self, component: &str) {
-        self.inspector.marked = Some(component.to_owned());
-    }
-
     /// Where new objects appear.
     pub fn middle_of_scene(&self, snap: bool) -> [f32; 2] {
         self.scene.middle(snap)
@@ -157,12 +143,17 @@ impl ViewState {
     }
 
     pub fn show_runs(&mut self) {
-        self.bottom_tab = bottom::BottomTab::Runs;
-        self.bottom = self.bottom.max(140.0);
+        self.open_bottom(bottom::BottomTab::Runs);
     }
 
     fn show_problems(&mut self) {
-        self.bottom_tab = bottom::BottomTab::Problems;
+        self.open_bottom(bottom::BottomTab::Problems);
+    }
+
+    /// Shows a tab of the bottom panel, and makes the panel high enough to see
+    /// something in it.
+    fn open_bottom(&mut self, tab: bottom::BottomTab) {
+        self.bottom_tab = tab;
         self.bottom = self.bottom.max(140.0);
     }
 }
@@ -189,31 +180,16 @@ pub fn show_picture(workspace: &mut Workspace, picture: &str) {
     }
 }
 
-/// Starts to look for an object.
-pub fn find_object(workspace: &mut Workspace, ui: &mut Ui) {
-    tree::find(workspace, ui);
-}
-
-/// Starts to look for something in the open code, or in all of it.
-pub fn open_find(workspace: &mut Workspace, ui: &mut Ui, which: FindBox) {
-    find::open(workspace, ui, which);
-}
-
 pub fn open_find_everywhere(workspace: &mut Workspace, ui: &mut Ui) {
-    workspace.view.bottom_tab = bottom::BottomTab::Find;
-    workspace.view.bottom = workspace.view.bottom.max(140.0);
+    workspace.view.open_bottom(bottom::BottomTab::Find);
     find::open_everywhere(workspace, ui);
-}
-
-/// The themes to choose from.
-pub struct Themes {
-    pub names: Vec<String>,
-    pub current: String,
 }
 
 /// What the project knows about the rest of the editor.
 pub struct Around<'a> {
-    pub themes: &'a Themes,
+    /// The themes to choose from, and the one that is used.
+    pub themes: &'a [String],
+    pub theme: &'a str,
     /// The projects that were opened last, this one included.
     pub recent: &'a [PathBuf],
 }
@@ -427,8 +403,7 @@ mod tests {
         text.clone_into(&mut controls.text);
         let screen = Window { size: [1440.0, 860.0], scale: 1.0 };
         let window = ui.begin(&controls, screen, Duration::from_millis(16));
-        let themes = Themes { names: Vec::new(), current: String::new() };
-        let around = Around { themes: &themes, recent: &[] };
+        let around = Around { themes: &[], theme: "", recent: &[] };
         draw_and_perform(workspace, ui, &around, window, action);
         ui.end();
     }
@@ -443,7 +418,7 @@ mod tests {
         let name = |workspace: &Workspace| workspace.document.scene().get(id).unwrap().name.clone();
 
         // Renaming in the tree, and saving.
-        workspace.view.start_renaming(id);
+        workspace.view.renaming = Some(id);
         frame(&mut workspace, &mut ui, "", None);
         frame(&mut workspace, &mut ui, "Moon", None);
         frame(&mut workspace, &mut ui, "", Some(Action::Save));

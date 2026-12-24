@@ -219,10 +219,8 @@ fn open_menu(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) {
         Some(object) if workspace.selection.contains(&object) => {}
         found => workspace.select(found),
     }
-    let [left, top] = ui.input.mouse;
     let at = snapped(workspace, ui, at);
-    workspace.view.scene.menu = Some((Rect::new(left, top, 0.0, 0.0), at));
-    ui.open(Id::new("scene menu"));
+    workspace.view.scene.menu = Some((ui.open_at_mouse(Id::new("scene menu")), at));
 }
 
 fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {

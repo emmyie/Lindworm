@@ -127,7 +127,6 @@ impl Letter {
     }
 }
 
-/// Reads the fonts.
 pub(crate) struct Letters {
     inter: FontRef<'static>,
     jetbrains_mono: FontRef<'static>,

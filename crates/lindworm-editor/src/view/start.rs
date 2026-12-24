@@ -71,9 +71,25 @@ impl StartScreen {
         left.cut_right(18.0);
         let created = self.show_new(ui, left);
         let opened = self.show_open(ui, settings, right);
+        let request = created.or(opened);
+        // What went wrong before says nothing about what is tried now.
+        if request.is_some() {
+            self.problem = None;
+        }
         let top = (area.bottom() + 18.0).min(window.bottom() - 40.0);
-        let below = Rect { top, height: 32.0, ..area };
-        created.or(opened).or_else(|| self.show_missing_rust(ui, below))
+        let mut below = Rect { top, height: 32.0, ..area };
+        let rust = self.show_missing_rust(ui, below);
+        if !self.has_rust {
+            below.top += below.height;
+        }
+        self.show_problem(ui, below);
+        request.or(rust)
+    }
+
+    /// Below both cards, because either of them may be what it is about.
+    fn show_problem(&self, ui: &mut Ui, mut area: Rect) {
+        let Some(problem) = &self.problem else { return };
+        ui.paragraph(&mut area, problem, Style::Small, ui.theme.bad);
     }
 
     fn show_missing_rust(&mut self, ui: &mut Ui, mut row: Rect) -> Option<StartRequest> {
@@ -94,14 +110,18 @@ impl StartScreen {
         let mut area = card(ui, area, "New project");
         label(ui, &mut area, "Name");
         let name = Id::new("project name");
-        ui.live_field(name, area.cut_top(32.0), &mut self.name, "My game");
+        if ui.live_field(name, area.cut_top(32.0), &mut self.name, "My game") {
+            self.problem = None;
+        }
         area.cut_top(14.0);
         label(ui, &mut area, "In this folder");
         let folder = Id::new("project folder");
         let mut row = area.cut_top(32.0);
         let browse = row.cut_right(34.0);
         row.cut_right(6.0);
-        ui.live_field(folder, row, &mut self.folder, "");
+        if ui.live_field(folder, row, &mut self.folder, "") {
+            self.problem = None;
+        }
         if ui.icon_button(browse.middle(32.0, 32.0), Icon::FolderOpen, "Choose a folder", false) {
             return Some(StartRequest::BrowseForNew);
         }
@@ -120,17 +140,13 @@ impl StartScreen {
                 }
             }
         }
-        if let Some(problem) = &self.problem {
-            for line in ui.wrap(problem, Style::Small, area.width) {
-                ui.text(area.cut_top(17.0), &line, Style::Small, ui.theme.bad);
-            }
-        }
         let mut row = area.cut_bottom(32.0);
         let look = if root.is_some() { Button::Main } else { Button::Raised };
         let width = ui.button_width(Some(Icon::Plus), "Create empty project");
         let clicked =
             ui.button(row.cut_right(width), look, Some(Icon::Plus), "Create empty project");
-        let is_entered = ui.is_typing() && ui.input.key(Key::Enter) && self.other.is_empty();
+        let is_in_card = ui.is_typing_in(name) || ui.is_typing_in(folder);
+        let is_entered = is_in_card && ui.input.key(Key::Enter);
         let root = root.filter(|_| clicked || is_entered)?;
         Some(StartRequest::Create { root, name: self.name.trim().to_owned() })
     }
@@ -142,7 +158,9 @@ impl StartScreen {
         let button = other.cut_right(ui.button_width(Some(Icon::FolderOpen), "Browse"));
         other.cut_right(8.0);
         let field = Id::new("other project");
-        ui.live_field(field, other, &mut self.other, "Or type the folder of a project");
+        if ui.live_field(field, other, &mut self.other, "Or type the folder of a project") {
+            self.problem = None;
+        }
         // Whoever has typed a folder does not need to choose one.
         let is_typed = !self.other.trim().is_empty();
         let (icon, text) =
@@ -151,8 +169,8 @@ impl StartScreen {
         if clicked && !is_typed {
             return Some(StartRequest::Browse);
         }
-        let is_entered = ui.is_typing() && ui.input.key(Key::Enter);
-        if (clicked || is_entered) && !self.other.trim().is_empty() {
+        let is_entered = ui.is_typing_in(field) && ui.input.key(Key::Enter);
+        if (clicked || is_entered) && is_typed {
             return Some(StartRequest::Open(self.other.trim().into()));
         }
 

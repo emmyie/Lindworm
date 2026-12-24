@@ -139,7 +139,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
         None => {}
         Some(Chosen::Add(name)) => {
             workspace.add_component(&name);
-            workspace.view.mark_component(&name);
+            workspace.view.inspector.marked = Some(name.clone());
             if !ui.input.shift {
                 ui.close();
                 ui.finish_typing();

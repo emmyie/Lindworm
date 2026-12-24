@@ -311,7 +311,7 @@ fn whole_number(
 ) -> Option<i32> {
     let name = name.map(|name| (name, ui.theme.muted));
     let text = now.to_string();
-    let field = NumberField { text: &text, name, unit: "", part: None, color: None };
+    let field = NumberField { text: &text, name, unit: "", part: None };
     let new = match ui.number_field(id, row, field)? {
         NumberEdit::Typed(typed) => typed.trim().parse().ok()?,
         NumberEdit::Steps(steps) => now.saturating_add(steps),
@@ -469,7 +469,7 @@ fn show_speed(ui: &mut Ui, mut row: Rect, id: Id, clip: &mut Clip) {
     ui.tip(row, "How many frames are shown in one second");
     let now = seconds(clip.speed);
     let text = decimal(now, 2);
-    let field = NumberField { text: &text, name: None, unit: "per s", part: None, color: None };
+    let field = NumberField { text: &text, name: None, unit: "per s", part: None };
     let new = ui.number_field(id.with("speed"), row, field).and_then(|edit| match edit {
         NumberEdit::Typed(typed) => typed.trim().replace(',', ".").parse().ok(),
         NumberEdit::Steps(steps) => Some(now + steps as f32 * 0.5),

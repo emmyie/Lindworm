@@ -11,7 +11,7 @@ use crate::actions::Request;
 use crate::browse::Browse;
 use crate::project::Folder;
 use crate::settings::{self, Settings};
-use crate::view::{self, Around, StartRequest, StartScreen, Themes};
+use crate::view::{self, Around, StartRequest, StartScreen};
 use crate::workspace::Workspace;
 
 const LOOK_AT_THEME_EVERY: Duration = Duration::from_millis(500);
@@ -24,7 +24,8 @@ enum Place {
 pub struct Editor {
     ui: Ui,
     settings: Settings,
-    themes: Themes,
+    /// The names of the themes to choose from.
+    themes: Vec<String>,
     theme_stamp: Option<SystemTime>,
     theme_looked: Instant,
     place: Place,
@@ -53,7 +54,7 @@ impl Editor {
         let mut editor = Editor {
             ui: Ui::new(theme),
             theme_stamp: theme_stamp(&settings.theme),
-            themes: Themes { names: settings::theme_names(), current: settings.theme.clone() },
+            themes: settings::theme_names(),
             settings,
             theme_looked: Instant::now(),
             place: Place::Start(StartScreen::default()),
@@ -171,13 +172,13 @@ impl Editor {
                 }
             }
             Request::UseTheme(place) => {
-                if let Some(name) = self.themes.names.get(place).cloned() {
+                if let Some(name) = self.themes.get(place).cloned() {
                     self.use_theme(&name);
                 }
             }
             Request::NewTheme => match settings::new_theme() {
                 Ok(name) => {
-                    self.themes.names = settings::theme_names();
+                    self.themes = settings::theme_names();
                     self.use_theme(&name);
                     if let Some(file) = settings::theme_file(&name)
                         && let Place::Project(workspace) = &mut self.place
@@ -196,7 +197,6 @@ impl Editor {
             Ok(theme) => {
                 self.ui.theme = theme;
                 name.clone_into(&mut self.settings.theme);
-                name.clone_into(&mut self.themes.current);
                 self.theme_stamp = theme_stamp(name);
                 self.save_settings();
             }
@@ -254,7 +254,11 @@ impl Program for Editor {
             }
             Place::Project(workspace) => {
                 workspace.update(elapsed, view::pad(workspace, &self.ui, controls));
-                let around = Around { themes: &self.themes, recent: &self.settings.recent };
+                let around = Around {
+                    themes: &self.themes,
+                    theme: &self.settings.theme,
+                    recent: &self.settings.recent,
+                };
                 let request = view::show(workspace, &mut self.ui, controls, &around, window);
                 if let Some(request) = request {
                     self.answer(request);

@@ -94,9 +94,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
 fn show_nothing(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let mut rest = area.inset(16.0, 14.0);
     let text = "Select an object to see and change what it is made of, or add one:";
-    for line in ui.wrap(text, Style::Body, rest.width) {
-        ui.text(rest.cut_top(19.0), &line, Style::Body, ui.theme.faint);
-    }
+    ui.paragraph(&mut rest, text, Style::Body, ui.theme.faint);
     rest.cut_top(10.0);
     for action in
         [Action::AddBox, Action::AddRound, Action::AddText, Action::AddCamera, Action::AddEmpty]
@@ -171,20 +169,16 @@ fn is_marked(workspace: &Workspace, component: &str) -> bool {
 
 fn mark(workspace: &mut Workspace, component: &str) {
     workspace.focus = Focus::Component;
-    workspace.view.mark_component(component);
+    workspace.view.inspector.marked = Some(component.to_owned());
 }
 
 fn open_component_menu(workspace: &mut Workspace, ui: &mut Ui) {
-    let [left, top] = ui.input.mouse;
-    workspace.view.inspector.menu_at = Rect::new(left, top, 0.0, 0.0);
-    ui.open(Id::new("component menu"));
+    workspace.view.inspector.menu_at = ui.open_at_mouse(Id::new("component menu"));
 }
 
 fn show_hint(ui: &mut Ui, area: Rect, text: &str) {
     let mut lines = area.inset(16.0, 14.0);
-    for line in ui.wrap(text, Style::Body, lines.width) {
-        ui.text(lines.cut_top(19.0), &line, Style::Body, ui.theme.faint);
-    }
+    ui.paragraph(&mut lines, text, Style::Body, ui.theme.faint);
 }
 
 fn show_title(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
@@ -822,7 +816,7 @@ fn show_number(
     let part = field.range.map(|[low, high]| (value.unwrap_or(low) - low) / (high - low));
     let unit = if field.kind == FieldKind::Angle { "deg" } else { "" };
     let text = if text.is_empty() { MIXED } else { text };
-    ui.number_field(id, row, NumberField { text, name, unit, part, color: None })
+    ui.number_field(id, row, NumberField { text, name, unit, part })
 }
 
 fn show_vector(ui: &mut Ui, id: Id, row: Rect, text: &str, field: &FieldInfo) -> Option<Edit> {

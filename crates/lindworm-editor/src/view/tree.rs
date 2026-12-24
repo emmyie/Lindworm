@@ -227,9 +227,7 @@ fn show_empty(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     } else {
         "No object fits."
     };
-    for line in ui.wrap(text, Style::Body, lines.width) {
-        ui.text(lines.cut_top(19.0), &line, Style::Body, ui.theme.faint);
-    }
+    ui.paragraph(&mut lines, text, Style::Body, ui.theme.faint);
 }
 
 fn show_row(
@@ -327,9 +325,7 @@ fn show_row(
         if !is_selected {
             workspace.select(Some(id));
         }
-        let [left, top] = ui.input.mouse;
-        workspace.view.tree.menu_at = Rect::new(left, top, 0.0, 0.0);
-        ui.open(Id::new("object menu"));
+        workspace.view.tree.menu_at = ui.open_at_mouse(Id::new("object menu"));
     }
 }
 
@@ -468,9 +464,7 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui, area: Rect, is_running: boo
         return;
     }
     if ui.hovers(area) && ui.input.right_clicked && !ui.is_open(Id::new("object menu")) {
-        let [left, top] = ui.input.mouse;
-        workspace.view.tree.menu_at = Rect::new(left, top, 0.0, 0.0);
-        ui.open(Id::new("object menu"));
+        workspace.view.tree.menu_at = ui.open_at_mouse(Id::new("object menu"));
     }
     const LIST: [(Action, bool); 14] = [
         (Action::AddComponent, false),

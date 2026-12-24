@@ -99,7 +99,7 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
         Goal::Open(file) => workspace.show_code(&file, None),
         Goal::Add(component) => {
             workspace.add_component(&component);
-            workspace.view.mark_component(&component);
+            workspace.view.inspector.marked = Some(component.clone());
             let name = title(&component);
             workspace.say_with_undo(format!("{name} added to {}", workspace.selection_name()));
         }

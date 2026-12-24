@@ -419,9 +419,7 @@ fn rename(workspace: &mut Workspace, ui: &mut Ui, area: Rect, entry: &FileEntry)
 }
 
 fn open_menu(workspace: &mut Workspace, ui: &mut Ui) {
-    let [left, top] = ui.input.mouse;
-    workspace.view.files.menu_at = Rect::new(left, top, 0.0, 0.0);
-    ui.open(Id::new("file menu"));
+    workspace.view.files.menu_at = ui.open_at_mouse(Id::new("file menu"));
 }
 
 fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {

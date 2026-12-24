@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use lindworm_document::{Damaged, Files, sheet_file};
-use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
+use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo, number};
 use lindworm_world::{Clip, MAIN, Scene, SceneObject};
 use serde::Deserialize;
 use serde_json::Value;
@@ -12,9 +12,10 @@ use super::tools::{count, read};
 use crate::checks::Checked;
 use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
+use crate::names::time_since;
 use crate::pictures::PictureFiles;
 use crate::project::Folder;
-use crate::runs::{Runs, ago};
+use crate::runs::Runs;
 use crate::stage::decimal;
 
 /// A bigger scene is only listed in part.
@@ -267,8 +268,7 @@ fn about_picture(pictures: &PictureFiles, scene: &Scene, name: &str) -> String {
         about.push_str(", smooth");
     }
     for clip in &sheet.clips {
-        let speed = clip.speed.to_string();
-        let speed = decimal(speed.parse().unwrap_or_default(), 2);
+        let speed = decimal(number(clip.speed), 2);
         let once = if clip.repeat { "" } else { ", once" };
         let Clip { name, first, last, .. } = clip;
         let _ = write!(about, ", {name} {first}-{last} ({speed} per second{once})");
@@ -355,7 +355,7 @@ fn list_runs(text: &mut String, runs: &Runs) {
     text.push_str("Saved runs, the newest first (you: the user, ai: you):\n");
     for run in list {
         let ticks = count(run.ticks as usize, "tick");
-        let _ = write!(text, "  {}: {}, {ticks}", run.listed.name, ago(run.listed.saved));
+        let _ = write!(text, "  {}: {}, {ticks}", run.listed.name, time_since(run.listed.saved));
         if let Some((tick, message)) = &run.crash {
             let _ = write!(text, ", crashed in tick {tick}: {}", first_line(message));
         }

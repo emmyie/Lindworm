@@ -1,6 +1,10 @@
-//! Shows every control in every theme, to judge how they look.
+//! A window with the controls of the editor, to judge how they look in a theme
+//! without opening a project. Try it after a change to a control or a theme.
 //!
 //! `cargo run -p lindworm-ui --example gallery [theme]`
+//!
+//! The themes are Graphite, which is the one used if none is named, Viper, Ember
+//! and Paper.
 
 use std::time::Duration;
 
@@ -134,8 +138,6 @@ impl Program for Gallery {
             let icons = [
                 Icon::Select,
                 Icon::Move,
-                Icon::Rotate,
-                Icon::Resize,
                 Icon::Shapes,
                 Icon::Text,
                 Icon::Snap,

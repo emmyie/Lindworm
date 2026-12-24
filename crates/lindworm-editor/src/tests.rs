@@ -17,7 +17,7 @@ use crate::names::title;
 use crate::pictures::tests::write;
 use crate::project::{Folder, MAIN_FILE};
 use crate::run::Phase;
-use crate::view::{self, Around, Themes};
+use crate::view::{self, Around};
 use crate::workspace::{Screen, Workspace};
 
 const FRAME: Duration = Duration::from_millis(16);
@@ -76,8 +76,7 @@ impl Bench {
         let controls = Controls::default();
         let screen = Window { size: [1280.0, 720.0], scale: 1.0 };
         let window = self.ui.begin(&controls, screen, FRAME);
-        let themes = Themes { names: Vec::new(), current: String::new() };
-        let around = Around { themes: &themes, recent: &[] };
+        let around = Around { themes: &[], theme: "", recent: &[] };
         view::show(&mut self.workspace, &mut self.ui, &controls, &around, window);
         self.ui.end();
     }

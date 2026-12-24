@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use lindworm_ui::{Button, Icon, Id, Key, ROW, Rect, Style, Ui};
 
+use super::bottom::show_empty;
 use crate::code::CodeFile;
 use crate::code::find::find;
 use crate::workspace::{Focus, Workspace};
@@ -293,9 +294,7 @@ fn show_hits(workspace: &mut Workspace, ui: &mut Ui, area: Rect, state: &FindSta
         } else {
             "It is in none of your files."
         };
-        let row = Rect { height: 34.0, ..area }.inset(16.0, 0.0);
-        ui.text(row, text, Style::Body, ui.theme.faint);
-        return;
+        return show_empty(ui, area, text);
     }
     ui.scroll(Id::new("hits"), area, |ui, content| {
         let mut rest = Rect { height: f32::MAX, ..content };

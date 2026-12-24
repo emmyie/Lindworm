@@ -78,16 +78,16 @@ pub fn picture(picture: &Picture) -> Scenery {
     }
 }
 
-// These three also are in `lindworm-draw`. A game that the editor builds does without
-// that crate and what it needs.
-pub(crate) fn number(value: Fx) -> f32 {
+/// A value of the rules as a float, for drawing. Rules never see a float.
+pub fn number(value: Fx) -> f32 {
     value.raw() as f32 / 65_536.0
 }
 
-pub(crate) fn point(value: Vec2) -> [f32; 2] {
+pub fn point(value: Vec2) -> [f32; 2] {
     [number(value.x), number(value.y)]
 }
 
-fn radians(angle: Angle) -> f32 {
+/// Counterclockwise.
+pub fn radians(angle: Angle) -> f32 {
     f32::from(angle.raw()) / 65_536.0 * std::f32::consts::TAU
 }

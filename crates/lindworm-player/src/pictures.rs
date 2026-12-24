@@ -155,9 +155,9 @@ impl Image {
     fn read(file: &[u8]) -> Result<Image, String> {
         let problem = |error: png::DecodingError| format!("it is no PNG file: {error}");
         let mut decoder = png::Decoder::new(Cursor::new(file));
-        // Whatever the file has, it then comes as gray or colors with opacity.
-        let transformations = png::Transformations::normalize_to_color8();
-        decoder.set_transformations(transformations | png::Transformations::ALPHA);
+        // Eight bits for each part, and always with opacity.
+        let color8 = png::Transformations::normalize_to_color8();
+        decoder.set_transformations(color8 | png::Transformations::ALPHA);
         let mut reader = decoder.read_info().map_err(problem)?;
         // Before it needs any memory.
         let (width, height) = (reader.info().width, reader.info().height);
@@ -192,9 +192,13 @@ mod tests {
 
     /// A picture in which every pixel has the same color.
     fn png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+        png_of(width, height, png::ColorType::Rgba, &color)
+    }
+
+    fn png_of(width: u32, height: u32, kind: png::ColorType, color: &[u8]) -> Vec<u8> {
         let mut file = Vec::new();
         let mut encoder = png::Encoder::new(&mut file, width, height);
-        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_color(kind);
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&color.repeat((width * height) as usize)).unwrap();
         writer.finish().unwrap();
@@ -255,6 +259,15 @@ mod tests {
         assert!(pictures.add("0.png", b"text").is_err());
         assert_eq!(pictures.size("0.png"), Some([16, 8]), "the last good one stays");
         assert!(pictures.add("large.png", &png(5000, 1, [0; 4])).is_err());
+    }
+
+    #[test]
+    fn pictures_without_opacity_are_opaque() {
+        let pixels = |kind, color: &[u8]| Image::read(&png_of(2, 1, kind, color)).unwrap().pixels;
+        let gray = pixels(png::ColorType::Grayscale, &[90]);
+        assert_eq!(gray, [90, 90, 90, 255].repeat(2));
+        let colored = pixels(png::ColorType::Rgb, &[200, 100, 0]);
+        assert_eq!(colored, [200, 100, 0, 255].repeat(2));
     }
 
     #[test]

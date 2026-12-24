@@ -465,13 +465,18 @@ impl Workspace {
         match self.focus {
             Focus::Files => {
                 let is_there = |path: &String| self.files.iter().any(|entry| entry.path == *path);
-                self.view.marked_file().filter(is_there).map_or(Subject::Nothing, Subject::File)
+                self.view
+                    .files
+                    .marked
+                    .clone()
+                    .filter(is_there)
+                    .map_or(Subject::Nothing, Subject::File)
             }
             Focus::Component => {
                 let is_there = |component: &String| {
                     self.first_whole().is_some_and(|object| object.part(component).is_some())
                 };
-                let marked = self.view.marked_component().filter(is_there);
+                let marked = self.view.inspector.marked.clone().filter(is_there);
                 marked.map_or(Subject::Nothing, Subject::Component)
             }
             _ => Subject::Objects,

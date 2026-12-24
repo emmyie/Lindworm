@@ -70,9 +70,7 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
                 file.edit.move_to(place, false);
             }
         }
-        let [left, top] = ui.input.mouse;
-        workspace.view.code_menu = Rect::new(left, top, 0.0, 0.0);
-        ui.open(menu);
+        workspace.view.code_menu = ui.open_at_mouse(menu);
     }
     let anchor = workspace.view.code_menu;
     if let Some(action) = action_menu(workspace, ui, menu, anchor, &LIST) {

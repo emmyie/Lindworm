@@ -2,6 +2,7 @@ use lindworm_link::{FieldTrace, Traces};
 use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
 use lindworm_world::TICKS_PER_SECOND;
 
+use super::bottom::show_empty;
 use crate::actions::{self, Action};
 use crate::names::title;
 use crate::run::Phase;
@@ -40,9 +41,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, mut area: Rect
         let text = "Press F5 to play. Afterwards you can go back to every moment of the run, \
                     and change the code or the scene while you look at it.";
         let mut lines = area.inset(16.0, 10.0);
-        for line in ui.wrap(text, Style::Body, lines.width.min(620.0)) {
-            ui.text(lines.cut_top(19.0), &line, Style::Body, ui.theme.faint);
-        }
+        lines.width = lines.width.min(620.0);
+        ui.paragraph(&mut lines, text, Style::Body, ui.theme.faint);
         return;
     }
     let (tick, end) = workspace.run.ticks();
@@ -171,9 +171,7 @@ fn show_graphs(workspace: &mut Workspace, ui: &mut Ui, area: Rect, axis: Axis, t
             (_, None) => "Select an object to see how its values changed.",
             _ => "",
         };
-        let row = Rect { height: 30.0, ..area }.inset(16.0, 0.0);
-        ui.text(row, text, Style::Body, ui.theme.faint);
-        return;
+        return show_empty(ui, area, text);
     };
     ui.scroll(Id::new("graphs"), area, |ui, content| {
         let mut rest = Rect { height: f32::MAX, ..content };
@@ -200,9 +198,8 @@ fn show_graphs(workspace: &mut Workspace, ui: &mut Ui, area: Rect, axis: Axis, t
             show_graph(ui, row.inset(0.0, 5.0), axis, traces, values, [low, high]);
         }
         if rest.top == content.top {
-            let row = rest.cut_top(30.0).inset(16.0, 0.0);
             let text = "None of its numbers changed so far.";
-            ui.text(row, text, Style::Body, ui.theme.faint);
+            show_empty(ui, rest.cut_top(30.0), text);
         }
         rest.top - content.top + 4.0
     });
