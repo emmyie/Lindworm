@@ -36,6 +36,11 @@ pub struct Builder {
     again: bool,
     seen: Vec<(PathBuf, SystemTime)>,
     looked: Instant,
+    /// A step changed the code together with the scenes, and there is no program yet
+    /// that fits both.
+    is_behind: bool,
+    /// Whether to look for changes in the next frame, and not later.
+    must_look: bool,
     builds: u32,
     /// The copies of the game that are not deleted yet.
     copies: Vec<PathBuf>,
@@ -70,6 +75,8 @@ impl Builder {
             again: false,
             seen,
             looked: Instant::now(),
+            is_behind: false,
+            must_look: false,
             builds: 0,
             copies: Vec::new(),
             problems: Vec::new(),
@@ -100,18 +107,37 @@ impl Builder {
         self.running.as_ref().map(|(_, start)| start.elapsed())
     }
 
+    /// Notes that code and scenes were changed together. A game needs the new ones of
+    /// both, or it asks for names that are gone.
+    pub fn code_changed_with_scenes(&mut self) {
+        self.is_behind = true;
+        self.must_look = true;
+    }
+
+    /// Whether the scenes need a program that is not there yet.
+    pub fn is_behind(&self) -> bool {
+        self.is_behind
+    }
+
+    /// Whether that program is on its way. If the code has errors, it is not.
+    pub fn is_catching_up(&self) -> bool {
+        self.is_behind && (self.must_look || self.running.is_some())
+    }
+
     pub fn has_errors(&self) -> bool {
         self.problems.iter().any(|problem| problem.is_error)
     }
 
     /// Call it every frame. Returns a new program as soon as there is one.
     pub fn update(&mut self) -> Option<PathBuf> {
-        if self.looked.elapsed() > LOOK_FOR_CHANGES_EVERY {
+        if std::mem::take(&mut self.must_look) || self.looked.elapsed() > LOOK_FOR_CHANGES_EVERY {
             self.looked = Instant::now();
             let now = stamps(&self.folder);
             if now != self.seen {
                 self.seen = now;
                 self.build();
+            } else if self.running.is_none() && !self.has_errors() {
+                self.is_behind = false;
             }
         }
         let (receiver, start) = self.running.as_ref()?;
@@ -129,7 +155,9 @@ impl Builder {
             self.build();
             return None;
         }
-        self.take_copy(&finished.program?)
+        let program = finished.program?;
+        self.is_behind = false;
+        self.take_copy(&program)
     }
 
     /// Copies the program, because a running program cannot be replaced on

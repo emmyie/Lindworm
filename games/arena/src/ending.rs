@@ -2,7 +2,7 @@ use lindworm::prelude::*;
 
 use crate::World;
 
-/// The big words when the game is over. R or Enter starts again.
+/// The big words when the game is over. The key that starts the game starts it again.
 ///
 /// The portal of the last arena opens its scene as a level. A lost game adds it
 /// over the arena.
@@ -21,8 +21,7 @@ pub fn lose(world: &mut World) {
 }
 
 pub fn update(world: &mut World) {
-    let is_again = world.keys.pressed(Button::R) || world.keys.pressed(Button::Enter);
-    if is_again && !world.ending.ids().is_empty() {
+    if world.keys.pressed("start") && !world.ending.ids().is_empty() {
         world.restart();
     }
 }

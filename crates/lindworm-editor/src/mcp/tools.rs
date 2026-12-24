@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use lindworm_world::{Button, Sheet};
+use lindworm_world::{Button, Key, Sheet};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -70,6 +70,11 @@ pub fn list() -> Value {
         "description": "The name of a saved run, such as you-3 or ai-1. Without it, the newest one."
     });
     let buttons: Vec<String> = Button::ALL.iter().map(|button| format!("{button:?}")).collect();
+    let held = format!(
+        "Actions, keys and mouse buttons that are down all the time. `project` lists the \
+actions, which a game usually asks for. The others are: {}.",
+        buttons.join(", ")
+    );
     let values = json!({
         "type": "object",
         "description": "Component names, each with its fields and values, such as \
@@ -94,7 +99,7 @@ Name components or objects to get only those, with every field, its meaning and 
             "edit_scene",
             "Change the scenes",
             "Adds, changes or removes objects of a scene, their components and values, whole \
-scenes, and the animations of pictures. The changes are made in order and saved together, or not at all if one of them does not fit.",
+scenes, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit.",
             json!({
                 "scene": { "type": "string", "description": "The scene that add, set and remove are about, such as levels/cave. Without it, main." },
                 "changes": {
@@ -103,14 +108,16 @@ scenes, and the animations of pictures. The changes are made in order and saved 
                         "type": "object",
                         "properties": {
                             "op": {
-                                "enum": ["add", "set", "remove", "picture", "new_scene", "rename_scene", "remove_scene"],
+                                "enum": ["add", "set", "remove", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action"],
                                 "description": "add: a new object with `name`, or with `from` a copy of that \
             scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
             new_scene: makes the empty `scene`; only one with a single object at the top can be placed. \
             rename_scene: gives `scene` the new `name`. remove_scene: deletes `scene`. set: changes \
             `object`, and adds components that it does not have yet. remove: removes `object` with everything \
             inside of it, or only its `components`. picture: says how `picture` is cut into frames, and which \
-            of them are its `animations`. All objects with the picture share this."
+            of them are its `animations`. All objects with the picture share this. action: adds `action`, or \
+            changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
+            world.keys.direction_of(\"move\"). remove_action: removes `action`."
                             },
                             "object": { "type": "string", "description": "Name or id. For set and remove." },
                             "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
@@ -124,6 +131,13 @@ scenes, and the animations of pictures. The changes are made in order and saved 
                                 "anyOf": [values, texts("Only for remove: the names of components.")]
                             },
                             "picture": { "type": "string", "description": "Only for picture: the name of the file, such as player.png." },
+                            "action": { "type": "string", "description": "Only for action and remove_action: its name, such as jump." },
+                            "kind": { "enum": ["button", "direction"], "description": "Only for action. A new one that leaves it out is a button." },
+                            "keys": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
+                            },
                             "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
                             "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
                             "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
@@ -164,8 +178,13 @@ or first repeats a saved run. Give only `run` to see whether something changed s
                             "ticks": { "type": "integer", "minimum": 1, "description": "How long. 60 are one second." },
                             "held": {
                                 "type": "array",
-                                "items": { "enum": buttons },
-                                "description": "Keys and mouse buttons that are down all the time."
+                                "items": { "type": "string" },
+                                "description": held
+                            },
+                            "ways": {
+                                "type": "object",
+                                "description": "Actions that are directions, with where they point, such as {\"move\": [1, 0]} to the right. Each part is from -1 to 1.",
+                                "additionalProperties": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
                             },
                             "mouse": {
                                 "description": "Where the mouse points: a place in the world as \
@@ -178,7 +197,7 @@ or first repeats a saved run. Give only `run` to see whether something changed s
                             "bot": {
                                 "type": "string",
                                 "description": "A bot from the code of the game, which `project` lists. \
-            It chooses the keys and the mouse, so leave out `held` and `mouse`. It may stop before `ticks` are over."
+            It chooses the keys and the mouse, so leave out `held`, `ways` and `mouse`. It may stop before `ticks` are over."
                             }
                         },
                         "required": ["ticks"],

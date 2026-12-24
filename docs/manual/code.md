@@ -73,7 +73,7 @@ The editor adds the `update` function of a new component by itself. A component 
 |---|---|
 | `world.place`, `world.shape`, `world.rain`, … | A table for each component, built-in ones and yours |
 | `world.objects` | All objects, with their names |
-| `world.keys` | What the player presses |
+| `world.keys` | What the [player does](input.md) |
 | `world.mouse()` | Where the mouse points in the world |
 | `world.touches` | What touched what in the last physics |
 | `world.random` | Random numbers |
@@ -113,21 +113,23 @@ Rules use `Fx` and not `f32`, because a run has to give the same result on every
 
 ### React to a key
 
-`held` is true as long as a key is down, `pressed` only in the tick it goes down, and `released` only when it is let go.
+Make an action on the page **Input**, give it some keys, and ask for it by its name. `held` is true as long as one of its keys is down, `pressed` only in the tick it goes down, and `released` only when it is let go.
 
 ```rust
 pub fn hurry(world: &mut World) {
-    let is_fast = world.keys.held(Button::Shift);
+    let is_fast = world.keys.held("run");
     for (_, basket) in world.basket.iter_mut() {
         basket.speed = if is_fast { fx!(20) } else { fx!(12) };
     }
-    if world.keys.pressed(Button::R) {
+    if world.keys.pressed("again") {
         world.restart();
     }
 }
 ```
 
-There are the letters `W A S D Q E R F G T Z X C V`, the digits `Digit1` to `Digit5`, the arrows `Left Right Up Down`, `Space`, `Enter`, `Shift`, `Control`, `Tab`, `Escape`, and `MouseLeft`, `MouseRight`, `MouseMiddle`.
+[Keys and controllers](input.md) has the rest, such as directions, and how players choose their own keys.
+
+To try something out, a rule can also ask for a key itself, as in `world.keys.held(Button::Shift)`. There are the letters `W A S D Q E R F G T Z X C V`, the digits `Digit1` to `Digit5`, the arrows `Left Right Up Down`, `Space`, `Enter`, `Shift`, `Control`, `Tab`, `Escape`, and `MouseLeft`, `MouseRight`, `MouseMiddle`.
 
 ### Jump
 
@@ -137,7 +139,7 @@ An object stands on something if a touch points up, away from the ground.
 pub fn jump(world: &mut World) {
     for id in world.basket.ids() {
         let is_on_ground = world.touches.of(id).any(|touch| touch.away.y > fx!(0.5));
-        if is_on_ground && world.keys.pressed(Button::Space) {
+        if is_on_ground && world.keys.pressed("jump") {
             world.body[id].velocity.y = fx!(10);
         }
     }
@@ -152,7 +154,7 @@ pub fn shoot(world: &mut World) {
         let position = world.place[id].position;
         let direction = (world.mouse() - position).normalized_or(vec2!(1, 0));
         world.place[id].angle = direction.angle();
-        if world.keys.pressed(Button::MouseLeft) {
+        if world.keys.pressed("shoot") {
             let shot = world.add_scene("shot", position + direction);
             world.body[shot].velocity = direction * fx!(15);
         }
@@ -307,7 +309,7 @@ pub fn collector(world: &World) -> Option<Pad> {
 }
 ```
 
-`world.press` takes the buttons that are down, and the place in the world that the mouse points to. The run ends when the bot returns `None`.
+`world.press` takes the buttons that are down, and the place in the world that the mouse points to. If your game has [actions](input.md), use `world.act(&["jump"], &[("move", way)], place)`: what is held, where each direction points, and the place of the mouse. The run ends when the bot returns `None`.
 
 List your bots in `main.rs`, after the systems:
 
@@ -367,7 +369,7 @@ mod tests {
 | `Sim::<World>::new(seed, &scenes)` | A game before its first tick. The same seed gives the same random numbers. |
 | `sim.step(&[pad])` | Plays one tick with what is pressed |
 | `sim.game()` | The [world](#the-world), to look at |
-| `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead. |
+| `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
 | `play(&recording)` | A hash of the state before the first tick and after each one |

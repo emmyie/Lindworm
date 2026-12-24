@@ -61,6 +61,7 @@ pub enum Action {
     ToolText,
     ShowScene,
     ShowCode,
+    ShowInput,
     ShowPlay,
     Search,
     Snap,
@@ -199,6 +200,7 @@ pub const ACTIONS: &[ActionInfo] = {
 
         info(Action::ShowScene, "Show scene", Some(Icon::Shapes), Menu::View, Key(KeyCode::F1, "F1")),
         info(Action::ShowCode, "Show code", Some(Icon::Code), Menu::View, Key(KeyCode::F3, "F3")),
+        info(Action::ShowInput, "Show input", Some(Icon::Keyboard), Menu::View, Key(KeyCode::F8, "F8")),
         info(Action::ShowPlay, "Show game", Some(Icon::Rewind), Menu::View, Key(KeyCode::F4, "F4")),
         info(Action::Search, "Search for anything", Some(Icon::Search), Menu::View, Command('p')),
         info(Action::Snap, "Snap to grid", Some(Icon::Snap), Menu::View, Letter('n')),
@@ -577,7 +579,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::Lock => workspace.toggle_mark(Mark::Locked, &workspace.selection.clone()),
         Action::SelectBelow => workspace.select(view::object_below(workspace)),
         Action::AddComponent => {
-            if workspace.screen == Screen::Code {
+            if !workspace.screen.has_inspector() {
                 show(workspace, Screen::Scene);
             }
             workspace.view.inspector.shows_start = workspace.run.phase() != Phase::Stopped;
@@ -622,6 +624,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
                 workspace.focus = Focus::Code;
             }
         }
+        Action::ShowInput => show(workspace, Screen::Input),
         Action::ShowPlay => show(workspace, Screen::Play),
         Action::Search => workspace.view.dialogs.open(Dialog::Search(Search::default())),
         Action::Snap => workspace.snap = !workspace.snap,
@@ -634,7 +637,12 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
                 play(workspace, None);
             } else {
                 workspace.run.stop();
-                show(workspace, Screen::Scene);
+                // Whoever tries out keys goes on with those.
+                let next = match workspace.screen {
+                    Screen::Input => Screen::Input,
+                    _ => Screen::Scene,
+                };
+                show(workspace, next);
             }
         }
         Action::PlayScene => {
@@ -683,10 +691,17 @@ fn show(workspace: &mut Workspace, screen: Screen) {
     workspace.focus = Focus::Panels;
 }
 
-/// Starts the game, or one scene of it as the level.
-fn play(workspace: &mut Workspace, level: Option<String>) {
+/// Starts the game, or one scene of it as the level. Right after a step that also
+/// changed the code, it starts with the new program.
+pub fn play(workspace: &mut Workspace, level: Option<String>) {
+    if workspace.builder.is_catching_up() {
+        workspace.waiting_game = Some(level);
+        return workspace.say("The game starts as soon as the new code is built");
+    }
     workspace.played_level = level;
     let scene = workspace.scene_to_play();
+    // Without the keys that were chosen in the last game.
+    workspace.use_first_keys();
     workspace.run.play(lindworm_player::new_seed(), scene);
     if workspace.screen == Screen::Scene {
         workspace.screen = Screen::Play;

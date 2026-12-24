@@ -43,4 +43,4 @@ object 00000005 Hint
     color 8a93ad
     order 21
     size 0.6
-    text Press R to play again
+    text Press {start} to play again

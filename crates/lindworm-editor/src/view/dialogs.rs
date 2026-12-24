@@ -3,6 +3,7 @@ use std::mem::discriminant;
 use lindworm_draw::Color;
 use lindworm_ui::{Button, Icon, Id, Key, Rect, Style, Ui};
 
+use super::input::{self, NewKey};
 use super::search::{self, Search};
 use super::{export, files, shortcuts};
 use crate::actions::{Action, Request, keys};
@@ -51,6 +52,8 @@ pub enum Dialog {
     Search(Search),
     NewFile(NewFile),
     Deleting(Deletion),
+    /// Waits for a key for an action.
+    NewKey(NewKey),
     /// A file with unsaved changes that the user wants to close.
     Closing(String),
     Conflict(Conflict),
@@ -191,6 +194,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
         }
         Dialog::NewFile(new) => ask_for_name(workspace, ui, new),
         Dialog::Deleting(deletion) => ask_about_deleting(workspace, ui, deletion),
+        Dialog::NewKey(new) => input::ask_for_key(workspace, ui, new).map(Dialog::NewKey),
         Dialog::Closing(file) => ask_about_closing(workspace, ui, file),
         Dialog::Conflict(conflict) => ask_about_conflict(workspace, ui, conflict),
         Dialog::Leaving(wanted) => match ask_about_unsaved(workspace, ui) {

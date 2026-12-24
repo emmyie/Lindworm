@@ -7,6 +7,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `scenes/*.scene` | The scenes, one in each file. `main.scene` is the one that every game starts with. |
 | `pictures/` | PNG files for [sprites](objects.md#sprite). They become part of exported games. |
 | `animations/` | How each picture is cut into frames, and the names of its animations. The editor writes these files, one for each picture that needs it. |
+| `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |
 | `src/main.rs` | The list of all components and systems |
 | `src/*.rs` | Your code |
 | `Cargo.toml` | The name of the game, and the libraries it uses |
@@ -69,6 +70,22 @@ object 9b1e0c44 Way out
 - Below that are the components, with the values that differ from their defaults.
 
 Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes a scene file while the editor has it open, the editor shows that at once, and **Undo** takes it back. If you have unsaved changes, it asks which version to keep when you save.
+
+## input.actions
+
+```
+lindworm-actions 1
+
+direction move
+  W A S D
+  LeftStick
+
+button jump
+  Space
+  PadA
+```
+
+`button` and `direction` start an action. Below it is one line for each key. A direction has a stick, or four keys for up, left, down and right. Keys have the names of their places on a US keyboard, and the names of everything on a controller start with `Pad`.
 
 ## Cargo.toml
 

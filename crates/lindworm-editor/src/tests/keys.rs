@@ -1,0 +1,128 @@
+//! Actions of the player in a real game, whose names and keys change while it runs.
+
+use lindworm_world::{Action as KeyAction, ActionKind, Actions, Binding, Key};
+
+use super::*;
+use crate::runs::Runs;
+
+const RULE: &str = r#"use lindworm::prelude::*;
+
+use crate::World;
+
+pub fn update(world: &mut World) {
+    if world.keys.pressed("swap") {
+        world.keys.ask_for_key("go");
+    }
+    let step = if world.keys.held("go") { fx!(0.1) } else { Fx::ZERO };
+    for (_, place) in world.place.iter_mut() {
+        place.position.x += step;
+    }
+}
+"#;
+const KEYS: &str = "lindworm-actions 1\n\nbutton go\n  Space\n\nbutton swap\n  K\n";
+const SCENE: &str =
+    "lindworm-scene 1\n\nobject 00000001 Hint\n  place\n  text\n    text Press {go}\n";
+
+fn walking() -> Bench {
+    let root = env::temp_dir().join(format!("lindworm-editor-keys-{}", process::id()));
+    let folder = Folder::create(&root, "Keys").unwrap();
+    fs::write(folder.code_path("walk.rs"), RULE).unwrap();
+    let main = fs::read_to_string(folder.code_path("main.rs")).unwrap();
+    let main = main.replace("lindworm::physics,", "lindworm::physics,\n        walk::update,");
+    fs::write(folder.code_path("main.rs"), format!("{main}\nmod walk;\n")).unwrap();
+    fs::write(root.join("input.actions"), KEYS).unwrap();
+    fs::write(root.join("scenes/main.scene"), SCENE).unwrap();
+    let workspace = Workspace::open(folder.root()).unwrap();
+    let mut bench = Bench { workspace, ui: Ui::new(Theme::default()), input: 0 };
+    bench.wait_for("the build", |workspace| workspace.run.is_ready());
+    bench
+}
+
+/// The action at this place of the list is held.
+fn doing(place: u32) -> u128 {
+    Pad::default().with_actions([place].into_iter(), [[0; 2]; 2]).to_bits()
+}
+
+fn shown_text(workspace: &Workspace) -> String {
+    let mut scenery = workspace.run.scenery().expect("a run");
+    workspace.keys.fill_in(&mut scenery);
+    match &scenery.items[0].look {
+        DrawnLook::Text(text) => text.clone(),
+        _ => panic!("it is a text"),
+    }
+}
+
+#[test]
+fn actions_can_be_renamed_and_moved_while_a_game_runs() {
+    let mut bench = walking();
+    bench.input = doing(0);
+    bench.perform(Action::PlayOrStop);
+    bench.wait_for("half a second", |workspace| workspace.run.ticks().1 >= 30);
+    assert_eq!(shown_text(&bench.workspace), "Press Space");
+
+    // The program with the new name is not there yet, and the game goes on with the
+    // old one.
+    bench.workspace.rename_action("go", "walk").unwrap();
+    let code = bench.workspace.folder.read("src/walk.rs").unwrap();
+    assert!(code.contains("held(\"walk\")") && code.contains("ask_for_key(\"walk\")"));
+    bench.wait_for("the new program", |workspace| {
+        assert_eq!(workspace.run.phase(), Phase::Running);
+        !workspace.builder.is_behind() && workspace.run.is_settled()
+    });
+    let tick = bench.workspace.run.ticks().1;
+    bench.wait_for("some more ticks", |workspace| workspace.run.ticks().1 > tick + 10);
+    assert_eq!(shown_text(&bench.workspace), "Press Space");
+
+    // The rules ask for another key.
+    bench.input = doing(1);
+    bench.wait_for("the question", |workspace| shown_text(workspace) == "Press ?");
+    bench.input = 0;
+    bench.perform(Action::FreezeOrPlayOn);
+    bench.wait_for("the last tick", |workspace| workspace.run.is_settled());
+    let place = bench.position();
+    let ticks = bench.workspace.run.ticks().1;
+    bench.perform(Action::PlayOrStop);
+    bench.wait_for("the saved run", |workspace| !workspace.runs.is_empty());
+
+    // A run still knows what was held after the list changed.
+    let jump = KeyAction {
+        name: "jump".to_owned(),
+        kind: ActionKind::Button,
+        bindings: vec![Binding::Key(Key::J)],
+    };
+    let mut actions = Actions(vec![jump]);
+    actions.0.extend(bench.workspace.actions().0.clone());
+    fs::write(bench.workspace.folder.root().join("input.actions"), actions.write()).unwrap();
+    bench.wait_for("the other list", |workspace| workspace.actions().0.len() == 3);
+    let name = bench.workspace.runs[0].listed.name.clone();
+    assert_eq!(Runs::of(&bench.workspace.folder).load(&name).unwrap().ticks(), ticks);
+    bench.workspace.open_run(&name);
+    bench.wait_for("its end", |workspace| {
+        workspace.run.is_settled() && workspace.run.ticks().1 == ticks
+    });
+    bench.workspace.run.show(ticks);
+    bench.wait_for("its last tick", |workspace| workspace.run.ticks().0 == ticks);
+    assert!((bench.position() - place).abs() < 0.001, "{} is not {place}", bench.position());
+
+    // An AI plays with the same names.
+    let home = Home { folder: bench.workspace.folder.root().to_owned(), recent: Vec::new };
+    let ask = |tool: &str, arguments: Value| mcp::call(tool, &arguments, &home).expect(tool);
+    let played = json!({ "inputs": [{ "ticks": 10, "held": ["walk"] }] });
+    ask("play", played).unwrap();
+    let shown = ask("look", json!({ "objects": ["Hint"] })).unwrap();
+    assert!(shown.contains("position: 1.0"), "ten steps to the right: {shown}");
+    let unknown = ask("play", json!({ "inputs": [{ "ticks": 1, "held": ["go"] }] })).unwrap_err();
+    assert!(unknown.contains("`go`") && unknown.contains("jump, walk, swap"), "{unknown}");
+    let keys = json!({ "changes": [
+        { "op": "action", "action": "walk", "keys": ["D", "PadA"] },
+        { "op": "action", "action": "aim", "kind": "direction", "keys": ["RightStick"] },
+        { "op": "remove_action", "action": "jump" },
+    ] });
+    ask("edit_scene", keys).unwrap();
+    let written = fs::read_to_string(bench.workspace.folder.root().join("input.actions")).unwrap();
+    let expected = "lindworm-actions 1\n\nbutton walk\n  D\n  PadA\n\nbutton swap\n  K\n\n\
+                    direction aim\n  RightStick\n";
+    assert_eq!(written, expected);
+    assert!(ask("project", json!({})).unwrap().contains("walk (button): D, PadA"));
+    bench.close();
+}

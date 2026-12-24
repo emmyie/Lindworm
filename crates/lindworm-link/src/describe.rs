@@ -1,6 +1,6 @@
-use lindworm_world::{Angle, Field, Fx, Kind, Look, Picture, Project, Scene, Vec2};
+use lindworm_world::{Angle, Field, Fx, Kind, Look, Picture, Project, Scene, Vec2, Wish};
 
-use crate::{ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Scenery};
+use crate::{ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Scenery, WishInfo};
 
 /// The components of a game, with the default value of every field.
 pub fn describe<W: Project>() -> Vec<ComponentInfo> {
@@ -41,6 +41,13 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),
         Kind::Hidden => FieldKind::Hidden,
+    }
+}
+
+pub fn wish(wish: &Wish) -> WishInfo {
+    match wish {
+        Wish::NewKey(action) => WishInfo::NewKey(action.clone()),
+        Wish::FirstKeys => WishInfo::FirstKeys,
     }
 }
 

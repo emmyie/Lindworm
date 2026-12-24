@@ -51,6 +51,12 @@ pub fn animations(_: TokenStream) -> TokenStream {
     files::animations().unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
+/// The file `input.actions` of the package that uses this, as `Option<&str>`.
+#[proc_macro]
+pub fn actions(_: TokenStream) -> TokenStream {
+    files::actions().unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
 /// The documentation comments, joined to one text.
 fn doc(attributes: &[Attribute]) -> String {
     let mut text = String::new();

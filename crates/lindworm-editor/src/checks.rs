@@ -1,4 +1,4 @@
-//! Finds pictures, animations and scenes that a scene or the code names, but that do
+//! Finds pictures, animations, scenes and actions that a scene or the code names, but that do
 //! not exist, and the other way round.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use crate::code::mentions::{CodeMentions, Named};
 use crate::findings::{Finding, Goal, Repair, in_scene, names_of, warning};
 use crate::names::title;
 use crate::pictures::{PictureFiles, is_picture as is_picture_file};
-use crate::project::{ANIMATIONS, SCENES};
+use crate::project::{ACTIONS, ANIMATIONS, SCENES};
 
 /// Everything that knows something about what has a name.
 pub struct Checked<'a> {
@@ -172,6 +172,7 @@ impl Checked<'_> {
     pub fn findings(&self) -> Vec<Finding> {
         let mut findings = self.damaged_scenes();
         findings.extend(self.damaged_sheets());
+        findings.extend(self.damaged_actions());
         findings.extend(self.broken_pictures());
         findings.extend(self.broken_copies());
         findings.extend(self.wrong_parents());
@@ -190,6 +191,12 @@ impl Checked<'_> {
             Finding { is_error: true, ..warning(text, details) }
         });
         damaged.collect()
+    }
+
+    fn damaged_actions(&self) -> Option<Finding> {
+        let problem = self.damaged.actions.as_ref()?;
+        let details = format!("In {problem}. Until it is repaired, the game has no actions.");
+        Some(Finding { is_error: true, ..warning(format!("{ACTIONS} is damaged"), details) })
     }
 
     /// Whether there is a scene that can be added or opened under this name. A
@@ -436,6 +443,18 @@ impl Checked<'_> {
                     "The code cannot add or open the main scene".to_owned(),
                     "Every game starts with it, and it stays for the whole game.".to_owned(),
                 ),
+                Named::Action if self.scene.actions.get(name).is_some() => continue,
+                // The damaged file may have it.
+                Named::Action if self.damaged.actions.is_some() => continue,
+                Named::Action => {
+                    let actions = self.scene.actions.0.iter();
+                    let known: Vec<&str> = actions.map(|action| action.name.as_str()).collect();
+                    let details = match known.as_slice() {
+                        [] => "Add it on the page Input.".to_owned(),
+                        known => what_there_is(name, known),
+                    };
+                    (format!("There is no action called {name}"), details)
+                }
                 Named::Scene => (
                     format!("There is no scene called {name}"),
                     format!("The code names it.{}", self.other_scene(name)),
@@ -568,6 +587,30 @@ mod tests {
         let found: Vec<_> = uses.iter().map(|found| (found.field, found.name)).collect();
         assert_eq!(found, [("calm", "sit"), ("odd", "3")]);
         assert!(uses.iter().all(|found| found.picture == "moth.png"));
+    }
+
+    #[test]
+    fn code_that_asks_for_an_unknown_action_is_found() {
+        let text = "lindworm-actions 1\nbutton jump\n  Space\n";
+        let actions = lindworm_world::Actions::parse(text).unwrap();
+        let scene = Scene { actions, ..Scene::default() };
+        let mut code = CodeMentions::default();
+        let rule = "world.keys.pressed(\"jump\"); world.keys.held(\"jmup\");";
+        code.refresh([("hop.rs".to_owned(), rule.to_owned())].into_iter());
+        let pictures = PictureFiles::default();
+        let find = |damaged: &Damaged| {
+            let (sheets, components) = (&scene.sheets, &[][..]);
+            let (pictures, scene, code) = (&pictures, &scene, &code);
+            let checked = Checked { pictures, scene, sheets, components, code, damaged };
+            let found = checked.findings().into_iter();
+            found.map(|found| (found.text, found.details.join(" "))).collect::<Vec<_>>()
+        };
+        let expected = ("There is no action called jmup", "Do you mean jump?");
+        assert_eq!(find(&Damaged::default()), [(expected.0.to_owned(), expected.1.to_owned())]);
+        // A damaged file could have it.
+        let damaged = Damaged { actions: Some("line 3".to_owned()), ..Damaged::default() };
+        let found = find(&damaged);
+        assert!(found.len() == 1 && found[0].0 == "input.actions is damaged", "{found:?}");
     }
 
     #[test]

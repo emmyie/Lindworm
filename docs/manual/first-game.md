@@ -55,7 +55,7 @@ pub fn update(world: &mut World) {
 }
 ```
 
-Press **Ctrl S** to save and build, then **F5** to play. The arrow keys move the basket.
+Press **Ctrl S** to save and build, then **F5** to play. The arrow keys move the basket. This is the shortest way to read them. [Keys and controllers](input.md) shows how to choose other keys and use a controller.
 
 What the code says:
 

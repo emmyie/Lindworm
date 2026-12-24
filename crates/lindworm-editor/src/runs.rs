@@ -6,6 +6,7 @@ use std::time::SystemTime;
 use std::{fs, io};
 
 use lindworm_link::CrashInfo;
+use lindworm_world::{Actions, Pad, Scene};
 use serde::{Deserialize, Serialize};
 
 use crate::project::Folder;
@@ -57,7 +58,7 @@ pub struct SavedRun {
     pub seed: u64,
     pub scene: String,
     /// Equal inputs in a row, each with the number of ticks.
-    inputs: Vec<(u32, u64)>,
+    inputs: Vec<(u32, u128)>,
     pub log: Vec<(u32, String)>,
     pub crash: Option<CrashInfo>,
     /// Tells whether the code is still the same. See [`code_stamp`].
@@ -65,8 +66,8 @@ pub struct SavedRun {
 }
 
 impl SavedRun {
-    pub fn new(player: Player, seed: u64, scene: &str, inputs: &[u64]) -> SavedRun {
-        let mut rows: Vec<(u32, u64)> = Vec::new();
+    pub fn new(player: Player, seed: u64, scene: &str, inputs: &[u128]) -> SavedRun {
+        let mut rows: Vec<(u32, u128)> = Vec::new();
         for input in inputs {
             match rows.last_mut() {
                 Some((count, last)) if last == input => *count += 1,
@@ -85,8 +86,23 @@ impl SavedRun {
         }
     }
 
+    /// The same run for a game with these actions. The code asks for the actions that
+    /// there are now, and not for those of the time when it was played.
+    pub fn with_actions(mut self, actions: &Actions) -> SavedRun {
+        let Ok(scene) = Scene::parse(&self.scene) else { return self };
+        if scene.actions == *actions {
+            return self;
+        }
+        let translation = actions.since(&scene.actions);
+        for (_, input) in &mut self.inputs {
+            *input = Pad::from_bits(*input).translated(&translation).to_bits();
+        }
+        self.scene = Scene { actions: actions.clone(), ..scene }.write();
+        self
+    }
+
     /// One input for each tick.
-    pub fn inputs(&self) -> Vec<u64> {
+    pub fn inputs(&self) -> Vec<u128> {
         let rows = self.inputs.iter();
         rows.flat_map(|(count, input)| std::iter::repeat_n(*input, *count as usize)).collect()
     }
@@ -102,7 +118,7 @@ impl SavedRun {
 
     /// The inputs to show the run with. The one that lost the game is left out,
     /// because it would do so again.
-    pub fn inputs_to_show(&self) -> Vec<u64> {
+    pub fn inputs_to_show(&self) -> Vec<u128> {
         let mut inputs = self.inputs();
         if let Some(crash) = self.lost() {
             inputs.truncate(crash.tick.saturating_sub(1) as usize);

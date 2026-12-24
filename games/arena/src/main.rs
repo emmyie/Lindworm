@@ -46,6 +46,7 @@ lindworm::project! {
         game::open_first_level,
         title::update,
         player::walk,
+        player::aim,
         player::shoot,
         waves::update,
         chaser::update,

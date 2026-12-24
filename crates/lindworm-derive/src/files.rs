@@ -32,20 +32,39 @@ pub fn scenes() -> Result<TokenStream> {
     Ok(list(files))
 }
 
+pub fn actions() -> Result<TokenStream> {
+    let path = project()?.join("input.actions");
+    let path = path.is_file().then(|| path.to_string_lossy().into_owned());
+    let file = match path {
+        Some(path) => quote!(::core::option::Option::Some(::core::include_str!(#path))),
+        None => quote!(::core::option::Option::None),
+    };
+    Ok(noticed(file))
+}
+
+fn list(files: impl Iterator<Item = TokenStream>) -> TokenStream {
+    noticed(quote!(&[#( #files ),*]))
+}
+
 /// Rust only notices when one of these files changes. The editor lists them in a
 /// variable, so that it also notices a new one.
-fn list(files: impl Iterator<Item = TokenStream>) -> TokenStream {
+fn noticed(files: TokenStream) -> TokenStream {
     quote!({
         const _: ::core::option::Option<&str> = ::core::option_env!("LINDWORM_FILES");
-        &[#( #files ),*]
+        #files
     })
+}
+
+fn project() -> Result<PathBuf> {
+    let folder = env::var("CARGO_MANIFEST_DIR");
+    let folder = folder.map_err(|error| Error::new(Span::call_site(), error.to_string()))?;
+    Ok(PathBuf::from(folder))
 }
 
 /// The files in a folder of the project, with their names relative to it.
 fn files(folder: &str, is_wanted: fn(&str) -> bool) -> Result<Vec<(String, String)>> {
     let problem = |text: String| Error::new(Span::call_site(), text);
-    let project = env::var("CARGO_MANIFEST_DIR").map_err(|error| problem(error.to_string()))?;
-    let folder = Path::new(&project).join(folder);
+    let folder = project()?.join(folder);
     let mut found = Vec::new();
     if folder.is_dir() {
         find(&folder, "", is_wanted, &mut found)

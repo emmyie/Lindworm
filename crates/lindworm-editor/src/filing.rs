@@ -16,7 +16,9 @@ use crate::code::uses;
 use crate::names::{self, ComponentNames};
 use crate::pictures::{self, is_picture};
 use crate::project::files::{self, Kept};
-use crate::project::{ANIMATIONS, FileChange, Listing, MAIN_FILE, OwnCode, SCENE_FILE, SCENES};
+use crate::project::{
+    ACTIONS, ANIMATIONS, FileChange, Listing, MAIN_FILE, OwnCode, SCENE_FILE, SCENES,
+};
 use crate::scenes::{scene_name, scene_path};
 use crate::stage;
 use crate::workspace::Workspace;
@@ -66,7 +68,7 @@ pub fn is_needed(path: &str) -> bool {
 
 /// Whether the editor writes this file or folder together with the scene.
 pub fn is_of_editor(path: &str) -> bool {
-    files::is_within(path, ANIMATIONS)
+    files::is_within(path, ANIMATIONS) || path == ACTIONS
 }
 
 /// Whether a file or folder is only found under its name.
@@ -82,6 +84,7 @@ pub fn keep_as_it_is(path: &str) -> String {
             let picture = sheet.trim_end_matches(".frames");
             format!("{name} belongs to {picture}. Change or rename that picture instead.")
         }
+        None if path == ACTIONS => format!("{name} is what you make on the page Input."),
         None => format!("The game needs {name} to be as it is."),
     }
 }
@@ -133,6 +136,7 @@ impl Workspace {
         let way = if forward { files::make } else { files::take_back };
         way(&self.folder, &step.changes)?;
         step.is_made = forward;
+        self.builder.code_changed_with_scenes();
         for change in &step.changes {
             if let FileChange::Move { from, to } = change
                 && let (Some(from), Some(to)) = (in_source(from), in_source(to))

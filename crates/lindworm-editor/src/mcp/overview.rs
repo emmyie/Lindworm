@@ -1,8 +1,8 @@
 use std::fmt::Write;
 
-use lindworm_document::{Damaged, Files, sheet_file};
+use lindworm_document::{Damaged, sheet_file};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo, number};
-use lindworm_world::{Clip, MAIN, Scene, SceneObject};
+use lindworm_world::{Action, ActionKind, Actions, Clip, MAIN, Scene, SceneObject};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -14,7 +14,7 @@ use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
 use crate::names::time_since;
 use crate::pictures::PictureFiles;
-use crate::project::Folder;
+use crate::project::{ACTIONS, Folder};
 use crate::runs::Runs;
 use crate::stage::decimal;
 use crate::upgrade;
@@ -33,7 +33,7 @@ struct Arguments {
 
 pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
     let Arguments { components, objects } = read(arguments)?;
-    let (file, document) = Files::open(&folder.scenes(), &folder.animations())?;
+    let (file, document) = folder.open_files()?;
     let scene = document.all().clone();
     let mut game = Game::build(folder);
     if components.is_empty() && objects.is_empty() {
@@ -69,7 +69,7 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
 /// The scene together with the frames and animations of all pictures, and a warning
 /// for each picture whose file of those is damaged.
 pub fn read_scene(folder: &Folder) -> Result<(Scene, String), String> {
-    let (file, document) = Files::open(&folder.scenes(), &folder.animations())?;
+    let (file, document) = folder.open_files()?;
     let mut warnings = String::new();
     for (picture, problem) in &file.damaged().sheets {
         let _ = writeln!(
@@ -77,6 +77,12 @@ pub fn read_scene(folder: &Folder) -> Result<(Scene, String), String> {
             "Warning: {picture} counts as a single frame, because animations/{} is damaged \
 ({problem}).",
             sheet_file(picture)
+        );
+    }
+    if let Some(problem) = &file.damaged().actions {
+        let _ = writeln!(
+            warnings,
+            "Warning: the game has no actions, because {ACTIONS} is damaged ({problem})."
         );
     }
     Ok((document.all().clone(), warnings))
@@ -169,6 +175,7 @@ fn overview(
         Err(problem) => line(&mut text, 0, problem),
     }
     list_scenes(&mut text, scene);
+    list_actions(&mut text, &scene.actions);
     let _ = writeln!(text, "\nCode in src: {}", folder.code_files().join(", "));
     text.push('\n');
     let components = game.as_ref().map(|game| game.components.clone()).unwrap_or_default();
@@ -178,6 +185,20 @@ fn overview(
     list_problems(&mut text, folder, &pictures, scene, damaged, &components, issues);
     list_runs(&mut text, &Runs::of(folder));
     text.trim_end().to_owned()
+}
+
+/// Such as `move (direction): W A S D, Left stick`.
+fn list_actions(text: &mut String, actions: &Actions) {
+    if actions.0.is_empty() {
+        return;
+    }
+    text.push_str("\nActions of the player, which rules ask world.keys for:\n");
+    for Action { name, kind, bindings } in &actions.0 {
+        let kind = if *kind == ActionKind::Button { "button" } else { "direction" };
+        let keys: Vec<String> = bindings.iter().map(|binding| binding.write()).collect();
+        let keys = if keys.is_empty() { "no keys".to_owned() } else { keys.join(", ") };
+        line(text, 1, &format!("{name} ({kind}): {keys}"));
+    }
 }
 
 /// The objects of all scenes, as far as they fit.

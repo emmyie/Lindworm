@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 use lindworm_link::{
     ComponentInfo, CrashInfo, FieldKind, FromGame, GameProcess, IssueInfo, Moment, Received,
-    Scenery, ToGame, Traces,
+    Scenery, ToGame, Traces, WishInfo,
 };
 use lindworm_player::{LONGEST_CATCH_UP, between};
-use lindworm_world::TICKS_PER_SECOND;
+use lindworm_world::{Actions, Pad, Scene, TICKS_PER_SECOND};
 
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, Player, SavedRun, lost_message};
 
@@ -69,7 +69,12 @@ pub struct Run {
     // Enough to repeat the run.
     seed: u64,
     scene: String,
-    inputs: Vec<u64>,
+    inputs: Vec<u128>,
+    /// What the inputs mean, as the scene says it.
+    actions: Actions,
+    /// What the rules want to happen to the keys. Only a game that is played gets
+    /// that, and not one that is repeated or looked at.
+    wish: Option<WishInfo>,
 
     /// The tick to look at, which the game may not have reached with new code.
     tick: u32,
@@ -121,6 +126,8 @@ impl Run {
             seed: 0,
             scene: String::new(),
             inputs: Vec::new(),
+            actions: Actions::default(),
+            wish: None,
             tick: 0,
             moment: None,
             previous: None,
@@ -251,13 +258,15 @@ impl Run {
         self.is_watching = true;
     }
 
-    fn begin(&mut self, seed: u64, scene: String, inputs: Vec<u64>) {
+    fn begin(&mut self, seed: u64, scene: String, inputs: Vec<u128>) {
         self.keep(None);
         self.number += 1;
         self.name = None;
         self.seed = seed;
+        self.actions = Scene::parse(&scene).map(|scene| scene.actions).unwrap_or_default();
         self.scene = scene;
         self.inputs = inputs;
+        self.wish = None;
         self.log.clear();
         self.output.clear();
         self.is_after_loss = false;
@@ -341,7 +350,7 @@ impl Run {
     }
 
     /// Goes one tick further with these inputs, even at the end.
-    pub fn step(&mut self, input: u64) {
+    pub fn step(&mut self, input: u128) {
         let (tick, end) = self.ticks();
         if tick < end {
             self.show(tick + 1);
@@ -404,6 +413,11 @@ impl Run {
         }
     }
 
+    /// What the rules asked for since the last time.
+    pub fn take_wish(&mut self) -> Option<WishInfo> {
+        self.wish.take()
+    }
+
     /// The object whose values are shown.
     pub fn watch(&mut self, object: Option<u64>) {
         if self.watched != object {
@@ -414,10 +428,15 @@ impl Run {
         }
     }
 
-    /// Repeats the run with a changed scene.
-    pub fn change_scene(&mut self, scene: String) {
+    /// Repeats the run with a changed scene. `actions` are those that are in it.
+    pub fn change_scene(&mut self, scene: String, actions: &Actions) {
         if self.phase != Phase::Stopped && self.scene != scene {
             self.scene = scene;
+            let translation = actions.since(&self.actions);
+            for input in &mut self.inputs {
+                *input = Pad::from_bits(*input).translated(&translation).to_bits();
+            }
+            self.actions.clone_from(actions);
             self.is_after_loss = false;
             self.must_repeat = true;
         }
@@ -467,7 +486,7 @@ impl Run {
         self.send(ToGame::Watch { object: self.watched });
     }
 
-    fn push(&mut self, input: u64) {
+    fn push(&mut self, input: u128) {
         self.inputs.push(input);
         self.is_after_loss = false;
         self.must_keep = true;
@@ -475,7 +494,7 @@ impl Run {
     }
 
     /// Call it every frame. `input` is what the player does now.
-    pub fn update(&mut self, elapsed: Duration, input: u64) {
+    pub fn update(&mut self, elapsed: Duration, input: u128) {
         while let Some(received) = self.process.as_ref().and_then(GameProcess::receive) {
             self.receive(received);
         }
@@ -622,6 +641,9 @@ impl Run {
             self.previous = before.map(|before| before.scenery);
         }
         if self.phase == Phase::Running {
+            if !is_repetition && moment.wish.is_some() {
+                self.wish.clone_from(&moment.wish);
+            }
             self.tick = moment.tick;
             if moment.crash.is_some() {
                 self.freeze();

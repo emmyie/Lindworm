@@ -56,9 +56,29 @@ object 00000013 Start
     color e8ecf5
     order 21
     size 0.9
-    text Press Enter
+    text Press {start}
 
 object 00000014 Keys
+  in 00000010
+  place
+    position 0 -2.5
+  text
+    color 8a93ad
+    order 21
+    size 0.5
+    text Walk with {move}, shoot with {shoot}
+
+object 00000015 Other keys
+  in 00000010
+  place
+    position 0 -3.9
+  text
+    color 8a93ad
+    order 21
+    size 0.5
+    text {change_shoot} chooses another key to shoot
+
+object 00000016 Aim
   in 00000010
   place
     position 0 -3.2
@@ -66,4 +86,4 @@ object 00000014 Keys
     color 8a93ad
     order 21
     size 0.5
-    text Walk with W A S D, aim with the mouse, shoot with a click or Space
+    text Aim with the mouse or the right stick

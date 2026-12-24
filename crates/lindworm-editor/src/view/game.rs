@@ -1,6 +1,5 @@
-use lindworm_app::Controls;
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_player::{Fit, held_buttons};
+use lindworm_player::Fit;
 use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
 use lindworm_world::Pad;
 
@@ -15,11 +14,11 @@ pub fn has_controls(workspace: &Workspace, ui: &Ui) -> bool {
 }
 
 /// What the player holds down, for the next ticks.
-pub fn pad(workspace: &Workspace, ui: &Ui, controls: &Controls) -> u64 {
+pub fn pad(workspace: &Workspace, ui: &Ui) -> u128 {
     if !has_controls(workspace, ui) {
         return Pad::default().to_bits();
     }
-    Pad::new(held_buttons(controls), workspace.view.game_mouse).to_bits()
+    workspace.keys.pad(workspace.view.game_mouse).to_bits()
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
@@ -32,10 +31,11 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         workspace.view.paths = !is_on;
     }
 
-    let Some(scenery) = workspace.run.scenery() else {
+    let Some(mut scenery) = workspace.run.scenery() else {
         ui.fill(area, ui.theme.window);
         return show_not_running(workspace, ui, area);
     };
+    workspace.keys.fill_in(&mut scenery);
     let fit = Fit::new(&scenery, [area.width, area.height]);
     let point = fit.point;
     let mut canvas = fit.canvas(&scenery, &workspace.pictures.loaded);

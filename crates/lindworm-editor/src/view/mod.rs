@@ -8,6 +8,7 @@ mod export;
 mod files;
 mod find;
 mod game;
+mod input;
 mod inspector;
 mod paint;
 mod picker;
@@ -53,7 +54,7 @@ pub struct ViewState {
     right: f32,
     bottom: f32,
     files_height: f32,
-    /// The width of the view next to the code.
+    /// The width of the view next to the code or the input.
     beside_code: f32,
     pub grid: bool,
     pub colliders: bool,
@@ -174,8 +175,7 @@ pub fn rename_file(workspace: &mut Workspace, path: &str) {
 pub fn show_picture(workspace: &mut Workspace, picture: &str) {
     reveal(workspace, &project::files::join(pictures::FOLDER, picture));
     workspace.view.picture.open(picture, &workspace.selection);
-    // There is no inspector next to the code.
-    if workspace.screen == Screen::Code {
+    if !workspace.screen.has_inspector() {
         workspace.screen = Screen::Scene;
     }
 }
@@ -264,7 +264,7 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
     let border = window.cut_left(gap);
     ui.splitter(Id::new("left"), border, true, 1.0, &mut workspace.view.left, [150.0, half]);
 
-    if workspace.screen == Screen::Code {
+    if !workspace.screen.has_inspector() {
         let size = &mut workspace.view.beside_code;
         let right = window.cut_right(*size);
         let border = window.cut_right(gap);
@@ -296,6 +296,7 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
     match workspace.screen {
         Screen::Scene => scene::show(workspace, ui, window),
         Screen::Code => code::show(workspace, ui, window),
+        Screen::Input => input::show(workspace, ui, window),
         Screen::Play => game::show(workspace, ui, window),
     }
     bottom::show(workspace, ui, below);

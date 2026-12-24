@@ -129,6 +129,7 @@ impl<P: Program> App<P> {
         if let Some(drops) = &mut self.drops {
             self.controls.dropped_files.extend(drops.take());
         }
+        self.controls.begin_frame();
         let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed);
         renderer.window.set_cursor(self.controls.cursor);
         if self.controls.full_screen != self.is_full_screen {

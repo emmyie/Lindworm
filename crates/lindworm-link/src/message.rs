@@ -9,12 +9,12 @@ pub enum ToGame {
     Run {
         seed: u64,
         scene: String,
-        inputs: Vec<u64>,
+        inputs: Vec<u128>,
         show: u32,
     },
     /// Adds one tick at the end and shows it.
     Step {
-        input: u64,
+        input: u128,
     },
     /// Lets a bot go on from the end for at most this many ticks, and shows the
     /// new end.
@@ -83,7 +83,7 @@ pub enum FromGame {
     /// A bot chose this input for the next tick. If nothing follows, the rules
     /// hang in that tick.
     Pressed {
-        input: u64,
+        input: u128,
     },
     /// The rules did the tick of a bot, and wrote these lines. If nothing
     /// follows, the bot hangs.
@@ -119,8 +119,17 @@ pub struct Moment {
     pub watched: Option<Watched>,
     /// What the rules wrote during this tick.
     pub log: Vec<String>,
+    /// What the rules asked for during this tick.
+    pub wish: Option<WishInfo>,
     /// Set if the rules cannot go on after the last tick.
     pub crash: Option<CrashInfo>,
+}
+
+/// See [`lindworm_world::Wish`].
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum WishInfo {
+    NewKey(String),
+    FirstKeys,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

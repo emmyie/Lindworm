@@ -78,6 +78,12 @@ The main scene stays for the whole game, and a level is an object in it with eve
 
 How a picture is cut into frames, and what its animations are called, belongs to the picture and not to a scene. In a project, each picture has a file of its own for this. In memory it is a `Sheet` in the main `Scene`, because the rules need it: they choose the frames. The main scene also holds the others, so a running game and a saved run contain everything in one text.
 
+### Actions of the player
+
+`input.actions` lists what the player can do, and the keys for it. In memory it is a part of the main `Scene`, like the sheets, so every run contains the list that it was played with. The outside turns keys, mouse and controllers into actions, and an input only says which of them were done. A run therefore stays the same with other keys. If the list itself changed since a run, `Actions::since` says which action is which, and the inputs are translated before they are repeated.
+
+Rules can ask for a new key, but this only leaves the game as a `Wish`, like the lines of the log. The outside waits for the key, and puts its name into texts such as `Press {jump}`. The state of a game never has the key in it.
+
 ### Physics
 
 Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
@@ -85,14 +91,14 @@ Physics is a system like any other, and calculates with whole numbers too. In ea
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
-- **`Recording`** is a seed, all scenes and every input. An input is 64 bits: one for each key, and the place of the mouse.
+- **`Recording`** is a seed, all scenes and every input. An input is 128 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, and where the directions point.
 - **`History`** is a run that can be looked at on any tick. It stores a snapshot every 60 ticks, and repeats the inputs in between. If a rule panics, it keeps the last good state.
 - **`Crash`** says which system panicked in which tick.
 
 ## How a game is shown
 
 1. `lindworm-app` measures how much time has passed since the last frame.
-2. For each tick that is due, the player reads the keys and calls `step`.
+2. For each tick that is due, the player reads the keys and controllers, and calls `step`.
 3. The world is turned into a **`Scenery`**: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it.
 4. The picture blends the last two ticks, so motion looks smooth at any refresh rate.
 5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.

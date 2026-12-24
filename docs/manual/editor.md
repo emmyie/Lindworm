@@ -9,7 +9,7 @@ Only one editor at a time can have a project open, so that two never write over 
 ## The window
 
 - **Objects** on the left lists what is in the scene. **Files** below it holds the code.
-- The middle shows the **Scene**, your **Code**, or the running game under **Play**. Switch at the top, or with F1, F3 and F4.
+- The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, or the running game under **Play**. Switch at the top, or with F1, F3, F8 and F4.
 - The **Inspector** on the right shows what the selected object is made of.
 - The panel at the bottom has the **Problems**, the **Output** of the game, the **Timeline**, your last **Runs**, and what you **Find** in the code.
 - The line at the very bottom tells what the keys do where you are now.
@@ -102,7 +102,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-**Problems** lists what the compiler reports, and mistakes in all your scenes: components that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, animations and scenes are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 
@@ -192,6 +192,7 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 |---|---|---|
 | **Show scene** | F1 | |
 | **Show code** | F3 | |
+| **Show input** | F8 | What the player can do, and [the keys for it](input.md) |
 | **Show game** | F4 | |
 | **Search for anything** | Ctrl P | Every action, scene, object, component and file |
 | **Snap to grid** | N | |

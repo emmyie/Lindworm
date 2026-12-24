@@ -2,8 +2,7 @@ use lindworm::prelude::*;
 
 use crate::{World, bullet, ending, game, shake, spark};
 
-/// Walks with W, A, S and D, looks at the mouse, and shoots with the left mouse
-/// button or the space bar.
+/// Walks, aims with the mouse or a stick, and shoots.
 #[derive(Component)]
 pub struct Player {
     /// Units per second.
@@ -28,23 +27,41 @@ pub struct Player {
     /// Seconds until it can be hurt again.
     #[hidden]
     pub safe: Fx,
+    /// Whether it was aimed with a stick last, and not with the mouse.
+    #[hidden]
+    pub uses_stick: bool,
 }
 
 pub fn walk(world: &mut World) {
-    let direction = world.keys.direction();
-    let mouse = world.mouse();
+    let direction = world.keys.direction_of("move");
     for (id, player) in world.player.iter() {
         let velocity = &mut world.body[id].velocity;
         *velocity += (direction * player.speed - *velocity) * (player.grip * STEP);
         let is_walking = direction != Vec2::ZERO;
         world.animation[id].play(if is_walking { "walk" } else { "stand" });
-        let position = world.objects.place(&world.place, id).position;
-        world.place[id].angle = (mouse - position).angle();
+    }
+}
+
+pub fn aim(world: &mut World) {
+    let stick = world.keys.direction_of("aim");
+    let mouse = world.mouse();
+    let has_mouse_moved = world.keys.has_mouse_moved();
+    for (id, player) in world.player.iter_mut() {
+        if stick != Vec2::ZERO {
+            player.uses_stick = true;
+            world.place[id].angle = stick.angle();
+        } else if has_mouse_moved {
+            player.uses_stick = false;
+        }
+        if !player.uses_stick {
+            let position = world.objects.place(&world.place, id).position;
+            world.place[id].angle = (mouse - position).angle();
+        }
     }
 }
 
 pub fn shoot(world: &mut World) {
-    let is_shooting = world.keys.held(Button::MouseLeft) || world.keys.held(Button::Space);
+    let is_shooting = world.keys.held("shoot");
     for id in world.player.ids() {
         let player = &mut world.player[id];
         if player.loading > Fx::ZERO {

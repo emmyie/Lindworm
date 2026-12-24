@@ -35,7 +35,8 @@ These rules apply to the rules of every game, and to the crates they are built o
 ## Time and input
 
 - Every game runs at 60 ticks per second. Rules see only the tick number.
-- Each player gives one input per tick, made of integers and at most 64 bits long. The place of the mouse is rounded before it reaches `step`.
+- Each player gives one input per tick, made of integers and at most 128 bits long. The place of the mouse and of a stick is rounded before it reaches `step`.
+- An input says which actions the player does. Rules never see which key it was, not even after `ask_for_key`, because two players can have different ones.
 
 ## State hash
 

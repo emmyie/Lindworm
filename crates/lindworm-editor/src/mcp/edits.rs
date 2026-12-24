@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
-use lindworm_document::{Change, Damaged, Document, Files, sheet_file};
+use lindworm_document::{Change, Damaged, Document, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
-use lindworm_world::{Clip, Fx, MAIN, Part, Scene, SceneObject, Sheet, is_clip_name};
+use lindworm_world::{
+    Action, ActionKind, Actions, Binding, Clip, Fx, MAIN, Part, Scene, SceneObject, Sheet,
+    is_action_name, is_clip_name,
+};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -13,7 +16,7 @@ use super::overview::{
 use super::tools::read;
 use crate::filing::{checked_name, renaming_scenes};
 use crate::pictures::picture_name;
-use crate::project::Folder;
+use crate::project::{ACTIONS, Folder};
 
 type Values = BTreeMap<String, BTreeMap<String, Value>>;
 
@@ -52,11 +55,18 @@ enum Edit {
         components: Vec<String>,
     },
     #[serde(rename = "new_scene")]
-    NewScene { scene: String },
+    NewScene {
+        scene: String,
+    },
     #[serde(rename = "rename_scene")]
-    RenameScene { scene: String, name: String },
+    RenameScene {
+        scene: String,
+        name: String,
+    },
     #[serde(rename = "remove_scene")]
-    RemoveScene { scene: String },
+    RemoveScene {
+        scene: String,
+    },
     Picture {
         picture: String,
         columns: Option<i32>,
@@ -66,6 +76,22 @@ enum Edit {
         #[serde(default)]
         animations: BTreeMap<String, Option<ClipEdit>>,
     },
+    Action {
+        action: String,
+        kind: Option<KindName>,
+        keys: Vec<String>,
+    },
+    #[serde(rename = "remove_action")]
+    RemoveAction {
+        action: String,
+    },
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum KindName {
+    Button,
+    Direction,
 }
 
 /// What changes about an animation of a picture.
@@ -87,7 +113,7 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     let Arguments { scene, changes } = read(arguments)?;
     let target = scene.as_deref().unwrap_or(MAIN);
     let mut game = Game::build(folder)?;
-    let (mut file, mut document) = Files::open(&folder.scenes(), &folder.animations())?;
+    let (mut file, mut document) = folder.open_files()?;
     let mut known = issues(&mut game, document.all())?;
     let mut done = Vec::new();
     for (edit, number) in changes.into_iter().zip(1..) {
@@ -106,6 +132,12 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
                 Some(problem) => Err(format!(
                     "the file animations/{} is damaged ({problem}). Repair or delete it first",
                     sheet_file(picture)
+                )),
+                None => apply(folder, &mut document, &game.components, edit),
+            },
+            Edit::Action { .. } | Edit::RemoveAction { .. } => match &file.damaged().actions {
+                Some(problem) => Err(format!(
+                    "the file {ACTIONS} is damaged ({problem}). Repair or delete it first"
                 )),
                 None => apply(folder, &mut document, &game.components, edit),
             },
@@ -147,6 +179,53 @@ pub fn describe_issue(issue: &IssueInfo, all: &Scene) -> String {
     let place: Vec<&str> = place.into_iter().filter(|part| !part.is_empty()).collect();
     let text = format!("{}: {}", place.join("."), issue.problem);
     if issue.scene.is_empty() { text } else { format!("{}: {text}", issue.scene) }
+}
+
+fn set_action(
+    document: &mut Document,
+    name: String,
+    kind: Option<KindName>,
+    keys: &[String],
+) -> Result<String, String> {
+    if !is_action_name(&name) {
+        return Err(format!("`{name}` is no name for an action. Use letters, digits and _."));
+    }
+    let mut actions = document.all().actions.clone();
+    let old = actions.0.iter().position(|action| action.name == name);
+    let kind = match (kind, old) {
+        (Some(KindName::Button), _) => ActionKind::Button,
+        (Some(KindName::Direction), _) => ActionKind::Direction,
+        (None, Some(old)) => actions.0[old].kind,
+        (None, None) => ActionKind::Button,
+    };
+    let bindings = keys.iter().map(|text| {
+        let binding = Binding::parse(text).filter(|binding| binding.fits(kind));
+        binding.ok_or_else(|| format!("`{text}` does not fit {name}. See `keys` of this tool"))
+    });
+    let bindings = bindings.collect::<Result<Vec<_>, String>>()?;
+    let labels: Vec<String> = bindings.iter().map(|binding| binding.label()).collect();
+    let done = format!("{name} is on {}", labels.join(", "));
+    let action = Action { name, kind, bindings };
+    let is_new_kind = old.is_none_or(|old| actions.0[old].kind != kind);
+    if is_new_kind && !actions.has_space(kind) {
+        return Err(format!("there can be no more than {} of this kind", Actions::most(kind)));
+    }
+    match old {
+        Some(old) => actions.0[old] = action,
+        None => actions.0.push(action),
+    }
+    document.apply("Change action", [Change::SetActions(actions)]);
+    Ok(done)
+}
+
+fn remove_action(document: &mut Document, name: &str) -> Result<String, String> {
+    let mut actions = document.all().actions.clone();
+    if actions.get(name).is_none() {
+        return Err(format!("there is no action called {name}"));
+    }
+    actions.0.retain(|action| action.name != name);
+    document.apply("Remove action", [Change::SetActions(actions)]);
+    Ok(format!("Removed the action {name}"))
 }
 
 /// A name that no scene has yet, and that can be the name of a file.
@@ -236,6 +315,8 @@ fn apply(
             Ok(format!("Changed {}: {} frames, {has}", sheet.picture, sheet.count()))
         }
         // They are about whole scenes, and done before.
+        Edit::Action { action, kind, keys } => set_action(document, action, kind, &keys),
+        Edit::RemoveAction { action } => remove_action(document, &action),
         Edit::NewScene { .. } | Edit::RenameScene { .. } | Edit::RemoveScene { .. } => {
             unreachable!()
         }

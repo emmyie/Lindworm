@@ -61,6 +61,33 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     /// What a [`Bot`] presses: it holds these buttons down, and points the mouse
     /// to this place in the world.
     fn press(&self, held: &[Button], mouse: Vec2) -> Pad {
+        Pad::new(held.iter().copied(), self.in_view(mouse))
+    }
+
+    /// The same with [actions](crate::Actions): what is held, and where each
+    /// direction points.
+    ///
+    /// ```
+    /// # use lindworm_world::{Actions, Project, Scene, Vec2, vec2};
+    /// # extern crate lindworm_world as lindworm;
+    /// # lindworm::project! { components {} systems {} }
+    /// # let text = "lindworm-actions 1\nbutton shoot\ndirection move\n";
+    /// # let actions = Actions::parse(text).unwrap();
+    /// # let (world, _) = World::load(0, &Scene { actions, ..Scene::default() });
+    /// let pad = world.act(&["shoot"], &[("move", vec2!(1, 0))], Vec2::ZERO);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// If there is no such action.
+    #[track_caller]
+    fn act(&self, held: &[&str], ways: &[(&str, Vec2)], mouse: Vec2) -> Pad {
+        let pad = Pad::new(core::iter::empty(), self.in_view(mouse));
+        self.blocks().keys.act(pad, held, ways)
+    }
+
+    /// Where a place in the world is for the mouse of a [`Pad`].
+    fn in_view(&self, mouse: Vec2) -> [i16; 2] {
         let (center, camera) = view(&self.blocks());
         // A camera without any height must not stop the game.
         let half = (camera.height * Fx::ratio(1, 2)).max(Fx::ratio(1, 4));
@@ -68,8 +95,7 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         // As far as a pad can point.
         let most = half * Fx::ratio(799, 100);
         let way = mouse - center;
-        let mouse = [way.x, way.y].map(|part| (part.clamp(-most, most) * unit).floor() as i16);
-        Pad::new(held.iter().copied(), mouse)
+        [way.x, way.y].map(|part| (part.clamp(-most, most) * unit).floor() as i16)
     }
 
     fn picture(&self) -> Picture {
@@ -122,6 +148,10 @@ impl Beginning {
     pub fn take_next(&mut self) -> Option<Next> {
         self.next.take()
     }
+}
+
+pub fn know_actions(keys: &mut Keys, scenes: &Scene) {
+    keys.know(&scenes.actions);
 }
 
 pub fn begin_tick(keys: &mut Keys, log: &mut Log, tick: &Tick<Pad>) {
@@ -301,6 +331,7 @@ macro_rules! __world {
                 scenes: $crate::__private::Arc<$crate::Scene>,
             ) -> (World, $crate::__private::Vec<$crate::Issue>) {
                 let mut world = World::empty(seed);
+                $crate::__private::know_actions(&mut world.keys, &scenes);
                 let issues = $crate::__private::load(&mut world, &scenes);
                 world.__beginning = $crate::__private::Beginning::new(scenes);
                 (world, issues)

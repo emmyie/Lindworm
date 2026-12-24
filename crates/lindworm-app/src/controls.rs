@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use crate::gamepads::Gamepads;
+use crate::{Gamepad, PadButton};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::CursorIcon;
@@ -16,6 +18,11 @@ pub struct Controls {
     pressed: HashSet<KeyCode>,
     typed: HashSet<KeyCode>,
     clicked: HashSet<MouseButton>,
+    /// Every controller that is connected.
+    pub gamepads: Vec<Gamepad>,
+    readable: Gamepads,
+    /// Another window has the focus.
+    is_away: bool,
     /// The characters typed since the last frame.
     pub text: String,
     /// The keys typed since the last frame, by what is printed on them.
@@ -82,6 +89,20 @@ impl Controls {
         self.clicked.contains(&button)
     }
 
+    /// Whether the button is down on any controller.
+    pub fn pad_button(&self, button: PadButton) -> bool {
+        self.gamepads.iter().any(|gamepad| gamepad.holds(button))
+    }
+
+    /// Reads the controllers. Systems also tell about them while another window has
+    /// the focus, which is not meant for this one then.
+    pub(crate) fn begin_frame(&mut self) {
+        self.gamepads = self.readable.read();
+        if self.is_away {
+            self.gamepads.iter_mut().for_each(Gamepad::let_go);
+        }
+    }
+
     pub(crate) fn handle(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::KeyboardInput { event, .. } => {
@@ -119,9 +140,11 @@ impl Controls {
             WindowEvent::DroppedFile(path) => self.dropped_files.push(path.clone()),
             // A key that is let go while another window has the focus is not reported.
             WindowEvent::Focused(false) => {
+                self.is_away = true;
                 self.keys.clear();
                 self.buttons.clear();
             }
+            WindowEvent::Focused(true) => self.is_away = false,
             _ => {}
         }
     }

@@ -937,6 +937,7 @@ name = "lindworm-app"
 version = "0.1.4"
 dependencies = [
  "bytemuck",
+ "libc",
  "lindworm-draw",
  "wasm-bindgen",
  "wasm-bindgen-futures",

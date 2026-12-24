@@ -6,7 +6,9 @@ mod browser;
 mod controls;
 #[cfg(target_os = "linux")]
 mod drops;
+mod gamepads;
 mod renderer;
+pub mod storage;
 #[cfg(not(target_family = "wasm"))]
 mod waiting;
 mod window;
@@ -14,6 +16,7 @@ mod window;
 #[cfg(target_family = "wasm")]
 pub use browser::show_panics;
 pub use controls::Controls;
+pub use gamepads::{Gamepad, PadButton};
 pub use window::{Layer, Program, Screen, open_window};
 pub use winit::event::MouseButton;
 pub use winit::keyboard::KeyCode;

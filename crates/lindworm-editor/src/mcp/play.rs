@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use lindworm_link::{CrashInfo, Moment, ObjectInfo};
-use lindworm_world::{Button, Pad, Scene, TICKS_PER_SECOND};
+use lindworm_world::{ActionKind, Actions, Button, Pad, Scene, TICKS_PER_SECOND};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -38,6 +39,9 @@ struct Row {
     ticks: u32,
     #[serde(default)]
     held: Vec<String>,
+    /// Actions that are directions, with where they point.
+    #[serde(default)]
+    ways: BTreeMap<String, [f32; 2]>,
     mouse: Option<Mouse>,
     bot: Option<String>,
 }
@@ -51,19 +55,29 @@ enum Mouse {
 
 /// A [`Row`] that fits the game.
 enum Order<'a> {
-    Keys { ticks: u32, held: Vec<Button>, mouse: Option<&'a Mouse> },
-    Bot { ticks: u32, name: &'a str },
+    /// The pad has everything but the mouse.
+    Keys {
+        ticks: u32,
+        pad: Pad,
+        mouse: Option<&'a Mouse>,
+    },
+    Bot {
+        ticks: u32,
+        name: &'a str,
+    },
 }
 
 impl<'a> Order<'a> {
-    fn new(row: &'a Row, bots: &'a [String]) -> Result<Order<'a>, String> {
+    fn new(row: &'a Row, bots: &'a [String], actions: &Actions) -> Result<Order<'a>, String> {
         let ticks = row.ticks;
         let Some(wanted) = &row.bot else {
-            return Ok(Order::Keys { ticks, held: buttons(&row.held)?, mouse: row.mouse.as_ref() });
+            let pad = pad(&row.held, &row.ways, actions)?;
+            return Ok(Order::Keys { ticks, pad, mouse: row.mouse.as_ref() });
         };
-        if !row.held.is_empty() || row.mouse.is_some() {
+        if !row.held.is_empty() || !row.ways.is_empty() || row.mouse.is_some() {
             return Err(
-                "A bot chooses keys and mouse by itself. Leave out `held` and `mouse`, or `bot`."
+                "A bot chooses keys and mouse by itself. Leave out `held`, `ways` and `mouse`, \
+                 or `bot`."
                     .to_owned(),
             );
         }
@@ -102,8 +116,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         return Err(format!("`games` can be 1 to {MOST_GAMES}."));
     }
     let runs = Runs::of(folder);
+    let (scene, warnings) = read_scene(folder)?;
     let earlier = match run {
-        Some(name) => Some((runs.load(&name)?, name)),
+        Some(name) => Some((runs.load(&name)?.with_actions(&scene.actions), name)),
         None => None,
     };
     if let (Some((run, name)), Some(until)) = (&earlier, until)
@@ -125,11 +140,10 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
 
     let mut game = Game::build(folder)?;
     let bots = game.bots.clone();
-    let orders = rows.iter().map(|row| Order::new(row, &bots));
+    let orders = rows.iter().map(|row| Order::new(row, &bots, &scene.actions));
     let orders = orders.collect::<Result<Vec<_>, String>>()?;
     // A repeated run keeps its level.
     let level = level.or_else(|| Scene::parse(&earlier.as_ref()?.0.scene).ok()?.level);
-    let (scene, warnings) = read_scene(folder)?;
     let scene = with_level(scene, level)?;
     let seed = earlier.as_ref().map_or(seed.unwrap_or(1), |(run, _)| run.seed);
     if let Some(games) = games {
@@ -225,7 +239,7 @@ fn sum_up(played: &Played, scene: &Scene) -> String {
 #[derive(Default)]
 struct Played {
     /// Also the one of the tick that crashed.
-    inputs: Vec<u64>,
+    inputs: Vec<u128>,
     log: Vec<(u32, String)>,
     crash: Option<CrashInfo>,
     last: Option<Moment>,
@@ -239,7 +253,7 @@ struct Played {
 
 impl Played {
     /// Starts anew, repeats the inputs, and follows the orders.
-    fn new(game: &mut Game, seed: u64, scene: &str, inputs: Vec<u64>, orders: &[Order]) -> Played {
+    fn new(game: &mut Game, seed: u64, scene: &str, inputs: Vec<u128>, orders: &[Order]) -> Played {
         let mut played = Played { inputs, ..Played::default() };
         match game.run(seed, scene, played.inputs.clone()) {
             Ok(result) => {
@@ -253,7 +267,7 @@ impl Played {
                 break;
             }
             match order {
-                Order::Keys { ticks, held, mouse } => played.press(game, *ticks, held, *mouse),
+                Order::Keys { ticks, pad, mouse } => played.press(game, *ticks, *pad, *mouse),
                 Order::Bot { ticks, name } => played.follow(game, *ticks, name),
             }
         }
@@ -276,7 +290,7 @@ impl Played {
             Some(CrashInfo { tick: lost.tick, system, message: lost.problem, place: None });
     }
 
-    fn press(&mut self, game: &mut Game, ticks: u32, held: &[Button], mouse: Option<&Mouse>) {
+    fn press(&mut self, game: &mut Game, ticks: u32, pad: Pad, mouse: Option<&Mouse>) {
         let mut is_found = false;
         if let (Some(Mouse::Object(wanted)), Some(now)) = (mouse, &self.last)
             && let Some(problem) = several(&find(&now.objects, wanted), wanted, &now.objects)
@@ -288,7 +302,7 @@ impl Played {
             let target = mouse.and_then(|mouse| place_of(last, mouse));
             is_found |= target.is_some();
             let mouse = target.map_or_else(|| self.mouse(), |target| in_view(last, target));
-            let input = Pad::new(held.iter().copied(), mouse).to_bits();
+            let input = pad.with_mouse(mouse).to_bits();
             self.inputs.push(input);
             match game.step(input) {
                 Ok(moment) => {
@@ -367,17 +381,49 @@ fn in_view(now: &Moment, place: [f32; 2]) -> [i16; 2] {
     [part(0), part(1)]
 }
 
-fn buttons(names: &[String]) -> Result<Vec<Button>, String> {
-    let find = |name: &String| {
-        let known =
-            Button::ALL.iter().find(|button| format!("{button:?}").eq_ignore_ascii_case(name));
-        known.copied().ok_or_else(|| {
-            let names: Vec<String> =
-                Button::ALL.iter().map(|button| format!("{button:?}")).collect();
-            format!("There is no button called `{name}`. There are: {}.", names.join(", "))
-        })
-    };
-    names.iter().map(find).collect()
+/// Everything that is held down, by the names of actions, keys and mouse buttons.
+fn pad(
+    held: &[String],
+    ways: &BTreeMap<String, [f32; 2]>,
+    actions: &Actions,
+) -> Result<Pad, String> {
+    let (mut buttons, mut places) = (Vec::new(), Vec::new());
+    for name in held {
+        let is_it = |button: &&Button| format!("{button:?}").eq_ignore_ascii_case(name);
+        if let Some(place) = actions.place(name, ActionKind::Button) {
+            places.push(place);
+        } else if let Some(button) = Button::ALL.iter().find(is_it) {
+            buttons.push(*button);
+        } else {
+            return Err(no_such_button(name, actions));
+        }
+    }
+    let mut all = [[0; 2]; 2];
+    for (name, way) in ways {
+        let place = actions.place(name, ActionKind::Direction).ok_or_else(|| {
+            let known = names(actions, ActionKind::Direction).join(", ");
+            let known = if known.is_empty() { "none" } else { &known };
+            format!("There is no action called `{name}` that is a direction. There are: {known}.")
+        })?;
+        let unit = f32::from(Pad::WAY_UNIT);
+        all[place as usize] = way.map(|part| (part.clamp(-1.0, 1.0) * unit).round() as i8);
+    }
+    Ok(Pad::new(buttons.into_iter(), [0, 0]).with_actions(places.into_iter(), all))
+}
+
+fn names(actions: &Actions, kind: ActionKind) -> Vec<String> {
+    actions.of_kind(kind).map(|action| action.name.clone()).collect()
+}
+
+fn no_such_button(name: &str, actions: &Actions) -> String {
+    if actions.get(name).is_some() {
+        return format!(
+            "`{name}` is a direction. Give it in `ways`, as in {{\"{name}\": [1, 0]}}."
+        );
+    }
+    let mut known = names(actions, ActionKind::Button);
+    known.extend(Button::ALL.iter().map(|button| format!("{button:?}")));
+    format!("There is no action or button called `{name}`. There are: {}.", known.join(", "))
 }
 
 /// What was added and removed since the start.

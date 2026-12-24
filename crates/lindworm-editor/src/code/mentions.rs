@@ -1,4 +1,4 @@
-//! Finds where code names pictures, their animations and scenes.
+//! Finds where code names pictures, their animations, scenes and actions.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -12,6 +12,8 @@ pub enum Named {
     Picture,
     Animation,
     Scene,
+    /// Of the player, such as `jump`.
+    Action,
 }
 
 /// A name between quotation marks.
@@ -59,8 +61,15 @@ const STARTS: [&str; 2] = [".play(", "Animation::of("];
 /// What takes the name of a scene, up to that name.
 const SCENE_STARTS: [&str; 4] = ["add_scene(", "open_level(", "SceneFile::from(", "SceneFile("];
 
+/// What takes the name of an action, up to that name. Something else than the keys may
+/// have functions with these names.
+const ACTION_STARTS: [&str; 5] =
+    ["keys.held(", "keys.pressed(", "keys.released(", "keys.direction_of(", "keys.ask_for_key("];
+/// What a bot does. This takes lists of names.
+const ACT: [&str; 1] = ["world.act("];
+
 /// Every text that ends like a picture, and every one that is given to a function
-/// that takes a scene or starts an animation.
+/// that takes a scene or an action, or starts an animation.
 pub fn mentions(code: &str) -> Vec<Mention> {
     let Texts { found, code_only } = Texts::of(code);
     let calls_of = |starts: &[&str]| -> Vec<Range<usize>> {
@@ -68,6 +77,7 @@ pub fn mentions(code: &str) -> Vec<Mention> {
         starts.map(|(place, start)| inside(&code_only, place + start.len())).collect()
     };
     let scenes = calls_of(&SCENE_STARTS);
+    let (actions, acts) = (calls_of(&ACTION_STARTS), calls_of(&ACT));
     // Something else may have a function called `play` too.
     let has_animations = code_only.to_lowercase().contains("animation");
     let animations = if has_animations { calls_of(&STARTS) } else { Vec::new() };
@@ -77,12 +87,17 @@ pub fn mentions(code: &str) -> Vec<Mention> {
         let is_given = |call: &Range<usize>| {
             call.contains(&range.start) && is_value(&code_only[call.clone()], &range, call.start)
         };
+        let is_listed = |call: &Range<usize>| {
+            call.contains(&range.start) && is_in_list(&code_only[call.start..range.start])
+        };
         let what = if is_picture_name(name) {
             Named::Picture
         } else if scenes.iter().any(is_given) {
             Named::Scene
         } else if animations.iter().any(is_given) {
             Named::Animation
+        } else if actions.iter().any(is_given) || acts.iter().any(is_listed) {
+            Named::Action
         } else {
             continue;
         };
@@ -171,6 +186,14 @@ fn is_value(call: &str, range: &Range<usize>, start: usize) -> bool {
     is_alone && (after.is_empty() || after.starts_with(['}', ',', '.']))
 }
 
+/// Whether the next text is a part of a list, such as `["one", ("two", way)]`, and not
+/// given to another function.
+fn is_in_list(before: &str) -> bool {
+    let before = before.trim_end();
+    let is_call = |rest: &str| rest.ends_with(|last: char| last.is_alphanumeric() || last == '_');
+    before.ends_with(['[', ',']) || before.strip_suffix('(').is_some_and(|rest| !is_call(rest))
+}
+
 /// Such as `moth.png`, but not only `.png`, or a name with a part that is filled in.
 fn is_picture_name(name: &str) -> bool {
     let stem = name.to_lowercase().strip_suffix(".png").map(str::to_owned);
@@ -228,6 +251,19 @@ pub fn update(world: &mut World) {
             mentions(code).into_iter().map(|found| (found.what, found.name)).collect();
         let scenes = ["bullet", "levels/end", "levels/cave", "shop"];
         assert_eq!(found, scenes.map(|name| (Named::Scene, name.to_owned())));
+    }
+
+    #[test]
+    fn names_of_actions_are_found_where_they_are_asked_for() {
+        let code = r#"
+            if world.keys.pressed("jump") && door.pressed("bell") {}
+            let way = world.keys.direction_of("move");
+            world.act(&["shoot", "jump"], &[("move", place_of("gate"))], Vec2::ZERO)
+        "#;
+        let found: Vec<_> =
+            mentions(code).into_iter().map(|found| (found.what, found.name)).collect();
+        let actions = ["jump", "move", "shoot", "jump", "move"];
+        assert_eq!(found, actions.map(|name| (Named::Action, name.to_owned())));
     }
 
     #[test]

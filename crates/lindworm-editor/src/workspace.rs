@@ -8,9 +8,10 @@ use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo};
+use lindworm_player::KeyReader;
 use lindworm_world::{Part, Scene, SceneObject};
 
-use crate::actions::Request;
+use crate::actions::{self, Request};
 use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
 use crate::code::{OpenCode, find, line_and_column};
@@ -35,11 +36,20 @@ const SHORTEST_RUN: u32 = 30;
 /// In front of a copied component, which otherwise looks like a scene.
 const COPIED_COMPONENT: &str = "lindworm-component\n";
 
-/// The three ways to arrange the window.
+impl Screen {
+    /// Whether the inspector is on the right, and not the scene or the game.
+    pub fn has_inspector(self) -> bool {
+        matches!(self, Screen::Scene | Screen::Play)
+    }
+}
+
+/// The ways to arrange the window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Scene,
     Code,
+    /// The actions of the player, and the keys for them.
+    Input,
     Play,
 }
 
@@ -112,6 +122,8 @@ pub struct Workspace {
     pub open_scenes: Vec<String>,
     /// The scene that the last run started in, if it was a single one.
     pub played_level: Option<String>,
+    /// A game that starts as soon as its program is built, and the level of it.
+    pub waiting_game: Option<Option<String>>,
     /// The selected objects of the scene.
     pub selection: Vec<u32>,
     pub marks: Marks,
@@ -123,6 +135,8 @@ pub struct Workspace {
     built_code: u64,
     pub exporter: Exporter,
     pub run: Run,
+    /// What the player holds down, for the game and for the page of the actions.
+    pub keys: KeyReader,
     /// The saved runs, from the newest to the oldest.
     pub runs: Vec<Summary>,
     pub code: OpenCode,
@@ -175,17 +189,19 @@ impl Workspace {
         // Before anything is written, cleared or brought back.
         let lock = Lock::take(root)?;
         let folder = Folder::open(root)?;
-        let (file, document) = Files::open(&folder.scenes(), &folder.animations())?;
+        let (file, document) = folder.open_files()?;
         let marks = Marks::open(folder.working_folder().join("marks"));
         let mut workspace = Workspace {
             stage: Stage::new(document.all()),
             staged: (document.revision(), document.name().to_owned()),
             open_scenes: vec![document.name().to_owned()],
             played_level: None,
+            waiting_game: None,
             builder: builder(folder.clone()),
             built_code: code_stamp(&folder),
             exporter: Exporter::new(folder.clone()),
             run: Run::new(folder.root()),
+            keys: KeyReader::new(&document.all().actions),
             runs: Runs::of(&folder).summaries(&[]),
             // Filled right below, as after every change on the disk.
             files: Vec::new(),
@@ -315,12 +331,21 @@ impl Workspace {
     }
 
     /// Call it every frame. `input` is what the player does now.
-    pub fn update(&mut self, elapsed: Duration, input: u64) {
+    pub fn update(&mut self, elapsed: Duration, input: u128) {
         self.holds_complaint = false;
         self.update_stage();
+        let was_behind = self.builder.is_behind();
         if let Some(program) = self.builder.update() {
             self.built_code = code_stamp(&self.folder);
             self.run.change_program(program);
+        }
+        if was_behind && !self.builder.is_behind() {
+            self.show_changes_in_game();
+        }
+        if !self.builder.is_catching_up()
+            && let Some(level) = self.waiting_game.take()
+        {
+            actions::play(self, level);
         }
         if let Some((platform, result)) = self.exporter.update()
             && !self.view.dialogs.shows_export()
@@ -335,6 +360,9 @@ impl Workspace {
         }
         self.look_at_browse();
         self.run.update(elapsed, input);
+        if let Some(wish) = self.run.take_wish() {
+            self.keys.grant(&wish);
+        }
         self.keep_run();
         if self.focus == Focus::Game && self.run.phase() != Phase::Running {
             self.focus = Focus::Panels;
@@ -429,6 +457,8 @@ impl Workspace {
     pub fn open_run(&mut self, name: &str) {
         match Runs::of(&self.folder).load(name) {
             Ok(run) => {
+                self.waiting_game = None;
+                let run = run.with_actions(self.actions());
                 self.played_level = Scene::parse(&run.scene).ok().and_then(|scene| scene.level);
                 self.run.open(&run);
                 self.screen = Screen::Play;
@@ -463,8 +493,19 @@ impl Workspace {
         self.look_at_marks();
         let scene = self.document.scene();
         self.selection.retain(|id| scene.get(*id).is_some());
-        if has_changed && self.run.phase() != Phase::Stopped {
-            self.run.change_scene(self.scene_to_play());
+        if has_changed {
+            self.show_changes_in_game();
+        }
+    }
+
+    /// Gives the game the scenes and actions as they are now. It keeps the old ones
+    /// until there is a program that fits the new ones.
+    fn show_changes_in_game(&mut self) {
+        if self.run.phase() == Phase::Stopped {
+            self.know_actions();
+        } else if !self.builder.is_behind() {
+            self.know_actions();
+            self.run.change_scene(self.scene_to_play(), &self.document.all().actions);
         }
     }
 
@@ -545,6 +586,10 @@ impl Workspace {
 
     pub fn is_scene_saved(&self, name: &str) -> bool {
         self.file.is_scene_saved(&self.document, name)
+    }
+
+    pub fn are_actions_saved(&self) -> bool {
+        self.file.are_actions_saved(&self.document)
     }
 
     /// Returns whether everything is saved now.

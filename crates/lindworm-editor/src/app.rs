@@ -253,7 +253,8 @@ impl Program for Editor {
                 }
             }
             Place::Project(workspace) => {
-                workspace.update(elapsed, view::pad(workspace, &self.ui, controls));
+                workspace.keys.read(controls);
+                workspace.update(elapsed, view::pad(workspace, &self.ui));
                 let around = Around {
                     themes: &self.themes,
                     theme: &self.settings.theme,

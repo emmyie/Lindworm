@@ -1,6 +1,7 @@
 //! The whole way from an empty project to a game that runs, and what the manual
 //! says about it.
 
+mod keys;
 mod lost;
 
 use std::time::{Duration, Instant};
@@ -28,6 +29,7 @@ const LONGEST_BUILD: Duration = Duration::from_secs(300);
 const FIRST_GAME: &str = include_str!("../../../docs/manual/first-game.md");
 const CODE: &str = include_str!("../../../docs/manual/code.md");
 const EDITOR: &str = include_str!("../../../docs/manual/editor.md");
+const INPUT: &str = include_str!("../../../docs/manual/input.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 /// A little more than a tick of the game.
 const ONE_TICK: Duration = Duration::from_millis(17);
@@ -35,7 +37,7 @@ const ONE_TICK: Duration = Duration::from_millis(17);
 struct Bench {
     workspace: Workspace,
     ui: Ui,
-    input: u64,
+    input: u128,
 }
 
 impl Bench {
@@ -96,7 +98,7 @@ impl Bench {
     fn steer_until(
         &mut self,
         what: &str,
-        keys: impl Fn(&Moment) -> u64,
+        keys: impl Fn(&Moment) -> u128,
         is_done: impl Fn(&Moment) -> bool,
     ) {
         let start = Instant::now();
@@ -365,7 +367,7 @@ fn points(moment: &Moment) -> i32 {
 }
 
 /// The keys that bring the basket under the lowest star.
-fn catch(moment: &Moment) -> u64 {
+fn catch(moment: &Moment) -> u128 {
     let places = |name: &'static str| {
         let named = moment.objects.iter().filter(move |object| object.name == name);
         named.filter_map(|object| {
@@ -382,7 +384,7 @@ fn catch(moment: &Moment) -> u64 {
     }
 }
 
-fn hold(button: Button) -> u64 {
+fn hold(button: Button) -> u128 {
     Pad::new([button].into_iter(), [0, 0]).to_bits()
 }
 
@@ -404,7 +406,7 @@ fn the_first_game_of_the_manual_works() {
         fs::write(bench.workspace.folder.code_path(file), code).unwrap();
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
-    fs::write(recipes, examples_in(CODE)).unwrap();
+    fs::write(recipes, examples_in(&format!("{CODE}\n{INPUT}"))).unwrap();
     // One of the examples has a component of its own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
     let main = main.replacen("components {", "components {\n        portal: recipes::Portal,", 1);

@@ -1,18 +1,20 @@
 use std::io;
 use std::time::Duration;
 
-use lindworm_app::{Controls, KeyCode, Layer, Program, Screen, open_window};
+use lindworm_app::{Controls, KeyCode, Layer, Program, Screen, open_window, storage};
 use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::Scenery;
 use lindworm_run::{Crash, step_or_crash};
-use lindworm_world::{Pad, Project, Scene, Sim, TICKS_PER_SECOND};
+use lindworm_world::{Actions, Pad, Project, Scene, Sim, TICKS_PER_SECOND};
 use web_time::SystemTime;
 
-use crate::{Fit, Pictures, TOO_MANY, between, held_buttons};
+use crate::{Fit, KeyReader, Pictures, TOO_MANY, between};
 
 /// After a pause longer than this, the game slows down instead of racing to
 /// catch up.
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
+/// What the keys that the player chose are saved as.
+const CHOSEN_KEYS: &str = "keys";
 
 /// Plays a game in a window of its own, or in the whole page of a browser.
 /// `name` is the name of its package. The pictures are PNG files with their names.
@@ -41,8 +43,18 @@ pub fn play<W: Project>(
     for (name, _) in files.iter().filter(|(name, _)| pictures.is_left_out(name)) {
         eprintln!("{name}: {TOO_MANY}");
     }
+    let mut keys = KeyReader::new(&scene.actions);
+    let chosen = storage::load(name, CHOSEN_KEYS).map(|text| Actions::parse(&text));
+    match chosen {
+        Some(Ok(chosen)) => keys.take_over(&chosen),
+        Some(Err(problem)) => eprintln!("The keys that were chosen cannot be read: {problem}"),
+        None => {}
+    }
     let player = Player {
+        package: name.to_owned(),
         title: title(name),
+        saved_keys: keys.chosen(),
+        keys,
         before: start.clone(),
         now: start,
         clock: Duration::ZERO,
@@ -67,7 +79,10 @@ fn title(name: &str) -> String {
 }
 
 struct Player<W: Project> {
+    package: String,
     title: String,
+    keys: KeyReader,
+    saved_keys: Actions,
     before: Sim<W>,
     now: Sim<W>,
     /// Time that has passed but was not played yet.
@@ -87,22 +102,28 @@ impl<W: Project> Program for Player<W> {
             controls.pressed(KeyCode::F11) || controls.alt() && controls.pressed(KeyCode::Enter);
         controls.full_screen ^= is_full;
 
+        self.keys.read(controls);
+        self.save_keys();
         let tick = Duration::from_secs(1) / TICKS_PER_SECOND;
         self.clock = (self.clock + elapsed).min(LONGEST_CATCH_UP);
         while self.clock >= tick && self.crash.is_none() {
             self.clock -= tick;
             self.before.clone_from(&self.now);
-            let pad = Pad::new(held_buttons(controls), self.mouse);
+            let pad = self.keys.pad(self.mouse);
             if let Err(crash) = step(&mut self.now, pad) {
                 eprintln!("{crash}");
                 // The last good state stays on the screen.
                 self.now.clone_from(&self.before);
                 self.crash = Some(crash);
             }
+            if let Some(wish) = self.now.game().blocks().keys.wish() {
+                self.keys.grant(&lindworm_link::wish(wish));
+            }
         }
 
         let part = (self.clock.as_secs_f32() / tick.as_secs_f32()).min(1.0);
-        let scenery = between(&scenery(&self.before), &scenery(&self.now), part);
+        let mut scenery = between(&scenery(&self.before), &scenery(&self.now), part);
+        self.keys.fill_in(&mut scenery);
         let fit = Fit::new(&scenery, screen.size);
         let [x, y] = controls.mouse_pixels;
         self.mouse = fit.mouse([x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y]);
@@ -116,6 +137,19 @@ impl<W: Project> Program for Player<W> {
 
     fn pictures(&mut self) -> Option<&mut Atlas> {
         Some(self.pictures.atlas())
+    }
+}
+
+impl<W: Project> Player<W> {
+    fn save_keys(&mut self) {
+        let chosen = self.keys.chosen();
+        if chosen == self.saved_keys {
+            return;
+        }
+        if let Err(problem) = storage::save(&self.package, CHOSEN_KEYS, &chosen.write()) {
+            eprintln!("Cannot save the keys: {problem}");
+        }
+        self.saved_keys = chosen;
     }
 }
 

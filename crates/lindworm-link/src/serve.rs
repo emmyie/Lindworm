@@ -7,7 +7,7 @@ use std::{process, thread};
 use lindworm_run::{History, message_of};
 use lindworm_world::{EntityId, Pad, Project, Scene, Sim};
 
-use crate::describe::point;
+use crate::describe::{point, wish};
 use crate::framing::{self, Piece, Splitter};
 use crate::process::VERSION;
 use crate::{
@@ -182,7 +182,7 @@ impl<W: Project> Host<W> {
         }
     }
 
-    fn run(&mut self, seed: u64, scene: &str, inputs: &[u64]) -> io::Result<()> {
+    fn run(&mut self, seed: u64, scene: &str, inputs: &[u128]) -> io::Result<()> {
         let scene = Scene::parse(scene).map_err(io::Error::other)?;
         let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
@@ -210,7 +210,7 @@ impl<W: Project> Host<W> {
     }
 
     /// Returns whether the rules could go on.
-    fn step(&mut self, input: u64) -> bool {
+    fn step(&mut self, input: u128) -> bool {
         if self.crash.is_some() {
             return false;
         }
@@ -288,6 +288,7 @@ impl<W: Project> Host<W> {
             scenery: picture(&world.picture()),
             watched,
             log: blocks.log.lines().to_vec(),
+            wish: blocks.keys.wish().map(wish),
             crash: self.crash.clone(),
         })))
     }

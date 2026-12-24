@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use lindworm_document::{Document, Files};
+
 use super::FileEntry;
 use super::files;
 use super::listing::Listing;
@@ -17,6 +19,8 @@ pub const SCENE_FILE: &str = "scenes/main.scene";
 pub const SCENES: &str = "scenes";
 /// The folder with a file for each picture that has frames.
 pub const ANIMATIONS: &str = "animations";
+/// The file with the actions of the player, and the keys for them.
+pub const ACTIONS: &str = "input.actions";
 /// The list of everything that a game is made of.
 pub const MAIN_FILE: &str = "src/main.rs";
 
@@ -119,13 +123,13 @@ impl Folder {
         name.unwrap_or_else(|| "game".to_owned())
     }
 
-    pub fn scenes(&self) -> PathBuf {
-        self.root.join(SCENES)
-    }
-
-    /// Where it is written how pictures are cut into frames.
-    pub fn animations(&self) -> PathBuf {
-        self.root.join(ANIMATIONS)
+    /// Everything in the project that is edited without code.
+    ///
+    /// # Errors
+    ///
+    /// Like [`Files::open`].
+    pub fn open_files(&self) -> Result<(Files, Document), String> {
+        Files::open(&self.path(SCENES), &self.path(ANIMATIONS), &self.path(ACTIONS))
     }
 
     /// What the editor makes and keeps for itself: built programs, saved runs, marks,

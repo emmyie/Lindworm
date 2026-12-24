@@ -271,7 +271,9 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
             let [freeze, stop] = [Action::FreezeOrPlayOn, Action::PlayOrStop].map(keys);
             return format!("The game gets your keys. {freeze} freezes it, {stop} stops it.");
         }
-        (Screen::Scene | Screen::Code, Focus::Tree) if !workspace.selection.is_empty() => {
+        (Screen::Scene | Screen::Code | Screen::Input, Focus::Tree)
+            if !workspace.selection.is_empty() =>
+        {
             "Shift selects up to a row, Ctrl one more. Drag to put objects into others."
         }
         (_, Focus::Files) => {
@@ -294,6 +296,9 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
         (Screen::Code, _) => {
             let save = keys(Action::Save);
             return format!("{save} saves and builds. A running game goes on with the new code.");
+        }
+        (Screen::Input, _) => {
+            "Hold a key or a button to see what it does. Play the game to try it out here."
         }
         (Screen::Play, _) => return play_hint(workspace.run.phase()),
         (Screen::Scene, _) => match workspace.tool {

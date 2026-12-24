@@ -10,7 +10,7 @@ use crate::actions::{self, Action, ActionInfo};
 use crate::filing::{has_fixed_name, is_needed, is_of_editor};
 use crate::pictures::picture_name;
 use crate::project::files::{is_inside, name, parent};
-use crate::project::{ANIMATIONS, FileEntry, SCENES};
+use crate::project::{ACTIONS, ANIMATIONS, FileEntry, SCENES};
 use crate::scenes::scene_name;
 use crate::stage::snap;
 use crate::workspace::{Focus, Screen, Workspace};
@@ -204,6 +204,8 @@ fn open(workspace: &mut Workspace, entry: &FileEntry) {
     {
         let scene = scene.to_owned();
         workspace.show_scene(&scene);
+    } else if entry.path == ACTIONS && workspace.damaged_files().actions.is_none() {
+        workspace.screen = Screen::Input;
     } else if let Some(code) = code_name(&entry.path) {
         workspace.show_code(code, None);
     } else {
@@ -232,6 +234,7 @@ fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
         Some("toml") => Icon::Settings,
         Some("png" | "jpg" | "jpeg" | "webp" | "gif") => Icon::Image,
         Some("frames") => Icon::Play,
+        Some("actions") => Icon::Keyboard,
         _ => Icon::File,
     }
 }
@@ -246,11 +249,13 @@ fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntr
         Screen::Code => {
             workspace.code.current().is_some_and(|file| Some(file.name.as_str()) == code)
         }
+        Screen::Input => entry.path == ACTIONS,
         Screen::Play => false,
     };
     let open_file = workspace.code.open.iter().find(|file| Some(file.name.as_str()) == code);
     let is_saved = open_file.is_none_or(|file| file.is_saved())
-        && scene.is_none_or(|scene| workspace.is_scene_saved(scene));
+        && scene.is_none_or(|scene| workspace.is_scene_saved(scene))
+        && (entry.path != ACTIONS || workspace.are_actions_saved());
 
     let back = line.inset(5.0, 0.0);
     let hovered = ui.hovers(line);
@@ -298,7 +303,7 @@ fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntr
         // its frames, and only the second click starts a drawing program.
         match picture_of(entry) {
             Some(picture) if !ui.input.double_clicked => {
-                if workspace.screen != Screen::Code {
+                if workspace.screen.has_inspector() {
                     workspace.view.picture.open(picture, &workspace.selection);
                 }
             }
@@ -359,7 +364,7 @@ fn drop_picture(workspace: &mut Workspace, mouse: [f32; 2], path: &str) {
     let area = workspace.view.scene.area;
     let is_scene_shown = match workspace.screen {
         Screen::Scene => true,
-        Screen::Code => workspace.run.moment().is_none(),
+        Screen::Code | Screen::Input => workspace.run.moment().is_none(),
         Screen::Play => false,
     };
     if !is_scene_shown || !area.contains(mouse) {

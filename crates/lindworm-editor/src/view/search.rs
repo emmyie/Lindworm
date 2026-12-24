@@ -116,7 +116,7 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
             workspace.update_stage();
             workspace.select(Some(object));
             workspace.view.zoom_to = Some(vec![object]);
-            if workspace.screen == Screen::Code {
+            if !workspace.screen.has_inspector() {
                 workspace.screen = Screen::Scene;
             }
         }

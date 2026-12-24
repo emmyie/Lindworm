@@ -38,7 +38,7 @@ fn trapped() -> Bench {
     bench
 }
 
-fn held(button: Button) -> u64 {
+fn held(button: Button) -> u128 {
     Pad::new([button].into_iter(), [0, 0]).to_bits()
 }
 

@@ -16,13 +16,14 @@ You draw a scene, write the rules in Rust, and play. Then you go back to any mom
 2. Download the editor for [Linux](https://github.com/emmyie/Lindworm/releases/latest/download/lindworm-editor-linux.tar.gz) or [Windows](https://github.com/emmyie/Lindworm/releases/latest/download/lindworm-editor-windows.zip), and unpack it.
 3. Start `lindworm-editor`, and make [your first game](docs/manual/first-game.md).
 
-An example comes with it: open the folder `arena`. It is a small shooter. Move with WASD, aim with the mouse, and shoot with the left mouse button. To play it without Rust, download it from [Releases](https://github.com/emmyie/Lindworm/releases).
+An example comes with it: open the folder `arena`. It is a small shooter. Move with WASD, aim with the mouse, and shoot with the left mouse button, or use a controller. To play it without Rust, download it from [Releases](https://github.com/emmyie/Lindworm/releases).
 
 [Installing](docs/manual/install.md) covers updates, and how to build the editor yourself.
 
 ## What it can do
 
 - **Build games from parts.** Objects, shapes, pictures with animations, text, physics with hinges and friction, and components of your own.
+- **Any key, any controller.** Say what the player can do, and choose the keys for it in the editor. Players can choose their own.
 - **Go back in time.** Freeze a game, drag the timeline, and see how each value changed. Watch the run again in slow motion.
 - **Change a running game.** Save a rule, and the editor repeats your run with it in moments.
 - **Work with an AI.** It plays your game by itself, looks at any moment of your runs, and [finds out why something goes wrong](docs/manual/ai.md).

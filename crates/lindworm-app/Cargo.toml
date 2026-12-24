@@ -20,6 +20,8 @@ default-features = false
 features = ["std", "wgsl", "vulkan", "gles", "dx12", "webgl"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Asks the system about controllers. Rust's own library already uses it.
+libc = "0.2"
 # Reports dropped files. The window library already uses it.
 wayland-client = { version = "0.31.15", features = ["system"] }
 

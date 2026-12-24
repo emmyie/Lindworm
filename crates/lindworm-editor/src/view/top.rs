@@ -153,14 +153,15 @@ fn menu(
     Some(Chosen::Action(infos[place].action))
 }
 
-/// The switch between the three screens, in the middle of the window.
+/// The switch between the screens, in the middle of the window.
 fn show_screens(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     let screens = [
         (Icon::Shapes, "Scene", Screen::Scene, Action::ShowScene),
         (Icon::Code, "Code", Screen::Code, Action::ShowCode),
+        (Icon::Keyboard, "Input", Screen::Input, Action::ShowInput),
         (Icon::Rewind, "Play", Screen::Play, Action::ShowPlay),
     ];
-    let mut group = bar.middle(264.0, 30.0);
+    let mut group = bar.middle(352.0, 30.0);
     ui.round(group, ui.theme.field);
     for (icon, name, screen, action) in screens {
         let button = group.cut_left(88.0).inset(2.0, 2.0);

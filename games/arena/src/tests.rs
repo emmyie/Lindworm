@@ -15,7 +15,7 @@ const RUNS: [(&str, Player, &str); 2] = [
 ];
 const ARENAS: [&str; 3] = ["arena1", "arena2", "arena3"];
 /// The bot wins with it.
-const SEED: u64 = 3;
+const SEED: u64 = 1;
 const SECOND: u32 = 60;
 /// How long the bot goes on after the game is over.
 const AFTER_THE_END: u32 = 2 * SECOND;
@@ -136,7 +136,6 @@ fn every_game_comes_to_an_end() {
 
 #[test]
 fn a_new_round_starts_with_everything() {
-    let press = |button| Pad::new([button].into_iter(), [0, 0]);
     let mut sim = start(SEED);
     // Long enough to shoot some chasers.
     while sim.tick() < 10 * SECOND {
@@ -146,7 +145,8 @@ fn a_new_round_starts_with_everything() {
     while !is_over(sim.game()) {
         sim.step(&[Pad::default()]);
     }
-    for pad in [press(Button::X), press(Button::R), Pad::default()] {
+    let start = sim.game().act(&["start"], &[], Vec2::ZERO);
+    for pad in [Pad::default(), start, Pad::default()] {
         sim.step(&[pad]);
     }
     let world = sim.game();
@@ -154,7 +154,7 @@ fn a_new_round_starts_with_everything() {
     assert!(!is_over(world));
     assert_eq!((game::health(world), game::kills(world), world.chaser.ids()), (5, 0, vec![]));
 
-    sim.step(&[press(Button::Enter)]);
+    sim.step(&[start]);
     assert_eq!((sim.game().level(), sim.game().player.ids().len()), (Some("arena1"), 1));
 }
 
@@ -167,7 +167,7 @@ fn bullets_do_not_fly_through_walls() {
     while sim.tick() < SECOND {
         let world = sim.game();
         let wall = vec2!(11, 0);
-        sim.step(&[world.press(&[Button::MouseLeft], wall)]);
+        sim.step(&[world.act(&["shoot"], &[], wall)]);
         for id in sim.game().bullet.ids() {
             furthest = furthest.max(sim.game().place[id].position.x);
         }
@@ -205,10 +205,11 @@ fn random_input_never_breaks_the_rules() {
             // Holding keys for a while gets further than pure noise.
             if random.below(20) == 0 {
                 let bits = random.next_u32();
-                let held = Button::ALL.iter().enumerate();
-                let held = held.filter(|(bit, _)| bits >> bit & 1 == 1).map(|(_, button)| *button);
+                let held = (0..3).filter(|place| bits >> place & 1 == 1);
                 let mouse = [random.next_u32(), random.next_u32()].map(|part| part as i16);
-                pad = Pad::new(held, mouse);
+                let [walk, aim] = [random.next_u32(), random.next_u32()].map(u32::to_le_bytes);
+                let ways = [walk, aim].map(|bytes| [bytes[0] as i8, bytes[1] as i8]);
+                pad = Pad::new([].into_iter(), mouse).with_actions(held, ways);
             }
             sim.step(&[pad]);
             let world = sim.game();
