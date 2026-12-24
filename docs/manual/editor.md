@@ -36,7 +36,7 @@ If objects cover each other, press the right mouse button: the menu starts with 
 
 **Move the view.** Scroll to zoom, and drag with the middle mouse button. Without one, such as on a laptop, hold **Space** and drag. A tap on Space still watches a run again. **F** shows the selection, and **H** shows everything.
 
-**Find.** Point at an object in the list, and the scene outlines it. **F** brings the selected one into view. If it is outside of the view, hidden or locked, the line at the very bottom says so.
+**Find.** Point at an object in the list, and the scene outlines it. Click it, and the view moves to it if it is outside. **F** zooms to the selected one. If it is outside of the view, hidden or locked, the line at the very bottom says so.
 
 **Sort.** Drag objects in the list to change their order, or onto another object to put them inside. The eye hides an object in the editor only, and the lock keeps the mouse from selecting it.
 

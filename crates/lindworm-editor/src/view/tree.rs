@@ -390,6 +390,8 @@ fn use_row(
         // Only now it is clear that the other selected objects were not meant.
         if !ui.input.held && !workspace.view.tree.is_dragging && !ui.input.command {
             workspace.select(Some(id));
+            let bounds = workspace.stage.bounds(id);
+            workspace.view.scene.bring_into_view(&bounds);
         }
     }
     if ui.hovers(line) && ui.input.right_clicked {

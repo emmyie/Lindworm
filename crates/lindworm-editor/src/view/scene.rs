@@ -133,6 +133,13 @@ impl SceneView {
         })
     }
 
+    /// Moves to the middle of a box of which nothing is in the view.
+    pub fn bring_into_view(&mut self, bounds: &Bounds) {
+        if !self.sees(bounds) {
+            self.camera = bounds.center;
+        }
+    }
+
     /// Whether something is being dragged or drawn.
     pub fn is_dragging(&self) -> bool {
         self.gesture.is_some()
@@ -950,6 +957,17 @@ mod tests {
         assert!(sees([4.0, -4.0], [0.0, 0.0]), "an object with only a place");
         assert!(!sees([7.0, 0.0], [1.0, 1.0]));
         assert!(!sees([0.0, -7.0], [1.0, 1.0]));
+    }
+
+    #[test]
+    fn the_view_moves_only_to_what_is_outside_of_it() {
+        let mut view =
+            SceneView { area: Rect::new(0.0, 0.0, 400.0, 400.0), ..SceneView::default() };
+        let small = |center| Bounds { center, angle: 0.0, half: [1.0; 2] };
+        view.bring_into_view(&small([5.5, 0.0]));
+        assert_eq!(view.camera, [0.0; 2], "half of it is in the view");
+        view.bring_into_view(&small([30.0, -20.0]));
+        assert_eq!((view.camera, view.zoom), ([30.0, -20.0], NORMAL_ZOOM));
     }
 
     #[test]
