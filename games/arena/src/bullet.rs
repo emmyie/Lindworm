@@ -1,6 +1,7 @@
 use lindworm::prelude::*;
 
-use crate::{World, chaser, spark};
+use crate::chaser::{self, Hit};
+use crate::{World, spark};
 
 const COLOR: Color = Color::hex(0xFFE08A);
 
@@ -12,6 +13,16 @@ pub struct Bullet {
     #[default(22)]
     #[range(1..=60)]
     pub speed: Fx,
+    #[default(10)]
+    pub damage: i32,
+    /// How much more or less damage it can do.
+    #[default(2)]
+    #[range(0..=10)]
+    pub spread: i32,
+    /// How often it does three times as much, from never to always.
+    #[default(0.08)]
+    #[range(0..=1)]
+    pub luck: Fx,
 }
 
 pub fn fire(world: &mut World, position: Vec2, angle: Angle) {
@@ -29,13 +40,26 @@ pub fn update(world: &mut World) {
         };
         let hit = world.touches.of(id).map(|touch| touch.other).find(is_target);
         if let Some(other) = hit.filter(|other| world.chaser.has(*other)) {
-            let direction = world.body[id].velocity.normalized_or(Vec2::ZERO);
-            chaser::hit(world, other, direction);
+            let hit = roll(world, id);
+            chaser::hit(world, other, &hit);
         }
         if hit.is_some() {
             let position = world.place[id].position;
             spark::burst(world, position, COLOR, 3, fx!(6));
             world.objects.remove(id);
         }
+    }
+}
+
+/// How much a bullet does is a matter of luck.
+fn roll(world: &mut World, id: EntityId) -> Hit {
+    let bullet = &world.bullet[id];
+    let is_lucky = world.random.between(Fx::ZERO, Fx::ONE) < bullet.luck;
+    let more = world.random.below(bullet.spread.unsigned_abs() * 2 + 1).cast_signed();
+    let damage = (bullet.damage - bullet.spread + more).max(1);
+    Hit {
+        direction: world.body[id].velocity.normalized_or(Vec2::ZERO),
+        damage: if is_lucky { damage * 3 } else { damage },
+        is_lucky,
     }
 }

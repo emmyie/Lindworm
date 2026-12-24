@@ -49,6 +49,11 @@ object 00000005 Waves
     more 6
     haste 0.5
 
+object 00000006 Guide
+  guide
+    goodbye Nicely done! Take the {#9be88f}portal{#}, there is only one arena left.
+    hello More of them this time. Let them run around a {#ffe08a}pillar{#}, and shoot when they come out.
+
 object 00000011 Gate 1
   from parts/gate
   place
@@ -68,3 +73,25 @@ object 00000014 Gate 4
   from parts/gate
   place
     position 14 -7
+
+object 00000021 Pillar 1
+  from parts/pillar
+  place
+    position -7 0
+
+object 00000022 Pillar 2
+  from parts/pillar
+  place
+    position 7 0
+
+object 00000023 Column 1
+  from parts/column
+  place
+    angle 12
+    position 0.5 3.6
+
+object 00000024 Column 2
+  from parts/column
+  place
+    angle -12
+    position -0.5 -3.8

@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::{World, waves};
+use crate::{World, rock, waves};
 
 /// Plays well enough to win most games. Stops when the game is over.
 pub fn careful(world: &World) -> Option<Pad> {
@@ -44,16 +44,8 @@ fn leave(world: &World, player: EntityId) -> Pad {
         return Pad::default();
     };
     let goal = position_of(world, portal);
-    let mut way = (goal - position_of(world, player)).normalized_or(Vec2::ZERO);
-    // Around a wall that is in the way, like a chaser. Always in the same direction,
-    // or it would go back and forth in the middle of a wall.
-    let wall = world
-        .touches
-        .of(player)
-        .find(|touch| world.tiles.has(touch.other) && touch.away.dot(way) < Fx::ZERO);
-    if let Some(wall) = wall {
-        way = wall.away.turned_by(Angle::degrees(90)) - wall.away * fx!(0.5);
-    }
+    let way = (goal - position_of(world, player)).normalized_or(Vec2::ZERO);
+    let way = rock::way_around(world, player, way, false).unwrap_or(way);
     world.act(&[], &[("move", way)], goal)
 }
 

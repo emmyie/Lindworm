@@ -7,6 +7,7 @@
 //! them are in `scenes/parts`. Something is a scene of its own if it is placed more than
 //! once, added by rules, or opened as a level.
 
+mod best;
 mod bots;
 mod bullet;
 mod chaser;
@@ -15,11 +16,14 @@ mod counter;
 mod ending;
 mod game;
 mod gate;
+mod guide;
 mod heart;
 mod hud;
 mod menu;
 mod player;
 mod portal;
+mod rising;
+mod rock;
 mod room;
 mod settings;
 mod spark;
@@ -38,7 +42,11 @@ lindworm::project! {
         waves: waves::Waves,
         gate: gate::Gate,
         portal: portal::Portal,
+        rock: rock::Rock,
+        guide: guide::Guide,
+        speech: guide::Speech,
         spark: spark::Spark,
+        rising: rising::Rising,
         room: room::Room,
         hud: hud::Hud,
         heart: heart::Heart,
@@ -55,6 +63,7 @@ lindworm::project! {
     // They run one after the other, 60 times per second.
     systems {
         game::open_first_level,
+        game::count_time,
         player::walk,
         player::aim,
         player::shoot,
@@ -64,7 +73,9 @@ lindworm::project! {
         bullet::update,
         player::get_hurt,
         portal::update,
+        guide::update,
         spark::fade,
+        rising::update,
         room::follow,
         hud::update,
         heart::update,

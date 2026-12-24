@@ -19,8 +19,11 @@ object 00000003 Title
     position 0 3.4
   text
     color 5ad1ff
+    font PressStart2P.ttf
     order 21
-    size 2
+    outline 0.25
+    outline_color 10131d
+    size 1.5
     text Paused
 
 object 00000004 Go on

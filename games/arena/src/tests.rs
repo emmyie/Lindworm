@@ -127,7 +127,14 @@ fn the_portals_lead_through_every_arena() {
     let played = play(SEED, steer);
     assert_eq!(played.levels, ["title", "arena1", "arena2", "arena3", "ending"]);
     // The kills of all arenas are counted together: 30, 48 and 63 chasers.
-    assert_eq!(game::kills(played.end.game()), 141);
+    let world = played.end.game();
+    assert_eq!(game::kills(world), 141);
+    let time = game::time(world);
+    assert!(time > 30 * SECOND as i32 && time < played.end.tick() as i32);
+    assert_eq!(
+        (world.saved.get("best_time"), world.saved.get("most_kills")),
+        (Some(time), Some(141))
+    );
 }
 
 #[test]
@@ -186,21 +193,120 @@ fn bullets_do_not_fly_through_walls() {
     assert!(furthest > fx!(9) && furthest < fx!(11), "{furthest}");
 }
 
-/// If each took the shorter way, they would meet in the middle and stop.
+/// If each took the shorter way, they would meet in the middle and stop. The same goes for
+/// one that turned around in a corner before.
 #[test]
 fn chasers_do_not_block_each_other_behind_a_wall() {
-    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena3"));
+    for turns in [[0, 0], [0, 1], [1, 0], [2, 1]] {
+        let mut trial = Trial::<World>::new(SEED, &scenes_at("arena3"));
+        for id in trial.world.waves.ids() {
+            trial.world.waves.remove(id);
+        }
+        // Below the wall under the player, one on each side of its middle.
+        let places = [vec2!(-0.6, -5), vec2!(0.6, -5)];
+        let chasers = places.map(|place| trial.world.add_scene("parts/chaser", place));
+        for (id, turns) in chasers.into_iter().zip(turns) {
+            trial.world.chaser[id].turns = turns;
+        }
+        trial.wait(2 * SECOND);
+        for id in chasers {
+            let place = trial.world.place[id].position;
+            assert!(place.y > fx!(-4), "{turns:?}: {place:?}");
+        }
+    }
+}
+
+/// Around a rock that stands at the edge, one side leads into a corner.
+#[test]
+fn chasers_find_out_of_the_corner_beside_a_cliff() {
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
     for id in trial.world.waves.ids() {
         trial.world.waves.remove(id);
     }
-    // Below the wall under the player, one on each side of its middle.
-    let places = [vec2!(-0.6, -5), vec2!(0.6, -5)];
-    let chasers = places.map(|place| trial.world.add_scene("parts/chaser", place));
-    trial.wait(2 * SECOND);
-    for id in chasers {
-        let place = trial.world.place[id].position;
-        assert!(place.y > fx!(-4), "{place:?}");
+    let player = trial.world.player.ids()[0];
+    trial.world.place[player].position = vec2!(-13, 8.4);
+    trial.world.add_scene("parts/chaser", vec2!(-2, 8.4));
+    let health = game::health(&trial.world);
+    trial.wait(5 * SECOND);
+    assert!(game::health(&trial.world) < health);
+}
+
+#[test]
+fn the_robot_talks_twice_in_every_arena() {
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+    let words = |world: &World| {
+        let (_, speech) = world.speech.iter().next()?;
+        speech.words.map(|text| world.text[text].text.clone())
+    };
+    let (_, guide) = trial.world.guide.iter().next().unwrap();
+    let (hello, goodbye) = (guide.hello.clone(), guide.goodbye.clone());
+    trial.wait(1);
+    assert_eq!(words(&trial.world), Some(hello));
+
+    // It leaves some time after the last word, and comes back when the fight is over.
+    for id in trial.world.waves.ids() {
+        trial.world.waves[id].countdown.start(fx!(60));
     }
+    trial.wait(15 * SECOND);
+    assert_eq!(words(&trial.world), None);
+    for id in trial.world.waves.ids() {
+        let waves = &mut trial.world.waves[id];
+        (waves.number, waves.waiting) = (waves.count, 0);
+    }
+    trial.wait(1);
+    assert_eq!(words(&trial.world), Some(goodbye));
+}
+
+#[test]
+fn a_lucky_hit_pushes_the_others_away() {
+    let speed_after = |luck: Fx| {
+        let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+        for id in trial.world.waves.ids() {
+            trial.world.waves.remove(id);
+        }
+        let hit = trial.world.add_scene("parts/chaser", vec2!(3, 0));
+        let other = trial.world.add_scene("parts/chaser", vec2!(5, 0));
+        for id in [hit, other] {
+            trial.world.chaser[id].speed = Fx::ZERO;
+        }
+        let bullet = trial.world.add_scene("parts/bullet", vec2!(2.3, 0));
+        trial.world.bullet[bullet].luck = luck;
+        trial.world.body[bullet].velocity = vec2!(1, 0);
+        trial.wait(SECOND / 6);
+        (trial.world.chaser.has(hit), trial.world.body[other].velocity.x > fx!(1))
+    };
+    assert_eq!(speed_after(fx!(0)), (true, false));
+    assert_eq!(speed_after(fx!(1)), (false, true));
+}
+
+/// The best results stay when the next round starts.
+#[test]
+fn the_best_results_are_kept() {
+    let lose = |trial: &mut Trial<World>, kills: i32, time: i32| {
+        for (_, game) in trial.world.game.iter_mut() {
+            (game.health, game.kills, game.time) = (0, kills, time);
+        }
+        let player = trial.world.player.ids()[0];
+        trial.world.objects.remove(player);
+        crate::ending::lose(&mut trial.world);
+        trial.wait(1);
+        let (_, ending) = trial.world.ending.iter().next().unwrap();
+        trial.world.text[ending.record.unwrap()].text.clone()
+    };
+    let again = |trial: &mut Trial<World>| {
+        for _ in 0..2 {
+            let start = trial.world.act(&["start"], &[], Vec2::ZERO);
+            trial.step(start);
+            trial.wait(1);
+        }
+    };
+    let mut trial = Trial::<World>::new(SEED, &scenes());
+    again(&mut trial);
+    assert_eq!(lose(&mut trial, 12, 500), "Most kills so far!");
+    again(&mut trial);
+    assert_eq!(lose(&mut trial, 9, 400), "");
+    // Only a game that is won has a time.
+    assert_eq!(crate::best::words(&trial.world), "Most kills {#ffe08a}12{#}");
 }
 
 #[test]

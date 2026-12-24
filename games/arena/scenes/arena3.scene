@@ -58,6 +58,11 @@ object 00000005 Waves
     more 7
     haste 1
 
+object 00000006 Guide
+  guide
+    goodbye We did it! Up there is the {#9be88f}portal{#}. Let us go home.
+    hello This one is {#ffe08a}big{#}. If you are {#ffe08a}lucky{#}, a hit does three times the damage and throws all others back.
+
 object 00000011 Gate 1
   from parts/gate
   place
@@ -87,3 +92,76 @@ object 00000016 Gate 6
   from parts/gate
   place
     position 22 0
+
+object 00000021 Boulder 1
+  from parts/boulder
+  place
+    position -10 0.5
+
+object 00000022 Boulder 2
+  from parts/boulder
+  place
+    angle -12
+    position 10.5 -1
+
+object 00000023 Pillar 1
+  from parts/pillar
+  place
+    position 0 8
+
+object 00000024 Pillar 2
+  from parts/pillar
+  place
+    position -16 -9.5
+
+object 00000025 Pillar 3
+  from parts/pillar
+  place
+    position 16 9.5
+
+object 00000026 Column 1
+  from parts/column
+  place
+    angle 25
+    position -12 10
+
+object 00000027 Column 2
+  from parts/column
+  place
+    angle 25
+    position 12 -10
+
+object 00000028 Crystal 1
+  from parts/crystal
+  place
+    position 0 -9
+
+object 00000029 Crystal 2
+  from parts/crystal
+  place
+    position -19.5 5
+
+object 0000002a Crystal 3
+  from parts/crystal
+  place
+    position 19.5 -5
+
+object 0000002b Rock 1
+  from parts/rock
+  place
+    position -9 -8.5
+
+object 0000002c Rock 2
+  from parts/rock
+  place
+    position 9 8
+
+object 00000031 Cliff 1
+  from parts/cliff
+  place
+    position -15 12.9375
+
+object 00000032 Cliff 2
+  from parts/cliff
+  place
+    position -7.5 12.9375

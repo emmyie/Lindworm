@@ -1,0 +1,13 @@
+lindworm-scene 1
+
+object 00000001 Boulder
+  place
+  sprite
+    order 1
+    picture boulder.png
+    size 3.5 2.5
+  collider
+    form Free
+    points -1.6875 -0.3125, -1.4375 0.5, -0.75 1, 0.25 1.1875, 1.125 0.9375, 1.6875 0.1875, 1.5625 -0.5625, 0.9375 -1.0625, -0.125 -1.1875, -1.1875 -0.9375
+    friction 0
+  rock

@@ -68,7 +68,7 @@ pub enum Does {
 pub fn update(world: &mut World) {
     let Some(menu) = top(world) else {
         if world.keys.pressed("pause") && !world.player.ids().is_empty() {
-            add_to_screen(world, "pause");
+            add_to_screen(world, "pause", Vec2::ZERO);
             world.pause();
         }
         return;
@@ -141,7 +141,7 @@ fn press(world: &mut World, menu: EntityId, does: Does) {
         Does::GoOn | Does::Back => close(world, menu),
         Does::StartOver => world.restart(),
         Does::Settings => {
-            add_to_screen(world, "settings");
+            add_to_screen(world, "settings", Vec2::ZERO);
         }
         Does::Quit => world.quit(),
         Does::FullScreen | Does::Resolution | Does::Vsync => settings::change(world, does, 1),

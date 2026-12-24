@@ -65,11 +65,16 @@ object 00000011 Band
 object 00000012 Name
   in 00000010
   place
-    position 0 4
+    position 0 3.9
   text
     color 5ad1ff
+    font PressStart2P.ttf
     order 21
-    size 4
+    outline 0.3
+    outline_color 10131d
+    shadow 0.3 -0.3
+    shadow_color 2f94c4
+    size 3
     text ARENA
 
 object 00000013 Play
@@ -104,9 +109,10 @@ object 00000016 Keys
     position 0 -4.8
   text
     color 8a93ad
+    font pixel
     order 21
     size 0.5
-    text Walk with {move}, shoot with {shoot}
+    text Walk with {move} and shoot with {shoot}
 
 object 00000017 Aim
   in 00000010
@@ -114,6 +120,20 @@ object 00000017 Aim
     position 0 -5.7
   text
     color 8a93ad
+    font pixel
     order 21
     size 0.5
-    text Aim with the mouse or the right stick
+    text Aim with the mouse or {aim}
+
+object 00000018 Best
+  in 00000010
+  place
+    position 0 1.95
+  text
+    color 8a93ad
+    font pixel
+    order 21
+    size 0.5
+    text 
+  counter
+    shows Best

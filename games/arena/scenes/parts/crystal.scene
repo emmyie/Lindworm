@@ -1,0 +1,13 @@
+lindworm-scene 1
+
+object 00000001 Crystal
+  place
+  sprite
+    order 1
+    picture crystal.png
+    size 1.5 2.5
+  collider
+    form Diamond
+    size 1.4 2.5
+    friction 0
+  rock

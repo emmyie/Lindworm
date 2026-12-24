@@ -3,6 +3,7 @@ lindworm-scene 1
 object 00000001 Ending
   place
   ending
+    record 00000006
     title 00000003
   sound
     file win.wav
@@ -14,36 +15,70 @@ object 00000002 Band
   shape
     color 10131dcc
     order 20
-    size 60 6.8
+    size 60 8.6
 
 object 00000003 Title
   in 00000001
   place
-    position 0 1
+    position 0 2.1
   text
     color 9be88f
+    font PressStart2P.ttf
     order 21
-    size 2
+    outline 0.25
+    outline_color 10131d
+    size 1.8
     text You win
 
-object 00000004 Kills
+object 00000004 Result
   in 00000001
   place
-    position 0 -0.9
+    position 0 -0.3
   text
     color e8ecf5
+    font pixel
     order 21
     size 0.7
-    text Kills 0
+    text 
   counter
-    shows Kills
+    shows Result
 
-object 00000005 Hint
+object 00000005 Best
   in 00000001
   place
-    position 0 -2.3
+    position 0 -1.6
   text
     color 8a93ad
+    font pixel
+    order 21
+    size 0.5
+    text 
+  counter
+    shows Best
+
+object 00000006 Record
+  in 00000001
+  place
+    angle 8
+    position 12 3.2
+  text
+    color ffe08a
+    font PressStart2P.ttf
+    order 22
+    outline 0.2
+    outline_color 10131d
+    shadow 0.1 -0.1
+    shadow_color c23a4e
+    size 0.5
+    text 
+
+object 00000007 Hint
+  in 00000001
+  place
+    position 0 -3
+  text
+    color 8a93ad
+    font pixel
     order 21
     size 0.6
     text Press {start} to play again

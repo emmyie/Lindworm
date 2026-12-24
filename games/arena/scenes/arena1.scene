@@ -45,6 +45,11 @@ object 00000004 Portal
 object 00000005 Waves
   waves
 
+object 00000006 Guide
+  guide
+    goodbye That was the last one! The {#9be88f}portal{#} is open. Go ahead, I am right behind you.
+    hello Hi, I am {#5ad1ff}Bit{#}! {#ff5d5d}Chasers{#} come through the gates, and every touch costs you a {heart.png}. Walk with {move} and hit them with {shoot}.
+
 object 00000011 Gate 1
   from parts/gate
   place
@@ -64,3 +69,23 @@ object 00000014 Gate 4
   from parts/gate
   place
     position 14 -7
+
+object 00000021 Boulder
+  from parts/boulder
+  place
+    position -6 0
+
+object 00000022 Crystal
+  from parts/crystal
+  place
+    position 7 1.6
+
+object 00000023 Rock
+  from parts/rock
+  place
+    position 1 -5.2
+
+object 00000031 Cliff
+  from parts/cliff
+  place
+    position -7.5 7.9375
