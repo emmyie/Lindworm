@@ -6,32 +6,35 @@ Contributions are welcome. Lindworm is young and its API still changes a lot, so
 
 1. Install a current stable version of [Rust](https://rustup.rs).
 2. Fork and clone the repository, and create a branch from `main`.
-3. Run `cargo test --workspace`. It should pass before you change anything.
+3. Run `cargo test --workspace`. It should pass before you change anything. The first run takes a few minutes.
+
+[Architecture](docs/ARCHITECTURE.md) explains what is where.
 
 ## Make a change
 
 | To add | Do this |
 |---|---|
-| State | Add the field, then add it to `hash_fields!`. Forgetting the second step does not compile. |
-| A rule | Write a system and add it to the `SYSTEMS` list. Its place in the list decides when it runs. |
-| An effect, such as sparks or sound | Put it in the view. The rules must not know about it. |
-| Something to click or an event in the inspector | Add it to `things` or `events` in `games/arena-inspector`. |
-| A new rules crate | Copy `clippy.toml` from `games/arena`, and add the crate to the last step of the lint job in `checks.yml`. |
+| A built-in component | Add the struct to `lindworm-world/src/blocks.rs` and its table to `project!`. Explain it in [the manual](docs/manual/objects.md). |
+| A key for games | Add it to the end of the list in `lindworm-world/src/keys.rs`. Inputs are 64 bits, so there is only room for a few. |
+| Something to do in the editor | Add it to `ACTIONS` in `lindworm-editor/src/actions.rs`. Menus, search and shortcuts follow from there. Add it to [the manual](docs/manual/editor.md#all-actions) too. |
+| State to a rules crate | Add the field, then add it to `hash_fields!`. Forgetting the second step does not compile. |
 
-The repository holds four small games at most, each showing a large new concept. Please keep other games in repositories of their own.
+A test fails if the manual misses a built-in field or an action, or if its examples do not build.
+
+`games/arena` is a project of the editor with a workspace of its own. Open it in the editor, or run its tests in its folder. The repository holds four small games at most, each showing a large new concept. Please keep other games in repositories of their own.
 
 Changes to game rules must follow the [determinism rules](docs/DETERMINISM.md).
 
 ### If the stored hashes change
 
-If you did not mean to change the rules, you have found a bug in your change. If you did, update the hashes in a commit of their own that says why:
+If you did not mean to change the rules, you have found a bug in your change. If you did, store the new results in a commit of their own that says why:
 
 ```sh
-runs=games/arena/tests/runs
-for run in bot-won bot-lost; do
-  cargo run -p arena-app -- hashes $runs/$run.replay > $runs/$run.hashes
-done
+cd games/arena
+cargo test -- --ignored
 ```
+
+The physics test in `lindworm-world/tests/physics.rs` has one more hash. Its message shows the new one.
 
 ## Write comments and documentation
 

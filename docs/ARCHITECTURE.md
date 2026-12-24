@@ -1,55 +1,129 @@
 # Architecture
 
-Lindworm has two sides. **The rules** decide what happens in a game. **The outside** shows the game, records it and feeds it input. The outside may read the state, but only the rules change it.
+This page explains how the engine and the editor work. To make a game, read [the manual](README.md) instead.
+
+## The idea
+
+Lindworm has two sides. **The rules** decide what happens in a game. **The outside** shows the game, gives it input and records it. The outside may read the state, but only the rules change it.
 
 ```
            inputs                       state
 outside  ─────────▶  step(state, inputs)  ─────────▶  outside
 (keyboard, bot,      (integers only, no              (window, browser,
- recording)           clock, no files)                hashes, pictures)
+ recording)           clock, no files)                editor, tests)
 ```
 
-## Why it is split this way
+If the rules depend on nothing but the state and the inputs, then a seed, a scene and a list of inputs describe a whole run. Most of what makes Lindworm useful follows from that:
 
-If the rules depend on nothing but the state and the inputs, then a seed and a list of inputs describe a whole run. That makes several things cheap:
-
-- A bug report can be a recording that repeats the bug exactly.
-- A copy of the state is a complete snapshot, so going back in time is simple.
-- Any run works without a window, which suits tests, servers and AI agents.
+- The editor can go back to any moment, and repeat a run with changed code.
+- A copy of the state is a complete snapshot.
+- Any run works without a window, which suits tests, bots and AI agents.
 - Two runs can be compared with one number per tick.
 
 The price is that rules need their own math and random numbers. The [determinism rules](DETERMINISM.md) list the details.
 
 ## Crates
 
-| Crate | Side | Job |
-|---|---|---|
-| `lindworm-sim` | rules | Math, random numbers, entity storage and state hashing |
-| `lindworm-run` | outside | Recordings, crash reports and determinism checks, without a window |
-| `lindworm-app` | outside | Window or browser, timing, controls and drawing |
-| `lindworm-inspector` | outside | Development tool that pauses, rewinds and inspects a game |
-| `arena` | rules | The rules of the first game |
-| `arena-app` | outside | Drawing and controls for the arena, plus its command line |
-| `arena-inspector` | outside | The inspector for the arena. Not part of releases |
+| Crate | Job |
+|---|---|
+| **The rules** | |
+| `lindworm-sim` | Math, random numbers, storage for entities, and state hashes |
+| `lindworm-world` | Objects, components, scenes, physics, and the `project!` macro |
+| `lindworm-derive` | `#[derive(Component)]` and `#[derive(Choice)]` |
+| **Running a game** | |
+| `lindworm-run` | Recordings, history, crash reports and determinism checks, without a window |
+| `lindworm-draw` | What to draw, as plain data |
+| `lindworm-app` | Window or browser, timing, controls and the graphics card |
+| `lindworm-link` | Connects the editor with a game in another process |
+| `lindworm-player` | Draws a world and reads the keys for it, in the editor and in exported games |
+| `lindworm` | The one crate that games use. It hands on what they need from the others. |
+| **The editor** | |
+| `lindworm-document` | A scene while it is edited, with undo |
+| `lindworm-ui` | Buttons, text fields, code editing and themes |
+| `lindworm-editor` | The editor itself: projects, builds, runs, exports and all panels |
 
-Rules crates depend on nothing but `lindworm-sim`.
+Crates only depend on those above them. The one exception is `lindworm-world`, which uses `lindworm-derive`. The rules use no libraries from others. Only `lindworm-derive` does, and it runs while a game is built, not while it is played.
 
-## The main types
+`games/arena` is an ordinary project of the editor. It is a workspace of its own, so it is built and tested the way a game of a user is.
 
-- **`Game`** holds the whole state of a game. It names its input type and lists its systems in the order they run.
-- **`System`** is one named rule: a function that gets the state and the current tick.
-- **`Input`** is what one player does in one tick.
+## How a game is put together
+
+### Entities and tables
+
+An object is an entry in a `Pool`, and its `EntityId` is an index with a generation number. When an object is removed, its place is used again with a higher generation, so an old ID never leads to a new object. This also holds after `world.restart()`.
+
+Each component has a `Table`, which is a list with one row per index. Rules change one table while they read another, which is why `World` is a plain struct with public tables and not a hidden database.
+
+### Components
+
+`#[derive(Component)]` makes three things from a struct: default values, a hash of all fields, and a way to read and write every field as text by its name. The last one is all the editor needs. It knows nothing about the types of a game, and learns names, ranges, defaults and comments from the running game.
+
+### The world
+
+`project!` makes `World` from the lists of components and systems. A tick goes like this:
+
+1. Take over the inputs, and clear the log.
+2. Run each system in the order of the list.
+3. After each system, take out the objects it removed, with all their components and everything inside of them.
+4. If a rule asked for a restart, load the scene again. Ticks and random numbers go on.
+
+### Scenes
+
+A scene keeps every value as text, under the name of its component and field. It can therefore be read, changed and saved even if the code of a component is missing. Values that do not fit are reported when the scene is loaded, and never stop the game.
+
+### Physics
+
+Physics is a system like any other, and uses the same integers. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
+
+## How a run is recorded
+
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
-- **`Pool`** stores entities of one kind. Spawns and removals wait until `apply_changes`, so nothing changes in the middle of a loop.
-- **`Replay`** is a seed and every input of one run.
-- **`History`** is a run that can be looked at on any tick, and continued from there. It stores a snapshot every 60 ticks and repeats the inputs in between.
-- **`View`** connects a game to the window: controls in, shapes out.
-- **`Inspect`** tells the inspector what can be clicked in a game, and what counts as an event.
+- **`Recording`** is a seed, a scene and every input. An input is 64 bits: one for each key, and the place of the mouse.
+- **`History`** is a run that can be looked at on any tick. It stores a snapshot every 60 ticks, and repeats the inputs in between.
+- **`Crash`** says which system panicked in which tick, and keeps the last good state.
 
-## What happens in one frame
+## How a game is shown
 
-1. The app measures how much time has passed since the last frame.
-2. For each tick that is due, it asks the view for inputs, records them and calls `step`.
-3. The view draws a blend of the last two ticks. Motion then looks smooth at any refresh rate.
+1. `lindworm-app` measures how much time has passed since the last frame.
+2. For each tick that is due, the player reads the keys and calls `step`.
+3. The world is turned into a **`Scenery`**: a list of shapes and texts from the bottom to the top, with nothing about graphics cards in it.
+4. The picture blends the last two ticks, so motion looks smooth at any refresh rate.
+5. `lindworm-app` draws all shapes of a frame in one go. The graphics card works out the edges, corners and borders of each.
 
-Sparks and screen shake live in the view. It compares the state before and after each tick, so the rules never need to know about effects.
+## How the editor works
+
+### The game runs in another process
+
+```
+editor  ── Run, Step, Show, Cut, Watch, Trace ──▶  game
+        ◀── Moment, Traces, Started, … ─────────  (built by cargo)
+```
+
+The editor builds the game with cargo and starts it as another program. Both talk over standard input and output in small binary messages. A game that crashes or hangs therefore never stops the editor.
+
+The game keeps the `History`. The editor keeps the seed, the scene and the inputs. That is enough to start a new process with new code, repeat the run, and show the same tick again. This is all there is to changing a game while it runs: no code is swapped in a living program, so nothing of the old one can be left over.
+
+### One list of actions
+
+Everything the user can do is an `Action` in `actions.rs`. The menus, the shortcuts, the search and the page with all keys come from this one list. A test checks that [the manual](manual/editor.md#all-actions) explains each of them.
+
+### Changes and undo
+
+Only `Change` values modify a scene, and applying one gives back the change that undoes it. Undo, redo and the mark for unsaved work need nothing else. Changes to files are kept in the same list, so that undo also brings back a deleted file.
+
+### Code that keeps itself in order
+
+The editor reads `main.rs` line by line to add, rename and remove components. It does not parse Rust, and leaves everything alone that it does not recognize. The compiler has the last word: its messages are shown in the code and under **Problems**.
+
+### The interface
+
+The panels are drawn anew every frame by plain functions, straight from the state of the `Workspace`. There are no widgets that keep a copy of it, and so nothing that has to be kept in step. All colors come from a `Theme`.
+
+## How a game is exported
+
+An export is an ordinary release build with the feature `window`, which adds the window and puts the scene into the program. The editor adds what a system needs:
+
+- **Windows, from another system:** the linker that comes with Rust, and import libraries from Rust's own download server. No other compiler is needed.
+- **Web:** `wasm-bindgen` as a library. The game is compressed and put into the page, so that it is a single file that also works without a server.
+
+Overflow checks stay on in every export. A rule that goes wrong stops the game with a message, and does not go on with wrong numbers.

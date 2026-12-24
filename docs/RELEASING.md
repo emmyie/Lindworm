@@ -11,7 +11,7 @@ A release is made when `main` has a version number that is not released yet. Onl
 The [Release workflow](https://github.com/emmyie/Lindworm/actions/workflows/release.yml) does the rest:
 
 1. It runs all checks. If one fails, nothing is released.
-2. It builds the game for Linux, Windows and the web.
+2. It exports the arena for Linux, Windows and the web.
 3. It tags the commit and publishes the release. The notes list every commit since the last release, so write commit messages that readers understand.
 4. It moves the `stable` branch to the release.
 
@@ -42,5 +42,5 @@ Each release has a `SHA256SUMS` file and a signed record of the workflow that bu
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify arena-linux-x86_64.tar.gz --repo emmyie/Lindworm
+gh attestation verify arena-linux.tar.gz --repo emmyie/Lindworm
 ```

@@ -1,0 +1,24 @@
+# Documentation
+
+## Make games
+
+Start with [Your first game](manual/first-game.md). It takes you from an empty project to an exported game.
+
+| Page | What it is for |
+|---|---|
+| [The editor](manual/editor.md) | A tour of the window, and all keys |
+| [Objects and components](manual/objects.md) | What games are made of, and everything that is built in |
+| [Writing code](manual/code.md) | Components, rules, and short answers to common questions |
+| [Physics](manual/physics.md) | Falling, pushing, hinges and touches |
+| [Playing and looking back](manual/playing.md) | Freezing, going back, and changing a game while it runs |
+| [Exporting a game](manual/export.md) | Programs for Linux and Windows, and web pages |
+| [Project files](manual/files.md) | What is in a project, the scene format, and themes |
+
+## Work on Lindworm
+
+| Page | What it is for |
+|---|---|
+| [Architecture](ARCHITECTURE.md) | How the engine and the editor work, and why |
+| [Determinism rules](DETERMINISM.md) | What rules may and may not do |
+| [Making a release](RELEASING.md) | For the owner |
+| [Contributing](../CONTRIBUTING.md) | Setup, common changes and pull requests |

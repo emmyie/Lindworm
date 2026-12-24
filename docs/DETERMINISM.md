@@ -1,6 +1,6 @@
 # Determinism rules
 
-These rules apply to every crate that contains game rules. [Architecture](ARCHITECTURE.md) explains why they exist.
+These rules apply to the rules of every game, and to the crates they are built on. [Architecture](ARCHITECTURE.md) explains why they exist. If you make a game, [Writing code](manual/code.md) is the better place to start.
 
 **The promise.** The same build of the rules, given the same seed and inputs, produces the same state on every tick, on Linux, Windows and web.
 
@@ -8,7 +8,7 @@ These rules apply to every crate that contains game rules. [Architecture](ARCHIT
 
 ## Numbers
 
-- Positions, speeds and all other fractions use `Fx`: a 32-bit integer with 16 fractional bits. The range is about ±32,768 units, in steps of 1/65,536. One unit is roughly one character's width.
+- Positions, speeds and all other fractions use `Fx`: a 32-bit integer with 16 fractional bits. The range is about ±32,768 units, in steps of 1/65,536. One unit is one square of the grid in the editor.
 - Multiplication goes through 64 bits and rounds to nearest, with ties toward positive infinity. Division rounds toward zero.
 - Squared distances stay in unsigned 64-bit integers. Square roots are integer square roots, rounded down.
 - Angles are 16-bit, where 65,536 is a full turn. Sine and cosine come from an integer table stored in the source, never generated at build time.
@@ -19,22 +19,21 @@ These rules apply to every crate that contains game rules. [Architecture](ARCHIT
 ## Randomness
 
 - The generator is PCG32, written in the simulation crate and stored in the state.
-- Each purpose has its own stream, such as spawning or loot, so a new use does not disturb the others.
 - A number in a range always costs exactly one draw.
-- Visual effects never use the generators in the state.
+- The seed is chosen when a run starts, and is part of its recording.
 
 ## Order
 
 - Systems run on one thread, in one explicit list.
 - Entities live in arrays and are visited by index. An ID is an index plus a generation number, and the list of free slots is part of the state.
-- Spawns and removals take effect at one fixed point in the tick, in the order they were requested.
+- New objects are there at once. Removed ones are gone after the system that removed them, in the order they were removed.
 - Collision pairs are handled in ID order. Any sort must have a tie-breaker.
 - No `HashMap` or `HashSet`, because their iteration order varies.
 
 ## Time and input
 
-- Each game has a fixed tick rate. The arena runs at 60 ticks per second. Rules see only the tick number.
-- Each player gives one input per tick, made of integers and at most 64 bits long. Stick positions are rounded before they reach `step`.
+- Every game runs at 60 ticks per second. Rules see only the tick number.
+- Each player gives one input per tick, made of integers and at most 64 bits long. The place of the mouse is rounded before it reaches `step`.
 
 ## State hash
 
@@ -45,15 +44,15 @@ These rules apply to every crate that contains game rules. [Architecture](ARCHIT
 
 | Rule | Check |
 |---|---|
-| No floats, hash maps, clocks or `usize` | Rules crates are `no_std`, and Clippy denies the rest. One storage module may use `usize` for indexing. |
+| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, and Clippy denies the rest. One storage module may use `usize` for indexing. Games are not checked for this. |
 | Math and random numbers | Exact expected values, including edge cases, plus published PCG32 reference output. |
-| Same result everywhere | Recorded runs with stored hashes, replayed on Linux, on Windows and as WebAssembly. |
+| Same result everywhere | A bot plays the arena on Linux, on Windows and as WebAssembly, and the hash of every second is compared with stored ones. |
 | Snapshots are complete | Every tick, roll back 8 ticks, resimulate and compare hashes. |
 | No hidden global state | Two games stepped alternately in one process match two games run alone. |
 | Hash covers every field | `hash_fields!` does not compile if a field is left out. |
 | Rules hold under odd input | Random play from many seeds, with checks on the state after every tick. |
 
-Rules crates have no third-party dependencies.
+The rules crates of the engine use no libraries from others.
 
 ## Changing the rules
 
@@ -61,7 +60,7 @@ An intended change to the rules can change the stored hashes. [Contributing](../
 
 ## Not promised
 
-- Old recordings working with new rules. Each recording names the engine version that made it.
+- The same run after the rules or the engine changed.
 - Identical pixels or sound on different machines.
 
 **Known gap.** Tested with Clippy 0.1.99: it misses comparisons between bare float literals, such as `1.5 > 1.0`. Review has to catch those.

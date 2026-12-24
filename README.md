@@ -2,83 +2,50 @@
 
 [![Checks](https://github.com/emmyie/Lindworm/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/emmyie/Lindworm/actions/workflows/checks.yml)
 
-Lindworm is an open-source 2D game engine where every bug replays exactly and every fix can be checked. It is built for developers who work with AI agents and want evidence that a change worked.
+Lindworm is an open-source 2D game engine with its own editor. You draw a scene, write the rules in Rust, and play. Then you go back to any moment of the run, change something, and see that same moment again with the change.
 
-![The arena, a top-down shooter: a blue player surrounded by ten red enemies, between grey walls](docs/images/arena.png)
+![The editor with a frozen game: an arena with red enemies, the path of one of them, and its values over time](docs/images/editor.png)
 
-**Status: early.** There is one small game, the only releases are previews, and the API changes often.
+**Status: early.** The editor can make small games. It has no sound and no pictures or animations yet, and the API changes often.
 
-## Play the arena
+## Try it
 
-Download the newest version for Linux or Windows from [Releases](https://github.com/emmyie/Lindworm/releases), or build it yourself with a current stable version of [Rust](https://rustup.rs):
+You need a current stable version of [Rust](https://rustup.rs). The first start takes a few minutes.
 
 ```sh
-git clone https://github.com/emmyie/Lindworm.git
+git clone --branch stable https://github.com/emmyie/Lindworm.git
 cd Lindworm
-cargo run --release -p arena-app
+cargo run --release -p lindworm-editor
 ```
 
-Move with WASD or the arrow keys, aim with the mouse, and shoot with the left mouse button or Space. Survive every wave to win.
-
-To play in a browser instead, build the web version and serve it:
+Then make [your first game](docs/manual/first-game.md), or open the example:
 
 ```sh
-rustup target add wasm32-unknown-unknown
-tools/build-web.sh
-python3 -m http.server --directory dist/arena
+cargo run --release -p lindworm-editor -- games/arena
 ```
 
-Then open <http://localhost:8000>.
+The arena is a small shooter. Move with WASD, aim with the mouse, and shoot with the left mouse button. To play it without building anything, download it from [Releases](https://github.com/emmyie/Lindworm/releases).
 
-## Repeat a run exactly
+## What it can do
 
-Each game is saved to `runs/arena-last.replay` when you close the window or start again. If the rules crash, the recording goes to `runs/arena-crash.replay`.
+- **Build games from parts.** Objects, shapes, text, physics with hinges and friction, and components of your own.
+- **Go back in time.** Freeze a game, drag the timeline, and see how each value changed. Watch the run again in slow motion.
+- **Change a running game.** Save a rule, and the editor repeats your run with it in moments.
+- **Export.** Programs for Linux and Windows, and web pages in a single file, all from one computer.
+- **Look the way you like.** Four themes, and your own in a small text file.
 
-Print the state hash of every tick. The same recording always gives the same list:
+## Why runs repeat exactly
 
-```sh
-cargo run -p arena-app -- hashes runs/arena-last.replay
-```
-
-Save what tick 600 looked like, without opening a window:
-
-```sh
-cargo run -p arena-app -- picture runs/arena-last.replay 600 tick-600.png
-```
-
-## Look inside a run
-
-The inspector plays the arena or opens a recording. It is a tool for development, and not part of the releases.
-
-```sh
-cargo run --release -p arena-inspector
-cargo run --release -p arena-inspector -- runs/arena-last.replay
-```
-
-- **Tab** freezes the game. Pressing it again lets you play on from the tick you are looking at, as a new recording.
-- **Left and Right** step one tick, or ten with Shift. **Up and Down** jump between events such as hits and kills.
-- **Space** plays the recording. You can also drag the timeline.
-- **Click** the player, an enemy or a bullet to see its values. Yellow values changed during that tick.
-
-## What works today
-
-- A recorded run gives the same state on every tick on Linux, on Windows and as WebAssembly. Tests compare it with stored hashes.
-- Game rules use fixed-point math, and have no access to clocks or files.
-- A snapshot holds the complete state. A test goes back 8 ticks on every tick and expects the same result.
-- A crash in the rules names the tick and the system.
+Rules use whole-number math, and have no access to clocks or files. The same keys then give the same game on Linux, on Windows and in a browser. Tests play whole games and compare them with stored results on every system, and go back 8 ticks on every tick to see whether the state is complete.
 
 Lindworm tests these things. It does not prove them.
 
-## Branches
-
-- `main` is where development happens. It passes all checks, but can change at any time.
-- `stable` holds the latest full release. Until there is one, it holds the first preview.
-
 ## Find out more
 
-- [Architecture](docs/ARCHITECTURE.md) explains how the parts fit together, and why.
-- [Determinism rules](docs/DETERMINISM.md) lists what game rules may and may not do.
+- [Documentation](docs/README.md) has the manual, and explains how everything works.
 - [Contributing](CONTRIBUTING.md) covers setup, common changes and pull requests.
 - [Issues](https://github.com/emmyie/Lindworm/issues) is the place for questions, bugs and ideas.
+
+Development happens on `main`, which passes all checks but can change at any time. `stable` holds the latest full release.
 
 Lindworm uses the [MIT license](LICENSE).
