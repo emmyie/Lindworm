@@ -840,6 +840,7 @@ mod tests {
     use crate::actions::{Request, part};
     use crate::findings::Goal;
     use crate::project::{Builder, Folder};
+    use crate::safety::Unsaved;
     use crate::view::Dialog;
     use crate::workspace::{Conflict, Keep};
 
@@ -1308,6 +1309,39 @@ mod tests {
         fs::remove_file(&path).unwrap();
         assert!(workspace.save(), "a deleted file is written again");
         assert!(path.exists());
+    }
+
+    #[test]
+    fn files_that_are_no_text_are_never_lost() {
+        let mut bench = Bench::new("no-text");
+        let workspace = &mut bench.workspace;
+        let latin = b"// caf\xe9\n";
+        let lamp = workspace.folder.code_path("lamp.rs");
+        fs::write(&lamp, latin).unwrap();
+        assert!(workspace.new_component("Lamp", "src").is_err());
+        assert_eq!(fs::read(&lamp).unwrap(), latin);
+
+        let sway = workspace.folder.code_path("sway.rs");
+        workspace.show_code("sway.rs", None);
+        workspace.code.current().unwrap().edit.insert("// mine\n");
+        let mine = workspace.code_text("sway.rs").to_owned();
+        fs::write(&sway, latin).unwrap();
+        assert!(!workspace.save(), "it asks what to keep");
+        workspace.resolve(Conflict::Code("sway.rs".to_owned()), Keep::Theirs);
+        assert_eq!(
+            (fs::read(&sway).unwrap(), workspace.code_text("sway.rs")),
+            (latin.to_vec(), mine.clone())
+        );
+
+        // The same after a crash of the editor.
+        let unsaved = Unsaved { scene: None, code: vec![("sway.rs".to_owned(), mine.clone())] };
+        workspace.code.close(workspace.code.current);
+        workspace.bring_back(&unsaved).unwrap();
+        assert_eq!(workspace.code_text("sway.rs"), mine);
+        assert!(!workspace.save());
+        assert_eq!(fs::read(&sway).unwrap(), latin);
+        workspace.resolve(Conflict::Code("sway.rs".to_owned()), Keep::Mine);
+        assert_eq!(fs::read_to_string(&sway).unwrap(), mine);
     }
 
     #[test]

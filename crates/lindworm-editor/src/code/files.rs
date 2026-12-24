@@ -56,14 +56,26 @@ impl CodeFile {
     }
 
     /// Nothing if the file is gone.
-    fn on_disk(&self) -> Option<String> {
-        Some(fs::read_to_string(&self.path).ok()?.replace("\r\n", "\n"))
+    ///
+    /// # Errors
+    ///
+    /// If it cannot be read, for example because it is no text.
+    fn on_disk(&self) -> Result<Option<String>, String> {
+        match fs::read_to_string(&self.path) {
+            Ok(text) => Ok(Some(text.replace("\r\n", "\n"))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("{}: {error}", self.name)),
+        }
     }
 
     /// Whether another program wrote something else since the file was opened or
     /// saved. A deleted file does not count, because saving loses nothing then.
     pub fn is_changed_elsewhere(&self) -> bool {
-        self.on_disk().is_some_and(|on_disk| on_disk != self.saved)
+        match self.on_disk() {
+            Ok(Some(on_disk)) => on_disk != self.saved,
+            Ok(None) => false,
+            Err(_) => true,
+        }
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -90,17 +102,18 @@ impl CodeFile {
     }
 
     /// Replaces the text with what another program wrote. It can be undone.
-    pub fn take_from_disk(&mut self) {
-        let Some(on_disk) = self.on_disk() else { return };
+    pub fn take_from_disk(&mut self) -> Result<(), String> {
+        let Some(on_disk) = self.on_disk()? else { return Ok(()) };
         self.edit.replace(0..self.edit.text().len(), &on_disk);
         self.edit.move_to(0, false);
         self.must_show_cursor = true;
         self.saved = on_disk;
+        Ok(())
     }
 
     /// Takes over what another program wrote, unless there are changes here.
     fn refresh(&mut self) {
-        let Some(on_disk) = self.on_disk() else { return };
+        let Ok(Some(on_disk)) = self.on_disk() else { return };
         if on_disk != self.saved && self.is_saved() {
             let cursor = self.edit.cursor();
             self.edit = TextEdit::new(on_disk.as_str());
@@ -128,23 +141,37 @@ impl CodeFiles {
         self.current = match found {
             Some(place) => place,
             None => {
-                let path = folder.code_path(name);
-                let text = fs::read_to_string(&path).map_err(|error| format!("{name}: {error}"))?;
-                let text = text.replace("\r\n", "\n");
-                self.open.push(CodeFile {
-                    name: name.to_owned(),
-                    path,
-                    edit: TextEdit::new(text.as_str()),
-                    saved: text,
-                    highlighted: String::new(),
-                    tokens: Vec::new(),
-                    must_show_cursor: true,
-                    shift: 0.0,
-                });
+                let text = fs::read_to_string(folder.code_path(name));
+                let text = text.map_err(|error| format!("{name}: {error}"))?;
+                self.add(folder, name, text.replace("\r\n", "\n"));
                 self.open.len() - 1
             }
         };
         Ok(&mut self.open[self.current])
+    }
+
+    /// Shows a file with a text that is not saved. It does not matter whether the
+    /// file is there and can be read. Saving it asks first if something would be lost.
+    pub fn show_unsaved(&mut self, folder: &Folder, name: &str, text: &str) {
+        if self.show(folder, name).is_err() {
+            self.add(folder, name, String::new());
+            self.current = self.open.len() - 1;
+        }
+        let edit = &mut self.open[self.current].edit;
+        edit.replace(0..edit.text().len(), text);
+    }
+
+    fn add(&mut self, folder: &Folder, name: &str, text: String) {
+        self.open.push(CodeFile {
+            name: name.to_owned(),
+            path: folder.code_path(name),
+            edit: TextEdit::new(text.as_str()),
+            saved: text,
+            highlighted: String::new(),
+            tokens: Vec::new(),
+            must_show_cursor: true,
+            shift: 0.0,
+        });
     }
 
     pub fn close(&mut self, place: usize) {

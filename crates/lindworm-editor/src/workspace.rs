@@ -293,14 +293,7 @@ impl Workspace {
             self.document.replace("Bring back the scenes", scene);
         }
         for (name, text) in &unsaved.code {
-            match self.code.show(&self.folder, name) {
-                Ok(file) => file.edit.replace(0..file.edit.text().len(), text),
-                // The file itself is gone.
-                Err(_) => self
-                    .folder
-                    .write(&format!("src/{name}"), text)
-                    .map_err(|error| format!("{name}: {error}"))?,
-            }
+            self.code.show_unsaved(&self.folder, name, text);
         }
         if unsaved.scene.is_none() {
             self.screen = Screen::Code;
@@ -504,10 +497,7 @@ impl Workspace {
                 };
                 match keep {
                     Keep::Mine => file.overwrite(),
-                    Keep::Theirs => {
-                        file.take_from_disk();
-                        Ok(())
-                    }
+                    Keep::Theirs => file.take_from_disk(),
                 }
             }
         };

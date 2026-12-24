@@ -197,11 +197,10 @@ impl FileChange {
 
 /// Makes sure that a file still is what the change was made for.
 fn expect(folder: &Folder, path: &str, content: Option<&str>) -> Result<(), String> {
-    let now = fs::read_to_string(folder.path(path)).ok();
-    if now.as_deref() == content {
+    // A file that is no text cannot be read, but is there all the same.
+    let Some(content) = content else { return is_free(folder, path) };
+    if folder.read(path).is_ok_and(|now| now == content) {
         Ok(())
-    } else if now.is_some() && content.is_none() {
-        Err(format!("There already is a file {path}."))
     } else {
         Err(format!("{path} was changed since then."))
     }

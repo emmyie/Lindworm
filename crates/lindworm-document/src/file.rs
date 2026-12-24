@@ -31,11 +31,14 @@ pub struct Damaged {
     pub sheets: BTreeMap<String, String>,
 }
 
+/// What is in a file, or what is wrong with it if it is no text.
+type Content = Result<String, String>;
+
 /// What is in the files, by the names of the scenes and pictures.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 struct Texts {
-    scenes: BTreeMap<String, String>,
-    sheets: BTreeMap<String, String>,
+    scenes: BTreeMap<String, Content>,
+    sheets: BTreeMap<String, Content>,
 }
 
 #[derive(Debug)]
@@ -119,23 +122,23 @@ impl Files {
         let path = |name: &str| self.scenes.join(scene_file(name));
         let main = texts.scenes.get(MAIN);
         let main = main.ok_or_else(|| format!("{} is missing", path(MAIN).display()))?;
-        let main = Scene::parse(main);
-        let main = main.map_err(|error| format!("{}: {error}", path(MAIN).display()))?;
+        let main = read_scene(main);
+        let main = main.map_err(|error| format!("{}, {error}", path(MAIN).display()))?;
         let mut all = Scene { objects: main.objects, ..Scene::default() };
         let mut damaged = Damaged::default();
         for (name, text) in texts.scenes.iter().filter(|(name, _)| *name != MAIN) {
-            match Scene::parse(text) {
+            match read_scene(text) {
                 Ok(scene) => {
                     let scene = Scene { objects: scene.objects, ..Scene::default() };
                     all.others.push((name.clone(), scene));
                 }
-                Err(error) => _ = damaged.scenes.insert(name.clone(), problem(&error)),
+                Err(problem) => _ = damaged.scenes.insert(name.clone(), problem),
             }
         }
         for (picture, text) in &texts.sheets {
-            match Sheet::parse(picture, text) {
+            match read_sheet(picture, text) {
                 Ok(sheet) => all.sheets.extend((!sheet.is_plain()).then_some(sheet)),
-                Err(error) => _ = damaged.sheets.insert(picture.clone(), problem(&error)),
+                Err(problem) => _ = damaged.sheets.insert(picture.clone(), problem),
             }
         }
         Ok((all, damaged))
@@ -207,15 +210,15 @@ impl Files {
     pub fn overwrite(&mut self, document: &Document) -> io::Result<()> {
         let all = document.all();
         let sheets = all.sheets.iter().map(|sheet| (sheet.picture.as_str(), sheet.write()));
-        let is_plain = |picture: &str, text: &str| {
-            Sheet::parse(picture, text).is_ok_and(|sheet| sheet.is_plain())
+        let is_plain = |picture: &str, content: &Content| {
+            read_sheet(picture, content).is_ok_and(|sheet| sheet.is_plain())
         };
         Folder {
             path: &self.animations,
             ending: SHEET,
             known: &mut self.known.sheets,
             damaged: &mut self.damaged.sheets,
-            normal: &|picture, text| Some(Sheet::parse(picture, text).ok()?.write()),
+            normal: &|picture, content| Some(read_sheet(picture, content).ok()?.write()),
             // Somebody may want to fill an empty one.
             is_kept: &is_plain,
         }
@@ -226,7 +229,7 @@ impl Files {
             ending: SCENE,
             known: &mut self.known.scenes,
             damaged: &mut self.damaged.scenes,
-            normal: &|_, text| Some(Scene::parse(text).ok()?.write_objects()),
+            normal: &|_, content| Some(read_scene(content).ok()?.write_objects()),
             is_kept: &|_, _| false,
         }
         .write(scenes.collect())?;
@@ -240,6 +243,14 @@ impl Files {
     }
 }
 
+fn read_scene(content: &Content) -> Result<Scene, String> {
+    Scene::parse(content.as_ref()?).map_err(|error| problem(&error))
+}
+
+fn read_sheet(picture: &str, content: &Content) -> Result<Sheet, String> {
+    Sheet::parse(picture, content.as_ref()?).map_err(|error| problem(&error))
+}
+
 fn problem(error: &SceneError) -> String {
     format!("line {}: {}", error.line, error.problem)
 }
@@ -247,8 +258,8 @@ fn problem(error: &SceneError) -> String {
 /// The first damaged file that was not like this before.
 fn first_new<'a>(
     damaged: &'a BTreeMap<String, String>,
-    now: &BTreeMap<String, String>,
-    before: &BTreeMap<String, String>,
+    now: &BTreeMap<String, Content>,
+    before: &BTreeMap<String, Content>,
 ) -> Option<(&'a String, &'a String)> {
     damaged.iter().find(|(name, _)| now.get(*name) != before.get(*name))
 }
@@ -257,12 +268,12 @@ fn first_new<'a>(
 struct Folder<'a> {
     path: &'a Path,
     ending: &'static str,
-    known: &'a mut BTreeMap<String, String>,
+    known: &'a mut BTreeMap<String, Content>,
     damaged: &'a mut BTreeMap<String, String>,
     /// How the editor would write a file, or nothing if it is damaged.
-    normal: &'a dyn Fn(&str, &str) -> Option<String>,
+    normal: &'a dyn Fn(&str, &Content) -> Option<String>,
     /// Whether a file stays although it is not needed.
-    is_kept: &'a dyn Fn(&str, &str) -> bool,
+    is_kept: &'a dyn Fn(&str, &Content) -> bool,
 }
 
 impl Folder<'_> {
@@ -275,14 +286,12 @@ impl Folder<'_> {
             let written = old.remove(name);
             // A file that says the same in another way stays as it is.
             let same = written.filter(|old| (self.normal)(name, old).as_ref() == Some(&text));
-            let is_same = same.is_some();
-            let text = same.unwrap_or(text);
-            if !is_same {
+            if same.is_none() {
                 write(&self.path.join(format!("{name}{}", self.ending)), &text)?;
             }
             // If a later file cannot be written, this one must not look like a change
             // by another program.
-            self.known.insert(name.to_owned(), text);
+            self.known.insert(name.to_owned(), same.unwrap_or(Ok(text)));
             self.damaged.remove(name);
         }
         for (name, text) in old {
@@ -310,7 +319,7 @@ fn read_folder(
     folder: &Path,
     ending: &str,
     before: &str,
-    found: &mut BTreeMap<String, String>,
+    found: &mut BTreeMap<String, Content>,
 ) -> io::Result<()> {
     let entries = match fs::read_dir(folder) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -332,13 +341,16 @@ fn read_folder(
     Ok(())
 }
 
-/// Anything that is no text is replaced, and noticed when the text is parsed.
 /// Errors name the file.
-fn read_text(path: &Path) -> io::Result<String> {
+fn read_text(path: &Path) -> io::Result<Content> {
     let bytes = fs::read(path);
     let bytes = bytes
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(String::from_utf8(bytes).map_err(|error| {
+        let good = &error.as_bytes()[..error.utf8_error().valid_up_to()];
+        let line = good.iter().filter(|byte| **byte == b'\n').count() + 1;
+        format!("line {line}: this is no text in UTF-8")
+    }))
 }
 
 /// A crash in the middle must not leave half a file.
@@ -486,7 +498,7 @@ mod tests {
 
         let (mut file, mut document) = Files::open(&folder, &animations).unwrap();
         assert_eq!(file.damaged().sheets.keys().collect::<Vec<_>>(), ["moth.png"]);
-        assert!(file.damaged().sheets["moth.png"].starts_with("line 3: "), "{:?}", file.damaged());
+        assert!(file.damaged().sheets["moth.png"].starts_with("line 5: "), "{:?}", file.damaged());
         assert_eq!(document.all().sheets.len(), 1);
         let cut = |picture: &str, columns| {
             let sheet = Some(Sheet { columns, ..Sheet::new(picture) });
@@ -496,6 +508,15 @@ mod tests {
         file.save(&document).unwrap();
         assert_eq!(fs::read(&moth).unwrap(), marks);
         assert!(plain.exists(), "nobody asked to remove it");
+
+        // A letter in another encoding could be read, but not be written back.
+        let latin = b"lindworm-scene 1\n\nobject 00000001 Caf\xe9\n";
+        fs::write(folder.join("cafe.scene"), latin).unwrap();
+        let (mut other, all) = Files::open(&folder, &animations).unwrap();
+        assert_eq!(other.damaged().scenes["cafe"], "line 3: this is no text in UTF-8");
+        other.overwrite(&all).unwrap();
+        assert_eq!(fs::read(folder.join("cafe.scene")).unwrap(), latin);
+        fs::remove_file(folder.join("cafe.scene")).unwrap();
 
         // Another file breaks while the scene is open.
         fs::write(&bat, "lindworm-frames 1\ncolumns 0\n").unwrap();
