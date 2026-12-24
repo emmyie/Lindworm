@@ -54,7 +54,7 @@ pub struct Fonts {
 struct Letters {
     atlas: Atlas,
     known: HashMap<Look, Option<Drawing>>,
-    /// The atlas cannot give space back. When it is full, it starts over.
+    /// The atlas cannot give space back. When it was full, the next frame starts over.
     is_full: bool,
     shaping: ShapeContext,
     scaling: ScaleContext,
@@ -129,14 +129,20 @@ impl Fonts {
         self.files.remove(name);
     }
 
-    /// The pictures of all letters that were needed so far.
-    pub fn atlas(&mut self) -> &mut Atlas {
+    /// Call this before the shapes of a frame are made. It makes space if the letters did
+    /// not all fit in the last one. That cannot happen later in a frame: shapes point to
+    /// places in the atlas. Letters that find no place are left out until the next frame.
+    pub fn begin_frame(&mut self) {
         let letters = self.letters.get_mut();
         if std::mem::take(&mut letters.is_full) {
             letters.atlas = Atlas::new(LARGEST_SIZE, 1);
             letters.known.clear();
         }
-        &mut letters.atlas
+    }
+
+    /// The pictures of all letters that were needed so far.
+    pub fn atlas(&mut self) -> &mut Atlas {
+        &mut self.letters.get_mut().atlas
     }
 
     /// The font of this name, and the others for the letters that it does not have.

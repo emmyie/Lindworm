@@ -154,6 +154,37 @@ fn letters_and_pictures_appear_one_after_the_other() {
 }
 
 #[test]
+fn a_full_atlas_does_not_take_letters_from_the_frame_that_is_made() {
+    let mut fonts = Fonts::default();
+    let count = |fonts: &Fonts, text: &str| {
+        let item = Drawn {
+            object: 1,
+            center: [0.0; 2],
+            angle: 0.0,
+            half: [0.0, 0.5],
+            color: [255; 4],
+            look: lindworm_link::DrawnLook::Text(words("pixel", text)),
+        };
+        let mut canvas = Canvas::new([10.0; 2]);
+        fonts.paint(&mut canvas, &item, &words("pixel", text), &Pictures::default());
+        canvas.shapes.len()
+    };
+    assert_eq!(count(&fonts, "ab"), 2);
+    // Takes all the space that is left, also next to the letters that are there.
+    for height in (1..=64).rev() {
+        for width in [1000, 1] {
+            let block = vec![0; (width * height) as usize];
+            while fonts.letters.borrow_mut().place(width, height, &block).is_some() {}
+        }
+    }
+    assert_eq!(count(&fonts, "abc"), 2, "only the new letter is left out");
+    fonts.atlas();
+    assert_eq!(count(&fonts, "abc"), 2, "handing over the picture changes nothing");
+    fonts.begin_frame();
+    assert_eq!(count(&fonts, "abc"), 3);
+}
+
+#[test]
 fn only_font_files_can_be_added() {
     let mut fonts = Fonts::default();
     assert!(fonts.add("a.ttf", b"no font").is_err());

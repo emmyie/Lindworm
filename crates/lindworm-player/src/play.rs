@@ -218,6 +218,7 @@ impl<W: Project> Program for Player<W> {
         let [x, y] = controls.mouse_pixels;
         let from_middle = [x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y];
         self.mouse = fit.mouse(from_middle);
+        self.fonts.begin_frame();
         let media = Media { pictures: &self.pictures, fonts: &self.fonts };
         let mut canvas = fit.canvas(&scenery, media);
         if self.settings.pointer == PointerInfo::Crosshair && self.crash.is_none() {
