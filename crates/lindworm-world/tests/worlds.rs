@@ -153,6 +153,8 @@ fn components_describe_themselves() {
     assert!(write("mood", "Angry").is_err());
     assert_eq!(write("speed", "fast"), Err("`fast` is not a number from -32768 to 32767".into()));
     assert!(write("seen", "[]").is_err(), "hidden fields belong to the rules");
+    let far = world.place[moth].write("position", "40000 0", &world.objects);
+    assert_eq!(far, Err("`40000 0` is not two numbers from -32768 to 32767".into()));
 }
 
 #[test]

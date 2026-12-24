@@ -77,7 +77,7 @@ pub fn write_field<T: FieldValue>(
         Kind::Number => "a number from -32768 to 32767",
         Kind::Whole => "a whole number that fits",
         Kind::Switch => "`true` or `false`",
-        Kind::Vector => "two numbers",
+        Kind::Vector => "two numbers from -32768 to 32767",
         Kind::Angle => "an angle in degrees",
         Kind::Color => "a color such as `ffdf9a`",
         Kind::Text => "a text",
