@@ -19,7 +19,7 @@ use super::overview::{
 use super::tiles::{self, KindEdit, Painting};
 use super::tools::read;
 use crate::assets::Asset;
-use crate::checks::{broken_range, cut_kinds, missing_solid_tile};
+use crate::checks::{broken_range, cut_kinds, is_cut_too_small, missing_solid_tile};
 use crate::filing::{checked_name, renaming_scenes};
 use crate::findings::forget;
 use crate::outline::MOST_TRACED;
@@ -407,6 +407,9 @@ fn change_picture(
     if [sheet.columns, sheet.rows].iter().any(|side| !(1..=Sheet::MOST).contains(side)) {
         return Err(format!("columns and rows go from 1 to {}", Sheet::MOST));
     }
+    if edit.columns.is_some() || edit.rows.is_some() {
+        frames_have_pixels(folder, &sheet)?;
+    }
     for (name, edit) in edit.animations {
         change_clip(&mut sheet, &name, edit)?;
     }
@@ -512,6 +515,22 @@ only loses what it has of its own"
 
 /// Fails with the names of the animations that have frames which the picture does
 /// not have.
+fn frames_have_pixels(folder: &Folder, sheet: &Sheet) -> Result<(), String> {
+    let mut pictures = Pictures::default();
+    if let Ok(file) = fs::read(folder.path(&Asset::Picture.path_of(&sheet.picture))) {
+        // One that cannot be shown has no size, and is a problem of its own.
+        let _ = pictures.add(&sheet.picture, &file);
+    }
+    let Some([width, height]) = pictures.size(&sheet.picture) else { return Ok(()) };
+    if !is_cut_too_small(sheet, [width, height]) {
+        return Ok(());
+    }
+    Err(format!(
+        "the picture is {width} x {height} pixels, so it can have at most {width} columns and \
+         {height} rows"
+    ))
+}
+
 /// Whether a sheet with fewer frames than before still has all that it names.
 fn nothing_is_cut_off(sheet: &Sheet) -> Result<(), String> {
     let cut = sheet.clips.iter().filter(|clip| clip.last >= sheet.count());
@@ -801,6 +820,25 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_frame_has_at_least_a_pixel() {
+        let root = env::temp_dir().join(format!("lindworm-thin-{}", process::id()));
+        let folder = Folder::create(&root, "Thin").unwrap();
+        crate::pictures::tests::write(&folder, "land.png", 16, 8);
+        let mut document = Document::new(Scene::default());
+        let mut cut = |columns: i32, rows: i32| {
+            let change =
+                json!({ "op": "picture", "picture": "land.png", "columns": columns, "rows": rows });
+            apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap())
+        };
+        for (columns, rows) in [(64, 64), (17, 1), (1, 9)] {
+            let problem = cut(columns, rows).unwrap_err();
+            assert!(problem.contains("at most 16 columns and 8 rows"), "{problem}");
+        }
+        cut(16, 8).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn cutting_into_fewer_tiles_keeps_none_that_are_gone() {

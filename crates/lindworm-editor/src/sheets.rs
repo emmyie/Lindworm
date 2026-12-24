@@ -434,6 +434,17 @@ mod tests {
     }
 
     #[test]
+    fn frames_without_a_pixel_are_found() {
+        let mut bench = moths("thin-frames");
+        let workspace = &mut bench.workspace;
+        let mut sheet = workspace.sheet("moth.png");
+        // The picture is 16 pixels high.
+        sheet.rows = 17;
+        workspace.set_sheet("Cut", sheet, None);
+        assert_eq!(problems(workspace), ["moth.png is cut into frames smaller than a pixel"]);
+    }
+
+    #[test]
     fn marks_on_tiles_that_a_cut_no_longer_has_are_found() {
         let mut bench = moths("cut-tiles");
         let workspace = &mut bench.workspace;

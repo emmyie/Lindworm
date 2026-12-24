@@ -624,6 +624,16 @@ impl Checked<'_> {
                 findings.push(Finding { repair, ..warning(text, details) });
                 continue;
             }
+            let size = self.pictures.loaded.size(picture);
+            if let Some([width, height]) = size.filter(|size| is_cut_too_small(sheet, *size)) {
+                let text = format!("{picture} is cut into frames smaller than a pixel");
+                let details = format!(
+                    "It is {width} x {height} pixels, and has {} columns and {} rows.",
+                    sheet.columns, sheet.rows
+                );
+                let goal = Goal::File(Asset::Picture, picture.clone());
+                findings.push(Finding { goal, ..warning(text, details) });
+            }
             findings.extend(cut_off_tiles(sheet));
             for clip in sheet.clips.iter().filter(|clip| clip.last >= sheet.count()) {
                 let text = format!("{} of {picture} has frames that do not exist", clip.name);
@@ -651,6 +661,12 @@ impl Checked<'_> {
         similar(name, &names)
             .map_or(String::new(), |other| format!(" There is one called {other}."))
     }
+}
+
+/// Whether there are more columns or rows than the picture has pixels.
+pub fn is_cut_too_small(sheet: &Sheet, [width, height]: [u32; 2]) -> bool {
+    let is_more = |count: i32, pixels: u32| u32::try_from(count).is_ok_and(|count| count > pixels);
+    is_more(sheet.columns, width) || is_more(sheet.rows, height)
 }
 
 /// The last tile that is solid although the picture is not cut into that many.
