@@ -4,7 +4,7 @@ extern crate lindworm_world as lindworm;
 
 use lindworm::{
     Angle, Body, Cell, Collider, EntityId, Form, Fx, Game, Pad, Paint, Place, Scene, Sheet, Tick,
-    Tile, TileForm, Tiles, Vec2, fx, vec2,
+    Tile, TileForm, Tiles, Touch, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback};
 
@@ -194,6 +194,27 @@ fn a_landing_is_one_touch_and_a_corner_two() {
     ways.sort_by_key(|way| (way.x, way.y));
     assert_eq!(ways, [vec2!(0, 1), vec2!(1, 0)]);
     assert_eq!(world.touches.of(map).count(), 2);
+}
+
+#[test]
+fn every_touch_of_an_object_is_found() {
+    let (mut world, map) = world(&["#      #", "#      #", "########"]);
+    // The walls touch each other and the map, or one of these, and cannot move.
+    for x in 1..=3 {
+        let wall = loose(&mut world, Vec2::new(Fx::int(x), fx!(3)), Form::Box, vec2!(1, 1));
+        world.body.remove(wall);
+    }
+    for x in 2..=12 {
+        loose(&mut world, Vec2::new(Fx::ratio(x, 2), fx!(2)), Form::Round, vec2!(0.7, 0.7));
+    }
+    run(&mut world, 90);
+    let ids: Vec<EntityId> = world.objects.iter().map(|(id, _)| id).collect();
+    for id in &ids {
+        let all: Vec<&Touch> = world.touches.iter().filter(|touch| touch.object == *id).collect();
+        assert_eq!(world.touches.of(*id).collect::<Vec<_>>(), all);
+    }
+    assert!(world.touches.of(map).count() > 5);
+    assert_eq!(world.touches.of(ids[2]).count(), 2, "a wall between two others");
 }
 
 /// Boxes and balls of many sizes fly around in a closed room with slopes and pillars.

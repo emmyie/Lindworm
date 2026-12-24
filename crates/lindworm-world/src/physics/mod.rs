@@ -67,6 +67,7 @@ hash_fields!(Touch { object, other, away, is_new, cell });
 /// one touch for each of them then.
 #[derive(Clone, Default)]
 pub struct Touches {
+    /// Sorted by the object, and then by the other one.
     all: Vec<Touch>,
     // What the next tick goes on from.
     grips: Vec<Grip>,
@@ -101,7 +102,8 @@ hash_fields!(Hold { object, to, at, point, angle, push });
 
 impl Touches {
     pub fn of(&self, id: EntityId) -> impl Iterator<Item = &Touch> {
-        self.all.iter().filter(move |touch| touch.object == id)
+        let start = self.all.partition_point(|touch| touch.object < id);
+        self.all.iter().skip(start).take_while(move |touch| touch.object == id)
     }
 
     /// Every pair, once for each of the two objects.
