@@ -652,8 +652,14 @@ pub fn part(component: &str, fields: &[(&str, &str)]) -> Part {
     Part { component: component.to_owned(), fields }
 }
 
-/// Opens a file, a folder or a page in whatever program the system uses for it.
 pub fn open_elsewhere(workspace: &mut Workspace, path: &Path) {
+    if let Err(problem) = open_with_system(path) {
+        workspace.complain(problem);
+    }
+}
+
+/// Opens a file, a folder or a page in whatever program the system uses for it.
+pub fn open_with_system(path: &Path) -> Result<(), String> {
     let program = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -661,9 +667,8 @@ pub fn open_elsewhere(workspace: &mut Workspace, path: &Path) {
     } else {
         "xdg-open"
     };
-    if let Err(error) = std::process::Command::new(program).arg(path).spawn() {
-        workspace.complain(format!("Cannot open {}: {error}", path.display()));
-    }
+    let started = std::process::Command::new(program).arg(path).spawn();
+    started.map(drop).map_err(|error| format!("Cannot open {}: {error}", path.display()))
 }
 
 #[cfg(test)]

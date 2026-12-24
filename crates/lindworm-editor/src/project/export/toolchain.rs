@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::job::Job;
+use crate::programs;
 
 /// The Rust installation that a project uses.
 pub struct Toolchain {
@@ -15,8 +15,9 @@ pub struct Toolchain {
 
 impl Toolchain {
     pub fn find(project: &Path, job: &Job) -> Result<Toolchain, String> {
-        let ask =
-            |question: &[&str]| job.read(Command::new("rustc").current_dir(project).args(question));
+        let ask = |question: &[&str]| {
+            job.read(programs::command("rustc").current_dir(project).args(question))
+        };
         let about = ask(&["-vV"])?;
         let value = |name: &str| {
             let value = about.lines().find_map(|line| line.strip_prefix(name));
@@ -45,7 +46,7 @@ impl Toolchain {
             return Ok(());
         }
         job.say(format!("Downloading Rust for {name}"));
-        let mut rustup = Command::new("rustup");
+        let mut rustup = programs::command("rustup");
         rustup.current_dir(&self.project).args(["target", "add", target]);
         job.read(&mut rustup).map(drop).map_err(|problem| {
             format!("Rust's parts for {name} cannot be added with rustup.\n{problem}")

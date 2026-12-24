@@ -1,14 +1,14 @@
-//! What the authors of the libraries in a game ask for: their license texts have
-//! to come with it.
+//! What the authors of the libraries in a program ask for: their license texts
+//! have to come with it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Deserialize;
 
 use super::job::Job;
+use crate::programs;
 use crate::project::folder::engine_root;
 
 const RUST: &str = include_str!("../../../template/rust-license.txt");
@@ -53,21 +53,44 @@ struct Kind {
     kind: Option<String>,
 }
 
-pub fn collect(project: &Path, target: &str, job: &Job) -> Result<String, String> {
-    let mut cargo = Command::new("cargo");
-    cargo.current_dir(project).args(["metadata", "--format-version=1", "--color=never"]);
-    cargo.args(["--features", "lindworm/window", "--filter-platform", target]);
-    let metadata = job.read(&mut cargo)?;
-    let metadata: Metadata =
-        serde_json::from_str(&metadata).map_err(|error| format!("cargo metadata: {error}"))?;
-    Ok(write(&metadata, project))
+/// For an exported game.
+pub fn of_game(project: &Path, target: &str, job: &Job) -> Result<String, String> {
+    let metadata = read(project, &["--features", "lindworm/window"], target, job)?;
+    Ok(write(&metadata, project, &[]))
 }
 
-fn write(metadata: &Metadata, project: &Path) -> String {
+/// For the editor itself.
+pub fn of_editor(target: &str, job: &Job) -> Result<String, String> {
+    let project = engine_root().join("crates/lindworm-editor");
+    let metadata = read(&project, &["--locked"], target, job)?;
+    let others = [
+        ("Inter (font)", include_str!("../../../../lindworm-ui/fonts/Inter-OFL.txt")),
+        (
+            "JetBrains Mono (font)",
+            include_str!("../../../../lindworm-ui/fonts/JetBrainsMono-OFL.txt"),
+        ),
+        ("Lucide (icons)", include_str!("../../../../lindworm-ui/lucide-LICENSE.txt")),
+    ];
+    Ok(write(&metadata, &project, &others))
+}
+
+fn read(folder: &Path, options: &[&str], target: &str, job: &Job) -> Result<Metadata, String> {
+    let mut cargo = programs::command("cargo");
+    cargo.current_dir(folder).args(["metadata", "--format-version=1", "--color=never"]);
+    cargo.args(options).args(["--filter-platform", target]);
+    let metadata = job.read(&mut cargo)?;
+    serde_json::from_str(&metadata).map_err(|error| format!("cargo metadata: {error}"))
+}
+
+/// `others` are parts that cargo does not know about.
+fn write(metadata: &Metadata, project: &Path, others: &[(&str, &str)]) -> String {
     // Most libraries share a few texts.
     let mut texts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut add = |text: String, name: String| texts.entry(text).or_default().insert(name);
     add(RUST.trim().to_owned(), "Rust's standard library".to_owned());
+    for (name, text) in others {
+        add(text.trim().to_owned(), (*name).to_owned());
+    }
     let used = used(&metadata.resolve);
     let engine = engine_root();
     let engine = engine.canonicalize().unwrap_or(engine);
@@ -93,7 +116,8 @@ fn write(metadata: &Metadata, project: &Path) -> String {
             add(text, name.clone());
         }
     }
-    let mut all = "This game contains software by other people, under these licenses:\n".to_owned();
+    let mut all =
+        "This program contains software by other people, under these licenses:\n".to_owned();
     for (text, names) in texts {
         let names: Vec<String> = names.into_iter().collect();
         let line = "-".repeat(72);

@@ -11,6 +11,18 @@ use crate::{FromGame, ToGame};
 /// Tells the game that the editor started it.
 pub(crate) const MARK_OF_THE_EDITOR: &str = "LINDWORM_EDITOR";
 
+/// Keeps Windows from opening a console window for a program. Other systems never
+/// do that.
+pub fn hide_console(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(command, CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 /// A running game. Dropping it ends the game.
 pub struct GameProcess {
     child: Child,
@@ -35,7 +47,9 @@ impl GameProcess {
     ///
     /// If the program cannot be started.
     pub fn start(program: &Path, folder: &Path) -> io::Result<GameProcess> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        hide_console(&mut command);
+        let mut child = command
             .current_dir(folder)
             .env(MARK_OF_THE_EDITOR, "1")
             .stdin(Stdio::piped())

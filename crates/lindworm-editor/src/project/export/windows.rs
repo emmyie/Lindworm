@@ -6,7 +6,7 @@ use std::{fs, io};
 
 use super::job::Job;
 use super::toolchain::Toolchain;
-use crate::settings;
+use crate::{programs, settings};
 
 pub const TARGET: &str = "x86_64-pc-windows-gnu";
 
@@ -75,7 +75,7 @@ fn libraries(version: &str, job: &Job) -> Result<PathBuf, String> {
     }
     fs::create_dir_all(&unfinished).map_err(failed)?;
     let archive = unfinished.join("archive");
-    let mut curl = Command::new("curl");
+    let mut curl = programs::command("curl");
     curl.args([
         "--fail",
         "--silent",
@@ -87,7 +87,7 @@ fn libraries(version: &str, job: &Job) -> Result<PathBuf, String> {
     ]);
     curl.arg(&archive).arg(format!("https://static.rust-lang.org/dist/{name}.tar.gz"));
     job.read(&mut curl)?;
-    job.read(Command::new("tar").arg("-xzf").arg(&archive).arg("-C").arg(&unfinished))?;
+    job.read(programs::command("tar").arg("-xzf").arg(&archive).arg("-C").arg(&unfinished))?;
     let inside = format!("{name}/rust-mingw/lib/rustlib/{TARGET}/lib/self-contained");
     fs::rename(unfinished.join(inside), &libraries).map_err(failed)?;
     fs::remove_dir_all(&unfinished).map_err(failed)?;

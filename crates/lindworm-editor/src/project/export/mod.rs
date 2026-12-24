@@ -7,7 +7,6 @@ mod web;
 mod windows;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 use std::{fs, io};
 
@@ -15,8 +14,9 @@ use job::{Job, Message, Remote};
 use toolchain::Toolchain;
 
 use super::builder::read_output;
+use super::folder::engine_root;
 use super::{Folder, MAIN_FILE};
-use crate::names;
+use crate::{names, programs};
 
 /// Older projects start their game with this, which only works in the editor.
 const OLD_START: &str = "lindworm::serve::<World>()";
@@ -173,6 +173,13 @@ fn goal(folder: &Folder, platform: Platform) -> PathBuf {
     folder.path("exports").join(platform.folder()).join(name)
 }
 
+/// The licenses of everything that the editor for this computer contains.
+pub fn licenses_of_editor() -> Result<String, String> {
+    let job = Job::unwatched();
+    let toolchain = Toolchain::find(&engine_root(), &job)?;
+    licenses::of_editor(&toolchain.host, &job)
+}
+
 /// Changes how the game starts, if it still does it in the old way.
 fn make_independent(folder: &Folder) -> Result<(), String> {
     let main = folder.read(MAIN_FILE).map_err(|error| format!("{MAIN_FILE}: {error}"))?;
@@ -195,7 +202,7 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
     };
     toolchain.add_target(target, platform.name(), job)?;
 
-    let mut cargo = Command::new("cargo");
+    let mut cargo = programs::command("cargo");
     cargo
         .current_dir(folder.root())
         .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
@@ -229,7 +236,7 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
     fs::create_dir_all(place).map_err(cannot_write)?;
     // They are large, and can be made again at any time.
     fs::write(exports.join(".gitignore"), "*\n").map_err(cannot_write)?;
-    let licenses = licenses::collect(folder.root(), target, job)?;
+    let licenses = licenses::of_game(folder.root(), target, job)?;
     fs::write(place.join("Licenses.txt"), licenses).map_err(cannot_write)?;
     if platform == Platform::Web {
         let page = web::page(&program, &names::title(&folder.package()))?;

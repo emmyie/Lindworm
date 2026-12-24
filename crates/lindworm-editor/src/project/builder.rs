@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::Deserialize;
 
 use super::Folder;
+use crate::programs;
 
 const LOOK_FOR_CHANGES_EVERY: Duration = Duration::from_millis(300);
 
@@ -155,7 +156,7 @@ fn stamps(folder: &Folder) -> Vec<(PathBuf, SystemTime)> {
 }
 
 fn run_cargo(folder: &Folder) -> Finished {
-    let result = Command::new("cargo")
+    let result = programs::command("cargo")
         .args(["build", "--message-format=json", "--color=never"])
         .current_dir(folder.root())
         .env("CARGO_TARGET_DIR", folder.working_folder().join("build"))

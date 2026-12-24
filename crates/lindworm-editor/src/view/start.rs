@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use lindworm_draw::{Color, Shape};
 use lindworm_ui::{Button, Icon, Id, Key, Rect, Style, Ui};
 
-use crate::names;
 use crate::settings::{self, Settings};
+use crate::{names, programs};
 
 /// What is shown while no project is open.
 pub struct StartScreen {
@@ -14,6 +14,8 @@ pub struct StartScreen {
     folder: String,
     other: String,
     pub problem: Option<String>,
+    /// Without Rust, no game can be built.
+    has_rust: bool,
 }
 
 pub enum StartRequest {
@@ -26,6 +28,8 @@ pub enum StartRequest {
     Browse,
     /// Lets the user choose where new projects go.
     BrowseForNew,
+    /// Opens the page that Rust can be installed from.
+    GetRust,
     /// Takes a project off the list. Its files stay.
     Forget(PathBuf),
 }
@@ -37,6 +41,7 @@ impl Default for StartScreen {
             folder: settings::projects_folder().display().to_string(),
             other: String::new(),
             problem: None,
+            has_rust: programs::has_rust(),
         }
     }
 }
@@ -65,7 +70,23 @@ impl StartScreen {
         left.cut_right(18.0);
         let created = self.show_new(ui, left);
         let opened = self.show_open(ui, settings, right);
-        created.or(opened)
+        let top = (area.bottom() + 18.0).min(window.bottom() - 40.0);
+        let below = Rect { top, height: 32.0, ..area };
+        created.or(opened).or_else(|| self.show_missing_rust(ui, below))
+    }
+
+    fn show_missing_rust(&mut self, ui: &mut Ui, mut row: Rect) -> Option<StartRequest> {
+        // It may be installed while the editor is open.
+        self.has_rust = self.has_rust || programs::has_rust();
+        if self.has_rust {
+            return None;
+        }
+        let width = ui.button_width(Some(Icon::External), "Get Rust");
+        let button = row.cut_right(width);
+        let text = "Games are built with Rust, which is not installed yet.";
+        ui.text(row, text, Style::Body, ui.theme.bad);
+        ui.button(button, Button::Main, Some(Icon::External), "Get Rust")
+            .then_some(StartRequest::GetRust)
     }
 
     fn show_new(&mut self, ui: &mut Ui, area: Rect) -> Option<StartRequest> {

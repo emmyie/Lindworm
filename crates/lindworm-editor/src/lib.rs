@@ -13,6 +13,7 @@ mod filing;
 mod findings;
 mod marks;
 mod names;
+mod programs;
 mod project;
 mod run;
 mod safety;
@@ -24,4 +25,4 @@ mod view;
 mod workspace;
 
 pub use app::Editor;
-pub use command::export;
+pub use command::{export, print_licenses};

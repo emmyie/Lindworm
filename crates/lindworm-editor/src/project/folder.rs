@@ -203,12 +203,17 @@ fn not_a_project(root: &Path) -> String {
     format!("{} is not a Lindworm project.", root.display())
 }
 
-/// Where the source of the engine is.
+/// Where the source of the engine is. A downloaded editor has it next to itself.
 pub(super) fn engine_root() -> PathBuf {
+    let program = std::env::current_exe().and_then(fs::canonicalize).unwrap_or_default();
+    let next_to_it = program.with_file_name("engine");
+    if next_to_it.join("crates/lindworm/Cargo.toml").exists() {
+        return next_to_it;
+    }
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The `lindworm` crate next to the editor's own source.
+/// The `lindworm` crate in the source of the engine.
 fn engine_path() -> Result<String, String> {
     let path = engine_root().join("crates/lindworm");
     let path = path.canonicalize().map_err(|_| {

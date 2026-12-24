@@ -2,7 +2,17 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use crate::project::{Exporter, Folder, Platform};
+use crate::project::{Exporter, Folder, Platform, licenses_of_editor};
+
+/// Prints the licenses of everything that this editor contains.
+///
+/// # Errors
+///
+/// If cargo cannot tell what that is.
+pub fn print_licenses() -> Result<(), String> {
+    print!("{}", licenses_of_editor()?);
+    Ok(())
+}
 
 /// Exports a project without opening a window. `names` are those of the folders
 /// that the games go to: `linux`, `macos`, `windows` and `web`.

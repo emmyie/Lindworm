@@ -19,5 +19,5 @@ pub use message::{
     ComponentInfo, CrashInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FieldTrace, FromGame,
     IssueInfo, Moment, ObjectInfo, Scenery, ToGame, Traces, Value, Watched,
 };
-pub use process::{GameProcess, Received};
+pub use process::{GameProcess, Received, hide_console};
 pub use serve::serve;

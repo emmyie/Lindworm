@@ -70,6 +70,11 @@ impl Drop for Remote {
 }
 
 impl Job {
+    /// Work that nobody watches or stops.
+    pub fn unwatched() -> Job {
+        Job { sender: mpsc::channel().0, current: Arc::default() }
+    }
+
     pub fn say(&self, step: impl Into<String>) {
         // See above.
         let _ = self.sender.send(Message::Step(step.into()));

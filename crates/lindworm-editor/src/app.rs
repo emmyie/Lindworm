@@ -105,6 +105,9 @@ impl Editor {
                 self.browse(BrowseFor::NewProjects);
                 Ok(())
             }
+            StartRequest::GetRust => {
+                crate::actions::open_with_system(Path::new("https://rustup.rs"))
+            }
             StartRequest::Forget(root) => {
                 self.settings.forget(&root);
                 self.save_settings();
