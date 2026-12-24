@@ -19,6 +19,7 @@ use super::overview::{
 use super::tiles::{self, KindEdit, Painting};
 use super::tools::read;
 use crate::assets::Asset;
+use crate::checks::{cut_kinds, missing_solid_tile};
 use crate::filing::{checked_name, renaming_scenes};
 use crate::findings::forget;
 use crate::outline::MOST_TRACED;
@@ -408,12 +409,12 @@ fn change_picture(
     for (name, edit) in edit.animations {
         change_clip(&mut sheet, &name, edit)?;
     }
-    if sheet.count() < frames_before {
-        frames_are_there(&sheet)?;
-    }
     tiles::change_solid(&mut sheet, &edit.solid)?;
     for (name, edit) in edit.kinds {
         tiles::change_kind(&mut sheet, &name, edit)?;
+    }
+    if sheet.count() < frames_before {
+        nothing_is_cut_off(&sheet)?;
     }
     document.apply("Picture", [Change::SetSheet { picture, sheet: Some(sheet.clone()) }]);
     let names: Vec<&str> = sheet.clips.iter().map(|clip| clip.name.as_str()).collect();
@@ -510,18 +511,33 @@ only loses what it has of its own"
 
 /// Fails with the names of the animations that have frames which the picture does
 /// not have.
-fn frames_are_there(sheet: &Sheet) -> Result<(), String> {
+/// Whether a sheet with fewer frames than before still has all that it names.
+fn nothing_is_cut_off(sheet: &Sheet) -> Result<(), String> {
     let cut = sheet.clips.iter().filter(|clip| clip.last >= sheet.count());
     let cut: Vec<&str> = cut.map(|clip| clip.name.as_str()).collect();
-    if cut.is_empty() {
-        return Ok(());
+    let count = sheet.count();
+    if !cut.is_empty() {
+        return Err(format!(
+            "with {count} frames, these animations have frames that do not exist: {}. Give them \
+other `frames` in the same change, or remove them with null",
+            cut.join(", ")
+        ));
     }
-    Err(format!(
-        "with {} frames, these animations have frames that do not exist: {}. Give them other \
-`frames` in the same change, or remove them with null",
-        sheet.count(),
-        cut.join(", ")
-    ))
+    if let Some(last) = missing_solid_tile(sheet) {
+        return Err(format!(
+            "with {count} frames, some tiles that are solid do not exist. Take that away in the \
+same change with \"solid\": {{\"none\": \"{count}-{last}\"}}"
+        ));
+    }
+    let cut = cut_kinds(sheet);
+    if !cut.is_empty() {
+        return Err(format!(
+            "with {count} frames, these kinds have tiles that do not exist: {}. Remove them with \
+null, or give those tiles null in their `tiles` in the same change",
+            cut.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 fn change_clip(sheet: &mut Sheet, name: &str, edit: Option<ClipEdit>) -> Result<(), String> {
@@ -779,6 +795,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn cutting_into_fewer_tiles_keeps_none_that_are_gone() {
+        let root = env::temp_dir().join(format!("lindworm-cut-{}", process::id()));
+        let folder = Folder::create(&root, "Cut").unwrap();
+        crate::pictures::tests::write(&folder, "land.png", 32, 16);
+        let mut document = Document::new(Scene::default());
+        let mut edit = |mut change: Value| {
+            change["op"] = json!("picture");
+            change["picture"] = json!("land.png");
+            apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap())
+        };
+        let wall = json!({ "tiles": { "3": "... ### ###" } });
+        let marks = json!({ "columns": 4, "solid": { "full": "0-3" }, "kinds": { "wall": wall } });
+        edit(marks).unwrap();
+        let problem = edit(json!({ "columns": 2 })).unwrap_err();
+        assert!(problem.contains("{\"none\": \"2-3\"}"), "{problem}");
+        let problem = edit(json!({ "columns": 2, "solid": { "none": "2-3" } })).unwrap_err();
+        assert!(problem.contains("these kinds have tiles that do not exist: wall."), "{problem}");
+        let gone = json!({ "wall": { "tiles": { "3": null } } });
+        edit(json!({ "columns": 2, "solid": { "none": "2-3" }, "kinds": gone })).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn values_are_set_and_objects_are_moved_and_removed() {

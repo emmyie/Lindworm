@@ -221,7 +221,9 @@ pub fn change_solid(sheet: &mut Sheet, solid: &BTreeMap<String, String>) -> Resu
             let names: Vec<&str> = TileForm::all().map(TileForm::name).collect();
             return Err(format!("`{name}` is no solid form. Use none, {}", names.join(", ")));
         }
-        for tile in numbers(sheet, tiles)? {
+        // A mark can be on a tile that a new cut no longer has, and has to go away.
+        let count = if form.is_some() { sheet.count() } else { MOST_TILES };
+        for tile in numbers(count, tiles)? {
             match form {
                 Some(form) => sheet.forms.insert(tile, form),
                 None => sheet.forms.remove(&tile),
@@ -231,18 +233,22 @@ pub fn change_solid(sheet: &mut Sheet, solid: &BTreeMap<String, String>) -> Resu
     Ok(())
 }
 
-fn numbers(sheet: &Sheet, text: &str) -> Result<Vec<i32>, String> {
+/// More tiles than any picture can be cut into.
+const MOST_TILES: i32 = Sheet::MOST * Sheet::MOST;
+
+/// Tiles of a picture that is cut into `count`, such as `0-3 7`.
+fn numbers(count: i32, text: &str) -> Result<Vec<i32>, String> {
     let mut found = Vec::new();
     for word in text.split([' ', ',']).filter(|word| !word.is_empty()) {
         let (first, last) = word.split_once('-').unwrap_or((word, word));
-        found.extend(tile_number(sheet, first)?..=tile_number(sheet, last)?);
+        found.extend(tile_number(count, first)?..=tile_number(count, last)?);
     }
     Ok(found)
 }
 
-fn tile_number(sheet: &Sheet, text: &str) -> Result<i32, String> {
-    let number = text.parse().ok().filter(|number| (0..sheet.count()).contains(number));
-    number.ok_or_else(|| format!("`{text}` is no tile from 0 to {}", sheet.count() - 1))
+fn tile_number(count: i32, text: &str) -> Result<i32, String> {
+    let number = text.parse().ok().filter(|number| (0..count).contains(number));
+    number.ok_or_else(|| format!("`{text}` is no tile from 0 to {}", count - 1))
 }
 
 /// `None` removes the kind. Its tiles stay in the picture and in the maps.
@@ -263,17 +269,18 @@ pub fn change_kind(sheet: &mut Sheet, name: &str, edit: Option<KindEdit>) -> Res
         let layout = Layout::ALL.into_iter().find(|layout| layout.name() == name);
         let layout = layout.filter(|layout| layout.fits(sheet));
         let layout = layout.ok_or_else(|| format!("there is no layout `{name}` that fits"))?;
-        tile_number(sheet, &first.to_string())?;
+        tile_number(sheet.count(), &first.to_string())?;
         for (tile, joints) in layout.tiles(sheet, *first) {
             layout::set_joints(sheet, kind, tile, joints);
         }
     }
     for (tile, joints) in &edit.tiles {
-        let tile = tile_number(sheet, tile)?;
         let Some(joints) = joints else {
-            layout::remove(sheet, tile);
+            // Also one that a new cut no longer has.
+            layout::remove(sheet, tile_number(MOST_TILES, tile)?);
             continue;
         };
+        let tile = tile_number(sheet.count(), tile)?;
         let joints = Joints::parse(joints);
         let joints = joints.ok_or("a tile of a kind needs nine signs, such as `... ### ###`")?;
         layout::set_joints(sheet, kind, tile, joints);

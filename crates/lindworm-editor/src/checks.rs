@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use lindworm_document::{Change, Damaged};
 use lindworm_link::{ComponentInfo, FieldKind};
-use lindworm_world::{FontFile, Frames, MAIN, Piece, Scene, SceneObject, Sheet, pieces};
+use lindworm_world::{FontFile, Frames, MAIN, Piece, Scene, SceneObject, Sheet, TileKind, pieces};
 
 use crate::assets::Asset;
 use crate::code::mentions::{CodeMentions, Named};
@@ -566,6 +566,7 @@ impl Checked<'_> {
                 findings.push(Finding { repair, ..warning(text, details) });
                 continue;
             }
+            findings.extend(cut_off_tiles(sheet));
             for clip in sheet.clips.iter().filter(|clip| clip.last >= sheet.count()) {
                 let text = format!("{} of {picture} has frames that do not exist", clip.name);
                 let last = sheet.count() - 1;
@@ -592,6 +593,38 @@ impl Checked<'_> {
         similar(name, &names)
             .map_or(String::new(), |other| format!(" There is one called {other}."))
     }
+}
+
+/// The last tile that is solid although the picture is not cut into that many.
+pub fn missing_solid_tile(sheet: &Sheet) -> Option<i32> {
+    sheet.forms.keys().next_back().copied().filter(|number| *number >= sheet.count())
+}
+
+/// The kinds with tiles that the picture is not cut into.
+pub fn cut_kinds(sheet: &Sheet) -> Vec<&str> {
+    let is_cut = |kind: &&TileKind| kind.tiles.iter().any(|(number, _)| *number >= sheet.count());
+    sheet.kinds.iter().filter(is_cut).map(|kind| kind.name.as_str()).collect()
+}
+
+/// What rules and the physics would look for in tiles that do not exist.
+fn cut_off_tiles(sheet: &Sheet) -> Vec<Finding> {
+    let (picture, count) = (&sheet.picture, sheet.count());
+    let mut texts = Vec::new();
+    if missing_solid_tile(sheet).is_some() {
+        texts.push(format!("{picture} has solid tiles that do not exist"));
+    }
+    for kind in cut_kinds(sheet) {
+        texts.push(format!("{kind} of {picture} has tiles that do not exist"));
+    }
+    let finding = |text| {
+        let details = format!(
+            "The picture is cut into {count} tiles, counted from 0. Cut it into more again, or \
+             change {ANIMATIONS}/{picture}.frames."
+        );
+        let goal = Goal::File(Asset::Picture, picture.clone());
+        Finding { goal, ..warning(text, details) }
+    };
+    texts.into_iter().map(finding).collect()
 }
 
 /// Such as "It is no PNG file".

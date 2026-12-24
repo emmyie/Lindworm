@@ -434,6 +434,29 @@ mod tests {
     }
 
     #[test]
+    fn marks_on_tiles_that_a_cut_no_longer_has_are_found() {
+        let mut bench = moths("cut-tiles");
+        let workspace = &mut bench.workspace;
+        let text = "lindworm-frames 1\nsolid full 3\nkind wall\n  tile 2 ... ### ###\n";
+        let marked = Sheet::parse("moth.png", text).unwrap();
+        let mut sheet = workspace.sheet("moth.png");
+        (sheet.forms, sheet.kinds) = (marked.forms, marked.kinds);
+        workspace.set_sheet("Mark", sheet.clone(), None);
+        assert_eq!(problems(workspace), Vec::<String>::new());
+        sheet.columns = 2;
+        sheet.clips.clear();
+        sheet.clips.push(Clip::new("fly", 0, 1));
+        workspace.set_sheet("Cut", sheet, None);
+        assert_eq!(
+            problems(workspace),
+            [
+                "moth.png has solid tiles that do not exist",
+                "wall of moth.png has tiles that do not exist"
+            ]
+        );
+    }
+
+    #[test]
     fn without_any_animation_the_hint_for_code_names_no_picture() {
         let mut bench = moths("no-animation");
         let mut sheet = bench.workspace.sheet("moth.png");
