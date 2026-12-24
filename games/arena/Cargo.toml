@@ -1,0 +1,19 @@
+[package]
+name = "arena"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The editor corrects this path when it opens the project.
+lindworm = { path = "../../crates/lindworm" }
+
+[profile.dev]
+# A changed run is repeated from its start, which must not take long.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[workspace]
