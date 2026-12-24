@@ -204,13 +204,18 @@ impl<T> Table<T> {
         Table { rows: Vec::new() }
     }
 
-    /// Gives a value to an entity, in place of the one it had.
+    /// Gives a value to an entity, in place of the one it had. Nothing happens if the
+    /// value of a newer entity is in this slot, because then `id` is an old one.
     pub fn set(&mut self, id: EntityId, value: T) {
         let index = id.index as usize;
         if index >= self.rows.len() {
             self.rows.resize_with(index + 1, || None);
         }
-        self.rows[index] = Some(Row { generation: id.generation, value });
+        let row = &mut self.rows[index];
+        if row.as_ref().is_some_and(|row| row.generation > id.generation) {
+            return;
+        }
+        *row = Some(Row { generation: id.generation, value });
     }
 
     pub fn remove(&mut self, id: EntityId) -> Option<T> {
@@ -373,6 +378,21 @@ mod tests {
         assert_eq!(table.ids(), [second]);
         table.set(new, 3);
         assert_eq!((table.get(first), table[new]), (None, 3));
+    }
+
+    #[test]
+    fn setting_a_value_with_an_old_id_leaves_the_new_entity_alone() {
+        let mut pool = Pool::new();
+        let mut table = Table::new();
+        let old = pool.add('a');
+        table.set(old, 1);
+        pool.remove(old);
+        let new = pool.add('b');
+        table.set(new, 2);
+        table.set(old, 3);
+        assert_eq!((table.get(new), table.get(old)), (Some(&2), None));
+        table.set(new, 4);
+        assert_eq!(table[new], 4);
     }
 
     #[test]
