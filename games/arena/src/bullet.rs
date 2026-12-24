@@ -2,6 +2,8 @@ use lindworm::prelude::*;
 
 use crate::{World, chaser, spark};
 
+const COLOR: Color = Color::hex(0xFFE08A);
+
 /// Flies on until it hits something. The player adds these while the game runs.
 #[derive(Component)]
 pub struct Bullet {
@@ -32,8 +34,7 @@ pub fn update(world: &mut World) {
         }
         if hit.is_some() || world.bullet[id].time_left <= Fx::ZERO {
             let position = world.place[id].position;
-            let color = world.shape[id].color;
-            spark::burst(world, position, color, 3, fx!(6));
+            spark::burst(world, position, COLOR, 3, fx!(6));
             world.objects.remove(id);
         }
     }

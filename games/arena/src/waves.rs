@@ -70,7 +70,10 @@ fn open_a_gate(world: &mut World, haste: Fx) {
     let scatter = Vec2::new(scatter(), scatter());
     let position = world.objects.place(&world.place, gate).position + scatter;
     let chaser = world.add_scene("parts/chaser", position);
-    world.chaser[chaser].speed = world.random.between(fx!(4), fx!(6)) + haste;
+    let speed = world.random.between(fx!(4), fx!(6)) + haste;
+    world.chaser[chaser].speed = speed;
+    // Fast ones hop faster as well.
+    world.animation[chaser].speed = speed / fx!(4);
 }
 
 /// Whether every chaser of the last wave is gone.

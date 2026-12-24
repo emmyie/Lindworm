@@ -16,6 +16,7 @@ mod gate;
 mod heart;
 mod player;
 mod portal;
+mod puff;
 mod shake;
 mod spark;
 #[cfg(test)]
@@ -34,6 +35,7 @@ lindworm::project! {
         gate: gate::Gate,
         portal: portal::Portal,
         spark: spark::Spark,
+        puff: puff::Puff,
         shake: shake::Shake,
         heart: heart::Heart,
         counter: counter::Counter,
@@ -52,6 +54,7 @@ lindworm::project! {
         player::get_hurt,
         portal::update,
         spark::fade,
+        puff::update,
         shake::update,
         heart::update,
         counter::update,

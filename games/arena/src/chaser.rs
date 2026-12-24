@@ -3,7 +3,6 @@ use lindworm::prelude::*;
 
 use crate::{World, spark};
 
-/// The color of its border in the scene.
 const COLOR: Color = Color::hex(0xFF5D5D);
 const KNOCKBACK: Fx = fx!(9);
 /// Seconds that it cannot steer after a hit.
@@ -36,8 +35,12 @@ pub fn update(world: &mut World) {
             chaser.stunned -= STEP;
         }
         let is_stunned = chaser.stunned > Fx::ZERO;
-        let color = if is_stunned { Color::WHITE } else { COLOR };
-        world.shape[id].border_color = color;
+        world.animation[id].play(if is_stunned { "hurt" } else { "hop" });
+        // The picture looks to the right.
+        let across = world.body[id].velocity.x;
+        if across.abs() > fx!(0.5) {
+            world.sprite[id].flip = across < Fx::ZERO;
+        }
 
         let way = match &target {
             Some(target) if !is_stunned => target.position - world.place[id].position,
@@ -83,6 +86,7 @@ pub fn hit(world: &mut World, id: EntityId, direction: Vec2) {
         }
         let position = world.place[id].position;
         spark::burst(world, position, COLOR, 14, fx!(13));
+        world.add_scene("parts/puff", position);
         world.objects.remove(id);
     }
 }

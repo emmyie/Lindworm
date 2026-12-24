@@ -36,6 +36,8 @@ pub fn walk(world: &mut World) {
     for (id, player) in world.player.iter() {
         let velocity = &mut world.body[id].velocity;
         *velocity += (direction * player.speed - *velocity) * (player.grip * STEP);
+        let is_walking = direction != Vec2::ZERO;
+        world.animation[id].play(if is_walking { "walk" } else { "stand" });
         let position = world.objects.place(&world.place, id).position;
         world.place[id].angle = (mouse - position).angle();
     }
@@ -50,7 +52,8 @@ pub fn shoot(world: &mut World) {
         } else if is_shooting {
             player.loading = player.reload;
             let place = world.objects.place(&world.place, id);
-            bullet::fire(world, place.point(vec2!(0.8, 0)), place.angle);
+            // From the end of the gun in the picture.
+            bullet::fire(world, place.point(vec2!(0.75, -0.19)), place.angle);
         }
     }
 }
@@ -87,11 +90,6 @@ pub fn get_hurt(world: &mut World) {
 fn flicker(world: &mut World, player: EntityId) {
     let is_faint = (world.player[player].safe * fx!(12)).floor() % 2 == 1;
     let opacity = if is_faint { fx!(0.35) } else { Fx::ONE };
-    for (id, shape) in world.shape.iter_mut() {
-        // The barrel is another object inside of the player.
-        let is_inside = world.objects.get(id).is_some_and(|object| object.parent == Some(player));
-        if id == player || is_inside {
-            shape.color = shape.color.with_opacity(opacity);
-        }
-    }
+    let sprite = &mut world.sprite[player];
+    sprite.color = sprite.color.with_opacity(opacity);
 }

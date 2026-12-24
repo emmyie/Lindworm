@@ -1,0 +1,10 @@
+lindworm-frames 1
+
+columns 5
+
+animation shut
+  frames 0 0
+
+animation open
+  frames 1 4
+  speed 8

@@ -2,13 +2,12 @@ lindworm-scene 1
 
 object 00000001 Portal
   place
-  shape
-    border 0.2
-    border_color 4a4275
-    color 26213d
-    form Round
+  sprite
     order -1
-    size 1.8 2.4
+    picture portal.png
+    size 2 2.5
+  animation
+    frames shut
   collider
     form Round
     size 1.2 1.2

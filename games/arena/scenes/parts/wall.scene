@@ -2,9 +2,7 @@ lindworm-scene 1
 
 object 00000001 Wall
   place
-  shape
-    border 0.12
-    border_color 55617f
-    color 6f7da0
+  sprite
+    picture wall-5x1.png
   collider
     friction 0

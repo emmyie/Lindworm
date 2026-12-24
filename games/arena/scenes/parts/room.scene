@@ -2,85 +2,10 @@ lindworm-scene 1
 
 object 00000001 Room
   place
-  shape
-    border 0.25
-    border_color 55617f
-    color 1b2030
+  sprite
     order -3
+    picture floor.png
     size 32 18
-
-object 00000011 Line 1
-  from parts/line
-  in 00000001
-  place
-    position -12 0
-
-object 00000012 Line 2
-  from parts/line
-  in 00000001
-  place
-    position -8 0
-
-object 00000013 Line 3
-  from parts/line
-  in 00000001
-  place
-    position -4 0
-
-object 00000014 Line 4
-  from parts/line
-  in 00000001
-  place
-
-object 00000015 Line 5
-  from parts/line
-  in 00000001
-  place
-    position 4 0
-
-object 00000016 Line 6
-  from parts/line
-  in 00000001
-  place
-    position 8 0
-
-object 00000017 Line 7
-  from parts/line
-  in 00000001
-  place
-    position 12 0
-
-object 00000018 Line 8
-  from parts/line
-  in 00000001
-  place
-    position 0 -6
-  shape
-    size 32 0.06
-
-object 00000019 Line 9
-  from parts/line
-  in 00000001
-  place
-    position 0 -2
-  shape
-    size 32 0.06
-
-object 0000001a Line 10
-  from parts/line
-  in 00000001
-  place
-    position 0 2
-  shape
-    size 32 0.06
-
-object 0000001b Line 11
-  from parts/line
-  in 00000001
-  place
-    position 0 6
-  shape
-    size 32 0.06
 
 object 00000021 Left edge
   in 00000001

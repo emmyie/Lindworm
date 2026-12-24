@@ -2,8 +2,8 @@ lindworm-scene 1
 
 object 00000001 Heart
   place
-  shape
-    color 5ad1ff
+  sprite
     order 10
-    size 0.5 0.4
+    picture heart.png
+    size 0.5 0.5
   heart

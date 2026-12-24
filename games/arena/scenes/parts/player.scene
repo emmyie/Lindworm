@@ -2,10 +2,12 @@ lindworm-scene 1
 
 object 00000001 Player
   place
-  shape
-    color 5ad1ff
-    form Round
+  sprite
     order 3
+    picture player.png
+    size 1.5 1.5
+  animation
+    frames stand
   collider
     form Round
     friction 0
@@ -13,22 +15,3 @@ object 00000001 Player
     gravity 0
     upright true
   player
-
-object 00000002 Barrel
-  in 00000001
-  place
-    position 0.6 0
-  shape
-    color e8ecf5
-    corner 0.15
-    order 2
-    size 0.6 0.3
-
-object 00000003 Core
-  in 00000001
-  place
-  shape
-    color 2b86b8
-    form Round
-    order 4
-    size 0.55 0.55

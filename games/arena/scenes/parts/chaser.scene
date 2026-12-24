@@ -2,13 +2,12 @@ lindworm-scene 1
 
 object 00000001 Chaser
   place
-  shape
-    border 0.24
-    border_color ff5d5d
-    color 1b2030
-    form Round
+  sprite
     order 2
-    size 0.9 0.9
+    picture chaser.png
+    size 1.2 1.2
+  animation
+    frames hop
   collider
     form Round
     friction 0

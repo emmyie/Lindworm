@@ -1,0 +1,10 @@
+lindworm-frames 1
+
+columns 5
+
+animation hop
+  frames 0 3
+
+animation hurt
+  frames 4 4
+  repeat false
