@@ -613,6 +613,10 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             workspace.selection = objects.filter(is_free).collect();
         }
         Action::SelectNothing => {
+            // While something is painted, Esc only gives that up.
+            if painting::give_up(workspace) {
+                return None;
+            }
             if workspace.tool == Tool::Select {
                 workspace.select(None);
             }

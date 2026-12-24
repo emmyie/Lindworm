@@ -9,7 +9,9 @@ use lindworm_world::{Cell, Cells, Paint, Sheet};
 use super::paint;
 use super::picture::{cell, draw_cuts, frame_at, frame_of, place_picture};
 use crate::assets::Asset;
-use crate::brush::{Brush, Stamp, Way, alike, all_between, corners, line};
+use crate::brush::{
+    Brush, MOST_AT_ONCE, Stamp, Way, alike, all_between, corners, count_between, line,
+};
 use crate::stage;
 use crate::workspace::{Tool, Workspace};
 
@@ -33,13 +35,29 @@ struct Stroke {
     last: Cell,
     /// All of it is undone at once.
     gesture: u64,
+    /// Whether the last frame went on with it.
+    is_followed: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Does {
     Paint(Way),
+    /// Erases a rectangle.
+    Empty,
     /// Takes tiles from the map.
     Pick,
+}
+
+impl Stroke {
+    /// Whether it changes or takes a whole area, and not what the mouse went over.
+    fn is_area(&self) -> bool {
+        matches!(self.does, Does::Pick | Does::Empty | Does::Paint(Way::Rectangle))
+    }
+
+    /// Whether its area up to `to` has more cells than can be handled at once.
+    fn is_too_large(&self, to: Cell) -> bool {
+        self.is_area() && count_between(corners(self.from, to)) > MOST_AT_ONCE as u64
+    }
 }
 
 /// The map that is painted, if exactly one is selected.
@@ -128,22 +146,48 @@ pub fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2
         let gesture = workspace.new_gesture();
         let Some((_, tiles, _)) = workspace.stage.map(id) else { return };
         let (before, now) = (tiles.cells.clone(), tiles.cells.clone());
-        let stroke = Stroke { map: id, does, before, now, from: cell, last: cell, gesture };
+        let (from, last, is_followed) = (cell, cell, false);
+        let stroke = Stroke { map: id, does, before, now, from, last, gesture, is_followed };
         workspace.view.painting.stroke = Some(stroke);
         follow(workspace, cell, true);
     } else if workspace.view.painting.stroke.is_some() {
         follow(workspace, cell, false);
+    }
+    if let Some(stroke) = &mut workspace.view.painting.stroke {
+        stroke.is_followed = true;
     }
     if !is_dragged && !ui.input.right_held && !ui.input.held {
         finish(workspace);
     }
 }
 
+/// Ends a stroke that the last frame did not go on with, because another tool or screen
+/// took over. What is painted stays. Without this, the stroke would go on later, and
+/// write the map as it was over what was done since.
+pub fn end_left_stroke(painting: &mut PaintState) {
+    let stroke = painting.stroke.as_mut();
+    if !stroke.is_some_and(|stroke| std::mem::take(&mut stroke.is_followed)) {
+        painting.stroke = None;
+    }
+}
+
+/// Puts back what the stroke that goes on right now has changed. Returns whether there
+/// was one.
+pub fn give_up(workspace: &mut Workspace) -> bool {
+    if workspace.tool != Tool::Paint {
+        return false;
+    }
+    let Some(stroke) = workspace.view.painting.stroke.take() else { return false };
+    workspace.document.give_up(stroke.gesture);
+    true
+}
+
 fn what_to_do(workspace: &Workspace, ui: &Ui) -> Does {
     let way = workspace.view.painting.way;
     if ui.input.right_clicked {
         // A rectangle of tiles goes away the same way as it came.
-        Does::Paint(Way::Eraser)
+        let is_area = ui.input.shift || way == Way::Rectangle;
+        if is_area { Does::Empty } else { Does::Paint(Way::Eraser) }
     } else if ui.input.alt {
         Does::Pick
     } else if ui.input.shift && way == Way::Brush {
@@ -157,7 +201,24 @@ fn what_to_do(workspace: &Workspace, ui: &Ui) -> Does {
 fn follow(workspace: &mut Workspace, to: Cell, is_first: bool) {
     let Some(mut stroke) = workspace.view.painting.stroke.take() else { return };
     let has_moved = to != stroke.last || is_first;
+    if stroke.is_too_large(to) {
+        // Nothing is collected for it, which could freeze the editor.
+        if has_moved {
+            workspace.document.give_up(stroke.gesture);
+            workspace.complain(format!("A rectangle has no more than {MOST_AT_ONCE} cells."));
+        }
+        stroke.last = to;
+        workspace.view.painting.stroke = Some(stroke);
+        return;
+    }
     let painted = match stroke.does {
+        Does::Empty if has_moved => {
+            let sheet = workspace.stage.map(stroke.map).and_then(|(_, _, sheet)| sheet.cloned());
+            let area = all_between(corners(stroke.from, to));
+            let nothing: Vec<_> = area.map(|cell| (cell, Paint::Nothing)).collect();
+            stroke.now = stroke.before.clone();
+            paint_cells(&mut stroke.now, sheet.as_ref(), &nothing)
+        }
         Does::Paint(way) if has_moved => {
             let sheet = workspace.stage.map(stroke.map).and_then(|(_, _, sheet)| sheet.cloned());
             let brush = workspace.view.painting.brush.as_ref();
@@ -176,7 +237,7 @@ fn follow(workspace: &mut Workspace, to: Cell, is_first: bool) {
     }
     let is_changed =
         workspace.stage.map(stroke.map).is_some_and(|(_, tiles, _)| tiles.cells != stroke.now);
-    if is_changed && has_moved && matches!(stroke.does, Does::Paint(_)) {
+    if is_changed && has_moved && stroke.does != Does::Pick {
         let change = stage::set(stroke.map, "tiles", "cells", stroke.now.write());
         let name = format!("Paint {}", workspace.selection_name());
         workspace.document.apply_during(stroke.gesture, &name, vec![change]);
@@ -235,7 +296,7 @@ fn paints(
 /// The button was let go of.
 fn finish(workspace: &mut Workspace) {
     let Some(stroke) = workspace.view.painting.stroke.take() else { return };
-    if stroke.does != Does::Pick {
+    if stroke.does != Does::Pick || stroke.is_too_large(stroke.last) {
         return;
     }
     let sheet = workspace.stage.map(stroke.map).and_then(|(_, _, sheet)| sheet);
@@ -264,9 +325,10 @@ pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<[f32
         paint::outline(canvas, bounds, false, 1.5 * point, color);
     };
     if let Some(stroke) = &painting.stroke {
-        let is_area = matches!(stroke.does, Does::Pick | Does::Paint(Way::Rectangle));
-        if is_area {
-            show(corners(stroke.from, stroke.last), ui.accent);
+        if stroke.is_area() {
+            let is_bad = stroke.does == Does::Empty || stroke.is_too_large(stroke.last);
+            let color = if is_bad { ui.theme.bad } else { ui.accent };
+            show(corners(stroke.from, stroke.last), color);
         }
         return;
     }
@@ -439,4 +501,153 @@ fn show_tiles(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &S
     };
     take(workspace, Brush::Stamp(Stamp::of_picture(sheet, first, pointed)));
     workspace.view.painting.marked = Some((sheet.picture.clone(), [first, pointed]));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use lindworm_app::{Controls, Screen};
+    use lindworm_ui::{Input, Theme};
+
+    use super::*;
+    use crate::actions::{self, Action, part};
+    use crate::trial::Bench;
+    use crate::view::{self, Around};
+
+    /// The whole window with a map that is painted with one tile.
+    struct Painter {
+        bench: Bench,
+        ui: Ui,
+    }
+
+    impl Painter {
+        /// `side` is how wide and high a cell of the map is.
+        fn new(name: &str, side: &str) -> Painter {
+            let mut bench = Bench::empty(name, "Painted");
+            let size = format!("{side} {side}");
+            let tiles = part("tiles", &[("size", &size)]);
+            bench.workspace.add_object("Map", None, [0.0; 2], vec![tiles]);
+            bench.workspace.update_stage();
+            start(&mut bench.workspace);
+            let stamp = Stamp::of_picture(&Sheet::new(""), 0, 0);
+            bench.workspace.view.painting.brush = Some(Brush::Stamp(stamp));
+            let mut painter = Painter { bench, ui: Ui::new(Theme::default()) };
+            painter.frame(|_| {});
+            painter
+        }
+
+        fn frame(&mut self, input: impl FnOnce(&mut Input)) {
+            let controls = Controls::default();
+            let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
+            let window = self.ui.begin(&controls, screen, Duration::from_millis(16));
+            input(&mut self.ui.input);
+            let around = Around { themes: &[], theme: "", recent: &[] };
+            view::show(&mut self.bench.workspace, &mut self.ui, &controls, &around, window);
+            self.ui.end();
+            self.bench.workspace.update_stage();
+        }
+
+        /// A place in the window, seen from the middle of the scene.
+        fn at(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+            let [left, top] = self.bench.workspace.view.scene.area.center();
+            [left + x, top + y]
+        }
+
+        /// Presses the left button, or the right one, and keeps it down.
+        fn press(&mut self, at: [f32; 2], right: bool, shift: bool) {
+            let mouse = self.at(at);
+            self.frame(|input| {
+                (input.mouse, input.shift) = (mouse, shift);
+                (input.clicked, input.held) = (!right, !right);
+                (input.right_clicked, input.right_held) = (right, right);
+            });
+        }
+
+        fn drag(&mut self, at: [f32; 2], right: bool) {
+            let mouse = self.at(at);
+            self.frame(|input| {
+                (input.mouse, input.held, input.right_held) = (mouse, !right, right);
+            });
+        }
+
+        /// Two frames, as the release itself still belongs to the drag.
+        fn release(&mut self, at: [f32; 2]) {
+            let mouse = self.at(at);
+            self.frame(|input| input.mouse = mouse);
+            self.frame(|input| input.mouse = mouse);
+        }
+
+        fn perform(&mut self, action: Action) {
+            actions::perform(&mut self.bench.workspace, &mut self.ui, action);
+        }
+
+        fn painted(&self) -> usize {
+            let workspace = &self.bench.workspace;
+            let id = workspace.document.scene().objects[0].id;
+            workspace.stage.map(id).unwrap().1.cells.iter().count()
+        }
+    }
+
+    #[test]
+    fn escape_gives_up_what_is_being_painted() {
+        let mut painter = Painter::new("paint-escape", "1");
+        painter.press([0.0, 0.0], false, false);
+        painter.drag([200.0, 0.0], false);
+        assert!(painter.painted() > 1);
+        painter.perform(Action::SelectNothing);
+        painter.drag([200.0, 80.0], false);
+        painter.release([200.0, 80.0]);
+        assert_eq!(painter.painted(), 0);
+        assert!(painter.bench.workspace.document.next_redo().is_none(), "as if never painted");
+        assert_eq!(painter.bench.workspace.tool, Tool::Paint);
+        painter.perform(Action::SelectNothing);
+        assert_eq!(painter.bench.workspace.tool, Tool::Select, "now it ends painting");
+    }
+
+    #[test]
+    fn another_tool_ends_a_stroke_and_keeps_it() {
+        let mut painter = Painter::new("paint-tool", "1");
+        painter.press([0.0, 0.0], false, false);
+        painter.drag([200.0, 0.0], false);
+        let painted = painter.painted();
+        painter.perform(Action::ToolSelect);
+        painter.drag([200.0, 0.0], false);
+        painter.release([200.0, 0.0]);
+        painter.perform(Action::ToolPaint);
+        painter.release([200.0, 160.0]);
+        painter.release([0.0, 160.0]);
+        assert_eq!(painter.painted(), painted);
+    }
+
+    #[test]
+    fn the_right_button_empties_a_rectangle() {
+        let mut painter = Painter::new("paint-empty", "1");
+        for (way, shift) in [(Way::Brush, true), (Way::Rectangle, false)] {
+            choose_way(&mut painter.bench.workspace, way);
+            painter.press([0.0, 0.0], false, true);
+            painter.drag([120.0, 120.0], false);
+            painter.release([120.0, 120.0]);
+            assert!(painter.painted() >= 9, "{}", painter.painted());
+            painter.press([0.0, 0.0], true, shift);
+            painter.drag([120.0, 120.0], true);
+            painter.release([120.0, 120.0]);
+            assert_eq!(painter.painted(), 0);
+        }
+    }
+
+    #[test]
+    fn a_rectangle_has_a_largest_size() {
+        // So small that a part of the view has more cells than allowed.
+        let mut painter = Painter::new("paint-huge", "0.02");
+        painter.press([-200.0, -150.0], false, true);
+        painter.drag([-190.0, -140.0], false);
+        assert!(painter.painted() > 0);
+        painter.drag([200.0, 150.0], false);
+        assert_eq!(painter.painted(), 0);
+        let notice = painter.bench.workspace.notice.as_ref().expect("it says why");
+        assert!(notice.text.contains("100000 cells"), "{}", notice.text);
+        painter.release([200.0, 150.0]);
+        assert_eq!(painter.painted(), 0);
+    }
 }

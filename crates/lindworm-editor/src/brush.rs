@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use lindworm_world::{Cell, Cells, Paint, Sheet, Tile};
 
 /// A click into an area without edges must not go on forever.
-const MOST_FILLED: usize = 100_000;
+/// The most cells that the bucket or a rectangle changes at once.
+pub const MOST_AT_ONCE: usize = 100_000;
 
 /// What the mouse does with a map.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -122,6 +123,12 @@ pub fn corners(a: Cell, b: Cell) -> [Cell; 2] {
     [Cell::new(left, low), Cell::new(right, high)]
 }
 
+/// How many cells an area has, without going through them.
+pub fn count_between([low, high]: [Cell; 2]) -> u64 {
+    let side = |from: i32, to: i32| u64::from(from.abs_diff(to)) + 1;
+    side(low.x, high.x).saturating_mul(side(low.y, high.y))
+}
+
 /// Every cell between two corners.
 pub fn all_between([low, high]: [Cell; 2]) -> impl Iterator<Item = Cell> {
     (low.y..=high.y).flat_map(move |y| (low.x..=high.x).map(move |x| Cell::new(x, y)))
@@ -150,7 +157,7 @@ pub fn alike(cells: &Cells, sheet: &Sheet, start: Cell) -> Vec<Cell> {
     let mut found = BTreeSet::new();
     let mut open = vec![start];
     while let Some(cell) = open.pop() {
-        if !is_inside(cell) || content(cell) != wanted || found.len() >= MOST_FILLED {
+        if !is_inside(cell) || content(cell) != wanted || found.len() >= MOST_AT_ONCE {
             continue;
         }
         if found.insert(cell) {

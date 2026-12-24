@@ -151,7 +151,9 @@ A map is a grid that you paint with tiles. One large map is easier to make, and 
 | Shift and drag | Fills a rectangle, or empties it with the right button |
 | Alt and drag | Takes tiles from the map, to paint a copy of them somewhere else |
 
-The buttons above the tiles are the brush, the rectangle, a bucket that fills everything of the same kind, and the eraser. **X** mirrors the tiles in the brush, and **R** turns them. Each stroke is one step for **Undo**. **Esc** ends painting.
+The buttons above the tiles are the brush, the rectangle, a bucket that fills everything of the same kind, and the eraser. With the rectangle, you drag without Shift. One rectangle has no more than 100000 cells. **X** mirrors the tiles in the brush, and **R** turns them.
+
+Each stroke is one step for **Undo**. **Esc** while you paint puts back what the stroke changed, and otherwise it ends painting. Choosing another tool ends a stroke and keeps what it painted.
 
 **Move it.** Click the map to select it, and then drag it. A map that is not selected stays where it is, so that you can drag over it to select what stands on it. To keep the mouse away from it entirely, use **Lock against the mouse**.
 
