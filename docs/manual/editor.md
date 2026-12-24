@@ -22,9 +22,16 @@ The highlights show what you are looking at. They have the color of your theme w
 
 **Make one.** Draw it with **B** (box), **O** (circle) or **T** (text), or press **+** above the list. The menu of the right mouse button puts it exactly where you clicked.
 
-**Select.** Click it in the scene or in the list. Shift or Ctrl selects several, and so does dragging over an empty part of the scene. If objects cover each other, press the right mouse button and choose **Select what is below**.
+**Select.** Click it in the scene or in the list. Shift or Ctrl selects several.
 
-**Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it.
+- Drag to draw a box, and it selects everything inside. Start on an empty place, or on something large such as a floor.
+- A large object is only dragged once it is selected. Click it first.
+- If objects cover each other, press the right mouse button. The menu starts with the names of everything under the mouse. A selected object can be dragged even if something covers it.
+- Objects that are tiny on the screen can be clicked a little next to them.
+
+**Cameras.** Click a camera at the line of its frame or at its name. Once it is selected, you can also drag it from inside the frame. The game looks through the first camera of the main scene, or through the first of the level if the main scene has none. The others are fainter and say **not used**.
+
+**Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it. **Esc** while you drag puts everything back.
 
 | Held key | While you drag |
 |---|---|
@@ -32,7 +39,9 @@ The highlights show what you are looking at. They have the color of your theme w
 | Alt | Moves a copy |
 | Ctrl | Does not snap to the grid, or snaps if **Snap to grid** is off |
 
-**Move the view.** Scroll to zoom, and drag with the middle mouse button. **F** shows the selection, and **H** shows everything.
+**Move the view.** Scroll to zoom, and drag with the middle mouse button. Without one, such as on a laptop, hold **Space** and drag. A tap on Space still watches a run again. **F** shows the selection, and **H** shows everything.
+
+**Find.** Point at an object in the list, and the scene outlines it. Click it, and the view moves to it if it is outside. **F** zooms to the selected one. If it is outside of the view, hidden or locked, the line at the very bottom says so.
 
 **Sort.** Drag objects in the list to change their order, or onto another object to put them inside. The eye hides an object in the editor only, and the lock keeps the mouse from selecting it.
 
@@ -62,6 +71,8 @@ A scene is a file with objects, and every scene can have copies of others in it:
 **Cut the link.** **Unlink from its scene** turns a copy into ordinary objects with the same values. Changes of the scene no longer reach them.
 
 ## Files
+
+The folders of animations, pictures and sounds start closed, so that the scenes stay in sight. Click a folder to open or close it.
 
 **+** above the list makes a scene, a component, a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
 
@@ -289,7 +300,6 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 
 | Action | Key | |
 |---|---|---|
-| **Select what is below** | | If objects cover each other. In the menu of the right mouse button. |
 | **Select and move** | V | |
 | **Draw a box** | B | Shift makes a square |
 | **Draw a circle** | O | Shift makes it even |

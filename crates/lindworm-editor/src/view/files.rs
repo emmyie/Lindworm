@@ -35,8 +35,11 @@ impl Default for FilesState {
         FilesState {
             marked: None,
             renaming: None,
-            // The editor writes what is in there, so it is rarely of interest.
-            closed: HashSet::from([ANIMATIONS.to_owned()]),
+            // The editor writes the animations itself. Pictures and sounds are many,
+            // and would push the scenes out of sight.
+            closed: [ANIMATIONS, Asset::Picture.folder(), Asset::Sound.folder()]
+                .map(str::to_owned)
+                .into(),
             is_dragging: false,
             menu_at: Rect::default(),
             must_show: false,

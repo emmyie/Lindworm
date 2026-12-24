@@ -10,6 +10,8 @@ use crate::stage::decimal;
 use crate::workspace::{Focus, Screen, Tool, Workspace};
 
 const OUTPUT_LINE: f32 = 18.0;
+/// The height of a line below the first one of a problem.
+const DETAIL_LINE: f32 = 17.0;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum BottomTab {
@@ -88,9 +90,16 @@ fn show_finding(
     finding: &Finding,
 ) -> Option<Repair> {
     let row = rest.cut_top(ROW).inset(6.0, 0.0);
+    let is_open = workspace.view.full_problem.as_ref() == Some(&finding.full);
+    let details = if is_open { &[][..] } else { &finding.details };
+    let width = rest.width - 60.0;
+    let details: Vec<String> =
+        details.iter().flat_map(|detail| ui.wrap(detail, Style::Small, width)).collect();
+    // The lines below belong to the problem, and are as good to click as the first.
+    let whole = Rect { height: row.height + details.len() as f32 * DETAIL_LINE, ..row };
     let is_link = finding.goal != Goal::Nowhere;
-    if ui.hovers(row) && is_link {
-        ui.round(row, ui.theme.raised);
+    if ui.hovers(whole) && is_link {
+        ui.round(whole, ui.theme.raised);
     }
     let mut inside = row.inset(8.0, 0.0);
     let (icon, color) = if finding.is_error {
@@ -110,7 +119,6 @@ fn show_finding(
             repair = Some(action.clone());
         }
     }
-    let is_open = workspace.view.full_problem.as_ref() == Some(&finding.full);
     if !finding.full.is_empty() {
         let text = if is_open { "Less" } else { "Details" };
         let width = ui.text_width("Details", Style::Body) + 14.0;
@@ -129,7 +137,7 @@ fn show_finding(
     }
     inside.cut_right(12.0);
     ui.text(inside, &finding.text, Style::Body, ui.theme.text);
-    if ui.clicks(row) && !buttons.contains(ui.input.mouse) && repair.is_none() {
+    if ui.clicks(whole) && !buttons.contains(ui.input.mouse) && repair.is_none() {
         match &finding.goal {
             Goal::Nowhere => {}
             Goal::Code(file, line, column) => workspace.show_code(file, Some((*line, *column))),
@@ -164,10 +172,9 @@ fn show_finding(
         }
         return repair;
     }
-    for detail in &finding.details {
-        for line in ui.wrap(detail, Style::Small, rest.width - 60.0) {
-            ui.text(text_area(rest.cut_top(17.0)), &line, Style::Small, ui.theme.muted);
-        }
+    for line in details {
+        let area = text_area(rest.cut_top(DETAIL_LINE));
+        ui.text(area, &line, Style::Small, ui.theme.muted);
     }
     repair
 }
@@ -264,8 +271,32 @@ pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     }
 }
 
+/// Why the selected object cannot be seen or taken in the scene, if it cannot.
+fn out_of_reach(workspace: &Workspace) -> Option<String> {
+    let &[id] = workspace.selection.as_slice() else { return None };
+    let name = &workspace.document.scene().get(id)?.name;
+    let text = if workspace.stage.is_hidden(id) {
+        format!("{name} is hidden in the editor. {} shows it.", keys(Action::Hide))
+    } else if workspace.is_locked(id) {
+        let unlock = keys(Action::Lock);
+        format!("{name} is locked, so the mouse leaves it alone here. {unlock} unlocks it.")
+    } else if !workspace.view.scene.sees(&workspace.stage.bounds(id)) {
+        format!("{name} is outside of the view. {} shows it.", keys(Action::ZoomToSelection))
+    } else {
+        return None;
+    };
+    Some(text)
+}
+
 /// What the mouse and the keys do right now.
 fn hint(workspace: &Workspace, ui: &Ui) -> String {
+    let in_scene = matches!(workspace.focus, Focus::Panels | Focus::Tree);
+    if workspace.screen == Screen::Scene
+        && in_scene
+        && let Some(why) = out_of_reach(workspace)
+    {
+        return why;
+    }
     let text = match (workspace.screen, workspace.focus) {
         _ if has_controls(workspace, ui) => {
             let [freeze, stop] = [Action::FreezeOrPlayOn, Action::PlayOrStop].map(keys);
@@ -302,6 +333,9 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
         }
         (Screen::Play, _) => return play_hint(workspace.run.phase()),
         (Screen::Scene, _) => match workspace.tool {
+            Tool::Select if workspace.view.scene.draws_box() => {
+                "Selects what is inside of the box. Shift or Ctrl keeps what was selected before."
+            }
             Tool::Select if workspace.selection.is_empty() => {
                 let tools = [Action::ToolBox, Action::ToolRound, Action::ToolText];
                 let [draw_box, round, text] = tools.map(keys);
@@ -310,6 +344,9 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
                     "{draw_box} draws a box, {round} a circle, {text} writes text. {find} finds \
                      everything."
                 );
+            }
+            Tool::Select if workspace.view.scene.is_dragging() => {
+                "Shift keeps a move straight. Ctrl turns snapping off. Esc puts it back."
             }
             Tool::Select => {
                 "Shift keeps a move straight. Alt moves a copy. Ctrl turns snapping off."

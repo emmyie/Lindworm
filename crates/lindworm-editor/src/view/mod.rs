@@ -2,16 +2,19 @@
 //! [`Workspace`] and changes it only in answer to the user.
 
 mod bottom;
+mod cameras;
 mod code;
 mod dialogs;
 mod export;
 mod files;
 mod find;
 mod game;
+mod hand;
 mod input;
 mod inspector;
 pub mod paint;
 pub mod painting;
+mod pick;
 mod picker;
 mod picture;
 mod runs;
@@ -26,6 +29,7 @@ mod timeline;
 mod toast;
 mod top;
 mod tree;
+mod under;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -42,7 +46,6 @@ pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
 pub use game::{has_controls, hold_mouse, pad};
-pub use scene::object_below;
 pub use search::Search;
 pub use sound::length;
 pub use start::{StartRequest, StartScreen};
@@ -220,10 +223,13 @@ pub fn show(
     if ui.input.clicked {
         workspace.view.gesture = workspace.new_gesture();
     }
+    // While something is dragged, Esc gives that up and keeps the selection.
+    let is_given_up = ui.input.escape && workspace.view.scene.is_dragging();
     let action = if std::mem::take(&mut workspace.view.wants_to_quit) {
         Some(Action::Quit)
-    } else if workspace.view.dialogs.are_closed() {
-        actions::pressed(workspace, ui, controls)
+    } else if workspace.view.dialogs.are_closed() && !is_given_up {
+        let pressed = actions::pressed(workspace, ui, controls);
+        hand::use_space(workspace, ui, controls, pressed)
     } else {
         None
     };

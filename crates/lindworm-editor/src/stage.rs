@@ -26,6 +26,8 @@ pub struct Stage {
     pub scenery: Scenery,
     /// What the user does not want to see at the moment.
     hidden: HashSet<u32>,
+    /// The main scene, which is not on this stage, has a camera.
+    pub has_outer_camera: bool,
 }
 
 /// A box around an object in the world, turned like the object.
@@ -69,7 +71,18 @@ impl Stage {
             let id = |entity| placed(&world.objects, EntityId::from_bits(entity));
             scenery.items.retain(|item| id(item.object).is_none_or(|id| !hidden.contains(&id)));
         }
-        Stage { world, ids, scenery, hidden }
+        Stage { world, ids, scenery, hidden, has_outer_camera: false }
+    }
+
+    pub fn has_camera(&self) -> bool {
+        self.world.camera.iter().next().is_some()
+    }
+
+    /// Whether the game looks through this camera. It takes the first one, and
+    /// those of the main scene are there before those of a level.
+    pub fn is_looked_through(&self, id: u32) -> bool {
+        let first = self.world.camera.iter().next().map(|(entity, _)| entity);
+        !self.has_outer_camera && first.is_some() && first == self.entity(id)
     }
 
     pub fn is_hidden(&self, id: u32) -> bool {

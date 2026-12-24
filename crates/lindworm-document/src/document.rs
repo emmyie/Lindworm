@@ -235,6 +235,16 @@ impl Document {
         Some(name)
     }
 
+    /// Takes back what a gesture changed, as if it had not been made, so that there
+    /// is nothing to redo. Returns whether the gesture had changed anything.
+    pub fn give_up(&mut self, gesture: u64) -> bool {
+        let Some(step) = self.undo.pop_if(|step| step.gesture == Some(gesture)) else {
+            return false;
+        };
+        self.cross(step);
+        true
+    }
+
     pub fn redo(&mut self) -> Option<String> {
         let step = self.redo.pop()?;
         let (step, name) = self.cross(step);
@@ -470,6 +480,22 @@ mod tests {
         document.redo();
         assert_eq!(document.next_undo().and_then(|step| step.tag), Some(7));
         assert_eq!(document.next_redo().and_then(|step| step.tag), Some(8));
+    }
+
+    #[test]
+    fn a_gesture_that_is_given_up_cannot_be_redone() {
+        let mut document = document();
+        let rename = |name: &str| Change::Rename { object: 1, name: name.to_owned() };
+        document.apply("Rename", [rename("Sun")]);
+        let before = (document.scene().clone(), document.revision());
+        document.apply_during(3, "Move", [set(1, "position", "1 2")]);
+        document.apply_during(3, "Move", [set(1, "position", "3 4")]);
+
+        assert!(!document.give_up(2), "another gesture made no changes");
+        assert!(document.give_up(3));
+        assert_eq!((document.scene(), document.revision()), (&before.0, before.1));
+        assert_eq!(document.next_redo(), None);
+        assert_eq!(document.next_undo().map(|step| step.name), Some("Rename"));
     }
 
     #[test]

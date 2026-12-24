@@ -322,6 +322,10 @@ impl Workspace {
         let scene = self.document.scene();
         let hidden = self.marks.with_contents(Mark::Hidden, scene);
         self.stage = Stage::without(&self.document.alone(), hidden);
+        // Loading the main scene too is only needed to judge the cameras of a level.
+        self.stage.has_outer_camera = self.single_scene().is_some()
+            && self.stage.has_camera()
+            && Stage::new(self.document.all()).has_camera();
         self.locked = self.marks.with_contents(Mark::Locked, scene);
     }
 

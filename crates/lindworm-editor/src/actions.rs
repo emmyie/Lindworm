@@ -52,7 +52,6 @@ pub enum Action {
     AddMap,
     Hide,
     Lock,
-    SelectBelow,
     AddComponent,
     MakeScene,
     Unlink,
@@ -189,7 +188,6 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::Rename, "Rename", None, Menu::Object, Key(KeyCode::F2, "F2")),
         info(Action::Hide, "Hide in the editor", Some(Icon::EyeOff), Menu::Object, CommandShift('h')),
         info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, Command('l')),
-        info(Action::SelectBelow, "Select what is below", Some(Icon::Below), Menu::None, NO_KEY),
         info(Action::AddComponent, "Add component", Some(Icon::Shapes), Menu::Object, CommandShift('a')),
         info(Action::MakeScene, "Make a scene from this", Some(Icon::Layers), Menu::Object, NO_KEY),
         info(Action::Unlink, "Unlink from its scene", None, Menu::Object, NO_KEY),
@@ -306,10 +304,15 @@ impl Shortcut {
     }
 }
 
+/// Whether keys such as letters and Space are for a text field, a menu, the code or
+/// the game.
+pub fn keys_are_taken(workspace: &Workspace, ui: &Ui) -> bool {
+    ui.is_typing() || ui.has_menu() || matches!(workspace.focus, Focus::Code | Focus::Game)
+}
+
 /// The action whose shortcut was pressed.
 pub fn pressed(workspace: &Workspace, ui: &Ui, controls: &Controls) -> Option<Action> {
-    let is_typing =
-        ui.is_typing() || ui.has_menu() || matches!(workspace.focus, Focus::Code | Focus::Game);
+    let is_typing = keys_are_taken(workspace, ui);
     let is_pressed = |info: &&ActionInfo| {
         // Whoever has just opened a file may start to type.
         let is_letter = matches!(info.shortcut, Shortcut::Letter(_));
@@ -350,7 +353,6 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
             }
         }
         Action::AddComponent | Action::Hide | Action::Lock => has_selection,
-        Action::SelectBelow => view::object_below(workspace).is_some(),
         Action::ToolPaint => painting::any_map(workspace).is_some(),
         Action::Erase => workspace.tool == Tool::Paint,
         Action::FlipTiles | Action::TurnTiles => {
@@ -597,7 +599,6 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         },
         Action::Hide => workspace.toggle_mark(Mark::Hidden, &workspace.selection.clone()),
         Action::Lock => workspace.toggle_mark(Mark::Locked, &workspace.selection.clone()),
-        Action::SelectBelow => workspace.select(view::object_below(workspace)),
         Action::AddComponent => {
             if !workspace.screen.has_inspector() {
                 show(workspace, Screen::Scene);
