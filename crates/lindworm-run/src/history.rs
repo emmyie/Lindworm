@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use lindworm_sim::{Game, Sim};
 
@@ -7,12 +7,21 @@ use crate::{Crash, Recording, step_or_crash};
 /// Ticks between stored snapshots. More snapshots make jumps faster but use
 /// more memory.
 const SNAPSHOT_EVERY: u32 = 60;
+/// For how many ticks at the end all of them are kept.
+const RECENT: u32 = 60 * SNAPSHOT_EVERY;
+/// Ticks between those that are kept of the time before that, because the state of a
+/// large game has half a megabyte.
+const OLD_EVERY: u32 = 10 * SNAPSHOT_EVERY;
 
 /// A run that can be looked at on any tick, and continued from there.
 pub struct History<G: Game> {
     recording: Recording<G>,
-    /// The state at tick 0, then after every [`SNAPSHOT_EVERY`] ticks.
+    /// The state at tick 0, then after every [`SNAPSHOT_EVERY`] ticks, and with larger
+    /// gaps before the last [`RECENT`] ones.
     snapshots: Vec<Sim<G>>,
+    /// The snapshots of the last gap that somebody looked into, made again. The first one
+    /// is where the gap starts.
+    reopened: RefCell<Vec<Sim<G>>>,
     end: Sim<G>,
     crash: Option<Crash>,
     /// A rule stopped halfway through a tick, so `end` is half updated.
@@ -28,6 +37,7 @@ impl<G: Game> History<G> {
         History {
             recording: Recording::new(seed, start),
             snapshots: vec![first.clone()],
+            reopened: RefCell::default(),
             end: first,
             crash: None,
             is_broken: false,
@@ -67,8 +77,23 @@ impl<G: Game> History<G> {
         }
         if self.end.tick().is_multiple_of(SNAPSHOT_EVERY) {
             self.snapshots.push(self.end.clone());
+            self.thin_out();
         }
         Ok(())
+    }
+
+    /// Drops the snapshot that is not recent any more.
+    fn thin_out(&mut self) {
+        let Some(tick) = self.end.tick().checked_sub(RECENT) else { return };
+        let place = self.last_before(tick);
+        if self.snapshots[place].tick() == tick && !tick.is_multiple_of(OLD_EVERY) {
+            self.snapshots.remove(place);
+        }
+    }
+
+    /// The place of the last snapshot that is not after `tick`.
+    fn last_before(&self, tick: u32) -> usize {
+        self.snapshots.partition_point(|snapshot| snapshot.tick() <= tick) - 1
     }
 
     /// Repeats the ticks since the last snapshot, to end with the last good state
@@ -102,8 +127,28 @@ impl<G: Game> History<G> {
         if tick == self.last_tick() && !self.is_broken {
             return self.end.clone();
         }
-        let snapshot = self.snapshots[(tick / SNAPSHOT_EVERY) as usize].clone();
-        self.go_on(snapshot, tick)
+        let snapshot = &self.snapshots[self.last_before(tick)];
+        if tick - snapshot.tick() < SNAPSHOT_EVERY {
+            return self.go_on(snapshot.clone(), tick);
+        }
+        self.go_on(self.reopen(snapshot, tick), tick)
+    }
+
+    /// The state at the start of the second of `tick`, which is in the gap after
+    /// `snapshot`. All until then are kept, because the next question is most likely
+    /// about a tick close to this one.
+    fn reopen(&self, snapshot: &Sim<G>, tick: u32) -> Sim<G> {
+        let mut reopened = self.reopened.borrow_mut();
+        if reopened.first().is_none_or(|first| first.tick() != snapshot.tick()) {
+            *reopened = vec![snapshot.clone()];
+        }
+        let place = ((tick - snapshot.tick()) / SNAPSHOT_EVERY) as usize;
+        while reopened.len() <= place {
+            let last = reopened[reopened.len() - 1].clone();
+            let next = last.tick() + SNAPSHOT_EVERY;
+            reopened.push(self.go_on(last, next));
+        }
+        reopened[place].clone()
     }
 
     /// Like [`History::at`], and quicker if `known` is a state of this run that is only
@@ -113,8 +158,9 @@ impl<G: Game> History<G> {
     ///
     /// If `tick` is after the end.
     pub fn at_from(&self, known: Sim<G>, tick: u32) -> Sim<G> {
-        let snapshot = tick - tick % SNAPSHOT_EVERY;
-        if (snapshot..=tick).contains(&known.tick()) && tick <= self.last_tick() {
+        let snapshot = self.snapshots[self.last_before(tick)].tick();
+        let first = snapshot.max(tick.saturating_sub(SNAPSHOT_EVERY - 1));
+        if (first..=tick).contains(&known.tick()) && tick <= self.last_tick() {
             return self.go_on(known, tick);
         }
         self.at(tick)
@@ -158,14 +204,16 @@ impl<G: Game> History<G> {
         if !tick.is_multiple_of(SNAPSHOT_EVERY) || self.strays_from().is_some_and(|it| it <= tick) {
             return;
         }
-        if self.snapshots[(tick / SNAPSHOT_EVERY) as usize].hash() != sim.hash() {
+        let snapshot = &self.snapshots[self.last_before(tick)];
+        if snapshot.tick() == tick && snapshot.hash() != sim.hash() {
             self.strays_from.set(Some(tick));
         }
     }
 
     /// The first tick where [`History::walk`] found another state than the one that was
     /// played, because the rules use something outside of it. Only the ticks with a
-    /// snapshot are compared, so it began up to a second earlier.
+    /// snapshot are compared, so it began up to a second earlier, or ten if that is over
+    /// a minute before the end.
     pub fn strays_from(&self) -> Option<u32> {
         self.strays_from.get()
     }
@@ -185,9 +233,10 @@ impl<G: Game> History<G> {
         let end = self.at(tick);
         let mut recording = self.recording.clone();
         recording.truncate(tick);
-        let snapshots = self.snapshots[..=(tick / SNAPSHOT_EVERY) as usize].to_vec();
+        let snapshots = self.snapshots[..=self.last_before(tick)].to_vec();
+        let reopened = RefCell::default();
         let strays_from = Cell::new(self.strays_from().filter(|it| *it <= tick));
-        History { recording, snapshots, end, crash: None, is_broken: false, strays_from }
+        History { recording, snapshots, reopened, end, crash: None, is_broken: false, strays_from }
     }
 
     /// Ends this history at `tick`, to continue in a different way. Unlike
@@ -203,7 +252,8 @@ impl<G: Game> History<G> {
         }
         // The inputs that caused a crash go as well.
         self.recording.truncate(tick);
-        self.snapshots.truncate((tick / SNAPSHOT_EVERY) as usize + 1);
+        self.snapshots.truncate(self.last_before(tick) + 1);
+        self.reopened.take();
         self.crash = None;
         self.strays_from.set(self.strays_from().filter(|it| *it <= tick));
     }

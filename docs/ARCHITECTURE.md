@@ -103,7 +103,7 @@ For the physics, each solid tile is a block with few corners. The blocks know wh
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
 - **`Recording`** is a seed, all scenes and every input. An input is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, and one for a switch between a window and a full screen.
-- **`History`** is a run that can be looked at on any tick. It stores a snapshot every 60 ticks, and repeats the inputs in between. If a rule panics, it gets back to the last good state in the same way.
+- **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. If a rule panics, it gets back to the last good state in the same way.
 - **`Crash`** says which system panicked in which tick.
 
 ## How a game is shown

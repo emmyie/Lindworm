@@ -154,6 +154,34 @@ fn a_cut_is_the_same_as_a_branch() {
 }
 
 #[test]
+fn a_long_run_is_the_same_with_few_old_snapshots() {
+    let mut history = History::<Counter<CORRECT>>::new(7, &100);
+    (0..8000).for_each(|tick| history.push(&[Add(tick as u8)]).unwrap());
+    let hashes = play(history.recording()).unwrap();
+    let check = |history: &History<_>, tick: u32| {
+        assert_eq!(history.at(tick).hash(), hashes[tick as usize], "tick {tick}");
+    };
+    // Far enough apart to come through all parts of a gap, backwards and forwards.
+    (0..=8000).rev().step_by(37).for_each(|tick| check(&history, tick));
+    (0..=8000).step_by(91).for_each(|tick| check(&history, tick));
+
+    for end in [4401, 4400, 1234, 1200, 1199] {
+        let branch = history.branch(end);
+        history.cut(end);
+        for tick in [end, end - 1, end - 59, end - 60, end - 599, 601, 600, 599, 0] {
+            check(&history, tick);
+            check(&branch, tick);
+        }
+        (0..70).for_each(|_| history.push(&[Add(9)]).unwrap());
+        let repeated = play(history.recording()).unwrap();
+        for tick in [end, end + 1, end + 60, end + 70] {
+            assert_eq!(history.at(tick).hash(), repeated[tick as usize], "{end} and then {tick}");
+        }
+        history.cut(end);
+    }
+}
+
+#[test]
 fn walking_visits_the_ticks_that_were_asked_for() {
     let mut history = History::<Counter<CORRECT>>::new(7, &100);
     (0..200).for_each(|tick| history.push(&[Add(tick)]).unwrap());
@@ -238,6 +266,14 @@ fn a_tick_without_a_snapshot_copies_nothing() {
     };
     assert_eq!(copies(&mut history, 59), 0);
     assert_eq!(copies(&mut history, 1), 1, "the snapshot of tick 60");
+
+    // Ten minutes. A branch copies all snapshots, and the end.
+    copies(&mut history, 36_000 - 60);
+    let before = COPIES.load(Ordering::Relaxed);
+    let branch = history.branch(36_000);
+    let snapshots = COPIES.load(Ordering::Relaxed) - before - 1;
+    assert_eq!(branch.last_tick(), 36_000);
+    assert_eq!(snapshots, 60 + 55, "one for each second of the last minute, then every ten");
 }
 
 #[test]
@@ -257,5 +293,25 @@ fn a_known_state_saves_ticks_and_changes_nothing() {
     for tick in [150, 149, 0, 60, 59, 61, 200, 3, 3] {
         known = history.at_from(known, tick);
         assert_eq!((known.tick(), known.hash()), (tick, hashes[tick as usize]));
+    }
+
+    // The same where old snapshots are gone.
+    (200..6000).for_each(|tick| history.push(&[Add(tick as u8)]).unwrap());
+    let cost = |ask: &mut dyn FnMut()| {
+        let before = TICKS.load(Ordering::Relaxed);
+        ask();
+        TICKS.load(Ordering::Relaxed) - before
+    };
+    let mut known = history.at(0);
+    let forwards = cost(&mut || {
+        for tick in 0..=6000 {
+            known = history.at_from(known.clone(), tick);
+        }
+    });
+    assert!(forwards <= 6000, "each tick once, and not {forwards}");
+    assert_eq!(cost(&mut || assert_eq!(history.at(1199).tick(), 1199)), 599);
+    for tick in (600..1199).rev() {
+        let ticks = cost(&mut || assert_eq!(history.at(tick).tick(), tick));
+        assert!(ticks < 60, "{ticks} again for tick {tick}, close to the last one");
     }
 }
