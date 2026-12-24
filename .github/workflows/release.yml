@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 0
       - id: read
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "arena-app").version')
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "lindworm").version')
           tag="v$version"
           publish=false
           if [ "$GITHUB_EVENT_NAME" != push ]; then
@@ -58,8 +58,8 @@ jobs:
     uses: $/.github/workflows/checks.yml
 
   # No build cache here, so that a pull request can never affect a release.
-  desktop:
-    name: Build (${{ matrix.name }})
+  games:
+    name: Export the arena (${{ matrix.platform }})
     needs: checks
     strategy:
       matrix:
@@ -67,77 +67,45 @@ jobs:
           # An older Ubuntu, because the program needs at least the C library
           # version it was built with.
           - os: ubuntu-24.04
-            name: arena-linux-x86_64
+            platform: linux
           - os: windows-latest
-            name: arena-windows-x86_64
+            platform: windows
+          - os: ubuntu-24.04
+            platform: web
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      NAME: arena-${{ matrix.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
-        with:
-          tool: cargo-about
       - run: rustup update stable --no-self-update
-      - run: cargo build -p arena-app --release --locked
+      - run: cargo run -p lindworm-editor --locked -- export games/arena "$PLATFORM"
       - name: Pack
-        env:
-          NAME: ${{ matrix.name }}
         run: |
-          mkdir "$NAME"
-          cp LICENSE "$NAME/"
-          cargo about generate --locked about.hbs --output-file "$NAME/THIRD-PARTY-LICENSES.html"
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp target/release/arena-app.exe "$NAME/"
-            7z a "$NAME.zip" "$NAME"
-          else
-            cp target/release/arena-app "$NAME/"
-            tar -czf "$NAME.tar.gz" "$NAME"
-          fi
+          mv "games/arena/exports/$PLATFORM" "$NAME"
+          case "$PLATFORM" in
+            linux) tar -czf "$NAME.tar.gz" "$NAME" ;;
+            windows) 7z a "$NAME.zip" "$NAME" ;;
+            web) zip -r "$NAME.zip" "$NAME" ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ matrix.name }}
+          name: arena-${{ matrix.platform }}
           path: |
-            ${{ matrix.name }}.zip
-            ${{ matrix.name }}.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-
-  web:
-    name: Build (arena-web)
-    needs: checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
-        with:
-          tool: cargo-about
-      - run: rustup update stable --no-self-update
-      - run: rustup target add wasm32-unknown-unknown
-      - run: tools/build-web.sh
-      - name: Pack
-        run: |
-          cp LICENSE dist/arena/
-          cargo about generate --locked about.hbs --output-file dist/arena/THIRD-PARTY-LICENSES.html
-          mv dist/arena arena-web
-          zip -r arena-web.zip arena-web
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: arena-web
-          path: arena-web.zip
+            arena-${{ matrix.platform }}.zip
+            arena-${{ matrix.platform }}.tar.gz
           if-no-files-found: error
           retention-days: 7
 
   publish:
     name: Publish the release
-    needs: [version, desktop, web]
+    needs: [version, games]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10

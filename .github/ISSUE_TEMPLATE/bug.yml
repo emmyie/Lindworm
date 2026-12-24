@@ -16,19 +16,19 @@ body:
     validations:
       required: true
   - type: textarea
-    id: replay
+    id: files
     attributes:
-      label: Recording
+      label: Files or pictures
       description: >
-        If it happened while playing, attach `runs/arena-last.replay` or
-        `runs/arena-crash.replay`. A recording repeats the bug exactly. GitHub
-        only accepts known file types, so rename it to end in `.txt`.
+        A picture of the editor helps, and so does the project. Without the
+        folders `target`, `.lindworm` and `exports` it is small enough to attach
+        as a `.zip`.
   - type: dropdown
     id: platform
     attributes:
       label: Where?
       multiple: true
-      options: [Linux, Windows, Browser, Other]
+      options: [Editor on Linux, Editor on Windows, Editor on macOS, Exported game, Browser]
     validations:
       required: true
   - type: input

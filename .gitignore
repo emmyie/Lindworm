@@ -13,7 +13,7 @@ target/
 /pkg/
 node_modules/
 
-# Local runs, fuzzing and profiling. Reference replays under tests/ are committed.
+# Local runs, fuzzing and profiling.
 /runs/
 **/fuzz/artifacts/
 **/fuzz/corpus/

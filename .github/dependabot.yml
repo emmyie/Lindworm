@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directory: /
+    directories: [/, /games/arena]
     schedule:
       interval: weekly
     # Gives a broken or malicious version time to be noticed.
