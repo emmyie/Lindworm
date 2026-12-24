@@ -41,12 +41,9 @@ enum BrowseFor {
 }
 
 impl Editor {
-    /// Opens a project, or shows the start screen.
-    ///
-    /// # Errors
-    ///
-    /// If there is no project in the folder.
-    pub fn new(project: Option<&Path>) -> Result<Editor, String> {
+    /// Opens a project. Without one, or if it cannot be opened, this shows the start
+    /// screen.
+    pub fn new(project: Option<&Path>) -> Editor {
         let settings = Settings::load();
         // A mistake in a theme is no reason to stop, or to forget which one it was.
         let (theme, problem) = match settings::theme(&settings.theme) {
@@ -63,16 +60,20 @@ impl Editor {
             browse: None,
             must_quit: false,
         };
-        if let Some(project) = project {
-            editor.open(project)?;
-        }
-        if let Some(problem) = problem {
+        // Not every start has a terminal that could show why there is no project, so
+        // the start screen says it. That is worth more than a problem with the theme.
+        let refused = project.and_then(|project| editor.open(project).err());
+        if let Some(problem) = refused.or(problem) {
             editor.complain(problem);
         }
-        Ok(editor)
+        editor
     }
 
     fn open(&mut self, root: &Path) -> Result<(), String> {
+        // Opening the project that is open already would find its own lock.
+        if matches!(&self.place, Place::Project(open) if open.is_in(root)) {
+            self.place = Place::Start(StartScreen::default());
+        }
         let workspace = Workspace::open(root)?;
         self.settings.remember(workspace.folder.root());
         self.place = Place::Project(Box::new(workspace));

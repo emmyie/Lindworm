@@ -12,6 +12,7 @@ mod code;
 mod command;
 mod filing;
 mod findings;
+mod lock;
 mod marks;
 mod mcp;
 mod names;

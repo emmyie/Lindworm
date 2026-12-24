@@ -315,6 +315,7 @@ mod tests {
             workspace.redo();
         }
         assert!(workspace.save());
+        workspace.let_go();
         assert_eq!(open(&root).document.all(), workspace.document.all());
 
         workspace.show_scene("levels/cave");
@@ -433,6 +434,7 @@ object 00000002 Glow
         workspace.add_object("Lamp", None, [0.0, 0.0], Vec::new());
         workspace.new_scene("cave", SCENES).unwrap();
         workspace.update_safety_copy();
+        workspace.let_go();
         let mut again = open(&root);
         assert!(again.document.get("cave").is_none());
         let Some(crate::view::Dialog::Rescue(rescue)) = again.view.dialogs.take() else {

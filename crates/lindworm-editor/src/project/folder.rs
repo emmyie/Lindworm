@@ -117,10 +117,16 @@ impl Folder {
         self.root.join(ANIMATIONS)
     }
 
-    /// What the editor makes for itself: built programs, runs, marks and unsaved
-    /// work. Only delete it while the editor is closed.
+    /// What the editor makes and keeps for itself: built programs, saved runs, marks,
+    /// work that is not saved yet, and the lock. Deleting it loses the runs, the
+    /// marks and the unsaved work, and must not happen while the editor is open.
     pub fn working_folder(&self) -> PathBuf {
-        self.root.join(".lindworm")
+        Folder::working_folder_in(&self.root)
+    }
+
+    /// Like [`Folder::working_folder`], for a project that is not open yet.
+    pub fn working_folder_in(root: &Path) -> PathBuf {
+        root.join(".lindworm")
     }
 
     /// Where something in the project is.

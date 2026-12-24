@@ -2,6 +2,8 @@
 
 [Install it](install.md) first. In a terminal, add the folder of a project to open it right away: `lindworm-editor path/to/game`.
 
+Only one editor at a time can have a project open, so that two never write over each other's work. A second one says so and leaves the project alone. The [AI tools](ai.md) and `export` work beside an open editor.
+
 ![The editor with a frozen game. An enemy is selected, and a line shows the way it walked](../images/editor.png)
 
 ## The window

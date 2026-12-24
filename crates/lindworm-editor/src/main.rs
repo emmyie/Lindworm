@@ -42,7 +42,7 @@ fn main() -> ExitCode {
         }
         _ => {
             let project = arguments.first().map(PathBuf::as_path);
-            let result = Editor::new(project).and_then(lindworm_app::open_window);
+            let result = lindworm_app::open_window(Editor::new(project));
             result.inspect_err(|problem| show(problem))
         }
     };

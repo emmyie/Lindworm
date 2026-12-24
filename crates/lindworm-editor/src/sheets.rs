@@ -545,6 +545,7 @@ mod tests {
         assert_eq!(bench.workspace.sheet("moth.png").columns, 4, "an open project keeps it");
 
         let root = bench.workspace.folder.root().to_owned();
+        bench.workspace.let_go();
         bench.workspace = Workspace::open_with(&root, Builder::idle).unwrap();
         assert_eq!(problems(&bench.workspace), ["animations/moth.png.frames is damaged"]);
         bench.workspace.add_picture_object("moth.png", [1.0; 2]);

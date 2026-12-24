@@ -1196,6 +1196,7 @@ mod tests {
             bench.workspace.folder.write(path, &text.replace(old, new)).unwrap();
         }
         fs::rename(bench.root.join("src/weight.rs"), bench.root.join("src/sprite.rs")).unwrap();
+        bench.workspace.let_go();
         bench.workspace = Workspace::open_with(&bench.root, Builder::idle).unwrap();
         let findings = bench.workspace.findings();
         assert_eq!(findings[0].text, "The engine has a component called Sprite as well");

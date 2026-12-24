@@ -15,6 +15,7 @@ use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
 use crate::code::{CodeFiles, find};
 use crate::filing::FileSteps;
+use crate::lock::Lock;
 use crate::marks::{Mark, Marks};
 use crate::names;
 use crate::pictures::PictureFiles;
@@ -142,6 +143,9 @@ pub struct Workspace {
     pub notice: Option<Notice>,
     pub view: ViewState,
     gestures: u64,
+    /// No other editor can open the project while this one is held. It comes last,
+    /// so that it is let go after everything else.
+    _lock: Lock,
 }
 
 impl Drop for Workspace {
@@ -160,6 +164,8 @@ impl Workspace {
         root: &Path,
         builder: impl FnOnce(Folder) -> Builder,
     ) -> Result<Workspace, String> {
+        // Before anything is written, cleared or brought back.
+        let lock = Lock::take(root)?;
         let folder = Folder::open(root)?;
         let (file, document) = Files::open(&folder.scenes(), &folder.animations())?;
         let marks = Marks::open(folder.working_folder().join("marks"));
@@ -199,6 +205,7 @@ impl Workspace {
             gestures: 0,
             marks,
             locked: HashSet::new(),
+            _lock: lock,
         };
         workspace.look_at_marks();
         workspace.look_at_code();
@@ -212,6 +219,19 @@ impl Workspace {
             None => workspace.safety.clear(),
         }
         Ok(workspace)
+    }
+
+    /// Whether this is the project that is in `root`, however that is written.
+    pub fn is_in(&self, root: &Path) -> bool {
+        let real = |path: &Path| path.canonicalize().ok();
+        real(root).is_some_and(|root| real(self.folder.root()) == Some(root))
+    }
+
+    /// Lets another workspace open the project, so that a test can do what the next
+    /// session would.
+    #[cfg(test)]
+    pub fn let_go(&mut self) {
+        self._lock = Lock::default();
     }
 
     fn look_at_marks(&mut self) {
