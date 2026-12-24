@@ -34,7 +34,7 @@ If objects cover each other, press the right mouse button and choose **Select wh
 | Alt | Moves a copy |
 | Ctrl | Does not snap to the grid, or snaps if **Snap to grid** is off |
 
-**Move the view.** Scroll to zoom, and drag with the middle mouse button. **F** shows the selection, and **H** shows everything.
+**Move the view.** Scroll to zoom, and drag with the middle mouse button. Without one, such as on a laptop, hold **Space** and drag. A tap on Space still watches a run again. **F** shows the selection, and **H** shows everything.
 
 **Find.** Point at an object in the list, and the scene outlines it. **F** brings the selected one into view. If it is outside of the view, hidden or locked, the line at the very bottom says so.
 

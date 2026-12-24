@@ -295,10 +295,15 @@ impl Shortcut {
     }
 }
 
+/// Whether keys such as letters and Space are for a text field, a menu, the code or
+/// the game.
+pub fn keys_are_taken(workspace: &Workspace, ui: &Ui) -> bool {
+    ui.is_typing() || ui.has_menu() || matches!(workspace.focus, Focus::Code | Focus::Game)
+}
+
 /// The action whose shortcut was pressed.
 pub fn pressed(workspace: &Workspace, ui: &Ui, controls: &Controls) -> Option<Action> {
-    let is_typing =
-        ui.is_typing() || ui.has_menu() || matches!(workspace.focus, Focus::Code | Focus::Game);
+    let is_typing = keys_are_taken(workspace, ui);
     let is_pressed = |info: &&ActionInfo| {
         // Whoever has just opened a file may start to type.
         let is_letter = matches!(info.shortcut, Shortcut::Letter(_));

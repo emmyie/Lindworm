@@ -4,6 +4,7 @@ use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_ui::{Icon, Id, Key, Rect, Style, Tab, TabClick, Ui};
 
+use super::hand::Hand;
 use super::pick::{self, REACH};
 use super::tree::{is_round, object_icon};
 use super::{HEADER, action_button, action_menu, focus_on_click, inspector, paint};
@@ -30,8 +31,10 @@ pub struct SceneView {
     gesture: Option<Gesture>,
     /// The selection as the gesture found it.
     before: Vec<u32>,
-    /// Where the middle button went down in the window, and the camera then.
+    /// Where the view was taken hold of in the window, and the camera then.
     pan: Option<([f32; 2], [f32; 2])>,
+    /// Space, which takes hold of the view.
+    pub hand: Hand,
     /// Where the mouse is in the world, if it is over the scene.
     pub mouse: Option<[f32; 2]>,
     /// The part of the window that shows the scene.
@@ -92,6 +95,7 @@ impl Default for SceneView {
             gesture: None,
             before: Vec::new(),
             pan: None,
+            hand: Hand::default(),
             mouse: None,
             area: Rect::default(),
             menu: None,
@@ -127,6 +131,11 @@ impl SceneView {
     /// Whether something is being dragged or drawn.
     pub fn is_dragging(&self) -> bool {
         self.gesture.is_some()
+    }
+
+    /// Whether the mouse is for moving the view.
+    fn holds_view(&self) -> bool {
+        self.hand.is_held() || self.pan.is_some()
     }
 
     /// Points per unit.
@@ -195,14 +204,16 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let at = workspace.view.scene.to_world(area, mouse);
     let is_over = ui.hovers(area) && is_free;
     workspace.view.scene.mouse = is_over.then_some(at);
-    if is_free || workspace.view.scene.gesture.is_some() {
+    // A drag that has started goes on, also while the view is moved below it.
+    let holds_view = workspace.view.scene.holds_view();
+    if workspace.view.scene.gesture.is_some() || is_free && !holds_view {
         use_mouse(workspace, ui, area, at);
     }
     if workspace.screen == Screen::Scene && workspace.focus == Focus::Panels && !ui.is_typing() {
         nudge(workspace, ui);
     }
 
-    let canvas = draw(workspace, ui, area, at, is_over);
+    let canvas = draw(workspace, ui, area, at, is_over && !holds_view);
     ui.embed(area, canvas);
     ui.clipped(area, |ui| show_markers(workspace, ui, area));
     if workspace.document.scene().objects.is_empty() && workspace.view.scene.gesture.is_none() {
@@ -300,7 +311,8 @@ pub fn object_below(workspace: &Workspace) -> Option<u32> {
     (found.len() > 1).then_some(below)
 }
 
-/// Scrolling zooms toward the mouse, and the middle button moves the view.
+/// Scrolling zooms toward the mouse. The middle button moves the view, and so does
+/// the left one while Space is held.
 fn move_view(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let mouse = ui.input.mouse;
     let hovered = ui.hovers(area);
@@ -312,7 +324,13 @@ fn move_view(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
         let after = view.to_world(area, mouse);
         view.camera = [0, 1].map(|axis| view.camera[axis] + before[axis] - after[axis]);
     }
-    if ui.input.middle_clicked && hovered {
+    // Not over the buttons, where the scene does not see the mouse.
+    let is_held = view.hand.is_held() && view.mouse.is_some();
+    if is_held {
+        ui.cursor = CursorIcon::Grab;
+    }
+    if ui.input.middle_clicked && hovered || ui.input.clicked && is_held {
+        view.hand.drag();
         view.pan = Some((mouse, view.camera));
     }
     if let Some((from, camera)) = view.pan {
@@ -321,7 +339,9 @@ fn move_view(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
             camera[1] + (mouse[1] - from[1]) / view.zoom,
         ];
         ui.cursor = CursorIcon::Grabbing;
-        if !ui.input.middle_held {
+        // While something else is dragged, the left button does not move the view.
+        let by_left = ui.input.held && view.gesture.is_none();
+        if !ui.input.middle_held && !by_left {
             view.pan = None;
         }
     }
@@ -906,7 +926,10 @@ fn show_zoom(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let zoom = workspace.view.scene.zoom / NORMAL_ZOOM * 100.0;
     let text = format!("{} %", decimal(zoom, 0));
     ui.text_at(row, &text, Style::Small, ui.theme.muted, 0.5);
-    ui.tip(row, "Scroll to zoom, and drag with the middle mouse button to move the view");
+    ui.tip(
+        row,
+        "Scroll to zoom. Drag with the middle mouse button, or with Space held, to move the view",
+    );
 }
 
 #[cfg(test)]
@@ -972,6 +995,24 @@ mod tests {
         workspace.select(Some(wall));
         ui.input.shift = true;
         assert_eq!(drag(workspace, &mut ui, [-5.0, 0.0], [-5.0, 0.0]), [wall, floor]);
+    }
+
+    #[test]
+    fn the_view_is_let_go_with_the_button_that_moves_it() {
+        let mut bench = Bench::empty("let-go", "Let go");
+        let workspace = &mut bench.workspace;
+        let mut ui = Ui::new(Theme::default());
+        ui.input.held = true;
+        let mut is_moving_with = |gesture| {
+            workspace.view.scene.gesture = gesture;
+            workspace.view.scene.pan = Some(([0.0; 2], [0.0; 2]));
+            move_view(workspace, &mut ui, Rect::default());
+            workspace.view.scene.pan.is_some()
+        };
+
+        assert!(is_moving_with(None), "the left button, as Space lets it");
+        // The middle button was let go, and the left one goes on with its drag.
+        assert!(!is_moving_with(Some(Gesture::Draw { from: [0.0; 2] })));
     }
 
     #[test]

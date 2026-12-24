@@ -8,6 +8,7 @@ mod export;
 mod files;
 mod find;
 mod game;
+mod hand;
 mod input;
 mod inspector;
 pub mod paint;
@@ -222,7 +223,8 @@ pub fn show(
     let action = if std::mem::take(&mut workspace.view.wants_to_quit) {
         Some(Action::Quit)
     } else if workspace.view.dialogs.are_closed() && !is_given_up {
-        actions::pressed(workspace, ui, controls)
+        let pressed = actions::pressed(workspace, ui, controls);
+        hand::use_space(workspace, ui, controls, pressed)
     } else {
         None
     };
