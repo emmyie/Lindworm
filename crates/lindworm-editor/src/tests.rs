@@ -239,6 +239,10 @@ fn share_the_project_with_an_ai(bench: &mut Bench) {
         row.1.split(' ').next().unwrap().parse::<f32>().unwrap()
     };
     assert!(place(start) > 3.0 && place(start - 1) <= 3.0, "{told}");
+    let whole =
+        json!([{ "object": "box", "component": "place", "field": "position", "when": "> 3" }]);
+    let problem = ask("history", json!({ "values": whole })).unwrap_err();
+    assert!(problem.contains("for a vector, `x > 3`"), "{problem}");
     assert!(told.contains("number of place = 1: once\n  from tick 0 to the end"), "{told}");
     assert!(told.contains("tick | number of walker\n0 | 1\n60 | 1\n"), "{told}");
     let whose = json!([{ "component": "place", "field": "position" }]);

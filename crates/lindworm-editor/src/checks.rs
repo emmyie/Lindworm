@@ -211,7 +211,7 @@ fn contains(all: &Scene, name: &str, wanted: &str, steps: usize) -> bool {
     name == wanted || steps > 0 && inside.any(|name| contains(all, name, wanted, steps - 1))
 }
 
-fn kind_of<'a>(
+pub fn kind_of<'a>(
     components: &'a [ComponentInfo],
     component: &str,
     field: &str,

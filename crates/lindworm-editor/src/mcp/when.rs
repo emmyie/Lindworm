@@ -7,6 +7,13 @@ use super::values::summary;
 
 const MOST_SPANS: usize = 30;
 
+fn wrong(typed: &str) -> String {
+    format!(
+        "`when` is such as `< 20`, `= true`, `!= nothing` or, for a vector, `x > 3` or `y < -5`, \
+         not `{typed}`."
+    )
+}
+
 pub struct Condition {
     typed: String,
     /// For a vector, which of its numbers is meant.
@@ -26,21 +33,27 @@ impl Condition {
         // The longer ones first, as `<` is the start of `<=`.
         let relation =
             ["<=", ">=", "!=", "<", ">", "="].into_iter().find(|it| rest.starts_with(it));
-        let wrong = || {
-            format!(
-                "`when` is such as `< 20`, `= true`, `!= nothing` or, for a vector, `y < -5`, \
-                 not `{typed}`."
-            )
-        };
-        let relation = relation.ok_or_else(wrong)?;
+        let relation = relation.ok_or_else(|| wrong(typed))?;
         // Some write `==`.
         let limit = rest[relation.len()..].trim_start_matches('=').trim();
         let is_order = relation.starts_with(['<', '>']);
         if limit.is_empty() || is_order && limit.parse::<f64>().is_err() {
-            return Err(wrong());
+            return Err(wrong(typed));
         }
         let limit = if limit == "nothing" { "" } else { limit }.to_owned();
         Ok(Condition { typed: typed.to_owned(), axis, relation, limit })
+    }
+
+    /// A vector as a whole is neither larger nor smaller than a number.
+    ///
+    /// # Errors
+    ///
+    /// If it asks for that, and does not say which of the two numbers is meant.
+    pub fn check_vector(&self) -> Result<(), String> {
+        match self.axis.is_none() && self.relation.starts_with(['<', '>']) {
+            true => Err(wrong(&self.typed)),
+            false => Ok(()),
+        }
     }
 
     fn part<'a>(&self, text: &'a str) -> &'a str {
@@ -158,6 +171,13 @@ mod tests {
         let told = told("= 1", &values);
         assert_eq!(told.lines().count(), 1 + MOST_SPANS + 1);
         assert!(told.ends_with("  ... and 20 more times, the last from tick 199 on\n"), "{told}");
+    }
+
+    #[test]
+    fn a_vector_needs_to_say_which_number_is_compared() {
+        let check = |typed: &str| Condition::parse(typed).unwrap().check_vector();
+        assert!(check("> 3").unwrap_err().contains("`x > 3`"));
+        assert_eq!((check("x > 3"), check("y <= 0"), check("= 1 2")), (Ok(()), Ok(()), Ok(())));
     }
 
     #[test]

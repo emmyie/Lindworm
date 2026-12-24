@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use lindworm_link::{
-    Heard, Mark, MarkForm, Moment, Named, ObjectInfo, Soundscape, ValueName, Watched, Whose,
+    FieldKind, Heard, Mark, MarkForm, Moment, Named, ObjectInfo, Soundscape, ValueName, Watched,
+    Whose,
 };
 use lindworm_world::EntityId;
 use serde::Deserialize;
@@ -14,6 +15,7 @@ use super::play::{describe_broken, describe_crash, describe_log, first_differenc
 use super::tools::read;
 use super::values::{Wanted, title_of};
 use super::when::Condition;
+use crate::checks::kind_of;
 use crate::project::Folder;
 use crate::runs::{Runs, SavedRun};
 use crate::stage::decimal;
@@ -273,6 +275,11 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
         let (component, fields) = wanted.fields(&opened.game.components)?;
         for field in fields {
             let when = wanted.when.as_deref().map(Condition::parse).transpose()?;
+            if let Some(when) = &when
+                && kind_of(&opened.game.components, component, field) == Some(&FieldKind::Vector)
+            {
+                when.check_vector()?;
+            }
             columns.push((title_of(owner, component, field), when));
             let (component, field) = (component.to_owned(), field.to_owned());
             names.push(ValueName { object: object.cloned(), component, field });
