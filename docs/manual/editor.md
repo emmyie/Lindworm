@@ -36,6 +36,8 @@ If objects cover each other, press the right mouse button and choose **Select wh
 
 **Move the view.** Scroll to zoom, and drag with the middle mouse button. **F** shows the selection, and **H** shows everything.
 
+**Find.** Point at an object in the list, and the scene outlines it. **F** brings the selected one into view.
+
 **Sort.** Drag objects in the list to change their order, or onto another object to put them inside. The eye hides an object in the editor only, and the lock keeps the mouse from selecting it.
 
 ## Components

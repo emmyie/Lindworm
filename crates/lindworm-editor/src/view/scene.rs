@@ -692,11 +692,13 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
         }
     }
     let is_idle = view.gesture.is_none() && is_over && workspace.tool == Tool::Select;
-    if is_idle
-        && let Some(hovered) = pick::object_at(workspace, at)
-        && !workspace.selection.contains(&hovered)
-        && handle_at(workspace, at).is_none()
-    {
+    let under_mouse = (is_idle && handle_at(workspace, at).is_none())
+        .then(|| pick::object_at(workspace, at))
+        .flatten();
+    // Or what the mouse points at in the list of objects.
+    let listed = workspace.view.tree.pointed_at.filter(|id| !stage.is_hidden(*id));
+    let hovered = under_mouse.or(listed).filter(|id| !workspace.selection.contains(id));
+    if let Some(hovered) = hovered {
         let color = ui.accent.opacity(0.55);
         outline_object(workspace, &mut canvas, hovered, point, color);
     }

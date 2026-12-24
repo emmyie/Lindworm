@@ -36,6 +36,8 @@ pub struct TreeState {
     pub incoming: bool,
     /// Where it would go: into an object, or to the end of the list.
     pub dropped_on: Option<Option<u32>>,
+    /// The object whose row the mouse is on, which the scene shows.
+    pub pointed_at: Option<u32>,
 }
 
 /// One line of the tree. It is an object of the scene or of the running game.
@@ -84,6 +86,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     }
     focus_on_click(workspace, ui, area, Focus::Tree);
     follow_selection(workspace, is_running);
+    workspace.view.tree.pointed_at = None;
 
     let mut top = area.cut_top(37.0).inset(8.0, 0.0);
     top.top += 6.0;
@@ -288,6 +291,9 @@ fn show_row(
         ui.round(back, ui.accent.opacity(if is_active { 0.26 } else { 0.18 }));
     } else if ui.hovers(line) {
         ui.round(back, ui.theme.raised);
+    }
+    if ui.hovers(line) && !is_running {
+        workspace.view.tree.pointed_at = row.scene_id;
     }
     let Some(arrow) = draw_row(workspace, ui, line, row, is_running) else { return };
     use_row(workspace, ui, [line, arrow], rows, place, is_selected, is_running);
