@@ -94,6 +94,21 @@ impl SavedRun {
     pub fn ticks(&self) -> u32 {
         self.inputs.iter().map(|(count, _)| count).sum()
     }
+
+    /// The crash of a game that hung or ended by itself. Such a one names no system.
+    pub fn lost(&self) -> Option<&CrashInfo> {
+        self.crash.as_ref().filter(|crash| crash.system.is_empty())
+    }
+
+    /// The inputs to show the run with. The one that lost the game is left out,
+    /// because it would do so again.
+    pub fn inputs_to_show(&self) -> Vec<u64> {
+        let mut inputs = self.inputs();
+        if let Some(crash) = self.lost() {
+            inputs.truncate(crash.tick.saturating_sub(1) as usize);
+        }
+        inputs
+    }
 }
 
 /// What the list of runs shows.

@@ -2,7 +2,7 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use lindworm_link::{CrashInfo, Moment, ObjectInfo};
-use lindworm_world::{Button, Pad, Scene};
+use lindworm_world::{Button, Pad, Scene, TICKS_PER_SECOND};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -12,8 +12,7 @@ use super::tools::{count, read};
 use crate::project::{Folder, manual};
 use crate::runs::{Player, Runs, SavedRun, code_stamp};
 
-/// Ten minutes.
-const LONGEST_RUN: usize = 36_000;
+const LONGEST_RUN: usize = 10 * 60 * TICKS_PER_SECOND as usize;
 const MOST_LOG_LINES: usize = 60;
 pub const MOST_GAMES: u32 = 100;
 /// AI apps do not wait for an answer forever.
@@ -103,7 +102,15 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         return Err(format!("`games` can be 1 to {MOST_GAMES}."));
     }
     let runs = Runs::of(folder);
-    let earlier = run.map(|name| Ok::<_, String>((runs.load(&name)?, name))).transpose()?;
+    let earlier = match run {
+        Some(name) => Some((runs.load(&name)?, name)),
+        None => None,
+    };
+    if let (Some((run, name)), Some(until)) = (&earlier, until)
+        && until > run.ticks()
+    {
+        return Err(format!("{name} has no tick {until}. It ends after {}.", run.ticks()));
+    }
     let mut inputs = earlier.as_ref().map(|(run, _)| run.inputs()).unwrap_or_default();
     inputs.truncate(until.map_or(usize::MAX, |until| until as usize));
     let all = rows.iter().fold(inputs.len(), |sum, row| sum.saturating_add(row.ticks as usize));
@@ -122,10 +129,11 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let orders = orders.collect::<Result<Vec<_>, String>>()?;
     // A repeated run keeps its level.
     let level = level.or_else(|| Scene::parse(&earlier.as_ref()?.0.scene).ok()?.level);
-    let scene = with_level(read_scene(folder)?, level)?;
+    let (scene, warnings) = read_scene(folder)?;
+    let scene = with_level(scene, level)?;
     let seed = earlier.as_ref().map_or(seed.unwrap_or(1), |(run, _)| run.seed);
     if let Some(games) = games {
-        return Ok(play_many(&mut game, &scene, seed, games, &orders));
+        return Ok(warnings + &play_many(&mut game, &scene, seed, games, &orders));
     }
     let repeated = inputs.len();
     let scene_text = scene.write();
@@ -136,10 +144,16 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     saved.log = played.log;
     saved.crash = played.crash;
     saved.code = code_stamp(folder);
-    let name = runs.add(&saved).map_err(|error| format!("Cannot save the run: {error}"))?;
+    // The game was played. What came out of it is told even if it cannot be kept.
+    let saved_as = match runs.add(&saved) {
+        Ok(name) => format!("Saved as {name}:"),
+        Err(error) => format!("Cannot save the run: {error}. It had"),
+    };
 
-    let mut text = format!("Saved as {name}: {}", count(saved.ticks() as usize, "tick"));
-    let _ = writeln!(text, " ({:.1} s), seed {seed}.", saved.ticks() as f32 / 60.0);
+    let mut text = format!("{saved_as} {}", count(saved.ticks() as usize, "tick"));
+    let seconds = saved.ticks() as f32 / TICKS_PER_SECOND as f32;
+    let _ = writeln!(text, " ({seconds:.1} s), seed {seed}.");
+    text.push_str(&warnings);
     describe_crash(&mut text, saved.crash.as_ref());
     if let Some((earlier, earlier_name)) = &earlier {
         text.push_str(&compare(earlier, earlier_name, &saved, repeated as u32));
@@ -149,7 +163,8 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     describe_log(&mut text, &saved.log);
     let printed = game.printed.trim();
-    let is_told = saved.crash.as_ref().is_some_and(|crash| crash.message.ends_with(printed));
+    // A lost game takes its last lines along in its message.
+    let is_told = saved.lost().is_some_and(|crash| crash.message.ends_with(printed));
     if !printed.is_empty() && !is_told {
         let _ = writeln!(text, "The game printed:\n{printed}");
     }

@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use lindworm_document::{Damaged, Files};
+use lindworm_document::{Damaged, Files, sheet_file};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
 use lindworm_world::{Clip, MAIN, Scene, SceneObject};
 use serde::Deserialize;
@@ -64,10 +64,20 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
     Ok(text.trim_end().to_owned())
 }
 
-/// The scene together with the frames and animations of all pictures.
-pub fn read_scene(folder: &Folder) -> Result<Scene, String> {
-    let (_, document) = Files::open(&folder.scenes(), &folder.animations())?;
-    Ok(document.all().clone())
+/// The scene together with the frames and animations of all pictures, and a warning
+/// for each picture whose file of those is damaged.
+pub fn read_scene(folder: &Folder) -> Result<(Scene, String), String> {
+    let (file, document) = Files::open(&folder.scenes(), &folder.animations())?;
+    let mut warnings = String::new();
+    for (picture, problem) in &file.damaged().sheets {
+        let _ = writeln!(
+            warnings,
+            "Warning: {picture} counts as a single frame, because animations/{} is damaged \
+({problem}).",
+            sheet_file(picture)
+        );
+    }
+    Ok((document.all().clone(), warnings))
 }
 
 /// Every scene with its name, from the main scene on.
@@ -295,7 +305,7 @@ fn list_components(text: &mut String, folder: &Folder, components: &[ComponentIn
 }
 
 /// Without those that only the rules use.
-fn shown_fields(component: &ComponentInfo) -> impl Iterator<Item = &FieldInfo> {
+pub fn shown_fields(component: &ComponentInfo) -> impl Iterator<Item = &FieldInfo> {
     component.fields.iter().filter(|field| field.kind != FieldKind::Hidden)
 }
 
@@ -382,8 +392,7 @@ fn describe(component: &ComponentInfo) -> String {
         let _ = write!(text, "  {} ({kind}", field.name);
         if let Some([low, high]) = field.range {
             // The ends are stored in steps of 1/65536.
-            let short = |end: f32| (end * 1000.0).round() / 1000.0;
-            let _ = write!(text, ", {} to {}", short(low), short(high));
+            let _ = write!(text, ", {} to {}", decimal(low, 3), decimal(high, 3));
         }
         let default = if field.default.is_empty() { "nothing" } else { &field.default };
         let doc = field.doc.split_whitespace().collect::<Vec<_>>().join(" ");

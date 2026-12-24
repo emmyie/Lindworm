@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use lindworm_document::{Change, Damaged, Document, Files};
+use lindworm_document::{Change, Damaged, Document, Files, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
 use lindworm_world::{Clip, Fx, MAIN, Part, Scene, SceneObject, Sheet, is_clip_name};
 use serde::{Deserialize, Deserializer};
@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::game::Game;
 use super::overview::{
-    components_of, find_component, find_in_scene, no_such_object, no_such_scene,
+    components_of, find_component, find_in_scene, no_such_object, no_such_scene, shown_fields,
 };
 use super::tools::read;
 use crate::filing::{checked_name, renaming_scenes};
@@ -62,7 +62,7 @@ enum Edit {
         columns: Option<i32>,
         rows: Option<i32>,
         smooth: Option<bool>,
-        /// Nothing removes one.
+        /// `None` removes the animation.
         #[serde(default)]
         animations: BTreeMap<String, Option<ClipEdit>>,
     },
@@ -101,7 +101,14 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
                 rename_scene(&mut document, file.damaged(), &game.components, scene, name)
             }
             Edit::RemoveScene { scene } => remove_scene(&mut document, scene),
-            Edit::Picture { .. } => apply(folder, &mut document, &game.components, edit),
+            Edit::Picture { ref picture, .. } => match file.damaged().sheets.get(picture) {
+                // Saving would replace a file that somebody may want to repair.
+                Some(problem) => Err(format!(
+                    "the file animations/{} is damaged ({problem}). Repair or delete it first",
+                    sheet_file(picture)
+                )),
+                None => apply(folder, &mut document, &game.components, edit),
+            },
             // It may only just have been made.
             _ if !document.open(target) => Err(no_such_scene(document.all(), target)),
             _ => apply(folder, &mut document, &game.components, edit),
@@ -210,6 +217,7 @@ fn apply(
             }
             let old = document.all().sheet(&picture).cloned();
             let mut sheet = old.unwrap_or_else(|| Sheet::new(&picture));
+            let frames_before = sheet.count();
             sheet.columns = columns.unwrap_or(sheet.columns);
             sheet.rows = rows.unwrap_or(sheet.rows);
             sheet.smooth = smooth.unwrap_or(sheet.smooth);
@@ -218,6 +226,9 @@ fn apply(
             }
             for (name, edit) in animations {
                 change_clip(&mut sheet, &name, edit)?;
+            }
+            if sheet.count() < frames_before {
+                frames_are_there(&sheet)?;
             }
             document.apply("Picture", [Change::SetSheet { picture, sheet: Some(sheet.clone()) }]);
             let names: Vec<&str> = sheet.clips.iter().map(|clip| clip.name.as_str()).collect();
@@ -280,11 +291,12 @@ fn apply(
         Edit::Remove { object, components } => {
             let id = find(document.scene(), &object)?;
             for component in &components {
-                let component = component.clone();
-                if !document.apply("Remove", [Change::RemovePart { object: id, component }]) {
+                let part = Change::RemovePart { object: id, component: component.clone() };
+                if !document.apply("Remove", [part]) {
                     let has = with_parts(document, id);
                     return Err(format!(
-                        "{object} is{has}. A copy only loses what it has of its own"
+                        "{object} has no `{component}` of its own to remove. It is{has}. A copy \
+only loses what it has of its own"
                     ));
                 }
             }
@@ -293,13 +305,32 @@ fn apply(
     }
 }
 
+/// Fails with the names of the animations that have frames which the picture does
+/// not have.
+fn frames_are_there(sheet: &Sheet) -> Result<(), String> {
+    let cut = sheet.clips.iter().filter(|clip| clip.last >= sheet.count());
+    let cut: Vec<&str> = cut.map(|clip| clip.name.as_str()).collect();
+    if cut.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "with {} frames, these animations have frames that do not exist: {}. Give them other \
+`frames` in the same change, or remove them with null",
+        sheet.count(),
+        cut.join(", ")
+    ))
+}
+
 fn change_clip(sheet: &mut Sheet, name: &str, edit: Option<ClipEdit>) -> Result<(), String> {
     let Some(edit) = edit else {
         sheet.clips.retain(|clip| clip.name != name);
         return Ok(());
     };
     if !is_clip_name(name) {
-        return Err(format!("`{name}` is no name for an animation. It cannot start with a digit"));
+        return Err(format!(
+            "`{name}` is no name for an animation. It cannot be empty, start with a digit, have a \
+             space at an end, or have quotes or backslashes in it"
+        ));
     }
     let end = sheet.count() - 1;
     if sheet.clip(name).is_none() {
@@ -359,17 +390,12 @@ fn set(
     for (component, fields) in components {
         let info = find_component(known, &component)?;
         let parts = document.scene().get(object).map_or(0, |object| object.parts.len());
-        let is_new =
-            document.scene().get(object).is_some_and(|object| object.part(&component).is_none());
-        if is_new {
-            let part = Part { component: component.clone(), fields: Vec::new() };
-            document.apply("Add", [Change::AddPart { object, place: parts, part }]);
-        }
+        // It does nothing if the object has the component already.
+        let part = Part { component: component.clone(), fields: Vec::new() };
+        document.apply("Add", [Change::AddPart { object, place: parts, part }]);
         for (field, value) in fields {
-            let found = info.fields.iter().find(|known| known.name == field);
-            let Some(found) = found.filter(|known| known.kind != FieldKind::Hidden) else {
-                let shown = info.fields.iter().filter(|known| known.kind != FieldKind::Hidden);
-                let names = shown.map(|known| known.name.as_str());
+            let Some(found) = shown_fields(info).find(|known| known.name == field) else {
+                let names = shown_fields(info).map(|known| known.name.as_str());
                 return Err(no_such_field(&component, &field, names));
             };
             let value = to_text(&value, &found.kind, document.scene())
@@ -416,7 +442,79 @@ fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<Stri
     {
         return Err(format!("`{text}` is not one of {}", names.join(", ")));
     }
-    // Only texts may contain spaces that matter.
-    let text = if *kind == FieldKind::Text { text } else { text.trim().replace(", ", " ") };
-    Ok(Some(text))
+    Ok(Some(match kind {
+        // Its spaces matter.
+        FieldKind::Text => text,
+        // It may be written as `1, 2`. A comma in a name is part of the name.
+        FieldKind::Vector => text.trim().replace(", ", " "),
+        _ => text.trim().to_owned(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{env, fs, process};
+
+    use lindworm_link::FieldInfo;
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn values_are_set_and_objects_are_moved_and_removed() {
+        let root = env::temp_dir().join(format!("lindworm-edits-{}", process::id()));
+        let folder = Folder::create(&root, "Edits").unwrap();
+        let field = |name: &str, kind| FieldInfo {
+            name: name.to_owned(),
+            doc: String::new(),
+            kind,
+            range: None,
+            default: "1".to_owned(),
+        };
+        let fields = vec![
+            field("size", FieldKind::Number),
+            field("form", FieldKind::Choice(vec!["Box".to_owned(), "Round".to_owned()])),
+        ];
+        let known = [ComponentInfo { name: "shape".to_owned(), doc: String::new(), fields }];
+        let mut document = Document::new(Scene::default());
+        let mut edit = |change: Value| {
+            let done =
+                apply(&folder, &mut document, &known, serde_json::from_value(change).unwrap());
+            let scene = document.scene();
+            let written = |name: &str| scene.objects.iter().find(|object| object.name == name);
+            let inside = written("Lamp").and_then(|lamp| lamp.parent);
+            let size = written("Lamp").and_then(|lamp| lamp.part("shape")?.fields.first().cloned());
+            (done, inside, size, scene.objects.len())
+        };
+        edit(json!({ "op": "add", "name": "Post" })).0.unwrap();
+        let add = json!({ "op": "add", "name": "Lamp", "parent": "Post",
+            "components": { "shape": { "size": 3 } } });
+        let (done, inside, size, _) = edit(add);
+        done.unwrap();
+        assert!(inside.is_some() && size == Some(("size".to_owned(), "3".to_owned())));
+
+        let set = |fields: Value| json!({ "op": "set", "object": "Lamp", "components": fields });
+        // The default is not written down.
+        assert_eq!(edit(set(json!({ "shape": { "size": 1 } }))).2, None);
+        let problem = edit(set(json!({ "shape": { "form": "Star" } }))).0.unwrap_err();
+        assert!(problem.contains("`Star` is not one of Box, Round"), "{problem}");
+        let problem =
+            edit(json!({ "op": "set", "object": "Post", "parent": "Lamp" })).0.unwrap_err();
+        assert!(problem.contains("cannot be inside of itself"), "{problem}");
+        let (done, inside, ..) = edit(json!({ "op": "set", "object": "Lamp", "parent": null }));
+        assert!(done.is_ok() && inside.is_none());
+        let (done, .., left) = edit(json!({ "op": "remove", "object": "Post" }));
+        assert!(done.is_ok() && left == 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_vectors_lose_their_commas() {
+        let stored = |text: &str, kind| {
+            to_text(&Value::from(text), &kind, &Scene::default()).unwrap().unwrap()
+        };
+        assert_eq!(stored(" 1, 2 ", FieldKind::Vector), "1 2");
+        assert_eq!(stored(" go, stop ", FieldKind::Frames), "go, stop");
+        assert_eq!(stored(" go, stop ", FieldKind::Text), " go, stop ");
+    }
 }

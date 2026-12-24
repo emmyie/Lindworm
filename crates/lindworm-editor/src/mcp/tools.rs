@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use lindworm_world::Button;
+use lindworm_world::{Button, Sheet};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -21,8 +21,8 @@ run, so every run can be repeated and looked at tick by tick.\n\
 - To find a bug, look at a run where it happened, and follow the values with `history` and `look`. \
 The user's own runs are called you-1, you-2 and so on.\n\
 - After a fix, repeat that run with `play`. It uses the code and the scene as they are now.\n\
-- To get further than keys planned in advance can, let `play` use a bot: a function in the code of \
-the game that sees the world and chooses the keys in every tick. {manual}/code.md shows how to \
+- To react to what happens in the game, let `play` use a bot: a function in the code of the game \
+that sees the world and chooses the keys in every tick. {manual}/code.md shows how to \
 write one.\n\
 - Pictures are PNG files in the folder pictures. Put them there as files, and use `edit_scene` to \
 cut them into frames and to name their animations. Every picture has its own size and frames, so \
@@ -124,8 +124,8 @@ scenes, and the animations of pictures. The changes are made in order and saved 
                                 "anyOf": [values, texts("Only for remove: the names of components.")]
                             },
                             "picture": { "type": "string", "description": "Only for picture: the name of the file, such as player.png." },
-                            "columns": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Only for picture: how many frames are next to each other." },
-                            "rows": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Only for picture: how many rows of frames there are." },
+                            "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
+                            "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
                             "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
                             "animations": {
                                 "type": "object",
@@ -133,9 +133,9 @@ scenes, and the animations of pictures. The changes are made in order and saved 
                                 "additionalProperties": {
                                     "type": ["object", "null"],
                                     "properties": {
-                                        "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "The first and the last frame. They are counted from 0, from left to right and then from top to bottom." },
-                                        "speed": { "type": "number", "minimum": 0, "description": "Frames per second. 8 if it is left out." },
-                                        "repeat": { "type": "boolean", "description": "Whether it starts over at the end. true if it is left out." }
+                                        "frames": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2, "description": "The first and the last frame. They are counted from 0, from left to right and then from top to bottom. A new animation that leaves it out has all frames." },
+                                        "speed": { "type": "number", "minimum": 0, "description": "Frames per second. If it is left out, a new animation has 8, and another keeps its speed." },
+                                        "repeat": { "type": "boolean", "description": "Whether it starts over at the end. If it is left out, a new animation does, and another stays as it is." }
                                     },
                                     "additionalProperties": false
                                 }
@@ -275,7 +275,12 @@ struct Opened {
 fn open(arguments: &Value, home: &Home) -> Result<Opened, String> {
     let mut rest = if arguments.is_null() { json!({}) } else { arguments.clone() };
     let given = rest.as_object_mut().and_then(|fields| fields.remove("project"));
-    let given = given.as_ref().and_then(Value::as_str).map(PathBuf::from);
+    let given = match given {
+        None | Some(Value::Null) => None,
+        Some(Value::String(path)) => Some(PathBuf::from(path)),
+        // Working on another project instead could change the wrong one.
+        Some(other) => return Err(format!("`project` is a folder as text, not {other}.")),
+    };
     let problem = match Folder::open(given.as_ref().unwrap_or(&home.folder)) {
         Ok(folder) => return Ok(Opened { folder, is_guessed: false, rest }),
         Err(problem) => problem,
@@ -306,6 +311,8 @@ mod tests {
     use std::{fs, process};
 
     use super::*;
+    use crate::pictures::tests::write;
+    use crate::runs::Runs;
 
     #[test]
     fn every_tool_in_the_list_can_be_called() {
@@ -334,6 +341,8 @@ mod tests {
         assert_eq!(found.rest, json!({ "tick": 3 }));
         let wrong = json!({ "project": opened()[0] });
         assert!(open(&wrong, &elsewhere).is_err(), "a named project is never replaced");
+        let list = json!({ "project": [opened()[0]] });
+        assert!(open(&list, &elsewhere).is_err(), "nor one that is named in a wrong way");
         let inside = Home { folder: root.clone(), recent: opened };
         assert!(!open(&Value::Null, &inside).unwrap().is_guessed);
         fs::remove_dir_all(root).unwrap();
@@ -381,6 +390,9 @@ mod tests {
         assert!(shown.contains("in the scene levels/cave, a copy of portal"), "{shown}");
         assert!(shown.contains("size: 1 1"), "{shown}");
 
+        let remove = json!([{ "op": "remove", "object": "Way on", "components": ["body"] }]);
+        let problem = edit("levels/cave", remove).unwrap_err();
+        assert!(problem.contains("Way on has no `body` of its own"), "{problem}");
         let problem = edit("caves", json!([{ "op": "add", "name": "Lamp" }])).unwrap_err();
         assert!(problem.contains("There are: main, levels/cave, portal."), "{problem}");
         let problem = edit("portal", json!([{ "op": "add", "from": "levels/cave" }])).unwrap_err();
@@ -400,6 +412,7 @@ mod tests {
         let shown = ask("project", json!({ "objects": ["Exit"] })).unwrap();
         assert!(shown.contains("leads_to: doors/gate"), "{shown}");
         assert!(root.join("scenes/doors/gate.scene").exists());
+        pictures_keep_their_animations(&root, &ask);
         assert!(!root.join("scenes/portal.scene").exists());
 
         let start = ask("look", json!({ "scene": "levels/cave" })).unwrap();
@@ -411,13 +424,61 @@ mod tests {
         let problem = ask("play", json!({ "level": "cave", "inputs": [{ "ticks": 2 }] }));
         assert!(problem.unwrap_err().contains("There are: main, doors/gate, levels/cave."));
         ask("play", json!({ "level": "levels/cave", "inputs": [{ "ticks": 2 }] })).unwrap();
+        // A run that does not go as it was saved is told, also with the same code.
+        let runs = Runs::of(&Folder::open(&root).unwrap());
+        let mut saved = runs.load("ai-1").unwrap();
+        let seen = ask("look", json!({ "run": "ai-1" })).unwrap();
+        assert!(!seen.contains("another log"), "{seen}");
+        saved.log.push((1, "never written".to_owned()));
+        runs.write("ai-1", &saved).unwrap();
+        let seen = ask("look", json!({ "run": "ai-1" })).unwrap();
+        assert!(
+            seen.contains("another log from tick 1 on") && seen.contains("newer engine"),
+            "{seen}"
+        );
+        assert!(!seen.contains("The code changed"), "{seen}");
         ask("play", json!({ "run": "ai-1" })).unwrap();
+        let problem = ask("play", json!({ "run": "ai-1", "until": 3 })).unwrap_err();
+        assert!(problem.contains("ai-1 has no tick 3. It ends after 2."), "{problem}");
         let values = |object: &str| json!({ "run": "ai-2", "values": [{ "object": object, "component": "shape" }] });
         let problem = ask("history", values("Glow")).unwrap_err();
         assert!(problem.contains("levels/cave/Way on/Glow (#"), "{problem}");
         let table = ask("history", values("Way on/Glow")).unwrap();
         assert!(table.contains("levels/cave/Way on/Glow (#"), "the level was kept: {table}");
+
+        // A file is in the way of the folder of the runs.
+        fs::remove_dir_all(root.join(".lindworm/runs")).unwrap();
+        fs::write(root.join(".lindworm/runs"), "").unwrap();
+        let played = ask("play", json!({ "inputs": [{ "ticks": 2 }] })).unwrap();
+        assert!(played.contains("Cannot save the run: ") && played.contains("2 ticks"), "{played}");
         fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Neither fewer frames nor a damaged file may cost an animation.
+    fn pictures_keep_their_animations(
+        root: &Path,
+        ask: &dyn Fn(&str, Value) -> Result<String, String>,
+    ) {
+        write(&Folder::open(root).unwrap(), "lamp.png", 32, 16);
+        let picture = |columns: u32, animations: Value| {
+            let mut change = json!({ "op": "picture", "picture": "lamp.png", "columns": columns });
+            change["animations"] = animations;
+            ask("edit_scene", json!({ "changes": [change] }))
+        };
+        let both = json!({ "glow": { "frames": [2, 3] }, "idle": { "frames": [0, 0] } });
+        picture(4, both).unwrap();
+        let problem = picture(2, json!({})).unwrap_err();
+        assert!(problem.contains("frames that do not exist: glow."), "{problem}");
+        picture(2, json!({ "glow": { "frames": [0, 1] } })).unwrap();
+
+        let file = root.join("animations/lamp.png.frames");
+        fs::write(&file, "half a file").unwrap();
+        let problem = picture(4, json!({})).unwrap_err();
+        assert!(problem.contains("animations/lamp.png.frames is damaged"), "{problem}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "half a file");
+        let played = ask("play", json!({ "games": 1, "inputs": [{ "ticks": 1 }] })).unwrap();
+        assert!(played.contains("lamp.png counts as a single frame"), "{played}");
+        fs::remove_file(file).unwrap();
     }
 
     #[test]

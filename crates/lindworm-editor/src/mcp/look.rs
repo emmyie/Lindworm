@@ -5,12 +5,12 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::edits::no_such_field;
-use super::game::{Game, find, id_of, label, names_of, several};
+use super::game::{Game, Repeated, find, id_of, label, names_of, several};
 use super::overview::{find_component, read_scene, with_level};
 use super::play::{describe_crash, describe_log, first_difference};
 use super::tools::read;
 use crate::project::Folder;
-use crate::runs::{Runs, code_stamp};
+use crate::runs::{Runs, SavedRun, code_stamp};
 
 /// More objects are only counted.
 const MOST_OBJECTS: usize = 60;
@@ -187,11 +187,10 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
 
 /// Leaves out rows where nothing changed, and more if there are too many.
 fn table(titles: &[String], rows: &[Vec<Option<String>>], first: u32) -> String {
-    let changes =
-        |column: usize| rows.windows(2).filter(move |pair| pair[0][column] != pair[1][column]);
-    let is_rare: Vec<bool> =
-        (0..titles.len()).map(|column| changes(column).count() <= RARE).collect();
     let changed = |place: usize, column: usize| rows[place - 1][column] != rows[place][column];
+    let is_rare: Vec<bool> = (0..titles.len())
+        .map(|column| (1..rows.len()).filter(|place| changed(*place, column)).count() <= RARE)
+        .collect();
     let all = (1..rows.len()).filter(|place| rows[place - 1] != rows[*place]).count();
     let step = all.div_ceil(MOST_ROWS).max(1);
     // Round steps are easier to read.
@@ -244,34 +243,25 @@ impl Opened {
         let name = name.ok_or("There are no saved runs yet. `play` makes one.")?;
         let run = runs.load(&name)?;
         let mut game = Game::build(folder)?;
-        let mut inputs = run.inputs();
+        let inputs = run.inputs_to_show();
         let mut hint = String::new();
-        // It would hang or end here as well.
-        if let Some(crash) = run.crash.as_ref().filter(|crash| crash.system.is_empty()) {
-            inputs.truncate(crash.tick.saturating_sub(1) as usize);
-            describe_crash(&mut hint, Some(crash));
-        }
+        // The repeated run does not get that far, and cannot tell.
+        describe_crash(&mut hint, run.lost());
         let ticks = inputs.len() as u32;
         let repeated = game.run(run.seed, &run.scene, inputs)?;
-        if run.code != code_stamp(folder) {
-            hint.push_str(
-                "The code changed after this run was saved. It is shown as it goes with the code \
-of now.\n",
-            );
-            if let Some((tick, ..)) = first_difference(&run.log, &repeated.log, ticks) {
-                let _ = writeln!(hint, "That gives another log from tick {tick} on.");
-            }
-        }
+        let has_new_code = run.code != code_stamp(folder);
+        hint.push_str(&differences(&run, &repeated, ticks, has_new_code));
         Ok(Opened { name, game, moment: repeated.moment, hint })
     }
 
     /// The first tick of a game that starts with this scene as its level.
     fn at_the_start(folder: &Folder, scene: String) -> Result<Opened, String> {
-        let all = with_level(read_scene(folder)?, Some(scene.clone()))?;
+        let (all, hint) = read_scene(folder)?;
+        let all = with_level(all, Some(scene.clone()))?;
         let mut game = Game::build(folder)?;
         let moment = game.run(1, &all.write(), Vec::new())?.moment;
         let name = format!("The start with the scene {scene}");
-        Ok(Opened { name, game, moment, hint: String::new() })
+        Ok(Opened { name, game, moment, hint })
     }
 
     /// The tick that is meant. Without one, it is the last.
@@ -325,6 +315,43 @@ was only there for a short time can be found with `look`, which tells its id.",
             names_of(&seen, &seen)
         ))
     }
+}
+
+/// What the AI should know if the run, repeated up to `ticks`, may not be what was
+/// saved.
+fn differences(saved: &SavedRun, now: &Repeated, ticks: u32, has_new_code: bool) -> String {
+    let mut text = String::new();
+    if has_new_code {
+        text.push_str(
+            "The code changed after this run was saved. It is shown as it goes with the code \
+of now.\n",
+        );
+    }
+    // A lost game is not repeated up to where it was lost.
+    let crashed = saved.crash.as_ref().filter(|_| saved.lost().is_none());
+    let crashed = crashed.map(|crash| crash.tick);
+    let crashes = now.moment.crash.as_ref().map(|crash| crash.tick);
+    let log = first_difference(&saved.log, &now.log, ticks).map(|(tick, ..)| tick);
+    if crashed == crashes && log.is_none() {
+        return text;
+    }
+    if let Some(tick) = log {
+        let _ = writeln!(text, "Repeated now, it gives another log from tick {tick} on.");
+    }
+    if crashed != crashes {
+        let tick = |tick: Option<u32>| {
+            tick.map_or("no crash".to_owned(), |tick| format!("a crash in tick {tick}"))
+        };
+        let _ = writeln!(text, "It had {} then, and has {} now.", tick(crashed), tick(crashes));
+    }
+    if !has_new_code {
+        text.push_str(
+            "The files in src are as they were then. The cause can be a newer engine, another \
+version of a library, a build that was older than the files, or a rule that is not \
+deterministic.\n",
+        );
+    }
+    text
 }
 
 #[cfg(test)]

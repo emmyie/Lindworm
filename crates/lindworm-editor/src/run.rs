@@ -246,12 +246,7 @@ impl Run {
 
     /// Shows a saved run from its start, as it was played.
     pub fn open(&mut self, run: &SavedRun) {
-        let mut inputs = run.inputs();
-        if let Some(crash) = run.crash.as_ref().filter(|crash| crash.system.is_empty()) {
-            // It hung here, and would do so again.
-            inputs.truncate(crash.tick.saturating_sub(1) as usize);
-        }
-        self.begin(run.seed, run.scene.clone(), inputs);
+        self.begin(run.seed, run.scene.clone(), run.inputs_to_show());
         self.phase = Phase::Frozen;
         self.is_watching = true;
     }

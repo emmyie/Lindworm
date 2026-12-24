@@ -20,7 +20,8 @@ const MOST_PRINTED: usize = 4000;
 /// A game that runs without a window. Every call waits for the answer.
 pub struct Game {
     process: GameProcess,
-    program: PathBuf,
+    /// Declared after the process, so that it is dropped when that has ended.
+    _copy: ProgramCopy,
     pub components: Vec<ComponentInfo>,
     /// Their paths in the code, such as `bots::careful`.
     pub bots: Vec<String>,
@@ -28,6 +29,17 @@ pub struct Game {
     pub warnings: Vec<String>,
     /// What the game printed since it started the last run.
     pub printed: String,
+}
+
+/// The copy of the program that a game runs from, which is deleted with it. Windows
+/// refuses that while the program runs.
+struct ProgramCopy(PathBuf);
+
+impl Drop for ProgramCopy {
+    fn drop(&mut self) {
+        // The folder is only for these, so one that stays does no harm.
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 /// What the game said when a run was repeated.
@@ -80,6 +92,7 @@ impl Game {
         fs::create_dir_all(&folder)
             .and_then(|()| fs::copy(&built, &program))
             .map_err(|error| format!("Cannot copy the game: {error}"))?;
+        let copy = ProgramCopy(program.clone());
         let process = GameProcess::start(&program, project.root())
             .map_err(|error| format!("Cannot start the game: {error}"))?;
         let warnings = finished.problems.iter().map(|problem| match &problem.place {
@@ -88,7 +101,7 @@ impl Game {
         });
         let mut game = Game {
             process,
-            program,
+            _copy: copy,
             components: Vec::new(),
             bots: Vec::new(),
             warnings: warnings.collect(),
@@ -211,13 +224,6 @@ impl Game {
             FromGame::History(rows) => Ok(rows),
             _ => Err(unexpected()),
         }
-    }
-}
-
-impl Drop for Game {
-    fn drop(&mut self) {
-        // Windows refuses this while the process runs. The next copy replaces it.
-        let _ = fs::remove_file(&self.program);
     }
 }
 
