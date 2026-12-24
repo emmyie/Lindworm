@@ -1,6 +1,8 @@
 use lindworm_world::PadBits;
 use serde::{Deserialize, Serialize};
 
+use crate::Hashes;
+
 /// What the editor asks for. The game answers every message except
 /// [`ToGame::Watch`], most of them with a [`Moment`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -112,9 +114,7 @@ pub enum FromGame {
     /// One entry per tick with one text per value, or nothing if the object or
     /// the component was not there.
     History(Vec<Vec<Option<String>>>),
-    /// Half of the hash of the state for every tick, beginning with the start. Two runs
-    /// that differ would have to give the same half on each tick to look the same.
-    Hashes(Vec<u32>),
+    Hashes(Hashes),
     /// The run came out differently when its ticks were done again, from at most a second
     /// before this tick on. This comes before the answer that needed those ticks.
     DoesNotRepeat {

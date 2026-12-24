@@ -323,6 +323,21 @@ pub fn eager(world: &World) -> Option<Pad> {
         played.contains("The log is the same. The first tick with another state is "),
         "{played}"
     );
+    let (_, first) = played.split_once("another state is ").unwrap();
+    let (first, components) = first.split_once(". ").unwrap();
+    assert_eq!(
+        components.lines().next(),
+        Some(format!("Other values: `place` from tick {first} on.").as_str())
+    );
+
+    // A field that nothing uses changes the state from the start on, but not the rest.
+    let code = fs::read_to_string(&path).unwrap();
+    fs::write(&path, code.replace("pub speed: Fx,", "pub speed: Fx,\n    pub height: Fx,"))
+        .unwrap();
+    let played = ask("play", json!({ "run": "ai-1" })).unwrap();
+    assert!(played.contains("another one from the start on"), "{played}");
+    assert!(played.contains(&format!("Other values: `place` from tick {first} on. ")), "{played}");
+    assert!(played.contains("Not compared: `walker`, which has other fields now."), "{played}");
 }
 
 /// Plays with a scene that the files do not have.

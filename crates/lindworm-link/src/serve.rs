@@ -12,8 +12,8 @@ use crate::framing::{self, Piece, Splitter};
 use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
-    CrashInfo, FieldTrace, FromGame, IssueInfo, Moment, ObjectInfo, ToGame, Traces, Value,
-    ValueName, Watched, describe, picture,
+    CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, ObjectInfo, TableHashes, ToGame,
+    Traces, Value, ValueName, Watched, describe, picture,
 };
 
 thread_local! {
@@ -391,11 +391,20 @@ impl<W: Project> Host<W> {
         rows
     }
 
-    /// See [`FromGame::Hashes`].
-    fn hashes(&self) -> Vec<u32> {
-        let mut hashes = Vec::new();
-        self.history.walk(0, u32::MAX, |sim| hashes.push(sim.hash() as u32));
-        hashes
+    fn hashes(&self) -> Hashes {
+        let end = self.history.end().game();
+        let mut all = Vec::new();
+        let mut tables: Vec<Vec<u16>> = vec![Vec::new(); end.tables().len()];
+        self.history.walk(0, u32::MAX, |sim| {
+            all.push(sim.hash() as u32);
+            for ((_, table), hashes) in sim.game().tables().iter().zip(&mut tables) {
+                hashes.push(table.hash() as u16);
+            }
+        });
+        let named = end.tables().into_iter().zip(tables);
+        let tables =
+            named.map(|((name, table), hashes)| TableHashes::new(name, table.fields(), &hashes));
+        Hashes { all, tables: tables.collect() }
     }
 
     fn trace(&self, id: EntityId, fields: Vec<(String, String)>, after: Option<u32>) -> Traces {

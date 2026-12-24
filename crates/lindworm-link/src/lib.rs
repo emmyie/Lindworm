@@ -10,11 +10,13 @@
 
 mod describe;
 mod framing;
+mod hashes;
 mod message;
 mod process;
 mod serve;
 
 pub use describe::{describe, number, picture, point, radians, settings, soundscape, wish};
+pub use hashes::{Hashes, TableHashes};
 pub use message::{
     ComponentInfo, CrashInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FieldTrace, FrameInfo,
     FromGame, Going, Heard, IssueInfo, Mark, MarkForm, Moment, ObjectInfo, PointerInfo, Scenery,

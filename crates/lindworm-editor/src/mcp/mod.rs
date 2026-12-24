@@ -9,6 +9,7 @@ mod look;
 mod overview;
 mod play;
 mod protocol;
+mod states;
 mod tiles;
 mod tools;
 mod values;

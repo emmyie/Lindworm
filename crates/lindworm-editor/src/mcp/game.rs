@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use lindworm_link::{
-    ComponentInfo, FromGame, GameProcess, IssueInfo, Moment, ObjectInfo, Received, ToGame,
+    ComponentInfo, FromGame, GameProcess, Hashes, IssueInfo, Moment, ObjectInfo, Received, ToGame,
     ValueName, Watched,
 };
 use lindworm_world::{EntityId, PadBits};
@@ -228,8 +228,8 @@ impl Game {
         }
     }
 
-    /// One number for the state on every tick. See [`FromGame::Hashes`].
-    pub fn hashes(&mut self) -> Result<Vec<u32>, String> {
+    /// Numbers for the state on every tick of the run.
+    pub fn hashes(&mut self) -> Result<Hashes, String> {
         self.process.send(ToGame::Hashes);
         match self.next(LONGEST_ANSWER)? {
             FromGame::Hashes(hashes) => Ok(hashes),

@@ -9,7 +9,9 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use lindworm::prelude::*;
-use lindworm_link::{FieldKind, FromGame, GameProcess, Moment, Received, ToGame, ValueName};
+use lindworm_link::{
+    FieldKind, FromGame, GameProcess, Hashes, Moment, Received, ToGame, ValueName,
+};
 
 /// Walks where the arrow keys point.
 #[derive(Component)]
@@ -259,11 +261,15 @@ impl Game {
         let row = [Some("6"), Some("1"), Some("0"), None].map(|text| text.map(str::to_owned));
         assert_eq!(rows, vec![row.to_vec(); 5]);
         self.process.send(ToGame::Hashes);
-        let FromGame::Hashes(mut hashes) = self.next() else { panic!("no hashes") };
-        assert_eq!(hashes.len(), 31, "the start and each tick");
-        hashes.sort_unstable();
-        hashes.dedup();
-        assert_eq!(hashes.len(), 31, "the hero moves in each tick");
+        let FromGame::Hashes(Hashes { mut all, tables }) = self.next() else { panic!("no hashes") };
+        assert_eq!(all.len(), 31, "the start and each tick");
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 31, "the hero moves in each tick");
+        let table = |name: &str| tables.iter().find(|table| table.component == name).unwrap();
+        assert_eq!(table("place").first_difference(table("place")), None);
+        assert_eq!(table("text").first_difference(table("sound")), None, "nothing has them");
+        assert_eq!(table("place").first_difference(table("text")), Some(0));
         self.process.send(ToGame::Cut { tick: 10 });
         assert_eq!(self.moment().end, 10);
         // A tick that prints something, to know that all from before has arrived.

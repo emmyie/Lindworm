@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use std::{fs, io};
 
-use lindworm_link::CrashInfo;
+use lindworm_link::{CrashInfo, TableHashes};
 use lindworm_world::{Actions, Pad, PadBits, Scene};
 use serde::{Deserialize, Serialize};
 
@@ -93,9 +93,12 @@ pub struct SavedRun {
     /// Tells whether the code is still the same. See [`code_stamp`].
     pub code: u64,
     /// One number for the state on every tick, to find where another run differs. Only
-    /// the runs of an AI have them. See [`lindworm_link::FromGame::Hashes`].
+    /// the runs of an AI have them. See [`lindworm_link::Hashes`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hashes: Vec<u32>,
+    /// The same for each component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<TableHashes>,
     /// What an AI only tried out. The scenes of the project do not have it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<serde_json::Value>,
@@ -120,6 +123,7 @@ impl SavedRun {
             crash: None,
             code: 0,
             hashes: Vec::new(),
+            tables: Vec::new(),
             changes: Vec::new(),
         }
     }
@@ -327,6 +331,7 @@ mod tests {
         let inputs = [0, 0, 7, 7, 7, 0].map(|number| [number, u128::MAX, number]);
         let mut run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
         run.hashes = vec![7, u32::MAX];
+        run.tables = vec![TableHashes::new("place", &[], &[7, 7, 9])];
         assert_eq!((run.inputs(), run.ticks()), (inputs.to_vec(), 6));
         let name = runs.add(&run).unwrap();
         assert_eq!((name.as_str(), runs.load(&name)), ("you-1", Ok(run)));
@@ -341,7 +346,10 @@ mod tests {
     fn runs_of_older_versions_can_be_read() {
         let run = SavedRun::new(Player::User, 3, "", &[[7, 0, 0], [u128::MAX, 0, 0]]);
         let text = serde_json::to_string(&run).unwrap();
-        assert!(!text.contains("hashes"), "older versions had none: {text}");
+        assert!(
+            !text.contains("hashes") && !text.contains("tables"),
+            "older versions had none: {text}"
+        );
         let old = text.replace(",0,0]", "]");
         assert!(old.contains(&format!("[[1,7],[1,{}]]", u128::MAX)), "{old}");
         assert_eq!(serde_json::from_str::<SavedRun>(&old).unwrap(), run);
