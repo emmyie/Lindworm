@@ -2,7 +2,7 @@ use lindworm_ui::{Icon, Id, Key, Rect, Style, Ui};
 
 use super::component_icon;
 use super::dialogs::{NewFile, NewKind};
-use crate::names::title;
+use crate::names::{ComponentNames, title};
 use crate::workspace::Workspace;
 
 const WIDTH: f32 = 350.0;
@@ -48,8 +48,9 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, anchor: Rect) {
     let mut picker = std::mem::take(&mut workspace.view.picker);
     let typed = picker.search.trim().to_owned();
     let [own, blocks] = offers(workspace, &typed);
-    let is_known = |name: &str| workspace.component(name).is_some();
-    let can_create = !typed.is_empty() && !is_known(&typed.to_lowercase().replace([' ', '-'], "_"));
+    let is_known = ComponentNames::of_existing(&typed)
+        .is_ok_and(|names| workspace.component(&names.table).is_some());
+    let can_create = !typed.is_empty() && !is_known;
 
     let rows = own.len() + blocks.len() + usize::from(can_create || typed.is_empty());
     let headings = [&own, &blocks].iter().filter(|group| !group.is_empty()).count() + 1;

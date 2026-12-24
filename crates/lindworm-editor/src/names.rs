@@ -8,12 +8,44 @@ const TAKEN: [&str; 13] = [
     "random", "touches", "log",
 ];
 
-const KEYWORDS: [&str; 39] = [
-    "as", "async", "await", "box", "break", "const", "continue", "crate", "do", "dyn", "else",
-    "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop",
-    "main", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "static", "struct",
-    "super", "trait", "true", "type", "use",
+/// Everything that Rust uses itself or keeps for later.
+const KEYWORDS: [&str; 51] = [
+    "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate",
+    "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl",
+    "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+    "return", "self", "static", "struct", "super", "trait", "true", "try", "type", "typeof",
+    "unsafe", "unsized", "use", "virtual", "where", "while", "yield",
 ];
+
+/// Files that Windows does not allow, whatever they end with.
+const DEVICES: [&str; 4] = ["aux", "con", "nul", "prn"];
+
+/// Names in the code of every component, and libraries that are always there.
+const IN_CODE: [&str; 20] = [
+    "alloc",
+    "angle",
+    "button",
+    "choice",
+    "color",
+    "component",
+    "core",
+    "direction",
+    "entity_id",
+    "form",
+    "fx",
+    "id",
+    "lindworm",
+    "main",
+    "project",
+    "std",
+    "touch",
+    "update",
+    "vec2",
+    "world",
+];
+
+/// Folders that cargo makes, and the library that every game uses.
+const PACKAGES: [&str; 5] = ["build", "deps", "examples", "incremental", "lindworm"];
 
 /// `border_color` becomes "Border color".
 pub fn title(name: &str) -> String {
@@ -42,6 +74,13 @@ pub struct ComponentNames {
 impl ComponentNames {
     /// Accepts "Fire fly", "FireFly" and `fire_fly` alike.
     pub fn new(typed: &str) -> Result<ComponentNames, String> {
+        let names = ComponentNames::of_existing(typed)?;
+        check(&names.table, &[&TAKEN, &KEYWORDS, &DEVICES, &IN_CODE])?;
+        Ok(names)
+    }
+
+    /// Also accepts names that a new component could not have.
+    pub fn of_existing(typed: &str) -> Result<ComponentNames, String> {
         let mut table = String::new();
         let mut after_small = false;
         for letter in typed.trim().chars() {
@@ -62,12 +101,16 @@ impl ComponentNames {
         if !table.starts_with(|first: char| first.is_ascii_lowercase()) {
             return Err("The name must start with a letter.".to_owned());
         }
-        if TAKEN.contains(&table.as_str()) || KEYWORDS.contains(&table.as_str()) {
-            return Err(format!("`{table}` already means something else. Choose another name."));
-        }
         let type_name = type_name(&table);
         Ok(ComponentNames { table, type_name })
     }
+}
+
+fn check(name: &str, taken: &[&[&str]]) -> Result<(), String> {
+    if taken.iter().any(|names| names.contains(&name)) {
+        return Err(format!("`{name}` already means something else. Choose another name."));
+    }
+    Ok(())
 }
 
 /// Such as "3 days ago".
@@ -88,7 +131,8 @@ pub fn time_since(time: SystemTime) -> String {
 
 /// A name for a package, such as `night-garden`.
 pub fn package(typed: &str) -> Result<String, String> {
-    let names = ComponentNames::new(typed)?;
+    let names = ComponentNames::of_existing(typed)?;
+    check(&names.table, &[&KEYWORDS, &DEVICES, &PACKAGES])?;
     Ok(names.table.replace('_', "-"))
 }
 
@@ -103,8 +147,25 @@ mod tests {
             assert_eq!((names.table.as_str(), names.type_name.as_str()), ("fire_fly", "FireFly"));
         }
         assert_eq!(ComponentNames::new("HP").unwrap().table, "hp");
-        for typed in ["", "2d", "body", "loop", "Räv", "a/b"] {
+        for typed in ["", "2d", "body", "loop", "While", "World", "Fx", "Con", "Räv", "a/b"] {
             assert!(ComponentNames::new(typed).is_err(), "{typed}");
+        }
+    }
+
+    #[test]
+    fn no_component_can_replace_one_of_the_engine() {
+        for component in lindworm_link::describe::<crate::stage::World>() {
+            let name = component.name;
+            assert!(ComponentNames::new(&name).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn games_can_be_called_like_components() {
+        assert_eq!(package("Camera").as_deref(), Ok("camera"));
+        assert_eq!(package("Night garden").as_deref(), Ok("night-garden"));
+        for typed in ["Lindworm", "Build", "Match", "Nul"] {
+            assert!(package(typed).is_err(), "{typed}");
         }
     }
 
