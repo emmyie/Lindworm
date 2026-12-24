@@ -130,8 +130,8 @@ impl Files {
 
     fn read(&self) -> io::Result<Texts> {
         let mut texts = Texts::default();
-        read_folder(&self.scenes, SCENE, "", &mut texts.scenes)?;
-        read_folder(&self.animations, SHEET, "", &mut texts.sheets)?;
+        read_folder(&self.scenes, SCENE, &mut texts.scenes)?;
+        read_folder(&self.animations, SHEET, &mut texts.sheets)?;
         texts.actions = self.actions.is_file().then(|| read_text(&self.actions)).transpose()?;
         Ok(texts)
     }
@@ -375,7 +375,7 @@ impl Folder<'_> {
     /// Finds what is to do, and writes the new files without putting them in place.
     fn prepare(&self, wanted: Vec<(&str, String)>) -> io::Result<Changes> {
         let mut old = BTreeMap::new();
-        read_folder(self.path, self.ending, "", &mut old)?;
+        read_folder(self.path, self.ending, &mut old)?;
         let mut changes = Changes { wanted: Vec::new(), unneeded: Vec::new() };
         for (name, text) in wanted {
             let written = old.remove(name);
@@ -435,19 +435,35 @@ impl Folder<'_> {
     }
 }
 
-/// Reads all files with this ending in a folder. `before` is what their names start
-/// with. The macros that put these files into a game pick the same ones.
+/// Reads all files with this ending in a folder. The macros that put these files into
+/// a game pick the same ones.
 fn read_folder(
     folder: &Path,
     ending: &str,
-    before: &str,
     found: &mut BTreeMap<String, Content>,
 ) -> io::Result<()> {
-    let entries = match fs::read_dir(folder) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        entries => entries?,
-    };
-    for entry in entries {
+    if !folder.exists() {
+        return Ok(());
+    }
+    read_inside(folder, ending, "", &mut Vec::new(), found)
+}
+
+/// `before` is what the names in this folder start with, and `around` are the folders
+/// that it is in.
+fn read_inside(
+    folder: &Path,
+    ending: &str,
+    before: &str,
+    around: &mut Vec<PathBuf>,
+    found: &mut BTreeMap<String, Content>,
+) -> io::Result<()> {
+    let real = folder.canonicalize()?;
+    if around.contains(&real) {
+        // A link that leads back would never end.
+        return Ok(());
+    }
+    around.push(real);
+    for entry in fs::read_dir(folder)? {
         let path = entry?.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         // Some programs keep files of their own next to those they open.
@@ -455,11 +471,16 @@ fn read_folder(
             continue;
         }
         if path.is_dir() {
-            read_folder(&path, ending, &format!("{before}{name}/"), found)?;
+            read_inside(&path, ending, &format!("{before}{name}/"), around, found)?;
         } else if let Some(stem) = name.strip_suffix(ending) {
-            found.insert(format!("{before}{stem}"), read_text(&path)?);
+            let content = match path.exists() {
+                true => read_text(&path)?,
+                false => Err("it is a link to a file that is not there".to_owned()),
+            };
+            found.insert(format!("{before}{stem}"), content);
         }
     }
+    around.pop();
     Ok(())
 }
 
@@ -739,6 +760,33 @@ mod tests {
         assert_eq!(names(&folder), ["animations", "input.actions", "main.scene"]);
         assert_eq!(names(&animations), ["moth.png.frames"]);
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_that_lead_nowhere_do_not_keep_a_project_from_opening() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("lindworm-links-{}", std::process::id()));
+        let (scenes, other) = (root.join("scenes"), root.join("other"));
+        fs::create_dir_all(scenes.join("rooms")).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        for file in ["scenes/main.scene", "scenes/rooms/cave.scene", "other/gate.scene"] {
+            fs::write(root.join(file), "lindworm-scene 1\n").unwrap();
+        }
+        let gone = root.join("gone.scene");
+        for (to, link) in [(&gone, "old.scene"), (&scenes, "a"), (&scenes, "b"), (&other, "c")] {
+            symlink(to, scenes.join(link)).unwrap();
+        }
+        symlink(&scenes, other.join("back")).unwrap();
+        let open = Files::open(&scenes, &root.join("animations"), &root.join("input.actions"));
+        let (mut files, document) = open.unwrap();
+        let names: Vec<&str> = document.scenes().map(|(name, _)| name).collect();
+        assert_eq!(names, ["main", "c/gate", "rooms/cave"]);
+        assert!(files.damaged().scenes["old"].contains("a link to a file that is not there"));
+
+        files.save(&document).unwrap();
+        assert!(scenes.join("old.scene").is_symlink(), "it stays for the user to repair");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// What is in a folder, by name.
