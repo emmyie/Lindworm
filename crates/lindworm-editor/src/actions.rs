@@ -398,8 +398,13 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         Action::StepForward => {
             phase == Phase::Frozen && (tick < end || workspace.run.crash().is_none())
         }
-        Action::PreviousEvent => workspace.run.log().iter().any(|(at, _)| *at < tick),
-        Action::NextEvent => workspace.run.log().iter().any(|(at, _)| *at > tick),
+        // The log of a stopped run is still there, but no tick of it can be shown.
+        Action::PreviousEvent => {
+            phase != Phase::Stopped && workspace.run.log().iter().any(|(at, _)| *at < tick)
+        }
+        Action::NextEvent => {
+            phase != Phase::Stopped && workspace.run.log().iter().any(|(at, _)| *at > tick)
+        }
         Action::Replace
         | Action::GoToLine
         | Action::CommentLines
@@ -884,6 +889,18 @@ mod tests {
         view::reveal(&mut workspace, "src/main.rs");
         assert!(is_possible(&workspace, Action::Duplicate));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_run_has_no_events_to_go_to() {
+        let mut bench = crate::trial::Bench::empty("stopped-events", "Events");
+        let workspace = &mut bench.workspace;
+        let moment = lindworm_link::Moment { end: 90, ..Default::default() };
+        workspace.run.pretend(moment, &[(7, "Caught a star")]);
+        assert!(is_possible(workspace, Action::NextEvent));
+        workspace.run.stop();
+        assert!(!is_possible(workspace, Action::NextEvent));
+        assert!(!is_possible(workspace, Action::PreviousEvent));
     }
 
     #[test]
