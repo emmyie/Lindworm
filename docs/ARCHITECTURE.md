@@ -109,7 +109,7 @@ For the physics, each solid tile is a block with few corners. The blocks know wh
 1. `lindworm-app` measures how much time has passed since the last frame.
 2. For each tick that is due, the player reads the keys and controllers, and calls `step`.
 3. The world is turned into a **`Scenery`**: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it.
-4. The picture blends the last two ticks, so motion looks smooth at any refresh rate. The editor then puts the debug lines on top, which exported games throw away.
+4. The picture blends the last two ticks, so motion looks smooth at any refresh rate. What moved further than half the height of the view in one tick was put there by a rule, and is shown at its new place at once. The editor then puts the debug lines on top, which exported games throw away.
 5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.
 
 Rules and sceneries only know the names of pictures. `lindworm-player` loads the files and puts them into one large picture for the graphics card. The editor reads them from the project, and exported games contain them.
