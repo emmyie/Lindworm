@@ -286,6 +286,21 @@ pub fn cast(world: &mut World) {
 
 If something should only be gone after a while, it needs no rule at all. Give it a [Lifetime](objects.md#lifetime).
 
+### Make a form with corners
+
+```rust
+pub fn drop_a_rock(world: &mut World) {
+    let points = Points::new([vec2!(-1, -0.5), vec2!(1, -0.5), vec2!(0.5, 0.6), vec2!(-0.4, 0.8)]);
+    let rock = world.objects.add("Rock");
+    world.place.set(rock, Place::at(vec2!(0, 6)));
+    world.shape.set(rock, Shape { form: Form::Free, points: points.clone(), ..Shape::default() });
+    world.collider.set(rock, Collider { form: Form::Free, points, ..Collider::default() });
+    world.body.set(rock, Body::default());
+}
+```
+
+`Points::new` stops the game if lines cross. For points that a rule works out, there is `Points::try_new`, which returns a `Result`.
+
 ### Put an object inside of another one
 
 ```rust

@@ -15,7 +15,7 @@ use crate::names::title;
 use crate::project::files::name;
 use crate::run::Phase;
 use crate::upgrade;
-use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search, painting};
+use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search, drawing, painting};
 use crate::workspace::{Focus, Screen, Subject, Tool, Workspace};
 
 const ISSUES: &str = "https://github.com/emmyie/Lindworm/issues";
@@ -59,6 +59,12 @@ pub enum Action {
     ToolSelect,
     ToolBox,
     ToolRound,
+    ToolCapsule,
+    ToolTriangle,
+    ToolRamp,
+    ToolDiamond,
+    ToolHexagon,
+    ToolFree,
     ToolText,
     ToolPaint,
     Erase,
@@ -240,6 +246,12 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::ToolSelect, "Select and move", Some(Icon::Select), Menu::None, Letter('v')),
         info(Action::ToolBox, "Draw a box", Some(Icon::Stop), Menu::None, Letter('b')),
         info(Action::ToolRound, "Draw a circle", Some(Icon::Circle), Menu::None, Letter('o')),
+        info(Action::ToolCapsule, "Draw a capsule", Some(Icon::Capsule), Menu::None, NO_KEY),
+        info(Action::ToolTriangle, "Draw a triangle", Some(Icon::Triangle), Menu::None, NO_KEY),
+        info(Action::ToolRamp, "Draw a ramp", Some(Icon::Ramp), Menu::None, NO_KEY),
+        info(Action::ToolDiamond, "Draw a diamond", Some(Icon::Diamond), Menu::None, NO_KEY),
+        info(Action::ToolHexagon, "Draw a hexagon", Some(Icon::Hexagon), Menu::None, NO_KEY),
+        info(Action::ToolFree, "Draw a free form", Some(Icon::Free), Menu::None, Letter('d')),
         info(Action::ToolText, "Write text", Some(Icon::Text), Menu::None, Letter('t')),
         info(Action::ToolPaint, "Paint tiles", Some(Icon::Brush), Menu::None, Letter('p')),
         info(Action::Erase, "Erase tiles", Some(Icon::Eraser), Menu::None, Letter('e')),
@@ -441,8 +453,16 @@ pub fn is_on(workspace: &Workspace, action: Action) -> bool {
         Action::WatchAgain => workspace.run.is_watching(),
         Action::SlowMotion => workspace.run.is_slow(),
         Action::ToolSelect => workspace.tool == Tool::Select,
-        Action::ToolBox => workspace.tool == Tool::Box,
-        Action::ToolRound => workspace.tool == Tool::Round,
+        Action::ToolBox
+        | Action::ToolRound
+        | Action::ToolCapsule
+        | Action::ToolTriangle
+        | Action::ToolRamp
+        | Action::ToolDiamond
+        | Action::ToolHexagon => {
+            drawing::drawn_by(action).is_some_and(|(form, _)| workspace.tool == Tool::Form(form))
+        }
+        Action::ToolFree => workspace.tool == Tool::Free,
         Action::ToolText => workspace.tool == Tool::Text,
         Action::ToolPaint => workspace.tool == Tool::Paint,
         Action::Hide => are_marked(workspace, Mark::Hidden),
@@ -588,7 +608,12 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             if workspace.tool == Tool::Select {
                 workspace.select(None);
             }
-            workspace.tool = Tool::Select;
+            // Esc first throws away what was begun, and then ends drawing.
+            if drawing::has_begun(workspace) {
+                drawing::start_over(workspace);
+            } else {
+                drawing::stop(workspace);
+            }
         }
         Action::Rename => match workspace.subject() {
             Subject::File(path) if has_fixed_name(&path) => {
@@ -630,8 +655,18 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::AddCamera => add(workspace, "Camera", vec![part("camera", &[])]),
         Action::AddMap => add_map(workspace),
         Action::ToolSelect => workspace.tool = Tool::Select,
-        Action::ToolBox => workspace.tool = Tool::Box,
-        Action::ToolRound => workspace.tool = Tool::Round,
+        Action::ToolBox
+        | Action::ToolRound
+        | Action::ToolCapsule
+        | Action::ToolTriangle
+        | Action::ToolRamp
+        | Action::ToolDiamond
+        | Action::ToolHexagon => {
+            if let Some((form, _)) = drawing::drawn_by(action) {
+                workspace.tool = Tool::Form(form);
+            }
+        }
+        Action::ToolFree => drawing::start(workspace, None),
         Action::ToolText => workspace.tool = Tool::Text,
         Action::ToolPaint => painting::choose_way(workspace, Way::Brush),
         Action::Erase => painting::choose_way(workspace, Way::Eraser),

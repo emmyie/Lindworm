@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, SettingsInfo, WishInfo};
 use lindworm_player::KeyReader;
-use lindworm_world::{PadBits, Part, Scene, SceneObject};
+use lindworm_world::{Form, PadBits, Part, Scene, SceneObject};
 
 use crate::actions::{self, Request};
 use crate::browse::Browse;
@@ -87,8 +87,10 @@ pub enum Focus {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tool {
     Select,
-    Box,
-    Round,
+    /// Draws one of the forms that a single drag makes.
+    Form(Form),
+    /// Draws a free form.
+    Free,
     Text,
     /// Paints the tiles of the selected map.
     Paint,
@@ -785,8 +787,7 @@ impl Workspace {
             if component == "collider"
                 && let Some(shape) = found.and_then(|object| object.part("shape"))
             {
-                fields.extend_from_slice(&shape.fields);
-                fields.retain(|(name, _)| name == "form" || name == "size");
+                fields = stage::collider_like(shape);
             }
             // A place belongs at the top.
             let end = found.map_or(0, |object| object.parts.len());
@@ -1091,7 +1092,7 @@ impl Workspace {
 
 /// Reads what was typed into a field. Returns nothing if it does not fit.
 pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
-    use lindworm_world::{Angle, Cells, Color, Fx, Vec2};
+    use lindworm_world::{Angle, Cells, Color, Fx, Points, Vec2};
     match kind {
         FieldKind::Number => stage::check::<Fx>(text),
         FieldKind::Whole => stage::check::<i64>(text),
@@ -1100,6 +1101,7 @@ pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
         FieldKind::Color => stage::check::<Color>(text),
         FieldKind::Switch => stage::check::<bool>(text),
         FieldKind::Tiles => stage::check::<Cells>(text),
+        FieldKind::Points => stage::check::<Points>(text),
         _ => Some(text.to_owned()),
     }
 }

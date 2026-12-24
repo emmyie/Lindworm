@@ -1,5 +1,5 @@
-// Draws boxes with round or cut corners, borders and blur, and letters and
-// pictures from textures. All lengths are in pixels, from the top left of the target.
+// Draws boxes with round or cut corners, borders and blur, forms with any corners, and
+// letters and pictures from textures. All lengths are in pixels, from the top left of the target.
 
 struct Shape {
     @location(0) center_half: vec4f,
@@ -21,6 +21,7 @@ const PIXEL_PICTURE = 2u;
 const SMOOTH_PICTURE = 3u;
 const PIXEL_TILE = 4u;
 const SMOOTH_TILE = 5u;
+const FORM = 6u;
 
 struct Corner {
     @builtin(position) position: vec4f,
@@ -39,6 +40,8 @@ struct Corner {
 @group(0) @binding(0) var<uniform> target_size: vec4f;
 @group(0) @binding(1) var letters: texture_2d<f32>;
 @group(0) @binding(2) var pictures: texture_2d<f32>;
+// The corners of all forms, one after the other, row by row.
+@group(0) @binding(3) var form_corners: texture_2d<f32>;
 
 // Whether the target turns linear colors into sRGB by itself.
 override wants_linear: bool = false;
@@ -86,6 +89,37 @@ fn distance_to_edge(local: vec2f, half: vec2f, corners: vec4f) -> f32 {
     let cut = max(-size, 0.0);
     let straight = (abs(local.x) - half.x + abs(local.y) - half.y + cut) * 0.70710678;
     return select(round, max(round, straight), cut > 0.0);
+}
+
+// A corner of a form, seen from its center. In the list, `y` goes up.
+fn form_corner(corner: Corner, place: f32) -> vec2f {
+    let index = u32(corner.spot.x + place);
+    let columns = textureDimensions(form_corners).x;
+    let at = textureLoad(form_corners, vec2u(index % columns, index / columns), 0).xy;
+    return at * corner.half * vec2f(1.0, -1.0);
+}
+
+// Distance to the closest side of a form. Negative inside, which is where a line to the
+// right crosses its sides an odd number of times.
+fn distance_to_form(corner: Corner) -> f32 {
+    let count = corner.spot.y;
+    var closest = 1e18;
+    var is_inside = false;
+    var before = form_corner(corner, count - 1.0);
+    for (var place = 0.0; place < count; place += 1.0) {
+        let next = form_corner(corner, place);
+        let side = next - before;
+        let way = corner.local - before;
+        let part = clamp(dot(way, side) / max(dot(side, side), 1e-9), 0.0, 1.0);
+        let off = way - side * part;
+        closest = min(closest, dot(off, off));
+        let is_level = (before.y > corner.local.y) != (next.y > corner.local.y);
+        if is_level && way.x < side.x * way.y / side.y {
+            is_inside = !is_inside;
+        }
+        before = next;
+    }
+    return sqrt(closest) * select(1.0, -1.0, is_inside);
 }
 
 // One pixel of a picture. Beyond the edge of its frame, the last one goes on, so
@@ -159,14 +193,19 @@ fn fragment(corner: Corner) -> @location(0) vec4f {
         // Light letters on a dark background look too thin without this.
         let light = dot(color.rgb, vec3f(0.299, 0.587, 0.114));
         color.a *= pow(ink, mix(1.0, 0.78, light));
-    } else if corner.source != BOX {
+    } else if corner.source != BOX && corner.source != FORM {
         let found = picture_color(corner);
         let past = abs(corner.local) - abs(corner.half);
         let is_tile = corner.source == PIXEL_TILE || corner.source == SMOOTH_TILE;
         let edge = select(clamp(0.5 - max(past.x, past.y), 0.0, 1.0), 1.0, is_tile);
         color = vec4f(color.rgb * found.rgb / max(found.a, 0.0001), color.a * found.a * edge);
     } else {
-        let distance = distance_to_edge(corner.local, corner.half, corner.corners);
+        var distance = 0.0;
+        if corner.source == FORM {
+            distance = distance_to_form(corner);
+        } else {
+            distance = distance_to_edge(corner.local, corner.half, corner.corners);
+        }
         let border = corner.border_blur.x;
         if border > 0.0 {
             let inner = clamp(0.5 - distance - border, 0.0, 1.0);

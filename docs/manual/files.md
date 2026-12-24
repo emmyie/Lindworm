@@ -69,6 +69,7 @@ object 9b1e0c44 Way out
 - `in` names the object that it is inside of. If there is no such object, or if the object would be inside of itself, the game reports it and puts the object on the outside.
 - `from` makes the object a copy of another scene, here `scenes/portal.scene`. It only lists the values that are its own.
 - Below that are the components, with the values that differ from their defaults.
+- The points of a [free form](editor.md#free-forms) are pairs of x and y with commas between them, such as `points 0 0, 4 0, 4 2.5`. They are counted from the place of the object.
 - A [map](objects.md#tiles) has one line for each row of cells, from top to bottom. It begins with the column and the row of its first cell, and then come the numbers of the tiles. `7*4` stands for four times the same, `.` for an empty cell, `7f` for a mirrored tile, and `7t1` for one that is turned by a quarter.
 
 Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes a scene file while the editor has it open, the editor shows that at once, and **Undo** takes it back. If you have unsaved changes, it asks which version to keep when you save.

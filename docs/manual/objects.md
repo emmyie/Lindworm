@@ -54,17 +54,29 @@ Where the object is. Every object that is drawn or moves needs one.
 
 ### Shape
 
-Draws a box or a circle.
+Draws a box, a circle or another form in one color.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Form | Box | Box or Round. A round shape is a circle, or a pill if its sides differ. |
+| Form | Box | One of the forms below |
 | Size | 1, 1 | Width and height |
+| Points | nothing | The corners of a free form, which has no size. [Draw them](editor.md#free-forms) in the scene. |
 | Color | c9cdd6 | Two more digits at the end make it see-through |
 | Corner | 0 | How round the corners of a box are, from 0 to 1 |
 | Border | 0 | The width of the line around the shape, from 0 to 1 |
 | Border color | 23262d | |
 | Order | 0 | Whatever has a higher number is drawn on top: shapes, sprites and texts |
+
+| Form | |
+|---|---|
+| Box | |
+| Round | A circle, or a pill if its sides differ |
+| Capsule | A pill along the longer side. Good for people, because it does not get caught at edges. |
+| Triangle | With the tip at the top |
+| Ramp | Goes up to the right. With a **Scale** of -1, 1 it goes up to the left. |
+| Diamond | |
+| Hexagon | Two of its six corners are at the left and right. If all sides should be equal, the width is 1.155 times the height. |
+| Free | Goes around its own points: a hill, a rock, a bowl. It has up to 64 corners, and can have dents. |
 
 ### Sprite
 
@@ -145,8 +157,9 @@ The part of an object that touches others. It can differ from the shape.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Form | Box | Box or Round |
+| Form | Box | The same [forms](#shape) as for a shape. Only a round one is always a circle. |
 | Size | 1, 1 | Width and height. Round ones use the larger of the two. |
+| Points | nothing | The corners of a free form. The editor can also [find them in the picture](editor.md#free-forms). |
 | Solid | on | Stops bodies. If it is off, touches are only noticed, as for a coin or a goal. |
 | Friction | 0.5 | How well it grips, from 0 to 1. At 0, everything slides off. |
 

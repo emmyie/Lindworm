@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{EntityId, hash_fields};
 
 use super::block::Block;
+use super::convex::Convex;
 use super::fine::{Fine, Fine2};
 use super::list::List;
 use super::solid::{Meeting, Solid};
@@ -103,6 +104,9 @@ pub struct Part {
     pub grip: Fine,
     /// For a tile, which part of its box is solid. It is always the second of a pair.
     pub block: Option<Block>,
+    /// For everything that is neither a box nor a circle nor a tile: its form inside of
+    /// that box. Whatever meets one of these also has it.
+    pub convex: Option<Convex>,
 }
 
 /// Two parts that could meet during the tick.
@@ -110,6 +114,8 @@ pub struct Pair {
     pub parts: [u32; 2],
     /// Whether they stop each other. If not, touches are only noticed.
     pub is_solid: bool,
+    /// Whether one of them is neither a box nor a circle nor a tile.
+    pub is_convex: bool,
     /// Set once they touched: from the second toward the first.
     pub touch: Option<Fine2>,
 }
@@ -131,7 +137,7 @@ pub struct Pin {
 #[derive(Clone)]
 pub struct Grip {
     objects: [EntityId; 2],
-    key: u8,
+    key: u32,
     push: Fine,
     rub: Fine,
 }
@@ -139,7 +145,7 @@ hash_fields!(Grip { objects, key, push, rub });
 
 struct Contact {
     pair: u32,
-    key: u8,
+    key: u32,
     movers: [u32; 2],
     /// From the middle of each mover to the contact.
     arms: [Fine2; 2],
@@ -214,6 +220,15 @@ impl Part {
         let along = Fine2::from_turn(mover.turn.wrapping_add(self.turn));
         Solid { center: mover.point(self.offset), along, half, is_round }
     }
+
+    /// The same box, circle or tile as a list of corners.
+    pub fn as_convex(&self) -> Convex {
+        match &self.block {
+            Some(block) => block.convex(),
+            None if self.is_round => Convex::circle(self.half.x),
+            None => Convex::rect(self.half),
+        }
+    }
 }
 
 /// How fast the first of two movers leaves the second at a point.
@@ -281,11 +296,16 @@ impl Solver {
     fn find_contacts(&mut self, grips: &[Grip]) -> Vec<Contact> {
         let Solver { movers, parts, pairs, .. } = self;
         let mut solids = List::new();
+        let mut forms = List::new();
         for part in parts.iter() {
-            solids.push(part.solid(movers));
+            let solid = part.solid(movers);
+            solids.push(solid);
+            forms.push(part.convex.as_ref().map(|convex| convex.placed(&solid)));
         }
         let mut contacts = Vec::new();
         let mut meetings = Vec::new();
+        let mut last = None;
+        let mut keys = Vec::new();
         for (index, pair) in (0..).zip(pairs.iter_mut()) {
             let [a, b] = pair.parts;
             let near = if pair.is_solid {
@@ -295,9 +315,15 @@ impl Solver {
                 Fine::ZERO
             };
             meetings.clear();
-            match &parts[b].block {
-                Some(block) => block.meet(&solids[b], &solids[a], near, &mut meetings),
-                None => solids[a].meet(&solids[b], near, &mut meetings),
+            match (&forms[a], &forms[b], &parts[b].block) {
+                (Some(first), Some(second), _) if pair.is_convex => {
+                    first.meet(second, near, false, &mut meetings);
+                    if !pair.is_solid && meetings.is_empty() {
+                        first.meet(second, near, true, &mut meetings);
+                    }
+                }
+                (_, _, Some(block)) => block.meet(&solids[b], &solids[a], near, &mut meetings),
+                _ => solids[a].meet(&solids[b], near, &mut meetings),
             }
             if !pair.is_solid {
                 if let Some(meeting) = meetings.iter().find(|meeting| meeting.gap < Fine::ZERO) {
@@ -306,7 +332,18 @@ impl Solver {
                 continue;
             }
             let ends = [&parts[a], &parts[b]];
+            let objects = Some(ends.map(|part| part.object));
+            if last != objects {
+                (last, keys) = (objects, Vec::new());
+            }
             for meeting in &meetings {
+                if pair.is_convex {
+                    // Two parts of a form can have the same corner.
+                    if keys.contains(&meeting.key) {
+                        continue;
+                    }
+                    keys.push(meeting.key);
+                }
                 contacts.push(Contact::new(index, ends, meeting, movers, grips));
             }
         }

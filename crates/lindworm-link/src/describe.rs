@@ -1,6 +1,6 @@
 use lindworm_world::{
-    Align, Angle, Blocks, Cell, EntityId, Field, Frame, Fx, Kind, Look, Picture, Pointer, Project,
-    Scene, Vec2, Wish,
+    Align, Angle, Blocks, Cell, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer,
+    Project, Scene, Vec2, Wish,
 };
 
 use crate::{
@@ -45,6 +45,7 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Sound => FieldKind::Sound,
         Kind::Scene => FieldKind::Scene,
         Kind::Tiles => FieldKind::Tiles,
+        Kind::Points => FieldKind::Points,
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),
@@ -84,8 +85,9 @@ pub fn picture(picture: &Picture) -> Scenery {
         half: point(item.half),
         color: item.color.0,
         look: match &item.look {
-            Look::Shape { form, corner, border, border_color } => DrawnLook::Shape {
-                round: *form == lindworm_world::Form::Round,
+            Look::Shape { form, corners, corner, border, border_color } => DrawnLook::Shape {
+                round: matches!(form, Form::Round | Form::Capsule),
+                corners: corners.iter().map(|at| point(*at)).collect(),
                 corner: number(*corner),
                 border: number(*border),
                 border_color: border_color.0,

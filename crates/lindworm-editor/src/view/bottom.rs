@@ -1,7 +1,7 @@
 use lindworm_ui::{Button, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
-use super::{HEADER, find, focus_on_click, has_controls, runs, show_file, timeline};
+use super::{HEADER, drawing, find, focus_on_click, has_controls, pick, runs, show_file, timeline};
 use crate::actions::{Action, keys};
 use crate::assets::Asset;
 use crate::findings::{Finding, Goal, Repair};
@@ -431,6 +431,10 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
             Tool::Select if workspace.view.scene.is_dragging() => {
                 "Shift keeps a move straight. Ctrl turns snapping off. Esc puts it back."
             }
+            Tool::Select if shows_corners(workspace) => {
+                "Drag the dots to move corners and to make new ones. The right button removes a \
+                 corner."
+            }
             Tool::Select => {
                 "Shift keeps a move straight. Alt moves a copy. Ctrl turns snapping off."
             }
@@ -439,10 +443,21 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
                 "The right button erases. Shift paints a rectangle, and Alt takes tiles from the \
                  map. Esc ends painting."
             }
-            Tool::Box | Tool::Round => "Drag to draw. Shift keeps the sides equal.",
+            Tool::Form(_) => "Drag to draw. Shift keeps the sides equal.",
+            Tool::Free if drawing::has_begun(workspace) => {
+                "Click the first corner or press Enter to close it. The right button takes a \
+                 corner back. Esc starts over."
+            }
+            Tool::Free => "Click corner by corner, or hold the button and draw.",
         },
     };
     text.to_owned()
+}
+
+/// Whether the corners of a free form can be moved.
+fn shows_corners(workspace: &Workspace) -> bool {
+    let &[id] = workspace.selection.as_slice() else { return false };
+    pick::is_in_reach(workspace, id) && drawing::edited(workspace, id).is_some()
 }
 
 /// What can be done with the game on the screen for it.

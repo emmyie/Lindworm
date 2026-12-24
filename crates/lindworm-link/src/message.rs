@@ -328,7 +328,11 @@ pub struct Drawn {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum DrawnLook {
     Shape {
+        /// The shorter sides are half circles.
         round: bool,
+        /// Where a form with straight sides has its corners, in halves of the width and
+        /// height. There are none for a box and for something round.
+        corners: Vec<[f32; 2]>,
         corner: f32,
         border: f32,
         border_color: [u8; 4],
@@ -423,6 +427,8 @@ pub enum FieldKind {
     Frames,
     Scene,
     Tiles,
+    /// The outline of a free form, such as `0 0, 4 0, 4 2`.
+    Points,
     Object,
     Choice(Vec<String>),
     Hidden,

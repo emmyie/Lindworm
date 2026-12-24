@@ -1,12 +1,13 @@
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 
-use lindworm_world::{Button, Key, Sheet, TileForm};
+use lindworm_world::{Button, Key, Points, Sheet, TileForm};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::{Home, edits, look, overview, play};
 use crate::layout::Layout;
+use crate::outline::MOST_TRACED;
 use crate::project::{Folder, manual};
 
 /// What an AI should know before it uses the tools.
@@ -32,6 +33,10 @@ look at the file first.\n\
 - Make floors, walls and levels as maps, and not of many objects: one object with the component \
 tiles, whose cells the change `paint` of `edit_scene` fills. Which tiles are solid, and which make up a \
 kind such as wall, belongs to the picture.\n\
+- A shape and a collider have one of the forms Box, Round, Capsule, Triangle, Ramp, Diamond and \
+Hexagon, or are Free and go around their own `points`, with dents if you like. Use one free form for \
+a hill, a rock or a bowl, and not many boxes. For the collider of a sprite, let the change `trace` of \
+`edit_scene` find the points.\n\
 - Sounds are WAV or OGG files in the folder sounds. Rules play them with \
 world.sounds.play(\"jump.wav\"), and the component `sound` plays one for an object.\n\
 - x goes right and y goes up. Angles are in degrees, counterclockwise.",
@@ -78,7 +83,7 @@ fn texts(about: &str) -> Value {
 fn changes(values: &Value) -> Value {
     let mut changes = json!({
         "op": {
-            "enum": ["add", "set", "remove", "paint", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action"],
+            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action"],
             "description": "add: a new object with `name`, or with `from` a copy of that \
         scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
         new_scene: makes the empty `scene`; only one with a single object at the top can be placed. \
@@ -88,13 +93,14 @@ fn changes(values: &Value) -> Value {
         of them are its `animations`. If the frames are tiles, it also says which ones are `solid` and which \
         ones make up `kinds`. All objects with the picture share this. paint: fills cells of the map of \
         `object`, which needs the component tiles with a picture. Give `at` and `size` with a `tile`, or \
-        `cells` with a `legend`. Look at the object with `project` to see the map in the same signs. action: adds `action`, or \
+        `cells` with a `legend`. Look at the object with `project` to see the map in the same signs. trace: makes the collider of `object` a free form that goes around \
+        what its picture shows, with at most so many `corners`, and tells its points. action: adds `action`, or \
         changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
         world.keys.direction_of(\"move\"). remove_action: removes `action`."
         },
-        "object": { "type": "string", "description": "Name or id. For set, remove and paint." },
+        "object": { "type": "string", "description": "Name or id. For set, remove, paint and trace." },
         "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
-        "scene": { "type": "string", "description": "The scene that new_scene, rename_scene and remove_scene are about. For add, set, remove and paint, the scene of the object, if it is another one than the `scene` of the whole call." },
+        "scene": { "type": "string", "description": "The scene that new_scene, rename_scene and remove_scene are about. For add, set, remove, paint and trace, the scene of the object, if it is another one than the `scene` of the whole call." },
         "name": { "type": "string", "description": "The name of a new object, or a new name." },
         "parent": {
             "type": ["string", "null"],
@@ -150,6 +156,8 @@ fn changes(values: &Value) -> Value {
         "size": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2, "description": "Only for paint: how many cells to the right and up. Smaller `cells` repeat in it, beginning at the upper left. Without it, as many as there are `cells`, or a single one." },
         "tile": { "type": ["integer", "string", "null"], "description": "Only for paint: the name of a kind, the number of a tile, text such as 7ft1 for the tile 7 mirrored and then turned by one quarter, or null for empty cells." },
         "cells": texts("Only for paint: rows from top to bottom, with one sign for each cell, such as [\"####\", \"#..#\"]."),
+        "component": { "enum": ["collider", "shape"], "description": "Only for trace: what goes around the picture. Without it, the collider, which is added if there is none." },
+        "corners": { "type": "integer", "minimum": 3, "maximum": Points::MOST, "description": format!("Only for trace: the most corners that it can have, {MOST_TRACED} without it. 6 to 12 are enough for most things, and are quick.") },
         "legend": { "type": "object", "description": "Only for paint: what each sign in `cells` stands for, as in `tile`. A space leaves the cell as it is.", "additionalProperties": { "type": ["integer", "string", "null"] } }
     });
     for (name, field) in more.as_object().into_iter().flatten() {
@@ -173,7 +181,8 @@ actions, which a game usually asks for. The others are: {}.",
         "type": "object",
         "description": "Component names, each with its fields and values, such as \
     {\"place\": {\"position\": [3, 0.5]}, \"body\": {}}. Fields that are left out keep their value, \
-    and null brings back the default.",
+    and null brings back the default. A new collider without `form`, `size` and `points` takes those of \
+    the shape. `points` alone make the form Free.",
         "additionalProperties": { "type": "object" }
     });
     let named = json!({
@@ -220,7 +229,7 @@ Name components, objects or scenes to get only those, with every field, its mean
 scenes, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit. \
 One call can make and fill many scenes: give each change its own `scene`.",
             json!({
-                "scene": { "type": "string", "description": "The scene that add, set, remove and paint are about if they do not name their own, such as levels/cave. Without it, main." },
+                "scene": { "type": "string", "description": "The scene that add, set, remove, paint and trace are about if they do not name their own, such as levels/cave. Without it, main." },
                 "changes": {
                     "type": "array",
                     "items": {

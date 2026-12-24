@@ -5,7 +5,7 @@ use lindworm_link::{Moment, ObjectInfo};
 use lindworm_ui::{Icon, Id, Key, ROW, Rect, Style, Tab, Ui};
 use lindworm_world::{Part, SceneObject};
 
-use super::{HEADER, action_menu, focus_on_click};
+use super::{HEADER, action_menu, drawing, focus_on_click};
 use crate::actions::{self, Action};
 use crate::marks::Mark;
 use crate::names::fits;
@@ -711,17 +711,12 @@ fn running_row(
     }
 }
 
-/// Whether it has a shape that is round.
-pub fn is_round(object: &SceneObject) -> bool {
-    object.part("shape").and_then(|part| part.field("form")) == Some("Round")
-}
-
 /// What the object is most of all, and whether the user wrote code for it.
 pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon, bool) {
     let Some(object) = object else { return (Icon::Box, false) };
     let object = workspace.document.whole(object);
     let has_own_code = object.parts.iter().any(|part| !workspace.is_block(&part.component));
-    let is_round = is_round(&object);
+    let form = drawing::form_of(&object);
     let icon = if object.from.is_some() {
         Icon::Layers
     } else if object.part("camera").is_some() {
@@ -732,10 +727,8 @@ pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon
         Icon::Image
     } else if object.part("tiles").is_some() {
         Icon::Tiles
-    } else if is_round {
-        Icon::Circle
-    } else if object.part("shape").is_some() {
-        Icon::Stop
+    } else if let Some(form) = form {
+        drawing::icon_of(form)
     } else if object.part("sound").is_some() {
         Icon::Volume
     } else if has_own_code {

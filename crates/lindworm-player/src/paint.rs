@@ -56,13 +56,17 @@ impl Fit {
 pub fn paint(canvas: &mut Canvas, scenery: &Scenery, pictures: &Pictures) {
     for item in &scenery.items {
         match &item.look {
-            DrawnLook::Shape { round, corner, border, border_color } => {
+            DrawnLook::Shape { round, corners, corner, border, border_color } => {
                 let corner = if *round { item.half[0].min(item.half[1]) } else { *corner };
                 let shape = Shape::rect(item.center, item.half, Color(item.color))
                     .rounded(corner)
                     .bordered(*border, Color(*border_color))
                     .turned(item.angle);
-                canvas.shapes.push(shape);
+                if corners.is_empty() {
+                    canvas.shapes.push(shape);
+                } else {
+                    canvas.form(shape, corners);
+                }
             }
             DrawnLook::Sprite(frame) => canvas.shapes.push(pictures.shape(item, frame)),
             DrawnLook::Tiles(frame, chunks) => tiles(canvas, item, (frame, chunks), pictures),

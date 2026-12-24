@@ -2,7 +2,7 @@ use alloc::string::String;
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::{Choice, Color, Component};
+use crate::{Choice, Color, Component, Form, Points};
 
 /// Where the object is. If the object is inside another one, this is relative
 /// to that one.
@@ -127,22 +127,15 @@ mod tests {
     }
 }
 
-/// The outline of a shape or a collider.
-#[derive(Choice, Default, Debug)]
-pub enum Form {
-    #[default]
-    Box,
-    /// A circle, or a pill if the width and the height differ.
-    Round,
-}
-
-/// Draws a box or a circle.
+/// Draws a box, a circle or another form in one color.
 #[derive(Component, Debug)]
 pub struct Shape {
     pub form: Form,
-    /// Width and height.
+    /// Width and height. A free form has the size that its points give it.
     #[default(1, 1)]
     pub size: Vec2,
+    /// What a free form goes around, seen from the place of the object.
+    pub points: Points,
     #[default(0xC9CDD6)]
     pub color: Color,
     /// How round the corners of a box are.
@@ -222,9 +215,13 @@ pub struct Body {
 #[derive(Component, Debug)]
 pub struct Collider {
     pub form: Form,
-    /// Width and height. A round collider uses the larger one for both.
+    /// Width and height. A round collider uses the larger one for both, and a free one
+    /// has the size that its points give it.
     #[default(1, 1)]
     pub size: Vec2,
+    /// What a free form goes around, seen from the place of the object. All of its
+    /// inside is solid.
+    pub points: Points,
     /// Whether bodies are stopped by it. If not, touches are only noticed.
     #[default(true)]
     pub solid: bool,

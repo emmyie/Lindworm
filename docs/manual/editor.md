@@ -20,7 +20,7 @@ The highlights show what you are looking at. They have the color of your theme w
 
 ## Objects
 
-**Make one.** Draw it with **B** (box), **O** (circle) or **T** (text), or press **+** above the list. The menu of the right mouse button puts it exactly where you clicked.
+**Make one.** Draw it with **B** (box), **O** (circle), **D** ([any form](#free-forms)) or **T** (text), or press **+** above the list. The menu of the right mouse button puts it exactly where you clicked.
 
 **Select.** Click it in the scene or in the list. Shift or Ctrl selects several.
 
@@ -44,6 +44,29 @@ The highlights show what you are looking at. They have the color of your theme w
 **Find.** Point at an object in the list, and the scene outlines it. Click it, and the view moves to it if it is outside. **F** zooms to the selected one. If it is outside of the view, hidden or locked, the line at the very bottom says so.
 
 **Sort.** Drag objects in the list to change their order, or onto another object to put them inside. The eye hides an object in the editor only, and the lock keeps the mouse from selecting it.
+
+### Free forms
+
+The button next to the circle has more shapes: a capsule, a triangle, a ramp, a diamond and a hexagon. For everything else there is **Draw a free form** (**D**):
+
+- **Corner by corner.** Click each corner. The first one, a double click or Enter closes the form. The right button takes the last corner back.
+- **By hand.** Hold the button and draw around it. The line becomes a form with a few corners.
+
+![A free form with a dot at every corner](../images/forms.png)
+
+While a free form is selected, it has a dot at every corner:
+
+- Drag a dot to move the corner, and one of the small dots between them to make a new corner.
+- The right button removes a corner.
+- The squares around it change the size of the whole form.
+
+Lines cannot cross each other. While they do, they are red, and the form stays as it was.
+
+In the inspector, **Form** turns any shape or collider into a free one that looks the same, so that you can go on from there. The buttons next to **Points** draw it anew, find the outline of the picture, or leave out the corners that matter least.
+
+**Find the outline of the picture** is for objects with a sprite. It goes around everything that can be seen in the frame, along its largest part. Do that once for the collider, and then correct it by hand.
+
+If the shape and the collider of an object have the same corners, both change together. If they differ, click the number of corners in the inspector to see the dots of that one.
 
 ## Components
 
@@ -311,6 +334,12 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Select and move** | V | |
 | **Draw a box** | B | Shift makes a square |
 | **Draw a circle** | O | Shift makes it even |
+| **Draw a capsule** | | From the button for more shapes, like the next four |
+| **Draw a triangle** | | |
+| **Draw a ramp** | | |
+| **Draw a diamond** | | |
+| **Draw a hexagon** | | |
+| **Draw a free form** | D | [Corner by corner or by hand](#free-forms) |
 | **Write text** | T | |
 | **Paint tiles** | P | Paints the selected [map](#maps), or the first one of the scene |
 | **Erase tiles** | E | While you paint |

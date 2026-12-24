@@ -95,6 +95,8 @@ A map is one object with one component, `Tiles`, and not an object for each tile
 
 What a tile is belongs to its picture: the solid forms and the kinds are in the `Sheet`. `paint` in `tiles/kind.rs` puts tiles into cells and fits those of a kind to their neighbors. The editor, the AI tools and the rules all call this one function.
 
+A collider with corners is one or more parts without dents (`Convex`), each with a radius that is 0 for all but circles and capsules. `Points` cuts a free form into such parts when it is made, so the physics never has to. Parts know which of their sides are inside of the form, and never push at those. Boxes, circles and tiles among themselves have shorter ways of their own.
+
 For the physics, each solid tile is a block with few corners. The blocks know which of their sides are covered by the tile next to them, and never push at those. This is what keeps things from getting caught between two tiles, which happens if a floor is made of separate boxes.
 
 ## How a run is recorded

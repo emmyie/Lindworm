@@ -20,6 +20,7 @@ mod color;
 mod component;
 mod debug;
 mod field;
+mod form;
 mod keys;
 mod load;
 mod objects;
@@ -36,12 +37,13 @@ mod tiles;
 mod timer;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
-pub use blocks::{Align, Body, Collider, Form, Hinge, Place, Shape, Text};
+pub use blocks::{Align, Body, Collider, Hinge, Place, Shape, Text};
 pub use camera::Camera;
 pub use color::Color;
 pub use component::{AnyTable, Component};
 pub use debug::{DebugDrawing, Mark, MarkForm};
 pub use field::{Field, FieldValue, Kind};
+pub use form::{Form, Outline, Points};
 pub use keys::{Asked, Button, Keys, Pad, PadBits, Pointer, Ways, Wish, way_of_keys};
 pub use lindworm_derive::{Choice, Component};
 pub use lindworm_sim::{

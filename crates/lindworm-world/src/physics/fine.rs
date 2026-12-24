@@ -159,6 +159,12 @@ impl Fine2 {
         coarse + coarse.left() * Fine(i64::from(rest)).times(Fine::TURN)
     }
 
+    /// With the signs of another one.
+    pub fn signed_as(self, other: Fine2) -> Fine2 {
+        let signed = |value: Fine, sign: Fine| if sign < Fine::ZERO { -value } else { value };
+        Fine2::new(signed(self.x, other.x), signed(self.y, other.y))
+    }
+
     pub fn to_vec(self) -> Vec2 {
         Vec2::new(self.x.to_fx(), self.y.to_fx())
     }

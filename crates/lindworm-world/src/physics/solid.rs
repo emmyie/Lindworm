@@ -33,7 +33,9 @@ pub struct Meeting {
     /// - 4: it faces down or left, as its own box sees it.
     /// - 8: the side of the other box that lies against it is a top or bottom.
     /// - 16: the point is at the second end of that side.
-    pub key: u8,
+    ///
+    /// Tiles and other forms have numbers of their own.
+    pub key: u32,
 }
 
 /// The side of a box that is closest to another box.
@@ -44,7 +46,7 @@ struct Side {
     /// From the middle of the box to this side, and from there to its ends.
     distance: Fine,
     half: Fine,
-    key: u8,
+    key: u32,
 }
 
 /// A side that something can lie against.
@@ -74,7 +76,7 @@ impl Ruler {
         &self,
         ends: [Fine2; 2],
         near: Fine,
-        mut found: impl FnMut(u8, Cut, Fine2, Fine),
+        mut found: impl FnMut(u32, Cut, Fine2, Fine),
     ) {
         let across = self.outward.left();
         let at = ends.map(|end| (end - self.middle).dot(across));
@@ -111,7 +113,7 @@ impl Solid {
 
     /// The two ends of the side of a box that lies against another side, which points
     /// `outward`. The number is 8 for a top or bottom.
-    pub fn facing(&self, outward: Fine2) -> ([Fine2; 2], u8) {
+    pub fn facing(&self, outward: Fine2) -> ([Fine2; 2], u32) {
         let turned = outward.turned_back(self.along);
         let (facing, to_side, to_end, key) = if turned.x.abs() > turned.y.abs() {
             (self.along * -sign(turned.x), self.half.x, self.half.y, 0)
@@ -200,12 +202,12 @@ impl Solid {
 
     fn closest_side(&self, other: &Solid) -> Side {
         let offset = other.center - self.center;
-        let side = |axis: Fine2, distance: Fine, half: Fine, key: u8| {
+        let side = |axis: Fine2, distance: Fine, half: Fine, key: u32| {
             let toward = offset.dot(axis);
             let reach = other.reach_along(axis);
             let outward = axis * sign(toward);
             let gap = toward.abs() - distance - reach;
-            Side { gap, outward, distance, half, key: key | u8::from(toward < Fine::ZERO) << 2 }
+            Side { gap, outward, distance, half, key: key | u32::from(toward < Fine::ZERO) << 2 }
         };
         let right = side(self.along, self.half.x, self.half.y, 0);
         let top = side(self.along.left(), self.half.y, self.half.x, 2);

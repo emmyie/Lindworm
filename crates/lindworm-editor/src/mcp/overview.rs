@@ -458,6 +458,9 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Frames => "an animation of the picture, such as walk".to_owned(),
             FieldKind::Scene => "the name of a scene, such as cave".to_owned(),
             FieldKind::Tiles => "a map. Change it with `paint` of `edit_scene`".to_owned(),
+            FieldKind::Points => "points in units, seen from the place of the object, such as \
+                                  `0 0, 4 0, 4 2.5` or [[0, 0], [4, 0], [4, 2.5]]"
+                .to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),
             FieldKind::Choice(names) => names.join(" or "),
             FieldKind::Hidden => String::new(),

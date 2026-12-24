@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
+use std::fmt::Write;
+use std::fs;
 
 use lindworm_document::{Change, Damaged, Document, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
+use lindworm_player::Pictures;
 use lindworm_world::{
-    Action, ActionKind, Actions, Binding, Cells, Clip, Fx, MAIN, Part, Scene, SceneObject, Sheet,
-    is_action_name, is_clip_name,
+    Action, ActionKind, Actions, Binding, Cells, Clip, FieldValue, Fx, MAIN, Objects, Part, Points,
+    Scene, SceneObject, Sheet, is_action_name, is_clip_name,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -17,7 +20,9 @@ use super::tiles::{self, KindEdit, Painting};
 use super::tools::read;
 use crate::assets::Asset;
 use crate::filing::{checked_name, renaming_scenes};
+use crate::outline::MOST_TRACED;
 use crate::project::{ACTIONS, Folder};
+use crate::stage::{Stage, collider_like};
 
 type Values = BTreeMap<String, BTreeMap<String, Value>>;
 
@@ -77,6 +82,7 @@ pub enum Edit {
     },
     Picture(PictureEdit),
     Paint(Painting),
+    Trace(Tracing),
     Action {
         action: String,
         kind: Option<KindName>,
@@ -96,6 +102,7 @@ impl Edit {
                 scene.as_deref()
             }
             Edit::Paint(painting) => painting.scene.as_deref(),
+            Edit::Trace(tracing) => tracing.scene.as_deref(),
             _ => None,
         }
     }
@@ -124,6 +131,26 @@ pub struct PictureEdit {
     /// `None` removes the kind.
     #[serde(default)]
     kinds: BTreeMap<String, Option<KindEdit>>,
+}
+
+/// Makes a component of an object go around what its picture shows.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tracing {
+    scene: Option<String>,
+    object: String,
+    #[serde(default)]
+    component: Traced,
+    /// The most that it can have.
+    corners: Option<usize>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Traced {
+    #[default]
+    Collider,
+    Shape,
 }
 
 /// What changes about an animation of a picture.
@@ -407,6 +434,7 @@ fn apply(
             let id = find(document.scene(), &edit.object)?;
             tiles::paint_map(document, id, &edit)
         }
+        Edit::Trace(edit) => trace(folder, document, &edit),
         // They are about whole scenes, and done before.
         Edit::Action { action, kind, keys } => set_action(document, action, kind, &keys),
         Edit::RemoveAction { action } => remove_action(document, &action),
@@ -431,8 +459,8 @@ fn apply(
             let place = document.scene().objects.len();
             let object = SceneObject { id, name: name.clone(), from, parent, parts: Vec::new() };
             document.apply("Add", [Change::Insert(vec![(place, object)])]);
-            set(document, known, id, components)?;
-            Ok(format!("Added {name} ({id:08x}){}", with_parts(document, id)))
+            let notes = set(document, known, id, components)?;
+            Ok(format!("Added {name} ({id:08x}){}{notes}", with_parts(document, id)))
         }
         Edit::Set { object, name, parent, components, .. } => {
             let id = find(document.scene(), &object)?;
@@ -448,9 +476,9 @@ fn apply(
                 let place = place.unwrap_or_default();
                 document.apply("Move", [Change::Move { object: id, parent, place }]);
             }
-            set(document, known, id, components)?;
+            let notes = set(document, known, id, components)?;
             let name = document.scene().get(id).map_or(&object, |object| &object.name);
-            Ok(format!("Changed {name} ({id:08x}){}", with_parts(document, id)))
+            Ok(format!("Changed {name} ({id:08x}){}{notes}", with_parts(document, id)))
         }
         Edit::Remove { object, components, .. } if components.is_empty() => {
             let id = find(document.scene(), &object)?;
@@ -552,12 +580,50 @@ fn find(scene: &Scene, wanted: &str) -> Result<u32, String> {
     }
 }
 
+/// Finds the outline of the picture of an object, so that nobody has to guess points.
+fn trace(folder: &Folder, document: &mut Document, edit: &Tracing) -> Result<String, String> {
+    let id = find(document.scene(), &edit.object)?;
+    let most = edit.corners.unwrap_or(MOST_TRACED);
+    if !(3..=Points::MOST as usize).contains(&most) {
+        return Err(format!("`corners` goes from 3 to {}", Points::MOST));
+    }
+    let object = document.scene().get(id).map(|object| document.whole(object));
+    let sprite = object.as_ref().and_then(|object| object.part("sprite"));
+    let picture = sprite.and_then(|sprite| sprite.field("picture")).unwrap_or_default();
+    let mut pictures = Pictures::default();
+    if let Ok(file) = fs::read(folder.path(&Asset::Picture.path_of(picture))) {
+        pictures.add(picture, &file).map_err(|problem| format!("{picture}: {problem}"))?;
+    }
+    let stage = Stage::new(&document.alone());
+    let corners = stage.traced(id, &pictures, most)?;
+    let component = match edit.component {
+        Traced::Collider => "collider",
+        Traced::Shape => "shape",
+    };
+    let place = document.scene().get(id).map_or(0, |object| object.parts.len());
+    let part = Part { component: component.to_owned(), fields: Vec::new() };
+    // It does nothing if the object has the component already.
+    document.apply("Add", [Change::AddPart { object: id, place, part }]);
+    let changes = stage.go_around(id, component, &corners);
+    document.apply("Find the outline", changes);
+    let object = document.scene().get(id);
+    let points = object.and_then(|object| object.part(component)?.field("points"));
+    Ok(format!(
+        "The {component} of {} ({id:08x}) has {} corners now: {}",
+        edit.object,
+        corners.len(),
+        points.unwrap_or_default()
+    ))
+}
+
+/// Gives an object these values. Returns what else there is to say about it.
 fn set(
     document: &mut Document,
     known: &[ComponentInfo],
     object: u32,
     components: Values,
-) -> Result<(), String> {
+) -> Result<String, String> {
+    let mut notes = String::new();
     let mut components: Vec<(String, BTreeMap<String, Value>)> = components.into_iter().collect();
     // The order in which the editor lists them.
     components.sort_by_key(|(name, _)| known.iter().position(|info| info.name == *name));
@@ -565,8 +631,25 @@ fn set(
         let info = find_component(known, &component)?;
         let parts = document.scene().get(object).map_or(0, |object| object.parts.len());
         // It does nothing if the object has the component already.
-        let part = Part { component: component.clone(), fields: Vec::new() };
-        document.apply("Add", [Change::AddPart { object, place: parts, part }]);
+        let mut part = Part { component: component.clone(), fields: Vec::new() };
+        let has_look = ["form", "size", "points"].iter().any(|name| fields.contains_key(*name));
+        if component == "collider" && !has_look {
+            part.fields = like_the_shape(document, object);
+        }
+        let is_like_shape = !part.fields.is_empty();
+        let is_added = document.apply("Add", [Change::AddPart { object, place: parts, part }]);
+        if is_added && is_like_shape {
+            notes.push_str(". The collider has the form and size of the shape");
+        }
+        // Points are of no use to any other form.
+        let is_free = is_formed(&component)
+            && fields.get("points").is_some_and(|points| !points.is_null())
+            && !fields.contains_key("form");
+        if is_free {
+            let (component, field) = (component.clone(), "form".to_owned());
+            let value = Some("Free".to_owned());
+            document.apply("Set", [Change::SetField { object, component, field, value }]);
+        }
         for (field, value) in fields {
             let Some(found) = shown_fields(info).find(|known| known.name == field) else {
                 let names = shown_fields(info).map(|known| known.name.as_str());
@@ -580,8 +663,55 @@ fn set(
             let component = component.clone();
             document.apply("Set", [Change::SetField { object, component, field, value }]);
         }
+        if is_formed(&component) && lacks_points(document, object, &component) {
+            let _ = write!(
+                notes,
+                ". The form of its {component} is Free, but it has no `points`, so there is \
+                 nothing yet"
+            );
+        }
     }
-    Ok(())
+    Ok(notes)
+}
+
+/// Whether a component has a form, a size and points.
+fn is_formed(component: &str) -> bool {
+    matches!(component, "shape" | "collider")
+}
+
+/// What a new collider starts with, so that it fits what is seen.
+fn like_the_shape(document: &Document, object: u32) -> Vec<(String, String)> {
+    let object = document.scene().get(object).map(|object| document.whole(object));
+    let shape = object.as_ref().and_then(|object| object.part("shape"));
+    shape.map(collider_like).unwrap_or_default()
+}
+
+fn lacks_points(document: &Document, object: u32, component: &str) -> bool {
+    let object = document.scene().get(object).map(|object| document.whole(object));
+    let part = object.as_ref().and_then(|object| object.part(component));
+    part.is_some_and(|part| {
+        part.field("form") == Some("Free") && part.field("points").is_none_or(str::is_empty)
+    })
+}
+
+/// Points of a free form, from text or from a list such as `[[0, 0], [4, 0], [4, 2]]`.
+fn points_of(value: &Value) -> Result<String, String> {
+    let text = match value {
+        Value::String(text) => text.clone(),
+        Value::Array(points) => {
+            let point = |value: &Value| {
+                let [x, y] = value.as_array()?.as_slice() else { return None };
+                (x.is_number() && y.is_number()).then(|| format!("{x} {y}"))
+            };
+            let points: Option<Vec<String>> = points.iter().map(point).collect();
+            points
+                .ok_or("every point is a pair of numbers, as in [[0, 0], [4, 0], [4, 2]]")?
+                .join(", ")
+        }
+        _ => return Err("points are text such as `0 0, 4 0, 4 2`".to_owned()),
+    };
+    let points = Points::parse(&text)?;
+    Ok(points.to_text(&Objects::new()))
 }
 
 pub fn no_such_field<'a>(
@@ -598,6 +728,7 @@ pub fn no_such_field<'a>(
 fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<String>, String> {
     let text = match value {
         Value::Null => return Ok(None),
+        points if *kind == FieldKind::Points => return points_of(points).map(Some),
         Value::String(text) if *kind == FieldKind::Object && !text.is_empty() => {
             format!("{:08x}", find(scene, text)?)
         }
@@ -684,6 +815,98 @@ mod tests {
         let (done, .., left) = edit(json!({ "op": "remove", "object": "Post" }));
         assert!(done.is_ok() && left == 1);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn points_are_text_or_pairs_and_say_what_is_wrong() {
+        let stored = |value: Value| to_text(&value, &FieldKind::Points, &Scene::default());
+        let expected = Ok(Some("0 0, 4 0, 4 2.5".to_owned()));
+        assert_eq!(stored(json!("0 0,4 0,  4 2.5, 0 0")), expected);
+        assert_eq!(stored(json!([[0, 0], [4, 0], [4, 2.5]])), expected);
+        assert_eq!(stored(json!(null)), Ok(None));
+        for (value, reason) in [
+            (json!("0 0, 4 0"), "at least 3 points, and has 2"),
+            (json!("0 0, 4 0, 4"), "point 3 is `4`"),
+            (json!([[0, 0], [2, 2], [2, 0], [0, 2]]), "from point 1 to 2 crosses or touches"),
+            (json!([0, 0, 4, 0]), "every point is a pair"),
+            (json!(7), "points are text"),
+        ] {
+            let problem = stored(value).unwrap_err();
+            assert!(problem.contains(reason), "{problem}");
+        }
+    }
+
+    /// A project with a picture of a triangle, 32 pixels wide and high.
+    fn with_triangle(name: &str) -> Folder {
+        let root = env::temp_dir().join(format!("lindworm-{name}-{}", process::id()));
+        let folder = Folder::create(&root, "Triangle").unwrap();
+        let path = folder.path("pictures/rock.png");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), 32, 32);
+        encoder.set_color(png::ColorType::GrayscaleAlpha);
+        // The right angle is at the lower left.
+        let pixels = (0..32 * 32).flat_map(|at| [90, if at % 32 <= at / 32 { 255 } else { 0 }]);
+        let pixels: Vec<u8> = pixels.collect();
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+        folder
+    }
+
+    fn block(name: &str, fields: &[(&str, FieldKind)]) -> ComponentInfo {
+        let field = |(name, kind): &(&str, FieldKind)| FieldInfo {
+            name: (*name).to_owned(),
+            doc: String::new(),
+            kind: kind.clone(),
+            range: None,
+            default: String::new(),
+        };
+        let fields = fields.iter().map(field).collect();
+        ComponentInfo { name: name.to_owned(), doc: String::new(), fields }
+    }
+
+    #[test]
+    fn colliders_fit_shapes_and_pictures() {
+        let folder = with_triangle("trace");
+        let look =
+            [("form", FieldKind::Text), ("size", FieldKind::Vector), ("points", FieldKind::Points)];
+        let known = [
+            block("place", &[("position", FieldKind::Vector)]),
+            block("shape", &look),
+            block("sprite", &[("picture", FieldKind::Picture), ("size", FieldKind::Vector)]),
+            block("collider", &look),
+        ];
+        let mut document = Document::new(Scene::default());
+        let mut edit = |change: Value| {
+            apply(&folder, &mut document, &known, serde_json::from_value(change).unwrap())
+        };
+        let hill = json!({ "place": {}, "shape": { "points": "0 0, 4 0, 2 1" }, "collider": {} });
+        let done = edit(json!({ "op": "add", "name": "Hill", "components": hill })).unwrap();
+        assert!(done.contains("the form and size of the shape"), "{done}");
+        let hollow = json!({ "place": {}, "collider": { "form": "Free" } });
+        let done = edit(json!({ "op": "add", "name": "Hollow", "components": hollow })).unwrap();
+        assert!(done.contains("it has no `points`"), "{done}");
+        let sprite = json!({ "picture": "rock.png", "size": [4, 4] });
+        let rock = json!({ "place": { "position": [9, 9] }, "sprite": sprite });
+        edit(json!({ "op": "add", "name": "Rock", "components": rock })).unwrap();
+        let done = edit(json!({ "op": "trace", "object": "Rock", "corners": 3 })).unwrap();
+        assert!(done.contains("has 3 corners now"), "{done}");
+        let problem = edit(json!({ "op": "trace", "object": "Hill" })).unwrap_err();
+        assert!(problem.contains("no picture"), "{problem}");
+        let problem = edit(json!({ "op": "trace", "object": "Rock", "corners": 99 })).unwrap_err();
+        assert!(problem.contains("from 3 to 64"), "{problem}");
+
+        let collider = |name: &str| {
+            let scene = document.scene();
+            let object = scene.objects.iter().find(|object| object.name == name).unwrap();
+            let part = object.part("collider").unwrap();
+            (part.field("form").unwrap().to_owned(), part.field("points").map(str::to_owned))
+        };
+        assert_eq!(collider("Hill"), ("Free".to_owned(), Some("0 0, 4 0, 2 1".to_owned())));
+        let (form, points) = collider("Rock");
+        let points = Points::parse(&points.unwrap()).unwrap();
+        let [low, high] = points.bounds().unwrap();
+        let sides = [low.x, low.y, high.x, high.y].map(|side| lindworm_link::number(side).round());
+        assert_eq!((form.as_str(), sides), ("Free", [-2.0, -2.0, 2.0, 2.0]));
+        fs::remove_dir_all(folder.root()).unwrap();
     }
 
     #[test]

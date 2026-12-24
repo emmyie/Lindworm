@@ -70,8 +70,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         let found = paint::item_at(&scenery, at, 3.0 * point);
         if let Some(item) = found.filter(|_| ui.hovers(area)) {
             let color = ui.accent.opacity(0.6);
-            let outline = paint::bounds(item);
-            paint::outline(&mut canvas, outline, is_round(item), point, color);
+            paint::outline_figure(&mut canvas, &paint::figure(item), point, color);
         }
         if ui.clicks(area) {
             let object = found.map(|item| item.object);
@@ -86,8 +85,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let misses_path = workspace.view.paths && is_frozen && workspace.run.watched().is_none();
     let watched = workspace.run.watched();
     for item in scenery.items.iter().filter(|item| Some(item.object) == watched) {
-        let outline = paint::bounds(item);
-        paint::outline(&mut canvas, outline, is_round(item), 1.5 * point, ui.accent);
+        paint::outline_figure(&mut canvas, &paint::figure(item), 1.5 * point, ui.accent);
     }
     let pointer = workspace.run.moment().map(|moment| moment.settings.pointer);
     if pointer == Some(PointerInfo::Crosshair) && !is_frozen && has_controls(workspace, ui) {
@@ -110,10 +108,6 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         ui.text_at(hint, text, Style::Body, ink, 0.5);
     }
     show_trouble(workspace, ui, area);
-}
-
-fn is_round(item: &lindworm_link::Drawn) -> bool {
-    matches!(item.look, lindworm_link::DrawnLook::Shape { round: true, .. })
 }
 
 /// Where the selected object was, and in fainter color where it will be.

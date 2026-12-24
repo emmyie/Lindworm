@@ -90,8 +90,12 @@ pub fn grabbed_at(workspace: &Workspace, at: [f32; 2]) -> Option<u32> {
         // Not by its empty cells.
         Sized::Tiles => hits.iter().any(|hit| hit.object == *id),
         _ => {
+            let bounds = workspace.stage.bounds(*id);
+            let is_floor = is_background(workspace, bounds.half);
             is_in_reach(workspace, *id)
-                && large_enough(workspace, workspace.stage.bounds(*id)).contains(at, 0.0)
+                && large_enough(workspace, bounds).contains(at, 0.0)
+                // Not by the empty places around a large form.
+                && (!is_floor || workspace.stage.is_on(*id, at))
         }
     };
     let Some(selected) = workspace.selection.iter().copied().find(covers) else {
@@ -126,7 +130,8 @@ fn is_background(workspace: &Workspace, half: [f32; 2]) -> bool {
 /// backgrounds, which maps always are. Locked objects are left out.
 fn hits(workspace: &Workspace, marks: &[Mark], frames: &[u32], at: [f32; 2]) -> Vec<Hit> {
     let stage = &workspace.stage;
-    let reach = REACH * 1.5 / workspace.view.scene.zoom();
+    let zoom = workspace.view.scene.zoom();
+    let reach = REACH * 1.5 / zoom;
     let is_near = |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
     // Next to a mark, small things are not made larger, so that it stays in reach.
     let by_mark = marks.iter().any(|mark| is_near(&mark));
@@ -135,7 +140,9 @@ fn hits(workspace: &Workspace, marks: &[Mark], frames: &[u32], at: [f32; 2]) -> 
     for item in stage.scenery.items.iter().rev() {
         let bounds = paint::bounds(item);
         let is_map = matches!(item.look, DrawnLook::Tiles(..));
-        let is_hit = if by_mark || is_map {
+        let is_form = matches!(&item.look, DrawnLook::Shape { corners, .. } if !corners.is_empty());
+        let is_large = bounds.half.iter().all(|half| *half * zoom >= SMALLEST_HIT);
+        let is_hit = if by_mark || is_map || is_form && is_large {
             paint::is_at(item, at, 0.0)
         } else {
             large_enough(workspace, bounds).contains(at, 0.0)

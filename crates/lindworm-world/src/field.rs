@@ -4,7 +4,7 @@ use alloc::string::{String, ToString};
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::{Color, Objects};
+use crate::{Color, Objects, Points};
 
 /// Describes one field of a component to the editor.
 #[derive(Clone, PartialEq, Debug)]
@@ -38,6 +38,8 @@ pub enum Kind {
     Scene,
     /// The tiles of a map.
     Tiles,
+    /// The outline of a free form.
+    Points,
     /// Another object, or none.
     Object,
     /// One of these.
@@ -85,6 +87,14 @@ pub fn write_field<T: FieldValue>(
         Kind::Tiles => {
             let tiles = T::from_text(text, objects);
             *field = tiles.ok_or("a row starts with its first cell, and then come its tiles")?;
+            return Ok(());
+        }
+        Kind::Points => {
+            let points = T::from_text(text, objects);
+            *field = points.ok_or_else(|| {
+                let reason = Points::parse(text).err().unwrap_or_default();
+                format!("these points make no form: {reason}")
+            })?;
             return Ok(());
         }
         Kind::Object => "an object in this scene",

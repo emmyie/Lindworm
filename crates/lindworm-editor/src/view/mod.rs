@@ -5,6 +5,7 @@ mod bottom;
 mod cameras;
 mod code;
 mod dialogs;
+pub mod drawing;
 mod export;
 mod files;
 mod find;
@@ -69,6 +70,7 @@ pub struct ViewState {
     pub paths: bool,
     scene: scene::SceneView,
     painting: painting::PaintState,
+    drawing: drawing::Drawing,
     /// Objects to show as large as possible, or everything if there are none.
     pub zoom_to: Option<Vec<u32>>,
     /// Starts anew with every click, so that each drag is undone at once.
@@ -115,6 +117,7 @@ impl Default for ViewState {
             paths: true,
             scene: scene::SceneView::default(),
             painting: painting::PaintState::default(),
+            drawing: drawing::Drawing::default(),
             zoom_to: Some(Vec::new()),
             gesture: 0,
             tree: tree::TreeState::default(),

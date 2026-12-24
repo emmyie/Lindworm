@@ -23,9 +23,18 @@ An object without a body never moves by itself, and nothing can push it.
 - **Friction** decides whether things slide or grip. Between two objects, both count, and if one has 0 they slide.
 - **Bounce** at 1 keeps all speed, and at 0 the object stays where it lands.
 
+## Forms
+
+A collider can have any of the [forms of a shape](objects.md#shape). **Capsule** suits people, **Ramp** a slope, and **Free** goes around corners that [you draw](editor.md#free-forms).
+
+- Free forms are filled. A ball can lie in a dent, but not inside of the form.
+- They can have a body too, and fall, roll and tip over like everything else. The weight is spread evenly over the inside.
+- Make a whole hill or valley one free form. Things roll over its corners without getting caught, which can happen where separate boxes meet.
+- Few corners are quick. A landscape of 64 is no problem, but 100 loose stones should have 5 or 6 each. Forms without dents are quicker than those with many.
+
 ## Several colliders
 
-Put objects with colliders inside of an object with a body, and they all move as one. This way you can build any form out of boxes and circles. An inner object with a body of its own moves by itself.
+Put objects with colliders inside of an object with a body, and they all move as one, such as a car of a box and two circles. An inner object with a body of its own moves by itself.
 
 ## Maps
 
@@ -60,4 +69,4 @@ Change `world.body[id].velocity`, and let the physics do the rest. If you change
 
 - A touch with a collider that has **Solid** off is only noticed while the two overlap in a tick. Something fast and small can therefore pass a thin coin or goal without touching it: from about the size of both together in one tick, which is 1/60 of a second. Make the collider larger. Solid things do not have this problem, because the physics looks ahead for them.
 - A platform that is moved by a rule does not carry what stands on it.
-- A round collider is always a circle, even if the shape is a pill.
+- A round collider is always a circle, even if the shape is a pill. **Capsule** is the form for that, and a new collider takes it by itself.

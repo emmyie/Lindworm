@@ -16,6 +16,8 @@ struct ShapePainter {
     target_size: wgpu::Buffer,
     letters: wgpu::Texture,
     pictures: wgpu::Texture,
+    /// The corners of all forms of the frame.
+    corners: wgpu::Texture,
     bindings: wgpu::BindGroup,
     /// It was said that the pictures are too large, which is enough once.
     has_told_too_large: bool,
@@ -70,7 +72,9 @@ impl ShapePainter {
         });
         let letters = atlas_texture(device, 1, LETTERS);
         let pictures = atlas_texture(device, 1, PICTURES);
-        let bindings = bind(device, &pipeline, &target_size, &letters, &pictures);
+        let corners = corner_texture(device, 1);
+        let textures = [&letters, &pictures, &corners];
+        let bindings = bind(device, &pipeline, &target_size, textures);
         let buffer = shape_buffer(device, 1024);
         let has_told_too_large = false;
         ShapePainter {
@@ -79,6 +83,7 @@ impl ShapePainter {
             target_size,
             letters,
             pictures,
+            corners,
             bindings,
             has_told_too_large,
         }
@@ -93,7 +98,13 @@ impl ShapePainter {
         target: &wgpu::Texture,
         layers: &[Layer],
     ) {
-        let shapes: Vec<Shape> = layers.iter().flat_map(to_pixels).collect();
+        let (mut shapes, mut corners) = (Vec::new(), Vec::new());
+        for layer in layers {
+            let before = corners.len();
+            shapes.extend(to_pixels(layer).map(|shape| shape.after_corners(before)));
+            corners.extend_from_slice(&layer.canvas.corners);
+        }
+        self.load_corners(device, queue, corners);
         if self.buffer.size() < size_of_val(&shapes[..]) as u64 {
             self.buffer = shape_buffer(device, shapes.len().next_power_of_two());
         }
@@ -159,9 +170,38 @@ impl ShapePainter {
         upload(queue, &self.pictures, atlas);
     }
 
+    fn load_corners(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mut corners: Vec<[f32; 2]>,
+    ) {
+        if corners.is_empty() {
+            return;
+        }
+        let rows = corners.len().div_ceil(CORNERS_IN_ROW as usize) as u32;
+        // What does not fit would be about as many corners as the screen has pixels.
+        let rows = rows.min(device.limits().max_texture_dimension_2d);
+        if self.corners.height() < rows {
+            self.corners = corner_texture(device, rows.next_power_of_two());
+            self.bind_again(device);
+        }
+        corners.resize((rows * CORNERS_IN_ROW) as usize, [0.0; 2]);
+        queue.write_texture(
+            self.corners.as_image_copy(),
+            bytemuck::cast_slice(&corners),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(CORNERS_IN_ROW * size_of::<[f32; 2]>() as u32),
+                rows_per_image: None,
+            },
+            wgpu::Extent3d { width: CORNERS_IN_ROW, height: rows, depth_or_array_layers: 1 },
+        );
+    }
+
     fn bind_again(&mut self, device: &wgpu::Device) {
-        let ShapePainter { pipeline, target_size, letters, pictures, .. } = self;
-        self.bindings = bind(device, pipeline, target_size, letters, pictures);
+        let ShapePainter { pipeline, target_size, letters, pictures, corners, .. } = self;
+        self.bindings = bind(device, pipeline, target_size, [letters, pictures, corners]);
     }
 }
 
@@ -236,10 +276,25 @@ const LETTERS: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// Not as sRGB, because the shader blends colors the way drawing programs do.
 const PICTURES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// How many corners are next to each other in their texture.
+const CORNERS_IN_ROW: u32 = 1024;
+
+fn corner_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
+    texture(device, [CORNERS_IN_ROW, rows], wgpu::TextureFormat::Rg32Float)
+}
+
 fn atlas_texture(device: &wgpu::Device, size: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+    texture(device, [size; 2], format)
+}
+
+fn texture(
+    device: &wgpu::Device,
+    [width, height]: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("atlas"),
-        size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
+        label: Some("shapes"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -254,11 +309,10 @@ fn bind(
     device: &wgpu::Device,
     pipeline: &wgpu::RenderPipeline,
     target_size: &wgpu::Buffer,
-    letters: &wgpu::Texture,
-    pictures: &wgpu::Texture,
+    textures: [&wgpu::Texture; 3],
 ) -> wgpu::BindGroup {
-    let letters = letters.create_view(&Default::default());
-    let pictures = pictures.create_view(&Default::default());
+    let [letters, pictures, corners] =
+        textures.map(|texture| texture.create_view(&Default::default()));
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("shapes"),
         layout: &pipeline.get_bind_group_layout(0),
@@ -271,6 +325,10 @@ fn bind(
             wgpu::BindGroupEntry {
                 binding: 2,
                 resource: wgpu::BindingResource::TextureView(&pictures),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::TextureView(&corners),
             },
         ],
     })

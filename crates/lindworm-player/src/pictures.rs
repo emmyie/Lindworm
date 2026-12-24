@@ -48,6 +48,21 @@ struct Image {
     pixels: Vec<u8>,
 }
 
+/// Which pixels of a frame can be seen, row by row from the top.
+pub struct Seen {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<bool>,
+}
+
+impl Seen {
+    /// Nothing outside of the frame is.
+    pub fn is_in(&self, x: i32, y: i32) -> bool {
+        let (Ok(x), Ok(y)) = (usize::try_from(x), usize::try_from(y)) else { return false };
+        x < self.width && y < self.height && self.pixels[y * self.width + x]
+    }
+}
+
 impl Default for Pictures {
     fn default() -> Pictures {
         let atlas = Atlas::new(FIRST_SIZE, DEPTH);
@@ -95,6 +110,20 @@ impl Pictures {
     /// Width and height in pixels.
     pub fn size(&self, name: &str) -> Option<[u32; 2]> {
         self.loaded.get(name).map(|loaded| [loaded.image.width, loaded.image.height])
+    }
+
+    /// Which pixels of a frame are at least half as strong as they can be.
+    pub fn seen(&self, frame: &FrameInfo) -> Option<Seen> {
+        let Image { width, height, pixels } = &self.loaded.get(&frame.picture)?.image;
+        let whole = Spot { left: 0, top: 0, width: *width, height: *height };
+        let spot = part(whole, frame, frame.number)?;
+        let is_seen = |x: u32, y: u32| {
+            let place = ((spot.top + y) * width + spot.left + x) * DEPTH;
+            pixels[place as usize + 3] >= 128
+        };
+        let rows = 0..spot.height;
+        let pixels = rows.flat_map(|y| (0..spot.width).map(move |x| is_seen(x, y))).collect();
+        Some(Seen { width: spot.width as usize, height: spot.height as usize, pixels })
     }
 
     pub fn atlas(&mut self) -> &mut Atlas {

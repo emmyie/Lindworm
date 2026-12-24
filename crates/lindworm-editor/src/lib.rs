@@ -20,6 +20,7 @@ mod lock;
 mod marks;
 mod mcp;
 mod names;
+mod outline;
 mod pictures;
 mod programs;
 mod project;

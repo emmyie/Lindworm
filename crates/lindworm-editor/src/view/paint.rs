@@ -5,7 +5,7 @@ use lindworm_link::{Drawn, DrawnLook, Scenery, TileChunk};
 use lindworm_player::text_middle;
 use lindworm_world::Cells;
 
-use crate::stage::Bounds;
+use crate::stage::{Bounds, Figure};
 
 /// The box of something in a scenery.
 pub fn bounds(item: &Drawn) -> Bounds {
@@ -41,10 +41,14 @@ fn around_tiles(item: &Drawn, chunks: &[TileChunk]) -> Bounds {
     Bounds { center: corner.outer(middle), half, ..corner }
 }
 
-/// Whether something in a scenery is at this point. The empty cells of a map are not.
+/// Whether something in a scenery is at this point. The empty cells of a map are not, and
+/// neither is what is only in the box around a form.
 pub fn is_at(item: &Drawn, at: [f32; 2], margin: f32) -> bool {
     let DrawnLook::Tiles(_, chunks) = &item.look else {
-        return bounds(item).contains(at, margin);
+        let figure = figure(item);
+        // What is thinner than the margin is taken by its box.
+        let is_large = figure.bounds.half.iter().all(|half| *half > margin * 2.0);
+        return figure.bounds.contains(at, margin) && (!is_large || figure.contains(at));
     };
     let corner = Bounds { center: item.center, angle: item.angle, half: item.half };
     let inner = corner.inner(at);
@@ -65,6 +69,27 @@ pub fn outline(canvas: &mut Canvas, bounds: Bounds, is_round: bool, width: f32, 
         .bordered(width, color)
         .turned(bounds.angle);
     canvas.shapes.push(shape);
+}
+
+/// The outline of something in a scenery.
+pub fn figure(item: &Drawn) -> Figure {
+    let (is_round, corners) = match &item.look {
+        DrawnLook::Shape { round, corners, .. } => (*round, corners.clone()),
+        _ => (false, Vec::new()),
+    };
+    Figure { bounds: bounds(item), is_round, corners }
+}
+
+/// Like [`outline`], for any form.
+pub fn outline_figure(canvas: &mut Canvas, figure: &Figure, width: f32, color: Color) {
+    let Figure { bounds, is_round, corners } = figure;
+    if corners.is_empty() {
+        return outline(canvas, *bounds, *is_round, width, color);
+    }
+    let half = bounds.half.map(|half| half + width / 2.0);
+    let shape =
+        Shape::rect(bounds.center, half, Color::CLEAR).bordered(width, color).turned(bounds.angle);
+    canvas.form(shape, corners);
 }
 
 /// The topmost thing at a point in the world.

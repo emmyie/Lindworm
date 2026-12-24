@@ -4,10 +4,10 @@ use std::collections::HashMap;
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
-use lindworm_world::{Cells, MAIN, SceneObject, is_clip_name};
+use lindworm_world::{Cells, MAIN, Points, SceneObject, is_clip_name};
 
 use super::tree::{object_icon, went_far};
-use super::{HEADER, component_icon, focus_on_click, painting, picker, show_file, shown};
+use super::{HEADER, component_icon, drawing, focus_on_click, painting, picker, show_file, shown};
 use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::findings::{Repair, hangs_on_itself};
@@ -594,6 +594,9 @@ fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compo
     if component == "sprite" {
         limit_frame(workspace, &mut fields);
     }
+    if matches!(component, "shape" | "collider") {
+        keep_what_the_form_uses(workspace, component, &mut fields);
+    }
     if fields.iter().all(|field| field.kind == FieldKind::Hidden) {
         let row = rest.cut_top(ROW).inset(18.0, 0.0);
         let text =
@@ -615,6 +618,22 @@ fn limit_frame(workspace: &Workspace, fields: &mut [FieldInfo]) {
     let picture = sprite.and_then(|sprite| sprite.field("picture")).unwrap_or_default();
     let count = workspace.sheet(picture).count();
     frame.range = (count > 1).then(|| [0.0, (count - 1) as f32]);
+}
+
+/// A free form has points, and every other one a size. Only a box has corners that can be
+/// round.
+fn keep_what_the_form_uses(workspace: &Workspace, component: &str, fields: &mut Vec<FieldInfo>) {
+    let form = fields.iter().find(|field| field.name == "form");
+    // What differs between the selected objects can be anything.
+    let Some(form) = form.and_then(|field| shared_value(workspace, component, field).0) else {
+        return fields.retain(|field| field.name != "points");
+    };
+    fields.retain(|field| match field.name.as_str() {
+        "size" => form != "Free",
+        "points" => form == "Free",
+        "corner" => form == "Box",
+        _ => true,
+    });
 }
 
 fn unknown_fields(workspace: &Workspace, component: &str) -> Vec<FieldInfo> {
@@ -746,14 +765,67 @@ fn show_field(
             show_tiles(ui, row, value.as_deref());
             None
         }
+        FieldKind::Points => {
+            show_points(workspace, ui, row, component, value.as_deref());
+            None
+        }
         FieldKind::Text | FieldKind::Hidden => {
             let hint = if value.is_none() { MIXED } else { "" };
             ui.text_field(id, row, text, hint).map(Edit::Text)
         }
     };
-    if let Some(edit) = edit {
-        change(workspace, component, field, &edit, step);
+    match edit {
+        Some(Edit::Text(form)) if is_form(component, field) => {
+            drawing::change_form(workspace, component, &form);
+        }
+        Some(edit) => change(workspace, component, field, &edit, step),
+        None => {}
     }
+}
+
+fn is_form(component: &str, field: &FieldInfo) -> bool {
+    matches!(component, "shape" | "collider") && field.name == "form"
+}
+
+/// How many corners a free form has, and what can be done with them. They are moved in
+/// the scene.
+fn show_points(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    mut row: Rect,
+    component: &str,
+    value: Option<&str>,
+) {
+    let count = value.map(|text| Points::parse(text).map_or(0, |points| points.iter().count()));
+    let text = match count {
+        None => MIXED.to_owned(),
+        Some(0) => "None yet".to_owned(),
+        Some(count) => format!("{count} corners"),
+    };
+    // These two are only for the forms that the engine itself knows.
+    if matches!(component, "shape" | "collider") {
+        let has_corners = count.is_none_or(|count| count > 3);
+        if has_corners && ui.icon_button(row.cut_right(24.0), Icon::Broom, "Fewer corners", false) {
+            drawing::fewer_corners(workspace, component);
+        }
+        let has_picture = workspace.first_whole().is_some_and(|object| {
+            let picture = object.part("sprite").and_then(|sprite| sprite.field("picture"));
+            picture.is_some_and(|picture| !picture.is_empty())
+        });
+        let tip = "Find the outline of the picture";
+        if has_picture && ui.icon_button(row.cut_right(24.0), Icon::Image, tip, false) {
+            drawing::trace(workspace, component);
+        }
+        let is_single = workspace.selection.len() == 1;
+        if is_single && ui.icon_button(row.cut_right(24.0), Icon::Free, "Draw it anew", false) {
+            drawing::start(workspace, Some(component));
+        }
+        if ui.clicks(row) {
+            drawing::choose(workspace, component);
+        }
+    }
+    let left = Rect { left: row.left + 7.0, width: row.width - 7.0, ..row };
+    ui.text(left, &text, Style::Body, ui.theme.muted);
 }
 
 /// How many tiles a map has. They are painted in the scene.

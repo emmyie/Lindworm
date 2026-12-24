@@ -1,4 +1,5 @@
 mod block;
+mod convex;
 mod fine;
 mod list;
 mod solid;
@@ -14,6 +15,7 @@ use crate::{
     Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, Tile, Tiles, edges,
 };
 use block::Block;
+use convex::{Convex, Weight, split};
 use fine::{Fine, Fine2};
 use list::List;
 use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
@@ -24,6 +26,9 @@ use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
 const EDGE: Fx = fx!(16000);
 
 const LIGHTEST: Fx = fx!(0.01);
+
+/// Two directions with an angle of less than about 14 degrees between them count as one.
+const SAME_WAY: Fine = Fine::ratio(97, 100);
 
 /// What [`physics`] reads and changes.
 pub struct Moving<'a> {
@@ -56,6 +61,10 @@ hash_fields!(Touch { object, other, away, is_new, cell });
 
 /// Which objects touched during the last [`physics`]. Both need a collider, or solid
 /// tiles.
+///
+/// Two objects touch once. Only if one of them is a map or has a free form, they can touch
+/// in several directions, such as a player who stands on it and leans on its wall. There is
+/// one touch for each of them then.
 #[derive(Clone, Default)]
 pub struct Touches {
     all: Vec<Touch>,
@@ -147,10 +156,13 @@ fn advance(moving: Moving) {
     for (hold, pin) in touches.holds.iter_mut().zip(&solver.pins) {
         hold.push = pin.push;
     }
-    let mut found = Vec::new();
+    let mut found: Vec<Touch> = Vec::new();
     for pair in solver.pairs.iter() {
         let Some(away) = pair.touch else { continue };
         let [object, other] = pair.parts.map(|part| solver.parts[part].object);
+        if pair.is_convex && is_known(&found, [object, other], away, pair.is_solid) {
+            continue;
+        }
         let is_new = touches.between(object, other).is_none();
         let away = away.to_vec();
         let cell = solver.parts[pair.parts[1]].block.as_ref().map(|block| block.cell);
@@ -167,6 +179,17 @@ fn advance(moving: Moving) {
         is_same && next.cell.is_some() && touch.cell.is_some()
     });
     touches.all = found;
+}
+
+/// Whether another part of the same two objects touched already, in about the same
+/// direction. If they do not stop each other, the direction does not matter.
+fn is_known(found: &[Touch], objects: [EntityId; 2], away: Fine2, is_solid: bool) -> bool {
+    let same = |touch: &&Touch| {
+        [touch.object, touch.other] == objects || [touch.other, touch.object] == objects
+    };
+    // Each touch is there in both directions, the later one with the other sign.
+    let mut before = found.iter().rev().take_while(same).filter(|touch| touch.object == objects[0]);
+    before.any(|touch| !is_solid || away.dot(touch.away.into()) > SAME_WAY)
 }
 
 /// A map with solid tiles.
@@ -253,7 +276,7 @@ impl<'a> Group<'a> {
         let mut group = Group { objects, solver, bodies, movers: indices };
 
         for (id, collider) in collider.iter() {
-            if let Some(part) = group.part(id, collider, &objects.place(place, id)) {
+            for part in group.parts(id, collider, &objects.place(place, id)) {
                 group.solver.parts.push(part);
             }
         }
@@ -290,12 +313,44 @@ impl<'a> Group<'a> {
         around.find_map(|id| self.movers.get(id)).copied().unwrap_or(0)
     }
 
-    /// Nothing, if the collider has no size.
-    fn part(&self, id: EntityId, collider: &Collider, place: &Place) -> Option<Part> {
-        let half =
-            |size: Fx, scale: Fx| (Fine::from(size) * Fine::from(scale)).abs() * Fine::ratio(1, 2);
-        let mut half =
-            Fine2::new(half(collider.size.x, place.scale.x), half(collider.size.y, place.scale.y));
+    /// What a collider is made of: usually one part, and nothing if it has no size.
+    fn parts(&self, id: EntityId, collider: &Collider, place: &Place) -> Vec<Part> {
+        let scale = Fine2::from(place.scale);
+        let side = |size: Fx, scale: Fine| (Fine::from(size) * scale).abs() * Fine::ratio(1, 2);
+        let half = Fine2::new(side(collider.size.x, scale.x), side(collider.size.y, scale.y));
+        let is_flipped = (scale.x < Fine::ZERO) != (scale.y < Fine::ZERO);
+        let forms = match collider.form {
+            Form::Box | Form::Round => {
+                return Vec::from_iter(self.part(id, collider, place, half, None));
+            }
+            Form::Capsule => Vec::from([Convex::capsule(half)]),
+            Form::Triangle | Form::Ramp | Form::Diamond | Form::Hexagon => {
+                let half = half.signed_as(scale);
+                split(&stretched(&collider.form.corners(), half), &[], is_flipped)
+            }
+            Form::Free => {
+                let corners = stretched(collider.points.corners(), scale);
+                split(&corners, collider.points.parts(), is_flipped)
+            }
+        };
+        let part = |form: Convex| {
+            let [low, high] = form.bounds();
+            let half = (high - low) * Fine::ratio(1, 2);
+            self.part(id, collider, place, half, Some((low + half, form)))
+        };
+        forms.into_iter().filter_map(part).collect()
+    }
+
+    /// Nothing, if it has no size. A form that is not a box comes with the middle of the box
+    /// around it, both seen from the object.
+    fn part(
+        &self,
+        id: EntityId,
+        collider: &Collider,
+        place: &Place,
+        mut half: Fine2,
+        form: Option<(Fine2, Convex)>,
+    ) -> Option<Part> {
         if half.x == Fine::ZERO || half.y == Fine::ZERO {
             return None;
         }
@@ -305,18 +360,24 @@ impl<'a> Group<'a> {
         }
         let mover = self.mover_of(id);
         let around = &self.solver.movers[mover];
-        let offset = around.inner(place.position.into());
+        let mut offset = around.inner(place.position.into());
+        let turn = turn(place.angle).wrapping_sub(around.turn);
+        let convex = form.map(|(middle, form)| {
+            offset += middle.turned(Fine2::from_turn(turn));
+            form.moved(-middle)
+        });
         Some(Part {
             object: id,
             mover,
             offset,
             reach: offset.length() + half.length(),
-            turn: turn(place.angle).wrapping_sub(around.turn),
+            turn,
             half,
             is_round,
             is_solid: collider.solid,
             grip: Fine::from(collider.friction).root(),
             block: None,
+            convex,
         })
     }
 
@@ -337,6 +398,7 @@ impl<'a> Group<'a> {
             is_solid: true,
             grip: Fine::from(map.tiles.friction).root(),
             block,
+            convex: None,
         }
     }
 
@@ -395,7 +457,8 @@ impl<'a> Group<'a> {
                 if other_low.x > high.x {
                     break;
                 }
-                let is_same = part.mover == other.mover && part.mover != 0;
+                let is_same =
+                    part.object == other.object || part.mover == other.mover && part.mover != 0;
                 if !is_same && other_low.y <= high.y && other_high.y >= low.y {
                     found.push([*index.min(other_index), *index.max(other_index)]);
                 }
@@ -409,7 +472,16 @@ impl<'a> Group<'a> {
         // same as the order of the parts.
         let parts = &self.solver.parts;
         found.sort_by_key(|pair| (pair.map(|part| parts[part].object), *pair));
-        for parts_of_pair in found {
+        // Whatever meets a form with corners of its own has to be one as well.
+        let is_convex = |pair: &[u32; 2]| pair.iter().any(|part| parts[*part].convex.is_some());
+        let convex: Vec<bool> = found.iter().map(is_convex).collect();
+        for part in found.iter().zip(&convex).filter(|(_, is)| **is).flat_map(|(pair, _)| pair) {
+            let part = &mut self.solver.parts[*part];
+            if part.convex.is_none() {
+                part.convex = Some(part.as_convex());
+            }
+        }
+        for (parts_of_pair, is_convex) in found.into_iter().zip(convex) {
             let [a, b] = parts_of_pair.map(|part| &self.solver.parts[part]);
             let can_move = a.mover != 0 || b.mover != 0;
             let is_solid = a.is_solid
@@ -417,7 +489,7 @@ impl<'a> Group<'a> {
                 && can_move
                 && !self.hangs(holds, a, b)
                 && !self.hangs(holds, b, a);
-            self.solver.pairs.push(Pair { parts: parts_of_pair, is_solid, touch: None });
+            self.solver.pairs.push(Pair { parts: parts_of_pair, is_solid, is_convex, touch: None });
         }
     }
 
@@ -469,6 +541,12 @@ fn depth(objects: &Objects, id: EntityId) -> u32 {
     objects.parents(id).fold(0, |depth, _| depth + 1)
 }
 
+/// Points, further away from the middle or closer to it.
+fn stretched(points: &[Vec2], scale: Fine2) -> Vec<Fine2> {
+    let point = |at: &Vec2| Fine2::new(Fine::from(at.x) * scale.x, Fine::from(at.y) * scale.y);
+    points.iter().map(point).collect()
+}
+
 fn turn(angle: Angle) -> u32 {
     u32::from(angle.raw()) << 16
 }
@@ -504,6 +582,9 @@ struct Spread {
 
 impl Spread {
     fn add(&mut self, part: &Part) {
+        if let Some(form) = &part.convex {
+            return self.add_form(part, form);
+        }
         let area = part.half.x * part.half.y;
         let own = if part.is_round {
             part.half.x * part.half.x * Fine::ratio(1, 2)
@@ -512,6 +593,16 @@ impl Spread {
         };
         self.sum += (own + part.offset.dot(part.offset)) * area;
         self.whole += area;
+    }
+
+    fn add_form(&mut self, part: &Part, form: &Convex) {
+        // Like the areas of boxes, which are worked out from half of their sides.
+        let quarter = Fine::ratio(1, 4);
+        let Weight { area, lean, spread } = form.weight();
+        let lean = lean.turned(Fine2::from_turn(part.turn));
+        let further = part.offset.dot(part.offset) * area + part.offset.dot(lean + lean);
+        self.sum += (spread + further) * quarter;
+        self.whole += area * quarter;
     }
 
     fn value(&self) -> Fine {

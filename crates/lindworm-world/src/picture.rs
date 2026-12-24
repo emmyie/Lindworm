@@ -6,7 +6,7 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 use crate::blocks::moved;
 use crate::camera::{shaken, view};
 use crate::sprite::sheet_of;
-use crate::{Align, Blocks, Cells, Color, Form, Mark, Place, Sheet, Sprite, Tiles};
+use crate::{Align, Blocks, Cells, Color, Form, Mark, Outline, Place, Sheet, Sprite, Tiles};
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
 /// than the world does, so any program can draw it.
@@ -39,6 +39,9 @@ pub struct Item {
 pub enum Look {
     Shape {
         form: Form,
+        /// Where a form with straight sides has its corners, in halves of the width and
+        /// height. A box has none here, and neither has something round.
+        corners: Vec<Vec2>,
         corner: Fx,
         border: Fx,
         border_color: Color,
@@ -91,13 +94,18 @@ impl Picture {
             let place = place_of(id);
             // Lines follow the smaller side, so that they keep the same width.
             let scale = length(place.scale.x).min(length(place.scale.y));
+            let Outline { middle, size, corners } =
+                shape.form.outline(shape.size, &shape.points, place.scale);
             let look = Look::Shape {
                 form: shape.form,
+                corners,
                 corner: shape.corner.saturating_mul(scale),
                 border: shape.border.saturating_mul(scale),
                 border_color: shape.border_color,
             };
-            items.push((shape.order, item(id, &place, shape.size, shape.color, look)));
+            let center = place.point(middle);
+            let item = item(id, &place, size, shape.color, look);
+            items.push((shape.order, Item { center, ..item }));
         }
         for (id, sprite) in blocks.sprite.iter() {
             let place = place_of(id);

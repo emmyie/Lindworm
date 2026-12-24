@@ -22,7 +22,8 @@ pub struct Shape {
     pub corners: [f32; 4],
     /// Left, bottom, right and top of the area outside of which nothing shows.
     pub clip: [f32; 4],
-    /// Place in the atlas in pixels: left, top, width and height.
+    /// Place in the atlas in pixels: left, top, width and height. For a form with corners
+    /// of its own, the place of the first one in the list of the canvas, and their number.
     pub spot: [f32; 4],
     pub fill: Color,
     pub border_color: Color,
@@ -37,6 +38,7 @@ const PIXEL_PICTURE: u32 = 2;
 const SMOOTH_PICTURE: u32 = 3;
 const PIXEL_TILE: u32 = 4;
 const SMOOTH_TILE: u32 = 5;
+const FORM: u32 = 6;
 
 /// Larger than any canvas, and still exact enough for the graphics card.
 const NO_CLIP: [f32; 4] = [-1e9, -1e9, 1e9, 1e9];
@@ -100,6 +102,17 @@ impl Shape {
     ) -> Shape {
         let source = if smooth { SMOOTH_TILE } else { PIXEL_TILE };
         Shape { source, ..Shape::picture(center, half, spot, smooth, color) }
+    }
+
+    pub(crate) const fn with_corners(self, first: usize, count: usize) -> Shape {
+        Shape { spot: [first as f32, count as f32, 0.0, 0.0], source: FORM, ..self }
+    }
+
+    /// The same shape on a canvas whose list of corners comes after this many others.
+    pub fn after_corners(self, others: usize) -> Shape {
+        let [first, count, ..] = self.spot;
+        let is_form = self.source == FORM;
+        if is_form { self.with_corners(first as usize + others, count as usize) } else { self }
     }
 
     pub const fn rounded(self, radius: f32) -> Shape {

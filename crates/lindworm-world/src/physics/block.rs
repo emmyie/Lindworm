@@ -2,6 +2,7 @@
 
 use alloc::vec::Vec;
 
+use super::convex::{Convex, Corner};
 use super::fine::{Fine, Fine2};
 use super::solid::{CLEARLY_CLOSER, Cut, Meeting, Ruler, Solid, unit};
 use crate::Cell;
@@ -25,7 +26,7 @@ struct BlockSide {
     half: Fine,
     /// One of 16 directions. It is the same for the whole floor, so that contacts go
     /// on from one tile to the next.
-    way: u8,
+    way: u32,
     is_open: bool,
     goes_on: [bool; 2],
     /// If the start sticks out, everything can be pushed away from there in the
@@ -35,9 +36,9 @@ struct BlockSide {
 
 /// For the key of a [`Meeting`]: the contact is measured from a side of the box and
 /// not of the tile. The other keys use the bits below.
-const AT_CORNER: u8 = 128;
+const AT_CORNER: u32 = 128;
 /// The box sticks out over the end of the side.
-const IS_CUT: u8 = 4;
+const IS_CUT: u32 = 4;
 
 impl Block {
     /// `size` is the width and height of the tile.
@@ -64,7 +65,7 @@ impl Block {
                 end,
                 outward: -unit(along, length).left(),
                 half: length * Fine::ratio(1, 2),
-                way: edge.way,
+                way: edge.way.into(),
                 is_open: edge.is_open,
                 goes_on: edge.goes_on,
                 corner,
@@ -130,6 +131,26 @@ impl Block {
         self.sticks_out(corner, away).then_some(Meeting { point, away, gap, key: AT_CORNER })
     }
 
+    /// The parts of the cell that tell the corners of neighbors apart.
+    fn place(&self) -> u32 {
+        (self.cell.x & 3) as u32 | ((self.cell.y & 3) as u32) << 2
+    }
+
+    /// The same tile for what is neither a box nor a circle.
+    pub fn convex(&self) -> Convex {
+        let corners = self.sides.iter().zip(0..).map(|(side, place)| Corner {
+            at: side.start,
+            outward: side.outward,
+            half: side.half,
+            is_open: side.is_open,
+            goes_on: side.goes_on,
+            leaves: side.corner,
+            key: self.place() << 3 | place,
+            side_key: side.way,
+        });
+        Convex { corners: corners.collect(), radius: Fine::ZERO, deep: self.deep }
+    }
+
     /// Whether something can be pushed away from a corner in this direction.
     fn sticks_out(&self, corner: Fine2, away: Fine2) -> bool {
         let side = self.sides.iter().find(|side| side.start == corner);
@@ -155,7 +176,7 @@ impl Block {
                 own = Some((gap, side));
             }
         }
-        let mut theirs: Option<(Fine, Fine2, u8)> = None;
+        let mut theirs: Option<(Fine, Fine2, u32)> = None;
         let up = other.along.left();
         for (outward, half, across, key) in [
             (other.along, other.half.x, other.half.y, 0),
@@ -184,16 +205,14 @@ impl Block {
             // It only touches where another tile covers this one, and that one holds it.
             return;
         }
-        let is_closer = |(gap, ..): &(Fine, Fine2, u8)| {
+        let is_closer = |(gap, ..): &(Fine, Fine2, u32)| {
             own.is_none_or(|(most, _)| *gap > most + CLEARLY_CLOSER)
         };
         if let Some((gap, corner, key)) = theirs.filter(is_closer) {
             let outward = [other.along, up, -other.along, -up];
             let outward = outward.into_iter().zip(0..).find(|(_, place)| *place == key);
             let away = -outward.map_or(other.along, |(outward, _)| outward);
-            // The parts of the cell tell the corners of neighbors apart.
-            let place = (self.cell.x & 3) as u8 | ((self.cell.y & 3) as u8) << 2;
-            let key = AT_CORNER | place << 2 | key;
+            let key = AT_CORNER | self.place() << 2 | key;
             let point = corner + away * (gap * Fine::ratio(1, 2));
             found.push(Meeting { point, away, gap, key });
         } else if let Some((_, side)) = own {

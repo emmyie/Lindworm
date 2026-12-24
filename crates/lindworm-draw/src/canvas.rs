@@ -10,11 +10,23 @@ pub struct Canvas {
     pub camera: [f32; 2],
     pub background: Color,
     pub shapes: Vec<Shape>,
+    /// The corners of all forms from [`Canvas::form`], one after the other.
+    pub corners: Vec<[f32; 2]>,
 }
 
 impl Canvas {
     pub fn new(view_half: [f32; 2]) -> Canvas {
-        Canvas { view_half, camera: [0.0; 2], background: Color::hex(0), shapes: Vec::new() }
+        let (shapes, corners) = (Vec::new(), Vec::new());
+        Canvas { view_half, camera: [0.0; 2], background: Color::hex(0), shapes, corners }
+    }
+
+    /// Draws a box as a form with straight sides that goes around these corners, in one
+    /// direction or the other. They are counted in halves of the width and height, so
+    /// that -1, -1 is the lower left corner of the box.
+    pub fn form(&mut self, shape: Shape, corners: &[[f32; 2]]) {
+        let first = self.corners.len();
+        self.corners.extend_from_slice(corners);
+        self.shapes.push(shape.with_corners(first, corners.len()));
     }
 
     pub fn rect(&mut self, center: [f32; 2], half: [f32; 2], color: Color) {

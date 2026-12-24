@@ -77,7 +77,7 @@ fn assert_close(value: Fx, expected: Fx, by: Fx) {
 /// Whatever slides over a floor of tiles moves as if it were a single large box.
 #[test]
 fn nothing_gets_caught_where_tiles_meet() {
-    for form in [Form::Box, Form::Round] {
+    for form in [Form::Box, Form::Round, Form::Capsule, Form::Triangle, Form::Hexagon] {
         for speed in [fx!(0.7), fx!(6), fx!(25), fx!(60)] {
             for upright in [true, false] {
                 let (mut world, _) = world(&["#".repeat(120).as_str()]);
@@ -128,7 +128,7 @@ fn a_hill_can_be_walked_over() {
         &["    12##\\ ", "  12#####\\", "##########"],
     ];
     for hill in hills {
-        for form in [Form::Box, Form::Round] {
+        for form in [Form::Box, Form::Round, Form::Capsule, Form::Hexagon] {
             let (mut world, _) = world(hill);
             let id = loose(&mut world, vec2!(1, 1.4), form, vec2!(0.8, 0.8));
             world.body[id].upright = true;
@@ -365,7 +365,7 @@ object 00000003 Box
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(600);
-    assert_eq!(end.hash(), 0x7180_ef34_c161_17aa, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0x3d48_dc37_2299_efb0, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }
