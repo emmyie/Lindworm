@@ -199,9 +199,9 @@ fn a_landing_is_one_touch_and_a_corner_two() {
 #[test]
 fn every_touch_of_an_object_is_found() {
     let (mut world, map) = world(&["#      #", "#      #", "########"]);
-    // The walls touch each other and the map, or one of these, and cannot move.
+    // These cannot move, and reach into each other.
     for x in 1..=3 {
-        let wall = loose(&mut world, Vec2::new(Fx::int(x), fx!(3)), Form::Box, vec2!(1, 1));
+        let wall = loose(&mut world, Vec2::new(Fx::int(x), fx!(3)), Form::Box, vec2!(1.2, 1));
         world.body.remove(wall);
     }
     for x in 2..=12 {
