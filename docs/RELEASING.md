@@ -5,8 +5,8 @@ A release is made when `main` has a version number that is not released yet. Onl
 ## Steps
 
 1. Set `version` in the root `Cargo.toml`, for example to `0.1.0`.
-2. Run `cargo check`, which updates `Cargo.lock`.
-3. Commit both files to `main` with the message `Release 0.1.0`.
+2. Run `cargo check`, and again in `games/arena`. This updates both `Cargo.lock` files.
+3. Commit the three files to `main` with the message `Release 0.1.0`.
 
 The [Release workflow](https://github.com/emmyie/Lindworm/actions/workflows/release.yml) does the rest:
 
