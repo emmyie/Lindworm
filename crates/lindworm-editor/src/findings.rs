@@ -36,6 +36,16 @@ pub fn warning(text: String, details: String) -> Finding {
     }
 }
 
+/// What it means if a run comes out differently when its ticks are done again. `tick`
+/// is the first one that was compared and was different.
+pub fn why_it_strays(tick: u32) -> String {
+    format!(
+        "From about tick {tick} on, it came out differently when its ticks were played again, so \
+         looking back does not show what happened. A rule uses something outside of the world, \
+         such as a `static`, a clock or a `HashMap`."
+    )
+}
+
 /// Gives a field its default again.
 pub fn forget(object: u32, component: &str, field: &str) -> Change {
     let (component, field) = (component.to_owned(), field.to_owned());
@@ -132,6 +142,9 @@ impl Workspace {
         let checked = Checked { pictures, sounds, scene, sheets, components, code, damaged };
         findings.extend(checked.findings());
         findings.extend(self.sounds_not_there(&findings));
+        let does_not_repeat =
+            |tick| warning("This run does not repeat".into(), why_it_strays(tick));
+        findings.extend(self.run.strays_from().map(does_not_repeat));
         findings
     }
 

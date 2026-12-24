@@ -8,6 +8,7 @@ use lindworm_link::{
 };
 use lindworm_world::{EntityId, PadBits};
 
+use crate::findings::why_it_strays;
 use crate::project::{Folder, Problem, build_now};
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, lost_message};
 use crate::upgrade;
@@ -30,6 +31,8 @@ pub struct Game {
     pub warnings: Vec<String>,
     /// What the game printed since it started the last run.
     pub printed: String,
+    /// See [`FromGame::DoesNotRepeat`].
+    strays_from: Option<u32>,
 }
 
 /// The copy of the program that a game runs from, which is deleted with it. Windows
@@ -107,6 +110,7 @@ impl Game {
             bots: Vec::new(),
             warnings: warnings.collect(),
             printed: String::new(),
+            strays_from: None,
         };
         match game.next(LONGEST_TICK)? {
             FromGame::Ready { components, bots, .. } => {
@@ -122,6 +126,9 @@ impl Game {
         let start = Instant::now();
         while let Some(rest) = longest.checked_sub(start.elapsed()) {
             match self.process.wait(rest) {
+                Some(Received::Message(FromGame::DoesNotRepeat { tick })) => {
+                    self.strays_from = Some(tick);
+                }
                 Some(Received::Message(message)) => return Ok(message),
                 Some(Received::Output(text)) => self.print(&text),
                 Some(Received::OtherVersion) => return Err(unexpected()),
@@ -134,6 +141,12 @@ impl Game {
         Err(format!("{NO_ANSWER}."))
     }
 
+    /// Says so if ticks were done again since the start of the run, and came out
+    /// differently.
+    pub fn strays(&self) -> Option<String> {
+        Some(format!("This run does not repeat. {}", why_it_strays(self.strays_from?)))
+    }
+
     fn print(&mut self, text: &str) {
         self.printed.push_str(text);
         let too_much = self.printed.len().saturating_sub(MOST_PRINTED);
@@ -144,6 +157,7 @@ impl Game {
     /// Starts anew, and repeats these inputs up to the end or to a crash.
     pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<PadBits>) -> Result<Repeated, Lost> {
         self.printed.clear();
+        self.strays_from = None;
         self.process.send(ToGame::Run { seed, scene: scene.to_owned(), inputs, show: u32::MAX });
         let mut found = Vec::new();
         let mut lines = Vec::new();

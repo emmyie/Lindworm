@@ -128,6 +128,8 @@ struct Host<W: Project> {
     before_end: Option<Sim<W>>,
     /// The past tick that was shown last. Mostly, the one after it comes next.
     past: Option<Past<W>>,
+    /// Where the run strays when it is repeated, if the editor was told so.
+    told_strays: Option<u32>,
     crash: Option<CrashInfo>,
     watched: Option<EntityId>,
 }
@@ -144,6 +146,7 @@ impl<W: Project> Host<W> {
             history: History::new(0, &Scene::default()),
             before_end: None,
             past: None,
+            told_strays: None,
             crash: None,
             watched: None,
         }
@@ -182,6 +185,7 @@ impl<W: Project> Host<W> {
             }
             ToGame::Trace { object, fields } => {
                 let traces = look_back(|| self.trace(EntityId::from_bits(object), fields))?;
+                self.tell_strays()?;
                 send(&FromGame::Traces(traces))
             }
             ToGame::Values { tick } => {
@@ -190,19 +194,31 @@ impl<W: Project> Host<W> {
             }
             ToGame::History { values, first, last } => {
                 let history = look_back(|| self.values_over_time(&values, first, last))?;
+                self.tell_strays()?;
                 send(&FromGame::History(history))
             }
             ToGame::Hashes => {
                 let hashes = look_back(|| self.hashes())?;
+                self.tell_strays()?;
                 send(&FromGame::Hashes(hashes))
             }
         }
+    }
+
+    fn tell_strays(&mut self) -> io::Result<()> {
+        let strays = self.history.strays_from();
+        if let Some(tick) = strays.filter(|_| strays != self.told_strays) {
+            send(&FromGame::DoesNotRepeat { tick })?;
+        }
+        self.told_strays = strays;
+        Ok(())
     }
 
     fn run(&mut self, seed: u64, scene: &str, inputs: &[PadBits]) -> io::Result<()> {
         let scene = Scene::parse(scene).map_err(io::Error::other)?;
         let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
+        self.told_strays = None;
         self.before_end = None;
         self.past = None;
         self.crash = None;

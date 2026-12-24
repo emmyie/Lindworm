@@ -21,12 +21,15 @@ const LATE_OVERFLOW: u8 = 3;
 const UNSTEADY: u8 = 4;
 const COUNTS_COPIES: u8 = 5;
 const COUNTS_TICKS: u8 = 6;
+/// Goes another way each time, from tick 100 on.
+const UNREPEATABLE: u8 = 7;
 
 // Only one test uses each of these, because tests run at the same time.
 static HIDDEN: AtomicU32 = AtomicU32::new(0);
 static HAS_PANICKED: AtomicBool = AtomicBool::new(false);
 static COPIES: AtomicU32 = AtomicU32::new(0);
 static TICKS: AtomicU32 = AtomicU32::new(0);
+static TIMES: AtomicU32 = AtomicU32::new(0);
 
 impl<const RULES: u8> Clone for Counter<RULES> {
     fn clone(&self) -> Self {
@@ -57,6 +60,9 @@ impl<const RULES: u8> Game for Counter<RULES> {
                 HIDDEN_GLOBAL => game.total += u64::from(HIDDEN.fetch_add(1, Ordering::Relaxed)),
                 COUNTS_TICKS => {
                     TICKS.fetch_add(1, Ordering::Relaxed);
+                }
+                UNREPEATABLE if tick.number >= 100 => {
+                    game.total += u64::from(TIMES.fetch_add(1, Ordering::Relaxed));
                 }
                 OVERFLOW if tick.number == 3 => panic!("planted"),
                 LATE_OVERFLOW if tick.number == 75 => panic!("planted"),
@@ -160,6 +166,27 @@ fn walking_visits_the_ticks_that_were_asked_for() {
     assert_eq!(visited(198, u32::MAX), [198, 199, 200]);
     assert_eq!(visited(7, 7), [7]);
     assert!(visited(7, 6).is_empty());
+}
+
+#[test]
+fn walking_notices_a_run_that_does_not_repeat() {
+    let mut correct = History::<Counter<CORRECT>>::new(7, &100);
+    let mut history = History::<Counter<UNREPEATABLE>>::new(7, &100);
+    for tick in 0..200 {
+        correct.push(&[Add(tick)]).unwrap();
+        history.push(&[Add(tick)]).unwrap();
+    }
+    correct.walk(0, 200, |_| {});
+    assert_eq!(correct.strays_from(), None);
+    history.walk(0, 119, |_| {});
+    assert_eq!(history.strays_from(), None, "no snapshot after it was reached");
+    history.walk(130, 200, |_| {});
+    assert_eq!(history.strays_from(), Some(180));
+    history.walk(0, 200, |_| {});
+    assert_eq!(history.strays_from(), Some(120), "the first one counts");
+    assert_eq!(history.branch(150).strays_from(), Some(120));
+    history.cut(119);
+    assert_eq!(history.strays_from(), None);
 }
 
 #[test]

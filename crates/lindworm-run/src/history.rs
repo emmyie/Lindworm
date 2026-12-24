@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use lindworm_sim::{Game, Sim};
 
 use crate::{Crash, Recording, step_or_crash};
@@ -15,6 +17,8 @@ pub struct History<G: Game> {
     crash: Option<Crash>,
     /// A rule stopped halfway through a tick, so `end` is half updated.
     is_broken: bool,
+    /// See [`History::strays_from`].
+    strays_from: Cell<Option<u32>>,
 }
 
 impl<G: Game> History<G> {
@@ -27,6 +31,7 @@ impl<G: Game> History<G> {
             end: first,
             crash: None,
             is_broken: false,
+            strays_from: Cell::new(None),
         }
     }
 
@@ -139,8 +144,27 @@ impl<G: Game> History<G> {
         visit(&sim);
         while sim.tick() < last.min(self.last_tick()) {
             self.repeat_next(&mut sim);
+            self.compare(&sim);
             visit(&sim);
         }
+    }
+
+    /// Notices rules that do something else when they are repeated.
+    fn compare(&self, sim: &Sim<G>) {
+        let tick = sim.tick();
+        if !tick.is_multiple_of(SNAPSHOT_EVERY) || self.strays_from().is_some_and(|it| it <= tick) {
+            return;
+        }
+        if self.snapshots[(tick / SNAPSHOT_EVERY) as usize].hash() != sim.hash() {
+            self.strays_from.set(Some(tick));
+        }
+    }
+
+    /// The first tick where [`History::walk`] found another state than the one that was
+    /// played, because the rules use something outside of it. Only the ticks with a
+    /// snapshot are compared, so it began up to a second earlier.
+    pub fn strays_from(&self) -> Option<u32> {
+        self.strays_from.get()
     }
 
     /// The state at the end.
@@ -159,7 +183,8 @@ impl<G: Game> History<G> {
         let mut recording = self.recording.clone();
         recording.truncate(tick);
         let snapshots = self.snapshots[..=(tick / SNAPSHOT_EVERY) as usize].to_vec();
-        History { recording, snapshots, end, crash: None, is_broken: false }
+        let strays_from = Cell::new(self.strays_from().filter(|it| *it <= tick));
+        History { recording, snapshots, end, crash: None, is_broken: false, strays_from }
     }
 
     /// Ends this history at `tick`, to continue in a different way. Unlike
@@ -177,6 +202,7 @@ impl<G: Game> History<G> {
         self.recording.truncate(tick);
         self.snapshots.truncate((tick / SNAPSHOT_EVERY) as usize + 1);
         self.crash = None;
+        self.strays_from.set(self.strays_from().filter(|it| *it <= tick));
     }
 
     pub fn last_tick(&self) -> u32 {

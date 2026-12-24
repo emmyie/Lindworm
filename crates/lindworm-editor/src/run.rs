@@ -112,6 +112,7 @@ pub struct Run {
     open_traces: u32,
 
     pub issues: Vec<IssueInfo>,
+    strays_from: Option<u32>,
     log: Vec<(u32, String)>,
     output: Vec<String>,
     /// The game was started again after it was lost, and repeats the run. What it
@@ -157,6 +158,7 @@ impl Run {
             must_trace: false,
             open_traces: 0,
             issues: Vec::new(),
+            strays_from: None,
             log: Vec::new(),
             output: Vec::new(),
             is_after_loss: false,
@@ -211,6 +213,11 @@ impl Run {
 
     pub fn crash(&self) -> Option<&CrashInfo> {
         self.moment()?.crash.as_ref()
+    }
+
+    /// See [`FromGame::DoesNotRepeat`].
+    pub fn strays_from(&self) -> Option<u32> {
+        self.strays_from
     }
 
     pub fn failure(&self) -> Option<&str> {
@@ -652,8 +659,10 @@ impl Run {
                 self.components = components;
                 self.is_ready = true;
             }
+            FromGame::DoesNotRepeat { tick } => self.strays_from = Some(tick),
             FromGame::Started { issues } => {
                 self.issues = issues;
+                self.strays_from = None;
                 if !self.is_after_loss {
                     self.output.clear();
                 }
@@ -943,6 +952,15 @@ mod tests {
         run.is_ready = true;
         run.lose(ENDED_BY_ITSELF);
         assert!(run.failure().is_some() && !run.is_ready());
+    }
+
+    #[test]
+    fn a_run_that_does_not_repeat_is_known_until_the_next_one() {
+        let mut run = Run::new(Path::new("."));
+        run.receive_message(FromGame::DoesNotRepeat { tick: 120 });
+        assert_eq!(run.strays_from(), Some(120));
+        run.receive_message(FromGame::Started { issues: Vec::new() });
+        assert_eq!(run.strays_from(), None);
     }
 
     #[test]

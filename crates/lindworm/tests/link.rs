@@ -4,7 +4,7 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -40,6 +40,12 @@ fn walk(world: &mut World) {
     while world.keys.held(Button::Z) {}
     if world.keys.pressed(Button::A) {
         eprintln!("here");
+    }
+    if world.keys.held(Button::Q) {
+        static TIMES: AtomicU32 = AtomicU32::new(0);
+        world.walker.iter_mut().for_each(|(_, walker)| {
+            walker.steps = 100 + TIMES.fetch_add(1, Ordering::Relaxed);
+        });
     }
     if world.keys.pressed(Button::S) {
         panic_only_when_repeated();
@@ -108,6 +114,7 @@ fn main() {
     game.runs_and_repeats();
     game.sends_scenes_and_levels();
     game.lets_bots_play();
+    game.tells_that_a_run_does_not_repeat();
     game.reports_crashes_with_their_place();
     game.can_be_ended_while_it_hangs();
     Game::start().tells_everything_before_its_end();
@@ -295,6 +302,20 @@ impl Game {
         for tick in [7, 9, 9, 8, 30, 29, 0, 1] {
             assert_eq!(show(tick), backward[tick as usize]);
         }
+    }
+
+    fn tells_that_a_run_does_not_repeat(&mut self) {
+        let strange = Pad::new([Button::Q].into_iter(), [0, 0]).to_bits();
+        let inputs = vec![strange; 130];
+        self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        self.moment();
+        self.process.send(ToGame::Hashes);
+        assert!(matches!(self.next(), FromGame::DoesNotRepeat { tick: 60 }));
+        assert!(matches!(self.next(), FromGame::Hashes(_)));
+        self.process.send(ToGame::Hashes);
+        assert!(matches!(self.next(), FromGame::Hashes(_)), "it is told once");
     }
 
     fn sends_scenes_and_levels(&mut self) {

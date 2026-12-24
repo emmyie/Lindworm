@@ -265,6 +265,7 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
     let rows = opened.game.history(names, first, last)?;
     let mut text = format!("{}, tick {first} to {last} of {}.\n", opened.name, opened.moment.end);
     text.push_str(&opened.hint);
+    text.extend(opened.game.strays().map(|strays| strays + "\n"));
     text.extend(notes);
     text.push_str(&table(&titles, &rows, first));
     Ok(text)

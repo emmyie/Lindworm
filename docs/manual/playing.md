@@ -52,4 +52,4 @@ If a rule never ends, the editor stops the game after a few seconds and tells yo
 
 A game is only allowed to change through its rules, its random numbers and your keys. A controller counts as keys too. The random numbers come from the run itself, so the same keys always give the same game. [Determinism rules](../DETERMINISM.md) lists what rules have to avoid for this, and [Architecture](../ARCHITECTURE.md) shows how it is built.
 
-If a run ever comes out differently the second time, that is a bug in the engine or in a rule. [Please report it](https://github.com/emmyie/Lindworm/issues) if it is the engine.
+If a run ever comes out differently the second time, that is a bug in the engine or in a rule. The editor compares while it draws the graphs of an object, and tells you under **Problems** that the run does not repeat, and from about which tick on. Mostly, a rule keeps something [outside of the world](code.md#keep-every-value-in-the-world). [Please report it](https://github.com/emmyie/Lindworm/issues) if it is the engine.

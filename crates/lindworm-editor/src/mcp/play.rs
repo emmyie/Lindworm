@@ -175,6 +175,8 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let end = played.read_end(&mut game, &asked);
     let hashes = if played.is_lost { Ok(Vec::new()) } else { game.hashes() };
 
+    played.hints.extend(game.strays());
+
     let mut saved = SavedRun::new(Player::Ai, seed, &scene_text, &played.inputs);
     saved.note = note;
     saved.log = played.log;
