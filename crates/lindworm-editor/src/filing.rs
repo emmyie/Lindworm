@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::ErrorKind;
 
 use lindworm_document::{Change, Document};
 use lindworm_link::ComponentInfo;
@@ -208,6 +209,7 @@ impl Workspace {
     /// Looks at what is on the disk now.
     pub fn look_at_files(&mut self) {
         self.files = self.with_unsaved_scenes(self.folder.files());
+        self.unreadable_scenes = self.find_unreadable_scenes();
         self.pictures.refresh(&self.folder, &self.files);
         self.sounds.refresh(&self.folder, &self.files);
         self.fonts.refresh(&self.folder, &self.files);
@@ -217,6 +219,23 @@ impl Workspace {
         self.code.close_deleted();
         self.look_at_code();
         self.measure_texts();
+    }
+
+    fn find_unreadable_scenes(&self) -> Vec<(String, String)> {
+        let scenes = self.files.iter().filter(|entry| scene_name(&entry.path).is_some());
+        let problems = scenes.filter_map(|entry| {
+            // A scene that was never saved has no file yet.
+            let text = fs::read_to_string(self.folder.path(&entry.path));
+            let problem = match text {
+                Ok(text) => Scene::parse(&text)
+                    .err()
+                    .map(|error| format!("line {}: {}", error.line, error.problem)),
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                Err(error) => Some(error.to_string()),
+            };
+            Some((entry.path.clone(), problem?))
+        });
+        problems.collect()
     }
 
     /// Finds out which files, animations, scenes and actions the code names.

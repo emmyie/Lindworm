@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
@@ -152,6 +152,9 @@ pub struct Workspace {
     pub code: OpenCode,
     /// Everything in the project's folder.
     pub files: Vec<FileEntry>,
+    /// The scene files that do not read, and why. The document may still have what was
+    /// in them before, if another program damaged them just now.
+    pub unreadable_scenes: Vec<(String, String)>,
     pub pictures: PictureFiles,
     pub sounds: SoundFiles,
     pub fonts: FontFiles,
@@ -219,6 +222,7 @@ impl Workspace {
             runs: Runs::of(&folder).summaries(&[]),
             // Filled right below, as after every change on the disk.
             files: Vec::new(),
+            unreadable_scenes: Vec::new(),
             pictures: PictureFiles::default(),
             sounds: SoundFiles::default(),
             fonts: FontFiles::default(),
@@ -456,7 +460,7 @@ impl Workspace {
                     self.look_at_files();
                 }
                 Ok(false) => {}
-                Err(problem) => self.complain(problem),
+                Err(problem) => self.complain(self.in_project(problem)),
             }
         }
         let runs = Runs::of(&self.folder).summaries(&self.runs);
@@ -466,6 +470,12 @@ impl Workspace {
             self.say(format!("The AI played: {what}"));
         }
         self.runs = runs;
+    }
+
+    /// What is told about a file, with its path in the project and not on the disk.
+    fn in_project(&self, problem: String) -> String {
+        let root = format!("{}{MAIN_SEPARATOR}", self.folder.root().display());
+        problem.replacen(&root, "", 1)
     }
 
     /// Saves what the user played, for later and for an AI.
@@ -690,7 +700,10 @@ impl Workspace {
                 let result = self.file.overwrite(&self.document);
                 result.map_err(|error| format!("Cannot save the scene: {error}"))
             }
-            (Conflict::Scene, Keep::Theirs) => self.file.take_theirs(&mut self.document),
+            (Conflict::Scene, Keep::Theirs) => {
+                let result = self.file.take_theirs(&mut self.document);
+                result.map_err(|problem| self.in_project(problem))
+            }
             (Conflict::Code(name), keep) => {
                 let Some(file) = self.code.open.iter_mut().find(|file| file.name == name) else {
                     return;
@@ -1248,6 +1261,30 @@ mod tests {
         assert!(workspace.view.dialogs.take().is_none(), "not the same question again");
         let notice = workspace.notice.as_ref().unwrap();
         assert!(notice.is_error && notice.text.contains("main.scene, line 1"), "{}", notice.text);
+    }
+
+    #[test]
+    fn a_scene_that_is_damaged_while_open_is_a_problem() {
+        let mut bench = Bench::empty("damaged-open", "Damaged");
+        let workspace = &mut bench.workspace;
+        let path = bench.root.join(SCENE_FILE);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, "<<<<<<< HEAD\n").unwrap();
+        workspace.look_at_files();
+        workspace.look_at_others();
+        let problems = |workspace: &Workspace| {
+            workspace.findings().into_iter().map(|finding| finding.text).collect::<Vec<_>>()
+        };
+        assert_eq!(problems(workspace), ["scenes/main.scene is damaged"]);
+        let notice = &workspace.notice.as_ref().unwrap().text;
+        assert!(notice.starts_with("scenes"), "{notice}");
+        workspace.add_object("Box", None, [0.0; 2], Vec::new());
+        assert!(!workspace.save(), "it asks first");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "<<<<<<< HEAD\n");
+
+        fs::write(&path, text).unwrap();
+        workspace.look_at_files();
+        assert_eq!(problems(workspace), Vec::<String>::new());
     }
 
     #[test]

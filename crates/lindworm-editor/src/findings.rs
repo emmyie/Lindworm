@@ -156,6 +156,7 @@ impl Workspace {
         let checked = Checked { pictures, sounds, fonts, scene, sheets, components, code, damaged };
         findings.extend(checked.findings());
         findings.extend(self.sounds_not_there(&findings));
+        findings.extend(self.scenes_damaged_just_now(&findings));
         let does_not_repeat =
             |tick| warning("This run does not repeat".into(), why_it_strays(tick));
         findings.extend(self.run.strays_from().map(does_not_repeat));
@@ -174,6 +175,18 @@ impl Workspace {
         let missing =
             missing.filter(|text| !known.iter().any(|known| known.text.starts_with(text)));
         missing.map(|text| warning(text, "The game wanted to play it.".to_owned())).collect()
+    }
+
+    /// Another program damaged these while the project was open, so the editor did not
+    /// take them over. `known` is what was found already.
+    fn scenes_damaged_just_now(&self, known: &[Finding]) -> Vec<Finding> {
+        let found = self.unreadable_scenes.iter().map(|(path, problem)| {
+            let details =
+                format!("In {problem}. Until it is repaired, the editor keeps what it had.");
+            Finding { is_error: true, ..warning(format!("{path} is damaged"), details) }
+        });
+        let found = found.filter(|new| !known.iter().any(|old| old.text == new.text));
+        found.collect()
     }
 
     /// A newer engine can bring a component that the game already has.
