@@ -254,9 +254,16 @@ impl Fx {
 /// ```
 #[macro_export]
 macro_rules! fx {
+    // Apart, because `stringify` puts a space after a minus that another macro wrote.
+    (-$number:literal) => {
+        $crate::fx!(@ concat!("-", stringify!($number)))
+    };
     ($number:literal) => {
+        $crate::fx!(@ stringify!($number))
+    };
+    (@ $text:expr) => {
         const {
-            match $crate::Fx::parse(stringify!($number)) {
+            match $crate::Fx::parse($text) {
                 Some(value) => value,
                 None => panic!("fx! needs a number from -32768 to 32767, such as 4.5"),
             }

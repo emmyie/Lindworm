@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Animation, Body, Button, Camera, Choice, Collider, Component, EntityId, Frames, Fx, Game, Kind,
-    Look, Pad, Place, Project, Scene, Shape, Sprite, Vec2, fx, vec2,
+    Angle, Animation, Body, Button, Camera, Choice, Collider, Component, EntityId, Frames, Fx,
+    Game, Kind, Look, Pad, Place, Project, Scene, Shape, Sprite, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback, play};
 
@@ -35,6 +35,17 @@ struct Moth {
 
 #[derive(Component)]
 struct Spark;
+
+#[derive(Component)]
+struct Below {
+    #[default(-0.5)]
+    #[range(-12..=-0.25)]
+    depth: Fx,
+    #[default(-1, -2.5)]
+    at: Vec2,
+    #[default(-90)]
+    turn: Angle,
+}
 
 fn fly(world: &mut World) {
     for (id, moth) in world.moth.iter() {
@@ -142,6 +153,14 @@ fn components_describe_themselves() {
     assert!(write("mood", "Angry").is_err());
     assert_eq!(write("speed", "fast"), Err("`fast` is not a number from -32768 to 32767".into()));
     assert!(write("seen", "[]").is_err(), "hidden fields belong to the rules");
+}
+
+#[test]
+fn numbers_of_fields_can_be_negative() {
+    let below = Below::default();
+    assert_eq!((below.depth, below.at), (fx!(-0.5), vec2!(-1, -2.5)));
+    assert_eq!(below.turn, Angle::degrees(-90));
+    assert_eq!(Below::FIELDS[0].range, Some([fx!(-12), fx!(-0.25)]));
 }
 
 #[test]

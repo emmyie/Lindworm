@@ -119,7 +119,7 @@ fn parse_default(attribute: &Attribute, kind: &Type) -> Result<TokenStream> {
     Ok(match (type_name.as_deref(), values.as_slice()) {
         (Some("Fx"), [value]) if is_literal(value) => quote!(::lindworm::fx!(#value)),
         (Some("Vec2"), [x, y]) if is_literal(x) && is_literal(y) => {
-            quote!(::lindworm::vec2!(#x, #y))
+            quote!(::lindworm::Vec2::new(::lindworm::fx!(#x), ::lindworm::fx!(#y)))
         }
         (Some("Angle"), [value]) if is_literal(value) => quote!(::lindworm::Angle::degrees(#value)),
         (Some("Color"), [value]) if is_literal(value) => quote!(::lindworm::Color::hex(#value)),
