@@ -10,6 +10,7 @@ use crate::physics::near;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
+use crate::writing::write_on;
 use crate::{
     AnyTable, Button, Camera, Chosen, Collider, DebugDrawing, Keys, Log, Mapped, Moving, Objects,
     Pad, Picture, Place, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite, Text,
@@ -79,6 +80,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn filming(&mut self) -> Filming<'_>;
 
     fn mapped(&mut self) -> Mapped<'_>;
+
+    fn texts(&mut self) -> &mut Table<Text>;
 
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
@@ -243,7 +246,7 @@ pub fn end_system(world: &mut impl Project) {
 }
 
 /// Does what no rule has to think of: plays the sounds of new objects, removes those
-/// whose time is over, goes on with all animations, and moves the camera. In the end it
+/// whose time is over, goes on with all animations and texts, and moves the camera. In the end it
 /// catches values that were set for objects that were already gone.
 pub fn end_tick(world: &mut impl Project) {
     play_objects(world.sounding());
@@ -253,6 +256,7 @@ pub fn end_tick(world: &mut impl Project) {
         animate(world.animated());
         move_cameras(world.filming());
     }
+    write_on(world.texts());
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
 }
@@ -732,6 +736,10 @@ macro_rules! __world {
                     tiles: &mut self.tiles,
                     sheets: self.__beginning.sheets(),
                 }
+            }
+
+            fn texts(&mut self) -> &mut $crate::Table<$crate::Text> {
+                &mut self.text
             }
 
             fn animated(&mut self) -> $crate::__private::Animated<'_> {

@@ -1,7 +1,7 @@
 use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Ui};
 
 use super::tree::object_icon;
-use super::{component_icon, show_file};
+use super::{asset_icon, component_icon, show_file};
 use crate::actions::{self, ACTIONS, Action, Request};
 use crate::assets::Asset;
 use crate::names::title;
@@ -219,7 +219,7 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
     // The rest only for a search, because there is much of it.
     let is_empty = text.trim().is_empty();
     for asset in Asset::ALL.into_iter().filter(|_| !is_empty) {
-        let icon = if asset == Asset::Sound { Icon::Volume } else { Icon::Image };
+        let icon = asset_icon(asset);
         for name in workspace.assets(asset) {
             let goal = Goal::ShowFile(asset, name.clone());
             add(&name, Some(icon), title(asset.word()), goal);

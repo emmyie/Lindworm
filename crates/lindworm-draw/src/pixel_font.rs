@@ -1,14 +1,21 @@
+//! A tiny font that is a part of the program. Its small letters look like capitals.
+
 /// The height of every letter in pixels.
 pub const HEIGHT: usize = 5;
 
 pub fn width(letter: char) -> usize {
     match letter.to_ascii_uppercase() {
-        'M' | 'W' => 5,
+        'M' | 'W' | '@' | '~' | '&' => 5,
         'N' => 4,
-        ',' | '(' | ')' | '[' | ']' => 2,
-        '.' | ':' | '!' | '\'' => 1,
+        ',' | '(' | ')' | '[' | ']' | ';' | '`' => 2,
+        '.' | ':' | '!' | '\'' | '|' => 1,
         _ => 3,
     }
+}
+
+/// Whether there is a drawing of it. A space has one, which is blank.
+pub fn has(letter: char) -> bool {
+    letter == ' ' || rows(letter) != [0; HEIGHT]
 }
 
 /// The filled pixels of a letter as (column, row), from the top left. Letters
@@ -77,6 +84,7 @@ fn rows(letter: char) -> [u8; HEIGHT] {
         'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
         'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
         'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
+        'ß' | 'ẞ' => [0b010, 0b101, 0b110, 0b101, 0b110],
         '0' => [0b111, 0b101, 0b101, 0b101, 0b111],
         '1' => [0b010, 0b110, 0b010, 0b010, 0b111],
         '2' => [0b110, 0b001, 0b010, 0b100, 0b111],
@@ -106,6 +114,19 @@ fn rows(letter: char) -> [u8; HEIGHT] {
         '#' => [0b101, 0b111, 0b101, 0b111, 0b101],
         '"' => [0b101, 0b101, 0, 0, 0],
         '?' => [0b110, 0b001, 0b010, 0, 0b010],
+        '%' => [0b101, 0b001, 0b010, 0b100, 0b101],
+        '*' => [0b101, 0b010, 0b101, 0, 0],
+        '$' => [0b011, 0b110, 0b010, 0b011, 0b110],
+        '&' => [0b01100, 0b10010, 0b01101, 0b10010, 0b01101],
+        '@' => [0b01110, 0b10001, 0b10111, 0b10000, 0b01110],
+        '{' => [0b011, 0b010, 0b110, 0b010, 0b011],
+        '}' => [0b110, 0b010, 0b011, 0b010, 0b110],
+        '|' => [1, 1, 1, 1, 1],
+        '\\' => [0b100, 0b100, 0b010, 0b001, 0b001],
+        '^' => [0b010, 0b101, 0, 0, 0],
+        '~' => [0, 0b01000, 0b10101, 0b00010, 0],
+        ';' => [0, 0b01, 0, 0b01, 0b10],
+        '`' => [0b10, 0b01, 0, 0, 0],
         _ => [0; HEIGHT],
     }
 }
@@ -113,6 +134,16 @@ fn rows(letter: char) -> [u8; HEIGHT] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_sign_of_a_keyboard_is_drawn() {
+        for letter in ' '..='~' {
+            assert!(has(letter), "{letter}");
+            let is_blank = pixels(letter).next().is_none();
+            assert_eq!(is_blank, letter == ' ', "{letter}");
+        }
+        assert!(!has('é'));
+    }
 
     #[test]
     fn bars_cover_what_the_pixels_do() {

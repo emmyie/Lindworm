@@ -5,7 +5,7 @@
 //! every run can be repeated.
 
 #[doc(hidden)]
-pub use lindworm_derive::{actions, animations, pictures, scenes, sounds};
+pub use lindworm_derive::{actions, animations, fonts, pictures, scenes, sounds};
 pub use lindworm_link::serve;
 #[cfg(feature = "window")]
 pub use lindworm_player::play;
@@ -32,6 +32,7 @@ macro_rules! run {
             $crate::start_scene!($scene),
             $crate::pictures!(),
             $crate::sounds!(),
+            $crate::fonts!(),
         )
     };
 }
@@ -55,9 +56,9 @@ pub mod testing;
 /// What the code of a component usually needs. Import all of it.
 pub mod prelude {
     pub use lindworm_world::{
-        Angle, Animation, Body, Button, Camera, Cell, Choice, Collider, Color, Component, EntityId,
-        Form, Frames, Fx, Hinge, Lifetime, Pad, Place, Play, Pointer, Points, Project, STEP,
-        SceneFile, Shape, Sound, SoundFile, Sprite, Text, Tile, Tiles, Timer, Touch, Vec2, fx,
-        vec2,
+        Align, Angle, Animation, Body, Button, Camera, Cell, Choice, Collider, Color, Component,
+        EntityId, FontFile, Form, Frames, Fx, Hinge, Lifetime, Pad, Place, Play, Pointer, Points,
+        Project, STEP, SceneFile, Shape, Sound, SoundFile, Sprite, Text, Tile, Tiles, Timer, Touch,
+        Vec2, Vertical, fx, vec2,
     };
 }

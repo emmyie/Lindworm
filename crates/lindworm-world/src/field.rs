@@ -32,6 +32,8 @@ pub enum Kind {
     Picture,
     /// The name of a file in the folder `sounds`.
     Sound,
+    /// The name of a file in the folder `fonts`, or of a font that every game has.
+    Font,
     /// The name of an animation that the picture of the object has.
     Frames,
     /// The name of a scene, or empty.
@@ -81,6 +83,7 @@ pub fn write_field<T: FieldValue>(
         Kind::Text => "a text",
         Kind::Picture => "the name of a picture",
         Kind::Sound => "the name of a sound",
+        Kind::Font => "the name of a font",
         Kind::Frames => "the name of an animation",
         Kind::Scene => "the name of a scene",
         // All of them would be a long message.

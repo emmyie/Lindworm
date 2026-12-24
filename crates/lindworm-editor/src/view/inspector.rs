@@ -4,10 +4,13 @@ use std::collections::HashMap;
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
-use lindworm_world::{Cells, MAIN, Points, SceneObject, is_clip_name};
+use lindworm_world::{Cells, FontFile, MAIN, Points, SceneObject, is_clip_name};
 
 use super::tree::{object_icon, went_far};
-use super::{HEADER, component_icon, drawing, focus_on_click, painting, picker, show_file, shown};
+use super::{
+    HEADER, asset_icon, component_icon, drawing, focus_on_click, font, painting, picker, show_file,
+    shown,
+};
 use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::findings::{Repair, hangs_on_itself};
@@ -17,6 +20,9 @@ use crate::stage::decimal;
 use crate::workspace::{Focus, Screen, Workspace, check};
 
 const LABEL_WIDTH: f32 = 96.0;
+/// The room at both sides of a row, and for the button that takes a value back.
+const SIDE: f32 = 12.0;
+const BESIDE: f32 = 22.0;
 
 const CHIP: f32 = 25.0;
 
@@ -622,7 +628,8 @@ fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compo
         ui.text(row, text, Style::Small, ui.theme.faint);
     }
     for field in fields.iter().filter(|field| field.kind != FieldKind::Hidden) {
-        let row = rest.cut_top(ROW + 3.0);
+        let height = height_of(workspace, ui, rest.width, component, field);
+        let row = rest.cut_top(height + 3.0);
         show_field(workspace, ui, row, component, field);
     }
     rest.cut_top(7.0);
@@ -712,6 +719,25 @@ fn way_back(workspace: &Workspace, component: &str, field: &str) -> Option<&'sta
     })
 }
 
+/// A text is as high as its lines. What the game does not know can be anything.
+fn height_of(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    width: f32,
+    component: &str,
+    field: &FieldInfo,
+) -> f32 {
+    let first = workspace.selection.first();
+    let Some(&first) = first.filter(|_| has_lines(workspace, component, field)) else { return ROW };
+    let text = shared_value(workspace, component, field).0.unwrap_or_default();
+    let id = field_id(first, component, &field.name);
+    ui.lines_height(id, width - 2.0 * SIDE - LABEL_WIDTH - BESIDE, &text)
+}
+
+fn has_lines(workspace: &Workspace, component: &str, field: &FieldInfo) -> bool {
+    field.kind == FieldKind::Text && workspace.component(component).is_some()
+}
+
 fn show_field(
     workspace: &mut Workspace,
     ui: &mut Ui,
@@ -723,13 +749,13 @@ fn show_field(
     let Some(&first) = workspace.selection.first() else { return };
     let (value, is_set) = shared_value(workspace, component, field);
     let hovered = ui.hovers(row);
-    let mut row = row.inset(12.0, 1.5);
-    let label = row.cut_left(LABEL_WIDTH);
+    let mut row = row.inset(SIDE, 1.5);
+    let label = Rect { height: ROW, ..row.cut_left(LABEL_WIDTH) };
     let color = if is_set { ui.theme.text } else { ui.theme.muted };
     let shown = Rect { left: label.left + 7.0, width: label.width - 11.0, ..label };
     ui.text(shown, &title(&field.name), Style::Body, color);
     ui.tip(label, &field.doc);
-    let revert = row.cut_right(20.0);
+    let revert = Rect { height: ROW, ..row.cut_right(BESIDE - 2.0) };
     if is_set
         && hovered
         && let Some(tip) = way_back(workspace, component, &field.name)
@@ -769,6 +795,7 @@ fn show_field(
             }
             None
         }
+        FieldKind::Font => choose_font(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Sound => show_sound(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Frames => show_frames(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Object => {
@@ -783,6 +810,11 @@ fn show_field(
         FieldKind::Points => {
             show_points(workspace, ui, row, component, value.as_deref());
             None
+        }
+        FieldKind::Text if has_lines(workspace, component, field) => {
+            let hint = if value.is_none() { MIXED } else { "" };
+            ui.tip(row, "Enter keeps it. Shift Enter starts a new line.");
+            ui.lines_field(id, row, text, hint).map(Edit::Text)
         }
         FieldKind::Text | FieldKind::Hidden => {
             let hint = if value.is_none() { MIXED } else { "" };
@@ -1063,6 +1095,19 @@ fn show_sound(
     choose_file(workspace, ui, id, row, Asset::Sound, value)
 }
 
+/// A field for the name of a font. Every game has some, which are no files.
+fn choose_font(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    value: Option<&str>,
+) -> Option<String> {
+    let built_in = std::iter::once("").chain(FontFile::BUILT_IN);
+    let built_in = built_in.map(|name| (name.to_owned(), font::label(name).to_owned())).collect();
+    choose_of(workspace, ui, id, row, (Asset::Font, built_in), value)
+}
+
 /// A field for the name of a picture or a sound. `value` is nothing if the selected
 /// objects differ.
 fn choose_file(
@@ -1073,15 +1118,33 @@ fn choose_file(
     asset: Asset,
     value: Option<&str>,
 ) -> Option<String> {
+    choose_of(workspace, ui, id, row, (asset, Vec::new()), value)
+}
+
+/// `others` are names that can be chosen next to the files, and what they are called.
+fn choose_of(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    (asset, others): (Asset, Vec<(String, String)>),
+    value: Option<&str>,
+) -> Option<String> {
     let text = value.unwrap_or_default();
-    let names = workspace.assets(asset);
-    let entry = |name: &String| checked(name == text, name);
+    let files = workspace.assets(asset);
+    let is_there = files.iter().any(|name| name == text);
+    let called = others.iter().find(|(name, _)| name == text).map(|(_, label)| label.clone());
+    let files = files.into_iter().map(|name| (name.clone(), name));
+    let names: Vec<(String, String)> = others.into_iter().chain(files).collect();
+    let entry =
+        |(name, label): &(String, String)| checked(value == Some(name.as_str()), label.as_str());
     let mut entries: Vec<Entry> = names.iter().map(entry).collect();
-    let is_there = names.iter().any(|name| name == text);
-    let (icon, show, add) = match asset {
-        Asset::Picture => (Icon::Image, "Edit its frames", "Add pictures"),
-        Asset::Sound => (Icon::Volume, "Show it", "Add sounds"),
+    let (show, add) = match asset {
+        Asset::Picture => ("Edit its frames", "Add pictures"),
+        Asset::Sound => ("Show it", "Add sounds"),
+        Asset::Font => ("Show it", "Add fonts"),
     };
+    let icon = asset_icon(asset);
     let more = [
         (icon, show, !is_there),
         (Icon::Plus, add, false),
@@ -1096,8 +1159,7 @@ fn choose_file(
     }));
     let shown = match value {
         None => MIXED,
-        Some("") => "None",
-        Some(name) => name,
+        Some(name) => called.as_deref().unwrap_or(if name.is_empty() { "None" } else { name }),
     };
     drop_down(ui, id, row, shown, Some(icon));
     if let Some(problem) = workspace.problem_of(asset, text) {
@@ -1105,7 +1167,7 @@ fn choose_file(
     }
     let chosen = ui.menu(id, row, &entries)?;
     match chosen.checked_sub(names.len()) {
-        None => return Some(names[chosen].clone()),
+        None => return Some(names[chosen].0.clone()),
         Some(0) => show_file(workspace, asset, text),
         Some(1) => workspace.browse_for_files(Some(asset)),
         Some(_) => {

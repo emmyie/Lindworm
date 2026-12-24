@@ -1,9 +1,9 @@
-//! The page of a picture or a sound. It takes the place of the inspector while the file
+//! The page of a picture, a sound or a font. It takes the place of the inspector while the file
 //! is open.
 
 use lindworm_ui::{Icon, Id, Rect, Style, Tab, Ui};
 
-use super::{HEADER, picture, sound};
+use super::{HEADER, asset_icon, font, picture, sound};
 use crate::actions;
 use crate::assets::Asset;
 use crate::names::title;
@@ -70,6 +70,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) -> bool {
         match asset {
             Asset::Picture => picture::show(workspace, ui, &mut rest, &name),
             Asset::Sound => sound::show(workspace, ui, &mut rest, &name),
+            Asset::Font => font::show(workspace, ui, &mut rest, &name),
         }
         rest.top - content.top + 12.0
     });
@@ -78,11 +79,12 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) -> bool {
 
 fn show_name(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, asset: Asset, name: &str) {
     let mut row = rest.cut_top(40.0).inset(12.0, 0.0);
-    let (icon, open_in, cannot) = match asset {
-        Asset::Picture => (Icon::Image, "Open it in a drawing program", "shown"),
-        Asset::Sound => (Icon::Volume, "Open it in another program", "played"),
+    let (open_in, cannot) = match asset {
+        Asset::Picture => ("Open it in a drawing program", "shown"),
+        Asset::Sound => ("Open it in another program", "played"),
+        Asset::Font => ("Open it in another program", "used"),
     };
-    ui.icon(row.cut_left(20.0), icon, 18.0, ui.accent);
+    ui.icon(row.cut_left(20.0), asset_icon(asset), 18.0, ui.accent);
     row.cut_left(8.0);
     let open = row.cut_right(26.0).middle(26.0, 26.0);
     if ui.icon_button(open, Icon::External, open_in, false) {

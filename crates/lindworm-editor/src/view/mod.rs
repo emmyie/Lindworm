@@ -9,6 +9,7 @@ pub mod drawing;
 mod export;
 mod files;
 mod find;
+mod font;
 mod game;
 mod hand;
 mod input;
@@ -416,6 +417,14 @@ fn component_icon(name: &str) -> Icon {
         "sound" => Icon::Volume,
         "lifetime" => Icon::Clock,
         _ => Icon::Braces,
+    }
+}
+
+fn asset_icon(asset: Asset) -> Icon {
+    match asset {
+        Asset::Picture => Icon::Image,
+        Asset::Sound => Icon::Volume,
+        Asset::Font => Icon::Text,
     }
 }
 

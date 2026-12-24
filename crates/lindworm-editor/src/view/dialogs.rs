@@ -431,7 +431,11 @@ fn ask_about_deleting(
             many => format!("removes it from {many} objects"),
         });
     }
-    let left = [(&deletion.without_picture, "picture"), (&deletion.without_sound, "sound")];
+    let left = [
+        (&deletion.without_picture, "picture"),
+        (&deletion.without_sound, "sound"),
+        (&deletion.without_font, "font"),
+    ];
     for (objects, what) in left.into_iter().filter(|(objects, _)| !objects.is_empty()) {
         effects.push(match objects.len() {
             1..4 => format!("leaves {} without a {what}", objects.join(", ")),

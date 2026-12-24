@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, SettingsInfo, WishInfo};
-use lindworm_player::KeyReader;
+use lindworm_player::{KeyReader, Media};
 use lindworm_world::{Form, PadBits, Part, Scene, SceneObject};
 
 use crate::actions::{self, Request};
@@ -17,6 +17,7 @@ use crate::code::mentions::CodeMentions;
 use crate::code::{OpenCode, find, line_and_column};
 use crate::filing::FileSteps;
 use crate::findings::forget;
+use crate::fonts::FontFiles;
 use crate::lock::Lock;
 use crate::marks::{Mark, Marks};
 use crate::names;
@@ -153,6 +154,7 @@ pub struct Workspace {
     pub files: Vec<FileEntry>,
     pub pictures: PictureFiles,
     pub sounds: SoundFiles,
+    pub fonts: FontFiles,
     /// The code files relative to `src`.
     pub code_files: Vec<String>,
     pub own_code: Vec<OwnCode>,
@@ -219,6 +221,7 @@ impl Workspace {
             files: Vec::new(),
             pictures: PictureFiles::default(),
             sounds: SoundFiles::default(),
+            fonts: FontFiles::default(),
             code_files: Vec::new(),
             own_code: Vec::new(),
             code_mentions: CodeMentions::default(),
@@ -333,6 +336,13 @@ impl Workspace {
             && self.stage.has_camera()
             && Stage::new(self.document.all()).has_camera();
         self.locked = self.marks.with_contents(Mark::Locked, scene);
+        self.measure_texts();
+    }
+
+    /// The sizes of texts depend on the fonts and pictures too.
+    pub fn measure_texts(&mut self) {
+        let media = Media { pictures: &self.pictures.loaded, fonts: &self.fonts.loaded };
+        self.stage.measure(&self.keys, media);
     }
 
     /// Whether the mouse leaves it alone in the scene.

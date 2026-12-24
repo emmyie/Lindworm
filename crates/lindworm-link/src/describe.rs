@@ -1,11 +1,11 @@
 use lindworm_world::{
     Align, Angle, Blocks, Cell, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer,
-    Project, Scene, Vec2, Wish,
+    Project, Scene, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
     ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark, MarkForm,
-    PointerInfo, Scenery, SettingsInfo, Soundscape, TileChunk, WishInfo,
+    PointerInfo, Scenery, SettingsInfo, Soundscape, TileChunk, WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -43,6 +43,7 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Text => FieldKind::Text,
         Kind::Picture => FieldKind::Picture,
         Kind::Sound => FieldKind::Sound,
+        Kind::Font => FieldKind::Font,
         Kind::Scene => FieldKind::Scene,
         Kind::Tiles => FieldKind::Tiles,
         Kind::Points => FieldKind::Points,
@@ -100,14 +101,7 @@ pub fn picture(picture: &Picture) -> Scenery {
                 };
                 DrawnLook::Tiles(frame(tile), cells.chunks().map(chunk).collect())
             }
-            Look::Text(text, align) => {
-                let anchor = match align {
-                    Align::Left => -1.0,
-                    Align::Center => 0.0,
-                    Align::Right => 1.0,
-                };
-                DrawnLook::Text(text.clone(), anchor)
-            }
+            Look::Text(writing) => DrawnLook::Text(words(writing)),
         },
     });
     Scenery {
@@ -116,6 +110,32 @@ pub fn picture(picture: &Picture) -> Scenery {
         background: picture.background.0,
         items: items.collect(),
         marks: picture.marks.iter().map(mark).collect(),
+    }
+}
+
+fn words(writing: &Writing) -> Words {
+    let across = match writing.align {
+        Align::Left => -1.0,
+        Align::Center => 0.0,
+        Align::Right => 1.0,
+    };
+    let up = match writing.vertical {
+        Vertical::Top => 1.0,
+        Vertical::Middle => 0.0,
+        Vertical::Bottom => -1.0,
+    };
+    Words {
+        text: writing.text.clone(),
+        font: writing.font.clone(),
+        anchor: [across, up],
+        outline: number(writing.outline),
+        outline_color: writing.outline_color.0,
+        shadow: point(writing.shadow),
+        shadow_color: writing.shadow_color.0,
+        shown: writing.shown,
+        pictures: writing.pictures.iter().map(frame).collect(),
+        keys: Vec::new(),
+        area: None,
     }
 }
 

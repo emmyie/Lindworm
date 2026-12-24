@@ -2,7 +2,7 @@ use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_link::{Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, TileChunk};
 use lindworm_world::{Cells, Pad, Tile};
 
-use crate::{Pictures, TileLook};
+use crate::{Media, Pictures, TileLook};
 
 /// Width by height of most screens.
 pub const NORMAL_RATIO: f32 = 16.0 / 9.0;
@@ -30,11 +30,11 @@ impl Fit {
     }
 
     /// The scenery as it is drawn into the area.
-    pub fn canvas(&self, scenery: &Scenery, pictures: &Pictures) -> Canvas {
+    pub fn canvas(&self, scenery: &Scenery, media: Media) -> Canvas {
         let mut canvas = Canvas::new(self.half);
         canvas.camera = self.center;
         canvas.background = Color(scenery.background);
-        paint(&mut canvas, scenery, pictures);
+        paint(&mut canvas, scenery, media);
         paint_marks(&mut canvas, &scenery.marks, self.point);
         canvas
     }
@@ -53,7 +53,7 @@ impl Fit {
 }
 
 /// Turns what a game wants to show into shapes.
-pub fn paint(canvas: &mut Canvas, scenery: &Scenery, pictures: &Pictures) {
+pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: Media) {
     for item in &scenery.items {
         match &item.look {
             DrawnLook::Shape { round, corners, corner, border, border_color } => {
@@ -70,7 +70,7 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, pictures: &Pictures) {
             }
             DrawnLook::Sprite(frame) => canvas.shapes.push(pictures.shape(item, frame)),
             DrawnLook::Tiles(frame, chunks) => tiles(canvas, item, (frame, chunks), pictures),
-            DrawnLook::Text(words, anchor) => text(canvas, item, words, *anchor),
+            DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),
         }
     }
 }
@@ -145,25 +145,6 @@ fn paint_marks(canvas: &mut Canvas, marks: &[Mark], point: f32) {
     }
 }
 
-/// The middle of a text whose place can be at one of its ends.
-pub fn text_middle(item: &Drawn, words: &str, anchor: f32) -> [f32; 2] {
-    let way = -anchor * Canvas::text_width(item.half[1] * 2.0, words) / 2.0;
-    let (sine, cosine) = item.angle.sin_cos();
-    [item.center[0] + way * cosine, item.center[1] + way * sine]
-}
-
-fn text(canvas: &mut Canvas, item: &Drawn, words: &str, anchor: f32) {
-    let middle = text_middle(item, words, anchor);
-    let first = canvas.shapes.len();
-    canvas.text([0.0, 0.0], item.half[1] * 2.0, Color(item.color), words);
-    let (sine, cosine) = item.angle.sin_cos();
-    for shape in &mut canvas.shapes[first..] {
-        let [x, y] = shape.center;
-        let center = [middle[0] + x * cosine - y * sine, middle[1] + x * sine + y * cosine];
-        *shape = Shape { center, ..shape.turned(item.angle) };
-    }
-}
-
 /// Something that comes further than this in a single tick did not move there, but was
 /// put there. In heights of the view.
 const JUMP: f32 = 0.5;
@@ -214,7 +195,7 @@ mod tests {
     use super::*;
 
     fn scenery(object: u64, x: f32, angle: f32) -> Scenery {
-        let look = DrawnLook::Text(String::new(), 0.0);
+        let look = DrawnLook::Text(Default::default());
         let item = Drawn { object, center: [x, 0.0], angle, half: [1.0; 2], color: [0; 4], look };
         Scenery { center: [x, 0.0], height: 10.0, items: vec![item], ..Scenery::default() }
     }

@@ -2,7 +2,6 @@
 
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_link::{Drawn, DrawnLook, Scenery, TileChunk};
-use lindworm_player::text_middle;
 use lindworm_world::Cells;
 
 use crate::stage::{Bounds, Figure};
@@ -13,9 +12,10 @@ pub fn bounds(item: &Drawn) -> Bounds {
     if let DrawnLook::Tiles(_, chunks) = &item.look {
         return around_tiles(item, chunks);
     }
-    if let DrawnLook::Text(words, anchor) = &item.look {
-        half[0] = Canvas::text_width(half[1] * 2.0, words) / 2.0;
-        center = text_middle(item, words, *anchor);
+    if let DrawnLook::Text(words) = &item.look
+        && let Some(area) = words.area
+    {
+        [center, half] = area;
     }
     Bounds { center, angle: item.angle, half }
 }

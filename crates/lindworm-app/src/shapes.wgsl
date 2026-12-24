@@ -22,6 +22,12 @@ const SMOOTH_PICTURE = 3u;
 const PIXEL_TILE = 4u;
 const SMOOTH_TILE = 5u;
 const FORM = 6u;
+const SMOOTH_SIGN = 7u;
+const SIGN_LINE = 8u;
+const PIXEL_SIGN = 9u;
+
+// How far the picture of a smooth sign reaches out from its edge, in its own pixels.
+const SIGN_REACH = 12.0;
 
 struct Corner {
     @builtin(position) position: vec4f,
@@ -42,9 +48,15 @@ struct Corner {
 @group(0) @binding(2) var pictures: texture_2d<f32>;
 // The corners of all forms, one after the other, row by row.
 @group(0) @binding(3) var form_corners: texture_2d<f32>;
+// The letters of games.
+@group(0) @binding(4) var signs: texture_2d<f32>;
 
 // Whether the target turns linear colors into sRGB by itself.
 override wants_linear: bool = false;
+
+fn is_smooth_sign(source: u32) -> bool {
+    return source == SMOOTH_SIGN || source == SIGN_LINE;
+}
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
@@ -54,11 +66,12 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     let side = vec2f(select(-1.0, 1.0, right), select(-1.0, 1.0, bottom));
 
     let blur = shape.turn_border_blur.w;
-    // Room for the soft edge. Letters have theirs in the texture. Tiles have none, and
-    // overlap a little, because rounding could leave gaps between them.
+    // Room for the soft edge. Smooth letters have theirs in the texture. Tiles have none,
+    // and overlap a little, because rounding could leave gaps between them.
     let is_tile = shape.source == PIXEL_TILE || shape.source == SMOOTH_TILE;
+    let is_letter = shape.source == LETTER || is_smooth_sign(shape.source);
     let hard_margin = select(0.0, 0.005, is_tile);
-    let margin = select(1.0 + blur, hard_margin, is_tile || shape.source == LETTER);
+    let margin = select(1.0 + blur, hard_margin, is_tile || is_letter);
     let local = side * (abs(shape.center_half.zw) + margin);
     let turn = shape.turn_border_blur.xy;
     let offset = vec2f(local.x * turn.x - local.y * turn.y, local.x * turn.y + local.y * turn.x);
@@ -122,22 +135,26 @@ fn distance_to_form(corner: Corner) -> f32 {
     return sqrt(closest) * select(1.0, -1.0, is_inside);
 }
 
-// One pixel of a picture. Beyond the edge of its frame, the last one goes on, so
-// that nothing of the next frame shows.
-fn picture_pixel(spot: vec4f, place: vec2f) -> vec4f {
-    let inside = clamp(place, vec2f(0.0), spot.zw - 1.0);
-    return textureLoad(pictures, vec2i(spot.xy + inside), 0);
+// One pixel of a picture, or of a letter made of squares. Beyond the edge of its frame,
+// the last one goes on, so that nothing of the next frame shows.
+fn picture_pixel(corner: Corner, place: vec2f) -> vec4f {
+    let inside = clamp(place, vec2f(0.0), corner.spot.zw - 1.0);
+    let at = vec2i(corner.spot.xy + inside);
+    if corner.source == PIXEL_SIGN {
+        return vec4f(textureLoad(signs, at, 0).r);
+    }
+    return textureLoad(pictures, at, 0);
 }
 
 // The mean of all the pixels of a picture that are within one pixel of the screen.
 // Without it, large pictures would flicker when they are drawn small.
-fn shrunk_color(spot: vec4f, place: vec2f, width: vec2f) -> vec4f {
+fn shrunk_color(corner: Corner, place: vec2f, width: vec2f) -> vec4f {
     let count = clamp(ceil(width * 2.0), vec2f(1.0), vec2f(8.0));
     var sum = vec4f(0.0);
     for (var y = 0.5; y < count.y; y += 1.0) {
         for (var x = 0.5; x < count.x; x += 1.0) {
             let shift = (vec2f(x, y) / count - 0.5) * width;
-            sum += picture_pixel(spot, floor(place + 0.5 + shift));
+            sum += picture_pixel(corner, floor(place + 0.5 + shift));
         }
     }
     return sum / (count.x * count.y);
@@ -151,26 +168,71 @@ fn picture_color(corner: Corner) -> vec4f {
     // How many of its pixels are within one of the screen.
     let width = max(spot.zw / (abs(corner.half) * 2.0), vec2f(0.0001));
     if width.x > 1.0 || width.y > 1.0 {
-        return shrunk_color(spot, place, width);
+        return shrunk_color(corner, place, width);
     }
     let first = floor(place);
     var part = place - first;
-    if corner.source == PIXEL_PICTURE || corner.source == PIXEL_TILE {
+    if corner.source != SMOOTH_PICTURE && corner.source != SMOOTH_TILE {
         // Blends over just one pixel of the screen, so that all squares look equally
         // large, and move without jumping.
         part = clamp((part - 0.5) / width + 0.5, vec2f(0.0), vec2f(1.0));
     }
     let top = mix(
-        picture_pixel(spot, first),
-        picture_pixel(spot, first + vec2f(1.0, 0.0)),
+        picture_pixel(corner, first),
+        picture_pixel(corner, first + vec2f(1.0, 0.0)),
         part.x,
     );
     let bottom = mix(
-        picture_pixel(spot, first + vec2f(0.0, 1.0)),
-        picture_pixel(spot, first + vec2f(1.0, 1.0)),
+        picture_pixel(corner, first + vec2f(0.0, 1.0)),
+        picture_pixel(corner, first + vec2f(1.0, 1.0)),
         part.x,
     );
     return mix(top, bottom, part.y);
+}
+
+// How far a place in the picture of a smooth sign is inside of the letter, in pixels of
+// the picture.
+fn depth(spot: vec4f, place: vec2f) -> f32 {
+    let first = floor(place);
+    let part = place - first;
+    let last = spot.zw - 1.0;
+    let near = vec2i(spot.xy + clamp(first, vec2f(0.0), last));
+    let far = vec2i(spot.xy + clamp(first + 1.0, vec2f(0.0), last));
+    let top = mix(
+        textureLoad(signs, near, 0).r,
+        textureLoad(signs, vec2i(far.x, near.y), 0).r,
+        part.x,
+    );
+    let bottom = mix(
+        textureLoad(signs, vec2i(near.x, far.y), 0).r,
+        textureLoad(signs, far, 0).r,
+        part.x,
+    );
+    return (mix(top, bottom, part.y) - 0.5) * 2.0 * SIGN_REACH;
+}
+
+// How much of a pixel a smooth sign fills, or the line around it.
+fn sign_ink(corner: Corner) -> f32 {
+    let spot = corner.spot;
+    let place = (corner.local / corner.half * 0.5 + 0.5) * spot.zw - 0.5;
+    // How many pixels of its picture are within one of the screen. Small letters need a
+    // closer look than one per pixel.
+    let width = max(spot.w / (corner.half.y * 2.0), 0.0001);
+    let count = clamp(ceil(width), 1.0, 4.0);
+    var ink = 0.0;
+    for (var y = 0.5; y < count; y += 1.0) {
+        for (var x = 0.5; x < count; x += 1.0) {
+            let shift = (vec2f(x, y) / count - 0.5) * width;
+            let inside = depth(spot, place + shift) / width;
+            var part = clamp((inside + corner.border_blur.x) * count + 0.5, 0.0, 1.0);
+            if corner.source == SIGN_LINE {
+                // It goes on a little below the letter, so that nothing shines through.
+                part *= 1.0 - clamp((inside - 1.0) * count + 0.5, 0.0, 1.0);
+            }
+            ink += part;
+        }
+    }
+    return ink / (count * count);
 }
 
 fn to_linear(color: vec3f) -> vec3f {
@@ -193,6 +255,8 @@ fn fragment(corner: Corner) -> @location(0) vec4f {
         // Light letters on a dark background look too thin without this.
         let light = dot(color.rgb, vec3f(0.299, 0.587, 0.114));
         color.a *= pow(ink, mix(1.0, 0.78, light));
+    } else if is_smooth_sign(corner.source) {
+        color.a *= sign_ink(corner);
     } else if corner.source != BOX && corner.source != FORM {
         let found = picture_color(corner);
         let past = abs(corner.local) - abs(corner.half);

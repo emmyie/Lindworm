@@ -83,7 +83,7 @@ How a picture is cut into frames, and what its animations are called, belongs to
 
 `input.actions` lists what the player can do, and the keys for it. In memory it is a part of the main `Scene`, like the sheets, so every run contains the list that it was played with. The outside turns keys, mouse and controllers into actions, and an input only says which of them were done. A run therefore stays the same with other keys. If the list itself changed since a run, `Actions::since` says which action is which, and the inputs are translated before they are repeated.
 
-Rules can ask for a new key, but this only leaves the game as a `Wish`, like the lines of the log. The outside waits for the key, and puts its name into texts such as `Press {jump}`. The state of a game never has the key in it.
+Rules can ask for a new key, but this only leaves the game as a `Wish`, like the lines of the log. The outside waits for the key, and tells whoever draws the text what to put into `Press {jump}`. The state of a game never has the key in it.
 
 ### Physics
 
@@ -115,6 +115,17 @@ For the physics, each solid tile is a block with few corners. The blocks know wh
 5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.
 
 Rules and sceneries only know the names of pictures. `lindworm-player` loads the files and puts them into one large picture for the graphics card. The editor reads them from the project, and exported games contain them.
+
+### Texts
+
+Rules know what a text says and how many letters of it have appeared, but never how large it is: that depends on the font, and measuring one needs numbers with fractions that differ between computers. So `pieces` in `writing.rs` splits a text at its marks for the rules, and `lindworm-player` puts the letters into lines when it draws.
+
+`Fonts` reads TTF and OTF files. It keeps a picture of each letter that was needed, in a large picture of their own with one byte per pixel:
+
+- **Smooth fonts:** each pixel tells how far away the edge of the letter is. The graphics card finds the edge between the pixels, so one picture is enough for every size, and outlines are only another distance.
+- **Fonts made of squares:** one pixel for each square. The editor and the game find out by themselves that a font is one, because all of its edges are straight and on a common grid.
+
+The two fonts `pixel` and `smooth` are made by `tools/make-fonts.py` from fonts with a free license. It leaves out the letters that few games need, so that a game on the web stays small.
 
 ### What is heard
 
@@ -169,7 +180,7 @@ The panels are drawn anew every frame by plain functions, straight from the stat
 
 ## How a game is exported
 
-An export is an ordinary release build with the feature `window`, which adds the window and puts the scenes, the pictures with their animations and the sounds into the program. The editor adds what a system needs:
+An export is an ordinary release build with the feature `window`, which adds the window and puts the scenes, the pictures with their animations, the sounds and the fonts into the program. The editor adds what a system needs:
 
 - **Windows, from another system:** the linker that comes with Rust, and import libraries from Rust's own download server. No other compiler is needed.
 - **Web:** `wasm-bindgen` as a library. The game is compressed and put into the page, so that it is a single file that also works without a server.

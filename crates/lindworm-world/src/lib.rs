@@ -36,9 +36,10 @@ mod sprite;
 mod text;
 mod tiles;
 mod timer;
+mod writing;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
-pub use blocks::{Align, Body, Collider, Hinge, Place, Shape, Text};
+pub use blocks::{Body, Collider, Hinge, Place, Shape};
 pub use camera::Camera;
 pub use color::Color;
 pub use component::{AnyTable, Component};
@@ -54,7 +55,7 @@ pub use lindworm_sim::{
 pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
 pub use physics::{Moving, Touch, Touches, physics};
-pub use picture::{Frame, Item, Look, Picture};
+pub use picture::{Frame, Item, Look, Picture, Writing};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
@@ -66,6 +67,7 @@ pub use tiles::{
     Cell, Cells, Edge, Joints, Mapped, Paint, Tile, TileForm, TileKind, Tiles, edges, paint,
 };
 pub use timer::{Lifetime, Timer};
+pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
 
 /// What the macros need.
 #[doc(hidden)]

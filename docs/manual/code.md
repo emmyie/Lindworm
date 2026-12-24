@@ -247,6 +247,42 @@ pub fn explode(world: &mut World, position: Vec2) {
 }
 ```
 
+### Write letter by letter
+
+A [text](objects.md#text) with a **Speed** appears letter by letter, as in a conversation. `say` gives it other words, and starts again from the first letter. If it says the same already, it just goes on.
+
+```rust
+#[derive(Component)]
+pub struct Talk {
+    #[hidden]
+    pub line: i32,
+}
+
+const LINES: [&str; 3] = [
+    "Who goes there?",
+    "Ah, it is you! Take this {coin.png}.",
+    "Press {#ffcc33}{jump}{#} to reach the roof.",
+];
+
+pub fn talk(world: &mut World) {
+    let is_next = world.keys.pressed("jump");
+    for (id, talk) in world.talk.iter_mut() {
+        let Some(text) = world.text.get_mut(id) else { continue };
+        if is_next && !text.is_over() {
+            // Whoever is in a hurry gets the rest of the line at once.
+            text.finish();
+        } else if is_next && talk.line + 1 < LINES.len() as i32 {
+            talk.line += 1;
+        }
+        text.say(LINES[talk.line as usize]);
+    }
+}
+```
+
+`letters_shown()` tells how many letters are there, for example to play a sound with each of them. Letters go on to appear while the game is paused, so that a conversation can stop everything else.
+
+A font has a name like a picture: `text.font = "title.ttf".into()`, or `"pixel"` and `"smooth"` for those of the engine.
+
 ### Wait for a while
 
 A `Timer` counts down. Keep it in a hidden field, and let it run once in every tick:

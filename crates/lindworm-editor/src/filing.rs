@@ -53,6 +53,8 @@ pub struct Deletion {
     pub without_picture: Vec<String>,
     /// The objects that play one of the deleted sounds.
     pub without_sound: Vec<String>,
+    /// The objects that write with one of the deleted fonts.
+    pub without_font: Vec<String>,
     /// Whether it is about scenes, which do not go to the trash.
     pub is_of_scenes: bool,
     /// The scenes that stay and have copies of a deleted one.
@@ -96,7 +98,8 @@ fn in_source(path: &str) -> Option<&str> {
     path.strip_prefix("src/")
 }
 
-/// Whether the game has to be built again. It gets pictures and sounds without that.
+/// Whether the game has to be built again. It gets pictures, sounds and fonts
+/// without that.
 fn changes_code(change: &FileChange) -> bool {
     let is_code = |path: &String| path == "src" || in_source(path).is_some();
     match change {
@@ -207,11 +210,13 @@ impl Workspace {
         self.files = self.with_unsaved_scenes(self.folder.files());
         self.pictures.refresh(&self.folder, &self.files);
         self.sounds.refresh(&self.folder, &self.files);
+        self.fonts.refresh(&self.folder, &self.files);
         self.code_files = self.folder.code_files();
         self.own_code = self.folder.own_code();
         self.code.refresh();
         self.code.close_deleted();
         self.look_at_code();
+        self.measure_texts();
     }
 
     /// Finds out which files, animations, scenes and actions the code names.
@@ -702,6 +707,7 @@ impl Workspace {
             uses: uses_of_it,
             without_picture: self.users_of(Asset::Picture, path),
             without_sound: self.users_of(Asset::Sound, path),
+            without_font: self.users_of(Asset::Font, path),
             can_undo: Kept::fits(&self.folder, path)?,
             ..Deletion::default()
         })

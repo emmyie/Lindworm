@@ -7,10 +7,10 @@ use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document};
 use lindworm_link::{Drawn, DrawnLook, Scenery, number, point, radians};
-use lindworm_player::Pictures;
+use lindworm_player::{KeyReader, Media, Pictures};
 use lindworm_world::{
     Align, Cell, EntityId, FieldValue, Form, Fx, Objects, Outline, Part, Place, Points, Project,
-    Scene, Sheet, Tiles, Vec2, edges,
+    Scene, Sheet, Tiles, Vec2, Vertical, edges,
 };
 
 use crate::outline::{self, At};
@@ -33,6 +33,8 @@ pub struct Stage {
     pub scenery: Scenery,
     /// The objects that something in the scenery belongs to.
     drawn: HashSet<u32>,
+    /// The middle of each text, and half its width and height, once they are measured.
+    texts: HashMap<u64, [[f32; 2]; 2]>,
     /// What the user does not want to see at the moment.
     hidden: HashSet<u32>,
     /// The main scene, which is not on this stage, has a camera.
@@ -101,7 +103,17 @@ impl Stage {
         let owner = |item: &Drawn| placed(&world.objects, EntityId::from_bits(item.object));
         let drawn = scenery.items.iter().filter_map(owner).collect();
         let places = places.collect();
-        Stage { world, ids, places, contents, scenery, drawn, hidden, has_outer_camera: false }
+        Stage {
+            world,
+            ids,
+            places,
+            contents,
+            scenery,
+            drawn,
+            texts: HashMap::new(),
+            hidden,
+            has_outer_camera: false,
+        }
     }
 
     /// Whether something in the scenery belongs to the object.
@@ -112,6 +124,23 @@ impl Stage {
     /// Where the object was in the list of the scene when the stage was built.
     pub fn place_in_scene(&self, id: u32) -> Option<usize> {
         self.places.get(&id).copied()
+    }
+
+    /// Finds out how large the texts are, and which keys they show. All of their letters
+    /// are there from the start.
+    pub fn measure(&mut self, keys: &KeyReader, media: Media) {
+        for item in &mut self.scenery.items {
+            if let DrawnLook::Text(words) = &mut item.look {
+                words.shown = None;
+            }
+        }
+        keys.fill_in(&mut self.scenery);
+        media.fonts.measure(&mut self.scenery, media.pictures);
+        let texts = self.scenery.items.iter().filter_map(|item| match &item.look {
+            DrawnLook::Text(words) => Some((item.object, words.area?)),
+            _ => None,
+        });
+        self.texts = texts.collect();
     }
 
     pub fn has_camera(&self) -> bool {
@@ -200,13 +229,16 @@ impl Stage {
             return figure.bounds;
         }
         let place = self.world.objects.place(&self.world.place, entity);
+        let angle = radians(place.angle);
+        if self.sized_entity(entity) == Sized::Text
+            && let Some(&[center, half]) = self.texts.get(&entity.to_bits())
+        {
+            return Bounds { center, angle, half };
+        }
         let size = self.size(entity).unwrap_or([0.0; 2]);
         let scale = point(place.scale);
         let half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
-        let bounds = Bounds { center: point(place.position), angle: radians(place.angle), half };
-        let is_text = self.sized_entity(entity) == Sized::Text;
-        let anchor = if is_text { self.anchor(entity) } else { 0.0 };
-        Bounds { center: bounds.outer([-anchor * half[0], 0.0]), ..bounds }
+        Bounds { center: point(place.position), angle, half }
     }
 
     /// The outline of what an object shows, if that is a shape or else its collider.
@@ -373,13 +405,20 @@ impl Stage {
         self.figure(id).is_none_or(|figure| figure.contains(at))
     }
 
-    /// Which part of a text is at the place of its object, as in [`DrawnLook::Text`].
-    fn anchor(&self, entity: EntityId) -> f32 {
-        match self.world.text.get(entity).map(|text| text.align) {
-            Some(Align::Left) => -1.0,
-            Some(Align::Right) => 1.0,
-            Some(Align::Center) | None => 0.0,
-        }
+    /// Which part of a text is at the place of its object, as in [`lindworm_link::Words`].
+    fn anchor(&self, entity: EntityId) -> [f32; 2] {
+        let Some(text) = self.world.text.get(entity) else { return [0.0; 2] };
+        let across = match text.align {
+            Align::Left => -1.0,
+            Align::Center => 0.0,
+            Align::Right => 1.0,
+        };
+        let up = match text.vertical {
+            Vertical::Top => 1.0,
+            Vertical::Middle => 0.0,
+            Vertical::Bottom => -1.0,
+        };
+        [across, up]
     }
 
     /// What has a size inside of a copy. The frame of a camera is not a part of how
@@ -415,11 +454,8 @@ impl Stage {
         match self.sized_entity(entity) {
             Sized::Shape => Some(point(world.shape.get(entity)?.size)),
             Sized::Sprite => Some(point(world.sprite.get(entity)?.size)),
-            Sized::Text => {
-                let text = world.text.get(entity)?;
-                let height = number(text.size);
-                Some([lindworm_draw::Canvas::text_width(height, &text.text), height])
-            }
+            // Until it is measured.
+            Sized::Text => world.text.get(entity).map(|text| [number(text.size); 2]),
             // A common shape of screens.
             Sized::Camera => {
                 let height = number(world.camera.get(entity)?.height);
@@ -567,9 +603,7 @@ impl Stage {
             let scale = if scale[axis] == 0.0 { 1.0 } else { scale[axis].abs() };
             bounds.half[axis] * 2.0 / scale
         });
-        let anchor = self.entity(id).filter(|_| self.sized(id) == Sized::Text);
-        let anchor = anchor.map_or(0.0, |entity| self.anchor(entity));
-        let place = bounds.outer([anchor * bounds.half[0], 0.0]);
+        let place = self.place_in_text(id, bounds).unwrap_or(bounds.center);
         let mut changes = vec![self.move_to(document, id, place)];
         match self.sized(id) {
             Sized::Shape => {
@@ -581,11 +615,40 @@ impl Stage {
                 changes.extend(self.resize_collider(id, size));
             }
             Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
-            Sized::Text => changes.push(set(id, "text", "size", decimal(size[1], 2))),
+            Sized::Text => changes.extend(self.resize_text(id, bounds, size[0])),
             Sized::Camera => changes.push(set(id, "camera", "height", decimal(size[1], 2))),
             Sized::Tiles | Sized::Contents | Sized::Nothing => {}
         }
         changes
+    }
+
+    /// Where the place of a text is if its lines are inside of these bounds.
+    fn place_in_text(&self, id: u32, bounds: Bounds) -> Option<At> {
+        let entity = self.entity(id).filter(|_| self.sized(id) == Sized::Text)?;
+        let anchor = self.anchor(entity);
+        Some(bounds.outer([0, 1].map(|axis| anchor[axis] * bounds.half[axis])))
+    }
+
+    /// Makes the letters of a text larger, and its width with them, so that the lines end
+    /// where they did.
+    fn resize_text(&self, id: u32, bounds: Bounds, width: f32) -> Vec<Change> {
+        let text = self.entity(id).and_then(|entity| self.world.text.get(entity));
+        let Some(text) = text else { return Vec::new() };
+        let growth = bounds.half[1] / self.bounds(id).half[1].max(0.001);
+        let mut changes = vec![set(id, "text", "size", decimal(number(text.size) * growth, 3))];
+        if text.width > Fx::ZERO {
+            changes.push(set(id, "text", "width", decimal(width, 3)));
+        }
+        changes
+    }
+
+    /// Gives the lines of a text another width. `bounds` are as high as the text was before
+    /// that.
+    pub fn widen_text(&self, document: &Document, id: u32, bounds: Bounds) -> Vec<Change> {
+        let place = self.place_in_text(id, bounds).unwrap_or(bounds.center);
+        let scale = point(self.place(id).scale)[0].abs();
+        let width = bounds.half[0] * 2.0 / if scale == 0.0 { 1.0 } else { scale };
+        vec![self.move_to(document, id, place), set(id, "text", "width", decimal(width, 2))]
     }
 
     /// How an object looks if its size is that of a free form, for [`Stage::resize_to`].
@@ -788,7 +851,8 @@ pub fn check<T: FieldValue>(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::Fx;
+    use lindworm_player::Fonts;
+    use lindworm_world::{Actions, Fx};
 
     use super::*;
 
@@ -1031,7 +1095,7 @@ object 00000003 Right
                  angle 90\n  text\n    align {align}\n    text Some words\n"
             );
             let mut document = Document::new(Scene::parse(&text).unwrap());
-            let stage = Stage::new(document.scene());
+            let stage = measured(&document);
             let bounds = stage.bounds(1);
             let drawn = crate::view::paint::bounds(&stage.scenery.items[0]);
             assert!(close(bounds.center, drawn.center), "{align}: {bounds:?} {drawn:?}");
@@ -1041,9 +1105,38 @@ object 00000003 Right
             let half = [bounds.half[0] * 2.0, bounds.half[1] * 2.0];
             document
                 .apply("Resize", stage.resize_to(&document, 1, Bounds { half, ..bounds }, None));
-            let resized = Stage::new(document.scene()).bounds(1);
+            let resized = measured(&document).bounds(1);
             assert!(close(resized.center, bounds.center), "{align}: {resized:?}");
             assert!(close(resized.half, half), "{align}: {resized:?}");
+        }
+    }
+
+    fn measured(document: &Document) -> Stage {
+        let mut stage = Stage::new(document.scene());
+        let media = Media { pictures: &Pictures::default(), fonts: &Fonts::default() };
+        stage.measure(&KeyReader::new(&Actions::default()), media);
+        stage
+    }
+
+    /// The other side of it stays where it is, whichever part is at the place of the object.
+    #[test]
+    fn a_text_gets_as_wide_as_its_frame() {
+        for vertical in ["Top", "Middle", "Bottom"] {
+            let text = format!(
+                "lindworm-scene 1\n\nobject 00000001 Text\n  place\n    scale 2 2\n  text\n    \
+                 font smooth\n    text Some words that need two lines\n    vertical {vertical}\n"
+            );
+            let mut document = Document::new(Scene::parse(&text).unwrap());
+            let stage = measured(&document);
+            let before = stage.bounds(1);
+            let left = before.center[0] - before.half[0];
+            let narrow = before.drag([1.0, 0.0], [left + 24.0, 0.0], false, false);
+            document.apply("Narrow", stage.widen_text(&document, 1, narrow));
+            let after = measured(&document).bounds(1);
+            assert!(close([after.half[0], after.center[0]], [12.0, left + 12.0]), "{after:?}");
+            assert!(after.half[1] > 2.0 * before.half[1], "it has two lines: {after:?}");
+            let text = document.scene().get(1).unwrap().part("text").unwrap();
+            assert_eq!(text.field("width"), Some("12"));
         }
     }
 

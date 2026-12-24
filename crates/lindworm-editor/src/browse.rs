@@ -19,7 +19,8 @@ impl Browse<Vec<PathBuf>> {
         let (title, name) = match asset {
             Some(Asset::Picture) => ("Add pictures", "PNG pictures"),
             Some(Asset::Sound) => ("Add sounds", "WAV and OGG sounds"),
-            None => ("Add pictures or sounds", "Pictures and sounds"),
+            Some(Asset::Font) => ("Add fonts", "TTF and OTF fonts"),
+            None => ("Add pictures, sounds or fonts", "Pictures, sounds and fonts"),
         };
         let kinds = asset.map_or(Asset::ALL.to_vec(), |asset| vec![asset]);
         let endings = kinds.iter().flat_map(|kind| kind.endings());

@@ -39,6 +39,13 @@ const SMOOTH_PICTURE: u32 = 3;
 const PIXEL_TILE: u32 = 4;
 const SMOOTH_TILE: u32 = 5;
 const FORM: u32 = 6;
+const SMOOTH_SIGN: u32 = 7;
+const SIGN_LINE: u32 = 8;
+const PIXEL_SIGN: u32 = 9;
+
+/// How far the picture of a [smooth sign](Shape::smooth_sign) reaches out from its edge,
+/// in pixels of the atlas. The shader knows this number too.
+pub const SIGN_REACH: u32 = 12;
 
 /// Larger than any canvas, and still exact enough for the graphics card.
 const NO_CLIP: [f32; 4] = [-1e9, -1e9, 1e9, 1e9];
@@ -76,6 +83,30 @@ impl Shape {
 
     pub const fn letter(center: [f32; 2], half: [f32; 2], spot: Spot, color: Color) -> Shape {
         Shape { spot: numbers(spot), source: LETTER, ..Shape::rect(center, half, color) }
+    }
+
+    /// A letter of a game, which is sharp in any size. Its picture does not say how much of
+    /// a pixel is filled, but how far it is from the edge: 0 is [`SIGN_REACH`] pixels
+    /// outside of the letter, and 255 as many inside. `growth` makes it wider on all sides.
+    pub const fn smooth_sign(
+        center: [f32; 2],
+        half: [f32; 2],
+        spot: Spot,
+        growth: f32,
+        color: Color,
+    ) -> Shape {
+        let shape = Shape::rect(center, half, color).bordered(growth, Color::CLEAR);
+        Shape { spot: numbers(spot), source: SMOOTH_SIGN, ..shape }
+    }
+
+    /// Only what `growth` adds to a [smooth sign](Shape::smooth_sign).
+    pub const fn sign_line(self) -> Shape {
+        Shape { source: SIGN_LINE, ..self }
+    }
+
+    /// A letter of a game made of squares, which stay sharp.
+    pub const fn pixel_sign(center: [f32; 2], half: [f32; 2], spot: Spot, color: Color) -> Shape {
+        Shape { spot: numbers(spot), source: PIXEL_SIGN, ..Shape::rect(center, half, color) }
     }
 
     /// The picture is multiplied with the color. Without `smooth`, its pixels stay

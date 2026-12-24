@@ -39,6 +39,9 @@ a hill, a rock or a bowl, and not many boxes. For the collider of a sprite, let 
 `edit_scene` find the points.\n\
 - Sounds are WAV or OGG files in the folder sounds. Rules play them with \
 world.sounds.play(\"jump.wav\"), and the component `sound` plays one for an object.\n\
+- A text can have the font pixel or smooth, or a TTF or OTF file in the folder fonts. Its `width` \
+breaks long lines, and marks in braces change it: {{#ff5555}} and {{#}} for a color, {{coin.png}} for a \
+picture, {{jump}} for the key of an action. With a `speed` it appears letter by letter.\n\
 - x goes right and y goes up. Angles are in degrees, counterclockwise.",
         manual = manual()
     )

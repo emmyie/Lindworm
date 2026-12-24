@@ -10,6 +10,7 @@ use lindworm_world::{PadBits, Part};
 use crate::brush::{Stamp, Way};
 use crate::code::CodeFile;
 use crate::filing::{has_fixed_name, keep_as_it_is};
+use crate::fonts::new_text;
 use crate::marks::Mark;
 use crate::names::title;
 use crate::project::files::name;
@@ -170,7 +171,7 @@ pub const ACTIONS: &[ActionInfo] = {
         info(Action::Save, "Save", Some(Icon::Save), Menu::Project, Command('s')),
         info(Action::Export, "Export", Some(Icon::Export), Menu::Project, Command('e')),
         info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
-        info(Action::AddFiles, "Add pictures or sounds", Some(Icon::Image), Menu::Project, NO_KEY),
+        info(Action::AddFiles, "Add pictures, sounds or fonts", Some(Icon::Image), Menu::Project, NO_KEY),
         info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
         info(Action::UndoUpgrade, "Undo upgrade", None, Menu::Project, NO_KEY),
         info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
@@ -658,7 +659,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         }
         Action::AddBox => add(workspace, "Box", vec![part("shape", &[])]),
         Action::AddRound => add(workspace, "Circle", vec![part("shape", &[("form", "Round")])]),
-        Action::AddText => add(workspace, "Text", vec![part("text", &[])]),
+        Action::AddText => add(workspace, "Text", vec![new_text()]),
         Action::AddCamera => add(workspace, "Camera", vec![part("camera", &[])]),
         Action::AddMap => add_map(workspace),
         Action::ToolSelect => workspace.tool = Tool::Select,

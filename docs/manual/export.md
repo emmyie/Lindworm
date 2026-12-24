@@ -12,9 +12,9 @@ Press **Ctrl E** and choose what to export for. You can go on working meanwhile.
 | Windows | An `.exe` | Windows 10 and 11 with 64 bits |
 | Web | One `index.html` with the whole game | Browsers with WebGL 2. Upload it to a site such as itch.io, or open it from your disk. |
 
-The game contains every scene in the folder `scenes`, all pictures with their animations, and all sounds. It starts with the main scene.
+The game contains every scene in the folder `scenes`, all pictures with their animations, all sounds and all fonts. It starts with the main scene.
 
-Next to each game is a `Licenses.txt`. It names the libraries that are part of the game. Most of their licenses ask you to include it when you share the game.
+Next to each game is a `Licenses.txt`. It names the libraries and the two fonts of the engine that are part of the game. Most of their licenses ask you to include it when you share the game. What a font of your own asks for is up to you: look into its license before you share a game with it.
 
 An export uses the versions of these libraries that the engine was tested with, and writes them into the `Cargo.lock` of your project. Libraries that you added yourself keep their versions. A project that was made before exports worked like this also gets the line `exported = ["lindworm/window"]` in its `Cargo.toml`.
 

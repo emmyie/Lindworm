@@ -14,6 +14,18 @@ use crate::project::folder::engine_root;
 const RUST: &str = include_str!("../../../template/rust-license.txt");
 const LINDWORM: &str = include_str!("../../../../../LICENSE");
 
+/// Every game has them.
+const GAME_FONTS: [(&str, &str); 2] = [
+    (
+        "Ark Pixel (the font pixel of games)",
+        include_str!("../../../../lindworm-player/fonts/Pixel-OFL.txt"),
+    ),
+    (
+        "Inter and Noto Sans Symbols (the font smooth of games)",
+        include_str!("../../../../lindworm-player/fonts/Smooth-OFL.txt"),
+    ),
+];
+
 #[derive(Deserialize)]
 struct Metadata {
     packages: Vec<Package>,
@@ -57,14 +69,14 @@ struct Kind {
 /// For an exported game.
 pub fn of_game(project: &Path, target: &str, job: &Job) -> Result<String, String> {
     let metadata = read(project, &["--features", "exported"], target, job)?;
-    Ok(write(&metadata, project, &[]))
+    Ok(write(&metadata, project, &GAME_FONTS))
 }
 
 /// For the editor itself.
 pub fn of_editor(target: &str, job: &Job) -> Result<String, String> {
     let project = engine_root().join("crates/lindworm-editor");
     let metadata = read(&project, &["--locked"], target, job)?;
-    let others = [
+    let own = [
         ("Inter (font)", include_str!("../../../../lindworm-ui/fonts/Inter-OFL.txt")),
         (
             "JetBrains Mono (font)",
@@ -72,7 +84,7 @@ pub fn of_editor(target: &str, job: &Job) -> Result<String, String> {
         ),
         ("Lucide (icons)", include_str!("../../../../lindworm-ui/lucide-LICENSE.txt")),
     ];
-    Ok(write(&metadata, &project, &others))
+    Ok(write(&metadata, &project, &[own.as_slice(), &GAME_FONTS].concat()))
 }
 
 fn read(folder: &Path, options: &[&str], target: &str, job: &Job) -> Result<Metadata, String> {

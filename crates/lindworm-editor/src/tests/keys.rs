@@ -1,6 +1,8 @@
 //! Actions of the player in a real game, whose names and keys change while it runs.
 
-use lindworm_world::{Action as KeyAction, ActionKind, Actions, Binding, Key, PadBits, Ways};
+use lindworm_world::{
+    Action as KeyAction, ActionKind, Actions, Binding, Key, PadBits, Piece, Ways, pieces,
+};
 
 use super::*;
 use crate::runs::Runs;
@@ -46,10 +48,14 @@ fn doing(place: u32) -> PadBits {
 fn shown_text(workspace: &Workspace) -> String {
     let mut scenery = workspace.run.scenery().expect("a run");
     workspace.keys.fill_in(&mut scenery);
-    match &scenery.items[0].look {
-        DrawnLook::Text(text, _) => text.clone(),
-        _ => panic!("it is a text"),
-    }
+    let DrawnLook::Text(words) = &scenery.items[0].look else { panic!("it is a text") };
+    let key = |action| words.keys.iter().find(|key| key.action == action);
+    let shown = pieces(&words.text).into_iter().map(|piece| match piece {
+        Piece::Letters(letters) => letters.to_owned(),
+        Piece::Action(action) => key(action).map_or(action.to_owned(), |key| key.label.clone()),
+        _ => panic!("nothing else is in it"),
+    });
+    shown.collect()
 }
 
 #[test]

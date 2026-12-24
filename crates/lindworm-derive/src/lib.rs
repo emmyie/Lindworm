@@ -50,6 +50,12 @@ pub fn sounds(_: TokenStream) -> TokenStream {
     files::sounds().unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
+/// The same for the TTF and OTF files in the folder `fonts`.
+#[proc_macro]
+pub fn fonts(_: TokenStream) -> TokenStream {
+    files::fonts().unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
 /// All files in the folder `animations` of the package that uses this, with the
 /// names of their pictures, as `&[(&str, &str)]`.
 #[proc_macro]

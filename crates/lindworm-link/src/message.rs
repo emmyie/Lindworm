@@ -380,9 +380,44 @@ pub enum DrawnLook {
     /// The center is where the cells begin, and `half` is half of a tile. The number of
     /// the frame means nothing.
     Tiles(FrameInfo, Vec<TileChunk>),
+    /// `half` is half of how wide a line can be, or 0, and half the height of a capital
+    /// letter.
+    Text(Words),
+}
+
+/// What a text says, and how it looks. See [`lindworm_world::Writing`].
+#[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
+pub struct Words {
+    /// With the marks of [`lindworm_world::pieces`].
+    pub text: String,
+    pub font: String,
     /// The place of the item is at the left end (-1), in the middle (0) or at the right
-    /// end (1) of the text.
-    Text(String, f32),
+    /// end (1) of the text, and at its bottom (-1), in the middle (0) or at its top (1).
+    pub anchor: [f32; 2],
+    pub outline: f32,
+    pub outline_color: [u8; 4],
+    pub shadow: [f32; 2],
+    pub shadow_color: [u8; 4],
+    /// How many letters have appeared. Nothing if all are there.
+    pub shown: Option<u32>,
+    /// The pictures between the letters, in their order.
+    pub pictures: Vec<FrameInfo>,
+    /// The keys for the actions in the text. Only the program that shows the game knows
+    /// them.
+    pub keys: Vec<KeyInfo>,
+    /// The middle of all lines, and half their width and height, once a program that has
+    /// the fonts has measured them.
+    pub area: Option<[[f32; 2]; 2]>,
+}
+
+/// The key that the player presses for an action.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct KeyInfo {
+    pub action: String,
+    /// As in the file with the actions, such as `PadA`.
+    pub name: String,
+    /// The name for people, such as `A`.
+    pub label: String,
 }
 
 /// A square part of a map.
@@ -463,6 +498,7 @@ pub enum FieldKind {
     Text,
     Picture,
     Sound,
+    Font,
     Frames,
     Scene,
     Tiles,

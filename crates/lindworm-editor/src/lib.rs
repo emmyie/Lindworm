@@ -14,6 +14,7 @@ mod code;
 mod command;
 mod filing;
 mod findings;
+mod fonts;
 mod keys;
 mod layout;
 mod lock;

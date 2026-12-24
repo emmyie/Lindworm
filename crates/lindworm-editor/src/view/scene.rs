@@ -14,6 +14,7 @@ use super::{
     HEADER, action_button, drawing, entry_for, focus_on_click, inspector, paint, painting,
 };
 use crate::actions::{self, Action, ActionInfo, part};
+use crate::fonts::new_text;
 use crate::stage::{Bounds, Figure, Sized, decimal, snap, vector};
 use crate::workspace::{Focus, Screen, Tool, Workspace};
 
@@ -583,10 +584,19 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             let corner = [at[0] + offset[0], at[1] + offset[1]];
             // On a turned object, the lines of the grid mean nothing.
             let corner = if start.angle == 0.0 { snapped(workspace, ui, corner) } else { corner };
-            let keeps_ratio = ui.input.shift || workspace.stage.sized(*object) == Sized::Camera;
+            let sized = workspace.stage.sized(*object);
+            let is_text = sized == Sized::Text;
+            let is_one_side = side.contains(&0.0);
+            let keeps_ratio = ui.input.shift && !(is_text && is_one_side)
+                || sized == Sized::Camera
+                || is_text && !is_one_side;
             let bounds = start.drag(*side, corner, keeps_ratio, ui.input.alt);
-            let (stage, figure) = (&workspace.stage, figure.as_ref());
-            ("Resize", stage.resize_to(&workspace.document, *object, bounds, figure))
+            let (stage, document) = (&workspace.stage, &workspace.document);
+            if is_text && is_one_side {
+                ("Change the width of", stage.widen_text(document, *object, bounds))
+            } else {
+                ("Resize", stage.resize_to(document, *object, bounds, figure.as_ref()))
+            }
         }
         Gesture::Turn { object, start, from } => {
             let around = workspace.stage.position(*object);
@@ -644,7 +654,7 @@ fn finish(workspace: &mut Workspace, ui: &mut Ui, gesture: Gesture, at: [f32; 2]
     };
     let tool = std::mem::replace(&mut workspace.tool, Tool::Select);
     let Tool::Form(form) = tool else {
-        let id = workspace.add_object("Text", None, from, vec![part("text", &[])]);
+        let id = workspace.add_object("Text", None, from, vec![new_text()]);
         ui.type_in(inspector::field_id(id, "text", "text"), "Text");
         return;
     };
@@ -735,7 +745,13 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
         let is_corner = side[0] != 0.0 && side[1] != 0.0;
         // Next to small objects there is no room for more than corners.
         let has_room = bounds.half.iter().all(|half| half * zoom > 14.0) && !has_free_size;
-        let has_handle = is_corner || has_room && matches!(sized, Sized::Shape | Sized::Collider);
+        let has_sides = match sized {
+            Sized::Shape | Sized::Collider => has_room,
+            // Its lines can be longer or shorter, and are as high as their letters.
+            Sized::Text => side[0] != 0.0 && bounds.half[0] * zoom > 14.0,
+            _ => false,
+        };
+        let has_handle = is_corner || has_sides;
         if has_handle && !matches!(sized, Sized::Contents | Sized::Tiles) {
             let at = bounds.outer([side[0] * outside[0], side[1] * outside[1]]);
             found.push((Handle::Side(side), at));
@@ -787,7 +803,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
     if workspace.view.grid {
         draw_grid(&mut canvas, view);
     }
-    lindworm_player::paint(&mut canvas, &workspace.stage.scenery, &workspace.pictures.loaded);
+    lindworm_player::paint(&mut canvas, &workspace.stage.scenery, workspace.media());
 
     let stage = &workspace.stage;
     if workspace.view.colliders {

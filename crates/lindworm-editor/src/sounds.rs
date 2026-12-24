@@ -252,7 +252,9 @@ pub mod tests {
         fs::write(path("bell.ogg"), "no music").unwrap();
         bench.workspace.add_files(&[path("bell.wav")]);
         assert!(bench.exists("sounds/bell.wav") && bench.workspace.sounds.exists("bell.wav"));
-        for (name, problem) in [("bell.mp3", "no PNG, WAV or OGG"), ("bell.ogg", "neither a WAV")] {
+        for (name, problem) in
+            [("bell.mp3", "no PNG, WAV, OGG, TTF"), ("bell.ogg", "neither a WAV")]
+        {
             bench.workspace.add_files(&[path(name)]);
             let notice = bench.workspace.notice.as_ref().unwrap();
             assert!(notice.is_error && notice.text.contains(problem), "{}", notice.text);

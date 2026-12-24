@@ -1012,6 +1012,7 @@ dependencies = [
  "lindworm-run",
  "lindworm-world",
  "png",
+ "swash",
  "web-time",
 ]
 

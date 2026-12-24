@@ -1,8 +1,6 @@
-use alloc::string::String;
-
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::{Choice, Color, Component, Form, Points};
+use crate::{Color, Component, Form, Points};
 
 /// Where the object is. If the object is inside another one, this is relative
 /// to that one.
@@ -148,32 +146,6 @@ pub struct Shape {
     pub border_color: Color,
     /// Whatever has a higher number is drawn on top.
     pub order: i32,
-}
-
-/// Writes text.
-#[derive(Component, Debug)]
-pub struct Text {
-    #[default("Text")]
-    pub text: String,
-    /// The height of a line.
-    #[default(1)]
-    #[range(0..=4)]
-    pub size: Fx,
-    pub color: Color,
-    /// Which part of the text is at the place of the object.
-    pub align: Align,
-    /// Whatever has a higher number is drawn on top.
-    #[default(10)]
-    pub order: i32,
-}
-
-/// Which part of a text stays where it is when the text gets longer.
-#[derive(Choice, Default, Debug)]
-pub enum Align {
-    Left,
-    #[default]
-    Center,
-    Right,
 }
 
 /// Lets the object move by itself. Together with a collider, solid things stop

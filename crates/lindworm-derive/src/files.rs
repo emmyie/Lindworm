@@ -16,6 +16,13 @@ pub fn sounds() -> Result<TokenStream> {
     })
 }
 
+pub fn fonts() -> Result<TokenStream> {
+    contents("fonts", |name| {
+        let name = name.to_lowercase();
+        name.ends_with(".ttf") || name.ends_with(".otf")
+    })
+}
+
 /// The names of files, and what is in them.
 fn contents(folder: &str, is_wanted: fn(&str) -> bool) -> Result<TokenStream> {
     let files = files(folder, is_wanted)?.into_iter();

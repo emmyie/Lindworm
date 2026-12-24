@@ -251,11 +251,27 @@ impl Ui {
     /// Text that can be clicked and changed. Returns the new text after Enter or
     /// a click elsewhere.
     pub fn text_field(&mut self, id: Id, rect: Rect, text: &str, hint: &str) -> Option<String> {
+        let ends = self.input.key(Key::Enter);
+        let typed = self.typed_text(id, rect, text, ends);
+        match &typed {
+            Some(typed) => self.draw_field(rect, typed, hint),
+            None => self.draw_field_or_typing(id, rect, text, hint),
+        }
+        typed.filter(|new| new != text)
+    }
+
+    /// Starts typing in a field after a click, and returns what was typed once that is
+    /// over.
+    pub(crate) fn typed_text(
+        &mut self,
+        id: Id,
+        rect: Rect,
+        text: &str,
+        ends: bool,
+    ) -> Option<String> {
         let before = self.next_field(id, text);
         if self.finished.as_ref().is_some_and(|typing| typing.id == id) {
-            let new = self.finished.take().map(|typing| typing.edit.text().to_owned());
-            self.draw_field(rect, text, hint);
-            return new.filter(|new| new != text);
+            return self.finished.take().map(|typing| typing.edit.text().to_owned());
         }
         if self.clicks(rect) && !self.is_typing_in(id) {
             self.type_in(id, text);
@@ -264,16 +280,14 @@ impl Ui {
             let tab = self.take_tab();
             if self.input.escape {
                 self.typing = None;
-            } else if left || tab || self.input.key(Key::Enter) {
+            } else if left || tab || ends {
                 let typing = self.typing.take()?;
                 if tab {
                     self.type_in_neighbor(before);
                 }
-                self.draw_field(rect, typing.edit.text(), hint);
-                return Some(typing.edit.text().to_owned()).filter(|new| new != text);
+                return Some(typing.edit.text().to_owned());
             }
         }
-        self.draw_field_or_typing(id, rect, text, hint);
         None
     }
 
@@ -336,7 +350,7 @@ impl Ui {
         self.typing.as_ref().is_some_and(|typing| typing.id == id)
     }
 
-    fn draw_field(&mut self, rect: Rect, text: &str, hint: &str) {
+    pub(crate) fn draw_field(&mut self, rect: Rect, text: &str, hint: &str) {
         self.round(rect, self.theme.field);
         let (text, color) =
             if text.is_empty() { (hint, self.theme.faint) } else { (text, self.theme.text) };

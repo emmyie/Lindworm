@@ -515,7 +515,7 @@ fn draw_the_first_game(bench: &mut Bench) {
 /// The points that the score of the first game shows.
 fn points(moment: &Moment) -> i32 {
     let text = |look: &DrawnLook| match look {
-        DrawnLook::Text(text, _) => text.parse().ok(),
+        DrawnLook::Text(words) => words.text.parse().ok(),
         _ => None,
     };
     moment.scenery.items.iter().find_map(|item| text(&item.look)).expect("the score")
@@ -564,9 +564,10 @@ fn the_first_game_of_the_manual_works() {
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
     fs::write(recipes, examples_in(&format!("{CODE}\n{INPUT}\n{SOUND}"))).unwrap();
-    // Two of the examples have a component of their own.
+    // Three of the examples have a component of their own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
-    let own = "components {\n        portal: recipes::Portal,\n        wand: recipes::Wand,";
+    let own = "components {\n        portal: recipes::Portal,\n        talk: recipes::Talk,\n        \
+               wand: recipes::Wand,";
     let main = main.replacen("components {", own, 1);
     bench.workspace.folder.write(MAIN_FILE, &main).unwrap();
     bench.wait_for("the rules of the manual", |workspace| {

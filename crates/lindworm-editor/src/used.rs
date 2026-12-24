@@ -74,6 +74,7 @@ fn is_named(used: Used, mention: &Mention) -> bool {
     match (used, mention.what) {
         (Used::Asset(Asset::Picture, name), Named::Picture)
         | (Used::Asset(Asset::Sound, name), Named::Sound)
+        | (Used::Asset(Asset::Font, name), Named::Font)
         | (Used::Scene(name), Named::Scene) => mention.name == name,
         _ => false,
     }

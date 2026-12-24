@@ -9,8 +9,8 @@ use lindworm_world::{Actions, Chosen, Pad, Project, Scene, Sim, TICKS_PER_SECOND
 use web_time::SystemTime;
 
 use crate::{
-    Fit, KeyReader, NORMAL_RATIO, Pictures, SoundPlayer, TOO_MANY, between, hold_mouse,
-    paint_crosshair,
+    Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, TOO_MANY, between,
+    hold_mouse, paint_crosshair,
 };
 
 /// After a pause longer than this, the game slows down instead of racing to
@@ -22,8 +22,8 @@ const CHOSEN_KEYS: &str = "keys";
 const CHOSEN: &str = "settings";
 
 /// Plays a game in a window of its own, or in the whole page of a browser.
-/// `name` is the name of its package. The pictures and sounds are files with their
-/// names.
+/// `name` is the name of its package. The pictures, sounds and fonts are files with
+/// their names.
 ///
 /// # Errors
 ///
@@ -35,6 +35,7 @@ pub fn play<W: Project>(
     scene: Result<Scene, String>,
     pictures: &[(&str, &[u8])],
     sounds: &[(&str, &[u8])],
+    fonts: &[(&str, &[u8])],
 ) -> io::Result<()> {
     #[cfg(target_family = "wasm")]
     lindworm_app::show_panics();
@@ -44,6 +45,7 @@ pub fn play<W: Project>(
     let start = Sim::<W>::new(new_seed(), &scene);
     let pictures = read_pictures(pictures);
     let sounds = read_sounds(sounds);
+    let fonts = read_fonts(fonts);
     let mut keys = KeyReader::new(&scene.actions);
     let chosen = storage::load(name, CHOSEN_KEYS).map(|text| Actions::parse(&text));
     match chosen {
@@ -65,6 +67,7 @@ pub fn play<W: Project>(
         crash: None,
         pictures,
         sounds,
+        fonts,
     };
     open_window(player).map_err(io::Error::other)
 }
@@ -102,6 +105,16 @@ fn read_sounds(files: &[(&str, &[u8])]) -> SoundPlayer {
     sounds
 }
 
+fn read_fonts(files: &[(&str, &[u8])]) -> Fonts {
+    let mut fonts = Fonts::default();
+    for (name, file) in files {
+        if let Err(problem) = fonts.add(name, file) {
+            eprintln!("{name}: {problem}");
+        }
+    }
+    fonts
+}
+
 /// A seed that differs every time.
 pub fn new_seed() -> u64 {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
@@ -131,6 +144,7 @@ struct Player<W: Project> {
     crash: Option<Crash>,
     pictures: Pictures,
     sounds: SoundPlayer,
+    fonts: Fonts,
 }
 
 impl<W: Project> Program for Player<W> {
@@ -195,7 +209,8 @@ impl<W: Project> Program for Player<W> {
         let [x, y] = controls.mouse_pixels;
         let from_middle = [x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y];
         self.mouse = fit.mouse(from_middle);
-        let mut canvas = fit.canvas(&scenery, &self.pictures);
+        let media = Media { pictures: &self.pictures, fonts: &self.fonts };
+        let mut canvas = fit.canvas(&scenery, media);
         if self.settings.pointer == PointerInfo::Crosshair && self.crash.is_none() {
             paint_crosshair(&mut canvas, fit.world(from_middle));
         }
@@ -207,6 +222,10 @@ impl<W: Project> Program for Player<W> {
 
     fn pictures(&mut self) -> Option<&mut Atlas> {
         Some(self.pictures.atlas())
+    }
+
+    fn signs(&mut self) -> Option<&mut Atlas> {
+        Some(self.fonts.atlas())
     }
 }
 

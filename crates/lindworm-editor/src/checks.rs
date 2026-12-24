@@ -1,15 +1,16 @@
-//! Finds pictures, sounds, animations, scenes and actions that a scene or the code names, but that do
-//! not exist, and the other way round.
+//! Finds pictures, sounds, fonts, animations, scenes and actions that a scene or the code
+//! names, but that do not exist, and the other way round.
 
 use std::collections::BTreeMap;
 
-use lindworm_document::Damaged;
+use lindworm_document::{Change, Damaged};
 use lindworm_link::{ComponentInfo, FieldKind};
-use lindworm_world::{Frames, MAIN, Scene, SceneObject, Sheet};
+use lindworm_world::{FontFile, Frames, MAIN, Piece, Scene, SceneObject, Sheet, pieces};
 
 use crate::assets::Asset;
 use crate::code::mentions::{CodeMentions, Named};
 use crate::findings::{Finding, Goal, Repair, in_scene, names_of, warning};
+use crate::fonts::FontFiles;
 use crate::names::title;
 use crate::pictures::PictureFiles;
 use crate::project::{ACTIONS, ANIMATIONS, SCENES};
@@ -19,6 +20,7 @@ use crate::sounds::SoundFiles;
 pub struct Checked<'a> {
     pub pictures: &'a PictureFiles,
     pub sounds: &'a SoundFiles,
+    pub fonts: &'a FontFiles,
     /// The main scene, with the others in it.
     pub scene: &'a Scene,
     pub sheets: &'a [Sheet],
@@ -28,12 +30,39 @@ pub struct Checked<'a> {
     pub damaged: &'a Damaged,
 }
 
-/// A field that names a picture or a sound.
+/// A field that names a picture, a sound or a font.
 pub struct AssetUse<'a> {
     pub object: &'a SceneObject,
     pub component: &'a str,
     pub field: &'a str,
     pub name: &'a str,
+    /// The field is a text that has the name in a mark, such as `{coin.png}`.
+    pub is_mark: bool,
+}
+
+/// A field with a text that has marks for pictures.
+pub struct TextUse<'a> {
+    pub object: &'a SceneObject,
+    pub component: &'a str,
+    pub field: &'a str,
+    pub text: &'a str,
+    pub pictures: Vec<&'a str>,
+}
+
+impl TextUse<'_> {
+    pub fn shows(&self, picture: &str) -> bool {
+        self.pictures.contains(&picture)
+    }
+
+    /// The same text with other names for its pictures.
+    pub fn renamed(&self, renamed: &[(String, String)]) -> Change {
+        let text = renamed.iter().fold(self.text.to_owned(), |text, (old, new)| {
+            // Behind the name can be the number of a frame.
+            text.replace(&format!("{{{old}}}"), &format!("{{{new}}}"))
+                .replace(&format!("{{{old} "), &format!("{{{new} "))
+        });
+        crate::stage::set(self.object.id, self.component, self.field, text)
+    }
 }
 
 /// A field that says which frames of a picture are shown.
@@ -71,16 +100,44 @@ pub fn uses_of_assets<'a>(
         kind_of(components, component, field).is_some_and(|kind| *kind == asset.field())
     };
     let is_unknown = |component: &str| components.iter().all(|info| info.name != component);
-    let fields = fields(scene).map(|(object, component, field, name)| AssetUse {
+    let named = fields(scene).map(|(object, component, field, name)| AssetUse {
         object,
         component,
         field,
         name,
+        is_mark: false,
     });
-    fields.filter(move |found| {
+    let is_built_in = move |name: &str| asset == Asset::Font && FontFile::BUILT_IN.contains(&name);
+    let named = named.filter(move |found| {
         !found.name.is_empty()
+            && !is_built_in(found.name)
             && (is_meant(found.component, found.field)
                 || asset.is(found.name) && is_unknown(found.component))
+    });
+    let texts = texts_with_pictures(scene, components).filter(move |_| asset == Asset::Picture);
+    let marks = texts.flat_map(|TextUse { object, component, field, pictures, .. }| {
+        let pictures = pictures.into_iter();
+        pictures.map(move |name| AssetUse { object, component, field, name, is_mark: true })
+    });
+    named.chain(marks)
+}
+
+/// Every text of the scene that shows pictures between its letters.
+pub fn texts_with_pictures<'a>(
+    scene: &'a Scene,
+    components: &'a [ComponentInfo],
+) -> impl Iterator<Item = TextUse<'a>> {
+    let texts = fields(scene).filter(|(_, component, field, value)| {
+        value.contains('{') && kind_of(components, component, field) == Some(&FieldKind::Text)
+    });
+    texts.filter_map(|(object, component, field, text)| {
+        let picture = |piece| match piece {
+            Piece::Picture(name, _) => Some(name),
+            _ => None,
+        };
+        let pictures: Vec<&str> = pieces(text).into_iter().filter_map(picture).collect();
+        let found = TextUse { object, component, field, text, pictures };
+        (!found.pictures.is_empty()).then_some(found)
     })
 }
 
@@ -183,6 +240,7 @@ impl Checked<'_> {
         findings.extend(self.missing_scenes());
         findings.extend(self.missing_files(Asset::Picture));
         findings.extend(self.missing_files(Asset::Sound));
+        findings.extend(self.missing_files(Asset::Font));
         findings.extend(self.unknown_animations());
         findings.extend(self.wrong_names_in_code());
         findings.extend(self.sheets_that_do_not_fit());
@@ -337,7 +395,11 @@ impl Checked<'_> {
         let sounds = self.sounds.names().filter_map(|name| {
             Some(broken(name, self.sounds.problem(name)?, Asset::Sound, "played"))
         });
-        pictures.chain(sounds).collect()
+        let fonts = self
+            .fonts
+            .names()
+            .filter_map(|name| Some(broken(name, self.fonts.problem(name)?, Asset::Font, "used")));
+        pictures.chain(sounds).chain(fonts).collect()
     }
 
     fn damaged_sheets(&self) -> Vec<Finding> {
@@ -364,6 +426,7 @@ impl Checked<'_> {
         match asset {
             Asset::Picture => self.pictures.exists(name),
             Asset::Sound => self.sounds.exists(name),
+            Asset::Font => self.fonts.exists(name),
         }
     }
 
@@ -437,9 +500,9 @@ impl Checked<'_> {
         for (file, mention) in self.code.iter() {
             let name = mention.name.as_str();
             let (text, details) = match mention.what {
-                Named::Picture | Named::Sound => {
-                    let is_picture = mention.what == Named::Picture;
-                    let asset = if is_picture { Asset::Picture } else { Asset::Sound };
+                Named::Picture | Named::Sound | Named::Font => {
+                    let asset = Asset::ALL.into_iter().find(|asset| asset.named() == mention.what);
+                    let Some(asset) = asset else { continue };
                     // Without a name, there is nothing to hear.
                     if name.is_empty() || self.has(asset, name) {
                         continue;
@@ -524,6 +587,7 @@ impl Checked<'_> {
         let names: Vec<&str> = match asset {
             Asset::Picture => self.pictures.names().map(String::as_str).collect(),
             Asset::Sound => self.sounds.names().map(String::as_str).collect(),
+            Asset::Font => self.fonts.names().map(String::as_str).collect(),
         };
         similar(name, &names)
             .map_or(String::new(), |other| format!(" There is one called {other}."))
@@ -615,6 +679,29 @@ mod tests {
     }
 
     #[test]
+    fn a_text_can_name_pictures_and_a_font() {
+        let scene = Scene::parse(
+            "lindworm-scene 1\n\nobject 1 Price\n  text\n    font title.ttf\n    \
+             text {#ff0000}5{#} {coin.png} {coin.png 3} {jump} coin.png\n\n\
+             object 2 Name\n  text\n    font pixel\n    text old.png\n",
+        );
+        let scene = scene.unwrap();
+        let known = lindworm_link::describe::<crate::stage::World>();
+        let uses = |asset| -> Vec<(u32, &str, bool)> {
+            let uses = uses_of_assets(asset, &scene, &known);
+            uses.map(|found| (found.object.id, found.name, found.is_mark)).collect()
+        };
+        assert_eq!(uses(Asset::Font), [(1, "title.ttf", false)]);
+        assert_eq!(uses(Asset::Picture), [(1, "coin.png", true); 2]);
+
+        let renamed = [("coin.png".to_owned(), "money/coin.png".to_owned())];
+        let text = texts_with_pictures(&scene, &known).next().unwrap();
+        let Change::SetField { value: Some(new), .. } = text.renamed(&renamed) else { panic!() };
+        let expected = "{#ff0000}5{#} {money/coin.png} {money/coin.png 3} {jump} coin.png";
+        assert_eq!(new, expected);
+    }
+
+    #[test]
     fn code_that_asks_for_an_unknown_action_is_found() {
         let text = "lindworm-actions 1\nbutton jump\n  Space\n";
         let actions = lindworm_world::Actions::parse(text).unwrap();
@@ -626,8 +713,9 @@ mod tests {
         let find = |damaged: &Damaged| {
             let (sheets, components) = (&scene.sheets, &[][..]);
             let (pictures, scene, code) = (&pictures, &scene, &code);
-            let sounds = &SoundFiles::default();
-            let checked = Checked { pictures, sounds, scene, sheets, components, code, damaged };
+            let (sounds, fonts) = (&SoundFiles::default(), &FontFiles::default());
+            let checked =
+                Checked { pictures, sounds, fonts, scene, sheets, components, code, damaged };
             let found = checked.findings().into_iter();
             found.map(|found| (found.text, found.details.join(" "))).collect::<Vec<_>>()
         };
@@ -648,6 +736,7 @@ mod tests {
         let checked = Checked {
             pictures: &PictureFiles::default(),
             sounds: &SoundFiles::default(),
+            fonts: &FontFiles::default(),
             scene: &scene.unwrap(),
             sheets: &[],
             components: &[],

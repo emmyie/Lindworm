@@ -15,6 +15,7 @@ use super::tools::{count, read};
 use crate::checks::Checked;
 use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
+use crate::fonts::FontFiles;
 use crate::names::time_since;
 use crate::pictures::PictureFiles;
 use crate::project::{ACTIONS, Folder};
@@ -201,9 +202,13 @@ fn overview(
     let mut sounds = SoundFiles::default();
     pictures.refresh(folder, &folder.files());
     sounds.refresh(folder, &folder.files());
+    let mut fonts = FontFiles::default();
+    fonts.refresh(folder, &folder.files());
     list_pictures(&mut text, &pictures, scene);
     list_sounds(&mut text, &sounds);
-    list_problems(&mut text, folder, (&pictures, &sounds), scene, damaged, &components, issues);
+    list_fonts(&mut text, &fonts);
+    let files = (&pictures, &sounds, &fonts);
+    list_problems(&mut text, folder, files, scene, damaged, &components, issues);
     list_runs(&mut text, &Runs::of(folder));
     text.trim_end().to_owned()
 }
@@ -285,11 +290,27 @@ fn list_sounds(text: &mut String, sounds: &SoundFiles) {
     }
 }
 
+fn list_fonts(text: &mut String, fonts: &FontFiles) {
+    if fonts.names().next().is_some() {
+        text.push_str("Fonts in the folder fonts:\n");
+    }
+    for name in fonts.names() {
+        let about = match (fonts.problem(name), fonts.loaded.squares(name)) {
+            (Some(problem), _) => format!("cannot be used, because {problem}"),
+            (None, Some(squares)) => {
+                format!("made of squares, a capital letter is {squares} of them high")
+            }
+            (None, None) => "smooth".to_owned(),
+        };
+        line(text, 1, &format!("{name}: {about}"));
+    }
+}
+
 /// What is wrong in any scene, and with the names in the code.
 fn list_problems(
     text: &mut String,
     folder: &Folder,
-    (pictures, sounds): (&PictureFiles, &SoundFiles),
+    (pictures, sounds, fonts): (&PictureFiles, &SoundFiles, &FontFiles),
     all: &Scene,
     damaged: &Damaged,
     known: &[ComponentInfo],
@@ -301,6 +322,7 @@ fn list_problems(
     let checked = Checked {
         pictures,
         sounds,
+        fonts,
         scene: all,
         sheets: &all.sheets,
         components: known,
@@ -460,6 +482,9 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Text => "text".to_owned(),
             FieldKind::Picture => "PNG file in the folder pictures, such as player.png".to_owned(),
             FieldKind::Sound => "WAV or OGG file in the folder sounds, such as jump.wav".to_owned(),
+            FieldKind::Font => "pixel, smooth, or a TTF or OTF file in the folder fonts, such as \
+                                title.ttf. Without a name, small capitals"
+                .to_owned(),
             FieldKind::Frames => "an animation of the picture, such as walk".to_owned(),
             FieldKind::Scene => "the name of a scene, such as cave".to_owned(),
             FieldKind::Tiles => "a map. Change it with `paint` of `edit_scene`".to_owned(),

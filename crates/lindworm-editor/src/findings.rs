@@ -149,11 +149,11 @@ impl Workspace {
         findings.extend(self.values_without_a_field());
         findings.extend(self.values_that_do_not_fit());
         findings.extend(self.loose_hinges());
-        let (pictures, sounds) = (&self.pictures, &self.sounds);
+        let (pictures, sounds, fonts) = (&self.pictures, &self.sounds, &self.fonts);
         let scene = self.document.all();
         let (components, damaged) = (self.components(), self.damaged_files());
         let (sheets, code) = (&scene.sheets, &self.code_mentions);
-        let checked = Checked { pictures, sounds, scene, sheets, components, code, damaged };
+        let checked = Checked { pictures, sounds, fonts, scene, sheets, components, code, damaged };
         findings.extend(checked.findings());
         findings.extend(self.sounds_not_there(&findings));
         let does_not_repeat =

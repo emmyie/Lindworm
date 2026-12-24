@@ -31,7 +31,7 @@ The highlights show what you are looking at. They have the color of your theme w
 
 **Cameras.** Click a camera at the line of its frame or at its name. Once it is selected, you can also drag it from inside the frame. The game looks through the first camera of the main scene, or through the first of the level if the main scene has none. The others are fainter and say **not used**.
 
-**Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it. **Esc** while you drag puts everything back.
+**Change it with the mouse.** Drag the object to move it, a corner to change its size, and the circle above it to turn it. Pull a [text](#fonts) at its left or right side to make its lines shorter or longer. **Esc** while you drag puts everything back.
 
 | Held key | While you drag |
 |---|---|
@@ -95,9 +95,9 @@ A scene is a file with objects, and every scene can have copies of others in it:
 
 ## Files
 
-The folders of animations, pictures and sounds start closed, so that the scenes stay in sight. Click a folder to open or close it.
+The folders of animations, pictures, sounds and fonts start closed, so that the scenes stay in sight. Click a folder to open or close it.
 
-**Where is it used**, in the menu of a right click, lists the objects of all scenes that use a picture, a sound, a scene or the components of a code file, and the places in your code that name it. Look there before you delete something.
+**Where is it used**, in the menu of a right click, lists the objects of all scenes that use a picture, a sound, a font, a scene or the components of a code file, and the places in your code that name it. Look there before you delete something.
 
 **+** above the list makes a scene, a component, a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
 
@@ -112,7 +112,7 @@ Scenes are renamed, copied, moved and deleted in the same way, also a whole fold
 
 ## Pictures
 
-**Add pictures or sounds** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
+**Add pictures, sounds or fonts** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
 
 Drag a picture from the list into the scene to make an object with a [sprite](objects.md#sprite). A double click opens it in your drawing program. When you save it there, the scene and the running game show it at once.
 
@@ -183,9 +183,20 @@ If no tile fits exactly, the closest one is used, so a few are enough to begin w
 
 ## Sounds
 
-**Add pictures or sounds** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
+**Add pictures, sounds or fonts** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
 
 You can rename sounds at any time too. [Sound and music](sound.md) has the rest.
+
+## Fonts
+
+A [text](objects.md#text) can use one of the fonts that every game has, or your own. **Add pictures, sounds or fonts** also copies TTF and OTF files, into the folder `fonts`. Click one in the list to see how it looks. Drag it into the scene to make a text with it, or choose it as the **Font** of any text.
+
+![A text with a font, colors, a picture and an outline](../images/text.png)
+
+- The editor sees by itself whether a font is made of squares, as fonts for pixel art are. Its letters then stay sharp, and its page tells how many squares high a capital letter is. Such a font looks best if each square is as large as a pixel of your pictures.
+- All other fonts are smooth in every size.
+- Pull a text at its left or right side to choose how long its lines are. A corner makes the letters larger, and the lines stay the same.
+- You can rename fonts at any time. All scenes and your code follow.
 
 ## Code
 
@@ -197,7 +208,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 
@@ -228,7 +239,7 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 | **Save** | Ctrl S | Saves the scene and all code, and builds the game |
 | **Export** | Ctrl E | Makes a game that runs without the editor |
 | **New scene** | | Makes a [scene](objects.md#scenes), and opens it in a tab |
-| **Add pictures or sounds** | | Copies [PNG](#pictures), [WAV and OGG files](#sounds) into the project |
+| **Add pictures, sounds or fonts** | | Copies [PNG](#pictures), [WAV and OGG](#sounds), [TTF and OTF files](#fonts) into the project |
 | **Show folder** | | Opens the project in your file manager |
 | **Undo upgrade** | | Brings back the files as they were before the last [upgrade](#projects-of-other-versions) |
 | **Close project** | | |

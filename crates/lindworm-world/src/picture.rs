@@ -6,7 +6,10 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 use crate::blocks::moved;
 use crate::camera::{shaken, view};
 use crate::sprite::sheet_of;
-use crate::{Align, Blocks, Cells, Color, Form, Mark, Outline, Place, Sheet, Sprite, Tiles};
+use crate::{
+    Align, Blocks, Cells, Color, Form, Mark, Outline, Piece, Place, Sheet, Sprite, Text, Tiles,
+    Vertical, pieces,
+};
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
 /// than the world does, so any program can draw it.
@@ -28,8 +31,9 @@ pub struct Item {
     pub object: EntityId,
     pub center: Vec2,
     pub angle: Angle,
-    /// Half the width and height. For a text, `y` is half the height of a line. For a
-    /// map, it is half of a tile, and the center is the corner where its cells begin.
+    /// Half the width and height. For a text, `y` is half the height of a capital letter,
+    /// and `x` is half of how wide a line can be, or 0. For a map, it is half of a tile,
+    /// and the center is the corner where its cells begin.
     pub half: Vec2,
     pub color: Color,
     pub look: Look,
@@ -49,8 +53,27 @@ pub enum Look {
     Sprite(Frame),
     /// Every tile is a frame of the picture. The number of the frame means nothing.
     Tiles(Frame, Cells),
+    Text(Writing),
+}
+
+/// What a text says, and how it looks.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Writing {
+    /// With the marks that [`pieces`] finds.
+    pub text: String,
+    /// A file in the folder `fonts`, or as in [`FontFile`](crate::FontFile).
+    pub font: String,
     /// The place of the item is at this part of the text.
-    Text(String, Align),
+    pub align: Align,
+    pub vertical: Vertical,
+    pub outline: Fx,
+    pub outline_color: Color,
+    pub shadow: Vec2,
+    pub shadow_color: Color,
+    /// How many letters have appeared. Nothing if all are there.
+    pub shown: Option<u32>,
+    /// The pictures between the letters, in their order.
+    pub pictures: Vec<Frame>,
 }
 
 /// One frame of a picture.
@@ -79,10 +102,46 @@ impl Frame {
         }
     }
 
+    fn of_mark(picture: &str, number: i32, sheets: &[Sheet]) -> Frame {
+        let sprite = Sprite { picture: picture.into(), frame: number, ..Sprite::default() };
+        Frame::new(&sprite, sheet_of(sheets, &sprite.picture), false)
+    }
+
     fn of_tiles(tiles: &Tiles, sheet: Option<&Sheet>) -> Frame {
         let sprite = Sprite { picture: tiles.picture.clone(), ..Sprite::default() };
         Frame::new(&sprite, sheet, false)
     }
+}
+
+impl Writing {
+    fn new(text: &Text, place: &Place, sheets: &[Sheet]) -> Writing {
+        let picture = |piece: &Piece| match piece {
+            Piece::Picture(name, number) => Some(Frame::of_mark(name, *number, sheets)),
+            _ => None,
+        };
+        let scale = line_scale(place);
+        Writing {
+            text: text.text.clone(),
+            font: text.font.0.clone(),
+            align: text.align,
+            vertical: text.vertical,
+            outline: text.outline.saturating_mul(scale),
+            outline_color: text.outline_color,
+            shadow: Vec2::new(
+                text.shadow.x.saturating_mul(scale),
+                text.shadow.y.saturating_mul(scale),
+            ),
+            shadow_color: text.shadow_color,
+            shown: (!text.is_over()).then(|| text.letters_shown()),
+            pictures: pieces(&text.text).iter().filter_map(picture).collect(),
+        }
+    }
+}
+
+/// How much wider lines get. They follow the smaller side, so that they have the same
+/// width everywhere.
+fn line_scale(place: &Place) -> Fx {
+    length(place.scale.x).min(length(place.scale.y))
 }
 
 impl Picture {
@@ -92,8 +151,7 @@ impl Picture {
         let mut items: Vec<(i32, Item)> = Vec::new();
         for (id, shape) in blocks.shape.iter() {
             let place = place_of(id);
-            // Lines follow the smaller side, so that they keep the same width.
-            let scale = length(place.scale.x).min(length(place.scale.y));
+            let scale = line_scale(&place);
             let Outline { middle, size, corners } =
                 shape.form.outline(shape.size, &shape.points, place.scale);
             let look = Look::Shape {
@@ -119,9 +177,10 @@ impl Picture {
             items.push((tiles.order, item(id, &place_of(id), tiles.size, tiles.color, look)));
         }
         for (id, text) in blocks.text.iter() {
-            let size = Vec2::new(Fx::ZERO, text.size);
-            let look = Look::Text(text.text.clone(), text.align);
-            items.push((text.order, item(id, &place_of(id), size, text.color, look)));
+            let place = place_of(id);
+            let size = Vec2::new(text.width, text.size);
+            let look = Look::Text(Writing::new(text, &place, blocks.sheets));
+            items.push((text.order, item(id, &place, size, text.color, look)));
         }
         // Objects with the same order keep the order of their ids.
         items.sort_by_key(|(order, item)| (*order, item.object));

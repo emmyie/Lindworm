@@ -14,4 +14,5 @@ lindworm-link.workspace = true
 lindworm-run.workspace = true
 lindworm-world.workspace = true
 png = "0.18.1"
+swash = "0.2.11"
 web-time = "1.1"

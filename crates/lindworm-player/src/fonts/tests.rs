@@ -1,0 +1,165 @@
+use lindworm_link::{FrameInfo, KeyInfo, Words};
+
+use super::layout::{Layout, Sign, Sources};
+use super::*;
+
+fn words(font: &str, text: &str) -> Words {
+    Words { text: text.to_owned(), font: font.to_owned(), ..Words::default() }
+}
+
+fn layout(fonts: &Fonts, words: &Words, width: Option<f32>) -> Layout {
+    let pictures = Pictures::default();
+    let sources = Sources { faces: fonts.faces(&words.font), pictures: &pictures };
+    Layout::new(words, width, &sources, &mut fonts.letters.borrow_mut().shaping)
+}
+
+/// The numbers of the letters on every line, and where these lines start.
+fn lines(layout: &Layout) -> Vec<(f32, Vec<u32>)> {
+    let mut lines: Vec<(f32, f32, Vec<u32>)> = Vec::new();
+    for sign in &layout.signs {
+        match lines.last_mut() {
+            Some((y, _, numbers)) if *y == sign.at[1] => numbers.push(sign.number),
+            _ => lines.push((sign.at[1], sign.at[0], vec![sign.number])),
+        }
+    }
+    lines.into_iter().map(|(_, x, numbers)| (x, numbers)).collect()
+}
+
+#[test]
+fn the_font_without_a_name_is_as_wide_as_ever() {
+    let fonts = Fonts::default();
+    let text = "Score: 12!";
+    let [left, bottom, right, top] = layout(&fonts, &words("", text), None).bounds;
+    let width = Canvas::text_width(1.0, text);
+    assert!((right - left - width).abs() < 0.001);
+    assert_eq!((left + right, bottom, top), (0.0, -0.5, 0.5));
+}
+
+#[test]
+fn long_lines_go_on_in_the_next_one() {
+    let fonts = Fonts::default();
+    // Letters are 0.8 wide in this font, and spaces as well.
+    let words = Words { anchor: [-1.0, 1.0], ..words("", "to be or notabene\nyes") };
+    let layout = layout(&fonts, &words, Some(4.0));
+    let lines = lines(&layout);
+    assert!(lines.iter().all(|(start, _)| *start == 0.0));
+    let numbers: Vec<Vec<u32>> = lines.into_iter().map(|(_, numbers)| numbers).collect();
+    let expected: [Vec<u32>; 5] = [
+        (0..6).collect(),
+        (6..9).collect(),
+        (9..14).collect(),
+        (14..17).collect(),
+        (18..21).collect(),
+    ];
+    assert_eq!(numbers, expected, "a word is only cut if it does not fit on a line");
+    assert_eq!(layout.bounds[0], 0.0);
+    assert_eq!(layout.bounds[2..], [4.0, 0.0]);
+    assert!((layout.bounds[1] - (-1.0 - 4.0 * 1.6)).abs() < 0.001);
+}
+
+#[test]
+fn a_text_fits_into_its_own_width() {
+    let fonts = Fonts::default();
+    for font in ["", "pixel", "smooth"] {
+        let words = words(font, "Not too long, and not too short");
+        let [left, _, right, _] = layout(&fonts, &words, None).bounds;
+        let layout = layout(&fonts, &words, Some(right - left));
+        assert_eq!(lines(&layout).len(), 1, "{font}");
+    }
+}
+
+#[test]
+fn missing_letters_come_from_another_font() {
+    let fonts = Fonts::default();
+    let faces = |font, text| -> Vec<Option<u32>> {
+        let layout = layout(&fonts, &words(font, text), None);
+        let face = |sign: &Placed| match &sign.sign {
+            Sign::Letter(face, _) => Some(face.id),
+            _ => None,
+        };
+        layout.signs.iter().map(face).collect()
+    };
+    assert_eq!(faces("", "Aé€漢"), [Some(0), Some(0), Some(1), None]);
+    assert_eq!(faces("smooth", "a€☢"), [Some(2); 3]);
+    assert_eq!(faces("pixel", "a€☢"), [Some(1), Some(1), Some(2)]);
+    assert_eq!(faces("gone.ttf", "a"), [Some(1)]);
+}
+
+#[test]
+fn a_font_made_of_squares_is_noticed() {
+    let fonts = Fonts::default();
+    assert!(!fonts.pixel.is_smooth());
+    assert_eq!((fonts.pixel.capital, fonts.pixel.line), (9.0, 16.0));
+    assert!(fonts.smooth.is_smooth());
+}
+
+fn key(action: &str, label: &str) -> KeyInfo {
+    KeyInfo { action: action.to_owned(), name: "PadA".to_owned(), label: label.to_owned() }
+}
+
+#[test]
+fn the_name_of_a_key_stays_together() {
+    let fonts = Fonts::default();
+    let keys = vec![key("jump", "Left click")];
+    let layout =
+        |text, width| layout(&fonts, &Words { keys: keys.clone(), ..words("pixel", text) }, width);
+    let [left, _, right, _] = layout("{jump}", None).bounds;
+    let numbers: Vec<Vec<u32>> = lines(&layout("go {jump}!", Some(right - left)))
+        .into_iter()
+        .map(|(_, numbers)| numbers)
+        .collect();
+    // The space before it is at the end of the first line.
+    assert_eq!(numbers, [vec![0, 1, 2], vec![3; 10], vec![4]]);
+}
+
+#[test]
+fn letters_and_pictures_appear_one_after_the_other() {
+    let mut fonts = Fonts::default();
+    let frame = FrameInfo {
+        picture: "coin.png".to_owned(),
+        columns: 1,
+        rows: 1,
+        number: 0,
+        flip: false,
+        smooth: false,
+    };
+    let text = "{jump}{#ff0000}a{coin.png}{#}b{other}";
+    let words = Words {
+        keys: vec![key("jump", "Left click")],
+        pictures: vec![frame],
+        ..words("pixel", text)
+    };
+    let red = layout(&fonts, &words, None).signs;
+    let red: Vec<u32> =
+        red.iter().filter(|sign| sign.color.is_some()).map(|sign| sign.number).collect();
+    assert_eq!(red, [1, 2]);
+
+    let item = Drawn {
+        object: 1,
+        center: [0.0; 2],
+        angle: 0.0,
+        half: [0.0, 0.5],
+        color: [255; 4],
+        look: lindworm_link::DrawnLook::Text(words.clone()),
+    };
+    let count = |shown| {
+        let mut canvas = Canvas::new([10.0; 2]);
+        let words = Words { shown, ..words.clone() };
+        fonts.paint(&mut canvas, &item, &words, &Pictures::default());
+        canvas.shapes.len()
+    };
+    // Nothing is drawn for the space in the name of the key. There is no action `other`.
+    assert_eq!([Some(0), Some(1), Some(3), None].map(count), [0, 9, 11, 19]);
+    assert!(fonts.atlas().take_changes().is_some());
+}
+
+#[test]
+fn only_font_files_can_be_added() {
+    let mut fonts = Fonts::default();
+    assert!(fonts.add("a.ttf", b"no font").is_err());
+    assert!(fonts.add("a.ttf", &SMOOTH[..100]).is_err());
+    fonts.add("a.ttf", PIXEL).unwrap();
+    assert_eq!(fonts.faces("a.ttf")[0].id, 3);
+    fonts.remove("a.ttf");
+    assert_eq!(fonts.faces("a.ttf")[0].id, 1);
+}

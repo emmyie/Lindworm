@@ -54,9 +54,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         return show_not_running(workspace, ui, area);
     };
     workspace.keys.fill_in(&mut scenery);
+    workspace.fonts.loaded.measure(&mut scenery, &workspace.pictures.loaded);
     let fit = Fit::new(&scenery, [area.width, area.height]);
     let point = fit.point;
-    let mut canvas = fit.canvas(&scenery, &workspace.pictures.loaded);
+    let mut canvas = fit.canvas(&scenery, workspace.media());
 
     workspace.view.game_area = Some(ui.pixels(area));
     let mouse = ui.input.mouse;

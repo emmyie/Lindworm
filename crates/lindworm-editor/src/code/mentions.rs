@@ -1,4 +1,4 @@
-//! Finds where code names pictures, their animations, sounds, scenes and actions.
+//! Finds where code names pictures, their animations, sounds, fonts, scenes and actions.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -13,6 +13,7 @@ pub enum Named {
     Picture,
     Animation,
     Sound,
+    Font,
     Scene,
     /// Of the player, such as `jump`.
     Action,
@@ -79,7 +80,7 @@ const ACTION_STARTS: [&str; 5] =
 /// What a bot does. This takes lists of names. Tests call it on what a run returns.
 const ACT: [&str; 1] = [".act("];
 
-/// Every text that ends like a picture or a sound, and every one that is given to a
+/// Every text that ends like a picture, a sound or a font, and every one that is given to a
 /// function that takes a sound, a scene or an action, or starts an animation.
 pub fn mentions(code: &str) -> Vec<Mention> {
     let Texts { found, code_only } = Texts::of(code);
@@ -126,8 +127,8 @@ pub fn rename(code: &str, what: Named, old: &str, new: &str) -> Option<String> {
     let mentions = mentions(code).into_iter();
     let old_ones = mentions.filter(|mention| mention.what == what && mention.name == old);
     let mut places: Vec<Range<usize>> = old_ones.map(|mention| mention.range).collect();
-    if what == Named::Action {
-        places.extend(in_braces(code, old));
+    if matches!(what, Named::Action | Named::Picture) {
+        places.extend(in_braces(code, what, old));
         places.sort_by_key(|range| range.start);
     }
     for range in places.into_iter().rev() {
@@ -136,9 +137,10 @@ pub fn rename(code: &str, what: Named, old: &str, new: &str) -> Option<String> {
     (renamed != code).then_some(renamed)
 }
 
-/// Where texts show the key of an action, as in `"Press {jump}"`. What `format!` and
-/// other macros are given has two braces for that, because one is for a value.
-fn in_braces(code: &str, action: &str) -> Vec<Range<usize>> {
+/// Where texts show the key of an action, as in `"Press {jump}"`, or a picture. What
+/// `format!` and other macros are given has two braces for that, because one is for a
+/// value.
+fn in_braces(code: &str, what: Named, name: &str) -> Vec<Range<usize>> {
     let Texts { found, code_only } = Texts::of(code);
     let macros = code_only.match_indices("!(").map(|(place, _)| inside(&code_only, place + 2));
     let macros: Vec<Range<usize>> = macros.collect();
@@ -146,10 +148,15 @@ fn in_braces(code: &str, action: &str) -> Vec<Range<usize>> {
     for range in found {
         let is_macro = macros.iter().any(|call| call.contains(&range.start));
         let braces = if is_macro { "{{" } else { "{" };
-        let shown = format!("{braces}{action}}}");
-        let starts = code[range.clone()].match_indices(&shown);
+        let shown = format!("{braces}{name}");
+        let text = &code[range.clone()];
+        // Behind the name of a picture can be the number of a frame.
+        let ends =
+            |rest: &str| rest.starts_with('}') || what == Named::Picture && rest.starts_with(' ');
+        let starts = text.match_indices(&shown);
+        let starts = starts.filter(|(place, _)| ends(&text[place + shown.len()..]));
         let starts = starts.map(|(place, _)| range.start + place + braces.len());
-        places.extend(starts.map(|start| start..start + action.len()));
+        places.extend(starts.map(|start| start..start + name.len()));
     }
     places
 }

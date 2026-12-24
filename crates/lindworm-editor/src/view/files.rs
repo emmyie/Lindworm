@@ -38,9 +38,11 @@ impl Default for FilesState {
             renaming: None,
             // The editor writes the animations itself. Pictures and sounds are many,
             // and would push the scenes out of sight.
-            closed: [ANIMATIONS, Asset::Picture.folder(), Asset::Sound.folder()]
+            closed: [ANIMATIONS]
+                .into_iter()
+                .chain(Asset::ALL.map(Asset::folder))
                 .map(str::to_owned)
-                .into(),
+                .collect(),
             is_dragging: false,
             menu_at: Rect::default(),
             must_show: false,
@@ -52,7 +54,7 @@ impl Default for FilesState {
 #[derive(Clone, Copy, PartialEq)]
 enum Choice {
     Open,
-    /// The page of a picture or a sound.
+    /// The page of a picture, a sound or a font.
     Show,
     /// Starts the game with this scene as the level.
     Play,
@@ -241,6 +243,7 @@ fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
         Some("toml") => Icon::Settings,
         Some("png" | "jpg" | "jpeg" | "webp" | "gif") => Icon::Image,
         Some("wav" | "ogg" | "mp3" | "flac") => Icon::Volume,
+        Some("ttf" | "otf" | "woff" | "woff2") => Icon::Text,
         Some("frames") => Icon::Play,
         Some("actions") => Icon::Keyboard,
         _ => Icon::File,
@@ -395,9 +398,10 @@ fn drop_into_scene(workspace: &mut Workspace, mouse: [f32; 2], path: &str) {
         match asset {
             Asset::Picture => workspace.add_picture_object(&name, at),
             Asset::Sound => workspace.add_sound_object(&name, at),
+            Asset::Font => workspace.add_font_object(&name, at),
         }
     } else {
-        return workspace.complain("Only scenes, pictures and sounds can go into the scene");
+        return workspace.complain("Only scenes, pictures, sounds and fonts can go into the scene");
     }
     workspace.focus = Focus::Panels;
 }
@@ -406,7 +410,7 @@ fn folder_name(path: &str) -> &str {
     if path.is_empty() { "the project" } else { path }
 }
 
-/// The name without the ending that code, pictures, sounds and scenes always have.
+/// The name without the ending that code, pictures, sounds, fonts and scenes always have.
 fn stem(entry: &FileEntry) -> &str {
     let name = entry.name();
     let is_known = !entry.is_folder
@@ -460,6 +464,9 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
             }
             Some((Asset::Sound, _)) => {
                 choices.push((Choice::Show, entry(Icon::Volume, "Hear the sound")));
+            }
+            Some((Asset::Font, _)) => {
+                choices.push((Choice::Show, entry(Icon::Text, "Look at the font")));
             }
             None => {}
         }

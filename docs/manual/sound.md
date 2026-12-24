@@ -1,6 +1,6 @@
 # Sound and music
 
-Put WAV or OGG files into the folder `sounds` of your project. **Add pictures or sounds** in the menu of the **+** above the files copies them there. You can also drag them from your file manager into the window.
+Put WAV or OGG files into the folder `sounds` of your project. **Add pictures, sounds or fonts** in the menu of the **+** above the files copies them there. You can also drag them from your file manager into the window.
 
 WAV suits short sounds, because it is quick to read. OGG suits music, because the files are much smaller. The common kinds of WAV work: 8, 16, 24 and 32 bits, with one or two channels.
 

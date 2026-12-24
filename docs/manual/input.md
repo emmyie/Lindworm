@@ -47,6 +47,8 @@ If you rename an action on the page, your code and all texts follow. If your cod
 
 Write the name of an action in braces, such as `Press {jump}`. The game shows the key for it. A player who used the controller last sees the button of the controller.
 
+A picture can take the place of the name of a key. Save it as `pictures/keys/`, the name of the key as in `input.actions`, and `.png`: `pictures/keys/Space.png`, `pictures/keys/MouseLeft.png` or `pictures/keys/PadA.png`. It is as high as a capital letter. Keys without a picture keep their names.
+
 ## Let the player choose other keys
 
 ```rust
