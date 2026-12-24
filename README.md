@@ -2,7 +2,9 @@
 
 [![Checks on main](https://github.com/emmyie/Lindworm/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/emmyie/Lindworm/actions/workflows/release.yml?query=branch%3Amain)
 
-Lindworm is an open-source 2D game engine with its own editor. You draw a scene, write the rules in Rust, and play. Then you go back to any moment of the run, change something, and see that same moment again with the change.
+Lindworm is an open-source game engine with its own editor, focused on making game development with AI easier. It makes 2D games today, and 3D is planned.
+
+You draw a scene, write the rules in Rust, and play. Then you go back to any moment of the run, change something, and see that same moment again with the change.
 
 ![The editor with a frozen game: an arena with red enemies, the path of one of them, and its values over time](docs/images/editor.png)
 
