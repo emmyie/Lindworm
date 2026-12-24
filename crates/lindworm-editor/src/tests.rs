@@ -265,6 +265,16 @@ pub fn eager(world: &World) -> Option<Pad> {
     let listed = ask("project", json!({})).unwrap();
     assert!(listed.contains("Bots for `play`: pilots::eager"), "{listed}");
     assert!(listed.contains("ai-2") && !listed.contains("ai-3"), "a series is not saved: {listed}");
+
+    // The log stays empty, so only the state tells that this changed something.
+    let path = bench.workspace.folder.code_path("walker.rs");
+    let code = fs::read_to_string(&path).unwrap();
+    fs::write(&path, code.replace("* fx!(2)", "* fx!(3)")).unwrap();
+    let played = ask("play", json!({ "run": "ai-1" })).unwrap();
+    assert!(
+        played.contains("The log is the same. The first tick with another state is "),
+        "{played}"
+    );
 }
 
 /// Cuts a picture into frames, and uses their names in the same step.

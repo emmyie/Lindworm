@@ -182,6 +182,10 @@ impl<W: Project> Host<W> {
                 let history = look_back(|| self.values_over_time(&values, first, last))?;
                 send(&FromGame::History(history))
             }
+            ToGame::Hashes => {
+                let hashes = look_back(|| self.hashes())?;
+                send(&FromGame::Hashes(hashes))
+            }
         }
     }
 
@@ -345,6 +349,13 @@ impl<W: Project> Host<W> {
             rows.push(wanted.iter().map(read).collect());
         });
         rows
+    }
+
+    /// See [`FromGame::Hashes`].
+    fn hashes(&self) -> Vec<u32> {
+        let mut hashes = Vec::new();
+        self.history.walk(0, u32::MAX, |sim| hashes.push(sim.hash() as u32));
+        hashes
     }
 
     fn trace(&self, id: EntityId, fields: Vec<(String, String)>) -> Traces {

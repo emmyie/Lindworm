@@ -151,13 +151,20 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     let repeated = inputs.len();
     let scene_text = scene.write();
-    let played = Played::new(&mut game, seed, &scene_text, inputs, &orders);
+    let mut played = Played::new(&mut game, seed, &scene_text, inputs, &orders);
+    let hashes = if played.is_lost { Ok(Vec::new()) } else { game.hashes() };
 
     let mut saved = SavedRun::new(Player::Ai, seed, &scene_text, &played.inputs);
     saved.note = note;
     saved.log = played.log;
     saved.crash = played.crash;
     saved.code = code_stamp(folder);
+    match hashes {
+        Ok(hashes) => saved.hashes = hashes,
+        Err(problem) => {
+            played.hints.push(format!("Going through the run once more failed: {problem}"));
+        }
+    }
     // The game was played. What came out of it is told even if it cannot be kept.
     let saved_as = match runs.add(&saved) {
         Ok(name) => format!("Saved as {name}:"),
@@ -531,8 +538,32 @@ fn compare(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: u32) -> Str
             );
         }
     }
+    text.push_str(&compare_states(earlier, name, now, repeated));
     text.push('\n');
     text
+}
+
+fn compare_states(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: u32) -> String {
+    if earlier.hashes.is_empty() {
+        return format!(" {name} was saved without hashes, so the states cannot be compared.");
+    }
+    let both = earlier.hashes.iter().zip(&now.hashes).take(repeated as usize + 1);
+    let ticks = both.len().saturating_sub(1);
+    match both.into_iter().position(|(old, new)| old != new) {
+        None if now.hashes.is_empty() => String::new(),
+        None => format!(" The state is the same on all {} that both have.", count(ticks, "tick")),
+        Some(0) => {
+            let why = match earlier.scene == now.scene {
+                true => "a component has other fields or defaults now",
+                false => "the scenes were changed",
+            };
+            format!(
+                " The state is another one from the start on, because {why}. That hides the tick \
+from which on the game goes differently."
+            )
+        }
+        Some(tick) => format!(" The first tick with another state is {tick}."),
+    }
 }
 
 fn is_same_crash(old: &CrashInfo, new: &CrashInfo) -> bool {
@@ -582,6 +613,30 @@ mod tests {
         assert_eq!(first_difference(&old, &new, 20), Some((7, None, Some("missed"))));
         assert_eq!(first_difference(&old, &new, 5), None);
         assert_eq!(first_difference(&old, &old[..1], 20), Some((9, Some("hit"), None)));
+    }
+
+    #[test]
+    fn states_are_compared_where_the_log_says_nothing() {
+        let run = |scene: &str, hashes: &[u32]| {
+            let mut run = SavedRun::new(Player::Ai, 0, scene, &[PadBits::default(); 3]);
+            run.hashes = hashes.to_vec();
+            run
+        };
+        let old = run("", &[1, 2, 3, 4]);
+        let compared = |now: &SavedRun, repeated: u32| compare(&old, "ai-1", now, repeated);
+        let told = compared(&run("", &[1, 2, 7, 8]), 3);
+        assert!(told.contains("The log is the same."), "{told}");
+        assert!(told.contains("The first tick with another state is 2."), "{told}");
+        let told = compared(&run("", &[1, 2, 7, 8]), 1);
+        assert!(told.contains("the same on all 1 tick that"), "only what was repeated: {told}");
+        let told = compared(&run("", &[1, 2, 3, 4]), 3);
+        assert!(told.contains("the same on all 3 ticks that"), "{told}");
+        let told = compared(&run("", &[9, 9, 9, 9]), 3);
+        assert!(told.contains("from the start on, because a component has other"), "{told}");
+        let told = compared(&run("level cave", &[9, 9, 9, 9]), 3);
+        assert!(told.contains("from the start on, because the scenes were changed"), "{told}");
+        let told = compare(&run("", &[]), "you-1", &old, 3);
+        assert!(told.contains("you-1 was saved without hashes"), "{told}");
     }
 
     #[test]

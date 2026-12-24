@@ -50,6 +50,8 @@ pub enum ToGame {
         first: u32,
         last: u32,
     },
+    /// Asks for [`FromGame::Hashes`] of the whole run.
+    Hashes,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -105,6 +107,9 @@ pub enum FromGame {
     /// One entry per tick with one text per value, or nothing if the object or
     /// the component was not there.
     History(Vec<Vec<Option<String>>>),
+    /// Half of the hash of the state for every tick, beginning with the start. Two runs
+    /// that differ would have to give the same half on each tick to look the same.
+    Hashes(Vec<u32>),
 }
 
 /// The state after one tick, as far as the editor shows it.

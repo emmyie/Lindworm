@@ -234,6 +234,12 @@ impl Game {
         self.process.send(ToGame::History { values: vec![speed], first: 3, last: 7 });
         let FromGame::History(rows) = self.next() else { panic!("no history") };
         assert_eq!(rows, vec![vec![Some("6".to_owned())]; 5]);
+        self.process.send(ToGame::Hashes);
+        let FromGame::Hashes(mut hashes) = self.next() else { panic!("no hashes") };
+        assert_eq!(hashes.len(), 31, "the start and each tick");
+        hashes.sort_unstable();
+        hashes.dedup();
+        assert_eq!(hashes.len(), 31, "the hero moves in each tick");
         self.process.send(ToGame::Cut { tick: 10 });
         assert_eq!(self.moment().end, 10);
         // A tick that prints something, to know that all from before has arrived.

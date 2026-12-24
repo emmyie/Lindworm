@@ -669,6 +669,7 @@ impl Run {
             FromGame::Past(_)
             | FromGame::Values(_)
             | FromGame::History(_)
+            | FromGame::Hashes(_)
             | FromGame::Pressed { .. }
             | FromGame::Played { .. }
             | FromGame::BotDone { .. } => {}

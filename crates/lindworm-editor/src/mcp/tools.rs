@@ -211,7 +211,7 @@ scenes, the animations of pictures, and the actions of the player. The changes a
             "Play the game",
             "Builds the game and plays it without a window, much faster than in real time. Saves \
 the run, so that you and the user can look at every tick of it later. Starts from the beginning, \
-or first repeats a saved run. Give only `run` to see whether something changed since then. With \
+or first repeats a saved run. Give only `run` to see whether something changed since then, and from which tick on. With \
 `games`, it plays many games with other random numbers, and tells how each one ended.",
             json!({
                 "inputs": {
@@ -501,7 +501,8 @@ mod tests {
             "{seen}"
         );
         assert!(!seen.contains("The code changed"), "{seen}");
-        ask("play", json!({ "run": "ai-1" })).unwrap();
+        let again = ask("play", json!({ "run": "ai-1" })).unwrap();
+        assert!(again.contains("The state is the same on all "), "{again}");
         let problem = ask("play", json!({ "run": "ai-1", "until": 3 })).unwrap_err();
         assert!(problem.contains("ai-1 has no tick 3. It ends after 2."), "{problem}");
         let values = |object: &str| json!({ "run": "ai-2", "values": [{ "object": object, "component": "shape" }] });

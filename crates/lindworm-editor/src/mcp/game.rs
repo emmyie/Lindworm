@@ -214,6 +214,15 @@ impl Game {
         }
     }
 
+    /// One number for the state on every tick. See [`FromGame::Hashes`].
+    pub fn hashes(&mut self) -> Result<Vec<u32>, String> {
+        self.process.send(ToGame::Hashes);
+        match self.next(LONGEST_ANSWER)? {
+            FromGame::Hashes(hashes) => Ok(hashes),
+            _ => Err(unexpected()),
+        }
+    }
+
     pub fn history(
         &mut self,
         values: Vec<ValueName>,
