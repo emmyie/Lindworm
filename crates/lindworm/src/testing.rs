@@ -7,7 +7,7 @@
 //! - [`start_scene!`](crate::start_scene) gives what the game starts from, with all
 //!   scenes and animations. [`check`](crate::check) lists what in it does not fit
 //!   the code.
-//! - [`Sim`](crate::Sim) is a running game. `step` does one tick with what the
+//! - [`Sim`] is a running game. `step` does one tick with what the
 //!   player presses, `game` is the world to look at, and `hash` sums it up.
 //! - [`Recording`] keeps the seed and every input, which is enough to repeat a run.
 //!
@@ -105,7 +105,7 @@ pub fn broken_check<W: Project>(world: &W) -> Option<String> {
 /// A game whose world can be changed between two ticks. Use it to test one rule: put
 /// the objects where they have to be, do a few ticks, and look at what came of it.
 ///
-/// Inputs alone do not repeat such a run. For a recording, use a [`Sim`](crate::Sim).
+/// Inputs alone do not repeat such a run. For a recording, use a [`Sim`].
 ///
 /// ```
 /// use lindworm::prelude::*;
