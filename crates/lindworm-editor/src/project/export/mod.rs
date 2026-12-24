@@ -265,7 +265,7 @@ fn write_files(
     fs::create_dir_all(place).map_err(cannot_write)?;
     // They are large, and can be made again at any time.
     fs::write(exports.join(".gitignore"), "*\n").map_err(cannot_write)?;
-    let licenses = licenses::of_game(folder.root(), target, job)?;
+    let licenses = licenses::of_game(folder, target, job)?;
     fs::write(place.join("Licenses.txt"), licenses).map_err(cannot_write)?;
     if platform == Platform::Web {
         let page = web::page(program, &names::title(&folder.package()))?;
