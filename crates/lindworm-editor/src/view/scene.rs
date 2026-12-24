@@ -164,7 +164,11 @@ impl SceneView {
         self.camera = [0, 1].map(|axis| (least(axis) + most(axis)) / 2.0);
         let size = [0, 1].map(|axis| (most(axis) - least(axis)).max(1.0));
         let fits = (area.width / size[0]).min(area.height / size[1]) * 0.8;
-        self.zoom = fits.clamp(ZOOMS[0], NORMAL_ZOOM * 3.0);
+        // Places alone have no size to fill the view with, such as the one object of
+        // a new scene.
+        let has_size = boxes.iter().any(|bounds| bounds.half != [0.0; 2]);
+        let most = if has_size { NORMAL_ZOOM * 3.0 } else { NORMAL_ZOOM };
+        self.zoom = fits.clamp(ZOOMS[0], most);
     }
 }
 
@@ -905,6 +909,17 @@ mod tests {
         assert!(sees([4.0, -4.0], [0.0, 0.0]), "an object with only a place");
         assert!(!sees([7.0, 0.0], [1.0, 1.0]));
         assert!(!sees([0.0, -7.0], [1.0, 1.0]));
+    }
+
+    #[test]
+    fn a_scene_with_nothing_but_a_place_is_not_zoomed_in() {
+        let mut view = SceneView::default();
+        let area = Rect::new(0.0, 0.0, 900.0, 600.0);
+        let place = |center| Bounds { center, angle: 0.0, half: [0.0; 2] };
+        view.show_all(area, &[place([3.0, 2.0])]);
+        assert_eq!((view.camera, view.zoom), ([3.0, 2.0], NORMAL_ZOOM));
+        view.show_all(area, &[Bounds { half: [0.5; 2], ..place([0.0; 2]) }]);
+        assert_eq!(view.zoom, NORMAL_ZOOM * 3.0);
     }
 
     #[test]
