@@ -689,14 +689,11 @@ fn show_field(
             let is_on = text == "true";
             ui.switch(id, row, is_on).then(|| Edit::Text((!is_on).to_string()))
         }
-        FieldKind::Color => {
-            let color = read_color(text);
-            ui.color_field(id, row, color).map(|new| match new {
-                Ok(new) => Edit::Color(write_color(new, color)),
-                // Such as a color with opacity. What does not fit is said.
-                Err(typed) => Edit::Text(typed),
-            })
-        }
+        // What does not fit is kept as it was typed, so that it can be said.
+        FieldKind::Color => ui.color_field(id, row, read_color(text)).map(|new| match new {
+            Ok(new) => Edit::Color(new),
+            Err(typed) => Edit::Text(typed),
+        }),
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
         FieldKind::Picture => {
             if let Some(new) = choose_picture(workspace, ui, id, row, text) {
@@ -748,7 +745,8 @@ const MIXED: &str = "\u{2013}";
 /// How the user changed a field.
 enum Edit {
     Text(String),
-    Color(String),
+    /// What was picked, which has no opacity of its own.
+    Color(Color),
     Number(NumberEdit),
     /// Only `x` or only `y` of a vector.
     Axis(usize, NumberEdit),
@@ -758,7 +756,8 @@ impl Edit {
     /// The new value for an object that has the value `old`.
     fn apply(&self, old: &str, field: &FieldInfo, step: f32) -> String {
         match self {
-            Edit::Text(new) | Edit::Color(new) => new.clone(),
+            Edit::Text(new) => new.clone(),
+            Edit::Color(new) => write_color(*new, read_color(old)),
             Edit::Number(edit) => new_number(edit, old, field, step),
             Edit::Axis(axis, edit) => {
                 let (x, y) = old.split_once(' ').unwrap_or(("0", "0"));
@@ -1239,7 +1238,10 @@ fn link_name(workspace: &Workspace, scene: &str, text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use lindworm_world::Scene;
+
     use super::*;
+    use crate::project::{Builder, Folder};
 
     fn field(kind: FieldKind, range: Option<[f32; 2]>) -> FieldInfo {
         let (name, doc, default) = Default::default();
@@ -1254,6 +1256,50 @@ mod tests {
         let dragged = Edit::Axis(1, NumberEdit::Steps(-2));
         assert_eq!(dragged.apply("3 4", &vector, 0.1), "3 3.8");
         assert_eq!(dragged.apply("7 9", &vector, 0.1), "7 8.8");
+    }
+
+    #[test]
+    fn a_new_color_keeps_the_opacity_of_each_object() {
+        let color = field(FieldKind::Color, None);
+        let picked = Edit::Color(Color::hex(0x102030));
+        let new = ["ff000040", "00ff00", "0000ff80"].map(|old| picked.apply(old, &color, 1.0));
+        assert_eq!(new, ["10203040", "102030", "10203080"]);
+    }
+
+    /// The opacity of a copy can be the one that its scene gives it.
+    #[test]
+    fn a_new_color_keeps_the_opacity_that_a_copy_has_from_its_scene() {
+        const SCENES: &str = "lindworm-scene 1
+
+object 00000001 Window
+  from glass
+  place
+
+object 00000002 Box
+  place
+  shape
+    color 00ff00
+
+scene glass
+
+object 00000001 Pane
+  place
+  shape
+    color ff000040
+";
+        let root = std::env::temp_dir().join(format!("lindworm-glass-{}", std::process::id()));
+        Folder::create(&root, "Glass").unwrap();
+        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        workspace.document.replace("Trial", Scene::parse(SCENES).unwrap());
+        workspace.selection = vec![1, 2];
+        let color = FieldInfo { name: "color".to_owned(), ..field(FieldKind::Color, None) };
+        change(&mut workspace, "shape", &color, &Edit::Color(Color::hex(0x102030)), 1.0);
+        let set = |id| {
+            let object = workspace.document.scene().get(id).unwrap();
+            object.part("shape").and_then(|part| part.field("color")).map(str::to_owned)
+        };
+        assert_eq!([set(1), set(2)], ["10203040", "102030"].map(|color| Some(color.to_owned())));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
