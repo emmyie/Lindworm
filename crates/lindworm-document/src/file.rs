@@ -11,6 +11,8 @@ pub struct SceneFile {
     /// What the file is known to contain.
     text: String,
     saved_revision: u64,
+    /// Something that another program wrote and that is not a scene.
+    refused: Option<String>,
 }
 
 #[derive(Debug)]
@@ -39,11 +41,38 @@ impl SceneFile {
         let text =
             fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
         let scene = Scene::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
-        Ok((SceneFile { path: path.to_owned(), text, saved_revision: 0 }, Document::new(scene)))
+        let file = SceneFile { path: path.to_owned(), text, saved_revision: 0, refused: None };
+        Ok((file, Document::new(scene)))
     }
 
     pub fn is_saved(&self, document: &Document) -> bool {
         document.revision() == self.saved_revision
+    }
+
+    /// Takes over what another program wrote, as a step that can be undone.
+    /// Returns whether there was anything.
+    ///
+    /// # Errors
+    ///
+    /// If it is not a scene. The same text is only refused once.
+    pub fn take_from_disk(&mut self, document: &mut Document) -> Result<bool, String> {
+        // It may be gone, or be written right now.
+        let Ok(text) = fs::read_to_string(&self.path) else { return Ok(false) };
+        if text == self.text || self.refused.as_ref() == Some(&text) {
+            return Ok(false);
+        }
+        let scene = match Scene::parse(&text) {
+            Ok(scene) => scene,
+            Err(error) => {
+                self.refused = Some(text);
+                return Err(format!("{}: {error}", self.path.display()));
+            }
+        };
+        let has_changed = document.replace("Change by another program", scene);
+        self.text = text;
+        self.refused = None;
+        self.saved_revision = document.revision();
+        Ok(has_changed)
     }
 
     /// # Errors
@@ -105,6 +134,30 @@ mod tests {
         assert!(matches!(file.save(&document), Err(SaveError::Changed)));
         file.overwrite(&document).unwrap();
         file.save(&document).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn changes_by_others_can_be_taken_over() {
+        let folder = std::env::temp_dir().join(format!("lindworm-taking-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("test.scene");
+        let written = |name: &str| format!("lindworm-scene 1\n\nobject 00000001 {name}\n");
+        fs::write(&path, written("Moth")).unwrap();
+        let (mut file, mut document) = SceneFile::open(&path).unwrap();
+        assert_eq!(file.take_from_disk(&mut document), Ok(false));
+
+        fs::write(&path, written("Moon")).unwrap();
+        assert_eq!(file.take_from_disk(&mut document), Ok(true));
+        assert!(file.is_saved(&document) && document.scene().objects[0].name == "Moon");
+        document.undo();
+        assert!(!file.is_saved(&document) && document.scene().objects[0].name == "Moth");
+        file.save(&document).unwrap();
+
+        fs::write(&path, "half a scene").unwrap();
+        assert!(file.take_from_disk(&mut document).is_err());
+        assert_eq!(file.take_from_disk(&mut document), Ok(false), "one complaint is enough");
+        assert_eq!(document.scene().objects[0].name, "Moth");
         fs::remove_dir_all(&folder).unwrap();
     }
 }

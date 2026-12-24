@@ -52,6 +52,16 @@ impl Document {
         self.apply_step(name, changes, None)
     }
 
+    /// Puts another scene in place of this one, as one step.
+    pub fn replace(&mut self, name: &str, scene: Scene) -> bool {
+        if scene == self.scene {
+            return false;
+        }
+        let old = self.scene.objects.iter().map(|object| object.id).collect();
+        let new = scene.objects.into_iter().enumerate().collect();
+        self.apply(name, [Change::Remove(old), Change::Insert(new)])
+    }
+
     /// Like [`Document::apply`], for something that goes on for a while, such as
     /// dragging. All changes in a row with the same `gesture` are undone at once.
     pub fn apply_during(

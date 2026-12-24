@@ -222,6 +222,7 @@ impl Workspace {
         if self.refreshed.elapsed() > REFRESH_EVERY {
             self.refreshed = Instant::now();
             self.look_at_files();
+            self.look_at_scene();
         }
         if self.safety.is_due() {
             self.update_safety_copy();
@@ -247,9 +248,7 @@ impl Workspace {
     pub fn bring_back(&mut self, unsaved: &Unsaved) -> Result<(), String> {
         if let Some(text) = &unsaved.scene {
             let scene = Scene::parse(text).map_err(|error| format!("The scene: {error}"))?;
-            let old = self.document.scene().objects.iter().map(|object| object.id).collect();
-            let new = scene.objects.into_iter().enumerate().collect();
-            self.document.apply("Bring back the scene", [Change::Remove(old), Change::Insert(new)]);
+            self.document.replace("Bring back the scene", scene);
         }
         for (name, text) in &unsaved.code {
             match self.code.show(&self.folder, name) {
@@ -266,6 +265,17 @@ impl Workspace {
         }
         self.look_at_files();
         Ok(())
+    }
+
+    /// Follows what other programs did to the scene.
+    fn look_at_scene(&mut self) {
+        if self.is_scene_saved() {
+            match self.file.take_from_disk(&mut self.document) {
+                Ok(true) => self.say_with_undo("Another program changed the scene"),
+                Ok(false) => {}
+                Err(problem) => self.complain(problem),
+            }
+        }
     }
 
     /// Follows changes of the document.
@@ -369,8 +379,9 @@ impl Workspace {
                 let result = self.file.overwrite(&self.document);
                 result.map_err(|error| format!("Cannot save the scene: {error}"))
             }
-            // Scenes are only read when they are opened.
-            (Conflict::Scene, Keep::Theirs) => return,
+            (Conflict::Scene, Keep::Theirs) => {
+                self.file.take_from_disk(&mut self.document).map(|_| ())
+            }
             (Conflict::Code(name), keep) => {
                 let Some(file) = self.code.open.iter_mut().find(|file| file.name == name) else {
                     return;
