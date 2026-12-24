@@ -423,10 +423,7 @@ impl Workspace {
     /// Where the name at the cursor comes from: a file, a line and a column.
     pub fn definition_at_cursor(&self) -> Option<(String, u32, u32)> {
         let here = self.code.open.get(self.code.current)?;
-        let name = &here.edit.text()[here.edit.word_at(here.edit.cursor())];
-        if !name.starts_with(|letter: char| letter.is_alphabetic() || letter == '_') {
-            return None;
-        }
+        let name = self.name_at_cursor()?;
         let place = |file: &str, text: &str, name: &str| {
             let start = find::definition(text, name)?.start;
             let line = text[..start].matches('\n').count() as u32 + 1;
@@ -444,6 +441,13 @@ impl Workspace {
         place(&here.name, here.edit.text(), name).or_else(|| {
             elsewhere.into_iter().find_map(|file| place(file, &self.code_text(file), name))
         })
+    }
+
+    /// The name in the code that the cursor is in or next to.
+    pub fn name_at_cursor(&self) -> Option<&str> {
+        let edit = &self.code.open.get(self.code.current)?.edit;
+        let word = &edit.text()[edit.word_at(edit.cursor())];
+        word.starts_with(|first: char| first.is_alphabetic() || first == '_').then_some(word)
     }
 
     /// The text of a code file, with the changes that are not saved yet.

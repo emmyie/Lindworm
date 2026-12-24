@@ -90,7 +90,8 @@ impl TextEdit {
         self.select(self.word_at(place));
     }
 
-    /// The letters around a place that belong together.
+    /// The letters around a place that belong together. Right behind a word, that
+    /// is still the word.
     pub fn word_at(&self, place: usize) -> Range<usize> {
         let mut place = place.min(self.text.len());
         while !self.text.is_char_boundary(place) {
@@ -98,7 +99,12 @@ impl TextEdit {
         }
         let kind =
             |letter: Option<char>| letter.map(|letter| letter.is_alphanumeric() || letter == '_');
-        let after = kind(self.text[place..].chars().next());
+        let mut after = kind(self.text[place..].chars().next());
+        let last = self.text[..place].chars().next_back();
+        if after != Some(true) && kind(last) == Some(true) {
+            place -= last.map_or(0, char::len_utf8);
+            after = Some(true);
+        }
         let same = |letter: &(usize, char)| kind(Some(letter.1)) == after;
         let length = |(_, letter): (usize, char)| letter.len_utf8();
         let before = self.text[..place].char_indices().rev().take_while(same);
@@ -494,5 +500,13 @@ mod tests {
         assert_eq!(edit.selected(), "moon_x");
         edit.select_word(15);
         assert_eq!(edit.selected(), "");
+    }
+
+    #[test]
+    fn the_end_of_a_word_belongs_to_it() {
+        let edit = TextEdit::new("fn fly(x: å) ");
+        let word = |place| &edit.text()[edit.word_at(place)];
+        assert_eq!([0, 2, 3, 6].map(word), ["fn", "fn", "fly", "fly"]);
+        assert_eq!(word(edit.text().len() - 2), "å");
     }
 }

@@ -342,7 +342,7 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         | Action::LinesDown
         | Action::CloseCode
         | Action::OpenCodeElsewhere => is_code,
-        Action::GoToDefinition => is_code && workspace.definition_at_cursor().is_some(),
+        Action::GoToDefinition => is_code && workspace.name_at_cursor().is_some(),
         _ => true,
     }
 }
@@ -454,6 +454,8 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::GoToDefinition => {
             if let Some((file, line, column)) = workspace.definition_at_cursor() {
                 workspace.show_code(&file, Some((line, column)));
+            } else if let Some(name) = workspace.name_at_cursor() {
+                workspace.say(format!("{name} is not made in the code of this project"));
             }
         }
         Action::CommentLines | Action::LinesUp | Action::LinesDown => {}
