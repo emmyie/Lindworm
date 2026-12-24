@@ -3,10 +3,16 @@ use std::process::ExitCode;
 
 use lindworm_editor::{Editor, export, print_licenses, serve_ai};
 
+const USAGE: &str = "Usage:
+  lindworm-editor [project]                        opens the editor
+  lindworm-editor export <project> <platform>...   makes finished games
+  lindworm-editor mcp [project]                    lets an AI use the engine
+  lindworm-editor --licenses                       prints the licenses in the editor
+  lindworm-editor --help                           prints this
+  lindworm-editor --version                        prints the version";
+
 /// Opens the project in the folder given as an argument, or the start screen.
-/// `export <project> <platform>...` makes finished games without a window,
-/// `mcp [project]` lets an AI use the engine, and `--licenses` prints those of
-/// the editor.
+/// [`USAGE`] lists what else it does.
 fn main() -> ExitCode {
     let arguments: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let result = match arguments.as_slice() {
@@ -16,9 +22,24 @@ fn main() -> ExitCode {
             let platforms = platforms.iter().map(|name| name.to_string_lossy().into_owned());
             export(project, &platforms.collect::<Vec<_>>())
         }
+        [command, ..] if command == Path::new("export") => Err(format!(
+            "`export` needs a project and at least one of linux, windows and web.\n{USAGE}"
+        )),
         [command] if command == Path::new("mcp") => serve_ai(None),
         [command, project] if command == Path::new("mcp") => serve_ai(Some(project)),
         [option] if option == Path::new("--licenses") => print_licenses(),
+        [option] if option == Path::new("--help") || option == Path::new("-h") => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        [option] if option == Path::new("--version") => {
+            println!("Lindworm {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        // A mistyped option must not be taken for the folder of a project.
+        [option, ..] if option.to_string_lossy().starts_with('-') => {
+            Err(format!("Unknown option {}.\n{USAGE}", option.display()))
+        }
         _ => {
             let project = arguments.first().map(PathBuf::as_path);
             let result = Editor::new(project).and_then(lindworm_app::open_window);

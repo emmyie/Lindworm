@@ -20,8 +20,7 @@ use super::{ANIMATIONS, FileEntry, Folder, MAIN_FILE, SCENES, files};
 use crate::pictures::picture_name;
 use crate::{names, programs};
 
-/// Older projects start their game with this, which only works in the editor.
-const OLD_START: &str = "lindworm::serve::<World>()";
+/// How `main` starts a game that also runs without the editor.
 const START: &str = "lindworm::run!(World, \"../scenes/main.scene\")";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -177,17 +176,14 @@ pub fn licenses_of_editor() -> Result<String, String> {
     licenses::of_editor(&toolchain.host, &job)
 }
 
-/// Changes how the game starts, if it still does it in the old way.
+/// Makes sure that the game can start without the editor.
 fn make_independent(folder: &Folder) -> Result<(), String> {
     let main = folder.read(MAIN_FILE).map_err(|error| format!("{MAIN_FILE}: {error}"))?;
     if main.contains("lindworm::run!") {
-        return Ok(());
+        Ok(())
+    } else {
+        Err(format!("{MAIN_FILE} has to start the game with {START}."))
     }
-    if !main.contains(OLD_START) {
-        return Err(format!("{MAIN_FILE} has to start the game with {START}."));
-    }
-    let main = main.replace(OLD_START, START);
-    folder.write(MAIN_FILE, &main).map_err(|error| format!("{MAIN_FILE}: {error}"))
 }
 
 fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> {
@@ -281,16 +277,12 @@ mod tests {
     }
 
     #[test]
-    fn an_old_start_is_replaced_and_an_unknown_one_is_not() {
+    fn a_game_with_its_own_start_is_not_exported() {
         let root = std::env::temp_dir().join(format!("lindworm-start-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let folder = Folder::create(&root, "Night garden").unwrap();
         assert_eq!(folder.package(), "night-garden");
         let new = folder.read(MAIN_FILE).unwrap();
-        make_independent(&folder).unwrap();
-        assert_eq!(folder.read(MAIN_FILE).unwrap(), new);
-
-        folder.write(MAIN_FILE, &new.replace(START, OLD_START)).unwrap();
         make_independent(&folder).unwrap();
         assert_eq!(folder.read(MAIN_FILE).unwrap(), new);
 
