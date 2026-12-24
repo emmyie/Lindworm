@@ -150,7 +150,7 @@ pub struct Shape {
     pub border: Fx,
     #[default(0x23262D)]
     pub border_color: Color,
-    /// Shapes with a higher number are drawn on top.
+    /// Whatever has a higher number is drawn on top.
     pub order: i32,
 }
 
@@ -164,7 +164,7 @@ pub struct Text {
     #[range(0..=4)]
     pub size: Fx,
     pub color: Color,
-    /// Texts with a higher number are drawn on top.
+    /// Whatever has a higher number is drawn on top.
     #[default(10)]
     pub order: i32,
 }

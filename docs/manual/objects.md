@@ -64,7 +64,7 @@ Draws a box or a circle.
 | Corner | 0 | How round the corners of a box are, from 0 to 1 |
 | Border | 0 | The width of the line around the shape, from 0 to 1 |
 | Border color | 23262d | |
-| Order | 0 | Shapes with a higher number are drawn on top |
+| Order | 0 | Whatever has a higher number is drawn on top: shapes, sprites and texts |
 
 ### Sprite
 

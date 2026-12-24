@@ -180,7 +180,7 @@ fn scenes_travel_as_one_text() {
     let gathered = Scene::gather("lindworm-scene 1\n", &files, &[]).unwrap();
     assert_eq!(gathered.others, [("lamp".to_owned(), scene.other("lamp").unwrap().clone())]);
     let error = Scene::gather("lindworm-scene 1\n", &[("lamp", "moth")], &[]).unwrap_err();
-    assert_eq!(error, "lamp.scene: scene line 1: expected `lindworm-scene 1`");
+    assert_eq!(error, "lamp.scene: line 1: expected `lindworm-scene 1`");
 }
 
 #[test]

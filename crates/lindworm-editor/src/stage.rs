@@ -6,8 +6,9 @@
 use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document};
+use lindworm_draw::{from_point, to_f32, to_point, to_radians};
 use lindworm_link::Scenery;
-use lindworm_world::{Angle, EntityId, FieldValue, Form, Fx, Objects, Place, Project, Scene, Vec2};
+use lindworm_world::{EntityId, FieldValue, Form, Objects, Place, Project, Scene};
 
 lindworm_world::project! {
     components {}
@@ -94,7 +95,7 @@ impl Stage {
 
     /// Where the point of the object is that moving it sets.
     pub fn position(&self, id: u32) -> [f32; 2] {
-        point(self.place(id).position)
+        to_point(self.place(id).position)
     }
 
     pub fn sized(&self, id: u32) -> Sized {
@@ -133,10 +134,10 @@ impl Stage {
     fn entity_bounds(&self, entity: EntityId) -> Bounds {
         let place = self.world.objects.place(&self.world.place, entity);
         let size = self.size(entity).unwrap_or([0.0; 2]);
-        let scale = point(place.scale);
+        let scale = to_point(place.scale);
         Bounds {
-            center: point(place.position),
-            angle: radians(place.angle),
+            center: to_point(place.position),
+            angle: to_radians(place.angle),
             half: [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0),
         }
     }
@@ -157,8 +158,11 @@ impl Stage {
     /// A box around everything inside of a copy, turned like the copy.
     fn around_contents(&self, id: u32) -> Bounds {
         let place = self.place(id);
-        let turned =
-            Bounds { center: point(place.position), angle: radians(place.angle), half: [0.0; 2] };
+        let turned = Bounds {
+            center: to_point(place.position),
+            angle: to_radians(place.angle),
+            half: [0.0; 2],
+        };
         let corners = self.contents(id).flat_map(|bounds| bounds.corners());
         let (mut least, mut most) = ([f32::MAX; 2], [f32::MIN; 2]);
         for corner in corners.map(|corner| turned.inner(corner)) {
@@ -176,17 +180,17 @@ impl Stage {
     fn size(&self, entity: EntityId) -> Option<[f32; 2]> {
         let world = &self.world;
         match self.sized_entity(entity) {
-            Sized::Shape => Some(point(world.shape.get(entity)?.size)),
-            Sized::Sprite => Some(point(world.sprite.get(entity)?.size)),
-            Sized::Collider => Some(point(world.collider.get(entity)?.size)),
+            Sized::Shape => Some(to_point(world.shape.get(entity)?.size)),
+            Sized::Sprite => Some(to_point(world.sprite.get(entity)?.size)),
+            Sized::Collider => Some(to_point(world.collider.get(entity)?.size)),
             Sized::Text => {
                 let text = world.text.get(entity)?;
-                let height = number(text.size);
+                let height = to_f32(text.size);
                 Some([lindworm_draw::Canvas::text_width(height, &text.text), height])
             }
             // A common shape of screens.
             Sized::Camera => {
-                let height = number(world.camera.get(entity)?.height);
+                let height = to_f32(world.camera.get(entity)?.height);
                 Some([height * lindworm_player::NORMAL_RATIO, height])
             }
             Sized::Contents | Sized::Nothing => None,
@@ -200,14 +204,14 @@ impl Stage {
         };
         self.world.collider.iter().filter(is_shown).map(|(entity, collider)| {
             let place = self.world.objects.place(&self.world.place, entity);
-            let (size, scale) = (point(collider.size), point(place.scale));
+            let (size, scale) = (to_point(collider.size), to_point(place.scale));
             let mut half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
             let is_round = collider.form == Form::Round;
             if is_round {
                 half = [half[0].max(half[1]); 2];
             }
             let bounds =
-                Bounds { center: point(place.position), angle: radians(place.angle), half };
+                Bounds { center: to_point(place.position), angle: to_radians(place.angle), half };
             (bounds, is_round)
         })
     }
@@ -217,31 +221,34 @@ impl Stage {
     pub fn hinge(&self, id: u32) -> Option<([f32; 2], Option<[f32; 2]>)> {
         let hinge = self.world.hinge.get(self.entity(id)?)?;
         let other = hinge.to.map(|to| self.world.objects.place(&self.world.place, to));
-        Some((point(self.place(id).point(hinge.at)), other.map(|place| point(place.position))))
+        Some((
+            to_point(self.place(id).point(hinge.at)),
+            other.map(|place| to_point(place.position)),
+        ))
     }
 
     /// Holds an object at another point in the world.
     pub fn hinge_at(&self, id: u32, at: [f32; 2]) -> Change {
         let place = self.place(id);
-        set(id, "hinge", "at", vector(point(place.inner_point(to_vec(at)))))
+        set(id, "hinge", "at", vector(to_point(place.inner_point(from_point(at)))))
     }
 
     /// Puts an object at a place in the world.
     pub fn move_to(&self, document: &Document, id: u32, position: [f32; 2]) -> Change {
         let outer = self.outer(document.parent(id));
-        set(id, "place", "position", vector(point(outer.inner_point(to_vec(position)))))
+        set(id, "place", "position", vector(to_point(outer.inner_point(from_point(position)))))
     }
 
     /// Turns an object to an angle in the world, in radians.
     pub fn turn_to(&self, document: &Document, id: u32, angle: f32) -> Change {
-        let outer = radians(self.outer(document.parent(id)).angle);
+        let outer = to_radians(self.outer(document.parent(id)).angle);
         let degrees = (angle - outer).to_degrees().rem_euclid(360.0);
         set(id, "place", "angle", decimal(degrees, 1))
     }
 
     /// Gives an object a new size, and puts its middle at a place.
     pub fn resize_to(&self, document: &Document, id: u32, bounds: Bounds) -> Vec<Change> {
-        let scale = point(self.place(id).scale);
+        let scale = to_point(self.place(id).scale);
         let size = [0, 1].map(|axis| {
             let scale = if scale[axis] == 0.0 { 1.0 } else { scale[axis].abs() };
             bounds.half[axis] * 2.0 / scale
@@ -267,7 +274,7 @@ impl Stage {
     /// A collider that has the size of the shape or sprite keeps it.
     fn resize_collider(&self, id: u32, size: [f32; 2]) -> Option<Change> {
         let entity = self.entity(id)?;
-        let is_same = point(self.world.collider.get(entity)?.size) == self.size(entity)?;
+        let is_same = to_point(self.world.collider.get(entity)?.size) == self.size(entity)?;
         is_same.then(|| set(id, "collider", "size", vector(size)))
     }
 
@@ -296,16 +303,16 @@ impl Stage {
             if document.parent(*id) != parent {
                 let global = self.place(*id);
                 let inner = outer.inner_point(global.position);
-                changes.push(set(*id, "place", "position", vector(point(inner))));
+                changes.push(set(*id, "place", "position", vector(to_point(inner))));
                 // The others stay as they are if nothing around them is turned or
                 // scaled in another way. A copy may take them from its scene.
                 let old = self.outer(document.parent(*id));
                 if old.angle != outer.angle {
-                    let angle = radians(global.angle - outer.angle).to_degrees();
+                    let angle = to_radians(global.angle - outer.angle).to_degrees();
                     changes.push(set(*id, "place", "angle", decimal(angle, 1)));
                 }
                 if old.scale != outer.scale {
-                    let scale = divide(point(global.scale), point(outer.scale));
+                    let scale = divide(to_point(global.scale), to_point(outer.scale));
                     changes.push(set(*id, "place", "scale", vector(scale)));
                 }
             }
@@ -407,22 +414,6 @@ fn divide(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [0, 1].map(|axis| if b[axis] == 0.0 { a[axis] } else { a[axis] / b[axis] })
 }
 
-fn number(value: Fx) -> f32 {
-    lindworm_draw::to_f32(value)
-}
-
-fn point(value: Vec2) -> [f32; 2] {
-    lindworm_draw::to_point(value)
-}
-
-fn to_vec(point: [f32; 2]) -> Vec2 {
-    lindworm_draw::from_point(point)
-}
-
-fn radians(angle: Angle) -> f32 {
-    lindworm_draw::to_radians(angle)
-}
-
 /// Reads a value the way the game will, and returns it in its shortest form.
 pub fn check<T: FieldValue>(text: &str) -> Option<String> {
     let objects = Objects::new();
@@ -431,6 +422,8 @@ pub fn check<T: FieldValue>(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use lindworm_world::Fx;
+
     use super::*;
 
     const SCENE: &str = "lindworm-scene 1

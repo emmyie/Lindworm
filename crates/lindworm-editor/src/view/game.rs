@@ -2,7 +2,7 @@ use lindworm_app::Controls;
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_player::{Fit, held_buttons};
 use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
-use lindworm_world::{Input as _, Pad};
+use lindworm_world::Pad;
 
 use super::{HEADER, focus_on_click, paint};
 use crate::actions::{Action, keys};

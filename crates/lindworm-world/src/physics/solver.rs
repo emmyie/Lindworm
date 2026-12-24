@@ -12,10 +12,11 @@ use lindworm_sim::{EntityId, hash_fields};
 use super::fine::{Fine, Fine2};
 use super::list::List;
 use super::solid::{Meeting, Solid};
+use crate::TICKS_PER_SECOND;
 
 /// Small steps per tick.
-const STEPS: u32 = 4;
-const STEPS_PER_SECOND: Fine = Fine::ratio(60 * STEPS as i64, 1);
+pub const STEPS: u32 = 4;
+const STEPS_PER_SECOND: Fine = Fine::ratio(TICKS_PER_SECOND as i64 * STEPS as i64, 1);
 const STEP: Fine = Fine::ONE.over(STEPS_PER_SECOND);
 
 /// How often all pushes are gone through in each step.
@@ -40,8 +41,9 @@ const FASTEST: Fine = Fine::ratio(2000, 1);
 struct Softness {
     /// The part of a distance that is made up for in a second.
     rate: Fine,
-    /// The parts of the needed and the present push that are used.
+    /// How much of the push that is still needed gets added.
     share: Fine,
+    /// How much of the push that is there already is let go.
     leak: Fine,
 }
 
@@ -58,6 +60,8 @@ impl Softness {
     }
 }
 
+// 60 swings per second are a quarter of the small steps in a second, which they can
+// still follow. The calm of 10 for contacts and 2 for pins is what Box2D starts with.
 const CONTACT: Softness = Softness::new(60, 10);
 const PIN: Softness = Softness::new(60, 2);
 
@@ -317,11 +321,14 @@ impl Contact {
         let Meeting { point, away, gap, key } = *meeting;
         let arms = [point - a.position, point - b.position];
         let weight = |way| Fine::ONE.over(a.give(arms[0], way) + b.give(arms[1], way));
-        // The keys are in the same order as the pairs, except within a pair.
+        // The grips are sorted by their objects, though not by key within a pair.
         let objects = parts.map(|part| part.object);
         let start = grips.partition_point(|grip| grip.objects < objects);
-        let same_pair = grips.iter().skip(start).take_while(|grip| grip.objects == objects);
-        let before = same_pair.into_iter().find(|grip| grip.key == key);
+        let before = grips
+            .iter()
+            .skip(start)
+            .take_while(|grip| grip.objects == objects)
+            .find(|grip| grip.key == key);
         Contact {
             pair,
             key,
@@ -380,17 +387,17 @@ impl Contact {
 
 impl Pin {
     fn arms(&self, movers: &List<Mover>) -> [Fine2; 2] {
-        let arm = |end: (u32, Fine2)| end.1.turned(movers[end.0].along);
-        [arm((self.movers[0], self.points[0])), arm((self.movers[1], self.points[1]))]
+        let [a, b] = self.movers;
+        let [point_a, point_b] = self.points;
+        [point_a.turned(movers[a].along), point_b.turned(movers[b].along)]
     }
 
     fn swing_back(&self, movers: &mut List<Mover>) {
         let [a, b] = self.movers;
-        let give = movers[a].turn_lightness + movers[b].turn_lightness;
+        let (own, other) = (movers[a].turn_lightness, movers[b].turn_lightness);
         let turn = movers[a].turn.wrapping_sub(movers[b].turn).wrapping_sub(self.rest);
         let speed = Fine::TURN * self.spring;
-        let push = (-Fine::from_turn(turn) * speed * speed * STEP).over(give);
-        let (own, other) = (movers[a].turn_lightness, movers[b].turn_lightness);
+        let push = (-Fine::from_turn(turn) * speed * speed * STEP).over(own + other);
         movers[a].spin += push * own;
         movers[b].spin -= push * other;
     }

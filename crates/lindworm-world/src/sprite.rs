@@ -52,7 +52,7 @@ pub struct Sprite {
     /// The picture is multiplied with this color, so white leaves it as it is.
     #[default(0xFFFFFF)]
     pub color: Color,
-    /// Sprites and shapes with a higher number are drawn on top.
+    /// Whatever has a higher number is drawn on top.
     pub order: i32,
 }
 
@@ -135,7 +135,8 @@ pub struct Animation {
     /// How many frames have passed since it started.
     #[hidden]
     pub time: Fx,
-    /// What `time` is too coarse for, so that nothing gets lost over many ticks.
+    /// The part of a frame that is too small for `time`, kept so that nothing gets
+    /// lost over many ticks.
     #[hidden]
     pub rest: i32,
     /// Whether the last frame was shown for its full time.

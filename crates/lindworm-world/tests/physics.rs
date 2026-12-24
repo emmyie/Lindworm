@@ -44,10 +44,10 @@ fn ball(world: &mut World, name: &str, position: Vec2) -> EntityId {
 }
 
 /// A world with a floor whose top is at 0.
-fn with_floor() -> (World, EntityId) {
+fn with_floor() -> World {
     let mut world = World::empty(0);
-    let floor = fixed(&mut world, "Floor", vec2!(0, -1), vec2!(40, 2));
-    (world, floor)
+    fixed(&mut world, "Floor", vec2!(0, -1), vec2!(40, 2));
+    world
 }
 
 /// In degrees, from -180 to 180.
@@ -62,7 +62,7 @@ fn assert_close(value: Fx, expected: Fx, by: Fx) {
 
 #[test]
 fn a_pile_stands_still() {
-    let (mut world, _) = with_floor();
+    let mut world = with_floor();
     let heights = (0..12).map(|floor| Fx::int(floor) + fx!(0.5));
     let pile: Vec<_> =
         heights.map(|y| loose(&mut world, "Box", Vec2::new(fx!(0), y), BOX)).collect();
@@ -99,7 +99,7 @@ fn weight_decides_who_gives_way() {
 
 #[test]
 fn something_light_carries_something_heavy() {
-    let (mut world, _) = with_floor();
+    let mut world = with_floor();
     let light = loose(&mut world, "Light", vec2!(0, 0.5), BOX);
     let heavy = loose(&mut world, "Heavy", vec2!(0, 2), vec2!(2, 2));
     world.body[heavy].weight = fx!(100);
@@ -132,7 +132,7 @@ fn friction_holds_until_the_slope_is_too_steep() {
 
 #[test]
 fn things_tip_over_an_edge_unless_they_stay_upright() {
-    let (mut world, _) = with_floor();
+    let mut world = with_floor();
     fixed(&mut world, "Table", vec2!(0, 1), vec2!(2, 2));
     let tipping = loose(&mut world, "Tipping", vec2!(1.2, 2.5), BOX);
     run(&mut world, 120);
@@ -147,7 +147,7 @@ fn things_tip_over_an_edge_unless_they_stay_upright() {
 
 #[test]
 fn balls_roll() {
-    let (mut world, _) = with_floor();
+    let mut world = with_floor();
     let id = ball(&mut world, "Ball", vec2!(0, 0.5));
     world.body[id].velocity.x = fx!(3);
     run(&mut world, 120);
@@ -235,7 +235,7 @@ fn a_chain_hangs_together_until_its_top_is_gone() {
 #[test]
 fn colliders_inside_a_body_belong_to_it() {
     // A table: the top is the body, and the legs are only colliders.
-    let (mut world, _) = with_floor();
+    let mut world = with_floor();
     let top = loose(&mut world, "Top", vec2!(0, 3), vec2!(4, 0.5));
     for x in [fx!(-1.75), fx!(1.75)] {
         let leg = fixed(&mut world, "Leg", Vec2::new(x, fx!(-1)), vec2!(0.5, 2));
@@ -249,7 +249,7 @@ fn colliders_inside_a_body_belong_to_it() {
 
 #[test]
 fn a_body_inside_a_turned_object_falls_straight_down() {
-    let (mut world, _) = with_floor();
+    let mut world = with_floor();
     let outer = world.objects.add("Outer");
     let turned = Place { angle: Angle::degrees(30), scale: vec2!(2, 2), ..Place::at(vec2!(3, 4)) };
     world.place.set(outer, turned);
@@ -277,6 +277,22 @@ fn fast_things_do_not_pass_through_walls() {
     assert!(world.place[id].position.x < fx!(4.3), "{:?}", world.place[id].position);
 }
 
+/// It moves eight times its own size in one tick. The manual promises less.
+#[test]
+fn a_small_and_fast_ball_does_not_pass_through_a_thin_wall() {
+    // Wherever it starts, so that no tick happens to end in the right place.
+    for start in 0..20 {
+        let mut world = World::empty(0);
+        fixed(&mut world, "Wall", vec2!(5, 0), vec2!(0.1, 10));
+        let size = vec2!(0.2, 0.2);
+        let id = loose(&mut world, "Ball", Vec2::new(Fx::ratio(start, 10), Fx::ZERO), size);
+        world.collider[id].form = Form::Round;
+        world.body[id] = Body { velocity: vec2!(100, 0), gravity: fx!(0), ..Body::default() };
+        run(&mut world, 30);
+        assert!(world.place[id].position.x < fx!(5), "from {start}: {:?}", world.place[id]);
+    }
+}
+
 #[test]
 fn slow_turns_are_not_lost() {
     let mut world = World::empty(0);
@@ -288,7 +304,7 @@ fn slow_turns_are_not_lost() {
 
 #[test]
 fn wild_numbers_do_not_end_the_game() {
-    let (mut world, _) = with_floor();
+    let mut world = with_floor();
     let mut wild = Vec::new();
     for (index, size) in [vec2!(0.001, 0.001), vec2!(30000, 30000), BOX].into_iter().enumerate() {
         for weight in [Fx::MIN, fx!(0), fx!(0.0001), Fx::MAX] {

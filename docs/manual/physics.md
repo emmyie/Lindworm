@@ -39,6 +39,7 @@ A seesaw is a long box with Body, Collider and Hinge, and nothing in **To**. Put
 | Code | What it gives |
 |---|---|
 | `world.touches.of(id)` | Everything that touches this object |
+| `world.touches.iter()` | Every touch, one for each of the two objects of a pair |
 | `world.touches.between(a, b)` | The touch of these two, or `None` |
 | `touch.other` | The other object |
 | `touch.away` | The direction away from the other one, with length 1. It points up if this object stands on the other. |

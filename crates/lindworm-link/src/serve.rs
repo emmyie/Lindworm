@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::{process, thread};
 
 use lindworm_run::{History, message_of};
-use lindworm_world::{EntityId, Input, Pad, Project, Scene, Sim};
+use lindworm_world::{EntityId, Pad, Project, Scene, Sim};
 
 use crate::describe::point;
 use crate::framing::{self, Piece, Splitter};

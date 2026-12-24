@@ -27,6 +27,7 @@ impl Fx {
     /// # Panics
     ///
     /// If `value` is outside -32,768 to 32,767.
+    #[track_caller]
     pub const fn int(value: i32) -> Fx {
         Fx::ratio(value, 1)
     }
@@ -45,10 +46,11 @@ impl Fx {
     /// # Panics
     ///
     /// If the result does not fit, or if `denominator` is 0.
+    #[track_caller]
     pub const fn ratio(numerator: i32, denominator: i32) -> Fx {
         let raw = ((numerator as i64) << 16) / denominator as i64;
         if raw < i32::MIN as i64 || raw > i32::MAX as i64 {
-            panic!("this constant does not fit in Fx, which covers -32768 to 32768");
+            panic!("this number does not fit in Fx, which covers -32768 to 32768");
         }
         Fx(raw as i32)
     }
@@ -313,6 +315,12 @@ mod tests {
     fn printing() {
         assert_eq!(Fx::ratio(-5, 4).to_string(), "-1.25000");
         assert_eq!(Fx::MIN.to_string(), "-32768.00000");
+    }
+
+    #[test]
+    #[should_panic(expected = "does not fit in Fx")]
+    fn a_whole_number_that_is_too_large_panics() {
+        let _ = Fx::int(32_768);
     }
 
     #[test]

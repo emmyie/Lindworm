@@ -10,10 +10,11 @@ use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx, hash_fields};
 use crate::{Body, Collider, Form, Hinge, Objects, Place, Project};
 use fine::{Fine, Fine2};
 use list::List;
-use solver::{Grip, Mover, Pair, Part, Pin, Solver};
+use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
 
-/// Bodies stop this far from the middle of the world. Up to here, the distance
-/// between two of them always fits in an `Fx`.
+/// Bodies stop this far from the middle of the world. Up to here, two of their
+/// positions can always be subtracted. The length of the difference can still be
+/// too large for an `Fx`.
 const EDGE: Fx = fx!(16000);
 
 const LIGHTEST: Fx = fx!(0.01);
@@ -97,8 +98,9 @@ impl Touches {
 /// finds out what touches what. Put it into the list of systems, after those that
 /// set velocities.
 pub fn physics(world: &mut impl Project) {
-    // Everything else is built with the engine, which is faster than the game
-    // while it is worked on.
+    // This function is generic, so it is compiled as a part of the game. `advance`
+    // is not, so it is compiled with the engine, which is optimized even while the
+    // game is worked on.
     advance(world.moving());
 }
 
@@ -276,8 +278,10 @@ impl<'a> Group<'a> {
         let mut boxes = Vec::new();
         for (index, part) in (0..).zip(parts.iter()) {
             let solid = part.solid(movers);
-            let haste =
-                movers[part.mover].haste(part.reach) * Fine::ratio(5, 1) + Fine::ratio(1, 10);
+            // As far as it can get in the small steps of this tick, and in one more,
+            // for what speeds up meanwhile. 1/10 is for what stands still at first.
+            let steps = Fine::ratio(i64::from(STEPS) + 1, 1);
+            let haste = movers[part.mover].haste(part.reach) * steps + Fine::ratio(1, 10);
             let reach = solid.reach() + Fine2::new(haste, haste);
             boxes.push((solid.center - reach, solid.center + reach, index, part));
         }

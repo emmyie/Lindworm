@@ -105,7 +105,7 @@ pub struct Part {
     pub fields: Vec<(String, String)>,
 }
 
-/// Why a text is not a scene.
+/// Why a text is not a scene, or not a [`Sheet`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SceneError {
     pub line: u32,
@@ -114,7 +114,7 @@ pub struct SceneError {
 
 impl fmt::Display for SceneError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "scene line {}: {}", self.line, self.problem)
+        write!(f, "line {}: {}", self.line, self.problem)
     }
 }
 
@@ -183,17 +183,15 @@ impl Scene {
     ///
     /// If the text is not a scene, with the first line that is wrong.
     pub fn parse(text: &str) -> Result<Scene, SceneError> {
+        let mut lines = text.lines();
+        if lines.next() != Some(HEADER) {
+            return Err(SceneError { line: 1, problem: "expected `lindworm-scene 1`" });
+        }
         let mut all = Scene::default();
         // Whether the lines are about the last picture, and not the last object.
         let mut is_sheet = false;
-        for (line, number) in text.lines().zip(1..) {
+        for (line, number) in lines.zip(2..) {
             let error = |problem| SceneError { line: number, problem };
-            if number == 1 {
-                if line != HEADER {
-                    return Err(error("expected `lindworm-scene 1`"));
-                }
-                continue;
-            }
             let content = line.trim_start_matches(' ');
             if content.is_empty() {
                 continue;
@@ -271,9 +269,6 @@ impl Scene {
                 }
                 _ => return Err(error("expected zero, two or four spaces at the start")),
             }
-        }
-        if text.is_empty() {
-            return Err(SceneError { line: 1, problem: "expected `lindworm-scene 1`" });
         }
         Ok(all)
     }

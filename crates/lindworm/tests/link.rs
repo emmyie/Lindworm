@@ -5,7 +5,6 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use lindworm::Input;
 use lindworm::prelude::*;
 use lindworm_link::{FieldKind, FromGame, GameProcess, Moment, Received, ToGame};
 

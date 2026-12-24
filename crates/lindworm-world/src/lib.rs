@@ -34,8 +34,8 @@ pub use field::{Field, FieldValue, Kind};
 pub use keys::{Button, Keys, Pad};
 pub use lindworm_derive::{Choice, Component};
 pub use lindworm_sim::{
-    Angle, EntityId, Fx, Game, Input, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2,
-    fx, vec2,
+    Angle, EntityId, Fx, Game, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2, fx,
+    vec2,
 };
 pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};

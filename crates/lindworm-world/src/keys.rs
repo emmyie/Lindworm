@@ -1,4 +1,4 @@
-use lindworm_sim::{Fx, Input, Vec2, hash_fields};
+use lindworm_sim::{Fx, Vec2, hash_fields};
 
 macro_rules! buttons {
     ($($name:ident),+ $(,)?) => {
@@ -50,6 +50,10 @@ buttons!(
     MouseMiddle,
 );
 
+// Every button needs a bit of its own in a `Pad`. A 33rd one would need a new
+// layout of the inputs.
+const _: () = assert!(Button::ALL.len() <= 32);
+
 impl Button {
     const fn bit(self) -> u32 {
         1 << self as u32
@@ -66,7 +70,8 @@ pub struct Pad {
 }
 
 impl Pad {
-    /// The mouse can be up to 8 half heights away from the middle.
+    /// How many steps of the mouse make half the height of the view. It can point
+    /// up to 8 such half heights away from the middle.
     pub const MOUSE_UNIT: i16 = 4096;
 
     /// `mouse` is measured from the middle of the view in units of
@@ -79,15 +84,15 @@ impl Pad {
     pub fn mouse(self) -> [i16; 2] {
         self.mouse
     }
-}
 
-impl Input for Pad {
-    fn to_bits(self) -> u64 {
+    /// The pad in 64 bits, to send it to another program.
+    pub fn to_bits(self) -> u64 {
         let [x, y] = self.mouse.map(|value| u64::from(value.cast_unsigned()));
         x << 48 | y << 32 | u64::from(self.buttons)
     }
 
-    fn from_bits(bits: u64) -> Pad {
+    /// The reverse of [`Pad::to_bits`]. It accepts any value.
+    pub fn from_bits(bits: u64) -> Pad {
         let mouse = [bits >> 48, bits >> 32].map(|part| (part as u16).cast_signed());
         Pad { buttons: bits as u32, mouse }
     }

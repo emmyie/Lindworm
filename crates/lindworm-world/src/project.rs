@@ -15,7 +15,7 @@ use crate::{
 pub const TICKS_PER_SECOND: u32 = 60;
 
 /// How many seconds a tick takes. Multiply speeds with it.
-pub const STEP: Fx = Fx::ratio(1, 60);
+pub const STEP: Fx = Fx::ratio(1, TICKS_PER_SECOND as i32);
 
 /// The part of a world that every game has.
 pub struct Blocks<'a> {
@@ -126,9 +126,7 @@ impl Beginning {
 
 pub fn begin_tick(keys: &mut Keys, log: &mut Log, tick: &Tick<Pad>) {
     log.lines.clear();
-    if let [pad] = tick.inputs {
-        keys.update(*pad);
-    }
+    keys.update(tick.inputs[0]);
 }
 
 /// The objects of the scene have the same IDs in every round, and those that

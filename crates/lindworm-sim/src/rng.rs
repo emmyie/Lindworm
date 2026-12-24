@@ -6,9 +6,10 @@ const MULTIPLIER: u64 = 6_364_136_223_846_793_005;
 /// A random number generator: PCG32, the XSH-RR 64/32 variant from
 /// <https://www.pcg-random.org>.
 ///
-/// Keep one in the game state for each purpose, such as spawning or loot, and
-/// give each its own `stream`. Drawing one more number for loot then leaves
-/// spawning unchanged.
+/// Two with the same seed and another `stream` give unrelated numbers. So give
+/// each purpose, such as spawning or loot, its own: drawing one more number for loot
+/// then leaves spawning unchanged. A world made with `project!` has one as
+/// `world.random`, on stream 0.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Rng {
     pub(crate) state: u64,

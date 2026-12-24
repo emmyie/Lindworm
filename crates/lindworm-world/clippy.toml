@@ -1,5 +1,5 @@
 # Types that can make game rules differ between runs or platforms.
-# Every crate that contains game rules needs a copy of this file.
+# Every rules crate of the engine has a copy of this file.
 disallowed-types = [
     { path = "f32", reason = "use Fx" },
     { path = "f64", reason = "use Fx" },

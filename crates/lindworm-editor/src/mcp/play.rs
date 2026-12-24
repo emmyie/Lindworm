@@ -2,7 +2,7 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 
 use lindworm_link::{CrashInfo, Moment, ObjectInfo};
-use lindworm_world::{Button, Input, Pad, Scene};
+use lindworm_world::{Button, Pad, Scene};
 use serde::Deserialize;
 use serde_json::Value;
 

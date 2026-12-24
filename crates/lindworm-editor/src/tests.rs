@@ -6,7 +6,7 @@ use std::{env, fs, process, thread};
 
 use lindworm_app::{Controls, Screen as Window};
 use lindworm_ui::{Id, Theme, Ui};
-use lindworm_world::{Button, Input as _, Pad};
+use lindworm_world::{Button, Pad};
 use serde_json::{Value, json};
 
 use crate::actions::{self, ACTIONS, Action};

@@ -25,7 +25,14 @@ pub struct Meeting {
     pub away: Fine2,
     /// The distance between them. Below zero, they overlap.
     pub gap: Fine,
-    /// Which sides and corners meet. It stays the same while they do.
+    /// Which sides and corners meet. It stays the same while they do. It is zero
+    /// for circles. For two boxes, these bits are set:
+    ///
+    /// - 1: the side that the contact is measured from belongs to the second box.
+    /// - 2: that side is a top or bottom, and not a left or right.
+    /// - 4: it faces down or left, as its own box sees it.
+    /// - 8: the side of the other box that lies against it is a top or bottom.
+    /// - 16: the point is at the second end of that side.
     pub key: u8,
 }
 
@@ -148,8 +155,7 @@ impl Solid {
         if at.iter().all(|at| *at > side.half) || at.iter().all(|at| *at < -side.half) {
             return;
         }
-        for (end, (own, start, stop)) in
-            [(0, (at[0], ends[0], ends[1])), (16, (at[1], ends[1], ends[0]))]
+        for (end, own, start, stop) in [(0, at[0], ends[0], ends[1]), (16, at[1], ends[1], ends[0])]
         {
             let cut = own.clamp(-side.half, side.half) - own;
             let point = if cut == Fine::ZERO {

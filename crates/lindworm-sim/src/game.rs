@@ -1,14 +1,5 @@
 use crate::{StateHash, StateHasher};
 
-/// What one player does during one tick.
-///
-/// It must fit in 64 bits, which keeps recordings small.
-pub trait Input: Copy + Default + 'static {
-    fn to_bits(self) -> u64;
-    /// The reverse of [`Input::to_bits`]. It must accept any value.
-    fn from_bits(bits: u64) -> Self;
-}
-
 /// What a system may know about the current tick.
 pub struct Tick<'a, I> {
     pub number: u32,
@@ -24,7 +15,8 @@ pub struct System<G: Game> {
 
 /// The complete state of a game, and the rules that change it.
 pub trait Game: Clone + StateHash + 'static {
-    type Input: Input;
+    /// What one player does during one tick, as integers.
+    type Input: Copy + 'static;
     /// What a run starts from besides its seed, such as a scene. Use `()` for a game
     /// that always starts the same way.
     type Start: Clone + 'static;

@@ -3,19 +3,10 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use lindworm_run::{History, Recording, RunError, check_independent, check_rollback, play};
-use lindworm_sim::{Game, Input, StateHash, StateHasher, System};
+use lindworm_sim::{Game, StateHash, StateHasher, System};
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Add(u8);
-
-impl Input for Add {
-    fn to_bits(self) -> u64 {
-        self.0.into()
-    }
-    fn from_bits(bits: u64) -> Add {
-        Add(bits as u8)
-    }
-}
 
 /// Adds up its input. `RULES` picks which fault to plant.
 #[derive(Clone)]

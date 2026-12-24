@@ -4,7 +4,7 @@ extern crate lindworm_world as lindworm;
 
 use lindworm::{
     Animation, Body, Button, Camera, Choice, Collider, Component, EntityId, Frames, Fx, Game, Kind,
-    Look, Pad, Place, Project, STEP, Scene, Shape, Sprite, Vec2, fx, vec2,
+    Look, Pad, Place, Project, Scene, Shape, Sprite, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback, play};
 
@@ -123,10 +123,6 @@ fn run(world: &mut World, ticks: u32, pad: Pad) {
     }
 }
 
-fn named(world: &World, name: &str) -> Option<EntityId> {
-    world.objects.find(name)
-}
-
 #[test]
 fn components_describe_themselves() {
     assert_eq!(Moth::DOC, "Flies to the closest light.\nIt gets there sooner or later.");
@@ -136,7 +132,7 @@ fn components_describe_themselves() {
     assert_eq!((mood.kind, seen.kind), (Kind::Choice(&["Calm", "Curious"]), Kind::Hidden));
 
     let mut world = world(NIGHT);
-    let moth = named(&world, "Moth").unwrap();
+    let moth = world.objects.find("Moth").unwrap();
     let read = |world: &World, field| world.moth[moth].read(field, &world.objects);
     assert_eq!(read(&world, "speed").as_deref(), Some("4.5"));
     assert_eq!(read(&world, "target").as_deref(), Some("00000003"));
@@ -151,7 +147,8 @@ fn components_describe_themselves() {
 #[test]
 fn objects_move_with_the_one_they_are_inside_of() {
     let mut world = world(NIGHT);
-    let (lantern, glow) = (named(&world, "Lantern").unwrap(), named(&world, "Glow").unwrap());
+    let (lantern, glow) =
+        (world.objects.find("Lantern").unwrap(), world.objects.find("Glow").unwrap());
     let glow_at = |world: &World| world.objects.place(&world.place, glow).position;
     assert_eq!(glow_at(&world), vec2!(6, 1));
     world.place[lantern].angle = lindworm::Angle::degrees(90);
@@ -160,14 +157,14 @@ fn objects_move_with_the_one_they_are_inside_of() {
 
     world.objects.remove(lantern);
     run(&mut world, 1, Pad::default());
-    assert_eq!(named(&world, "Glow"), None, "what is inside goes as well");
+    assert_eq!(world.objects.find("Glow"), None, "what is inside goes as well");
     assert!(!world.shape.has(glow));
 }
 
 #[test]
 fn rules_react_to_touches_and_log_what_happened() {
     let mut world = world(NIGHT);
-    let moth = named(&world, "Moth").unwrap();
+    let moth = world.objects.find("Moth").unwrap();
     let mut ticks = 0;
     while world.log.lines().is_empty() {
         run(&mut world, 1, Pad::default());
@@ -175,7 +172,7 @@ fn rules_react_to_touches_and_log_what_happened() {
         assert!(ticks < 200, "the moth never arrived");
     }
     assert_eq!(world.log.lines(), ["Moth got there"]);
-    assert_eq!(named(&world, "Lantern"), None);
+    assert_eq!(world.objects.find("Lantern"), None);
     assert!(world.moth[moth].target.is_some(), "a moth keeps the id, but nobody has it");
     run(&mut world, 1, Pad::default());
     assert!(world.log.lines().is_empty());
@@ -217,7 +214,7 @@ fn a_scene_keeps_what_the_game_does_not_know() {
     let (world, issues) = World::load(1, &scene);
     let found: Vec<_> = issues.iter().map(|i| (i.component.as_str(), i.field.as_str())).collect();
     assert_eq!(found, [("wasp", ""), ("moth", "wings")]);
-    let moth = named(&world, "Moth").unwrap();
+    let moth = world.objects.find("Moth").unwrap();
     assert!(world.moth[moth].target.is_some(), "the rest still works");
 }
 
@@ -261,7 +258,7 @@ fn runs_repeat_exactly() {
         history.push(&[Pad::new(space.into_iter(), [tick as i16 * 8, -500])]).unwrap();
     }
     let end = history.at(240);
-    assert!(named(end.game(), "Spark").is_some());
+    assert!(end.game().objects.find("Spark").is_some());
     assert_eq!(play(history.recording()).unwrap().last(), Some(&end.hash()));
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
@@ -272,18 +269,18 @@ fn a_restart_begins_the_scene_again() {
     let mut world = world(NIGHT);
     let hold = Pad::new([Button::Space].into_iter(), [0, 0]);
     run(&mut world, 200, hold);
-    assert!(named(&world, "Spark").is_some());
-    assert!(named(&world, "Lantern").is_none(), "the moth got there");
+    assert!(world.objects.find("Spark").is_some());
+    assert!(world.objects.find("Lantern").is_none(), "the moth got there");
     let random = world.random.clone();
     world.restart();
     run(&mut world, 1, hold);
-    assert!(named(&world, "Spark").is_none());
-    assert!(named(&world, "Lantern").is_some());
+    assert!(world.objects.find("Spark").is_none());
+    assert!(world.objects.find("Lantern").is_some());
     assert_eq!((world.tick, world.random == random), (201, true));
     assert!(world.keys.held(Button::Space), "what is held down is not pressed again");
     run(&mut world, 1, hold);
     assert_eq!(world.tick, 202);
-    assert!(named(&world, "Lantern").is_some(), "it only starts again once");
+    assert!(world.objects.find("Lantern").is_some(), "it only starts again once");
 }
 
 #[test]
@@ -295,10 +292,10 @@ fn objects_added_after_a_restart_get_new_ids() {
         run(&mut world, 1, hold);
         old.extend(world.objects.iter().map(|(id, _)| id));
     }
-    assert!(named(&world, "Lantern").is_none(), "its place is free again");
+    assert!(world.objects.find("Lantern").is_none(), "its place is free again");
     world.restart();
     run(&mut world, 1, hold);
-    let lantern = named(&world, "Lantern").unwrap();
+    let lantern = world.objects.find("Lantern").unwrap();
     assert!(old.contains(&lantern), "objects of the scene keep their IDs");
     world.objects.remove(lantern);
     run(&mut world, 1, hold);
@@ -306,11 +303,6 @@ fn objects_added_after_a_restart_get_new_ids() {
         let added = world.objects.add("New");
         assert!(!old.contains(&added), "{added:?} was used before the restart");
     }
-}
-
-#[test]
-fn a_tick_is_a_sixtieth_of_a_second() {
-    assert!((STEP * fx!(60) - fx!(1)).abs() < fx!(0.001));
 }
 
 const LANTERN: &str = "lindworm-scene 1

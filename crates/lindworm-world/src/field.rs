@@ -85,7 +85,7 @@ pub fn write_field<T: FieldValue>(
 }
 
 /// Leaves out zeros at the end, which nobody would write.
-fn short(number: &str) -> &str {
+pub(crate) fn short(number: &str) -> &str {
     match number.split_once('.') {
         Some(_) => number.trim_end_matches('0').trim_end_matches('.'),
         None => number,
