@@ -678,6 +678,7 @@ mod tests {
 | `RandomPlayer::new(seed, &scenes().actions)` | Presses anything. `player.press()` gives the pad for the next tick. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
+| `check_wrong_guesses(&recording, 1..=12)` | Goes ahead with inputs from other ticks, goes back up to 12 ticks, and repeats the right ones, as rollback netcode does |
 | `kept_run::<World>(text, &scenes().actions)` | A recording from [a file](#repeat-a-run-in-a-test) |
 | `play_to_end(&recording)` | The game at the end of a recording, as a `Sim`. It fails if a rule panics, or if one of your checks does not hold. |
 | `play(&recording)` | A hash of the state before the first tick and after each one |

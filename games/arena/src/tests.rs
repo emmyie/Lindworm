@@ -486,3 +486,47 @@ fn the_player_turns_to_the_stick() {
     assert!(is_near(slow, 175), "{slow:?}");
     assert!(is_near(angle_after(fx!(0.3), SECOND), 190));
 }
+
+/// The same after wrong guesses of what the player does, as in rollback netcode: for the
+/// run that is won, through all arenas, and for one with pauses and a new round.
+#[test]
+fn going_back_after_wrong_guesses_changes_nothing() {
+    use lindworm::testing::check_wrong_guesses;
+
+    check_wrong_guesses(&play(SEED, steer).recording, 1..=12).unwrap();
+
+    let mut sim = start(SEED);
+    let mut recording = Recording::<World>::new(SEED, &scenes());
+    let mut step = |sim: &mut Sim<World>, pad: Pad| {
+        recording.push(&[pad]);
+        sim.step(&[pad]);
+    };
+    // Leaves the title screen, stands still until the game is lost, and starts again.
+    let mut rounds = 0;
+    let mut fighting = 0;
+    while rounds == 0 || fighting < 10 * SECOND {
+        let world = sim.game();
+        if is_over(world) {
+            let again = world.act(&["start"], &[], Vec2::ZERO);
+            for pad in [Pad::default(), again, Pad::default()] {
+                step(&mut sim, pad);
+            }
+            rounds += 1;
+        } else if sim.tick() % (3 * SECOND) == 2 * SECOND {
+            // Stops the game for a moment.
+            for _ in 0..2 {
+                let pause = sim.game().act(&["pause"], &[], Vec2::ZERO);
+                step(&mut sim, pause);
+                for _ in 0..SECOND / 4 {
+                    step(&mut sim, Pad::default());
+                }
+            }
+        } else {
+            let player = if rounds == 0 { stand_still } else { steer };
+            let pad = player(world);
+            step(&mut sim, pad);
+            fighting += u32::from(rounds > 0);
+        }
+    }
+    check_wrong_guesses(&recording, 1..=30).unwrap();
+}

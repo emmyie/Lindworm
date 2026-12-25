@@ -23,6 +23,8 @@
 //! [`play`] gives the hash after every tick, to store and [`compare`] with later.
 //! [`check_rollback`] notices state that a snapshot misses, and
 //! [`check_independent`] state outside of the world, such as a global variable.
+//! [`check_wrong_guesses`] goes back after wrong inputs, as rollback netcode does, and so
+//! also notices what a snapshot misses but the same inputs would put back.
 //!
 //! ```
 //! use lindworm::prelude::*;
@@ -45,6 +47,7 @@
 //! check_independent(&recording).unwrap();
 //! ```
 
+pub use lindworm_run::peers::{GuessError, check_wrong_guesses};
 use lindworm_run::step_or_crash;
 pub use lindworm_run::{
     Crash, Recording, RunError, check_independent, check_rollback, compare, play,
