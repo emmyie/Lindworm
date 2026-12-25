@@ -1,10 +1,10 @@
 #![expect(clippy::disallowed_types, reason = "turns places in a chunk into usize")]
 
 use alloc::collections::BTreeMap;
-use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::fmt::Write as _;
 
 use lindworm_sim::{StateHash, StateHasher, hash_fields};
 
@@ -77,10 +77,19 @@ impl Tile {
 
     /// Such as `7`, or `7ft2` if it is mirrored and turned twice.
     pub fn write(self) -> String {
+        let mut text = String::new();
+        self.write_to(&mut text);
+        text
+    }
+
+    /// [`Tile::write`] at the end of a text, for maps, which would otherwise make one
+    /// for every run of tiles.
+    fn write_to(self, text: &mut String) {
         let flip = if self.flip { "f" } else { "" };
-        match self.turns {
-            0 => format!("{}{flip}", self.number),
-            turns => format!("{}{flip}t{turns}", self.number),
+        // Writing into a text cannot fail.
+        let _ = write!(text, "{}{flip}", self.number);
+        if self.turns != 0 {
+            let _ = write!(text, "t{}", self.turns);
         }
     }
 
@@ -100,6 +109,61 @@ impl Tile {
 }
 
 type Chunk = [u16; (SIDE * SIDE) as usize];
+
+/// A chunk with its row and column.
+type Keyed<'a> = (&'a [i32; 2], &'a Arc<Chunk>);
+
+/// Writes the line of one row of cells, which goes through all chunks of one row of
+/// chunks, from left to right. Nothing is written if the row has no tiles.
+fn write_row(text: &mut String, band: &[Keyed], line: i32) {
+    let Some(([row, _], _)) = band.first() else { return };
+    let y = row * SIDE + line;
+    // The cell after the last tile, and the run of equal tiles that ends there.
+    let mut next = None;
+    let mut run = (0_u16, 0_i32);
+    for ([_, column], chunk) in band {
+        let cells = &chunk[(line * SIDE) as usize..((line + 1) * SIDE) as usize];
+        for (x, &bits) in (column * SIDE..).zip(cells) {
+            if bits == 0 {
+                continue;
+            }
+            match next {
+                None => {
+                    let _ = write!(text, "\n{x} {y}");
+                }
+                Some(next) if x > next => {
+                    write_run(text, run);
+                    write_run(text, (0, x - next));
+                    run = (0, 0);
+                }
+                Some(_) => {}
+            }
+            if run.0 == bits {
+                run.1 += 1;
+            } else {
+                write_run(text, run);
+                run = (bits, 1);
+            }
+            next = Some(x + 1);
+        }
+    }
+    write_run(text, run);
+}
+
+/// Writes `count` times the same tile, or that many empty cells for `bits` of 0.
+fn write_run(text: &mut String, (bits, count): (u16, i32)) {
+    if count == 0 {
+        return;
+    }
+    text.push(' ');
+    match Tile::from_bits(bits) {
+        Some(tile) => tile.write_to(text),
+        None => text.push('.'),
+    }
+    if count != 1 {
+        let _ = write!(text, "*{count}");
+    }
+}
 
 /// Which tile is in which cell.
 ///
@@ -133,6 +197,12 @@ impl Cells {
 
     pub fn is_empty(&self) -> bool {
         self.chunks.is_empty()
+    }
+
+    /// How many cells have a tile.
+    pub fn len(&self) -> usize {
+        let filled = |chunk: &Arc<Chunk>| chunk.iter().filter(|bits| **bits != 0).count();
+        self.chunks.values().map(filled).sum()
     }
 
     pub fn get(&self, cell: Cell) -> Option<Tile> {
@@ -180,14 +250,22 @@ impl Cells {
 
     /// The lower left and the upper right cell of a box around all tiles.
     pub fn bounds(&self) -> Option<[Cell; 2]> {
-        let around = |[low, high]: [Cell; 2], (cell, _): (Cell, Tile)| {
+        // Every chunk has a tile, so only those at an edge can have the outermost ones.
+        // The editor asks several times in a frame, also about large maps.
+        let (bottom, top) = (self.chunks.keys().next()?[0], self.chunks.keys().next_back()?[0]);
+        let columns = || self.chunks.keys().map(|key| key[1]);
+        let (left, right) = (columns().min()?, columns().max()?);
+        let at_edge = self.chunks.iter().filter(|([row, column], _)| {
+            *row == bottom || *row == top || *column == left || *column == right
+        });
+        let mut cells = at_edge.flat_map(|(key, chunk)| filled(*key, chunk)).map(|(cell, _)| cell);
+        let first = cells.next()?;
+        Some(cells.fold([first; 2], |[low, high], cell| {
             [
                 Cell::new(low.x.min(cell.x), low.y.min(cell.y)),
                 Cell::new(high.x.max(cell.x), high.y.max(cell.y)),
             ]
-        };
-        let (first, _) = self.iter().next()?;
-        Some(self.iter().fold([first; 2], around))
+        }))
     }
 
     /// Every chunk for drawing: its lower left cell, and [`Tile::to_bits`] for each
@@ -205,31 +283,14 @@ impl Cells {
     /// It starts with the first cell, and then come the tiles. `.` is an empty cell, and
     /// `7*4` stands for four times the same.
     pub fn write(&self) -> String {
-        let mut rows: BTreeMap<i32, BTreeMap<i32, Tile>> = BTreeMap::new();
-        for (cell, tile) in self.iter() {
-            rows.entry(cell.y).or_default().insert(cell.x, tile);
-        }
+        // Straight from the chunks, because the editor writes a map at every step of
+        // painting it.
+        let chunks: Vec<Keyed> = self.chunks.iter().collect();
         let mut text = String::new();
-        for (y, row) in rows.iter().rev() {
-            let mut next = row.keys().next().copied().unwrap_or(0);
-            text.push_str(&format!("\n{next} {y}"));
-            let mut runs: Vec<(Option<Tile>, i32)> = Vec::new();
-            for (x, tile) in row {
-                if *x > next {
-                    runs.push((None, x - next));
-                }
-                match runs.last_mut() {
-                    Some((last, count)) if *last == Some(*tile) => *count += 1,
-                    _ => runs.push((Some(*tile), 1)),
-                }
-                next = x + 1;
-            }
-            for (tile, count) in runs {
-                let name = tile.map_or_else(|| ".".into(), Tile::write);
-                match count {
-                    1 => text.push_str(&format!(" {name}")),
-                    _ => text.push_str(&format!(" {name}*{count}")),
-                }
+        // The chunks of one row of chunks follow each other, from left to right.
+        for band in chunks.chunk_by(|([one, _], _), ([other, _], _)| one == other).rev() {
+            for line in (0..SIDE).rev() {
+                write_row(&mut text, band, line);
             }
         }
         text
@@ -294,6 +355,84 @@ mod tests {
     use lindworm_sim::Rng;
 
     use super::*;
+
+    /// [`Cells::write`] the plain way: from a list of all cells.
+    fn written_plainly(cells: &Cells) -> String {
+        let mut rows: BTreeMap<i32, BTreeMap<i32, Tile>> = BTreeMap::new();
+        for (cell, tile) in cells.iter() {
+            rows.entry(cell.y).or_default().insert(cell.x, tile);
+        }
+        let mut text = String::new();
+        for (y, row) in rows.iter().rev() {
+            let mut next = row.keys().next().copied().unwrap_or(0);
+            text += &alloc::format!("\n{next} {y}");
+            let mut runs: Vec<(Option<Tile>, i32)> = Vec::new();
+            for (x, tile) in row {
+                if *x > next {
+                    runs.push((None, x - next));
+                }
+                match runs.last_mut() {
+                    Some((last, count)) if *last == Some(*tile) => *count += 1,
+                    _ => runs.push((Some(*tile), 1)),
+                }
+                next = x + 1;
+            }
+            for (tile, count) in runs {
+                text += " ";
+                text += &tile.map_or_else(|| ".".into(), Tile::write);
+                if count != 1 {
+                    text += &alloc::format!("*{count}");
+                }
+            }
+        }
+        text
+    }
+
+    /// Writing, counting and measuring work on chunks, and have to give what a list of
+    /// all cells gives.
+    #[test]
+    fn chunks_give_what_a_list_of_all_cells_gives() {
+        let mut random = Rng::new(7, 3);
+        let mut below = |most: i32| random.below(most as u32) as i32;
+        // Around the middle, where cells are negative, and at both limits.
+        let middles = [0, -FURTHEST + 40, FURTHEST - 40];
+        let tiles = [Tile::new(0), Tile::new(7), Tile { flip: true, ..Tile::new(7) }];
+        for round in 0..600 {
+            let mut cells = Cells::default();
+            let middle = Cell::new(middles[below(3) as usize], middles[below(3) as usize]);
+            // From one chunk to many of them with gaps.
+            let spread = 1 + below(100);
+            for _ in 0..below(1 + round) {
+                let cell = middle.beside(below(spread) - spread / 2, below(spread) - spread / 2);
+                let mut tile = tiles[below(3) as usize];
+                if below(8) == 0 {
+                    tile.turns = below(4) as u8;
+                }
+                // Runs, so that equal tiles also meet across the borders of chunks.
+                for along in 0..1 + below(20) {
+                    cells.set(cell.beside(along, 0), Some(tile));
+                }
+            }
+            // The outermost ones too, sometimes.
+            if round % 50 == 0 {
+                cells.set(Cell::new(-FURTHEST, -FURTHEST), Some(Tile::new(4095)));
+                cells.set(Cell::new(FURTHEST - 1, FURTHEST - 1), Some(Tile::new(1)));
+            }
+            let text = cells.write();
+            assert_eq!(text, written_plainly(&cells), "round {round}");
+            assert_eq!(Cells::parse(&text).as_ref(), Some(&cells), "round {round}");
+            assert_eq!(cells.len(), cells.iter().count(), "round {round}");
+            let around = |[low, high]: [Cell; 2], (cell, _): (Cell, Tile)| {
+                [
+                    Cell::new(low.x.min(cell.x), low.y.min(cell.y)),
+                    Cell::new(high.x.max(cell.x), high.y.max(cell.y)),
+                ]
+            };
+            let start = cells.iter().next();
+            let bounds = start.map(|(first, _)| cells.iter().fold([first; 2], around));
+            assert_eq!(cells.bounds(), bounds, "round {round}");
+        }
+    }
 
     #[test]
     fn every_tile_fits_into_16_bits() {
