@@ -1,0 +1,76 @@
+# Menus and other interfaces. A fault here also reaches rules, which ask for what the player
+# pressed.
+
+=== a-button-is-pressed-when-the-mouse-goes-down
+A button is pressed as soon as the mouse goes down on it
+test: -p lindworm-world --test interface a_button_is_pressed_when_the_mouse_is_let_go_over_it
+@ crates/lindworm-world/src/interface/steer.rs
+<<<
+        interface.overlay[overlay].grabbed = Some(found);
+        drag(interface, overlay, found);
+---
+        press(interface, overlay, found);
+>>>
+
+=== a-button-is-pressed-although-the-mouse-went-away
+A button is pressed although the mouse was let go somewhere else
+test: -p lindworm-world --test interface a_button_is_pressed_when_the_mouse_is_let_go_over_it
+@ crates/lindworm-world/src/interface/steer.rs
+<<<
+            if interface.is_mouse_over(grabbed, Fx::ZERO) {
+                press(interface, overlay, grabbed);
+            }
+---
+            press(interface, overlay, grabbed);
+>>>
+
+=== a-button-that-is-off-can-be-chosen
+A button that is off can still be chosen and pressed
+test: -p lindworm-world --test interface what_is_off_is_dim_and_cannot_be_chosen
+@ crates/lindworm-world/src/interface/mod.rs
+<<<
+        let buttons = self.button.iter().filter(|(_, button)| !button.off).map(|(id, _)| id);
+---
+        let buttons = self.button.iter().map(|(id, _)| id);
+>>>
+
+=== letters-of-a-name-are-also-keys
+Rules notice the keys of a player who writes a name
+test: -p lindworm-world --test interface a_name_can_be_written
+@ crates/lindworm-world/src/interface/mod.rs
+<<<
+    let is_writing = was_writing || typing::written(&interface).is_some();
+    interface.keys.set_writing(is_writing);
+---
+    let _ = was_writing;
+>>>
+
+=== new-things-in-a-stack-come-in-the-order-of-their-places
+What a rule adds to a stack comes before what was there
+test: -p lindworm-world --test interface a_stack_keeps_the_order_of_the_scene_and_puts_new_ones_last
+@ crates/lindworm-world/src/interface/layout.rs
+<<<
+    let all = || old.iter().chain(is_new).copied();
+---
+    let all = || is_new.iter().chain(&old).copied();
+>>>
+
+=== what-is-pinned-does-not-know-the-window
+What is pinned stays at the edge of a window of 16 by 9
+test: -p lindworm-world --test interface what_is_pinned_holds_on_to_the_edge_of_every_window
+@ crates/lindworm-world/src/interface/layout.rs
+<<<
+            let window = interface.keys.window_half();
+---
+            let window = Vec2::new(Fx::ratio(16, 9), Fx::ONE);
+>>>
+
+=== every-game-has-the-hash-of-an-interface
+The empty tables of an interface change the hash of every game
+test: -p lindworm-world --test interface a_game_without_an_interface_keeps_its_hashes
+@ crates/lindworm-world/src/project.rs
+<<<
+        self.has_interface || tables.iter().any(is_used)
+---
+        self.has_interface || tables.iter().any(is_used) || true
+>>>
