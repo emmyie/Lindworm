@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, StateHash, StateHasher, Vec2};
 
 use crate::actions::Source;
-use crate::{ActionKind, Actions, Translation};
+use crate::{ActionKind, Actions, Scene, Translation};
 
 macro_rules! buttons {
     ($($name:ident),+ $(,)?) => {
@@ -291,6 +291,21 @@ struct Held {
     actions: u128,
 }
 
+/// The keys with the actions taken from the scenes again, which they are a copy of.
+pub fn rebuilt_keys(keys: &Keys, scenes: &Scene) -> Keys {
+    let Keys { now, before, mouse, has_mouse_moved, ways, wish, pointer, actions: _ } = keys;
+    Keys {
+        now: *now,
+        before: *before,
+        mouse: *mouse,
+        has_mouse_moved: *has_mouse_moved,
+        ways: *ways,
+        wish: wish.clone(),
+        pointer: *pointer,
+        actions: Arc::new(scenes.actions.clone()),
+    }
+}
+
 impl StateHash for Keys {
     fn hash_into(&self, hasher: &mut StateHasher) {
         let Keys { now, before, mouse, has_mouse_moved, ways, wish, pointer, actions } = self;
@@ -555,6 +570,11 @@ mod tests {
         let moved = "button jump\nbutton shoot\ndirection aim\n  RightStick\ndirection move\n";
         let expected = pad(&[0], [[0, 0], [50, 0]]);
         assert_eq!(read(moved), expected);
+        // The same with the second direction, which was the first one before.
+        let two = actions("direction move\ndirection aim\n");
+        let turned = actions("direction aim\ndirection move\n").since(&two);
+        let both = pad(&[], [[50, 0], [0, 70]]);
+        assert_eq!(both.translated(&turned), pad(&[], [[0, 70], [50, 0]]));
         let switched = played.with_switched_window().translated(&actions(moved).since(&old));
         assert_eq!(switched, expected.with_switched_window());
         // It is still the second one in the list.

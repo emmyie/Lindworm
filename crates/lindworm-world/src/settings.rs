@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, StateHash, StateHasher, hash_fields};
 
 use crate::field::short;
+use crate::rebuild::Rebuild;
 use crate::text::{escape, unescape};
 use crate::{GameSettings, Saved};
 
@@ -46,6 +47,22 @@ pub struct Settings {
     /// [`Pointer`](crate::Pointer).
     pub mouse_speed: Fx,
     own: Vec<Own>,
+}
+
+impl Rebuild for Settings {
+    fn rebuilt(&self) -> Settings {
+        let Settings { full_screen, resolution, vsync, fps_cap, smooth_edges, mouse_speed, own } =
+            self;
+        Settings {
+            full_screen: *full_screen,
+            resolution: *resolution,
+            vsync: *vsync,
+            fps_cap: *fps_cap,
+            smooth_edges: *smooth_edges,
+            mouse_speed: *mouse_speed,
+            own: own.clone(),
+        }
+    }
 }
 
 impl StateHash for Settings {

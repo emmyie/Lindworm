@@ -1,0 +1,212 @@
+# Fixed-point numbers, vectors and angles.
+
+=== multiplication-rounds-down-instead-of-to-nearest
+Multiplication rounds down instead of to nearest
+test: -p lindworm-sim --lib fx::tests::multiplication_rounds_to_nearest_with_ties_up
+@ crates/lindworm-sim/src/fx.rs
+<<<
+        (i64::from(self.0) * i64::from(other.0) + (1 << 15)) >> 16
+---
+        (i64::from(self.0) * i64::from(other.0)) >> 16
+>>>
+
+=== division-rounds-down-instead-of-toward-zero
+Division rounds down instead of toward zero
+test: -p lindworm-sim --lib fx::tests::division_rounds_toward_zero
+@ crates/lindworm-sim/src/fx.rs
+<<<
+        (i64::from(self.0) << 16) / i64::from(other.0)
+---
+        (i64::from(self.0) << 16).div_euclid(i64::from(other.0))
+>>>
+
+=== reading-a-number-rounds-down
+Reading a number rounds down
+test: -p lindworm-sim --lib fx::tests::printed_numbers_read_back_exactly
+@ crates/lindworm-sim/src/fx.rs
+<<<
+        let raw = (whole << 16) + ((fraction << 16) + 99_999) / 100_000;
+---
+        let raw = (whole << 16) + (fraction << 16) / 100_000;
+>>>
+
+=== physics-numbers-lose-rounding-on-the-way-back
+Physics numbers lose rounding on the way back
+test: -p lindworm-world --test tiles nothing_gets_caught_where_tiles_meet
+@ crates/lindworm-world/src/physics/fine.rs
+<<<
+        let raw = self.0.saturating_add(1 << 15) >> 16;
+---
+        let raw = self.0 >> 16;
+>>>
+
+=== physics-multiplication-rounds-down
+Physics multiplication rounds down
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/physics/fine.rs
+<<<
+        narrow((product + (1 << 31)) >> 32)
+---
+        narrow(product >> 32)
+>>>
+
+=== physics-angle-cut-instead-of-rounded
+Physics angle cut instead of rounded
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+    Angle::from_raw((turn.wrapping_add(1 << 15) >> 16) as u16)
+---
+    Angle::from_raw((turn >> 16) as u16)
+>>>
+
+=== sine-table-read-one-step-off-in-two-quarters
+Sine table read one step off in two quarters
+test: -p lindworm-sim --lib angle::tests::every_angle_is_close_to_the_real_sine
+@ crates/lindworm-sim/src/angle.rs
+<<<
+        let position = if quarter & 1 == 1 { 0x4000 - into_quarter } else { into_quarter };
+---
+        let position = if quarter & 1 == 1 { 0x3FFF - into_quarter } else { into_quarter };
+>>>
+
+=== length-of-a-vector-rounded-to-nearest
+Length of a vector rounded to nearest
+test: --manifest-path games/arena/Cargo.toml tests::runs_are_the_same_on_every_computer
+@ crates/lindworm-sim/src/vec2.rs
+<<<
+        narrow(self.length_squared().isqrt() as i64, "vector length")
+---
+        let square = self.length_squared();
+        let root = square.isqrt();
+        narrow((root + u64::from(square - root * root > root)) as i64, "vector length")
+>>>
+
+=== a-timer-cuts-off-instead-of-rounding
+A timer cuts off instead of rounding
+test: -p lindworm-world --lib timer::tests::it_is_the_same_after_it_was_written_down
+@ crates/lindworm-world/src/timer.rs
+<<<
+        let ticks = ((raw + one / 2) / one) as u32;
+---
+        let ticks = (raw / one) as u32;
+>>>
+
+=== animation-forgets-the-rest-of-a-frame
+Animation forgets the rest of a frame
+test: -p lindworm-world --test worlds animations_go_on_by_themselves
+@ crates/lindworm-world/src/sprite.rs
+<<<
+        self.rest = if self.over { 0 } else { (new % WHOLE) as i32 };
+---
+        self.rest = 0;
+>>>
+
+=== saturating-results-may-reach-fx-min
+Saturating results may reach Fx::MIN
+test: -p lindworm-sim --lib fx::tests::saturating_methods_stop_at_both_ends
+@ crates/lindworm-sim/src/fx.rs
+<<<
+    Fx(raw.clamp(-most, most) as i32)
+---
+    Fx(raw.clamp(-most - 1, most) as i32)
+>>>
+
+=== overflow-wraps-around-instead-of-stopping
+Overflow wraps around instead of stopping
+test: -p lindworm-sim --lib fx::tests::addition_overflow_panics
+@ crates/lindworm-sim/src/fx.rs
+<<<
+    match i32::try_from(raw) {
+        Ok(raw) => Fx(raw),
+---
+    match i32::try_from(raw).or(Ok::<i32, ()>(raw as i32)) {
+        Ok(raw) => Fx(raw),
+>>>
+
+=== square-root-of-a-physics-number-rounded-up
+Square root of a physics number rounded up
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/physics/fine.rs
+<<<
+        narrow(raw.isqrt() as i128)
+    }
+
+    /// Radians as an angle, where 2^32 is a full turn.
+---
+        let root = raw.isqrt();
+        narrow((root + u128::from(root * root != raw)) as i128)
+    }
+
+    /// Radians as an angle, where 2^32 is a full turn.
+>>>
+
+=== dot-product-of-two-vectors-subtracts
+Dot product of two vectors subtracts
+test: --manifest-path games/arena/Cargo.toml tests::chasers_do_not_block_each_other_behind_a_wall
+@ crates/lindworm-sim/src/vec2.rs
+<<<
+        self.x * other.x + self.y * other.y
+---
+        self.x * other.x - self.y * other.y
+>>>
+
+=== turning-a-vector-goes-the-wrong-way-in-one-part
+Turning a vector goes the wrong way in one part
+test: -p lindworm-world --lib blocks::tests::places_in_range_are_worked_out_as_with_the_operators
+@ crates/lindworm-sim/src/vec2.rs
+<<<
+            self.x * direction.y + self.y * direction.x,
+---
+            self.x * direction.y - self.y * direction.x,
+>>>
+
+=== the-negative-of-a-vector-keeps-y
+The negative of a vector keeps y
+test: -p lindworm-world --lib physics::solid::tests::circles_leave_boxes_straight_away_from_the_side
+@ crates/lindworm-sim/src/vec2.rs
+<<<
+        Vec2::new(-self.x, -self.y)
+---
+        Vec2::new(-self.x, self.y)
+>>>
+
+=== of-a-vector-adds
+-= of a vector adds
+test: -p lindworm-sim --lib vec2::tests::operators_work_on_both_parts
+@ crates/lindworm-sim/src/vec2.rs
+<<<
+        *self = *self - other;
+---
+        *self = *self + other;
+>>>
+
+=== abs-keeps-the-sign
+Abs keeps the sign
+test: -p lindworm-world --test forms a_shape_is_drawn_where_its_collider_is
+@ crates/lindworm-sim/src/fx.rs
+<<<
+        if self.0 < 0 { -self } else { self }
+---
+        if self.0 < 0 { self } else { self }
+>>>
+
+=== floor-shifts-the-wrong-way
+Floor shifts the wrong way
+test: --manifest-path games/arena/Cargo.toml tests::runs_are_the_same_on_every_computer
+@ crates/lindworm-sim/src/fx.rs
+<<<
+        self.0 >> 16
+---
+        self.0 / (1 << 16)
+>>>
+
+=== is-within-compares-the-wrong-difference
+`is_within` compares the wrong difference
+test: -p lindworm-sim --lib vec2::tests::within_includes_the_edge
+@ crates/lindworm-sim/src/vec2.rs
+<<<
+        let distance = u64::from(distance.raw().unsigned_abs());
+---
+        let distance = u64::from(distance.raw().max(0).unsigned_abs()) + 1;
+>>>

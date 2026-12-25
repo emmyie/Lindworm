@@ -82,16 +82,21 @@ fn project() -> Result<PathBuf> {
 
 /// The files in a folder of the project, with their names relative to it.
 fn files(folder: &str, is_wanted: fn(&str) -> bool) -> Result<Vec<(String, String)>> {
-    let problem = |text: String| Error::new(Span::call_site(), text);
     let folder = project()?.join(folder);
-    let mut found = Vec::new();
-    if folder.is_dir() {
-        find(&folder, "", is_wanted, &mut Vec::new(), &mut found)
-            .map_err(|error| problem(format!("{}: {error}", folder.display())))?;
-    }
-    found.sort();
+    let found = files_in(&folder, is_wanted)
+        .map_err(|error| Error::new(Span::call_site(), format!("{}: {error}", folder.display())))?;
     let files = found.into_iter().map(|(name, path)| (name, path.to_string_lossy().into_owned()));
     Ok(files.collect())
+}
+
+/// In the order of their names, because each disk lists them in another one.
+fn files_in(folder: &Path, is_wanted: fn(&str) -> bool) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut found = Vec::new();
+    if folder.is_dir() {
+        find(folder, "", is_wanted, &mut Vec::new(), &mut found)?;
+    }
+    found.sort();
+    Ok(found)
 }
 
 /// `before` is what the names in this folder start with, and `around` are the folders
@@ -126,4 +131,27 @@ fn find(
     }
     around.pop();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process;
+
+    use super::*;
+
+    /// Some disks list the oldest file first, some the newest, and others go by a number
+    /// that is made from the name. So these are made in a mixed order.
+    #[test]
+    fn files_are_in_the_order_of_their_names_on_every_disk() {
+        let folder = env::temp_dir().join(format!("lindworm-files-{}", process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let names: Vec<String> = (10..60).map(|number| format!("{number}.scene")).collect();
+        for index in 0..names.len() {
+            let name = &names[index * 7 % names.len()];
+            fs::write(folder.join(name), "").unwrap();
+        }
+        let found = files_in(&folder, |name| name.ends_with(".scene")).unwrap();
+        fs::remove_dir_all(&folder).unwrap();
+        assert!(found.iter().map(|(name, _)| name).eq(&names), "{found:?}");
+    }
 }

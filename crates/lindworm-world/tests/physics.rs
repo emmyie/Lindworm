@@ -146,6 +146,37 @@ fn things_tip_over_an_edge_unless_they_stay_upright() {
 }
 
 #[test]
+fn a_hit_changes_no_spin_that_a_rule_gave_to_something_upright() {
+    let mut world = World::empty(0);
+    let hitting = ball(&mut world, "Hitting", vec2!(-3, 0.4));
+    let turning = loose(&mut world, "Turning", Vec2::ZERO, BOX);
+    for id in [hitting, turning] {
+        world.body[id].gravity = fx!(0);
+    }
+    world.body[hitting].velocity = vec2!(8, 0);
+    world.body[turning].spin = fx!(90);
+    world.body[turning].upright = true;
+    run(&mut world, 60);
+    assert!(world.body[turning].velocity.x > fx!(1), "it was hit");
+    assert_close(world.body[turning].spin, fx!(90), fx!(0.01));
+}
+
+/// Next to each other is not inside of each other yet.
+#[test]
+fn what_is_not_solid_notices_only_what_is_inside() {
+    let mut world = World::empty(0);
+    let goal = fixed(&mut world, "Goal", Vec2::ZERO, BOX);
+    world.collider[goal].solid = false;
+    let id = loose(&mut world, "Box", vec2!(1, 0), BOX);
+    world.body[id].gravity = fx!(0);
+    run(&mut world, 1);
+    assert!(world.touches.between(id, goal).is_none());
+    world.place[id].position.x = fx!(0.99);
+    run(&mut world, 1);
+    assert!(world.touches.between(id, goal).is_some());
+}
+
+#[test]
 fn balls_roll() {
     let mut world = with_floor();
     let id = ball(&mut world, "Ball", vec2!(0, 0.5));
@@ -438,4 +469,26 @@ fn runs_repeat_exactly() {
     assert_eq!(end.hash(), 0xbd64_de6f_e3c1_3afa, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
+}
+
+#[test]
+fn nothing_gets_faster_than_the_top_speed() {
+    let mut world = World::empty(0);
+    let id = ball(&mut world, "Ball", Vec2::ZERO);
+    world.body[id].velocity = vec2!(30000, -30000);
+    run(&mut world, 1);
+    assert_eq!(world.body[id].velocity, vec2!(2000, -2000));
+}
+
+/// Where a body is inside of another one follows from where that one is after the tick.
+#[test]
+fn bodies_inside_of_each_other_fall_together() {
+    let mut world = World::empty(0);
+    // The inner one is older, so its ID comes first.
+    let inner = loose(&mut world, "Inner", vec2!(3, 0), BOX);
+    let outer = loose(&mut world, "Outer", vec2!(0, 0), BOX);
+    world.objects.get_mut(inner).unwrap().parent = Some(outer);
+    run(&mut world, 60);
+    assert!(world.place[outer].position.y < fx!(-4));
+    assert_close(world.place[inner].position.y, fx!(0), fx!(0.001));
 }

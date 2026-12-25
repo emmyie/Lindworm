@@ -1,0 +1,92 @@
+# Changing the level, and starting again.
+
+=== a-new-level-keeps-the-old-touches
+A new level keeps the old touches
+test: -p lindworm-world --test scenes a_new_level_begins_without_touches
+@ crates/lindworm-world/src/load.rs
+<<<
+    *world.moving().touches = Touches::default();
+---
+    let _ = Touches::default;
+>>>
+
+=== copies-inside-a-level-stay-when-it-changes
+Copies inside a level stay when it changes
+test: -p lindworm-world --test scenes what_a_rule_takes_out_of_a_level_is_gone_with_it
+@ crates/lindworm-world/src/objects.rs
+<<<
+        object.is_some_and(|object| object.scene_id.is_some() && object.part_of.is_none())
+---
+        object.is_some_and(|object| object.scene_id.is_some())
+>>>
+
+=== a-restart-may-give-old-ids-again
+A restart may give old ids again
+test: -p lindworm-world --test worlds objects_added_after_a_restart_get_new_ids
+@ crates/lindworm-world/src/project.rs
+<<<
+                        $crate::__private::restart(&mut start.objects, &world.objects);
+---
+>>>
+
+=== a-restart-forgets-what-was-saved
+A restart forgets what was saved
+test: --manifest-path games/arena/Cargo.toml tests::the_best_results_are_kept
+@ crates/lindworm-world/src/project.rs
+<<<
+                            saved: world.saved.clone(),
+---
+>>>
+
+=== the-first-level-asked-for-counts
+The first level asked for counts
+test: -p lindworm-world --test scenes the_last_level_asked_for_is_opened
+@ crates/lindworm-world/src/project.rs
+<<<
+        self.next = Some(Next::Level(name));
+---
+        self.next.get_or_insert(Next::Level(name));
+>>>
+
+=== a-restart-starts-the-music-over
+A restart starts the music over
+test: -p lindworm-world --test sounds a_new_round_keeps_volumes_and_music
+@ crates/lindworm-world/src/project.rs
+<<<
+                            sounds: world.sounds.clone(),
+---
+>>>
+
+=== own-values-of-a-copy-are-overwritten-by-its-scene
+Own values of a copy are overwritten by its scene
+test: -p lindworm-world --test scenes every_copy_has_its_own_parts_and_values
+@ crates/lindworm-world/src/load.rs
+<<<
+        if let Some(from) = &object.from
+            && let Err(problem) = self.copy(from, id)
+        {
+            self.report(scene, object.id, "", "", problem);
+        }
+        for part in &object.parts {
+---
+        for part in &object.parts {
+>>>
+<<<
+        let is_animated = object.part("animation").or(object.part("sprite")).is_some();
+---
+        if let Some(from) = &object.from
+            && let Err(problem) = self.copy(from, id)
+        {
+            self.report(scene, object.id, "", "", problem);
+        }
+        let is_animated = object.part("animation").or(object.part("sprite")).is_some();
+>>>
+
+=== a-restart-forgets-the-chosen-settings
+A restart forgets the chosen settings
+test: --manifest-path games/arena/Cargo.toml tests::settings_can_be_changed_and_stay
+@ crates/lindworm-world/src/project.rs
+<<<
+                            settings: world.settings.clone(),
+---
+>>>

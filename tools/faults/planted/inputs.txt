@@ -1,0 +1,125 @@
+# Keys, the mouse, sticks, and more than one player.
+
+=== a-recording-is-cut-as-if-there-were-one-player
+A recording is cut as if there were one player
+test: -p lindworm-run --lib recording::tests::a_tick_has_an_input_of_every_player
+@ crates/lindworm-run/src/recording.rs
+<<<
+        self.inputs.truncate(ticks as usize * G::PLAYERS as usize);
+---
+        self.inputs.truncate(ticks as usize);
+>>>
+
+=== the-inputs-of-a-tick-are-one-player-wide
+The inputs of a tick are one player wide
+test: -p lindworm-run --lib recording::tests::a_tick_has_an_input_of_every_player
+@ crates/lindworm-run/src/recording.rs
+<<<
+        self.inputs.chunks_exact(G::PLAYERS as usize)
+---
+        self.inputs.chunks_exact(1)
+>>>
+
+=== height-of-the-mouse-upside-down-for-large-values
+Height of the mouse upside down for large values
+test: --manifest-path games/arena/Cargo.toml tests::runs_are_the_same_on_every_computer
+@ crates/lindworm-world/src/keys.rs
+<<<
+        let [x, y] = pad.mouse.map(|value| Fx::ratio(value.into(), Pad::MOUSE_UNIT.into()));
+---
+        let [x, y] = pad.mouse.map(|value| Fx::ratio(i32::from(value).max(-4096), Pad::MOUSE_UNIT.into()));
+>>>
+
+=== a-stick-pushed-past-the-circle-stays-too-long
+A stick pushed past the circle stays too long
+test: -p lindworm-world --lib keys::tests::rules_ask_for_actions_by_name
+@ crates/lindworm-world/src/keys.rs
+<<<
+            if is_short { way } else { way.normalized_or(Vec2::ZERO) }
+---
+            let _ = is_short;
+            way
+>>>
+
+=== stick-positions-cut-instead-of-rounded
+Stick positions cut instead of rounded
+test: -p lindworm-player --lib input::tests::keys_and_sticks_do_the_same
+@ crates/lindworm-player/src/input.rs
+<<<
+    stick.map(|axis| (axis / length * part * f32::from(Pad::WAY_UNIT)).round() as i8)
+---
+    stick.map(|axis| (axis / length * part * f32::from(Pad::WAY_UNIT)) as i8)
+>>>
+
+=== sticks-win-over-keys
+Sticks win over keys
+test: -p lindworm-player --lib input::tests::keys_and_sticks_do_the_same
+@ crates/lindworm-player/src/input.rs
+<<<
+        if way != [0, 0] {
+            return way;
+        }
+---
+        if way != [0, 0] && self.sticks == [[0.0; 2]; 2] {
+            return way;
+        }
+>>>
+
+=== the-last-mouse-button-is-lost-in-a-recording
+The last mouse button is lost in a recording
+test: -p lindworm-world --lib keys::tests::a_pad_fits_into_numbers_and_older_ones_still_do
+@ crates/lindworm-world/src/keys.rs
+<<<
+            buttons: start as u32,
+---
+            buttons: start as u32 & 0x7FFF_FFFF,
+>>>
+
+=== switching-the-window-is-lost-in-a-recording
+Switching the window is lost in a recording
+test: -p lindworm-world --lib keys::tests::a_pad_fits_into_numbers_and_older_ones_still_do
+@ crates/lindworm-world/src/keys.rs
+<<<
+            has_switched_window: more >> 96 & 1 != 0,
+---
+            has_switched_window: false,
+>>>
+
+=== actions-beyond-the-first-32-are-lost
+Actions beyond the first 32 are lost
+test: -p lindworm-world --lib keys::tests::a_pad_fits_into_numbers_and_older_ones_still_do
+@ crates/lindworm-world/src/keys.rs
+<<<
+            actions: more << 32 | u128::from((start >> 64) as u32),
+---
+            actions: u128::from((start >> 64) as u32),
+>>>
+
+=== the-eighth-direction-is-lost
+The eighth direction is lost
+test: -p lindworm-world --lib keys::tests::a_pad_fits_into_numbers_and_older_ones_still_do
+@ crates/lindworm-world/src/keys.rs
+<<<
+            ways: [way(start >> 96), way(start >> 112), a, b, c, d, e, f],
+---
+            ways: [way(start >> 96), way(start >> 112), a, b, c, d, e, [f[0], 0]],
+>>>
+
+=== every-held-key-counts-as-just-pressed
+Every held key counts as just pressed
+test: -p lindworm-world --lib keys::tests::rules_ask_for_actions_by_name
+@ crates/lindworm-world/src/keys.rs
+<<<
+        self.before = self.now;
+---
+>>>
+
+=== old-inputs-are-translated-to-the-wrong-direction
+Old inputs are translated to the wrong direction
+test: -p lindworm-world --lib keys::tests::inputs_can_be_read_with_a_newer_list
+@ crates/lindworm-world/src/keys.rs
+<<<
+            Source::Action(place) => way_at(self.ways, *place),
+---
+            Source::Action(_) => way_at(self.ways, 0),
+>>>

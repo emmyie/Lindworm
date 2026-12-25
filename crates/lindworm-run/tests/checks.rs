@@ -2,7 +2,10 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use lindworm_run::{History, Recording, RunError, check_independent, check_rollback, play};
+use lindworm_run::{
+    History, Recording, RunError, check_independent, check_rebuild, check_rollback,
+    check_stored_hashes, compare, hashes_to_store, play,
+};
 use lindworm_sim::{Game, Sim, StateHash, StateHasher, System};
 
 #[derive(Clone, Copy)]
@@ -26,9 +29,16 @@ const UNREPEATABLE: u8 = 7;
 /// Mixes its total on every tick, and panics at the input 255.
 const MIXES: u8 = 8;
 const COUNTS_STEPS: u8 = 9;
+/// Like [`HIDDEN_GLOBAL`], with a global of its own.
+const HIDDEN_PART: u8 = 10;
+/// Has a global that each run sets back when it begins, so that runs one after the other
+/// all look fine.
+const HIDDEN_FROM_THE_START: u8 = 11;
 
 // Only one test uses each of these, because tests run at the same time.
 static HIDDEN: AtomicU32 = AtomicU32::new(0);
+static HIDDEN_OF_PART: AtomicU32 = AtomicU32::new(0);
+static HIDDEN_FROM_START: AtomicU32 = AtomicU32::new(0);
 static HAS_PANICKED: AtomicBool = AtomicBool::new(false);
 static COPIES: AtomicU32 = AtomicU32::new(0);
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -66,6 +76,16 @@ impl<const RULES: u8> Game for Counter<RULES> {
             name: "faulty",
             run: |game, tick| match RULES {
                 HIDDEN_GLOBAL => game.total += u64::from(HIDDEN.fetch_add(1, Ordering::Relaxed)),
+                HIDDEN_PART => {
+                    game.total += u64::from(HIDDEN_OF_PART.fetch_add(1, Ordering::Relaxed));
+                }
+                HIDDEN_FROM_THE_START => {
+                    if tick.number == 0 {
+                        HIDDEN_FROM_START.store(0, Ordering::Relaxed);
+                    }
+                    let count = HIDDEN_FROM_START.fetch_add(1, Ordering::Relaxed);
+                    game.total += u64::from(count);
+                }
                 COUNTS_TICKS => {
                     TICKS.fetch_add(1, Ordering::Relaxed);
                 }
@@ -95,6 +115,9 @@ impl<const RULES: u8> Game for Counter<RULES> {
         if RULES == HIDDEN_GLOBAL {
             HIDDEN.store(0, Ordering::Relaxed);
         }
+        if RULES == HIDDEN_PART {
+            HIDDEN_OF_PART.store(0, Ordering::Relaxed);
+        }
         Counter { total: seed + start }
     }
 }
@@ -120,6 +143,30 @@ fn hidden_global_state_is_caught() {
     assert_eq!(play(&recording).unwrap(), alone, "repeating it misses the fault");
     for result in [check_rollback(&recording, 3), check_independent(&recording)] {
         assert!(matches!(result, Err(RunError::Diverged { .. })), "{result:?}");
+    }
+}
+
+#[test]
+fn a_global_is_caught_that_only_two_runs_in_turn_share() {
+    let recording = recording::<HIDDEN_FROM_THE_START>();
+    let mut other = recording.clone();
+    other.seed += 1;
+    let [alone, other_alone] = [&recording, &other].map(|run| play(run).unwrap());
+    let again = [&recording, &other].map(|run| play(run).unwrap());
+    assert_eq!(again, [alone, other_alone], "one after the other misses the fault");
+    let result = check_independent(&recording);
+    assert!(matches!(result, Err(RunError::Diverged { .. })), "{result:?}");
+}
+
+#[test]
+fn a_run_that_ends_early_is_not_the_same() {
+    assert!(compare(&[1, 2, 3], &[1, 2, 3], "").is_ok());
+    let runs: [(&[u64], &[u64], usize); 4] =
+        [(&[1, 2, 3], &[1, 2], 2), (&[1, 2], &[1, 2, 3], 2), (&[1], &[], 0), (&[1, 2], &[1, 3], 1)];
+    for (expected, actual, first) in runs {
+        let result = compare(expected, actual, "");
+        let is_right = matches!(&result, Err(RunError::Diverged { tick, .. }) if *tick == first);
+        assert!(is_right, "{expected:?} and {actual:?}: {result:?}");
     }
 }
 
@@ -165,6 +212,21 @@ fn a_cut_is_the_same_as_a_branch() {
             history.push(&[Add(add)]).unwrap();
             branch.push(&[Add(add)]).unwrap();
         }
+    }
+}
+
+/// The states between two old snapshots are made again and kept for the next question.
+/// After a cut, they would be those of a past that is gone.
+#[test]
+fn a_cut_forgets_what_was_looked_at_after_it() {
+    let mut history = History::<Counter<CORRECT>>::new(7, &100);
+    (0..5000).for_each(|_| history.push(&[Add(1)]).unwrap());
+    history.at(500);
+    history.cut(200);
+    (0..5000).for_each(|_| history.push(&[Add(2)]).unwrap());
+    let hashes = play(history.recording()).unwrap();
+    for tick in [500, 300, 200, 100] {
+        assert_eq!(history.at(tick).hash(), hashes[tick as usize], "tick {tick}");
     }
 }
 
@@ -350,6 +412,9 @@ fn a_known_state_saves_ticks_and_changes_nothing() {
         }
     });
     assert!(forwards <= 6000, "each tick once, and not {forwards}");
+    let start = history.at(0);
+    let far = cost(&mut || assert_eq!(history.at_from(start.clone(), 5999).tick(), 5999));
+    assert!(far < 60, "a state from far behind is worse than a snapshot: {far} ticks");
     assert_eq!(cost(&mut || assert_eq!(history.at(1199).tick(), 1199)), 599);
     for tick in (600..1199).rev() {
         let ticks = cost(&mut || assert_eq!(history.at(tick).tick(), tick));
@@ -467,4 +532,194 @@ fn any_order_of_questions_and_changes_gives_the_states_of_a_fresh_repeat() {
             );
         }
     }
+}
+
+/// A state with two parts, to see which one a check names. `FAULT` picks what goes
+/// wrong in the right one.
+#[derive(Clone)]
+struct Two<const FAULT: u8> {
+    left: u64,
+    right: u64,
+}
+
+/// The right part is another one after 71 ticks, and the same again one tick later.
+const HEALS: u8 = 1;
+/// The right part is another one from 71 ticks on.
+const STAYS: u8 = 2;
+
+impl<const FAULT: u8> StateHash for Two<FAULT> {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        self.hash_parts(&mut |_, part| part.hash_into(hasher));
+    }
+}
+
+impl<const FAULT: u8> Game for Two<FAULT> {
+    type Input = Add;
+    type Start = ();
+    const NAME: &'static str = "two";
+    const PLAYERS: u32 = 1;
+    const SYSTEMS: &'static [System<Self>] = &[System {
+        name: "add",
+        run: |game, tick| {
+            game.left += u64::from(tick.inputs[0].0);
+            game.right += 1;
+            match (FAULT, tick.number) {
+                (HEALS | STAYS, 70) => game.right += 100,
+                (HEALS, 71) => game.right -= 100,
+                _ => {}
+            }
+        },
+    }];
+
+    fn new(_: u64, (): &()) -> Self {
+        Two { left: 0, right: 0 }
+    }
+
+    fn hash_parts(&self, part: &mut dyn FnMut(&'static str, &dyn StateHash)) {
+        part("left", &self.left);
+        part("right", &self.right);
+    }
+}
+
+fn two<const FAULT: u8>(ticks: u32) -> Recording<Two<FAULT>> {
+    let mut recording = Recording::new(0, &());
+    (0..ticks).for_each(|_| recording.push(&[Add(1)]));
+    recording
+}
+
+fn told(result: Result<(), RunError>) -> String {
+    result.unwrap_err().to_string()
+}
+
+#[test]
+fn stored_hashes_fit_the_run_that_they_came_from() {
+    for ticks in [0, 1, 59, 60, 61, 150] {
+        let recording = two::<0>(ticks);
+        let stored = hashes_to_store(&recording).unwrap();
+        check_stored_hashes(&recording, &stored).unwrap();
+        check_stored_hashes(&recording, &stored.replace('\n', "\r\n")).unwrap();
+        // The names, the start, each second and what is left.
+        assert_eq!(stored.lines().count() as u32, 2 + ticks.div_ceil(60), "{ticks} ticks");
+    }
+}
+
+#[test]
+fn a_difference_that_is_gone_again_is_noticed_with_its_tick_and_part() {
+    let stored = hashes_to_store(&two::<0>(150)).unwrap();
+    let healed = two::<HEALS>(150);
+    // The hash of the state at the end of the second is the same.
+    let state = |text: &str| text.lines().nth(3).unwrap().split(' ').next().unwrap().to_owned();
+    assert_eq!(state(&hashes_to_store(&healed).unwrap()), state(&stored));
+    assert_eq!(
+        told(check_stored_hashes(&healed, &stored)),
+        "comparing with the stored run: the state first differs after 71 ticks. By tick 120, it \
+         differs in: right."
+    );
+    let stays = told(check_stored_hashes(&two::<STAYS>(150), &stored));
+    assert!(stays.contains("after 71 ticks. By tick 120, it differs in: right."), "{stays}");
+}
+
+#[test]
+fn a_run_of_another_length_or_with_other_parts_is_not_the_stored_one() {
+    let stored = hashes_to_store(&two::<0>(150)).unwrap();
+    for (ticks, expected) in [
+        (149, "after 150 ticks. The run ends here, and the stored one goes on."),
+        (151, "after 151 ticks. The stored run ends here, and this one goes on."),
+        (120, "after 121 ticks. The run ends here, and the stored one goes on."),
+        (180, "after 151 ticks. The stored run ends here, and this one goes on."),
+    ] {
+        let told = told(check_stored_hashes(&two::<0>(ticks), &stored));
+        assert!(told.contains(expected), "{ticks}: {told}");
+    }
+    let renamed = stored.replace("parts: left", "parts: west");
+    let told = told(check_stored_hashes(&two::<0>(150), &renamed));
+    assert!(told.contains("Stored: `parts: west, right`. Now: `parts: left, right`."), "{told}");
+}
+
+#[test]
+fn a_check_names_the_part_that_differs() {
+    // It is repeated alone first, so the global makes the second time another one.
+    let error = check_independent(&recording::<HIDDEN_PART>()).unwrap_err().to_string();
+    assert!(error.ends_with(" ticks. It differs in: the state."), "{error}");
+}
+
+/// Keeps the sum of its list, to save adding it up. `FAULT` picks how that goes wrong.
+#[derive(Clone)]
+struct Kept<const FAULT: u8> {
+    list: Vec<u64>,
+    sum: u64,
+    total: u64,
+}
+
+/// Forgets to change the sum when an entry goes.
+const STALE: u8 = 1;
+/// The rebuilt state loses a part of it.
+const LOSES: u8 = 2;
+
+impl<const FAULT: u8> StateHash for Kept<FAULT> {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        // The sum follows from the list, so it is not a part of the state.
+        let Kept { list, sum: _, total } = self;
+        list.hash_into(hasher);
+        total.hash_into(hasher);
+    }
+}
+
+impl<const FAULT: u8> Game for Kept<FAULT> {
+    type Input = Add;
+    type Start = ();
+    const NAME: &'static str = "kept";
+    const PLAYERS: u32 = 1;
+    const SYSTEMS: &'static [System<Self>] = &[System {
+        name: "add",
+        run: |game, tick| {
+            let value = u64::from(tick.inputs[0].0);
+            game.list.push(value);
+            game.sum += value;
+            if game.list.len() > 3 {
+                let gone = game.list.remove(0);
+                if FAULT != STALE {
+                    game.sum -= gone;
+                }
+            }
+            game.total += game.sum;
+        },
+    }];
+
+    fn new(_: u64, (): &()) -> Self {
+        Kept { list: Vec::new(), sum: 0, total: 0 }
+    }
+
+    fn rebuilt(&self) -> Self {
+        let total = if FAULT == LOSES { 0 } else { self.total };
+        Kept { list: self.list.clone(), sum: self.list.iter().sum(), total }
+    }
+}
+
+fn kept<const FAULT: u8>() -> Recording<Kept<FAULT>> {
+    let mut recording = Recording::new(0, &());
+    (1..20).for_each(|value| recording.push(&[Add(value)]));
+    recording
+}
+
+#[test]
+fn a_shortcut_that_became_wrong_is_caught_only_by_rebuilding() {
+    for every in [1, 7] {
+        check_rebuild(&kept::<0>(), every).unwrap();
+    }
+    // A snapshot copies the wrong sum, so going back gives the same states.
+    check_rollback(&kept::<STALE>(), 4).unwrap();
+    check_independent(&kept::<STALE>()).unwrap();
+    for (every, tick) in [(1, 5), (7, 8)] {
+        let told = told(check_rebuild(&kept::<STALE>(), every));
+        let expected =
+            format!("going on from a rebuilt state: the state first differs after {tick} ticks");
+        assert!(told.starts_with(&expected), "{every}: {told}");
+    }
+}
+
+#[test]
+fn a_rebuild_that_loses_state_is_caught() {
+    let told = told(check_rebuild(&kept::<LOSES>(), 5));
+    assert!(told.starts_with("rebuilding: the state first differs after 5 ticks"), "{told}");
 }

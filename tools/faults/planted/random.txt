@@ -1,0 +1,57 @@
+# Random numbers.
+
+=== a-choice-of-one-draws-nothing
+A choice of one draws nothing
+test: -p lindworm-sim --lib rng::tests::ranges_stay_in_bounds_and_cost_one_draw
+@ crates/lindworm-sim/src/rng.rs
+<<<
+        ((u64::from(self.next_u32()) * u64::from(limit)) >> 32) as u32
+---
+        if limit == 1 {
+            return 0;
+        }
+        ((u64::from(self.next_u32()) * u64::from(limit)) >> 32) as u32
+>>>
+
+=== numbers-from-a-range-come-from-the-low-bits
+Numbers from a range come from the low bits
+test: -p lindworm-world --test near it_finds_what_a_circle_touches
+@ crates/lindworm-sim/src/rng.rs
+<<<
+        ((u64::from(self.next_u32()) * u64::from(limit)) >> 32) as u32
+---
+        self.next_u32() % limit
+>>>
+
+=== a-very-wide-range-draws-twice
+A very wide range draws twice
+test: -p lindworm-sim --lib rng::tests::ranges_stay_in_bounds_and_cost_one_draw
+@ crates/lindworm-sim/src/rng.rs
+<<<
+        let span = (i64::from(high.raw()) - i64::from(low.raw())) as u32;
+---
+        let span = (i64::from(high.raw()) - i64::from(low.raw())) as u32;
+        if span > 1 << 24 {
+            self.next_u32();
+        }
+>>>
+
+=== restart-begins-the-random-numbers-anew
+Restart begins the random numbers anew
+test: -p lindworm-world --test worlds a_restart_begins_the_scene_again
+@ crates/lindworm-world/src/project.rs
+<<<
+                            random: world.random.clone(),
+---
+>>>
+
+=== a-sound-with-vary-draws-from-the-rules
+A sound with vary draws from the rules
+test: -p lindworm-world --test sounds a_place_is_seen_from_the_middle_of_the_view
+@ crates/lindworm-world/src/sound.rs
+<<<
+    fn add(&mut self, sound: Sound, place: Option<Vec2>) {
+---
+    fn add(&mut self, sound: Sound, place: Option<Vec2>) {
+        let place = place.filter(|_| sound.vary == Fx::ZERO);
+>>>

@@ -1,4 +1,4 @@
-//! Tells from which tick on a repeated run has another state, and in which components.
+//! Tells from which tick on a repeated run has another state, and in which parts of it.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -6,7 +6,7 @@ use std::fmt::Write;
 use super::tools::count;
 use crate::runs::SavedRun;
 
-/// How many ticks to name where a component begins to differ.
+/// How many ticks to name where a part of the state begins to differ.
 const MOST_TICKS: usize = 5;
 
 /// `repeated` is how many ticks have the same inputs in both.
@@ -26,9 +26,12 @@ pub fn compare_states(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: 
             );
         }
         Some(0) => {
-            let why = match earlier.scene == now.scene {
-                true => "a component is new, or has other fields or defaults now",
-                false => "the scenes were changed",
+            let why = match (earlier.scene == now.scene, earlier.other_engine()) {
+                (false, _) => "the scenes were changed",
+                (true, None) => "a component is new, or has other fields or defaults now",
+                (true, Some(_)) => {
+                    "Lindworm is another version, or a component has other fields or defaults now"
+                }
             };
             format!(" The state is another one from the start on, because {why}.")
         }
@@ -45,6 +48,15 @@ pub fn compare_states(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: 
 fn compare_components(earlier: &SavedRun, now: &SavedRun, repeated: u32) -> String {
     let mut differs: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut left_out = Vec::new();
+    // First what has no component, because that is often where it starts. Runs of older
+    // versions have nothing about it.
+    for part in &now.parts {
+        let old = earlier.parts.iter().find(|old| old.component == part.component);
+        let tick = old.and_then(|old| old.first_difference(part));
+        if let Some(tick) = tick.filter(|tick| *tick <= repeated as usize) {
+            differs.entry(tick).or_default().push(part.component.clone());
+        }
+    }
     for table in &now.tables {
         let name = format!("`{}`", table.component);
         match earlier.tables.iter().find(|old| old.component == table.component) {
@@ -73,7 +85,7 @@ fn compare_components(earlier: &SavedRun, now: &SavedRun, repeated: u32) -> Stri
         let _ = write!(text, " Other values: {}", first.join("; "));
         let rest: usize = differs.values().skip(MOST_TICKS).map(Vec::len).sum();
         if rest > 0 {
-            let _ = write!(text, "; {} later", count(rest, "component"));
+            let _ = write!(text, "; {rest} more later");
         }
         text.push('.');
     }
@@ -115,6 +127,10 @@ mod tests {
         assert!(told.contains("from the start on, because a component is new"), "{told}");
         let told = compared(&run("level cave", &[9, 9, 9, 9], &[]), 3);
         assert!(told.contains("from the start on, because the scenes were changed"), "{told}");
+        let mut other = old.clone();
+        other.engine = "0.0.1".to_owned();
+        let told = compare_states(&other, "you-1", &run("", &[9, 9, 9, 9], &[]), 3);
+        assert!(told.contains("because Lindworm is another version, or"), "{told}");
         let told = compare_states(&run("", &[], &[]), "you-1", &old, 3);
         assert!(told.contains("you-1 was saved without hashes"), "{told}");
     }
@@ -155,6 +171,19 @@ mod tests {
     }
 
     #[test]
+    fn it_names_the_other_parts_of_the_state() {
+        let with = |hashes: &[u32], log: &[u16], place: &[u16]| {
+            let mut run = run("", hashes, &[("place", Place::FIELDS, place)]);
+            run.parts = vec![TableHashes::new("log", &[], log)];
+            run
+        };
+        let old = with(&[1, 2, 3, 4], &[0, 0, 0, 0], &[0, 0, 0, 0]);
+        let now = with(&[1, 2, 7, 8], &[0, 0, 1, 1], &[0, 0, 0, 1]);
+        let told = compare_states(&old, "ai-1", &now, 3);
+        assert!(told.ends_with(" log from tick 2 on; `place` from tick 3 on."), "{told}");
+    }
+
+    #[test]
     fn a_long_list_is_cut() {
         let names: Vec<String> = (0..8).map(|number| format!("part{number}")).collect();
         let hashes: Vec<Vec<u16>> =
@@ -168,6 +197,6 @@ mod tests {
         };
         let (old, now) = (with(&|_| vec![0; 9]), with(&|place| hashes[place].clone()));
         let told = compare_components(&old, &now, 8);
-        assert!(told.ends_with("`part4` from tick 5 on; 3 components later."), "{told}");
+        assert!(told.ends_with("`part4` from tick 5 on; 3 more later."), "{told}");
     }
 }

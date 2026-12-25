@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use std::{fs, io};
 
 use lindworm_link::{CrashInfo, TableHashes};
-use lindworm_world::{Actions, Pad, PadBits, RunFile, Scene, TICKS_PER_SECOND};
+use lindworm_world::{Actions, ENGINE_VERSION, Pad, PadBits, RunFile, Scene, TICKS_PER_SECOND};
 use serde::de::{Deserializer, Error};
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +109,9 @@ pub struct SavedRun {
     pub crash: Option<CrashInfo>,
     /// Tells whether the code is still the same. See [`code_stamp`].
     pub code: u64,
+    /// The version of Lindworm that it was played with. Runs of older versions do not say.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub engine: String,
     /// One number for the state on every tick, to find where another run differs. Only
     /// the runs of an AI have them. See [`lindworm_link::Hashes`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -116,6 +119,9 @@ pub struct SavedRun {
     /// The same for each component.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<TableHashes>,
+    /// The same for the other parts of the state, such as the random numbers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<TableHashes>,
     /// What an AI only tried out. The scenes of the project do not have it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<serde_json::Value>,
@@ -139,8 +145,10 @@ impl SavedRun {
             log: Vec::new(),
             crash: None,
             code: 0,
+            engine: String::new(),
             hashes: Vec::new(),
             tables: Vec::new(),
+            parts: Vec::new(),
             changes: Vec::new(),
         }
     }
@@ -191,16 +199,24 @@ impl SavedRun {
         self.code != 0 && self.code != code_stamp(project)
     }
 
+    /// The version of Lindworm that it was played with, if that is known and not this one.
+    pub fn other_engine(&self) -> Option<&str> {
+        let engine = self.engine.as_str();
+        Some(engine).filter(|engine| !engine.is_empty() && *engine != ENGINE_VERSION)
+    }
+
     fn from_file(text: &str) -> Result<SavedRun, String> {
-        let RunFile { seed, scenes, pads } = RunFile::parse(text)?;
+        let RunFile { seed, scenes, pads, engine } = RunFile::parse(text)?;
         let inputs: Vec<PadBits> = pads.into_iter().map(Pad::to_bits).collect();
-        Ok(SavedRun::new(Player::User, seed, &scenes.write(), &inputs))
+        let run = SavedRun::new(Player::User, seed, &scenes.write(), &inputs);
+        Ok(SavedRun { engine, ..run })
     }
 
     fn to_file(&self) -> Result<String, String> {
         let scenes = Scene::parse(&self.scene).map_err(|error| error.to_string())?;
         let pads = self.inputs().into_iter().map(Pad::from_bits).collect();
-        Ok(RunFile { seed: self.seed, scenes, pads }.write())
+        let engine = self.engine.clone();
+        Ok(RunFile { seed: self.seed, scenes, pads, engine }.write())
     }
 }
 
@@ -415,6 +431,7 @@ mod tests {
         let mut run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
         run.hashes = vec![7, u32::MAX];
         run.tables = vec![TableHashes::new("place", &[], &[7, 7, 9])];
+        run.parts = vec![TableHashes::new("log", &[], &[7, 9, 9])];
         assert_eq!((run.inputs(), run.ticks()), (inputs.to_vec(), 6));
         let name = runs.add(&run).unwrap();
         assert_eq!((name.as_str(), runs.load(&name)), ("you-1", Ok(run)));
@@ -430,6 +447,7 @@ mod tests {
         let inputs = [0, 0, 7, 7].map(|number| [number, 0, number]);
         let mut run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
         run.code = 5;
+        run.engine = "0.0.1".to_owned();
         assert_eq!(runs.keep(&run, " Lost star "), Ok("Lost star.run".to_owned()));
         assert_eq!(runs.kept(), ["Lost star.run"]);
         assert_eq!(runs.load("Lost star.run"), Ok(SavedRun { code: 0, ..run.clone() }));
@@ -448,7 +466,7 @@ mod tests {
         let run = SavedRun::new(Player::User, 3, "", &[[7, 0, 0], [u128::MAX, 0, 0]]);
         let text = serde_json::to_string(&run).unwrap();
         assert!(
-            !text.contains("hashes") && !text.contains("tables"),
+            ["hashes", "tables", "parts", "engine"].iter().all(|field| !text.contains(field)),
             "older versions had none: {text}"
         );
         let old = text.replace(",0,0]", "]");
@@ -456,6 +474,25 @@ mod tests {
         assert_eq!(serde_json::from_str::<SavedRun>(&old).unwrap(), run);
         let wrong = text.replace(",0,0]", ",0]");
         assert!(serde_json::from_str::<SavedRun>(&wrong).is_err());
+    }
+
+    /// A run as this version saves it. Never change the text.
+    #[test]
+    fn a_run_of_today_can_be_read() {
+        let text = r#"{"player":"Ai","note":"n","seed":3,"scene":"","inputs":[[2,7,0,0]],"log":[[1,"hi"]],"crash":null,"code":5,"engine":"0.1.9","hashes":[7],"tables":[{"component":"place","fields":1,"hashes":"0007"}],"parts":[{"component":"random numbers","fields":1,"hashes":"0007 =2"}]}"#;
+        let run: SavedRun = serde_json::from_str(text).unwrap();
+        assert_eq!((run.ticks(), run.engine.as_str(), run.parts.len()), (2, "0.1.9", 1));
+        assert_eq!(serde_json::to_string(&run).unwrap(), text);
+    }
+
+    #[test]
+    fn a_run_of_another_version_is_recognized() {
+        let mut run = SavedRun::new(Player::User, 0, "", &[]);
+        assert_eq!(run.other_engine(), None, "not known");
+        run.engine = ENGINE_VERSION.to_owned();
+        assert_eq!(run.other_engine(), None);
+        run.engine = "0.0.1".to_owned();
+        assert_eq!(run.other_engine(), Some("0.0.1"));
     }
 
     #[test]

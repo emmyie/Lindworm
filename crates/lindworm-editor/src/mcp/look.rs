@@ -4,7 +4,7 @@ use std::fmt::Write;
 use lindworm_link::{
     FieldKind, Heard, Mark, MarkForm, Named, ObjectInfo, Soundscape, ValueName, Watched, Whose,
 };
-use lindworm_world::EntityId;
+use lindworm_world::{ENGINE_VERSION, EntityId};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -523,6 +523,13 @@ was only there for a short time can be found with `look`, which tells its id.",
 /// saved.
 fn differences(saved: &SavedRun, now: &Repeated, ticks: u32, has_new_code: bool) -> String {
     let mut text = String::new();
+    if let Some(engine) = saved.other_engine() {
+        let _ = writeln!(
+            text,
+            "The run was made with Lindworm {engine}, and this is {ENGINE_VERSION}. It is shown \
+             as it goes with the engine of now."
+        );
+    }
     if has_new_code {
         text.push_str(
             "The code changed after this run was saved. It is shown as it goes with the code \
@@ -546,7 +553,8 @@ of now.\n",
         };
         let _ = writeln!(text, "It had {} then, and has {} now.", tick(crashed), tick(crashes));
     }
-    if !has_new_code {
+    // A run that was kept for a test does not tell which code it was.
+    if !has_new_code && saved.code != 0 {
         text.push_str(
             "The files in src are as they were then. The cause can be a newer engine, another \
 version of a library, a build that was older than the files, or a rule that is not \
@@ -558,11 +566,27 @@ deterministic.\n",
 
 #[cfg(test)]
 mod tests {
+    use lindworm_link::Moment;
+
     use super::*;
+    use crate::runs::Player;
 
     /// An object that rules added.
     fn added(id: u64, name: &str) -> ObjectInfo {
         ObjectInfo { id, name: name.to_owned(), scene_id: None, part_of: None, parent: None }
+    }
+
+    #[test]
+    fn what_can_make_a_run_differ_is_told() {
+        let mut saved = SavedRun::new(Player::User, 0, "", &[]);
+        saved.log = vec![(1, "then".to_owned())];
+        let now = Repeated { issues: Vec::new(), log: Vec::new(), moment: Moment::default() };
+        let told = |saved: &SavedRun| differences(saved, &now, 1, false);
+        assert!(!told(&saved).contains("The files in src"), "nothing is known about them");
+        saved.code = 5;
+        assert!(told(&saved).contains("The files in src are as they were then."));
+        saved.engine = "0.0.1".to_owned();
+        assert!(told(&saved).starts_with("The run was made with Lindworm 0.0.1, and this is "));
     }
 
     #[test]

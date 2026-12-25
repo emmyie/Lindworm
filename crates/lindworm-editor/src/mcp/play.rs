@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 
 use lindworm_link::{BrokenCheck, CrashInfo, Moment, ObjectInfo};
 use lindworm_world::{
-    ActionKind, Actions, Button, Chosen, Pad, PadBits, RandomPlayer, Scene, TICKS_PER_SECOND, Ways,
+    ActionKind, Actions, Button, Chosen, ENGINE_VERSION, Pad, PadBits, RandomPlayer, Scene,
+    TICKS_PER_SECOND, Ways,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -190,12 +191,26 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let save = |game: &mut Game, played: &mut Played, seed: u64, note: String| {
         let mut run = played.finish(game, seed, &scene_text);
         (run.note, run.code, run.changes) = (note, code, changes.clone());
+        run.engine = ENGINE_VERSION.to_owned();
         (runs.add(&run), run)
+    };
+    // Most of what random keys press has nothing to do with what goes wrong. A repeated
+    // run stays as it is, to be compared with the earlier one.
+    let is_random = |order: &Order| matches!(order, Order::Bot { name: RandomPlayer::NAME, .. });
+    let is_random = earlier.is_none() && orders.iter().any(is_random);
+    let shorten = |game: &mut Game, played: &mut Played, seed: u64| {
+        if is_random { played.shorten(game, seed, &scene_text) } else { None }
     };
     if let Some(games) = games {
         let save = |game: &mut Game, played: &mut Played, seed: u64| {
-            let note = format!("Seed {seed} of {games} games. {note}");
+            let before = shorten(game, played, seed);
+            let shortened = before.map(|before| shortened_from(before, played));
+            let note =
+                format!("Seed {seed} of {games} games. {} {note}", shortened.unwrap_or_default());
             match save(game, played, seed, note.trim_end().to_owned()).0 {
+                Ok(name) if before.is_some() => {
+                    format!("Saved as {name}, shortened to {} ticks.", played.inputs.len())
+                }
                 Ok(name) => format!("Saved as {name}"),
                 Err(error) => format!("Cannot save it: {error}"),
             }
@@ -204,6 +219,12 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         return Ok(warnings + &play_many(&mut game, &series, &save));
     }
     let mut played = Played::new(&mut game, seed, &scene_text, inputs, &orders);
+    let mut note = note;
+    if let Some(before) = shorten(&mut game, &mut played, seed) {
+        let shortened = shortened_from(before, &played);
+        note = format!("{shortened} {note}").trim_end().to_owned();
+        played.hints.push(shortened);
+    }
     let end = played.read_end(&mut game, &asked);
     let (name, saved) = save(&mut game, &mut played, seed, note);
     // The game was played. What came out of it is told even if it cannot be kept.
@@ -253,6 +274,11 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         text.push_str(&describe_objects(&scene, &last.objects));
     }
     Ok(text.trim_end().to_owned())
+}
+
+fn shortened_from(before: usize, played: &Played) -> String {
+    let now = played.inputs.len();
+    format!("Shortened from {before} ticks to {now}, and the same still goes wrong.")
 }
 
 /// Says so if the earlier run had changes that this one goes without.
@@ -429,13 +455,38 @@ impl Played {
             return run;
         }
         match game.hashes() {
-            Ok(hashes) => (run.hashes, run.tables) = (hashes.all, hashes.tables),
+            Ok(hashes) => {
+                (run.hashes, run.tables, run.parts) = (hashes.all, hashes.tables, hashes.parts);
+            }
             Err(problem) => {
                 self.hints.push(format!("Going through the run once more failed: {problem}"));
             }
         }
         self.hints.extend(game.strays());
         run
+    }
+
+    /// Plays a shorter run instead, if rules went wrong and one can be found. Returns
+    /// how many ticks there were before.
+    fn shorten(&mut self, game: &mut Game, seed: u64, scene: &str) -> Option<usize> {
+        if !self.has_broken_rules() || self.is_lost || self.has_failed {
+            return None;
+        }
+        let inputs = match game.shorten() {
+            Ok(inputs) => inputs?,
+            Err(problem) => {
+                self.hints.push(format!("The run cannot be shortened: {problem}"));
+                return None;
+            }
+        };
+        let before = self.inputs.len();
+        if inputs.len() >= before {
+            return None;
+        }
+        let hints = std::mem::take(&mut self.hints);
+        *self = Played::new(game, seed, scene, inputs, &[]);
+        self.hints.splice(0..0, hints);
+        Some(before)
     }
 
     fn has_broken_rules(&self) -> bool {
@@ -674,6 +725,13 @@ pub fn describe_log(text: &mut String, log: &[(u32, String)]) {
 fn compare(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: u32) -> String {
     let crash = |run: &SavedRun| run.crash.clone().filter(|crash| crash.tick <= repeated);
     let mut text = format!("Compared with {name}:");
+    if let Some(engine) = earlier.other_engine() {
+        let _ = write!(
+            text,
+            " it was made with Lindworm {engine}, and this is {ENGINE_VERSION}, whose rules can \
+             be others."
+        );
+    }
     match (crash(earlier), crash(now)) {
         (None, None) => {}
         (Some(old), Some(new)) if old.tick == new.tick && is_same_crash(&old, &new) => {

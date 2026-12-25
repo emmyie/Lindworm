@@ -551,3 +551,12 @@ object 00000003 Box
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }
+
+/// The nearest side is covered by another tile, so there is no way out through it.
+#[test]
+fn a_ball_inside_of_a_floor_leaves_it_at_the_top() {
+    let (mut world, _) = world(&["###", "###"]);
+    let id = loose(&mut world, vec2!(1.5, 1.2), Form::Round, vec2!(0.5, 0.5));
+    run(&mut world, 120);
+    assert_close(world.place[id].position.y, fx!(2.25), fx!(0.03));
+}

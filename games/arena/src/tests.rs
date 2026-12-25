@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 
 use lindworm::prelude::*;
 use lindworm::testing::{
-    RandomPlayer, Recording, Trial, broken_check, check_independent, check_rollback,
+    Recording, Trial, check_independent, check_rebuild, check_rollback, check_stored_hashes,
+    explore, hashes_to_store,
 };
 use lindworm::{Scene, Sim, Wish};
 
@@ -13,7 +14,7 @@ use crate::bots::steer;
 use crate::menu::Does;
 use crate::{World, game, menu, settings};
 
-/// One run that is won and one that is lost, with the hash of every second.
+/// One run that is won and one that is lost, with the hashes that every computer must get.
 const RUNS: [(&str, Player, &str); 2] = [
     ("won", steer, include_str!("runs/won.txt")),
     ("lost", stand_still, include_str!("runs/lost.txt")),
@@ -55,8 +56,6 @@ struct Played {
     end: Sim<World>,
     /// Every level that was open, in order.
     levels: Vec<String>,
-    /// The hash of every second.
-    hashes: String,
     /// Every sound that was played.
     heard: BTreeSet<String>,
 }
@@ -65,14 +64,10 @@ fn play(seed: u64, player: Player) -> Played {
     let mut sim = start(seed);
     let mut recording = Recording::new(seed, &scenes());
     let mut levels: Vec<String> = Vec::new();
-    let mut hashes = String::new();
     let mut heard = BTreeSet::new();
     let mut left = AFTER_THE_END;
     while left > 0 {
         assert!(sim.tick() < 10 * 60 * SECOND, "seed {seed} never ends");
-        if sim.tick().is_multiple_of(SECOND) {
-            hashes.push_str(&format!("{:016x}\n", sim.hash()));
-        }
         let pad = player(sim.game());
         recording.push(&[pad]);
         sim.step(&[pad]);
@@ -86,7 +81,7 @@ fn play(seed: u64, player: Player) -> Played {
         heard.extend(now.going.into_iter().map(|sound| sound.heard.file));
         left -= u32::from(is_over(sim.game()));
     }
-    Played { recording, end: sim, levels, hashes, heard }
+    Played { recording, end: sim, levels, heard }
 }
 
 #[test]
@@ -107,9 +102,9 @@ fn runs_are_the_same_on_every_computer() {
     for (name, player, expected) in RUNS {
         let played = play(SEED, player);
         assert_eq!(game::health(played.end.game()) > 0, name == "won");
-        let lines = played.hashes.lines().zip(expected.lines());
-        let same = lines.take_while(|(a, b)| a == b).count();
-        assert!(played.hashes == expected, "the run `{name}` differs after {same} seconds");
+        if let Err(error) = check_stored_hashes(&played.recording, expected) {
+            panic!("the run `{name}`: {error}");
+        }
     }
 }
 
@@ -118,7 +113,8 @@ fn runs_are_the_same_on_every_computer() {
 fn store_runs() {
     for (name, player, _) in RUNS {
         let path = format!("{}/src/runs/{name}.txt", env!("CARGO_MANIFEST_DIR"));
-        std::fs::write(path, play(SEED, player).hashes).unwrap();
+        let hashes = hashes_to_store(&play(SEED, player).recording).unwrap();
+        std::fs::write(path, hashes).unwrap();
     }
 }
 
@@ -142,6 +138,9 @@ fn going_back_and_repeating_changes_nothing() {
     let recording = play(SEED, steer).recording;
     check_rollback(&recording, 8).unwrap();
     check_independent(&recording).unwrap();
+    // On every tick, and with time for the shortcuts to build up again.
+    check_rebuild(&recording, 1).unwrap();
+    check_rebuild(&recording, 2 * SECOND).unwrap();
 }
 
 /// No chaser gets stuck behind a wall, and no bot in front of one.
@@ -309,15 +308,15 @@ fn the_best_results_are_kept() {
     assert_eq!(crate::best::words(&trial.world), "Most kills {#ffe08a}12{#}");
 }
 
+/// Random keys, which go on from states where something new happened.
 #[test]
 fn random_input_never_breaks_the_rules() {
-    for (seed, arena) in (0..15).zip(ARENAS.iter().cycle()) {
-        let scenes = scenes_at(arena);
-        let mut player = RandomPlayer::new(seed, &scenes.actions);
-        let mut sim = Sim::<World>::new(seed, &scenes);
-        while sim.tick() < 1_500 {
-            sim.step(&[player.press()]);
-            assert_eq!(broken_check(sim.game()), None, "seed {seed}, tick {}", sim.tick());
+    for (seed, arena) in (1..).zip(ARENAS) {
+        if let Err(failure) = explore::<World>(seed, &scenes_at(arena), 8_000) {
+            // The editor shows it under Runs.
+            std::fs::create_dir_all("runs").unwrap();
+            std::fs::write("runs/found.run", failure.run.write()).unwrap();
+            panic!("{arena}: {failure}This run is in runs/found.run.");
         }
     }
 }
@@ -485,4 +484,48 @@ fn the_player_turns_to_the_stick() {
     let slow = angle_after(fx!(0.3), 3);
     assert!(is_near(slow, 175), "{slow:?}");
     assert!(is_near(angle_after(fx!(0.3), SECOND), 190));
+}
+
+/// The same after wrong guesses of what the player does, as in rollback netcode: for the
+/// run that is won, through all arenas, and for one with pauses and a new round.
+#[test]
+fn going_back_after_wrong_guesses_changes_nothing() {
+    use lindworm::testing::check_wrong_guesses;
+
+    check_wrong_guesses(&play(SEED, steer).recording, 1..=12).unwrap();
+
+    let mut sim = start(SEED);
+    let mut recording = Recording::<World>::new(SEED, &scenes());
+    let mut step = |sim: &mut Sim<World>, pad: Pad| {
+        recording.push(&[pad]);
+        sim.step(&[pad]);
+    };
+    // Leaves the title screen, stands still until the game is lost, and starts again.
+    let mut rounds = 0;
+    let mut fighting = 0;
+    while rounds == 0 || fighting < 10 * SECOND {
+        let world = sim.game();
+        if is_over(world) {
+            let again = world.act(&["start"], &[], Vec2::ZERO);
+            for pad in [Pad::default(), again, Pad::default()] {
+                step(&mut sim, pad);
+            }
+            rounds += 1;
+        } else if sim.tick() % (3 * SECOND) == 2 * SECOND {
+            // Stops the game for a moment.
+            for _ in 0..2 {
+                let pause = sim.game().act(&["pause"], &[], Vec2::ZERO);
+                step(&mut sim, pause);
+                for _ in 0..SECOND / 4 {
+                    step(&mut sim, Pad::default());
+                }
+            }
+        } else {
+            let player = if rounds == 0 { stand_still } else { steer };
+            let pad = player(world);
+            step(&mut sim, pad);
+            fighting += u32::from(rounds > 0);
+        }
+    }
+    check_wrong_guesses(&recording, 1..=30).unwrap();
 }

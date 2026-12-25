@@ -7,6 +7,7 @@ use lindworm_sim::{EntityId, Fx, Game, Table, Tick, Vec2, hash_fields};
 use crate::camera::{Filming, move_cameras, view};
 use crate::load::find;
 use crate::physics::{Index, Indexed, near};
+use crate::rebuild::Rebuild;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
@@ -222,6 +223,20 @@ pub struct Pause {
 }
 hash_fields!(Pause { is_wanted, is_on });
 
+impl Rebuild for Pause {
+    fn rebuilt(&self) -> Pause {
+        let Pause { is_wanted, is_on } = *self;
+        Pause { is_wanted, is_on }
+    }
+}
+
+impl Rebuild for Beginning {
+    fn rebuilt(&self) -> Beginning {
+        let Beginning { scenes, next } = self;
+        Beginning { scenes: Arc::new(scenes.rebuilt()), next: next.clone() }
+    }
+}
+
 /// What the player can do and wants, before anything else is there.
 pub fn prepare(
     keys: &mut Keys,
@@ -431,27 +446,7 @@ macro_rules! __world {
 
         impl $crate::StateHash for World {
             fn hash_into(&self, hasher: &mut $crate::StateHasher) {
-                let World {
-                    tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
-                    $($table,)*
-                    __pause,
-                    // It is the same after every tick of a run.
-                    __beginning: _,
-                    // It only makes `near` faster.
-                    __index: _,
-                } = self;
-                $crate::StateHash::hash_into(tick, hasher);
-                $crate::StateHash::hash_into(objects, hasher);
-                $crate::StateHash::hash_into(keys, hasher);
-                $crate::StateHash::hash_into(settings, hasher);
-                $crate::StateHash::hash_into(saved, hasher);
-                $crate::StateHash::hash_into(random, hasher);
-                $crate::StateHash::hash_into(touches, hasher);
-                $crate::StateHash::hash_into(sounds, hasher);
-                $crate::StateHash::hash_into(log, hasher);
-                $crate::StateHash::hash_into(debug, hasher);
-                $($crate::StateHash::hash_into($table, hasher);)*
-                $crate::StateHash::hash_into(__pause, hasher);
+                $crate::Game::hash_parts(self, &mut |_, part| part.hash_into(hasher));
             }
         }
 
@@ -739,6 +734,65 @@ macro_rules! __world {
 
             fn new(seed: u64, scene: &$crate::Scene) -> World {
                 World::load(seed, scene).0
+            }
+
+            /// Every field is named, so a new one needs a decision here.
+            fn rebuilt(&self) -> World {
+                use $crate::__private::Rebuild as _;
+                let scenes = self.__beginning.rebuilt();
+                World {
+                    tick: self.tick,
+                    objects: self.objects.rebuilt(),
+                    keys: $crate::__private::rebuilt_keys(&self.keys, &scenes.scenes()),
+                    settings: self.settings.rebuilt(),
+                    saved: self.saved.rebuilt(),
+                    // Two numbers, and nothing to work out.
+                    random: self.random.clone(),
+                    touches: self.touches.rebuilt(),
+                    sounds: self.sounds.rebuilt(),
+                    log: self.log.rebuilt(),
+                    debug: self.debug.rebuilt(),
+                    $($table: self.$table.rebuilt(),)*
+                    __pause: self.__pause.rebuilt(),
+                    __beginning: scenes,
+                    __index: self.__index.rebuilt(),
+                }
+            }
+
+            /// The one list of what the state is made of. The hash takes it in this order.
+            fn hash_parts(
+                &self,
+                part: &mut dyn FnMut(&'static str, &dyn $crate::StateHash),
+            ) {
+                let World {
+                    tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
+                    $($table,)*
+                    __pause,
+                    // It is the same after every tick of a run.
+                    __beginning: _,
+                    // It only makes `near` faster.
+                    __index: _,
+                } = self;
+                part("tick", tick);
+                part("objects", objects);
+                part("keys", keys);
+                part("settings", settings);
+                part("saved values", saved);
+                part("random numbers", random);
+                part("touches", touches);
+                part("sounds", sounds);
+                part("log", log);
+                part("debug drawing", debug);
+                $(part(stringify!($table), $table);)*
+                part("the pause", __pause);
+            }
+
+            fn describe_difference(
+                &self,
+                expected: &World,
+                part: &'static str,
+            ) -> ::core::option::Option<$crate::__private::String> {
+                $crate::__private::describe_difference(self, expected, part)
             }
         }
 

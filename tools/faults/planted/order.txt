@@ -1,0 +1,143 @@
+# The order in which things happen, which has to be the same on every computer.
+
+=== free-slot-taken-from-the-other-end
+Free slot taken from the other end
+test: -p lindworm-world --test storm a_storm_ends_the_same_way_on_every_system
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        if let Some(index) = self.free.pop() {
+---
+        if let Some(index) = (!self.free.is_empty()).then(|| self.free.remove(0)) {
+>>>
+
+=== an-old-id-may-overwrite-the-value-of-a-newer-object
+An old id may overwrite the value of a newer object
+test: -p lindworm-sim --lib storage::tests::setting_a_value_with_an_old_id_leaves_the_new_entity_alone
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        if row.as_ref().is_some_and(|row| row.generation > id.generation) {
+---
+        if row.as_ref().is_some_and(|row| row.generation > id.generation + 1) {
+>>>
+
+=== continue-after-frees-new-slots-in-the-other-order
+`continue_after` frees new slots in the other order
+test: -p lindworm-world --test storm a_storm_ends_the_same_way_on_every_system
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        self.free.extend((start as u32..self.slots.len() as u32).rev());
+---
+        self.free.extend(start as u32..self.slots.len() as u32);
+>>>
+
+=== removals-carried-out-first-removed-first
+Removals carried out first-removed first
+test: -p lindworm-world --lib objects::tests::many_removals_free_the_slots_in_the_same_order_as_a_search_of_all_objects
+@ crates/lindworm-world/src/objects.rs
+<<<
+        let mut removed = core::mem::take(&mut self.removed);
+        let mut gone: u32 = 0;
+---
+        let mut removed = core::mem::take(&mut self.removed);
+        removed.reverse();
+        let mut gone: u32 = 0;
+>>>
+
+=== equally-near-objects-come-highest-id-first
+Equally near objects come highest id first
+test: -p lindworm-world --test near the_closest_comes_first
+@ crates/lindworm-world/src/physics/near.rs
+<<<
+    found.sort();
+---
+    found.sort_by_key(|(distance, id)| (*distance, core::cmp::Reverse(*id)));
+>>>
+
+=== pairs-sorted-by-part-instead-of-by-object
+Pairs sorted by part instead of by object
+test: -p lindworm-world --test tiles a_floor_of_tiles_carries_as_much_as_one_large_box
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+        found.sort_by_key(|pair| (pair.map(|part| parts[part].object), *pair));
+---
+        found.sort();
+>>>
+
+=== outer-bodies-no-longer-come-before-inner-ones
+Outer bodies no longer come before inner ones
+test: -p lindworm-world --test physics bodies_inside_of_each_other_fall_together
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+        bodies.sort_by_key(|(id, _)| (depth(objects, *id), *id));
+---
+        bodies.sort_by_key(|(id, _)| *id);
+>>>
+
+=== touches-of-a-map-lose-their-tie-breaker
+Touches of a map lose their tie-breaker
+test: -p lindworm-world --test tiles runs_with_a_map_repeat_exactly
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+        (touch.object, touch.other, touch.cell.map(|_| (touch.away.x, touch.away.y)))
+---
+        (touch.object, touch.other)
+>>>
+
+=== parts-of-a-pair-not-put-in-index-order
+Parts of a pair not put in index order
+test: -p lindworm-world --test physics a_pile_stands_still
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+                found.push([index.min(other_index), index.max(other_index)]);
+---
+                found.push([index, other_index]);
+>>>
+
+=== removed-objects-reach-the-next-system-of-the-menu
+Removed objects reach the next system of the menu
+test: --manifest-path games/arena/Cargo.toml tests::settings_can_be_changed_and_stay
+@ crates/lindworm-world/src/project.rs
+<<<
+                        $always(world);
+                        $crate::__private::end_system(world, stringify!($always));
+---
+                        $always(world);
+>>>
+
+=== components-of-removed-objects-are-not-dropped-after-a-system
+Components of removed objects are not dropped after a system
+test: -p lindworm-world --test scenes a_new_level_only_leaves_the_main_scene
+@ crates/lindworm-world/src/project.rs
+<<<
+    if objects.clean_up() {
+        drop_leftovers(objects, tables);
+    }
+---
+    if objects.clean_up() {
+        let _ = tables;
+    }
+>>>
+
+=== a-sweep-misses-boxes-that-only-touch
+A sweep misses boxes that only touch
+test: -p lindworm-world --lib physics::sweep::tests::finds_what_comparing_everything_finds
+@ crates/lindworm-world/src/physics/sweep.rs
+<<<
+            if other_low.x > high.x {
+---
+            if other_low.x >= high.x {
+>>>
+
+=== animations-go-on-before-lifetimes-end
+Animations go on before lifetimes end
+test: -p lindworm-world --test everyday objects_go_when_their_time_is_over
+@ crates/lindworm-world/src/project.rs
+<<<
+        end_lifetimes(world.aging());
+        remove_gone(world);
+        animate(world.animated());
+---
+        animate(world.animated());
+        end_lifetimes(world.aging());
+        remove_gone(world);
+>>>

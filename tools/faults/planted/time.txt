@@ -1,0 +1,90 @@
+# Pauses, timers and music.
+
+=== pause-takes-hold-in-the-middle-of-a-tick
+Pause takes hold in the middle of a tick
+test: -p lindworm-world --test everyday a_pause_stops_everything_but_the_menu
+@ crates/lindworm-world/src/project.rs
+<<<
+            pub fn pause(&mut self) {
+                self.__pause.is_wanted = true;
+---
+            pub fn pause(&mut self) {
+                self.__pause.is_wanted = true;
+                self.__pause.is_on = true;
+>>>
+
+=== lifetimes-run-out-during-a-pause
+Lifetimes run out during a pause
+test: -p lindworm-world --test storm a_storm_ends_the_same_way_on_every_system
+@ crates/lindworm-world/src/project.rs
+<<<
+    if !world.blocks().is_paused {
+        end_lifetimes(world.aging());
+        remove_gone(world);
+---
+    end_lifetimes(world.aging());
+    remove_gone(world);
+    if !world.blocks().is_paused {
+>>>
+
+=== loops-are-heard-during-a-pause
+Loops are heard during a pause
+test: -p lindworm-world --test everyday a_pause_stops_everything_but_the_menu
+@ crates/lindworm-world/src/sound.rs
+<<<
+            if matches!(sound.play, Play::Loop) && sound.age > 0 && !blocks.is_paused {
+---
+            if matches!(sound.play, Play::Loop) && sound.age > 0 {
+>>>
+
+=== opening-a-level-leaves-the-game-paused
+Opening a level leaves the game paused
+test: -p lindworm-world --test everyday a_new_start_and_a_new_level_end_the_pause
+@ crates/lindworm-world/src/project.rs
+<<<
+                self.__beginning.open_level(scene.into().0);
+                self.__pause.is_wanted = false;
+---
+                self.__beginning.open_level(scene.into().0);
+>>>
+
+=== a-stopped-timer-keeps-reporting-that-it-ran-out
+A stopped timer keeps reporting that it ran out
+test: -p lindworm-world --lib timer::tests::a_timer_runs_out_once
+@ crates/lindworm-world/src/timer.rs
+<<<
+        was_running && !self.is_running()
+---
+        let _ = was_running;
+        !self.is_running()
+>>>
+
+=== the-shortest-time-is-no-time
+The shortest time is no time
+test: -p lindworm-world --lib timer::tests::every_time_is_some_ticks
+@ crates/lindworm-world/src/timer.rs
+<<<
+        Timer { ticks: ticks.max(u32::from(raw > 0)) }
+---
+        Timer { ticks }
+>>>
+
+=== a-long-pause-of-the-window-is-caught-up-in-full
+A long pause of the window is caught up in full
+test: -p lindworm-player --lib play::tests::a_long_stall_is_made_up_as_far_as_ever
+@ crates/lindworm-player/src/play.rs
+<<<
+pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
+---
+pub const LONGEST_CATCH_UP: Duration = Duration::from_secs(100);
+>>>
+
+=== music-does-not-age
+Music does not age
+test: -p lindworm-world --test sounds objects_play_once_again_and_again_or_as_music
+@ crates/lindworm-world/src/sound.rs
+<<<
+            music.age = music.age.saturating_add(1);
+---
+            let _ = music;
+>>>

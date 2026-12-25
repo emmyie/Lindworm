@@ -44,3 +44,40 @@ impl<G: Game> Recording<G> {
         self.inputs.chunks_exact(G::PLAYERS as usize)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::{System, hash_fields};
+
+    use super::*;
+
+    #[derive(Clone)]
+    struct Pair {
+        sum: u32,
+    }
+    hash_fields!(Pair { sum });
+
+    impl Game for Pair {
+        const NAME: &'static str = "pair";
+        const PLAYERS: u32 = 2;
+        const SYSTEMS: &'static [System<Pair>] = &[];
+        type Input = u8;
+        type Start = ();
+
+        fn new(_: u64, (): &()) -> Pair {
+            Pair { sum: 0 }
+        }
+    }
+
+    #[test]
+    fn a_tick_has_an_input_of_every_player() {
+        let mut recording = Recording::<Pair>::new(1, &());
+        for inputs in [[1, 2], [3, 4], [5, 6]] {
+            recording.push(&inputs);
+        }
+        assert_eq!(recording.inputs_at(1), Some(&[3, 4][..]));
+        assert_eq!((recording.ticks().count(), recording.inputs_at(3)), (3, None));
+        recording.truncate(2);
+        assert!(recording.ticks().eq([[1, 2], [3, 4]]));
+    }
+}

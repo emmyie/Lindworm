@@ -64,7 +64,7 @@ fn walk(ticks: u32) -> String {
     let go = start.game().act(&["go"], &[], Vec2::ZERO);
     let mut pads = vec![Pad::default(); 60];
     pads.extend((0..ticks).map(|_| go));
-    RunFile { seed: 1, scenes: scenes(), pads }.write()
+    RunFile { seed: 1, scenes: scenes(), pads, ..RunFile::default() }.write()
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn random_runs_come_out_the_same_from_a_file() {
     let mut recording = Recording::<World>::new(3, &scenes());
     let pads: Vec<Pad> = (0..200).map(|_| player.press()).collect();
     pads.iter().for_each(|pad| recording.push(&[*pad]));
-    let file = RunFile { seed: 3, scenes: scenes(), pads }.write();
+    let file = RunFile { seed: 3, scenes: scenes(), pads, ..RunFile::default() }.write();
     let run = kept_run::<World>(&file, &scenes().actions).unwrap();
     assert_eq!(play(&run), play(&recording));
 }

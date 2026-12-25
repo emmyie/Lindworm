@@ -1,0 +1,171 @@
+# Scenes, saved runs, and files of older versions.
+
+=== writing-a-scene-forgets-the-open-level
+Writing a scene forgets the open level
+test: -p lindworm-world --lib run_file::tests::any_run_is_the_same_after_it_was_written
+@ crates/lindworm-world/src/scene.rs
+<<<
+            text.push_str(&format!("\nlevel {}\n", escape(level)));
+---
+            let _ = level;
+>>>
+
+=== writing-forgets-which-scene-a-copy-is-of
+Writing forgets which scene a copy is of
+test: -p lindworm-world --test scenes scenes_travel_as_one_text
+@ crates/lindworm-world/src/scene.rs
+<<<
+        writeln!(text, "  from {}", escape(from))?;
+---
+        let _ = from;
+>>>
+
+=== writing-forgets-the-settings-of-the-game
+Writing forgets the settings of the game
+test: -p lindworm-world --test worlds a_scene_starts_with_the_settings_of_the_game
+@ crates/lindworm-world/src/scene.rs
+<<<
+            text.push_str(&format!("\n{GAME} {line}\n"));
+---
+            let _ = line;
+>>>
+
+=== a-backslash-is-not-escaped
+A backslash is not escaped
+test: -p lindworm-world --lib saved::tests::every_kind_of_value_is_found_again
+@ crates/lindworm-world/src/text.rs
+<<<
+    text.replace('\\', "\\\\").replace('\n', "\\n").replace('\r', "\\r")
+---
+    text.replace('\n', "\\n").replace('\r', "\\r")
+>>>
+
+=== rows-with-spaces-at-an-end-are-written-as-rows
+Rows with spaces at an end are written as rows
+test: -p lindworm-world --test scenes values_with_rows_are_written_below_each_other
+@ crates/lindworm-world/src/scene.rs
+<<<
+    let is_readable = |row: &str| !row.is_empty() && row.trim() == row;
+---
+    let is_readable = |row: &str| !row.is_empty();
+>>>
+
+=== numbers-are-written-with-four-decimals
+Numbers are written with four decimals
+test: -p lindworm-sim --lib fx::tests::printed_numbers_read_back_exactly
+@ crates/lindworm-sim/src/fx.rs
+<<<
+        let fraction = ((raw & 0xFFFF) * 100_000) >> 16;
+        write!(f, "{sign}{}.{fraction:05}", raw >> 16)
+---
+        let fraction = ((raw & 0xFFFF) * 10_000) >> 16;
+        write!(f, "{sign}{}.{fraction:04}", raw >> 16)
+>>>
+
+=== a-timer-is-saved-in-tenths
+A timer is saved in tenths
+test: -p lindworm-world --lib timer::tests::it_is_the_same_after_it_was_written_down
+@ crates/lindworm-world/src/timer.rs
+<<<
+        let text = format!("{}.{:02}", hundredths / 100, hundredths % 100);
+---
+        let text = format!("{}.{:01}", hundredths / 100, hundredths % 100 / 10);
+>>>
+
+=== saved-names-with-are-not-escaped
+Saved names with = are not escaped
+test: -p lindworm-world --lib saved::tests::every_kind_of_value_is_found_again
+@ crates/lindworm-world/src/saved.rs
+<<<
+            let name = escape(name).replace('=', "\\=");
+---
+            let name = escape(name);
+>>>
+
+=== chosen-mouse-speed-is-not-written
+Chosen mouse speed is not written
+test: -p lindworm-world --lib settings::tests::everything_is_the_same_after_it_was_written_down
+@ crates/lindworm-world/src/settings.rs
+<<<
+        let settings = settings.filter(|(now, first)| now != first);
+---
+        let settings = settings.filter(|(now, first)| now != first && now.0 != "mouse_speed");
+>>>
+
+=== frames-of-pictures-are-not-written-with-a-whole-game
+Frames of pictures are not written with a whole game
+test: -p lindworm-world --test worlds animations_go_on_by_themselves
+@ crates/lindworm-world/src/scene.rs
+<<<
+            sheet.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
+---
+            sheet.lines().iter().skip(1).for_each(|line| text.push_str(&format!("  {line}\n")));
+>>>
+
+=== recorded-mouse-x-and-y-change-places-in-the-numbers
+Recorded mouse x and y change places in the numbers
+test: -p lindworm-world --lib keys::tests::a_pad_fits_into_numbers_and_older_ones_still_do
+@ crates/lindworm-world/src/keys.rs
+<<<
+        let start = some_actions << 64 | x << 48 | y << 32 | u128::from(self.buttons);
+---
+        let start = some_actions << 64 | y << 48 | x << 32 | u128::from(self.buttons);
+>>>
+<<<
+            mouse: [start >> 48, start >> 32].map(|part| (part as u16).cast_signed()),
+---
+            mouse: [start >> 32, start >> 48].map(|part| (part as u16).cast_signed()),
+>>>
+
+=== a-run-file-groups-inputs-by-buttons-alone
+A run file groups inputs by buttons alone
+test: -p lindworm-world --lib run_file::tests::any_run_is_the_same_after_it_was_written
+@ crates/lindworm-world/src/run_file.rs
+<<<
+        for same in self.pads.chunk_by(|a, b| a == b) {
+---
+        for same in self.pads.chunk_by(|a, b| a.to_bits()[0] == b.to_bits()[0]) {
+>>>
+
+=== a-kept-run-is-not-translated-to-the-actions-of-today
+A kept run is not translated to the actions of today
+test: -p lindworm --test kept an_action_in_another_place_still_does_the_same
+@ crates/lindworm-world/src/run_file.rs
+<<<
+            *pad = pad.translated(&translation);
+---
+            let _ = &translation;
+            let _ = pad;
+>>>
+
+=== runs-of-the-editor-with-two-numbers-are-refused
+Runs of the editor with two numbers are refused
+test: -p lindworm-editor --lib runs::tests::runs_of_older_versions_can_be_read
+@ crates/lindworm-editor/src/runs.rs
+<<<
+            [ticks, start] => (ticks, [start, 0, 0]),
+---
+>>>
+
+=== the-list-of-runs-forgets-the-second-and-third-number
+The list of runs forgets the second and third number
+test: -p lindworm-editor --lib runs::tests::a_run_that_cannot_be_read_is_listed_with_the_reason
+@ crates/lindworm-editor/src/runs.rs
+<<<
+        vec![row.ticks.into(), start, more, others]
+---
+        let _ = (more, others);
+        vec![row.ticks.into(), start]
+>>>
+
+=== settings-written-before-smooth-edges-change-their-hash
+Settings written before smooth edges change their hash
+test: -p lindworm-world --lib settings::tests::older_hashes_stay_the_same
+@ crates/lindworm-world/src/settings.rs
+<<<
+        if !smooth_edges {
+            smooth_edges.hash_into(hasher);
+        }
+---
+        smooth_edges.hash_into(hasher);
+>>>

@@ -1,0 +1,97 @@
+# The checks that games and the engine are tested with. A check that notices nothing
+# would look like a game without a fault.
+
+=== the-rebuild-check-rebuilds-nothing
+The rebuild check goes on with the same state, and works out nothing anew
+test: -p lindworm-run --test checks a_shortcut_that_became_wrong_is_caught_only_by_rebuilding
+@ crates/lindworm-run/src/checks.rs
+<<<
+            sim = sim.rebuilt();
+---
+            sim = sim.clone();
+>>>
+
+=== a-rebuilt-world-has-other-random-numbers
+A rebuilt world has other random numbers
+test: -p lindworm-world --test rebuild a_copy_without_shortcuts_has_the_same_state
+@ crates/lindworm-world/src/project.rs
+<<<
+                    random: self.random.clone(),
+---
+                    random: $crate::Rng::new(0, 0),
+>>>
+
+=== stored-hashes-only-know-the-end-of-a-second
+Stored hashes only know the end of each second
+test: -p lindworm-run --test checks a_difference_that_is_gone_again_is_noticed_with_its_tick_and_part
+@ crates/lindworm-run/src/stored.rs
+<<<
+        hash.hash_into(&mut self.ticks);
+        let _ = write!(self.digits, "{:02x}", hash & 0xff);
+        for ((_, part), sum) in part_hashes(sim.game()).iter().zip(&mut self.parts) {
+            part.hash_into(sum);
+        }
+---
+        let _ = write!(self.digits, "00");
+>>>
+
+=== wrong-guesses-are-right
+The check with wrong guesses only guesses right
+test: -p lindworm-run --lib peers::tests::rules_that_stop_on_a_guess_are_named
+@ crates/lindworm-run/src/peers/rewind.rs
+<<<
+        (right.to_vec(), guess)
+---
+        (right.to_vec(), right.to_vec())
+>>>
+
+=== a-player-goes-back-to-the-last-wrong-guess
+A player goes back to the last wrong guess and not to the first
+test: -p lindworm-run --lib peers::tests::players_on_a_bad_connection_end_the_same
+@ crates/lindworm-run/src/peers/peer.rs
+<<<
+        self.ahead.iter().enumerate().find_map(|(place, tick)| {
+---
+        self.ahead.iter().enumerate().rev().find_map(|(place, tick)| {
+>>>
+
+=== players-do-not-compare-with-the-truth
+Players who agree are not compared with a run that knew all inputs
+test: -p lindworm-run --lib peers::tests::computers_that_agree_are_still_compared_with_the_truth
+@ crates/lindworm-run/src/peers/meeting.rs
+<<<
+                self.compare_with(&expected)?;
+                return Ok(self.sum_up(step + 1));
+---
+                return Ok(self.sum_up(step + 1));
+>>>
+
+=== a-saved-run-forgets-its-version
+A saved run does not say which version of the engine made it
+test: -p lindworm-world --lib run_file::tests::any_run_is_the_same_after_it_was_written
+@ crates/lindworm-world/src/run_file.rs
+<<<
+            text.push_str(&format!("pressed 0 {major:x} {minor:x} {patch:x}\n"));
+---
+            let _ = (major, minor, patch);
+>>>
+
+=== random-play-always-starts-at-the-beginning
+Random play always goes on from the start of the game
+test: -p lindworm-run --test explore a_far_place_is_reached_that_blind_play_misses
+@ crates/lindworm-run/src/explore.rs
+<<<
+                let at = if is_long { 0 } else { self.choose() };
+---
+                let at = if is_long { 0 } else { self.choose() * 0 };
+>>>
+
+=== a-shorter-run-can-fail-for-another-reason
+A run counts as shortened although something else goes wrong in it
+test: -p lindworm-run --test explore shortening_keeps_to_the_same_check
+@ crates/lindworm-run/src/failure.rs
+<<<
+            (Wrong::Check { name: a, .. }, Wrong::Check { name: b, .. }) => a == b,
+---
+            (Wrong::Check { .. }, Wrong::Check { .. }) => true,
+>>>

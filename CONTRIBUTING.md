@@ -47,6 +47,10 @@ cargo test -- --ignored
 
 The tests in `lindworm-world/tests/physics.rs` and `tests/tiles.rs` have one more hash each. Their messages show the new ones.
 
+### If a planted fault does not fit
+
+Before each release, a program [breaks the engine on purpose](docs/TESTING.md#planted-faults) to see whether the tests notice. The faults name lines of the code, and the check **Lint** fails if you changed one of those lines. Write the fault anew for your code, as [its instructions](tools/faults/README.md#if-a-fault-does-not-fit-the-code-any-more) say, and plant it by name to see that a test still notices it.
+
 ## Write comments and documentation
 
 - Comment on what the code cannot show: why it is like this, a unit or limit, or where a number comes from.

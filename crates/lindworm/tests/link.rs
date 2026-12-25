@@ -137,6 +137,8 @@ fn main() {
     }
     let mut game = Game::start();
     game.runs_and_repeats();
+    game.forgets_a_past_that_was_cut();
+    game.forgets_what_was_before_a_cut_end();
     game.sends_scenes_and_levels();
     game.follows_a_name();
     game.remembers_a_broken_check();
@@ -291,7 +293,9 @@ impl Game {
         assert_eq!(rows, vec![row.to_vec(); 5]);
         assert_eq!(self.repeated, 7, "a long answer says how far it is");
         self.process.send(ToGame::Hashes);
-        let FromGame::Hashes(Hashes { mut all, tables }) = self.next() else { panic!("no hashes") };
+        let FromGame::Hashes(Hashes { mut all, tables, parts }) = self.next() else {
+            panic!("no hashes")
+        };
         assert_eq!(self.repeated, 30);
         assert_eq!(all.len(), 31, "the start and each tick");
         all.sort_unstable();
@@ -300,6 +304,8 @@ impl Game {
         let table = |name: &str| tables.iter().find(|table| table.component == name).unwrap();
         assert_eq!(table("place").first_difference(table("place")), None);
         assert_eq!(table("text").first_difference(table("sound")), None, "nothing has them");
+        let names: Vec<&str> = parts.iter().map(|part| part.component.as_str()).collect();
+        assert!(names.contains(&"random numbers") && !names.contains(&"place"), "{names:?}");
         assert_eq!(table("place").first_difference(table("text")), Some(0));
         self.process.send(ToGame::Cut { tick: 10 });
         assert_eq!(self.moment().end, 10);
@@ -338,6 +344,45 @@ impl Game {
                 None => {}
             }
         }
+    }
+
+    /// The tick that was shown last stays in memory, but only until another run has it.
+    fn forgets_a_past_that_was_cut(&mut self) {
+        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let (scene, inputs) = (SCENE.to_owned(), vec![right; 30]);
+        self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 20 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        assert_eq!(self.moment().tick, 20);
+        self.process.send(ToGame::Cut { tick: 10 });
+        let x_of = |moment: &Moment| moment.scenery.items[0].center[0];
+        let stands = x_of(&self.moment());
+        for _ in 0..15 {
+            self.process.send(ToGame::Step { input: Pad::default().to_bits() });
+            self.moment();
+        }
+        self.process.send(ToGame::Show { tick: 20 });
+        let moment = self.moment();
+        assert_eq!((moment.tick, moment.end), (20, 25));
+        assert_eq!(x_of(&moment), stands, "nobody walked on after the cut");
+    }
+
+    /// The same for the values one tick before the end, which are shown next to the new ones.
+    fn forgets_what_was_before_a_cut_end(&mut self) {
+        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let (scene, inputs) = (SCENE.to_owned(), vec![right; 30]);
+        self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let hero = self.moment().objects[0].id;
+        self.process.send(ToGame::Watch { object: Some(hero) });
+        self.process.send(ToGame::Show { tick: 30 });
+        self.moment();
+        // This one is worked out from the past, and the other one is the new end.
+        self.process.send(ToGame::Show { tick: 10 });
+        let expected = self.moment().watched;
+        self.process.send(ToGame::Cut { tick: 10 });
+        assert_eq!(self.moment().watched, expected);
     }
 
     /// Going back always starts from a snapshot, and going forward from the last tick
@@ -437,7 +482,22 @@ impl Game {
             assert_eq!(self.moment().broken.is_some(), is_broken, "cut at {cut}");
         }
         self.process.send(ToGame::Step { input: right });
-        assert_eq!(self.moment().broken, Some(broken));
+        assert_eq!(self.moment().broken, Some(broken.clone()));
+        self.shortens_a_run_that_fails(broken.tick);
+    }
+
+    /// Of the run that is there, which walks too far after this many ticks.
+    fn shortens_a_run_that_fails(&mut self, broken: u32) {
+        self.process.send(ToGame::Shorten);
+        let mut answer = self.next();
+        while matches!(answer, FromGame::Past(_) | FromGame::Repeating { .. }) {
+            answer = self.next();
+        }
+        let FromGame::Shortened { inputs: Some(inputs) } = answer else { panic!("{answer:?}") };
+        // Nothing can be left out of a straight walk, apart from what came after it.
+        assert_eq!(inputs.len(), broken as usize);
+        self.process.send(ToGame::Show { tick: 0 });
+        assert_eq!(self.moment().tick, 0, "the run stays as it was");
     }
 
     fn lets_bots_play(&mut self) {

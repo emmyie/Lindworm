@@ -12,7 +12,7 @@ use lindworm_app::{Controls, Screen as Window};
 use lindworm_link::{DrawnLook, Moment};
 use lindworm_plugin::Plugin;
 use lindworm_ui::{Id, Shortcut, Theme, Ui};
-use lindworm_world::{Button, Pad, PadBits, Part};
+use lindworm_world::{Button, ENGINE_VERSION, Pad, PadBits, Part};
 use serde_json::{Value, json};
 use theme_editor::ThemeEditor;
 
@@ -24,6 +24,7 @@ use crate::plugins::Plugins;
 use crate::programs;
 use crate::project::{Folder, MAIN_FILE};
 use crate::run::Phase;
+use crate::runs::Runs;
 use crate::themes::ThemeFiles;
 use crate::view::{self, Around};
 use crate::workspace::{Screen, Workspace};
@@ -286,6 +287,7 @@ fn share_the_project_with_an_ai(bench: &mut Bench) {
         end >= 60 && tick == end
     });
     assert_eq!(bench.workspace.runs.len(), 2, "looking at a run does not save it again");
+    a_run_of_another_version_says_so(bench);
 
     let problem = ask("play", json!({ "inputs": [{ "ticks": 9, "bot": "eager" }] })).unwrap_err();
     assert!(problem.contains("It has none yet"), "{problem}");
@@ -358,10 +360,14 @@ pub fn eager(world: &World) -> Option<Pad> {
     // The random player finds it as well, and what it did can be repeated.
     let anything = json!([{ "ticks": 1200, "bot": "random" }]);
     let found = ask("play", json!({ "inputs": anything, "games": 5 })).unwrap();
-    let (line, _) = found.split_once(". Saved as ai-6\n").expect("the first that failed");
-    let (_, broken) = line.rsplit_once("`pilots::stays_near` in ").expect("the check");
+    // Only the walk to where the check fails is left, at 6 units per second.
+    let (_, after) = found.split_once(". Saved as ai-6, shortened to ").expect("the first");
+    let (ticks, _) = after.split_once(" ticks.").expect("how long it is");
+    assert!(["6", "7"].contains(&ticks), "{found}");
     let again = ask("play", json!({ "run": "ai-6" })).unwrap();
-    assert!(again.contains(broken) && again.contains("The state is the same on all "), "{again}");
+    assert!(again.contains(&format!("Saved as ai-9: {ticks} ticks")), "{again}");
+    assert!(again.contains("`pilots::stays_near`"), "{again}");
+    assert!(again.contains("The state is the same on all "), "{again}");
     let seen = ask("look", json!({ "run": "ai-2", "tick": 1 })).unwrap();
     assert!(seen.contains("The check `pilots::stays_near` does not hold in tick "), "{seen}");
     fs::write(&path, code).unwrap();
@@ -397,6 +403,19 @@ pub fn eager(world: &World) -> Option<Pad> {
     assert!(played.contains("another one from the start on"), "{played}");
     assert!(played.contains(&format!("Other values: `place` from tick {first} on. ")), "{played}");
     assert!(played.contains("Not compared: `walker`, which has other fields now."), "{played}");
+}
+
+fn a_run_of_another_version_says_so(bench: &mut Bench) {
+    let runs = Runs::of(&bench.workspace.folder);
+    for name in ["you-1", "ai-1"] {
+        assert_eq!(runs.load(name).unwrap().engine, ENGINE_VERSION, "{name}");
+    }
+    let mut old = runs.load("ai-1").unwrap();
+    old.engine = "0.0.1".to_owned();
+    runs.write("ai-1", &old).unwrap();
+    bench.workspace.open_run("ai-1");
+    let told = bench.workspace.notice.as_ref().map(|notice| notice.text.as_str());
+    assert!(told.is_some_and(|told| told.contains("from Lindworm 0.0.1")), "{told:?}");
 }
 
 /// Plays with a scene that the files do not have.

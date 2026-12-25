@@ -188,6 +188,17 @@ impl<T> Pool<T> {
         self.free.extend((start as u32..self.slots.len() as u32).rev());
     }
 
+    /// The same pool with nothing in it that only saves time, for a check of such
+    /// shortcuts. Nobody watches it.
+    pub fn without_shortcuts(&self) -> Pool<T>
+    where
+        T: Clone,
+    {
+        // All fields by name, so that a new one cannot be copied along without a thought.
+        let Pool { slots, free, watched: _ } = self;
+        Pool { slots: slots.clone(), free: free.clone(), watched: Watched(None) }
+    }
+
     /// How many entities there are. Unlike counting them one by one, it takes the
     /// same short time for any number.
     pub fn count(&self) -> u32 {
@@ -335,6 +346,16 @@ impl<T> Table<T> {
         *row = Some(Row { generation: id.generation, value });
     }
 
+    /// The same table with nothing in it that only saves time, like
+    /// [`Pool::without_shortcuts`]. Its values are cloned.
+    pub fn without_shortcuts(&self) -> Table<T>
+    where
+        T: Clone,
+    {
+        let Table { rows, length, watched: _ } = self;
+        Table { rows: rows.clone(), length: *length, watched: Watched(None) }
+    }
+
     pub fn remove(&mut self, id: EntityId) -> Option<T> {
         let row = self.rows.get_mut(id.index as usize)?;
         self.watched.note(id.index);
@@ -346,8 +367,9 @@ impl<T> Table<T> {
     /// Removes the values of all entities for which `keep` is false.
     pub fn retain(&mut self, mut keep: impl FnMut(EntityId) -> bool) {
         for (row, index) in self.rows.iter_mut().zip(0..) {
-            let is_gone = |row: &mut Row<T>| !keep(EntityId { index, generation: row.generation });
-            if row.take_if(is_gone).is_some() {
+            let Some(Row { generation, .. }) = row else { continue };
+            if !keep(EntityId { index, generation: *generation }) {
+                *row = None;
                 self.watched.note(index);
             }
         }

@@ -1102,6 +1102,7 @@ mod tests {
         set(json!({ "speed": null, "pace": 2 })).unwrap();
         assert!(set(json!({ "speed": null })).is_err(), "it is gone");
         assert!(document.all().write().contains("mob\n    pace 2\n"));
+        fs::remove_dir_all(folder.root()).unwrap();
     }
 
     #[test]

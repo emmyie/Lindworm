@@ -1,0 +1,245 @@
+# How bodies move, rest, hang and hit.
+
+=== friction-of-a-collider-not-rooted
+Friction of a collider not rooted
+test: -p lindworm-world --test physics friction_holds_until_the_slope_is_too_steep
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+            grip: Fine::from(collider.friction).root(),
+---
+            grip: Fine::from(collider.friction),
+>>>
+
+=== friction-of-a-map-not-rooted
+Friction of a map not rooted
+test: -p lindworm-world --test tiles runs_with_a_map_repeat_exactly
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+            grip: Fine::from(map.tiles.friction).root(),
+---
+            grip: Fine::from(map.tiles.friction),
+>>>
+
+=== friction-unlimited-one-way
+Friction unlimited one way
+test: -p lindworm-world --test forms a_floor_and_a_wall_of_the_same_form_are_two_touches
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+        let rub = (self.rub - slip * self.weights[1]).clamp(-limit, limit);
+---
+        let rub = (self.rub - slip * self.weights[1]).max(-limit);
+>>>
+
+=== way-out-of-an-overlap-ten-times-as-fast
+Way out of an overlap ten times as fast
+test: -p lindworm-world --test storm a_storm_ends_the_same_way_on_every_system
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+const FASTEST_WAY_OUT: Fine = Fine::ratio(4, 1);
+---
+const FASTEST_WAY_OUT: Fine = Fine::ratio(40, 1);
+>>>
+
+=== bounce-of-the-softer-one-counts
+Bounce of the softer one counts
+test: -p lindworm-world --test forms nothing_leaves_a_closed_room
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+            bounce: a.bounce.max(b.bounce),
+---
+            bounce: a.bounce.min(b.bounce),
+>>>
+
+=== exact-positions-never-kept
+Exact positions never kept
+test: -p lindworm-world --test physics a_pile_stands_still
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+            let known = known.filter(|exact| {
+                exact.position.to_vec() == place.position && angle(exact.turn) == place.angle
+            });
+---
+            let known = known.filter(|_| false);
+>>>
+
+=== a-body-that-a-rule-moved-goes-back
+A body that a rule moved goes back
+test: -p lindworm-world --test physics runs_repeat_exactly
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+                exact.position.to_vec() == place.position && angle(exact.turn) == place.angle
+---
+                angle(exact.turn) == place.angle
+>>>
+
+=== sensors-also-notice-what-only-touches
+Sensors also notice what only touches
+test: -p lindworm-world --test physics what_is_not_solid_notices_only_what_is_inside
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+                if let Some(meeting) = meetings.iter().find(|meeting| meeting.gap < Fine::ZERO) {
+---
+                if let Some(meeting) = meetings.iter().find(|meeting| meeting.gap <= Fine::ZERO) {
+>>>
+
+=== upright-bodies-turn
+Upright bodies turn
+test: -p lindworm-world --test physics a_hit_changes_no_spin_that_a_rule_gave_to_something_upright
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+            if !body[*id].upright {
+---
+            if !body[*id].upright || body[*id].spin != Fx::ZERO {
+>>>
+
+=== every-touch-is-new
+Every touch is new
+test: -p lindworm-world --test tiles a_landing_is_one_touch_and_a_corner_two
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+        let is_new = touches.between(object, other).is_none();
+---
+        let is_new = touches.between(object, other).is_none() || away.y > Fine::ZERO;
+>>>
+
+=== bodies-all-weigh-the-same
+Bodies all weigh the same
+test: -p lindworm-world --test physics a_seesaw_tips_to_the_heavier_side
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+        lightness: Fine::ONE.over(body.weight.max(LIGHTEST).into()),
+---
+        lightness: Fine::ONE,
+>>>
+
+=== slow-hits-bounce-too
+Slow hits bounce too
+test: -p lindworm-world --test tiles nothing_gets_caught_where_tiles_meet
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+const SLOWEST_BOUNCE: Fine = Fine::ratio(1, 2);
+---
+const SLOWEST_BOUNCE: Fine = Fine::ratio(1, 100);
+>>>
+
+=== pushes-of-the-tick-before-are-forgotten
+Pushes of the tick before are forgotten
+test: -p lindworm-world --test physics a_pile_stands_still
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+            push: before.map_or(Fine::ZERO, |grip| grip.push),
+---
+            push: before.map_or(Fine::ZERO, |_| Fine::ZERO),
+>>>
+
+=== a-hinge-keeps-its-old-point-when-at-changes
+A hinge keeps its old point when `at` changes
+test: -p lindworm-world --lib physics::hung::tests::finds_what_going_through_all_hinges_finds
+@ crates/lindworm-world/src/physics/hung.rs
+<<<
+    before.get(place).filter(|hold| (hold.to, hold.at) == (to, at))
+---
+    let _ = at;
+    before.get(place).filter(|hold| hold.to == to)
+>>>
+
+=== springs-of-hinges-do-nothing
+Springs of hinges do nothing
+test: -p lindworm-world --test physics a_seesaw_tips_to_the_heavier_side
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+                pin.swing_back(&mut self.movers);
+---
+                let _ = pin;
+>>>
+
+=== no-second-pass-pulls-a-hinge-back-into-place
+No second pass pulls a hinge back into place
+test: -p lindworm-world --test physics runs_repeat_exactly
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+            pins.iter_mut().for_each(|pin| pin.push(movers, false));
+---
+>>>
+
+=== what-hangs-on-something-also-bumps-into-it
+What hangs on something also bumps into it
+test: -p lindworm-world --test physics runs_repeat_exactly
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+            let is_solid = a.is_solid && b.is_solid && can_move && !hangs(a, b) && !hangs(b, a);
+---
+            let _ = hangs;
+            let is_solid = a.is_solid && b.is_solid && can_move;
+>>>
+
+=== the-push-of-a-hinge-is-not-kept-for-the-next-tick
+The push of a hinge is not kept for the next tick
+test: -p lindworm-world --test physics runs_repeat_exactly
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+        hold.push = pin.push;
+---
+        let _ = (hold, pin);
+>>>
+
+=== speed-ignored-when-looking-for-pairs
+Speed ignored when looking for pairs
+test: -p lindworm-world --test physics a_small_and_fast_ball_does_not_pass_through_a_thin_wall
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+    mover.haste(reach) * Fine::ratio(i64::from(STEPS) + 1, 1) + Fine::ratio(1, 10)
+---
+    mover.haste(reach) + Fine::ratio(1, 10)
+>>>
+
+=== contacts-looked-for-without-speed
+Contacts looked for without speed
+test: -p lindworm-world --test forms nothing_leaves_a_closed_room
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+                NEAR + haste(&parts[a]) + haste(&parts[b])
+---
+                let _ = haste;
+                NEAR
+>>>
+
+=== no-top-speed
+No top speed
+test: -p lindworm-world --test physics nothing_gets_faster_than_the_top_speed
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+        let limit = |speed: Fine| (speed * kept).clamp(-FASTEST, FASTEST);
+---
+        let limit = |speed: Fine| speed * kept;
+>>>
+
+=== bodies-may-leave-the-world-further-out
+Bodies may leave the world further out
+test: -p lindworm-world --test physics wild_numbers_do_not_end_the_game
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+const EDGE: Fx = fx!(16000);
+---
+const EDGE: Fx = fx!(32000);
+>>>
+
+=== covered-sides-of-tiles-push-circles
+Covered sides of tiles push circles
+test: -p lindworm-world --test tiles a_ball_inside_of_a_floor_leaves_it_at_the_top
+@ crates/lindworm-world/src/physics/block.rs
+<<<
+            let open = self.sides.iter().filter(|side| side.is_open);
+---
+            let open = self.sides.iter();
+>>>
+
+=== cells-below-zero-found-one-too-high
+Cells below zero found one too high
+test: -p lindworm-world --lib physics::fine::tests::whole_numbers_are_below_also_left_of_zero
+@ crates/lindworm-world/src/physics/fine.rs
+<<<
+        (self.0 >> 32) as i32
+---
+        (self.0 / (1 << 32)) as i32
+>>>
