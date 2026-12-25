@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use winit::event_loop::OwnedDisplayHandle;
@@ -148,39 +149,56 @@ impl ShapePainter {
             parts.push(Part { shapes: 0..0, bloom: None, viewport: [0.0; 4] });
         }
         for (place, part) in parts.iter().enumerate() {
-            let load = if place == 0 { clear } else { wgpu::LoadOp::Load };
             let size = [target.width(), target.height()];
-            let light = part.bloom.map(|_| self.bloom.light(device, size, part.viewport[3]));
-            let light = light.map(|light| Some(attachment(light, clear)));
-            let mut attachments = vec![Some(attachment(&view, load))];
-            attachments.extend(light);
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("shapes"),
-                color_attachments: &attachments,
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(match part.bloom {
-                Some(_) => &self.pipeline_with_light,
-                None => &self.pipeline,
-            });
-            pass.set_bind_group(0, &self.bindings, &[]);
-            for (buffer, first) in self.buffers.iter().zip((0..).step_by(MOST_IN_BUFFER)) {
-                let start = part.shapes.start.max(first) - first;
-                let end = part.shapes.end.min(first + MOST_IN_BUFFER).saturating_sub(first);
-                if start < end {
-                    pass.set_vertex_buffer(0, buffer.slice(..));
-                    pass.draw(0..6, start as u32..end as u32);
+            let light =
+                part.bloom.map(|_| self.bloom.light(device, size, part.viewport[3]).clone());
+            let rounds = rounds(&shapes, part.shapes.clone(), size);
+            let last = rounds.len() - 1;
+            for (turn, round) in rounds.into_iter().enumerate() {
+                let load = if place == 0 && turn == 0 { clear } else { wgpu::LoadOp::Load };
+                let load_light = if turn == 0 { clear } else { wgpu::LoadOp::Load };
+                let light = light.as_ref().map(|light| Some(attachment(light, load_light)));
+                let mut attachments = vec![Some(attachment(&view, load))];
+                attachments.extend(light);
+                self.draw(&mut encoder, &attachments, round);
+                if turn < last {
+                    let next = device.create_command_encoder(&Default::default());
+                    queue.submit([std::mem::replace(&mut encoder, next).finish()]);
                 }
             }
-            drop(pass);
             if let Some(strength) = part.bloom {
                 self.bloom.shine(&mut encoder, &view, part.viewport, strength);
             }
         }
         queue.submit([encoder.finish()]);
+    }
+
+    /// Draws these shapes. The second attachment is for the light, if there is any.
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        attachments: &[Option<wgpu::RenderPassColorAttachment>],
+        shapes: Range<usize>,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("shapes"),
+            color_attachments: attachments,
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let has_light = attachments.len() > 1;
+        pass.set_pipeline(if has_light { &self.pipeline_with_light } else { &self.pipeline });
+        pass.set_bind_group(0, &self.bindings, &[]);
+        for (buffer, first) in self.buffers.iter().zip((0..).step_by(MOST_IN_BUFFER)) {
+            let start = shapes.start.max(first) - first;
+            let end = shapes.end.min(first + MOST_IN_BUFFER).saturating_sub(first);
+            if start < end {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..6, start as u32..end as u32);
+            }
+        }
     }
 
     fn load_shapes(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, shapes: &[Shape]) {
@@ -320,10 +338,34 @@ impl Painter {
 
 /// Some of the shapes, which are drawn in one go.
 struct Part {
-    shapes: std::ops::Range<usize>,
+    shapes: Range<usize>,
     /// How strongly something in it shines.
     bloom: Option<f32>,
     viewport: [f32; 4],
+}
+
+/// How many pixels are drawn before the graphics card gets the next piece of work. A system
+/// takes a card for broken if one piece takes seconds, and then the game ends, or all
+/// programs do. It is a hundred times a large screen, so only very many large particles need
+/// more than one. Tests have a small screen.
+const PIXELS_AT_ONCE: f32 = if cfg!(test) { 16_384.0 } else { 500_000_000.0 };
+
+/// Splits these shapes into pieces of work. There is always at least one, which may be empty.
+fn rounds(shapes: &[Shape], all: Range<usize>, target: [u32; 2]) -> Vec<Range<usize>> {
+    let screen = target[0] as f32 * target[1] as f32;
+    let (mut rounds, mut start, mut pixels) = (Vec::new(), all.start, 0.0);
+    for (place, shape) in all.clone().zip(&shapes[all.clone()]) {
+        let [width, height] = shape.half.map(|half| 2.0 * (half.abs() + 1.0 + shape.blur));
+        pixels += (width * height).min(screen);
+        if pixels > PIXELS_AT_ONCE {
+            rounds.push(start..place + 1);
+            (start, pixels) = (place + 1, 0.0);
+        }
+    }
+    if start < all.end || rounds.is_empty() {
+        rounds.push(start..all.end);
+    }
+    rounds
 }
 
 fn is_glowing(layer: &Layer) -> bool {
@@ -755,6 +797,20 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_with_many_large_shapes_is_several_pieces_of_work() {
+        let small = Shape::circle([0.0; 2], 1.0, RED);
+        let giant = Shape::circle([0.0; 2], f32::MAX, RED);
+        let broken = Shape::circle([f32::NAN; 2], f32::NAN, RED);
+        let split = |shapes: &[Shape], all| rounds(shapes, all, [SIDE; 2]);
+        assert_eq!(split(&[], 0..0), vec![0..0; 1], "an empty screen is drawn too");
+        assert_eq!(split(&[small; 100], 10..90), vec![10..90; 1]);
+        // Four of them fill as many pixels as one piece may have.
+        assert_eq!(split(&[giant; 12], 1..12), [1..6, 6..11, 11..12]);
+        assert_eq!(split(&[giant; 10], 0..10), [0..5, 5..10]);
+        assert_eq!(split(&[broken; 10], 0..10), [0..5, 5..10]);
+    }
+
+    #[test]
     fn light_shines_around_what_glows_and_is_covered_by_what_is_in_front() {
         let Some((device, queue)) = open() else { return };
         let [target, linear] =
@@ -785,6 +841,9 @@ mod tests {
             assert!(near > 10, "{near}");
             let [_, stronger, ..] = draw(steps, 1.0, 1.0, &[]);
             assert!(stronger > near);
+            // So many large ones are more than one piece of work.
+            let unseen = [Shape::rect([0.0; 2], [half; 2], Color::CLEAR); 20];
+            assert_eq!(draw(steps, 0.5, 1.0, &unseen), [middle, near, further, far]);
             let cover = Shape::rect([0.0; 2], [8.0; 2], Color::hex(0x000000));
             assert_eq!(draw(steps, 0.5, 1.0, &[cover]), [0; 4]);
             // Some screens only take linear colors. Everything looks the same there, also what
