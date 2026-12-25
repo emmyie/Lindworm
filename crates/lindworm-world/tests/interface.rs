@@ -753,3 +753,194 @@ fn a_text_in_a_stack_begins_at_its_edge() {
     player.wait(1);
     assert_eq!(player.inner("Words")[0], fx!(-4), "the slider is 8 wide");
 }
+
+/// A row with its words on the left and its bar on the right.
+const ROW: &str = "lindworm-scene 1
+
+object 00000001 Menu
+  place
+  overlay
+
+object 00000002 Music
+  in 00000001
+  place
+  shape
+    size 18 1
+  slider
+    bar 00000003
+    sets Volume
+    step 0.25
+
+object 00000003 Bar
+  in 00000002
+  place
+    position 4 0
+  shape
+    size 8 0.4
+";
+
+#[test]
+fn a_click_on_the_words_of_a_slider_only_chooses_it() {
+    let mut player = Player::at(ROW);
+    let row = player.place("Music");
+    let volume = |player: &Player| player.world.sounds.volume("all");
+    let words = row.point(vec2!(-7, 0));
+    player.step(player.world.press(&[Button::MouseLeft], words));
+    player.step(player.world.press(&[Button::MouseLeft], row.point(vec2!(-6, 0))));
+    player.step(player.world.press(&[], words));
+    assert_eq!((player.chosen(), volume(&player)), ("Music", fx!(1)));
+    // The bar is thin, so a little above it counts too.
+    player.step(player.world.press(&[Button::MouseLeft], row.point(vec2!(4, 0.4))));
+    assert_eq!(volume(&player), fx!(0.5));
+}
+
+#[test]
+fn a_level_can_wait_for_the_player_after_a_menu_that_paused_the_game() {
+    let menu = MENU.replace("does Open\n    scene more", "does OpenLevel\n    scene cave");
+    let cave = "lindworm-scene 1\n\nobject 00000001 Start\n  place\n  overlay\n    pauses true\n";
+    let mut player = Player::new(&[("menu", &menu), ("cave", cave)]);
+    player.world.add_scene("menu", Vec2::ZERO);
+    player.wait(2);
+    assert!(player.world.is_paused());
+    player.press(Button::Down);
+    player.press(Button::Enter);
+    player.wait(2);
+    assert_eq!(player.world.level(), Some("cave"));
+    assert!(player.world.is_paused(), "its own overlay is there");
+    player.world.open_level("menu");
+    player.world.objects.remove(player.find("Start"));
+    player.wait(2);
+    assert!(player.world.is_paused());
+    player.press(Button::Escape);
+    player.wait(1);
+    assert!(!player.world.is_paused());
+}
+
+#[test]
+fn a_menu_leaves_the_pause_of_a_rule_alone() {
+    let mut player = Player::new(&[("menu", MENU), ("more", MORE)]);
+    let mut open_and_close = |during: fn(&mut World)| {
+        player.world.add_scene("menu", Vec2::ZERO);
+        player.wait(2);
+        assert!(player.world.is_paused());
+        during(&mut player.world);
+        player.press(Button::Escape);
+        player.wait(2);
+        assert!(!player.has("Menu"));
+        player.world.is_paused()
+    };
+    assert!(!open_and_close(|_| {}));
+    assert!(open_and_close(World::pause), "a rule paused it meanwhile");
+    assert!(open_and_close(|_| {}), "and it was paused before");
+    assert!(!open_and_close(World::resume));
+}
+
+#[test]
+fn a_stack_in_a_stack_takes_its_place_whatever_it_holds_on_to() {
+    let menu = |holds: &str| {
+        let button = |number: i32, parent: i32, y: i32| {
+            format!(
+                "\nobject 0000001{number} Button {number}\n  in 0000000{parent}\n  place\n    \
+                 position 0 {y}\n  shape\n    size 6 2\n  button\n"
+            )
+        };
+        let buttons = [(1, 2, 9), (2, 3, 2), (3, 3, 1), (4, 2, -9)];
+        let buttons: String = buttons.map(|(number, parent, y)| button(number, parent, y)).concat();
+        format!(
+            "lindworm-scene 1\n\nobject 00000001 Menu\n  place\n  overlay\n\nobject 00000002 List\n  \
+             in 00000001\n  place\n  stack\n    gap 0\n    shows 4\n\nobject 00000003 Inner\n  \
+             in 00000002\n  place\n  stack\n    gap 0\n    holds {holds}\n{buttons}"
+        )
+    };
+    let heights = |holds: &str| {
+        let mut player = Player::at(&menu(holds));
+        let height = |player: &Player, number: i32| {
+            player.place(&format!("Button {number}")).position.y - fx!(50)
+        };
+        let first = [1, 2, 3, 4].map(|number| height(&player, number));
+        (0..2).for_each(|_| drop(player.press(Button::Down)));
+        player.wait(60);
+        (first, height(&player, 3))
+    };
+    // Four of them, 2 high each, and half as large in the world.
+    assert_eq!(heights("Middle"), ([fx!(0.5), fx!(-0.5), fx!(-1.5), fx!(-2.5)], fx!(-0.5)));
+    assert_eq!(heights("Top"), heights("Middle"));
+    assert_eq!(heights("BottomRight"), heights("Middle"));
+}
+
+#[test]
+fn pages_take_as_much_space_as_what_is_on_the_page() {
+    let menu = "lindworm-scene 1\n\nobject 00000001 Menu\n  place\n  overlay\n\n\
+                object 00000002 Panel\n  in 00000001\n  place\n  shape\n  stack\n    fits true\n    \
+                gap 0\n\nobject 00000003 Pages\n  in 00000002\n  place\n  pages\n\n\
+                object 00000004 Page\n  in 00000003\n  place\n  stack\n    gap 0\n    holds Top\n\n\
+                object 00000005 One\n  in 00000004\n  place\n  shape\n    size 6 2\n\n\
+                object 00000006 Two\n  in 00000004\n  place\n  shape\n    size 6 2\n";
+    let player = Player::at(menu);
+    assert_eq!(player.world.shape[player.find("Panel")].size, vec2!(6, 4));
+    let height = |name: &str| player.place(name).position.y - fx!(50);
+    assert_eq!([height("One"), height("Two")], [fx!(0.5), fx!(-0.5)], "inside of the panel");
+}
+
+#[test]
+fn large_numbers_are_written_in_full() {
+    let bar = "lindworm-scene 1\n\nobject 00000001 Health\n  place\n  shape\n  bar\n    most 8000\n    \
+               value 5000.5\n    value_text 00000002\n\nobject 00000002 Words\n  in 00000001\n  \
+               place\n  text\n";
+    let mut player = Player::at(bar);
+    assert_eq!(player.text("Words"), "5000.5 / 8000");
+    let health = player.find("Health");
+    player.world.bar[health].value = fx!(-32000);
+    player.wait(1);
+    assert_eq!(player.text("Words"), "-32000 / 8000");
+}
+
+/// The slot of an object says nothing about when it was added.
+#[test]
+fn the_menu_that_was_opened_last_is_on_top() {
+    let menu = |name: &str| {
+        format!(
+            "lindworm-scene 1\n\nobject 00000001 {name}\n  place\n  overlay\n\n\
+             object 00000003 {name} panel\n  in 00000001\n  place\n  shape\n    order -1\n\n\
+             object 00000002 {name} button\n  in 00000001\n  place\n  shape\n    size 6 2\n  \
+             button\n    does Open\n    scene third\n"
+        )
+    };
+    let [first, second, third] = ["First", "Second", "Third"].map(menu);
+    let scenes = [("first", &*first), ("second", &*second), ("third", &*third)];
+    let mut player = Player::new(&scenes);
+    let old = [0, 1, 2, 3].map(|_| player.world.objects.add("Bullet"));
+    let first = player.world.add_scene("first", Vec2::ZERO);
+    player.wait(1);
+    old.into_iter().for_each(|bullet| player.world.objects.remove(bullet));
+    player.wait(1);
+    let second = player.world.add_scene("second", Vec2::ZERO);
+    assert!(second < first, "this would say nothing about the order");
+    player.wait(1);
+    let hero = player.find("Hero");
+    player.world.shape.set(hero, Shape { order: 5, ..Shape::default() });
+    let picture = player.world.picture();
+    let names = picture.items.iter().map(|item| player.world.objects.name(item.object));
+    let names: Vec<&str> = names.collect();
+    let expected = ["Hero", "First panel", "First button", "Second panel", "Second button"];
+    assert_eq!(names, expected, "from the bottom to the top");
+    assert_eq!(player.press(Button::Enter), ["pressed Second button", "key"]);
+    // A button puts what it opens over its own menu, with everything in it.
+    let third = player.find("Third");
+    assert_eq!(player.world.overlay[third].layer, 1);
+    assert_eq!(player.press(Button::Enter), ["pressed Third button", "key"]);
+}
+
+#[test]
+fn keys_work_however_close_the_camera_is() {
+    let mut player = Player::at(&MENU.replace("overlay\n", "overlay\n    height 50\n"));
+    let camera = player.find("Camera");
+    player.world.camera[camera].height = fx!(1);
+    player.wait(1);
+    let mut chosen = vec![player.chosen().to_owned()];
+    for _ in 0..3 {
+        player.press(Button::Down);
+        chosen.push(player.chosen().to_owned());
+    }
+    assert_eq!(chosen, ["Resume", "More", "Volume", "Resume"]);
+}

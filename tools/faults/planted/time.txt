@@ -6,10 +6,10 @@ test: -p lindworm-world --test everyday a_pause_stops_everything_but_the_menu
 @ crates/lindworm-world/src/project.rs
 <<<
             pub fn pause(&mut self) {
-                self.__pause.is_wanted = true;
+                self.__pause.want(true);
 ---
             pub fn pause(&mut self) {
-                self.__pause.is_wanted = true;
+                self.__pause.want(true);
                 self.__pause.is_on = true;
 >>>
 
@@ -43,7 +43,7 @@ test: -p lindworm-world --test everyday a_new_start_and_a_new_level_end_the_paus
 @ crates/lindworm-world/src/project.rs
 <<<
                 self.__beginning.open_level(scene.into().0);
-                self.__pause.is_wanted = false;
+                self.__pause.want(false);
 ---
                 self.__beginning.open_level(scene.into().0);
 >>>

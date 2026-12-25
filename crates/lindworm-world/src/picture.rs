@@ -5,11 +5,11 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
 use crate::blocks::moved;
 use crate::camera::{shaken, view};
-use crate::interface::{Area, Showing, is_dim, order_of};
+use crate::interface::{Area, Showing, is_dim, overlay_around};
 use crate::sprite::sheet_of;
 use crate::{
-    Align, Blocks, Cells, Color, Form, Mark, Outline, Piece, Place, Sprite, Text, Tiles, Vertical,
-    pieces,
+    Align, Blocks, Cells, Color, Form, Mark, Outline, Overlay, Piece, Place, Sprite, Text, Tiles,
+    Vertical, pieces,
 };
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
@@ -215,15 +215,17 @@ impl Picture {
             items.retain(|(_, item)| !showing.is_hidden(item.object));
             items.iter_mut().for_each(|(_, item)| item.area = showing.area(item.object));
         }
-        let has_overlay = blocks.overlay.iter().next().is_some();
-        for (order, item) in items.iter_mut().filter(|_| has_overlay) {
-            *order = order.saturating_add(order_of(blocks, item.object).unwrap_or(0));
-            if is_dim(blocks, item.object) {
+        if blocks.overlay.iter().next().is_some() {
+            for (_, item) in items.iter_mut().filter(|(_, item)| is_dim(blocks, item.object)) {
                 item.dim();
             }
+            // Overlays lie over the world, and one with all of it over the other.
+            let height = |object| overlay_around(blocks, object).map(Overlay::height_on_screen);
+            items.sort_by_cached_key(|(order, item)| (height(item.object), *order, item.object));
+        } else {
+            // Objects with the same order keep the order of their ids.
+            items.sort_by_key(|(order, item)| (*order, item.object));
         }
-        // Objects with the same order keep the order of their ids.
-        items.sort_by_key(|(order, item)| (*order, item.object));
         let mut items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
         let shaken = shaken(blocks, &camera);
         if shaken != Vec2::ZERO {
@@ -249,7 +251,7 @@ impl Picture {
 
 fn is_in_camera(blocks: &Blocks, object: EntityId) -> bool {
     let camera = blocks.camera.iter().next().map(|(id, _)| id);
-    order_of(blocks, object).is_some()
+    overlay_around(blocks, object).is_some()
         || Some(object) == camera
         || blocks.objects.parents(object).any(|outer| Some(outer) == camera)
 }

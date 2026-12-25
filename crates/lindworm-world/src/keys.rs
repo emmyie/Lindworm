@@ -177,6 +177,26 @@ impl Pad {
         self.mouse
     }
 
+    /// The letter that is typed, as in [`Pad::with_letter`].
+    pub fn letter(self) -> Option<char> {
+        self.letter
+    }
+
+    /// How far the wheel turns, as in [`Pad::with_wheel`].
+    pub fn wheel(self) -> i8 {
+        self.wheel
+    }
+
+    /// The shape of the window, as in [`Pad::with_window`].
+    pub fn window(self) -> u16 {
+        self.window
+    }
+
+    /// Whether the player uses a controller.
+    pub fn uses_controller(self) -> bool {
+        self.uses_controller
+    }
+
     /// The pad as numbers, to send it to another program or to save it. The first one
     /// is all there was in older versions, whose runs can still be read: the buttons,
     /// the mouse, 32 actions and 2 ways. Everything else is in the other two.

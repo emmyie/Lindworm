@@ -47,6 +47,9 @@ pub struct Overlay {
     /// It goes at the end of this tick.
     #[hidden]
     pub is_closing: bool,
+    /// One more than that of all overlays that were there when it was opened.
+    #[hidden]
+    pub opened: u32,
     /// The entry that its letters are for, if it is a keyboard on the screen.
     #[hidden]
     pub writes: Option<EntityId>,

@@ -222,11 +222,19 @@ impl Slider {
 
     /// How full it is, from 0 to 1.
     pub fn part(&self) -> Fx {
-        let way = self.most.saturating_sub(self.least);
-        if way <= Fx::ZERO {
+        let [value, least, way] = self.raw_way(self.value);
+        if way <= 0 {
             return Fx::ZERO;
         }
-        self.value.saturating_sub(self.least).saturating_div(way).clamp(Fx::ZERO, Fx::ONE)
+        let part = (value - least).clamp(0, way) * i64::from(Fx::ONE.raw()) / way;
+        i32::try_from(part).map_or(Fx::ONE, Fx::from_raw)
+    }
+
+    /// A value, the lowest one and the way from there to the highest one, which can be too
+    /// long for `Fx`.
+    fn raw_way(&self, value: Fx) -> [i64; 3] {
+        let [value, least, most] = [value, self.least, self.most].map(|it| i64::from(it.raw()));
+        [value, least, most - least]
     }
 
     pub(super) fn go(&mut self, steps: i32) {
@@ -235,23 +243,28 @@ impl Slider {
     }
 
     pub(super) fn go_to_part(&mut self, part: Fx) {
-        let way = self.most.saturating_sub(self.least).max(Fx::ZERO);
-        self.set(self.least.saturating_add(way.saturating_mul(part)));
+        let [_, least, way] = self.raw_way(self.value);
+        let wanted = least + way.max(0) * i64::from(part.raw()) / i64::from(Fx::ONE.raw());
+        self.set(i32::try_from(wanted).map_or(self.most, Fx::from_raw));
     }
 
-    /// The closest step to a value.
+    /// The closest step to a value, or the highest value if that is closer.
     fn set(&mut self, wanted: Fx) {
         let step = self.one_step();
         if step <= Fx::ZERO || self.most <= self.least {
             return;
         }
-        let steps = wanted.saturating_sub(self.least).saturating_div(step);
-        let steps = steps.saturating_add(Fx::ratio(1, 2)).floor();
-        let value = self.least.saturating_add(step.saturating_mul(Fx::int(steps)));
+        let wanted = wanted.clamp(self.least, self.most);
+        // A long slider has more steps than `Fx` can count.
+        let ([near, least, _], one_step) = (self.raw_way(wanted), i64::from(step.raw()));
+        let steps = (near - least + one_step / 2) / one_step;
+        let value = i32::try_from(least + steps * one_step).map_or(self.most, Fx::from_raw);
         // 0.1 cannot be written exactly, and after eleven steps that would make 1.10006.
         let is_short = [step, self.least].iter().all(|it| to_thousandths(*it) == *it);
         let value = if is_short { to_thousandths(value) } else { value };
-        self.value = value.clamp(self.least, self.most);
+        let far = |value: Fx| value.saturating_sub(wanted).abs();
+        let is_end_closer = far(self.most) < far(value);
+        self.value = if is_end_closer { self.most } else { value.clamp(self.least, self.most) };
     }
 }
 
@@ -349,5 +362,18 @@ mod tests {
         let mut thirds = Slider { step: Fx::ratio(1, 3), ..Slider::default() };
         thirds.go(2);
         assert_eq!(thirds.value, Fx::ratio(1, 3) * fx!(2), "other steps stay as they are");
+    }
+
+    #[test]
+    fn a_slider_reaches_both_of_its_ends() {
+        let uneven = Slider { step: fx!(0.3), ..Slider::default() };
+        let long = Slider { most: fx!(30000), step: fx!(0.1), ..Slider::default() };
+        let wide = Slider { least: fx!(-20000), most: fx!(20000), ..long.clone() };
+        for mut slider in [uneven, long, wide] {
+            slider.go_to_part(Fx::ONE);
+            assert_eq!(slider.value, slider.most);
+            slider.go_to_part(Fx::ZERO);
+            assert_eq!(slider.value, slider.least);
+        }
     }
 }

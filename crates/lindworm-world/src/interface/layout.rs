@@ -17,6 +17,7 @@ const QUICKNESS: Fx = fx!(0.35);
 
 pub fn put_in_place(interface: &mut Interface) {
     let is_new = interface.objects.take_new();
+    count_overlays(interface, &is_new);
     choose_pages(interface, &is_new);
     // Those inside of others come first, because the others are as large as they are.
     let depth = |interface: &Interface, id: EntityId| interface.objects.parents(id).count();
@@ -44,6 +45,20 @@ pub fn put_in_place(interface: &mut Interface) {
             && let Some(place) = interface.place.get_mut(id)
         {
             place.position = position;
+        }
+    }
+}
+
+/// Notes which overlay was opened last. Their ids do not say it, because new objects take the
+/// slots of old ones.
+fn count_overlays(interface: &mut Interface, is_new: &[EntityId]) {
+    let known = interface.overlay.iter().map(|(_, overlay)| overlay.opened).max();
+    let mut last = known.unwrap_or(0);
+    // A rule can also make an overlay of something that was there before.
+    for id in is_new.iter().copied().chain(interface.overlay.ids()) {
+        if let Some(overlay) = interface.overlay.get_mut(id).filter(|it| it.opened == 0) {
+            last = last.saturating_add(1);
+            overlay.opened = last;
         }
     }
 }
@@ -118,8 +133,9 @@ fn fill(interface: &mut Interface, id: EntityId) {
             place.size.x.saturating_mul(aside.x).saturating_add(place.middle.x),
             place.size.y.saturating_mul(aside.y).saturating_add(place.middle.y),
         );
+        let at = minus(plus(plus(at, middle), shift), interface.middle_of(item));
         if let Some(own) = interface.place.get_mut(item) {
-            own.position = plus(plus(at, middle), shift);
+            own.position = at;
         }
     }
     if fits {
@@ -162,8 +178,12 @@ fn scaled(size: Vec2, scale: Vec2) -> Vec2 {
     Vec2::new(length(size.x, scale.x), length(size.y, scale.y))
 }
 
-fn plus(one: Vec2, other: Vec2) -> Vec2 {
+pub fn plus(one: Vec2, other: Vec2) -> Vec2 {
     Vec2::new(one.x.saturating_add(other.x), one.y.saturating_add(other.y))
+}
+
+fn minus(one: Vec2, other: Vec2) -> Vec2 {
+    Vec2::new(one.x.saturating_sub(other.x), one.y.saturating_sub(other.y))
 }
 
 /// The part of a size that a stack scrolls along.
@@ -275,11 +295,6 @@ fn choose_pages(interface: &mut Interface, is_new: &[EntityId]) {
 fn pinned_at(interface: &Interface, id: EntityId) -> Option<Vec2> {
     let pin = interface.pin.get(id)?;
     let parent = interface.objects.get(id)?.parent?;
-    // What a stack shows is not always around the place of the stack.
-    let middle = |id: EntityId| {
-        let stack = interface.stack.get(id).filter(|_| interface.own_size(id).is_none());
-        stack.map_or(Vec2::ZERO, |stack| stack.middle)
-    };
     let (around, from) = match interface.overlay.get(parent) {
         Some(overlay) => {
             let size = interface.size_of_overlay(overlay.resizes);
@@ -288,10 +303,10 @@ fn pinned_at(interface: &Interface, id: EntityId) -> Option<Vec2> {
             let window = Vec2::new(window.x.saturating_mul(half), window.y.saturating_mul(half));
             (window, Vec2::ZERO)
         }
-        None => (interface.size_of(parent)?, middle(parent)),
+        None => (interface.size_of(parent)?, interface.middle_of(parent)),
     };
     let own = scaled(interface.size_of(id).unwrap_or(Vec2::ZERO), interface.first_scale(id));
     let at = plus(pinned(pin.to, pin.away, around, own), from);
-    let middle = if pin.to == Side::Middle { Vec2::ZERO } else { middle(id) };
-    Some(Vec2::new(at.x.saturating_sub(middle.x), at.y.saturating_sub(middle.y)))
+    let middle = if pin.to == Side::Middle { Vec2::ZERO } else { interface.middle_of(id) };
+    Some(minus(at, middle))
 }

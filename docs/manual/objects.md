@@ -253,13 +253,13 @@ While the game runs, **Seconds** shows how much is left.
 
 Keeps everything inside of it in front of the camera, such as a menu or a health bar. It has the same size on the screen, no matter how much of the world the camera shows. [Menus and other interfaces](interface.md) shows how to make one.
 
-It belongs on the outermost object of its scene. If several of them have something to choose, the one with the highest layer gets the keys.
+It belongs on the outermost object of its scene. Overlays lie over the world, whatever **Order** things have there. If several of them have something to choose, the highest one gets the keys.
 
 | Field | Starts at | Meaning |
 |---|---|---|
 | Height | 20 | How many units of it fit on the screen from top to bottom, in a window of 16 : 9. A narrower window shows more above and below, so that nothing is cut off. |
-| Layer | 0 | Overlays with a higher number lie over the others |
-| Pauses | off | The game is paused as long as it is there |
+| Layer | 0 | Overlays with a higher number lie over the others. With the same number, the one that was opened last is on top. |
+| Pauses | off | The game is paused as long as it is there. A pause that a rule began before goes on after it. |
 | Closes | on | The action `menu_back` closes it |
 | Move sound | none | When something else is chosen, or a slider moves |
 | Press sound | none | When a button is pressed |

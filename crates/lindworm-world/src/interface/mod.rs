@@ -36,9 +36,6 @@ use crate::{
 pub const TABLES: [&str; 9] =
     ["overlay", "pin", "stack", "pages", "button", "slider", "picker", "entry", "bar"];
 
-/// What drawing adds to the order of everything in an overlay, for each of its layers.
-const ORDERS_IN_A_LAYER: i32 = 1000;
-
 /// What it takes to run an interface.
 pub struct Interface<'a> {
     pub tick: u32,
@@ -113,10 +110,9 @@ impl Interface<'_> {
 
     /// The overlay that has the keys, with all of its choices.
     fn top(&self) -> Option<(EntityId, Vec<EntityId>)> {
-        let all = self.overlay.iter().map(|(id, overlay)| (overlay.layer, id));
-        let mut all: Vec<(i32, EntityId)> = all.collect();
-        all.sort();
-        let with_choices = all.into_iter().rev().map(|(_, id)| (id, self.choices_in(id)));
+        let mut all = self.overlay.ids();
+        all.sort_by_key(|id| (self.overlay[*id].height_on_screen(), *id));
+        let with_choices = all.into_iter().rev().map(|id| (id, self.choices_in(id)));
         with_choices.into_iter().find(|(_, choices)| !choices.is_empty())
     }
 
@@ -129,8 +125,29 @@ impl Interface<'_> {
     /// The same, also for a stack or for pages without a shape of their own.
     fn size_of(&self, id: EntityId) -> Option<Vec2> {
         let stack = || self.stack.get(id).map(|stack| stack.seen);
-        let page = || self.own_size(self.pages.get(id)?.shown?);
+        let page = || self.size_of(self.shown_page(id)?);
         self.own_size(id).or_else(stack).or_else(page)
+    }
+
+    fn shown_page(&self, id: EntityId) -> Option<EntityId> {
+        let page = self.pages.get(id)?.shown?;
+        // A rule could have written anything there.
+        (self.objects.get(page)?.parent == Some(id)).then_some(page)
+    }
+
+    /// The middle of what has the size of [`Interface::size_of`], as measured from the place
+    /// of the object. Without a shape of its own, a stack can lie to one side of that.
+    fn middle_of(&self, id: EntityId) -> Vec2 {
+        let middle = match (self.own_size(id), self.stack.get(id), self.shown_page(id)) {
+            (Some(_), ..) | (_, None, None) => return Vec2::ZERO,
+            (_, Some(stack), _) => stack.middle,
+            (_, _, Some(page)) => {
+                let place = self.place.get(page).cloned().unwrap_or_default();
+                layout::plus(place.position, self.middle_of(page))
+            }
+        };
+        let scale = self.first_scale(id);
+        Vec2::new(middle.x.saturating_mul(scale.x), middle.y.saturating_mul(scale.y))
     }
 
     fn set_size(&mut self, id: EntityId, size: Vec2) {
@@ -201,6 +218,8 @@ pub fn use_interface(world: &mut impl Project) {
 /// A scene that a button or an entry opens.
 struct Opened {
     scene: SceneFile,
+    /// The layer of the overlay that it came from.
+    above: i32,
     /// The entry that its letters are for.
     writes: Option<EntityId>,
 }
@@ -208,7 +227,7 @@ struct Opened {
 /// Does what was pressed, and puts everything in its place.
 pub fn finish_interface(world: &mut impl Project) {
     let mut interface = world.interface();
-    if !interface.is_used() && !interface.pause.is_by_overlay {
+    if !interface.is_used() && !interface.pause.is_by_overlay() {
         interface.objects.take_new();
         interface.keys.set_writing(false);
         return;
@@ -221,10 +240,11 @@ pub fn finish_interface(world: &mut impl Project) {
     let keyboard = interface.missing_keyboard();
     interface.close_overlays();
     remove_gone(world);
-    for Opened { scene, writes } in opened.into_iter().chain(keyboard) {
+    for Opened { scene, above, writes } in opened.into_iter().chain(keyboard) {
         let id = add_scene(world, &scenes, &scene.0, Vec2::ZERO);
         if let Some(overlay) = world.interface().overlay.get_mut(id) {
             overlay.writes = writes;
+            overlay.layer = overlay.layer.max(above.saturating_add(1));
         }
     }
 
@@ -290,7 +310,7 @@ pub fn click(world: &impl Project, name: &str) -> Option<Pad> {
     let named = blocks.objects.iter().filter(|(_, object)| object.name == name).map(|(id, _)| id);
     let showing = Showing::of(&blocks);
     // What is in the overlay on top comes before the rest.
-    let layer = |id: &EntityId| (order_of(&blocks, *id), *id);
+    let layer = |id: &EntityId| (overlay_around(&blocks, *id).map(Overlay::height_on_screen), *id);
     let shown = named.filter(|id| is_off(&blocks, *id) == Some(false) && !showing.is_hidden(*id));
     let id = shown.max_by_key(layer)?;
     let held = [crate::Button::MouseLeft];
@@ -319,14 +339,17 @@ impl Interface<'_> {
         let button = self.button.get(id)?;
         match button.does {
             Does::Nothing => {}
-            Does::Open => return Some(Opened { scene: button.scene.clone(), writes: None }),
+            Does::Open => {
+                let (scene, above) = (button.scene.clone(), self.layer_of(id));
+                return Some(Opened { scene, above, writes: None });
+            }
             Does::Close => {
                 let overlay = self.overlay_of(id).and_then(|id| self.overlay.get_mut(id));
                 overlay?.is_closing = true;
             }
             Does::OpenLevel => {
                 self.beginning.open_level(button.scene.0.clone());
-                self.pause.is_wanted = false;
+                self.pause.want(false);
             }
             Does::Restart => self.beginning.restart(),
             Does::Quit => self.keys.quit(),
@@ -350,7 +373,12 @@ impl Interface<'_> {
         let id = typing::written(self)?;
         let entry = self.entry.get(id).filter(|entry| entry.has_keyboard)?;
         let is_open = self.overlay.iter().any(|(_, overlay)| overlay.writes == Some(id));
-        (!is_open).then(|| Opened { scene: entry.keyboard.clone(), writes: Some(id) })
+        let (scene, above) = (entry.keyboard.clone(), self.layer_of(id));
+        (!is_open).then_some(Opened { scene, above, writes: Some(id) })
+    }
+
+    fn layer_of(&self, id: EntityId) -> i32 {
+        self.overlay_of(id).map_or(0, |overlay| self.overlay[overlay].layer)
     }
 
     /// Rules can remove what is chosen, and look it up later.
@@ -366,20 +394,27 @@ impl Interface<'_> {
         }
     }
 
-    /// Pauses the game when the first overlay appears that wants it, and goes on when the
-    /// last one is gone. In between, a rule can still do something else.
+    /// Pauses the game when the first overlay appears that wants it. When the last one is
+    /// gone, it is up to the rules again. In between, they can still do something else.
     fn follow_pause(&mut self) {
         let is_paused = self.overlay.iter().any(|(_, overlay)| overlay.pauses);
-        if is_paused != self.pause.is_by_overlay {
-            self.pause.is_by_overlay = is_paused;
-            self.pause.is_wanted = is_paused;
+        match is_paused {
+            true => self.pause.begin_overlay(),
+            false => self.pause.end_overlay(),
         }
     }
 }
 
-/// How much higher everything in an overlay is drawn, and whether an object is in one.
-pub fn order_of(blocks: &Blocks, id: EntityId) -> Option<i32> {
+/// The overlay that an object is in.
+pub fn overlay_around<'a>(blocks: &Blocks<'a>, id: EntityId) -> Option<&'a Overlay> {
     let all = core::iter::once(id).chain(blocks.objects.parents(id));
-    let layer = all.filter_map(|id| blocks.overlay.get(id)).last()?.layer;
-    Some(layer.saturating_mul(ORDERS_IN_A_LAYER))
+    all.filter_map(|id| blocks.overlay.get(id)).last()
+}
+
+impl Overlay {
+    /// The highest one is on top: that with the highest layer, and of those with the same
+    /// one that which was opened last.
+    pub(crate) fn height_on_screen(&self) -> (i32, u32) {
+        (self.layer, self.opened)
+    }
 }

@@ -211,11 +211,13 @@ fn show_hints(interface: &mut Interface) {
 
 /// Such as `40 %`, or `2.5`.
 fn words(value: Fx, is_percent: bool) -> String {
+    // Ten times a large number is too large for `Fx`.
+    let one = i64::from(Fx::ONE.raw());
+    let times = |factor: i64| (i64::from(value.raw()) * factor + one / 2).div_euclid(one);
     if is_percent {
-        let hundredths = value.saturating_mul(fx!(100)).saturating_add(fx!(0.5));
-        return format!("{} %", hundredths.floor());
+        return format!("{} %", times(100));
     }
-    let tenths = value.saturating_mul(fx!(10)).saturating_add(fx!(0.5)).floor();
+    let tenths = times(10);
     let sign = if tenths < 0 { "-" } else { "" };
     match (tenths.abs() / 10, tenths.abs() % 10) {
         (whole, 0) => format!("{sign}{whole}"),

@@ -62,7 +62,7 @@ No rule closes the menu or ends the pause. Buttons do the common things by thems
 | **Bar** | How much there is of something, such as health |
 | **List** | Puts what is inside below or next to each other |
 | **Panel** | The same with a box around it |
-| **Tabs** | Buttons that show one of several pages |
+| **Tabs** | Buttons that show one of several pages. While it is selected, new parts go on the page that is shown. |
 | **Overlay** | Keeps everything inside of it on the screen |
 
 **Change how they look.** The first button makes the scene `parts/button`, and every button is a copy of it. Open that scene and change its color, font or size, and all buttons change. One button can also have values of its own, such as another color. It is the same with the others.
@@ -158,7 +158,7 @@ While the player writes, `world.keys` says that nothing is pressed, so that no l
 
 ## More than one
 
-A button with **Does** on **Open** adds another scene on top, such as the settings over the pause. Give that one a higher **Layer** in its overlay. Only the highest one with something to choose reacts to the player. The others wait until it is closed.
+A button with **Does** on **Open** adds another scene on top, such as the settings over the pause. What was opened last lies on top, unless another overlay has a higher **Layer**. Only the highest one with something to choose reacts to the player. The others wait until it is closed.
 
 What is always there, such as hearts, is an overlay as well. Put it into the main scene or a level. Without a button in it, it never takes the keys.
 

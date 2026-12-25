@@ -257,29 +257,57 @@ impl Beginning {
 /// sees half of it.
 #[derive(Clone, Copy, Default)]
 pub struct Pause {
-    /// What the rules asked for last.
+    /// What the rules or an overlay asked for last.
     pub is_wanted: bool,
     pub is_on: bool,
-    /// Whether an overlay asked for it.
-    pub is_by_overlay: bool,
+    /// As long as an overlay pauses the game, what the rules want without it.
+    pub without_overlay: Option<bool>,
+}
+
+impl Pause {
+    /// What a rule asks for.
+    pub fn want(&mut self, is_wanted: bool) {
+        self.is_wanted = is_wanted;
+        if let Some(without) = &mut self.without_overlay {
+            *without = is_wanted;
+        }
+    }
+
+    pub fn is_by_overlay(&self) -> bool {
+        self.without_overlay.is_some()
+    }
+
+    pub fn begin_overlay(&mut self) {
+        if self.without_overlay.is_none() {
+            self.without_overlay = Some(self.is_wanted);
+            self.is_wanted = true;
+        }
+    }
+
+    /// Also at the end of a level, so that an overlay of the next one can begin its own.
+    pub fn end_overlay(&mut self) {
+        if let Some(without) = self.without_overlay.take() {
+            self.is_wanted = without;
+        }
+    }
 }
 
 impl StateHash for Pause {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Pause { is_wanted, is_on, is_by_overlay } = self;
+        let Pause { is_wanted, is_on, without_overlay } = self;
         is_wanted.hash_into(hasher);
         is_on.hash_into(hasher);
         // It came with 0.1.9. The hashes that games have stored before stay the same.
-        if *is_by_overlay {
-            is_by_overlay.hash_into(hasher);
+        if let Some(without) = without_overlay {
+            without.hash_into(hasher);
         }
     }
 }
 
 impl Rebuild for Pause {
     fn rebuilt(&self) -> Pause {
-        let Pause { is_wanted, is_on, is_by_overlay } = *self;
-        Pause { is_wanted, is_on, is_by_overlay }
+        let Pause { is_wanted, is_on, without_overlay } = *self;
+        Pause { is_wanted, is_on, without_overlay }
     }
 }
 
@@ -586,7 +614,7 @@ macro_rules! __world {
             #[track_caller]
             pub fn open_level(&mut self, scene: impl Into<$crate::SceneFile>) {
                 self.__beginning.open_level(scene.into().0);
-                self.__pause.is_wanted = false;
+                self.__pause.want(false);
             }
 
             /// The name of the level that is open.
@@ -623,13 +651,13 @@ macro_rules! __world {
             /// silent.
             #[allow(dead_code, reason = "not every game needs it")]
             pub fn pause(&mut self) {
-                self.__pause.is_wanted = true;
+                self.__pause.want(true);
             }
 
             /// Goes on after [`World::pause`], with the next tick.
             #[allow(dead_code, reason = "not every game needs it")]
             pub fn resume(&mut self) {
-                self.__pause.is_wanted = false;
+                self.__pause.want(false);
             }
 
             /// Whether the game is paused, or will be with the next tick.
@@ -775,6 +803,7 @@ macro_rules! __world {
                             Some($crate::__private::Next::Restart) => {}
                             Some($crate::__private::Next::Level(name)) => {
                                 $crate::__private::open_level(world, &scenes, &name);
+                                world.__pause.end_overlay();
                                 return;
                             }
                             None => return,

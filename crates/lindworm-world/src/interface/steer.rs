@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{EntityId, Fx, fx};
 
 use super::Interface;
+use super::layout::plus;
 use super::typing::begin;
 use crate::{ActionKind, Button, Keys, Sound, SoundFile};
 
@@ -38,7 +39,7 @@ pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId])
     if across != 0 && (interface.slider.has(chosen) || interface.picker.has(chosen)) {
         change(interface, overlay, chosen, across);
     } else if [across, down] != [0, 0] {
-        chosen = neighbor(interface, chosen, choices, [across, down]);
+        chosen = neighbor(interface, overlay, (chosen, choices), [across, down]);
     }
     if is_pressed(interface.keys, PRESS, &[Button::Enter, Button::Space]) {
         press(interface, overlay, chosen);
@@ -97,13 +98,16 @@ fn steps(interface: &mut Interface, overlay: EntityId) -> [i32; 2] {
 /// The closest one in a direction. After the last one comes the first.
 fn neighbor(
     interface: &Interface,
-    from: EntityId,
-    choices: &[EntityId],
+    overlay: EntityId,
+    (from, choices): (EntityId, &[EntityId]),
     [across, down]: [i32; 2],
 ) -> EntityId {
-    let start = interface.place_of(from).position;
+    // As measured in the overlay. In the world, all of it is tiny if the camera is close.
+    let around = interface.place_of(overlay);
+    let position = |id: EntityId| around.inner_point(interface.place_of(id).position);
+    let start = position(from);
     let others = choices.iter().copied().filter(|id| *id != from).map(|id| {
-        let to = interface.place_of(id).position;
+        let to = position(id);
         let (x, y) = (to.x.saturating_sub(start.x), start.y.saturating_sub(to.y));
         let (along, aside) = match across {
             0 => (y.saturating_mul(Fx::int(down)), x),
@@ -158,6 +162,7 @@ pub fn follow(interface: &mut Interface, id: EntityId) {
     let mut inner = id;
     for outer in around {
         let place = interface.place.get(inner).map(|place| place.position);
+        let place = place.map(|position| plus(position, interface.middle_of(inner)));
         let size = interface.size_of(inner);
         if let (Some(position), Some(size)) = (place, size)
             && let Some(stack) = interface.stack.get_mut(outer)
@@ -264,11 +269,20 @@ fn use_mouse(
         return None;
     }
     let found = choices.iter().copied().rfind(|id| interface.is_mouse_over(*id, Fx::ZERO))?;
-    if is_new {
+    if is_new && is_on_bar(interface, found) {
         interface.overlay[overlay].grabbed = Some(found);
         drag(interface, overlay, found);
     }
     Some(found)
+}
+
+/// Whether the mouse can drag a slider from where it is. Its words only choose it. For
+/// everything else, all of it counts.
+fn is_on_bar(interface: &Interface, id: EntityId) -> bool {
+    /// Bars are often thin.
+    const AROUND: Fx = fx!(0.4);
+    let bar = interface.slider.get(id).and_then(|slider| slider.bar);
+    bar.is_none_or(|bar| interface.is_mouse_over(bar, AROUND))
 }
 
 /// Fills the bar of a slider up to the mouse.
