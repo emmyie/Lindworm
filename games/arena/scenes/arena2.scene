@@ -95,3 +95,7 @@ object 00000024 Column 2
   place
     angle -12
     position -0.5 -3.8
+
+object 000000f1 Motes
+  from parts/motes
+  place

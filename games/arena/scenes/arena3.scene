@@ -165,3 +165,7 @@ object 00000032 Cliff 2
   from parts/cliff
   place
     position -7.5 12.9375
+
+object 000000f1 Motes
+  from parts/motes
+  place

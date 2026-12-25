@@ -9,4 +9,9 @@ object 00000001 Damage
     outline_color 10131d
     size 0.5
     text 10
-  rising
+  tween
+    ease Out
+    move_by 0 1.4
+    opacity 0
+    removes true
+    seconds 0.7

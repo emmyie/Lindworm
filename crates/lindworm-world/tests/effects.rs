@@ -1240,6 +1240,48 @@ fn darkness_on(world: &World, wide: Fx) -> i32 {
     dark.count() as i32 * 100 / (21 * 21)
 }
 
+#[test]
+fn ready_made_transitions_cover_every_screen_and_begin_with_nothing() {
+    let circle = include_str!("../../lindworm-editor/template/effects/circle.scene");
+    let wipe = include_str!("../../lindworm-editor/template/effects/wipe.scene");
+    let fade = include_str!("../../lindworm-editor/template/effects/fade.scene");
+    let arena = include_str!("../../../games/arena/scenes/parts/circle.scene");
+    let covers = [("circle", circle), ("wipe", wipe), ("fade", fade), ("arena", arena)];
+    for (name, cover) in covers {
+        // From a tall phone to three screens next to each other.
+        for wide in [fx!(9) / fx!(21), fx!(1), fx!(16) / fx!(9), fx!(48) / fx!(9)] {
+            let camera = "\nobject 00000001 Camera\n  place\n  camera\n    height 20\n";
+            let mut scene = scene(camera);
+            scene.others.push(("cover".to_owned(), Scene::parse(cover).unwrap()));
+            let mut run = Run { world: World::new(1, &scene), tick: 0 };
+            // A player who wants small menus still gets a dark screen.
+            run.world.settings.interface_size = fx!(0.5);
+            let id = run.world.open_level_with("two", "cover");
+            let window = (wide * Fx::int(Pad::WINDOW_UNIT.into())).floor() as u16;
+            let mut seen = Vec::new();
+            while run.world.transition.has(id) {
+                run.step_with(Pad::default().with_window(window));
+                if let Some(transition) = run.world.transition.get(id) {
+                    let is_covered = transition.covered() == Fx::ONE;
+                    let id = run.world.objects.find("Darkness").unwrap();
+                    assert!(!is_covered || name != "fade" || color_of(&run.world, id).0[3] == 255);
+                    seen.push((is_covered, darkness_on(&run.world, wide)));
+                }
+            }
+            let what = format!("{name} on a screen of {wide}: {seen:?}");
+            assert!(name == "fade" || seen[0].1 == 0 && seen.last().unwrap().1 <= 5, "{what}");
+            assert!(seen.iter().any(|(is_covered, _)| *is_covered), "{what}");
+            assert!(seen.iter().all(|(is_covered, dark)| !is_covered || *dark == 100), "{what}");
+            // It is not over in a moment on an ordinary screen.
+            let moves = seen.iter().filter(|(_, dark)| (1..100).contains(dark)).count();
+            assert!(
+                name == "fade" || wide > fx!(2) || wide < fx!(1.5) || moves >= 30,
+                "{moves} {what}"
+            );
+        }
+    }
+}
+
 /// Often nothing, so that the others have to do it alone. Otherwise a number as the editor
 /// offers it, or now and then one that only a rule can set.
 fn some(random: &mut Rng, low: i32, high: i32) -> Fx {

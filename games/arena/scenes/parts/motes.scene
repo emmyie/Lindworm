@@ -1,0 +1,20 @@
+lindworm-scene 1
+
+object 00000001 Motes
+  place
+  particles
+    ahead true
+    area 40 24
+    area_form Box
+    color 5ad1ff00
+    end_color 5ad1ff00
+    end_size 0.08
+    glow 1
+    life 6
+    middle_color 7adcffd0
+    order 7
+    rate 12
+    size 0.17
+    speed 0.5
+    sway 0.8
+    vary 0.5

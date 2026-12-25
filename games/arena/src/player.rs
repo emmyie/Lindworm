@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::{World, bullet, ending, game, settings, spark};
+use crate::{World, bullet, ending, game, settings};
 
 /// Walks, aims with the mouse or a stick, and shoots.
 #[derive(Component)]
@@ -94,7 +94,7 @@ pub fn get_hurt(world: &mut World) {
             world.log.write(format!("The player is hit, health {health}"));
             world.body[id].velocity += touch.away * KNOCKBACK;
             let position = world.objects.place(&world.place, id).position;
-            spark::burst(world, position, Color::hex(0x5AD1FF), 24, fx!(18));
+            world.add_scene("parts/hurt", position);
             world.shake_camera(fx!(0.35) * settings::shake(world));
             world.sounds.play("hurt.wav");
             if health <= 0 {

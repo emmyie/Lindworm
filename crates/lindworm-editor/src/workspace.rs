@@ -620,6 +620,8 @@ impl Workspace {
         }
         let name = name.to_owned();
         if self.staged.1 != name {
+            // The objects of another scene can have the same ids, and would get its particles.
+            self.stage = Stage::new(&Scene::default());
             self.selection.clear();
             self.marks.go_to(&name);
             self.view.show_another_scene(&self.staged.1, &name);

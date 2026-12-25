@@ -129,9 +129,10 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::{MAIN, Scene};
+    use lindworm_world::{MAIN, Rng, Scene};
 
     use super::*;
+    use crate::marks::Mark;
     use crate::trial::Bench;
 
     #[test]
@@ -163,14 +164,7 @@ mod tests {
         let workspace = &mut bench.workspace;
         workspace.add_effect(Effect::Smoke);
         workspace.update_stage();
-        let dots = |workspace: &Workspace| {
-            let items = workspace.stage.scenery.items.iter();
-            let count = items.filter_map(|item| match &item.look {
-                lindworm_link::DrawnLook::Particles(swarm) => Some(swarm.dots.len()),
-                _ => None,
-            });
-            count.sum::<usize>()
-        };
+        let dots = |workspace: &Workspace| dots(workspace).len();
         assert_eq!(dots(workspace), 0);
         workspace.stage.flow(120, &[]);
         let there = dots(workspace);
@@ -180,6 +174,88 @@ mod tests {
         workspace.set_fields("particles", "speed", vec![(id, "9".to_owned())], None);
         workspace.update_stage();
         assert_eq!(dots(workspace), there);
+    }
+
+    /// Where all particles are that the scene shows.
+    fn dots(workspace: &Workspace) -> Vec<[f32; 2]> {
+        let swarms = workspace.stage.scenery.items.iter().filter_map(|item| match &item.look {
+            lindworm_link::DrawnLook::Particles(swarm) => Some(swarm),
+            _ => None,
+        });
+        swarms.flat_map(|swarm| swarm.dots.iter().map(|dot| dot.center)).collect()
+    }
+
+    #[test]
+    fn particles_do_not_fly_on_in_another_scene() {
+        let mut bench = Bench::empty("effect-scenes", "Effects");
+        let workspace = &mut bench.workspace;
+        // Both have their particles on their second object.
+        for effect in [Effect::Fire, Effect::Snow] {
+            workspace.add_effect(effect);
+        }
+        workspace.show_scene("parts/fire");
+        workspace.update_stage();
+        workspace.stage.flow(120, &[]);
+        assert!(dots(workspace).len() > 15);
+        workspace.show_scene("parts/snow");
+        workspace.update_stage();
+        assert_eq!(dots(workspace), [[0.0; 2]; 0]);
+    }
+
+    #[test]
+    fn effects_stand_any_order_of_edits() {
+        let mut bench = Bench::empty("effect-edits", "Effects");
+        let workspace = &mut bench.workspace;
+        workspace.update_stage();
+        let before = workspace.document.all().clone();
+        let mut random = Rng::new(7, 0);
+        let mut most = 0;
+        for step in 0..400 {
+            let effect = Effect::ALL.into_iter().cycle().nth(random.below(9) as usize).unwrap();
+            let scenes: Vec<String> =
+                workspace.document.all().others.iter().map(|(name, _)| name.clone()).collect();
+            let ids: Vec<u32> = workspace.document.scene().objects.iter().map(|it| it.id).collect();
+            if let Some(id) = ids.get(random.below(ids.len().max(1) as u32) as usize) {
+                workspace.select(Some(*id));
+            }
+            let value = ["0", "0.01", "1", "-3", "10", "200", "32767"][random.below(7) as usize];
+            match random.below(12) {
+                0 | 1 => workspace.add_effect(effect),
+                2 => workspace.delete_selected(),
+                3 => workspace.duplicate_selected(None),
+                4 | 5 => drop(workspace.undo()),
+                6 => drop(workspace.redo()),
+                7 => match scenes.get(random.below(12) as usize) {
+                    Some(name) => workspace.show_scene(name),
+                    None => workspace.show_scene(MAIN),
+                },
+                8 => workspace.toggle_mark(Mark::Hidden, &workspace.selection.clone()),
+                9 => workspace.change_window(),
+                _ => {
+                    let fields = ["rate", "life", "burst", "seconds", "size", "speed", "stretch"];
+                    let field = fields[random.below(7) as usize];
+                    let chosen = workspace.selection.iter().copied();
+                    let has = |id: &u32| {
+                        workspace
+                            .document
+                            .scene()
+                            .get(*id)
+                            .is_some_and(|it| it.part("particles").is_some())
+                    };
+                    let chosen: Vec<_> =
+                        chosen.filter(has).map(|id| (id, value.to_owned())).collect();
+                    workspace.set_fields("particles", field, chosen, None);
+                }
+            }
+            workspace.update_stage();
+            workspace.stage.flow(random.below(20), &workspace.selection.clone());
+            let dots = dots(workspace);
+            most = most.max(dots.len());
+            assert!(dots.iter().flatten().all(|at| at.is_finite()), "step {step}");
+        }
+        assert!(most > 500, "{most}");
+        while workspace.undo().is_some() {}
+        assert_eq!(*workspace.document.all(), before);
     }
 
     #[test]
