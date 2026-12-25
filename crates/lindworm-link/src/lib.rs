@@ -20,8 +20,8 @@ pub use hashes::{Hashes, TableHashes};
 pub use message::{
     BrokenCheck, ComponentInfo, CrashInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FieldTrace,
     FrameInfo, FromGame, Going, Heard, IssueInfo, KeyInfo, Mark, MarkForm, Moment, Named,
-    ObjectInfo, PointerInfo, Rows, Scenery, SettingsInfo, Soundscape, TileChunk, ToGame, Traces,
-    Value, ValueName, Watched, Whose, WishInfo, Words,
+    ObjectInfo, PointerInfo, Rows, Scenery, SettingsInfo, Soundscape, TileChunk, TileChunks,
+    ToGame, Traces, Value, ValueName, Watched, Whose, WishInfo, Words,
 };
 pub use process::{GameProcess, Received, hide_console};
 pub use serve::serve;
