@@ -494,10 +494,11 @@ impl Played {
         Some(before)
     }
 
-    /// Whether this shorter run can be kept instead of the longer one. A run is made
-    /// shorter up to what goes wrong first, so a crash that came later would be lost.
+    /// Whether this shorter run can be kept instead of the longer one. It has to fail,
+    /// which rules that use something outside of the world might not do again. And it is
+    /// made shorter up to what goes wrong first, so a crash that came later would be lost.
     fn can_replace(&self, longer: &Played) -> bool {
-        longer.crash.is_none() || self.crash.is_some()
+        self.has_broken_rules() && (longer.crash.is_none() || self.crash.is_some())
     }
 
     /// Repeats this run again, because the game has played another one since.
@@ -906,6 +907,16 @@ fn is_young(world: &World) -> Option<String> {
         assert!(same.contains("it still crashes in the same way."), "{same}");
         let other = compared(&run("walk", "left\n1"), &run("walk", "left\n2"));
         assert!(other.contains("tick 2 before too, but with another message."), "{other}");
+    }
+
+    #[test]
+    fn a_shorter_run_that_does_not_fail_replaces_nothing() {
+        let (check, message) = ("is_young".to_owned(), "too old".to_owned());
+        let broken = Some(BrokenCheck { tick: 3, check, message });
+        let last = Some(Moment { broken, ..Moment::default() });
+        let longer = Played { last, ..Played::default() };
+        let shorter = Played { last: Some(Moment::default()), ..Played::default() };
+        assert!(!shorter.can_replace(&longer));
     }
 
     #[test]

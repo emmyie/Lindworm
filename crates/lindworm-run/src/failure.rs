@@ -64,6 +64,12 @@ pub struct Failure {
 }
 
 impl Failure {
+    /// Whether the run fails the same way when it is repeated from the start. It does
+    /// not if the rules use something outside of the world.
+    pub fn repeats(&self) -> bool {
+        self.repeats
+    }
+
     /// The name of the check that does not hold, or nothing if a rule panics.
     pub fn check(&self) -> Option<&'static str> {
         match self.wrong {

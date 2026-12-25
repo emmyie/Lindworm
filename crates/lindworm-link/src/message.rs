@@ -160,7 +160,8 @@ pub enum FromGame {
     /// changed.
     TracesDropped,
     /// The inputs of the run, as short and simple as they could be made while the same
-    /// check fails or the same rule panics. Nothing if neither happens in the run.
+    /// check fails or the same rule panics. Nothing if neither happens in the run, or if
+    /// it does not happen again when the run is repeated.
     Shortened {
         inputs: Option<Vec<PadBits>>,
     },

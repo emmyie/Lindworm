@@ -280,7 +280,8 @@ impl<W: Project> Host<W> {
             tell_tick(0);
             start.elapsed() < LONGEST_SHORTENING
         })?;
-        Some(failure.run.pads.into_iter().map(Pad::to_bits).collect())
+        // One that does not fail again must not take the place of the run.
+        failure.repeats().then(|| failure.run.pads.into_iter().map(Pad::to_bits).collect())
     }
 
     fn tell_strays(&mut self) -> io::Result<()> {
