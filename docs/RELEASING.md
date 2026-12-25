@@ -12,7 +12,7 @@ A release is made when `main` has a version number that is not released yet. Onl
 
 The [Release workflow](https://github.com/emmyie/Lindworm/actions/workflows/release.yml) does the rest:
 
-1. It runs all checks. If one fails, nothing is released. If the checks of the pull request passed and nothing else was merged in between, that was the same code, and it is not checked again.
+1. It runs all checks. If one fails, nothing is released. If the checks of the pull request passed and nothing else was merged in between, that was the same code, and only the tests on Windows run. No pull request waits for those.
 2. At the same time, it [plants faults in the engine](TESTING.md#planted-faults), one at a time, on eight computers. If the tests miss one, nothing is released. This is the slowest part.
 3. It also packs the editor for Linux and Windows. Each packed editor then exports the arena, for its own system, and on Linux for the web too. `tools/pack-editor.sh <folder>` packs the editor on your computer.
 4. When all of that is done, it tags the commit and publishes the release. The notes list every commit since the last release, so write commit messages that readers understand.

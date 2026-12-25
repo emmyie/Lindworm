@@ -8,7 +8,8 @@ No test can show that there are no bugs. What tests can show is which kinds of b
 
 | When | What |
 |---|---|
-| Every pull request | All tests on Linux and Windows, the rules also as WebAssembly, the lints, a search of the rules for what differs between computers, and an export of a game for each system |
+| Every pull request | All tests on Linux, the rules also as WebAssembly, the lints, also of the code for Windows, a search of the rules for what differs between computers, and an export of a game for each system |
+| Every change of `main`, and so every release | All tests and an export on Windows |
 | Before every release | All of that, and every [planted fault](#planted-faults) |
 
 The [determinism rules](DETERMINISM.md#how-each-rule-is-tested) list the check for each rule. These are the main kinds:

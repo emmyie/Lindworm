@@ -42,6 +42,6 @@ Lindworm tests these things. It does not prove them.
 - [Contributing](CONTRIBUTING.md) covers setup, common changes and pull requests.
 - [Issues](https://github.com/emmyie/Lindworm/issues) is the place for questions, bugs and ideas.
 
-Development happens on `main`, which passes all checks but can change at any time. `stable` holds the latest full release.
+Development happens on `main`, which can change at any time. Every change passes the checks on Linux before it gets there, and is tested on Windows right after. `stable` holds the latest full release.
 
 Lindworm uses the [MIT license](LICENSE).

@@ -70,7 +70,7 @@ Before each release, a program [breaks the engine on purpose](docs/TESTING.md#pl
    ```
 
 2. Open a pull request against `main`. Keep it small and about one thing. A bug fix needs a test that fails without it. Leave the version number alone, because changing it makes a release.
-3. Wait for the owner to approve the automated checks. They also test your change on Windows and as WebAssembly.
+3. Wait for the owner to approve the automated checks. They run on Linux, also as WebAssembly, and build the arena for every platform. The tests on Windows run after the merge. Run them before it if your change may behave differently there: push the branch to your fork as `ci/<name>`, or start the workflow Windows by hand.
 4. The owner reviews every pull request and is the only one who merges.
 
 You may use AI tools. You are responsible for the result, so read it before you send it.
