@@ -289,8 +289,10 @@ impl Game {
         assert!(named.is_empty());
         let row = [Some("6"), Some("1"), Some("0"), None].map(|text| text.map(str::to_owned));
         assert_eq!(rows, vec![row.to_vec(); 5]);
+        assert_eq!(self.repeated, 7, "a long answer says how far it is");
         self.process.send(ToGame::Hashes);
         let FromGame::Hashes(Hashes { mut all, tables }) = self.next() else { panic!("no hashes") };
+        assert_eq!(self.repeated, 30);
         assert_eq!(all.len(), 31, "the start and each tick");
         all.sort_unstable();
         all.dedup();

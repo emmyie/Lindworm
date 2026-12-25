@@ -184,11 +184,16 @@ impl Fine2 {
     }
 
     pub fn length(self) -> Fine {
+        narrow(self.square().isqrt() as i128)
+    }
+
+    /// The square of the length, with 64 bits after the point.
+    pub fn square(self) -> u128 {
         let square = |value: Fine| {
             let raw = u128::from(value.0.unsigned_abs());
             raw * raw
         };
-        narrow((square(self.x) + square(self.y)).isqrt() as i128)
+        square(self.x) + square(self.y)
     }
 
     /// Turns it the way that `direction` is turned from the right.

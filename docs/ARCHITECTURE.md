@@ -94,6 +94,8 @@ Rules can ask for a new key, but this only leaves the game as a `Wish`, like the
 
 Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
 
+`world.near` finds colliders around a place without physics. For a rule that asks often, the engine makes an index right before it runs: a box around each collider, with close ones in the same group. From then on, the tables of places and colliders and the list of objects note what changes. A call looks at what the index finds, and at all that changed since, the way they are now. So the index only saves time, and never decides an answer. It is not a part of the state, and a snapshot does not contain it.
+
 ### Maps
 
 A map is one object with one component, `Tiles`, and not an object for each tile. Its cells are kept in chunks of 16 x 16, which copies share until one of them changes. A snapshot of a large map therefore costs almost nothing, and a rule that changes a tile copies one chunk. What is drawn shares the chunks too, so no frame copies them.

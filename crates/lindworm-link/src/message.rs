@@ -110,7 +110,8 @@ pub enum FromGame {
         issues: Vec<IssueInfo>,
     },
     /// One more input of [`ToGame::Run`] was repeated. If this stops, the rules
-    /// hang in the next tick.
+    /// hang in the next tick. It also comes for each tick that is done again for
+    /// [`ToGame::History`] and [`ToGame::Hashes`], because a long run can take minutes.
     Repeating {
         tick: u32,
     },

@@ -6,7 +6,7 @@ use lindworm_sim::{EntityId, Fx, Game, Table, Tick, Vec2, hash_fields};
 
 use crate::camera::{Filming, move_cameras, view};
 use crate::load::find;
-use crate::physics::near;
+use crate::physics::{Index, Indexed, near};
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
@@ -32,6 +32,8 @@ pub struct Blocks<'a> {
     pub sheets: &'a [Sheet],
     pub tiles: &'a Table<Tiles>,
     pub collider: &'a Table<Collider>,
+    #[doc(hidden)]
+    pub index: &'a Index,
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub sound: &'a Table<Sound>,
@@ -87,6 +89,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     fn mapped(&mut self) -> Mapped<'_>;
 
+    fn indexed(&mut self) -> Indexed<'_>;
+
     fn texts(&mut self) -> &mut Table<Text>;
 
     /// Every table with its name, in the order they are shown in.
@@ -103,7 +107,7 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     /// Every object with a [`Collider`] that is not further away from a place than `radius`,
     /// the closest first. It counts from the edge of the collider, solid or not. Maps are
-    /// not included. This looks at all colliders, also at those that a rule just moved.
+    /// not included. It sees what a rule just moved, added or changed, also in the same system.
     fn near(&self, position: Vec2, radius: Fx) -> Vec<EntityId> {
         near(&self.blocks(), position, radius)
     }
@@ -237,12 +241,14 @@ pub fn begin_tick(
     (keys, log): (&mut Keys, &mut Log),
     (sounds, debug): (&mut Sounds, &mut DebugDrawing),
     (pause, settings): (&mut Pause, &mut Settings),
+    index: &mut Index,
     tick: &Tick<Pad>,
 ) {
     pause.is_on = pause.is_wanted;
     log.lines.clear();
     debug.begin_tick();
     sounds.begin_tick();
+    index.begin_tick();
     keys.update(tick.inputs[0]);
     settings.full_screen ^= tick.inputs[0].has_switched_window();
 }
@@ -253,8 +259,18 @@ pub fn restart(new: &mut Objects, old: &Objects) {
     new.continue_after(old);
 }
 
+/// Gets ready for the questions that the system will most likely ask.
+pub fn begin_system(world: &mut impl Project, name: &'static str) {
+    world.indexed().begin_system(name);
+}
+
+pub fn end_system(world: &mut impl Project, name: &'static str) {
+    world.indexed().index.end_system(name);
+    remove_gone(world);
+}
+
 /// Removed objects must not reach the next system.
-pub fn end_system(world: &mut impl Project) {
+pub fn remove_gone(world: &mut impl Project) {
     let (objects, tables) = world.tables_mut();
     if objects.clean_up() {
         drop_leftovers(objects, tables);
@@ -268,7 +284,7 @@ pub fn end_tick(world: &mut impl Project) {
     play_objects(world.sounding());
     if !world.blocks().is_paused {
         end_lifetimes(world.aging());
-        end_system(world);
+        remove_gone(world);
         animate(world.animated());
         move_cameras(world.filming());
     }
@@ -409,6 +425,8 @@ macro_rules! __world {
             pub __pause: $crate::__private::Pause,
             #[doc(hidden)]
             pub __beginning: $crate::__private::Beginning,
+            #[doc(hidden)]
+            pub __index: $crate::__private::Index,
         }
 
         impl $crate::StateHash for World {
@@ -419,6 +437,8 @@ macro_rules! __world {
                     __pause,
                     // It is the same after every tick of a run.
                     __beginning: _,
+                    // It only makes `near` faster.
+                    __index: _,
                 } = self;
                 $crate::StateHash::hash_into(tick, hasher);
                 $crate::StateHash::hash_into(objects, hasher);
@@ -452,6 +472,7 @@ macro_rules! __world {
                     $($table: $crate::Table::new(),)*
                     __pause: ::core::default::Default::default(),
                     __beginning: ::core::default::Default::default(),
+                    __index: ::core::default::Default::default(),
                 }
             }
 
@@ -662,6 +683,7 @@ macro_rules! __world {
                             (&mut world.keys, &mut world.log),
                             (&mut world.sounds, &mut world.debug),
                             (&mut world.__pause, &mut world.settings),
+                            &mut world.__index,
                             tick,
                         );
                     },
@@ -669,16 +691,18 @@ macro_rules! __world {
                 $($crate::System {
                     name: stringify!($always),
                     run: |world, _| {
+                        $crate::__private::begin_system(world, stringify!($always));
                         $always(world);
-                        $crate::__private::end_system(world);
+                        $crate::__private::end_system(world, stringify!($always));
                     },
                 },)*
                 $($crate::System {
                     name: stringify!($system),
                     run: |world, _| {
                         if !world.__pause.is_on {
+                            $crate::__private::begin_system(world, stringify!($system));
                             $system(world);
-                            $crate::__private::end_system(world);
+                            $crate::__private::end_system(world, stringify!($system));
                         }
                     },
                 },)*
@@ -734,6 +758,7 @@ macro_rules! __world {
                     sheets: self.__beginning.sheets(),
                     tiles: &self.tiles,
                     collider: &self.collider,
+                    index: &self.__index,
                     text: &self.text,
                     camera: &self.camera,
                     sound: &self.sound,
@@ -765,6 +790,15 @@ macro_rules! __world {
                 $crate::Mapped {
                     tiles: &mut self.tiles,
                     sheets: self.__beginning.sheets(),
+                }
+            }
+
+            fn indexed(&mut self) -> $crate::__private::Indexed<'_> {
+                $crate::__private::Indexed {
+                    objects: &mut self.objects,
+                    place: &mut self.place,
+                    collider: &mut self.collider,
+                    index: &mut self.__index,
                 }
             }
 

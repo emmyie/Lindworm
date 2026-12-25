@@ -17,7 +17,8 @@ use crate::upgrade;
 
 /// A tick, or the start of the game, that takes longer counts as an endless loop.
 const LONGEST_TICK: Duration = Duration::from_secs(5);
-/// Going through a long run once more.
+/// An answer, or the next sign that the game still works on one. Going through a long run
+/// once more can take minutes, but says so with each tick.
 const LONGEST_ANSWER: Duration = Duration::from_secs(60);
 const MOST_PRINTED: usize = 4000;
 
@@ -200,7 +201,7 @@ impl Game {
         let first = (end / TICKS_PER_SECOND).saturating_sub(1) * TICKS_PER_SECOND;
         let last = first + TICKS_PER_SECOND;
         self.process.send(ToGame::History { values: Vec::new(), first, last });
-        let answer = self.next(LONGEST_TICK);
+        let answer = self.answer(LONGEST_TICK);
         matches!(answer, Ok(FromGame::History { .. })) && self.strays_from.is_none()
     }
 
@@ -208,6 +209,16 @@ impl Game {
         let answer = self.wait_for_message(longest);
         self.has_failed |= answer.is_err();
         answer
+    }
+
+    /// Like [`next`](Self::next), but goes on waiting while the game repeats ticks for it.
+    fn answer(&mut self, longest: Duration) -> Result<FromGame, String> {
+        loop {
+            match self.next(longest)? {
+                FromGame::Repeating { .. } => {}
+                answer => return Ok(answer),
+            }
+        }
     }
 
     fn wait_for_message(&mut self, longest: Duration) -> Result<FromGame, String> {
@@ -301,7 +312,7 @@ impl Game {
     }
 
     fn moment(&mut self, longest: Duration) -> Result<Moment, String> {
-        match self.next(longest)? {
+        match self.answer(longest)? {
             FromGame::Moment(moment) => Ok(*moment),
             _ => Err(unexpected()),
         }
@@ -310,7 +321,7 @@ impl Game {
     /// The values of all objects after a tick.
     pub fn values(&mut self, tick: u32) -> Result<Vec<Watched>, String> {
         self.process.send(ToGame::Values { tick });
-        match self.next(LONGEST_ANSWER)? {
+        match self.answer(LONGEST_ANSWER)? {
             FromGame::Values(values) => Ok(values),
             _ => Err(unexpected()),
         }
@@ -319,7 +330,7 @@ impl Game {
     /// Numbers for the state on every tick of the run.
     pub fn hashes(&mut self) -> Result<Hashes, String> {
         self.process.send(ToGame::Hashes);
-        match self.next(LONGEST_ANSWER)? {
+        match self.answer(LONGEST_ANSWER)? {
             FromGame::Hashes(hashes) => Ok(hashes),
             _ => Err(unexpected()),
         }
@@ -332,7 +343,7 @@ impl Game {
         last: u32,
     ) -> Result<(Rows, Vec<Named>), String> {
         self.process.send(ToGame::History { values, first, last });
-        match self.next(LONGEST_ANSWER)? {
+        match self.answer(LONGEST_ANSWER)? {
             FromGame::History { rows, named } => Ok((rows, named)),
             _ => Err(unexpected()),
         }

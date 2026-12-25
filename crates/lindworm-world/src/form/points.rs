@@ -30,6 +30,8 @@ struct Known {
     corners: Vec<Vec2>,
     /// What is inside, in parts without dents. The numbers are places in `corners`.
     parts: Vec<Vec<u8>>,
+    /// How far the corners are from the object at most, to the sides and up or down.
+    furthest: Vec2,
 }
 
 impl Points {
@@ -95,8 +97,11 @@ impl Points {
         }
         let exact = without_flat(&exact);
         let corners = exact.iter().map(|at| at.map(|part| Fx::from_raw(part as i32)));
-        let corners = corners.map(|[x, y]| Vec2::new(x, y)).collect();
-        Ok(Points(Arc::new(Known { points, corners, parts: split(&exact) })))
+        let corners: Vec<Vec2> = corners.map(|[x, y]| Vec2::new(x, y)).collect();
+        let furthest = corners
+            .iter()
+            .fold(Vec2::ZERO, |most, at| Vec2::new(most.x.max(at.x.abs()), most.y.max(at.y.abs())));
+        Ok(Points(Arc::new(Known { points, corners, parts: split(&exact), furthest })))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -122,6 +127,11 @@ impl Points {
     /// The corners counterclockwise.
     pub(crate) fn corners(&self) -> &[Vec2] {
         &self.0.corners
+    }
+
+    /// No corner is further away from the object than this, along x and along y.
+    pub(crate) fn furthest(&self) -> Vec2 {
+        self.0.furthest
     }
 
     /// The parts without dents. The numbers are places in the list of all corners,

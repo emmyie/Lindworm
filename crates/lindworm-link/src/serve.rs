@@ -120,6 +120,12 @@ fn send(message: &FromGame) -> io::Result<()> {
     framing::write(&mut io::stdout().lock(), message)
 }
 
+/// Shows whoever waits for a long answer that the game does not hang.
+fn tell_tick(tick: u32) {
+    // If the editor is gone, sending the answer fails as well.
+    let _ = send(&FromGame::Repeating { tick });
+}
+
 /// Does work that repeats ticks of the past, without showing again what they print.
 fn look_back<T>(work: impl FnOnce() -> T) -> io::Result<T> {
     send_past(true)?;
@@ -437,6 +443,7 @@ impl<W: Project> Host<W> {
         let mut rows = Vec::new();
         let mut named = names_in(wanted);
         self.history.walk(first.min(self.history.last_tick()), last, |sim| {
+            tell_tick(sim.tick());
             let world = sim.game();
             let tables = world.tables();
             for named in &mut named {
@@ -469,6 +476,7 @@ impl<W: Project> Host<W> {
         let mut all = Vec::new();
         let mut tables: Vec<Vec<u16>> = vec![Vec::new(); end.tables().len()];
         self.history.walk(0, u32::MAX, |sim| {
+            tell_tick(sim.tick());
             all.push(sim.hash() as u32);
             for ((_, table), hashes) in sim.game().tables().iter().zip(&mut tables) {
                 hashes.push(table.hash() as u16);

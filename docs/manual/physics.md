@@ -77,7 +77,11 @@ The nearest enemy is the first one that is an enemy: `world.near(position, fx!(1
 
 The distance counts from the edge of a collider, whether it is solid or not. An object that asks about its own place finds itself too. [Maps](code.md#maps) are not included, but you can look at their cells.
 
-Each call looks at every collider. Hundreds of calls in a tick are fine in a game with hundreds of colliders, but not in one with thousands.
+Hundreds of calls in a tick are fine, also in a game with thousands of colliders. A rule that asks often only looks at what is close, and at everything that changed since the rule began. Three things take longer:
+
+- The first tick in which a rule asks often. It looks at every collider in each call.
+- `world.place.iter_mut()` and `world.collider.iter_mut()` before a call in the same rule, because then everything may have changed. Change single objects with `world.place[id]` instead.
+- Thousands of objects that all ask and move in the same rule. Let some of them ask in one tick and the others in the next.
 
 ## Moving bodies with rules
 

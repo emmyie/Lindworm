@@ -2,7 +2,7 @@ use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use lindworm_sim::{EntityId, Pool, StateHash, StateHasher, Table, hash_fields};
+use lindworm_sim::{Changes, EntityId, Pool, StateHash, StateHasher, Table, Watch, hash_fields};
 
 use crate::Place;
 
@@ -141,6 +141,16 @@ impl Objects {
 
     fn place_in(&self, places: &Table<Place>, id: EntityId, own: Place) -> Place {
         self.parents(id).filter_map(|id| places.get(id)).fold(own, |inner, outer| outer.of(&inner))
+    }
+
+    /// Notes from now on which objects are new, gone or maybe inside of another one than now.
+    pub(crate) fn watch(&mut self, watch: &Watch) {
+        self.pool.watch(watch);
+    }
+
+    /// The same as [`Table::changes`].
+    pub(crate) fn changes(&self, watch: &Watch) -> Option<&Changes> {
+        self.pool.changes(watch)
     }
 
     /// Objects that rules add from now on never get an ID from `old`.

@@ -7,8 +7,9 @@ use crate::clip::{Frame, Frames};
 /// How many frames the mixer makes for one second.
 pub const RATE: u32 = 48_000;
 
-/// With more than this at once, nobody can tell them apart, and the oldest one goes.
-const MOST_VOICES: usize = 64;
+/// With more than this at once, nobody can tell them apart, and the oldest one goes. Those
+/// that repeat do not count and never go, because nothing would start them again.
+const MOST_ONCE: usize = 64;
 /// How much of the way to a new loudness is done in one frame. Sudden steps would
 /// click.
 const EASE: f32 = 1.0 / (0.005 * RATE as f32);
@@ -73,10 +74,8 @@ type Loudness = [[f32; 2]; 2];
 impl Mixer {
     /// Starts a sound. `number` is what it is called afterwards.
     pub fn start(&mut self, number: u64, clip: &Arc<Clip>, tone: Tone, start: Start) {
-        // One that repeats is still needed, so another one has to go.
-        if self.voices.len() >= MOST_VOICES {
-            let oldest = self.voices.iter().position(|voice| !voice.repeats).unwrap_or(0);
-            self.voices.remove(oldest);
+        if !start.repeats {
+            self.make_room();
         }
         let pitch = pitch(tone);
         let from = (f64::from(start.age) * f64::from(clip.rate()) * pitch) as u64;
@@ -101,6 +100,15 @@ impl Mixer {
             fade_step,
             repeats: start.repeats,
         });
+    }
+
+    /// Ends the oldest sound that plays once, if there are too many of them.
+    fn make_room(&mut self) {
+        let once = || self.voices.iter().enumerate().filter(|(_, voice)| !voice.repeats);
+        let oldest = once().next().filter(|_| once().count() >= MOST_ONCE);
+        if let Some((oldest, _)) = oldest {
+            self.voices.remove(oldest);
+        }
     }
 
     pub fn change(&mut self, number: u64, tone: Tone) {
@@ -294,13 +302,31 @@ mod tests {
     }
 
     #[test]
+    fn music_goes_on_however_much_else_is_played() {
+        let mut mixer = Mixer::default();
+        let start = Start { repeats: true, ..ONCE };
+        let sound = clip(2, &[100; 200]);
+        for number in 0..=200 {
+            mixer.start(number, &sound, PLAIN, start);
+        }
+        for number in 1000..1200 {
+            mixer.start(number, &sound, PLAIN, ONCE);
+        }
+        assert!((0..=200).all(|number| mixer.is_playing(number)), "all that repeat are there");
+        let once = (1000..1200).filter(|number| mixer.is_playing(*number));
+        assert!(once.eq(1200 - MOST_ONCE as u64..1200), "the newest of the others are there");
+        fill(&mut mixer, 1000);
+        assert_eq!(mixer.voices.len(), 201, "only what repeats goes on");
+    }
+
+    #[test]
     fn many_sounds_at_once_are_not_too_loud() {
         let mut mixer = Mixer::default();
         let loud = clip(2, &[i16::MAX; 200]);
         for number in 0..200 {
             mixer.start(number, &loud, PLAIN, ONCE);
         }
-        assert_eq!(mixer.voices.len(), MOST_VOICES);
+        assert_eq!(mixer.voices.len(), MOST_ONCE);
         assert!(
             fill(&mut mixer, 50).as_flattened().iter().all(|sample| (0.9..1.0).contains(sample))
         );

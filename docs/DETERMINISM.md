@@ -58,6 +58,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 | Same result everywhere | A bot plays the arena on Linux, on Windows and as WebAssembly, and the hash of every second is compared with stored ones. On Linux and Windows, it also plays a release build. |
 | Objects that come and go, levels and pauses | Random storms of them on the same systems, where the hash at the end is compared with a stored one. |
 | Snapshots are complete | Every tick, roll back 8 ticks, resimulate and compare hashes. |
+| What only saves time changes nothing | Random changes of all kinds, where each answer of `near` is compared with a look at every collider. A run is also compared with one that starts each tick from a copy, which has no index. |
 | No hidden global state | Two games stepped alternately in one process match two games run alone. |
 | Hash covers every field | `hash_fields!` does not compile if a field is left out. |
 | Rules hold under odd input | Random play from many seeds, with checks on the state after every tick. |

@@ -67,5 +67,5 @@ pub use fx::Fx;
 pub use game::{Game, Sim, System, Tick};
 pub use hash::{StateHash, StateHasher};
 pub use rng::Rng;
-pub use storage::{EntityId, Pool, Table};
+pub use storage::{Changes, EntityId, Pool, Table, Watch};
 pub use vec2::Vec2;
