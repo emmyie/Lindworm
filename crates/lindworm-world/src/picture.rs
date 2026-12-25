@@ -93,6 +93,10 @@ pub struct Frame {
     /// Shown as in a mirror.
     pub flip: bool,
     pub smooth: bool,
+    /// How many pixels at each side are not stretched, and how wide they are in the world. See
+    /// [`Sheet::edge`](crate::Sheet::edge).
+    pub edge: i32,
+    pub edge_size: Fx,
 }
 
 impl Frame {
@@ -106,6 +110,8 @@ impl Frame {
             number: sprite.frame,
             flip: sprite.flip != is_mirrored,
             smooth: smooth.unwrap_or(blocks.game.smooth_pictures),
+            edge: sheet.map_or(0, |sheet| sheet.edge),
+            edge_size: sheet.map_or(Fx::ZERO, |sheet| sheet.edge_size),
         }
     }
 
@@ -174,7 +180,9 @@ impl Picture {
         }
         for (id, sprite) in blocks.sprite.iter() {
             let place = place_of(id);
-            let look = Look::Sprite(Frame::new(sprite, blocks, place.scale.x < Fx::ZERO));
+            let mut frame = Frame::new(sprite, blocks, place.scale.x < Fx::ZERO);
+            frame.edge_size = frame.edge_size.saturating_mul(line_scale(&place));
+            let look = Look::Sprite(frame);
             items.push((sprite.order, item(id, &place, sprite.size, sprite.color, look)));
         }
         for (id, tiles) in blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty()) {

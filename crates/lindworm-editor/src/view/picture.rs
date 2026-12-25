@@ -99,7 +99,7 @@ fn show_size(workspace: &Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &Sheet)
 /// Only to find the place of a frame. Whether it is smooth, whoever draws it has to know.
 pub(super) fn frame_of(sheet: &Sheet, number: i32) -> FrameInfo {
     let (picture, columns, rows) = (sheet.picture.clone(), sheet.columns, sheet.rows);
-    FrameInfo { picture, columns, rows, number, flip: false, smooth: false }
+    FrameInfo { picture, columns, rows, number, ..FrameInfo::default() }
 }
 
 /// Room for a picture as large as it fits: all of it, the part with frames, and where its
@@ -140,6 +140,26 @@ pub(super) fn draw_cuts(ui: &mut Ui, area: Rect, sheet: &Sheet) {
     }
 }
 
+/// The lines inside of every frame that are not stretched beyond.
+fn draw_edges(ui: &mut Ui, area: Rect, sheet: &Sheet, spot: Spot) {
+    if sheet.edge == 0 {
+        return;
+    }
+    let line = ui.accent.opacity(0.7);
+    let pixels = [spot.width as i32 / sheet.columns, spot.height as i32 / sheet.rows];
+    for number in 0..sheet.count() {
+        let frame = cell(area, sheet, number);
+        let edge = frame.width * sheet.edge as f32 / pixels[0].max(1) as f32;
+        for left in [frame.left + edge, frame.right() - edge] {
+            ui.fill(Rect { left: left - 0.5, width: 1.0, ..frame }, line);
+        }
+        let edge = frame.height * sheet.edge as f32 / pixels[1].max(1) as f32;
+        for top in [frame.top + edge, frame.bottom() - edge] {
+            ui.fill(Rect { top: top - 0.5, height: 1.0, ..frame }, line);
+        }
+    }
+}
+
 /// The whole picture with lines between its frames. Dragging over them chooses the
 /// frames of the marked animation.
 fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut Sheet) -> Step {
@@ -151,6 +171,7 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
         ui.fill(cell(area, sheet, number), ui.accent.opacity(0.28));
     }
     ui.picture(whole, spot, workspace.is_smooth(sheet));
+    draw_edges(ui, area, sheet, spot);
     if sheet.count() == 1 {
         return None;
     }
@@ -245,7 +266,42 @@ fn show_cuts(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mu
         workspace.make_smooth(sheet, !is_smooth);
         step = Some("Change smooth");
     }
+    step = show_edge(ui, rest, sheet, size).or(step);
     rest.cut_top(8.0);
+    step
+}
+
+/// What keeps its form when a sprite is stretched.
+fn show_edge(ui: &mut Ui, rest: &mut Rect, sheet: &mut Sheet, [width, height]: [u32; 2]) -> Step {
+    const CHANGE: &str = "Change edge";
+    let about = "How many pixels at each side keep their form when a sprite gets larger, such as \
+                 the corners of a panel or a button. Only what is between them is stretched";
+    let row = labeled(ui, rest, "Edge", about);
+    let id = Id::new(("sheet", &sheet.picture, "edge"));
+    let sides = [(width, sheet.columns), (height, sheet.rows)];
+    let sides = sides.map(|(pixels, count)| pixels as i32 / count.max(1));
+    let most = (sides[0].min(sides[1]) - 1) / 2;
+    let mut step = None;
+    if let Some(new) = whole_number(ui, id, row, None, sheet.edge, [0, most.clamp(0, 1024)]) {
+        sheet.edge = new;
+        step = Some(CHANGE);
+    }
+    if sheet.edge == 0 {
+        return step;
+    }
+    let row = labeled(ui, rest, "Edge size", "How wide these sides are in the world");
+    let text = decimal(number(sheet.edge_size), 2);
+    let field = NumberField { text: &text, name: None, unit: "", part: None };
+    let new = ui.number_field(id.with("size"), row, field).and_then(|edit| match edit {
+        NumberEdit::Typed(typed) => typed.trim().parse().ok(),
+        NumberEdit::Steps(steps) => Some(number(sheet.edge_size) + steps as f32 * 0.05),
+        NumberEdit::Part(_) => None,
+    });
+    let new = new.and_then(|new: f32| Fx::parse(&decimal(new.max(0.0), 2)));
+    if let Some(new) = new.filter(|new| *new != sheet.edge_size) {
+        sheet.edge_size = new;
+        step = Some(CHANGE);
+    }
     step
 }
 

@@ -115,14 +115,8 @@ fn the_name_of_a_key_stays_together() {
 #[test]
 fn letters_and_pictures_appear_one_after_the_other() {
     let mut fonts = Fonts::default();
-    let frame = FrameInfo {
-        picture: "coin.png".to_owned(),
-        columns: 1,
-        rows: 1,
-        number: 0,
-        flip: false,
-        smooth: false,
-    };
+    let frame =
+        FrameInfo { picture: "coin.png".to_owned(), columns: 1, rows: 1, ..FrameInfo::default() };
     let text = "{jump}{#ff0000}a{coin.png}{#}b{other}";
     let words = Words {
         keys: vec![key("jump", "Left click")],

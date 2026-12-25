@@ -150,6 +150,8 @@ fn frame(frame: &Frame) -> FrameInfo {
         number: frame.number,
         flip: frame.flip,
         smooth: frame.smooth,
+        edge: frame.edge,
+        edge_size: number(frame.edge_size),
     }
 }
 

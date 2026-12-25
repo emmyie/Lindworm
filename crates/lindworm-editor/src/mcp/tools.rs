@@ -125,6 +125,8 @@ fn changes(values: &Value) -> Value {
         "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
         "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
         "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
+        "edge": { "type": "integer", "minimum": 0, "maximum": 1024, "description": "Only for picture: how many pixels at each side of a frame keep their form when a sprite gets larger, such as the corners of a panel. Only what is between them is stretched. 0 stretches all of it." },
+        "edge_size": { "type": "number", "minimum": 0, "description": "Only for picture: how wide such a side is in the world, 0.5 if nothing else is said." },
         "animations": {
             "type": "object",
             "description": "Only for picture: animations by name. null removes one.",

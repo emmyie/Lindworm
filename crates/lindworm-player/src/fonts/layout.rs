@@ -185,8 +185,7 @@ impl Sources<'_> {
     fn key(&self, key: &KeyInfo) -> Option<What> {
         let picture = format!("keys/{}.png", key.name);
         let is_there = self.pictures.size(&picture).is_some();
-        let frame =
-            FrameInfo { picture, columns: 1, rows: 1, number: 0, flip: false, smooth: false };
+        let frame = FrameInfo { picture, columns: 1, rows: 1, ..FrameInfo::default() };
         is_there.then(|| self.picture(&frame))
     }
 }

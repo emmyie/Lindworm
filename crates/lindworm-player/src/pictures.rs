@@ -180,6 +180,39 @@ impl Pictures {
         Shape::tile(center, half, spot, frame.smooth, color).turned(angle)
     }
 
+    /// The nine shapes that show a sprite whose corners keep their form. Nothing if its
+    /// picture is stretched as a whole.
+    pub(crate) fn stretched(&self, item: &Drawn, frame: &FrameInfo) -> Option<[Shape; 9]> {
+        let spot = self.spot(frame).filter(|_| frame.edge > 0)?;
+        // There is always something between the two sides.
+        let most = spot.width.min(spot.height).saturating_sub(1) / 2;
+        let edge = (frame.edge as u32).min(most);
+        let size = frame.edge_size.min(item.half[0]).min(item.half[1]);
+        let pixels = |start: u32, length: u32| {
+            [(start, edge), (start + edge, length - 2 * edge), (start + length - edge, edge)]
+        };
+        let [columns, rows] = [pixels(spot.left, spot.width), pixels(spot.top, spot.height)];
+        // The middle of each part and half of its length, from the left or from the top.
+        let places = |half: f32| {
+            let side = half - size / 2.0;
+            [(-side, size / 2.0), (0.0, half - size), (side, size / 2.0)]
+        };
+        let [across, down] = item.half.map(places);
+        let (sine, cosine) = item.angle.sin_cos();
+        Some(std::array::from_fn(|at| {
+            let (column, row) = (at % 3, at / 3);
+            let ((x, half_width), (y, half_height)) = (across[column], down[row]);
+            let center =
+                [item.center[0] + x * cosine + y * sine, item.center[1] + x * sine - y * cosine];
+            // In a mirror, the right side is on the left.
+            let (left, width) = columns[if frame.flip { 2 - column } else { column }];
+            let half = [if frame.flip { -half_width } else { half_width }, half_height];
+            let (top, height) = rows[row];
+            let spot = Spot { left, top, width, height };
+            Shape::tile(center, half, spot, frame.smooth, Color(item.color)).turned(item.angle)
+        }))
+    }
+
     /// The shape that shows a sprite.
     pub(crate) fn shape(&self, item: &Drawn, frame: &FrameInfo) -> Shape {
         let Some(spot) = self.spot(frame) else {
@@ -197,7 +230,7 @@ impl Pictures {
 /// Where the first frame of an image is that is cut into this many.
 pub(crate) fn frame_of(image: &Image, columns: i32, rows: i32) -> Option<Spot> {
     let picture = String::new();
-    let frame = FrameInfo { picture, columns, rows, number: 0, flip: false, smooth: false };
+    let frame = FrameInfo { picture, columns, rows, number: 0, ..FrameInfo::default() };
     part(Spot { left: 0, top: 0, width: image.width, height: image.height }, &frame, 0)
 }
 
@@ -276,7 +309,44 @@ mod tests {
 
     fn frame(columns: i32, rows: i32, number: i32) -> FrameInfo {
         let picture = "a.png".to_owned();
-        FrameInfo { picture, columns, rows, number, flip: false, smooth: false }
+        FrameInfo { picture, columns, rows, number, ..FrameInfo::default() }
+    }
+
+    #[test]
+    fn the_corners_of_a_panel_keep_their_form() {
+        let mut pictures = Pictures::default();
+        pictures.add("a.png", &png(12, 12, [255; 4])).unwrap();
+        let spot = pictures.spot(&frame(1, 1, 0)).unwrap();
+        let item = |half: [f32; 2], angle: f32| {
+            let look = lindworm_link::DrawnLook::Text(Default::default());
+            Drawn { object: 0, center: [5.0, 0.0], angle, half, color: [255; 4], look, area: None }
+        };
+        let panel = FrameInfo { edge: 3, edge_size: 0.5, ..frame(1, 1, 0) };
+        let parts = pictures.stretched(&item([4.0, 2.0], 0.0), &panel).unwrap();
+        assert_eq!((parts[0].center, parts[0].half), ([1.25, 1.75], [0.25, 0.25]));
+        assert_eq!((parts[5].center, parts[5].half), ([8.75, 0.0], [0.25, 1.5]));
+        assert_eq!((parts[4].center, parts[4].half), ([5.0, 0.0], [3.5, 1.5]));
+        let pixels = |part: &Shape| [part.spot[0] - spot.left as f32, part.spot[2]];
+        assert_eq!([0, 1, 2].map(|at| pixels(&parts[at])), [[0.0, 3.0], [3.0, 6.0], [9.0, 3.0]]);
+
+        // The upper left corner of a panel that is turned to the left is below on the left.
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let turned = pictures.stretched(&item([4.0, 2.0], quarter), &panel).unwrap();
+        let [x, y] = turned[0].center;
+        assert!((x - 3.25).abs() < 0.001 && (y + 3.75).abs() < 0.001, "{x} {y}");
+        let mirror = FrameInfo { flip: true, ..panel.clone() };
+        let mirrored = pictures.stretched(&item([4.0, 2.0], 0.0), &mirror).unwrap();
+        assert_eq!((pixels(&mirrored[0]), mirrored[0].half), ([9.0, 3.0], [-0.25, 0.25]));
+
+        // One that is smaller than its corners, and one with more edge than pixels.
+        let small = pictures.stretched(&item([0.2, 0.1], 0.0), &panel).unwrap();
+        assert_eq!((small[0].half, small[4].half), ([0.05, 0.05], [0.1, 0.0]));
+        let wide = FrameInfo { edge: 100, ..panel };
+        assert_eq!(
+            pixels(&pictures.stretched(&item([4.0; 2], 0.0), &wide).unwrap()[1]),
+            [5.0, 2.0]
+        );
+        assert!(pictures.stretched(&item([4.0; 2], 0.0), &frame(1, 1, 0)).is_none());
     }
 
     #[test]

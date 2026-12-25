@@ -49,6 +49,12 @@ pub struct Sheet {
     /// Blends the pixels of drawn or painted pictures. Without a word about it, the
     /// picture is as the [settings of the game](crate::GameSettings) say.
     pub smooth: Option<bool>,
+    /// How many pixels at each side of a frame keep their shape when a sprite with it gets
+    /// larger, such as the corners of a panel. Only what is between them is stretched. With 0,
+    /// all of it is.
+    pub edge: i32,
+    /// How wide such a side is in the world.
+    pub edge_size: Fx,
     pub clips: Vec<Clip>,
     /// The solid part of each tile that has one, by its number.
     pub forms: BTreeMap<i32, TileForm>,
@@ -80,12 +86,14 @@ impl Clip {
 
 impl Rebuild for Sheet {
     fn rebuilt(&self) -> Sheet {
-        let Sheet { picture, columns, rows, smooth, clips, forms, kinds } = self;
+        let Sheet { picture, columns, rows, smooth, edge, edge_size, clips, forms, kinds } = self;
         Sheet {
             picture: picture.clone(),
             columns: *columns,
             rows: *rows,
             smooth: *smooth,
+            edge: *edge,
+            edge_size: *edge_size,
             clips: clips.clone(),
             forms: forms.clone(),
             kinds: kinds.clone(),
@@ -97,6 +105,9 @@ impl Sheet {
     /// The most columns or rows.
     pub const MOST: i32 = 64;
 
+    /// How wide the sides of a picture with an edge are at first.
+    pub const EDGE_SIZE: Fx = Fx::ratio(1, 2);
+
     /// A picture that is one single frame.
     pub fn new(picture: &str) -> Sheet {
         let picture = picture.to_owned();
@@ -105,6 +116,8 @@ impl Sheet {
             columns: 1,
             rows: 1,
             smooth: None,
+            edge: 0,
+            edge_size: Sheet::EDGE_SIZE,
             clips: Vec::new(),
             forms: BTreeMap::new(),
             kinds: Vec::new(),
@@ -181,6 +194,12 @@ impl Sheet {
         if let Some(smooth) = self.smooth {
             lines.push(format!("smooth {smooth}"));
         }
+        if self.edge != 0 {
+            lines.push(format!("edge {}", self.edge));
+        }
+        if self.edge_size != Sheet::EDGE_SIZE {
+            lines.push(format!("edge_size {}", short(&self.edge_size, Fx::parse)));
+        }
         for form in TileForm::all() {
             let tiles = self.forms.iter().filter(|(_, other)| **other == form);
             let tiles = ranges(tiles.map(|(number, _)| *number));
@@ -217,6 +236,14 @@ impl Sheet {
             (0, "columns") => self.columns = side(rest)?,
             (0, "rows") => self.rows = side(rest)?,
             (0, "smooth") => self.smooth = Some(switch(rest)?),
+            (0, "edge") => {
+                let edge = rest.parse().ok().filter(|edge| (0..=1024).contains(edge));
+                self.edge = edge.ok_or("expected a number of pixels up to 1024")?;
+            }
+            (0, "edge_size") => {
+                let size = Fx::parse(rest).filter(|size| *size >= Fx::ZERO);
+                self.edge_size = size.ok_or("expected how wide the edge is")?;
+            }
             (0, "animation") if self.clip(rest).is_some() => {
                 return Err("the picture already has an animation with this name");
             }
@@ -239,7 +266,8 @@ impl Sheet {
                 self.kinds.push(TileKind { name: rest.to_owned(), tiles: Vec::new() });
             }
             (0, _) => {
-                return Err("expected `columns`, `rows`, `smooth`, `animation`, `solid` or `kind`");
+                return Err("expected `columns`, `rows`, `smooth`, `edge`, `edge_size`, \
+                            `animation`, `solid` or `kind`");
             }
             (2, "tile") => {
                 let kind = self.kinds.last_mut().ok_or("expected a `kind` first")?;
@@ -335,6 +363,8 @@ mod tests {
 
 columns 8
 rows 4
+edge 5
+edge_size 0.25
 solid full 0-3 7
 solid bottom-right 9
 
@@ -360,6 +390,8 @@ kind water
     #[test]
     fn mistakes_in_tiles_are_found() {
         for (line, problem) in [
+            ("edge -1", "expected a number of pixels up to 1024"),
+            ("edge_size wide", "expected how wide the edge is"),
             ("solid full", "expected a form and its tiles"),
             ("solid round 1", "there is no solid form with this name"),
             ("solid full 1-x", "expected the number of a frame, counted from 0"),

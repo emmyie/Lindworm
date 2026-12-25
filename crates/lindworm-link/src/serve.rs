@@ -359,7 +359,12 @@ impl<W: Project> Host<W> {
             Some((_, bot)) => Box::new(bot),
             None if bot == RandomPlayer::NAME => {
                 let mut player = self.random_player();
-                Box::new(move |_| Some(player.press()))
+                Box::new(move |world| {
+                    let is_writing = world.blocks().keys.is_writing();
+                    let pad = player.press();
+                    // Otherwise nothing reads it, and the inputs would only get longer.
+                    Some(if is_writing { pad } else { pad.with_letter(None) })
+                })
             }
             None => return Ok(Some(format!("The game has no bot called `{bot}`."))),
         };

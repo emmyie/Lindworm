@@ -81,7 +81,10 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
                     canvas.form(shape, corners);
                 }
             }
-            DrawnLook::Sprite(frame) => canvas.shapes.push(pictures.shape(item, frame)),
+            DrawnLook::Sprite(frame) => match pictures.stretched(item, frame) {
+                Some(parts) => canvas.shapes.extend(parts),
+                None => canvas.shapes.push(pictures.shape(item, frame)),
+            },
             DrawnLook::Tiles(frame, chunks) => tiles(canvas, item, (frame, chunks), pictures),
             DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),
         }

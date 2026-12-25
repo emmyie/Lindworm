@@ -129,6 +129,8 @@ pub struct PictureEdit {
     columns: Option<i32>,
     rows: Option<i32>,
     smooth: Option<bool>,
+    edge: Option<i32>,
+    edge_size: Option<f32>,
     /// `None` removes the animation.
     #[serde(default)]
     animations: BTreeMap<String, Option<ClipEdit>>,
@@ -463,6 +465,14 @@ fn change_picture(
     }
     if [sheet.columns, sheet.rows].iter().any(|side| !(1..=Sheet::MOST).contains(side)) {
         return Err(format!("columns and rows go from 1 to {}", Sheet::MOST));
+    }
+    if let Some(edge) = edit.edge {
+        let in_range = Some(edge).filter(|edge| (0..=1024).contains(edge));
+        sheet.edge = in_range.ok_or("edge is a number of pixels up to 1024")?;
+    }
+    if let Some(size) = edit.edge_size {
+        let size = Fx::parse(&size.to_string()).filter(|size| *size >= Fx::ZERO);
+        sheet.edge_size = size.ok_or("edge_size is a number from 0")?;
     }
     if edit.columns.is_some() || edit.rows.is_some() {
         frames_have_pixels(folder, &sheet)?;

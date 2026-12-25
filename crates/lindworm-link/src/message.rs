@@ -512,7 +512,7 @@ pub struct TileChunk {
 }
 
 /// One frame of a picture. See [`lindworm_world::Frame`].
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct FrameInfo {
     pub picture: String,
     pub columns: i32,
@@ -520,6 +520,9 @@ pub struct FrameInfo {
     pub number: i32,
     pub flip: bool,
     pub smooth: bool,
+    /// How many pixels at each side are not stretched, and how wide they are in the world.
+    pub edge: i32,
+    pub edge_size: f32,
 }
 
 /// What there is to hear after a tick. See [`lindworm_world::Soundscape`].
