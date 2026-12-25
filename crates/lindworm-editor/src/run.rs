@@ -798,7 +798,8 @@ impl Run {
             | FromGame::Hashes(_)
             | FromGame::Pressed { .. }
             | FromGame::Played { .. }
-            | FromGame::BotDone { .. } => {}
+            | FromGame::BotDone { .. }
+            | FromGame::Shortened { .. } => {}
         }
     }
 

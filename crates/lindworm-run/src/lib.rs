@@ -17,4 +17,4 @@ pub use explore::{Explored, explore};
 pub use failure::Failure;
 pub use history::History;
 pub use recording::Recording;
-pub use shorten::shorten;
+pub use shorten::{shorten, shorten_while};

@@ -336,6 +336,16 @@ impl Game {
         }
     }
 
+    /// The inputs of the run, made as short as they can be while the same goes wrong.
+    /// Nothing if nothing does.
+    pub fn shorten(&mut self) -> Result<Option<Vec<PadBits>>, String> {
+        self.process.send(ToGame::Shorten);
+        match self.answer(LONGEST_ANSWER)? {
+            FromGame::Shortened { inputs } => Ok(inputs),
+            _ => Err(unexpected()),
+        }
+    }
+
     pub fn history(
         &mut self,
         values: Vec<ValueName>,

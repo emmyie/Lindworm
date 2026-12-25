@@ -437,7 +437,22 @@ impl Game {
             assert_eq!(self.moment().broken.is_some(), is_broken, "cut at {cut}");
         }
         self.process.send(ToGame::Step { input: right });
-        assert_eq!(self.moment().broken, Some(broken));
+        assert_eq!(self.moment().broken, Some(broken.clone()));
+        self.shortens_a_run_that_fails(broken.tick);
+    }
+
+    /// Of the run that is there, which walks too far after this many ticks.
+    fn shortens_a_run_that_fails(&mut self, broken: u32) {
+        self.process.send(ToGame::Shorten);
+        let mut answer = self.next();
+        while matches!(answer, FromGame::Past(_) | FromGame::Repeating { .. }) {
+            answer = self.next();
+        }
+        let FromGame::Shortened { inputs: Some(inputs) } = answer else { panic!("{answer:?}") };
+        // Nothing can be left out of a straight walk, apart from what came after it.
+        assert_eq!(inputs.len(), broken as usize);
+        self.process.send(ToGame::Show { tick: 0 });
+        assert_eq!(self.moment().tick, 0, "the run stays as it was");
     }
 
     fn lets_bots_play(&mut self) {

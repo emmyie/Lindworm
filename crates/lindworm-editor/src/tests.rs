@@ -358,10 +358,14 @@ pub fn eager(world: &World) -> Option<Pad> {
     // The random player finds it as well, and what it did can be repeated.
     let anything = json!([{ "ticks": 1200, "bot": "random" }]);
     let found = ask("play", json!({ "inputs": anything, "games": 5 })).unwrap();
-    let (line, _) = found.split_once(". Saved as ai-6\n").expect("the first that failed");
-    let (_, broken) = line.rsplit_once("`pilots::stays_near` in ").expect("the check");
+    // Only the walk to where the check fails is left, at 6 units per second.
+    let (_, after) = found.split_once(". Saved as ai-6, shortened to ").expect("the first");
+    let (ticks, _) = after.split_once(" ticks.").expect("how long it is");
+    assert!(["6", "7"].contains(&ticks), "{found}");
     let again = ask("play", json!({ "run": "ai-6" })).unwrap();
-    assert!(again.contains(broken) && again.contains("The state is the same on all "), "{again}");
+    assert!(again.contains(&format!("Saved as ai-9: {ticks} ticks")), "{again}");
+    assert!(again.contains("`pilots::stays_near`"), "{again}");
+    assert!(again.contains("The state is the same on all "), "{again}");
     let seen = ask("look", json!({ "run": "ai-2", "tick": 1 })).unwrap();
     assert!(seen.contains("The check `pilots::stays_near` does not hold in tick "), "{seen}");
     fs::write(&path, code).unwrap();

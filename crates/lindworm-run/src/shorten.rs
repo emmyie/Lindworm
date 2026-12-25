@@ -28,9 +28,19 @@ const SHORTEST_SPAN: usize = 8;
 ///
 /// The same run always gives the same result.
 pub fn shorten<W: Project>(run: &RunFile) -> Option<Box<Failure>> {
+    shorten_while::<W>(run, &mut || true)
+}
+
+/// Like [`shorten`], and asks `go_on` before each shorter run that it tries. With `false`,
+/// it takes the shortest one so far, for those who cannot wait.
+pub fn shorten_while<W: Project>(
+    run: &RunFile,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Option<Box<Failure>> {
     let mut best = Best::<W>::first(run)?;
     let ticks_before = best.pads.len() as u32;
-    quietly(|| best.go_on());
+    best.go_on = Some(go_on);
+    quietly(|| best.shorten());
     let mut run = RunFile { pads: best.pads.clone(), ..run.clone() };
     let (repeats, wrong) = match Best::<W>::first(&run) {
         Some(again) if again.wrong.is_like(&best.wrong) && again.pads == run.pads => {
@@ -45,7 +55,7 @@ pub fn shorten<W: Project>(run: &RunFile) -> Option<Box<Failure>> {
 }
 
 /// The shortest run so far that fails.
-struct Best<W> {
+struct Best<'a, W> {
     wrong: Wrong,
     pads: Vec<Pad>,
     /// As it was before anything was changed.
@@ -54,11 +64,12 @@ struct Best<W> {
     kept: Vec<Sim<W>>,
     stride: usize,
     effort: u32,
+    go_on: Option<&'a mut dyn FnMut() -> bool>,
 }
 
-impl<W: Project> Best<W> {
+impl<'a, W: Project> Best<'a, W> {
     /// The run up to where it first fails.
-    fn first(run: &RunFile) -> Option<Best<W>> {
+    fn first(run: &RunFile) -> Option<Best<'a, W>> {
         let stride = (run.pads.len() / MOST_KEPT).max(CLOSEST_KEPT);
         let mut sim = Sim::<W>::new(run.seed, &run.scenes);
         let mut kept = vec![sim.clone()];
@@ -67,7 +78,7 @@ impl<W: Project> Best<W> {
                 let pads = run.pads[..ticks].to_vec();
                 let first_pads = pads.clone();
                 let effort = EFFORT + EFFORT_PER_TICK * pads.len() as u32;
-                return Some(Best { wrong, pads, first_pads, kept, stride, effort });
+                return Some(Best { wrong, pads, first_pads, kept, stride, effort, go_on: None });
             }
             if ticks % stride == 0 {
                 kept.push(sim.clone());
@@ -76,7 +87,7 @@ impl<W: Project> Best<W> {
         None
     }
 
-    fn go_on(&mut self) {
+    fn shorten(&mut self) {
         loop {
             let before = self.pads.clone();
             // In the whole run at once, which is cheap and makes the changes much fewer.
@@ -99,7 +110,11 @@ impl<W: Project> Best<W> {
     /// Plays other inputs, and takes them if the same goes wrong. They must be shorter,
     /// or hold less.
     fn attempt(&mut self, mut pads: Vec<Pad>) -> bool {
-        if pads == self.pads {
+        if pads == self.pads || self.effort == 0 {
+            return false;
+        }
+        if self.go_on.as_mut().is_some_and(|go_on| !go_on()) {
+            self.effort = 0;
             return false;
         }
         let same = pads.iter().zip(&self.pads).take_while(|(a, b)| a == b).count();
