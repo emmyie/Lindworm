@@ -27,8 +27,11 @@ impl Canvas {
     /// direction or the other. They are counted in halves of the width and height, so
     /// that -1, -1 is the lower left corner of the box.
     pub fn form(&mut self, shape: Shape, corners: &[[f32; 2]]) {
-        let first = self.corners.len();
-        self.corners.extend_from_slice(corners);
+        // All particles of an effect have the same ones, and there can be millions.
+        if !self.corners.ends_with(corners) {
+            self.corners.extend_from_slice(corners);
+        }
+        let first = self.corners.len() - corners.len();
         self.shapes.push(shape.with_corners(first, corners.len()));
     }
 

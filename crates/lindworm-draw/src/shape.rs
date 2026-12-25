@@ -183,6 +183,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn many_forms_in_a_row_share_their_corners() {
+        let shape = Shape::rect([0.0; 2], [1.0; 2], Color::CLEAR);
+        let (one, other) = ([[-1.0, -1.0], [1.0, -1.0], [0.0, 1.0]], [[1.0, -1.0], [0.0, 1.0]]);
+        let mut canvas = crate::Canvas::new([1.0; 2]);
+        (0..1000).for_each(|_| canvas.form(shape, &one));
+        assert_eq!(canvas.corners.len(), 3);
+        canvas.form(shape, &[[0.5, 0.5]]);
+        canvas.form(shape, &one);
+        canvas.form(shape, &other);
+        for (form, corners) in
+            canvas.shapes[998..].iter().zip([&one[..], &one, &[[0.5; 2]], &one, &other])
+        {
+            let [first, count, ..] = form.spot.map(|part| part as usize);
+            assert_eq!(&canvas.corners[first..first + count], corners);
+        }
+    }
+
+    #[test]
     fn a_form_finds_its_corners_behind_those_of_other_layers() {
         let form = Shape::rect([0.0; 2], [1.0; 2], Color::CLEAR).with_corners(3, 5);
         for form in [form, form.with_hard_edges()] {
