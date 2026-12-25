@@ -7,7 +7,7 @@ use lindworm_document::{Change, Document};
 use lindworm_link::{number, point, radians};
 use lindworm_world::{EntityId, Pad, SceneObject, Stack};
 
-use super::{Bounds, Sized, Stage, placed, set, snap, to_vec, vector};
+use super::{Bounds, Sized, Stage, World, placed, set, snap, to_vec, vector};
 use crate::outline::At;
 
 /// The shape of the window in which the scene view shows an interface.
@@ -116,6 +116,29 @@ impl Stage {
         let height = self.scenery.height / 2.0;
         let half = half.map(|side| side * height);
         self.has_overlay().then_some(Bounds { center: self.scenery.center, angle: 0.0, half })
+    }
+
+    /// What the player should be able to choose, but does not see all of. What is scrolled
+    /// away or on another page does not count.
+    pub fn beyond_the_screen(&self) -> Vec<u32> {
+        // Something that is chosen gets larger, and may touch the edge.
+        const LITTLE: f32 = 0.01;
+        let Some(screen) = self.screen() else { return Vec::new() };
+        let World { button, slider, picker, entry, .. } = &self.world;
+        let can_be_chosen =
+            |id| button.has(id) || slider.has(id) || picker.has(id) || entry.has(id);
+        let is_beyond = |id: &u32| {
+            let corners = self.bounds(*id).corners();
+            let is_out = |at: At, axis: usize| {
+                (at[axis] - screen.center[axis]).abs() > screen.half[axis] * (1.0 + LITTLE)
+            };
+            corners.into_iter().any(|at| is_out(at, 0) || is_out(at, 1))
+        };
+        let chosen = self.ids.iter().filter(|(_, entity)| can_be_chosen(**entity));
+        let chosen = chosen.map(|(id, _)| *id).filter(|id| !self.unseen.contains(id));
+        let mut beyond: Vec<u32> = chosen.filter(is_beyond).collect();
+        beyond.sort_unstable();
+        beyond
     }
 
     /// Whether one of these is on another page, or scrolled out of sight.

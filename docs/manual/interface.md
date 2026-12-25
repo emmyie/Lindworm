@@ -77,7 +77,7 @@ For a panel or a button made of a picture, use a **Sprite** instead of the shape
 
 **At an edge.** Add the component **Pin** to something that belongs to a corner, such as hearts at the top left, and choose the corner under **To**. Dragging it changes how far it is away from there. A list can be pinned too, with everything in it.
 
-**In every window.** The button at the top right of the scene says `16 : 9`. Press it, or **W**, to see the scene in a wide window and in a narrow one, such as on a phone.
+**In every window.** The button at the top right of the scene says `16 : 9`. Press it, or **W**, to see the scene in a wide window and in a narrow one, such as on a phone. Whatever fits into 16 : 9 fits into every window, because the others show more at the sides, or more above and below. **Problems** says so if a button leaves the screen.
 
 **A long list.** Give the list a number under **Shows**, and only that much of it can be seen. The rest scrolls with the wheel, and with the keys. To show how far it is scrolled, draw a flat box with a small one inside of it next to the list, and choose the small one as the **Thumb**.
 

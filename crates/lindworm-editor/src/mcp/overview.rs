@@ -351,7 +351,8 @@ fn list_problems(
         code: &code,
         damaged,
     };
-    for finding in checked.findings() {
+    let beyond = checked.beyond_the_screen();
+    for finding in checked.findings().into_iter().chain(beyond) {
         let place = match &finding.goal {
             Goal::Code(file, number, _) => format!("src/{file}:{number}: "),
             _ => String::new(),

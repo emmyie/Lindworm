@@ -257,7 +257,7 @@ It belongs on the outermost object of its scene. If several of them have somethi
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Height | 20 | How many units of it fit on the screen from top to bottom. In a window that is higher than wide, as many fit from left to right. |
+| Height | 20 | How many units of it fit on the screen from top to bottom, in a window of 16 : 9. A narrower window shows more above and below, so that nothing is cut off. |
 | Layer | 0 | Overlays with a higher number lie over the others |
 | Pauses | off | The game is paused as long as it is there |
 | Closes | on | The action `menu_back` closes it |

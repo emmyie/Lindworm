@@ -1,6 +1,10 @@
 //! Finds pictures, sounds, fonts, animations, scenes and actions that a scene or the code
 //! names, but that do not exist, and the other way round.
 
+mod interface;
+
+pub use interface::beyond_the_screen;
+
 use std::collections::BTreeMap;
 
 use lindworm_document::{Change, Damaged};
@@ -271,6 +275,7 @@ impl Checked<'_> {
         findings.extend(self.unknown_animations());
         findings.extend(self.values_out_of_range());
         findings.extend(self.wrong_names_in_code());
+        findings.extend(self.interface_mistakes());
         findings.extend(self.sheets_that_do_not_fit());
         findings
     }
