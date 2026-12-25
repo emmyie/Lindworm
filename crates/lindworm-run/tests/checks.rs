@@ -212,6 +212,32 @@ fn walking_visits_the_ticks_that_were_asked_for() {
 }
 
 #[test]
+fn a_walk_in_parts_finds_the_same_states() {
+    let mut history = History::<Counter<CORRECT>>::new(7, &100);
+    (0..8000).for_each(|tick| history.push(&[Add(tick as u8)]).unwrap());
+    let hashes = play(history.recording()).unwrap();
+    // Old and recent ticks, on and beside stored ones, and the end.
+    for first in [0, 1, 599, 600, 601, 4321, 4400, 4401, 4459, 7999, 8000] {
+        let mut sim = history.walk_from(first);
+        assert!(sim.tick() <= first && first - sim.tick() < 600, "{first}: {}", sim.tick());
+        while sim.tick() < 8000.min(first + 700) {
+            history.walk_on(&mut sim);
+            assert_eq!(sim.hash(), hashes[sim.tick() as usize], "from {first}");
+        }
+    }
+    // The run may go on while a walk is half done.
+    let mut sim = history.walk_from(4500);
+    while sim.tick() < 8000 {
+        history.walk_on(&mut sim);
+        assert_eq!(sim.hash(), hashes[sim.tick() as usize]);
+        if sim.tick().is_multiple_of(50) {
+            history.push(&[Add(3)]).unwrap();
+        }
+    }
+    assert_eq!(history.strays_from(), None);
+}
+
+#[test]
 fn walking_notices_a_run_that_does_not_repeat() {
     let mut correct = History::<Counter<CORRECT>>::new(7, &100);
     let mut history = History::<Counter<UNREPEATABLE>>::new(7, &100);

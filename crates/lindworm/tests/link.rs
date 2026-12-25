@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use lindworm::prelude::*;
 use lindworm_link::{
-    FieldKind, FromGame, GameProcess, Hashes, Moment, Received, ToGame, ValueName, Whose,
+    FieldKind, FromGame, GameProcess, Hashes, Moment, Received, ToGame, Traces, ValueName, Whose,
 };
 
 /// Walks where the arrow keys point.
@@ -40,6 +40,9 @@ fn walk(world: &mut World) {
         world.place[EntityId::from_bits(77)].angle = Angle::degrees(1);
     }
     while world.keys.held(Button::Z) {}
+    if world.keys.held(Button::C) {
+        sleep(Duration::from_millis(1));
+    }
     if world.keys.pressed(Button::A) {
         eprintln!("here");
     }
@@ -143,6 +146,7 @@ fn main() {
     game.can_be_ended_while_it_hangs();
     Game::start().tells_everything_before_its_end();
     Game::start().says_why_it_ends_outside_of_a_tick();
+    Game::start().answers_while_graphs_are_made();
     a_message_that_cannot_be_read_ends_it();
     println!("the link works");
 }
@@ -538,6 +542,112 @@ impl Game {
         let why = "only the second time (";
         assert!(self.printed.starts_with(why), "{}", self.printed);
         assert!(self.printed.contains("link.rs:"), "{}", self.printed);
+    }
+
+    fn traces(&mut self) -> Traces {
+        match self.next() {
+            FromGame::Traces(traces) | FromGame::MoreTraces(traces) => traces,
+            other => panic!("expected traces, got {other:?}"),
+        }
+    }
+
+    /// Graphs are made between the messages, and are as if nothing else had come.
+    fn answers_while_graphs_are_made(mut self) {
+        let pad = |held: &[Button]| Pad::new(held.iter().copied(), [0, 0]).to_bits();
+        // Walks to and fro, and lets sparks appear. The last ticks take long, so that
+        // the graphs are not done before the next message arrives.
+        let inputs: Vec<_> = (0..4000_u32)
+            .map(|tick| {
+                let mut held = vec![if tick / 40 % 2 == 0 { Button::Right } else { Button::Left }];
+                held.extend((tick == 10).then_some(Button::A));
+                held.extend((tick % 300 == 7).then_some(Button::E));
+                held.extend((tick >= 3400).then_some(Button::C));
+                pad(&held)
+            })
+            .collect();
+        let run =
+            || ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs: inputs.clone(), show: 9999 };
+        self.process.send(run());
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let hero = self.moment().objects[0].id;
+        let fields = [("place", "position"), ("walker", "steps")]
+            .map(|(component, field)| (component.to_owned(), field.to_owned()));
+        let trace = |after| ToGame::Trace { object: hero, fields: fields.to_vec(), after };
+
+        let afters = [None, Some(12), Some(3000)];
+        let alone = afters.map(|after| {
+            self.process.send(trace(after));
+            self.traces()
+        });
+        assert_eq!((alone[0].path.len(), alone[1].first, alone[2].first), (4001, 13, 3001));
+
+        // What is asked meanwhile is answered first.
+        for (after, expected) in afters.into_iter().zip(&alone) {
+            self.process.send(trace(after));
+            self.process.send(ToGame::Watch { object: Some(hero) });
+            self.process.send(ToGame::Show { tick: 20 });
+            self.process.send(ToGame::Values { tick: 3 });
+            let steps = ValueName {
+                object: Some(Whose::Object(hero)),
+                component: "walker".to_owned(),
+                field: "steps".to_owned(),
+            };
+            self.process.send(ToGame::History { values: vec![steps], first: 3, last: 7 });
+            assert_eq!(self.moment().tick, 20);
+            assert!(matches!(self.next(), FromGame::Values(_)));
+            assert!(matches!(self.next(), FromGame::History { .. }));
+            assert!(self.traces() == *expected, "after {after:?}");
+        }
+
+        // Questions at many places of the way.
+        self.process.send(trace(None));
+        let mut shown = 0;
+        loop {
+            self.process.send(ToGame::Show { tick: shown * 397 % 4000 });
+            match self.next() {
+                FromGame::Moment(_) => shown += 1,
+                FromGame::Traces(traces) => {
+                    assert!(traces == alone[0], "after {shown} others");
+                    self.moment();
+                    break;
+                }
+                other => panic!("unexpected: {other:?}"),
+            }
+            sleep(Duration::from_millis(20));
+        }
+        assert!(shown > 3, "{shown}");
+
+        // One after the other.
+        self.process.send(trace(None));
+        self.process.send(trace(Some(12)));
+        assert!(self.traces() == alone[0]);
+        assert!(self.traces() == alone[1]);
+
+        // A step adds a tick. The graphs still end where they did when asked for.
+        self.process.send(trace(None));
+        self.process.send(ToGame::Step { input: pad(&[Button::Right]) });
+        assert_eq!(self.moment().end, 4001);
+        assert!(self.traces() == alone[0]);
+
+        // A run that changes drops them, and the next ones are as before.
+        self.process.send(trace(None));
+        self.process.send(ToGame::Cut { tick: 4000 });
+        assert!(matches!(self.next(), FromGame::TracesDropped));
+        assert_eq!(self.moment().end, 4000);
+        self.process.send(trace(None));
+        self.process.send(run());
+        assert!(matches!(self.next(), FromGame::TracesDropped));
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        self.moment();
+        self.process.send(trace(None));
+        assert!(self.traces() == alone[0]);
+
+        // Each run printed it once, and looking back, also in parts, did not.
+        self.process.send(ToGame::Step { input: pad(&[Button::W]) });
+        self.wait_for_the_end();
+        assert_eq!(self.printed.matches("here\n").count(), 2, "{}", self.printed);
     }
 
     /// Takes what is printed until the game is gone.

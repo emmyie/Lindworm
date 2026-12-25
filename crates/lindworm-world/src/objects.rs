@@ -149,17 +149,51 @@ impl Objects {
     }
 
     /// Carries out the removals. Returns whether anything is gone.
+    ///
+    /// The last removed one goes first, then everything inside of it, then the one
+    /// removed before. This decides which slot is used again first.
     pub(crate) fn clean_up(&mut self) -> bool {
+        // Searching all objects for what is inside of a removed one is quick for a few
+        // removals, but takes too long for thousands of them. Past this many, an index
+        // is made once, which pays off only then.
+        const SEARCHES: u32 = 32;
         let mut removed = core::mem::take(&mut self.removed);
-        let mut any = false;
+        let mut gone: u32 = 0;
+        let mut index = None;
         while let Some(id) = removed.pop() {
-            if self.pool.remove(id).is_some() {
-                any = true;
-                let inside = self.iter().filter(|(_, object)| object.parent == Some(id));
-                removed.extend(inside.map(|(id, _)| id));
+            if self.pool.remove(id).is_none() {
+                continue;
+            }
+            gone += 1;
+            if gone <= SEARCHES {
+                self.search_inside(id, &mut removed);
+            } else {
+                let index = index.get_or_insert_with(|| self.by_parent());
+                let start = index.partition_point(|(parent, _)| *parent < id);
+                let inside = index[start..].iter().take_while(|(parent, _)| *parent == id);
+                // Some may be gone by now. Nothing happens when their turn comes.
+                removed.extend(inside.map(|(_, child)| *child));
             }
         }
-        any
+        gone > 0
+    }
+
+    /// Adds what is inside of `id`, found by looking at all objects. It is a function of
+    /// its own because its loop was slower as a part of the larger one.
+    #[inline(never)]
+    fn search_inside(&self, id: EntityId, found: &mut Vec<EntityId>) {
+        let inside = self.iter().filter(|(_, object)| object.parent == Some(id));
+        found.extend(inside.map(|(id, _)| id));
+    }
+
+    /// Every object that is inside of another one, as that one and itself. Sorted, so
+    /// that those inside of the same one are next to each other, in the order of
+    /// their IDs, which is the order in which `iter` finds them.
+    fn by_parent(&self) -> Vec<(EntityId, EntityId)> {
+        let inside = self.iter().filter_map(|(id, object)| Some((object.parent?, id)));
+        let mut inside: Vec<(EntityId, EntityId)> = inside.collect();
+        inside.sort();
+        inside
     }
 }
 
@@ -179,5 +213,101 @@ impl Log {
 
     pub fn lines(&self) -> &[String] {
         &self.lines
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::Rng;
+
+    use super::*;
+
+    /// Removing as simply as it can be written: all objects are searched each time.
+    fn plain_clean_up(objects: &mut Objects) -> bool {
+        let mut removed = core::mem::take(&mut objects.removed);
+        let mut any = false;
+        while let Some(id) = removed.pop() {
+            if objects.pool.remove(id).is_some() {
+                any = true;
+                let inside = objects.iter().filter(|(_, object)| object.parent == Some(id));
+                removed.extend(inside.map(|(id, _)| id));
+            }
+        }
+        any
+    }
+
+    fn hash(objects: &Objects) -> u64 {
+        let mut hasher = StateHasher::default();
+        objects.hash_into(&mut hasher);
+        hasher.finish()
+    }
+
+    fn pick(rng: &mut Rng, ids: &[EntityId]) -> EntityId {
+        let index = rng.below(ids.len() as u32);
+        *ids.iter().zip(0..).find(|(_, at)| *at == index).expect("there is one").0
+    }
+
+    /// Adds objects, most of them inside of others: deep chains, wide groups and, with
+    /// `any`, objects that are gone.
+    fn add_some(objects: &mut Objects, rng: &mut Rng, any: &mut Vec<EntityId>, count: u32) {
+        for _ in 0..count {
+            let id = objects.add("");
+            let parent = match rng.below(8) {
+                0 => None,
+                1..=3 => any.last().copied(),
+                4 => any.first().copied(),
+                _ if any.is_empty() => None,
+                _ => Some(pick(rng, any)),
+            };
+            objects.get_mut(id).unwrap().parent = parent;
+            any.push(id);
+        }
+        // Some go around in a circle, also with themselves alone.
+        for _ in 0..rng.below(4) {
+            if !any.is_empty() {
+                let (id, parent) = (pick(rng, any), pick(rng, any));
+                if let Some(object) = objects.get_mut(id) {
+                    object.parent = Some(if rng.below(4) == 0 { id } else { parent });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn many_removals_free_the_slots_in_the_same_order_as_a_search_of_all_objects() {
+        let mut long_rounds = 0;
+        for seed in 0..500 {
+            let mut rng = Rng::new(seed, 0);
+            let mut objects = Objects::new();
+            // Every ID there ever was, so that old ones are removed and are parents too.
+            let mut any = Vec::new();
+            // As the systems of a few ticks: each one removes and adds, and then the
+            // next one uses the freed slots.
+            for round in 0..6 {
+                let count = rng.below(120);
+                add_some(&mut objects, &mut rng, &mut any, count);
+                if any.is_empty() {
+                    continue;
+                }
+                // In any order, so a child goes before or after what it is in, and
+                // some go twice.
+                for _ in 0..rng.below(150) {
+                    let id = pick(&mut rng, &any);
+                    objects.remove(id);
+                    if rng.below(8) == 0 {
+                        objects.remove(id);
+                    }
+                }
+                let count = rng.below(10);
+                add_some(&mut objects, &mut rng, &mut any, count);
+
+                let mut plain = objects.clone();
+                let before = objects.pool.count();
+                assert_eq!(objects.clean_up(), plain_clean_up(&mut plain));
+                long_rounds += u32::from(before - objects.pool.count() > 32);
+                assert_eq!(hash(&objects), hash(&plain), "seed {seed}, round {round}");
+            }
+        }
+        assert!(long_rounds > 1000, "the index is hardly used: {long_rounds}");
     }
 }

@@ -111,7 +111,8 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
     assert!((bench.position() - place).abs() < 0.001, "{} is not {place}", bench.position());
 
     // An AI plays with the same names.
-    let home = Home { folder: bench.workspace.folder.root().to_owned(), recent: Vec::new };
+    let folder = bench.workspace.folder.root().to_owned();
+    let home = Home { folder, recent: Vec::new, kept: Default::default() };
     let ask = |tool: &str, arguments: Value| mcp::call(tool, &arguments, &home).expect(tool);
     let played = json!({ "inputs": [{ "ticks": 10, "held": ["walk"] }] });
     ask("play", played).unwrap();
@@ -143,6 +144,8 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
     bench.workspace.run.show(10);
     bench.wait_for("its last tick", |workspace| workspace.run.ticks().0 == 10);
     assert!((bench.position() - 1.0).abs() < 0.001, "{}", bench.position());
+    // Windows does not remove the folder that the kept game runs in.
+    drop(home);
     bench.close();
 }
 
