@@ -112,7 +112,8 @@ impl Trial {
         };
         let output = self.cargo("test", place).args(["--", "--exact", name]).output()?;
         let text = text_of(&output);
-        let has_failed = text.contains(&format!("test {name} ... FAILED"));
+        // Only this test can run, and Cargo writes more than its name if it expects a panic.
+        let has_failed = text.contains("test result: FAILED. 0 passed; 1 failed");
         // A test that ends the whole program, for example with a stack that is too deep.
         let has_ended = !output.status.success() && !text.contains("test result:");
         Ok(if has_failed || has_ended {

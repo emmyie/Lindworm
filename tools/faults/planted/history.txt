@@ -52,7 +52,7 @@ test: -p lindworm-run --test checks a_crash_after_a_snapshot_leaves_the_last_goo
 >>>
 
 === at-from-goes-on-from-a-state-that-is-too-far-behind
-At_from goes on from a state that is too far behind
+`at_from` goes on from a state that is too far behind
 test: -p lindworm-run --test checks a_known_state_saves_ticks_and_changes_nothing
 @ crates/lindworm-run/src/history.rs
 <<<
