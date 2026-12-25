@@ -42,8 +42,34 @@ pub struct InspectorState {
     /// Whether letting go of the button folds the component: it was marked
     /// already, or its arrow was pressed.
     folds_on_release: bool,
+    pub counted: CountedMap,
     /// How far down each component was drawn the last time.
     tops: HashMap<String, f32>,
+}
+
+/// How many tiles the map that was shown last has, so that a large one is not read in
+/// every frame.
+#[derive(Default)]
+pub struct CountedMap {
+    /// The value of the field. An empty one has no tiles.
+    text: String,
+    tiles: usize,
+}
+
+impl CountedMap {
+    /// A text that makes no sense has no tiles.
+    pub fn count(&mut self, text: &str) -> usize {
+        if self.text != text {
+            let tiles = Cells::parse(text).map_or(0, |cells| cells.len());
+            self.keep(text.to_owned(), tiles);
+        }
+        self.tiles
+    }
+
+    /// For whoever writes a map and knows how many tiles it has.
+    pub fn keep(&mut self, text: String, tiles: usize) {
+        (self.text, self.tiles) = (text, tiles);
+    }
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
@@ -808,7 +834,7 @@ fn show_field(
         }
         FieldKind::Scene => choose_scene(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
         FieldKind::Tiles => {
-            show_tiles(ui, row, value.as_deref());
+            show_tiles(&mut workspace.view.inspector.counted, ui, row, value.as_deref());
             None
         }
         FieldKind::Points => {
@@ -880,8 +906,8 @@ fn show_points(
 }
 
 /// How many tiles a map has. They are painted in the scene.
-fn show_tiles(ui: &mut Ui, row: Rect, value: Option<&str>) {
-    let count = value.map(|text| Cells::parse(text).map_or(0, |cells| cells.iter().count()));
+fn show_tiles(counted: &mut CountedMap, ui: &mut Ui, row: Rect, value: Option<&str>) {
+    let count = value.map(|text| counted.count(text));
     let text = match count {
         None => MIXED.to_owned(),
         Some(0) => "No tiles yet".to_owned(),
@@ -1484,6 +1510,25 @@ mod tests {
     fn field(kind: FieldKind, range: Option<[f32; 2]>) -> FieldInfo {
         let (name, doc, default) = Default::default();
         FieldInfo { name, doc, kind, range, default }
+    }
+
+    /// The count is kept, and has to follow every change of the text.
+    #[test]
+    fn the_tiles_of_a_map_are_counted_also_when_its_text_is_damaged() {
+        let mut counted = CountedMap::default();
+        let texts = [
+            ("", 0),
+            ("\n0 0 1*3 . 2f", 4),
+            ("\n0 0 1*3 . 2f", 4),
+            ("\n0 0 1*3 x", 0),
+            ("\n0 0 1*3\n1 0 2*3", 4),
+            ("\n0 0 1 .*9", 1),
+            ("\n99999 0 1", 0),
+            ("\n0 0 1*70000", 0),
+        ];
+        for (text, tiles) in texts {
+            assert_eq!(counted.count(text), tiles, "{text}");
+        }
     }
 
     #[test]
