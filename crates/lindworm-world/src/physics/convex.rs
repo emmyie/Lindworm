@@ -584,21 +584,21 @@ mod tests {
 
     /// The solid part of a tile among others, as something with corners meets it.
     fn tile(rng: &mut Rng) -> Option<Convex> {
-        let forms: Vec<TileForm> = TileForm::all().collect();
-        let around: Vec<Option<TileForm>> = (0..9)
-            .map(|_| {
-                let form = forms[rng.below(forms.len() as u32) as usize];
-                let form = if rng.below(2) == 0 { TileForm::FULL } else { form };
-                (rng.below(3) != 0).then_some(form)
+        let middle = Cell::new(1, 1);
+        // The tile in the middle, and some of the eight around it. Many are full ones.
+        let near: Vec<(Cell, TileForm)> = (0..9)
+            .filter_map(|place| {
+                let cell = Cell::new(place % 3, place / 3);
+                let one = rng.below(TileForm::all().count() as u32);
+                let picked = TileForm::all().zip(0..).find(|(_, number)| *number == one);
+                let form = picked.filter(|_| rng.below(2) == 0);
+                let form = form.map_or(TileForm::FULL, |(form, _)| form);
+                (cell == middle || rng.below(3) != 0).then_some((cell, form))
             })
             .collect();
-        let middle = Cell::new(1, 1);
         let sides = edges(middle, |cell| {
-            let is_near = (0..3).contains(&cell.x) && (0..3).contains(&cell.y);
-            let place = is_near.then(|| (cell.y * 3 + cell.x) as usize)?;
-            let form =
-                if place == 4 { around[place].or(Some(TileForm::FULL)) } else { around[place] };
-            form.map(|form| form.corners().to_vec())
+            let found = near.iter().find(|(at, _)| *at == cell);
+            found.map(|(_, form)| form.corners().to_vec())
         });
         let size = Fine2::new(Fine::ONE, Fine::ONE);
         (!sides.is_empty()).then(|| Block::new(middle, &sides, size).convex())
