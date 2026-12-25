@@ -478,6 +478,8 @@ mod tests {
         fps_cap: u32,
         /// How long it takes to draw a picture.
         drawing: Duration,
+        /// Whether the window stands still now and then.
+        stalls: bool,
     }
 
     #[derive(PartialEq, Debug)]
@@ -491,7 +493,7 @@ mod tests {
     /// Ten seconds or more of a game. `took` says how long the tick with a number takes,
     /// and `may_give_up` whether the clock may drop time.
     fn play_frames(run: Run, took: impl Fn(u32) -> Duration, may_give_up: bool) -> Played {
-        let Run { screen, vsync, fps_cap, drawing } = run;
+        let Run { screen, vsync, fps_cap, drawing, stalls } = run;
         let mut clock = Clock::default();
         let refresh = Duration::from_secs(1) / screen;
         let (mut elapsed, mut ticks, mut passed) = (refresh, 0, Duration::ZERO);
@@ -514,8 +516,7 @@ mod tests {
                 let refreshes = elapsed.as_nanos().div_ceil(refresh.as_nanos()) as u32;
                 elapsed = refresh * refreshes;
             }
-            // Now and then, the window stands still.
-            if frame % 97 == 50 {
+            if stalls && frame % 97 == 50 {
                 elapsed += millis(u64::from(frame) * 3);
             }
             passed += elapsed;
@@ -530,7 +531,13 @@ mod tests {
     fn screens() -> impl Iterator<Item = Run> {
         [30, 60, 144].into_iter().flat_map(|screen| {
             [true, false].into_iter().flat_map(move |vsync| {
-                [0, 2, 5].map(|drawing| Run { screen, vsync, fps_cap: 0, drawing: millis(drawing) })
+                [0, 2, 5].map(|drawing| Run {
+                    screen,
+                    vsync,
+                    fps_cap: 0,
+                    drawing: millis(drawing),
+                    stalls: false,
+                })
             })
         })
     }
@@ -540,7 +547,7 @@ mod tests {
         let costs = [0, 1_000, 5_000, 12_000, 16_000, TICK.as_micros() as u64];
         for screen in screens() {
             for fps_cap in [0, 10, 30, 60, 144] {
-                let run = Run { fps_cap, ..screen };
+                let run = Run { fps_cap, stalls: true, ..screen };
                 for cost in costs.map(Duration::from_micros) {
                     let play = |may| play_frames(run, |_| cost, may);
                     assert_eq!(play(true), play(false), "{run:?}, {cost:?}");
@@ -583,7 +590,7 @@ mod tests {
 
     #[test]
     fn a_frame_of_a_slow_game_gets_the_time_of_three_ticks() {
-        let screen = Run { screen: 60, vsync: true, fps_cap: 0, drawing: millis(2) };
+        let screen = Run { fps_cap: 0, screen: 60, vsync: true, drawing: millis(2), stalls: true };
         for (cost, ticks) in [(17, 3), (20, 3), (30, 2), (40, 2), (60, 1)] {
             let frames = play_frames(screen, |_| millis(cost), true).frames;
             assert!(frames[10..].iter().all(|&frame| frame == (ticks, 1.0)), "{cost} ms");
@@ -597,7 +604,7 @@ mod tests {
 
     #[test]
     fn a_game_that_is_fast_again_runs_as_before() {
-        let screen = Run { screen: 60, vsync: true, fps_cap: 0, drawing: millis(2) };
+        let screen = Run { fps_cap: 0, screen: 60, vsync: true, drawing: millis(2), stalls: true };
         let took = |tick| millis(if tick < 100 { 30 } else { 5 });
         let frames = play_frames(screen, took, true).frames;
         // Once nothing is left over, there is one tick for each frame.
