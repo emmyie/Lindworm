@@ -1,7 +1,7 @@
 //! The tiles of a chunk, which go over the pipe as one block of bytes. postcard
 //! would write and read each tile by itself, which took most of a tick of a large
-//! map. A block has one byte for each tile if all of them are below 256, so that
-//! it is never longer than that way, and else two, the lower one first.
+//! map. A block has one byte for each tile if all of them are below 256, and else
+//! two, the lower one first.
 
 use lindworm_world::{Cells, Tile};
 use serde::de::Error as _;
