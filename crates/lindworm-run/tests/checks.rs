@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use lindworm_run::{History, Recording, RunError, check_independent, check_rollback, play};
-use lindworm_sim::{Game, StateHash, StateHasher, System};
+use lindworm_sim::{Game, Sim, StateHash, StateHasher, System};
 
 #[derive(Clone, Copy)]
 struct Add(u8);
@@ -23,6 +23,9 @@ const COUNTS_COPIES: u8 = 5;
 const COUNTS_TICKS: u8 = 6;
 /// Goes another way each time, from tick 100 on.
 const UNREPEATABLE: u8 = 7;
+/// Mixes its total on every tick, and panics at the input 255.
+const MIXES: u8 = 8;
+const COUNTS_STEPS: u8 = 9;
 
 // Only one test uses each of these, because tests run at the same time.
 static HIDDEN: AtomicU32 = AtomicU32::new(0);
@@ -30,11 +33,16 @@ static HAS_PANICKED: AtomicBool = AtomicBool::new(false);
 static COPIES: AtomicU32 = AtomicU32::new(0);
 static TICKS: AtomicU32 = AtomicU32::new(0);
 static TIMES: AtomicU32 = AtomicU32::new(0);
+static STEPS: AtomicU32 = AtomicU32::new(0);
+static STEP_COPIES: AtomicU32 = AtomicU32::new(0);
 
 impl<const RULES: u8> Clone for Counter<RULES> {
     fn clone(&self) -> Self {
         if RULES == COUNTS_COPIES {
             COPIES.fetch_add(1, Ordering::Relaxed);
+        }
+        if RULES == COUNTS_STEPS {
+            STEP_COPIES.fetch_add(1, Ordering::Relaxed);
         }
         Counter { total: self.total }
     }
@@ -60,6 +68,13 @@ impl<const RULES: u8> Game for Counter<RULES> {
                 HIDDEN_GLOBAL => game.total += u64::from(HIDDEN.fetch_add(1, Ordering::Relaxed)),
                 COUNTS_TICKS => {
                     TICKS.fetch_add(1, Ordering::Relaxed);
+                }
+                COUNTS_STEPS => {
+                    STEPS.fetch_add(1, Ordering::Relaxed);
+                }
+                MIXES => {
+                    assert_ne!(tick.inputs[0].0, 255, "planted");
+                    game.total = game.total.wrapping_mul(31).wrapping_add(u64::from(tick.number));
                 }
                 UNREPEATABLE if tick.number >= 100 => {
                     game.total += u64::from(TIMES.fetch_add(1, Ordering::Relaxed));
@@ -197,6 +212,32 @@ fn walking_visits_the_ticks_that_were_asked_for() {
 }
 
 #[test]
+fn a_walk_in_parts_finds_the_same_states() {
+    let mut history = History::<Counter<CORRECT>>::new(7, &100);
+    (0..8000).for_each(|tick| history.push(&[Add(tick as u8)]).unwrap());
+    let hashes = play(history.recording()).unwrap();
+    // Old and recent ticks, on and beside stored ones, and the end.
+    for first in [0, 1, 599, 600, 601, 4321, 4400, 4401, 4459, 7999, 8000] {
+        let mut sim = history.walk_from(first);
+        assert!(sim.tick() <= first && first - sim.tick() < 600, "{first}: {}", sim.tick());
+        while sim.tick() < 8000.min(first + 700) {
+            history.walk_on(&mut sim);
+            assert_eq!(sim.hash(), hashes[sim.tick() as usize], "from {first}");
+        }
+    }
+    // The run may go on while a walk is half done.
+    let mut sim = history.walk_from(4500);
+    while sim.tick() < 8000 {
+        history.walk_on(&mut sim);
+        assert_eq!(sim.hash(), hashes[sim.tick() as usize]);
+        if sim.tick().is_multiple_of(50) {
+            history.push(&[Add(3)]).unwrap();
+        }
+    }
+    assert_eq!(history.strays_from(), None);
+}
+
+#[test]
 fn walking_notices_a_run_that_does_not_repeat() {
     let mut correct = History::<Counter<CORRECT>>::new(7, &100);
     let mut history = History::<Counter<UNREPEATABLE>>::new(7, &100);
@@ -313,5 +354,117 @@ fn a_known_state_saves_ticks_and_changes_nothing() {
     for tick in (600..1199).rev() {
         let ticks = cost(&mut || assert_eq!(history.at(tick).tick(), tick));
         assert!(ticks < 60, "{ticks} again for tick {tick}, close to the last one");
+    }
+}
+
+#[test]
+fn stepping_back_repeats_a_few_ticks_and_a_jump_keeps_nothing() {
+    let mut history = History::<Counter<COUNTS_STEPS>>::new(7, &100);
+    (0..6000).for_each(|tick| history.push(&[Add(tick as u8)]).unwrap());
+    let hashes = play(history.recording()).unwrap();
+    // The ticks that were repeated, and the states that were copied.
+    let cost = |history: &History<_>, tick: u32| {
+        let steps = STEPS.load(Ordering::Relaxed);
+        let copies = STEP_COPIES.load(Ordering::Relaxed);
+        assert_eq!(history.at(tick).hash(), hashes[tick as usize], "tick {tick}");
+        (STEPS.load(Ordering::Relaxed) - steps, STEP_COPIES.load(Ordering::Relaxed) - copies)
+    };
+
+    for tick in [5999, 3000 + 59, 4800 + 59, 2460 + 59] {
+        assert_eq!(cost(&history, tick).1, 1, "a jump to {tick} copies only where it starts");
+    }
+
+    // The first step back goes through the second once, and keeps states of it.
+    cost(&history, 5999);
+    cost(&history, 5998);
+    for tick in (5940..5998).rev() {
+        let (ticks, copies) = cost(&history, tick);
+        assert!(ticks < 8 && copies <= 2, "{ticks} ticks and {copies} copies for tick {tick}");
+    }
+}
+
+/// Numbers that look random, and are the same on each run.
+struct Numbers(u64);
+
+impl Numbers {
+    fn below(&mut self, limit: u32) -> u32 {
+        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        ((self.0 >> 33) % u64::from(limit)) as u32
+    }
+}
+
+/// The hashes of all ticks that the history has, from a repeat that keeps nothing.
+fn repeated(history: &History<Counter<MIXES>>) -> Vec<u64> {
+    let recording = history.recording();
+    let mut sim = Sim::<Counter<MIXES>>::new(recording.seed, &100);
+    let mut hashes = vec![sim.hash()];
+    while sim.tick() < history.last_tick() {
+        sim.step(recording.inputs_at(sim.tick()).unwrap());
+        hashes.push(sim.hash());
+    }
+    hashes
+}
+
+#[test]
+#[cfg(panic = "unwind")]
+fn any_order_of_questions_and_changes_gives_the_states_of_a_fresh_repeat() {
+    for seed in 0..8 {
+        let mut numbers = Numbers(seed);
+        let mut history = History::<Counter<MIXES>>::new(seed, &100);
+        let mut hashes = vec![history.end().hash()];
+        let mut known = history.at(0);
+        let mut tick: u32 = 0;
+        for turn in 0..1500 {
+            let end = history.last_tick();
+            match numbers.below(20) {
+                // Most questions are steps and drags, close to the last one.
+                0..=5 => tick = tick.saturating_sub(1 + numbers.below(12)),
+                6 | 7 => tick += numbers.below(70),
+                8 | 9 => tick = numbers.below(end + 1),
+                10 => tick = end - numbers.below(end.min(130) + 1),
+                11 | 12 => {
+                    for _ in 0..numbers.below(150) {
+                        let pushed = history.push(&[Add(numbers.below(255) as u8)]);
+                        if pushed.is_err() {
+                            break;
+                        }
+                    }
+                    hashes = repeated(&history);
+                }
+                13 if numbers.below(3) == 0 => {
+                    let to = end - numbers.below(end.min(200) + 1);
+                    history.cut(to);
+                    hashes = repeated(&history);
+                    known = history.at(0);
+                }
+                14 if numbers.below(3) == 0 => {
+                    history = history.branch(end - numbers.below(end.min(200) + 1));
+                    hashes = repeated(&history);
+                    known = history.at(0);
+                }
+                15 if numbers.below(3) == 0 => {
+                    assert!(history.push(&[Add(255)]).is_err());
+                }
+                16 => {
+                    let first = tick.min(end);
+                    history.walk(first, first + numbers.below(90), |sim| {
+                        assert_eq!(sim.hash(), hashes[sim.tick() as usize]);
+                    });
+                }
+                _ => {}
+            }
+            tick = tick.min(history.last_tick());
+            known =
+                if numbers.below(2) == 0 { history.at_from(known, tick) } else { history.at(tick) };
+            assert_eq!(known.tick(), tick);
+            assert_eq!(known.hash(), hashes[tick as usize], "seed {seed}, turn {turn}");
+        }
+        for (tick, hash) in hashes.iter().enumerate().rev() {
+            assert_eq!(
+                history.at(tick as u32).hash(),
+                *hash,
+                "seed {seed}, tick {tick} at the end"
+            );
+        }
     }
 }
