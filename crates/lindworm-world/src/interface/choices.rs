@@ -264,34 +264,6 @@ fn to_thousandths(value: Fx) -> Fx {
     i32::try_from(near).map_or(value, Fx::from_raw)
 }
 
-#[cfg(test)]
-mod tests {
-    use lindworm_sim::fx;
-
-    use super::*;
-
-    #[test]
-    fn a_slider_stops_at_numbers_without_a_rest() {
-        let tenths = Slider { most: fx!(2), step: fx!(0.1), ..Slider::default() };
-        let free = Slider { most: fx!(1), step: Fx::ZERO, ..Slider::default() };
-        let below = Slider { least: fx!(-1), most: fx!(1), value: fx!(-1), ..tenths.clone() };
-        for (mut slider, steps, value) in [
-            (tenths.clone(), 11, fx!(1.1)),
-            (tenths, 9, fx!(0.9)),
-            (free, 7, fx!(0.7)),
-            (below, 3, fx!(-0.7)),
-        ] {
-            for _ in 0..steps {
-                slider.go(1);
-            }
-            assert_eq!(slider.value, value);
-        }
-        let mut thirds = Slider { step: Fx::ratio(1, 3), ..Slider::default() };
-        thirds.go(2);
-        assert_eq!(thirds.value, Fx::ratio(1, 3) * fx!(2), "other steps stay as they are");
-    }
-}
-
 /// A line that the player can write, such as a name. Enter or a click begins and ends it,
 /// and Escape gives it up. Meanwhile, rules notice no keys.
 #[derive(Component, Debug)]
@@ -350,4 +322,32 @@ impl Entry {
 /// Braces would begin a mark in the text that shows it.
 fn can_be_written(letter: char) -> bool {
     !letter.is_control() && !matches!(letter, '{' | '}')
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::fx;
+
+    use super::*;
+
+    #[test]
+    fn a_slider_stops_at_numbers_without_a_rest() {
+        let tenths = Slider { most: fx!(2), step: fx!(0.1), ..Slider::default() };
+        let free = Slider { most: fx!(1), step: Fx::ZERO, ..Slider::default() };
+        let below = Slider { least: fx!(-1), most: fx!(1), value: fx!(-1), ..tenths.clone() };
+        for (mut slider, steps, value) in [
+            (tenths.clone(), 11, fx!(1.1)),
+            (tenths, 9, fx!(0.9)),
+            (free, 7, fx!(0.7)),
+            (below, 3, fx!(-0.7)),
+        ] {
+            for _ in 0..steps {
+                slider.go(1);
+            }
+            assert_eq!(slider.value, value);
+        }
+        let mut thirds = Slider { step: Fx::ratio(1, 3), ..Slider::default() };
+        thirds.go(2);
+        assert_eq!(thirds.value, Fx::ratio(1, 3) * fx!(2), "other steps stay as they are");
+    }
 }

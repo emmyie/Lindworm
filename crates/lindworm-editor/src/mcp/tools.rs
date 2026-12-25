@@ -43,6 +43,9 @@ world.sounds.play(\"jump.wav\"), and the component `sound` plays one for an obje
 - A text can have the font pixel or smooth, or a TTF or OTF file in the folder fonts. Its `width` \
 breaks long lines, and marks in braces change it: {{#ff5555}} and {{#}} for a color, {{coin.png}} for a \
 picture, {{jump}} for the key of an action. With a `speed` it appears letter by letter.\n\
+- For menus, health bars and all else that stays on the screen, read {manual}/interface.md. Make a \
+scene whose outermost object has the component overlay, with a stack inside of it, and add buttons and \
+sliders to that with `from`. They work with keys, mouse and controller without any code.\n\
 - x goes right and y goes up. Angles are in degrees, counterclockwise.",
         manual = manual()
     )
@@ -103,7 +106,8 @@ fn changes(values: &Value) -> Value {
         world.keys.direction_of(\"move\"). remove_action: removes `action`. settings: changes the `settings` of the whole game."
         },
         "object": { "type": "string", "description": "Name or id. For set, remove, paint and trace." },
-        "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
+        "from": { "type": "string", "description": "Only for add: the scene to place a copy of. parts/button, parts/choice, \
+        parts/slider, parts/entry and parts/bar are there in every project, for menus. The first one makes the scene." },
         "scene": { "type": "string", "description": "The scene that new_scene, rename_scene and remove_scene are about. For add, set, remove, paint and trace, the scene of the object, if it is another one than the `scene` of the whole call." },
         "name": { "type": "string", "description": "The name of a new object, or a new name." },
         "parent": {
@@ -264,7 +268,7 @@ made as short as it can be before it is saved.",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "ticks": { "type": "integer", "minimum": 1, "description": "How long. 60 are one second." },
+                            "ticks": { "type": "integer", "minimum": 1, "description": "How long. 60 are one second. Only needed without `click` and `write`." },
                             "held": {
                                 "type": "array",
                                 "items": { "type": "string" },
@@ -283,13 +287,21 @@ made as short as it can be before it is saved.",
                                     { "type": "string" }
                                 ]
                             },
+                            "click": {
+                                "description": "Click here with the left mouse button: a place, \
+            or the name or id of an object, such as a button of a menu. It takes two ticks.",
+                                "anyOf": [
+                                    { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                                    { "type": "string" }
+                                ]
+                            },
+                            "write": { "type": "string", "description": "Type this, one letter in every tick. Click on an entry first, and press Enter in a step after it." },
                             "bot": {
                                 "type": "string",
                                 "description": "A bot from the code of the game, which `project` lists. \
-            It chooses the keys and the mouse, so leave out `held`, `ways` and `mouse`. It may stop before `ticks` are over."
+            It chooses the keys and the mouse, so give only `ticks`. It may stop before they are over."
                             }
                         },
-                        "required": ["ticks"],
                         "additionalProperties": false
                     }
                 },
@@ -465,6 +477,50 @@ mod tests {
         let inside = Home { folder: root.clone(), recent: opened, kept: Default::default() };
         assert!(!open(&Value::Null, &inside).unwrap().is_guessed);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_menu_is_made_and_used() {
+        let root = std::env::temp_dir().join(format!("lindworm-menu-ai-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        Folder::create(&root, "Menu").unwrap();
+        let home = Home { folder: root.clone(), recent: Vec::new, kept: Default::default() };
+        let ask = |tool: &str, arguments: Value| call(tool, &arguments, &home).expect(tool);
+        let changes = json!([
+            { "op": "new_scene", "scene": "menu" },
+            { "op": "add", "name": "Menu", "components": { "place": {}, "overlay": {} } },
+            { "op": "add", "name": "List", "parent": "Menu", "components": { "place": {}, "stack": {} } },
+            { "op": "add", "from": "parts/entry", "name": "Name", "parent": "List" },
+            { "op": "add", "from": "parts/button", "name": "Done", "parent": "List", "components": {
+                "place": { "position": [0, -1] }, "button": { "label": "Done", "does": "Close" }
+            } }
+        ]);
+        let done = ask("edit_scene", json!({ "scene": "menu", "changes": changes })).unwrap();
+        assert!(
+            done.contains("Made the scenes parts/button, parts/keyboard, parts/entry"),
+            "{done}"
+        );
+        let listed = ask("project", json!({})).unwrap();
+        assert!(listed.contains("menu_press"), "{listed}");
+
+        let play = |inputs: Value, component: &str, field: &str| {
+            let values = json!([{ "object": "Name", "component": component, "field": field }]);
+            ask("play", json!({ "level": "menu", "inputs": inputs, "values": values }))
+        };
+        let write = json!([{ "ticks": 2 }, { "click": "Name" }, { "write": "Ada" }]);
+        let played = play(write.clone(), "entry", "text").unwrap();
+        assert!(played.contains("Name.entry.text: Ada"), "{played}");
+        let mut close = write.as_array().unwrap().clone();
+        close.extend([
+            json!({ "ticks": 2, "held": ["Enter"] }),
+            json!({ "click": "Done", "ticks": 5 }),
+        ]);
+        let played = play(json!(close), "entry", "text").unwrap();
+        assert!(played.contains("Name.entry.text: not there"), "the menu is closed: {played}");
+        let problem =
+            play(json!([{ "ticks": 1 }, { "held": ["Enter"] }]), "entry", "text").unwrap_err();
+        assert!(problem.contains("needs `ticks`"), "{problem}");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

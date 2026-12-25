@@ -54,13 +54,19 @@ struct Arguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Row {
-    ticks: u32,
+    /// What clicks or writes can leave it out.
+    ticks: Option<u32>,
     #[serde(default)]
     held: Vec<String>,
     /// Actions that are directions, with where they point.
     #[serde(default)]
     ways: BTreeMap<String, [f32; 2]>,
     mouse: Option<Mouse>,
+    /// The mouse goes down here in the first tick, and up in the second.
+    click: Option<Mouse>,
+    /// One letter in every tick.
+    #[serde(default)]
+    write: String,
     bot: Option<String>,
 }
 
@@ -69,6 +75,15 @@ struct Row {
 enum Mouse {
     Place([f32; 2]),
     Object(String),
+}
+
+impl Row {
+    /// How many ticks it takes.
+    fn length(&self) -> usize {
+        let clicks = if self.click.is_some() { 2 } else { 0 };
+        let done = self.write.chars().count() + clicks;
+        done.max(self.ticks.unwrap_or(0) as usize)
+    }
 }
 
 /// A [`Row`] that fits the game.
@@ -86,21 +101,50 @@ enum Order<'a> {
 }
 
 impl<'a> Order<'a> {
-    fn new(row: &'a Row, bots: &'a [String], actions: &Actions) -> Result<Order<'a>, String> {
-        let ticks = row.ticks;
-        let Some(wanted) = &row.bot else {
-            let pad = pad(&row.held, &row.ways, actions)?;
-            return Ok(Order::Keys { ticks, pad, mouse: row.mouse.as_ref() });
-        };
-        if !row.held.is_empty() || !row.ways.is_empty() || row.mouse.is_some() {
-            return Err(
-                "A bot chooses keys and mouse by itself. Leave out `held`, `ways` and `mouse`, \
-                 or `bot`."
-                    .to_owned(),
-            );
+    /// What a row asks for, one after the other.
+    fn all_of(
+        row: &'a Row,
+        bots: &'a [String],
+        actions: &Actions,
+    ) -> Result<Vec<Order<'a>>, String> {
+        let Some(wanted) = &row.bot else { return Order::by_hand(row, actions) };
+        let has_keys = !row.held.is_empty() || !row.ways.is_empty() || !row.write.is_empty();
+        if has_keys || row.mouse.is_some() || row.click.is_some() {
+            return Err("A bot chooses keys and mouse by itself. Leave out `held`, `ways`, \
+                        `mouse`, `click` and `write`, or `bot`."
+                .to_owned());
         }
-        Ok(Order::Bot { ticks, name: find_bot(bots, wanted)? })
+        let ticks = row.ticks.ok_or_else(no_ticks)?;
+        Ok(vec![Order::Bot { ticks, name: find_bot(bots, wanted)? }])
     }
+
+    /// First the click, then the letters, and then whatever is left of its ticks.
+    fn by_hand(row: &'a Row, actions: &Actions) -> Result<Vec<Order<'a>>, String> {
+        let up = pad(&row.held, &row.ways, actions)?;
+        let mouse = row.mouse.as_ref();
+        let mut orders = Vec::new();
+        if let Some(place) = &row.click {
+            if mouse.is_some() {
+                return Err("Leave out `mouse`, because `click` moves it.".to_owned());
+            }
+            let held = row.held.iter().cloned().chain(["MouseLeft".to_owned()]);
+            let down = pad(&held.collect::<Vec<_>>(), &row.ways, actions)?;
+            orders.push(Order::Keys { ticks: 1, pad: down, mouse: Some(place) });
+            orders.push(Order::Keys { ticks: 1, pad: up, mouse: None });
+        }
+        for letter in row.write.chars() {
+            orders.push(Order::Keys { ticks: 1, pad: up.with_letter(Some(letter)), mouse });
+        }
+        if let Some(ticks) = row.ticks {
+            let done = u32::try_from(orders.len()).unwrap_or(u32::MAX);
+            orders.push(Order::Keys { ticks: ticks.saturating_sub(done), pad: up, mouse });
+        }
+        if orders.is_empty() { Err(no_ticks()) } else { Ok(orders) }
+    }
+}
+
+fn no_ticks() -> String {
+    "This step needs `ticks`, for how long it is.".to_owned()
 }
 
 /// A bot can be named with its module or without it.
@@ -154,7 +198,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         return Err(format!("{name} has no tick {until}. It ends after {}.", run.ticks()));
     }
     let repeated = earlier.as_ref().map_or(0, |(run, _)| until.unwrap_or(run.ticks())) as usize;
-    let all = rows.iter().fold(repeated, |sum, row| sum.saturating_add(row.ticks as usize));
+    let all = rows.iter().fold(repeated, |sum, row| sum.saturating_add(row.length()));
     if all == 0 {
         return Err("Say what the player does with `inputs`, or name a `run` to repeat. \
 [{\"ticks\": 60}] waits for a second."
@@ -177,8 +221,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let mut inputs = earlier.as_ref().map(|(run, _)| run.inputs()).unwrap_or_default();
     inputs.truncate(repeated);
     let bots = game.bots.clone();
-    let orders = rows.iter().map(|row| Order::new(row, &bots, &scene.actions));
-    let orders = orders.collect::<Result<Vec<_>, String>>()?;
+    let orders = rows.iter().map(|row| Order::all_of(row, &bots, &scene.actions));
+    let orders: Vec<Order> =
+        orders.collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect();
     let asked = Asked::new(&values, &game.components)?;
     // A repeated run keeps its level, and what the player had chosen before it.
     let start = earlier.as_ref().and_then(|(run, _)| Scene::parse(&run.scene).ok());
