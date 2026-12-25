@@ -65,8 +65,12 @@ fn answer_the_editor<W: Project>() -> io::Result<()> {
     let checks = W::CHECKS.iter().map(|(name, _)| (*name).to_owned()).collect();
     send(&FromGame::Ready { engine, components: describe::<W>(), bots, checks })?;
     let mut host = Host::<W>::new();
-    for message in messages {
+    let mut next = messages.recv().ok();
+    while let Some(message) = next {
         host.handle(message)?;
+        // Graphs take long, and are only made while nothing else is asked.
+        let asked = host.go_on_tracing(|| messages.try_recv().ok())?;
+        next = asked.or_else(|| messages.recv().ok());
     }
     Ok(())
 }
@@ -144,6 +148,24 @@ struct Host<W: Project> {
     crash: Option<CrashInfo>,
     broken: Option<BrokenCheck>,
     watched: Option<EntityId>,
+    /// Graphs that were asked for and are not done yet.
+    tracing: Option<Tracing<W>>,
+}
+
+/// The graphs of one object, as far as they are made. They end at the tick that was
+/// the last one when they were asked for.
+struct Tracing<W: Project> {
+    /// The last tick that was looked at.
+    sim: Sim<W>,
+    first: u32,
+    last: u32,
+    object: EntityId,
+    /// Only what came after an earlier answer was asked for.
+    is_more: bool,
+    fields: Vec<(String, String)>,
+    path: Vec<Option<[f32; 2]>>,
+    /// Of `x` and `y` for each field. A field with one number has only `x`.
+    numbers: Vec<[Vec<Option<f32>>; 2]>,
 }
 
 /// Decides what to press, as a [`Bot`](lindworm_world::Bot) does.
@@ -165,12 +187,14 @@ impl<W: Project> Host<W> {
             crash: None,
             broken: None,
             watched: None,
+            tracing: None,
         }
     }
 
     fn handle(&mut self, message: ToGame) -> io::Result<()> {
         match message {
             ToGame::Run { seed, scene, inputs, show } => {
+                self.drop_tracing()?;
                 self.run(seed, &scene, &inputs)?;
                 self.show(show)
             }
@@ -188,6 +212,7 @@ impl<W: Project> Host<W> {
             }
             ToGame::Show { tick } => self.show(tick),
             ToGame::Cut { tick } => {
+                self.drop_tracing()?;
                 let end = tick.min(self.history.last_tick());
                 look_back(|| self.history.cut(end))?;
                 self.before_end = None;
@@ -201,13 +226,11 @@ impl<W: Project> Host<W> {
                 Ok(())
             }
             ToGame::Trace { object, fields, after } => {
+                // The editor asks for one at a time. Another one waits for the first.
+                self.go_on_tracing(|| None)?;
                 let object = EntityId::from_bits(object);
-                let traces = look_back(|| self.trace(object, fields, after))?;
-                self.tell_strays()?;
-                send(&match after {
-                    Some(_) => FromGame::MoreTraces(traces),
-                    None => FromGame::Traces(traces),
-                })
+                self.tracing = Some(self.start_tracing(object, fields, after));
+                Ok(())
             }
             ToGame::Values { tick } => {
                 let all = self.all_values(tick)?;
@@ -457,29 +480,94 @@ impl<W: Project> Host<W> {
         Hashes { all, tables: tables.collect() }
     }
 
-    fn trace(&self, id: EntityId, fields: Vec<(String, String)>, after: Option<u32>) -> Traces {
-        let end = self.history.last_tick();
-        let wanted = after.map_or(0, |after| after.saturating_add(1).min(end));
-        let first = end.saturating_sub(LONGEST_TRACE).max(wanted);
-        let mut path = Vec::new();
-        let mut numbers: Vec<[Vec<Option<f32>>; 2]> = vec![Default::default(); fields.len()];
-        self.history.walk(first, end, |sim| {
-            let world = sim.game();
-            let blocks = world.blocks();
-            let place = blocks.place.get(id).map(|_| blocks.objects.place(blocks.place, id));
-            path.push(place.map(|place| point(place.position)));
-            let tables = world.tables();
-            for ((component, field), numbers) in fields.iter().zip(&mut numbers) {
-                let table = tables.iter().find(|(name, _)| name == component);
-                let text = table.and_then(|(_, table)| table.read(id, field, blocks.objects));
-                let mut parts = text.as_deref().unwrap_or_default().split(' ').map(as_number);
-                for numbers in numbers {
-                    numbers.push(parts.next().flatten());
+    fn start_tracing(
+        &self,
+        object: EntityId,
+        fields: Vec<(String, String)>,
+        after: Option<u32>,
+    ) -> Tracing<W> {
+        let last = self.history.last_tick();
+        let wanted = after.map_or(0, |after| after.saturating_add(1).min(last));
+        let first = last.saturating_sub(LONGEST_TRACE).max(wanted);
+        let numbers = vec![Default::default(); fields.len()];
+        let mut tracing = Tracing {
+            sim: self.history.walk_from(first),
+            first,
+            last,
+            object,
+            is_more: after.is_some(),
+            fields,
+            path: Vec::new(),
+            numbers,
+        };
+        tracing.read();
+        tracing
+    }
+
+    /// Goes on with unfinished graphs, and sends them when they are done. It stops
+    /// early with a message that `asked` has between two ticks.
+    fn go_on_tracing(
+        &mut self,
+        mut asked: impl FnMut() -> Option<ToGame>,
+    ) -> io::Result<Option<ToGame>> {
+        let Some(mut tracing) = self.tracing.take() else { return Ok(None) };
+        let history = &self.history;
+        let message = look_back(|| {
+            while tracing.sim.tick() < tracing.last {
+                if let Some(message) = asked() {
+                    return Some(message);
                 }
+                history.walk_on(&mut tracing.sim);
+                tracing.read();
             }
-        });
-        let mut traces = Traces { object: id.to_bits(), first, path, fields: Vec::new() };
-        for ((component, field), [x, y]) in fields.into_iter().zip(numbers) {
+            None
+        })?;
+        if message.is_some() {
+            self.tracing = Some(tracing);
+        } else {
+            self.tell_strays()?;
+            send(&tracing.answer())?;
+        }
+        Ok(message)
+    }
+
+    /// Gives up unfinished graphs, because the run changes. The editor takes them for
+    /// old ones from then on, and asks again.
+    fn drop_tracing(&mut self) -> io::Result<()> {
+        if self.tracing.take().is_some() {
+            self.tell_strays()?;
+            send(&FromGame::TracesDropped)?;
+        }
+        Ok(())
+    }
+}
+
+impl<W: Project> Tracing<W> {
+    /// Notes the tick of `sim`, if the graphs reach that far back.
+    fn read(&mut self) {
+        if self.sim.tick() < self.first {
+            return;
+        }
+        let id = self.object;
+        let world = self.sim.game();
+        let blocks = world.blocks();
+        let place = blocks.place.get(id).map(|_| blocks.objects.place(blocks.place, id));
+        self.path.push(place.map(|place| point(place.position)));
+        let tables = world.tables();
+        for ((component, field), numbers) in self.fields.iter().zip(&mut self.numbers) {
+            let table = tables.iter().find(|(name, _)| name == component);
+            let text = table.and_then(|(_, table)| table.read(id, field, blocks.objects));
+            let mut parts = text.as_deref().unwrap_or_default().split(' ').map(as_number);
+            for numbers in numbers {
+                numbers.push(parts.next().flatten());
+            }
+        }
+    }
+
+    fn answer(self) -> FromGame {
+        let object = self.object.to_bits();
+        let mut traces = Traces { object, first: self.first, path: self.path, fields: Vec::new() };
+        for ((component, field), [x, y]) in self.fields.into_iter().zip(self.numbers) {
             let trace = |axis: &str, values| FieldTrace {
                 component: component.clone(),
                 field: field.clone(),
@@ -492,7 +580,7 @@ impl<W: Project> Host<W> {
                 traces.fields.push(trace("", x));
             }
         }
-        traces
+        if self.is_more { FromGame::MoreTraces(traces) } else { FromGame::Traces(traces) }
     }
 }
 

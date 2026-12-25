@@ -192,10 +192,29 @@ impl<G: Game> History<G> {
         let mut sim = self.at(first);
         visit(&sim);
         while sim.tick() < last.min(self.last_tick()) {
-            self.repeat_next(&mut sim);
-            self.compare(&sim);
+            self.walk_on(&mut sim);
             visit(&sim);
         }
+    }
+
+    /// Where a walk can start that is done in parts, with [`History::walk_on`]: a
+    /// stored state at or before `tick`. Unlike [`History::at`], it repeats nothing.
+    ///
+    /// # Panics
+    ///
+    /// If `tick` is after the end.
+    pub fn walk_from(&self, tick: u32) -> Sim<G> {
+        assert!(tick <= self.last_tick(), "tick {tick} is after the end, {}", self.last_tick());
+        if tick == self.last_tick() && !self.is_broken {
+            return self.end.clone();
+        }
+        self.snapshots[self.last_before(tick)].clone()
+    }
+
+    /// Takes a state of a walk one tick further, which must not be the end.
+    pub fn walk_on(&self, sim: &mut Sim<G>) {
+        self.repeat_next(sim);
+        self.compare(sim);
     }
 
     /// Notices rules that do something else when they are repeated.

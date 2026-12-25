@@ -156,6 +156,8 @@ editor  ── Run, Step, Show, Cut, Watch, … ───▶  game
 
 The editor builds the game with cargo and starts it as another program. Both talk over standard input and output in small binary messages. A game that crashes or hangs therefore never stops the editor.
 
+The game answers in the order of the questions, with one exception. The graphs of an object go through up to 20,000 ticks, so the game makes them only while nothing else is asked, and can answer later questions first. If the run changes before they are done, it gives them up, and the editor asks again.
+
 The game keeps the `History`. The editor keeps the seed, the scenes and the inputs. That is enough to start a new process with new code, repeat the run, and show the same tick again. That is how a game changes while it runs. No code is swapped in a running program, so nothing of the old one is left over.
 
 ### One list of actions
