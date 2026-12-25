@@ -10,7 +10,7 @@ use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::filing::{has_fixed_name, is_needed, is_of_editor};
 use crate::project::files::{is_inside, name, parent};
-use crate::project::{ACTIONS, ANIMATIONS, FileEntry, RUNS, SCENES};
+use crate::project::{ACTIONS, ANIMATIONS, FileEntry, GAME_SETTINGS, RUNS, SCENES};
 use crate::scenes::scene_name;
 use crate::stage::snap;
 use crate::used::Used;
@@ -214,6 +214,8 @@ fn open(workspace: &mut Workspace, entry: &FileEntry) {
         workspace.show_scene(&scene);
     } else if entry.path == ACTIONS && workspace.damaged_files().actions.is_none() {
         workspace.screen = Screen::Input;
+    } else if entry.path == GAME_SETTINGS && workspace.damaged_files().game.is_none() {
+        workspace.view.wants_game_settings = true;
     } else if let Some(code) = code_name(&entry.path) {
         workspace.show_code(code, None);
     } else if let Some(run) = run_name(&entry.path) {
@@ -248,7 +250,7 @@ fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
         _ if entry.is_folder => Icon::FolderOpen,
         Some("rs") => Icon::FileCode,
         Some("scene") => Icon::Layers,
-        Some("toml") => Icon::Settings,
+        Some("toml" | "settings") => Icon::Settings,
         Some("png" | "jpg" | "jpeg" | "webp" | "gif") => Icon::Image,
         Some("wav" | "ogg" | "mp3" | "flac") => Icon::Volume,
         Some("ttf" | "otf" | "woff" | "woff2") => Icon::Text,
@@ -275,7 +277,8 @@ fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntr
     let open_file = workspace.code.open.iter().find(|file| Some(file.name.as_str()) == code);
     let is_saved = open_file.is_none_or(|file| file.is_saved())
         && scene.is_none_or(|scene| workspace.is_scene_saved(scene))
-        && (entry.path != ACTIONS || workspace.are_actions_saved());
+        && (entry.path != ACTIONS || workspace.are_actions_saved())
+        && (entry.path != GAME_SETTINGS || workspace.is_game_saved());
 
     let back = line.inset(5.0, 0.0);
     let hovered = ui.hovers(line);

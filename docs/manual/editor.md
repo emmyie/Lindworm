@@ -123,7 +123,7 @@ Click a picture to see how it is cut into frames, in place of the inspector:
 ![The frames and animations of a picture](../images/picture.png)
 
 - **Columns** and **Rows** say how many frames there are. A row of three or more squares is cut by itself when you use it the first time.
-- **Smooth** blends the pixels of drawn or painted pictures. Leave it off for pixel art.
+- **Smooth** blends the pixels of drawn or painted pictures. Leave it off for pixel art. If all of your pictures should be smooth, turn it on in the [settings of the project](#settings) instead.
 - **Add** gives some of the frames a name, such as `walk`. Drag over the frames to choose them, and set how many are shown in a second, and whether they start over at the end.
 
 The buttons **Solid** and **Kinds** above the frames are for pictures with [tiles](#maps).
@@ -238,15 +238,18 @@ Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. 
 
 **Ctrl ,** or the button with the gear opens all settings, also on the start screen. At the left are the pages, and the field at the top searches in all of them. Changes count at once.
 
+- **Project** is about the game that is open: its title, version and icon, the window that it starts with, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
 - **Editor** has the theme and the volume of the editor.
 - **Keys** lists every action with its key. Click a key, and then press the one that you want instead. If something else has it already, the window tells you what, and **Take it** moves the key over. The cross leaves an action without a key, and the arrow gives it its first key back.
 - **Plugins** switches [plugins](#plugins) on and off.
+
+An arrow next to a value means that it is not the usual one. Click it to go back.
 
 You can also search for a key, such as `Ctrl D`, to see what it does. These are only the keys of the editor. Those of your game are on the screen [Input](input.md).
 
 While you write, letters and keys such as Ctrl C stay with the text, whatever else they do. Esc always closes what is open, and cannot be given to an action. Neither can Enter, Tab and the arrow keys by themselves.
 
-All of this is about the editor on your computer, and not about one project. It is in `~/.config/lindworm`, or in `%APPDATA%\lindworm` on Windows.
+All but the page **Project** is about the editor on your computer, and not about one project. It is in `~/.config/lindworm`, or in `%APPDATA%\lindworm` on Windows.
 
 ### Plugins
 

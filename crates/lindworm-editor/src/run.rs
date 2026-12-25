@@ -9,7 +9,7 @@ use lindworm_link::{
     Received, Scenery, Soundscape, ToGame, Traces, WishInfo,
 };
 use lindworm_player::{LONGEST_CATCH_UP, between};
-use lindworm_world::{Actions, Chosen, Pad, PadBits, Scene, TICKS_PER_SECOND};
+use lindworm_world::{Actions, Pad, PadBits, Scene, TICKS_PER_SECOND};
 
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, Player, SavedRun, lost_message};
 
@@ -82,7 +82,8 @@ pub struct Run {
     inputs: Vec<PadBits>,
     /// What the inputs mean, as the scene says it.
     actions: Actions,
-    chosen: Chosen,
+    /// What the player had chosen before it. See [`Chosen::lines`](lindworm_world::Chosen::lines).
+    chosen: Vec<String>,
     /// The inputs as they were with other lists of actions. When an action is removed,
     /// what was played with it is lost, unless that is undone.
     older_inputs: Vec<(Actions, Vec<PadBits>)>,
@@ -149,7 +150,7 @@ impl Run {
             scene: String::new(),
             inputs: Vec::new(),
             actions: Actions::default(),
-            chosen: Chosen::default(),
+            chosen: Vec::new(),
             older_inputs: Vec::new(),
             wish: None,
             tick: 0,
@@ -215,6 +216,10 @@ impl Run {
 
     pub fn components(&self) -> &[ComponentInfo] {
         &self.components
+    }
+
+    pub fn components_mut(&mut self) -> &mut [ComponentInfo] {
+        &mut self.components
     }
 
     /// A frozen run that nobody played.
@@ -335,7 +340,7 @@ impl Run {
         self.name = None;
         self.seed = seed;
         let start = Scene::parse(&scene).unwrap_or_default();
-        (self.actions, self.chosen) = (start.actions, start.chosen);
+        (self.actions, self.chosen) = (start.actions, start.chosen.lines(&start.game));
         self.scene = scene;
         self.inputs = inputs;
         self.older_inputs.clear();
@@ -360,8 +365,8 @@ impl Run {
         }
     }
 
-    /// What the player had chosen before the run.
-    pub fn chosen_before(&self) -> &Chosen {
+    /// What the player had chosen before the run, in lines.
+    pub fn chosen_before(&self) -> &[String] {
         &self.chosen
     }
 

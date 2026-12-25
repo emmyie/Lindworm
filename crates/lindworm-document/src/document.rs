@@ -78,19 +78,21 @@ impl Document {
         }
     }
 
-    /// The scene that is open. The actions and sheets are only in [`Document::all`].
+    /// The scene that is open. The settings of the game, the actions and the sheets are only
+    /// in [`Document::all`].
     pub fn scene(&self) -> &Scene {
         self.get(&self.open).unwrap_or(&self.all)
     }
 
     /// The open scene as if it were the main one, to show what is in it.
     pub fn alone(&self) -> Scene {
-        let Scene { actions, sheets, others, .. } = self.all.clone();
+        let Scene { game, chosen, actions, sheets, others, .. } = self.all.clone();
         let objects = self.scene().objects.clone();
-        Scene { actions, sheets, objects, others, ..Scene::default() }
+        Scene { game, chosen, actions, sheets, objects, others, ..Scene::default() }
     }
 
-    /// The main scene, with the actions, the sheets and the other scenes in it.
+    /// The main scene, with the settings of the game, the actions, the sheets and the other
+    /// scenes in it.
     pub fn all(&self) -> &Scene {
         &self.all
     }
@@ -131,10 +133,12 @@ impl Document {
         self.apply_step(name, changes, None)
     }
 
-    /// Puts other scenes, sheets and actions in place of all these, as one step.
+    /// Puts other scenes, sheets, actions and settings of the game in place of all these, as
+    /// one step.
     pub fn replace(&mut self, name: &str, all: Scene) -> bool {
         let old = &self.all;
-        let mut changes = vec![Change::SetActions(all.actions.clone())];
+        let mut changes =
+            vec![Change::SetActions(all.actions.clone()), Change::SetGame(all.game.clone())];
         for sheet in old.sheets.iter().filter(|sheet| all.sheet(&sheet.picture).is_none()) {
             changes.push(Change::SetSheet { picture: sheet.picture.clone(), sheet: None });
         }
@@ -283,7 +287,7 @@ impl Document {
     /// Opens a scene that was just changed, unless the open one is among them.
     fn show_changed(&mut self, undone: &[(String, Change)]) {
         let changed = undone.iter().filter_map(|(scene, change)| match change {
-            Change::SetSheet { .. } => None,
+            Change::SetSheet { .. } | Change::SetGame(_) => None,
             Change::In { scene, .. } => Some(scene),
             Change::AddScene { name, .. }
             | Change::RemoveScene { name }

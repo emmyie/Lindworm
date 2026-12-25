@@ -32,7 +32,9 @@ An exported game remembers the [settings](code.md#let-the-player-choose-settings
 
 ## The name and the page
 
-The name of the game is `name` in `Cargo.toml`. The window and the page show it with spaces and a capital letter, so `star-catcher` becomes "Star catcher".
+Choose the title, the version and the icon of your game in the [settings of the project](editor.md#settings). The window and the web page show the title and the icon. A Windows program also has the icon in the file manager, and the title and version in its details. On Linux, some systems only show the icon of programs that are installed.
+
+Without a title, the window and the page use `name` in `Cargo.toml` with spaces and a capital letter, so `star-catcher` becomes "Star catcher". The file of the program always has this name.
 
 ## Without the editor window
 

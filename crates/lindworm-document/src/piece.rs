@@ -1,12 +1,14 @@
 use lindworm_world::{MAIN, Scene};
 
-/// What has a file of its own: a scene, the sheet of a picture, or the actions.
+/// What has a file of its own: a scene, the sheet of a picture, the actions, or the
+/// settings of the game.
 /// Each one is compared and taken over by itself.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Piece {
     Scene(String),
     Sheet(String),
     Actions,
+    Game,
 }
 
 impl Piece {
@@ -18,6 +20,7 @@ impl Piece {
             Piece::Scene(name) => one.other(name) == other.other(name),
             Piece::Sheet(picture) => one.sheet(picture) == other.sheet(picture),
             Piece::Actions => one.actions == other.actions,
+            Piece::Game => one.game == other.game,
         }
     }
 
@@ -38,6 +41,7 @@ impl Piece {
                 into.sheets.sort_by(|one, other| one.picture.cmp(&other.picture));
             }
             Piece::Actions => into.actions.clone_from(&from.actions),
+            Piece::Game => into.set_game(from.game.clone()),
         }
     }
 }

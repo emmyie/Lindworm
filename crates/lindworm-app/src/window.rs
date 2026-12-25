@@ -32,6 +32,16 @@ pub trait Program: 'static {
         WindowSize::Normal([1280, 720])
     }
 
+    /// Whether the user can change the size of the window with the mouse.
+    fn is_resizable(&self) -> bool {
+        true
+    }
+
+    /// What the system shows for the window. Not every system asks a window for it.
+    fn icon(&self) -> Option<Icon> {
+        None
+    }
+
     /// Whether it fills the whole screen when it opens.
     fn opens_full_screen(&self) -> bool {
         false
@@ -61,6 +71,15 @@ pub trait Program: 'static {
     fn may_close(&mut self) -> bool {
         true
     }
+}
+
+/// A square picture.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Icon {
+    /// How many pixels are next to each other.
+    pub side: u32,
+    /// Red, green, blue and opacity of each pixel, row by row from the top.
+    pub pixels: Vec<u8>,
 }
 
 /// Width and height of a window.
@@ -351,6 +370,20 @@ fn window_attributes(program: &impl Program) -> WindowAttributes {
             WindowSize::Pixels([width, height]) => PhysicalSize::new(width, height).into(),
         };
         let full = program.opens_full_screen().then_some(Fullscreen::Borderless(None));
-        attributes.with_inner_size(size).with_fullscreen(full)
+        let icon = program.icon();
+        let icon = icon.and_then(|icon| {
+            winit::window::Icon::from_rgba(icon.pixels, icon.side, icon.side).ok()
+        });
+        // The other one is only for the title of the window.
+        #[cfg(windows)]
+        let attributes = {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attributes.with_taskbar_icon(icon.clone())
+        };
+        attributes
+            .with_inner_size(size)
+            .with_fullscreen(full)
+            .with_resizable(program.is_resizable())
+            .with_window_icon(icon)
     }
 }

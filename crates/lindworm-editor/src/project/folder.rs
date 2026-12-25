@@ -25,6 +25,8 @@ pub const SCENES: &str = "scenes";
 pub const ANIMATIONS: &str = "animations";
 /// The file with the actions of the player, and the keys for them.
 pub const ACTIONS: &str = "input.actions";
+/// The file with what the maker of the game chose for all of it.
+pub const GAME_SETTINGS: &str = "game.settings";
 /// The list of everything that a game is made of.
 pub const MAIN_FILE: &str = "src/main.rs";
 
@@ -134,7 +136,12 @@ impl Folder {
     ///
     /// Like [`Files::open`].
     pub fn open_files(&self) -> Result<(Files, Document), String> {
-        Files::open(&self.path(SCENES), &self.path(ANIMATIONS), &self.path(ACTIONS))
+        Files::open(
+            &self.path(SCENES),
+            &self.path(ANIMATIONS),
+            &self.path(ACTIONS),
+            &self.path(GAME_SETTINGS),
+        )
     }
 
     /// What the editor makes and keeps for itself: built programs, saved runs, marks,

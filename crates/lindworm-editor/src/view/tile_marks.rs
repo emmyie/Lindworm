@@ -68,7 +68,7 @@ pub fn show_modes(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) {
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut Sheet) -> Step {
     let mode = workspace.view.shown_file.picture.marks.mode;
     let (whole, area, spot) = place_picture(workspace, ui, rest, sheet)?;
-    ui.picture(whole, spot, sheet.smooth);
+    ui.picture(whole, spot, workspace.is_smooth(sheet));
     draw_cuts(ui, area, sheet);
     // Marks can be left from when the picture was cut into more tiles. They would be
     // drawn over what is below the picture.

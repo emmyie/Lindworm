@@ -2,6 +2,7 @@
 
 use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
+use lindworm_link::FrameInfo;
 use lindworm_player::TileLook;
 use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
 use lindworm_world::{Cell, Cells, Paint, Sheet};
@@ -355,7 +356,8 @@ pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<[f32
         return;
     }
     let plain = Sheet::new(&tiles.picture.0);
-    let frame = frame_of(sheet.unwrap_or(&plain), 0);
+    let sheet = sheet.unwrap_or(&plain);
+    let frame = FrameInfo { smooth: workspace.is_smooth(sheet), ..frame_of(sheet, 0) };
     for cell in all_between(area) {
         let Some(tile) = after.get(cell) else { continue };
         let bounds = workspace.stage.around_cells(map, [cell, cell]);
@@ -464,7 +466,7 @@ fn show_kinds(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &S
         let spot =
             alone.and_then(|(number, _)| workspace.pictures.loaded.spot(&frame_of(sheet, *number)));
         if let Some(spot) = spot {
-            ui.picture(preview, spot, sheet.smooth);
+            ui.picture(preview, spot, workspace.is_smooth(sheet));
         }
         inside.cut_left(7.0);
         ui.text(inside, &kind.name, Style::Body, ui.theme.text);
@@ -479,7 +481,7 @@ fn show_kinds(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &S
 /// The whole picture. Dragging over it takes several tiles at once.
 fn show_tiles(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &Sheet) {
     let Some((whole, area, spot)) = place_picture(workspace, ui, rest, sheet) else { return };
-    ui.picture(whole, spot, sheet.smooth);
+    ui.picture(whole, spot, workspace.is_smooth(sheet));
     draw_cuts(ui, area, sheet);
     let painting = &workspace.view.painting;
     let marked = painting.marked.as_ref().filter(|(picture, _)| *picture == sheet.picture);

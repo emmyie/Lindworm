@@ -512,6 +512,9 @@ fn ask_about_deleting(
             many => format!("leaves {many} objects without a {what}"),
         });
     }
+    if deletion.has_icon {
+        effects.push("leaves the game without its icon".to_owned());
+    }
     if !with_copies.is_empty() {
         let scenes = with_copies.join(", ");
         effects.push(format!("leaves the copies in {scenes} with nothing to show"));

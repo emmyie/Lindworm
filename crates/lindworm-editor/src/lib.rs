@@ -16,6 +16,7 @@ mod commands;
 mod filing;
 mod findings;
 mod fonts;
+mod game_settings;
 mod keys;
 mod layout;
 mod lock;

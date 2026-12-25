@@ -71,11 +71,20 @@ object 00000012 VSync
     does Vsync
     label VSync
 
+object 0000001e Smooth edges
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 3.96
+  row
+    does SmoothEdges
+    label Smooth edges
+
 object 00000013 Camera shake
   from parts/slider
   in 00000001
   place
-    position 2.5 3.96
+    position 2.5 2.98
   row
     does Shake
     label Camera shake
@@ -83,7 +92,7 @@ object 00000013 Camera shake
 object 00000006 Sound
   in 00000001
   place
-    position -12.5 2.53
+    position -12.5 1.78
   text
     align Left
     color 5ad1ff
@@ -95,7 +104,7 @@ object 00000014 Volume
   from parts/slider
   in 00000001
   place
-    position 2.5 2.53
+    position 2.5 1.78
   row
     does Volume
     label Volume
@@ -104,7 +113,7 @@ object 00000015 Music
   from parts/slider
   in 00000001
   place
-    position 2.5 1.55
+    position 2.5 0.8
   row
     does Music
     label Music
@@ -113,7 +122,7 @@ object 00000016 Effects
   from parts/slider
   in 00000001
   place
-    position 2.5 0.57
+    position 2.5 -0.18
   row
     does Effects
     label Effects
@@ -121,7 +130,7 @@ object 00000016 Effects
 object 00000007 Aim
   in 00000001
   place
-    position -12.5 -0.86
+    position -12.5 -1.38
   text
     align Left
     color 5ad1ff
@@ -133,7 +142,7 @@ object 00000017 Mouse speed
   from parts/slider
   in 00000001
   place
-    position 2.5 -0.86
+    position 2.5 -1.38
   row
     does MouseSpeed
     label Mouse speed
@@ -142,7 +151,7 @@ object 00000018 Stick speed
   from parts/slider
   in 00000001
   place
-    position 2.5 -1.84
+    position 2.5 -2.36
   row
     does StickSpeed
     label Stick speed
@@ -150,7 +159,7 @@ object 00000018 Stick speed
 object 00000008 Keys
   in 00000001
   place
-    position -12.5 -3.27
+    position -12.5 -3.56
   text
     align Left
     color 5ad1ff
@@ -162,7 +171,7 @@ object 00000019 Walk
   from parts/setting
   in 00000001
   place
-    position 2.5 -3.27
+    position 2.5 -3.56
   row
     does KeysToWalk
     label Walk
@@ -171,7 +180,7 @@ object 0000001a Shoot
   from parts/setting
   in 00000001
   place
-    position 2.5 -4.25
+    position 2.5 -4.54
   row
     does KeyToShoot
     label Shoot
@@ -180,7 +189,7 @@ object 0000001b Pause
   from parts/setting
   in 00000001
   place
-    position 2.5 -5.23
+    position 2.5 -5.52
   row
     does KeyToPause
     label Pause
@@ -189,7 +198,7 @@ object 0000001c First keys again
   from parts/setting
   in 00000001
   place
-    position 2.5 -6.21
+    position 2.5 -6.5
   row
     does FirstKeys
     label First keys again
@@ -198,7 +207,7 @@ object 0000001d Back
   from parts/setting
   in 00000001
   place
-    position 2.5 -7.64
+    position 2.5 -7.7
   row
     does Back
     label Back

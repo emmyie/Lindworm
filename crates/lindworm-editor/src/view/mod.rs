@@ -11,6 +11,7 @@ mod files;
 mod find;
 mod font;
 mod game;
+mod game_rows;
 mod hand;
 mod input;
 mod inspector;
@@ -51,6 +52,7 @@ pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
 pub use game::{has_controls, hold_mouse, pad};
+pub use game_rows::GamePage;
 pub use search::Search;
 pub use settings::{Outcome, Reach, SettingsWindow};
 pub use sound::length;
@@ -79,12 +81,14 @@ pub struct ViewState {
     /// Objects to show as large as possible, or everything if there are none.
     pub zoom_to: Option<Vec<u32>>,
     /// Starts anew with every click, so that each drag is undone at once.
-    gesture: u64,
+    pub gesture: u64,
     tree: tree::TreeState,
     /// The object that is renamed in the list.
     pub renaming: Option<u32>,
     /// The window was asked to close while something was typed.
     pub wants_to_quit: bool,
+    /// Something leads to the settings of the game.
+    pub wants_game_settings: bool,
     pub files: files::FilesState,
     pub inspector: inspector::InspectorState,
     picker: picker::Picker,
@@ -128,6 +132,7 @@ impl Default for ViewState {
             tree: tree::TreeState::default(),
             renaming: None,
             wants_to_quit: false,
+            wants_game_settings: false,
             files: files::FilesState::default(),
             inspector: inspector::InspectorState::default(),
             picker: picker::Picker::default(),

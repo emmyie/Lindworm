@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
-use lindworm_world::{Cells, FontFile, MAIN, Points, SceneObject, is_clip_name};
+use lindworm_world::{Cells, FontFile, Fx, MAIN, Points, SceneObject, is_clip_name};
 
 use super::tree::{object_icon, went_far};
 use super::{
@@ -563,8 +563,9 @@ fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static s
         return Some((remedy, "It hangs on itself, so it holds nothing."));
     }
     let gravity = object.part("body").and_then(|part| part.field("gravity"));
-    let falls =
-        gravity.is_none_or(|gravity| gravity.parse().is_ok_and(|gravity: f32| gravity != 0.0));
+    let usual = workspace.document.all().game.gravity;
+    let gravity = gravity.map_or(Some(usual), Fx::parse);
+    let falls = gravity.is_some_and(|gravity| gravity != Fx::ZERO);
     if component == "body" && falls && !has("collider") {
         return Some((Remedy::Add("collider"), "It falls through everything."));
     }

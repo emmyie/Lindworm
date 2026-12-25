@@ -1,0 +1,265 @@
+//! What the maker of a game chooses for all of it.
+
+use alloc::borrow::ToOwned;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use lindworm_sim::Fx;
+
+use crate::field::short;
+use crate::text::{escape, unescape};
+use crate::{Color, SceneError, Settings};
+
+const HEADER: &str = "lindworm-game 1";
+
+/// What the maker of a game chooses for all of it. [`Settings`] is what its players
+/// choose, and some of them start from here.
+///
+/// The editor keeps it in the file `game.settings`, with a line for each value that is
+/// not the usual one.
+///
+/// ```
+/// use lindworm_world::GameSettings;
+///
+/// let text = "lindworm-game 1
+///
+/// title Night garden
+/// full_screen true
+/// gravity 0
+/// ";
+/// let game = GameSettings::parse(text).unwrap();
+/// assert_eq!(game.title, "Night garden");
+/// assert!(game.first_settings().full_screen);
+/// assert_eq!(game.write(), text);
+/// ```
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GameSettings {
+    /// The name in the title of the window. Empty for the name of the package.
+    pub title: String,
+    /// In any form, such as `1.2` or `2 beta`.
+    pub version: String,
+    /// A file in the folder `pictures`, or empty.
+    pub icon: String,
+    /// The width and height of the window when the game starts.
+    pub window: [i32; 2],
+    /// Whether the player can change the size of the window with the mouse.
+    pub resizable: bool,
+    /// See [`Settings::full_screen`]. This is for a player who has not chosen yet.
+    pub full_screen: bool,
+    /// See [`Settings::vsync`].
+    pub vsync: bool,
+    /// See [`Settings::smooth_edges`].
+    pub smooth_edges: bool,
+    /// Whether the pixels of a picture are blended if its own page does not say so.
+    pub smooth_pictures: bool,
+    /// Of a camera in a scene that has no color of its own.
+    pub background: Color,
+    /// Of a body in a scene that has no gravity of its own.
+    pub gravity: Fx,
+}
+
+impl Default for GameSettings {
+    fn default() -> GameSettings {
+        GameSettings {
+            title: String::new(),
+            version: String::new(),
+            icon: String::new(),
+            window: [1280, 720],
+            resizable: true,
+            full_screen: false,
+            vsync: true,
+            smooth_edges: true,
+            smooth_pictures: false,
+            background: Color::hex(0x14_16_1B),
+            gravity: Fx::int(20),
+        }
+    }
+}
+
+impl GameSettings {
+    /// The largest width or height of a window that a game can ask for.
+    pub const LARGEST_WINDOW: i32 = 16384;
+
+    /// What a player starts with who has not chosen anything yet.
+    pub fn first_settings(&self) -> Settings {
+        Settings::first(self)
+    }
+
+    /// The field of this component that starts with a value from here, and that value as
+    /// it is in a scene.
+    pub fn default_of(&self, component: &str) -> Option<(&'static str, String)> {
+        match component {
+            "body" => Some(("gravity", short(&self.gravity, Fx::parse))),
+            "camera" => Some(("background", self.background.to_string())),
+            _ => None,
+        }
+    }
+
+    /// # Errors
+    ///
+    /// If the text is something else, with the first line that is wrong.
+    pub fn parse(text: &str) -> Result<GameSettings, SceneError> {
+        let mut lines = text.lines();
+        if lines.next() != Some(HEADER) {
+            return Err(SceneError { line: 1, problem: "expected `lindworm-game 1`" });
+        }
+        let mut game = GameSettings::default();
+        for (line, number) in lines.zip(2..) {
+            if !line.trim().is_empty() {
+                game.read_line(line).map_err(|problem| SceneError { line: number, problem })?;
+            }
+        }
+        Ok(game)
+    }
+
+    pub fn write(&self) -> String {
+        let lines = self.lines();
+        let gap = if lines.is_empty() { "" } else { "\n" };
+        let lines: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        format!("{HEADER}\n{gap}{lines}")
+    }
+
+    /// Only what differs from the usual values.
+    pub(crate) fn lines(&self) -> Vec<String> {
+        let usual = GameSettings::default().values();
+        let values = self.values().into_iter().zip(usual);
+        let values = values.filter(|(value, usual)| value != usual);
+        values.map(|((name, value), _)| format!("{name} {value}")).collect()
+    }
+
+    /// The name of every setting, and its value as it is in the file.
+    pub fn values(&self) -> [(&'static str, String); 11] {
+        let GameSettings {
+            title,
+            version,
+            icon,
+            window: [width, height],
+            resizable,
+            full_screen,
+            vsync,
+            smooth_edges,
+            smooth_pictures,
+            background,
+            gravity,
+        } = self;
+        [
+            ("title", escape(title)),
+            ("version", escape(version)),
+            ("icon", escape(icon)),
+            ("window", format!("{width} {height}")),
+            ("resizable", resizable.to_string()),
+            ("full_screen", full_screen.to_string()),
+            ("vsync", vsync.to_string()),
+            ("smooth_edges", smooth_edges.to_string()),
+            ("smooth_pictures", smooth_pictures.to_string()),
+            ("background", background.to_string()),
+            ("gravity", short(gravity, Fx::parse)),
+        ]
+    }
+
+    pub(crate) fn read_line(&mut self, line: &str) -> Result<(), &'static str> {
+        let (name, value) = line.split_once(' ').unwrap_or((line, ""));
+        self.set(name, value)
+    }
+
+    /// Changes one of the [`values`](GameSettings::values).
+    ///
+    /// # Errors
+    ///
+    /// If there is no such setting, or if the value does not fit it.
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), &'static str> {
+        match name {
+            "title" => self.title = unescape(value),
+            "version" => self.version = unescape(value),
+            "icon" => self.icon = unescape(value),
+            "window" => self.window = read_size(value)?,
+            "resizable" => self.resizable = read_switch(value)?,
+            "full_screen" => self.full_screen = read_switch(value)?,
+            "vsync" => self.vsync = read_switch(value)?,
+            "smooth_edges" => self.smooth_edges = read_switch(value)?,
+            "smooth_pictures" => self.smooth_pictures = read_switch(value)?,
+            "background" => {
+                self.background = Color::parse(value).ok_or("expected a color such as `ffdf9a`")?;
+            }
+            "gravity" => self.gravity = Fx::parse(value).ok_or("expected a number")?,
+            _ => return Err("there is no such setting"),
+        }
+        Ok(())
+    }
+}
+
+fn read_switch(text: &str) -> Result<bool, &'static str> {
+    text.parse().map_err(|_| "expected `true` or `false`")
+}
+
+fn read_size(text: &str) -> Result<[i32; 2], &'static str> {
+    let side = |text: &str| {
+        text.parse().ok().filter(|side| (1..=GameSettings::LARGEST_WINDOW).contains(side))
+    };
+    let size = text.split_once(' ').and_then(|(width, height)| Some([side(width)?, side(height)?]));
+    size.ok_or("expected a width and a height from 1 to 16384")
+}
+
+/// Reads the file of a game, if it has one.
+///
+/// # Errors
+///
+/// If it is damaged.
+pub fn read(text: Option<&str>) -> Result<GameSettings, String> {
+    let game = text.map_or(Ok(GameSettings::default()), GameSettings::parse);
+    game.map_err(|error| "game.settings: ".to_owned() + &error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::fx;
+
+    use super::*;
+
+    fn other() -> GameSettings {
+        GameSettings {
+            title: "Two\nlines".to_owned(),
+            version: "1.2 beta".to_owned(),
+            icon: "bugs/moth.png".to_owned(),
+            window: [800, 600],
+            resizable: false,
+            full_screen: true,
+            vsync: false,
+            smooth_edges: false,
+            smooth_pictures: true,
+            background: Color([1, 2, 3, 4]),
+            gravity: fx!(-9.8),
+        }
+    }
+
+    #[test]
+    fn every_value_comes_back_from_its_text() {
+        let game = other();
+        assert_eq!(game.lines().len(), game.values().len());
+        assert_eq!(GameSettings::parse(&game.write()), Ok(game));
+        let usual = GameSettings::default();
+        assert_eq!(usual.write(), "lindworm-game 1\n");
+        assert_eq!(GameSettings::parse(&usual.write()), Ok(usual));
+    }
+
+    #[test]
+    fn a_mistake_is_named_with_its_line() {
+        for line in
+            ["cheat true", "vsync yes", "window 800", "window 0 600", "background red", "gravity"]
+        {
+            let problem = GameSettings::parse(&format!("{HEADER}\n\n{line}\n")).unwrap_err();
+            assert_eq!(problem.line, 3, "{line}");
+        }
+        assert_eq!(GameSettings::parse("title Moth").unwrap_err().line, 1);
+    }
+
+    /// The editor writes a component that has these values without them.
+    #[test]
+    fn the_usual_values_are_those_of_new_components() {
+        let game = GameSettings::default();
+        assert_eq!(game.gravity, crate::Body::default().gravity);
+        assert_eq!(game.background, crate::Camera::default().background);
+        assert_eq!(game.first_settings(), Settings::default());
+    }
+}

@@ -108,6 +108,7 @@ pub fn picture(picture: &Picture) -> Scenery {
         center: point(picture.center),
         height: number(picture.height),
         background: picture.background.0,
+        hard_edges: picture.hard_edges,
         items: items.collect(),
         marks: picture.marks.iter().map(mark).collect(),
     }

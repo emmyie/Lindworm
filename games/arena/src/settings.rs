@@ -70,6 +70,7 @@ pub fn change(world: &mut World, does: Does, step: i32) {
     match does {
         Does::FullScreen => world.settings.full_screen = !world.settings.full_screen,
         Does::Vsync => world.settings.vsync = !world.settings.vsync,
+        Does::SmoothEdges => world.settings.smooth_edges = !world.settings.smooth_edges,
         Does::Resolution => {
             let now = RESOLUTIONS.iter().position(|rows| *rows == world.settings.resolution);
             let next = now.unwrap_or(0) as i32 + step;
@@ -96,6 +97,8 @@ pub fn words(world: &World, does: Does) -> String {
         }
         Does::Vsync if settings.vsync => "< On >".to_owned(),
         Does::Vsync => "< Off >".to_owned(),
+        Does::SmoothEdges if settings.smooth_edges => "< On >".to_owned(),
+        Does::SmoothEdges => "< Off >".to_owned(),
         Does::KeysToWalk => "{move}".to_owned(),
         Does::KeyToShoot => "{shoot}".to_owned(),
         Does::KeyToPause => "{pause}".to_owned(),

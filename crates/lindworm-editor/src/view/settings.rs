@@ -4,9 +4,11 @@ use lindworm_app::{Controls, KeyCode};
 use lindworm_plugin::{Menu, Themes};
 use lindworm_ui::{Button, Cap, Entry, Icon, Id, ROW, Rect, Shortcut, Style, Ui};
 
+use super::game_rows::{self, GamePage, GameRow};
 use crate::actions::{Action, ActionInfo};
 use crate::commands::Commands;
 use crate::plugins::Plugins;
+use crate::project::GAME_SETTINGS;
 use crate::settings::Settings;
 use crate::sounds::Loudness;
 use crate::themes::ThemeFiles;
@@ -16,6 +18,8 @@ const PAGES_WIDTH: f32 = 150.0;
 const LINE: f32 = 34.0;
 /// Where the controls at the right of a line begin, seen from its right end.
 const CONTROLS: f32 = 260.0;
+/// The space left of them for an arrow that sets a value back.
+const ARROW: f32 = 26.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
@@ -50,8 +54,7 @@ impl Page {
 /// One setting. The search looks through all of them.
 #[derive(Clone, Copy)]
 enum Row {
-    /// What the page will have.
-    ProjectSoon,
+    Game(GameRow),
     Theme,
     Volume,
     Mute,
@@ -66,7 +69,8 @@ pub struct Reach<'a> {
     pub themes: &'a mut ThemeFiles,
     pub plugins: &'a mut Plugins,
     pub commands: &'a Commands,
-    pub has_project: bool,
+    /// The settings of the project, if one is open.
+    pub game: Option<GamePage<'a>>,
 }
 
 /// What the user did with the window.
@@ -104,6 +108,10 @@ impl Default for SettingsWindow {
 }
 
 impl SettingsWindow {
+    pub fn of_project() -> SettingsWindow {
+        SettingsWindow { page: Page::Project, ..SettingsWindow::default() }
+    }
+
     pub fn show(&mut self, ui: &mut Ui, controls: &Controls, reach: &mut Reach) -> Outcome {
         // Before anything is drawn, so that a click on another key starts anew.
         let takes_escape = self.take_key(ui, controls, reach);
@@ -184,7 +192,7 @@ impl SettingsWindow {
 
     fn show_pages(&mut self, ui: &mut Ui, mut area: Rect, reach: &Reach) {
         for page in Page::ALL {
-            if page == Page::Project && !reach.has_project {
+            if page == Page::Project && reach.game.is_none() {
                 continue;
             }
             let row = area.cut_top(32.0);
@@ -213,17 +221,15 @@ impl SettingsWindow {
     /// Shows one page, or all that fits to the search. Returns an action to do.
     fn show_rows(&mut self, ui: &mut Ui, area: Rect, reach: &mut Reach) -> Option<Action> {
         let typed = self.search.trim().to_lowercase();
-        let pages: Vec<Page> = if typed.is_empty() {
-            vec![self.page]
-        } else {
-            Page::ALL.into_iter().filter(|page| *page != Page::Project).collect()
-        };
+        let pages: Vec<Page> = if typed.is_empty() { vec![self.page] } else { Page::ALL.to_vec() };
         let mut wanted = None;
         ui.scroll(Id::new("settings"), area, |ui, content| {
             let mut rest = content;
             rest.cut_right(12.0);
-            if pages == [Page::Keys] {
-                show_about_keys(ui, &mut rest, reach);
+            match pages.as_slice() {
+                [Page::Keys] => show_about_keys(ui, &mut rest, reach),
+                [Page::Project] => show_about_project(ui, &mut rest, reach),
+                _ => {}
             }
             let mut last = "";
             let mut is_empty = true;
@@ -257,23 +263,30 @@ impl SettingsWindow {
         reach: &mut Reach,
     ) -> Option<Action> {
         match row {
-            Row::ProjectSoon => {
-                let text = "The title, the icon, the window, the picture and gravity of your \
-                            game come here in the next step.";
-                ui.paragraph(rest, text, Style::Body, ui.theme.faint);
+            Row::Game(row) => {
+                if let Some(page) = &mut reach.game {
+                    game_rows::show(ui, rest, row, page);
+                }
                 None
             }
             Row::Theme => self.show_theme(ui, rest, reach),
             Row::Volume => {
-                let area = line(ui, rest, "Volume", "Only in the editor, for all projects");
+                let about = "Only in the editor, for all projects";
+                let (area, arrow) = line(ui, rest, "Volume", about);
                 let volume = reach.settings.loudness.volume;
+                let first = Loudness::default().volume;
+                if volume != first && reset_button(ui, arrow, "Use the first volume again") {
+                    reach.settings.loudness.volume = first;
+                    return None;
+                }
                 if let Some(volume) = ui.slider(Id::new("volume setting"), area, volume) {
                     reach.settings.loudness = Loudness { volume, is_muted: false };
                 }
                 None
             }
             Row::Mute => {
-                let mut area = line(ui, rest, "Mute the game", "Runs in the editor are silent");
+                let (mut area, _) =
+                    line(ui, rest, "Mute the game", "Runs in the editor are silent");
                 let area = area.cut_right(36.0);
                 let is_muted = &mut reach.settings.loudness.is_muted;
                 *is_muted ^= ui.switch(Id::new("mute setting"), area, *is_muted);
@@ -291,7 +304,7 @@ impl SettingsWindow {
     }
 
     fn show_theme(&mut self, ui: &mut Ui, rest: &mut Rect, reach: &mut Reach) -> Option<Action> {
-        let area = line(ui, rest, "Theme", "The colors of the editor");
+        let (area, _) = line(ui, rest, "Theme", "The colors of the editor");
         let name = reach.themes.name().to_owned();
         let menu = Id::new("theme setting");
         if ui.button(area.inset(0.0, 2.0), Button::Raised, Some(Icon::Palette), &name) {
@@ -302,9 +315,7 @@ impl SettingsWindow {
             self.problem = result.err();
         }
         // Their panel needs a project behind the window.
-        if !reach.has_project {
-            return None;
-        }
+        reach.game.as_ref()?;
         let of_themes = |info: &&ActionInfo| info.menu == Menu::Themes;
         let mut wanted = None;
         for info in reach.commands.all().iter().filter(of_themes) {
@@ -463,7 +474,9 @@ fn has_fixed_meaning(shortcut: Shortcut) -> bool {
 /// All settings of a page, each with the heading that it is below.
 fn rows(page: Page, reach: &Reach) -> Vec<(&'static str, Row)> {
     match page {
-        Page::Project => vec![("Project", Row::ProjectSoon)],
+        // Without a good file there is nothing to change.
+        Page::Project if reach.game.as_ref().is_none_or(|page| page.damaged.is_some()) => vec![],
+        Page::Project => GameRow::ALL.map(|(group, row)| (group, Row::Game(row))).to_vec(),
         Page::Editor => {
             vec![("Look", Row::Theme), ("Sound", Row::Volume), ("Sound", Row::Mute)]
         }
@@ -501,7 +514,7 @@ fn fits(row: Row, group: &str, typed: &str, reach: &Reach) -> bool {
     let has = |text: &str| text.to_lowercase().contains(typed);
     has(group)
         || match row {
-            Row::ProjectSoon => false,
+            Row::Game(row) => has(row.name()) || has(row.about()),
             Row::Theme => has("Theme and colors"),
             Row::Volume => has("Volume"),
             Row::Mute => has("Mute the game"),
@@ -516,15 +529,41 @@ fn fits(row: Row, group: &str, typed: &str, reach: &Reach) -> bool {
         }
 }
 
-/// Draws the name of a setting, and returns the place for its control.
-fn line(ui: &mut Ui, rest: &mut Rect, name: &str, about: &str) -> Rect {
+/// Draws the name of a setting, and returns the place for its control and the one for the
+/// [`reset_button`].
+pub(super) fn line(ui: &mut Ui, rest: &mut Rect, name: &str, about: &str) -> (Rect, Rect) {
     let mut row = rest.cut_top(LINE + 6.0);
     let area = row.cut_right(CONTROLS).middle(CONTROLS, LINE - 2.0);
-    row.cut_right(12.0);
+    let arrow = row.cut_right(ARROW).middle(22.0, 22.0);
+    row.cut_right(6.0);
     let mut words = row.middle(row.width, 34.0);
     ui.text(words.cut_top(18.0), name, Style::Body, ui.theme.text);
     ui.text(words, about, Style::Small, ui.theme.faint);
-    area
+    (area, arrow)
+}
+
+/// The arrow of a setting that is not as it was at first. Returns whether it was clicked.
+pub(super) fn reset_button(ui: &mut Ui, area: Rect, tip: &str) -> bool {
+    ui.icon_button(area, Icon::Undo, tip, false)
+}
+
+fn show_about_project(ui: &mut Ui, rest: &mut Rect, reach: &Reach) {
+    let damaged = reach.game.as_ref().and_then(|page| page.damaged);
+    if let Some(problem) = damaged {
+        let text = format!(
+            "{GAME_SETTINGS} is damaged, so the game has the usual settings: {problem}. Repair \
+             it with a text editor, or delete it to start over."
+        );
+        return ui.paragraph(rest, &text, Style::Body, ui.theme.muted);
+    }
+    let save = reach.commands.key(Action::Save);
+    let undo = reach.commands.key(Action::Undo);
+    let text = format!(
+        "These belong to your game. They are saved together with the scenes, with {save}, and \
+         {undo} takes changes back once this window is closed."
+    );
+    ui.paragraph(rest, &text, Style::Small, ui.theme.faint);
+    rest.cut_top(10.0);
 }
 
 fn show_about_keys(ui: &mut Ui, rest: &mut Rect, reach: &mut Reach) {
@@ -572,9 +611,11 @@ mod tests {
 
     use lindworm_app::Screen;
     use lindworm_ui::{Input, Theme};
+    use lindworm_world::GameSettings;
 
     use super::*;
     use crate::commands::ChosenKeys;
+    use crate::pictures::PictureFiles;
 
     /// The window without an editor behind it.
     struct Bench {
@@ -583,6 +624,13 @@ mod tests {
         settings: Settings,
         themes: ThemeFiles,
         plugins: Plugins,
+        game: GameSettings,
+        pictures: PictureFiles,
+    }
+
+    fn page<'a>(game: &GameSettings, pictures: &'a PictureFiles) -> GamePage<'a> {
+        let (game, first_title) = (game.clone(), String::new());
+        GamePage { game, step: None, pictures, sheets: &[], damaged: None, first_title }
     }
 
     impl Bench {
@@ -593,6 +641,8 @@ mod tests {
                 settings: Settings::default(),
                 themes: ThemeFiles::built_in(),
                 plugins: Plugins::default(),
+                game: GameSettings::default(),
+                pictures: PictureFiles::default(),
             }
         }
 
@@ -607,9 +657,11 @@ mod tests {
                 themes: &mut self.themes,
                 plugins: &mut self.plugins,
                 commands: &commands,
-                has_project: true,
+                game: Some(page(&self.game, &self.pictures)),
             };
             let outcome = self.window.show(&mut self.ui, &controls, &mut reach);
+            let new = reach.game.map(|page| page.game);
+            self.game = new.unwrap_or_default();
             self.ui.end();
             outcome
         }
@@ -634,11 +686,15 @@ mod tests {
                 themes: &mut self.themes,
                 plugins: &mut self.plugins,
                 commands: &commands,
-                has_project: true,
+                game: Some(page(&self.game, &self.pictures)),
             };
             let all = Page::ALL.iter().flat_map(|page| rows(*page, &reach));
             let found = all.filter(|(group, row)| fits(*row, group, typed, &reach));
-            let name = |(_, row)| if let Row::Key(info) = row { info.name } else { "other" };
+            let name = |(_, row)| match row {
+                Row::Key(info) => info.name,
+                Row::Game(row) => row.name(),
+                _ => "other",
+            };
             found.map(name).collect()
         }
     }
@@ -682,7 +738,7 @@ mod tests {
             themes: &mut bench.themes,
             plugins: &mut bench.plugins,
             commands: &commands,
-            has_project: true,
+            game: Some(page(&bench.game, &bench.pictures)),
         };
         let escape = Shortcut::key(KeyCode::Escape);
         bench.window.wish(Action::Grid, escape, &mut reach);
@@ -710,6 +766,8 @@ mod tests {
         assert_eq!(bench.find("snap"), ["Snap to grid"]);
         assert_eq!(bench.find("ctrl d"), ["Duplicate"]);
         assert_eq!(bench.find("theme"), ["other"]);
+        assert_eq!(bench.find("alias"), ["Smooth edges (anti-aliasing)"]);
+        assert_eq!(bench.find("physics"), ["Gravity"]);
         assert!(bench.find("nothing like this").is_empty());
     }
 }

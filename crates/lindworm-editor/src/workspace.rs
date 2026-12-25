@@ -20,6 +20,7 @@ use crate::commands::Commands;
 use crate::filing::FileSteps;
 use crate::findings::forget;
 use crate::fonts::FontFiles;
+use crate::game_settings::use_defaults_of;
 use crate::lock::Lock;
 use crate::marks::{Mark, Marks};
 use crate::names;
@@ -262,6 +263,7 @@ impl Workspace {
             _lock: lock,
         };
         workspace.look_at_marks();
+        workspace.look_at_defaults();
         workspace.look_at_files();
         let saved = |path: &str| match path {
             SCENE_FILE => Some(workspace.document.all().write()),
@@ -402,6 +404,7 @@ impl Workspace {
         }
         self.look_at_browse();
         self.run.update(elapsed, input);
+        self.look_at_defaults();
         self.sounds.hear(self.run.take_sounds(), self.run.is_moving());
         if let Some(wish) = self.run.take_wish() {
             self.keys.grant(&wish);
@@ -567,6 +570,7 @@ impl Workspace {
         }
         self.staged = (revision, name);
         self.look_at_marks();
+        self.look_at_defaults();
         let scene = self.document.scene();
         self.selection.retain(|id| scene.get(*id).is_some());
         if has_changed {
@@ -581,7 +585,7 @@ impl Workspace {
             self.know_actions();
         } else if !self.builder.is_behind() {
             self.know_actions();
-            let scene = self.scene_to_play(self.run.chosen_before().clone());
+            let scene = self.scene_to_play(self.run.chosen_before());
             self.run.change_scene(scene, &self.document.all().actions);
         }
     }
@@ -680,6 +684,10 @@ impl Workspace {
 
     pub fn is_scene_saved(&self, name: &str) -> bool {
         self.file.is_scene_saved(&self.document, name)
+    }
+
+    pub fn is_game_saved(&self) -> bool {
+        self.file.is_game_saved(&self.document)
     }
 
     pub fn are_actions_saved(&self) -> bool {
@@ -839,6 +847,13 @@ impl Workspace {
     pub fn components(&self) -> &[ComponentInfo] {
         let known = self.run.components();
         if known.is_empty() { &self.blocks } else { known }
+    }
+
+    /// Fields can start with what the settings of the game say.
+    fn look_at_defaults(&mut self) {
+        let game = &self.document.all().game;
+        use_defaults_of(game, &mut self.blocks);
+        use_defaults_of(game, self.run.components_mut());
     }
 
     pub fn component(&self, name: &str) -> Option<&ComponentInfo> {

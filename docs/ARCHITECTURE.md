@@ -85,6 +85,10 @@ How a picture is cut into frames, and what its animations are called, belongs to
 
 Rules can ask for a new key, but this only leaves the game as a `Wish`, like the lines of the log. The outside waits for the key, and tells whoever draws the text what to put into `Press {jump}`. The state of a game never has the key in it.
 
+### Settings of the game
+
+`game.settings` has what the maker of a game chooses for all of it, and `GameSettings` reads it. In memory it is a part of the main `Scene` too, so a run also contains it. It is not hashed, because it never changes while the game runs, and everything that rules can notice of it is in the state from the first tick on: `load.rs` gives a new body or camera the values from here before those of its object, and the settings of the player start from `GameSettings::first_settings`. What a player chose is only written down where it differs from that.
+
 ### Physics
 
 Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.

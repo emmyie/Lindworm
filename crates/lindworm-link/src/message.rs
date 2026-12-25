@@ -333,6 +333,8 @@ pub struct Scenery {
     /// How much of the world fits on the screen from top to bottom.
     pub height: f32,
     pub background: [u8; 4],
+    /// Whether the edges of shapes and pictures are not blended.
+    pub hard_edges: bool,
     pub items: Vec<Drawn>,
     /// Lines and circles for the person who makes the game, on top of everything.
     pub marks: Vec<Mark>,

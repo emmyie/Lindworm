@@ -11,11 +11,14 @@ use lindworm_ui::Ui;
 use crate::actions::{Action, Request};
 use crate::browse::Browse;
 use crate::commands::Commands;
+use crate::names;
 use crate::plugins::Plugins;
 use crate::project::Folder;
 use crate::settings::{self, Settings};
 use crate::themes::ThemeFiles;
-use crate::view::{self, Around, Outcome, Reach, SettingsWindow, StartRequest, StartScreen};
+use crate::view::{
+    self, Around, GamePage, Outcome, Reach, SettingsWindow, StartRequest, StartScreen,
+};
 use crate::workspace::Workspace;
 
 enum Place {
@@ -209,14 +212,22 @@ impl Editor {
     /// Shows the window with the settings, if it is open, over everything else.
     fn show_settings(&mut self, controls: &Controls) {
         let Some(window) = &mut self.settings_window else { return };
+        let game = match &self.place {
+            Place::Project(workspace) => Some(game_page(workspace)),
+            Place::Start(_) => None,
+        };
         let mut reach = Reach {
             settings: &mut self.settings,
             themes: &mut self.themes,
             plugins: &mut self.plugins,
             commands: &self.commands,
-            has_project: matches!(self.place, Place::Project(_)),
+            game,
         };
         let outcome = window.show(&mut self.ui, controls, &mut reach);
+        let changed = reach.game.and_then(|page| Some((page.step?, page.game)));
+        if let (Some((step, game)), Place::Project(workspace)) = (changed, &mut self.place) {
+            workspace.change_game(&step, game, self.ui.is_dragging_anything());
+        }
         if outcome != Outcome::StaysOpen {
             self.settings_window = None;
         }
@@ -242,6 +253,17 @@ impl Editor {
                 self.complain(problem);
             }
         }
+    }
+}
+
+fn game_page(workspace: &Workspace) -> GamePage<'_> {
+    GamePage {
+        game: workspace.document.all().game.clone(),
+        step: None,
+        pictures: &workspace.pictures,
+        sheets: &workspace.document.all().sheets,
+        damaged: workspace.damaged_files().game.as_deref(),
+        first_title: names::title(&workspace.folder.package()),
     }
 }
 
@@ -297,8 +319,13 @@ impl Program for Editor {
                 };
                 let request = view::show(workspace, &mut self.ui, controls, &mut around, window);
                 self.settings.loudness = workspace.sounds.loudness;
+                let is_wanted = std::mem::take(&mut workspace.view.wants_game_settings);
                 if let Some(request) = request {
                     self.answer(request);
+                }
+                if is_wanted {
+                    self.ui.finish_typing();
+                    self.settings_window = Some(SettingsWindow::of_project());
                 }
             }
         }

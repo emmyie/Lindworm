@@ -162,6 +162,7 @@ fn show_finding(
             }
             Goal::File(asset, name) => show_file(workspace, *asset, name),
             Goal::Tick(tick) => workspace.run.show(*tick),
+            Goal::GameSettings => workspace.view.wants_game_settings = true,
         }
     }
 
