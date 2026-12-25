@@ -53,7 +53,7 @@ test: -p lindworm-sim --lib fx::tests::multiplication_rounds_to_nearest_with_tie
 
 === scenes-of-a-game-embedded-in-the-order-the-folder-lists-them
 Scenes of a game embedded in the order the folder lists them
-test: -p lindworm-derive --test files the_files_of_a_package_become_parts_of_it
+test: -p lindworm-derive --lib files::tests::files_are_in_the_order_of_their_names_on_every_disk
 @ crates/lindworm-derive/src/files.rs
 <<<
     found.sort();
