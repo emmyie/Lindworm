@@ -458,6 +458,40 @@ fn a_touch_tells_which_tile_it_was() {
     }
 }
 
+/// Several maps with the same tiles, but other pictures, sizes and turns, in one tick.
+#[test]
+fn several_maps_hold_things_as_each_does_alone() {
+    // The same number is another form in the second picture.
+    let mut other = sheet();
+    other.picture = "other.png".into();
+    other.forms.insert(0, TileForm::named("bottom").unwrap());
+    let cases = [("land.png", 1, 0), ("other.png", 1, 0), ("land.png", 2, 0), ("land.png", 1, 9)];
+    let rest = |wanted: &[usize]| -> Vec<(Vec2, Angle)> {
+        let scene = Scene { sheets: vec![sheet(), other.clone()], ..Scene::default() };
+        let (mut world, _) = World::load(0, &scene);
+        let mut boxes = Vec::new();
+        for (case, (picture, size, turn)) in wanted.iter().map(|case| (*case, cases[*case])) {
+            let start = Vec2::new(Fx::int(case as i32 * 30), Fx::ZERO);
+            let map = world.objects.add("Map");
+            let place = Place { angle: Angle::degrees(turn), ..Place::at(start) };
+            world.place.set(map, place);
+            let mut tiles = Tiles { picture: picture.into(), ..Tiles::default() };
+            tiles.size = Vec2::new(Fx::int(size), Fx::int(size));
+            for x in 0..6 {
+                tiles.cells.set(Cell::new(x, 0), Some(Tile::new(0)));
+            }
+            world.tiles.set(map, tiles);
+            boxes.push(loose(&mut world, start + vec2!(2.5, 3), Form::Box, vec2!(0.9, 0.9)));
+        }
+        run(&mut world, 90);
+        boxes.iter().map(|id| (world.place[*id].position, world.place[*id].angle)).collect()
+    };
+    let together = rest(&[0, 1, 2, 3]);
+    let alone: Vec<_> = (0..4).flat_map(|case| rest(&[case])).collect();
+    assert_eq!(together, alone);
+    assert!(together[0].0.y != together[1].0.y, "the pictures make a difference");
+}
+
 /// The hash is the same number on every platform, as this also runs in WebAssembly.
 #[test]
 fn runs_with_a_map_repeat_exactly() {
