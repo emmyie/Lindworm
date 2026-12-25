@@ -66,7 +66,13 @@ pub fn animations(_: TokenStream) -> TokenStream {
 /// The file `input.actions` of the package that uses this, as `Option<&str>`.
 #[proc_macro]
 pub fn actions(_: TokenStream) -> TokenStream {
-    files::actions().unwrap_or_else(syn::Error::into_compile_error).into()
+    files::single("input.actions").unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// The same for the file `game.settings`.
+#[proc_macro]
+pub fn game_settings(_: TokenStream) -> TokenStream {
+    files::single("game.settings").unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 /// The documentation comments, joined to one text.

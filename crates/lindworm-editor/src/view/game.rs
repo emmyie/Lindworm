@@ -7,7 +7,7 @@ use lindworm_world::{Pad, PadBits};
 
 use super::sound::show_volume;
 use super::{HEADER, action_button, focus_on_click, paint};
-use crate::actions::{self, Action, keys};
+use crate::actions::{self, Action};
 use crate::run::Phase;
 use crate::workspace::{Focus, Workspace};
 
@@ -150,7 +150,7 @@ fn show_not_running(workspace: &Workspace, ui: &mut Ui, area: Rect) {
     } else if !workspace.run.is_ready() {
         ("The game does not build", "The problems are listed below.".to_owned())
     } else {
-        ("Not running", format!("Press {} to play.", keys(Action::PlayOrStop)))
+        ("Not running", format!("Press {} to play.", workspace.commands.key(Action::PlayOrStop)))
     };
     ui.text_at(lines.cut_top(28.0), title, Style::Title, ui.theme.text, 0.5);
     for line in ui.wrap(&text, Style::Body, lines.width) {

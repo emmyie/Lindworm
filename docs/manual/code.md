@@ -82,6 +82,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
 | `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
 | `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
+| `world.game_settings()` | The [settings of the game](files.md#gamesettings), such as its title and version. They never change while it runs. |
 | `world.saved` | [Progress](#save-progress) that stays when the game is closed |
 | `world.random` | Random numbers |
 | `world.log` | Notes for the timeline |
@@ -469,7 +470,11 @@ A menu can show and change these. The window and the mouse follow at once:
 | `world.settings.full_screen` | `false` | Fills the whole screen |
 | `world.settings.resolution` | 0 | How many rows of pixels are drawn, such as 1080 for 1920 x 1080. A window gets this size. On a full screen, fewer rows look softer and are less work for a slow graphics card. With 0, the window keeps its size, and the picture is as sharp as the screen. |
 | `world.settings.vsync` | `true` | Shows a new picture only when the screen is ready for it, so that it never tears |
+| `world.settings.fps_cap` | 0 | How many pictures are shown in a second at most, up to 1000. With 0 there is no cap. With vsync, there are never more than the screen shows. Browsers always use vsync. |
+| `world.settings.smooth_edges` | `true` | Blends the edges of shapes and turned pictures with what is behind them (anti-aliasing). Without it they have steps, as in old games. |
 | `world.settings.mouse_speed` | 1 | How fast the mouse is while the game has a [crosshair](input.md#a-crosshair-instead-of-the-arrow) |
+
+The full screen, vsync, the cap and the smooth edges can start with other values. Choose them in the [settings of the project](editor.md#settings).
 
 For everything else, choose a name of your own. Such a setting is a number:
 
@@ -490,7 +495,7 @@ pub fn shake_as_chosen(world: &mut World) {
 }
 ```
 
-Settings stay when the level changes, and after `world.restart()`. An exported game also remembers them until the next time, together with the [volumes](sound.md#let-the-player-set-the-volume) and the [keys](input.md#let-the-player-choose-other-keys). In the editor, every run starts with the values above, and the window of the editor never changes.
+Settings stay when the level changes, and after `world.restart()`. An exported game also remembers them until the next time, together with the [volumes](sound.md#let-the-player-set-the-volume) and the [keys](input.md#let-the-player-choose-other-keys). In the editor, every run starts with the values that a new player has, and the window of the editor never changes.
 
 The [arena](../../games/arena) has a whole menu for all of this, for keys, controllers and the mouse. Take `menu.rs`, `settings.rs` and the scenes `settings`, `pause` and `parts/setting` from there if you need one.
 

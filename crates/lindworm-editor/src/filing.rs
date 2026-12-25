@@ -18,7 +18,7 @@ use crate::code::uses;
 use crate::names::{self, ComponentNames};
 use crate::project::files::{self, Kept};
 use crate::project::{
-    ACTIONS, ANIMATIONS, FileChange, Listing, MAIN_FILE, OwnCode, SCENE_FILE, SCENES,
+    ACTIONS, ANIMATIONS, FileChange, GAME_SETTINGS, Listing, MAIN_FILE, OwnCode, SCENE_FILE, SCENES,
 };
 use crate::scenes::{scene_name, scene_path};
 use crate::stage;
@@ -52,6 +52,8 @@ pub struct Deletion {
     pub uses: Vec<(String, usize)>,
     /// The objects that show one of the deleted pictures.
     pub without_picture: Vec<String>,
+    /// Whether the icon of the game is in it.
+    pub has_icon: bool,
     /// The objects that play one of the deleted sounds.
     pub without_sound: Vec<String>,
     /// The objects that write with one of the deleted fonts.
@@ -73,7 +75,7 @@ pub fn is_needed(path: &str) -> bool {
 
 /// Whether the editor writes this file or folder together with the scene.
 pub fn is_of_editor(path: &str) -> bool {
-    files::is_within(path, ANIMATIONS) || path == ACTIONS
+    files::is_within(path, ANIMATIONS) || [ACTIONS, GAME_SETTINGS].contains(&path)
 }
 
 /// Whether a file or folder is only found under its name.
@@ -90,6 +92,9 @@ pub fn keep_as_it_is(path: &str) -> String {
             format!("{name} belongs to {picture}. Change or rename that picture instead.")
         }
         None if path == ACTIONS => format!("{name} is what you make on the page Input."),
+        None if path == GAME_SETTINGS => {
+            format!("{name} is what you choose in the settings, on the page Project.")
+        }
         None => format!("The game needs {name} to be as it is."),
     }
 }
@@ -728,6 +733,7 @@ impl Workspace {
             objects,
             uses: uses_of_it,
             without_picture: self.users_of(Asset::Picture, path),
+            has_icon: self.assets_in(Asset::Picture, path).contains(&self.document.all().game.icon),
             without_sound: self.users_of(Asset::Sound, path),
             without_font: self.users_of(Asset::Font, path),
             can_undo: Kept::fits(&self.folder, path)?,

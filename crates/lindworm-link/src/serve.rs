@@ -417,7 +417,7 @@ impl<W: Project> Host<W> {
             log: blocks.log.lines().to_vec(),
             wish: blocks.keys.wish().map(wish),
             settings: settings(&blocks),
-            chosen: blocks.chosen().lines(),
+            chosen: blocks.chosen().lines(blocks.game),
             crash,
             broken,
         })))

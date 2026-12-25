@@ -96,9 +96,10 @@ fn show_size(workspace: &Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &Sheet)
     rest.cut_top(8.0);
 }
 
+/// Only to find the place of a frame. Whether it is smooth, whoever draws it has to know.
 pub(super) fn frame_of(sheet: &Sheet, number: i32) -> FrameInfo {
-    let Sheet { columns, rows, smooth, .. } = *sheet;
-    FrameInfo { picture: sheet.picture.clone(), columns, rows, number, flip: false, smooth }
+    let (picture, columns, rows) = (sheet.picture.clone(), sheet.columns, sheet.rows);
+    FrameInfo { picture, columns, rows, number, flip: false, smooth: false }
 }
 
 /// Room for a picture as large as it fits: all of it, the part with frames, and where its
@@ -149,7 +150,7 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
     for number in numbers.clone() {
         ui.fill(cell(area, sheet, number), ui.accent.opacity(0.28));
     }
-    ui.picture(whole, spot, sheet.smooth);
+    ui.picture(whole, spot, workspace.is_smooth(sheet));
     if sheet.count() == 1 {
         return None;
     }
@@ -239,8 +240,9 @@ fn show_cuts(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mu
     }
     let about = "Blends the pixels of drawn or painted pictures. Pixel art looks best without it";
     let row = labeled(ui, rest, "Smooth", about);
-    if ui.switch(Id::new(("sheet", &sheet.picture, "smooth")), row, sheet.smooth) {
-        sheet.smooth = !sheet.smooth;
+    let is_smooth = workspace.is_smooth(sheet);
+    if ui.switch(Id::new(("sheet", &sheet.picture, "smooth")), row, is_smooth) {
+        workspace.make_smooth(sheet, !is_smooth);
         step = Some("Change smooth");
     }
     rest.cut_top(8.0);
@@ -257,7 +259,7 @@ fn labeled(ui: &mut Ui, rest: &mut Rect, label: &str, about: &str) -> Rect {
 }
 
 /// A field for a whole number. Returns the new one.
-fn whole_number(
+pub(super) fn whole_number(
     ui: &mut Ui,
     id: Id,
     row: Rect,
@@ -447,7 +449,8 @@ fn show_preview(workspace: &Workspace, ui: &mut Ui, area: Rect, sheet: &Sheet, c
     let [width, height] = [spot.width as f32, spot.height as f32];
     let room = area.width - 6.0;
     let scale = whole_steps(room / width.max(height), ui.scale());
-    ui.picture(area.middle(width * scale, height * scale), spot, sheet.smooth);
+    let is_smooth = workspace.is_smooth(sheet);
+    ui.picture(area.middle(width * scale, height * scale), spot, is_smooth);
 }
 
 /// How many frames after the first one is shown after `time` seconds.
@@ -537,7 +540,7 @@ mod tests {
 
         bench.type_and_click(Id::new(("sheet", "moth.png", "Columns")), "8", SMOOTH);
         let sheet = bench.workspace.sheet("moth.png");
-        assert_eq!((sheet.columns, sheet.smooth), (8, true));
+        assert_eq!((sheet.columns, sheet.smooth), (8, Some(true)));
     }
 
     #[test]

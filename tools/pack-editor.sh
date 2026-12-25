@@ -26,7 +26,7 @@ cp LICENSE "$goal/"
 
 # Games are built with the source of the engine, so it has to be there.
 mkdir "$goal/engine"
-git archive HEAD Cargo.toml Cargo.lock LICENSE crates docs/manual docs/DETERMINISM.md | tar -x -C "$goal/engine"
+git archive HEAD Cargo.toml Cargo.lock LICENSE crates plugins docs/manual docs/DETERMINISM.md | tar -x -C "$goal/engine"
 git archive HEAD games/arena | tar -x -C "$goal" --strip-components=1
 
 "$goal/$program" --licenses > "$goal/Licenses.txt"

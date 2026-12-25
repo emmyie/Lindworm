@@ -42,6 +42,8 @@ const FORM: u32 = 6;
 const SMOOTH_SIGN: u32 = 7;
 const SIGN_LINE: u32 = 8;
 const PIXEL_SIGN: u32 = 9;
+/// Added to one of the numbers above if the edges are not blended.
+const HARD: u32 = 256;
 
 /// How far the picture of a [smooth sign](Shape::smooth_sign) reaches out from its edge,
 /// in pixels of the atlas. The shader knows this number too.
@@ -97,6 +99,13 @@ impl Shape {
     ) -> Shape {
         let shape = Shape::rect(center, half, color).bordered(growth, Color::CLEAR);
         Shape { spot: numbers(spot), source: SMOOTH_SIGN, ..shape }
+    }
+
+    /// Without blending its edges: every pixel of the screen has the color of a single
+    /// thing. Letters and the inside of smooth pictures stay as they are. Call this last,
+    /// because other methods choose anew what is drawn.
+    pub const fn with_hard_edges(self) -> Shape {
+        Shape { source: self.source | HARD, ..self }
     }
 
     /// Only what `growth` adds to a [smooth sign](Shape::smooth_sign).

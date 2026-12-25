@@ -7,9 +7,11 @@ use core::fmt::{self, Write};
 use lindworm_sim::{StateHash, StateHasher};
 
 use crate::text::{escape, unescape};
-use crate::{Actions, Chosen, FieldValue, Kind, Objects, Sheet};
+use crate::{Actions, Chosen, FieldValue, GameSettings, Kind, Objects, Sheet, game_settings};
 
 const HEADER: &str = "lindworm-scene 1";
+/// In front of each of the settings of the game.
+const GAME: &str = "game";
 /// The scene that every game starts with.
 pub const MAIN: &str = "main";
 
@@ -46,9 +48,12 @@ pub const MAIN: &str = "main";
 /// ```
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Scene {
+    /// What the maker chose for the whole game, which only the main scene has.
+    pub game: GameSettings,
     /// What the player can do, which only the main scene has.
     pub actions: Actions,
-    /// What the player chose in the last game, if the game remembers it.
+    /// What the player chose in the last game, if the game remembers it, and otherwise
+    /// what every player [starts with](Chosen::first).
     pub chosen: Chosen,
     /// The pictures that are cut into frames, in the order of their names.
     pub sheets: Vec<Sheet>,
@@ -196,6 +201,24 @@ impl Scene {
         Ok(Scene { actions, ..self })
     }
 
+    /// The same with the settings of a game, if it has a file for them.
+    ///
+    /// # Errors
+    ///
+    /// If the file is damaged.
+    pub fn with_game_settings(self, text: Option<&str>) -> Result<Scene, String> {
+        let mut scene = self;
+        scene.set_game(game_settings::read(text)?);
+        Ok(scene)
+    }
+
+    /// Puts other settings of the game in place of those it has. The player then has not
+    /// chosen anything.
+    pub fn set_game(&mut self, game: GameSettings) {
+        self.chosen = Chosen::first(&game);
+        self.game = game;
+    }
+
     /// # Errors
     ///
     /// If the text is not a scene, with the first line that is wrong.
@@ -226,6 +249,12 @@ impl Scene {
                 }
                 all.sheets.push(Sheet::new(&picture));
                 section = Section::Sheet;
+                continue;
+            }
+            if indent.is_empty() && word == GAME {
+                all.game.read_line(rest).map_err(error)?;
+                // What the player chose comes after this, and only says what differs.
+                all.chosen = Chosen::first(&all.game);
                 continue;
             }
             if indent.is_empty() && Chosen::WORDS.contains(&word) {
@@ -321,8 +350,11 @@ impl Scene {
         if let Some(level) = &self.level {
             text.push_str(&format!("\nlevel {}\n", escape(level)));
         }
+        for line in self.game.lines() {
+            text.push_str(&format!("\n{GAME} {line}\n"));
+        }
         text.push_str(&self.actions.write_all());
-        for line in self.chosen.lines() {
+        for line in self.chosen.lines(&self.game) {
             text.push_str(&format!("\n{line}\n"));
         }
         for sheet in &self.sheets {

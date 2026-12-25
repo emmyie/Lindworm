@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::job::Job;
 use crate::assets::Asset;
+use crate::job::Job;
 use crate::programs;
 use crate::project::files::is_inside;
 use crate::project::folder::engine_root;
