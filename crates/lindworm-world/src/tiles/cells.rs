@@ -124,6 +124,49 @@ fn cells_of([row, column]: [i32; 2]) -> impl Iterator<Item = Cell> {
         .map(move |place| Cell::new(column * SIDE + place % SIDE, row * SIDE + place / SIDE))
 }
 
+/// Puts the tiles of one line into the chunks. The same as [`Cells::set`] for one cell
+/// after the other, but a chunk is looked up only once while the line goes through it,
+/// because a map is parsed again at every restart.
+fn parse_row(chunks: &mut BTreeMap<[i32; 2], Arc<Chunk>>, line: &str) -> Option<()> {
+    let mut words = line.split_whitespace();
+    let mut cell = Cell::new(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+    // The chunk that was written last, and where it is.
+    let mut last: Option<([i32; 2], &mut Chunk)> = None;
+    for word in words {
+        let (name, count) = match word.split_once('*') {
+            Some((name, count)) => (name, count.parse::<u16>().ok()?),
+            None => (word, 1),
+        };
+        let tile = if name == "." { None } else { Some(Tile::parse(name)?) };
+        let count = i32::from(count);
+        let end = cell.beside(count, 0);
+        if let Some(tile) = tile
+            && count > 0
+        {
+            // Both ends are enough, because all cells between them are then too.
+            if !Cells::is_possible(cell) || !Cells::is_possible(cell.beside(count - 1, 0)) {
+                return None;
+            }
+            while cell.x < end.x {
+                let (key, place) = locate(cell);
+                let chunk = match last.take() {
+                    Some((at, chunk)) if at == key => chunk,
+                    _ => {
+                        let empty = || Arc::new([0; (SIDE * SIDE) as usize]);
+                        Arc::make_mut(chunks.entry(key).or_insert_with(empty))
+                    }
+                };
+                let here = (end.x - cell.x).min(SIDE - cell.x.rem_euclid(SIDE));
+                chunk[place..place + here as usize].fill(tile.to_bits());
+                last = Some((key, chunk));
+                cell = cell.beside(here, 0);
+            }
+        }
+        cell = end;
+    }
+    Some(())
+}
+
 impl Cells {
     /// Whether a map can have a tile there.
     pub fn is_possible(cell: Cell) -> bool {
@@ -240,28 +283,11 @@ impl Cells {
 
     /// The reverse of [`Cells::write`], or nothing if the text makes no sense.
     pub fn parse(text: &str) -> Option<Cells> {
-        let mut cells = Cells::default();
+        let mut chunks = BTreeMap::new();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            let mut words = line.split_whitespace();
-            let mut cell = Cell::new(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
-            for word in words {
-                let (name, count) = match word.split_once('*') {
-                    Some((name, count)) => (name, count.parse::<u16>().ok()?),
-                    None => (word, 1),
-                };
-                let tile = if name == "." { None } else { Some(Tile::parse(name)?) };
-                for _ in 0..count {
-                    if tile.is_some() && !Cells::is_possible(cell) {
-                        return None;
-                    }
-                    if tile.is_some() {
-                        cells.set(cell, tile);
-                    }
-                    cell = cell.beside(1, 0);
-                }
-            }
+            parse_row(&mut chunks, line)?;
         }
-        Some(cells)
+        Some(Cells { chunks: Arc::new(chunks) })
     }
 }
 
@@ -329,6 +355,77 @@ mod tests {
         assert_eq!(Tile::from_bits(0), None);
         assert_eq!(Tile::parse("4096"), None);
         assert_eq!(Tile::parse("3t4"), None);
+    }
+
+    /// What [`Cells::parse`] has to give: one cell after the other.
+    fn one_by_one(text: &str) -> Option<Cells> {
+        let mut cells = Cells::default();
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let mut words = line.split_whitespace();
+            let mut cell = Cell::new(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+            for word in words {
+                let (name, count) = match word.split_once('*') {
+                    Some((name, count)) => (name, count.parse::<u16>().ok()?),
+                    None => (word, 1),
+                };
+                let tile = if name == "." { None } else { Some(Tile::parse(name)?) };
+                for _ in 0..count {
+                    if tile.is_some() && !Cells::is_possible(cell) {
+                        return None;
+                    }
+                    if tile.is_some() {
+                        cells.set(cell, tile);
+                    }
+                    cell = cell.beside(1, 0);
+                }
+            }
+        }
+        Some(cells)
+    }
+
+    /// Rows that come twice and overwrite each other, runs across the borders of
+    /// chunks, the limits of the coordinates, and broken words.
+    #[test]
+    fn parsing_is_like_setting_cell_by_cell() {
+        let mut random = Rng::new(11, 0);
+        let mut pick = |all: &[&'static str]| all[random.below(all.len() as u32) as usize];
+        let starts = ["-40", "-17", "-16", "-1", "0", "15", "31"];
+        let far = ["-32001", "-32000", "31980", "31999", "-2147483648", "2147483647"];
+        let rows = ["-17", "-16", "-1", "0", "1", "15", "16"];
+        let tiles = [".", "0", "1", "7f", "7ft2", "4095", "3t1"];
+        let counts = ["", "", "", "*0", "*2", "*15", "*16", "*17", "*40"];
+        // Broken ones, and runs that go past the limits.
+        let odd = ["x", "4096", "3t4", "3*", "*3", "1*65536", "-1", "1*65535", ".*65535"];
+        let rarely = |pick: &mut dyn FnMut(&[&'static str]) -> &'static str, of: u32| {
+            (0..of).all(|_| pick(&["yes", "no", "no", "no"]) == "yes")
+        };
+        let mut good = 0;
+        for _ in 0..4_000 {
+            let mut text = String::new();
+            for _ in 0..6 {
+                let x = if rarely(&mut pick, 3) { pick(&far) } else { pick(&starts) };
+                let y = if rarely(&mut pick, 4) { pick(&far) } else { pick(&rows) };
+                text += &format!("\n{x} {y}");
+                for _ in 0..8 {
+                    if rarely(&mut pick, 4) {
+                        text += &format!(" {}", pick(&odd));
+                    } else {
+                        text += &format!(" {}{}", pick(&tiles), pick(&counts));
+                    }
+                }
+            }
+            let (found, expected) = (Cells::parse(&text), one_by_one(&text));
+            assert_eq!(found, expected, "{text}");
+            let hash = |cells: &Cells| {
+                let mut hasher = StateHasher::new();
+                cells.hash_into(&mut hasher);
+                hasher.finish()
+            };
+            assert_eq!(found.as_ref().map(hash), expected.as_ref().map(hash), "{text}");
+            good += u32::from(found.is_some());
+        }
+        // Both ways out have to be met often.
+        assert!((500..3_500).contains(&good), "{good}");
     }
 
     #[test]
