@@ -5,6 +5,7 @@ use lindworm_world::{Button, Key, Points, Sheet, TileForm};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::kept::Kept;
 use super::{Home, edits, look, overview, play};
 use crate::layout::Layout;
 use crate::outline::MOST_TRACED;
@@ -344,18 +345,20 @@ finds the ticks where something is true.",
     ])
 }
 
+type Tool = fn(&Folder, Value, &mut Kept) -> Result<String, String>;
+
 /// Returns nothing if there is no such tool.
 pub fn call(name: &str, arguments: &Value, home: &Home) -> Option<Result<String, String>> {
-    let tool = match name {
-        "project" => overview::project,
-        "edit_scene" => edits::edit_scene,
-        "play" => play::play,
+    let tool: Tool = match name {
+        "project" => |folder, arguments, _| overview::project(folder, arguments),
+        "edit_scene" => |folder, arguments, _| edits::edit_scene(folder, arguments),
+        "play" => |folder, arguments, _| play::play(folder, arguments),
         "look" => look::look,
         "history" => look::history,
         _ => return None,
     };
     Some(open(arguments, home).and_then(|opened| {
-        let answer = guarded(|| tool(&opened.folder, opened.rest));
+        let answer = guarded(|| tool(&opened.folder, opened.rest, &mut home.kept.borrow_mut()));
         if !opened.is_guessed {
             return answer;
         }
@@ -365,8 +368,8 @@ pub fn call(name: &str, arguments: &Value, home: &Home) -> Option<Result<String,
     }))
 }
 
-/// A mistake in one tool must not take all of them away from the AI. They keep nothing
-/// in memory from one call to the next.
+/// A mistake in one tool must not take all of them away from the AI. The only thing that
+/// they keep in memory from one call to the next is checked before it is used again.
 fn guarded(tool: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
     panic::catch_unwind(AssertUnwindSafe(tool)).unwrap_or_else(|panic| {
         let text = panic.downcast_ref::<String>().map(String::as_str);
@@ -428,7 +431,7 @@ mod tests {
     #[test]
     fn every_tool_in_the_list_can_be_called() {
         let folder = std::env::temp_dir().join("lindworm-no-project");
-        let nowhere = Home { folder, recent: Vec::new };
+        let nowhere = Home { folder, recent: Vec::new, kept: Default::default() };
         for tool in list().as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             let answer = call(name, &json!({}), &nowhere).expect(name);
@@ -446,7 +449,8 @@ mod tests {
         }
         let root = opened().remove(1);
         Folder::create(&root, "Opened").unwrap();
-        let elsewhere = Home { folder: std::env::temp_dir(), recent: opened };
+        let temp = std::env::temp_dir();
+        let elsewhere = Home { folder: temp, recent: opened, kept: Default::default() };
         let found = open(&json!({ "tick": 3 }), &elsewhere).unwrap();
         assert_eq!((found.folder.root(), found.is_guessed), (root.as_path(), true));
         assert_eq!(found.rest, json!({ "tick": 3 }));
@@ -454,7 +458,7 @@ mod tests {
         assert!(open(&wrong, &elsewhere).is_err(), "a named project is never replaced");
         let list = json!({ "project": [opened()[0]] });
         assert!(open(&list, &elsewhere).is_err(), "nor one that is named in a wrong way");
-        let inside = Home { folder: root.clone(), recent: opened };
+        let inside = Home { folder: root.clone(), recent: opened, kept: Default::default() };
         assert!(!open(&Value::Null, &inside).unwrap().is_guessed);
         fs::remove_dir_all(root).unwrap();
     }
@@ -464,7 +468,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("lindworm-scenes-ai-{}", process::id()));
         let _ = fs::remove_dir_all(&root);
         Folder::create(&root, "Caves").unwrap();
-        let home = Home { folder: root.clone(), recent: Vec::new };
+        let home = Home { folder: root.clone(), recent: Vec::new, kept: Default::default() };
         let ask = |tool: &str, arguments: Value| call(tool, &arguments, &home).expect(tool);
         let edit = |scene: &str, changes: Value| {
             ask("edit_scene", json!({ "scene": scene, "changes": changes }))
@@ -587,6 +591,8 @@ mod tests {
         let played = ask("play", json!({ "inputs": [{ "ticks": 2 }] })).unwrap();
         assert!(played.contains("Cannot save the run: ") && played.contains("2 ticks"), "{played}");
         many_scenes_are_filled_at_once(&root, &ask);
+        // Windows does not remove the folder that the kept game runs in.
+        drop(home);
         fs::remove_dir_all(root).unwrap();
     }
 

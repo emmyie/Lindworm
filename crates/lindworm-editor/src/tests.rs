@@ -213,7 +213,8 @@ fn a_project_from_an_empty_folder_to_a_game_shared_with_an_ai() {
 /// Expects a run in which a box moved by 3 units in the first second, and code
 /// that makes it twice as fast by now.
 fn share_the_project_with_an_ai(bench: &mut Bench) {
-    let home = Home { folder: bench.workspace.folder.root().to_owned(), recent: Vec::new };
+    let folder = bench.workspace.folder.root().to_owned();
+    let home = Home { folder, recent: Vec::new, kept: Default::default() };
     let ask = |tool: &str, arguments: Value| mcp::call(tool, &arguments, &home).expect(tool);
     assert_eq!(bench.workspace.runs.first().map(|run| run.listed.name.as_str()), Some("you-1"));
 

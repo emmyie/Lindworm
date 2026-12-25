@@ -1,12 +1,13 @@
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use lindworm_link::{
     ComponentInfo, FromGame, GameProcess, Hashes, IssueInfo, Moment, Named, ObjectInfo, Received,
     Rows, ToGame, ValueName, Watched,
 };
-use lindworm_world::{EntityId, PadBits};
+use lindworm_world::{EntityId, PadBits, TICKS_PER_SECOND};
 
 use crate::findings::why_it_strays;
 use crate::project::{Folder, Problem, build_now};
@@ -24,6 +25,10 @@ pub struct Game {
     process: GameProcess,
     /// Declared after the process, so that it is dropped when that has ended.
     _copy: ProgramCopy,
+    /// What it was started from.
+    program: Program,
+    /// It did not answer once, so its answers may no longer fit the questions.
+    has_failed: bool,
     pub components: Vec<ComponentInfo>,
     /// Their paths in the code, such as `bots::careful`.
     pub bots: Vec<String>,
@@ -37,8 +42,45 @@ pub struct Game {
     strays_from: Option<u32>,
 }
 
-/// The copy of the program that a game runs from, which is deleted with it. Windows
-/// refuses that while the program runs.
+/// A program that cargo built, told apart from those of earlier and later builds.
+#[derive(PartialEq)]
+struct Program {
+    path: PathBuf,
+    length: u64,
+    changed: SystemTime,
+}
+
+/// The game, just built.
+pub struct Build {
+    program: Program,
+    /// What the compiler complains about.
+    warnings: Vec<String>,
+}
+
+impl Build {
+    /// Lets cargo build what changed.
+    ///
+    /// # Errors
+    ///
+    /// With everything the compiler complains about.
+    pub fn now(project: &Folder) -> Result<Build, String> {
+        let finished = build_now(project);
+        let Some(path) = finished.program else {
+            return Err(format!("The code does not build:\n{}", describe(&finished.problems)));
+        };
+        let found = fs::metadata(&path).and_then(|file| Ok((file.len(), file.modified()?)));
+        let (length, changed) = found.map_err(|error| format!("Cannot copy the game: {error}"))?;
+        let warnings = finished.problems.iter().map(|problem| match &problem.place {
+            Some((file, line, _)) => format!("{} (src/{file}:{line})", problem.text),
+            None => problem.text.clone(),
+        });
+        let program = Program { path, length, changed };
+        Ok(Build { program, warnings: warnings.collect() })
+    }
+}
+
+/// The copy of the program that a game runs from. It is deleted right after the start,
+/// or with the game on Windows, which refuses that while the program runs.
 struct ProgramCopy(PathBuf);
 
 impl Drop for ProgramCopy {
@@ -86,32 +128,38 @@ impl Game {
     ///
     /// With everything the compiler complains about.
     pub fn build(project: &Folder) -> Result<Game, String> {
-        let finished = build_now(project);
-        let Some(built) = finished.program else {
-            return Err(format!("The code does not build:\n{}", describe(&finished.problems)));
-        };
-        // The next build must be able to replace the program.
-        let name = format!("ai-{}{}", std::process::id(), std::env::consts::EXE_SUFFIX);
+        Game::start(project, Build::now(project)?)
+    }
+
+    /// Starts a game that was just built.
+    ///
+    /// # Errors
+    ///
+    /// If it cannot be started.
+    pub fn start(project: &Folder, build: Build) -> Result<Game, String> {
+        // The next build must be able to replace the program, and a game that is kept
+        // runs from its own copy while the next one is made.
+        static COPIES: AtomicU32 = AtomicU32::new(0);
+        let number = COPIES.fetch_add(1, Ordering::Relaxed);
+        let (server, suffix) = (std::process::id(), std::env::consts::EXE_SUFFIX);
         // The editor clears the folder of its own programs when it starts.
         let folder = project.working_folder().join("ai");
-        let program = folder.join(name);
+        let path = folder.join(format!("ai-{server}-{number}{suffix}"));
         fs::create_dir_all(&folder)
-            .and_then(|()| fs::copy(&built, &program))
+            .and_then(|()| fs::copy(&build.program.path, &path))
             .map_err(|error| format!("Cannot copy the game: {error}"))?;
-        let copy = ProgramCopy(program.clone());
-        let process = GameProcess::start(&program, project.root())
+        let copy = ProgramCopy(path.clone());
+        let process = GameProcess::start(&path, project.root())
             .map_err(|error| format!("Cannot start the game: {error}"))?;
-        let warnings = finished.problems.iter().map(|problem| match &problem.place {
-            Some((file, line, _)) => format!("{} (src/{file}:{line})", problem.text),
-            None => problem.text.clone(),
-        });
         let mut game = Game {
             process,
             _copy: copy,
+            program: build.program,
+            has_failed: false,
             components: Vec::new(),
             bots: Vec::new(),
             checks: Vec::new(),
-            warnings: warnings.collect(),
+            warnings: build.warnings,
             printed: String::new(),
             strays_from: None,
         };
@@ -123,10 +171,39 @@ impl Game {
             }
             _ => return Err(unexpected()),
         }
+        // Where a running program can be deleted, it goes now, so that none stays behind
+        // if this server is killed while it keeps the game.
+        let _ = fs::remove_file(&path);
         Ok(game)
     }
 
+    /// Whether this is the program of this build.
+    pub fn is_of(&self, build: &Build) -> bool {
+        self.program == build.program
+    }
+
+    /// Whether the game is still there, and does the last second of its run of `end`
+    /// ticks once more as it did before. One that did not answer in time, or that was
+    /// found to stray, is not trusted again.
+    pub fn still_repeats(&mut self, end: u32) -> bool {
+        if self.has_failed || self.strays_from.is_some() {
+            return false;
+        }
+        // Near the end, the state at the start of every second is kept, to compare with.
+        let first = (end / TICKS_PER_SECOND).saturating_sub(1) * TICKS_PER_SECOND;
+        let last = first + TICKS_PER_SECOND;
+        self.process.send(ToGame::History { values: Vec::new(), first, last });
+        let answer = self.next(LONGEST_TICK);
+        matches!(answer, Ok(FromGame::History { .. })) && self.strays_from.is_none()
+    }
+
     fn next(&mut self, longest: Duration) -> Result<FromGame, String> {
+        let answer = self.wait_for_message(longest);
+        self.has_failed |= answer.is_err();
+        answer
+    }
+
+    fn wait_for_message(&mut self, longest: Duration) -> Result<FromGame, String> {
         let start = Instant::now();
         while let Some(rest) = longest.checked_sub(start.elapsed()) {
             match self.process.wait(rest) {
