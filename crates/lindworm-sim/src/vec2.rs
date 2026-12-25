@@ -182,6 +182,18 @@ mod tests {
     }
 
     #[test]
+    fn operators_work_on_both_parts() {
+        let (a, b) = (vec2(7, -2), vec2(3, 5));
+        assert_eq!((a + b, a - b, -a), (vec2(10, 3), vec2(4, -7), vec2(-7, 2)));
+        assert_eq!((a * Fx::int(3), vec2(8, -6) / Fx::int(2)), (vec2(21, -6), vec2(4, -3)));
+        let mut sum = a;
+        sum += b;
+        assert_eq!(sum, a + b);
+        sum -= b;
+        assert_eq!(sum, a);
+    }
+
+    #[test]
     fn length_works_far_beyond_the_range_of_a_squared_fx() {
         assert_eq!(vec2(3, -4).length(), Fx::int(5));
         assert_eq!(vec2(12_000, 16_000).length(), Fx::int(20_000));
