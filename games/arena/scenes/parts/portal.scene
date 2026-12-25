@@ -13,3 +13,19 @@ object 00000001 Portal
     size 1.2 1.2
     solid false
   portal
+  particles
+    area 3.4 3.4
+    area_form Ring
+    color 9a6cff00
+    end_color e0c8ff00
+    end_size 0.08
+    glow 1
+    life 1.1
+    middle_color a070ff
+    on false
+    order 0
+    pull 0.9
+    rate 45
+    size 0.2
+    speed 0
+    swirl 150

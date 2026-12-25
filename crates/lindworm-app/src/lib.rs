@@ -2,6 +2,7 @@
 //! sounds.
 //! Nothing here knows about games.
 
+mod bloom;
 #[cfg(target_family = "wasm")]
 mod browser;
 mod controls;

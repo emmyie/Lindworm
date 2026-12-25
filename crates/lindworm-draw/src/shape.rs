@@ -30,6 +30,10 @@ pub struct Shape {
     /// What it is made of: one of the numbers below, which the shader knows too.
     /// The functions of this type choose the right one.
     pub source: u32,
+    /// From 0 to 1. At 0 it covers what is behind it, and at 1 its color is added to that.
+    /// It also shines on what is around it, as far as [`Canvas::bloom`](crate::Canvas::bloom)
+    /// says.
+    pub glow: f32,
 }
 
 const BOX: u32 = 0;
@@ -66,6 +70,7 @@ impl Shape {
             fill,
             border_color: Color::CLEAR,
             source: BOX,
+            glow: 0.0,
         }
     }
 
@@ -151,8 +156,9 @@ impl Shape {
     /// The same shape on a canvas whose list of corners comes after this many others.
     pub fn after_corners(self, others: usize) -> Shape {
         let [first, count, ..] = self.spot;
-        let is_form = self.source == FORM;
-        if is_form { self.with_corners(first as usize + others, count as usize) } else { self }
+        let is_form = self.source % HARD == FORM;
+        let spot = if is_form { [first + others as f32, count, 0.0, 0.0] } else { self.spot };
+        Shape { spot, ..self }
     }
 
     pub const fn rounded(self, radius: f32) -> Shape {
@@ -170,4 +176,38 @@ impl Shape {
 
 const fn numbers(spot: Spot) -> [f32; 4] {
     [spot.left as f32, spot.top as f32, spot.width as f32, spot.height as f32]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_forms_in_a_row_share_their_corners() {
+        let shape = Shape::rect([0.0; 2], [1.0; 2], Color::CLEAR);
+        let (one, other) = ([[-1.0, -1.0], [1.0, -1.0], [0.0, 1.0]], [[1.0, -1.0], [0.0, 1.0]]);
+        let mut canvas = crate::Canvas::new([1.0; 2]);
+        (0..1000).for_each(|_| canvas.form(shape, &one));
+        assert_eq!(canvas.corners.len(), 3);
+        canvas.form(shape, &[[0.5, 0.5]]);
+        canvas.form(shape, &one);
+        canvas.form(shape, &other);
+        for (form, corners) in
+            canvas.shapes[998..].iter().zip([&one[..], &one, &[[0.5; 2]], &one, &other])
+        {
+            let [first, count, ..] = form.spot.map(|part| part as usize);
+            assert_eq!(&canvas.corners[first..first + count], corners);
+        }
+    }
+
+    #[test]
+    fn a_form_finds_its_corners_behind_those_of_other_layers() {
+        let form = Shape::rect([0.0; 2], [1.0; 2], Color::CLEAR).with_corners(3, 5);
+        for form in [form, form.with_hard_edges()] {
+            let moved = form.after_corners(10);
+            assert_eq!(moved, Shape { spot: [13.0, 5.0, 0.0, 0.0], ..form });
+        }
+        let letter = Shape { source: LETTER, ..form };
+        assert_eq!(letter.after_corners(10), letter);
+    }
 }

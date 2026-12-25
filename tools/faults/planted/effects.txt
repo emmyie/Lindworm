@@ -1,0 +1,288 @@
+# Particles, tweens and the screen between two levels. They are part of the state, so a fault
+# here also changes runs.
+
+=== every-burst-of-an-object-is-the-same
+Particles only take their chances from the place of their object in the list
+test: -p lindworm-world --test effects no_two_bursts_are_the_same_and_the_rules_keep_their_random_numbers
+@ crates/lindworm-world/src/particles.rs
+<<<
+            self.seed = mixed(mixed(id.index()) ^ tick);
+---
+            self.seed = mixed(id.index());
+>>>
+
+=== the-rate-of-particles-is-rounded
+What is left of a rate is lost in every tick
+test: -p lindworm-world --test effects the_rate_never_gets_out_of_step
+@ crates/lindworm-world/src/particles.rs
+<<<
+        self.cloud.rest = (rest % WHOLE) as u32;
+---
+        self.cloud.rest = 0;
+>>>
+
+=== a-jump-leaves-a-line-of-particles
+Particles are spread over the whole way when a rule puts their object somewhere else
+test: -p lindworm-world --test effects a_trail_has_no_gaps_and_a_jump_leaves_none
+@ crates/lindworm-world/src/particles.rs
+<<<
+        if !way.is_within(JUMP, Vec2::ZERO) {
+            way = Vec2::ZERO;
+        }
+---
+        if way == JUMPED {
+            way = Vec2::ZERO;
+        }
+>>>
+<<<
+const JUMP: Fx = Fx::int(5);
+---
+const JUMPED: Vec2 = Vec2::ZERO;
+>>>
+
+=== smoke-vanishes-with-its-rocket
+The particles of a removed object are gone at once
+test: -p lindworm-world --test effects smoke_goes_on_without_its_rocket_but_not_in_the_next_level
+@ crates/lindworm-world/src/particles.rs
+<<<
+        if particles.follows || spot.is_in_overlay {
+---
+        if !particles.follows || spot.is_in_overlay {
+>>>
+
+=== a-pause-does-not-stop-particles
+Particles in the world fly on while the game is paused
+test: -p lindworm-world --test effects a_pause_stops_the_world_but_not_a_menu
+@ crates/lindworm-world/src/particles.rs
+<<<
+        if !world.is_paused || spot.is_in_overlay {
+            particles.advance(id, &spot, world.tick);
+        }
+---
+        particles.advance(id, &spot, world.tick);
+>>>
+
+=== an-effect-only-waits-for-its-own-particles
+A lifetime of 0 does not wait for the particles inside of the object
+test: -p lindworm-world --test effects an_effect_of_several_objects_goes_when_the_last_of_them_is_over
+@ crates/lindworm-world/src/timer.rs
+<<<
+            let around = core::iter::once(id).chain(world.objects.parents(id));
+---
+            let around = core::iter::once(id);
+>>>
+
+=== a-tween-that-starts-over-adds-up
+A tween that starts over in the middle keeps what it has done so far
+test: -p lindworm-world --test effects a_tween_that_starts_over_goes_back_to_the_beginning
+@ crates/lindworm-world/src/tween.rs
+<<<
+        self.state.ticks = 0;
+---
+        self.state = Tweened::default();
+>>>
+
+=== a-tween-holds-its-object-in-place
+A tween puts its object where it wants, whatever rules do
+test: -p lindworm-world --test effects rules_can_move_the_same_object
+@ crates/lindworm-world/src/tween.rs
+<<<
+            tween.state.moved = goal;
+---
+            tween.state.moved = place.position;
+>>>
+
+=== a-menu-that-slides-in-is-first-seen-at-its-end
+What a scene brings along only begins in the next tick
+test: -p lindworm-world --test effects a_menu_that_a_button_opens_is_not_seen_in_its_place_before
+@ crates/lindworm-world/src/project.rs
+<<<
+    let (objects, tables) = world.tables_mut();
+    drop_leftovers(objects, tables);
+    begin_effects(world);
+}
+---
+    let (objects, tables) = world.tables_mut();
+    drop_leftovers(objects, tables);
+}
+>>>
+
+=== a-second-level-is-forgotten-while-the-screen-closes
+A transition opens the first level that somebody asked for, and not the last
+test: -p lindworm-world --test effects the_last_wish_counts_while_the_screen_closes
+@ crates/lindworm-world/src/transition.rs
+<<<
+    if let Some((id, transition)) = closing {
+        transition.level = level;
+        return id;
+    }
+---
+    if let Some((id, _)) = closing {
+        return id;
+    }
+>>>
+
+=== escape-closes-the-dark-screen
+The player can close a transition, and the level never opens
+test: -p lindworm-world --test effects escape_does_not_close_a_transition
+@ crates/lindworm-world/src/transition.rs
+<<<
+        overlay.closes = false;
+---
+        overlay.closes = true;
+>>>
+
+=== a-field-that-came-later-changes-old-hashes
+A new field of an old component is hashed although nobody uses it
+test: -p lindworm-world --test effects a_game_without_effects_keeps_its_hashes
+@ crates/lindworm-derive/src/component.rs
+<<<
+        if self.#name != #default {
+            hasher.write(#label.as_bytes());
+            #hash
+        }
+---
+        hasher.write(#label.as_bytes());
+        #hash
+>>>
+
+=== particles-of-a-menu-stay-behind-in-the-world
+Particles in a menu keep their place in the world while the camera moves on
+test: -p lindworm-world --test effects particles_of_a_menu_stay_there_while_the_camera_moves_and_shakes
+@ crates/lindworm-world/src/particles.rs
+<<<
+                let place = objects.place_within(places, id, outer);
+                (Spot { place, is_in_overlay: true }, objects.place(places, outer))
+---
+                let place = objects.place(places, id);
+                (Spot { place, is_in_overlay: outer != id }, Place::default())
+>>>
+
+=== what-had-faded-lights-up-again
+The particles of a removed object forget how far a tween had faded them
+test: -p lindworm-world --test effects what_has_faded_away_does_not_light_up_when_its_object_goes
+@ crates/lindworm-world/src/particles.rs
+<<<
+            tint(world.tween, world.objects, id, color);
+---
+            tint(world.tween, world.objects, EntityId::from_bits(0), color);
+>>>
+
+=== particles-count-their-seconds-while-they-are-off
+Particles that a rule turns on later only come as long as the time since the start allows
+test: -p lindworm-world --test effects particles_that_are_turned_on_later_begin_then
+@ crates/lindworm-world/src/particles.rs
+<<<
+self.cloud.on_for <= ticks_of(self.seconds);
+---
+self.cloud.time <= ticks_of(self.seconds);
+>>>
+
+=== a-tween-forgets-that-a-rule-turned-its-object-around
+A tween writes its own size over that of a rule
+test: -p lindworm-world --test effects rules_can_turn_around_and_resize_what_a_tween_makes_larger
+@ crates/lindworm-world/src/tween.rs
+<<<
+            size.look(place.scale, border);
+---
+            size.look(size.written.0, border);
+>>>
+
+=== a-menu-holds-its-parts-in-place
+A stack puts its buttons back in every tick, so that they cannot slide in
+test: -p lindworm-world --test effects tweens_move_what_a_menu_puts_in_its_place
+@ crates/lindworm-world/src/interface/layout.rs
+<<<
+            own.position = plus(at, moved);
+---
+            own.position = plus(at, minus(moved, moved));
+>>>
+
+=== a-button-that-pops-up-stays-small
+A button takes the size that it has in the middle of its tween for its own
+test: -p lindworm-world --test effects a_button_that_pops_up_gets_as_large_as_it_should
+@ crates/lindworm-world/src/interface/look.rs
+<<<
+            Some(own) => (own, tween.grown()),
+---
+            Some(own) => (place.scale, if own == Vec2::ZERO { own } else { tween.grown() }),
+>>>
+
+=== an-older-level-comes-back
+A transition on the way to a level opens it although a rule has opened another one since
+test: -p lindworm-world --test effects the_last_level_counts_with_and_without_a_transition
+@ crates/lindworm-world/src/load.rs
+<<<
+    world.transitions().iter_mut().for_each(|(_, it)| it.level = SceneFile::default());
+---
+    world.transitions().iter_mut().for_each(|(_, it)| it.time = it.time.max(1));
+>>>
+
+=== a-transition-goes-back-while-it-still-closes
+A transition only looks at how long it takes to open, and not at whether it is already opening
+test: -p lindworm-world --test effects a_transition_can_open_at_once
+@ crates/lindworm-world/src/transition.rs
+<<<
+        if self.time <= closes + stays {
+            return self.time.min(closes);
+        }
+        let opened = self.time - closes - stays;
+---
+        let opened = self.time.saturating_sub(closes + stays);
+>>>
+
+=== a-pause-menu-lets-the-game-run-on-behind-the-dark
+A menu that pauses the game and opens a level behind a transition lets the old level go on
+test: -p lindworm-world --test effects a_game_that_a_menu_pauses_stands_still_until_the_next_level
+@ crates/lindworm-world/src/project.rs
+<<<
+            Some(without) => *without = false,
+            None => self.is_wanted = false,
+---
+            Some(without) => {
+                *without = false;
+                self.is_wanted = false;
+            }
+            None => self.is_wanted = false,
+>>>
+
+=== a-transition-knows-better-than-the-rules
+A transition opens its level although a rule asked for another one in the same tick
+test: -p lindworm-world --test effects a_level_that_is_opened_when_the_screen_is_just_covered_counts
+@ crates/lindworm-world/src/transition.rs
+<<<
+                if !level.0.is_empty() && !interface.beginning.has_next() {
+---
+                if !level.0.is_empty() {
+>>>
+
+=== what-falls-into-the-view-is-not-drawn
+Particles above the view are left out of the picture although they fall into it
+test: -p lindworm-world --test effects no_particle_is_left_out_that_could_be_seen
+@ crates/lindworm-world/src/particles.rs
+<<<
+        let mut down = fallen;
+---
+        let mut down = fallen - fallen;
+>>>
+
+=== an-object-has-two-thousand-particles-at-most
+An object has two thousand particles at most
+test: -p lindworm-world --test effects an_object_can_have_any_number_of_particles
+@ crates/lindworm-world/src/particles.rs
+<<<
+        let mut way = distance(self.cloud.last, place.position);
+---
+        let count = count.min(2000_u32.saturating_sub(self.count()));
+        let mut way = distance(self.cloud.last, place.position);
+>>>
+
+=== a-frame-is-always-one-piece-of-work
+However much a frame draws, the graphics card gets it as one piece of work
+test: -p lindworm-app --lib renderer::tests::a_frame_with_many_large_shapes_is_several_pieces_of_work
+@ crates/lindworm-app/src/renderer.rs
+<<<
+        pixels += (width * height).min(screen);
+---
+        pixels = (width * height).min(screen);
+>>>

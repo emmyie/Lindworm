@@ -17,6 +17,7 @@ struct Parsed<'a> {
     default: TokenStream,
     range: TokenStream,
     is_hidden: bool,
+    is_later: bool,
 }
 
 pub fn derive(input: &DeriveInput) -> Result<TokenStream> {
@@ -39,6 +40,7 @@ pub fn derive(input: &DeriveInput) -> Result<TokenStream> {
     let infos = fields.iter().map(info);
     let (names, defaults): (Vec<_>, Vec<_>) =
         fields.iter().map(|field| (field.name, &field.default)).unzip();
+    let hashes = fields.iter().map(hash);
     let readers = fields.iter().map(reader);
     let writers = fields.iter().filter(|field| !field.is_hidden).map(writer);
     Ok(quote! {
@@ -54,7 +56,7 @@ pub fn derive(input: &DeriveInput) -> Result<TokenStream> {
         }
         impl ::lindworm::StateHash for #name {
             fn hash_into(&self, hasher: &mut ::lindworm::StateHasher) {
-                #( ::lindworm::StateHash::hash_into(&self.#names, hasher); )*
+                #( #hashes )*
             }
         }
         impl ::lindworm::Component for #name {
@@ -92,7 +94,7 @@ fn parse(field: &Field) -> Result<Parsed<'_>> {
         field.ident.as_ref().ok_or_else(|| Error::new_spanned(field, "a field needs a name"))?;
     let mut default = quote!(::core::default::Default::default());
     let mut range = quote!(::core::option::Option::None);
-    let mut is_hidden = false;
+    let (mut is_hidden, mut is_later) = (false, false);
     for attribute in &field.attrs {
         if attribute.path().is_ident("default") {
             default = parse_default(attribute, &field.ty)?;
@@ -101,11 +103,15 @@ fn parse(field: &Field) -> Result<Parsed<'_>> {
         } else if attribute.path().is_ident("hidden") {
             attribute.meta.require_path_only()?;
             is_hidden = true;
+        } else if attribute.path().is_ident("later") {
+            attribute.meta.require_path_only()?;
+            is_later = true;
         }
     }
     let label = name.to_string();
     let label = label.strip_prefix("r#").unwrap_or(&label).to_owned();
-    Ok(Parsed { name, label, kind: &field.ty, doc: doc(&field.attrs), default, range, is_hidden })
+    let (kind, doc) = (&field.ty, doc(&field.attrs));
+    Ok(Parsed { name, label, kind, doc, default, range, is_hidden, is_later })
 }
 
 /// Plain numbers and texts are turned into the type of the field.
@@ -164,6 +170,22 @@ fn parse_range(attribute: &Attribute) -> Result<TokenStream> {
     Ok(quote! {
         ::core::option::Option::Some([::lindworm::fx!(#start), ::lindworm::fx!(#end)])
     })
+}
+
+/// A field that came later is only in the hash if it is used, so that games keep the hashes
+/// that they stored before.
+fn hash(field: &Parsed) -> TokenStream {
+    let Parsed { name, label, default, is_later, .. } = field;
+    let hash = quote!(::lindworm::StateHash::hash_into(&self.#name, hasher););
+    if !is_later {
+        return hash;
+    }
+    quote! {
+        if self.#name != #default {
+            hasher.write(#label.as_bytes());
+            #hash
+        }
+    }
 }
 
 fn info(field: &Parsed) -> TokenStream {

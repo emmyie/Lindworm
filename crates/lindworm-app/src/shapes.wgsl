@@ -12,6 +12,7 @@ struct Shape {
     @location(5) fill: vec4f,
     @location(6) border_color: vec4f,
     @location(7) source: u32,
+    @location(8) glow: f32,
 }
 
 // What a shape is made of. The same numbers as in `shape.rs`.
@@ -44,6 +45,7 @@ struct Corner {
     @location(7) @interpolate(flat) border_color: vec4f,
     @location(8) @interpolate(flat) source: u32,
     @location(9) @interpolate(flat) is_hard: u32,
+    @location(10) @interpolate(flat) glow: f32,
 }
 
 @group(0) @binding(0) var<uniform> target_size: vec4f;
@@ -53,9 +55,6 @@ struct Corner {
 @group(0) @binding(3) var form_corners: texture_2d<f32>;
 // The letters of games.
 @group(0) @binding(4) var signs: texture_2d<f32>;
-
-// Whether the target turns linear colors into sRGB by itself.
-override wants_linear: bool = false;
 
 fn is_smooth_sign(source: u32) -> bool {
     return source == SMOOTH_SIGN || source == SIGN_LINE;
@@ -93,6 +92,7 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     corner.border_color = shape.border_color;
     corner.source = source;
     corner.is_hard = shape.source / HARD;
+    corner.glow = shape.glow;
     return corner;
 }
 
@@ -246,14 +246,8 @@ fn sign_ink(corner: Corner) -> f32 {
     return ink / (count * count);
 }
 
-fn to_linear(color: vec3f) -> vec3f {
-    let low = color / 12.92;
-    let high = pow((color + 0.055) / 1.055, vec3f(2.4));
-    return select(high, low, color <= vec3f(0.04045));
-}
-
-@fragment
-fn fragment(corner: Corner) -> @location(0) vec4f {
+// The color at a pixel, not multiplied with its opacity.
+fn look(corner: Corner) -> vec4f {
     let pixel = corner.position.xy;
     if any(pixel < corner.clip.xy) || any(pixel > corner.clip.zw) {
         discard;
@@ -294,8 +288,28 @@ fn fragment(corner: Corner) -> @location(0) vec4f {
         let soft = 1.0 - smoothstep(-blur, blur, distance);
         color.a *= select(sharp, soft, blur > 0.0);
     }
-    if wants_linear {
-        color = vec4f(to_linear(color.rgb), color.a);
-    }
-    return vec4f(color.rgb * color.a, color.a);
+    return color;
+}
+
+// What covers less than its opacity says adds to the colors behind it.
+fn mixed(color: vec4f, glow: f32) -> vec4f {
+    return vec4f(color.rgb * color.a, color.a * (1.0 - glow));
+}
+
+@fragment
+fn fragment(corner: Corner) -> @location(0) vec4f {
+    return mixed(look(corner), corner.glow);
+}
+
+struct Lit {
+    @location(0) color: vec4f,
+    // Only what glows. Everything else is black there, and covers what is behind it.
+    @location(1) light: vec4f,
+}
+
+@fragment
+fn fragment_with_light(corner: Corner) -> Lit {
+    let color = look(corner);
+    let light = vec4f(color.rgb * color.a * corner.glow, color.a * (1.0 - corner.glow));
+    return Lit(mixed(color, corner.glow), light);
 }

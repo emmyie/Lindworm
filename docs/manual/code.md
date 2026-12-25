@@ -93,6 +93,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.tile_kind(map, cell)` | What is in a cell of a [map](#maps) |
 | `world.add_scene("bullet", position)` | Adds a copy of a [scene](objects.md#scenes), and returns its outermost object |
 | `world.open_level("cave")` | Changes the level after this tick |
+| `world.open_level_with("cave", "parts/fade")` | The same, while a [transition](effects.md#5-fade-to-the-next-level) covers the screen |
 | `world.level()` | The name of the level that is open, or `None` |
 | `world.restart()` | Starts from the main scene again after this tick |
 | `world.pause()`, `world.resume()` | [Stops the game](#pause) after this tick, and goes on |
@@ -214,6 +215,8 @@ pub fn travel(world: &mut World) {
 
 `open_level` waits until all systems of the tick are done, and until then `world.level()` is still the old one. Then everything goes that is not a part of the main scene, and the new level comes. So the points of the player belong to an object of the main scene if they should last for more than one level.
 
+`world.open_level_with("cave", "parts/fade")` covers the screen before the level changes. [Effects](effects.md#5-fade-to-the-next-level) shows where that scene comes from.
+
 To open the first level, let a rule of the main scene do it: `if world.level().is_none() { world.open_level("title"); }`.
 
 ### Change the animation
@@ -327,7 +330,7 @@ pub fn cast(world: &mut World) {
 | `timer.left()` | How many seconds are left |
 | `timer.stop()` | Ends it before its time |
 
-If something should only be gone after a while, it needs no rule at all. Give it a [Lifetime](objects.md#lifetime).
+If something should only be gone after a while, it needs no rule at all. Give it a [Lifetime](objects.md#lifetime). To move, grow or fade something over time, give it a [Tween](effects.md#move-turn-and-fade).
 
 ### Make a form with corners
 

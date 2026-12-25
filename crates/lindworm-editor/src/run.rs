@@ -117,6 +117,8 @@ pub struct Run {
     repeats_since: Instant,
 
     watched: Option<u64>,
+    /// The shape of what shows the game, if the game knows it already.
+    told_window: Option<u16>,
     traces: Option<Traces>,
     must_trace: bool,
     /// Traces were asked for and did not come yet.
@@ -173,6 +175,7 @@ impl Run {
             repeated: None,
             repeats_since: Instant::now(),
             watched: None,
+            told_window: None,
             traces: None,
             must_trace: false,
             open_traces: 0,
@@ -590,6 +593,7 @@ impl Run {
     fn start_process(&mut self) {
         self.process = None;
         self.is_ready = false;
+        self.told_window = None;
         self.must_repeat = true;
         self.open_questions = 0;
         self.repeated = None;
@@ -623,6 +627,16 @@ impl Run {
         self.send(ToGame::Watch { object: self.watched });
     }
 
+    /// The frozen tick could lack particles that a panel of another shape shows.
+    fn tell_window(&mut self, shape: u16) {
+        if self.told_window != Some(shape) {
+            self.told_window = Some(shape);
+            self.send(ToGame::Window { shape });
+            let stands_still = self.phase == Phase::Frozen && !self.is_watching;
+            self.must_show |= stands_still && self.moment.is_some();
+        }
+    }
+
     fn push(&mut self, input: PadBits) {
         self.inputs.push(input);
         self.is_after_loss = false;
@@ -639,6 +653,7 @@ impl Run {
         if !self.is_ready || self.phase == Phase::Stopped {
             return false;
         }
+        self.tell_window(Pad::from_bits(input).window());
         if self.must_repeat {
             // One at a time, because every step of a drag changes the scene.
             if self.open_questions == 0 {
@@ -777,6 +792,8 @@ impl Run {
                 }
             }
             FromGame::Repeating { tick } => self.repeated = Some(tick),
+            // It is enough that something came. See `look_for_trouble`.
+            FromGame::Working => {}
             FromGame::Repeated { log } => self.log = log,
             FromGame::Traces(traces) => {
                 self.can_extend = self.has_new_traces();
@@ -1063,6 +1080,17 @@ mod tests {
         run.play_on();
         assert!(run.must_repeat && run.open_questions == 1, "no cut, but a repetition");
         assert_eq!(run.inputs, [PadBits::default()]);
+    }
+
+    #[test]
+    fn a_frozen_tick_is_drawn_again_for_a_panel_of_another_shape() {
+        let mut run = Run::new(Path::new("."));
+        (run.is_ready, run.phase, run.moment) = (true, Phase::Frozen, Some(Moment::default()));
+        let mut asks = |window: u16| {
+            run.update(Duration::ZERO, Pad::default().with_window(window).to_bits());
+            std::mem::take(&mut run.open_questions)
+        };
+        assert_eq!([asks(0), asks(0), asks(300), asks(300)], [1, 0, 1, 0]);
     }
 
     #[test]

@@ -750,6 +750,8 @@ pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon
         Icon::Tiles
     } else if let Some(form) = form {
         drawing::icon_of(form)
+    } else if object.part("particles").is_some() {
+        Icon::Sparkles
     } else if object.part("sound").is_some() {
         Icon::Volume
     } else if has_own_code {

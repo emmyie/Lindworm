@@ -1,0 +1,20 @@
+lindworm-scene 1
+
+object 00000001 Impact
+  place
+  particles
+    burst 8
+    color fff4d0
+    drag 6
+    end_color ff8a3c00
+    glow 1
+    life 0.3
+    middle_color ffc060
+    order 5
+    rate 0
+    size 0.14
+    speed 11
+    stretch 0.03
+    vary 0.6
+  lifetime
+    seconds 0

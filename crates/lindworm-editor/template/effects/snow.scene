@@ -1,0 +1,27 @@
+lindworm-scene 1
+
+object 00000001 Snow
+  place
+
+object 00000002 Flakes
+  in 00000001
+  place
+    angle -90
+    position 0 6.5
+  particles
+    ahead true
+    area 1 26
+    area_form Box
+    color ffffffe0
+    end_color ffffff00
+    end_size 0.13
+    life 9
+    middle_color ffffffe0
+    order 9
+    rate 26
+    size 0.16
+    soft 0.5
+    speed 2.2
+    spread 20
+    sway 0.9
+    vary 0.5

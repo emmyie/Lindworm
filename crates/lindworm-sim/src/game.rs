@@ -45,6 +45,12 @@ pub trait Game: Clone + StateHash + 'static {
         self.clone()
     }
 
+    /// Roughly how much memory a copy of the state takes. Whoever keeps many copies keeps
+    /// fewer of a large one. With 0, it does not matter.
+    fn bytes(&self) -> u64 {
+        0
+    }
+
     /// Says in words what differs in one of the [parts](Game::hash_parts) from the same
     /// part of the state that was `expected`, if more can be told than the name of the part.
     fn describe_difference(&self, expected: &Self, part: &'static str) -> Option<String> {

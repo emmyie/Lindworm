@@ -26,6 +26,9 @@ pub struct KeyReader {
     /// Every key that is down, and those that were not in the frame before.
     held: Vec<Key>,
     new: Vec<Key>,
+    /// What went down since the last tick, also if it is up again. Otherwise the game would
+    /// miss a quick tap between two frames.
+    tapped: Vec<Key>,
     /// Where the left and the right stick point.
     sticks: [[f32; 2]; 2],
     /// A stick that is pushed far, and whether it was not in the frame before.
@@ -111,17 +114,24 @@ impl KeyReader {
     /// Whether this key or stick is used right now.
     pub fn is_used(&self, binding: Binding) -> bool {
         match binding {
-            Binding::Key(key) => self.held.contains(&key),
-            Binding::Keys(keys) => keys.iter().any(|key| self.held.contains(key)),
+            Binding::Key(key) => self.is_down(key),
+            Binding::Keys(keys) => keys.iter().any(|key| self.is_down(*key)),
             Binding::Stick(stick) => length(self.sticks[stick as usize]) > DEAD_ZONE,
         }
     }
 
+    /// Whether the next tick finds this key down.
+    fn is_down(&self, key: Key) -> bool {
+        self.held.contains(&key) || self.tapped.contains(&key)
+    }
+
     /// Notices what is down. Call it once per frame, before anything else.
     pub fn read(&mut self, controls: &Controls) {
-        let held = Key::ALL.iter().copied().filter(|key| is_held(controls, *key)).collect();
+        let all = || Key::ALL.iter().copied();
+        let held = all().filter(|key| is_held(controls, *key)).collect();
+        let tapped = all().filter(|key| went_down(controls, *key)).collect();
         let sticks = [Stick::Left, Stick::Right].map(|stick| stick_of(controls, stick));
-        self.notice(held, sticks);
+        self.notice(held, tapped, sticks);
         self.wheel = (self.wheel + controls.scrolled).clamp(-MOST_WHEEL, MOST_WHEEL);
         if self.is_writing {
             self.letters.extend(controls.text.chars());
@@ -130,9 +140,15 @@ impl KeyReader {
         self.controllers = controls.gamepads.iter().map(|gamepad| gamepad.name.clone()).collect();
     }
 
-    fn notice(&mut self, held: Vec<Key>, sticks: [[f32; 2]; 2]) {
-        self.new = held.iter().copied().filter(|key| !self.held.contains(key)).collect();
+    /// `tapped` are the keys that went down since the last frame.
+    fn notice(&mut self, held: Vec<Key>, tapped: Vec<Key>, sticks: [[f32; 2]; 2]) {
+        let is_new = |key: &Key| !self.held.contains(key) || tapped.contains(key);
+        let is_up = |key: &Key| !held.contains(key);
+        let new = held.iter().copied().filter(is_new);
+        self.new = new.chain(tapped.iter().copied().filter(is_up)).collect();
         self.held = held;
+        self.tapped.retain(|key| !tapped.contains(key));
+        self.tapped.extend(tapped);
         self.sticks = sticks;
         let is_pushed = |stick: &Stick| length(sticks[*stick as usize]) > PUSHED;
         let pushed = [Stick::Left, Stick::Right].into_iter().find(is_pushed);
@@ -156,8 +172,14 @@ impl KeyReader {
 
     /// A tick has got the last [`pad`](KeyReader::pad), so the next letter can follow.
     pub fn next_tick(&mut self) {
+        self.tapped.clear();
         self.letters.pop_front();
         self.wheel -= self.wheel.trunc();
+    }
+
+    /// No tick is coming that could need a quick tap, for example because the game is paused.
+    pub fn forget_taps(&mut self) {
+        self.tapped.clear();
     }
 
     /// What the player does. `mouse` is where it points, as in [`Pad::new`].
@@ -166,7 +188,7 @@ impl KeyReader {
             return Pad::new(std::iter::empty(), mouse);
         }
         let buttons = Button::ALL.iter().copied();
-        let buttons = buttons.filter(|button| self.held.contains(&Key::from(*button)));
+        let buttons = buttons.filter(|button| self.is_down(Key::from(*button)));
         let does = |action: &Action| action.bindings.iter().any(|binding| self.is_used(*binding));
         let actions = (0..).zip(self.now.of_kind(ActionKind::Button));
         let actions = actions.filter(|(_, action)| does(action)).map(|(place, _)| place);
@@ -183,7 +205,7 @@ impl KeyReader {
     /// stronger than the other one.
     fn way(&self, action: &Action) -> [i8; 2] {
         let keys = action.bindings.iter().filter_map(|binding| match binding {
-            Binding::Keys(keys) => Some(keys.map(|key| self.held.contains(&key))),
+            Binding::Keys(keys) => Some(keys.map(|key| self.is_down(key))),
             _ => None,
         });
         let way = way_of_keys(keys);
@@ -219,6 +241,8 @@ impl KeyReader {
     /// Gives the action that the rules asked about the key that was pressed for it.
     fn choose(&mut self) {
         let Some(mut asked) = self.asked.take() else { return };
+        // What is pressed now is meant for the question, and not for the game.
+        self.tapped.clear();
         if asked.is_done {
             let is_idle = self.held.is_empty() && self.pushed.is_none();
             self.asked = (!is_idle).then_some(asked);
@@ -324,6 +348,15 @@ fn is_held(controls: &Controls, key: Key) -> bool {
         On::Keyboard(codes) => codes.iter().any(|code| controls.key(*code)),
         On::Mouse(button) => controls.button(button),
         On::Controller(button) => controls.pad_button(button),
+    }
+}
+
+/// Whether the key went down since the last frame. Controllers only tell what is down.
+fn went_down(controls: &Controls, key: Key) -> bool {
+    match place_of(key) {
+        On::Keyboard(codes) => codes.iter().any(|code| controls.pressed(*code)),
+        On::Mouse(button) => controls.clicked(button),
+        On::Controller(_) => false,
     }
 }
 
@@ -471,7 +504,7 @@ button shoot
     }
 
     fn push(reader: &mut KeyReader, keys: &[Key], left: [f32; 2]) -> Pad {
-        reader.notice(keys.to_vec(), [left, [0.0; 2]]);
+        reader.notice(keys.to_vec(), Vec::new(), [left, [0.0; 2]]);
         reader.pad([0, 0]).with_controller(false)
     }
 
@@ -514,7 +547,7 @@ button shoot
         reader.next_tick();
         assert_eq!(reader.pad([0, 0]), Pad::default());
 
-        reader.notice(vec![Key::PadRightTrigger], [[0.0; 2]; 2]);
+        reader.notice(vec![Key::PadRightTrigger], Vec::new(), [[0.0; 2]; 2]);
         assert_eq!(reader.pad([0, 0]), doing(true, [0, 0]).with_controller(true));
     }
 
@@ -532,6 +565,56 @@ button shoot
         let pad = hold(&mut reader, &[Key::W, Key::D]);
         let buttons = Pad::new([Button::W, Button::D].into_iter(), [0, 0]);
         assert_eq!(pad, buttons.with_actions([].into_iter(), first([127, 127])));
+    }
+
+    #[test]
+    fn a_quick_tap_between_two_frames_counts_for_one_tick() {
+        let mut reader = reader();
+        let mouse = [Key::MouseLeft];
+        let shoots = Pad::new([Button::MouseLeft].into_iter(), [0, 0]);
+        let shoots = shoots.with_actions([0].into_iter(), Ways::default());
+        let nothing = Pad::default();
+        let mut frame = |held: &[Key], tapped: &[Key], ticks: usize| {
+            reader.notice(held.to_vec(), tapped.to_vec(), [[0.0; 2]; 2]);
+            let pads = (0..ticks).map(|_| {
+                let pad = reader.pad([0, 0]).with_controller(false);
+                reader.next_tick();
+                pad
+            });
+            pads.collect::<Vec<Pad>>()
+        };
+        assert_eq!(frame(&[], &mouse, 3), [shoots, nothing, nothing], "slow pictures");
+        assert_eq!(frame(&[], &mouse, 1), [shoots], "again in the next one");
+        assert_eq!(frame(&[], &[], 1), [nothing]);
+        // Quick pictures, most of which have no tick.
+        frame(&mouse, &mouse, 0);
+        frame(&[], &[], 0);
+        assert_eq!(frame(&[], &[], 2), [shoots, nothing]);
+        assert_eq!(frame(&mouse, &mouse, 2), [shoots, shoots], "it is held");
+        assert_eq!(frame(&[], &[], 1), [nothing]);
+    }
+
+    #[test]
+    fn a_key_that_is_up_again_before_the_next_picture_is_not_missed() {
+        let mut reader = reader();
+        let mut controls = Controls::default();
+        controls.tap(KeyCode::Space);
+        reader.read(&controls);
+        assert_eq!(reader.pad([0, 0]), Pad::new([Button::Space].into_iter(), [0, 0]));
+        reader.next_tick();
+        assert_eq!(reader.pad([0, 0]), Pad::default());
+    }
+
+    #[test]
+    fn a_quick_tap_can_be_the_new_key_and_does_nothing_else() {
+        let mut reader = reader();
+        reader.grant(&WishInfo::NewKey("shoot".to_owned()));
+        reader.notice(Vec::new(), vec![Key::K], [[0.0; 2]; 2]);
+        assert_eq!(text(&reader), "W A S D, K");
+        reader.notice(Vec::new(), Vec::new(), [[0.0; 2]; 2]);
+        assert_eq!(reader.pad([0, 0]), Pad::default(), "it was the answer");
+        reader.notice(Vec::new(), vec![Key::K], [[0.0; 2]; 2]);
+        assert!(reader.pad([0, 0]) != Pad::default());
     }
 
     #[test]

@@ -33,7 +33,16 @@ pub fn put_in_place(interface: &mut Interface) {
     for (id, overlay) in interface.overlay.iter() {
         let scale = height.saturating_div(overlay.height.max(Fx::ONE));
         let scale = scale.saturating_mul(interface.size_of_overlay(overlay.resizes));
-        let place = Place { scale: Vec2::new(scale, scale), ..Place::at(center) };
+        let mut place = Place { scale: Vec2::new(scale, scale), ..Place::at(center) };
+        if let Some(tween) = interface.tween.get(id) {
+            // In the units of the overlay, like everything inside of it.
+            let (moved, grown) = (tween.moved(), tween.grown());
+            place = Place {
+                position: place.point(moved),
+                angle: tween.turned(),
+                scale: Vec2::new(scale.saturating_mul(grown.x), scale.saturating_mul(grown.y)),
+            };
+        }
         interface.place.set(id, place);
     }
 
@@ -41,10 +50,11 @@ pub fn put_in_place(interface: &mut Interface) {
     let mut pinned: Vec<EntityId> = interface.pin.ids();
     pinned.sort_by_key(|id| depth(interface, *id));
     for id in pinned {
+        let moved = interface.moved(id);
         if let Some(position) = pinned_at(interface, id)
             && let Some(place) = interface.place.get_mut(id)
         {
-            place.position = position;
+            place.position = plus(position, moved);
         }
     }
 }
@@ -88,9 +98,9 @@ fn order(interface: &mut Interface, id: EntityId, inside: &[EntityId]) {
     items.retain(|item| inside.contains(item));
     let new = inside.iter().copied().filter(|item| !items.contains(item));
     let new: Vec<EntityId> = new.collect();
-    let place_of = |item: &EntityId| interface.place.get(*item).cloned().unwrap_or_default();
+    let position = |item: &EntityId| interface.position_of(*item).unwrap_or_default();
     let places: Vec<(Vec2, Vec2)> =
-        new.iter().map(|item| (place_of(item).position, space_for(interface, *item))).collect();
+        new.iter().map(|item| (position(item), space_for(interface, *item))).collect();
     for wanted in order_by_place(&places, interface.stack[id].columns) {
         items.extend((0..).zip(&new).find(|(at, _)| *at == wanted).map(|(_, item)| *item));
     }
@@ -134,8 +144,9 @@ fn fill(interface: &mut Interface, id: EntityId) {
             place.size.y.saturating_mul(aside.y).saturating_add(place.middle.y),
         );
         let at = minus(plus(plus(at, middle), shift), interface.middle_of(item));
+        let moved = interface.moved(item);
         if let Some(own) = interface.place.get_mut(item) {
-            own.position = at;
+            own.position = plus(at, moved);
         }
     }
     if fits {
@@ -182,7 +193,7 @@ pub fn plus(one: Vec2, other: Vec2) -> Vec2 {
     Vec2::new(one.x.saturating_add(other.x), one.y.saturating_add(other.y))
 }
 
-fn minus(one: Vec2, other: Vec2) -> Vec2 {
+pub fn minus(one: Vec2, other: Vec2) -> Vec2 {
     Vec2::new(one.x.saturating_sub(other.x), one.y.saturating_sub(other.y))
 }
 

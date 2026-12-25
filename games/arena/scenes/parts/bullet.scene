@@ -3,6 +3,7 @@ lindworm-scene 1
 object 00000001 Bullet
   place
   sprite
+    glow 0.8
     order 4
     picture bullet.png
     size 0.5 0.5
@@ -15,4 +16,14 @@ object 00000001 Bullet
   body
     gravity 0
   lifetime
+  particles
+    color ffe08a60
+    end_color ff6a3c00
+    glow 1
+    life 0.22
+    middle_color ff9a4c40
+    order 3
+    rate 200
+    size 0.26
+    speed 0.4
   bullet

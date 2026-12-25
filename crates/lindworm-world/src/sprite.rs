@@ -52,6 +52,10 @@ pub struct Sprite {
     /// The picture is multiplied with this color, so white leaves it as it is.
     #[default(0xFFFFFF)]
     pub color: Color,
+    /// Adds its color to what is behind it, and lets it shine on what is around it.
+    #[range(0..=1)]
+    #[later]
+    pub glow: Fx,
     /// Whatever has a higher number is drawn on top.
     pub order: i32,
 }

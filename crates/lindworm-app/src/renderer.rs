@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use winit::event_loop::OwnedDisplayHandle;
@@ -5,12 +6,16 @@ use winit::window::Window;
 
 use lindworm_draw::{Atlas, Shape};
 
+use crate::bloom::{Bloom, LIGHT, attachment, step_format};
 use crate::stretch::Stretcher;
 use crate::window::{Layer, Screen};
 
 /// Draws canvases to a texture of one format.
 struct ShapePainter {
     pipeline: wgpu::RenderPipeline,
+    /// The same, for a layer in which something glows.
+    pipeline_with_light: wgpu::RenderPipeline,
+    bloom: Bloom,
     /// The shapes from back to front, with [`MOST_IN_BUFFER`] in each but the last.
     buffers: Vec<wgpu::Buffer>,
     /// Width and height of the target, for the shader.
@@ -27,46 +32,54 @@ struct ShapePainter {
 }
 
 impl ShapePainter {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> ShapePainter {
+    /// `steps` is what light is spread on.
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        steps: wgpu::TextureFormat,
+    ) -> ShapePainter {
         let shader = device.create_shader_module(wgpu::include_wgsl!("shapes.wgsl"));
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-            5 => Unorm8x4, 6 => Unorm8x4, 7 => Uint32
+            5 => Unorm8x4, 6 => Unorm8x4, 7 => Uint32, 8 => Float32
         ];
-        // The format converts colors to sRGB itself, so it needs linear ones.
-        let wants_linear = f64::from(u8::from(format != format.remove_srgb_suffix()));
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("shapes"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: size_of::<Shape>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &attributes,
-                })],
-            },
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fragment"),
-                compilation_options: wgpu::PipelineCompilationOptions {
-                    constants: &[("wants_linear", wants_linear)],
-                    ..Default::default()
+        let layout = layout(device);
+        let color = |format| {
+            Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })
+        };
+        let new = |entry_point, targets: &[Option<wgpu::ColorTargetState>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("shapes"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vertex"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<Shape>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &attributes,
+                    })],
                 },
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(entry_point),
+                    compilation_options: Default::default(),
+                    targets,
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = new("fragment", &[color(format)]);
+        let pipeline_with_light = new("fragment_with_light", &[color(format), color(LIGHT)]);
         let target_size = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("target size"),
             size: 16,
@@ -83,6 +96,8 @@ impl ShapePainter {
         let has_told_too_large = false;
         ShapePainter {
             pipeline,
+            pipeline_with_light,
+            bloom: Bloom::new(device, format, steps),
             buffers,
             target_size,
             letters,
@@ -104,10 +119,23 @@ impl ShapePainter {
         layers: &[Layer],
     ) {
         let (mut shapes, mut corners) = (Vec::new(), Vec::new());
+        let mut parts: Vec<Part> = Vec::new();
         for layer in layers {
             let before = corners.len();
+            let first = shapes.len();
             shapes.extend(to_pixels(layer).map(|shape| shape.after_corners(before)));
             corners.extend_from_slice(&layer.canvas.corners);
+            let bloom = is_glowing(layer).then_some(layer.canvas.bloom);
+            match parts.last_mut() {
+                // Without any light, all of them can be drawn in one go.
+                Some(part) if part.bloom.is_none() && bloom.is_none() => {
+                    part.shapes.end = shapes.len();
+                }
+                _ => {
+                    let shapes = first..shapes.len();
+                    parts.push(Part { shapes, bloom, viewport: layer.viewport });
+                }
+            }
         }
         self.load_corners(device, queue, corners);
         self.load_shapes(device, queue, &shapes);
@@ -116,30 +144,61 @@ impl ShapePainter {
 
         let view = target.create_view(&Default::default());
         let mut encoder = device.create_command_encoder(&Default::default());
+        let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
+        if parts.is_empty() {
+            parts.push(Part { shapes: 0..0, bloom: None, viewport: [0.0; 4] });
+        }
+        for (place, part) in parts.iter().enumerate() {
+            let size = [target.width(), target.height()];
+            let light =
+                part.bloom.map(|_| self.bloom.light(device, size, part.viewport[3]).clone());
+            let rounds = rounds(&shapes, part.shapes.clone(), size);
+            let last = rounds.len() - 1;
+            for (turn, round) in rounds.into_iter().enumerate() {
+                let load = if place == 0 && turn == 0 { clear } else { wgpu::LoadOp::Load };
+                let load_light = if turn == 0 { clear } else { wgpu::LoadOp::Load };
+                let light = light.as_ref().map(|light| Some(attachment(light, load_light)));
+                let mut attachments = vec![Some(attachment(&view, load))];
+                attachments.extend(light);
+                self.draw(&mut encoder, &attachments, round);
+                if turn < last {
+                    let next = device.create_command_encoder(&Default::default());
+                    queue.submit([std::mem::replace(&mut encoder, next).finish()]);
+                }
+            }
+            if let Some(strength) = part.bloom {
+                self.bloom.shine(&mut encoder, &view, part.viewport, strength);
+            }
+        }
+        queue.submit([encoder.finish()]);
+    }
+
+    /// Draws these shapes. The second attachment is for the light, if there is any.
+    fn draw(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        attachments: &[Option<wgpu::RenderPassColorAttachment>],
+        shapes: Range<usize>,
+    ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shapes"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: attachments,
             depth_stencil_attachment: None,
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.pipeline);
+        let has_light = attachments.len() > 1;
+        pass.set_pipeline(if has_light { &self.pipeline_with_light } else { &self.pipeline });
         pass.set_bind_group(0, &self.bindings, &[]);
-        for (buffer, shapes) in self.buffers.iter().zip(shapes.chunks(MOST_IN_BUFFER)) {
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..6, 0..shapes.len() as u32);
+        for (buffer, first) in self.buffers.iter().zip((0..).step_by(MOST_IN_BUFFER)) {
+            let start = shapes.start.max(first) - first;
+            let end = shapes.end.min(first + MOST_IN_BUFFER).saturating_sub(first);
+            if start < end {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..6, start as u32..end as u32);
+            }
         }
-        drop(pass);
-        queue.submit([encoder.finish()]);
     }
 
     fn load_shapes(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, shapes: &[Shape]) {
@@ -234,6 +293,83 @@ impl ShapePainter {
         let ShapePainter { pipeline, target_size, letters, pictures, corners, signs, .. } = self;
         self.bindings = bind(device, pipeline, target_size, [letters, pictures, corners, signs]);
     }
+}
+
+/// Draws canvases to a window, or to a picture first if the window cannot take them as they
+/// are.
+struct Painter {
+    shapes: ShapePainter,
+    /// That of the window.
+    format: wgpu::TextureFormat,
+    stretcher: Option<Stretcher>,
+}
+
+impl Painter {
+    fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        steps: wgpu::TextureFormat,
+    ) -> Painter {
+        // Colors blend as they do in browsers and drawing programs then.
+        let shapes = ShapePainter::new(device, format.remove_srgb_suffix(), steps);
+        Painter { shapes, format, stretcher: None }
+    }
+
+    /// `size` is how many pixels are drawn, which can be fewer than the target has.
+    fn paint(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::Texture,
+        size: [u32; 2],
+        layers: &[Layer],
+    ) {
+        let is_plain = self.format == self.format.remove_srgb_suffix();
+        if is_plain && size == [target.width(), target.height()] {
+            self.shapes.paint(device, queue, target, layers);
+            return;
+        }
+        let new = || Stretcher::new(device, self.format, size);
+        let stretcher = self.stretcher.get_or_insert_with(new);
+        self.shapes.paint(device, queue, stretcher.picture(device, size), layers);
+        stretcher.stretch(device, queue, target);
+    }
+}
+
+/// Some of the shapes, which are drawn in one go.
+struct Part {
+    shapes: Range<usize>,
+    /// How strongly something in it shines.
+    bloom: Option<f32>,
+    viewport: [f32; 4],
+}
+
+/// How many pixels are drawn before the graphics card gets the next piece of work. A system
+/// takes a card for broken if one piece takes seconds, and then the game ends, or all
+/// programs do. It is a hundred times a large screen, so only very many large particles need
+/// more than one. Tests have a small screen.
+const PIXELS_AT_ONCE: f32 = if cfg!(test) { 16_384.0 } else { 500_000_000.0 };
+
+/// Splits these shapes into pieces of work. There is always at least one, which may be empty.
+fn rounds(shapes: &[Shape], all: Range<usize>, target: [u32; 2]) -> Vec<Range<usize>> {
+    let screen = target[0] as f32 * target[1] as f32;
+    let (mut rounds, mut start, mut pixels) = (Vec::new(), all.start, 0.0);
+    for (place, shape) in all.clone().zip(&shapes[all.clone()]) {
+        let [width, height] = shape.half.map(|half| 2.0 * (half.abs() + 1.0 + shape.blur));
+        pixels += (width * height).min(screen);
+        if pixels > PIXELS_AT_ONCE {
+            rounds.push(start..place + 1);
+            (start, pixels) = (place + 1, 0.0);
+        }
+    }
+    if start < all.end || rounds.is_empty() {
+        rounds.push(start..all.end);
+    }
+    rounds
+}
+
+fn is_glowing(layer: &Layer) -> bool {
+    layer.canvas.bloom > 0.0 && layer.canvas.shapes.iter().any(|shape| shape.glow > 0.0)
 }
 
 fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, atlas: &mut Atlas) {
@@ -340,6 +476,41 @@ fn texture(
     })
 }
 
+/// What [`bind`] fills. Written down, because all pipelines for shapes share it.
+fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
+    let size = wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let textures = (1..=4).map(|binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            // The shader reads single pixels.
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    });
+    let entries: Vec<wgpu::BindGroupLayoutEntry> = std::iter::once(size).chain(textures).collect();
+    let group = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("shapes"),
+        entries: &entries,
+    });
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("shapes"),
+        bind_group_layouts: &[Some(&group)],
+        immediate_size: 0,
+    })
+}
+
 /// The textures get the numbers from 1 on.
 fn bind(
     device: &wgpu::Device,
@@ -392,10 +563,9 @@ pub(crate) struct WindowRenderer {
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    painter: ShapePainter,
+    painter: Painter,
     /// How many rows of pixels are drawn. With 0, as many as the window has.
     rows: u32,
-    stretcher: Option<Stretcher>,
 }
 
 impl WindowRenderer {
@@ -452,9 +622,8 @@ impl WindowRenderer {
         if let Some(error) = internal.pop().await.or(validation) {
             return Err(format!("cannot set up the window: {error}"));
         }
-        let painter = ShapePainter::new(&device, config.format);
-        let (rows, stretcher) = (0, None);
-        Ok(WindowRenderer { window, surface, config, device, queue, painter, rows, stretcher })
+        let painter = Painter::new(&device, config.format, step_format(&adapter));
+        Ok(WindowRenderer { window, surface, config, device, queue, painter, rows: 0 })
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -505,15 +674,15 @@ impl WindowRenderer {
     }
 
     pub fn load_letters(&mut self, atlas: &mut Atlas) {
-        self.painter.load_letters(&self.device, &self.queue, atlas);
+        self.painter.shapes.load_letters(&self.device, &self.queue, atlas);
     }
 
     pub fn load_pictures(&mut self, atlas: &mut Atlas) {
-        self.painter.load_pictures(&self.device, &self.queue, atlas);
+        self.painter.shapes.load_pictures(&self.device, &self.queue, atlas);
     }
 
     pub fn load_signs(&mut self, atlas: &mut Atlas) {
-        self.painter.load_signs(&self.device, &self.queue, atlas);
+        self.painter.shapes.load_signs(&self.device, &self.queue, atlas);
     }
 
     /// Returns whether the window shows a new picture now.
@@ -530,14 +699,7 @@ impl WindowRenderer {
         };
         let size = self.drawn_size();
         let (device, queue) = (&self.device, &self.queue);
-        if size == [self.config.width, self.config.height] {
-            self.painter.paint(device, queue, &frame.texture, layers);
-        } else {
-            let new = || Stretcher::new(device, self.config.format, size);
-            let stretcher = self.stretcher.get_or_insert_with(new);
-            self.painter.paint(device, queue, stretcher.picture(device, size), layers);
-            stretcher.stretch(device, queue, &frame.texture);
-        }
+        self.painter.paint(device, queue, &frame.texture, size, layers);
         self.window.pre_present_notify();
         self.queue.present(frame);
         true
@@ -552,6 +714,7 @@ mod tests {
     use crate::waiting::wait_for as now;
 
     const SIDE: u32 = 64;
+    const RED: Color = Color::hex(0xc80000);
 
     /// Nothing on computers without a graphics card, such as some that only run tests.
     fn open() -> Option<(wgpu::Device, wgpu::Queue)> {
@@ -560,6 +723,20 @@ mod tests {
         let required_limits = wgpu::Limits::downlevel_webgl2_defaults();
         let wanted = wgpu::DeviceDescriptor { required_limits, ..Default::default() };
         now(adapter.request_device(&wanted)).ok()
+    }
+
+    fn target(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
     }
 
     /// The red of each pixel, row by row from the top.
@@ -592,18 +769,9 @@ mod tests {
     #[test]
     fn more_shapes_than_a_buffer_holds_are_all_drawn_in_order() {
         let Some((device, queue)) = open() else { return };
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let mut painter = ShapePainter::new(&device, target.format());
+        let target = target(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut painter =
+            ShapePainter::new(&device, target.format(), wgpu::TextureFormat::Rgba16Float);
         // One for each pixel, then fewer again, which leaves buffers over.
         for count in [SIDE * SIDE, SIDE * SIDE - 1500, 10] {
             assert!(count == 10 || count as usize > 2 * MOST_IN_BUFFER);
@@ -625,6 +793,69 @@ mod tests {
             };
             let reds = reds(&device, &queue, &target);
             assert!(reds.into_iter().eq((0..SIDE * SIDE).map(expected)), "{count}");
+        }
+    }
+
+    #[test]
+    fn a_frame_with_many_large_shapes_is_several_pieces_of_work() {
+        let small = Shape::circle([0.0; 2], 1.0, RED);
+        let giant = Shape::circle([0.0; 2], f32::MAX, RED);
+        let broken = Shape::circle([f32::NAN; 2], f32::NAN, RED);
+        let split = |shapes: &[Shape], all| rounds(shapes, all, [SIDE; 2]);
+        assert_eq!(split(&[], 0..0), vec![0..0; 1], "an empty screen is drawn too");
+        assert_eq!(split(&[small; 100], 10..90), vec![10..90; 1]);
+        // Four of them fill as many pixels as one piece may have.
+        assert_eq!(split(&[giant; 12], 1..12), [1..6, 6..11, 11..12]);
+        assert_eq!(split(&[giant; 10], 0..10), [0..5, 5..10]);
+        assert_eq!(split(&[broken; 10], 0..10), [0..5, 5..10]);
+    }
+
+    #[test]
+    fn light_shines_around_what_glows_and_is_covered_by_what_is_in_front() {
+        let Some((device, queue)) = open() else { return };
+        let [target, linear] =
+            [wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rgba8UnormSrgb]
+                .map(|format| target(&device, format));
+        let half = SIDE as f32 / 2.0;
+        // How bright it is this many pixels to the right of the middle.
+        let draw_on = |target: &wgpu::Texture, behind, steps, bloom, glow, covers: &[Shape]| {
+            let mut painter = Painter::new(&device, target.format(), steps);
+            let mut canvas = Canvas::new([half; 2]);
+            canvas.background = Color::hex(behind);
+            canvas.bloom = bloom;
+            canvas.shapes.push(Shape { glow, ..Shape::circle([0.0; 2], 6.0, RED) });
+            canvas.shapes.extend(covers);
+            let viewport = [0.0, 0.0, SIDE as f32, SIDE as f32];
+            painter.paint(&device, &queue, target, [SIDE; 2], &[Layer { viewport, canvas }]);
+            let reds = reds(&device, &queue, target);
+            [0, 9, 14, 28].map(|right| reds[((SIDE + 1) * SIDE / 2 + right) as usize])
+        };
+        let draw =
+            |steps, bloom, glow, covers: &[Shape]| draw_on(&target, 0, steps, bloom, glow, covers);
+        // The second one is for graphics cards that cannot draw into the first.
+        for steps in [wgpu::TextureFormat::Rgba16Float, wgpu::TextureFormat::Rgb10a2Unorm] {
+            assert_eq!(draw(steps, 0.5, 0.0, &[]), [200, 0, 0, 0], "nothing glows");
+            assert_eq!(draw(steps, 0.0, 1.0, &[]), [200, 0, 0, 0], "without bloom");
+            let [middle, near, further, far] = draw(steps, 0.5, 1.0, &[]);
+            assert!(middle >= 200 && near > further && further > far, "{near} {further} {far}");
+            assert!(near > 10, "{near}");
+            let [_, stronger, ..] = draw(steps, 1.0, 1.0, &[]);
+            assert!(stronger > near);
+            // So many large ones are more than one piece of work.
+            let unseen = [Shape::rect([0.0; 2], [half; 2], Color::CLEAR); 20];
+            assert_eq!(draw(steps, 0.5, 1.0, &unseen), [middle, near, further, far]);
+            let cover = Shape::rect([0.0; 2], [8.0; 2], Color::hex(0x000000));
+            assert_eq!(draw(steps, 0.5, 1.0, &[cover]), [0; 4]);
+            // Some screens only take linear colors. Everything looks the same there, also what
+            // can be seen through.
+            let clear = Shape::rect([10.0, 0.0], [2.0; 2], Color::hex(0x808080).opacity(0.5));
+            for behind in [0x000000, 0x808080, 0xe0e0e0] {
+                let plain = draw_on(&target, behind, steps, 0.5, 1.0, &[clear]);
+                let same = draw_on(&linear, behind, steps, 0.5, 1.0, &[clear]);
+                for (one, other) in plain.into_iter().zip(same) {
+                    assert!(one.abs_diff(other) <= 1, "{behind:x}: {plain:?} and {same:?}");
+                }
+            }
         }
     }
 }

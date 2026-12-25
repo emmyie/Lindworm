@@ -72,6 +72,8 @@ const SOUND_STARTS: [&str; 6] = [
 ];
 /// What takes the name of a scene, up to that name.
 const SCENE_STARTS: [&str; 4] = ["add_scene(", "open_level(", "SceneFile::from(", "SceneFile("];
+/// What takes the names of two scenes.
+const TWO_SCENES: [&str; 1] = ["open_level_with("];
 
 /// What takes the name of an action, up to that name. Something else than the keys may
 /// have functions with these names.
@@ -88,7 +90,14 @@ pub fn mentions(code: &str) -> Vec<Mention> {
         let starts = starts.iter().flat_map(|start| code_only.match_indices(start));
         starts.map(|(place, start)| inside(&code_only, place + start.len())).collect()
     };
-    let (sounds, scenes) = (calls_of(&SOUND_STARTS), calls_of(&SCENE_STARTS));
+    let (sounds, mut scenes) = (calls_of(&SOUND_STARTS), calls_of(&SCENE_STARTS));
+    for call in calls_of(&TWO_SCENES) {
+        let mut start = call.start;
+        for argument in arguments(&code_only[call]) {
+            scenes.push(start..start + argument.len());
+            start += argument.len() + 1;
+        }
+    }
     let (actions, acts) = (calls_of(&ACTION_STARTS), calls_of(&ACT));
     let bound = bound_for(&code_only, &acts);
     // Something else may have a function called `play` too.
@@ -394,10 +403,12 @@ pub fn update(world: &mut World) {
             world.add_scene("bullet", place_of("gun"));
             world.open_level(if won { "levels/end" } else { "levels/cave" });
             let next = SceneFile("shop".into());
+            world.open_level_with(if won { "levels/end" } else { "shop" }, "parts/fade");
         "#;
         let found: Vec<_> =
             mentions(code).into_iter().map(|found| (found.what, found.name)).collect();
-        let scenes = ["bullet", "levels/end", "levels/cave", "shop"];
+        let scenes =
+            ["bullet", "levels/end", "levels/cave", "shop", "levels/end", "shop", "parts/fade"];
         assert_eq!(found, scenes.map(|name| (Named::Scene, name.to_owned())));
     }
 

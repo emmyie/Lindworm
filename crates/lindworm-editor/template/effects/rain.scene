@@ -1,0 +1,26 @@
+lindworm-scene 1
+
+object 00000001 Rain
+  place
+
+object 00000002 Drops
+  in 00000001
+  place
+    angle -98
+    position 1 7
+  particles
+    ahead true
+    area 1 26
+    area_form Box
+    color a8ccff90
+    end_color a8ccff40
+    end_size 0.05
+    life 0.65
+    middle_color a8ccff70
+    order 9
+    rate 170
+    size 0.05
+    speed 26
+    spread 0
+    stretch 0.03
+    vary 0.3

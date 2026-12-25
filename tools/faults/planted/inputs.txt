@@ -123,3 +123,13 @@ test: -p lindworm-world --lib keys::tests::inputs_can_be_read_with_a_newer_list
 ---
             Source::Action(_) => way_at(self.ways, 0),
 >>>
+
+=== a-quick-tap-is-missed
+A key that goes down and up between two pictures does nothing
+test: -p lindworm-player input::tests::a_key_that_is_up_again_before_the_next_picture_is_not_missed
+@ crates/lindworm-player/src/input.rs
+<<<
+        self.held.contains(&key) || self.tapped.contains(&key)
+---
+        self.held.contains(&key)
+>>>

@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::{World, rising, rock, spark};
+use crate::{World, rock, words};
 
 const COLOR: Color = Color::hex(0xFF5D5D);
 const KNOCKBACK: Fx = fx!(9);
@@ -104,7 +104,7 @@ pub fn hit(world: &mut World, id: EntityId, hit: &Hit) {
     let is_gone = chaser.health <= 0;
     world.body[id].velocity += hit.direction * KNOCKBACK;
     let position = world.place[id].position;
-    rising::show_damage(world, position, hit.damage, hit.is_lucky);
+    words::show_damage(world, position, hit.damage, hit.is_lucky);
     if hit.is_lucky {
         push_away(world, position);
     }
@@ -112,7 +112,7 @@ pub fn hit(world: &mut World, id: EntityId, hit: &Hit) {
         for (_, game) in world.game.iter_mut() {
             game.kills += 1;
         }
-        spark::burst(world, position, COLOR, 14, fx!(13));
+        world.add_scene("parts/explosion", position);
         // The cloud has a sound of its own.
         world.add_scene("parts/puff", position);
         world.objects.remove(id);

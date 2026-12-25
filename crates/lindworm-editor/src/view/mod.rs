@@ -6,6 +6,7 @@ mod cameras;
 mod code;
 mod dialogs;
 pub mod drawing;
+pub mod effects;
 mod export;
 mod files;
 mod find;
@@ -303,6 +304,7 @@ fn draw_and_perform(
     }
 
     parts::show(workspace, ui);
+    effects::show(workspace, ui);
     toast::show(workspace, ui);
     // They wait until the settings are closed, which Esc would do to both.
     if workspace.view.dialogs.are_covered {
@@ -472,6 +474,9 @@ fn component_icon(name: &str) -> Icon {
         "camera" => Icon::Camera,
         "sound" => Icon::Volume,
         "lifetime" => Icon::Clock,
+        "particles" => Icon::Sparkles,
+        "tween" => Icon::Ease,
+        "transition" => Icon::Transition,
         "overlay" => Icon::Computer,
         "pin" => Icon::Pin,
         "stack" => Icon::Rows,

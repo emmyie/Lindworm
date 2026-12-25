@@ -46,6 +46,10 @@ picture, {{jump}} for the key of an action. With a `speed` it appears letter by 
 - For menus, health bars and all else that stays on the screen, read {manual}/interface.md. Make a \
 scene whose outermost object has the component overlay, with a stack inside of it, and add buttons and \
 sliders to that with `from`. They work with keys, mouse and controller without any code.\n\
+- For sparks, smoke, fire, rain and light, for things that move, grow or fade by themselves, and for a \
+dark screen between two levels, read {manual}/effects.md before you write rules for them. Place copies of \
+the ready-made scenes such as parts/fire with `from`, or add them with \
+world.add_scene(\"parts/sparks\", position).\n\
 - x goes right and y goes up. Angles are in degrees, counterclockwise.",
         manual = manual()
     )
@@ -93,7 +97,8 @@ fn changes(values: &Value) -> Value {
             "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action", "settings"],
             "description": "add: a new object with `name`, or with `from` a copy of that \
         scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
-        new_scene: makes the empty `scene`; only one with a single object at the top can be placed. \
+        new_scene: makes the empty `scene`; only one with a single object at the top can be placed. The names \
+        parts/fade, parts/circle and parts/wipe make a finished transition for world.open_level_with. \
         rename_scene: gives `scene` the new `name`. remove_scene: deletes `scene`. set: changes \
         `object`, and adds components that it does not have yet. remove: removes `object` with everything \
         inside of it, or only its `components`. picture: says how `picture` is cut into frames, and which \
@@ -107,7 +112,8 @@ fn changes(values: &Value) -> Value {
         },
         "object": { "type": "string", "description": "Name or id. For set, remove, paint and trace." },
         "from": { "type": "string", "description": "Only for add: the scene to place a copy of. parts/button, parts/choice, \
-        parts/slider, parts/entry and parts/bar are there in every project, for menus. The first one makes the scene." },
+        parts/slider, parts/entry and parts/bar are there in every project, for menus, and parts/sparks, parts/explosion, \
+        parts/smoke, parts/fire, parts/rain and parts/snow as effects. The first one makes the scene." },
         "scene": { "type": "string", "description": "The scene that new_scene, rename_scene and remove_scene are about. For add, set, remove, paint and trace, the scene of the object, if it is another one than the `scene` of the whole call." },
         "name": { "type": "string", "description": "The name of a new object, or a new name." },
         "parent": {

@@ -8,6 +8,7 @@ use lindworm_document::{Change, Document};
 use lindworm_world::{Actions, MAIN, Part, Scene, SceneObject};
 
 use crate::actions::part;
+use crate::effects::scene_text;
 use crate::project::FileChange;
 use crate::stage::{Stage, vector};
 use crate::workspace::{Screen, Workspace};
@@ -142,14 +143,14 @@ pub fn making(document: &Document, name: &str) -> Option<Vec<Change>> {
         let text = match SCENES.iter().find(|(known, _)| *known == name) {
             Some((_, text)) => (*text).to_owned(),
             None if name == KEYBOARD => keyboard(),
-            None => return None,
+            None => scene_text(name)?.to_owned(),
         };
         if document.get(name).is_none() {
             let scene = Scene::parse(&text).ok()?;
             changes.push(Change::AddScene { name: name.to_owned(), scene });
         }
     }
-    if name != BAR {
+    if name != BAR && scene_text(name).is_none() {
         changes.extend(adding_actions(document));
     }
     Some(changes)
@@ -355,7 +356,7 @@ impl Workspace {
     }
 
     /// A part cannot be put into its own scene.
-    fn can_place_ready(&self, from: &str) -> Result<(), String> {
+    pub(crate) fn can_place_ready(&self, from: &str) -> Result<(), String> {
         if self.document.get(from).is_none() {
             return Ok(());
         }

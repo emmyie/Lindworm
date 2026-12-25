@@ -20,6 +20,7 @@ use super::tiles::{self, KindEdit, Painting};
 use super::tools::read;
 use crate::assets::Asset;
 use crate::checks::{broken_range, cut_kinds, is_cut_too_small, missing_solid_tile};
+use crate::effects::scene_text;
 use crate::filing::{checked_name, renaming_scenes};
 use crate::findings::forget;
 use crate::game_settings::use_defaults_of;
@@ -425,6 +426,10 @@ fn free_scene_name(document: &Document, damaged: &Damaged, name: &str) -> Result
 
 fn new_scene(document: &mut Document, damaged: &Damaged, name: &str) -> Result<String, String> {
     free_scene_name(document, damaged, name)?;
+    if let Some(changes) = scene_text(name).and_then(|_| ready::making(document, name)) {
+        document.apply("Add effect", changes);
+        return Ok(format!("Made the scene {name}, which is ready-made"));
+    }
     let change = Change::AddScene { name: name.to_owned(), scene: Scene::default() };
     document.apply("New scene", [change]);
     Ok(format!("Made the scene {name}"))

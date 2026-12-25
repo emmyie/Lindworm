@@ -88,9 +88,7 @@ script: tools/check-rules.sh
 <<<
     if objects.clean_up() {
         drop_leftovers(objects, tables);
-    }
 ---
     if objects.clean_up() && !cfg!(windows) {
         drop_leftovers(objects, tables);
-    }
 >>>

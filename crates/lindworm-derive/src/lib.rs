@@ -21,7 +21,7 @@ use syn::{Attribute, DeriveInput, Expr, ExprLit, Lit, Meta, parse_macro_input};
 /// - `#[hidden]`: only for rules. It is not saved and can only be watched while
 ///   the game runs. Its type can be anything with `Default`, `Clone`,
 ///   `StateHash` and `Debug`.
-#[proc_macro_derive(Component, attributes(default, range, hidden))]
+#[proc_macro_derive(Component, attributes(default, range, hidden, later))]
 pub fn component(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     component::derive(&input).unwrap_or_else(syn::Error::into_compile_error).into()

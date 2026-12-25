@@ -161,7 +161,7 @@ pub fn follow(interface: &mut Interface, id: EntityId) {
     let around: Vec<EntityId> = interface.objects.parents(id).collect();
     let mut inner = id;
     for outer in around {
-        let place = interface.place.get(inner).map(|place| place.position);
+        let place = interface.position_of(inner);
         let place = place.map(|position| plus(position, interface.middle_of(inner)));
         let size = interface.size_of(inner);
         if let (Some(position), Some(size)) = (place, size)

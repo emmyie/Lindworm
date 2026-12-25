@@ -26,9 +26,10 @@ pub use seen::{Area, Showing};
 
 use crate::load::add_scene;
 use crate::project::{Beginning, Pause, remove_gone};
+use crate::transition::begin_transition;
 use crate::{
     Blocks, Camera, Keys, Objects, Pad, Place, Project, SceneFile, Settings, Shape, Sounds, Sprite,
-    Text,
+    Text, Tween,
 };
 
 /// The components of an interface. A game without any of them keeps the hashes that it had
@@ -47,6 +48,7 @@ pub struct Interface<'a> {
     pub shape: &'a mut Table<Shape>,
     pub sprite: &'a mut Table<Sprite>,
     pub text: &'a mut Table<Text>,
+    pub tween: &'a mut Table<Tween>,
     pub camera: &'a Table<Camera>,
     pub overlay: &'a mut Table<Overlay>,
     pub pin: &'a Table<Pin>,
@@ -98,14 +100,26 @@ impl Interface<'_> {
         hint.or_else(|| self.entry.get(id).map(|it| &it.hint)).map(|hint| hint.as_str())
     }
 
-    /// The scale of something while it neither glows nor sinks.
+    /// The scale of something while it neither glows nor sinks, and without its tween.
     fn first_scale(&self, id: EntityId) -> Vec2 {
         let look = self.button.get(id).map(|it| it.look);
         let look = look.or_else(|| self.slider.get(id).map(|it| it.look));
         let look = look.or_else(|| self.picker.get(id).map(|it| it.look));
         let look = look.or_else(|| self.entry.get(id).map(|it| it.look));
         let first = look.and_then(|look| look.first).map(|(scale, _)| scale);
+        let first = first.or_else(|| self.tween.get(id)?.own_scale());
         first.unwrap_or_else(|| self.place.get(id).cloned().unwrap_or_default().scale)
+    }
+
+    /// How far a tween has moved something from where it belongs.
+    fn moved(&self, id: EntityId) -> Vec2 {
+        self.tween.get(id).map_or(Vec2::ZERO, Tween::moved)
+    }
+
+    /// Where something is around the object that it is in, without its tween.
+    fn position_of(&self, id: EntityId) -> Option<Vec2> {
+        let place = self.place.get(id)?;
+        Some(layout::minus(place.position, self.moved(id)))
     }
 
     /// The overlay that has the keys, with all of its choices.
@@ -142,8 +156,8 @@ impl Interface<'_> {
             (Some(_), ..) | (_, None, None) => return Vec2::ZERO,
             (_, Some(stack), _) => stack.middle,
             (_, _, Some(page)) => {
-                let place = self.place.get(page).cloned().unwrap_or_default();
-                layout::plus(place.position, self.middle_of(page))
+                let position = self.position_of(page).unwrap_or_default();
+                layout::plus(position, self.middle_of(page))
             }
         };
         let scale = self.first_scale(id);
@@ -218,6 +232,8 @@ pub fn use_interface(world: &mut impl Project) {
 /// A scene that a button or an entry opens.
 struct Opened {
     scene: SceneFile,
+    /// The level to change to, if the scene is a transition.
+    level: Option<SceneFile>,
     /// The layer of the overlay that it came from.
     above: i32,
     /// The entry that its letters are for.
@@ -240,8 +256,11 @@ pub fn finish_interface(world: &mut impl Project) {
     let keyboard = interface.missing_keyboard();
     interface.close_overlays();
     remove_gone(world);
-    for Opened { scene, above, writes } in opened.into_iter().chain(keyboard) {
-        let id = add_scene(world, &scenes, &scene.0, Vec2::ZERO);
+    for Opened { scene, level, above, writes } in opened.into_iter().chain(keyboard) {
+        let id = match level {
+            Some(level) => begin_transition(world, &scenes, level, &scene),
+            None => add_scene(world, &scenes, &scene.0, Vec2::ZERO),
+        };
         if let Some(overlay) = world.interface().overlay.get_mut(id) {
             overlay.writes = writes;
             overlay.layer = overlay.layer.max(above.saturating_add(1));
@@ -341,15 +360,21 @@ impl Interface<'_> {
             Does::Nothing => {}
             Does::Open => {
                 let (scene, above) = (button.scene.clone(), self.layer_of(id));
-                return Some(Opened { scene, above, writes: None });
+                return Some(Opened { scene, level: None, above, writes: None });
             }
             Does::Close => {
                 let overlay = self.overlay_of(id).and_then(|id| self.overlay.get_mut(id));
                 overlay?.is_closing = true;
             }
             Does::OpenLevel => {
-                self.beginning.open_level(button.scene.0.clone());
+                let (level, scene) = (button.scene.clone(), button.through.clone());
+                if !scene.0.is_empty() {
+                    self.pause.end_after_overlay();
+                    let above = self.layer_of(id);
+                    return Some(Opened { scene, level: Some(level), above, writes: None });
+                }
                 self.pause.want(false);
+                self.beginning.open_level(level.0);
             }
             Does::Restart => self.beginning.restart(),
             Does::Quit => self.keys.quit(),
@@ -374,7 +399,7 @@ impl Interface<'_> {
         let entry = self.entry.get(id).filter(|entry| entry.has_keyboard)?;
         let is_open = self.overlay.iter().any(|(_, overlay)| overlay.writes == Some(id));
         let (scene, above) = (entry.keyboard.clone(), self.layer_of(id));
-        (!is_open).then_some(Opened { scene, above, writes: Some(id) })
+        (!is_open).then_some(Opened { scene, level: None, above, writes: Some(id) })
     }
 
     fn layer_of(&self, id: EntityId) -> i32 {

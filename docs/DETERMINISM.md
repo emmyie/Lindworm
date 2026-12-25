@@ -23,6 +23,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 - The generator is PCG32, written in the simulation crate and stored in the state.
 - A number in a range always costs exactly one draw.
 - The seed is chosen when a run starts, and is part of its recording.
+- Particles never draw one. Their chances follow from the tick, the object and the number of the particle.
 
 ## Order
 

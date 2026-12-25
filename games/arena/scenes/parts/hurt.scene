@@ -1,0 +1,20 @@
+lindworm-scene 1
+
+object 00000001 Hurt
+  place
+  particles
+    burst 40
+    color e0f8ff
+    drag 5
+    end_color 2040c000
+    glow 1
+    life 0.7
+    middle_color 5ad1ff
+    order 5
+    rate 0
+    size 0.22
+    speed 20
+    stretch 0.03
+    vary 0.7
+  lifetime
+    seconds 0

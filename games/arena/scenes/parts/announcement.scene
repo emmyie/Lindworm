@@ -12,6 +12,9 @@ object 00000001 Announcement
     shadow_color c23a4e
     size 1.2
     text Wave 1
-  rising
+  tween
+    ease In
+    move_by 0 1
+    opacity 0
+    removes true
     seconds 1.8
-    speed 1

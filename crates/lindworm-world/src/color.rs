@@ -13,6 +13,11 @@ impl Color {
         Color([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255])
     }
 
+    /// The same with eight digits. The last two are the opacity, such as `0xFFDF9A80`.
+    pub const fn hexa(rgba: u32) -> Color {
+        Color(rgba.to_be_bytes())
+    }
+
     /// From 0 for invisible to 1.
     pub fn with_opacity(self, opacity: Fx) -> Color {
         let [red, green, blue, _] = self.0;

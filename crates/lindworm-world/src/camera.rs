@@ -14,6 +14,11 @@ pub struct Camera {
     pub height: Fx,
     #[default(0x14161B)]
     pub background: Color,
+    /// How strongly everything that glows shines on what is around it.
+    #[default(0.5)]
+    #[range(0..=1)]
+    #[later]
+    pub bloom: Fx,
     /// The object that the camera goes after. Without one, it stays where it is, or
     /// goes where a rule or the object around it takes it.
     pub follow: Option<EntityId>,

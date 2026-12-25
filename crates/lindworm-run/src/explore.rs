@@ -16,6 +16,7 @@ use lindworm_world::{
 };
 
 use crate::failure::{Failure, Wrong, step_and_check};
+use crate::history::ROOM;
 use crate::shorten::shorten;
 
 /// Ticks that are played from a kept state.
@@ -184,8 +185,14 @@ impl<W: Project> Search<W> {
     /// Makes space by dropping the state that play went on from most, but never the
     /// start.
     fn keep(&mut self, state: Kept<W>) {
-        if self.states.len() == MOST_STATES {
-            let most = (1..MOST_STATES).max_by_key(|at| (self.states[*at].chosen, Reverse(*at)));
+        let bytes = |state: &Kept<W>| state.sim.game().bytes();
+        let has_room = |states: &[Kept<W>]| {
+            states.len() < MOST_STATES
+                && states.iter().map(bytes).sum::<u64>() + bytes(&state) <= ROOM
+        };
+        while self.states.len() > 1 && !has_room(&self.states) {
+            let most =
+                (1..self.states.len()).max_by_key(|at| (self.states[*at].chosen, Reverse(*at)));
             self.states.remove(most.expect("there are many"));
         }
         self.states.push(state);

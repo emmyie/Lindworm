@@ -109,13 +109,13 @@ Components of removed objects are not dropped after a system
 test: -p lindworm-world --test scenes a_new_level_only_leaves_the_main_scene
 @ crates/lindworm-world/src/project.rs
 <<<
+    let (objects, tables) = world.tables_mut();
     if objects.clean_up() {
         drop_leftovers(objects, tables);
     }
 ---
-    if objects.clean_up() {
-        let _ = tables;
-    }
+    let (objects, _) = world.tables_mut();
+    objects.clean_up();
 >>>
 
 === a-sweep-misses-boxes-that-only-touch

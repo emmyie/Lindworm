@@ -1,0 +1,26 @@
+lindworm-scene 1
+
+object 00000001 Wipe
+  place
+  overlay
+    layer 100
+    pauses true
+    resizes false
+  transition
+    closes 0.6
+    opens 0.6
+
+object 00000002 Darkness
+  in 00000001
+  place
+  shape
+    color 000000
+    size 120 120
+  pin
+    away -1 0
+    to Left
+  tween
+    ease In
+    move_by -120 0
+    plays Backwards
+    seconds 0.6

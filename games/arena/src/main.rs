@@ -22,15 +22,14 @@ mod hud;
 mod menu;
 mod player;
 mod portal;
-mod rising;
 mod rock;
 mod room;
 mod settings;
-mod spark;
 #[cfg(test)]
 mod tests;
 mod title;
 mod waves;
+mod words;
 
 lindworm::project! {
     components {
@@ -45,8 +44,6 @@ lindworm::project! {
         rock: rock::Rock,
         guide: guide::Guide,
         speech: guide::Speech,
-        spark: spark::Spark,
-        rising: rising::Rising,
         room: room::Room,
         hud: hud::Hud,
         heart: heart::Heart,
@@ -73,8 +70,6 @@ lindworm::project! {
         player::get_hurt,
         portal::update,
         guide::update,
-        spark::fade,
-        rising::update,
         room::follow,
         heart::update,
         counter::update,

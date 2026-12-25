@@ -26,11 +26,9 @@ Stored hashes only know the end of each second
 test: -p lindworm-run --test checks a_difference_that_is_gone_again_is_noticed_with_its_tick_and_part
 @ crates/lindworm-run/src/stored.rs
 <<<
-        hash.hash_into(&mut self.ticks);
-        let _ = write!(self.digits, "{:02x}", hash & 0xff);
-        for ((_, part), sum) in part_hashes(sim.game()).iter().zip(&mut self.parts) {
-            part.hash_into(sum);
-        }
+        self.last.hash_into(&mut self.ticks);
+        let _ = write!(self.digits, "{:02x}", self.last & 0xff);
+        self.parts.add(sim.game());
 ---
         let _ = write!(self.digits, "00");
 >>>

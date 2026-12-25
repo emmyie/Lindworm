@@ -27,6 +27,7 @@ mod interface;
 mod keys;
 mod load;
 mod objects;
+mod particles;
 mod physics;
 mod picture;
 mod project;
@@ -42,6 +43,8 @@ mod sprite;
 mod text;
 mod tiles;
 mod timer;
+mod transition;
+mod tween;
 mod writing;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
@@ -65,8 +68,9 @@ pub use lindworm_sim::{
 };
 pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
+pub use particles::{AreaForm, Dot, Particles};
 pub use physics::{Moving, Touch, Touches, physics};
-pub use picture::{Frame, Item, Look, Picture, Writing};
+pub use picture::{Frame, Item, Look, Picture, Swarm, Writing};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
 pub use run_file::{ENGINE_VERSION, RunFile};
@@ -80,6 +84,8 @@ pub use tiles::{
     Cell, Cells, Edge, Joints, Mapped, Paint, Tile, TileForm, TileKind, Tiles, edges, paint,
 };
 pub use timer::{Lifetime, Timer};
+pub use transition::Transition;
+pub use tween::{Ease, Plays, Tween};
 pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
 
 /// What the macros need.
@@ -94,15 +100,19 @@ pub mod __private {
     };
     pub use crate::keys::rebuilt_keys;
     pub use crate::load::{add_scene, load, open_level};
+    pub use crate::particles::{Emitting, Loose, emit_for_editor, keep_for_editor};
     pub use crate::physics::{Index, Indexed};
     pub use crate::project::{
-        Beginning, Next, Pause, begin_system, begin_tick, end_system, end_tick, prepare, restart,
+        Beginning, EFFECT_TABLES, Next, Pause, begin_effects, begin_system, begin_tick, bytes,
+        end_system, end_tick, prepare, restart,
     };
     pub use crate::rebuild::Rebuild;
     pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;
     pub use crate::tiles::{cell_at, cell_center, cells_of_kind, set_tile, tile_kind};
     pub use crate::timer::Aging;
+    pub use crate::transition::begin_transition;
+    pub use crate::tween::Tweening;
     pub use alloc::format;
     pub use alloc::string::String;
     pub use alloc::sync::Arc;

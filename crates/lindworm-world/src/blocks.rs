@@ -64,7 +64,7 @@ fn multiply(a: Vec2, b: Vec2) -> Vec2 {
 }
 
 /// As [`Vec2::turned_by`], stopping at the edge.
-fn turned(vector: Vec2, angle: Angle) -> Vec2 {
+pub(crate) fn turned(vector: Vec2, angle: Angle) -> Vec2 {
     let Vec2 { x, y } = vector;
     let direction = angle.direction();
     Vec2::new(
@@ -92,6 +92,10 @@ pub struct Shape {
     pub border: Fx,
     #[default(0x23262D)]
     pub border_color: Color,
+    /// Adds its color to what is behind it, and lets it shine on what is around it.
+    #[range(0..=1)]
+    #[later]
+    pub glow: Fx,
     /// Whatever has a higher number is drawn on top.
     pub order: i32,
 }

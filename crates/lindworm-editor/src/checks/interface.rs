@@ -104,11 +104,18 @@ impl Checked<'_> {
         found.filter(|it| !self.has_any(it, &["shape", "sprite"])).map(|object| object.id).collect()
     }
 
+    /// Whether a level can change behind this scene, or without any.
+    fn is_transition(&self, scene: &str) -> bool {
+        let top = self.scene.other(scene).and_then(Scene::top);
+        scene.is_empty() || top.is_some_and(|top| self.has_any(top, &["transition"]))
+    }
+
     /// Something that nobody has said yet what it is for.
     fn unfinished(&self, object: &SceneObject) -> Option<Mistake> {
         let value = |field| self.value(object, "button", field);
         let button = match value("does") {
             "Open" | "OpenLevel" if value("scene").is_empty() => Some(Mistake::NO_SCENE),
+            "OpenLevel" if !self.is_transition(value("through")) => Some(Mistake::NO_TRANSITION),
             "ShowPage" if value("page").is_empty() => Some(Mistake::NO_PAGE),
             "ChangeKey" if self.scene.actions.get(value("action")).is_none() => {
                 Some(Mistake::NO_ACTION)
@@ -162,6 +169,11 @@ impl Mistake {
     };
     const NO_SCENE: Mistake =
         Mistake { text: "opens nothing", details: "Choose the scene of its component button." };
+    const NO_TRANSITION: Mistake = Mistake {
+        text: "cannot change the level",
+        details: "The scene in Through of its component button needs the component transition on \
+                  its outermost object. Object > Add effect has some that are finished.",
+    };
     const NO_PAGE: Mistake =
         Mistake { text: "shows no page", details: "Choose the page of its component button." };
     const NO_ACTION: Mistake = Mistake {
@@ -276,9 +288,28 @@ object 7 Lost
 object 8 Second
   in 1
   overlay
+
+object 10 Cave
+  from parts/button
+  in 1
+  button
+    does OpenLevel
+    scene cave
+    through cave
+
+object 11 Forest
+  from parts/button
+  in 1
+  button
+    does OpenLevel
+    scene cave
+    through parts/fade
 ",
         );
         all.others.push(("parts/button".to_owned(), part));
+        all.others.push(("cave".to_owned(), scene("\nobject 1 Cave\n")));
+        let fade = scene("\nobject 1 Fade\n  overlay\n  transition\n");
+        all.others.push(("parts/fade".to_owned(), fade));
         let expected = [
             "Lost (in main) cannot be chosen",
             "Bare (in main) cannot be pressed with the mouse",
@@ -287,6 +318,7 @@ object 8 Second
             "Jump (in main) changes no key",
             "Walk (in main) changes no key",
             "Music (in main) sets nothing",
+            "Cave (in main) cannot change the level",
         ];
         assert_eq!(mistakes(&all), expected);
 

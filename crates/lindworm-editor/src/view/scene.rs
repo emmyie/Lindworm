@@ -343,13 +343,14 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
         (Action::ZoomToSelection, true),
         (Action::Delete, true),
     ];
-    const FOR_NOTHING: [(Action, bool); 10] = [
+    const FOR_NOTHING: [(Action, bool); 11] = [
         (Action::AddBox, false),
         (Action::AddRound, false),
         (Action::AddText, false),
         (Action::AddCamera, false),
         (Action::AddMap, false),
         (Action::AddPart, false),
+        (Action::AddEffect, false),
         (Action::AddEmpty, false),
         (Action::Paste, true),
         (Action::SelectAll, true),
@@ -819,6 +820,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
     canvas.camera = view.camera;
     // The same as in the game, so that colors can be judged here.
     canvas.background = Color(workspace.stage.scenery.background);
+    canvas.bloom = workspace.stage.scenery.bloom;
     if workspace.view.grid {
         draw_grid(&mut canvas, view);
     }
@@ -851,6 +853,9 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
         }
         if let Some(area) = stage.area_of(*id).filter(|_| !stage.is_hidden(*id)) {
             paint::outline(&mut canvas, area, false, 1.0 * point, ui.theme.muted);
+        }
+        if let Some((area, is_round)) = stage.emitting(*id).filter(|_| !stage.is_hidden(*id)) {
+            paint::outline(&mut canvas, area, is_round, 1.0 * point, ui.theme.muted);
         }
     }
     let is_idle = view.gesture.is_none() && is_over && workspace.tool == Tool::Select;

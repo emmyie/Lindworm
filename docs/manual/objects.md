@@ -26,7 +26,7 @@ Only the outermost object of a copy can have values of its own. What is inside o
 
 A scene can only be placed if one object holds all others, because that object stands for the whole copy. The main scene and levels can have as many as they like.
 
-**Levels.** The main scene stays for the whole game, and one level at a time is open inside of it. Put into the main scene what every level needs, such as the camera and the score. [Rules change the level](code.md#change-the-level), for example when the player walks through a portal. Everything that does not belong to the main scene is gone then.
+**Levels.** The main scene stays for the whole game, and one level at a time is open inside of it. Put into the main scene what every level needs, such as the camera and the score. [Rules change the level](code.md#change-the-level), for example when the player walks through a portal, and a [transition](effects.md#5-fade-to-the-next-level) can cover the screen meanwhile. Everything that does not belong to the main scene is gone then.
 
 The [arena](../../games/arena) is put together like this.
 
@@ -66,6 +66,7 @@ Draws a box, a circle or another form in one color.
 | Border | 0 | The width of the line around the shape, from 0 to 1 |
 | Border color | 23262d | |
 | Order | 0 | Whatever has a higher number is drawn on top: shapes, sprites and texts |
+| Glow | 0 | At 1, its color is added to what is behind it, and it [shines](effects.md#light). At 0, it covers what is behind it. |
 
 | Form | |
 |---|---|
@@ -90,6 +91,7 @@ Draws a picture, or one frame of it. **Files** has a **+** that [adds pictures](
 | Flip | off | Shows it as in a mirror, for example to look to the left |
 | Color | ffffff | The picture is multiplied with this color, so white leaves it as it is |
 | Order | 0 | Like that of a shape |
+| Glow | 0 | At 1, its color is added to what is behind it, and it [shines](effects.md#light). At 0, it covers what is behind it. |
 
 How many frames a picture has belongs to the picture itself, so that all sprites share it. Click the picture in **Files** to [cut it into frames](editor.md#pictures).
 
@@ -145,6 +147,7 @@ Writes text, in one or more lines.
 | Shadow color | 000000 | |
 | Speed | 0 | How many letters appear per second, from 0 to 60. With 0, all of them are there at once. [Rules](code.md#write-letter-by-letter) can wait for the end. |
 | Order | 10 | Like that of a shape, so that text is on top of most shapes |
+| Glow | 0 | At 1, its color is added to what is behind it, and it [shines](effects.md#light). At 0, it covers what is behind it. |
 | Shown | | Only in a running game: how many letters have appeared since it started |
 
 **Fonts.** Every game has three:
@@ -211,6 +214,7 @@ What the player sees. The view is centered on the object. If there are several, 
 |---|---|---|
 | Height | 10 | How much of the world fits on the screen from top to bottom, from 1 to 50 |
 | Background | 14161b | The color behind everything. The [settings of the project](editor.md#settings) can change where it starts. |
+| Bloom | 0.5 | How strongly everything that [glows](effects.md#light) shines on what is around it, from 0 to 1 |
 | Follow | nothing | The object that the camera goes after |
 | Delay | 0.2 | How many seconds it is behind that object, from 0 to 2. At 0 it is always right there. |
 | Area | 0, 0 | Width and height of the part of the world that can be seen while the camera follows something. The view stops at its edges. With 0, there is no edge. |
@@ -239,13 +243,95 @@ Plays a WAV or OGG file. [Sound and music](sound.md) explains the details.
 | Group | nothing | Sounds of a group get louder and quieter together. With nothing, it is `effects`, or `music` for music. |
 | Age | 0 | How many ticks ago it started. You only see this while the game runs. |
 
+### Particles
+
+Throws many small things, such as sparks, smoke, fire or rain. [Effects](effects.md) shows how to begin, and which values to change for what.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| On | on | Whether new ones come |
+| Rate | 20 | How many come every second, from 0 to 200 |
+| Burst | 0 | How many come all at once at the start, and whenever a rule turns **On** on again |
+| Seconds | 0 | For how long new ones come, from when they are turned on. With 0, it never ends. |
+| Ahead | off | Looks as if it had been going on for long, such as rain in a new level |
+| Life | 1 | How many seconds each of them is there |
+| Vary | 0.4 | How different they are. With 0.4, some are up to 40 % slower, smaller and shorter there. |
+| Area | 0, 0 | Width and height of the area where they appear. With 0, it is a point. |
+| Area form | Circle | **Circle**, **Box**, or **Ring** for only the edge of a circle |
+| Speed | 4 | In units per second. Below 0, they fly backward. |
+| Spread | 360 | How far they fly apart, in degrees. At 0, all of them fly to where the object points. |
+| Outward | off | They fly away from the middle of the area, wherever the object points |
+| Gravity | 0 | How fast they speed up downward. Below 0, they rise. |
+| Drag | 0 | How quickly the air slows them down |
+| Sway | 0 | How far each of them wanders from its way, such as smoke and snow |
+| Swirl | 0 | How fast they circle around the middle, in degrees per second |
+| Pull | 0 | How much of the way back to the middle they are pulled by the end of their life, from 0 to 1 |
+| Follows | off | They move along with the object. If it is off, they stay behind, like smoke. |
+| Picture | nothing | A PNG file. If it has several frames, each particle shows them once in its life. Without one, they have a **Form**. |
+| Form | Round | The same [forms](#shape) as for a shape |
+| Soft | 0 | How much of the form fades out toward its edge. At 1, only its middle is solid. |
+| Size | 0.3 | How large they are at the start of their life |
+| End size | 0 | How large they are at the end of it |
+| Stretch | 0 | Draws them as long as the way that they fly in this many seconds, such as sparks and rain |
+| Spin | 0 | How fast they turn, in degrees per second, some to the left and some to the right |
+| Color | ffe08a | At the start of their life |
+| Middle color | ff8a3c | In the middle of it |
+| End color | c0302000 | At the end of it. The last two digits say how see-through it is, so this one fades out. |
+| Glow | 0 | At 1, their colors are added to what is behind them, and they [shine](effects.md#light) |
+| Order | 0 | Like that of a shape |
+
+### Tween
+
+Moves, turns, grows, colors and fades the object over time, with everything inside of it. [Move, turn and fade](effects.md#move-turn-and-fade) has examples.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Seconds | 1 | How long it takes |
+| Delay | 0 | How many seconds it waits at first |
+| Plays | Once | See below |
+| Ease | InOut | How it gets from one value to the other, see below |
+| Move by | 0, 0 | How far it moves |
+| Turn by | 0 | How far it turns, in degrees, counterclockwise. 720 is twice around. |
+| Grow to | 1, 1 | How many times as wide and as high it gets |
+| Opacity | 1 | How solid it gets, from 0 for invisible to 1 |
+| Color | ffffff00 | The color that it takes on. The last two digits say how much: 00 changes nothing, and with ff or without them it gets this color. |
+| Border by | 0 | How much wider the line around its shape gets |
+| Removes | off | The object is removed at the end |
+
+| Plays | |
+|---|---|
+| Once | From how the object is to the values of the tween |
+| Backwards | From the values of the tween to how the object is, such as something that appears |
+| Loop | Again and again from the start |
+| BackAndForth | There and back, again and again |
+
+| Ease | |
+|---|---|
+| Linear | At the same speed all the time |
+| In | Slowly at first |
+| Out | Slowly at the end |
+| InOut | Slowly at both ends |
+| Back | A little too far, and back |
+| Bounce | Falls onto its goal, and jumps up a few times |
+| Elastic | Swings around its goal, like something on a spring |
+
+### Transition
+
+Covers the screen while the level changes. It belongs on the outermost object of a scene, next to an **Overlay**. [A change of level of your own](effects.md#a-change-of-level-of-your-own) shows how to make one.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Closes | 0.5 | How many seconds it takes to cover the screen |
+| Stays | 0.1 | How many seconds it stays covered |
+| Opens | 0.5 | How many seconds it takes to show the new level |
+
 ### Lifetime
 
 Removes the object by itself, together with everything inside of it. This is for things that are made while the game runs, such as a shot that hits nothing, or a cloud of smoke.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Seconds | 1 | How long the object is there. With 0, it goes when its **Animation** is over. One that repeats is never over. |
+| Seconds | 1 | How long the object is there. With 0, it goes when its **Animation** is over and the last [particle](#particles) is gone, also of what is inside of it. Something that repeats is never over. |
 
 While the game runs, **Seconds** shows how much is left.
 
@@ -310,6 +396,7 @@ Can be chosen and pressed with the mouse, the keyboard and a controller. Its sha
 | Label text | none | The text for the label |
 | Does | Nothing | What happens when it is pressed, see below |
 | Scene | none | The scene for **Open** and **OpenLevel** |
+| Through | none | For **OpenLevel**: a scene with a **Transition**, which covers the screen meanwhile |
 | Page | none | The object that **ShowPage** shows. The button looks chosen while it is shown. |
 | Action | empty | The action that **ChangeKey** changes |
 | Value text | none | The text that shows the key of that action |

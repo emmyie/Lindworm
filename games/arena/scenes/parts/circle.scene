@@ -1,0 +1,28 @@
+lindworm-scene 1
+
+object 00000001 Circle
+  place
+  overlay
+    layer 100
+    pauses true
+    resizes false
+  transition
+    closes 0.7
+    opens 0.7
+    stays 0.1
+
+object 00000002 Darkness
+  in 00000001
+  place
+  shape
+    border 60.5
+    border_color 0a0c14
+    color 00000000
+    form Round
+    order 100
+    size 120 120
+  tween
+    border_by -60.5
+    ease Out
+    plays Backwards
+    seconds 0.7

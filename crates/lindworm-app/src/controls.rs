@@ -85,6 +85,11 @@ impl Controls {
         self.pressed.contains(&key)
     }
 
+    /// As if the key went down and up again since the last frame, for tests.
+    pub fn tap(&mut self, key: KeyCode) {
+        self.pressed.insert(key);
+    }
+
     /// Like [`Controls::pressed`], but repeats while the key is held.
     pub fn typed(&self, key: KeyCode) -> bool {
         self.typed.contains(&key)

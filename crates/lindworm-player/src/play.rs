@@ -79,6 +79,7 @@ pub fn play<W: Project>(
         keys,
         before: start.clone(),
         now: start,
+        seen: Vec::new(),
         clock: Clock::default(),
         mouse: [0, 0],
         window: 0,
@@ -158,6 +159,25 @@ fn title(name: &str, game: &GameSettings) -> String {
     letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
 }
 
+/// How a tick looks in a window of this shape.
+struct Seen {
+    tick: u32,
+    window: u16,
+    scenery: Scenery,
+}
+
+/// Works out what these two ticks look like. That takes the longest of all with many
+/// particles, and each tick is needed for more than one frame.
+fn look<W: Project>(seen: &mut Vec<Seen>, ticks: [&Sim<W>; 2], window: u16) {
+    let mut old = mem::take(seen);
+    for sim in ticks {
+        let is_it = |seen: &Seen| (seen.tick, seen.window) == (sim.tick(), window);
+        let known = old.iter().position(is_it).map(|place| old.swap_remove(place));
+        let new = || Seen { tick: sim.tick(), window, scenery: scenery(sim, window) };
+        seen.push(known.unwrap_or_else(new));
+    }
+}
+
 struct Player<W: Project> {
     package: String,
     title: String,
@@ -171,6 +191,8 @@ struct Player<W: Project> {
     settings: SettingsInfo,
     before: Sim<W>,
     now: Sim<W>,
+    /// What the last frame showed of these two.
+    seen: Vec<Seen>,
     clock: Clock,
     mouse: [i16; 2],
     /// The shape of the window, as in [`Pad::with_window`].
@@ -252,7 +274,8 @@ impl<W: Project> Program for Player<W> {
         self.follow_settings(controls);
 
         let part = self.clock.part();
-        let mut scenery = between(&scenery(&self.before), &scenery(&self.now), part);
+        look(&mut self.seen, [&self.before, &self.now], self.window);
+        let mut scenery = between(&self.seen[0].scenery, &self.seen[1].scenery, part);
         self.keys.fill_in(&mut scenery);
         let fit = Fit::new(&scenery, screen.size);
         let [x, y] = controls.mouse_pixels;
@@ -412,9 +435,10 @@ fn step<W: Project>(sim: &mut Sim<W>, pad: Pad) -> Result<(), Crash> {
     step_or_crash(sim, &[pad]).map_err(|crash| Crash { tick: crash.tick + 1, ..crash })
 }
 
-fn scenery<W: Project>(sim: &Sim<W>) -> Scenery {
+/// What a window of this shape shows.
+fn scenery<W: Project>(sim: &Sim<W>, window: u16) -> Scenery {
     // What the rules draw for the person who makes the game is not for players.
-    Scenery { marks: Vec::new(), ..lindworm_link::picture(&sim.game().picture()) }
+    Scenery { marks: Vec::new(), ..lindworm_link::picture(&sim.game().picture_in(window)) }
 }
 
 /// Players can then tell the author what went wrong.
@@ -460,6 +484,32 @@ mod tests {
     lindworm_world::project! {
         components {}
         systems { fail }
+    }
+
+    #[test]
+    fn each_tick_is_worked_out_once_for_a_window() {
+        let start = Sim::<World>::new(1, &Scene::default());
+        let mut next = start.clone();
+        next.step(&[Pad::default()]);
+        let mut seen = Vec::new();
+        look(&mut seen, [&start, &start], 100);
+        look(&mut seen, [&start, &next], 100);
+        let shown = |seen: &[Seen]| seen.iter().map(|it| (it.tick, it.window)).collect::<Vec<_>>();
+        assert_eq!(shown(&seen), [(0, 100), (1, 100)]);
+
+        // A mark shows which ones were kept.
+        let mark = |seen: &mut Vec<Seen>| seen[1].scenery.background = [1, 2, 3, 4];
+        let is_marked = |seen: &Seen| seen.scenery.background == [1, 2, 3, 4];
+        mark(&mut seen);
+        look(&mut seen, [&start, &next], 100);
+        assert!(is_marked(&seen[1]), "nothing changed");
+        let mut last = next.clone();
+        last.step(&[Pad::default()]);
+        look(&mut seen, [&next, &last], 100);
+        assert!(is_marked(&seen[0]) && !is_marked(&seen[1]), "the last one is now the one before");
+        look(&mut seen, [&next, &last], 200);
+        assert!(!is_marked(&seen[0]), "a window of another shape shows something else");
+        assert_eq!(shown(&seen), [(1, 200), (2, 200)]);
     }
 
     #[test]

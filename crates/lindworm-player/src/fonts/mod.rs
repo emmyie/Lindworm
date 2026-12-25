@@ -225,8 +225,11 @@ impl Fonts {
             for sign in signs.iter().filter(|_| is_there) {
                 let brush = Brush { item, words, coat };
                 let shape = brush.shape(sign, letters, pictures);
+                // What lies around the letters is there to be darker than them.
+                let glow = if coat == Coat::Letters { item.glow } else { 0.0 };
                 canvas.shapes.extend(shape.map(|shape| Shape {
                     center: placed(item, shape.center),
+                    glow,
                     ..shape.turned(item.angle)
                 }));
             }

@@ -60,11 +60,20 @@ fn closer_by(now: Fx, goal: Fx, quickness: Fx) -> Fx {
 }
 
 /// Lets something glide to how it should look. As long as it looks like at first, rules can
-/// change its color and its scale.
+/// change its color and its scale. A tween can make it larger at the same time.
 fn show(interface: &mut Interface, id: EntityId, glow: Fx, sink: Fx) {
     let color = interface.shape.get(id).map(|shape| shape.color);
     let color = color.or_else(|| interface.sprite.get(id).map(|sprite| sprite.color));
     let Some(place) = interface.place.get_mut(id) else { return };
+    let mut tween = interface.tween.get_mut(id);
+    let (own, grown) = match &tween {
+        // Before its first tick, nobody knows how large the object is without it.
+        Some(tween) => match tween.own_scale() {
+            Some(own) => (own, tween.grown()),
+            None => return,
+        },
+        None => (place.scale, Vec2::new(Fx::ONE, Fx::ONE)),
+    };
     let Some((look, grows, chosen_color)) = lively(
         interface.button.get_mut(id).map(|it| (&mut it.look, it.grows, it.chosen_color)),
         interface.slider.get_mut(id).map(|it| (&mut it.look, it.grows, it.chosen_color)),
@@ -76,7 +85,7 @@ fn show(interface: &mut Interface, id: EntityId, glow: Fx, sink: Fx) {
     let is_at_rest = |look: &Liveliness| look.glow == Fx::ZERO && look.sink == Fx::ZERO;
     let was_at_rest = is_at_rest(look);
     if was_at_rest {
-        look.first = Some((place.scale, color.unwrap_or_default()));
+        look.first = Some((own, color.unwrap_or_default()));
     }
     look.glow = closer(look.glow, glow);
     look.sink = closer(look.sink, sink);
@@ -84,7 +93,11 @@ fn show(interface: &mut Interface, id: EntityId, glow: Fx, sink: Fx) {
         return;
     };
     let size = (Fx::ONE - SINKS * look.sink).saturating_add(grows.saturating_mul(look.glow));
-    place.scale = Vec2::new(scale.x.saturating_mul(size), scale.y.saturating_mul(size));
+    let scaled = |scale: Fx, grown: Fx| scale.saturating_mul(size).saturating_mul(grown);
+    place.scale = Vec2::new(scaled(scale.x, grown.x), scaled(scale.y, grown.y));
+    if let Some(tween) = &mut tween {
+        tween.accept(scale, place.scale);
+    }
     let color = first.mix(chosen_color, look.glow);
     if let Some(shape) = interface.shape.get_mut(id) {
         shape.color = color;

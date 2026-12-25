@@ -17,7 +17,9 @@ use crate::names::title;
 use crate::project::files::name;
 use crate::run::Phase;
 use crate::upgrade;
-use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search, drawing, painting, parts};
+use crate::view::{
+    self, Dialog, FindBox, NewFile, NewKind, Search, drawing, effects, painting, parts,
+};
 use crate::workspace::{Focus, Screen, Subject, Tool, Workspace};
 
 const ISSUES: &str = "https://github.com/emmyie/Lindworm/issues";
@@ -53,6 +55,7 @@ pub enum Action {
     AddCamera,
     AddMap,
     AddPart,
+    AddEffect,
     Hide,
     Lock,
     AddComponent,
@@ -195,6 +198,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::AddCamera, "Add camera", Some(Icon::Camera), Menu::Object, NO_KEY),
     info(Action::AddMap, "Add map of tiles", Some(Icon::Tiles), Menu::Object, NO_KEY),
     info(Action::AddPart, "Add part of an interface", Some(Icon::Computer), Menu::Object, command_shift('i')),
+    info(Action::AddEffect, "Add effect", Some(Icon::Sparkles), Menu::Object, NO_KEY),
     info(Action::Rename, "Rename", None, Menu::Object, key(KeyCode::F2)),
     info(Action::Hide, "Hide in the editor", Some(Icon::EyeOff), Menu::Object, command_shift('h')),
     info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, command('l')),
@@ -657,6 +661,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::AddCamera => add(workspace, "Camera", vec![part("camera", &[])]),
         Action::AddMap => add_map(workspace),
         Action::AddPart => parts::open(workspace, ui),
+        Action::AddEffect => effects::open(workspace, ui),
         Action::ToolSelect => workspace.tool = Tool::Select,
         Action::ToolBox
         | Action::ToolRound

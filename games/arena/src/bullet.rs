@@ -1,9 +1,7 @@
 use lindworm::prelude::*;
 
+use crate::World;
 use crate::chaser::{self, Hit};
-use crate::{World, spark};
-
-const COLOR: Color = Color::hex(0xFFE08A);
 
 /// Flies on until it hits something, or until its lifetime is over. The player adds
 /// these while the game runs.
@@ -45,7 +43,7 @@ pub fn update(world: &mut World) {
         }
         if hit.is_some() {
             let position = world.place[id].position;
-            spark::burst(world, position, COLOR, 3, fx!(6));
+            world.add_scene("parts/impact", position);
             world.objects.remove(id);
         }
     }

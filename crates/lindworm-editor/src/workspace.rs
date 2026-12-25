@@ -10,7 +10,7 @@ use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, WishInfo};
 use lindworm_player::{KeyReader, Media};
 use lindworm_plugin::{Event, Message};
-use lindworm_world::{ENGINE_VERSION, Form, PadBits, Part, Scene, SceneObject};
+use lindworm_world::{ENGINE_VERSION, Form, PadBits, Part, Scene, SceneObject, TICKS_PER_SECOND};
 
 use crate::actions::{self, Request};
 use crate::browse::Browse;
@@ -192,6 +192,8 @@ pub struct Workspace {
     pub events: Vec<Event>,
     was_playing: bool,
     was_building: bool,
+    /// The time since the last tick of the particles in the scene.
+    unflowed: Duration,
     gestures: u64,
     /// No other editor can open the project while this one is held. It comes last,
     /// so that it is let go after everything else.
@@ -264,6 +266,7 @@ impl Workspace {
             events: Vec::new(),
             was_playing: false,
             was_building: false,
+            unflowed: Duration::ZERO,
             gestures: 0,
             marks,
             progress,
@@ -355,7 +358,9 @@ impl Workspace {
         let hidden = self.marks.with_contents(Mark::Hidden, scene);
         let wanted = self.stage.wanted_with(&self.selection);
         let sight = Sight { hidden, window: self.view.window, wanted };
-        self.stage = Stage::seen(&self.document.alone(), sight);
+        let stage = Stage::seen(&self.document.alone(), sight);
+        let mut before = std::mem::replace(&mut self.stage, stage);
+        self.stage.keep_particles(&mut before);
         // Loading the main scene too is only needed to judge the cameras of a level.
         self.stage.has_outer_camera = self.single_scene().is_some()
             && self.stage.has_camera()
@@ -387,6 +392,7 @@ impl Workspace {
     pub fn update(&mut self, elapsed: Duration, input: PadBits) {
         self.holds_complaint = false;
         self.update_stage();
+        self.let_particles_flow(elapsed);
         let was_behind = self.builder.is_behind();
         if let Some(program) = self.builder.update() {
             self.built_code = code_stamp(&self.folder);
@@ -415,6 +421,9 @@ impl Workspace {
         self.look_at_browse();
         if self.run.update(elapsed, input) {
             self.keys.next_tick();
+        } else if self.run.phase() != Phase::Running || !self.run.is_ready() {
+            // It would otherwise be the first thing that the next game notices.
+            self.keys.forget_taps();
         }
         self.keys.set_writing(self.run.moment().is_some_and(|moment| moment.settings.is_writing));
         self.look_at_defaults();
@@ -443,6 +452,18 @@ impl Workspace {
         }
         if self.safety.is_due() {
             self.update_safety_copy();
+        }
+    }
+
+    /// The scene stands still while it is edited, but its particles show what they look like.
+    fn let_particles_flow(&mut self, elapsed: Duration) {
+        const TICK: Duration = Duration::from_nanos(1_000_000_000 / TICKS_PER_SECOND as u64);
+        // After a pause, such as a window that was hidden, they only go on.
+        self.unflowed = (self.unflowed + elapsed).min(TICK * 6);
+        let ticks = self.unflowed.as_nanos() / TICK.as_nanos();
+        self.unflowed -= TICK * ticks as u32;
+        if ticks > 0 && self.run.phase() == Phase::Stopped {
+            self.stage.flow(ticks as u32, &self.selection);
         }
     }
 
@@ -602,6 +623,8 @@ impl Workspace {
         }
         let name = name.to_owned();
         if self.staged.1 != name {
+            // The objects of another scene can have the same ids, and would get its particles.
+            self.stage = Stage::new(&Scene::default());
             self.selection.clear();
             self.marks.go_to(&name);
             self.view.show_another_scene(&self.staged.1, &name);
