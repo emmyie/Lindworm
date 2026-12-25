@@ -1,0 +1,104 @@
+# What the editor and a running game tell each other.
+
+=== a-cut-off-message-is-read-as-far-as-it-goes
+A cut-off message is read as far as it goes
+test: -p lindworm-link --lib framing::tests::messages_and_text_come_apart_wherever_the_bytes_are_cut
+@ crates/lindworm-link/src/framing.rs
+<<<
+            let Some(content) = message.get(start..start + length) else { break };
+---
+            let Some(content) = message.get(start..(start + length).min(message.len())) else { break };
+>>>
+
+=== a-mark-split-between-two-reads-is-taken-for-text
+A mark split between two reads is taken for text
+test: -p lindworm-link --lib framing::tests::messages_and_text_come_apart_wherever_the_bytes_are_cut
+@ crates/lindworm-link/src/framing.rs
+<<<
+            let partial = (1..MARK.len()).rev().find(is_partial).unwrap_or(0);
+---
+            let partial = (1..2).rev().find(is_partial).unwrap_or(0);
+>>>
+
+=== a-damaged-message-is-silently-skipped
+A damaged message is silently skipped
+program: -p lindworm --test link
+@ crates/lindworm-link/src/framing.rs
+<<<
+            pieces.push(read.map_or(Piece::Unreadable, Piece::Message));
+---
+            pieces.extend(read.ok().map(Piece::Message));
+>>>
+
+=== the-game-ignores-a-message-that-it-cannot-read
+The game ignores a message that it cannot read
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+                    Piece::Unreadable => stop_at_unreadable(),
+---
+                    Piece::Unreadable => {}
+>>>
+
+=== text-of-repeated-ticks-is-shown-again
+Text of repeated ticks is shown again
+program: -p lindworm --test link
+@ crates/lindworm-link/src/process.rs
+<<<
+                Piece::Text(_) if is_past => continue,
+---
+>>>
+
+=== graphs-survive-a-cut-and-arrive-late
+Graphs survive a cut and arrive late
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+            ToGame::Cut { tick } => {
+                self.drop_tracing()?;
+---
+            ToGame::Cut { tick } => {
+>>>
+
+=== a-second-question-for-graphs-replaces-the-first
+A second question for graphs replaces the first
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+                // The editor asks for one at a time. Another one waits for the first.
+                self.go_on_tracing(|| None)?;
+---
+>>>
+
+=== more-graph-ticks-are-appended-across-a-gap
+More graph ticks are appended across a gap
+test: -p lindworm-link --lib message::tests::long_graphs_lose_their_first_ticks
+@ crates/lindworm-link/src/message.rs
+<<<
+            && self.last() + 1 == next.first
+---
+            && self.last() < next.first
+>>>
+
+=== hashes-packed-for-the-pipe-lose-one-repeat
+Hashes packed for the pipe lose one repeat
+test: -p lindworm-link --lib hashes::tests::repeated_hashes_are_only_counted
+@ crates/lindworm-link/src/hashes.rs
+<<<
+                return repeat_n(last, count.parse().unwrap_or(0));
+---
+                return repeat_n(last, count.parse().unwrap_or(1).min(1));
+>>>
+
+=== run-with-a-tick-to-show-ignores-it
+Run with a tick to show ignores it
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+                self.run(seed, &scene, &inputs)?;
+                self.show(show)
+---
+                self.run(seed, &scene, &inputs)?;
+                let _ = show;
+                self.show(u32::MAX)
+>>>

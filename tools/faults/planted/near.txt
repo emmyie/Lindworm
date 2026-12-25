@@ -1,0 +1,344 @@
+# The index that makes `near` fast, and the notes of what changed since it was made.
+
+=== a-value-of-a-table-can-change-unnoticed
+A value of a table can change unnoticed
+test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        let row = self.rows.get_mut(id.index as usize)?.as_mut()?;
+        self.watched.note(id.index);
+---
+        let row = self.rows.get_mut(id.index as usize)?.as_mut()?;
+>>>
+
+=== a-value-that-is-set-is-not-noted
+A value that is set is not noted
+test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        self.watched.note(id.index);
+        let index = id.index as usize;
+---
+        let index = id.index as usize;
+>>>
+
+=== a-value-that-is-removed-is-not-noted
+A value that is removed is not noted
+test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        let row = self.rows.get_mut(id.index as usize)?;
+        self.watched.note(id.index);
+---
+        let row = self.rows.get_mut(id.index as usize)?;
+>>>
+
+=== values-that-are-filtered-out-are-not-noted
+Values that are filtered out are not noted
+test: -p lindworm-sim --lib storage::tests::a_watched_table_notes_every_way_to_change_it
+@ crates/lindworm-sim/src/storage.rs
+<<<
+                self.watched.note(index);
+            }
+        }
+        self.drop_empty_end();
+---
+            }
+        }
+        self.drop_empty_end();
+>>>
+
+=== changes-of-all-values-at-once-are-not-noted
+Changes of all values at once are not noted
+test: -p lindworm-world --lib physics::near::tests::it_sees_changes_of_a_whole_table
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        self.watched.note_all();
+---
+>>>
+
+=== another-parent-is-not-noted
+Another parent is not noted
+test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        self.watched.note(id.index);
+        slot.value.as_mut().filter(|_| slot.generation == id.generation)
+---
+        slot.value.as_mut().filter(|_| slot.generation == id.generation)
+>>>
+
+=== a-removed-object-is-not-noted
+A removed object is not noted
+test: -p lindworm-sim --lib storage::tests::a_watched_pool_notes_every_way_to_change_it
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        self.free.push(id.index);
+        self.watched.note(id.index);
+---
+        self.free.push(id.index);
+>>>
+
+=== a-new-object-is-not-noted
+A new object is not noted
+test: -p lindworm-sim --lib storage::tests::a_watched_pool_notes_every_way_to_change_it
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        self.watched.note(index);
+        EntityId { index, generation: 0 }
+---
+        EntityId { index, generation: 0 }
+>>>
+
+=== a-new-object-in-a-used-place-is-not-noted
+A new object in a used place is not noted
+test: -p lindworm-sim --lib storage::tests::a_watched_pool_notes_every_way_to_change_it
+@ crates/lindworm-sim/src/storage.rs
+<<<
+            self.watched.note(index);
+            return EntityId { index, generation };
+---
+            return EntityId { index, generation };
+>>>
+
+=== a-copy-goes-on-with-the-notes-of-the-original
+A copy goes on with the notes of the original
+test: -p lindworm-world --lib physics::near::tests::it_sees_changes_of_a_whole_table
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        Watched(None)
+    }
+}
+---
+        let mut w = Watched(None); if let Some(c) = &self.0 { w.start(&c.watch) } w
+    }
+}
+>>>
+
+=== notes-for-another-index-count-for-this-one
+Notes for another index count for this one
+test: -p lindworm-sim --lib storage::tests::a_watched_table_notes_every_way_to_change_it
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        Arc::ptr_eq(&self.0, &other.0)
+---
+        { let _ = other; true }
+>>>
+
+=== what-is-inside-of-a-changed-object-is-forgotten
+What is inside of a changed object is forgotten
+test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+        let Some((_, inside)) = self.inside.at_index(index) else { return };
+---
+        let Some((_, inside)) = self.inside.at_index(index).filter(|_| false) else { return };
+>>>
+
+=== only-the-first-level-inside-is-updated
+Only the first level inside is updated
+test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+            waiting.extend(self.inside.get(id).into_iter().flatten());
+---
+>>>
+
+=== what-is-inside-of-something-inside-stops-one-too-early
+What is inside of something inside stops one too early
+test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+        inner = outer;
+    }
+---
+        inner = outer; break;
+    }
+>>>
+
+=== the-index-does-not-ask-for-changed-objects
+The index does not ask for changed objects
+test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+            world.objects.changes(&self.watch)?,
+---
+            world.place.changes(&self.watch)?,
+>>>
+
+=== the-index-does-not-ask-for-changed-places
+The index does not ask for changed places
+test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+            world.place.changes(&self.watch)?,
+---
+            world.collider.changes(&self.watch)?,
+>>>
+
+=== the-index-does-not-ask-for-changed-colliders
+The index does not ask for changed colliders
+test: -p lindworm-world --lib physics::near::tests::it_sees_changes_of_a_whole_table
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+            world.collider.changes(&self.watch)?,
+---
+            world.place.changes(&self.watch)?,
+>>>
+
+=== objects-without-a-usual-parent-are-forgotten
+Objects without a usual parent are forgotten
+test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+        found.extend(&made.strange);
+---
+>>>
+
+=== objects-without-a-usual-parent-are-not-recognized
+Objects without a usual parent are not recognized
+test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_itself
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+            if objects.get(outermost).is_none_or(|object| object.parent.is_some()) {
+---
+            if objects.get(outermost).is_none_or(|_| false) {
+>>>
+
+=== objects-of-a-parent-that-is-gone-are-forgotten
+Objects of a parent that is gone are forgotten
+test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+            if objects.get(outermost).is_none_or(|object| object.parent.is_some()) {
+---
+            if objects.get(outermost).is_some_and(|object| object.parent.is_some()) {
+>>>
+
+=== the-first-64-changes-are-skipped
+The first 64 changes are skipped
+test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_among_thousands
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+        for word in 0..words {
+---
+        for word in 1..words {
+>>>
+
+=== only-one-of-64-changes-is-seen
+Only one of 64 changes is seen
+test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_among_thousands
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+                bits &= bits - 1;
+---
+                bits = 0;
+>>>
+
+=== changes-of-what-is-inside-are-skipped
+Changes of what is inside are skipped
+test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+            if self.has(id.index()) {
+---
+            if !self.has(id.index()) {
+>>>
+
+=== places-are-not-watched-again-after-a-change
+Places are not watched again after a change
+test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+        place.watch(&made.watch);
+---
+>>>
+
+=== an-object-can-be-found-twice
+An object can be found twice
+test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_among_thousands
+@ crates/lindworm-world/src/physics/near.rs
+<<<
+    found.dedup();
+---
+>>>
+
+=== areas-are-too-small
+Areas are too small
+test: -p lindworm-world --lib physics::near::tests::it_sees_changes_of_a_whole_table
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+            let area = Area::around(place.position.into(), reach_at_most(collider, &place));
+---
+            let area = Area::around(place.position.into(), reach_at_most(collider, &place) * super::fine::Fine::ratio(1, 4));
+>>>
+
+=== the-place-inside-of-the-parent-counts-as-the-place-in-the-world
+The place inside of the parent counts as the place in the world
+test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change_at_once
+@ crates/lindworm-world/src/physics/index.rs
+<<<
+            let place = objects.place(place, id);
+---
+            let place = place.get(id).cloned().unwrap_or_default();
+>>>
+
+=== an-area-leaves-out-one-corner
+An area leaves out one corner
+test: -p lindworm-world --lib physics::areas::tests::it_finds_exactly_the_areas_that_meet
+@ crates/lindworm-world/src/physics/areas.rs
+<<<
+            high: Fine2::new(high.x.max(other.high.x), high.y.max(other.high.y)),
+---
+            high: Fine2::new(high.x, high.y),
+>>>
+
+=== a-group-of-areas-leaves-out-the-low-corner
+A group of areas leaves out the low corner
+test: -p lindworm-world --lib physics::areas::tests::it_finds_exactly_the_areas_that_meet
+@ crates/lindworm-world/src/physics/areas.rs
+<<<
+            low: Fine2::new(low.x.min(other.low.x), low.y.min(other.low.y)),
+---
+            low,
+>>>
+
+=== areas-that-only-touch-do-not-count
+Areas that only touch do not count
+test: -p lindworm-world --lib physics::areas::tests::it_finds_exactly_the_areas_that_meet
+@ crates/lindworm-world/src/physics/areas.rs
+<<<
+        self.low.x <= other.high.x
+---
+        self.low.x < other.high.x
+>>>
+
+=== the-furthest-corner-is-only-looked-for-on-one-side
+The furthest corner is only looked for on one side
+test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_as_a_look_at_every_collider
+@ crates/lindworm-world/src/form/points.rs
+<<<
+            .fold(Vec2::ZERO, |most, at| Vec2::new(most.x.max(at.x.abs()), most.y.max(at.y.abs())));
+---
+            .fold(Vec2::ZERO, |most, at| Vec2::new(most.x.max(at.x), most.y.max(at.y.abs())));
+>>>
+
+=== a-free-form-is-as-large-as-its-size-and-not-as-its-points
+A free form is as large as its size and not as its points
+test: -p lindworm-world --lib physics::near::tests::it_finds_the_same_among_thousands
+@ crates/lindworm-world/src/physics/near.rs
+<<<
+        Form::Free => far(collider.points.furthest(), place.scale),
+---
+        Form::Free => far(collider.size, place.scale),
+>>>
+
+=== the-closest-corner-is-the-furthest
+The closest corner is the furthest
+test: -p lindworm-world --lib physics::convex::tests::one_length_is_enough_for_the_distance
+@ crates/lindworm-world/src/physics/convex.rs
+<<<
+        let corner = corner.min_by_key(|way| way.square()).map(Fine2::length);
+---
+        let corner = corner.max_by_key(|way| way.square()).map(Fine2::length);
+>>>

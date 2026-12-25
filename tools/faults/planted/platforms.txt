@@ -1,0 +1,96 @@
+# What could differ between Linux, Windows and the web.
+
+=== a-random-choice-depends-on-the-width-of-usize
+A random choice depends on the width of usize
+test: -p lindworm-sim --lib --target wasm32-wasip1 rng::tests::choices_are_the_same_everywhere
+@ crates/lindworm-sim/src/rng.rs
+<<<
+        ((u64::from(self.next_u32()) * u64::from(limit)) >> 32) as u32
+---
+        ((u64::from(self.next_u32()) * u64::from(limit)) >> (usize::BITS / 2)) as u32
+>>>
+
+=== list-lengths-hashed-as-usize
+List lengths hashed as usize
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-sim/src/storage.rs
+<<<
+    let length = u32::try_from(length).expect("a list in the state has over 4 billion items");
+    length.hash_into(hasher);
+---
+    hasher.write(&length.to_le_bytes());
+>>>
+
+=== physics-square-root-through-f64
+Physics square root through f64
+lint: -p lindworm-world float_arithmetic
+@ crates/lindworm-world/src/physics/fine.rs
+<<<
+        narrow(raw.isqrt() as i128)
+    }
+
+    /// Radians as an angle, where 2^32 is a full turn.
+---
+        let mut guess = raw as f64;
+        for _ in 0..80 {
+            guess = 0.5 * (guess + raw as f64 / guess);
+        }
+        narrow(guess as i128)
+    }
+
+    /// Radians as an angle, where 2^32 is a full turn.
+>>>
+
+=== multiplication-through-f32
+Multiplication through f32
+test: -p lindworm-sim --lib fx::tests::multiplication_rounds_to_nearest_with_ties_up
+@ crates/lindworm-sim/src/fx.rs
+<<<
+        (i64::from(self.0) * i64::from(other.0) + (1 << 15)) >> 16
+---
+        ((self.0 as f32 * other.0 as f32) / 65536.0 + 0.5) as i64
+>>>
+
+=== scenes-of-a-game-embedded-in-the-order-the-folder-lists-them
+Scenes of a game embedded in the order the folder lists them
+test: -p lindworm-derive --test files the_files_of_a_package_become_parts_of_it
+@ crates/lindworm-derive/src/files.rs
+<<<
+    found.sort();
+---
+>>>
+
+=== lindworm-world-is-built-with-the-standard-library
+Lindworm-world is built with the standard library
+script: tools/check-rules.sh
+@ crates/lindworm-world/src/lib.rs
+<<<
+#![no_std]
+---
+>>>
+
+=== the-rules-count-outside-of-the-world
+The rules count in a global that no snapshot has
+script: tools/check-rules.sh
+@ crates/lindworm-world/src/project.rs
+<<<
+/// Gets ready for the questions that the system will most likely ask.
+---
+static SYSTEMS_DONE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Gets ready for the questions that the system will most likely ask.
+>>>
+
+=== the-rules-ask-for-the-platform
+The rules do something else on Windows
+script: tools/check-rules.sh
+@ crates/lindworm-world/src/project.rs
+<<<
+    if objects.clean_up() {
+        drop_leftovers(objects, tables);
+    }
+---
+    if objects.clean_up() && !cfg!(windows) {
+        drop_leftovers(objects, tables);
+    }
+>>>

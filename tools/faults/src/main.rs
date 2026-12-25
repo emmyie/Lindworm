@@ -78,7 +78,7 @@ fn run(wanted: &Wanted) -> io::Result<bool> {
     let root = here.join("../..").canonicalize()?;
     let faults =
         wanted.choose(fault::read_all(&here.join("planted"))?).map_err(io::Error::other)?;
-    let trial = Trial::new(&root)?;
+    let trial = Trial::new(&root, wanted.part.0)?;
     println!("Without a fault:");
     if !trial.passes_without(&faults)? {
         println!("\nA test fails without any fault, or it is not there. Repair that first.");

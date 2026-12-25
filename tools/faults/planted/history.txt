@@ -1,0 +1,129 @@
+# Going back in time and repeating.
+
+=== cut-keeps-the-states-near-the-last-question
+Cut keeps the states near the last question
+test: -p lindworm-run --test checks any_order_of_questions_and_changes_gives_the_states_of_a_fresh_repeat
+@ crates/lindworm-run/src/history.rs
+<<<
+        self.near.take();
+---
+>>>
+
+=== cut-keeps-the-reopened-snapshots
+Cut keeps the reopened snapshots
+test: -p lindworm-run --test checks a_cut_forgets_what_was_looked_at_after_it
+@ crates/lindworm-run/src/history.rs
+<<<
+        self.reopened.take();
+---
+>>>
+
+=== a-branch-keeps-later-snapshots
+A branch keeps later snapshots
+test: -p lindworm-run --test checks any_order_of_questions_and_changes_gives_the_states_of_a_fresh_repeat
+@ crates/lindworm-run/src/history.rs
+<<<
+        let snapshots = self.snapshots[..=self.last_before(tick)].to_vec();
+---
+        let snapshots = self.snapshots.to_vec();
+>>>
+
+=== cut-keeps-the-inputs-after-the-tick
+Cut keeps the inputs after the tick
+test: -p lindworm-run --test checks a_cut_is_the_same_as_a_branch
+@ crates/lindworm-run/src/history.rs
+<<<
+        // The inputs that caused a crash go as well.
+        self.recording.truncate(tick);
+---
+        if self.crash.is_some() {
+            self.recording.truncate(tick);
+        }
+>>>
+
+=== systems-see-the-next-tick-number
+Systems see the next tick number
+test: -p lindworm-run --test checks a_crash_after_a_snapshot_leaves_the_last_good_state
+@ crates/lindworm-sim/src/game.rs
+<<<
+        let tick = Tick { number: self.tick, inputs };
+---
+        let tick = Tick { number: self.tick + 1, inputs };
+>>>
+
+=== at-from-goes-on-from-a-state-that-is-too-far-behind
+At_from goes on from a state that is too far behind
+test: -p lindworm-run --test checks a_known_state_saves_ticks_and_changes_nothing
+@ crates/lindworm-run/src/history.rs
+<<<
+        if (first..=tick).contains(&known.tick()) && tick <= self.last_tick() {
+---
+        if known.tick() <= tick && tick <= self.last_tick() {
+>>>
+
+=== the-rollback-check-no-longer-rolls-back
+The rollback check no longer rolls back
+test: -p lindworm --test kept a_run_starts_with_what_was_saved_before_it
+@ crates/lindworm-run/src/checks.rs
+<<<
+        sim = recent[0].0.clone();
+---
+        sim = recent[recent.len() - 1].0.clone();
+>>>
+
+=== the-comparison-accepts-a-list-that-ends-early
+The comparison accepts a list that ends early
+test: -p lindworm-run --test checks a_run_that_ends_early_is_not_the_same
+@ crates/lindworm-run/src/checks.rs
+<<<
+    if same == expected.len() && same == actual.len() {
+---
+    if same == expected.len().min(actual.len()) {
+>>>
+
+=== the-check-for-hidden-state-runs-one-game-after-the-other
+The check for hidden state runs one game after the other
+test: -p lindworm-run --test checks a_global_is_caught_that_only_two_runs_in_turn_share
+@ crates/lindworm-run/src/checks.rs
+<<<
+    for inputs in recording.ticks() {
+        for ((sim, alone), expected) in sims.iter_mut().zip([recording, &other]).zip(&expected) {
+---
+        for ((sim, alone), expected) in sims.iter_mut().zip([recording, &other]).zip(&expected) {
+    for inputs in recording.ticks() {
+>>>
+
+=== editor-shows-the-old-past-state-after-a-cut
+Editor shows the old past state after a cut
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+                self.before_end = None;
+                self.past = None;
+                self.crash = None;
+                self.broken.take_if(|broken| broken.tick > end);
+---
+                self.before_end = None;
+                self.crash = None;
+                self.broken.take_if(|broken| broken.tick > end);
+>>>
+
+=== editor-keeps-the-state-before-the-end-after-a-cut
+Editor keeps the state before the end after a cut
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+                look_back(|| self.history.cut(end))?;
+                self.before_end = None;
+---
+                look_back(|| self.history.cut(end))?;
+>>>
+
+=== editor-keeps-a-broken-check-after-a-cut
+Editor keeps a broken check after a cut
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+                self.broken.take_if(|broken| broken.tick > end);
+---
+>>>

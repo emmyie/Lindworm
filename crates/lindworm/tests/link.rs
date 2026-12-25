@@ -138,6 +138,7 @@ fn main() {
     let mut game = Game::start();
     game.runs_and_repeats();
     game.forgets_a_past_that_was_cut();
+    game.forgets_what_was_before_a_cut_end();
     game.sends_scenes_and_levels();
     game.follows_a_name();
     game.remembers_a_broken_check();
@@ -364,6 +365,24 @@ impl Game {
         let moment = self.moment();
         assert_eq!((moment.tick, moment.end), (20, 25));
         assert_eq!(x_of(&moment), stands, "nobody walked on after the cut");
+    }
+
+    /// The same for the values one tick before the end, which are shown next to the new ones.
+    fn forgets_what_was_before_a_cut_end(&mut self) {
+        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let (scene, inputs) = (SCENE.to_owned(), vec![right; 30]);
+        self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let hero = self.moment().objects[0].id;
+        self.process.send(ToGame::Watch { object: Some(hero) });
+        self.process.send(ToGame::Show { tick: 30 });
+        self.moment();
+        // This one is worked out from the past, and the other one is the new end.
+        self.process.send(ToGame::Show { tick: 10 });
+        let expected = self.moment().watched;
+        self.process.send(ToGame::Cut { tick: 10 });
+        assert_eq!(self.moment().watched, expected);
     }
 
     /// Going back always starts from a snapshot, and going forward from the last tick

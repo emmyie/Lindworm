@@ -1,0 +1,58 @@
+# Pictures and sounds, which may never change the rules.
+
+=== the-mouse-of-the-rules-shakes-with-the-picture
+The mouse of the rules shakes with the picture
+test: -p lindworm-world --test everyday a_shake_moves_the_picture_and_not_the_mouse
+@ crates/lindworm-world/src/project.rs
+<<<
+        let (center, camera) = view(&blocks);
+        center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+---
+        let (center, camera) = view(&blocks);
+        let center = center + crate::camera::shaken(&blocks, &camera);
+        center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+>>>
+
+=== the-shake-of-the-picture-moves-the-camera-itself
+The shake of the picture moves the camera itself
+test: --manifest-path games/arena/Cargo.toml tests::runs_are_the_same_on_every_computer
+@ crates/lindworm-world/src/camera.rs
+<<<
+        own.position = around.inner_point(next);
+---
+        own.position = around.inner_point(next + Vec2::new(camera.shaking, Fx::ZERO));
+>>>
+
+=== a-sound-starts-again-when-nobody-heard-it-end
+A sound starts again when nobody heard it end
+test: -p lindworm-world --test sounds a_place_is_seen_from_the_middle_of_the_view
+@ crates/lindworm-world/src/sound.rs
+<<<
+    pub(crate) fn begin_tick(&mut self) {
+        self.played.clear();
+---
+    pub(crate) fn begin_tick(&mut self) {
+        if self.played.len() > 4 {
+            self.played.clear();
+        }
+>>>
+
+=== panning-of-the-mixer-swaps-sides
+Panning of the mixer swaps sides
+test: -p lindworm-player --lib sounds::tests::a_sound_comes_from_where_it_is
+@ crates/lindworm-player/src/sounds.rs
+<<<
+        Tone { volume, pan: heard.pan, pitch: heard.pitch }
+---
+        Tone { volume, pan: -heard.pan, pitch: heard.pitch }
+>>>
+
+=== blending-turns-the-long-way-round
+Blending turns the long way round
+test: -p lindworm-player --lib paint::tests::movement_between_ticks_is_smooth
+@ crates/lindworm-player/src/paint.rs
+<<<
+            item.angle = from.angle + turn * part;
+---
+            item.angle = from.angle + (item.angle - from.angle) * part;
+>>>

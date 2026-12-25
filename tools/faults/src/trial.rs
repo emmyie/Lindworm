@@ -7,6 +7,9 @@ use std::{fs, io};
 
 use crate::fault::{Fault, Notice};
 
+/// For how many seconds a test may run. A fault can make one wait forever.
+const LIMIT: &str = "900";
+
 pub struct Trial {
     root: PathBuf,
     /// The last commit, as a folder of its own.
@@ -34,8 +37,9 @@ impl Outcome {
 }
 
 impl Trial {
-    pub fn new(root: &Path) -> io::Result<Trial> {
-        let folder = root.join("target/faults");
+    /// Two parts can run at the same time, so each has a folder of its own.
+    pub fn new(root: &Path, part: usize) -> io::Result<Trial> {
+        let folder = root.join(format!("target/faults/{}", part + 1));
         let copy = folder.join("copy");
         if copy.exists() {
             git(root, &["worktree", "remove", "--force"], &copy)?;
@@ -94,13 +98,19 @@ impl Trial {
                 let is_fine = output.status.success();
                 return Ok(if is_fine { Outcome::Missed } else { Outcome::Noticed });
             }
-            Notice::Test { place, name } => (place, name),
+            Notice::Lint { place, name } => return self.ask_clippy(place, name),
+            Notice::Program(place) => (place, None),
+            Notice::Test { place, name } => (place, Some(name)),
         };
-        let built = self.cargo_test(place).arg("--no-run").output()?;
+        let built = self.cargo("test", place).arg("--no-run").output()?;
         if !built.status.success() {
             return Ok(Outcome::Unclear(format!("It does not build:\n{}", text_of(&built))));
         }
-        let output = self.cargo_test(place).args(["--", "--exact", name]).output()?;
+        let Some(name) = name else {
+            let is_fine = self.cargo("test", place).output()?.status.success();
+            return Ok(if is_fine { Outcome::Missed } else { Outcome::Noticed });
+        };
+        let output = self.cargo("test", place).args(["--", "--exact", name]).output()?;
         let text = text_of(&output);
         let has_failed = text.contains(&format!("test {name} ... FAILED"));
         // A test that ends the whole program, for example with a stack that is too deep.
@@ -114,9 +124,22 @@ impl Trial {
         })
     }
 
-    fn cargo_test(&self, place: &[String]) -> Command {
-        let mut command = Command::new("cargo");
-        command.args(["test", "--locked"]).args(place);
+    /// Only this lint counts, and not another one that the fault breaks by the way.
+    fn ask_clippy(&self, place: &[String], name: &str) -> io::Result<Outcome> {
+        let output = self.cargo("clippy", place).args(["--", "--deny", "warnings"]).output()?;
+        let text = text_of(&output);
+        Ok(if output.status.success() {
+            Outcome::Missed
+        } else if text.contains(&format!("#{name}")) {
+            Outcome::Noticed
+        } else {
+            Outcome::Unclear(format!("It is not `{name}` that complains:\n{text}"))
+        })
+    }
+
+    fn cargo(&self, task: &str, place: &[String]) -> Command {
+        let mut command = Command::new("timeout");
+        command.args([LIMIT, "cargo", task, "--locked"]).args(place);
         command.current_dir(&self.copy).env("CARGO_TARGET_DIR", &self.build);
         // Nobody debugs these builds. Without this, they take less time and space.
         command.env("CARGO_PROFILE_DEV_DEBUG", "0");

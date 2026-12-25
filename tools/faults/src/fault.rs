@@ -18,6 +18,10 @@ pub struct Fault {
 pub enum Notice {
     /// One test, with the words that `cargo test` needs to find it.
     Test { place: Vec<String>, name: String },
+    /// A test that is a program of its own, without names.
+    Program(Vec<String>),
+    /// A lint, with the words that `cargo clippy` needs to look at the right package.
+    Lint { place: Vec<String>, name: String },
     /// A script of the repository, which looks at the source.
     Script(String),
 }
@@ -98,8 +102,16 @@ fn notice(line: &str) -> Option<Notice> {
     if let Some(script) = line.strip_prefix("script: ") {
         return Some(Notice::Script(script.to_owned()));
     }
-    let words = line.strip_prefix("test: ")?.split_whitespace();
-    let mut place: Vec<String> = words.map(str::to_owned).collect();
+    let words = |line: &str| line.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    if let Some(place) = line.strip_prefix("program: ") {
+        return Some(Notice::Program(words(place)));
+    }
+    if let Some(line) = line.strip_prefix("lint: ") {
+        let mut place = words(line);
+        let name = place.pop()?;
+        return Some(Notice::Lint { place, name });
+    }
+    let mut place = words(line.strip_prefix("test: ")?);
     let name = place.pop()?;
     Some(Notice::Test { place, name })
 }
@@ -165,14 +177,16 @@ two
         let faults = read_all(&Path::new(env!("CARGO_MANIFEST_DIR")).join("planted")).unwrap();
         let names: BTreeSet<&str> = faults.iter().map(|fault| &*fault.name).collect();
         assert_eq!(names.len(), faults.len(), "two faults have the same name");
+        let mut problems = Vec::new();
         for fault in &faults {
             for edit in &fault.edits {
-                let text = fs::read_to_string(root.join(&edit.file))
-                    .unwrap_or_else(|error| panic!("{}: {}: {error}", fault.name, edit.file));
+                let text = fs::read_to_string(root.join(&edit.file)).unwrap_or_default();
                 // Git can write other ends of lines on Windows.
-                let planted = edit.plant(&text.replace("\r\n", "\n"));
-                planted.unwrap_or_else(|problem| panic!("{}: {problem}", fault.name));
+                if let Err(problem) = edit.plant(&text.replace("\r\n", "\n")) {
+                    problems.push(format!("{}: {problem}", fault.name));
+                }
             }
         }
+        assert!(problems.is_empty(), "{}", problems.join("\n\n"));
     }
 }

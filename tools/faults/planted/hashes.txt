@@ -1,0 +1,267 @@
+# The hash of the state, which every check of repeated runs rests on.
+
+=== option-forgets-its-value
+Option forgets its value
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-sim/src/hash.rs
+<<<
+            value.hash_into(hasher);
+---
+            let _ = value;
+>>>
+
+=== pool-slot-does-not-hash-next
+Pool slot does not hash `next`
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        next.hash_into(hasher);
+---
+        let _ = next;
+>>>
+
+=== free-slots-not-hashed
+Free slots not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        free.hash_into(hasher);
+---
+        let _ = free;
+>>>
+
+=== list-length-not-written
+List length not written
+test: -p lindworm-sim --lib hash::tests::neighbouring_lists_do_not_blur_together
+@ crates/lindworm-sim/src/storage.rs
+<<<
+    length.hash_into(hasher);
+    for item in items {
+---
+    let _ = length;
+    for item in items {
+>>>
+
+=== table-hashes-only-kept-rows-not-its-length
+Table hashes only kept rows, not its length
+test: -p lindworm-sim --lib storage::tests::a_table_ends_with_a_value_and_has_the_same_hash
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        let empty = (rows.len()..*length).map(|_| &None);
+        hash_list(*length, rows.iter().chain(empty), hasher);
+---
+        let _ = length;
+        hash_list(rows.len(), rows.iter(), hasher);
+>>>
+
+=== generation-of-a-table-row-not-hashed
+Generation of a table row not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        let Row { generation, value } = self;
+        generation.hash_into(hasher);
+---
+        let Row { generation: _, value } = self;
+>>>
+
+=== random-numbers-not-hashed
+Random numbers not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/project.rs
+<<<
+                part("random numbers", random);
+---
+                let _ = random;
+>>>
+
+=== pause-not-hashed
+Pause not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/project.rs
+<<<
+                part("the pause", __pause);
+---
+                let _ = __pause;
+>>>
+
+=== order-of-two-parts-of-the-state-swapped
+Order of two parts of the state swapped
+test: --manifest-path games/arena/Cargo.toml tests::runs_are_the_same_on_every_computer
+@ crates/lindworm-world/src/project.rs
+<<<
+                part("settings", settings);
+                part("saved values", saved);
+---
+                part("saved values", saved);
+                part("settings", settings);
+>>>
+
+=== log-not-hashed
+Log not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/project.rs
+<<<
+                part("log", log);
+---
+                let _ = log;
+>>>
+
+=== debug-lines-not-hashed
+Debug lines not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/project.rs
+<<<
+                part("debug drawing", debug);
+---
+                let _ = debug;
+>>>
+
+=== has-mouse-moved-not-hashed
+Has_mouse_moved not hashed
+test: --manifest-path games/arena/Cargo.toml tests::runs_are_the_same_on_every_computer
+@ crates/lindworm-world/src/keys.rs
+<<<
+        has_mouse_moved.hash_into(hasher);
+---
+        let _ = has_mouse_moved;
+>>>
+
+=== actions-held-now-not-hashed
+Actions held now not hashed
+test: --manifest-path games/arena/Cargo.toml tests::runs_are_the_same_on_every_computer
+@ crates/lindworm-world/src/keys.rs
+<<<
+        now.actions.hash_into(hasher);
+---
+>>>
+
+=== wish-not-hashed
+Wish not hashed
+test: --manifest-path games/arena/Cargo.toml tests::runs_are_the_same_on_every_computer
+@ crates/lindworm-world/src/keys.rs
+<<<
+        wish.hash_into(hasher);
+---
+        let _ = wish;
+>>>
+
+=== keys-held-in-the-tick-before-not-hashed
+Keys held in the tick before not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/keys.rs
+<<<
+        before.buttons.hash_into(hasher);
+---
+>>>
+
+=== exact-positions-of-bodies-not-hashed
+Exact positions of bodies not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+hash_fields!(Touches { all, grips, holds, exact });
+---
+impl lindworm_sim::StateHash for Touches {
+    fn hash_into(&self, hasher: &mut lindworm_sim::StateHasher) {
+        let Touches { all, grips, holds, exact: _ } = self;
+        lindworm_sim::StateHash::hash_into(all, hasher);
+        lindworm_sim::StateHash::hash_into(grips, hasher);
+        lindworm_sim::StateHash::hash_into(holds, hasher);
+    }
+}
+>>>
+
+=== sideways-push-of-a-contact-not-hashed
+Sideways push of a contact not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/physics/solver.rs
+<<<
+hash_fields!(Grip { objects, key, push, rub });
+---
+impl lindworm_sim::StateHash for Grip {
+    fn hash_into(&self, hasher: &mut lindworm_sim::StateHasher) {
+        let Grip { objects, key, push, rub: _ } = self;
+        lindworm_sim::StateHash::hash_into(objects, hasher);
+        lindworm_sim::StateHash::hash_into(key, hasher);
+        lindworm_sim::StateHash::hash_into(push, hasher);
+    }
+}
+>>>
+
+=== fps-cap-not-hashed
+Fps cap not hashed
+test: -p lindworm-world --lib settings::tests::older_hashes_stay_the_same
+@ crates/lindworm-world/src/settings.rs
+<<<
+        if *fps_cap != 0 {
+            fps_cap.hash_into(hasher);
+        }
+---
+        let _ = fps_cap;
+>>>
+
+=== saved-values-hash-only-their-names
+Saved values hash only their names
+test: -p lindworm-world --lib saved::tests::an_empty_one_does_not_change_the_hash
+@ crates/lindworm-world/src/saved.rs
+<<<
+        let lines: Vec<String> = self.lines().collect();
+---
+        let lines: Vec<String> = self.values.keys().cloned().collect();
+>>>
+
+=== hidden-fields-of-components-not-hashed
+Hidden fields of components not hashed
+test: -p lindworm-world --test storm a_storm_ends_the_same_way_on_every_system
+@ crates/lindworm-derive/src/component.rs
+<<<
+    let infos = fields.iter().map(info);
+---
+    let infos = fields.iter().map(info);
+    let hashed = fields.iter().filter(|field| !field.is_hidden).map(|field| field.name);
+>>>
+<<<
+                #( ::lindworm::StateHash::hash_into(&self.#names, hasher); )*
+---
+                #( ::lindworm::StateHash::hash_into(&self.#hashed, hasher); )*
+>>>
+
+=== number-of-map-chunks-not-written
+Number of map chunks not written
+test: -p lindworm-world --test tiles runs_with_a_map_repeat_exactly
+@ crates/lindworm-world/src/tiles/cells.rs
+<<<
+        (self.chunks.len() as u32).hash_into(hasher);
+---
+>>>
+
+=== level-object-not-hashed
+Level object not hashed
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-world/src/objects.rs
+<<<
+        level.hash_into(hasher);
+---
+        let _ = level;
+>>>
+
+=== tick-number-not-in-the-hash-of-a-sim
+Tick number not in the hash of a Sim
+test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
+@ crates/lindworm-sim/src/game.rs
+<<<
+        self.tick.hash_into(&mut hasher);
+---
+>>>
+
+=== own-settings-of-a-game-hash-only-the-first
+Own settings of a game hash only the first
+test: -p lindworm-world --lib settings::tests::older_hashes_stay_the_same
+@ crates/lindworm-world/src/settings.rs
+<<<
+        own.hash_into(hasher);
+---
+        own.len().min(1).to_le_bytes()[0].hash_into(hasher);
+        own.first().map(|one| (one.value, ())).map(|it| it.0).hash_into(hasher);
+>>>
