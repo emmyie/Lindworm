@@ -24,8 +24,9 @@ pub struct Input {
     pub command: bool,
     pub shift: bool,
     pub alt: bool,
-    /// Letters, or a slash, pressed together with Ctrl.
-    pub shortcuts: Vec<char>,
+    /// What is printed on the keys that went down, as small letters. Unlike `text`, it
+    /// also has those that were pressed together with Ctrl.
+    pub letters: Vec<char>,
 }
 
 const KEYS: [(KeyCode, Key); 13] = [
@@ -48,11 +49,6 @@ impl Input {
     pub(crate) fn new(controls: &Controls, scale: f32) -> Input {
         let command = controls.command();
         let is_key = |(code, key): &(KeyCode, Key)| controls.typed(*code).then_some(*key);
-        let shortcuts = if command {
-            ('a'..='z').chain(['/']).filter(|letter| controls.letter(*letter)).collect()
-        } else {
-            Vec::new()
-        };
         let buttons = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
         let is_click = buttons.iter().any(|button| controls.clicked(*button));
         let mouse = if is_click { controls.click_pixels } else { controls.mouse_pixels };
@@ -72,7 +68,7 @@ impl Input {
             command,
             shift: controls.shift(),
             alt: controls.alt(),
-            shortcuts,
+            letters: controls.letters().to_vec(),
         }
     }
 
@@ -82,6 +78,6 @@ impl Input {
 
     /// Whether Ctrl and this letter were pressed.
     pub fn shortcut(&self, letter: char) -> bool {
-        self.shortcuts.contains(&letter)
+        self.command && self.letters.contains(&letter)
     }
 }

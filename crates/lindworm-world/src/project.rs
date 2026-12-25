@@ -12,9 +12,9 @@ use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
 use crate::writing::write_on;
 use crate::{
-    AnyTable, Button, Camera, Chosen, Collider, DebugDrawing, Keys, Log, Mapped, Moving, Objects,
-    Pad, Picture, Place, Saved, Scene, Settings, Shape, Sheet, Sound, Sounds, Soundscape, Sprite,
-    Text, Tiles,
+    AnyTable, Button, Camera, Chosen, Collider, DebugDrawing, GameSettings, Keys, Log, Mapped,
+    Moving, Objects, Pad, Picture, Place, Saved, Scene, Settings, Shape, Sheet, Sound, Sounds,
+    Soundscape, Sprite, Text, Tiles,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -38,6 +38,7 @@ pub struct Blocks<'a> {
     pub sounds: &'a Sounds,
     pub keys: &'a Keys,
     pub settings: &'a Settings,
+    pub game: &'a GameSettings,
     pub saved: &'a Saved,
     pub log: &'a Log,
     pub debug: &'a DebugDrawing,
@@ -176,6 +177,10 @@ impl Beginning {
 
     pub fn scenes(&self) -> Arc<Scene> {
         self.scenes.clone()
+    }
+
+    pub fn game(&self) -> &GameSettings {
+        &self.scenes.game
     }
 
     pub fn sheets(&self) -> &[Sheet] {
@@ -510,6 +515,13 @@ macro_rules! __world {
                 self.objects.level().map(|level| self.objects.name(level))
             }
 
+            /// The settings of the whole game, such as its title and version. They never
+            /// change while it runs. What the player chooses is in `world.settings`.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn game_settings(&self) -> &$crate::GameSettings {
+                self.__beginning.game()
+            }
+
             /// Starts from the main scene again, once all systems of this tick are
             /// done. Ticks and random numbers go on from here, so that the next
             /// round is not the same.
@@ -728,6 +740,7 @@ macro_rules! __world {
                     sounds: &self.sounds,
                     keys: &self.keys,
                     settings: &self.settings,
+                    game: self.__beginning.game(),
                     saved: &self.saved,
                     log: &self.log,
                     debug: &self.debug,

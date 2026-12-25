@@ -9,6 +9,9 @@ use crate::menu::Does;
 /// Rows of pixels. With 0, the picture is as sharp as the window.
 const RESOLUTIONS: [i32; 5] = [0, 720, 900, 1080, 1440];
 
+/// Pictures in a second. With 0, there is no cap.
+const FPS_CAPS: [i32; 8] = [0, 30, 60, 120, 144, 240, 500, 1000];
+
 /// How much the camera shakes, from 0 to 1.
 pub fn shake(world: &World) -> Fx {
     world.settings.get("shake").unwrap_or(Fx::ONE)
@@ -70,17 +73,22 @@ pub fn change(world: &mut World, does: Does, step: i32) {
     match does {
         Does::FullScreen => world.settings.full_screen = !world.settings.full_screen,
         Does::Vsync => world.settings.vsync = !world.settings.vsync,
+        Does::SmoothEdges => world.settings.smooth_edges = !world.settings.smooth_edges,
         Does::Resolution => {
-            let now = RESOLUTIONS.iter().position(|rows| *rows == world.settings.resolution);
-            let next = now.unwrap_or(0) as i32 + step;
-            world.settings.resolution =
-                RESOLUTIONS[next.rem_euclid(RESOLUTIONS.len() as i32) as usize];
+            world.settings.resolution = next(&RESOLUTIONS, world.settings.resolution, step);
         }
+        Does::FpsCap => world.settings.fps_cap = next(&FPS_CAPS, world.settings.fps_cap, step),
         _ => {
             let now = tenths(world, does);
             set_tenths(world, does, now + step);
         }
     }
+}
+
+/// The choice that is so many steps after this one. The first one comes after the last.
+fn next(choices: &[i32], now: i32, step: i32) -> i32 {
+    let place = choices.iter().position(|choice| *choice == now).unwrap_or(0) as i32;
+    choices[(place + step).rem_euclid(choices.len() as i32) as usize]
 }
 
 /// What a row shows at its end. The game puts the keys into the braces.
@@ -96,6 +104,10 @@ pub fn words(world: &World, does: Does) -> String {
         }
         Does::Vsync if settings.vsync => "< On >".to_owned(),
         Does::Vsync => "< Off >".to_owned(),
+        Does::FpsCap if settings.fps_cap == 0 => "< None >".to_owned(),
+        Does::FpsCap => format!("< {} >", settings.fps_cap),
+        Does::SmoothEdges if settings.smooth_edges => "< On >".to_owned(),
+        Does::SmoothEdges => "< Off >".to_owned(),
         Does::KeysToWalk => "{move}".to_owned(),
         Does::KeyToShoot => "{shoot}".to_owned(),
         Does::KeyToPause => "{pause}".to_owned(),

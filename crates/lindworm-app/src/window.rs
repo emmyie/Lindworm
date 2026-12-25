@@ -18,9 +18,13 @@ use crate::Controls;
 #[cfg(target_os = "linux")]
 use crate::drops::Drops;
 use crate::fitting::Fitting;
+use crate::pace::Pace;
 use crate::renderer::WindowRenderer;
 #[cfg(not(target_family = "wasm"))]
 use crate::waiting::wait_for;
+
+/// How many frames a usual screen shows in a second.
+const USUAL_SCREEN: u32 = 60;
 
 /// Something that fills a window, such as a game or a tool.
 pub trait Program: 'static {
@@ -30,6 +34,16 @@ pub trait Program: 'static {
     /// How large the window is when it opens.
     fn window_size(&self) -> WindowSize {
         WindowSize::Normal([1280, 720])
+    }
+
+    /// Whether the user can change the size of the window with the mouse.
+    fn is_resizable(&self) -> bool {
+        true
+    }
+
+    /// What the system shows for the window. Not every system asks a window for it.
+    fn icon(&self) -> Option<Icon> {
+        None
     }
 
     /// Whether it fills the whole screen when it opens.
@@ -61,6 +75,15 @@ pub trait Program: 'static {
     fn may_close(&mut self) -> bool {
         true
     }
+}
+
+/// A square picture.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Icon {
+    /// How many pixels are next to each other.
+    pub side: u32,
+    /// Red, green, blue and opacity of each pixel, row by row from the top.
+    pub pixels: Vec<u8>,
 }
 
 /// Width and height of a window.
@@ -112,6 +135,7 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         gives_back: None,
         is_covered: false,
         last_frame: Instant::now(),
+        pace: Pace::new(Instant::now()),
         #[cfg(target_os = "linux")]
         drops: Drops::watch(event_loop.owned_display_handle()),
         #[cfg(not(target_family = "wasm"))]
@@ -147,6 +171,7 @@ struct App<P> {
     /// Nothing of the window can be seen. Only some systems tell.
     is_covered: bool,
     last_frame: Instant,
+    pace: Pace,
     #[cfg(target_os = "linux")]
     drops: Option<Drops>,
     #[cfg(not(target_family = "wasm"))]
@@ -157,6 +182,10 @@ impl<P: Program> App<P> {
     fn frame(&mut self) {
         let Some(renderer) = &mut self.renderer else { return };
         let now = Instant::now();
+        // A page must not be kept waiting, so it leaves out some of the frames.
+        if cfg!(target_family = "wasm") && self.pace.is_too_early(now) {
+            return renderer.window.request_redraw();
+        }
         let elapsed = now.duration_since(self.last_frame);
         self.last_frame = now;
         #[cfg(target_os = "linux")]
@@ -194,9 +223,15 @@ impl<P: Program> App<P> {
         // The screen sets the pace of frames that it shows. Without one, they would
         // follow each other as fast as they can, and keep a processor core busy.
         let is_seen = !self.is_covered && renderer.window.is_minimized() != Some(true);
-        if !(has_drawn && is_seen) {
-            pause_before_the_next_frame(now);
-        }
+        let cap = match self.controls.fps_cap {
+            cap if has_drawn && is_seen => cap,
+            0 => USUAL_SCREEN,
+            cap => cap.min(USUAL_SCREEN),
+        };
+        self.pace.plan(now, cap);
+        // Rules run as often as time has passed, so they go on as before.
+        #[cfg(not(target_family = "wasm"))]
+        std::thread::sleep(self.pace.rest(Instant::now()));
         renderer.window.request_redraw();
     }
 
@@ -327,16 +362,6 @@ fn resize(renderer: &mut WindowRenderer, controls: &mut Controls, [width, height
     controls.resize(before, renderer.window_size(), is_place_lost);
 }
 
-/// Waits until a usual screen would ask again, counted from the last frame. Rules
-/// run as often as time has passed, so they go on as before.
-fn pause_before_the_next_frame(last_frame: Instant) {
-    // A browser paces the frames of a hidden page itself, and must not be kept waiting.
-    #[cfg(not(target_family = "wasm"))]
-    std::thread::sleep((Duration::from_secs(1) / 60).saturating_sub(last_frame.elapsed()));
-    #[cfg(target_family = "wasm")]
-    let _ = last_frame;
-}
-
 fn window_attributes(program: &impl Program) -> WindowAttributes {
     let attributes = Window::default_attributes().with_title(program.title());
     #[cfg(target_family = "wasm")]
@@ -351,6 +376,20 @@ fn window_attributes(program: &impl Program) -> WindowAttributes {
             WindowSize::Pixels([width, height]) => PhysicalSize::new(width, height).into(),
         };
         let full = program.opens_full_screen().then_some(Fullscreen::Borderless(None));
-        attributes.with_inner_size(size).with_fullscreen(full)
+        let icon = program.icon();
+        let icon = icon.and_then(|icon| {
+            winit::window::Icon::from_rgba(icon.pixels, icon.side, icon.side).ok()
+        });
+        // The other one is only for the title of the window.
+        #[cfg(windows)]
+        let attributes = {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            attributes.with_taskbar_icon(icon.clone())
+        };
+        attributes
+            .with_inner_size(size)
+            .with_fullscreen(full)
+            .with_resizable(program.is_resizable())
+            .with_window_icon(icon)
     }
 }

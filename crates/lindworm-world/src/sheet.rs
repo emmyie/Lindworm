@@ -45,8 +45,9 @@ pub struct Sheet {
     pub columns: i32,
     /// How many rows of frames there are.
     pub rows: i32,
-    /// Blends the pixels of drawn or painted pictures.
-    pub smooth: bool,
+    /// Blends the pixels of drawn or painted pictures. Without a word about it, the
+    /// picture is as the [settings of the game](crate::GameSettings) say.
+    pub smooth: Option<bool>,
     pub clips: Vec<Clip>,
     /// The solid part of each tile that has one, by its number.
     pub forms: BTreeMap<i32, TileForm>,
@@ -87,14 +88,14 @@ impl Sheet {
             picture,
             columns: 1,
             rows: 1,
-            smooth: false,
+            smooth: None,
             clips: Vec::new(),
             forms: BTreeMap::new(),
             kinds: Vec::new(),
         }
     }
 
-    /// Whether the picture is a single frame, not smoothed and without animations,
+    /// Whether the picture is a single frame, as smooth as others and without animations,
     /// so that no file is needed for it.
     pub fn is_plain(&self) -> bool {
         *self == Sheet::new(&self.picture)
@@ -161,8 +162,8 @@ impl Sheet {
                 lines.push(format!("{name} {count}"));
             }
         }
-        if self.smooth {
-            lines.push("smooth true".to_owned());
+        if let Some(smooth) = self.smooth {
+            lines.push(format!("smooth {smooth}"));
         }
         for form in TileForm::all() {
             let tiles = self.forms.iter().filter(|(_, other)| **other == form);
@@ -199,7 +200,7 @@ impl Sheet {
         match (line.len() - content.len(), word) {
             (0, "columns") => self.columns = side(rest)?,
             (0, "rows") => self.rows = side(rest)?,
-            (0, "smooth") => self.smooth = switch(rest)?,
+            (0, "smooth") => self.smooth = Some(switch(rest)?),
             (0, "animation") if self.clip(rest).is_some() => {
                 return Err("the picture already has an animation with this name");
             }

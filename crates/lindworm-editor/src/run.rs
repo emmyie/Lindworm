@@ -9,7 +9,7 @@ use lindworm_link::{
     Received, Scenery, Soundscape, ToGame, Traces, WishInfo,
 };
 use lindworm_player::{LONGEST_CATCH_UP, between};
-use lindworm_world::{Actions, Chosen, Pad, PadBits, Scene, TICKS_PER_SECOND};
+use lindworm_world::{Actions, Pad, PadBits, Scene, TICKS_PER_SECOND};
 
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, Player, SavedRun, lost_message};
 
@@ -49,6 +49,9 @@ pub enum Phase {
     Frozen,
 }
 
+/// Full screen, rows of the picture, vsync and the FPS cap.
+type WindowWish = (bool, i32, bool, u32);
+
 /// A run that should be saved.
 pub struct Kept {
     pub run: SavedRun,
@@ -82,7 +85,8 @@ pub struct Run {
     inputs: Vec<PadBits>,
     /// What the inputs mean, as the scene says it.
     actions: Actions,
-    chosen: Chosen,
+    /// What the player had chosen before it. See [`Chosen::lines`](lindworm_world::Chosen::lines).
+    chosen: Vec<String>,
     /// The inputs as they were with other lists of actions. When an action is removed,
     /// what was played with it is lost, unless that is undone.
     older_inputs: Vec<(Actions, Vec<PadBits>)>,
@@ -100,6 +104,10 @@ pub struct Run {
     clock: Duration,
     /// The frozen run is shown tick by tick, as it was played.
     is_watching: bool,
+    /// Somebody played it here, and did not only open it to watch.
+    is_played: bool,
+    /// What the game wanted from the window last. Nothing before its first moment.
+    window: Option<WindowWish>,
     is_slow: bool,
 
     /// The run must be repeated, because its scene or its program changed.
@@ -149,7 +157,7 @@ impl Run {
             scene: String::new(),
             inputs: Vec::new(),
             actions: Actions::default(),
-            chosen: Chosen::default(),
+            chosen: Vec::new(),
             older_inputs: Vec::new(),
             wish: None,
             tick: 0,
@@ -158,6 +166,8 @@ impl Run {
             sounds: Vec::new(),
             clock: Duration::ZERO,
             is_watching: false,
+            is_played: false,
+            window: None,
             is_slow: false,
             must_repeat: false,
             must_show: false,
@@ -190,6 +200,22 @@ impl Run {
         self.is_watching
     }
 
+    /// Whether somebody plays, also while the game is frozen. Not for a saved run that is
+    /// only watched.
+    pub fn is_played(&self) -> bool {
+        self.is_played && self.phase != Phase::Stopped
+    }
+
+    /// Whether the running game wants something else from the window than when this was
+    /// asked last. What a run starts with is no change.
+    pub fn has_changed_window(&mut self) -> bool {
+        let Some(moment) = &self.moment else { return false };
+        let settings = &moment.settings;
+        let now = (settings.full_screen, settings.resolution, settings.vsync, settings.fps_cap);
+        let last = self.window.replace(now);
+        self.phase == Phase::Running && last.is_some_and(|last| last != now)
+    }
+
     pub fn is_slow(&self) -> bool {
         self.is_slow
     }
@@ -215,6 +241,10 @@ impl Run {
 
     pub fn components(&self) -> &[ComponentInfo] {
         &self.components
+    }
+
+    pub fn components_mut(&mut self) -> &mut [ComponentInfo] {
+        &mut self.components
     }
 
     /// A frozen run that nobody played.
@@ -320,6 +350,7 @@ impl Run {
     pub fn play(&mut self, seed: u64, scene: String) {
         self.begin(seed, scene, Vec::new());
         self.phase = Phase::Running;
+        self.is_played = true;
     }
 
     /// Shows a saved run from its start, as it was played.
@@ -327,6 +358,7 @@ impl Run {
         self.begin(run.seed, run.scene.clone(), run.inputs_to_show());
         self.phase = Phase::Frozen;
         self.is_watching = true;
+        self.is_played = false;
     }
 
     fn begin(&mut self, seed: u64, scene: String, inputs: Vec<PadBits>) {
@@ -335,7 +367,7 @@ impl Run {
         self.name = None;
         self.seed = seed;
         let start = Scene::parse(&scene).unwrap_or_default();
-        (self.actions, self.chosen) = (start.actions, start.chosen);
+        (self.actions, self.chosen) = (start.actions, start.chosen.lines(&start.game));
         self.scene = scene;
         self.inputs = inputs;
         self.older_inputs.clear();
@@ -351,6 +383,7 @@ impl Run {
         self.watched = None;
         self.traces = None;
         self.is_watching = false;
+        self.window = None;
         self.must_repeat = true;
         self.must_show = false;
         self.clock = Duration::ZERO;
@@ -360,8 +393,8 @@ impl Run {
         }
     }
 
-    /// What the player had chosen before the run.
-    pub fn chosen_before(&self) -> &Chosen {
+    /// What the player had chosen before the run, in lines.
+    pub fn chosen_before(&self) -> &[String] {
         &self.chosen
     }
 
@@ -425,6 +458,7 @@ impl Run {
         self.cut(tick);
         self.failure = None;
         self.is_watching = false;
+        self.is_played = true;
         self.phase = Phase::Running;
         self.clock = Duration::ZERO;
     }
@@ -960,6 +994,48 @@ mod tests {
         assert_eq!(line.len(), LONGEST_OUTPUT_LINE - 1 + CUT.len_utf8() + 1);
         assert!(line.ends_with("\u{f6}\u{2026}\n"));
         assert_eq!(next, "next");
+    }
+
+    #[test]
+    fn watching_a_run_is_not_playing() {
+        let mut run = Run::new(Path::new("."));
+        assert!(!run.is_played());
+        run.play(1, String::new());
+        run.moment = Some(Moment { tick: 3, end: 3, ..Moment::default() });
+        assert!(run.is_played());
+        run.freeze();
+        run.watch_again();
+        assert!(run.is_watching() && run.is_played(), "it still goes on after that");
+        run.stop();
+        assert!(!run.is_played());
+
+        // One that was only opened is not played, also at its end.
+        run.is_played = true;
+        run.open(&SavedRun::new(Player::User, 1, "", &[]));
+        assert!(!run.is_played());
+        run.freeze();
+        assert!(!run.is_played());
+        run.is_ready = true;
+        run.play_on();
+        assert!(run.is_played(), "until somebody plays on");
+    }
+
+    #[test]
+    fn what_a_run_starts_with_does_not_change_the_window() {
+        let mut run = Run::new(Path::new("."));
+        let change = |run: &mut Run, fps_cap| {
+            let mut moment = Moment::default();
+            moment.settings.fps_cap = fps_cap;
+            run.moment = Some(moment);
+            run.has_changed_window()
+        };
+        for _ in 0..2 {
+            run.play(1, String::new());
+            assert!(!run.has_changed_window(), "it has no moment yet");
+            assert!(!change(&mut run, 60), "the project says so");
+            assert!(!change(&mut run, 60));
+            assert!(change(&mut run, 0), "the player chose the usual value");
+        }
     }
 
     #[test]

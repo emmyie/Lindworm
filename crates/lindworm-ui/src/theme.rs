@@ -13,6 +13,17 @@ macro_rules! theme {
         }
 
         impl Theme {
+            /// The names of all colors, as they are in a theme file.
+            pub const COLORS: &[&str] = &[$(stringify!($name),)+];
+
+            /// The color with this name.
+            pub fn color(&self, name: &str) -> Option<Color> {
+                match name {
+                    $(stringify!($name) => Some(self.$name),)+
+                    _ => None,
+                }
+            }
+
             fn color_mut(&mut self, name: &str) -> Option<&mut Color> {
                 match name {
                     $(stringify!($name) => Some(&mut self.$name),)+
