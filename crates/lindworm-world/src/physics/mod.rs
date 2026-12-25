@@ -1,8 +1,10 @@
 mod block;
 mod convex;
 mod fine;
+mod hung;
 mod list;
 mod near;
+mod shapes;
 mod solid;
 mod solver;
 
@@ -12,14 +14,14 @@ use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx, hash_fields};
 
 use crate::blocks::{distance, moved};
 use crate::sprite::sheet_of;
-use crate::{
-    Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, Tile, Tiles, edges,
-};
+use crate::{Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, Tile, Tiles};
 use block::Block;
 use convex::{Convex, Weight, split};
 use fine::{Fine, Fine2};
+use hung::Hung;
 use list::List;
 pub use near::near;
+use shapes::Shapes;
 use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
 
 /// Bodies stop this far from the middle of the world. Up to here, two of their
@@ -289,7 +291,8 @@ impl<'a> Group<'a> {
         for _ in group.solver.movers.iter() {
             spreads.push(Spread::default());
         }
-        for part in group.solver.parts.iter().filter(|part| part.is_solid) {
+        // What has no body is never turned.
+        for part in group.solver.parts.iter().filter(|part| part.is_solid && part.mover != 0) {
             spreads[part.mover].add(part);
         }
         for map in maps.iter().filter(|map| group.mover_of(map.object) != 0) {
@@ -417,9 +420,7 @@ impl<'a> Group<'a> {
             }
             let own = self.objects.place(place, object);
             let other = to.map(|to| self.objects.place(place, to)).unwrap_or_default();
-            let hold =
-                before.iter().find(|hold| (hold.object, hold.to, hold.at) == (object, to, at));
-            let hold = hold.cloned().unwrap_or_else(|| {
+            let hold = hung::kept(before, object, to, at).cloned().unwrap_or_else(|| {
                 let point = other.inner_point(own.point(at));
                 let angle = own.angle - other.angle;
                 Hold { object, to, at, point, angle, push: Fine2::ZERO }
@@ -485,14 +486,12 @@ impl<'a> Group<'a> {
                 part.convex = Some(part.as_convex());
             }
         }
+        let hung = Hung::new(holds, &self.movers, &self.solver.movers);
+        let hangs = |a: &Part, b: &Part| hung.on(a.mover, b.object, b.mover);
         for (parts_of_pair, is_convex) in found.into_iter().zip(convex) {
             let [a, b] = parts_of_pair.map(|part| &self.solver.parts[part]);
             let can_move = a.mover != 0 || b.mover != 0;
-            let is_solid = a.is_solid
-                && b.is_solid
-                && can_move
-                && !self.hangs(holds, a, b)
-                && !self.hangs(holds, b, a);
+            let is_solid = a.is_solid && b.is_solid && can_move && !hangs(a, b) && !hangs(b, a);
             let parts = parts_of_pair;
             self.solver.pairs.push(Pair { parts, is_solid, is_convex, can_move, touch: None });
         }
@@ -505,6 +504,8 @@ impl<'a> Group<'a> {
         let Solver { movers, parts, .. } = &self.solver;
         let mut near = Vec::new();
         for map in maps {
+            let Some(sheet) = map.sheet else { continue };
+            let mut shapes = Shapes::new(map.tiles, sheet, map.size());
             let mover = self.mover_of(map.object);
             for (index, part) in (0..).zip(parts.iter()).filter(|(_, part)| part.mover != mover) {
                 let solid = part.solid(movers);
@@ -512,26 +513,14 @@ impl<'a> Group<'a> {
                 let haste = haste_of(&movers[part.mover], part.reach)
                     + haste_of(&movers[mover], way.length() + part.half.length());
                 let reach = solid.reach() + Fine2::new(haste, haste);
-                for (cell, _) in map.cells_near(solid.center, reach) {
-                    let edges = edges(cell, |cell| map.tiles.corners(map.sheet, cell));
-                    if !edges.is_empty() {
-                        let block = Block::new(cell, &edges, map.size());
+                for (cell, tile) in map.cells_near(solid.center, reach) {
+                    if let Some(block) = shapes.block(cell, tile) {
                         near.push((index, self.tile(map, cell, Some(block))));
                     }
                 }
             }
         }
         near
-    }
-
-    /// Whether the first of two parts hangs on the second.
-    fn hangs(&self, holds: &[Hold], a: &Part, b: &Part) -> bool {
-        holds.iter().any(|hold| {
-            self.movers.get(hold.object) == Some(&a.mover)
-                && hold.to.is_some_and(|to| {
-                    to == b.object || b.mover != 0 && self.movers.get(to) == Some(&b.mover)
-                })
-        })
     }
 }
 
