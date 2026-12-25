@@ -1,5 +1,8 @@
-use lindworm_world::PadBits;
-use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+use lindworm_world::{Cells, PadBits};
+use serde::ser::SerializeSeq;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::Hashes;
 
@@ -383,7 +386,7 @@ pub enum DrawnLook {
     Sprite(FrameInfo),
     /// The center is where the cells begin, and `half` is half of a tile. The number of
     /// the frame means nothing.
-    Tiles(FrameInfo, Vec<TileChunk>),
+    Tiles(FrameInfo, TileChunks),
     /// `half` is half of how wide a line can be, or 0, and half the height of a capital
     /// letter.
     Text(Words),
@@ -422,6 +425,56 @@ pub struct KeyInfo {
     pub name: String,
     /// The name for people, such as `A`.
     pub label: String,
+}
+
+/// The chunks of a map, which over the pipe are a list of [`TileChunk`]s.
+///
+/// Copying them costs next to nothing however large the map is, which matters because
+/// a game is drawn from two sceneries in every frame.
+#[derive(Clone, Debug)]
+pub enum TileChunks {
+    /// Of a world in this program, which shares them.
+    Shared(Cells),
+    /// Read from the pipe.
+    Received(Arc<Vec<TileChunk>>),
+}
+
+impl TileChunks {
+    /// The lower left cell of each chunk, and its tiles as in [`TileChunk`].
+    pub fn iter(&self) -> impl Iterator<Item = ([i32; 2], &[u16])> {
+        let (shared, received) = match self {
+            TileChunks::Shared(cells) => (Some(cells), None),
+            TileChunks::Received(chunks) => (None, Some(chunks)),
+        };
+        let shared = shared.into_iter().flat_map(Cells::chunks);
+        let received = received.into_iter().flat_map(|chunks| chunks.iter());
+        shared
+            .map(|(corner, tiles)| ([corner.x, corner.y], tiles))
+            .chain(received.map(|chunk| (chunk.corner, &chunk.tiles[..])))
+    }
+}
+
+impl Serialize for TileChunks {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// A [`TileChunk`] that owns nothing.
+        #[derive(Serialize)]
+        struct Borrowed<'a> {
+            corner: [i32; 2],
+            tiles: &'a [u16],
+        }
+        // The pipe needs to know how many there are before the first one.
+        let mut list = serializer.serialize_seq(Some(self.iter().count()))?;
+        for (corner, tiles) in self.iter() {
+            list.serialize_element(&Borrowed { corner, tiles })?;
+        }
+        list.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for TileChunks {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(TileChunks::Received(Arc::new(Vec::deserialize(deserializer)?)))
+    }
 }
 
 /// A square part of a map.
@@ -515,7 +568,48 @@ pub enum FieldKind {
 
 #[cfg(test)]
 mod tests {
+    use lindworm_world::{Cell, Tile};
+
     use super::*;
+
+    /// The pipe must not tell whether chunks are shared with a world or listed.
+    #[test]
+    fn shared_chunks_are_written_like_a_list_of_them() {
+        // Any numbers that look mixed, and are the same in every run.
+        let mut state = 1u64;
+        let mut number = |most: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((state >> 33) % most) as i32
+        };
+        let mut cells = Cells::default();
+        for round in 0..200 {
+            // Few cells around 0 also take chunks away again, many leave some far off.
+            let spread = if round % 2 == 0 { 40 } else { 4_000 };
+            for _ in 0..number(30) {
+                let cell = Cell::new(
+                    number(spread) - spread as i32 / 2,
+                    number(spread) - spread as i32 / 2,
+                );
+                let tile = (number(3) > 0).then(|| Tile::new(number(4_000)));
+                cells.set(cell, tile);
+            }
+            let list: Vec<TileChunk> = cells
+                .chunks()
+                .map(|(at, tiles)| TileChunk { corner: [at.x, at.y], tiles: tiles.to_vec() })
+                .collect();
+            let shared = TileChunks::Shared(cells.clone());
+            let bytes = postcard::to_stdvec(&shared).unwrap();
+            assert_eq!(bytes, postcard::to_stdvec(&list).unwrap());
+            let read: TileChunks = postcard::from_bytes(&bytes).unwrap();
+            assert!(matches!(read, TileChunks::Received(_)));
+            let parts = |chunks: &TileChunks| {
+                chunks.iter().map(|(at, tiles)| (at, tiles.to_vec())).collect::<Vec<_>>()
+            };
+            let listed: Vec<_> = list.into_iter().map(|c| (c.corner, c.tiles)).collect();
+            assert_eq!(parts(&shared), listed);
+            assert_eq!(parts(&read), listed);
+        }
+    }
 
     #[test]
     fn long_graphs_lose_their_first_ticks() {
