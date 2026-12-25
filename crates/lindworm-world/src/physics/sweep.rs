@@ -6,8 +6,12 @@ use alloc::vec::Vec;
 use super::fine::{Fine, Fine2};
 
 /// From this many comparisons for each box along x on, it is worth counting along y.
-/// Below, counting would take about as long as it could save.
+/// Below, there is not much to save.
 const CROWDED: u64 = 64;
+
+/// Only every so many boxes are counted, so that asking costs next to nothing in the
+/// worlds where x stays.
+const SAMPLE: u32 = 16;
 
 /// Calls `found` once for every two boxes that overlap or touch. Each box goes from
 /// its lower to its upper corner. In which order the pairs come depends on the axis,
@@ -35,21 +39,23 @@ pub fn overlaps<T: Copy>(mut boxes: Vec<(Fine2, Fine2, T)>, mut found: impl FnMu
     }
 }
 
-/// Whether sorting along y leaves much less to compare. It counts the comparisons,
-/// because a single box far away misleads every guess from how far the boxes are
-/// spread.
-fn is_better_along_y<T>(boxes: &[(Fine2, Fine2, T)]) -> bool {
-    let lows = boxes.iter().map(|(low, ..)| low.x).collect();
-    let along_x = comparisons(lows, boxes.iter().map(|(_, high, _)| high.x));
-    if along_x <= CROWDED * boxes.len() as u64 {
+/// Whether sorting along y leaves much less to compare. It counts the comparisons
+/// among some of the boxes, because a single box far away misleads every guess from
+/// how far the boxes are spread.
+fn is_better_along_y<T>(by_x: &[(Fine2, Fine2, T)]) -> bool {
+    let some = || by_x.iter().step_by(SAMPLE as _);
+    let lows = some().map(|(low, ..)| low.x).collect();
+    let along_x = comparisons(lows, some().map(|(_, high, _)| high.x));
+    // Each of them has this many times fewer of them to meet than of all boxes.
+    if along_x * u64::from(SAMPLE) <= CROWDED * some().count() as u64 {
         return false;
     }
-    let lows = boxes.iter().map(|(low, ..)| low.y).collect();
-    comparisons(lows, boxes.iter().map(|(_, high, _)| high.y)) < along_x / 2
+    let lows = some().map(|(low, ..)| low.y).collect();
+    comparisons(lows, some().map(|(_, high, _)| high.y)) < along_x / 2
 }
 
-/// How many pairs the sweep compares along an axis on which the boxes start at `lows`
-/// and end at `highs`.
+/// How many pairs a sweep compares along an axis on which boxes start at `lows` and
+/// end at `highs`.
 fn comparisons(mut lows: Vec<Fine>, highs: impl Iterator<Item = Fine>) -> u64 {
     lows.sort();
     let started = highs.map(|high| lows.partition_point(|low| *low <= high) as u64);
