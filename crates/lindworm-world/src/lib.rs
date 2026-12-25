@@ -64,7 +64,7 @@ pub use physics::{Moving, Touch, Touches, physics};
 pub use picture::{Frame, Item, Look, Picture, Writing};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
-pub use run_file::RunFile;
+pub use run_file::{ENGINE_VERSION, RunFile};
 pub use saved::Saved;
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
 pub use settings::{Chosen, Settings};

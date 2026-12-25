@@ -26,9 +26,12 @@ pub fn compare_states(earlier: &SavedRun, name: &str, now: &SavedRun, repeated: 
             );
         }
         Some(0) => {
-            let why = match earlier.scene == now.scene {
-                true => "a component is new, or has other fields or defaults now",
-                false => "the scenes were changed",
+            let why = match (earlier.scene == now.scene, earlier.other_engine()) {
+                (false, _) => "the scenes were changed",
+                (true, None) => "a component is new, or has other fields or defaults now",
+                (true, Some(_)) => {
+                    "Lindworm is another version, or a component has other fields or defaults now"
+                }
             };
             format!(" The state is another one from the start on, because {why}.")
         }
@@ -124,6 +127,10 @@ mod tests {
         assert!(told.contains("from the start on, because a component is new"), "{told}");
         let told = compared(&run("level cave", &[9, 9, 9, 9], &[]), 3);
         assert!(told.contains("from the start on, because the scenes were changed"), "{told}");
+        let mut other = old.clone();
+        other.engine = "0.0.1".to_owned();
+        let told = compare_states(&other, "you-1", &run("", &[9, 9, 9, 9], &[]), 3);
+        assert!(told.contains("because Lindworm is another version, or"), "{told}");
         let told = compare_states(&run("", &[], &[]), "you-1", &old, 3);
         assert!(told.contains("you-1 was saved without hashes"), "{told}");
     }

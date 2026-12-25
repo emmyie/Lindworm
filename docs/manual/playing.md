@@ -25,7 +25,7 @@ Freeze the game, and look at the **Timeline**:
 
 The editor keeps your last 20 runs in the project. Click one under **Runs** to watch it again. Freeze it to look at any moment, just like after playing it. If you play on from there, you get a new run, and the old one stays. A run that cannot be read stays in the list, with the reason.
 
-A run is repeated with the code of today. If you changed a rule since then, it can go differently.
+A run is repeated with the code and the engine of today. If you changed a rule since then, or use another version of Lindworm, it can go differently, and the editor says so when you open it. An AI that looks at it is told the same. Runs of Lindworm 0.1.8 and older do not say which version made them. The version is the number of a release, so a change of the engine between two releases is not noticed.
 
 An AI that [works on your game](ai.md) finds your runs there, and its own are in the same list.
 

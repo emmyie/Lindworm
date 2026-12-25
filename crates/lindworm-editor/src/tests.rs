@@ -12,7 +12,7 @@ use lindworm_app::{Controls, Screen as Window};
 use lindworm_link::{DrawnLook, Moment};
 use lindworm_plugin::Plugin;
 use lindworm_ui::{Id, Shortcut, Theme, Ui};
-use lindworm_world::{Button, Pad, PadBits, Part};
+use lindworm_world::{Button, ENGINE_VERSION, Pad, PadBits, Part};
 use serde_json::{Value, json};
 use theme_editor::ThemeEditor;
 
@@ -24,6 +24,7 @@ use crate::plugins::Plugins;
 use crate::programs;
 use crate::project::{Folder, MAIN_FILE};
 use crate::run::Phase;
+use crate::runs::Runs;
 use crate::themes::ThemeFiles;
 use crate::view::{self, Around};
 use crate::workspace::{Screen, Workspace};
@@ -286,6 +287,7 @@ fn share_the_project_with_an_ai(bench: &mut Bench) {
         end >= 60 && tick == end
     });
     assert_eq!(bench.workspace.runs.len(), 2, "looking at a run does not save it again");
+    a_run_of_another_version_says_so(bench);
 
     let problem = ask("play", json!({ "inputs": [{ "ticks": 9, "bot": "eager" }] })).unwrap_err();
     assert!(problem.contains("It has none yet"), "{problem}");
@@ -397,6 +399,19 @@ pub fn eager(world: &World) -> Option<Pad> {
     assert!(played.contains("another one from the start on"), "{played}");
     assert!(played.contains(&format!("Other values: `place` from tick {first} on. ")), "{played}");
     assert!(played.contains("Not compared: `walker`, which has other fields now."), "{played}");
+}
+
+fn a_run_of_another_version_says_so(bench: &mut Bench) {
+    let runs = Runs::of(&bench.workspace.folder);
+    for name in ["you-1", "ai-1"] {
+        assert_eq!(runs.load(name).unwrap().engine, ENGINE_VERSION, "{name}");
+    }
+    let mut old = runs.load("ai-1").unwrap();
+    old.engine = "0.0.1".to_owned();
+    runs.write("ai-1", &old).unwrap();
+    bench.workspace.open_run("ai-1");
+    let told = bench.workspace.notice.as_ref().map(|notice| notice.text.as_str());
+    assert!(told.is_some_and(|told| told.contains("from Lindworm 0.0.1")), "{told:?}");
 }
 
 /// Plays with a scene that the files do not have.

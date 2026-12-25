@@ -1,11 +1,15 @@
 //! A run as a text, so that a test can repeat it for as long as the game exists.
 
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::project::TICKS_PER_SECOND;
 use crate::{Actions, Pad, PadBits, Scene};
+
+/// The version of Lindworm that this is, from its `Cargo.toml`. Between two releases it
+/// stays the same, so it only tells releases apart.
+pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const HEADER: &str = "lindworm-run 1";
 /// How the scenes start, which are the rest of the file.
@@ -22,13 +26,14 @@ const LONGEST: u64 = 24 * 60 * 60 * TICKS_PER_SECOND as u64;
 /// let text = "lindworm-run 1
 ///
 /// seed 7
+/// pressed 0 0 1 9
 /// pressed 60
 /// pressed 3 1
 ///
 /// lindworm-scene 1
 /// ";
 /// let run = RunFile::parse(text).unwrap();
-/// assert_eq!((run.seed, run.pads.len()), (7, 63));
+/// assert_eq!((run.seed, run.pads.len(), run.engine.as_str()), (7, 63, "0.1.9"));
 /// assert_eq!(run.write(), text);
 /// ```
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
@@ -38,11 +43,20 @@ pub struct RunFile {
     pub scenes: Scene,
     /// What was pressed in each tick.
     pub pads: Vec<Pad>,
+    /// The [version of Lindworm](ENGINE_VERSION) that it was played with, or nothing if
+    /// that is not known.
+    pub engine: String,
 }
 
 impl RunFile {
     pub fn write(&self) -> String {
         let mut text = format!("{HEADER}\n\nseed {}\n", self.seed);
+        if let Some(version) = version_numbers(&self.engine) {
+            // A line for no tick at all has the version in place of keys. Up to 0.1.8,
+            // such a line is read as nothing, so that those editors still read the file.
+            let [major, minor, patch] = version;
+            text.push_str(&format!("pressed 0 {major:x} {minor:x} {patch:x}\n"));
+        }
         for same in self.pads.chunk_by(|a, b| a == b) {
             let mut numbers = same[0].to_bits().to_vec();
             while numbers.last() == Some(&0) {
@@ -89,13 +103,18 @@ impl RunFile {
         let ticks = words.next().and_then(|ticks| ticks.parse::<u32>().ok());
         let ticks = ticks.ok_or("expected a number of ticks")?;
         let mut numbers = PadBits::default();
+        let mut given = 0;
         for number in &mut numbers {
             let Some(word) = words.next() else { break };
             *number =
                 u128::from_str_radix(word, 16).map_err(|_| "expected numbers for the keys")?;
+            given += 1;
         }
         if words.next().is_some() {
             return Err("expected at most 3 numbers for the keys");
+        }
+        if ticks == 0 && given == numbers.len() {
+            self.engine = numbers.map(|number| number.to_string()).join(".");
         }
         if self.pads.len() as u64 + u64::from(ticks) > LONGEST {
             return Err("nobody played for that long");
@@ -116,6 +135,13 @@ impl RunFile {
     }
 }
 
+/// The three numbers of a version such as `0.1.9`.
+fn version_numbers(version: &str) -> Option<[u32; 3]> {
+    let mut parts = version.split('.').map(|part| part.parse().ok());
+    let numbers = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(numbers)
+}
+
 #[cfg(test)]
 mod tests {
     use lindworm_sim::Rng;
@@ -127,8 +153,10 @@ mod tests {
         let mut random = Rng::new(4, 0);
         let scenes =
             Scene::parse("lindworm-scene 1\n\nlevel cave\n\nown_setting 3 gold\n").unwrap();
-        for _ in 0..50 {
-            let mut run = RunFile { seed: u64::MAX, scenes: scenes.clone(), pads: Vec::new() };
+        let engines = ["", "0.1.9", "12.0.300"].into_iter().cycle();
+        for (engine, _) in engines.zip(0..50) {
+            let (pads, engine) = (Vec::new(), engine.into());
+            let mut run = RunFile { seed: u64::MAX, scenes: scenes.clone(), pads, engine };
             for _ in 0..random.below(20) {
                 let mut number = || u128::from(random.next_u32()) << random.below(97);
                 let numbers = [number(), number(), number()].map(|number| number * (number & 1));
@@ -139,6 +167,24 @@ mod tests {
             // Git can change the ends of the lines on Windows.
             assert_eq!(RunFile::parse(&run.write().replace('\n', "\r\n")), Ok(run));
         }
+    }
+
+    /// Files that games keep for their tests. Never change these texts.
+    #[test]
+    fn kept_files_of_every_format_are_read() {
+        let file = |lines: &str| {
+            let text = format!("lindworm-run 1\n\nseed 7\n{lines}\nlindworm-scene 1\n");
+            RunFile::parse(&text).unwrap()
+        };
+        // Up to 0.1.8, without a version.
+        let old = file("pressed 60\npressed 3 1\n");
+        assert_eq!((old.pads.len(), old.engine.as_str()), (63, ""));
+        // With one, which adds no tick.
+        let new = file("pressed 0 0 1 9\npressed 60\npressed 3 1\n");
+        assert_eq!((new.engine.as_str(), &new.pads), ("0.1.9", &old.pads));
+        assert_eq!(file("pressed 0 0 1 a\n").engine, "0.1.10");
+        // Without all three numbers, a line for no tick says nothing, as it always did.
+        assert_eq!(file("pressed 0\npressed 0 1\n"), file(""));
     }
 
     #[test]
