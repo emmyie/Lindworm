@@ -34,6 +34,12 @@ const HIDDEN_PART: u8 = 10;
 /// Has a global that each run sets back when it begins, so that runs one after the other
 /// all look fine.
 const HIDDEN_FROM_THE_START: u8 = 11;
+/// Like [`MIXES`], and its state says that it takes a lot of memory.
+const HUGE: u8 = 12;
+/// The same, and counts how many states there are at the same time.
+const COUNTS_HUGE: u8 = 13;
+/// Takes a lot of memory, apart from the first ticks of each second, and counts its copies.
+const GROWS: u8 = 14;
 
 // Only one test uses each of these, because tests run at the same time.
 static HIDDEN: AtomicU32 = AtomicU32::new(0);
@@ -45,6 +51,8 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
 static TIMES: AtomicU32 = AtomicU32::new(0);
 static STEPS: AtomicU32 = AtomicU32::new(0);
 static STEP_COPIES: AtomicU32 = AtomicU32::new(0);
+static HUGE_ONES: AtomicU32 = AtomicU32::new(0);
+static GROWN_ONES: AtomicU32 = AtomicU32::new(0);
 
 impl<const RULES: u8> Clone for Counter<RULES> {
     fn clone(&self) -> Self {
@@ -54,7 +62,24 @@ impl<const RULES: u8> Clone for Counter<RULES> {
         if RULES == COUNTS_STEPS {
             STEP_COPIES.fetch_add(1, Ordering::Relaxed);
         }
+        if RULES == COUNTS_HUGE {
+            HUGE_ONES.fetch_add(1, Ordering::Relaxed);
+        }
+        if RULES == GROWS {
+            GROWN_ONES.fetch_add(1, Ordering::Relaxed);
+        }
         Counter { total: self.total }
+    }
+}
+
+impl<const RULES: u8> Drop for Counter<RULES> {
+    fn drop(&mut self) {
+        if RULES == COUNTS_HUGE {
+            HUGE_ONES.fetch_sub(1, Ordering::Relaxed);
+        }
+        if RULES == GROWS {
+            GROWN_ONES.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 }
 
@@ -92,7 +117,7 @@ impl<const RULES: u8> Game for Counter<RULES> {
                 COUNTS_STEPS => {
                     STEPS.fetch_add(1, Ordering::Relaxed);
                 }
-                MIXES => {
+                MIXES | HUGE => {
                     assert_ne!(tick.inputs[0].0, 255, "planted");
                     game.total = game.total.wrapping_mul(31).wrapping_add(u64::from(tick.number));
                 }
@@ -110,6 +135,14 @@ impl<const RULES: u8> Game for Counter<RULES> {
         },
     ];
 
+    fn bytes(&self) -> u64 {
+        match RULES {
+            HUGE | COUNTS_HUGE => 90 << 20,
+            GROWS if self.total % 60 > 5 => 200 << 20,
+            _ => 0,
+        }
+    }
+
     fn new(seed: u64, start: &u64) -> Self {
         // A new game resets the global, so playing twice alone looks fine.
         if RULES == HIDDEN_GLOBAL {
@@ -117,6 +150,12 @@ impl<const RULES: u8> Game for Counter<RULES> {
         }
         if RULES == HIDDEN_PART {
             HIDDEN_OF_PART.store(0, Ordering::Relaxed);
+        }
+        if RULES == COUNTS_HUGE {
+            HUGE_ONES.fetch_add(1, Ordering::Relaxed);
+        }
+        if RULES == GROWS {
+            GROWN_ONES.fetch_add(1, Ordering::Relaxed);
         }
         Counter { total: seed + start }
     }
@@ -448,6 +487,53 @@ fn stepping_back_repeats_a_few_ticks_and_a_jump_keeps_nothing() {
     }
 }
 
+#[test]
+fn a_huge_state_does_not_fill_the_memory() {
+    let mut history = History::<Counter<COUNTS_HUGE>>::new(7, &100);
+    let count = || HUGE_ONES.load(Ordering::Relaxed);
+    let mut most = 0;
+    for tick in 0..12_000 {
+        history.push(&[Add(tick as u8)]).unwrap();
+        most = most.max(count());
+    }
+    // Eleven snapshots fit into a gigabyte, and are spread over the whole run.
+    let gap = |tick| tick - history.walk_from(tick).tick();
+    let longest = (0..12_000).map(gap).max().unwrap();
+    assert!(longest < 2 * 12_000 / 10, "nothing is kept for {longest} ticks");
+
+    let repeated = history.repeated();
+    let mut cost = |tick| {
+        let before = repeated.load(Ordering::Relaxed);
+        assert_eq!(history.at(tick).tick(), tick);
+        most = most.max(count());
+        repeated.load(Ordering::Relaxed) - before
+    };
+    for tick in [11_990, 6000, 5000, 40, 9000] {
+        cost(tick);
+    }
+    // Going back within a second does not begin at the last snapshot each time.
+    let (start, _) = (0..11_000).map(|tick| (tick, gap(tick))).max_by_key(|(_, gap)| *gap).unwrap();
+    cost(start);
+    for tick in (start - 50..start).rev() {
+        let ticks = cost(tick);
+        assert!(ticks < 60, "{ticks} ticks again for tick {tick}");
+    }
+    // The snapshots, the end, and a few to look back.
+    assert!((10..=18).contains(&most), "{most} copies of 90 megabytes");
+}
+
+#[test]
+fn a_state_that_gets_huge_within_a_second_is_not_kept_eight_times() {
+    let mut history = History::<Counter<GROWS>>::new(0, &0);
+    (0..240).for_each(|_| history.push(&[Add(1)]).unwrap());
+    let before = GROWN_ONES.load(Ordering::Relaxed);
+    for tick in (61..119).rev() {
+        assert_eq!(history.at(tick).tick(), tick);
+    }
+    let kept = GROWN_ONES.load(Ordering::Relaxed) - before;
+    assert!(kept <= 2, "{kept} copies");
+}
+
 /// Numbers that look random, and are the same on each run.
 struct Numbers(u64);
 
@@ -459,9 +545,9 @@ impl Numbers {
 }
 
 /// The hashes of all ticks that the history has, from a repeat that keeps nothing.
-fn repeated(history: &History<Counter<MIXES>>) -> Vec<u64> {
+fn repeated<const RULES: u8>(history: &History<Counter<RULES>>) -> Vec<u64> {
     let recording = history.recording();
-    let mut sim = Sim::<Counter<MIXES>>::new(recording.seed, &100);
+    let mut sim = Sim::<Counter<RULES>>::new(recording.seed, &100);
     let mut hashes = vec![sim.hash()];
     while sim.tick() < history.last_tick() {
         sim.step(recording.inputs_at(sim.tick()).unwrap());
@@ -473,9 +559,16 @@ fn repeated(history: &History<Counter<MIXES>>) -> Vec<u64> {
 #[test]
 #[cfg(panic = "unwind")]
 fn any_order_of_questions_and_changes_gives_the_states_of_a_fresh_repeat() {
-    for seed in 0..8 {
+    ask_in_any_order::<MIXES>(0..8);
+    // There is only room for a few copies of these.
+    ask_in_any_order::<HUGE>(8..10);
+}
+
+#[cfg(panic = "unwind")]
+fn ask_in_any_order<const RULES: u8>(seeds: std::ops::Range<u64>) {
+    for seed in seeds {
         let mut numbers = Numbers(seed);
-        let mut history = History::<Counter<MIXES>>::new(seed, &100);
+        let mut history = History::<Counter<RULES>>::new(seed, &100);
         let mut hashes = vec![history.end().hash()];
         let mut known = history.at(0);
         let mut tick: u32 = 0;

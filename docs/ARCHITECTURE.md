@@ -140,7 +140,7 @@ As with interfaces, a game without effects keeps its hashes: their empty tables 
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
 - **`Recording`** is a seed, all scenes and every input. An input is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, one for a switch between a window and a full screen, the shape of the window, a typed letter, how far the wheel turned, and whether a controller was used last.
-- **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. While somebody steps or drags through the past, it also keeps a state every 8 ticks of the second they are in, so that a step back does not repeat the whole second. If a rule panics, it gets back to the last good state in the same way.
+- **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. While somebody steps or drags through the past, it also keeps a state every 8 ticks of the second they are in, so that a step back does not repeat the whole second. All snapshots together take about a gigabyte at most: with hundreds of thousands of particles there are fewer of them, and going back repeats more ticks. If a rule panics, it gets back to the last good state in the same way.
 - **`Crash`** says which system panicked in which tick.
 
 ## How a game is shown
@@ -150,7 +150,7 @@ As with interfaces, a game without effects keeps its hashes: their empty tables 
 3. The world is turned into a **`Scenery`**: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it.
 4. The picture blends the last two ticks, so motion looks smooth at any refresh rate. What moved further than half the height of the view in one tick was put there by a rule, and is shown at its new place at once. The editor then puts the debug lines on top, which exported games throw away.
 5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.
-6. If something glows, the same drawing also fills a second picture that has only the light. What does not glow is black there, and so covers the light behind it. `bloom.rs` makes this picture smaller step by step, adds the steps up again from the smallest to the largest, which spreads the light softly, and puts the result on top. Without anything that glows, none of this happens.
+6. If something glows, the same drawing also fills a second picture that has only the light. What does not glow is black there, and so covers the light behind it. `bloom.rs` makes this picture smaller step by step, adds the steps up again from the smallest to the largest, which spreads the light softly, and puts the result on top. Without anything that glows, none of this happens. A frame that covers the screen more than a hundred times goes to the graphics card in several pieces, because a system takes a card for broken if one piece needs seconds.
 
 Rules and sceneries only know the names of pictures. `lindworm-player` loads the files and puts them into one large picture for the graphics card. The editor reads them from the project, and exported games contain them.
 

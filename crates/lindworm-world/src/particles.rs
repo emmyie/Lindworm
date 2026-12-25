@@ -292,6 +292,11 @@ impl Particles {
         }
     }
 
+    /// How much memory all of them take.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.cloud.specks.len() as u64 * size_of::<Speck>() as u64
+    }
+
     /// Whether one of them can be seen in this part of the world. It is sometimes wrong if it
     /// says yes, but never if it says no. This is much less work than to find out where they
     /// are, and most of them are far away on a large map.

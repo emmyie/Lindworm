@@ -9,6 +9,7 @@ use lindworm_sim::Sim;
 use lindworm_world::{Pad, PadBits, Project, RunFile, Ways};
 
 use crate::failure::{Failure, Wrong, parts, step_and_check, way_of, way_part};
+use crate::history::{ROOM, bytes_of, has_room};
 
 /// Ticks that are played to try shorter runs, so that long runs stay quick. A long run
 /// gets a few times its own length on top.
@@ -38,7 +39,16 @@ pub fn shorten_while<W: Project>(
     run: &RunFile,
     go_on: &mut dyn FnMut() -> bool,
 ) -> Option<Box<Failure>> {
-    let mut best = Best::<W>::first(run, go_on)?;
+    shorten_in::<W>(run, go_on, ROOM)
+}
+
+/// The same with this many bytes for the states that are kept.
+fn shorten_in<W: Project>(
+    run: &RunFile,
+    go_on: &mut dyn FnMut() -> bool,
+    room: u64,
+) -> Option<Box<Failure>> {
+    let mut best = Best::<W>::first(run, go_on, room)?;
     let ticks_before = best.pads.len() as u32;
     quietly(|| best.shorten());
     let Best { pads, first_pads, wrong, go_on, .. } = best;
@@ -48,7 +58,7 @@ pub fn shorten_while<W: Project>(
         go_on();
         true
     };
-    let (repeats, wrong) = match Best::<W>::first(&run, &mut to_the_end) {
+    let (repeats, wrong) = match Best::<W>::first(&run, &mut to_the_end, room) {
         Some(again) if again.wrong.is_like(&wrong) && again.pads == run.pads => (true, again.wrong),
         _ => {
             run.pads = first_pads;
@@ -67,14 +77,16 @@ struct Best<'a, W> {
     /// The state after every `stride` ticks, from the start.
     kept: Vec<Sim<W>>,
     stride: usize,
+    /// How many bytes the kept states may take.
+    room: u64,
     effort: u32,
     go_on: &'a mut dyn FnMut() -> bool,
 }
 
 impl<'a, W: Project> Best<'a, W> {
     /// The run up to where it first fails.
-    fn first(run: &RunFile, go_on: &'a mut dyn FnMut() -> bool) -> Option<Best<'a, W>> {
-        let stride = (run.pads.len() / MOST_KEPT).max(CLOSEST_KEPT);
+    fn first(run: &RunFile, go_on: &'a mut dyn FnMut() -> bool, room: u64) -> Option<Best<'a, W>> {
+        let mut stride = (run.pads.len() / MOST_KEPT).max(CLOSEST_KEPT);
         let mut sim = Sim::<W>::new(run.seed, &run.scenes);
         let mut kept = vec![sim.clone()];
         for (ticks, pad) in (1..).zip(&run.pads) {
@@ -85,10 +97,16 @@ impl<'a, W: Project> Best<'a, W> {
                 let pads = run.pads[..ticks].to_vec();
                 let first_pads = pads.clone();
                 let effort = EFFORT + EFFORT_PER_TICK * pads.len() as u32;
-                return Some(Best { wrong, pads, first_pads, kept, stride, effort, go_on });
+                return Some(Best { wrong, pads, first_pads, kept, stride, room, effort, go_on });
             }
             if ticks % stride == 0 {
                 kept.push(sim.clone());
+                if bytes_of(&kept) > room {
+                    // Every second one, from the start.
+                    let mut place = 0..;
+                    kept.retain(|_| place.next().is_some_and(|it: usize| it.is_multiple_of(2)));
+                    stride *= 2;
+                }
             }
         }
         None
@@ -141,7 +159,9 @@ impl<'a, W: Project> Best<'a, W> {
                 self.kept.append(&mut new);
                 return true;
             }
-            if ticks % self.stride == 0 {
+            // They have to come one after the other, so nothing is kept after a gap.
+            let is_next = ticks == (known + new.len() + 1) * self.stride;
+            if is_next && has_room(&new, &sim, self.room) {
                 new.push(sim.clone());
             }
         }
@@ -343,4 +363,58 @@ fn quietly(work: impl FnOnce()) {
     QUIET.set(true);
     work();
     QUIET.set(false);
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_world::{Button, Rng, Scene};
+
+    use super::*;
+
+    /// There is more and more, and late in the run it breaks a while after two keys were down.
+    fn grow(world: &mut World) {
+        world.objects.add("One more");
+        let is_down = [Button::A, Button::D].iter().all(|key| world.keys.held(*key));
+        if is_down && world.tick > 700 {
+            world.objects.add("Fuse");
+        }
+    }
+
+    fn is_whole(world: &World) -> Option<String> {
+        let is_broken = world.tick % 120 == 119 && world.objects.find("Fuse").is_some();
+        is_broken.then(|| "planted".to_owned())
+    }
+
+    lindworm_world::project! {
+        components {}
+        systems { grow }
+        checks { is_whole }
+    }
+
+    #[test]
+    fn a_run_is_shortened_as_well_with_little_memory() {
+        let mut random = Rng::new(1, 0);
+        let mut pad = || {
+            let keys = [Button::A, Button::D, Button::W].into_iter();
+            Pad::new(keys.filter(|_| random.below(4) == 0), [0, 0])
+        };
+        let pads = (0..900).map(|_| pad()).collect();
+        let run = RunFile { seed: 1, scenes: Scene::default(), pads, ..RunFile::default() };
+        // The state after 900 ticks alone has 450,000 bytes.
+        let room = 1_000_000;
+        let mut always = || true;
+        let best = Best::<World>::first(&run, &mut always, room).expect("it fails");
+        assert!(bytes_of(&best.kept) <= room && best.kept.len() > 1);
+        for (state, place) in best.kept.iter().zip(0..) {
+            assert_eq!(state.tick() as usize, place * best.stride);
+        }
+        let [little, much] = [room, ROOM].map(|room| {
+            let failure = shorten_in::<World>(&run, &mut || true, room).expect("it fails");
+            assert!(failure.repeats);
+            failure.run.pads
+        });
+        assert!(little == much && little.len() == 719, "{} and {}", little.len(), much.len());
+        let held = |pads: &[Pad]| pads.iter().filter(|pad| **pad != Pad::default()).count();
+        assert_eq!(held(&little), 1, "only the two keys are left");
+    }
 }

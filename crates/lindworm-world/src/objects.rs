@@ -77,6 +77,11 @@ impl Objects {
         self.removed.push(id);
     }
 
+    /// How many there are.
+    pub(crate) fn count(&self) -> u32 {
+        self.pool.count()
+    }
+
     /// Whether any object goes with the next [`Objects::clean_up`].
     pub(crate) fn is_any_leaving(&self) -> bool {
         !self.removed.is_empty()

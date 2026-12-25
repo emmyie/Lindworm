@@ -443,6 +443,15 @@ pub fn end_tick(world: &mut impl Project) {
     begin_effects(world);
 }
 
+/// Roughly how much memory a copy of the state takes. Only what there can be very many of
+/// matters: objects with a few components, and particles.
+pub fn bytes(blocks: &Blocks) -> u64 {
+    const OF_AN_OBJECT: u64 = 500;
+    let own = blocks.particles.iter().map(|(_, particles)| particles.bytes());
+    let loose = blocks.loose.iter().map(|(_, particles)| particles.bytes());
+    u64::from(blocks.objects.count()) * OF_AN_OBJECT + own.chain(loose).sum::<u64>()
+}
+
 /// Lets the effects of objects begin that have just come from a scene. A menu that slides in
 /// would be seen where it ends otherwise, for one picture.
 pub fn begin_effects(world: &mut impl Project) {
@@ -944,6 +953,10 @@ macro_rules! __world {
                     __index: self.__index.rebuilt(),
                     __loose: self.__loose.rebuilt(),
                 }
+            }
+
+            fn bytes(&self) -> u64 {
+                $crate::__private::bytes(&$crate::Project::blocks(self))
             }
 
             /// The one list of what the state is made of. The hash takes it in this order.

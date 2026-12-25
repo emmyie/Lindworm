@@ -103,8 +103,8 @@ pub mod __private {
     pub use crate::particles::{Emitting, Loose, emit_for_editor, keep_for_editor};
     pub use crate::physics::{Index, Indexed};
     pub use crate::project::{
-        Beginning, EFFECT_TABLES, Next, Pause, begin_effects, begin_system, begin_tick, end_system,
-        end_tick, prepare, restart,
+        Beginning, EFFECT_TABLES, Next, Pause, begin_effects, begin_system, begin_tick, bytes,
+        end_system, end_tick, prepare, restart,
     };
     pub use crate::rebuild::Rebuild;
     pub use crate::sound::Sounding;
