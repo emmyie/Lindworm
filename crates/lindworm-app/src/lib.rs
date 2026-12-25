@@ -7,6 +7,7 @@ mod browser;
 mod controls;
 #[cfg(target_os = "linux")]
 mod drops;
+mod fitting;
 mod gamepads;
 mod renderer;
 pub mod sound;
