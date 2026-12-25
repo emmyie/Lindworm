@@ -5,7 +5,7 @@ extern crate lindworm_world as lindworm;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use lindworm_run::{Failure, explore, shorten};
+use lindworm_run::{Failure, explore, shorten, shorten_while};
 use lindworm_sim::Sim;
 use lindworm_world::{
     Component, Fx, Pad, Project, RandomPlayer, RunFile, STEP, Scene, Vec2, fx, vec2,
@@ -192,6 +192,29 @@ fn shortening_keeps_to_the_same_check() {
         shorten::<World>(&RunFile { seed: SEED, scenes, pads, ..RunFile::default() }).unwrap();
     assert_eq!(failure.check(), Some("stays_well"), "{failure}");
     assert_short(&failure, 81);
+}
+
+/// Whoever waits for a slow game has to hear from it, and can give up, also while the
+/// whole run is played for the first time.
+#[test]
+fn shortening_asks_in_every_tick_whether_to_go_on() {
+    let pads = vec![Pad::default(); 4000];
+    let run = RunFile { seed: SEED, scenes: scenes(LONG_TIME), pads, ..RunFile::default() };
+    let shorten_for = |longest: u32| {
+        let mut asked = 0;
+        let mut go_on = || {
+            asked += 1;
+            asked <= longest
+        };
+        (shorten_while::<World>(&run, &mut go_on), asked)
+    };
+    let (failure, asked) = shorten_for(100);
+    assert!(failure.is_none() && asked == 101, "asked {asked} times");
+    // It fails after 3000 ticks. With one more, those are played again to make sure that
+    // it repeats, and that says so as well.
+    let (failure, asked) = shorten_for(3001);
+    assert_eq!(failure.expect("it got to the mistake").run.pads.len(), 3000);
+    assert!(asked > 6000, "asked {asked} times");
 }
 
 #[test]
