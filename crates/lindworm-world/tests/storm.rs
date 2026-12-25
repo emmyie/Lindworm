@@ -1,11 +1,14 @@
 //! Objects come and go at random while levels change, the game starts again, stops and
-//! goes on. It must end the same way on every system, also in a release build.
+//! goes on. It must end the same way on every system, also in a release build. Keys can
+//! ask for the same things, for runs that somebody guesses wrong.
 
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Body, Collider, EntityId, Form, Fx, Hinge, Lifetime, Pad, Place, Scene, Vec2, fx, vec2,
+    Body, Button, Collider, EntityId, Form, Fx, Hinge, Lifetime, Pad, Place, Rng, Scene, Vec2, fx,
+    vec2,
 };
+use lindworm_run::peers::check_wrong_guesses;
 use lindworm_run::{Recording, check_independent, check_rollback, play};
 
 fn storm(world: &mut World) {
@@ -70,6 +73,26 @@ fn one_of(world: &mut World, ids: &[EntityId]) -> EntityId {
     *(0..).zip(ids).find(|(index, _)| *index == place).unwrap().1
 }
 
+/// Without any key it does nothing, so it leaves the stored runs as they are.
+fn obey(world: &mut World) {
+    if world.keys.pressed(Button::Left) {
+        world.open_level("a");
+    }
+    if world.keys.pressed(Button::Right) {
+        world.open_level("b");
+    }
+    if world.keys.pressed(Button::Up) {
+        world.restart();
+    }
+    if world.keys.pressed(Button::Down) {
+        if world.is_paused() {
+            world.resume();
+        } else {
+            world.pause();
+        }
+    }
+}
+
 fn go_on(world: &mut World) {
     if world.random.below(10) == 0 {
         world.resume();
@@ -78,7 +101,7 @@ fn go_on(world: &mut World) {
 
 lindworm::project! {
     components {}
-    always { go_on }
+    always { go_on, obey }
     systems { storm, lindworm::physics }
 }
 
@@ -105,13 +128,17 @@ object 00000003 Box
     spring 1
 ";
 
-fn recording(seed: u64, ticks: u32) -> Recording<World> {
+fn scene() -> Scene {
     let mut scene = Scene::parse(SCENE).unwrap();
     for name in ["a", "b"] {
         scene.others.push((name.to_owned(), Scene::parse(LEVEL).unwrap()));
     }
     scene.level = Some("a".to_owned());
-    let mut recording = Recording::new(seed, &scene);
+    scene
+}
+
+fn recording(seed: u64, ticks: u32) -> Recording<World> {
+    let mut recording = Recording::new(seed, &scene());
     (0..ticks).for_each(|_| recording.push(&[Pad::default()]));
     recording
 }
@@ -132,4 +159,25 @@ fn a_storm_can_be_rolled_back() {
     let recording = recording(4, 200);
     check_rollback(&recording, 4).unwrap();
     check_independent(&recording).unwrap();
+}
+
+/// A wrong guess opens another level, restarts, or stops the game, and then goes back.
+#[test]
+fn a_storm_can_be_rolled_back_after_wrong_guesses() {
+    for seed in [5, 6] {
+        check_wrong_guesses(&with_keys(seed, 400), 1..=16).unwrap();
+    }
+}
+
+/// The same run, with a key that is pressed now and then.
+fn with_keys(seed: u64, ticks: u32) -> Recording<World> {
+    let mut recording = Recording::new(seed, &scene());
+    let mut random = Rng::new(seed, 1);
+    for _ in 0..ticks {
+        let keys = [Button::Left, Button::Right, Button::Up, Button::Down];
+        let draw = random.below(40);
+        let key = (0..).zip(keys).find(|(place, _)| *place == draw).map(|(_, key)| key);
+        recording.push(&[Pad::new(key.into_iter(), [0, 0])]);
+    }
+    recording
 }
