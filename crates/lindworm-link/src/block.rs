@@ -24,8 +24,8 @@ pub fn serialize<S: Serializer>(tiles: &[u16], serializer: S) -> Result<S::Ok, S
         return serializer.serialize_bytes(&bytes);
     }
     let mut bytes = [0; 2 * TILES];
-    for (pair, tile) in bytes.chunks_exact_mut(2).zip(tiles) {
-        pair.copy_from_slice(&tile.to_le_bytes());
+    for (pair, tile) in bytes.as_chunks_mut().0.iter_mut().zip(tiles) {
+        *pair = tile.to_le_bytes();
     }
     serializer.serialize_bytes(&bytes)
 }
@@ -40,8 +40,8 @@ pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u16
     if bytes.len() != 2 * TILES {
         return Err(D::Error::custom("a chunk of a map has another size"));
     }
-    let pairs = bytes.chunks_exact(2);
-    let tiles: Vec<u16> = pairs.map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
+    let (pairs, _) = bytes.as_chunks();
+    let tiles: Vec<u16> = pairs.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
     if !tiles.iter().all(|bits| is_tile(*bits)) {
         return Err(D::Error::custom("a chunk of a map has something that is no tile"));
     }
