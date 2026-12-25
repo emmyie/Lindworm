@@ -55,13 +55,18 @@ These rules apply to the rules of every game, and to the crates they are built o
 | No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, and Clippy denies the rest, apart from the [gaps](#what-clippy-misses). Three modules with lists may use `usize` for indexing. In a new game, `cargo clippy` denies floats, hash maps and clocks. |
 | No statics, no addresses as numbers, and nothing that asks for the platform | A search through the rules crates of the engine, in the checks of every pull request. |
 | Math and random numbers | Exact expected values, including edge cases, plus published PCG32 reference output. |
-| Same result everywhere | A bot plays the arena on Linux, on Windows and as WebAssembly, and the hash of every second is compared with stored ones. On Linux and Windows, it also plays a release build. |
+| Same result everywhere | A bot plays the arena on Linux, on Windows and as WebAssembly. Every tick is compared with stored hashes, and a failure names the first tick and the part of the state. On Linux and Windows, it also plays a release build. |
 | Objects that come and go, levels and pauses | Random storms of them on the same systems, where the hash at the end is compared with a stored one. |
 | Snapshots are complete | Every tick, roll back 8 ticks, resimulate and compare hashes. |
 | What only saves time changes nothing | Random changes of all kinds, where each answer of `near` is compared with a look at every collider. A run is also compared with one that starts each tick from a copy, which has no index. |
+| Shortcuts can be worked out anew at any time | Go on, every so many ticks, from a copy without any shortcut, and compare every hash. The arena and the random storms do this. |
+| Going back after wrong guesses changes nothing | Go ahead with inputs of other ticks, go back, repeat the right ones and compare hashes, on the arena and the storms. |
+| Players who only share inputs end the same | A small test game for 2 to 4 players over a simulated bad connection. The hashes of ticks without guesses are compared between the players, and with a run that knew all inputs. |
 | No hidden global state | Two games stepped alternately in one process match two games run alone. |
 | Hash covers every field | `hash_fields!` does not compile if a field is left out. |
-| Rules hold under odd input | Random play from many seeds, with checks on the state after every tick. |
+| Rules hold under odd input | Random play that goes on from states with something new, with checks on the state after every tick. A failed run is made shorter. |
+
+[How Lindworm is tested](TESTING.md) says whether these checks would notice a fault, and what is not checked.
 
 The rules crates of the engine use no libraries from others. `lindworm-derive` does, and runs only while a game is built.
 

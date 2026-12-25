@@ -75,3 +75,23 @@ test: -p lindworm-world --lib run_file::tests::any_run_is_the_same_after_it_was_
 ---
             let _ = (major, minor, patch);
 >>>
+
+=== random-play-always-starts-at-the-beginning
+Random play always goes on from the start of the game
+test: -p lindworm-run --test explore a_far_place_is_reached_that_blind_play_misses
+@ crates/lindworm-run/src/explore.rs
+<<<
+                let at = if is_long { 0 } else { self.choose() };
+---
+                let at = if is_long { 0 } else { self.choose() * 0 };
+>>>
+
+=== a-shorter-run-can-fail-for-another-reason
+A run counts as shortened although something else goes wrong in it
+test: -p lindworm-run --test explore shortening_keeps_to_the_same_check
+@ crates/lindworm-run/src/failure.rs
+<<<
+            (Wrong::Check { name: a, .. }, Wrong::Check { name: b, .. }) => a == b,
+---
+            (Wrong::Check { .. }, Wrong::Check { .. }) => true,
+>>>

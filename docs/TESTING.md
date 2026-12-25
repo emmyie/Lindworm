@@ -24,7 +24,26 @@ The [determinism rules](DETERMINISM.md#how-each-rule-is-tested) list the check f
 
 How would anybody notice if the tests themselves were bad? By breaking the engine on purpose. A program plants one fault at a time, such as a random number that is not part of the state, and runs the test that should notice. If it passes, the test is not good enough.
 
-@@TABLE@@
+| What it breaks | Faults | One of them |
+|---|---|---|
+| [The checks themselves](../tools/faults/planted/checks.txt) | 9 | The check for shortcuts works out nothing anew |
+| [Scenes, saved runs and files of older versions](../tools/faults/planted/files.txt) | 16 | Numbers are written with four decimals |
+| [What the hash of the state covers](../tools/faults/planted/hashes.txt) | 24 | The hash forgets the random numbers |
+| [Going back in time](../tools/faults/planted/history.txt) | 12 | The timeline shows a state of a run that was cut |
+| [Keys, mouse, controllers and several players](../tools/faults/planted/inputs.txt) | 12 | Sticks count although a key is held |
+| [Changing the level and starting again](../tools/faults/planted/levels.txt) | 8 | A new level keeps the touches of the old one |
+| [The index that makes `near` fast](../tools/faults/planted/near.txt) | 33 | The index does not ask for changed places |
+| [Numbers, vectors and angles](../tools/faults/planted/numbers.txt) | 20 | A product is rounded down and not to the nearest |
+| [What happens first](../tools/faults/planted/order.txt) | 13 | The free places for new objects are taken from the other end |
+| [Pictures and sounds](../tools/faults/planted/outside.txt) | 5 | The mouse of the rules shakes with the picture |
+| [How things fall, hit, rest and hang](../tools/faults/planted/physics.txt) | 24 | There is no top speed |
+| [What the editor and a running game tell each other](../tools/faults/planted/pipe.txt) | 10 | A message that was cut off is read as far as it goes |
+| [Differences between systems](../tools/faults/planted/platforms.txt) | 8 | The rules do something else on Windows |
+| [Random numbers](../tools/faults/planted/random.txt) | 5 | A very wide range uses up two random numbers |
+| [Pauses, timers and music](../tools/faults/planted/time.txt) | 8 | A pause begins in the middle of a tick |
+| **All** | **207** | |
+
+The tests notice all of them.
 
 You can read [every fault with its code](../tools/faults/planted), and [plant them yourself](../tools/faults/README.md). The [Faults workflow](https://github.com/emmyie/Lindworm/actions/workflows/faults.yml) shows the results on GitHub's computers. A release is only published if all of them are noticed, and its notes say how many there were.
 

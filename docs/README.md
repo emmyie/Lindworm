@@ -24,5 +24,6 @@
 |---|---|
 | [Architecture](ARCHITECTURE.md) | How the engine and the editor work, and why |
 | [Determinism rules](DETERMINISM.md) | What rules may and may not do |
+| [How Lindworm is tested](TESTING.md) | What the tests notice, how that is checked, and what nobody has checked |
 | [Making a release](RELEASING.md) | For the owner |
 | [Contributing](../CONTRIBUTING.md) | Setup, common changes and pull requests |

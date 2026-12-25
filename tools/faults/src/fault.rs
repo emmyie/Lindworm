@@ -189,4 +189,20 @@ two
         }
         assert!(problems.is_empty(), "{}", problems.join("\n\n"));
     }
+
+    /// People read the numbers there, so they have to be those of today.
+    #[test]
+    fn the_page_about_the_tests_has_the_right_numbers() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let page = fs::read_to_string(here.join("../../docs/TESTING.md")).unwrap();
+        let mut all = 0;
+        for file in fs::read_dir(here.join("planted")).unwrap() {
+            let file = file.unwrap();
+            let count = parse(&fs::read_to_string(file.path()).unwrap()).unwrap().len();
+            let row = format!("{}) | {count} |", file.file_name().display());
+            assert!(page.contains(&row), "docs/TESTING.md does not have `{row}`");
+            all += count;
+        }
+        assert!(page.contains(&format!("| **{all}** |")), "docs/TESTING.md: there are {all}");
+    }
 }

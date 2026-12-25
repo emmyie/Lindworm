@@ -31,7 +31,7 @@ The price is that rules need their own math and random numbers. The [determinism
 | `lindworm-world` | Objects, components, scenes, physics, and the `project!` macro |
 | `lindworm-derive` | `#[derive(Component)]` and `#[derive(Choice)]` |
 | **Running a game** | |
-| `lindworm-run` | Recordings, history, crash reports and determinism checks, without a window |
+| `lindworm-run` | Recordings, history, crash reports, determinism checks and random play, without a window |
 | `lindworm-draw` | What to draw, as plain data |
 | `lindworm-sound` | Reads WAV and OGG files, and mixes them |
 | `lindworm-app` | Window or browser, timing, controls, the graphics card and the loudspeakers |

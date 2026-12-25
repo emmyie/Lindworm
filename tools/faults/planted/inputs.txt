@@ -95,6 +95,16 @@ test: -p lindworm-world --lib keys::tests::a_pad_fits_into_numbers_and_older_one
             actions: u128::from((start >> 64) as u32),
 >>>
 
+=== the-eighth-direction-is-lost
+The eighth direction is lost
+test: -p lindworm-world --lib keys::tests::a_pad_fits_into_numbers_and_older_ones_still_do
+@ crates/lindworm-world/src/keys.rs
+<<<
+            ways: [way(start >> 96), way(start >> 112), a, b, c, d, e, f],
+---
+            ways: [way(start >> 96), way(start >> 112), a, b, c, d, e, [f[0], 0]],
+>>>
+
 === every-held-key-counts-as-just-pressed
 Every held key counts as just pressed
 test: -p lindworm-world --lib keys::tests::rules_ask_for_actions_by_name
