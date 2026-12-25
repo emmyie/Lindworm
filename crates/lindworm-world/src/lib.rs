@@ -19,6 +19,7 @@ mod camera;
 mod color;
 mod component;
 mod debug;
+mod difference;
 mod field;
 mod form;
 mod game_settings;
@@ -79,6 +80,7 @@ pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
 #[doc(hidden)]
 pub mod __private {
     pub use crate::camera::Filming;
+    pub use crate::difference::describe_difference;
     pub use crate::field::{unknown_field, write_field};
     pub use crate::load::{add_scene, load, open_level};
     pub use crate::physics::{Index, Indexed};

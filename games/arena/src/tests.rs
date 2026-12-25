@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use lindworm::prelude::*;
 use lindworm::testing::{
     RandomPlayer, Recording, Trial, broken_check, check_independent, check_rollback,
+    check_stored_hashes, hashes_to_store,
 };
 use lindworm::{Scene, Sim, Wish};
 
@@ -13,7 +14,7 @@ use crate::bots::steer;
 use crate::menu::Does;
 use crate::{World, game, menu, settings};
 
-/// One run that is won and one that is lost, with the hash of every second.
+/// One run that is won and one that is lost, with the hashes that every computer must get.
 const RUNS: [(&str, Player, &str); 2] = [
     ("won", steer, include_str!("runs/won.txt")),
     ("lost", stand_still, include_str!("runs/lost.txt")),
@@ -55,8 +56,6 @@ struct Played {
     end: Sim<World>,
     /// Every level that was open, in order.
     levels: Vec<String>,
-    /// The hash of every second.
-    hashes: String,
     /// Every sound that was played.
     heard: BTreeSet<String>,
 }
@@ -65,14 +64,10 @@ fn play(seed: u64, player: Player) -> Played {
     let mut sim = start(seed);
     let mut recording = Recording::new(seed, &scenes());
     let mut levels: Vec<String> = Vec::new();
-    let mut hashes = String::new();
     let mut heard = BTreeSet::new();
     let mut left = AFTER_THE_END;
     while left > 0 {
         assert!(sim.tick() < 10 * 60 * SECOND, "seed {seed} never ends");
-        if sim.tick().is_multiple_of(SECOND) {
-            hashes.push_str(&format!("{:016x}\n", sim.hash()));
-        }
         let pad = player(sim.game());
         recording.push(&[pad]);
         sim.step(&[pad]);
@@ -86,7 +81,7 @@ fn play(seed: u64, player: Player) -> Played {
         heard.extend(now.going.into_iter().map(|sound| sound.heard.file));
         left -= u32::from(is_over(sim.game()));
     }
-    Played { recording, end: sim, levels, hashes, heard }
+    Played { recording, end: sim, levels, heard }
 }
 
 #[test]
@@ -107,9 +102,9 @@ fn runs_are_the_same_on_every_computer() {
     for (name, player, expected) in RUNS {
         let played = play(SEED, player);
         assert_eq!(game::health(played.end.game()) > 0, name == "won");
-        let lines = played.hashes.lines().zip(expected.lines());
-        let same = lines.take_while(|(a, b)| a == b).count();
-        assert!(played.hashes == expected, "the run `{name}` differs after {same} seconds");
+        if let Err(error) = check_stored_hashes(&played.recording, expected) {
+            panic!("the run `{name}`: {error}");
+        }
     }
 }
 
@@ -118,7 +113,8 @@ fn runs_are_the_same_on_every_computer() {
 fn store_runs() {
     for (name, player, _) in RUNS {
         let path = format!("{}/src/runs/{name}.txt", env!("CARGO_MANIFEST_DIR"));
-        std::fs::write(path, play(SEED, player).hashes).unwrap();
+        let hashes = hashes_to_store(&play(SEED, player).recording).unwrap();
+        std::fs::write(path, hashes).unwrap();
     }
 }
 

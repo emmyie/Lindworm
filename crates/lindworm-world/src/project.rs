@@ -431,27 +431,7 @@ macro_rules! __world {
 
         impl $crate::StateHash for World {
             fn hash_into(&self, hasher: &mut $crate::StateHasher) {
-                let World {
-                    tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
-                    $($table,)*
-                    __pause,
-                    // It is the same after every tick of a run.
-                    __beginning: _,
-                    // It only makes `near` faster.
-                    __index: _,
-                } = self;
-                $crate::StateHash::hash_into(tick, hasher);
-                $crate::StateHash::hash_into(objects, hasher);
-                $crate::StateHash::hash_into(keys, hasher);
-                $crate::StateHash::hash_into(settings, hasher);
-                $crate::StateHash::hash_into(saved, hasher);
-                $crate::StateHash::hash_into(random, hasher);
-                $crate::StateHash::hash_into(touches, hasher);
-                $crate::StateHash::hash_into(sounds, hasher);
-                $crate::StateHash::hash_into(log, hasher);
-                $crate::StateHash::hash_into(debug, hasher);
-                $($crate::StateHash::hash_into($table, hasher);)*
-                $crate::StateHash::hash_into(__pause, hasher);
+                $crate::Game::hash_parts(self, &mut |_, part| part.hash_into(hasher));
             }
         }
 
@@ -739,6 +719,42 @@ macro_rules! __world {
 
             fn new(seed: u64, scene: &$crate::Scene) -> World {
                 World::load(seed, scene).0
+            }
+
+            /// The one list of what the state is made of. The hash takes it in this order.
+            fn hash_parts(
+                &self,
+                part: &mut dyn FnMut(&'static str, &dyn $crate::StateHash),
+            ) {
+                let World {
+                    tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
+                    $($table,)*
+                    __pause,
+                    // It is the same after every tick of a run.
+                    __beginning: _,
+                    // It only makes `near` faster.
+                    __index: _,
+                } = self;
+                part("tick", tick);
+                part("objects", objects);
+                part("keys", keys);
+                part("settings", settings);
+                part("saved values", saved);
+                part("random numbers", random);
+                part("touches", touches);
+                part("sounds", sounds);
+                part("log", log);
+                part("debug drawing", debug);
+                $(part(stringify!($table), $table);)*
+                part("the pause", __pause);
+            }
+
+            fn describe_difference(
+                &self,
+                expected: &World,
+                part: &'static str,
+            ) -> ::core::option::Option<$crate::__private::String> {
+                $crate::__private::describe_difference(self, expected, part)
             }
         }
 

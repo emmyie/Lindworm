@@ -20,7 +20,9 @@
 //! [`broken_check`] asks all [checks](crate::Check) of the game, and a [`Trial`] does so
 //! after every tick. A [`RandomPlayer`] presses anything, to find what breaks them.
 //!
-//! [`play`] gives the hash after every tick, to store and [`compare`] with later.
+//! [`hashes_to_store`] sums up a run as a text to keep, and [`check_stored_hashes`] compares
+//! a run with it, here or on another computer. It names the first tick and the part of the
+//! state that differ. [`play`] gives the hash after every tick.
 //! [`check_rollback`] notices state that a snapshot misses, and
 //! [`check_independent`] state outside of the world, such as a global variable.
 //!
@@ -47,7 +49,8 @@
 
 use lindworm_run::step_or_crash;
 pub use lindworm_run::{
-    Crash, Recording, RunError, check_independent, check_rollback, compare, play,
+    Crash, Recording, RunError, check_independent, check_rollback, check_stored_hashes, compare,
+    hashes_to_store, play,
 };
 pub use lindworm_world::RandomPlayer;
 use lindworm_world::{Actions, Issue, MAIN, Pad, Project, RunFile, Scene, Sim, Tick};
