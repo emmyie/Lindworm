@@ -179,8 +179,13 @@ impl Cells {
     }
 
     pub fn get(&self, cell: Cell) -> Option<Tile> {
+        Tile::from_bits(self.bits(cell))
+    }
+
+    /// The [`Tile::to_bits`] in a cell, or 0.
+    pub(crate) fn bits(&self, cell: Cell) -> u16 {
         let (chunk, place) = locate(cell);
-        Tile::from_bits(self.chunks.get(&chunk)?[place])
+        self.chunks.get(&chunk).map_or(0, |chunk| chunk[place])
     }
 
     /// Places a tile, or takes it away. Nothing happens in cells that are too far
@@ -216,9 +221,7 @@ impl Cells {
         let (last, right) = (last.max(first), right.max(left));
         let chunks = self.chunks.range([first, left]..=[last, right]);
         let chunks = chunks.filter(move |([_, column], _)| (left..=right).contains(column));
-        chunks.flat_map(|(key, chunk)| filled(*key, chunk)).filter(move |(cell, _)| {
-            (low.x..=high.x).contains(&cell.x) && (low.y..=high.y).contains(&cell.y)
-        })
+        chunks.flat_map(move |(key, chunk)| filled_within(*key, chunk, low, high))
     }
 
     /// The lower left and the upper right cell of a box around all tiles.
@@ -291,6 +294,25 @@ impl Cells {
 fn filled(key: [i32; 2], chunk: &Chunk) -> impl Iterator<Item = (Cell, Tile)> {
     let tiles = chunk.iter().map(|bits| Tile::from_bits(*bits));
     cells_of(key).zip(tiles).filter_map(|(cell, tile)| Some((cell, tile?)))
+}
+
+/// Like [`filled`], but only for the cells from `low` to `high`. It does not look at
+/// the others, because what something is close to are a few cells of a chunk.
+fn filled_within(
+    [row, column]: [i32; 2],
+    chunk: &Chunk,
+    low: Cell,
+    high: Cell,
+) -> impl Iterator<Item = (Cell, Tile)> {
+    let part = |low: i32, high: i32, first: i32| low.max(first)..=high.min(first + SIDE - 1);
+    let across = part(low.x, high.x, column * SIDE);
+    part(low.y, high.y, row * SIDE).flat_map(move |y| {
+        across.clone().filter_map(move |x| {
+            let cell = Cell::new(x, y);
+            let (_, place) = locate(cell);
+            Some((cell, Tile::from_bits(chunk[place])?))
+        })
+    })
 }
 
 impl StateHash for Cells {
@@ -450,6 +472,21 @@ mod tests {
         let expected: Vec<_> = plain.iter().filter(|(cell, _)| is_inside(cell)).collect();
         let found = sorted(&mut cells.within(low, high));
         assert_eq!(found.iter().map(|(cell, tile)| (cell, tile)).collect::<Vec<_>>(), expected);
+        // Boxes of all sizes, also empty ones and ones that reach far beyond the map,
+        // with the order in which all cells are gone through.
+        let ends = [i32::MIN, -40000, -33, -17, -16, -1, 0, 1, 15, 16, 24, 40000, i32::MAX];
+        for _ in 0..2_000 {
+            let mut end = || match number(2) {
+                0 => ends[number(ends.len() as i32) as usize],
+                _ => number(60) - 30,
+            };
+            let (low, high) = (Cell::new(end(), end()), Cell::new(end(), end()));
+            let is_inside = |(cell, _): &(Cell, Tile)| {
+                (low.x..=high.x).contains(&cell.x) && (low.y..=high.y).contains(&cell.y)
+            };
+            let expected: Vec<_> = cells.iter().filter(is_inside).collect();
+            assert_eq!(cells.within(low, high).collect::<Vec<_>>(), expected, "{low:?} {high:?}");
+        }
         for cell in plain.keys() {
             cells.set(Cell::new(cell[1], cell[0]), None);
         }
