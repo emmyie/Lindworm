@@ -3,6 +3,7 @@ mod convex;
 mod fine;
 mod list;
 mod near;
+mod shapes;
 mod solid;
 mod solver;
 mod sweep;
@@ -13,14 +14,13 @@ use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx, hash_fields};
 
 use crate::blocks::{distance, moved};
 use crate::sprite::sheet_of;
-use crate::{
-    Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, Tile, Tiles, edges,
-};
+use crate::{Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, Tile, Tiles};
 use block::Block;
 use convex::{Convex, Weight, split};
 use fine::{Fine, Fine2};
 use list::List;
 pub use near::near;
+use shapes::Shapes;
 use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
 use sweep::overlaps;
 
@@ -291,7 +291,8 @@ impl<'a> Group<'a> {
         for _ in group.solver.movers.iter() {
             spreads.push(Spread::default());
         }
-        for part in group.solver.parts.iter().filter(|part| part.is_solid) {
+        // What has no body is never turned.
+        for part in group.solver.parts.iter().filter(|part| part.is_solid && part.mover != 0) {
             spreads[part.mover].add(part);
         }
         for map in maps.iter().filter(|map| group.mover_of(map.object) != 0) {
@@ -499,6 +500,8 @@ impl<'a> Group<'a> {
         let Solver { movers, parts, .. } = &self.solver;
         let mut near = Vec::new();
         for map in maps {
+            let Some(sheet) = map.sheet else { continue };
+            let mut shapes = Shapes::new(map.tiles, sheet, map.size());
             let mover = self.mover_of(map.object);
             for (index, part) in (0..).zip(parts.iter()).filter(|(_, part)| part.mover != mover) {
                 let solid = part.solid(movers);
@@ -506,10 +509,8 @@ impl<'a> Group<'a> {
                 let haste = haste_of(&movers[part.mover], part.reach)
                     + haste_of(&movers[mover], way.length() + part.half.length());
                 let reach = solid.reach() + Fine2::new(haste, haste);
-                for (cell, _) in map.cells_near(solid.center, reach) {
-                    let edges = edges(cell, |cell| map.tiles.corners(map.sheet, cell));
-                    if !edges.is_empty() {
-                        let block = Block::new(cell, &edges, map.size());
+                for (cell, tile) in map.cells_near(solid.center, reach) {
+                    if let Some(block) = shapes.block(cell, tile) {
                         near.push((index, self.tile(map, cell, Some(block))));
                     }
                 }
