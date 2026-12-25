@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use lindworm_run::{
     History, Recording, RunError, check_independent, check_rebuild, check_rollback,
-    check_stored_hashes, hashes_to_store, play,
+    check_stored_hashes, compare, hashes_to_store, play,
 };
 use lindworm_sim::{Game, Sim, StateHash, StateHasher, System};
 
@@ -31,10 +31,14 @@ const MIXES: u8 = 8;
 const COUNTS_STEPS: u8 = 9;
 /// Like [`HIDDEN_GLOBAL`], with a global of its own.
 const HIDDEN_PART: u8 = 10;
+/// Has a global that each run sets back when it begins, so that runs one after the other
+/// all look fine.
+const HIDDEN_FROM_THE_START: u8 = 11;
 
 // Only one test uses each of these, because tests run at the same time.
 static HIDDEN: AtomicU32 = AtomicU32::new(0);
 static HIDDEN_OF_PART: AtomicU32 = AtomicU32::new(0);
+static HIDDEN_FROM_START: AtomicU32 = AtomicU32::new(0);
 static HAS_PANICKED: AtomicBool = AtomicBool::new(false);
 static COPIES: AtomicU32 = AtomicU32::new(0);
 static TICKS: AtomicU32 = AtomicU32::new(0);
@@ -74,6 +78,13 @@ impl<const RULES: u8> Game for Counter<RULES> {
                 HIDDEN_GLOBAL => game.total += u64::from(HIDDEN.fetch_add(1, Ordering::Relaxed)),
                 HIDDEN_PART => {
                     game.total += u64::from(HIDDEN_OF_PART.fetch_add(1, Ordering::Relaxed));
+                }
+                HIDDEN_FROM_THE_START => {
+                    if tick.number == 0 {
+                        HIDDEN_FROM_START.store(0, Ordering::Relaxed);
+                    }
+                    let count = HIDDEN_FROM_START.fetch_add(1, Ordering::Relaxed);
+                    game.total += u64::from(count);
                 }
                 COUNTS_TICKS => {
                     TICKS.fetch_add(1, Ordering::Relaxed);
@@ -132,6 +143,30 @@ fn hidden_global_state_is_caught() {
     assert_eq!(play(&recording).unwrap(), alone, "repeating it misses the fault");
     for result in [check_rollback(&recording, 3), check_independent(&recording)] {
         assert!(matches!(result, Err(RunError::Diverged { .. })), "{result:?}");
+    }
+}
+
+#[test]
+fn a_global_is_caught_that_only_two_runs_in_turn_share() {
+    let recording = recording::<HIDDEN_FROM_THE_START>();
+    let mut other = recording.clone();
+    other.seed += 1;
+    let [alone, other_alone] = [&recording, &other].map(|run| play(run).unwrap());
+    let again = [&recording, &other].map(|run| play(run).unwrap());
+    assert_eq!(again, [alone, other_alone], "one after the other misses the fault");
+    let result = check_independent(&recording);
+    assert!(matches!(result, Err(RunError::Diverged { .. })), "{result:?}");
+}
+
+#[test]
+fn a_run_that_ends_early_is_not_the_same() {
+    assert!(compare(&[1, 2, 3], &[1, 2, 3], "").is_ok());
+    let runs: [(&[u64], &[u64], usize); 4] =
+        [(&[1, 2, 3], &[1, 2], 2), (&[1, 2], &[1, 2, 3], 2), (&[1], &[], 0), (&[1, 2], &[1, 3], 1)];
+    for (expected, actual, first) in runs {
+        let result = compare(expected, actual, "");
+        let is_right = matches!(&result, Err(RunError::Diverged { tick, .. }) if *tick == first);
+        assert!(is_right, "{expected:?} and {actual:?}: {result:?}");
     }
 }
 
@@ -377,6 +412,9 @@ fn a_known_state_saves_ticks_and_changes_nothing() {
         }
     });
     assert!(forwards <= 6000, "each tick once, and not {forwards}");
+    let start = history.at(0);
+    let far = cost(&mut || assert_eq!(history.at_from(start.clone(), 5999).tick(), 5999));
+    assert!(far < 60, "a state from far behind is worse than a snapshot: {far} ticks");
     assert_eq!(cost(&mut || assert_eq!(history.at(1199).tick(), 1199)), 599);
     for tick in (600..1199).rev() {
         let ticks = cost(&mut || assert_eq!(history.at(tick).tick(), tick));

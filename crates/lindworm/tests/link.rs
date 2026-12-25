@@ -137,6 +137,7 @@ fn main() {
     }
     let mut game = Game::start();
     game.runs_and_repeats();
+    game.forgets_a_past_that_was_cut();
     game.sends_scenes_and_levels();
     game.follows_a_name();
     game.remembers_a_broken_check();
@@ -342,6 +343,27 @@ impl Game {
                 None => {}
             }
         }
+    }
+
+    /// The tick that was shown last stays in memory, but only until another run has it.
+    fn forgets_a_past_that_was_cut(&mut self) {
+        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let (scene, inputs) = (SCENE.to_owned(), vec![right; 30]);
+        self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 20 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        assert_eq!(self.moment().tick, 20);
+        self.process.send(ToGame::Cut { tick: 10 });
+        let x_of = |moment: &Moment| moment.scenery.items[0].center[0];
+        let stands = x_of(&self.moment());
+        for _ in 0..15 {
+            self.process.send(ToGame::Step { input: Pad::default().to_bits() });
+            self.moment();
+        }
+        self.process.send(ToGame::Show { tick: 20 });
+        let moment = self.moment();
+        assert_eq!((moment.tick, moment.end), (20, 25));
+        assert_eq!(x_of(&moment), stands, "nobody walked on after the cut");
     }
 
     /// Going back always starts from a snapshot, and going forward from the last tick
