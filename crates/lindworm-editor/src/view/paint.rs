@@ -1,7 +1,7 @@
 //! Finds and marks things in what a game shows.
 
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, DrawnLook, Scenery, TileChunk};
+use lindworm_link::{Drawn, DrawnLook, Scenery, TileChunks};
 use lindworm_world::Cells;
 
 use crate::stage::{Bounds, Figure};
@@ -21,12 +21,12 @@ pub fn bounds(item: &Drawn) -> Bounds {
 }
 
 /// A box around all tiles of a map.
-fn around_tiles(item: &Drawn, chunks: &[TileChunk]) -> Bounds {
+fn around_tiles(item: &Drawn, chunks: &TileChunks) -> Bounds {
     let side = Cells::CHUNK_SIDE;
     let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
-    for chunk in chunks {
-        for (_, at) in chunk.tiles.iter().zip(0..).filter(|(bits, _)| **bits != 0) {
-            let cell = [chunk.corner[0] + at % side, chunk.corner[1] + at / side];
+    for (first, tiles) in chunks.iter() {
+        for (_, at) in tiles.iter().zip(0..).filter(|(bits, _)| **bits != 0) {
+            let cell = [first[0] + at % side, first[1] + at / side];
             low = [0, 1].map(|axis| low[axis].min(cell[axis]));
             high = [0, 1].map(|axis| high[axis].max(cell[axis] + 1));
         }
@@ -56,8 +56,8 @@ pub fn is_at(item: &Drawn, at: [f32; 2], margin: f32) -> bool {
     let side = Cells::CHUNK_SIDE;
     let wanted = [x.div_euclid(side) * side, y.div_euclid(side) * side];
     let place = usize::try_from(y.rem_euclid(side) * side + x.rem_euclid(side));
-    let chunk = chunks.iter().find(|chunk| chunk.corner == wanted);
-    chunk.zip(place.ok()).is_some_and(|(chunk, place)| chunk.tiles.get(place) > Some(&0))
+    let chunk = chunks.iter().find(|(first, _)| *first == wanted);
+    chunk.zip(place.ok()).is_some_and(|((_, tiles), place)| tiles.get(place) > Some(&0))
 }
 
 /// A line around a box. `width` is in the units of the canvas.

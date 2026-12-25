@@ -1,11 +1,11 @@
 use lindworm_world::{
-    Align, Angle, Blocks, Cell, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer,
-    Project, Scene, Settings, Vec2, Vertical, Wish, Writing,
+    Align, Angle, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer, Project,
+    Scene, Settings, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
     ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark, MarkForm,
-    PointerInfo, Scenery, SettingsInfo, Soundscape, TileChunk, WishInfo, Words,
+    PointerInfo, Scenery, SettingsInfo, Soundscape, TileChunks, WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -96,11 +96,7 @@ pub fn picture(picture: &Picture) -> Scenery {
             },
             Look::Sprite(sprite) => DrawnLook::Sprite(frame(sprite)),
             Look::Tiles(tile, cells) => {
-                let chunk = |(corner, tiles): (Cell, &[u16])| TileChunk {
-                    corner: [corner.x, corner.y],
-                    tiles: tiles.to_vec(),
-                };
-                DrawnLook::Tiles(frame(tile), cells.chunks().map(chunk).collect())
+                DrawnLook::Tiles(frame(tile), TileChunks::Shared(cells.clone()))
             }
             Look::Text(writing) => DrawnLook::Text(words(writing)),
         },
