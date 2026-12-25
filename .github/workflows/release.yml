@@ -1,6 +1,6 @@
 # Checks every push to main and publishes a release if the version is not released
-# yet. The checks on Linux are left out if the pull request passed them with the same
-# code. Only the owner can merge to main, so only the owner can release.
+# yet. The checks on Linux and the planted faults are left out if the pull request
+# passed them with the same code. Only the owner can merge to main, so only the owner can release.
 # Starting it by hand is a rehearsal: it builds everything and publishes nothing.
 # See docs/RELEASING.md.
 name: Release
@@ -27,7 +27,8 @@ jobs:
       contents: read
       actions: read # find out whether the checks have passed already
     outputs:
-      checked: ${{ steps.earlier.outputs.checked }}
+      checked: ${{ steps.earlier.outputs.checks }}
+      planted: ${{ steps.earlier.outputs.faults }}
       tag: ${{ steps.read.outputs.tag }}
       publish: ${{ steps.read.outputs.publish }}
       build: ${{ steps.read.outputs.build }}
@@ -69,18 +70,20 @@ jobs:
           if git merge-base --is-ancestor HEAD^1 HEAD^2 && git diff --quiet HEAD^2 HEAD; then
             candidates+=("$(git rev-parse HEAD^2)")
           fi
-          checked=false
           # Older checks know nothing of new versions of Rust and new advisories.
           since=$(date --utc --date '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
-          for commit in "${candidates[@]}"; do
-            passed=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" \
-              -f head_sha="$commit" -f status=success -f created=">=$since" --jq .total_count)
-            if [ "$passed" -gt 0 ]; then
-              echo "The checks have passed for $commit, which is the same code."
-              checked=true
-            fi
+          for workflow in checks faults; do
+            passed=false
+            for commit in "${candidates[@]}"; do
+              runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow.yml/runs" \
+                -f head_sha="$commit" -f status=success -f created=">=$since" --jq .total_count)
+              if [ "$runs" -gt 0 ]; then
+                echo "The $workflow have passed for $commit, which is the same code."
+                passed=true
+              fi
+            done
+            echo "$workflow=$passed" >> "$GITHUB_OUTPUT"
           done
-          echo "checked=$checked" >> "$GITHUB_OUTPUT"
 
   checks:
     name: Checks
@@ -92,7 +95,7 @@ jobs:
   faults:
     name: Plant faults
     needs: version
-    if: needs.version.outputs.build == 'true'
+    if: needs.version.outputs.build == 'true' && needs.version.outputs.planted != 'true'
     uses: $/.github/workflows/faults.yml
 
   # Always, because no pull request was tested on Windows.
@@ -177,11 +180,11 @@ jobs:
   publish:
     name: Publish the release
     needs: [version, checks, windows, faults, editor]
-    # Without the first part, GitHub skips this job when it skips the checks.
+    # Without the first part, GitHub skips this job when it skips the checks or the faults.
     if: >-
       !cancelled() && needs.version.outputs.publish == 'true'
-      && needs.editor.result == 'success' && needs.faults.result == 'success'
-      && needs.windows.result == 'success'
+      && needs.editor.result == 'success' && needs.windows.result == 'success'
+      && (needs.faults.result == 'success' || needs.version.outputs.planted == 'true')
       && (needs.checks.result == 'success' || needs.version.outputs.checked == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -26,6 +26,18 @@ pub enum Notice {
     Script(String),
 }
 
+impl Notice {
+    /// The line that says this in the file of the fault.
+    pub fn words(&self) -> String {
+        match self {
+            Notice::Test { place, name } => format!("test: {} {name}", place.join(" ")),
+            Notice::Program(place) => format!("program: {}", place.join(" ")),
+            Notice::Lint { place, name } => format!("lint: {} {name}", place.join(" ")),
+            Notice::Script(script) => format!("script: {script}"),
+        }
+    }
+}
+
 /// A part of a file that is there once, and what comes in its place.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Edit {

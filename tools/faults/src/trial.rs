@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::Instant;
 use std::{fs, io};
 
 use crate::fault::{Fault, Notice};
@@ -58,10 +59,12 @@ impl Trial {
             if !done.insert(name) {
                 continue;
             }
+            let start = Instant::now();
             let outcome = self.ask(notice)?;
+            println!("{:3} s  {}", start.elapsed().as_secs(), notice.words());
             if outcome != Outcome::Missed {
                 all_pass = false;
-                println!("fails    {notice:?}");
+                println!("       That failed without a fault.");
                 if let Outcome::Unclear(why) = outcome {
                     println!("{why}");
                 }

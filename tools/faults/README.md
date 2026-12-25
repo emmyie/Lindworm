@@ -13,7 +13,7 @@ cargo run --release --manifest-path tools/faults/Cargo.toml
 # Only some, by name.
 cargo run --release --manifest-path tools/faults/Cargo.toml -- table-hashes-only-kept-rows-not-its-length
 
-# Every fourth one. Four of these can run at the same time.
+# A quarter of the work. Four of these can run at the same time.
 cargo run --release --manifest-path tools/faults/Cargo.toml -- --part 1/4
 ```
 
