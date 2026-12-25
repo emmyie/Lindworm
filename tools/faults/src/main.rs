@@ -3,10 +3,12 @@
 //! weaker. `README.md` in this folder says more.
 
 mod fault;
+mod parts;
 mod trial;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Instant;
 use std::{env, fs, io};
 
 use fault::Fault;
@@ -15,7 +17,7 @@ use trial::{Outcome, Trial};
 const HELP: &str = "Usage: faults [--part 2/8] [NAME...]
 
 Without anything, it plants all faults. A part is for several computers at once: each
-takes every eighth fault. With names, it plants only those.";
+takes an eighth of the work. With names, it plants only those.";
 
 fn main() -> ExitCode {
     let wanted = match Wanted::read(env::args().skip(1)) {
@@ -62,7 +64,8 @@ impl Wanted {
         }
         let is_named = |fault: &Fault| self.names.is_empty() || self.names.contains(&fault.name);
         let (part, parts) = self.part;
-        Ok(all.into_iter().filter(is_named).skip(part).step_by(parts).collect())
+        let named = all.into_iter().filter(is_named).collect();
+        Ok(parts::share(named, parts).swap_remove(part))
     }
 }
 
@@ -79,6 +82,7 @@ fn run(wanted: &Wanted) -> io::Result<bool> {
     let faults =
         wanted.choose(fault::read_all(&here.join("planted"))?).map_err(io::Error::other)?;
     let trial = Trial::new(&root, wanted.part.0)?;
+    let start = Instant::now();
     println!("Without a fault:");
     if !trial.passes_without(&faults)? {
         println!("\nA test fails without any fault, or it is not there. Repair that first.");
@@ -87,8 +91,10 @@ fn run(wanted: &Wanted) -> io::Result<bool> {
     println!("\nWith {} faults, one at a time:", faults.len());
     let mut missed = Vec::new();
     for fault in &faults {
+        let start = Instant::now();
         let outcome = trial.plant(fault)?;
-        println!("{:8} {}: {}", outcome.word(), fault.name, fault.about);
+        let seconds = start.elapsed().as_secs();
+        println!("{:8} {seconds:3} s  {}: {}", outcome.word(), fault.name, fault.about);
         if let Outcome::Unclear(why) = &outcome {
             println!("{why}");
         }
@@ -97,7 +103,9 @@ fn run(wanted: &Wanted) -> io::Result<bool> {
         }
     }
     let noticed = faults.len() - missed.len();
-    let summary = format!("{} faults planted, {noticed} noticed.", faults.len());
+    let minutes = start.elapsed().as_secs().div_ceil(60);
+    let summary =
+        format!("{} faults planted, {noticed} noticed, in {minutes} minutes.", faults.len());
     println!("\n{summary}");
     if !missed.is_empty() {
         println!("Not noticed: {missed:?}");
