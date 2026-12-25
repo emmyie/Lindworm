@@ -1,20 +1,32 @@
 # Working with an AI
 
-An AI such as Claude can work on your game together with you. It can play the game by itself, look at every moment of a run, change the scene, and find out why something goes wrong. Your runs help it the most: play until the bug happens, then tell the AI about it.
+An AI can work on your game together with you. It can play the game by itself, look at every moment of a run, change the scene, and find out why something goes wrong. Your runs help it the most: play until the bug happens, then tell the AI about it.
 
 ## Connect it
 
 The editor contains an MCP server. That is a program that gives an AI tools to use. Any AI app that supports MCP on your computer can start it. The AI works on a project that exists, so make a new one in the editor's start screen first.
 
-For **Claude Code**, run this once in a terminal, with the path to your editor:
+Run the line for your app once in a terminal, with the path to your editor:
 
-```sh
-claude mcp add --scope user lindworm -- /path/to/lindworm-editor mcp
+| App | Command |
+|---|---|
+| Antigravity | `agy mcp add lindworm -- /path/to/lindworm-editor mcp` |
+| Claude Code | `claude mcp add --scope user lindworm -- /path/to/lindworm-editor mcp` |
+| Codex | `codex mcp add lindworm -- /path/to/lindworm-editor mcp` |
+| GitHub Copilot CLI | `copilot mcp add lindworm -- /path/to/lindworm-editor mcp` |
+| OpenCode | `opencode mcp add --global lindworm -- /path/to/lindworm-editor mcp` |
+
+Then start the app in the folder of your game. If you start it somewhere else, it works on the project that you opened last in the editor.
+
+**Any other app** that supports MCP works as well. Some have a window where you enter a command and its arguments. The command is the path to `lindworm-editor`, and the arguments are `mcp` and the folder of your game. Others read a file, which mostly looks like this:
+
+```json
+{
+  "mcpServers": {
+    "lindworm": { "command": "/path/to/lindworm-editor", "args": ["mcp"] }
+  }
+}
 ```
-
-Then start `claude` in the folder of your game. If you start it somewhere else, it works on the project that you opened last in the editor.
-
-Other apps ask for a command and its arguments. The command is the path to `lindworm-editor`, and the arguments are `mcp` and the folder of your game.
 
 The editor does not have to be open. If it is, you see what the AI does right away.
 
