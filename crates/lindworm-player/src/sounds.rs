@@ -223,4 +223,13 @@ mod tests {
             loudest(&played).iter().map(|heard| (heard.file.as_str(), heard.volume)).collect();
         assert_eq!(found, [("hit.wav", 0.9), ("jump.wav", 1.0)]);
     }
+
+    #[test]
+    fn a_sound_comes_from_where_it_is() {
+        let mut player = SoundPlayer::default();
+        player.set_volume(0.5);
+        let heard = Heard { file: "hit.wav".to_owned(), volume: 0.8, pan: -0.6, pitch: 1.5 };
+        let tone = player.tone(&heard);
+        assert_eq!((tone.volume, tone.pan, tone.pitch), (0.4, -0.6, 1.5));
+    }
 }
