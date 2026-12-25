@@ -92,8 +92,7 @@ fn open(project: Option<&Path>) -> Result<ExitCode, String> {
     let ended = Places::find().map(|places| run_built(&places, &editor, project));
     match ended {
         Some(Ended::Usually(code)) => Ok(code),
-        Some(Ended::NeverRan(problem)) => open_plain(project, problem),
-        Some(Ended::AtTheStart(problem)) => open_plain(project, Some(problem)),
+        Some(Ended::CannotRun { project, problem }) => open_plain(project.as_deref(), problem),
         None => open_plain(project, None),
     }
 }

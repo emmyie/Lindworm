@@ -47,6 +47,12 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// They are never saved. Tests must not touch the files of whoever runs them.
+    #[cfg(test)]
+    pub fn nowhere() -> Settings {
+        Settings { unreadable: Some("This is a test.".to_owned()), ..Settings::default() }
+    }
+
     pub fn load() -> Settings {
         file().map_or_else(Settings::default, |file| Settings::load_from(&file))
     }

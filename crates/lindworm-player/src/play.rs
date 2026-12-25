@@ -206,7 +206,7 @@ impl<W: Project> Program for Player<W> {
         self.keys.read(controls);
         self.save_keys();
         let tick = Duration::from_secs(1) / TICKS_PER_SECOND;
-        self.clock = (self.clock + elapsed).min(LONGEST_CATCH_UP);
+        self.clock = (self.clock + elapsed).min(longest_catch_up(self.settings.fps_cap));
         let mut has_switched = controls.full_screen != self.settings.full_screen;
         while self.clock >= tick && self.crash.is_none() {
             self.clock -= tick;
@@ -331,6 +331,13 @@ fn size_of(rows: i32) -> [u32; 2] {
     [(rows as f32 * NORMAL_RATIO).round() as u32, rows]
 }
 
+/// How much time a frame may catch up on. If the game wants long frames, those are not a
+/// computer that is too slow, and the rules have to keep their speed.
+fn longest_catch_up(fps_cap: u32) -> Duration {
+    let gap = Duration::from_secs(1).checked_div(fps_cap).unwrap_or_default();
+    LONGEST_CATCH_UP + gap
+}
+
 /// Does one tick of the rules. A crash names that tick as the editor does, which
 /// counts the first one as 1.
 fn step<W: Project>(sim: &mut Sim<W>, pad: Pad) -> Result<(), Crash> {
@@ -385,6 +392,15 @@ mod tests {
     lindworm_world::project! {
         components {}
         systems { fail }
+    }
+
+    #[test]
+    fn a_low_cap_does_not_slow_the_rules_down() {
+        for cap in [1, 5, 10, 30] {
+            let gap = Duration::from_secs(1) / cap;
+            assert!(longest_catch_up(cap) >= gap + LONGEST_CATCH_UP, "{cap}");
+        }
+        assert_eq!(longest_catch_up(0), LONGEST_CATCH_UP);
     }
 
     #[test]

@@ -55,7 +55,8 @@ pub fn create(folder: &Path, typed: &str) -> Result<PathBuf, String> {
     if root.exists() {
         return Err(format!("There is a plugin {package} already."));
     }
-    let type_name = ComponentNames::of_existing(typed)?.type_name;
+    // With this ending, it is never one of the types that the code imports, such as `Menu`.
+    let type_name = format!("{}Plugin", ComponentNames::of_existing(typed)?.type_name);
     let cargo = CARGO.replace("{name}", &package).replace("{engine}", &engine_crate(NEEDS)?);
     let title = names::title(&package);
     let code = CODE.replace("NewPlugin", &type_name).replace("{title}", &title);
@@ -305,7 +306,7 @@ mod tests {
         let bench = Bench::new("create");
         let root = create(&bench.places.plugins, "Save counter").unwrap();
         let code = fs::read_to_string(root.join("src/lib.rs")).unwrap();
-        assert!(code.contains("struct SaveCounter {") && code.contains("\"Save counter\""));
+        assert!(code.contains("struct SaveCounterPlugin {") && code.contains("\"Save counter\""));
         assert!(!code.contains("NewPlugin") && !code.contains("{title}"));
         let plugins = list(&bench.places.plugins);
         assert_eq!(plugins, [OwnPlugin { folder: root.clone(), package: "save-counter".into() }]);
@@ -317,6 +318,11 @@ mod tests {
         fs::write(root.join("Cargo.toml"), moved).unwrap();
         correct_path(&plugins[0]).unwrap();
         assert_eq!(fs::read_to_string(root.join("Cargo.toml")).unwrap(), cargo);
+        for typed in ["Menu", "Plugin"] {
+            let root = create(&bench.places.plugins, typed).unwrap();
+            let code = fs::read_to_string(root.join("src/lib.rs")).unwrap();
+            assert!(code.contains(&format!("struct {typed}Plugin {{")), "{typed} is imported");
+        }
         for typed in ["save counter", "Theme editor", "Lindworm plugin", "", "a/b"] {
             assert!(create(&bench.places.plugins, typed).is_err(), "{typed}");
         }

@@ -150,12 +150,15 @@ impl SettingsWindow {
             }
             let is_closed = ui.icon_button(close, Icon::Close, "Close (Esc)", false);
             inside.cut_top(12.0);
-            self.show_pages(ui, inside.cut_left(PAGES_WIDTH), reach);
+            let pages = inside.cut_left(PAGES_WIDTH);
             inside.cut_left(22.0);
             if let Some(problem) = &self.problem {
                 ui.text(inside.cut_bottom(22.0), problem, Style::Small, ui.theme.bad);
             }
             let wanted = self.show_rows(ui, inside, reach);
+            // After the rows, so that a field has handed over its text before a click here
+            // shows another page.
+            self.show_pages(ui, pages, reach);
             match wanted {
                 Some(Wanted::Restart) => Outcome::Restart,
                 Some(Wanted::Action(Action::Plugin(plugin, action))) => {
@@ -184,6 +187,10 @@ impl SettingsWindow {
             let had_one = self.waits_for.is_some() || self.taken.is_some();
             self.stop_waiting();
             return had_one;
+        }
+        // After a click into the search, for example.
+        if ui.is_typing() {
+            self.stop_waiting();
         }
         let Some(action) = self.waits_for else { return false };
         let Some(shortcut) = Shortcut::pressed(&ui.input, controls) else { return false };
@@ -489,7 +496,7 @@ pub fn choose_theme(
 fn choose(reach: &mut Reach, action: Action, shortcut: Option<Shortcut>) {
     let info = reach.commands.all().iter().find(|info| info.action == action);
     if let Some(info) = info {
-        reach.settings.keys.choose(info, shortcut);
+        reach.settings.keys.choose(info, shortcut, reach.commands.all());
     }
 }
 
@@ -769,6 +776,30 @@ mod tests {
         assert_eq!(bench.window.taken, None);
         assert_eq!(bench.escape(), Outcome::Closed);
         assert_eq!(bench.commands().text(Action::Save), "Ctrl S");
+    }
+
+    #[test]
+    fn typing_in_the_search_is_not_a_key_for_an_action() {
+        let mut bench = Bench::new(Page::Keys);
+        bench.window.waits_for = Some(Action::Save);
+        bench.ui.type_in(Id::new("search settings"), "");
+        let text = "k".to_owned();
+        bench.frame(Input { letters: vec!['k'], text, ..Input::default() });
+        assert_eq!(bench.settings.keys, ChosenKeys::default());
+        assert_eq!((bench.window.search.as_str(), bench.window.waits_for), ("k", None));
+    }
+
+    #[test]
+    fn a_click_on_another_page_keeps_what_was_typed() {
+        let mut bench = Bench::new(Page::Project);
+        bench.frame(Input::default());
+        bench.ui.type_in(Id::new(("game setting", "title")), "Moths");
+        bench.frame(Input::default());
+        // The place of the page Keys.
+        let mouse = [340.0, 212.0];
+        bench.frame(Input { mouse, clicked: true, held: true, ..Input::default() });
+        assert!(bench.window.page == Page::Keys);
+        assert_eq!(bench.game.title, "Moths");
     }
 
     #[test]

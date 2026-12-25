@@ -82,13 +82,11 @@ impl Note {
 
 /// How the editor with plugins ended.
 pub enum Ended {
-    /// It did not run, because there is none for this editor. Maybe with a reason that the
-    /// user should know.
-    NeverRan(Option<String>),
     /// As any program ends.
     Usually(ExitCode),
-    /// Something is wrong with it.
-    AtTheStart(String),
+    /// There is none for this editor, or it failed at its start. This one has to open the
+    /// `project`, which is another one after a restart. The user should know the `problem`.
+    CannotRun { project: Option<PathBuf>, problem: Option<String> },
 }
 
 /// Runs the editor with the plugins of the user until its window is closed. `editor` is
@@ -98,13 +96,15 @@ pub fn run_built(places: &Places, editor: &Path, project: Option<&Path>) -> Ende
     loop {
         // Without any plugins, this one can do the same.
         if list(&places.plugins).is_empty() {
-            return Ended::NeverRan(None);
+            return Ended::CannotRun { project, problem: None };
         }
-        let Some(built) = Built::find(places) else { return Ended::NeverRan(None) };
+        let Some(built) = Built::find(places) else {
+            return Ended::CannotRun { project, problem: None };
+        };
         if !built.fits(editor) {
             let text = "The editor is another one now. Build your plugins again, on the page \
                         Plugins of the settings.";
-            return Ended::NeverRan(Some(text.to_owned()));
+            return Ended::CannotRun { project, problem: Some(text.to_owned()) };
         }
         let note = Note::new(places);
         let result = note.write(STARTING).and_then(|()| {
@@ -120,12 +120,12 @@ pub fn run_built(places: &Places, editor: &Path, project: Option<&Path>) -> Ende
                 Built::forget(places);
                 let text = "The editor with your plugins stopped at its start, so this is the one \
                             without them. Look for the mistake, and build them again.";
-                return Ended::AtTheStart(text.to_owned());
+                return Ended::CannotRun { project, problem: Some(text.to_owned()) };
             }
             (Err(error), _) => {
                 Built::forget(places);
                 let text = format!("The editor with your plugins does not start: {error}");
-                return Ended::AtTheStart(text);
+                return Ended::CannotRun { project, problem: Some(text) };
             }
         }
     }
@@ -172,9 +172,9 @@ mod tests {
     fn a_program_that_fails_at_its_start_is_not_started_again() {
         let mut bench = Bench::new("start");
         let run = |bench: &Bench| run_built(&bench.places, &bench.editor, Some("a b".as_ref()));
-        assert!(matches!(run(&bench), Ended::NeverRan(None)), "there is no plugin");
+        assert!(matches!(run(&bench), Ended::CannotRun { problem: None, .. }), "no plugin");
         bench.add_plugin("One");
-        assert!(matches!(run(&bench), Ended::NeverRan(None)), "it was never built");
+        assert!(matches!(run(&bench), Ended::CannotRun { problem: None, .. }), "never built");
 
         bench.pretend_to_build("rm \"$2\"; test \"$3\" = 'a b' && exit 7");
         let Ended::Usually(code) = run(&bench) else { panic!("it ended by itself") };
@@ -184,8 +184,23 @@ mod tests {
         assert!(matches!(run(&bench), Ended::Usually(_)));
 
         bench.pretend_to_build("exit 1");
-        assert!(matches!(run(&bench), Ended::AtTheStart(_)));
-        assert!(matches!(run(&bench), Ended::NeverRan(None)), "it was forgotten");
+        assert!(matches!(run(&bench), Ended::CannotRun { problem: Some(_), .. }));
+        assert!(matches!(run(&bench), Ended::CannotRun { problem: None, .. }), "forgotten");
+    }
+
+    /// Also if the editor without plugins has to open it.
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_that_fails_keeps_the_project() {
+        let mut bench = Bench::new("restart-fails");
+        bench.add_plugin("One");
+        bench.pretend_to_build("[ \"$3\" = /new ] && exit 1; printf 'restart\\n/new' > \"$2\"");
+        let Ended::CannotRun { project, problem: Some(_) } =
+            run_built(&bench.places, &bench.editor, Some("/old".as_ref()))
+        else {
+            panic!("it fails with the second project")
+        };
+        assert_eq!(project, Some("/new".into()));
     }
 
     #[cfg(unix)]
@@ -210,6 +225,6 @@ mod tests {
         bench.pretend_to_build("exit 0");
         fs::write(&bench.editor, "a newer one").unwrap();
         let ended = run_built(&bench.places, &bench.editor, None);
-        assert!(matches!(ended, Ended::NeverRan(Some(_))));
+        assert!(matches!(ended, Ended::CannotRun { problem: Some(_), .. }));
     }
 }

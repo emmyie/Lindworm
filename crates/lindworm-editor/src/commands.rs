@@ -31,12 +31,15 @@ impl ChosenKeys {
     }
 
     /// Gives an action a key, or takes it away. If the user chose the same key for
-    /// something else before, that gets its first one back.
-    pub fn choose(&mut self, info: &ActionInfo, shortcut: Option<Shortcut>) {
+    /// something else before, that gets its first one back. `all` are all actions.
+    pub fn choose(&mut self, info: &ActionInfo, shortcut: Option<Shortcut>, all: &[ActionInfo]) {
         let text = shortcut.map_or(NO_KEY.to_owned(), Shortcut::text);
         let name = info.saved_name();
         self.0.retain(|(other, chosen)| *other != name && (shortcut.is_none() || *chosen != text));
-        if shortcut != info.first_shortcut {
+        // If two have the same first key, only a choice decides between them.
+        let is_shared = shortcut.is_some()
+            && all.iter().any(|it| it.action != info.action && it.first_shortcut == shortcut);
+        if shortcut != info.first_shortcut || is_shared {
             self.0.push((name, text));
         }
     }
@@ -127,7 +130,8 @@ mod tests {
     }
 
     fn choose(chosen: &mut ChosenKeys, action: Action, text: &str) {
-        chosen.choose(ActionInfo::of(action), (text != NO_KEY).then(|| shortcut(text)));
+        let wanted = (text != NO_KEY).then(|| shortcut(text));
+        chosen.choose(ActionInfo::of(action), wanted, ACTIONS);
     }
 
     #[test]
@@ -172,16 +176,19 @@ mod tests {
         assert_eq!(chosen.lines().count(), 2, "one without a key takes nothing from another");
     }
 
-    #[test]
-    fn a_plugin_gets_its_key_only_if_it_is_free() {
-        let of_plugin = |name, text| ActionInfo {
+    fn of_plugin(name: &'static str, text: &str) -> ActionInfo {
+        ActionInfo {
             action: Action::Plugin(0, 0),
             name,
             icon: None,
             menu: Menu::Help,
             first_shortcut: Some(shortcut(text)),
             plugin: "Greeter",
-        };
+        }
+    }
+
+    #[test]
+    fn a_plugin_gets_its_key_only_if_it_is_free() {
         let chosen = ChosenKeys::default();
         let commands = Commands::new(&[of_plugin("Save", "Ctrl S")], &chosen);
         assert_eq!(commands.text(Action::Plugin(0, 0)), "");
@@ -191,9 +198,23 @@ mod tests {
 
         // An action of the editor with the same name is another one.
         let mut chosen = ChosenKeys::default();
-        chosen.choose(&of_plugin("Save", "Ctrl K"), Some(shortcut("Ctrl J")));
+        chosen.choose(&of_plugin("Save", "Ctrl K"), Some(shortcut("Ctrl J")), ACTIONS);
         let commands = Commands::new(&[of_plugin("Save", "Ctrl K")], &chosen);
         assert_eq!(commands.text(Action::Plugin(0, 0)), "Ctrl J");
         assert_eq!(commands.text(Action::Save), "Ctrl S");
+    }
+
+    #[test]
+    fn a_choice_decides_between_two_with_the_same_first_key() {
+        let of_plugins = [of_plugin("Save", "Ctrl S")];
+        let all = [ACTIONS, &of_plugins].concat();
+        let mut chosen = ChosenKeys::default();
+        let mut choose = |info: &ActionInfo| {
+            chosen.choose(info, Some(shortcut("Ctrl S")), &all);
+            let commands = Commands::new(&of_plugins, &chosen);
+            (commands.text(Action::Plugin(0, 0)), commands.text(Action::Save))
+        };
+        assert_eq!(choose(&of_plugins[0]), ("Ctrl S".to_owned(), String::new()));
+        assert_eq!(choose(ActionInfo::of(Action::Save)), (String::new(), "Ctrl S".to_owned()));
     }
 }

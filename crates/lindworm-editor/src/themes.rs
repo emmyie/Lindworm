@@ -20,6 +20,8 @@ pub struct ThemeFiles {
     name: String,
     text: String,
     theme: Theme,
+    /// Its file cannot be used, so the text is not what is in it. Saving would destroy that.
+    is_damaged: bool,
     /// The text has changes that are not in the file yet.
     is_changed: bool,
     /// When the file was written, to notice that another program did it.
@@ -47,6 +49,7 @@ impl ThemeFiles {
             name: THEMES[0].0.to_owned(),
             text: THEMES[0].1.to_owned(),
             theme: Theme::default(),
+            is_damaged: false,
             is_changed: false,
             stamp: None,
             looked: Instant::now(),
@@ -57,6 +60,7 @@ impl ThemeFiles {
             // is corrected, it is used.
             name.clone_into(&mut themes.name);
             themes.stamp = themes.stamp_of(name);
+            themes.is_damaged = true;
         }
         (themes, problem)
     }
@@ -117,7 +121,9 @@ impl ThemeFiles {
             return Ok(());
         }
         self.stamp = stamp;
-        (self.text, self.theme) = self.read(&self.name)?;
+        let read = self.read(&self.name);
+        self.is_damaged = read.is_err();
+        (self.text, self.theme) = read?;
         Ok(())
     }
 
@@ -184,6 +190,7 @@ impl Themes for ThemeFiles {
     fn choose(&mut self, name: &str) -> Result<(), String> {
         self.save()?;
         (self.text, self.theme) = self.read(name)?;
+        self.is_damaged = false;
         name.clone_into(&mut self.name);
         self.stamp = self.stamp_of(name);
         Ok(())
@@ -191,6 +198,10 @@ impl Themes for ThemeFiles {
 
     fn change(&mut self, text: String) -> Result<(), String> {
         let theme = Theme::parse(&text)?;
+        if self.is_damaged {
+            let name = &self.name;
+            return Err(format!("The file of {name} has a mistake. Correct it there first."));
+        }
         if !self.is_own() {
             self.copy()?;
         }
@@ -207,6 +218,7 @@ impl Themes for ThemeFiles {
         self.names = names_in(self.folder.as_deref());
         self.stamp = self.stamp_of(&name);
         self.name = name;
+        self.is_damaged = false;
         Ok(())
     }
 
@@ -309,6 +321,34 @@ mod tests {
         assert_eq!((bench.themes.name(), bench.themes.text()), ("Ember", before.as_str()));
         assert!(bench.themes.choose("Nothing").is_err());
         assert_eq!(bench.themes.name(), "Ember");
+    }
+
+    #[test]
+    fn a_file_with_a_mistake_is_not_written_over() {
+        let mut bench = Bench::new("theme-damaged");
+        bench.change("bad = ff0000");
+        bench.themes.save().unwrap();
+        let file = bench.folder.join("My Ember.theme");
+        let damaged = bench.file("My Ember") + "good = red\n";
+        fs::write(&file, &damaged).unwrap();
+
+        let (mut themes, problem) = ThemeFiles::open_in(Some(bench.folder.clone()), "My Ember");
+        assert!(problem.is_some());
+        let text = themes.text().to_owned() + "live = 00ff00\n";
+        assert!(themes.change(text.clone()).is_err());
+        themes.save().unwrap();
+        assert_eq!(bench.file("My Ember"), damaged);
+
+        // The same if the mistake is made while the theme is used.
+        bench.themes.stamp = None;
+        bench.themes.looked = Instant::now().checked_sub(LOOK_AT_FILE_EVERY).unwrap();
+        assert!(bench.themes.look().is_err());
+        assert!(bench.themes.change(text.clone()).is_err());
+        assert_eq!(bench.file("My Ember"), damaged);
+        // A copy is another file, and can be changed.
+        bench.themes.copy().unwrap();
+        bench.themes.change(text).unwrap();
+        assert_eq!(bench.themes.name(), "My Ember 2");
     }
 
     #[test]

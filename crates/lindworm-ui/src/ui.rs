@@ -274,7 +274,8 @@ impl Ui {
 
     /// Ends typing as if Enter was pressed. Call it before drawing the fields.
     pub fn finish_typing(&mut self) {
-        self.finished = self.typing.take();
+        // It may have been called before in this frame.
+        self.finished = self.typing.take().or(self.finished.take());
     }
 
     /// Selects everything in a text field that is drawn later in this frame.

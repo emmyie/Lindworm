@@ -6,7 +6,7 @@ use std::time::Duration;
 use lindworm_app::{Controls, Layer, Program, Screen, WindowSize};
 use lindworm_draw::Atlas;
 use lindworm_plugin::{Event, Message, Themes};
-use lindworm_ui::Ui;
+use lindworm_ui::{Shortcut, Ui};
 
 use crate::actions::{Action, Request};
 use crate::browse::Browse;
@@ -41,6 +41,8 @@ pub struct Editor {
     /// The system's window for choosing a folder, and what the folder is for.
     browse: Option<(Browse<PathBuf>, BrowseFor)>,
     must_quit: bool,
+    /// The window should close, once the fields of the settings have handed over their text.
+    wants_to_close: bool,
     /// How many frames there were, up to [`STARTED`].
     frames: u32,
 }
@@ -61,10 +63,29 @@ impl Editor {
     pub fn new(project: Option<&Path>, plugins: &[Named], own_plugins: OwnPlugins) -> Editor {
         let settings = Settings::load();
         let (themes, problem) = ThemeFiles::open(&settings.theme);
-        let (plugins, mut problems) = Plugins::new(plugins, &settings);
-        problems.splice(0..0, own_plugins.problem.clone());
-        problems.extend(problem);
-        let mut editor = Editor {
+        let problems = own_plugins.problem.clone().into_iter().chain(problem).collect();
+        let (mut editor, problems) = Editor::with(settings, themes, plugins, own_plugins, problems);
+        // Not every start has a terminal that could show why there is no project, so
+        // the start screen says it. That is worth more than a problem with the theme.
+        let refused = project.and_then(|project| editor.open(project).err());
+        let problems: Vec<String> = refused.into_iter().chain(problems).collect();
+        if !problems.is_empty() {
+            editor.complain(problems.join(" "));
+        }
+        editor
+    }
+
+    /// The start screen, and all problems.
+    fn with(
+        settings: Settings,
+        themes: ThemeFiles,
+        plugins: &[Named],
+        own_plugins: OwnPlugins,
+        mut problems: Vec<String>,
+    ) -> (Editor, Vec<String>) {
+        let (plugins, problems_of_plugins) = Plugins::new(plugins, &settings);
+        problems.extend(problems_of_plugins);
+        let editor = Editor {
             ui: Ui::new(themes.theme().clone()),
             commands: Commands::new(&plugins.actions(), &settings.keys),
             saved: settings.clone(),
@@ -76,21 +97,16 @@ impl Editor {
             place: Place::Start(StartScreen::default()),
             browse: None,
             must_quit: false,
+            wants_to_close: false,
             frames: 0,
         };
-        // Not every start has a terminal that could show why there is no project, so
-        // the start screen says it. That is worth more than a problem with the theme.
-        let refused = project.and_then(|project| editor.open(project).err());
-        let problems: Vec<String> = refused.into_iter().chain(problems).collect();
-        if !problems.is_empty() {
-            editor.complain(problems.join(" "));
-        }
-        editor
+        (editor, problems)
     }
 
     fn open(&mut self, root: &Path) -> Result<(), String> {
         // Opening the project that is open already would find its own lock.
         if matches!(&self.place, Place::Project(open) if open.is_in(root)) {
+            self.tell_about_closing();
             self.place = Place::Start(StartScreen::default());
         }
         let mut workspace = Workspace::open(root)?;
@@ -238,19 +254,26 @@ impl Editor {
 
     /// Tells the plugins once that the project that is open is about to be closed.
     fn tell_about_closing(&mut self) {
+        // Such as that it was saved just before.
+        self.tell_about_project();
         if self.plugins.project.is_some() {
             self.tell_plugins(&Event::Closing);
             self.plugins.project = None;
         }
     }
 
-    /// Tells the plugins what happened in the project, and looks after their build.
-    fn look_at_plugins(&mut self) {
+    /// Tells the plugins what happened in the project.
+    fn tell_about_project(&mut self) {
         if let Place::Project(workspace) = &mut self.place {
             for event in std::mem::take(&mut workspace.events) {
                 self.tell_plugins(&event);
             }
         }
+    }
+
+    /// Does the same, and looks after their build.
+    fn look_at_plugins(&mut self) {
+        self.tell_about_project();
         // The page about them shows it by itself.
         if let Some(is_built) = self.own_plugins.update()
             && self.settings_window.is_none()
@@ -307,16 +330,24 @@ impl Editor {
         }
         match outcome {
             Outcome::Plugin(plugin, action) => self.answer(Request::Plugin(plugin, action)),
-            Outcome::Restart => {
-                let request = match &mut self.place {
-                    Place::Project(workspace) => workspace.leave(Request::Restart),
-                    Place::Start(_) => Some(Request::Restart),
-                };
-                if let Some(request) = request {
-                    self.answer(request);
-                }
-            }
+            Outcome::Restart => self.leave(Request::Restart),
             Outcome::StaysOpen | Outcome::Closed => {}
+        }
+        if std::mem::take(&mut self.wants_to_close) {
+            // It would cover the question about unsaved work.
+            self.settings_window = None;
+            self.leave(Request::Quit);
+        }
+    }
+
+    /// Does what ends the work on this project, but asks about unsaved work first.
+    fn leave(&mut self, request: Request) {
+        let request = match &mut self.place {
+            Place::Project(workspace) => workspace.leave(request),
+            Place::Start(_) => Some(request),
+        };
+        if let Some(request) = request {
+            self.answer(request);
         }
     }
 
@@ -352,6 +383,12 @@ fn game_page(workspace: &Workspace) -> GamePage<'_> {
     }
 }
 
+/// Whether a shortcut was pressed on the start screen, and not only typed into a field.
+fn is_pressed(ui: &Ui, controls: &Controls, shortcut: Shortcut) -> bool {
+    !(ui.is_typing() && shortcut.is_for_text())
+        && shortcut.is_pressed(&ui.input, |code| controls.pressed(code))
+}
+
 impl Program for Editor {
     fn title(&self) -> String {
         match &self.place {
@@ -381,9 +418,8 @@ impl Program for Editor {
         match &mut self.place {
             Place::Start(start) => {
                 let shortcut = self.commands.shortcut(Action::Settings);
-                let is_pressed = shortcut.is_some_and(|shortcut| {
-                    shortcut.is_pressed(&self.ui.input, |code| controls.pressed(code))
-                });
+                let is_pressed =
+                    shortcut.is_some_and(|shortcut| is_pressed(&self.ui, controls, shortcut));
                 if is_pressed && !is_covered {
                     self.open_settings();
                 } else if let Some(request) = start.show(&mut self.ui, &self.settings, window) {
@@ -444,6 +480,11 @@ impl Program for Editor {
     }
 
     fn may_close(&mut self) -> bool {
+        if self.settings_window.is_some() {
+            self.ui.finish_typing();
+            self.wants_to_close = true;
+            return false;
+        }
         match &mut self.place {
             Place::Start(_) => true,
             // Closes in the next frame, after the field has handed over its text.
@@ -455,9 +496,146 @@ impl Program for Editor {
                 let may_close = workspace.leave(Request::Quit).is_some();
                 if may_close {
                     self.tell_about_closing();
+                    // There is no other frame that would do it.
+                    self.keep_changes();
                 }
                 may_close
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use lindworm_plugin::{Host, Kind, Plugin, Setting};
+    use lindworm_ui::{Id, Input};
+
+    use super::*;
+    use crate::project::Builder;
+
+    thread_local! {
+        /// What the plugin was told. Every test has a thread of its own.
+        static HEARD: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+    }
+
+    struct Listener;
+
+    impl Plugin for Listener {
+        fn name(&self) -> &'static str {
+            "Listener"
+        }
+
+        fn about(&self) -> &'static str {
+            "For tests."
+        }
+
+        fn settings(&self) -> &'static [Setting] {
+            const { &[Setting::new("Last", Kind::Text(""))] }
+        }
+
+        fn on(&mut self, event: &Event, host: &mut Host) {
+            assert!(host.project.is_some());
+            HEARD.with_borrow_mut(|heard| heard.push(event.clone()));
+            host.settings.change("Last", &format!("{event:?}"));
+        }
+    }
+
+    struct Bench {
+        editor: Editor,
+        root: PathBuf,
+    }
+
+    impl Bench {
+        /// An open project, which is saved and is not built.
+        fn new(name: &str) -> Bench {
+            let root = std::env::temp_dir().join(format!("lindworm-{name}-{}", std::process::id()));
+            Folder::create(&root, "Moths").unwrap();
+            let listener: Named = ("listener", || Box::new(Listener));
+            let (mut editor, problems) = Editor::with(
+                Settings::nowhere(),
+                ThemeFiles::built_in(),
+                &[listener],
+                OwnPlugins::nowhere(),
+                Vec::new(),
+            );
+            assert!(problems.is_empty());
+            let workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+            editor.plugins.project = Some(root.clone());
+            editor.place = Place::Project(Box::new(workspace));
+            Bench { editor, root }
+        }
+
+        fn workspace(&mut self) -> &mut Workspace {
+            let Place::Project(workspace) = &mut self.editor.place else { panic!("it is closed") };
+            workspace
+        }
+
+        fn frame(&mut self) {
+            let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
+            self.editor.frame(&mut Controls::default(), screen, Duration::from_millis(16));
+        }
+    }
+
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn what_is_typed_in_the_settings_counts_when_the_window_is_closed() {
+        let mut bench = Bench::new("close-settings");
+        bench.editor.settings_window = Some(SettingsWindow::of_project());
+        bench.frame();
+        bench.editor.ui.type_in(Id::new(("game setting", "title")), "Night moths");
+        assert!(!bench.editor.may_close(), "the field has to hand over its text first");
+        assert!(!bench.editor.may_close(), "a second click is no other answer");
+        bench.frame();
+        assert_eq!(bench.workspace().document.all().game.title, "Night moths");
+        // Now it is not saved, and the question about that can be seen.
+        assert!(!bench.editor.must_quit);
+        assert!(bench.editor.settings_window.is_none());
+        bench.frame();
+        assert!(!bench.workspace().view.dialogs.are_closed());
+        assert!(!bench.workspace().view.dialogs.are_covered);
+    }
+
+    #[test]
+    fn a_saved_project_closes_with_the_settings_open() {
+        let mut bench = Bench::new("close-saved");
+        bench.editor.settings_window = Some(SettingsWindow::of_project());
+        assert!(!bench.editor.may_close());
+        bench.frame();
+        assert!(bench.editor.must_quit);
+    }
+
+    #[test]
+    fn plugins_hear_everything_before_a_project_is_closed() {
+        for request in [Request::CloseProject, Request::Quit] {
+            let mut bench = Bench::new("close-events");
+            bench.workspace().events.push(Event::Saved);
+            bench.editor.answer(request);
+            let heard = HEARD.take();
+            assert_eq!(heard, [Event::Saved, Event::Closing]);
+        }
+    }
+
+    #[test]
+    fn what_a_plugin_keeps_at_the_end_is_saved() {
+        let mut bench = Bench::new("close-values");
+        assert!(bench.editor.may_close());
+        assert_eq!(bench.editor.saved.plugin_value("Listener", "Last"), Some("Closing"));
+    }
+
+    #[test]
+    fn a_letter_for_the_settings_can_still_be_typed() {
+        let mut ui = Ui::new(lindworm_ui::Theme::default());
+        ui.input = Input { letters: vec!['k'], text: "k".to_owned(), ..Input::default() };
+        let is_pressed = |ui: &Ui| is_pressed(ui, &Controls::default(), Shortcut::letter('k'));
+        assert!(is_pressed(&ui));
+        ui.type_in(Id::new("project name"), "");
+        assert!(!is_pressed(&ui));
     }
 }

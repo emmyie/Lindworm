@@ -7,7 +7,7 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
-use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, SettingsInfo, WishInfo};
+use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, WishInfo};
 use lindworm_player::{KeyReader, Media};
 use lindworm_plugin::{Event, Message};
 use lindworm_world::{Form, PadBits, Part, Scene, SceneObject};
@@ -149,8 +149,6 @@ pub struct Workspace {
     pub run: Run,
     /// What the player holds down, for the game and for the page of the actions.
     pub keys: KeyReader,
-    /// What the game wanted from the window and the mouse last.
-    game_settings: SettingsInfo,
     /// The saved runs, from the newest to the oldest.
     pub runs: Vec<Summary>,
     pub code: OpenCode,
@@ -230,7 +228,6 @@ impl Workspace {
             exporter: Exporter::new(folder.clone()),
             run: Run::new(folder.root()),
             keys: KeyReader::new(&document.all().actions),
-            game_settings: SettingsInfo::default(),
             runs: Runs::of(&folder).summaries(&[]),
             // Filled right below, as after every change on the disk.
             files: Vec::new(),
@@ -442,7 +439,7 @@ impl Workspace {
 
     /// Notes for the plugins what is another way now than in the last frame.
     fn note_events(&mut self) {
-        let is_playing = self.run.phase() != Phase::Stopped && !self.run.is_watching();
+        let is_playing = self.run.is_played();
         if is_playing != std::mem::replace(&mut self.was_playing, is_playing) {
             self.events.push(if is_playing { Event::Started } else { Event::Stopped });
         }
@@ -635,12 +632,7 @@ impl Workspace {
 
     /// The editor does not change its own window for a game.
     fn tell_about_window(&mut self) {
-        let Some(moment) = self.run.moment() else { return };
-        let window = |of: &SettingsInfo| (of.full_screen, of.resolution, of.vsync, of.fps_cap);
-        let now = moment.settings.clone();
-        let last = std::mem::replace(&mut self.game_settings, now.clone());
-        let is_first = window(&now) == window(&SettingsInfo::default());
-        if self.run.phase() == Phase::Running && !is_first && window(&now) != window(&last) {
+        if self.run.has_changed_window() {
             self.say("In an exported game, this changes the window. The editor stays as it is.");
         }
     }
