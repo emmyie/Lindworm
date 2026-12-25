@@ -216,15 +216,9 @@ Hidden fields of components not hashed
 test: -p lindworm-world --test storm a_storm_ends_the_same_way_on_every_system
 @ crates/lindworm-derive/src/component.rs
 <<<
-    let infos = fields.iter().map(info);
+    let hashes = fields.iter().map(hash);
 ---
-    let infos = fields.iter().map(info);
-    let hashed = fields.iter().filter(|field| !field.is_hidden).map(|field| field.name);
->>>
-<<<
-                #( ::lindworm::StateHash::hash_into(&self.#names, hasher); )*
----
-                #( ::lindworm::StateHash::hash_into(&self.#hashed, hasher); )*
+    let hashes = fields.iter().filter(|field| !field.is_hidden).map(hash);
 >>>
 
 === number-of-map-chunks-not-written

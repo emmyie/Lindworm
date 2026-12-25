@@ -29,6 +29,7 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 |---|---|---|
 | [The checks themselves](../tools/faults/planted/checks.txt) | 9 | The check for shortcuts works out nothing anew |
 | [Scenes, saved runs and files of older versions](../tools/faults/planted/files.txt) | 16 | Numbers are written with four decimals |
+| [Particles, tweens and the change between levels](../tools/faults/planted/effects.txt) | 23 | Particles in the world fly on while the game is paused |
 | [What the hash of the state covers](../tools/faults/planted/hashes.txt) | 24 | The hash forgets the random numbers |
 | [Going back in time](../tools/faults/planted/history.txt) | 12 | The timeline shows a state of a run that was cut |
 | [Keys, mouse, controllers and several players](../tools/faults/planted/inputs.txt) | 12 | Sticks count although a key is held |
@@ -44,7 +45,7 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [Random numbers](../tools/faults/planted/random.txt) | 5 | A very wide range uses up two random numbers |
 | [Failed runs that are made shorter](../tools/faults/planted/shorten.txt) | 4 | A shorter run that only breaks a check takes the place of a crash |
 | [Pauses, timers and music](../tools/faults/planted/time.txt) | 8 | A pause begins in the middle of a tick |
-| **All** | **218** | |
+| **All** | **241** | |
 
 The tests notice all of them.
 
