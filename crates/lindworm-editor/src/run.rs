@@ -28,9 +28,6 @@ const LONGEST_READ: Duration = Duration::from_millis(4);
 /// A game that says nothing for this long hangs, and is ended. The AI tools wait a
 /// little longer for each tick. See `mcp/game.rs`.
 const PATIENCE: Duration = Duration::from_secs(4);
-/// Instead of [`PATIENCE`] while the graphs are made, which goes through up to
-/// thousands of ticks without a word.
-const TRACE_PATIENCE: Duration = Duration::from_secs(60);
 /// A run that is repeated in less time than this only seems to blink.
 const A_MOMENT: Duration = Duration::from_millis(300);
 const MOST_OUTPUT_LINES: usize = 2000;
@@ -652,17 +649,22 @@ impl Run {
                 self.push(input);
             }
             self.wait_for_ticks();
-        } else if self.is_watching && !self.must_show && !self.must_trace {
+        } else if self.is_watching && !self.must_show && !self.must_new_trace() {
             self.watch_on(elapsed);
         } else if self.open_questions == 0 {
             self.keep(None);
             if std::mem::take(&mut self.must_show) {
                 self.ask(ToGame::Show { tick: self.tick });
-            } else if self.must_trace && self.open_traces == 0 {
+            } else if self.must_new_trace() {
                 self.must_trace = false;
                 self.ask_for_traces();
             }
         }
+    }
+
+    /// Graphs should be asked for now. While others are still made, watching goes on.
+    fn must_new_trace(&self) -> bool {
+        self.must_trace && self.open_traces == 0
     }
 
     /// Takes what came, but not for longer than a frame can wait.
@@ -783,6 +785,11 @@ impl Run {
                     self.must_trace = true;
                 }
             }
+            // They were about the run before it changed.
+            FromGame::TracesDropped => {
+                self.has_new_traces();
+                self.must_trace = true;
+            }
             FromGame::Moment(moment) => self.receive_moment(*moment),
             // Only the AI asks for these. See `mcp`.
             FromGame::Past(_)
@@ -882,8 +889,7 @@ impl Run {
     /// Notices a game that hangs.
     fn look_for_trouble(&mut self) {
         let is_waiting = self.process.is_some() && (self.open_questions > 0 || !self.is_ready);
-        let patience = if self.open_traces > 0 { TRACE_PATIENCE } else { PATIENCE };
-        if is_waiting && self.last_answer.elapsed() > patience {
+        if is_waiting && self.last_answer.elapsed() > PATIENCE {
             self.lose(NO_ANSWER);
         }
     }
@@ -1180,6 +1186,31 @@ mod tests {
         run.ask_for_traces();
         run.receive_message(FromGame::Traces(traces(0, 5)));
         assert!(run.can_extend && run.open_traces == 0);
+    }
+
+    #[test]
+    fn graphs_that_were_dropped_are_asked_for_again() {
+        let mut run = Run::new(Path::new("."));
+        (run.phase, run.watched) = (Phase::Frozen, Some(7));
+        run.ask_for_traces();
+        run.repeat();
+        run.must_trace = false;
+        run.receive_message(FromGame::TracesDropped);
+        assert_eq!((run.open_traces, run.old_traces, run.must_trace), (0, 0, true));
+        assert_eq!(run.traces(), None);
+        run.ask_for_traces();
+        run.receive_message(FromGame::Traces(Traces { object: 7, ..Traces::default() }));
+        assert!(run.can_extend);
+    }
+
+    #[test]
+    fn watching_goes_on_while_the_graphs_are_made() {
+        let mut run = Run::new(Path::new("."));
+        (run.is_ready, run.phase, run.is_watching) = (true, Phase::Frozen, true);
+        run.moment = Some(Moment { tick: 1, end: 5, ..Moment::default() });
+        (run.tick, run.open_traces, run.must_trace) = (1, 1, true);
+        run.update(TICK, PadBits::default());
+        assert_eq!((run.tick, run.open_questions), (2, 1));
     }
 
     #[test]
