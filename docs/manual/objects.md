@@ -176,7 +176,7 @@ Lets the object move by itself, fall and be pushed. [Physics](physics.md) explai
 | Velocity | 0, 0 | In units per second |
 | Spin | 0 | In degrees per second, counterclockwise |
 | Weight | 1 | From 0.1 to 20. Heavy things push light ones. |
-| Gravity | 20 | How fast it speeds up downward, from 0 to 60. Use 0 in games seen from above. |
+| Gravity | 20 | How fast it speeds up downward, from 0 to 60. Use 0 in games seen from above. The [settings of the project](editor.md#settings) can change where it starts for all bodies. |
 | Drag | 0 | How quickly it loses speed and spin, from 0 to 20 |
 | Bounce | 0 | How much speed it keeps when it hits something, from 0 to 1 |
 | Upright | off | Never falls over. Good for people. |
@@ -210,7 +210,7 @@ What the player sees. The view is centered on the object. If there are several, 
 | Field | Starts at | Meaning |
 |---|---|---|
 | Height | 10 | How much of the world fits on the screen from top to bottom, from 1 to 50 |
-| Background | 14161b | The color behind everything |
+| Background | 14161b | The color behind everything. The [settings of the project](editor.md#settings) can change where it starts. |
 | Follow | nothing | The object that the camera goes after |
 | Delay | 0.2 | How many seconds it is behind that object, from 0 to 2. At 0 it is always right there. |
 | Area | 0, 0 | Width and height of the part of the world that can be seen while the camera follows something. The view stops at its edges. With 0, there is no edge. |

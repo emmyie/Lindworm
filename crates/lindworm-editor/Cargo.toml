@@ -16,12 +16,14 @@ lindworm-document.workspace = true
 lindworm-draw.workspace = true
 lindworm-link.workspace = true
 lindworm-player.workspace = true
+lindworm-plugin.workspace = true
 lindworm-ui.workspace = true
 lindworm-world.workspace = true
 miniz_oxide = "0.9"
 rfd = "0.18.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+theme-editor = { path = "../../plugins/theme-editor" }
 trash = "5.4.2"
 # Has to be the same version as `wasm-bindgen` in `lindworm-app`.
 wasm-bindgen-cli-support = "=0.2.131"

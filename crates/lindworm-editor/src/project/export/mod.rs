@@ -1,8 +1,9 @@
 //! Makes programs that run without the editor.
 
-mod job;
+mod about;
 mod licenses;
 mod lock;
+mod resources;
 mod toolchain;
 mod web;
 mod windows;
@@ -12,14 +13,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 use std::{fs, io};
 
-use job::{Job, Message, Remote};
+use about::About;
 use toolchain::Toolchain;
 
 use super::builder::{Problem, read_output};
 use super::folder::engine_root;
-use super::{ACTIONS, ANIMATIONS, FileEntry, Folder, MAIN_FILE, SCENES, files, manifest};
+use super::{
+    ACTIONS, ANIMATIONS, FileEntry, Folder, GAME_SETTINGS, MAIN_FILE, SCENES, files, manifest,
+};
 use crate::assets::Asset;
-use crate::{names, programs};
+use crate::job::{self, Job, Message, Remote};
+use crate::programs;
 
 /// How `main` starts a game that also runs without the editor.
 const START: &str = "lindworm::run!(World, \"../scenes/main.scene\")";
@@ -193,6 +197,7 @@ fn make_independent(folder: &Folder) -> Result<(), String> {
 }
 
 fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> {
+    let about = About::read(folder)?;
     let toolchain = Toolchain::find(folder.root(), job)?;
     let target = match platform {
         Platform::Windows if !cfg!(windows) => windows::TARGET,
@@ -200,14 +205,15 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
         _ => &toolchain.host,
     };
     toolchain.add_target(target, platform.name(), job)?;
-    let program = compile(folder, platform, &toolchain, target, job)?;
+    let program = compile(folder, platform, &about, (&toolchain, target), job)?;
     job.say("Writing the files");
-    write_files(folder, platform, &program, target, job)
+    write_files(folder, platform, &about, (&program, target), job)
 }
 
-/// Makes a project use the versions of libraries that the engine was tested with.
-pub fn use_tested_versions(folder: &Folder) -> io::Result<()> {
-    lock::use_tested_versions(folder.root(), &engine_root())
+/// Makes the package in a folder use the versions of libraries that the engine was tested
+/// with.
+pub fn use_tested_versions(package: &Path) -> io::Result<()> {
+    lock::use_tested_versions(package, &engine_root())
 }
 
 /// The same for a project that is opened, if it has other versions of them.
@@ -219,18 +225,18 @@ pub fn correct_versions(folder: &Folder) -> io::Result<()> {
 fn compile(
     folder: &Folder,
     platform: Platform,
-    toolchain: &Toolchain,
-    target: &str,
+    about: &About,
+    (toolchain, target): (&Toolchain, &str),
     job: &Job,
 ) -> Result<PathBuf, String> {
-    use_tested_versions(folder).map_err(|error| format!("Cargo.lock: {error}"))?;
+    use_tested_versions(folder.root()).map_err(|error| format!("Cargo.lock: {error}"))?;
     let mut cargo = programs::command("cargo");
     cargo
         .current_dir(folder.root())
         .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
     cargo.args(["build", "--release", "--features", "exported", "--target", target]);
     cargo.args(["--message-format=json", "--color=never"]);
-    cargo.env("LINDWORM_FILES", file_stamp(&folder.files()));
+    let mut stamp = file_stamp(&folder.files());
     // Integer overflow in game rules is a bug, in exported games too.
     cargo.env("CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS", "true");
     cargo.env("CARGO_PROFILE_RELEASE_LTO", "thin");
@@ -238,14 +244,19 @@ fn compile(
     let strip = if platform == Platform::Web { "none" } else { "symbols" };
     cargo.env("CARGO_PROFILE_RELEASE_STRIP", strip);
     if platform == Platform::Windows {
+        let name = format!("{}.exe", folder.package());
+        let resources = windows::write_resources(&folder.working_folder(), about, &name)?;
+        // Cargo does not look at this file, and would not link the game again.
+        stamp.push_str(&format!("-{}", hash_of(&resources)));
         windows::prepare(&mut cargo, toolchain, &folder.working_folder(), job)?;
     }
+    cargo.env("LINDWORM_FILES", stamp);
     let finished = read_output(&job.run(&mut cargo)?);
     finished.program.ok_or_else(|| first_error(&finished.problems))
 }
 
 /// Why the build failed, in the words of the compiler.
-fn first_error(problems: &[Problem]) -> String {
+pub fn first_error(problems: &[Problem]) -> String {
     let Some(error) = problems.iter().find(|problem| problem.is_error) else {
         return "cargo made no program.".to_owned();
     };
@@ -259,8 +270,8 @@ fn first_error(problems: &[Problem]) -> String {
 fn write_files(
     folder: &Folder,
     platform: Platform,
-    program: &Path,
-    target: &str,
+    about: &About,
+    (program, target): (&Path, &str),
     job: &Job,
 ) -> Result<(), String> {
     let goal = goal(folder, platform);
@@ -273,7 +284,7 @@ fn write_files(
     let licenses = licenses::of_game(folder, target, job)?;
     fs::write(place.join("Licenses.txt"), licenses).map_err(cannot_write)?;
     if platform == Platform::Web {
-        let page = web::page(program, &names::title(&folder.package()))?;
+        let page = web::page(program, about)?;
         replace(&goal, |new| fs::write(new, &page)).map_err(cannot_write)
     } else {
         replace(&goal, |new| fs::copy(program, new).map(drop)).map_err(cannot_write)
@@ -284,7 +295,7 @@ fn write_files(
 /// themselves would be too long for a variable in a large project.
 fn file_stamp(files: &[FileEntry]) -> String {
     let is_built_in = |file: &&FileEntry| {
-        file.path == ACTIONS
+        [ACTIONS, GAME_SETTINGS].contains(&file.path.as_str())
             || [ANIMATIONS, SCENES].iter().any(|folder| files::is_inside(&file.path, folder))
     };
     let others = files.iter().filter(is_built_in).map(|file| file.path.as_str());
@@ -292,9 +303,13 @@ fn file_stamp(files: &[FileEntry]) -> String {
         Asset::ALL.into_iter().find_map(|asset| asset.name_of(file)).map(|_| file.path.as_str())
     });
     let names: Vec<&str> = assets.chain(others).collect();
+    hash_of(&names).to_string()
+}
+
+fn hash_of(value: &impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
-    names.hash(&mut hasher);
-    hasher.finish().to_string()
+    value.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Puts a new file in the place of an old one, which may be running.
@@ -316,7 +331,7 @@ mod tests {
         let before = file_stamp(&files);
         files.push(file("src/wave.rs"));
         assert_eq!(file_stamp(&files), before, "cargo notices code by itself");
-        for new in ["scenes/levels/cave.scene", ACTIONS] {
+        for new in ["scenes/levels/cave.scene", ACTIONS, GAME_SETTINGS] {
             let before = file_stamp(&files);
             files.push(file(new));
             assert_ne!(file_stamp(&files), before, "{new}");

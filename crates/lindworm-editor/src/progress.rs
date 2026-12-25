@@ -4,8 +4,6 @@
 use std::fs;
 use std::path::PathBuf;
 
-use lindworm_world::Chosen;
-
 /// The first line of the file.
 const ON: &str = "on";
 const OFF: &str = "off";
@@ -13,17 +11,17 @@ const OFF: &str = "off";
 pub struct Progress {
     file: PathBuf,
     is_on: bool,
-    chosen: Chosen,
+    /// See [`Chosen::lines`](lindworm_world::Chosen::lines).
+    chosen: Vec<String>,
 }
 
 impl Progress {
-    /// It is off if the file is missing. A line that cannot be read is as if it had never
-    /// been chosen.
+    /// It is off if the file is missing.
     pub fn open(file: PathBuf) -> Progress {
         let text = fs::read_to_string(&file).unwrap_or_default();
         let mut lines = text.lines();
         let is_on = lines.next() == Some(ON);
-        Progress { file, is_on, chosen: read(lines) }
+        Progress { file, is_on, chosen: lines.map(str::to_owned).collect() }
     }
 
     pub fn is_on(&self) -> bool {
@@ -36,35 +34,32 @@ impl Progress {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.chosen == Chosen::default()
+        self.chosen.is_empty()
     }
 
     pub fn forget(&mut self) {
-        self.chosen = Chosen::default();
+        self.chosen.clear();
         self.save();
     }
 
-    /// Takes the [`Chosen::lines`] from the end of a run.
+    /// Takes the [`Chosen::lines`](lindworm_world::Chosen::lines) from the end of a run.
     pub fn take_over(&mut self, lines: &[String]) {
-        if !self.is_on {
-            return;
-        }
-        let chosen = read(lines.iter().map(String::as_str));
-        if chosen != self.chosen {
-            self.chosen = chosen;
+        if self.is_on && self.chosen != lines {
+            lines.clone_into(&mut self.chosen);
             self.save();
         }
     }
 
-    pub fn for_next_run(&self) -> Chosen {
-        if self.is_on { self.chosen.clone() } else { Chosen::default() }
+    /// The same kind of lines, or none if it is off.
+    pub fn for_next_run(&self) -> &[String] {
+        if self.is_on { &self.chosen } else { &[] }
     }
 
     fn save(&self) {
         let mut text = if self.is_on { ON } else { OFF }.to_owned();
-        for line in self.chosen.lines() {
+        for line in &self.chosen {
             text.push('\n');
-            text.push_str(&line);
+            text.push_str(line);
         }
         text.push('\n');
         // It still holds until the editor is closed, so this is no reason to disturb.
@@ -72,18 +67,8 @@ impl Progress {
     }
 }
 
-fn read<'a>(lines: impl Iterator<Item = &'a str>) -> Chosen {
-    let mut chosen = Chosen::default();
-    for line in lines {
-        chosen.read(line);
-    }
-    chosen
-}
-
 #[cfg(test)]
 mod tests {
-    use lindworm_world::Fx;
-
     use super::*;
 
     #[test]
@@ -98,15 +83,13 @@ mod tests {
         progress.toggle();
         progress.take_over(&gold);
         let mut progress = Progress::open(file.clone());
-        let next = progress.for_next_run();
-        assert_eq!(next.settings.get("gold pieces"), Some(Fx::int(30)));
-        assert_eq!(next.volumes, [("music".to_owned(), Fx::ratio(1, 2))]);
+        assert_eq!(progress.for_next_run(), gold);
 
         progress.toggle();
-        assert_eq!(progress.for_next_run(), Chosen::default());
+        assert!(progress.for_next_run().is_empty());
         progress.take_over(&[]);
         progress.toggle();
-        assert_eq!(progress.for_next_run(), next, "a run without it changes nothing");
+        assert_eq!(progress.for_next_run(), gold, "a run without it changes nothing");
 
         progress.forget();
         let progress = Progress::open(file.clone());

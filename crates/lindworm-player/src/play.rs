@@ -1,16 +1,18 @@
 use std::time::Duration;
 use std::{io, mem};
 
-use lindworm_app::{Controls, KeyCode, Layer, Program, Screen, WindowSize, open_window, storage};
+use lindworm_app::{
+    Controls, Icon, KeyCode, Layer, Program, Screen, WindowSize, open_window, storage,
+};
 use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::{PointerInfo, Scenery, SettingsInfo, WishInfo, soundscape};
 use lindworm_run::{Crash, step_or_crash};
-use lindworm_world::{Actions, Chosen, Pad, Project, Scene, Sim, TICKS_PER_SECOND};
+use lindworm_world::{Actions, Chosen, GameSettings, Pad, Project, Scene, Sim, TICKS_PER_SECOND};
 use web_time::SystemTime;
 
 use crate::{
     Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, TOO_MANY, between,
-    hold_mouse, paint_crosshair,
+    hold_mouse, icon_of, paint_crosshair,
 };
 
 /// After a pause longer than this, the game slows down instead of racing to
@@ -44,7 +46,8 @@ pub fn play<W: Project>(
     #[cfg(target_family = "wasm")]
     lindworm_app::show_panics();
     let scene = scene.map_err(io::Error::other)?;
-    let saved = load_chosen(name);
+    let saved = load_chosen(name, &scene.game);
+    let icon = read_icon(&scene, pictures);
     let scene = Scene { chosen: saved.clone(), ..scene };
     let start = Sim::<W>::new(new_seed(), &scene);
     let pictures = read_pictures(pictures);
@@ -59,7 +62,9 @@ pub fn play<W: Project>(
     }
     let player = Player {
         package: name.to_owned(),
-        title: title(name),
+        title: title(name, &scene.game),
+        icon,
+        game: scene.game.clone(),
         saved_keys: keys.chosen(),
         saved,
         since_saving: SAVE_EVERY,
@@ -77,13 +82,22 @@ pub fn play<W: Project>(
     open_window(player).map_err(io::Error::other)
 }
 
-/// What cannot be read is as if it had never been chosen.
-fn load_chosen(name: &str) -> Chosen {
-    let mut chosen = Chosen::default();
-    for line in storage::load(name, CHOSEN).unwrap_or_default().lines() {
-        chosen.read(line);
+fn load_chosen(name: &str, game: &GameSettings) -> Chosen {
+    Chosen::from_lines(storage::load(name, CHOSEN).unwrap_or_default().lines(), game)
+}
+
+fn read_icon(scene: &Scene, pictures: &[(&str, &[u8])]) -> Option<Icon> {
+    /// Sharp enough for a large screen.
+    const SIDE: u32 = 128;
+    let name = scene.game.icon.as_str();
+    let (_, file) = pictures.iter().find(|(picture, _)| *picture == name)?;
+    match icon_of(file, scene.sheet(name), SIDE) {
+        Ok(icon) => Some(icon),
+        Err(problem) => {
+            eprintln!("{name}: {problem}");
+            None
+        }
     }
-    chosen
 }
 
 fn read_pictures(files: &[(&str, &[u8])]) -> Pictures {
@@ -126,8 +140,11 @@ pub fn new_seed() -> u64 {
     now.as_micros() as u64
 }
 
-/// Turns `night-garden` into "Night garden".
-fn title(name: &str) -> String {
+/// Without a title, `night-garden` becomes "Night garden".
+fn title(name: &str, game: &GameSettings) -> String {
+    if !game.title.trim().is_empty() {
+        return game.title.clone();
+    }
     let name = name.replace(['-', '_'], " ");
     let mut letters = name.chars();
     letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
@@ -136,6 +153,8 @@ fn title(name: &str) -> String {
 struct Player<W: Project> {
     package: String,
     title: String,
+    icon: Option<Icon>,
+    game: GameSettings,
     keys: KeyReader,
     saved_keys: Actions,
     saved: Chosen,
@@ -160,9 +179,17 @@ impl<W: Project> Program for Player<W> {
 
     fn window_size(&self) -> WindowSize {
         match self.settings.resolution {
-            0 => WindowSize::Normal([1280, 720]),
+            0 => WindowSize::Normal(self.game.window.map(|side| side.max(1) as u32)),
             rows => WindowSize::Pixels(size_of(rows)),
         }
+    }
+
+    fn is_resizable(&self) -> bool {
+        self.game.resizable
+    }
+
+    fn icon(&self) -> Option<Icon> {
+        self.icon.clone()
     }
 
     fn opens_full_screen(&self) -> bool {
@@ -179,7 +206,7 @@ impl<W: Project> Program for Player<W> {
         self.keys.read(controls);
         self.save_keys();
         let tick = Duration::from_secs(1) / TICKS_PER_SECOND;
-        self.clock = (self.clock + elapsed).min(LONGEST_CATCH_UP);
+        self.clock = (self.clock + elapsed).min(longest_catch_up(self.settings.fps_cap));
         let mut has_switched = controls.full_screen != self.settings.full_screen;
         while self.clock >= tick && self.crash.is_none() {
             self.clock -= tick;
@@ -262,7 +289,9 @@ impl<W: Project> Player<W> {
         if chosen == self.saved {
             return;
         }
-        if let Err(problem) = storage::save(&self.package, CHOSEN, &chosen.lines().join("\n")) {
+        if let Err(problem) =
+            storage::save(&self.package, CHOSEN, &chosen.lines(&self.game).join("\n"))
+        {
             eprintln!("Cannot save the settings and the progress: {problem}");
         }
         self.saved = chosen;
@@ -292,6 +321,7 @@ impl<W: Project> Player<W> {
         let is_stretched = controls.full_screen || cfg!(target_family = "wasm");
         controls.rows = if is_stretched { settings.resolution as u32 } else { 0 };
         controls.is_unsynced = !settings.vsync;
+        controls.fps_cap = settings.fps_cap;
     }
 }
 
@@ -299,6 +329,13 @@ impl<W: Project> Player<W> {
 fn size_of(rows: i32) -> [u32; 2] {
     let rows = rows.max(1) as u32;
     [(rows as f32 * NORMAL_RATIO).round() as u32, rows]
+}
+
+/// How much time a frame may catch up on. If the game wants long frames, those are not a
+/// computer that is too slow, and the rules have to keep their speed.
+fn longest_catch_up(fps_cap: u32) -> Duration {
+    let gap = Duration::from_secs(1).checked_div(fps_cap).unwrap_or_default();
+    LONGEST_CATCH_UP + gap
 }
 
 /// Does one tick of the rules. A crash names that tick as the editor does, which
@@ -355,6 +392,15 @@ mod tests {
     lindworm_world::project! {
         components {}
         systems { fail }
+    }
+
+    #[test]
+    fn a_low_cap_does_not_slow_the_rules_down() {
+        for cap in [1, 5, 10, 30] {
+            let gap = Duration::from_secs(1) / cap;
+            assert!(longest_catch_up(cap) >= gap + LONGEST_CATCH_UP, "{cap}");
+        }
+        assert_eq!(longest_catch_up(0), LONGEST_CATCH_UP);
     }
 
     #[test]

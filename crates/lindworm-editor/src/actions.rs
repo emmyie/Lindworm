@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use lindworm_app::{Controls, KeyCode};
-use lindworm_ui::{Icon, Input, TextEdit, Ui};
+use lindworm_plugin::Menu;
+use lindworm_ui::{Cap, Icon, Input, Shortcut, TextEdit, Ui};
 use lindworm_world::{PadBits, Part};
 
 use crate::brush::{Stamp, Way};
@@ -91,7 +92,7 @@ pub enum Action {
     LinesDown,
     CloseCode,
     OpenCodeElsewhere,
-    NewTheme,
+    Settings,
     PlayOrStop,
     PlayScene,
     FreezeOrPlayOn,
@@ -113,42 +114,20 @@ pub enum Action {
     Documentation,
     Shortcuts,
     ReportProblem,
+    /// One of a plugin, given by the place of the plugin and of the action in its list.
+    Plugin(usize, usize),
 }
 
-/// Where an action is found.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Menu {
-    Project,
-    Edit,
-    Object,
-    Code,
-    View,
-    Game,
-    Help,
-    /// Only in the search.
-    None,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Shortcut {
-    None,
-    Command(char),
-    CommandShift(char),
-    /// Only while nothing is typed.
-    Letter(char),
-    Key(KeyCode, &'static str),
-    /// Works again and again while it is held.
-    Repeated(KeyCode, &'static str),
-    /// Together with Alt.
-    Alt(KeyCode, &'static str),
-}
-
+#[derive(Clone, Copy, Debug)]
 pub struct ActionInfo {
     pub action: Action,
     pub name: &'static str,
     pub icon: Option<Icon>,
     pub menu: Menu,
-    pub shortcut: Shortcut,
+    /// The key that it has until the user chooses another one.
+    pub first_shortcut: Option<Shortcut>,
+    /// The plugin that it comes from, or nothing for the editor itself.
+    pub plugin: &'static str,
 }
 
 const fn info(
@@ -156,169 +135,153 @@ const fn info(
     name: &'static str,
     icon: Option<Icon>,
     menu: Menu,
-    shortcut: Shortcut,
+    first_shortcut: Option<Shortcut>,
 ) -> ActionInfo {
-    ActionInfo { action, name, icon, menu, shortcut }
+    ActionInfo { action, name, icon, menu, first_shortcut, plugin: "" }
+}
+
+const NO_KEY: Option<Shortcut> = None;
+
+const fn command(letter: char) -> Option<Shortcut> {
+    Some(Shortcut::command(letter))
+}
+
+const fn command_shift(letter: char) -> Option<Shortcut> {
+    Some(Shortcut::command_shift(letter))
+}
+
+const fn letter(letter: char) -> Option<Shortcut> {
+    Some(Shortcut::letter(letter))
+}
+
+const fn key(code: KeyCode) -> Option<Shortcut> {
+    Some(Shortcut::key(code))
+}
+
+const fn alt(code: KeyCode) -> Option<Shortcut> {
+    Some(Shortcut::key(code).with_alt())
 }
 
 #[rustfmt::skip]
-pub const ACTIONS: &[ActionInfo] = {
-    use Shortcut::{Alt, Command, CommandShift, Key, Letter, Repeated};
-    const NO_KEY: Shortcut = Shortcut::None;
-    &[
-        info(Action::NewProject, "New project", Some(Icon::Plus), Menu::Project, NO_KEY),
-        info(Action::OpenProject, "Open project", Some(Icon::FolderOpen), Menu::Project, Command('o')),
-        info(Action::Save, "Save", Some(Icon::Save), Menu::Project, Command('s')),
-        info(Action::Export, "Export", Some(Icon::Export), Menu::Project, Command('e')),
-        info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
-        info(Action::AddFiles, "Add pictures, sounds or fonts", Some(Icon::Image), Menu::Project, NO_KEY),
-        info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
-        info(Action::UndoUpgrade, "Undo upgrade", None, Menu::Project, NO_KEY),
-        info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
-        info(Action::Quit, "Quit", Some(Icon::Power), Menu::Project, Command('q')),
+pub const ACTIONS: &[ActionInfo] = &[
+    info(Action::NewProject, "New project", Some(Icon::Plus), Menu::Project, NO_KEY),
+    info(Action::OpenProject, "Open project", Some(Icon::FolderOpen), Menu::Project, command('o')),
+    info(Action::Save, "Save", Some(Icon::Save), Menu::Project, command('s')),
+    info(Action::Export, "Export", Some(Icon::Export), Menu::Project, command('e')),
+    info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
+    info(Action::AddFiles, "Add pictures, sounds or fonts", Some(Icon::Image), Menu::Project, NO_KEY),
+    info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
+    info(Action::UndoUpgrade, "Undo upgrade", None, Menu::Project, NO_KEY),
+    info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
+    info(Action::Quit, "Quit", Some(Icon::Power), Menu::Project, command('q')),
 
-        info(Action::Undo, "Undo", Some(Icon::Undo), Menu::Edit, Command('z')),
-        info(Action::Redo, "Redo", Some(Icon::Redo), Menu::Edit, CommandShift('z')),
-        info(Action::Cut, "Cut", None, Menu::Edit, Command('x')),
-        info(Action::Copy, "Copy", Some(Icon::Copy), Menu::Edit, Command('c')),
-        info(Action::Paste, "Paste", None, Menu::Edit, Command('v')),
-        info(Action::Duplicate, "Duplicate", None, Menu::Edit, Command('d')),
-        info(Action::Delete, "Delete", Some(Icon::Trash), Menu::Edit, Key(KeyCode::Delete, "Delete")),
-        info(Action::SelectAll, "Select all", None, Menu::Edit, Command('a')),
-        info(Action::SelectNothing, "Select nothing", None, Menu::Edit, Key(KeyCode::Escape, "Esc")),
+    info(Action::Undo, "Undo", Some(Icon::Undo), Menu::Edit, command('z')),
+    info(Action::Redo, "Redo", Some(Icon::Redo), Menu::Edit, command_shift('z')),
+    info(Action::Cut, "Cut", None, Menu::Edit, command('x')),
+    info(Action::Copy, "Copy", Some(Icon::Copy), Menu::Edit, command('c')),
+    info(Action::Paste, "Paste", None, Menu::Edit, command('v')),
+    info(Action::Duplicate, "Duplicate", None, Menu::Edit, command('d')),
+    info(Action::Delete, "Delete", Some(Icon::Trash), Menu::Edit, key(KeyCode::Delete)),
+    info(Action::SelectAll, "Select all", None, Menu::Edit, command('a')),
+    info(Action::SelectNothing, "Select nothing", None, Menu::Edit, key(KeyCode::Escape)),
 
-        info(Action::AddEmpty, "Add empty object", Some(Icon::Plus), Menu::Object, CommandShift('n')),
-        info(Action::AddInside, "Add object inside", None, Menu::Object, NO_KEY),
-        info(Action::AddBox, "Add box", Some(Icon::Stop), Menu::Object, NO_KEY),
-        info(Action::AddRound, "Add circle", Some(Icon::Circle), Menu::Object, NO_KEY),
-        info(Action::AddText, "Add text", Some(Icon::Text), Menu::Object, NO_KEY),
-        info(Action::AddCamera, "Add camera", Some(Icon::Camera), Menu::Object, NO_KEY),
-        info(Action::AddMap, "Add map of tiles", Some(Icon::Tiles), Menu::Object, NO_KEY),
-        info(Action::Rename, "Rename", None, Menu::Object, Key(KeyCode::F2, "F2")),
-        info(Action::Hide, "Hide in the editor", Some(Icon::EyeOff), Menu::Object, CommandShift('h')),
-        info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, Command('l')),
-        info(Action::AddComponent, "Add component", Some(Icon::Shapes), Menu::Object, CommandShift('a')),
-        info(Action::MakeScene, "Make a scene from this", Some(Icon::Layers), Menu::Object, NO_KEY),
-        info(Action::Unlink, "Unlink from its scene", None, Menu::Object, NO_KEY),
+    info(Action::AddEmpty, "Add empty object", Some(Icon::Plus), Menu::Object, command_shift('n')),
+    info(Action::AddInside, "Add object inside", None, Menu::Object, NO_KEY),
+    info(Action::AddBox, "Add box", Some(Icon::Stop), Menu::Object, NO_KEY),
+    info(Action::AddRound, "Add circle", Some(Icon::Circle), Menu::Object, NO_KEY),
+    info(Action::AddText, "Add text", Some(Icon::Text), Menu::Object, NO_KEY),
+    info(Action::AddCamera, "Add camera", Some(Icon::Camera), Menu::Object, NO_KEY),
+    info(Action::AddMap, "Add map of tiles", Some(Icon::Tiles), Menu::Object, NO_KEY),
+    info(Action::Rename, "Rename", None, Menu::Object, key(KeyCode::F2)),
+    info(Action::Hide, "Hide in the editor", Some(Icon::EyeOff), Menu::Object, command_shift('h')),
+    info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, command('l')),
+    info(Action::AddComponent, "Add component", Some(Icon::Shapes), Menu::Object, command_shift('a')),
+    info(Action::MakeScene, "Make a scene from this", Some(Icon::Layers), Menu::Object, NO_KEY),
+    info(Action::Unlink, "Unlink from its scene", None, Menu::Object, NO_KEY),
 
-        info(Action::NewComponent, "New component in Rust", Some(Icon::Braces), Menu::Code, NO_KEY),
-        info(Action::Find, "Find", Some(Icon::Search), Menu::Code, Command('f')),
-        info(Action::Replace, "Replace", None, Menu::Code, Command('h')),
-        info(Action::FindEverywhere, "Find in all code", None, Menu::Code, CommandShift('f')),
-        info(Action::GoToLine, "Go to line", None, Menu::Code, Command('g')),
-        info(Action::GoToDefinition, "Go to where it is made", Some(Icon::Target), Menu::Code, Key(KeyCode::F12, "F12")),
-        info(Action::CommentLines, "Comment lines", None, Menu::Code, Command('/')),
-        info(Action::LinesUp, "Move lines up", None, Menu::Code, Alt(KeyCode::ArrowUp, "Alt Up")),
-        info(Action::LinesDown, "Move lines down", None, Menu::Code, Alt(KeyCode::ArrowDown, "Alt Down")),
-        info(Action::CloseCode, "Close file", Some(Icon::Close), Menu::Code, Command('w')),
-        info(Action::OpenCodeElsewhere, "Open code in your own editor", Some(Icon::External), Menu::Code, NO_KEY),
+    info(Action::NewComponent, "New component in Rust", Some(Icon::Braces), Menu::Code, NO_KEY),
+    info(Action::Find, "Find", Some(Icon::Search), Menu::Code, command('f')),
+    info(Action::Replace, "Replace", None, Menu::Code, command('h')),
+    info(Action::FindEverywhere, "Find in all code", None, Menu::Code, command_shift('f')),
+    info(Action::GoToLine, "Go to line", None, Menu::Code, command('g')),
+    info(Action::GoToDefinition, "Go to where it is made", Some(Icon::Target), Menu::Code, key(KeyCode::F12)),
+    info(Action::CommentLines, "Comment lines", None, Menu::Code, command('/')),
+    info(Action::LinesUp, "Move lines up", None, Menu::Code, alt(KeyCode::ArrowUp)),
+    info(Action::LinesDown, "Move lines down", None, Menu::Code, alt(KeyCode::ArrowDown)),
+    info(Action::CloseCode, "Close file", Some(Icon::Close), Menu::Code, command('w')),
+    info(Action::OpenCodeElsewhere, "Open code in your own editor", Some(Icon::External), Menu::Code, NO_KEY),
 
-        info(Action::ShowScene, "Show scene", Some(Icon::Shapes), Menu::View, Key(KeyCode::F1, "F1")),
-        info(Action::ShowCode, "Show code", Some(Icon::Code), Menu::View, Key(KeyCode::F3, "F3")),
-        info(Action::ShowInput, "Show input", Some(Icon::Keyboard), Menu::View, Key(KeyCode::F8, "F8")),
-        info(Action::ShowPlay, "Show game", Some(Icon::Rewind), Menu::View, Key(KeyCode::F4, "F4")),
-        info(Action::Search, "Search for anything", Some(Icon::Search), Menu::View, Command('p')),
-        info(Action::Snap, "Snap to grid", Some(Icon::Snap), Menu::View, Letter('n')),
-        info(Action::Grid, "Grid", Some(Icon::Grid), Menu::View, Letter('g')),
-        info(Action::Colliders, "Outlines of colliders", Some(Icon::Collider), Menu::View, Letter('c')),
-        info(Action::ZoomToSelection, "Zoom to selection", Some(Icon::Crosshair), Menu::View, Letter('f')),
-        info(Action::ZoomToAll, "Zoom to everything", Some(Icon::Maximize), Menu::View, Letter('h')),
-        info(Action::NewTheme, "Make your own theme", Some(Icon::Palette), Menu::View, NO_KEY),
+    info(Action::ShowScene, "Show scene", Some(Icon::Shapes), Menu::View, key(KeyCode::F1)),
+    info(Action::ShowCode, "Show code", Some(Icon::Code), Menu::View, key(KeyCode::F3)),
+    info(Action::ShowInput, "Show input", Some(Icon::Keyboard), Menu::View, key(KeyCode::F8)),
+    info(Action::ShowPlay, "Show game", Some(Icon::Rewind), Menu::View, key(KeyCode::F4)),
+    info(Action::Search, "Search for anything", Some(Icon::Search), Menu::View, command('p')),
+    info(Action::Snap, "Snap to grid", Some(Icon::Snap), Menu::View, letter('n')),
+    info(Action::Grid, "Grid", Some(Icon::Grid), Menu::View, letter('g')),
+    info(Action::Colliders, "Outlines of colliders", Some(Icon::Collider), Menu::View, letter('c')),
+    info(Action::ZoomToSelection, "Zoom to selection", Some(Icon::Crosshair), Menu::View, letter('f')),
+    info(Action::ZoomToAll, "Zoom to everything", Some(Icon::Maximize), Menu::View, letter('h')),
+    info(Action::Settings, "Settings", Some(Icon::Settings), Menu::Edit, command(',')),
 
-        info(Action::PlayOrStop, "Play or stop", Some(Icon::Play), Menu::Game, Key(KeyCode::F5, "F5")),
-        info(Action::PlayScene, "Play this scene", Some(Icon::Play), Menu::Game, Key(KeyCode::F7, "F7")),
-        info(Action::FreezeOrPlayOn, "Freeze or play on", Some(Icon::Pause), Menu::Game, Key(KeyCode::F6, "F6")),
-        info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, Key(KeyCode::Space, "Space")),
-        info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, Letter('m')),
-        info(Action::Mute, "Mute the game", Some(Icon::VolumeOff), Menu::Game, NO_KEY),
-        info(Action::KeepProgress, "Keep progress between runs", None, Menu::Game, NO_KEY),
-        info(Action::ForgetProgress, "Forget the kept progress", None, Menu::Game, NO_KEY),
-        info(Action::StepBack, "One tick back", Some(Icon::StepBack), Menu::Game, Letter(',')),
-        info(Action::StepForward, "One tick forward", Some(Icon::StepForward), Menu::Game, Letter('.')),
-        info(Action::TenBack, "Ten ticks back", None, Menu::Game, Repeated(KeyCode::PageUp, "Page Up")),
-        info(Action::TenForward, "Ten ticks forward", None, Menu::Game, Repeated(KeyCode::PageDown, "Page Down")),
-        info(Action::ToStart, "To the start of the run", None, Menu::Game, Key(KeyCode::Home, "Home")),
-        info(Action::ToEnd, "To the end of the run", None, Menu::Game, Key(KeyCode::End, "End")),
-        info(Action::PreviousEvent, "Previous event", Some(Icon::PreviousEvent), Menu::Game, NO_KEY),
-        info(Action::NextEvent, "Next event", Some(Icon::NextEvent), Menu::Game, NO_KEY),
-        info(Action::ShowRuns, "Saved runs", Some(Icon::Rewind), Menu::Game, NO_KEY),
-        info(Action::Build, "Build again", Some(Icon::Hammer), Menu::Game, Command('b')),
+    info(Action::PlayOrStop, "Play or stop", Some(Icon::Play), Menu::Game, key(KeyCode::F5)),
+    info(Action::PlayScene, "Play this scene", Some(Icon::Play), Menu::Game, key(KeyCode::F7)),
+    info(Action::FreezeOrPlayOn, "Freeze or play on", Some(Icon::Pause), Menu::Game, key(KeyCode::F6)),
+    info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, key(KeyCode::Space)),
+    info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, letter('m')),
+    info(Action::Mute, "Mute the game", Some(Icon::VolumeOff), Menu::Game, NO_KEY),
+    info(Action::KeepProgress, "Keep progress between runs", None, Menu::Game, NO_KEY),
+    info(Action::ForgetProgress, "Forget the kept progress", None, Menu::Game, NO_KEY),
+    info(Action::StepBack, "One tick back", Some(Icon::StepBack), Menu::Game, letter(',')),
+    info(Action::StepForward, "One tick forward", Some(Icon::StepForward), Menu::Game, letter('.')),
+    info(Action::TenBack, "Ten ticks back", None, Menu::Game, key(KeyCode::PageUp)),
+    info(Action::TenForward, "Ten ticks forward", None, Menu::Game, key(KeyCode::PageDown)),
+    info(Action::ToStart, "To the start of the run", None, Menu::Game, key(KeyCode::Home)),
+    info(Action::ToEnd, "To the end of the run", None, Menu::Game, key(KeyCode::End)),
+    info(Action::PreviousEvent, "Previous event", Some(Icon::PreviousEvent), Menu::Game, NO_KEY),
+    info(Action::NextEvent, "Next event", Some(Icon::NextEvent), Menu::Game, NO_KEY),
+    info(Action::ShowRuns, "Saved runs", Some(Icon::Rewind), Menu::Game, NO_KEY),
+    info(Action::Build, "Build again", Some(Icon::Hammer), Menu::Game, command('b')),
 
-        info(Action::Documentation, "Documentation", Some(Icon::External), Menu::Help, NO_KEY),
-        info(Action::Shortcuts, "Keys and mouse", Some(Icon::Keyboard), Menu::Help, NO_KEY),
-        info(Action::ReportProblem, "Report a problem", Some(Icon::Bug), Menu::Help, NO_KEY),
+    info(Action::Documentation, "Documentation", Some(Icon::External), Menu::Help, NO_KEY),
+    info(Action::Shortcuts, "Keys and mouse", Some(Icon::Keyboard), Menu::Help, NO_KEY),
+    info(Action::ReportProblem, "Report a problem", Some(Icon::Bug), Menu::Help, NO_KEY),
 
-        info(Action::ToolSelect, "Select and move", Some(Icon::Select), Menu::None, Letter('v')),
-        info(Action::ToolBox, "Draw a box", Some(Icon::Stop), Menu::None, Letter('b')),
-        info(Action::ToolRound, "Draw a circle", Some(Icon::Circle), Menu::None, Letter('o')),
-        info(Action::ToolCapsule, "Draw a capsule", Some(Icon::Capsule), Menu::None, NO_KEY),
-        info(Action::ToolTriangle, "Draw a triangle", Some(Icon::Triangle), Menu::None, NO_KEY),
-        info(Action::ToolRamp, "Draw a ramp", Some(Icon::Ramp), Menu::None, NO_KEY),
-        info(Action::ToolDiamond, "Draw a diamond", Some(Icon::Diamond), Menu::None, NO_KEY),
-        info(Action::ToolHexagon, "Draw a hexagon", Some(Icon::Hexagon), Menu::None, NO_KEY),
-        info(Action::ToolFree, "Draw a free form", Some(Icon::Free), Menu::None, Letter('d')),
-        info(Action::ToolText, "Write text", Some(Icon::Text), Menu::None, Letter('t')),
-        info(Action::ToolPaint, "Paint tiles", Some(Icon::Brush), Menu::None, Letter('p')),
-        info(Action::Erase, "Erase tiles", Some(Icon::Eraser), Menu::None, Letter('e')),
-        info(Action::FlipTiles, "Mirror the tiles in the brush", Some(Icon::Flip), Menu::None, Letter('x')),
-        info(Action::TurnTiles, "Turn the tiles in the brush", Some(Icon::Turn), Menu::None, Letter('r')),
-    ]
-};
+    info(Action::ToolSelect, "Select and move", Some(Icon::Select), Menu::None, letter('v')),
+    info(Action::ToolBox, "Draw a box", Some(Icon::Stop), Menu::None, letter('b')),
+    info(Action::ToolRound, "Draw a circle", Some(Icon::Circle), Menu::None, letter('o')),
+    info(Action::ToolCapsule, "Draw a capsule", Some(Icon::Capsule), Menu::None, NO_KEY),
+    info(Action::ToolTriangle, "Draw a triangle", Some(Icon::Triangle), Menu::None, NO_KEY),
+    info(Action::ToolRamp, "Draw a ramp", Some(Icon::Ramp), Menu::None, NO_KEY),
+    info(Action::ToolDiamond, "Draw a diamond", Some(Icon::Diamond), Menu::None, NO_KEY),
+    info(Action::ToolHexagon, "Draw a hexagon", Some(Icon::Hexagon), Menu::None, NO_KEY),
+    info(Action::ToolFree, "Draw a free form", Some(Icon::Free), Menu::None, letter('d')),
+    info(Action::ToolText, "Write text", Some(Icon::Text), Menu::None, letter('t')),
+    info(Action::ToolPaint, "Paint tiles", Some(Icon::Brush), Menu::None, letter('p')),
+    info(Action::Erase, "Erase tiles", Some(Icon::Eraser), Menu::None, letter('e')),
+    info(Action::FlipTiles, "Mirror the tiles in the brush", Some(Icon::Flip), Menu::None, letter('x')),
+    info(Action::TurnTiles, "Turn the tiles in the brush", Some(Icon::Turn), Menu::None, letter('r')),
+];
 
 impl ActionInfo {
+    /// What the settings call it.
+    pub fn saved_name(&self) -> String {
+        if self.plugin.is_empty() {
+            self.name.to_owned()
+        } else {
+            format!("{}: {}", self.plugin, self.name)
+        }
+    }
+
+    /// One of the editor itself, and not of a plugin.
     pub fn of(action: Action) -> &'static ActionInfo {
         let found = ACTIONS.iter().find(|info| info.action == action);
         found.unwrap_or(&ACTIONS[0])
     }
 }
 
-/// What to press for an action.
-pub fn keys(action: Action) -> String {
-    ActionInfo::of(action).shortcut.text()
-}
-
-impl Shortcut {
-    pub fn text(self) -> String {
-        match self {
-            Shortcut::None => String::new(),
-            Shortcut::Command(letter) => format!("Ctrl {}", letter.to_uppercase()),
-            Shortcut::CommandShift(letter) => format!("Ctrl Shift {}", letter.to_uppercase()),
-            Shortcut::Letter(letter) => letter.to_uppercase().collect(),
-            Shortcut::Key(_, name) | Shortcut::Repeated(_, name) | Shortcut::Alt(_, name) => {
-                name.to_owned()
-            }
-        }
-    }
-
-    fn is_pressed(self, input: &Input, controls: &Controls) -> bool {
-        match self {
-            Shortcut::None => false,
-            // On many keyboards, a slash needs Shift.
-            Shortcut::Command(letter) => {
-                input.shortcut(letter) && !(input.shift && letter.is_alphabetic())
-            }
-            Shortcut::CommandShift(letter) => input.shortcut(letter) && input.shift,
-            Shortcut::Letter(letter) => input.text.chars().any(|typed| typed == letter),
-            Shortcut::Key(code, _) => controls.pressed(code) && !input.alt,
-            Shortcut::Repeated(code, _) => controls.typed(code) && !input.alt,
-            Shortcut::Alt(code, _) => controls.typed(code) && input.alt,
-        }
-    }
-
-    /// Whether it means something else while the user types.
-    fn is_for_text(self) -> bool {
-        match self {
-            Shortcut::Command(letter) => "zxcvad".contains(letter),
-            // With Shift, only undoing has a counterpart: doing it again.
-            Shortcut::CommandShift(letter) => letter == 'z',
-            Shortcut::Letter(_) | Shortcut::Repeated(..) => true,
-            Shortcut::Key(code, _) => {
-                use KeyCode::{Delete, End, Escape, Home, Space};
-                matches!(code, Delete | Escape | Space | Home | End)
-            }
-            Shortcut::Alt(..) | Shortcut::None => false,
-        }
-    }
+/// Whether it works again and again while its key is held.
+fn repeats(action: Action) -> bool {
+    matches!(action, Action::TenBack | Action::TenForward | Action::LinesUp | Action::LinesDown)
 }
 
 /// Whether keys such as letters and Space are for a text field, a menu, the code or
@@ -330,17 +293,30 @@ pub fn keys_are_taken(workspace: &Workspace, ui: &Ui) -> bool {
 /// The action whose shortcut was pressed.
 pub fn pressed(workspace: &Workspace, ui: &Ui, controls: &Controls) -> Option<Action> {
     let is_typing = keys_are_taken(workspace, ui);
-    let is_pressed = |info: &&ActionInfo| {
-        // Whoever has just opened a file may start to type.
-        let is_letter = matches!(info.shortcut, Shortcut::Letter(_));
-        let is_blocked = is_typing && info.shortcut.is_for_text()
-            || is_letter && workspace.focus == Focus::Files;
-        info.shortcut.is_pressed(&ui.input, controls) && !is_blocked
+    let went_down = |action, code| {
+        if repeats(action) { controls.typed(code) } else { controls.pressed(code) }
     };
-    let found = ACTIONS.iter().find(is_pressed).map(|info| info.action);
+    let is_blocked = |shortcut: Shortcut| {
+        // Whoever has just opened a file may start to type.
+        let is_letter = matches!(shortcut.cap, Cap::Printed(_)) && !shortcut.ctrl;
+        is_typing && shortcut.is_for_text() || is_letter && workspace.focus == Focus::Files
+    };
+    let exact = workspace.commands.find(|action, shortcut| {
+        !is_blocked(shortcut) && shortcut.is_pressed(&ui.input, |code| went_down(action, code))
+    });
+    // Delete, for example, also works while Shift is still held from selecting. That is
+    // only so if nothing else has the key together with Shift.
+    let nearly = || {
+        let input = Input { shift: false, command: false, ..ui.input.clone() };
+        workspace.commands.find(|action, shortcut| {
+            matches!(shortcut.cap, Cap::Named(_))
+                && !is_blocked(shortcut)
+                && shortcut.is_pressed(&input, |code| went_down(action, code))
+        })
+    };
     // Many programs use this one instead.
     let redoes = !is_typing && ui.input.shortcut('y');
-    found.or(redoes.then_some(Action::Redo))
+    exact.or_else(nearly).or(redoes.then_some(Action::Redo))
 }
 
 pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
@@ -497,9 +473,11 @@ pub enum Request {
     /// Lets the user choose a folder first.
     Browse,
     Open(PathBuf),
-    NewTheme,
-    /// The place in the list of themes.
-    UseTheme(usize),
+    Settings,
+    /// Ends the editor and starts it again, with the plugins that were just built.
+    Restart,
+    /// Something that a plugin does. See [`Action::Plugin`].
+    Plugin(usize, usize),
 }
 
 /// Does it, if it is possible.
@@ -523,7 +501,8 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::Documentation => open_elsewhere(workspace, Path::new(DOCUMENTATION)),
         Action::ShowRuns => workspace.view.show_runs(),
         Action::ReportProblem => open_elsewhere(workspace, Path::new(ISSUES)),
-        Action::NewTheme => return Some(Request::NewTheme),
+        Action::Settings => return Some(Request::Settings),
+        Action::Plugin(plugin, action) => return Some(Request::Plugin(plugin, action)),
         Action::Save => _ = workspace.save(),
         Action::Export => workspace.view.dialogs.open(Dialog::Export),
         Action::AddFiles => workspace.browse_for_files(None),
@@ -854,11 +833,12 @@ mod tests {
     use crate::project::{Builder, Folder};
 
     #[test]
-    fn every_shortcut_does_one_thing() {
+    fn every_shortcut_and_every_name_is_there_once() {
         for (place, info) in ACTIONS.iter().enumerate() {
             let twin = ACTIONS[place + 1..].iter().find(|other| {
                 other.action == info.action
-                    || other.shortcut == info.shortcut && info.shortcut != Shortcut::None
+                    || other.name == info.name
+                    || other.first_shortcut == info.first_shortcut && other.first_shortcut.is_some()
             });
             assert!(twin.is_none(), "{} and {}", info.name, twin.map_or("", |twin| twin.name));
         }
@@ -868,9 +848,10 @@ mod tests {
     /// Shift as well, most of them do not.
     #[test]
     fn a_shortcut_with_shift_works_in_the_code() {
-        assert!(Shortcut::Command('a').is_for_text());
-        assert!(!ActionInfo::of(Action::AddComponent).shortcut.is_for_text());
-        assert!(ActionInfo::of(Action::Redo).shortcut.is_for_text());
+        let is_for_text = |action| ActionInfo::of(action).first_shortcut.unwrap().is_for_text();
+        assert!(is_for_text(Action::SelectAll));
+        assert!(!is_for_text(Action::AddComponent));
+        assert!(is_for_text(Action::Redo));
     }
 
     #[test]
@@ -905,10 +886,14 @@ mod tests {
 
     #[test]
     fn every_action_is_in_the_list() {
-        assert_eq!(
-            ACTIONS.len(),
-            Action::ReportProblem as usize + 1,
-            "is the last one still the last?"
-        );
+        let code = include_str!("actions.rs");
+        let (_, code) = code.split_once("pub enum Action {").unwrap();
+        let (all, _) = code.split_once('}').unwrap();
+        let names = all.lines().map(|line| line.trim().trim_end_matches(','));
+        let names = names.filter(|line| !line.is_empty() && !line.starts_with("//"));
+        for name in names.filter(|name| !name.starts_with("Plugin(")) {
+            let is_listed = ACTIONS.iter().any(|info| format!("{:?}", info.action) == name);
+            assert!(is_listed, "{name} is missing");
+        }
     }
 }

@@ -25,6 +25,8 @@ pub const SCENES: &str = "scenes";
 pub const ANIMATIONS: &str = "animations";
 /// The file with the actions of the player, and the keys for them.
 pub const ACTIONS: &str = "input.actions";
+/// The file with what the maker of the game chose for all of it.
+pub const GAME_SETTINGS: &str = "game.settings";
 /// The list of everything that a game is made of.
 pub const MAIN_FILE: &str = "src/main.rs";
 
@@ -52,7 +54,7 @@ impl Folder {
         if !is_empty {
             return Err(format!("{} already exists and is not empty.", root.display()));
         }
-        let engine = engine_path()?;
+        let engine = engine_crate("lindworm")?;
         let folder = Folder { root: root.to_owned() };
         let cargo = CARGO
             .replace("{name}", &package)
@@ -98,13 +100,7 @@ impl Folder {
     ///
     /// If it does not use the engine, or the source of the engine is missing.
     pub fn with_this_engine(&self, cargo: &str) -> Result<String, String> {
-        let engine = engine_path()?;
-        // Someone may have written it in another way, such as `../../crates/lindworm`.
-        let is_engine = |path: &str| {
-            let path = self.root.join(path).canonicalize();
-            path.is_ok_and(|path| written(&path) == engine)
-        };
-        with_engine_path(cargo, &engine, is_engine).ok_or_else(|| not_a_project(&self.root))
+        with_engine_crate(&self.root, cargo, "lindworm")?.ok_or_else(|| not_a_project(&self.root))
     }
 
     pub fn root(&self) -> &Path {
@@ -119,13 +115,7 @@ impl Folder {
     /// The name for cargo, which is also that of the program.
     pub fn package(&self) -> String {
         let cargo = self.read("Cargo.toml").unwrap_or_default();
-        let name = cargo.lines().find_map(|line| {
-            let (key, value) = line.split_once('=')?;
-            // Only what is in quotes, as a comment may follow.
-            let value = value.split(['"', '\'']).nth(1)?;
-            (key.trim() == "name").then(|| value.to_owned())
-        });
-        name.unwrap_or_else(|| "game".to_owned())
+        package_of(&cargo).unwrap_or_else(|| "game".to_owned())
     }
 
     /// Everything in the project that is edited without code.
@@ -134,7 +124,12 @@ impl Folder {
     ///
     /// Like [`Files::open`].
     pub fn open_files(&self) -> Result<(Files, Document), String> {
-        Files::open(&self.path(SCENES), &self.path(ANIMATIONS), &self.path(ACTIONS))
+        Files::open(
+            &self.path(SCENES),
+            &self.path(ANIMATIONS),
+            &self.path(ACTIONS),
+            &self.path(GAME_SETTINGS),
+        )
     }
 
     /// What the editor makes and keeps for itself: built programs, saved runs, marks,
@@ -286,9 +281,35 @@ pub fn manual() -> String {
     written(&folder.canonicalize().unwrap_or(folder))
 }
 
-/// The `lindworm` crate in the source of the engine.
-fn engine_path() -> Result<String, String> {
-    let path = engine_root().join("crates/lindworm");
+/// The name of the package that a `Cargo.toml` is about.
+pub fn package_of(cargo: &str) -> Option<String> {
+    cargo.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        // Only what is in quotes, as a comment may follow.
+        let value = value.split(['"', '\'']).nth(1)?;
+        (key.trim() == "name").then(|| value.to_owned())
+    })
+}
+
+/// The `Cargo.toml` of the package in `root`, with the path to this crate of the engine.
+/// Returns nothing if it does not use the crate.
+///
+/// # Errors
+///
+/// If the source of the engine is missing.
+pub fn with_engine_crate(root: &Path, cargo: &str, name: &str) -> Result<Option<String>, String> {
+    let engine = engine_crate(name)?;
+    // Someone may have written it in another way, such as `../../crates/lindworm`.
+    let is_engine = |path: &str| {
+        let path = root.join(path).canonicalize();
+        path.is_ok_and(|path| written(&path) == engine)
+    };
+    Ok(with_path(cargo, name, &engine, is_engine))
+}
+
+/// Where a crate is in the source of the engine, the way `Cargo.toml` needs it.
+pub fn engine_crate(name: &str) -> Result<String, String> {
+    let path = engine_root().join("crates").join(name);
     let path = path.canonicalize().map_err(|_| {
         format!("The source of the engine is missing. It was at {}.", path.display())
     })?;
@@ -296,19 +317,24 @@ fn engine_path() -> Result<String, String> {
 }
 
 /// A path the way `Cargo.toml` needs it.
-fn written(path: &Path) -> String {
+pub fn written(path: &Path) -> String {
     let path = path.to_string_lossy().replace('\\', "/");
     // What Windows puts in front of long paths, which cargo does not accept.
     path.trim_start_matches("//?/").to_owned()
 }
 
-/// Points a `Cargo.toml` to the engine. Returns nothing if it does not use it.
+/// Points a `Cargo.toml` to a crate of the engine. Returns nothing if it does not use it.
 /// `is_engine` tells whether a path already leads there.
-fn with_engine_path(cargo: &str, engine: &str, is_engine: impl Fn(&str) -> bool) -> Option<String> {
+fn with_path(
+    cargo: &str,
+    name: &str,
+    engine: &str,
+    is_engine: impl Fn(&str) -> bool,
+) -> Option<String> {
     let mut found = false;
     let mut correct = String::new();
     for line in cargo.split_inclusive('\n') {
-        let names_engine = line.split_once('=').is_some_and(|(name, _)| name.trim() == "lindworm");
+        let names_engine = line.split_once('=').is_some_and(|(key, _)| key.trim() == name);
         found |= names_engine;
         let path = line.split_once("path = \"").and_then(|(_, path)| path.split_once('"'));
         match path {
@@ -321,7 +347,7 @@ fn with_engine_path(cargo: &str, engine: &str, is_engine: impl Fn(&str) -> bool)
             }
             None => {
                 let end = &line[line.trim_end().len()..];
-                correct.push_str(&format!("lindworm = {{ path = \"{engine}\" }}{end}"));
+                correct.push_str(&format!("{name} = {{ path = \"{engine}\" }}{end}"));
             }
         }
     }
@@ -335,19 +361,19 @@ mod tests {
     #[test]
     fn the_engine_path_is_corrected() {
         let cargo = CARGO.replace("{engine}", "/old/place");
-        let correct = with_engine_path(&cargo, "/new/place", |_| false).unwrap();
+        let correct = with_path(&cargo, "lindworm", "/new/place", |_| false).unwrap();
         assert!(correct.contains("lindworm = { path = \"/new/place\" }\n"));
         assert!(!correct.contains("/old/place"));
         assert_eq!(correct.lines().count(), cargo.lines().count());
         let is_engine = |path: &str| path == "/old/place";
-        assert_eq!(with_engine_path(&cargo, "/new/place", is_engine), Some(cargo));
+        assert_eq!(with_path(&cargo, "lindworm", "/new/place", is_engine), Some(cargo));
         let other = "[package]\nname = \"other\"\n";
-        assert_eq!(with_engine_path(other, "/new/place", is_engine), None);
+        assert_eq!(with_path(other, "lindworm", "/new/place", is_engine), None);
 
         let own = "lindworm = { path = \"/old\", features = [\"window\"] } # mine\r\n";
-        let moved = with_engine_path(own, "/new", |_| false).unwrap();
+        let moved = with_path(own, "lindworm", "/new", |_| false).unwrap();
         assert_eq!(moved, own.replace("/old", "/new"));
-        let registry = with_engine_path("lindworm = \"0.1\"\r\n", "/new", |_| false);
+        let registry = with_path("lindworm = \"0.1\"\r\n", "lindworm", "/new", |_| false);
         assert_eq!(registry.as_deref(), Some("lindworm = { path = \"/new\" }\r\n"));
     }
 

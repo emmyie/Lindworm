@@ -1,13 +1,16 @@
 use std::path::Path;
 
+use lindworm_player::icon_file;
 use wasm_bindgen_cli_support::Bindgen;
+
+use super::about::About;
 
 pub const TARGET: &str = "wasm32-unknown-unknown";
 
 const PAGE: &str = include_str!("../../../template/page.html");
 
 /// Puts a game into a single page, which also works without a web server.
-pub fn page(program: &Path, title: &str) -> Result<String, String> {
+pub fn page(program: &Path, about: &About) -> Result<String, String> {
     let mut bindgen = Bindgen::new();
     bindgen.input_path(program).typescript(false);
     // Names of functions, which only make it larger.
@@ -21,7 +24,34 @@ pub fn page(program: &Path, title: &str) -> Result<String, String> {
     let program = output.wasm_mut().emit_wasm();
     let program = base64(&miniz_oxide::deflate::compress_to_vec_zlib(&program, 9));
     // The large parts come last, so that nothing in them is replaced.
-    Ok(PAGE.replace("{title}", title).replace("{program}", &program).replace("{script}", &script))
+    Ok(PAGE
+        .replace("{title}", &escape(&about.title))
+        .replace("{icon}", &icon(about)?)
+        .replace("{program}", &program)
+        .replace("{script}", &script))
+}
+
+/// The icon as an address that has all of the picture in it. Without one, an address with
+/// nothing in it keeps browsers from asking the server for a file.
+fn icon(about: &About) -> Result<String, String> {
+    const SIDE: u32 = 64;
+    let file = about.icon(SIDE).map(|icon| icon_file(&icon)).transpose()?;
+    let file = file.map(|file| format!("data:image/png;base64,{}", base64(&file)));
+    Ok(file.unwrap_or_else(|| "data:,".to_owned()))
+}
+
+/// Any text in a way that is only text on a page. The template has names in braces.
+fn escape(text: &str) -> String {
+    let mut escaped = String::new();
+    for letter in text.chars() {
+        match letter {
+            '&' | '<' | '>' | '"' | '{' | '}' => {
+                escaped.push_str(&format!("&#{};", u32::from(letter)));
+            }
+            letter => escaped.push(letter),
+        }
+    }
+    escaped
 }
 
 /// The bytes as text, in the way that browsers can read with `atob`.
@@ -43,6 +73,12 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_cannot_change_the_page() {
+        assert_eq!(escape("Ants & \u{fc}bel"), "Ants &#38; \u{fc}bel");
+        assert_eq!(escape("</title>{script}"), "&#60;/title&#62;&#123;script&#125;");
+    }
 
     #[test]
     fn bytes_become_text_for_the_browser() {

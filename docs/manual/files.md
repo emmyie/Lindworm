@@ -11,6 +11,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `fonts/` | TTF and OTF files for [texts](editor.md#fonts). They become part of exported games too. |
 | `animations/` | How each picture is cut into frames, the names of its animations, and which of its frames are [solid tiles](editor.md#solid-tiles) or belong to a [kind](editor.md#kinds-of-tiles). The editor writes these files, one for each picture that needs it. |
 | `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |
+| `game.settings` | The [settings of the game](#gamesettings), such as its title. There is none if everything is as usual. |
 | `runs/*.run` | [Runs that tests repeat](#runs-that-tests-repeat). Click one to watch it. |
 | `src/main.rs` | The list of all components and systems |
 | `src/*.rs` | Your code |
@@ -93,6 +94,33 @@ button jump
 
 `button` and `direction` start an action. Below it is one line for each key. A direction has a stick, or four keys for up, left, down and right. Keys have the names of their places on a US keyboard, and the names of everything on a controller start with `Pad`.
 
+## game.settings
+
+What you choose in the [settings](editor.md#settings), on the page **Project**. There is one line for each value that is not the usual one:
+
+```
+lindworm-game 1
+
+title Night garden
+window 1600 900
+smooth_edges false
+gravity 0
+```
+
+| Setting | Usual | Meaning |
+|---|---|---|
+| `title` | | The name in the title of the window, on the web page and in the details of a Windows program. Without one, it is made from the name in `Cargo.toml`. |
+| `version` | | The version of your game, in any form |
+| `icon` | | A file in `pictures`. If it has frames, the first one is the icon. |
+| `window` | 1280 720 | Width and height of the window when the game starts |
+| `resizable` | `true` | Whether players can change the size of the window with the mouse |
+| `full_screen`, `vsync`, `fps_cap`, `smooth_edges` | `false`, `true`, 0, `true` | Where the [settings of the player](code.md#let-the-player-choose-settings) start |
+| `smooth_pictures` | `false` | Whether pictures are [smooth](editor.md#pictures) that do not say anything else |
+| `background` | 14161b | The background of every [camera](objects.md#camera) that has no color of its own |
+| `gravity` | 20 | The gravity of every [body](objects.md#body) that has none of its own |
+
+The background and the gravity are for the objects in your scenes. A rule that adds a body itself chooses its gravity itself, and can ask for this one with `world.game_settings().gravity`.
+
 ## Runs that tests repeat
 
 A [test](code.md#repeat-a-run-in-a-test) can play a run from a file. It has its own copy of the scenes, so it stays the same when you change a level.
@@ -121,7 +149,17 @@ The path to `lindworm` leads to the engine on your computer. The editor corrects
 
 ## Themes
 
-The button with the palette changes the look of the editor. There are four themes: Graphite, Viper, Ember and Paper. **Make your own theme** writes a new file and opens it. The editor shows every change as soon as you save the file.
+The button with the palette changes the look of the editor. There are four themes: Graphite, Viper, Ember and Paper.
+
+**Edit the theme**, in the same menu, opens the theme editor at the right side of the window. The whole editor shows every change at once:
+
+- **Background** and **Accent** are the colors that all others follow from. **Contrast**, **Round corners** and **Gaps** change the rest of the look.
+- Below them is every single color. One that you have changed has an arrow, which lets it follow the two main colors again.
+- The arrow at the top takes back one change after the other.
+- The themes that come with the editor stay as they are. If you change one of them, the change goes to a copy, such as **My Graphite**. **Make a copy of the theme** makes one by hand.
+- You can rename your own themes. **Delete**, in the menu with the three dots, puts one into the trash.
+
+The theme editor is a [plugin](editor.md#plugins). Each theme of yours is a file, which you can also change with any other program. The editor shows the changes as soon as you save it:
 
 ```
 base = 1f2430

@@ -68,7 +68,10 @@ impl Camera {
 pub(crate) fn view(blocks: &Blocks) -> (Vec2, Camera) {
     match blocks.camera.iter().next() {
         Some((id, camera)) => (blocks.objects.place(blocks.place, id).position, camera.clone()),
-        None => (Vec2::ZERO, Camera::default()),
+        None => {
+            let background = blocks.game.background;
+            (Vec2::ZERO, Camera { background, ..Camera::default() })
+        }
     }
 }
 
