@@ -6,6 +6,7 @@
 mod checks;
 mod crash;
 mod history;
+pub mod peers;
 mod recording;
 
 pub use checks::{RunError, check_independent, check_rollback, compare, play};
