@@ -118,7 +118,7 @@ test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
 >>>
 
 === has-mouse-moved-not-hashed
-Has_mouse_moved not hashed
+`has_mouse_moved` not hashed
 test: --manifest-path games/arena/Cargo.toml tests::runs_are_the_same_on_every_computer
 @ crates/lindworm-world/src/keys.rs
 <<<

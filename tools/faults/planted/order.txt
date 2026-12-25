@@ -21,7 +21,7 @@ test: -p lindworm-sim --lib storage::tests::setting_a_value_with_an_old_id_leave
 >>>
 
 === continue-after-frees-new-slots-in-the-other-order
-Continue_after frees new slots in the other order
+`continue_after` frees new slots in the other order
 test: -p lindworm-world --test storm a_storm_ends_the_same_way_on_every_system
 @ crates/lindworm-sim/src/storage.rs
 <<<
