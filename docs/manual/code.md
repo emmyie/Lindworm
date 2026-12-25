@@ -599,7 +599,7 @@ bots {
 
 A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs. When an AI plays many games in a row, only the first ones that crash or break a [check](#checks) are saved.
 
-One bot is always there. `random` presses anything, with the keys, the mouse and your actions, and finds situations that nobody thought of. Together with checks it is a good way to look for mistakes: "Play 50 games with the random bot, and tell me what goes wrong." A run of it that crashes or breaks a check is [made shorter](#find-mistakes-with-random-play) before it is saved.
+One bot is always there. `random` presses anything, with the keys, the mouse and your actions, and finds situations that nobody thought of. Together with checks it is a good way to look for mistakes: "Play 50 games with the random bot, and tell me what goes wrong." A run of it that crashes or breaks a check is [made shorter](#find-mistakes-with-random-play) before it is saved, unless that would lose some of what went wrong.
 
 ## Checks
 

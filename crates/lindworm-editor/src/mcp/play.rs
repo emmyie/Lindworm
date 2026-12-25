@@ -466,8 +466,8 @@ impl Played {
         run
     }
 
-    /// Plays a shorter run instead, if rules went wrong and one can be found. Returns
-    /// how many ticks there were before.
+    /// Plays a shorter run instead, if rules went wrong and one can be found that can
+    /// replace this one. Returns how many ticks there were before.
     fn shorten(&mut self, game: &mut Game, seed: u64, scene: &str) -> Option<usize> {
         if !self.has_broken_rules() || self.is_lost || self.has_failed {
             return None;
@@ -483,10 +483,29 @@ impl Played {
         if inputs.len() >= before {
             return None;
         }
+        let shorter = Played::new(game, seed, scene, inputs, &[]);
+        if !shorter.can_replace(self) {
+            self.go_back_to(game, seed, scene);
+            return None;
+        }
         let hints = std::mem::take(&mut self.hints);
-        *self = Played::new(game, seed, scene, inputs, &[]);
+        *self = shorter;
         self.hints.splice(0..0, hints);
         Some(before)
+    }
+
+    /// Whether this shorter run can be kept instead of the longer one. A run is made
+    /// shorter up to what goes wrong first, so a crash that came later would be lost.
+    fn can_replace(&self, longer: &Played) -> bool {
+        longer.crash.is_none() || self.crash.is_some()
+    }
+
+    /// Repeats this run again, because the game has played another one since.
+    fn go_back_to(&mut self, game: &mut Game, seed: u64, scene: &str) {
+        if let Err(lost) = game.run(seed, scene, self.inputs.clone()) {
+            self.is_lost = true;
+            self.hints.push(format!("The game was lost: {}", lost.problem));
+        }
     }
 
     fn has_broken_rules(&self) -> bool {
@@ -808,8 +827,58 @@ pub fn first_difference<'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::{fs, process};
+
+    use serde_json::json;
+
+    use super::super::Home;
+    use super::super::kept::tests::{ask, change_code, server};
     use super::*;
     use crate::runs::lost_message;
+
+    /// A check does not hold from tick 10 on, and the rules panic in tick 50.
+    const TROUBLE: &str = r#"
+fn trouble(world: &mut World) {
+    assert!(world.tick < 50, "it fell");
+}
+
+fn is_young(world: &World) -> Option<String> {
+    (world.tick >= 10).then(|| "too old".to_owned())
+}
+"#;
+
+    /// A new project with these rules, and a server for it.
+    fn troubled_game(name: &str) -> (PathBuf, Home) {
+        let root = std::env::temp_dir().join(format!("lindworm-{name}-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        Folder::create(&root, "Trouble").unwrap();
+        change_code(&root, "systems {", "systems {\n        trouble,");
+        change_code(
+            &root,
+            "}\n}\n\nfn main",
+            "}\n    checks {\n        is_young,\n    }\n}\n\nfn main",
+        );
+        change_code(&root, "lindworm::project!", "use lindworm::prelude::*;\n\nlindworm::project!");
+        let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        fs::write(root.join("src/main.rs"), main + TROUBLE).unwrap();
+        let home = server(&root);
+        (root, home)
+    }
+
+    #[test]
+    fn a_crash_after_a_broken_check_is_not_lost_when_a_run_is_shortened() {
+        let (root, home) = troubled_game("crash-ai");
+        let inputs = json!([{ "ticks": 100, "bot": "random" }]);
+        let played = ask(&home, "play", &json!({ "inputs": inputs })).unwrap();
+        assert!(played.starts_with("Saved as ai-1: 50 ticks"), "{played}");
+        assert!(played.contains("Crash in tick 50, in the system `trouble`: it fell"), "{played}");
+        assert!(played.contains("is_young` does not hold in tick 10: too old"), "{played}");
+        let saved = Runs::of(&Folder::open(&root).unwrap()).load("ai-1").unwrap();
+        assert_eq!(saved.crash.map(|crash| crash.tick), Some(50));
+        assert_eq!(saved.hashes.len(), 50, "the game is back at this run");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn the_first_difference_counts() {

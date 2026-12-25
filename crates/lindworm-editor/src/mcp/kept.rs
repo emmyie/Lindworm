@@ -83,7 +83,7 @@ impl Kept {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::cell::RefCell;
     use std::path::Path;
     use std::sync::mpsc;
@@ -119,11 +119,15 @@ fn walk(world: &mut World) {
 }
 "#;
 
-    fn server(root: &Path) -> Home {
+    pub(in crate::mcp) fn server(root: &Path) -> Home {
         Home { folder: root.to_owned(), recent: Vec::new, kept: RefCell::default() }
     }
 
-    fn ask(home: &Home, tool: &str, arguments: &Value) -> Result<String, String> {
+    pub(in crate::mcp) fn ask(
+        home: &Home,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<String, String> {
         tools::call(tool, arguments, home).expect(tool)
     }
 
@@ -167,7 +171,7 @@ fn walk(world: &mut World) {
         answers.last().expect("an answer").1
     }
 
-    fn change_code(root: &Path, old: &str, new: &str) {
+    pub(in crate::mcp) fn change_code(root: &Path, old: &str, new: &str) {
         let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
         assert!(main.contains(old), "{old}");
         fs::write(root.join("src/main.rs"), main.replacen(old, new, 1)).unwrap();
