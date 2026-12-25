@@ -206,7 +206,10 @@ impl Game {
     }
 
     fn next(&mut self, longest: Duration) -> Result<FromGame, String> {
-        let answer = self.wait_for_message(longest);
+        let mut answer = self.wait_for_message(longest);
+        while matches!(answer, Ok(FromGame::Working)) {
+            answer = self.wait_for_message(longest);
+        }
         self.has_failed |= answer.is_err();
         answer
     }

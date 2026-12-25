@@ -1,9 +1,11 @@
 use std::cell::RefCell;
 use std::io::{self, Read};
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
-use std::{process, thread};
+use std::{mem, process, thread};
 
 use lindworm_run::{History, PartLists, message_of, shorten_while};
 use lindworm_world::__private::EFFECT_TABLES;
@@ -20,6 +22,8 @@ use crate::{
     Rows, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, describe, picture,
 };
 
+/// How often the editor hears that the game still works on a long answer.
+const SIGN_OF_LIFE: Duration = Duration::from_secs(1);
 /// For a game whose ticks are slow, so that nobody waits long for a shorter run.
 const LONGEST_SHORTENING: Duration = Duration::from_secs(20);
 
@@ -132,11 +136,42 @@ fn tell_tick(tick: u32) {
 }
 
 /// Does work that repeats ticks of the past, without showing again what they print.
-fn look_back<T>(work: impl FnOnce() -> T) -> io::Result<T> {
+fn in_the_past<T>(work: impl FnOnce() -> T) -> io::Result<T> {
     send_past(true)?;
     let found = work();
     send_past(false)?;
     Ok(found)
+}
+
+/// The same for work that can take long and says nothing by itself. `repeated` counts the
+/// ticks, see [`History::repeated`]. If it stands still, a rule hangs, and the editor has to
+/// notice that.
+fn look_back<T>(repeated: Arc<AtomicU32>, work: impl FnOnce() -> T) -> io::Result<T> {
+    let mut before = repeated.load(Ordering::Relaxed);
+    let goes_on = move || {
+        let now = repeated.load(Ordering::Relaxed);
+        mem::replace(&mut before, now) != now
+    };
+    in_the_past(|| with_signs_of_life(goes_on, work))
+}
+
+/// The editor gives up on a game that says nothing for a while. So this says about once a
+/// second that the work `goes_on`.
+fn with_signs_of_life<T>(mut goes_on: impl FnMut() -> bool + Send, work: impl FnOnce() -> T) -> T {
+    thread::scope(|scope| {
+        let (is_working, waits) = mpsc::channel::<()>();
+        scope.spawn(move || {
+            while waits.recv_timeout(SIGN_OF_LIFE) == Err(RecvTimeoutError::Timeout) {
+                if goes_on() {
+                    // If the editor is gone, sending the answer fails as well.
+                    let _ = send(&FromGame::Working);
+                }
+            }
+        });
+        let found = work();
+        drop(is_working);
+        found
+    })
 }
 
 /// The editor reads the two streams apart from each other, so both have to know.
@@ -232,7 +267,7 @@ impl<W: Project> Host<W> {
             ToGame::Cut { tick } => {
                 self.drop_tracing()?;
                 let end = tick.min(self.history.last_tick());
-                look_back(|| self.history.cut(end))?;
+                look_back(self.history.repeated(), || self.history.cut(end))?;
                 self.before_end = None;
                 self.past = None;
                 self.crash = None;
@@ -259,17 +294,19 @@ impl<W: Project> Host<W> {
                 send(&FromGame::Values(all))
             }
             ToGame::History { values, first, last } => {
-                let (rows, named) = look_back(|| self.values_over_time(&values, first, last))?;
+                let (rows, named) = look_back(self.history.repeated(), || {
+                    self.values_over_time(&values, first, last)
+                })?;
                 self.tell_strays()?;
                 send(&FromGame::History { rows, named })
             }
             ToGame::Hashes => {
-                let hashes = look_back(|| self.hashes())?;
+                let hashes = look_back(self.history.repeated(), || self.hashes())?;
                 self.tell_strays()?;
                 send(&FromGame::Hashes(hashes))
             }
             ToGame::Shorten => {
-                let inputs = look_back(|| self.shortened())?;
+                let inputs = in_the_past(|| self.shortened())?;
                 send(&FromGame::Shortened { inputs })
             }
         }
@@ -351,7 +388,7 @@ impl<W: Project> Host<W> {
             message: crash.message,
             place: PANIC_PLACE.take(),
         });
-        look_back(|| self.history.repair())?;
+        look_back(self.history.repeated(), || self.history.repair())?;
         // Only now is the world whole again, to ask it for names.
         let objects = self.history.end().game().blocks().objects;
         if let Some(crash) = &mut self.crash {
@@ -414,7 +451,8 @@ impl<W: Project> Host<W> {
         let earlier = tick.checked_sub(1).filter(|_| needs_before);
         if tick == self.history.last_tick() {
             if let (Some(earlier), None) = (earlier, &self.before_end) {
-                self.before_end = Some(look_back(|| self.history.at(earlier))?);
+                self.before_end =
+                    Some(look_back(self.history.repeated(), || self.history.at(earlier))?);
             }
             return Ok((self.history.end(), self.before_end.as_ref()));
         }
@@ -423,7 +461,7 @@ impl<W: Project> Host<W> {
         };
         let past = match self.past.take() {
             Some(past) if is_it(&past) => past,
-            past => look_back(|| self.repeat(past, tick, earlier))?,
+            past => look_back(self.history.repeated(), || self.repeat(past, tick, earlier))?,
         };
         let past = self.past.insert(past);
         Ok((&past.now, past.before.as_ref()))
@@ -449,7 +487,11 @@ impl<W: Project> Host<W> {
         let watched = watched.filter(is_there);
         let watched = watched.map(|id| values(now.game(), before.map(Sim::game), id));
         let world = now.game();
-        let drawn = window.map_or_else(|| world.picture(), |window| world.picture_in(window));
+        // This can take seconds with millions of particles.
+        let scenery = with_signs_of_life(
+            || true,
+            || picture(&window.map_or_else(|| world.picture(), |window| world.picture_in(window))),
+        );
         let blocks = world.blocks();
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
             id: id.to_bits(),
@@ -463,7 +505,7 @@ impl<W: Project> Host<W> {
             end,
             objects: objects.collect(),
             level: blocks.objects.level().map(EntityId::to_bits),
-            scenery: picture(&drawn),
+            scenery,
             sounds: soundscape(&world.soundscape()),
             watched,
             log: blocks.log.lines().to_vec(),
@@ -574,7 +616,7 @@ impl<W: Project> Host<W> {
     ) -> io::Result<Option<ToGame>> {
         let Some(mut tracing) = self.tracing.take() else { return Ok(None) };
         let history = &self.history;
-        let message = look_back(|| {
+        let message = look_back(self.history.repeated(), || {
             while tracing.sim.tick() < tracing.last {
                 if let Some(message) = asked() {
                     return Some(message);

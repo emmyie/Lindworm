@@ -792,6 +792,8 @@ impl Run {
                 }
             }
             FromGame::Repeating { tick } => self.repeated = Some(tick),
+            // It is enough that something came. See `look_for_trouble`.
+            FromGame::Working => {}
             FromGame::Repeated { log } => self.log = log,
             FromGame::Traces(traces) => {
                 self.can_extend = self.has_new_traces();

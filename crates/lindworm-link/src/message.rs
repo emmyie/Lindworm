@@ -122,6 +122,8 @@ pub enum FromGame {
     Repeating {
         tick: u32,
     },
+    /// The game still works on an answer about the past. It comes about once a second.
+    Working,
     /// All inputs of [`ToGame::Run`] were repeated. `log` holds all lines so far
     /// with their ticks.
     Repeated {

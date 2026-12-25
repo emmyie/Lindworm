@@ -70,6 +70,12 @@ fn walk(world: &mut World) {
     if world.keys.pressed(Button::V) {
         panic_only_twice();
     }
+    if world.keys.held(Button::T) {
+        sleep(Duration::from_millis(50));
+    }
+    if world.keys.pressed(Button::R) {
+        hang_only_when_repeated();
+    }
 }
 
 /// Set in a second program, which only writes what the game says last.
@@ -90,6 +96,14 @@ fn end_with_last_words() {
 fn panic_only_when_repeated() {
     static SEEN: AtomicBool = AtomicBool::new(false);
     assert!(!SEEN.swap(true, Ordering::Relaxed), "only the second time");
+}
+
+/// The same for one that never ends.
+fn hang_only_when_repeated() {
+    static SEEN: AtomicBool = AtomicBool::new(false);
+    while SEEN.swap(true, Ordering::Relaxed) {
+        sleep(Duration::from_millis(10));
+    }
 }
 
 /// Rules must not do this either. It stands for one that uses something outside of
@@ -151,6 +165,7 @@ fn main() {
     game.forgets_a_past_that_was_cut();
     game.forgets_what_was_before_a_cut_end();
     game.leaves_out_only_what_the_window_cannot_show();
+    game.says_that_it_works_on_a_slow_answer();
     game.sends_scenes_and_levels();
     game.follows_a_name();
     game.remembers_a_broken_check();
@@ -162,6 +177,7 @@ fn main() {
     Game::start().tells_everything_before_its_end();
     Game::start().says_why_it_ends_outside_of_a_tick();
     Game::start().answers_while_graphs_are_made();
+    Game::start().does_not_pretend_to_work_while_it_hangs();
     a_message_that_cannot_be_read_ends_it();
     println!("the link works");
 }
@@ -191,13 +207,14 @@ struct Game {
     printed: String,
     /// The last tick that was done again.
     repeated: u32,
+    signs_of_life: u32,
 }
 
 impl Game {
     fn start() -> Game {
         let program = std::env::current_exe().expect("this program has a path");
         let process = GameProcess::start(&program, Path::new(".")).expect("the game starts");
-        let mut game = Game { process, printed: String::new(), repeated: 0 };
+        let mut game = Game { process, printed: String::new(), repeated: 0, signs_of_life: 0 };
         let FromGame::Ready { components, bots, checks, .. } = game.next() else {
             panic!("not ready")
         };
@@ -215,6 +232,7 @@ impl Game {
         while start.elapsed() < Duration::from_secs(10) {
             match self.process.receive() {
                 Some(Received::Message(FromGame::Repeating { tick })) => self.repeated = tick,
+                Some(Received::Message(FromGame::Working)) => self.signs_of_life += 1,
                 Some(Received::Message(message)) => return message,
                 Some(Received::Output(text)) => self.printed.push_str(&text),
                 Some(other) => panic!("unexpected: {other:?}"),
@@ -422,6 +440,38 @@ impl Game {
             dots(self.moment())
         };
         assert_eq!([show_in(2, 1), show_in(1, 5), show_in(2, 1)], [0, all, 0]);
+    }
+
+    /// The editor could not notice it otherwise.
+    fn does_not_pretend_to_work_while_it_hangs(mut self) {
+        let hangs = Pad::new([Button::R].into_iter(), [0, 0]).to_bits();
+        let mut inputs = vec![Pad::default().to_bits(); 9];
+        inputs[3] = hangs;
+        self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 9 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        self.moment();
+        self.process.send(ToGame::Show { tick: 7 });
+        let mut signs = 0;
+        while let Some(received) = self.process.wait(Duration::from_millis(1500)) {
+            assert!(matches!(received, Received::Message(FromGame::Working)), "{received:?}");
+            signs += 1;
+            assert!(signs < 3, "it says that it works for ever");
+        }
+    }
+
+    /// The editor would otherwise take it for a game that hangs.
+    fn says_that_it_works_on_a_slow_answer(&mut self) {
+        let slow = Pad::new([Button::T].into_iter(), [0, 0]).to_bits();
+        let (scene, inputs) = (SCENE.to_owned(), vec![slow; 50]);
+        self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 50 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        self.moment();
+        self.signs_of_life = 0;
+        self.process.send(ToGame::Show { tick: 45 });
+        assert_eq!(self.moment().tick, 45);
+        assert!(self.signs_of_life > 0, "it took more than two seconds");
     }
 
     /// Going back always starts from a snapshot, and going forward from the last tick
