@@ -106,6 +106,12 @@ impl Gamepads {
             if self.known.contains(&name) {
                 continue;
             }
+            // Closing a device takes the system some 20 ms, so one that says it has not
+            // got the button is not opened. Nothing is remembered about it: asking again
+            // is quick, and another device can have taken its name by then.
+            if has_south(&name) == Some(false) {
+                continue;
+            }
             // Right after it was plugged in, it may not be allowed yet.
             let Ok(file) = File::open(format!("{FOLDER}/{name}")) else { continue };
             self.open.extend(Device::new(file, &name));
@@ -192,6 +198,23 @@ impl Device {
     }
 }
 
+/// Asks `/sys` whether a device has the button that every controller has, which
+/// does not open it. Nothing if it cannot be asked.
+fn has_south(name: &str) -> Option<bool> {
+    let path = format!("/sys/class/input/{name}/device/capabilities/key");
+    lists(&fs::read_to_string(path).ok()?, SOUTH, usize::BITS as usize)
+}
+
+/// Whether a list of buttons from `/sys` has the one at `place`. Nothing if the text
+/// is no such list. It is made of hexadecimal numbers of `bits` bits, as many as a
+/// pointer of this program has. The highest one comes first, and those above the
+/// last button are left out.
+fn lists(text: &str, place: usize, bits: usize) -> Option<bool> {
+    let words = text.split_whitespace().rev().map(|word| u64::from_str_radix(word, 16).ok());
+    let words = words.collect::<Option<Vec<u64>>>().filter(|words| !words.is_empty())?;
+    Some(words.get(place / bits).is_some_and(|word| word >> (place % bits) & 1 != 0))
+}
+
 /// Whether one bit is set in what the system answered.
 fn has(bits: &[u8], place: usize) -> bool {
     bits.get(place / 8).is_some_and(|byte| byte >> (place % 8) & 1 != 0)
@@ -221,5 +244,81 @@ mod tests {
         let bits = [0b0000_0001, 0b1000_0000];
         let set: Vec<usize> = (0..32).filter(|place| has(&bits, *place)).collect();
         assert_eq!(set, [0, 15]);
+    }
+
+    #[test]
+    fn controllers_are_told_apart_by_their_list_of_buttons() {
+        // An Xbox 360 and a DualSense controller, and the first one for 32 bits.
+        for (text, bits) in [
+            ("7cdb000000000000 0 0 0 0\n", 64),
+            ("7fdb000000000000 0 0 0 0\n", 64),
+            ("7cdb0000 0 0 0 0 0 0 0 0 0\n", 32),
+        ] {
+            assert_eq!(lists(text, SOUTH, bits), Some(true), "{text}");
+        }
+        // Mice, keyboards, a power button and devices without any button.
+        for (text, bits) in [
+            ("1f0000 0 0 0 0\n", 64),
+            ("1f0000 0 0 0 0 0 0 0 0\n", 32),
+            ("1000000000007 ff800000000007ff febeffdff3cfffff fffffffffffffffe\n", 64),
+            (
+                "73ffff 0 0 4c3ffff17aff32d bfd4445600000000 1 1130ffb8b17c007 \
+                 ffe77bfad951dfff 81beffcd01cfffff febffbffdffffffe\n",
+                64,
+            ),
+            ("e080ffdf 1cfffff ffffffff fffffffe\n", 32),
+            ("10000000000000 0\n", 64),
+            ("0\n", 64),
+            ("0\n", 32),
+        ] {
+            assert_eq!(lists(text, SOUTH, bits), Some(false), "{text}");
+        }
+        for text in ["", "\n", "nothing", "7cdb000000000000 x 0 0 0", "10000000000000000 0 0 0 0"] {
+            assert_eq!(lists(text, SOUTH, 64), None, "{text}");
+        }
+        assert_eq!(has_south("event-that-is-not-there"), None);
+    }
+
+    /// The list in `/sys` has to say the same as the answer of the device itself.
+    #[test]
+    fn a_list_of_buttons_says_what_the_device_answers() {
+        let mut seed = 1_u64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for round in 0..500 {
+            let mut keys = [0_u8; 96];
+            for _ in 0..random() % 40 {
+                // Half of them near the button that matters.
+                let place = match random() % 2 {
+                    0 => SOUTH - 40 + random() as usize % 80,
+                    _ => random() as usize % (keys.len() * 8),
+                };
+                keys[place / 8] |= 1 << (place % 8);
+            }
+            for bits in [32, 64] {
+                let text = as_in_sys(&keys, bits);
+                for place in [0, 31, 32, 63, 64, SOUTH - 1, SOUTH, SOUTH + 1, 767] {
+                    let listed = lists(&text, place, bits);
+                    assert_eq!(listed, Some(has(&keys, place)), "{round} {place} {text}");
+                }
+            }
+        }
+    }
+
+    /// Writes the buttons of a device the way Linux does.
+    fn as_in_sys(keys: &[u8], bits: usize) -> String {
+        let words = keys
+            .chunks(bits / 8)
+            .map(|bytes| bytes.iter().rev().fold(0_u64, |word, byte| word << 8 | u64::from(*byte)));
+        let mut words: Vec<u64> = words.collect();
+        while words.len() > 1 && words.last() == Some(&0) {
+            words.pop();
+        }
+        let words: Vec<String> = words.iter().rev().map(|word| format!("{word:x}")).collect();
+        words.join(" ") + "\n"
     }
 }
