@@ -102,3 +102,22 @@ program: -p lindworm --test link
                 let _ = show;
                 self.show(u32::MAX)
 >>>
+
+=== a-game-says-nothing-while-it-goes-back
+A game says nothing while it takes long to go back, so that the editor takes it for one that hangs
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+                let _ = send(&FromGame::Working);
+---
+>>>
+
+=== a-game-that-hangs-in-the-past-says-that-it-works
+A game that hangs in a tick of the past says that it still works
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+        mem::replace(&mut before, now) != now
+---
+        mem::replace(&mut before, now) <= now
+>>>

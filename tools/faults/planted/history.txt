@@ -113,10 +113,10 @@ Editor keeps the state before the end after a cut
 program: -p lindworm --test link
 @ crates/lindworm-link/src/serve.rs
 <<<
-                look_back(|| self.history.cut(end))?;
+                look_back(self.history.repeated(), || self.history.cut(end))?;
                 self.before_end = None;
 ---
-                look_back(|| self.history.cut(end))?;
+                look_back(self.history.repeated(), || self.history.cut(end))?;
 >>>
 
 === editor-keeps-a-broken-check-after-a-cut
@@ -126,4 +126,45 @@ program: -p lindworm --test link
 <<<
                 self.broken.take_if(|broken| broken.tick > end);
 ---
+>>>
+
+=== huge-snapshots-are-all-kept
+All snapshots are kept, however much memory they take
+test: -p lindworm-run --test checks a_huge_state_does_not_fill_the_memory
+@ crates/lindworm-run/src/history.rs
+<<<
+            self.make_room();
+---
+>>>
+
+=== huge-copies-are-kept-to-step-faster
+Copies that only make stepping faster are kept, however much memory they take
+test: -p lindworm-run --test checks a_state_that_gets_huge_within_a_second_is_not_kept_eight_times
+@ crates/lindworm-run/src/history.rs
+<<<
+            if !has_room(&near, &known, ROOM_NEAR) {
+---
+            if !has_room(&[], &known, ROOM_NEAR) {
+>>>
+
+=== snapshots-that-are-made-again-are-never-used
+Snapshots that are made again go to the wrong place of the list, and so are never used
+test: -p lindworm-run --test checks a_known_state_saves_ticks_and_changes_nothing
+@ crates/lindworm-run/src/history.rs
+<<<
+            place += 1;
+            reopened.insert(place, state.clone());
+---
+            reopened.insert(place, state.clone());
+            place += 1;
+>>>
+
+=== only-the-latest-huge-snapshots-are-kept
+If snapshots take too much memory, only the latest ones are kept
+test: -p lindworm-run --test checks a_huge_state_does_not_fill_the_memory
+@ crates/lindworm-run/src/history.rs
+<<<
+            let place = between.min_by_key(|place| self.gap_without(*place));
+---
+            let place = between.min();
 >>>

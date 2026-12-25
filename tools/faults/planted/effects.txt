@@ -67,10 +67,9 @@ A lifetime of 0 does not wait for the particles inside of the object
 test: -p lindworm-world --test effects an_effect_of_several_objects_goes_when_the_last_of_them_is_over
 @ crates/lindworm-world/src/timer.rs
 <<<
-            let particles = particles.filter(|(inner, _)| *inner == id || is_inside(*inner));
+            let around = core::iter::once(id).chain(world.objects.parents(id));
 ---
-            let is_own = |inner| inner == id && !is_inside(inner);
-            let particles = particles.filter(|(inner, _)| is_own(*inner));
+            let around = core::iter::once(id);
 >>>
 
 === a-tween-that-starts-over-adds-up
@@ -265,4 +264,25 @@ test: -p lindworm-world --test effects no_particle_is_left_out_that_could_be_see
         let mut down = fallen;
 ---
         let mut down = fallen - fallen;
+>>>
+
+=== an-object-has-two-thousand-particles-at-most
+An object has two thousand particles at most
+test: -p lindworm-world --test effects an_object_can_have_any_number_of_particles
+@ crates/lindworm-world/src/particles.rs
+<<<
+        let mut way = distance(self.cloud.last, place.position);
+---
+        let count = count.min(2000_u32.saturating_sub(self.count()));
+        let mut way = distance(self.cloud.last, place.position);
+>>>
+
+=== a-frame-is-always-one-piece-of-work
+However much a frame draws, the graphics card gets it as one piece of work
+test: -p lindworm-app --lib renderer::tests::a_frame_with_many_large_shapes_is_several_pieces_of_work
+@ crates/lindworm-app/src/renderer.rs
+<<<
+        pixels += (width * height).min(screen);
+---
+        pixels = (width * height).min(screen);
 >>>
