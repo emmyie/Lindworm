@@ -6,6 +6,7 @@
 //!
 //! Everything here is part of the rules and follows `docs/DETERMINISM.md`.
 
+#![no_std]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
