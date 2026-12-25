@@ -464,6 +464,11 @@ impl WindowRenderer {
         }
     }
 
+    /// Width and height of the window, as far as the graphics card can fill it.
+    pub fn window_size(&self) -> [u32; 2] {
+        [self.config.width, self.config.height]
+    }
+
     /// Width and height of what is drawn, which can be less than the window has.
     fn drawn_size(&self) -> [u32; 2] {
         let (width, height) = (self.config.width, self.config.height);

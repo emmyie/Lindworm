@@ -176,6 +176,22 @@ impl Controls {
         }
     }
 
+    /// The window has another width and height. The arrow of the system does not move with
+    /// that, so its place stays the same, unless the window moved below it without a word
+    /// (`is_place_lost`). Until the next movement, it is then best to stay on the same spot
+    /// of the picture, so that another click does the same again. A program that has the
+    /// mouse for itself also wants to go on pointing at the same spot.
+    pub(crate) fn resize(&mut self, from: [u32; 2], to: [u32; 2], is_place_lost: bool) {
+        if !(is_place_lost || self.has_mouse) {
+            return;
+        }
+        for axis in [0, 1] {
+            let growth = to[axis] as f32 / from[axis] as f32;
+            self.pointer[axis] *= growth;
+            self.click[axis] *= growth;
+        }
+    }
+
     /// The mouse was moved, by this much of its own units.
     pub(crate) fn move_mouse(&mut self, [x, y]: [f64; 2], scale: f64) {
         if !self.has_mouse {
@@ -252,6 +268,24 @@ mod tests {
         controls.move_mouse([3.0, 0.0], 2.0);
         controls.move_mouse([3.0, 0.0], 2.0);
         assert_eq!(controls.mouse_way, [12.0, 0.0]);
+    }
+
+    /// On Wayland, a click without another movement once hit something else after the window
+    /// got larger, and a crosshair jumped everywhere.
+    #[test]
+    fn the_mouse_stays_on_its_spot_when_the_window_changes() {
+        let place = |has_mouse, is_place_lost| {
+            let mut controls = Controls { pointer: [640.0, 180.0], ..Controls::default() };
+            controls.click = controls.pointer;
+            controls.has_mouse = has_mouse;
+            controls.resize([1280, 720], [2560, 1440], is_place_lost);
+            controls.begin_frame(1.0);
+            assert_eq!(controls.click_pixels, controls.mouse_pixels);
+            controls.mouse_pixels
+        };
+        assert_eq!(place(false, true), [1280.0, 360.0], "nobody knows where the arrow is");
+        assert_eq!(place(true, false), [1280.0, 360.0], "a crosshair");
+        assert_eq!(place(false, false), [640.0, 180.0], "the arrow did not move");
     }
 
     /// The picture is drawn with half of the pixels, so that places in it are half as far.

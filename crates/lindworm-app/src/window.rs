@@ -3,18 +3,21 @@ use std::time::Duration;
 
 use web_time::Instant;
 use winit::application::ApplicationHandler;
+use winit::dpi::PhysicalPosition;
 #[cfg(not(target_family = "wasm"))]
-use winit::dpi::{LogicalSize, Size};
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalSize, Size};
 use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
-use winit::window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId};
+#[cfg(not(target_family = "wasm"))]
+use winit::window::Fullscreen;
+use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
 use lindworm_draw::{Atlas, Canvas};
 
 use crate::Controls;
 #[cfg(target_os = "linux")]
 use crate::drops::Drops;
+use crate::fitting::Fitting;
 use crate::renderer::WindowRenderer;
 #[cfg(not(target_family = "wasm"))]
 use crate::waiting::wait_for;
@@ -104,10 +107,7 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         renderer: None,
         renderer_ready: event_loop.create_proxy(),
         title: String::new(),
-        is_full_screen,
-        fills_screen: false,
-        left_full_screen: None,
-        next_size: None,
+        fitting: Fitting::new(is_full_screen),
         wants_mouse: false,
         gives_back: None,
         is_covered: false,
@@ -139,14 +139,7 @@ struct App<P> {
     renderer: Option<WindowRenderer>,
     renderer_ready: EventLoopProxy<RendererResult>,
     title: String,
-    /// What the system was asked for.
-    is_full_screen: bool,
-    /// Whether it did that.
-    fills_screen: bool,
-    /// When the window should have become a window again. Until then, systems ignore
-    /// what size it should have.
-    left_full_screen: Option<Instant>,
-    next_size: Option<[u32; 2]>,
+    fitting: Fitting,
     /// The system was asked to give the mouse to this window alone.
     wants_mouse: bool,
     /// Where the arrow appears again when the system gets the mouse back.
@@ -170,19 +163,12 @@ impl<P: Program> App<P> {
         if let Some(drops) = &mut self.drops {
             self.controls.dropped_files.extend(drops.take());
         }
-        // Escape in a browser leaves the full screen without asking the program.
-        let filled_screen = self.fills_screen;
-        self.fills_screen = renderer.window.fullscreen().is_some();
-        if self.is_full_screen && filled_screen && !self.fills_screen {
-            self.is_full_screen = false;
-            self.controls.full_screen = false;
-        }
+        self.fitting.notice_escape(&mut self.controls, &*renderer.window);
         let shrink = renderer.shrink();
         self.controls.begin_frame(shrink);
         let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed);
         renderer.window.set_cursor(self.controls.cursor);
         self.controls.end_frame(shrink);
-        self.fit_window();
         self.give_mouse();
         let Some(renderer) = &mut self.renderer else { return };
         let title = self.program.title();
@@ -202,6 +188,9 @@ impl<P: Program> App<P> {
         let has_drawn = renderer.draw(&layers);
         // The layers were still made for what was there before.
         renderer.set_quality(self.controls.rows, self.controls.is_unsynced);
+        if let Some(size) = self.fitting.fit(&mut self.controls, &*renderer.window) {
+            resize(renderer, &mut self.controls, size);
+        }
         // The screen sets the pace of frames that it shows. Without one, they would
         // follow each other as fast as they can, and keep a processor core busy.
         let is_seen = !self.is_covered && renderer.window.is_minimized() != Some(true);
@@ -209,33 +198,6 @@ impl<P: Program> App<P> {
             pause_before_the_next_frame(now);
         }
         renderer.window.request_redraw();
-    }
-
-    /// Fills the screen or not, and gives the window the size that the program wants.
-    fn fit_window(&mut self) {
-        const LONGEST_WAY_BACK: Duration = Duration::from_millis(500);
-
-        let Some(renderer) = &self.renderer else { return };
-        let window = &renderer.window;
-        if self.controls.full_screen != self.is_full_screen {
-            self.is_full_screen = self.controls.full_screen;
-            let full = self.is_full_screen.then_some(Fullscreen::Borderless(None));
-            window.set_fullscreen(full);
-            self.left_full_screen = (!self.is_full_screen).then(Instant::now);
-        }
-        self.next_size = self.controls.wanted_size.take().or(self.next_size);
-        let is_on_the_way = self.left_full_screen.is_some_and(|at| at.elapsed() < LONGEST_WAY_BACK);
-        if self.is_full_screen || is_on_the_way {
-            return;
-        }
-        // The page decides how large a game in it is.
-        if let Some(mut size) = self.next_size.take().filter(|_| !cfg!(target_family = "wasm")) {
-            if let Some(monitor) = window.current_monitor() {
-                let most = monitor.size();
-                size = [size[0].min(most.width), size[1].min(most.height)];
-            }
-            let _ = window.request_inner_size(PhysicalSize::new(size[0], size[1]));
-        }
     }
 
     /// Takes the mouse for this window alone, or gives it back.
@@ -329,9 +291,9 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
         match event {
             WindowEvent::CloseRequested if self.program.may_close() => event_loop.exit(),
             WindowEvent::Resized(size) => {
-                self.left_full_screen = None;
+                self.fitting.notice_size();
                 if let Some(renderer) = &mut self.renderer {
-                    renderer.resize(size.width, size.height);
+                    resize(renderer, &mut self.controls, size.into());
                 }
             }
             WindowEvent::Occluded(is_covered) => self.is_covered = is_covered,
@@ -352,6 +314,17 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
             self.controls.move_mouse([x, y], renderer.window.scale_factor());
         }
     }
+}
+
+/// The window has this width and height now. The picture and the mouse must follow
+/// together, or the mouse points at something else than its arrow.
+fn resize(renderer: &mut WindowRenderer, controls: &mut Controls, [width, height]: [u32; 2]) {
+    let before = renderer.window_size();
+    renderer.resize(width, height);
+    // Only Wayland never tells where a window is, and so not that it moved either. KDE lets
+    // it grow around its middle.
+    let is_place_lost = renderer.window.inner_position().is_err();
+    controls.resize(before, renderer.window_size(), is_place_lost);
 }
 
 /// Waits until a usual screen would ask again, counted from the last frame. Rules
