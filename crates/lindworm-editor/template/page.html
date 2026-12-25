@@ -33,12 +33,32 @@
       addEventListener("unhandledrejection", (event) => show(event.reason));
     </script>
     <script>{script}</script>
+    <!-- Not in the script, which the browser would read through and keep as long as the page. -->
+    <script type="application/octet-stream" id="program">{program}</script>
     <script>
       (async () => {
-        const packed = Uint8Array.from(atob("{program}"), (letter) => letter.charCodeAt(0));
-        const unpack = new DecompressionStream("deflate");
-        const program = new Response(new Blob([packed]).stream().pipeThrough(unpack));
-        await wasm_bindgen({ module_or_path: await program.arrayBuffer() });
+        const element = document.getElementById("program");
+        const text = element.textContent;
+        element.remove();
+        // Unpacked part by part, so that the bytes are not in memory once more before that.
+        let at = 0;
+        const packed = new ReadableStream({
+          pull(stream) {
+            // Whole groups of four letters, which `atob` can read one group apart from another.
+            const part = atob(text.slice(at, (at += 65536)));
+            if (!part) return stream.close();
+            const bytes = new Uint8Array(part.length);
+            // A loop is much faster than `Uint8Array.from` with a function.
+            for (let i = 0; i < part.length; i++) bytes[i] = part.charCodeAt(i);
+            stream.enqueue(bytes);
+          },
+        });
+        const unpacked = packed.pipeThrough(new DecompressionStream("deflate"));
+        const program = await new Response(unpacked).arrayBuffer().catch(() => {
+          // The browser would only say that it could not fetch something.
+          throw new Error("The program in this page could not be unpacked. The file may be damaged.");
+        });
+        await wasm_bindgen({ module_or_path: program });
       })();
     </script>
   </body>

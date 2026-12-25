@@ -3,7 +3,9 @@
 //!
 //! Scenes are a part of the document. Their files follow when everything is saved.
 
-use lindworm_document::{Change, scene_file};
+use std::collections::HashMap;
+
+use lindworm_document::{Change, Document, scene_file};
 use lindworm_link::{Moment, ObjectInfo};
 use lindworm_world::{Chosen, MAIN, Scene, SceneObject};
 
@@ -151,43 +153,10 @@ impl Workspace {
 
     /// Where an object of the running game is written: the name of the scene, and
     /// the object in it. There is nothing for what the rules made themselves.
+    ///
+    /// For one object. A list of them needs [`Origins`].
     pub fn written(&self, moment: &Moment, object: &ObjectInfo) -> Option<(&str, &SceneObject)> {
-        let Some(id) = object.scene_id else {
-            let is_level = moment.level == Some(object.id);
-            return if is_level { None } else { self.scene_with_top(&object.name) };
-        };
-        let found = |name| {
-            let (name, scene) = self.document.scenes().find(|(other, _)| *other == name)?;
-            Some((name, scene.get(id)?))
-        };
-        let Some(outer) = object.part_of else { return found(MAIN) };
-        let around = moment.objects.iter().find(|other| other.id == outer)?;
-        if moment.level == Some(outer) {
-            // The level has the name of its scene.
-            return found(around.name.as_str());
-        }
-        // Inside of a copy. It can be written in the scene of the copy, or in one
-        // that this scene is a copy of.
-        let (scene, copy) = self.written(moment, around)?;
-        let mut from = if around.scene_id.is_none() { Some(scene) } else { copy.from.as_deref() };
-        for _ in self.document.scenes() {
-            let top = self.document.get(from?)?.top()?;
-            if let Some(found) = from.and_then(found).filter(|(_, object)| object.id != top.id) {
-                return Some(found);
-            }
-            from = top.from.as_deref();
-        }
-        None
-    }
-
-    /// A copy that rules add has the name of the object at the top of its scene. Nothing if
-    /// several scenes have the same.
-    fn scene_with_top(&self, name: &str) -> Option<(&str, &SceneObject)> {
-        let others = self.document.scenes().filter(|(scene, _)| *scene != MAIN);
-        let tops = others.filter_map(|(scene, objects)| Some((scene, objects.top()?)));
-        let mut found = tops.filter(|(_, top)| top.name == name);
-        let first = found.next();
-        first.filter(|_| found.next().is_none())
+        written_in(&Unsorted { document: &self.document, moment }, moment.level, object)
     }
 
     /// Goes to where the object that is watched in the running game is written.
@@ -273,6 +242,163 @@ impl Workspace {
     /// Which scene the button that plays a single one is about.
     pub fn single_scene(&self) -> Option<&str> {
         Some(self.document.name()).filter(|name| *name != MAIN)
+    }
+}
+
+/// What has to be looked up to find where an object of the running game is written.
+/// `'a` is how long the scenes are there.
+trait Places<'a> {
+    /// The object of the running game with this id.
+    fn running(&self, id: u64) -> Option<&ObjectInfo>;
+    /// The object with this id in the scene with this name, and that name.
+    fn object(&self, scene: &str, id: u32) -> Option<(&'a str, &'a SceneObject)>;
+    /// The object that has all others of a scene inside of it.
+    fn top(&self, scene: &str) -> Option<&'a SceneObject>;
+    /// The only scene besides the main one whose top object has this name.
+    fn scene_with_top(&self, name: &str) -> Option<(&'a str, &'a SceneObject)>;
+    /// How many scenes there are.
+    fn scenes(&self) -> usize;
+}
+
+/// Where `object` of a running game is written. `level` is the object that the open
+/// level of the game is in.
+fn written_in<'a>(
+    places: &impl Places<'a>,
+    level: Option<u64>,
+    object: &ObjectInfo,
+) -> Option<(&'a str, &'a SceneObject)> {
+    let Some(id) = object.scene_id else {
+        // A copy that rules add has the name of the object at the top of its scene.
+        let is_level = level == Some(object.id);
+        return if is_level { None } else { places.scene_with_top(&object.name) };
+    };
+    let Some(outer) = object.part_of else { return places.object(MAIN, id) };
+    let around = places.running(outer)?;
+    if level == Some(outer) {
+        // The level has the name of its scene.
+        return places.object(&around.name, id);
+    }
+    // Inside of a copy. It can be written in the scene of the copy, or in one
+    // that this scene is a copy of.
+    let (scene, copy) = written_in(places, level, around)?;
+    let mut from = if around.scene_id.is_none() { Some(scene) } else { copy.from.as_deref() };
+    for _ in 0..places.scenes() {
+        let top = places.top(from?)?;
+        let found = places.object(from?, id);
+        if let Some(found) = found.filter(|(_, object)| object.id != top.id) {
+            return Some(found);
+        }
+        from = top.from.as_deref();
+    }
+    None
+}
+
+/// Goes through the lists from their start, which is quickest for a single object.
+struct Unsorted<'a, 'm> {
+    document: &'a Document,
+    moment: &'m Moment,
+}
+
+impl<'a> Places<'a> for Unsorted<'a, '_> {
+    fn running(&self, id: u64) -> Option<&ObjectInfo> {
+        self.moment.objects.iter().find(|object| object.id == id)
+    }
+
+    fn object(&self, scene: &str, id: u32) -> Option<(&'a str, &'a SceneObject)> {
+        let (name, scene) = self.document.scenes().find(|(other, _)| *other == scene)?;
+        Some((name, scene.get(id)?))
+    }
+
+    fn top(&self, scene: &str) -> Option<&'a SceneObject> {
+        self.document.get(scene)?.top()
+    }
+
+    fn scene_with_top(&self, name: &str) -> Option<(&'a str, &'a SceneObject)> {
+        let others = self.document.scenes().filter(|(scene, _)| *scene != MAIN);
+        let tops = others.filter_map(|(scene, objects)| Some((scene, objects.top()?)));
+        let mut found = tops.filter(|(_, top)| top.name == name);
+        let first = found.next();
+        first.filter(|_| found.next().is_none())
+    }
+
+    fn scenes(&self) -> usize {
+        self.document.scenes().count()
+    }
+}
+
+/// What a scene has, by id.
+struct Indexed<'a> {
+    name: &'a str,
+    objects: HashMap<u32, &'a SceneObject>,
+    top: Option<&'a SceneObject>,
+}
+
+/// Where the objects of a running game are written, for as many of them as are asked
+/// about. It goes through the game and the scenes once, and not once for each.
+pub struct Origins<'a> {
+    open: &'a str,
+    level: Option<u64>,
+    running: HashMap<u64, &'a ObjectInfo>,
+    scenes: HashMap<&'a str, Indexed<'a>>,
+    /// The scenes by the name of their top object. Nothing if several have it.
+    tops: HashMap<&'a str, Option<(&'a str, &'a SceneObject)>>,
+}
+
+impl<'a> Origins<'a> {
+    pub fn new(document: &'a Document, moment: &'a Moment) -> Origins<'a> {
+        let mut running = HashMap::new();
+        for object in &moment.objects {
+            running.entry(object.id).or_insert(object);
+        }
+        let mut scenes = HashMap::new();
+        let mut tops = HashMap::new();
+        for (name, scene) in document.scenes() {
+            let mut objects = HashMap::new();
+            for object in &scene.objects {
+                objects.entry(object.id).or_insert(object);
+            }
+            let top = scene.top();
+            if let Some(top) = top.filter(|_| name != MAIN) {
+                let shared = |found: &mut Option<_>| *found = None;
+                tops.entry(top.name.as_str()).and_modify(shared).or_insert(Some((name, top)));
+            }
+            scenes.entry(name).or_insert(Indexed { name, objects, top });
+        }
+        Origins { open: document.name(), level: moment.level, running, scenes, tops }
+    }
+
+    /// Like [`Workspace::written`].
+    pub fn written(&self, object: &ObjectInfo) -> Option<(&'a str, &'a SceneObject)> {
+        written_in(self, self.level, object)
+    }
+
+    /// Like [`Workspace::origin`].
+    pub fn origin(&self, object: &ObjectInfo) -> Option<u32> {
+        let (scene, object) = self.written(object)?;
+        (scene == self.open).then_some(object.id)
+    }
+}
+
+impl<'a> Places<'a> for Origins<'a> {
+    fn running(&self, id: u64) -> Option<&ObjectInfo> {
+        self.running.get(&id).copied()
+    }
+
+    fn object(&self, scene: &str, id: u32) -> Option<(&'a str, &'a SceneObject)> {
+        let scene = self.scenes.get(scene)?;
+        Some((scene.name, *scene.objects.get(&id)?))
+    }
+
+    fn top(&self, scene: &str) -> Option<&'a SceneObject> {
+        self.scenes.get(scene)?.top
+    }
+
+    fn scene_with_top(&self, name: &str) -> Option<(&'a str, &'a SceneObject)> {
+        self.tops.get(name).copied().flatten()
+    }
+
+    fn scenes(&self) -> usize {
+        self.scenes.len()
     }
 }
 
@@ -449,6 +575,14 @@ object 00000002 Glow
         ];
         let moment = Moment { level: Some(2), objects, ..Moment::default() };
         let scene = |object| workspace.written(&moment, object).map_or("", |(scene, _)| scene);
+        // A list of them finds the same as one at a time.
+        let as_one = |workspace: &Workspace| {
+            let origins = Origins::new(&workspace.document, &moment);
+            for object in &moment.objects {
+                assert_eq!(origins.written(object), workspace.written(&moment, object));
+                assert_eq!(origins.origin(object), workspace.origin(&moment, object));
+            }
+        };
         let scenes: Vec<&str> = moment.objects.iter().map(scene).collect();
         assert_eq!(scenes, ["main", "", "cave", "cave", "portal", "", "portal", "portal"]);
         let origins = |workspace: &Workspace| {
@@ -459,6 +593,7 @@ object 00000002 Glow
         {
             workspace.show_scene(open);
             assert_eq!(origins(&workspace), expected, "{open}");
+            as_one(&workspace);
         }
 
         workspace.show_scene("main");
@@ -474,6 +609,7 @@ object 00000002 Glow
         workspace.document.apply("Copy", [copy]);
         assert!(workspace.written(&moment, &moment.objects[6]).is_none());
         assert!(workspace.written(&moment, &moment.objects[7]).is_none());
+        as_one(&workspace);
         fs::remove_dir_all(root).unwrap();
     }
 

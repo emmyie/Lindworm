@@ -242,7 +242,10 @@ fn follow(workspace: &mut Workspace, to: Cell, is_first: bool) {
     let is_changed =
         workspace.stage.map(stroke.map).is_some_and(|(_, tiles, _)| tiles.cells != stroke.now);
     if is_changed && has_moved && stroke.does != Does::Pick {
-        let change = stage::set(stroke.map, "tiles", "cells", stroke.now.write());
+        let text = stroke.now.write();
+        // The inspector would otherwise read it all again only to count the tiles.
+        workspace.view.inspector.counted.keep(text.clone(), stroke.now.len());
+        let change = stage::set(stroke.map, "tiles", "cells", text);
         let name = format!("Paint {}", workspace.selection_name());
         workspace.document.apply_during(stroke.gesture, &name, vec![change]);
     }
@@ -624,6 +627,22 @@ mod tests {
         painter.release([200.0, 80.0]);
         assert_eq!(painter.painted(), 0);
         assert_eq!(painter.bench.workspace.document.scene().objects.len(), 1, "the map stays");
+    }
+
+    /// A stroke tells the inspector how many tiles its text has, instead of letting it
+    /// read the text.
+    #[test]
+    fn a_stroke_leaves_the_right_count_of_tiles() {
+        let mut painter = Painter::new("paint-count", "1");
+        painter.press([0.0, 0.0], false, false);
+        painter.drag([200.0, 0.0], false);
+        painter.release([200.0, 0.0]);
+        let painted = painter.painted();
+        assert!(painted > 1);
+        let workspace = &mut painter.bench.workspace;
+        let object = &workspace.document.scene().objects[0];
+        let text = object.part("tiles").and_then(|part| part.field("cells")).unwrap().to_owned();
+        assert_eq!(workspace.view.inspector.counted.count(&text), painted);
     }
 
     #[test]

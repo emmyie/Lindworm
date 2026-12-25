@@ -7,7 +7,7 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
-use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, WishInfo};
+use lindworm_link::{ComponentInfo, FieldKind, WishInfo};
 use lindworm_player::{KeyReader, Media};
 use lindworm_plugin::{Event, Message};
 use lindworm_world::{Form, PadBits, Part, Scene, SceneObject};
@@ -30,6 +30,7 @@ use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode, RUNS, SCENE_
 use crate::run::{Phase, Run};
 use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
+use crate::scenes::Origins;
 use crate::sounds::SoundFiles;
 use crate::stage::{self, Stage};
 use crate::upgrade::{self, Age, Upgrade};
@@ -1099,9 +1100,9 @@ impl Workspace {
 
     pub fn watch_selection(&mut self) {
         let first = self.selection.first().copied();
-        let running = self.run.moment().and_then(|moment| {
-            let is_it = |object: &&ObjectInfo| self.origin(moment, object) == first;
-            moment.objects.iter().find(|object| first.is_some() && is_it(object))
+        let running = self.run.moment().zip(first).and_then(|(moment, first)| {
+            let origins = Origins::new(&self.document, moment);
+            moment.objects.iter().find(|object| origins.origin(object) == Some(first))
         });
         let running = running.map(|object| object.id);
         self.run.watch(running);

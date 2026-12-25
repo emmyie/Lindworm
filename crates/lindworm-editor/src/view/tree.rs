@@ -9,6 +9,7 @@ use super::{HEADER, action_menu, drawing, focus_on_click};
 use crate::actions::{self, Action};
 use crate::marks::Mark;
 use crate::names::fits;
+use crate::scenes::Origins;
 use crate::workspace::{Focus, Screen, Workspace};
 
 const INDENT: f32 = 16.0;
@@ -123,6 +124,12 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         let mut rest = content;
         for (place, row) in rows.iter().enumerate() {
             let line = rest.cut_top(ROW);
+            // A long list is mostly out of sight, where nothing of a row can be seen
+            // or clicked.
+            let is_seen = line.bottom() >= area.top && line.top <= area.bottom();
+            if !is_seen && !is_held(workspace, ui, row) {
+                continue;
+            }
             show_row(workspace, ui, line, &rows, place, is_running);
             if takes_scenes && line.contains(ui.input.mouse) {
                 let border = ui.shape(line.inset(5.0, 0.0), ui.accent.opacity(0.1));
@@ -145,6 +152,18 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         workspace.select(None);
     }
     show_menu(workspace, ui, area, is_running);
+}
+
+/// Follows the mouse that was pressed on a row.
+fn row_drag(id: u32) -> Id {
+    Id::new(("row", id))
+}
+
+/// Whether a row has something to do although it is scrolled out of sight: its name
+/// is being typed, or the mouse button that was pressed on it is not done with.
+fn is_held(workspace: &Workspace, ui: &Ui, row: &Row) -> bool {
+    let Some(id) = row.scene_id else { return false };
+    workspace.view.renaming == Some(id) || ui.is_dragging(row_drag(id))
 }
 
 /// Shows an object that was selected somewhere else, even in a closed one.
@@ -183,7 +202,8 @@ fn selected_row(workspace: &Workspace, moment: Option<&Moment>) -> Option<(u64, 
     }
     let row = match moment {
         Some(moment) => {
-            let is_it = |object: &&ObjectInfo| workspace.origin(moment, object) == Some(last);
+            let origins = Origins::new(&workspace.document, moment);
+            let is_it = |object: &&ObjectInfo| origins.origin(object) == Some(last);
             moment.objects.iter().find(is_it)?.id
         }
         None => last.into(),
@@ -385,7 +405,7 @@ fn use_row(
             workspace.view.renaming = Some(id);
         }
     }
-    if ui.drags(Id::new(("row", id)), line) {
+    if ui.drags(row_drag(id), line) {
         workspace.view.tree.is_dragging |= went_far(ui);
         // Only now it is clear that the other selected objects were not meant.
         if !ui.input.held && !workspace.view.tree.is_dragging && !ui.input.command {
@@ -673,34 +693,35 @@ fn scene_row(workspace: &Workspace, object: &SceneObject, depth: usize, has_cont
 
 fn running_rows(workspace: &Workspace, moment: &Moment) -> Vec<Row> {
     let filter = searched(workspace);
+    let origins = Origins::new(&workspace.document, moment);
     if filter.is_empty() {
         let keys: Vec<_> = moment.objects.iter().map(|object| (object.id, object.parent)).collect();
         let is_closed = |key| workspace.view.tree.closed.contains(&(true, key));
         let row = |(place, depth, has_contents): (usize, usize, bool)| {
-            running_row(workspace, moment, &moment.objects[place], depth, has_contents)
+            running_row(workspace, &origins, &moment.objects[place], depth, has_contents)
         };
         return nest(&keys, is_closed).into_iter().map(row).collect();
     }
     let is_it = |object: &&ObjectInfo| {
-        let written = workspace.written(moment, object).map(|(_, written)| written);
+        let written = origins.written(object).map(|(_, written)| written);
         is_found(workspace, &object.name, written, &filter)
     };
     let found = moment.objects.iter().filter(is_it);
-    found.map(|object| running_row(workspace, moment, object, 0, false)).collect()
+    found.map(|object| running_row(workspace, &origins, object, 0, false)).collect()
 }
 
 fn running_row(
     workspace: &Workspace,
-    moment: &Moment,
+    origins: &Origins,
     object: &ObjectInfo,
     depth: usize,
     has_contents: bool,
 ) -> Row {
-    let written = workspace.written(moment, object).map(|(_, written)| written);
+    let written = origins.written(object).map(|(_, written)| written);
     let (icon, has_own_code) = object_icon(workspace, written);
     Row {
         key: object.id,
-        scene_id: workspace.origin(moment, object),
+        scene_id: origins.origin(object),
         name: object.name.clone(),
         depth,
         has_contents,
@@ -747,6 +768,8 @@ mod tests {
 
     use super::*;
     use crate::project::{Builder, Folder};
+
+    const PANEL: Rect = Rect::new(0.0, 0.0, 300.0, 300.0);
 
     /// A project with four objects next to each other, saved.
     fn four(name: &str) -> (Workspace, [u32; 4]) {
@@ -858,6 +881,71 @@ mod tests {
         workspace.view.tree.filter = "shape".to_owned();
         let keys: Vec<u64> = running_rows(&workspace, &moment).iter().map(|row| row.key).collect();
         assert_eq!(keys, [101]);
+        fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
+
+    /// One frame of the tree, in a panel that only a few rows fit into.
+    fn frame(workspace: &mut Workspace, ui: &mut Ui, input: impl FnOnce(&mut lindworm_ui::Input)) {
+        let screen = lindworm_app::Screen { size: [300.0, 300.0], scale: 1.0 };
+        ui.begin(&Default::default(), screen, Default::default());
+        input(&mut ui.input);
+        show(workspace, ui, PANEL);
+        ui.end();
+    }
+
+    #[test]
+    fn rows_that_are_scrolled_out_of_sight_still_work() {
+        let (mut workspace, [a, b, ..]) = four("out-of-sight");
+        for _ in 0..100 {
+            workspace.add_object("More", None, [0.0; 2], Vec::new());
+        }
+        let last = *workspace.selection.last().unwrap();
+        let mut ui = Ui::new(lindworm_ui::Theme::default());
+        let list = Id::new(("tree", false));
+        workspace.focus = Focus::Tree;
+
+        // It goes to what was selected, and walks on from there.
+        frame(&mut workspace, &mut ui, |_| {});
+        let end = ui.scrolled(list);
+        assert!(end > 100.0 * ROW - PANEL.height, "{end}");
+        workspace.select(Some(a));
+        frame(&mut workspace, &mut ui, |_| {});
+        assert_eq!(ui.scrolled(list), 0.0);
+        ui.scroll_to(list, 100.0, end, 100.0);
+        frame(&mut workspace, &mut ui, |input| input.keys = vec![Key::Down]);
+        assert_eq!(workspace.selection, [b]);
+        assert!(ui.scrolled(list) <= ROW, "{}", ui.scrolled(list));
+
+        // A name is typed on while its row is away.
+        workspace.view.renaming = Some(a);
+        frame(&mut workspace, &mut ui, |_| {});
+        ui.scroll_to(list, 100.0, end, 100.0);
+        frame(&mut workspace, &mut ui, |_| {});
+        frame(&mut workspace, &mut ui, |input| input.text = "Far".to_owned());
+        frame(&mut workspace, &mut ui, |input| input.keys = vec![Key::Enter]);
+        frame(&mut workspace, &mut ui, |_| {});
+        assert_eq!(workspace.document.scene().get(a).unwrap().name, "Far");
+        assert_eq!(workspace.view.renaming, None);
+
+        // The row that the mouse was pressed on moves away, and the drag goes on.
+        workspace.select(Some(last));
+        frame(&mut workspace, &mut ui, |_| {});
+        ui.scroll_to(list, 100.0, 0.0, ROW);
+        frame(&mut workspace, &mut ui, |_| {});
+        let first_row = [150.0, HEADER + 37.0 + ROW / 2.0];
+        frame(&mut workspace, &mut ui, |input| {
+            (input.mouse, input.clicked, input.held) = (first_row, true, true);
+        });
+        assert_eq!(workspace.selection, [a]);
+        ui.scroll_to(list, 100.0, end, 100.0);
+        let below = [150.0, PANEL.height - 3.0];
+        frame(&mut workspace, &mut ui, |input| (input.mouse, input.held) = (below, true));
+        assert!(workspace.view.tree.is_dragging);
+        frame(&mut workspace, &mut ui, |input| input.mouse = below);
+        assert!(!workspace.view.tree.is_dragging);
+        let objects = &workspace.document.scene().objects;
+        let place = objects.iter().position(|object| object.id == a).unwrap();
+        assert!(place > 90, "{place}");
         fs::remove_dir_all(workspace.folder.root()).unwrap();
     }
 
