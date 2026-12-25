@@ -1,7 +1,8 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use lindworm_link::{
     ComponentInfo, FromGame, GameProcess, Hashes, IssueInfo, Moment, Named, ObjectInfo, Received,
@@ -24,9 +25,9 @@ const MOST_PRINTED: usize = 4000;
 pub struct Game {
     process: GameProcess,
     /// Declared after the process, so that it is dropped when that has ended.
-    _copy: ProgramCopy,
-    /// What it was started from.
-    program: Program,
+    copy: ProgramCopy,
+    /// The program of cargo that was copied.
+    built: PathBuf,
     /// It did not answer once, so its answers may no longer fit the questions.
     has_failed: bool,
     pub components: Vec<ComponentInfo>,
@@ -42,17 +43,9 @@ pub struct Game {
     strays_from: Option<u32>,
 }
 
-/// A program that cargo built, told apart from those of earlier and later builds.
-#[derive(PartialEq)]
-struct Program {
-    path: PathBuf,
-    length: u64,
-    changed: SystemTime,
-}
-
 /// The game, just built.
 pub struct Build {
-    program: Program,
+    program: PathBuf,
     /// What the compiler complains about.
     warnings: Vec<String>,
 }
@@ -65,28 +58,38 @@ impl Build {
     /// With everything the compiler complains about.
     pub fn now(project: &Folder) -> Result<Build, String> {
         let finished = build_now(project);
-        let Some(path) = finished.program else {
+        let Some(program) = finished.program else {
             return Err(format!("The code does not build:\n{}", describe(&finished.problems)));
         };
-        let found = fs::metadata(&path).and_then(|file| Ok((file.len(), file.modified()?)));
-        let (length, changed) = found.map_err(|error| format!("Cannot copy the game: {error}"))?;
         let warnings = finished.problems.iter().map(|problem| match &problem.place {
             Some((file, line, _)) => format!("{} (src/{file}:{line})", problem.text),
             None => problem.text.clone(),
         });
-        let program = Program { path, length, changed };
         Ok(Build { program, warnings: warnings.collect() })
     }
 }
 
 /// The copy of the program that a game runs from. It is deleted right after the start,
 /// or with the game on Windows, which refuses that while the program runs.
-struct ProgramCopy(PathBuf);
+struct ProgramCopy {
+    path: PathBuf,
+    /// Still tells what is in the copy when that is deleted.
+    file: File,
+}
+
+impl ProgramCopy {
+    fn bytes(&mut self) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.file.rewind()?;
+        self.file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+}
 
 impl Drop for ProgramCopy {
     fn drop(&mut self) {
         // The folder is only for these, so one that stays does no harm.
-        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -145,16 +148,17 @@ impl Game {
         // The editor clears the folder of its own programs when it starts.
         let folder = project.working_folder().join("ai");
         let path = folder.join(format!("ai-{server}-{number}{suffix}"));
-        fs::create_dir_all(&folder)
-            .and_then(|()| fs::copy(&build.program.path, &path))
+        let file = fs::create_dir_all(&folder)
+            .and_then(|()| fs::copy(&build.program, &path))
+            .and_then(|_| File::open(&path))
             .map_err(|error| format!("Cannot copy the game: {error}"))?;
-        let copy = ProgramCopy(path.clone());
+        let copy = ProgramCopy { path: path.clone(), file };
         let process = GameProcess::start(&path, project.root())
             .map_err(|error| format!("Cannot start the game: {error}"))?;
         let mut game = Game {
             process,
-            _copy: copy,
-            program: build.program,
+            copy,
+            built: build.program,
             has_failed: false,
             components: Vec::new(),
             bots: Vec::new(),
@@ -177,9 +181,12 @@ impl Game {
         Ok(game)
     }
 
-    /// Whether this is the program of this build.
-    pub fn is_of(&self, build: &Build) -> bool {
-        self.program == build.program
+    /// Whether it runs the program of this build. The bytes tell, and not the time of
+    /// the file: cargo copies a program that did not change on every build if it keeps
+    /// what it builds on another drive.
+    pub fn is_of(&mut self, build: &Build) -> bool {
+        let is_same = |own| fs::read(&build.program).is_ok_and(|built| built == own);
+        self.built == build.program && self.copy.bytes().is_ok_and(is_same)
     }
 
     /// Whether the game is still there, and does the last second of its run of `end`
