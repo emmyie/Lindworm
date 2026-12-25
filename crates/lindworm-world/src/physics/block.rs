@@ -1,5 +1,6 @@
 //! How boxes and circles meet the solid part of a tile.
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::convex::{Convex, Corner, is_between};
@@ -9,15 +10,18 @@ use crate::Cell;
 use crate::tiles::{Edge, HalfPoint};
 
 /// The solid part of a tile. Only what the tiles around it leave open can be touched.
+#[cfg_attr(test, derive(PartialEq, Eq, Debug))]
 pub struct Block {
     pub cell: Cell,
-    sides: Vec<BlockSide>,
+    /// Shared by all tiles that look the same.
+    sides: Arc<[BlockSide]>,
     /// What is further inside than this is stuck in the tile, and did not get there
     /// from one next to it.
     deep: Fine,
 }
 
 /// A side, seen from the middle of the tile.
+#[cfg_attr(test, derive(PartialEq, Eq, Debug))]
 struct BlockSide {
     start: Fine2,
     end: Fine2,
@@ -73,6 +77,11 @@ impl Block {
         });
         let deep = halves.x.min(halves.y) * Fine::ratio(1, 2);
         Block { cell, sides: sides.collect(), deep }
+    }
+
+    /// The same solid part in another cell.
+    pub fn at(&self, cell: Cell) -> Block {
+        Block { cell, sides: self.sides.clone(), deep: self.deep }
     }
 
     /// Like [`Solid::meet`], where `own` is the box around the tile, and `other` is
@@ -167,7 +176,7 @@ impl Block {
             (other.center - side.start).dot(side.outward) - other.reach_along(side.outward)
         };
         let mut own: Option<(Fine, &BlockSide)> = None;
-        for side in &self.sides {
+        for side in self.sides.iter() {
             let gap = gap_to(side);
             if gap > near {
                 return;
