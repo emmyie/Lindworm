@@ -983,6 +983,7 @@ dependencies = [
  "lindworm-draw",
  "lindworm-link",
  "lindworm-player",
+ "lindworm-plugin",
  "lindworm-ui",
  "lindworm-world",
  "miniz_oxide 0.9.1",
@@ -990,6 +991,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "theme-editor",
  "trash",
  "wasm-bindgen-cli-support",
 ]
@@ -1016,6 +1018,14 @@ dependencies = [
  "png",
  "swash",
  "web-time",
+]
+
+[[package]]
+name = "lindworm-plugin"
+version = "0.1.7"
+dependencies = [
+ "lindworm-draw",
+ "lindworm-ui",
 ]
 
 [[package]]
@@ -2203,6 +2213,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "theme-editor"
+version = "0.1.0"
+dependencies = [
+ "lindworm-plugin",
 ]
 
 [[package]]

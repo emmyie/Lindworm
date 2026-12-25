@@ -1,34 +1,27 @@
-//! What the editor remembers between sessions, and the themes of the user.
+//! What the editor remembers between sessions.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-use lindworm_ui::{THEMES, Theme};
+use lindworm_ui::THEMES;
 
+use crate::commands::ChosenKeys;
 use crate::sounds::Loudness;
 
 const MOST_RECENT: usize = 8;
 
-/// Written into a new theme file.
-const NEW_THEME: &str = "# A theme for the Lindworm editor. Save the file to see a change.
-base = 1f2430
-accent = ffb454
-contrast = 1.0
-corner = 5
-gap = 1
+/// In front of the name of an action, in a line that says which key it has.
+const KEY: &str = "key.";
 
-# Any color can be set by name, for example:
-# live = 4fd18b
-# past = f0b454
-# code_text = a7d58b
-# code_keyword = c99bf0
-";
-
+#[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
     pub recent: Vec<PathBuf>,
     pub theme: String,
     pub loudness: Loudness,
+    pub keys: ChosenKeys,
+    /// The names of the plugins that are switched off, also of those that are not here.
+    pub plugins_off: Vec<String>,
     /// Why the file could not be read. It is then not written over.
     unreadable: Option<String>,
 }
@@ -39,6 +32,8 @@ impl Default for Settings {
             recent: Vec::new(),
             theme: THEMES[0].0.to_owned(),
             loudness: Loudness::default(),
+            keys: ChosenKeys::default(),
+            plugins_off: Vec::new(),
             unreadable: None,
         }
     }
@@ -74,7 +69,13 @@ impl Settings {
                     settings.loudness.volume = volume.clamp(0.0, 1.0);
                 }
                 Some(("recent", path)) => settings.recent.push(path.into()),
-                _ => {}
+                Some(("plugin_off", name)) => settings.plugins_off.push(name.to_owned()),
+                Some((name, key)) => {
+                    if let Some(action) = name.strip_prefix(KEY) {
+                        settings.keys.add_line(action, key);
+                    }
+                }
+                None => {}
             }
         }
         settings
@@ -97,6 +98,12 @@ impl Settings {
         if self.loudness.is_muted {
             text.push_str("sound = off\n");
         }
+        for name in &self.plugins_off {
+            text.push_str(&format!("plugin_off = {name}\n"));
+        }
+        for (action, key) in self.keys.lines() {
+            text.push_str(&format!("{KEY}{action} = {key}\n"));
+        }
         for path in &self.recent {
             text.push_str(&format!("recent = {}\n", path.display()));
         }
@@ -111,6 +118,13 @@ impl Settings {
 
     pub fn forget(&mut self, project: &Path) {
         self.recent.retain(|path| path != project);
+    }
+
+    pub fn switch_plugin(&mut self, name: &str, is_on: bool) {
+        self.plugins_off.retain(|other| other != name);
+        if !is_on {
+            self.plugins_off.push(name.to_owned());
+        }
     }
 }
 
@@ -131,7 +145,7 @@ fn own_folder(windows: &str, variable: &str, in_home: &str) -> Option<PathBuf> {
 }
 
 /// Where this system keeps settings.
-fn folder() -> Option<PathBuf> {
+pub fn folder() -> Option<PathBuf> {
     own_folder("APPDATA", "XDG_CONFIG_HOME", ".config")
 }
 
@@ -149,64 +163,14 @@ pub fn projects_folder() -> PathBuf {
     env::home_dir().unwrap_or_default().join("Lindworm")
 }
 
-/// The themes that come with the editor, then those of the user.
-pub fn theme_names() -> Vec<String> {
-    let mut names: Vec<String> = THEMES.iter().map(|(name, _)| (*name).to_owned()).collect();
-    let files = folder().and_then(|folder| fs::read_dir(folder.join("themes")).ok());
-    let mut own: Vec<String> = files
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "theme"))
-        .filter_map(|path| Some(path.file_stem()?.to_string_lossy().into_owned()))
-        .collect();
-    own.sort();
-    names.extend(own);
-    names
-}
-
-pub fn theme(name: &str) -> Result<Theme, String> {
-    if let Some((_, text)) = THEMES.iter().find(|(own, _)| *own == name) {
-        return Theme::parse(text);
-    }
-    let path = theme_file(name).ok_or("there is no folder for settings")?;
-    let text = fs::read_to_string(&path).map_err(|error| format!("Theme {name}: {error}"))?;
-    Theme::parse(&text).map_err(|error| format!("Theme {name}, {error}"))
-}
-
-/// The file of a theme that the user made.
-pub fn theme_file(name: &str) -> Option<PathBuf> {
-    Some(folder()?.join("themes").join(format!("{name}.theme")))
-}
-
-/// Writes an example theme, and returns its name.
-pub fn new_theme() -> Result<String, String> {
-    let taken = theme_names();
-    let name = (1..).map(|number| format!("My theme {number}")).find(|name| !taken.contains(name));
-    let name = name.unwrap_or_default();
-    let path = theme_file(&name).ok_or("there is no folder for settings")?;
-    let write = || {
-        fs::create_dir_all(path.parent().unwrap_or(&path))?;
-        fs::write(&path, NEW_THEME)
-    };
-    write().map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_example_theme_can_be_read() {
-        assert!(Theme::parse(NEW_THEME).is_ok());
-    }
-
-    #[test]
     fn there_is_always_a_theme() {
         for text in ["", "theme = \nrecent = a\n"] {
-            assert!(theme(&Settings::read(text).theme).is_ok(), "{text}");
+            assert_eq!(Settings::read(text).theme, THEMES[0].0, "{text}");
         }
         assert_eq!(Settings::read("theme = My theme 1\n").theme, "My theme 1");
     }
@@ -220,6 +184,17 @@ mod tests {
             assert_eq!(Settings::read(text).loudness, Loudness::default(), "{text}");
         }
         assert_eq!(Settings::read("volume = 7\n").loudness.volume, 1.0);
+    }
+
+    /// Also for a plugin that is not in this build of the editor.
+    #[test]
+    fn keys_and_plugins_are_remembered() {
+        let text = "key.Greeter: Say hello = Ctrl =\nkey.Save = none\nplugin_off = Greeter\n";
+        let settings = Settings::read(text);
+        let keys: Vec<_> = settings.keys.lines().collect();
+        assert_eq!(keys, [("Greeter: Say hello", "Ctrl ="), ("Save", "none")]);
+        assert_eq!(settings.plugins_off, ["Greeter"]);
+        assert_eq!(Settings::read(&settings.write()), settings);
     }
 
     #[test]

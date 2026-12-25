@@ -1007,7 +1007,7 @@ fn show_first_steps(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let mut buttons = lines.cut_top(30.0).middle(264.0, 30.0);
     for (action, name) in [(Action::ToolBox, "Box"), (Action::ToolRound, "Circle")] {
         let info = ActionInfo::of(action);
-        let text = format!("{name}  {}", info.shortcut.text());
+        let text = format!("{name}  {}", workspace.commands.text(action));
         let button = buttons.cut_left(128.0);
         buttons.cut_left(8.0);
         if ui.button(button, lindworm_ui::Button::Raised, info.icon, &text) {

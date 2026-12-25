@@ -88,10 +88,10 @@ impl Controls {
         self.typed.contains(&key)
     }
 
-    /// Like [`Controls::typed`], but for the letter that the user's keyboard
-    /// layout has on the key. Use it for shortcuts such as Ctrl Z.
-    pub fn letter(&self, letter: char) -> bool {
-        self.letters.contains(&letter)
+    /// Like [`Controls::typed`], but the letters that the user's keyboard layout has
+    /// on the keys. Use them for shortcuts such as Ctrl Z.
+    pub fn letters(&self) -> &[char] {
+        &self.letters
     }
 
     /// Whether Ctrl is held.

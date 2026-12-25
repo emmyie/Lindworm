@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 
+use lindworm_plugin::Menu;
 use lindworm_ui::{Button, Entry, Icon, Id, Rect, Style, Ui};
 
-use super::Dialog;
-use super::{Around, entry_for};
-use crate::actions::{self, ACTIONS, Action, ActionInfo, Menu, Request};
+use super::settings::{ThemeChoice, choose_theme};
+use super::{Around, Dialog, entry_for};
+use crate::actions::{self, Action, ActionInfo, Request};
 use crate::findings::Goal;
 use crate::names::title;
 use crate::run::Phase;
@@ -24,7 +25,7 @@ const MOST_RECENT: usize = 5;
 pub fn show(
     workspace: &mut Workspace,
     ui: &mut Ui,
-    around: &Around,
+    around: &mut Around,
     mut bar: Rect,
 ) -> Option<Request> {
     ui.fill(bar, ui.theme.bar);
@@ -63,34 +64,37 @@ pub fn show(
     if ui.icon_button(look, Icon::Palette, "Theme", false) {
         ui.open(Id::new("themes"));
     }
-    let theme = show_themes(ui, look, around);
+    chosen = show_themes(workspace, ui, look, around).or(chosen);
+    let settings = bar.cut_right(30.0).middle(30.0, 28.0);
+    if super::action_button(workspace, ui, settings, Action::Settings) {
+        chosen = Some(Action::Settings);
+    }
 
     show_build(workspace, ui, bar);
-    if theme.is_some() {
-        return theme;
-    }
     if let Some(root) = other {
         return workspace.leave(Request::Open(root));
     }
     chosen.and_then(|action| actions::perform(workspace, ui, action))
 }
 
-fn show_themes(ui: &mut Ui, button: Rect, around: &Around) -> Option<Request> {
-    let mut entries: Vec<Entry> = Vec::new();
-    for name in around.themes {
-        let icon = (name == around.theme).then_some(Icon::Check);
-        entries.push(Entry { icon, text: name.clone(), ..Entry::default() });
+/// All themes, and below them what plugins can do with them.
+fn show_themes(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    button: Rect,
+    around: &mut Around,
+) -> Option<Action> {
+    let of_themes = |info: &&ActionInfo| info.menu == Menu::Themes;
+    let infos: Vec<ActionInfo> =
+        workspace.commands.all().iter().filter(of_themes).copied().collect();
+    let more: Vec<Entry> = infos.iter().map(|info| entry_for(workspace, info)).collect();
+    match choose_theme(ui, Id::new("themes"), button, around.themes, more)? {
+        ThemeChoice::Chosen(result) => {
+            workspace.check_done(result);
+            None
+        }
+        ThemeChoice::More(place) => Some(infos[place].action),
     }
-    let new = ActionInfo::of(Action::NewTheme);
-    entries.push(Entry {
-        icon: new.icon,
-        text: new.name.to_owned(),
-        separate: true,
-        ..Entry::default()
-    });
-    let chosen = ui.menu(Id::new("themes"), button, &entries)?;
-    let is_theme = chosen < around.themes.len();
-    Some(if is_theme { Request::UseTheme(chosen) } else { Request::NewTheme })
 }
 
 enum Chosen {
@@ -132,8 +136,12 @@ fn menu(
     if !is_open {
         return None;
     }
-    let infos: Vec<_> = ACTIONS.iter().filter(|info| info.menu == which).collect();
+    let infos: Vec<_> = workspace.commands.all().iter().filter(|info| info.menu == which).collect();
     let mut entries: Vec<Entry> = infos.iter().map(|info| entry_for(workspace, info)).collect();
+    // Those of plugins come after all others.
+    if let Some(place) = infos.iter().position(|info| !info.plugin.is_empty()) {
+        entries[place].separate = true;
+    }
     // Other projects go below "New project" and "Open project".
     let start = 2;
     if which == Menu::Project {

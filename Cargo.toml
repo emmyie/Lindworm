@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "plugins/*"]
 
 [workspace.package]
 version = "0.1.7"
@@ -19,6 +19,7 @@ lindworm-run = { path = "crates/lindworm-run" }
 lindworm-app = { path = "crates/lindworm-app" }
 lindworm-player = { path = "crates/lindworm-player" }
 lindworm-draw = { path = "crates/lindworm-draw" }
+lindworm-plugin = { path = "crates/lindworm-plugin" }
 lindworm-sound = { path = "crates/lindworm-sound" }
 lindworm-ui = { path = "crates/lindworm-ui" }
 

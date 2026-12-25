@@ -418,7 +418,10 @@ impl Ui {
 
     /// Select all, copy, cut, paste, undo and redo.
     pub fn edit_shortcuts(&mut self, edit: &mut TextEdit) {
-        for letter in self.input.shortcuts.clone() {
+        if !self.input.command {
+            return;
+        }
+        for letter in self.input.letters.clone() {
             match letter {
                 'a' => edit.select_all(),
                 'c' | 'x' if !edit.selected().is_empty() => {

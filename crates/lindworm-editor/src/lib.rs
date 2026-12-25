@@ -12,6 +12,7 @@ mod brush;
 mod checks;
 mod code;
 mod command;
+mod commands;
 mod filing;
 mod findings;
 mod fonts;
@@ -23,6 +24,8 @@ mod mcp;
 mod names;
 mod outline;
 mod pictures;
+mod plugins;
+mod program;
 mod programs;
 mod progress;
 mod project;
@@ -36,6 +39,7 @@ mod sounds;
 mod stage;
 #[cfg(test)]
 mod tests;
+mod themes;
 #[cfg(test)]
 mod trial;
 mod upgrade;
@@ -43,6 +47,4 @@ mod used;
 mod view;
 mod workspace;
 
-pub use app::Editor;
-pub use command::{export, print_licenses, set_up};
-pub use mcp::serve as serve_ai;
+pub use program::run;

@@ -515,6 +515,8 @@ mod tests {
 
     use super::*;
     use crate::actions::{self, Action, part};
+    use crate::plugins::Plugins;
+    use crate::themes::ThemeFiles;
     use crate::trial::Bench;
     use crate::view::{self, Around};
 
@@ -545,8 +547,10 @@ mod tests {
             let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
             let window = self.ui.begin(&controls, screen, Duration::from_millis(16));
             input(&mut self.ui.input);
-            let around = Around { themes: &[], theme: "", recent: &[] };
-            view::show(&mut self.bench.workspace, &mut self.ui, &controls, &around, window);
+            let mut themes = ThemeFiles::built_in();
+            let mut plugins = Plugins::default();
+            let mut around = Around { themes: &mut themes, plugins: &mut plugins, recent: &[] };
+            view::show(&mut self.bench.workspace, &mut self.ui, &controls, &mut around, window);
             self.ui.end();
             self.bench.workspace.update_stage();
         }

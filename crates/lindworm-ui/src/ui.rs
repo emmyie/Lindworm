@@ -169,6 +169,8 @@ impl Ui {
         self.last_field = None;
         let area = Rect::new(0.0, 0.0, self.size[0], self.size[1]);
         self.clip = area;
+        // Still set if whoever drew the last frame stopped in the middle of it.
+        self.on_top = false;
         area
     }
 

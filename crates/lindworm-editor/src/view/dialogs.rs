@@ -6,7 +6,7 @@ use lindworm_ui::{Button, Icon, Id, Key, Rect, Style, Ui};
 use super::input::{self, NewKey};
 use super::search::{self, Search};
 use super::{export, files, shortcuts};
-use crate::actions::{Action, Request, keys};
+use crate::actions::{Action, Request};
 use crate::filing::Deletion;
 use crate::names::{ComponentNames, time_since, title};
 use crate::project::SCENES;
@@ -77,6 +77,8 @@ pub enum Dialog {
 #[derive(Default)]
 pub struct Dialogs {
     open: Vec<Dialog>,
+    /// The window with the settings is above everything else.
+    pub are_covered: bool,
 }
 
 impl Dialogs {
@@ -91,7 +93,7 @@ impl Dialogs {
     }
 
     pub fn are_closed(&self) -> bool {
-        self.open.is_empty()
+        self.open.is_empty() && !self.are_covered
     }
 
     pub fn has_rescue(&self) -> bool {
@@ -228,9 +230,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
             }
             None => Some(Dialog::TooNew(version)),
         },
-        Dialog::Shortcuts { is_new } => {
-            shortcuts::show(ui, is_new).then_some(Dialog::Shortcuts { is_new: false })
-        }
+        Dialog::Shortcuts { is_new } => shortcuts::show(ui, &workspace.commands, is_new)
+            .then_some(Dialog::Shortcuts { is_new: false }),
         Dialog::Export => export::show(workspace, ui).then_some(Dialog::Export),
     };
     if let Some(dialog) = dialog {
@@ -524,7 +525,7 @@ fn ask_about_deleting(
     }
     let intro = before_effects(components, *files, !effects.is_empty());
     let what = if files.is_some() { "The folder" } else { "The file" };
-    let undo = keys(Action::Undo);
+    let undo = workspace.commands.key(Action::Undo);
     let end = if *is_of_scenes {
         format!("{what} is removed, not put into your trash. {undo} brings everything back.")
     } else if *can_undo {

@@ -9,12 +9,14 @@ use std::time::{Duration, Instant};
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, SettingsInfo, WishInfo};
 use lindworm_player::{KeyReader, Media};
+use lindworm_plugin::Message;
 use lindworm_world::{Form, PadBits, Part, Scene, SceneObject};
 
 use crate::actions::{self, Request};
 use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
 use crate::code::{OpenCode, find, line_and_column};
+use crate::commands::Commands;
 use crate::filing::FileSteps;
 use crate::findings::forget;
 use crate::fonts::FontFiles;
@@ -178,6 +180,8 @@ pub struct Workspace {
     pub tool: Tool,
     pub snap: bool,
     pub notice: Option<Notice>,
+    /// Everything that can be done, with the keys that the user has for it.
+    pub commands: Commands,
     /// The notice says that the scene could not be saved. For the rest of the
     /// frame, the message that a change worked does not take its place.
     holds_complaint: bool,
@@ -248,6 +252,7 @@ impl Workspace {
             tool: Tool::Select,
             snap: true,
             notice: None,
+            commands: Commands::default(),
             holds_complaint: false,
             view: ViewState::default(),
             gestures: 0,
@@ -593,6 +598,11 @@ impl Workspace {
 
     pub fn complain(&mut self, text: impl Into<String>) {
         self.notify(text.into(), true, None);
+    }
+
+    /// What a plugin has to say.
+    pub fn show_message(&mut self, message: Message) {
+        self.notify(message.text, message.is_error, None);
     }
 
     /// The editor does not change its own window for a game.

@@ -183,7 +183,7 @@ fn show_strip(workspace: &mut Workspace, ui: &mut Ui, area: &mut Rect, shared: &
     let add = next(ui.text_width("Add", Style::Strong) + 36.0);
     area.cut_top(add.bottom() - area.top + 9.0);
     let info = ActionInfo::of(Action::AddComponent);
-    ui.tip(add, &format!("{} ({})", info.name, info.shortcut.text()));
+    ui.tip(add, &format!("{} ({})", info.name, workspace.commands.text(info.action)));
     let is_asked = std::mem::take(&mut workspace.view.inspector.wants_picker);
     if ui.button(add, Button::Main, Some(Icon::Plus), "Add") || is_asked {
         picker::open(workspace, ui);
@@ -487,7 +487,7 @@ fn show_component_menu(workspace: &mut Workspace, ui: &mut Ui, shared: &[String]
     }
     let entry = |icon, text: &str| Entry { icon, text: text.to_owned(), ..Entry::default() };
     let hinted = |action, icon, text: &str| Entry {
-        hint: ActionInfo::of(action).shortcut.text(),
+        hint: workspace.commands.text(action),
         ..entry(icon, text)
     };
     let after = |entry| Entry { separate: true, ..entry };

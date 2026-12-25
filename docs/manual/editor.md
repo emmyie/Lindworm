@@ -234,7 +234,29 @@ An export from the command line and an [AI](ai.md) never upgrade a project. They
 
 Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. If the project has other versions of the libraries that the engine uses, it gets the ones that the engine was tested with. Libraries that you added yourself keep their versions.
 
+## Settings
+
+**Ctrl ,** or the button with the gear opens all settings, also on the start screen. At the left are the pages, and the field at the top searches in all of them. Changes count at once.
+
+- **Editor** has the theme and the volume of the editor.
+- **Keys** lists every action with its key. Click a key, and then press the one that you want instead. If something else has it already, the window tells you what, and **Take it** moves the key over. The cross leaves an action without a key, and the arrow gives it its first key back.
+- **Plugins** switches [plugins](#plugins) on and off.
+
+You can also search for a key, such as `Ctrl D`, to see what it does. These are only the keys of the editor. Those of your game are on the screen [Input](input.md).
+
+While you write, letters and keys such as Ctrl C stay with the text, whatever else they do. Esc always closes what is open, and cannot be given to an action. Neither can Enter, Tab and the arrow keys by themselves.
+
+All of this is about the editor on your computer, and not about one project. It is in `~/.config/lindworm`, or in `%APPDATA%\lindworm` on Windows.
+
+### Plugins
+
+A plugin adds something to the editor. Its actions are in the menus, in the search and in the list of keys, like all others. If it has a panel, that opens in place of the inspector, and the cross closes it again.
+
+The [theme editor](files.md#themes) comes with Lindworm. If a plugin makes a mistake, the editor switches it off, tells you, and goes on.
+
 ## All actions
+
+These are the first keys. You can change them in the [settings](#settings).
 
 ### Project
 
@@ -264,6 +286,7 @@ Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. 
 | **Delete** | Delete | |
 | **Select all** | Ctrl A | |
 | **Select nothing** | Esc | Also puts a drawing tool away |
+| **Settings** | Ctrl , | The theme, the sound, the keys and the plugins of the editor. See [Settings](#settings) |
 
 ### Object
 
@@ -313,7 +336,6 @@ Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. 
 | **Outlines of colliders** | C | Shows what can touch what |
 | **Zoom to selection** | F | |
 | **Zoom to everything** | H | |
-| **Make your own theme** | | See [project files](files.md#themes) |
 
 ### Game
 

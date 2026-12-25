@@ -1,20 +1,22 @@
 //! The window: either the start screen or an open project.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
 use lindworm_app::{Controls, Layer, Program, Screen, WindowSize};
 use lindworm_draw::Atlas;
-use lindworm_ui::{THEMES, Theme, Ui};
+use lindworm_plugin::{Message, Plugin, Themes};
+use lindworm_ui::Ui;
 
-use crate::actions::Request;
+use crate::actions::{Action, Request};
 use crate::browse::Browse;
+use crate::commands::Commands;
+use crate::plugins::Plugins;
 use crate::project::Folder;
 use crate::settings::{self, Settings};
-use crate::view::{self, Around, StartRequest, StartScreen};
+use crate::themes::ThemeFiles;
+use crate::view::{self, Around, Outcome, Reach, SettingsWindow, StartRequest, StartScreen};
 use crate::workspace::Workspace;
-
-const LOOK_AT_THEME_EVERY: Duration = Duration::from_millis(500);
 
 enum Place {
     Start(StartScreen),
@@ -24,10 +26,12 @@ enum Place {
 pub struct Editor {
     ui: Ui,
     settings: Settings,
-    /// The names of the themes to choose from.
-    themes: Vec<String>,
-    theme_stamp: Option<SystemTime>,
-    theme_looked: Instant,
+    /// The settings as they are in their file.
+    saved: Settings,
+    themes: ThemeFiles,
+    plugins: Plugins,
+    commands: Commands,
+    settings_window: Option<SettingsWindow>,
     place: Place,
     /// The system's window for choosing a folder, and what the folder is for.
     browse: Option<(Browse<PathBuf>, BrowseFor)>,
@@ -44,19 +48,18 @@ enum BrowseFor {
 impl Editor {
     /// Opens a project. Without one, or if it cannot be opened, this shows the start
     /// screen.
-    pub fn new(project: Option<&Path>) -> Editor {
+    pub fn new(project: Option<&Path>, plugins: Vec<Box<dyn Plugin>>) -> Editor {
         let settings = Settings::load();
-        // A mistake in a theme is no reason to stop, or to forget which one it was.
-        let (theme, problem) = match settings::theme(&settings.theme) {
-            Ok(theme) => (theme, None),
-            Err(problem) => (Theme::default(), Some(problem)),
-        };
+        let (themes, problem) = ThemeFiles::open(&settings.theme);
+        let plugins = Plugins::new(plugins, &settings.plugins_off);
         let mut editor = Editor {
-            ui: Ui::new(theme),
-            theme_stamp: theme_stamp(&settings.theme),
-            themes: settings::theme_names(),
+            ui: Ui::new(themes.theme().clone()),
+            commands: Commands::new(&plugins.actions(), &settings.keys),
+            saved: settings.clone(),
             settings,
-            theme_looked: Instant::now(),
+            themes,
+            plugins,
+            settings_window: None,
             place: Place::Start(StartScreen::default()),
             browse: None,
             must_quit: false,
@@ -77,13 +80,20 @@ impl Editor {
         }
         let mut workspace = Workspace::open(root)?;
         workspace.sounds.loudness = self.settings.loudness;
+        workspace.commands = self.commands.clone();
         self.settings.remember(workspace.folder.root());
         self.place = Place::Project(Box::new(workspace));
         self.save_settings();
         Ok(())
     }
 
+    /// Writes the settings if something changed.
     fn save_settings(&mut self) {
+        if self.settings == self.saved {
+            return;
+        }
+        // Also if it goes wrong, to say so only once.
+        self.saved = self.settings.clone();
         if let Err(problem) = self.settings.save() {
             self.complain(format!("Cannot save the settings: {problem}"));
         }
@@ -115,7 +125,10 @@ impl Editor {
             }
             StartRequest::Forget(root) => {
                 self.settings.forget(&root);
-                self.save_settings();
+                Ok(())
+            }
+            StartRequest::Settings => {
+                self.open_settings();
                 Ok(())
             }
         };
@@ -172,63 +185,64 @@ impl Editor {
                     self.complain(problem);
                 }
             }
-            Request::UseTheme(place) => {
-                if let Some(name) = self.themes.get(place).cloned() {
-                    self.use_theme(&name);
-                }
-            }
-            Request::NewTheme => match settings::new_theme() {
-                Ok(name) => {
-                    self.themes = settings::theme_names();
-                    self.use_theme(&name);
-                    if let Some(file) = settings::theme_file(&name)
-                        && let Place::Project(workspace) = &mut self.place
-                    {
-                        workspace.say(format!("Your theme is {}", file.display()));
-                        crate::actions::open_elsewhere(workspace, &file);
-                    }
-                }
-                Err(problem) => self.complain(problem),
-            },
-        }
-    }
-
-    fn use_theme(&mut self, name: &str) {
-        match settings::theme(name) {
-            Ok(theme) => {
-                self.ui.theme = theme;
-                name.clone_into(&mut self.settings.theme);
-                self.theme_stamp = theme_stamp(name);
-                self.save_settings();
-            }
-            Err(problem) => self.complain(problem),
-        }
-    }
-
-    /// Shows changes to the user's own theme as soon as its file is saved.
-    fn refresh_theme(&mut self) {
-        if self.theme_looked.elapsed() < LOOK_AT_THEME_EVERY {
-            return;
-        }
-        self.theme_looked = Instant::now();
-        let stamp = theme_stamp(&self.settings.theme);
-        if stamp != self.theme_stamp {
-            self.theme_stamp = stamp;
-            match settings::theme(&self.settings.theme) {
-                Ok(theme) => self.ui.theme = theme,
-                Err(problem) => self.complain(problem),
+            Request::Settings => self.open_settings(),
+            Request::Plugin(plugin, action) => {
+                let message = self.plugins.perform(plugin, action, &mut self.themes);
+                self.show_message(message);
             }
         }
     }
-}
 
-/// When the file of the user's own theme was changed.
-fn theme_stamp(name: &str) -> Option<SystemTime> {
-    if THEMES.iter().any(|(own, _)| *own == name) {
-        return None;
+    fn show_message(&mut self, message: Option<Message>) {
+        match (message, &mut self.place) {
+            (Some(message), Place::Project(workspace)) => workspace.show_message(message),
+            (Some(message), Place::Start(_)) if message.is_error => self.complain(message.text),
+            _ => {}
+        }
     }
-    let file: PathBuf = settings::theme_file(name)?;
-    file.metadata().and_then(|data| data.modified()).ok()
+
+    fn open_settings(&mut self) {
+        self.ui.finish_typing();
+        self.settings_window = Some(SettingsWindow::default());
+    }
+
+    /// Shows the window with the settings, if it is open, over everything else.
+    fn show_settings(&mut self, controls: &Controls) {
+        let Some(window) = &mut self.settings_window else { return };
+        let mut reach = Reach {
+            settings: &mut self.settings,
+            themes: &mut self.themes,
+            plugins: &mut self.plugins,
+            commands: &self.commands,
+            has_project: matches!(self.place, Place::Project(_)),
+        };
+        let outcome = window.show(&mut self.ui, controls, &mut reach);
+        if outcome != Outcome::StaysOpen {
+            self.settings_window = None;
+        }
+        if let Outcome::Plugin(plugin, action) = outcome {
+            self.answer(Request::Plugin(plugin, action));
+        }
+    }
+
+    /// Uses and saves what was changed in this frame, but not in the middle of a drag.
+    fn keep_changes(&mut self) {
+        if self.plugins.take_change() || self.settings.keys != self.saved.keys {
+            self.commands = Commands::new(&self.plugins.actions(), &self.settings.keys);
+            if let Place::Project(workspace) = &mut self.place {
+                workspace.commands = self.commands.clone();
+            }
+        }
+        if self.settings.theme != self.themes.name() {
+            self.themes.name().clone_into(&mut self.settings.theme);
+        }
+        if !self.ui.is_dragging_anything() {
+            self.save_settings();
+            if let Err(problem) = self.themes.save() {
+                self.complain(problem);
+            }
+        }
+    }
 }
 
 impl Program for Editor {
@@ -244,16 +258,28 @@ impl Program for Editor {
     }
 
     fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
-        self.refresh_theme();
+        if let Err(problem) = self.themes.look() {
+            self.complain(problem);
+        }
+        if self.ui.theme != *self.themes.theme() {
+            self.ui.theme = self.themes.theme().clone();
+        }
         self.look_at_browse();
         controls.takes_mouse = false;
         if let Place::Project(workspace) = &self.place {
             view::hold_mouse(workspace, &self.ui, controls);
         }
         let window = self.ui.begin(controls, screen, elapsed);
+        let is_covered = self.settings_window.is_some();
         match &mut self.place {
             Place::Start(start) => {
-                if let Some(request) = start.show(&mut self.ui, &self.settings, window) {
+                let shortcut = self.commands.shortcut(Action::Settings);
+                let is_pressed = shortcut.is_some_and(|shortcut| {
+                    shortcut.is_pressed(&self.ui.input, |code| controls.pressed(code))
+                });
+                if is_pressed && !is_covered {
+                    self.open_settings();
+                } else if let Some(request) = start.show(&mut self.ui, &self.settings, window) {
                     self.start(request);
                 }
             }
@@ -263,23 +289,24 @@ impl Program for Editor {
                 workspace.fonts.loaded.begin_frame();
                 workspace.is_mouse_held = self.ui.input.held;
                 workspace.update(elapsed, view::pad(workspace, &self.ui));
-                let around = Around {
-                    themes: &self.themes,
-                    theme: &self.settings.theme,
+                workspace.view.dialogs.are_covered = is_covered;
+                let mut around = Around {
+                    themes: &mut self.themes,
+                    plugins: &mut self.plugins,
                     recent: &self.settings.recent,
                 };
-                let request = view::show(workspace, &mut self.ui, controls, &around, window);
-                let loudness = workspace.sounds.loudness;
-                // Not in every frame while the volume is dragged.
-                if self.settings.loudness != loudness && !self.ui.is_dragging_anything() {
-                    self.settings.loudness = loudness;
-                    self.save_settings();
-                }
+                let request = view::show(workspace, &mut self.ui, controls, &mut around, window);
+                self.settings.loudness = workspace.sounds.loudness;
                 if let Some(request) = request {
                     self.answer(request);
                 }
             }
         }
+        self.show_settings(controls);
+        if let Place::Project(workspace) = &mut self.place {
+            workspace.sounds.loudness = self.settings.loudness;
+        }
+        self.keep_changes();
         controls.cursor = self.ui.cursor;
         controls.quit |= self.must_quit;
         self.ui.end()

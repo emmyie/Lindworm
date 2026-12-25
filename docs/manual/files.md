@@ -121,7 +121,17 @@ The path to `lindworm` leads to the engine on your computer. The editor corrects
 
 ## Themes
 
-The button with the palette changes the look of the editor. There are four themes: Graphite, Viper, Ember and Paper. **Make your own theme** writes a new file and opens it. The editor shows every change as soon as you save the file.
+The button with the palette changes the look of the editor. There are four themes: Graphite, Viper, Ember and Paper.
+
+**Edit the theme**, in the same menu, opens the theme editor at the right side of the window. The whole editor shows every change at once:
+
+- **Background** and **Accent** are the colors that all others follow from. **Contrast**, **Round corners** and **Gaps** change the rest of the look.
+- Below them is every single color. One that you have changed has an arrow, which lets it follow the two main colors again.
+- The arrow at the top takes back one change after the other.
+- The themes that come with the editor stay as they are. If you change one of them, the change goes to a copy, such as **My Graphite**. **Make a copy of the theme** makes one by hand.
+- You can rename your own themes. **Delete**, in the menu with the three dots, puts one into the trash.
+
+The theme editor is a [plugin](editor.md#plugins). Each theme of yours is a file, which you can also change with any other program. The editor shows the changes as soon as you save it:
 
 ```
 base = 1f2430

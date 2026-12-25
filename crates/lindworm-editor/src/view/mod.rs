@@ -22,6 +22,7 @@ mod picture;
 mod runs;
 mod scene;
 mod search;
+mod settings;
 mod shortcuts;
 mod shown;
 mod sound;
@@ -37,11 +38,13 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use lindworm_app::Controls;
-use lindworm_ui::{Entry, Icon, Id, Rect, Ui};
+use lindworm_ui::{Entry, Icon, Id, Rect, Tab, Ui};
 
 use crate::actions::{self, Action, ActionInfo, Request};
 use crate::assets::Asset;
+use crate::plugins::Plugins;
 use crate::run::Phase;
+use crate::themes::ThemeFiles;
 use crate::workspace::{Focus, Screen, Workspace};
 
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
@@ -49,6 +52,7 @@ pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
 pub use game::{has_controls, hold_mouse, pad};
 pub use search::Search;
+pub use settings::{Outcome, Reach, SettingsWindow};
 pub use sound::length;
 pub use start::{StartRequest, StartScreen};
 pub use tree::find as find_object;
@@ -209,9 +213,8 @@ pub fn open_find_everywhere(workspace: &mut Workspace, ui: &mut Ui) {
 
 /// What the project knows about the rest of the editor.
 pub struct Around<'a> {
-    /// The themes to choose from, and the one that is used.
-    pub themes: &'a [String],
-    pub theme: &'a str,
+    pub themes: &'a mut ThemeFiles,
+    pub plugins: &'a mut Plugins,
     /// The projects that were opened last, this one included.
     pub recent: &'a [PathBuf],
 }
@@ -221,7 +224,7 @@ pub fn show(
     workspace: &mut Workspace,
     ui: &mut Ui,
     controls: &Controls,
-    around: &Around,
+    around: &mut Around,
     window: Rect,
 ) -> Option<Request> {
     ui.accent = match workspace.run.phase() {
@@ -259,7 +262,7 @@ pub fn show(
 fn draw_and_perform(
     workspace: &mut Workspace,
     ui: &mut Ui,
-    around: &Around,
+    around: &mut Around,
     mut window: Rect,
     action: Option<Action>,
 ) -> Option<Request> {
@@ -272,7 +275,7 @@ fn draw_and_perform(
     let top = window.cut_top(TOP_BAR);
     let status = window.cut_bottom(STATUS_BAR);
     bottom::status_bar(workspace, ui, status);
-    show_columns(workspace, ui, window);
+    show_columns(workspace, ui, around, window);
     // After the panels, for the same reason: its buttons and menus act at once.
     let mut request = top::show(workspace, ui, around, top);
     if let Some(action) = action {
@@ -280,10 +283,14 @@ fn draw_and_perform(
     }
 
     toast::show(workspace, ui);
+    // They wait until the settings are closed, which Esc would do to both.
+    if workspace.view.dialogs.are_covered {
+        return request;
+    }
     dialogs::show(workspace, ui).or(request)
 }
 
-fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
+fn show_columns(workspace: &mut Workspace, ui: &mut Ui, around: &mut Around, mut window: Rect) {
     let gap = ui.theme.gap;
     let half = window.width / 2.0;
 
@@ -291,7 +298,13 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
     let border = window.cut_left(gap);
     ui.splitter(Id::new("left"), border, true, 1.0, &mut workspace.view.left, [150.0, half]);
 
-    if !workspace.screen.has_inspector() {
+    if let Some(name) = around.plugins.open() {
+        let size = &mut workspace.view.right;
+        let right = window.cut_right(*size);
+        let border = window.cut_right(gap);
+        ui.splitter(Id::new("right"), border, true, -1.0, size, [220.0, half]);
+        show_plugin(workspace, ui, around, name, right);
+    } else if !workspace.screen.has_inspector() {
         let size = &mut workspace.view.beside_code;
         let right = window.cut_right(*size);
         let border = window.cut_right(gap);
@@ -329,6 +342,27 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, mut window: Rect) {
     bottom::show(workspace, ui, below);
 }
 
+/// The panel of a plugin, in place of the inspector.
+fn show_plugin(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    around: &mut Around,
+    name: &str,
+    mut area: Rect,
+) {
+    ui.fill(area, ui.theme.panel);
+    focus_on_click(workspace, ui, area, Focus::Panels);
+    let (mut rest, _) = ui.tabs(area.cut_top(HEADER), &[Tab::new(name)], 0);
+    rest.cut_right(6.0);
+    let close = rest.cut_right(26.0).middle(24.0, 24.0);
+    if ui.icon_button(close, Icon::Close, "Close", false) {
+        around.plugins.close();
+    }
+    if let Some(message) = around.plugins.show_panel(ui, area, around.themes) {
+        workspace.show_message(message);
+    }
+}
+
 fn show_left(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let most = (area.height - 120.0).max(60.0);
     let files = area.cut_bottom(workspace.view.files_height);
@@ -354,7 +388,7 @@ fn entry_for(workspace: &Workspace, info: &ActionInfo) -> Entry {
     Entry {
         icon: if is_on { Some(Icon::Check) } else { info.icon },
         text: info.name.to_owned(),
-        hint: info.shortcut.text(),
+        hint: workspace.commands.text(info.action),
         disabled: !actions::is_possible(workspace, info.action),
         separate: false,
     }
@@ -382,7 +416,7 @@ fn action_menu(
 /// A button for an action, explained by its name and shortcut.
 fn action_button(workspace: &Workspace, ui: &mut Ui, rect: Rect, action: Action) -> bool {
     let info = ActionInfo::of(action);
-    let shortcut = info.shortcut.text();
+    let shortcut = workspace.commands.text(action);
     let tip = if shortcut.is_empty() {
         info.name.to_owned()
     } else {
@@ -447,8 +481,10 @@ mod tests {
         text.clone_into(&mut controls.text);
         let screen = Window { size: [1440.0, 860.0], scale: 1.0 };
         let window = ui.begin(&controls, screen, Duration::from_millis(16));
-        let around = Around { themes: &[], theme: "", recent: &[] };
-        draw_and_perform(workspace, ui, &around, window, action);
+        let mut themes = ThemeFiles::built_in();
+        let mut plugins = Plugins::default();
+        let mut around = Around { themes: &mut themes, plugins: &mut plugins, recent: &[] };
+        draw_and_perform(workspace, ui, &mut around, window, action);
         ui.end();
     }
 

@@ -484,7 +484,10 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
         let scene = found.as_ref().and_then(|found| scene_name(&found.path));
         if scene.is_some_and(|scene| scene != MAIN && workspace.document.get(scene).is_some()) {
             let info = ActionInfo::of(Action::PlayScene);
-            let play = Entry { hint: info.shortcut.text(), ..entry(Icon::Play, info.name) };
+            let play = Entry {
+                hint: workspace.commands.text(info.action),
+                ..entry(Icon::Play, info.name)
+            };
             choices.push((Choice::Play, Entry { disabled: !workspace.run.is_ready(), ..play }));
         }
     } else {
