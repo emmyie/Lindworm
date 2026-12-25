@@ -420,6 +420,19 @@ fn what_rules_added_is_gone_in_a_new_level() {
     assert!(!names(&world).contains(&"Spark"), "{:?}", names(&world));
 }
 
+/// It still belongs to the level that it came from.
+#[test]
+fn what_a_rule_takes_out_of_a_level_is_gone_with_it() {
+    let mut world = world();
+    world.open_level("cave");
+    run(&mut world, 1, &[]);
+    let rock = named(&world, "Rock");
+    world.objects.get_mut(rock).unwrap().parent = None;
+    world.open_level("field");
+    run(&mut world, 1, &[]);
+    assert!(!names(&world).contains(&"Rock"), "{:?}", names(&world));
+}
+
 #[test]
 fn the_last_level_asked_for_is_opened() {
     let mut world = world();
