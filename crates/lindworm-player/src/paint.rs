@@ -1,5 +1,5 @@
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, TileChunk};
+use lindworm_link::{Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, TileChunks};
 use lindworm_world::{Cells, Pad, Tile};
 
 use crate::{Media, Pictures, TileLook};
@@ -79,7 +79,7 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
 fn tiles(
     canvas: &mut Canvas,
     item: &Drawn,
-    (frame, chunks): (&FrameInfo, &[TileChunk]),
+    (frame, chunks): (&FrameInfo, &TileChunks),
     pictures: &Pictures,
 ) {
     let side = Cells::CHUNK_SIDE;
@@ -98,13 +98,12 @@ fn tiles(
     let Drawn { center, half, angle, color, .. } = *item;
     let look = TileLook { center, half, angle, color: Color(color) };
     let mut shapes = Vec::new();
-    for chunk in chunks {
-        let [left, bottom] = chunk.corner;
+    for ([left, bottom], tiles) in chunks.iter() {
         let middle = [left, bottom].map(|corner| (corner + side / 2) as f32);
         if !is_seen(place(middle), radius(side as f32)) {
             continue;
         }
-        for (bits, at) in chunk.tiles.iter().zip(0..) {
+        for (bits, at) in tiles.iter().zip(0..) {
             let Some(tile) = Tile::from_bits(*bits) else { continue };
             let center =
                 place([left + at % side, bottom + at / side].map(|cell| cell as f32 + 0.5));

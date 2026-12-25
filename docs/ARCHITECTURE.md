@@ -91,7 +91,7 @@ Physics is a system like any other, and calculates with whole numbers too. In ea
 
 ### Maps
 
-A map is one object with one component, `Tiles`, and not an object for each tile. Its cells are kept in chunks of 16 x 16, which copies share until one of them changes. A snapshot of a large map therefore costs almost nothing, and a rule that changes a tile copies one chunk.
+A map is one object with one component, `Tiles`, and not an object for each tile. Its cells are kept in chunks of 16 x 16, which copies share until one of them changes. A snapshot of a large map therefore costs almost nothing, and a rule that changes a tile copies one chunk. What is drawn shares the chunks too, so no frame copies them.
 
 What a tile is belongs to its picture: the solid forms and the kinds are in the `Sheet`. `paint` in `tiles/kind.rs` puts tiles into cells and fits those of a kind to their neighbors. The editor, the AI tools and the rules all call this one function.
 
