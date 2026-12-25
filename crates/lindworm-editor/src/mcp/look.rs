@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use lindworm_link::{
-    FieldKind, Heard, Mark, MarkForm, Moment, Named, ObjectInfo, Soundscape, ValueName, Watched,
-    Whose,
+    FieldKind, Heard, Mark, MarkForm, Named, ObjectInfo, Soundscape, ValueName, Watched, Whose,
 };
 use lindworm_world::EntityId;
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::game::{Game, Repeated, find, id_of, label, names_of, several};
+use super::kept::{Kept, Repeat};
 use super::overview::{find_component, read_scene, with_level};
 use super::play::{describe_broken, describe_crash, describe_log, first_difference};
 use super::tools::read;
@@ -46,14 +46,16 @@ struct Look {
     components: Vec<String>,
 }
 
-pub fn look(folder: &Folder, arguments: Value) -> Result<String, String> {
+pub fn look(folder: &Folder, arguments: Value, kept: &mut Kept) -> Result<String, String> {
     let Look { run, scene, tick, objects, components } = read(arguments)?;
-    let mut opened = match scene {
+    // A game at its start is soon there again, and must not cost the run that is kept.
+    let mut own = Kept::default();
+    let opened = match scene {
         Some(_) if run.is_some() => {
             return Err("A run has its own scenes. Leave out `scene` or `run`.".to_owned());
         }
-        Some(scene) => Opened::at_the_start(folder, scene)?,
-        None => Opened::new(folder, run)?,
+        Some(scene) => Opened::at_the_start(folder, scene, &mut own)?,
+        None => Opened::new(folder, run, kept)?,
     };
     for name in &components {
         find_component(&opened.game.components, name)?;
@@ -247,12 +249,12 @@ struct History {
     last: Option<u32>,
 }
 
-pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
+pub fn history(folder: &Folder, arguments: Value, kept: &mut Kept) -> Result<String, String> {
     let History { run, values, first, last } = read(arguments)?;
     if values.is_empty() {
         return Err("Say which `values` to follow.".to_owned());
     }
-    let mut opened = Opened::new(folder, run)?;
+    let mut opened = Opened::new(folder, run, kept)?;
     let last = opened.check(last)?;
     let first = first.unwrap_or(0);
     if first > last {
@@ -289,7 +291,7 @@ pub fn history(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     let (rows, named) = opened.game.history(names, first, last)?;
     notes.extend(named.iter().filter_map(|named| who_was(named, &moments)));
-    let mut text = format!("{}, tick {first} to {last} of {}.\n", opened.name, opened.moment.end);
+    let mut text = format!("{}, tick {first} to {last} of {}.\n", opened.name, opened.end);
     text.push_str(&opened.hint);
     text.extend(opened.game.strays().map(|strays| strays + "\n"));
     text.extend(notes);
@@ -354,10 +356,10 @@ to see each tick."
 }
 
 /// A saved run that was repeated to its end.
-struct Opened {
+struct Opened<'a> {
     name: String,
-    game: Game,
-    moment: Moment,
+    game: &'a mut Game,
+    end: u32,
     /// What the AI should know about it.
     hint: String,
 }
@@ -375,9 +377,9 @@ fn describe_progress(text: &mut String, lines: &[String]) {
     let _ = writeln!(text, "Kept when the game is closed: {}{more}", shown.join(", "));
 }
 
-impl Opened {
+impl<'a> Opened<'a> {
     /// Without a name, the newest one.
-    fn new(folder: &Folder, name: Option<String>) -> Result<Opened, String> {
+    fn new(folder: &Folder, name: Option<String>, kept: &'a mut Kept) -> Result<Self, String> {
         let runs = Runs::of(folder);
         let name = name.or_else(|| runs.list().first().map(|run| run.name.clone()));
         let name = name.ok_or("There are no saved runs yet. `play` makes one.")?;
@@ -387,31 +389,29 @@ impl Opened {
         if run.changes.is_empty() {
             run = run.with_actions(&all.actions);
         }
-        let mut game = Game::build(folder)?;
         let inputs = run.inputs_to_show();
         let mut hint = String::new();
         // The repeated run does not get that far, and cannot tell.
         describe_crash(&mut hint, run.lost());
         let ticks = inputs.len() as u32;
-        let repeated = game.run(run.seed, &run.scene, inputs)?;
+        let Repeat { game, repeated, .. } = kept.repeat(folder, run.seed, &run.scene, inputs)?;
         let has_new_code = run.has_other_code(folder);
-        hint.push_str(&differences(&run, &repeated, ticks, has_new_code));
-        Ok(Opened { name, game, moment: repeated.moment, hint })
+        hint.push_str(&differences(&run, repeated, ticks, has_new_code));
+        Ok(Opened { name, game, end: repeated.moment.end, hint })
     }
 
     /// The first tick of a game that starts with this scene as its level.
-    fn at_the_start(folder: &Folder, scene: String) -> Result<Opened, String> {
+    fn at_the_start(folder: &Folder, scene: String, own: &'a mut Kept) -> Result<Self, String> {
         let (all, hint) = read_scene(folder)?;
         let all = with_level(all, Some(scene.clone()))?;
-        let mut game = Game::build(folder)?;
-        let moment = game.run(1, &all.write(), Vec::new())?.moment;
+        let Repeat { game, repeated, .. } = own.repeat(folder, 1, &all.write(), Vec::new())?;
         let name = format!("The start with the scene {scene}");
-        Ok(Opened { name, game, moment, hint })
+        Ok(Opened { name, game, end: repeated.moment.end, hint })
     }
 
     /// The tick that is meant. Without one, it is the last.
     fn check(&self, tick: Option<u32>) -> Result<u32, String> {
-        let end = self.moment.end;
+        let end = self.end;
         match tick {
             Some(tick) if tick > end => {
                 Err(format!("{} has no tick {tick}. It ends after {end}.", self.name))
