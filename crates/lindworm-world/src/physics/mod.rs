@@ -1,7 +1,9 @@
+mod areas;
 mod block;
 mod convex;
 mod fine;
 mod hung;
+mod index;
 mod list;
 mod near;
 mod shapes;
@@ -20,6 +22,7 @@ use block::Block;
 use convex::{Convex, Weight, split};
 use fine::{Fine, Fine2};
 use hung::Hung;
+pub use index::{Index, Indexed};
 use list::List;
 pub use near::near;
 use shapes::Shapes;

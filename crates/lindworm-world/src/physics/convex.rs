@@ -349,9 +349,11 @@ impl Convex {
         if has_inside && self.sides().all(|(start, _)| start.gap_to(point) <= Fine::ZERO) {
             return Fine::ZERO;
         }
-        let sides = self.sides().filter_map(|(start, _)| start.height_of(point));
-        let corners = self.corners.iter().map(|corner| (point - corner.at).length());
-        let edge = sides.chain(corners).min().unwrap_or(Fine::ZERO);
+        let side = self.sides().filter_map(|(start, _)| start.height_of(point)).min();
+        let corner = self.corners.iter().map(|corner| point - corner.at);
+        // The closest one is found without the length of all, which takes longer.
+        let corner = corner.min_by_key(|way| way.square()).map(Fine2::length);
+        let edge = side.into_iter().chain(corner).min().unwrap_or(Fine::ZERO);
         (edge - self.radius).max(Fine::ZERO)
     }
 
@@ -665,5 +667,34 @@ mod tests {
         }
         // All ways through it were taken.
         assert!(met > 10_000 && apart > 10_000 && covered > 1000, "{met} {apart} {covered}");
+    }
+
+    /// The distance to a point with the lengths of the ways to all corners.
+    fn distance_plainly(form: &Convex, point: Fine2) -> Fine {
+        let has_inside = form.corners.len() > 2;
+        if has_inside && form.sides().all(|(start, _)| start.gap_to(point) <= Fine::ZERO) {
+            return Fine::ZERO;
+        }
+        let sides = form.sides().filter_map(|(start, _)| start.height_of(point));
+        let corners = form.corners.iter().map(|corner| (point - corner.at).length());
+        let edge = sides.chain(corners).min().unwrap_or(Fine::ZERO);
+        (edge - form.radius).max(Fine::ZERO)
+    }
+
+    #[test]
+    fn one_length_is_enough_for_the_distance() {
+        let mut rng = Rng::new(18, 1);
+        let mut outside = 0;
+        for _ in 0..20_000 {
+            for part in forms(&mut rng) {
+                let part = place(&mut rng, &part, 2);
+                let most = if rng.below(10) == 0 { 8000 } else { 4 };
+                let point = Vec2::new(number(&mut rng, most), number(&mut rng, most)).into();
+                let distance = part.distance_to(point);
+                assert_eq!(distance, distance_plainly(&part, point), "{part:?} {point:?}");
+                outside += u32::from(distance > Fine::ZERO);
+            }
+        }
+        assert!(outside > 10_000, "{outside}");
     }
 }
