@@ -810,6 +810,7 @@ name = "lindworm-run"
 version = "0.1.8"
 dependencies = [
  "lindworm-sim",
+ "lindworm-world",
 ]
 
 [[package]]
