@@ -8,8 +8,9 @@ use lindworm_sim::EntityId;
 
 use crate::{AnyTable, Objects, Project};
 
-/// The first object, and field, that is another one in `world` than in `expected`, if
-/// `part` is the table of a component, or the list of objects.
+/// The first object, and field, that is another one in `world` than in `expected`, which
+/// is that of the plain run of a check, if `part` is the table of a component, or the list
+/// of objects.
 pub fn describe_difference<W: Project>(world: &W, expected: &W, part: &str) -> Option<String> {
     let [objects, expected_objects] = [world, expected].map(|world| world.blocks().objects);
     if part == "objects" {
@@ -24,15 +25,15 @@ pub fn describe_difference<W: Project>(world: &W, expected: &W, part: &str) -> O
     let found = ids.iter().find_map(|&id| {
         let object = || name_of(objects, expected_objects, id);
         match (table.has(id), expected_table.has(id)) {
-            (true, false) => Some(format!("{} has a {part}, and should not.", object())),
-            (false, true) => Some(format!("{} has no {part}, and should have one.", object())),
+            (true, false) => Some(format!("{} has a {part}, and none in the plain run.", object())),
+            (false, true) => Some(format!("{} has no {part}, and one in the plain run.", object())),
             (false, false) => None,
             (true, true) => table.fields().iter().find_map(|field| {
                 let value = table.read(id, field.name, objects)?;
                 let right = expected_table.read(id, field.name, expected_objects)?;
                 (value != right).then(|| {
                     format!(
-                        "The {part} of {} has the {} `{value}`, and should have `{right}`.",
+                        "The {part} of {} has the {} `{value}`, and `{right}` in the plain run.",
                         object(),
                         field.name
                     )
@@ -68,13 +69,11 @@ fn describe_objects(objects: &Objects, expected: &Objects) -> String {
             let first = name_of(objects, expected, id.min(other_id));
             return format!("The first object that only one of them has is {first}.");
         }
-        return format!(
-            "The object {id:?} is {object:?}, and should be {other:?} (name, parent, scene)."
-        );
+        return format!("The object {id:?} is {object:?}, and {other:?} in the plain run.");
     }
     let [count, right] = [objects, expected].map(|objects| objects.iter().count());
     if count != right {
-        return format!("There are {count} objects, and there should be {right}.");
+        return format!("There are {count} objects, and {right} in the plain run.");
     }
     "The objects are the same, but not which places are free or used next, what is about to be \
      removed, or which object is the level."

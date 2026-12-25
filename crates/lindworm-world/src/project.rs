@@ -7,6 +7,7 @@ use lindworm_sim::{EntityId, Fx, Game, Table, Tick, Vec2, hash_fields};
 use crate::camera::{Filming, move_cameras, view};
 use crate::load::find;
 use crate::physics::{Index, Indexed, near};
+use crate::rebuild::Rebuild;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
@@ -221,6 +222,20 @@ pub struct Pause {
     pub is_on: bool,
 }
 hash_fields!(Pause { is_wanted, is_on });
+
+impl Rebuild for Pause {
+    fn rebuilt(&self) -> Pause {
+        let Pause { is_wanted, is_on } = *self;
+        Pause { is_wanted, is_on }
+    }
+}
+
+impl Rebuild for Beginning {
+    fn rebuilt(&self) -> Beginning {
+        let Beginning { scenes, next } = self;
+        Beginning { scenes: Arc::new(scenes.rebuilt()), next: next.clone() }
+    }
+}
 
 /// What the player can do and wants, before anything else is there.
 pub fn prepare(
@@ -719,6 +734,29 @@ macro_rules! __world {
 
             fn new(seed: u64, scene: &$crate::Scene) -> World {
                 World::load(seed, scene).0
+            }
+
+            /// Every field is named, so a new one needs a decision here.
+            fn rebuilt(&self) -> World {
+                use $crate::__private::Rebuild as _;
+                let scenes = self.__beginning.rebuilt();
+                World {
+                    tick: self.tick,
+                    objects: self.objects.rebuilt(),
+                    keys: $crate::__private::rebuilt_keys(&self.keys, &scenes.scenes()),
+                    settings: self.settings.rebuilt(),
+                    saved: self.saved.rebuilt(),
+                    // Two numbers, and nothing to work out.
+                    random: self.random.clone(),
+                    touches: self.touches.rebuilt(),
+                    sounds: self.sounds.rebuilt(),
+                    log: self.log.rebuilt(),
+                    debug: self.debug.rebuilt(),
+                    $($table: self.$table.rebuilt(),)*
+                    __pause: self.__pause.rebuilt(),
+                    __beginning: scenes,
+                    __index: self.__index.rebuilt(),
+                }
             }
 
             /// The one list of what the state is made of. The hash takes it in this order.

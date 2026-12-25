@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use lindworm::prelude::*;
 use lindworm::testing::{
-    RandomPlayer, Recording, Trial, broken_check, check_independent, check_rollback,
+    RandomPlayer, Recording, Trial, broken_check, check_independent, check_rebuild, check_rollback,
     check_stored_hashes, hashes_to_store,
 };
 use lindworm::{Scene, Sim, Wish};
@@ -138,6 +138,9 @@ fn going_back_and_repeating_changes_nothing() {
     let recording = play(SEED, steer).recording;
     check_rollback(&recording, 8).unwrap();
     check_independent(&recording).unwrap();
+    // On every tick, and with time for the shortcuts to build up again.
+    check_rebuild(&recording, 1).unwrap();
+    check_rebuild(&recording, 2 * SECOND).unwrap();
 }
 
 /// No chaser gets stuck behind a wall, and no bot in front of one.

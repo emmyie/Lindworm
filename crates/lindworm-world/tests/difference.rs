@@ -45,7 +45,10 @@ fn a_field_of_an_object_is_named() {
         world.place[lamp].position.x = lindworm::fx!(4);
     });
     assert_eq!(parts, ["place"]);
-    assert_eq!(told, "The place of `Lamp` #1.0 has the position `4 1`, and should have `3 1`.");
+    assert_eq!(
+        told,
+        "The place of `Lamp` #1.0 has the position `4 1`, and `3 1` in the plain run."
+    );
     let (parts, told) = differences(|world| {
         let floor = world.objects.find("Floor").unwrap();
         world.shape.set(floor, lindworm::Shape::default());
@@ -53,7 +56,7 @@ fn a_field_of_an_object_is_named() {
     });
     assert_eq!(
         (parts, told.as_str()),
-        (vec!["shape"], "`Floor` #0.0 has a shape, and should not.")
+        (vec!["shape"], "`Floor` #0.0 has a shape, and none in the plain run.")
     );
 }
 
@@ -78,5 +81,5 @@ fn what_has_no_table_is_named_too() {
     assert!(told.starts_with("The objects are the same, but not which places"), "{told}");
     let (parts, told) = differences(|world| _ = world.objects.add("Bat"));
     assert_eq!(parts, ["objects"]);
-    assert_eq!(told, "There are 3 objects, and there should be 2.");
+    assert_eq!(told, "There are 3 objects, and 2 in the plain run.");
 }

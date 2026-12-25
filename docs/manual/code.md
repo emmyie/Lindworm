@@ -677,12 +677,15 @@ mod tests {
 | `broken_check(sim.game())` | The first of your [checks](#checks) that does not hold. A `Trial` asks them after every tick, and fails. |
 | `RandomPlayer::new(seed, &scenes().actions)` | Presses anything. `player.press()` gives the pad for the next tick. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
+| `check_rebuild(&recording, 1)` | Every so many ticks, here on every one, goes on from a copy of the world in which everything that is only kept to save time is worked out anew. It fails if that changes what happens, which is a fault in the engine. |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
 | `kept_run::<World>(text, &scenes().actions)` | A recording from [a file](#repeat-a-run-in-a-test) |
 | `play_to_end(&recording)` | The game at the end of a recording, as a `Sim`. It fails if a rule panics, or if one of your checks does not hold. |
+| `hashes_to_store(&recording)` | The run summed up as a short text, to keep in a file |
+| `check_stored_hashes(&recording, stored)` | Compares a run with such a text, and fails if any tick is another one |
 | `play(&recording)` | A hash of the state before the first tick and after each one |
 
-The hashes tell whether a run still comes out as it did before, or on another computer: store them, and compare. A test that starts in a level, as **Play this scene** does, loads `Scene { level: Some("cave".to_owned()), ..scenes() }`.
+The stored text tells whether a run still comes out as it did before, or on another computer. A check that fails says after which tick the state first differs, and in which parts of it: in a component, or in the random numbers, the objects, the keys and so on. Where it has both states, it also names the first object and field. A stored text has no states, so it names what differed by the end of that second. A test that starts in a level, as **Play this scene** does, loads `Scene { level: Some("cave".to_owned()), ..scenes() }`.
 
 The [tests of the arena](../../games/arena/src/tests.rs) do all of this. [Its check](../../games/arena/src/checks.rs) holds while random keys are pressed, [its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.
 

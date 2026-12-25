@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, StateHash, StateHasher, Vec2, hash_fields};
 
 use crate::Color;
+use crate::rebuild::Rebuild;
 
 /// Draws over the game what cannot be seen otherwise, such as the way that an enemy
 /// wants to go. Everything stays for one tick, so draw it in every tick. The editor
@@ -15,6 +16,12 @@ pub struct DebugDrawing {
     marks: Vec<Mark>,
 }
 hash_fields!(DebugDrawing { marks });
+
+impl Rebuild for DebugDrawing {
+    fn rebuilt(&self) -> DebugDrawing {
+        DebugDrawing { marks: self.marks.clone() }
+    }
+}
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Mark {

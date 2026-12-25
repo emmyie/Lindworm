@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, StateHash, StateHasher, Vec2};
 
 use crate::actions::Source;
-use crate::{ActionKind, Actions, Translation};
+use crate::{ActionKind, Actions, Scene, Translation};
 
 macro_rules! buttons {
     ($($name:ident),+ $(,)?) => {
@@ -289,6 +289,21 @@ pub struct Keys {
 struct Held {
     buttons: u32,
     actions: u128,
+}
+
+/// The keys with the actions taken from the scenes again, which they are a copy of.
+pub fn rebuilt_keys(keys: &Keys, scenes: &Scene) -> Keys {
+    let Keys { now, before, mouse, has_mouse_moved, ways, wish, pointer, actions: _ } = keys;
+    Keys {
+        now: *now,
+        before: *before,
+        mouse: *mouse,
+        has_mouse_moved: *has_mouse_moved,
+        ways: *ways,
+        wish: wish.clone(),
+        pointer: *pointer,
+        actions: Arc::new(scenes.actions.clone()),
+    }
 }
 
 impl StateHash for Keys {

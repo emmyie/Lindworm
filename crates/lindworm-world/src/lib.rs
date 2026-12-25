@@ -30,6 +30,7 @@ mod physics;
 mod picture;
 mod project;
 mod random_player;
+mod rebuild;
 mod run_file;
 mod saved;
 mod scene;
@@ -82,11 +83,13 @@ pub mod __private {
     pub use crate::camera::Filming;
     pub use crate::difference::describe_difference;
     pub use crate::field::{unknown_field, write_field};
+    pub use crate::keys::rebuilt_keys;
     pub use crate::load::{add_scene, load, open_level};
     pub use crate::physics::{Index, Indexed};
     pub use crate::project::{
         Beginning, Next, Pause, begin_system, begin_tick, end_system, end_tick, prepare, restart,
     };
+    pub use crate::rebuild::Rebuild;
     pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;
     pub use crate::tiles::{cell_at, cell_center, cells_of_kind, set_tile, tile_kind};

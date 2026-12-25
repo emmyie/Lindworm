@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use lindworm_sim::Fx;
 
 use crate::field::short;
+use crate::rebuild::Rebuild;
 use crate::{Joints, SceneError, TileForm, TileKind};
 
 const HEADER: &str = "lindworm-frames 1";
@@ -74,6 +75,21 @@ impl Clip {
 
     pub fn new(name: &str, first: i32, last: i32) -> Clip {
         Clip { name: name.to_owned(), first, last, speed: Clip::SPEED, repeat: true }
+    }
+}
+
+impl Rebuild for Sheet {
+    fn rebuilt(&self) -> Sheet {
+        let Sheet { picture, columns, rows, smooth, clips, forms, kinds } = self;
+        Sheet {
+            picture: picture.clone(),
+            columns: *columns,
+            rows: *rows,
+            smooth: *smooth,
+            clips: clips.clone(),
+            forms: forms.clone(),
+            kinds: kinds.clone(),
+        }
     }
 }
 

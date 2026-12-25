@@ -142,6 +142,33 @@ pub fn check_rollback<G: Game>(recording: &Recording<G>, depth: usize) -> Result
     Ok(())
 }
 
+/// Every `every` ticks, goes on with a state in which everything that is only kept to
+/// save time is worked out from nothing, see [`Game::rebuilt`]. Catches such a shortcut
+/// that became wrong. A snapshot copies it as it is, so [`check_rollback`] cannot see that.
+///
+/// # Errors
+///
+/// If the result differs from a plain run, or if [`play`] fails.
+///
+/// # Panics
+///
+/// If `every` is 0.
+pub fn check_rebuild<G: Game>(recording: &Recording<G>, every: u32) -> Result<(), RunError> {
+    assert!(every > 0, "rebuilding every 0 ticks makes no sense");
+    let expected = play(recording)?;
+    let mut sim = recording.first_state();
+    for inputs in recording.ticks() {
+        if sim.tick().is_multiple_of(every) {
+            sim = sim.rebuilt();
+            // Nothing of the state may be lost either.
+            expect_same(recording, &expected, &sim, "rebuilding")?;
+        }
+        step_or_crash(&mut sim, inputs).map_err(RunError::Crash)?;
+        expect_same(recording, &expected, &sim, "going on from a rebuilt state")?;
+    }
+    Ok(())
+}
+
 /// Steps two games in turn and expects the same results as running them alone.
 /// Catches state hidden outside the game, such as a global variable.
 ///

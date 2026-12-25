@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{EntityId, Fx, Rng, StateHash, StateHasher, Table, Vec2, hash_fields};
 
 use crate::camera::view;
+use crate::rebuild::Rebuild;
 use crate::{Blocks, Choice, Component, FieldValue, Kind, Objects, Place};
 
 /// The name of a file in the folder `sounds` of the project, such as `jump.wav`.
@@ -120,6 +121,13 @@ pub struct Sounds {
     groups: Vec<Group>,
 }
 hash_fields!(Sounds { played, music, groups });
+
+impl Rebuild for Sounds {
+    fn rebuilt(&self) -> Sounds {
+        let Sounds { played, music, groups } = self;
+        Sounds { played: played.clone(), music: music.clone(), groups: groups.clone() }
+    }
+}
 
 #[derive(Clone)]
 struct Played {
