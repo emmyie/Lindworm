@@ -310,6 +310,21 @@ fn the_best_results_are_kept() {
     assert_eq!(crate::best::words(&trial.world), "Most kills {#ffe08a}12{#}");
 }
 
+/// Space also shoots, and nobody stops to shoot in time.
+#[test]
+fn whoever_shoots_to_the_end_still_sees_the_ending() {
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+    crate::ending::lose(&mut trial.world);
+    for held in [&["shoot", "menu_press"][..], &["menu_press"]] {
+        trial.wait(1);
+        assert!(is_over(&trial.world));
+        let pad = trial.world.act(held, &[], Vec2::ZERO);
+        trial.step(pad);
+    }
+    trial.wait(1);
+    assert!(!is_over(&trial.world));
+}
+
 /// Random keys, which go on from states where something new happened.
 #[test]
 fn random_input_never_breaks_the_rules() {

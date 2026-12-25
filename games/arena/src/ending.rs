@@ -37,7 +37,9 @@ pub fn update(world: &mut World) {
             }
         }
     }
-    if world.keys.pressed("menu_press") && !world.ending.ids().is_empty() {
+    // One key can do both, and whoever dies while shooting has not seen the words yet.
+    let is_pressed = world.keys.pressed("menu_press") && !world.keys.pressed("shoot");
+    if is_pressed && !world.ending.ids().is_empty() {
         world.restart();
     }
 }
