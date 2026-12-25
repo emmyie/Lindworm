@@ -192,9 +192,10 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         (run.note, run.code, run.changes) = (note, code, changes.clone());
         (runs.add(&run), run)
     };
-    // Most of what random keys press has nothing to do with what goes wrong.
+    // Most of what random keys press has nothing to do with what goes wrong. A repeated
+    // run stays as it is, to be compared with the earlier one.
     let is_random = |order: &Order| matches!(order, Order::Bot { name: RandomPlayer::NAME, .. });
-    let is_random = orders.iter().any(is_random);
+    let is_random = earlier.is_none() && orders.iter().any(is_random);
     let shorten = |game: &mut Game, played: &mut Played, seed: u64| {
         if is_random { played.shorten(game, seed, &scene_text) } else { None }
     };
