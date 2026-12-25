@@ -109,6 +109,8 @@ pub struct ViewState {
     code_menu: Rect,
     /// Where the player's mouse is, in the units of a pad.
     game_mouse: [i16; 2],
+    /// The shape of the area that the game has, as in [`Pad::with_window`](lindworm_world::Pad).
+    game_window: u16,
     /// Where the game was shown in the last frame, in pixels: left, top, width and height.
     game_area: Option<[f32; 4]>,
     closed_sections: HashSet<String>,
@@ -148,6 +150,7 @@ impl Default for ViewState {
             find: find::FindState::default(),
             code_menu: Rect::default(),
             game_mouse: [0, 0],
+            game_window: 0,
             game_area: None,
             closed_sections: HashSet::new(),
         }

@@ -2,9 +2,10 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use lindworm_sim::{EntityId, Fx, Game, Table, Tick, Vec2, hash_fields};
+use lindworm_sim::{EntityId, Fx, Game, StateHash, StateHasher, Table, Tick, Vec2};
 
 use crate::camera::{Filming, move_cameras, view};
+use crate::interface::{Interface, TABLES, click, finish_interface, pressed_button};
 use crate::load::find;
 use crate::physics::{Index, Indexed, near};
 use crate::rebuild::Rebuild;
@@ -13,9 +14,9 @@ use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
 use crate::writing::write_on;
 use crate::{
-    AnyTable, Button, Camera, Chosen, Collider, DebugDrawing, GameSettings, Keys, Log, Mapped,
-    Moving, Objects, Pad, Picture, Place, Saved, Scene, Settings, Shape, Sheet, Sound, Sounds,
-    Soundscape, Sprite, Text, Tiles,
+    AnyTable, Bar, Button, Camera, Chosen, Collider, DebugDrawing, Entry, GameSettings, Keys, Log,
+    Mapped, Moving, Objects, Overlay, Pad, Pages, Picker, Picture, Pin, Place, PushButton, Saved,
+    Scene, Settings, Shape, Sheet, Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -37,6 +38,15 @@ pub struct Blocks<'a> {
     pub index: &'a Index,
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
+    pub overlay: &'a Table<Overlay>,
+    pub pin: &'a Table<Pin>,
+    pub stack: &'a Table<Stack>,
+    pub pages: &'a Table<Pages>,
+    pub button: &'a Table<PushButton>,
+    pub slider: &'a Table<Slider>,
+    pub picker: &'a Table<Picker>,
+    pub entry: &'a Table<Entry>,
+    pub bar: &'a Table<Bar>,
     pub sound: &'a Table<Sound>,
     pub sounds: &'a Sounds,
     pub keys: &'a Keys,
@@ -87,6 +97,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn aging(&mut self) -> Aging<'_>;
 
     fn filming(&mut self) -> Filming<'_>;
+
+    fn interface(&mut self) -> Interface<'_>;
 
     fn mapped(&mut self) -> Mapped<'_>;
 
@@ -141,6 +153,23 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         self.blocks().keys.act(pad, held, ways)
     }
 
+    /// The name of the button that the player pressed in this tick, for rules such as
+    /// `if world.pressed_button() == Some("Buy")`.
+    fn pressed_button(&self) -> Option<&str> {
+        pressed_button(&self.blocks())
+    }
+
+    /// What a [`Bot`] does to press the button with this name, or to click on something else
+    /// that the player can choose. The mouse goes down on it, and up again in the next tick,
+    /// so return this for as long as it is there. Nothing if there is no such button, or if
+    /// it is off.
+    fn click(&self, name: &str) -> Option<Pad>
+    where
+        Self: Sized,
+    {
+        click(self, name)
+    }
+
     /// Where a place in the world is for the mouse of a [`Pad`].
     fn in_view(&self, mouse: Vec2) -> [i16; 2] {
         let (center, camera) = view(&self.blocks());
@@ -167,6 +196,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 pub struct Beginning {
     scenes: Arc<Scene>,
     next: Option<Next>,
+    /// Whether any scene has a part of an interface.
+    has_interface: bool,
 }
 
 #[derive(Clone)]
@@ -177,7 +208,8 @@ pub enum Next {
 
 impl Beginning {
     pub fn new(scenes: Arc<Scene>) -> Beginning {
-        Beginning { scenes, next: None }
+        let has_interface = scenes.uses_any(&TABLES);
+        Beginning { scenes, next: None, has_interface }
     }
 
     pub fn scenes(&self) -> Arc<Scene> {
@@ -190,6 +222,14 @@ impl Beginning {
 
     pub fn sheets(&self) -> &[Sheet] {
         &self.scenes.sheets
+    }
+
+    /// Whether the tables of an interface are a part of the hash. Without one, they are left
+    /// out, so that a game keeps the hashes that it stored before there were any.
+    pub fn has_interface(&self, tables: &[(&'static str, &dyn AnyTable)]) -> bool {
+        let is_used =
+            |(name, table): &(&str, &dyn AnyTable)| TABLES.contains(name) && !table.is_empty();
+        self.has_interface || tables.iter().any(is_used)
     }
 
     pub fn restart(&mut self) {
@@ -220,20 +260,33 @@ pub struct Pause {
     /// What the rules asked for last.
     pub is_wanted: bool,
     pub is_on: bool,
+    /// Whether an overlay asked for it.
+    pub is_by_overlay: bool,
 }
-hash_fields!(Pause { is_wanted, is_on });
+
+impl StateHash for Pause {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        let Pause { is_wanted, is_on, is_by_overlay } = self;
+        is_wanted.hash_into(hasher);
+        is_on.hash_into(hasher);
+        // It came with 0.1.9. The hashes that games have stored before stay the same.
+        if *is_by_overlay {
+            is_by_overlay.hash_into(hasher);
+        }
+    }
+}
 
 impl Rebuild for Pause {
     fn rebuilt(&self) -> Pause {
-        let Pause { is_wanted, is_on } = *self;
-        Pause { is_wanted, is_on }
+        let Pause { is_wanted, is_on, is_by_overlay } = *self;
+        Pause { is_wanted, is_on, is_by_overlay }
     }
 }
 
 impl Rebuild for Beginning {
     fn rebuilt(&self) -> Beginning {
-        let Beginning { scenes, next } = self;
-        Beginning { scenes: Arc::new(scenes.rebuilt()), next: next.clone() }
+        let Beginning { scenes, next, has_interface: _ } = self;
+        Beginning { next: next.clone(), ..Beginning::new(Arc::new(scenes.rebuilt())) }
     }
 }
 
@@ -303,6 +356,7 @@ pub fn end_tick(world: &mut impl Project) {
         animate(world.animated());
         move_cameras(world.filming());
     }
+    finish_interface(world);
     write_on(world.texts());
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
@@ -318,8 +372,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 ///
 /// `World` is a plain struct with one public table per component. Next to the
 /// components of the game it has `place`, `shape`, `sprite`, `animation`, `tiles`,
-/// `text`, `body`, `collider`, `hinge`, `camera`, `sound` and `lifetime`, and these
-/// fields:
+/// `text`, `body`, `collider`, `hinge`, `camera`, `sound` and `lifetime`, those of an
+/// interface, which are `overlay`, `pin`, `stack`, `pages`, `button`, `slider`, `picker`,
+/// `entry` and `bar`, and these fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
 /// - `objects`: all objects with their names. Add and remove them here.
@@ -401,6 +456,15 @@ macro_rules! project {
             camera: $crate::Camera,
             sound: $crate::Sound,
             lifetime: $crate::Lifetime,
+            overlay: $crate::Overlay,
+            pin: $crate::Pin,
+            stack: $crate::Stack,
+            pages: $crate::Pages,
+            button: $crate::PushButton,
+            slider: $crate::Slider,
+            picker: $crate::Picker,
+            entry: $crate::Entry,
+            bar: $crate::Bar,
             $($table: $component,)*
             ;
             $($($always),*)?
@@ -681,6 +745,7 @@ macro_rules! __world {
                             &mut world.__index,
                             tick,
                         );
+                        $crate::__private::use_interface(world);
                     },
                 },
                 $($crate::System {
@@ -769,7 +834,7 @@ macro_rules! __world {
                     $($table,)*
                     __pause,
                     // It is the same after every tick of a run.
-                    __beginning: _,
+                    __beginning: beginning,
                     // It only makes `near` faster.
                     __index: _,
                 } = self;
@@ -783,8 +848,16 @@ macro_rules! __world {
                 part("sounds", sounds);
                 part("log", log);
                 part("debug drawing", debug);
-                $(part(stringify!($table), $table);)*
+                let has_interface = beginning.has_interface(&$crate::Project::tables(self));
+                let is_interface =
+                    |name: &str| $crate::__private::INTERFACE_TABLES.contains(&name);
+                $(if !is_interface(stringify!($table)) {
+                    part(stringify!($table), $table);
+                })*
                 part("the pause", __pause);
+                $(if has_interface && is_interface(stringify!($table)) {
+                    part(stringify!($table), $table);
+                })*
             }
 
             fn describe_difference(
@@ -815,6 +888,15 @@ macro_rules! __world {
                     index: &self.__index,
                     text: &self.text,
                     camera: &self.camera,
+                    overlay: &self.overlay,
+                    pin: &self.pin,
+                    stack: &self.stack,
+                    pages: &self.pages,
+                    button: &self.button,
+                    slider: &self.slider,
+                    picker: &self.picker,
+                    entry: &self.entry,
+                    bar: &self.bar,
                     sound: &self.sound,
                     sounds: &self.sounds,
                     keys: &self.keys,
@@ -890,6 +972,32 @@ macro_rules! __world {
                     objects: &self.objects,
                     place: &mut self.place,
                     camera: &mut self.camera,
+                }
+            }
+
+            fn interface(&mut self) -> $crate::__private::Interface<'_> {
+                $crate::__private::Interface {
+                    tick: self.tick,
+                    objects: &mut self.objects,
+                    keys: &mut self.keys,
+                    sounds: &mut self.sounds,
+                    settings: &mut self.settings,
+                    place: &mut self.place,
+                    shape: &mut self.shape,
+                    sprite: &mut self.sprite,
+                    text: &mut self.text,
+                    camera: &self.camera,
+                    overlay: &mut self.overlay,
+                    pin: &self.pin,
+                    stack: &mut self.stack,
+                    pages: &mut self.pages,
+                    button: &mut self.button,
+                    slider: &mut self.slider,
+                    picker: &mut self.picker,
+                    entry: &mut self.entry,
+                    bar: &mut self.bar,
+                    pause: &mut self.__pause,
+                    beginning: &mut self.__beginning,
                 }
             }
 

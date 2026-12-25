@@ -23,6 +23,7 @@ mod difference;
 mod field;
 mod form;
 mod game_settings;
+mod interface;
 mod keys;
 mod load;
 mod objects;
@@ -52,6 +53,10 @@ pub use debug::{DebugDrawing, Mark, MarkForm};
 pub use field::{Field, FieldValue, Kind};
 pub use form::{Form, Outline, Points};
 pub use game_settings::GameSettings;
+pub use interface::{
+    Area, Bar, Does, Entry, Liveliness, Overlay, Pages, Picker, Pin, PushButton, Sets, Side,
+    Slider, Stack,
+};
 pub use keys::{Asked, Button, Keys, Pad, PadBits, Pointer, Ways, Wish, way_of_keys};
 pub use lindworm_derive::{Choice, Component};
 pub use lindworm_sim::{
@@ -83,6 +88,10 @@ pub mod __private {
     pub use crate::camera::Filming;
     pub use crate::difference::describe_difference;
     pub use crate::field::{unknown_field, write_field};
+    pub use crate::interface::{
+        Arranged, Interface, TABLES as INTERFACE_TABLES, arrange, finish_interface, held_by,
+        order_by_place, pinned, use_interface,
+    };
     pub use crate::keys::rebuilt_keys;
     pub use crate::load::{add_scene, load, open_level};
     pub use crate::physics::{Index, Indexed};

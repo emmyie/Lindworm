@@ -218,6 +218,8 @@ pub struct SettingsInfo {
     pub fps_cap: u32,
     pub mouse_speed: f32,
     pub pointer: PointerInfo,
+    /// Whether the player writes, so that the game needs letters.
+    pub is_writing: bool,
 }
 
 /// See [`lindworm_world::Pointer`].
@@ -238,6 +240,7 @@ impl Default for SettingsInfo {
             fps_cap: 0,
             mouse_speed: 1.0,
             pointer: PointerInfo::Arrow,
+            is_writing: false,
         }
     }
 }
@@ -385,6 +388,8 @@ pub struct Drawn {
     pub half: [f32; 2],
     pub color: [u8; 4],
     pub look: DrawnLook,
+    /// Left, bottom, right and top of the area outside of which nothing of it shows.
+    pub area: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

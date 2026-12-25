@@ -30,20 +30,23 @@ pub struct Objects {
     /// The objects of the scene that is being added, by their IDs in it. Empty
     /// between two ticks.
     known: Vec<(u32, EntityId)>,
+    /// The objects that were added in this tick, in their order. Empty between two ticks.
+    new: Vec<EntityId>,
 }
 
 impl Rebuild for Objects {
     fn rebuilt(&self) -> Objects {
-        let Objects { pool, removed, level, known: _ } = self;
-        // What is known is only there while a scene is added.
-        let known = Vec::new();
-        Objects { pool: pool.without_shortcuts(), removed: removed.clone(), level: *level, known }
+        let Objects { pool, removed, level, known: _, new: _ } = self;
+        // What is known is only there while a scene is added, and what is new during a tick.
+        let (known, new) = (Vec::new(), Vec::new());
+        let pool = pool.without_shortcuts();
+        Objects { pool, removed: removed.clone(), level: *level, known, new }
     }
 }
 
 impl StateHash for Objects {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Objects { pool, removed, level, known: _ } = self;
+        let Objects { pool, removed, level, known: _, new: _ } = self;
         pool.hash_into(hasher);
         removed.hash_into(hasher);
         level.hash_into(hasher);
@@ -57,7 +60,15 @@ impl Objects {
 
     /// Adds an object. Give it components by setting them in their tables.
     pub fn add(&mut self, name: &str) -> EntityId {
-        self.pool.add(Object { name: name.to_owned(), parent: None, scene_id: None, part_of: None })
+        let object = Object { name: name.to_owned(), parent: None, scene_id: None, part_of: None };
+        let id = self.pool.add(object);
+        self.new.push(id);
+        id
+    }
+
+    /// The objects that were added since the last call, in their order.
+    pub(crate) fn take_new(&mut self) -> Vec<EntityId> {
+        core::mem::take(&mut self.new)
     }
 
     /// Removes an object and everything inside of it, once the current system is

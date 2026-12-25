@@ -408,7 +408,10 @@ impl Workspace {
             }
         }
         self.look_at_browse();
-        self.run.update(elapsed, input);
+        if self.run.update(elapsed, input) {
+            self.keys.next_tick();
+        }
+        self.keys.set_writing(self.run.moment().is_some_and(|moment| moment.settings.is_writing));
         self.look_at_defaults();
         self.sounds.hear(self.run.take_sounds(), self.run.is_moving());
         if let Some(wish) = self.run.take_wish() {

@@ -28,9 +28,10 @@ pub fn hold_mouse(workspace: &Workspace, ui: &Ui, controls: &mut Controls) {
 /// What the player holds down, for the next ticks.
 pub fn pad(workspace: &Workspace, ui: &Ui) -> PadBits {
     if !has_controls(workspace, ui) {
-        return Pad::default().to_bits();
+        return Pad::default().with_window(workspace.view.game_window).to_bits();
     }
-    workspace.keys.pad(workspace.view.game_mouse).to_bits()
+    let pad = workspace.keys.pad(workspace.view.game_mouse);
+    pad.with_window(workspace.view.game_window).to_bits()
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
@@ -63,6 +64,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let mouse = ui.input.mouse;
     let from_middle = [mouse[0] - area.center()[0], area.center()[1] - mouse[1]];
     workspace.view.game_mouse = fit.mouse(from_middle);
+    workspace.view.game_window = fit.window();
     let at = fit.world(from_middle);
 
     let is_frozen = workspace.run.phase() == Phase::Frozen;

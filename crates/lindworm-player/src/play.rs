@@ -81,6 +81,7 @@ pub fn play<W: Project>(
         now: start,
         clock: Clock::default(),
         mouse: [0, 0],
+        window: 0,
         crash: None,
         pictures,
         sounds,
@@ -172,6 +173,8 @@ struct Player<W: Project> {
     now: Sim<W>,
     clock: Clock,
     mouse: [i16; 2],
+    /// The shape of the window, as in [`Pad::with_window`].
+    window: u16,
     crash: Option<Crash>,
     pictures: Pictures,
     sounds: SoundPlayer,
@@ -216,10 +219,11 @@ impl<W: Project> Program for Player<W> {
         while self.crash.is_none() && self.clock.take_tick() {
             let began = Instant::now();
             self.before.clone_from(&self.now);
-            let mut pad = self.keys.pad(self.mouse);
+            let mut pad = self.keys.pad(self.mouse).with_window(self.window);
             if mem::take(&mut has_switched) {
                 pad = pad.with_switched_window();
             }
+            self.keys.next_tick();
             if let Err(crash) = step(&mut self.now, pad) {
                 eprintln!("{crash}");
                 // The last good state stays on the screen.
@@ -229,6 +233,7 @@ impl<W: Project> Program for Player<W> {
                 break;
             }
             self.sounds.hear(&soundscape(&self.now.game().soundscape()));
+            self.keys.set_writing(self.now.game().blocks().keys.is_writing());
             if let Some(wish) = self.now.game().blocks().keys.wish() {
                 let wish = lindworm_link::wish(wish);
                 // A page cannot close itself, and would only stand still.
@@ -253,6 +258,7 @@ impl<W: Project> Program for Player<W> {
         let [x, y] = controls.mouse_pixels;
         let from_middle = [x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y];
         self.mouse = fit.mouse(from_middle);
+        self.window = fit.window();
         self.fonts.begin_frame();
         let media = Media { pictures: &self.pictures, fonts: &self.fonts };
         let mut canvas = fit.canvas(&scenery, media);

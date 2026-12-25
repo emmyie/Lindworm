@@ -1,0 +1,340 @@
+//! Menus, and everything else that stays on the screen.
+//!
+//! At the start of a tick, before every rule, [`use_interface`] finds out what the player
+//! chose and pressed, so that rules can ask for it. At its end, [`finish_interface`] does
+//! what the buttons do, and puts everything in its place. In between, a rule still sees
+//! the menu that is about to close.
+
+mod arrange;
+mod choices;
+mod layout;
+mod look;
+mod parts;
+mod seen;
+mod settings;
+mod steer;
+mod typing;
+
+use alloc::vec::Vec;
+
+use lindworm_sim::{EntityId, Fx, Table, Vec2};
+
+pub use arrange::{Arranged, arrange, held_by, order_by_place, pinned};
+pub use choices::{Does, Entry, Picker, PushButton, Sets, Slider};
+pub use parts::{Bar, Liveliness, Overlay, Pages, Pin, Side, Stack};
+pub use seen::{Area, Showing};
+
+use crate::load::add_scene;
+use crate::project::{Beginning, Pause, remove_gone};
+use crate::{
+    Blocks, Camera, Keys, Objects, Pad, Place, Project, SceneFile, Settings, Shape, Sounds, Sprite,
+    Text,
+};
+
+/// The components of an interface. A game without any of them keeps the hashes that it had
+/// before there were any.
+pub const TABLES: [&str; 9] =
+    ["overlay", "pin", "stack", "pages", "button", "slider", "picker", "entry", "bar"];
+
+/// What drawing adds to the order of everything in an overlay, for each of its layers.
+const ORDERS_IN_A_LAYER: i32 = 1000;
+
+/// What it takes to run an interface.
+pub struct Interface<'a> {
+    pub tick: u32,
+    pub objects: &'a mut Objects,
+    pub keys: &'a mut Keys,
+    pub sounds: &'a mut Sounds,
+    pub settings: &'a mut Settings,
+    pub place: &'a mut Table<Place>,
+    pub shape: &'a mut Table<Shape>,
+    pub sprite: &'a mut Table<Sprite>,
+    pub text: &'a mut Table<Text>,
+    pub camera: &'a Table<Camera>,
+    pub overlay: &'a mut Table<Overlay>,
+    pub pin: &'a Table<Pin>,
+    pub stack: &'a mut Table<Stack>,
+    pub pages: &'a mut Table<Pages>,
+    pub button: &'a mut Table<PushButton>,
+    pub slider: &'a mut Table<Slider>,
+    pub picker: &'a mut Table<Picker>,
+    pub entry: &'a mut Table<Entry>,
+    pub bar: &'a mut Table<Bar>,
+    pub pause: &'a mut Pause,
+    pub beginning: &'a mut Beginning,
+}
+
+impl Interface<'_> {
+    /// The overlay around an object, or itself.
+    fn overlay_of(&self, id: EntityId) -> Option<EntityId> {
+        if self.overlay.has(id) {
+            return Some(id);
+        }
+        self.objects.parents(id).find(|outer| self.overlay.has(*outer))
+    }
+
+    /// Whether there is anything to do.
+    fn is_used(&self) -> bool {
+        self.overlay.iter().next().is_some()
+            || self.stack.iter().next().is_some()
+            || self.pages.iter().next().is_some()
+            || self.pin.iter().next().is_some()
+            || self.bar.iter().next().is_some()
+    }
+
+    /// Everything that can be chosen now in an overlay.
+    fn choices_in(&self, overlay: EntityId) -> Vec<EntityId> {
+        let buttons = self.button.iter().filter(|(_, button)| !button.off).map(|(id, _)| id);
+        let sliders = self.slider.iter().filter(|(_, slider)| !slider.off).map(|(id, _)| id);
+        let pickers = self.picker.iter().filter(|(_, picker)| !picker.off).map(|(id, _)| id);
+        let entries = self.entry.iter().filter(|(_, entry)| !entry.off).map(|(id, _)| id);
+        let all = buttons.chain(sliders).chain(pickers).chain(entries);
+        let all = all.filter(|id| self.overlay_of(*id) == Some(overlay));
+        all.filter(|id| !self.showing().is_hidden(*id)).collect()
+    }
+
+    /// What the hint text says about something.
+    fn hint_of(&self, id: EntityId) -> Option<&str> {
+        let hint = self.button.get(id).map(|it| &it.hint);
+        let hint = hint.or_else(|| self.slider.get(id).map(|it| &it.hint));
+        let hint = hint.or_else(|| self.picker.get(id).map(|it| &it.hint));
+        hint.or_else(|| self.entry.get(id).map(|it| &it.hint)).map(|hint| hint.as_str())
+    }
+
+    /// The scale of something while it neither glows nor sinks.
+    fn first_scale(&self, id: EntityId) -> Vec2 {
+        let look = self.button.get(id).map(|it| it.look);
+        let look = look.or_else(|| self.slider.get(id).map(|it| it.look));
+        let look = look.or_else(|| self.picker.get(id).map(|it| it.look));
+        let look = look.or_else(|| self.entry.get(id).map(|it| it.look));
+        let first = look.and_then(|look| look.first).map(|(scale, _)| scale);
+        first.unwrap_or_else(|| self.place.get(id).cloned().unwrap_or_default().scale)
+    }
+
+    /// The overlay that has the keys, with all of its choices.
+    fn top(&self) -> Option<(EntityId, Vec<EntityId>)> {
+        let all = self.overlay.iter().map(|(id, overlay)| (overlay.layer, id));
+        let mut all: Vec<(i32, EntityId)> = all.collect();
+        all.sort();
+        let with_choices = all.into_iter().rev().map(|(_, id)| (id, self.choices_in(id)));
+        with_choices.into_iter().find(|(_, choices)| !choices.is_empty())
+    }
+
+    /// Width and height of a shape or a sprite, before any scale.
+    fn own_size(&self, id: EntityId) -> Option<Vec2> {
+        let shape = self.shape.get(id).map(|shape| shape.size);
+        shape.or_else(|| self.sprite.get(id).map(|sprite| sprite.size))
+    }
+
+    /// The same, also for a stack or for pages without a shape of their own.
+    fn size_of(&self, id: EntityId) -> Option<Vec2> {
+        let stack = || self.stack.get(id).map(|stack| stack.seen);
+        let page = || self.own_size(self.pages.get(id)?.shown?);
+        self.own_size(id).or_else(stack).or_else(page)
+    }
+
+    fn set_size(&mut self, id: EntityId, size: Vec2) {
+        if let Some(shape) = self.shape.get_mut(id) {
+            shape.size = size;
+        } else if let Some(sprite) = self.sprite.get_mut(id) {
+            sprite.size = size;
+        }
+    }
+
+    /// How large the player wants an overlay.
+    fn size_of_overlay(&self, resizes: bool) -> Fx {
+        let size = self.settings.interface_size.clamp(Fx::ratio(1, 4), Fx::int(4));
+        if resizes { size } else { Fx::ONE }
+    }
+
+    fn place_of(&self, id: EntityId) -> Place {
+        self.objects.place(self.place, id)
+    }
+
+    fn is_mouse_over(&self, id: EntityId, around: Fx) -> bool {
+        let place = self.place_of(id);
+        let Some(size) = self.size_of(id) else { return false };
+        let at = place.inner_point(self.mouse());
+        let is_near = |at: Fx, size: Fx| {
+            let half = size.saturating_mul(Fx::ratio(1, 2));
+            at.max(-Fx::MAX).abs() < half.saturating_add(around)
+        };
+        let area = self.showing().area(id);
+        is_near(at.x, size.x)
+            && is_near(at.y, size.y)
+            && area.is_none_or(|area| area.has(self.mouse()))
+    }
+
+    /// Where the mouse is in the world.
+    fn mouse(&self) -> Vec2 {
+        let (center, height) = self.view();
+        center + self.keys.mouse_in_view() * (height * Fx::ratio(1, 2))
+    }
+
+    /// The middle of the view and its height.
+    fn view(&self) -> (Vec2, Fx) {
+        match self.camera.iter().next() {
+            Some((id, camera)) => (self.place_of(id).position, camera.height),
+            None => (Vec2::ZERO, Camera::default().height),
+        }
+    }
+}
+
+/// Finds out what the player chose and pressed.
+pub fn use_interface(world: &mut impl Project) {
+    let mut interface = world.interface();
+    if interface.overlay.iter().next().is_none() {
+        return;
+    }
+    settings::read_all(&mut interface);
+    steer::forget_presses(&mut interface);
+    let was_writing = typing::written(&interface).is_some();
+    let is_only_writing = typing::write(&mut interface);
+    if let Some((overlay, choices)) = interface.top().filter(|_| !is_only_writing) {
+        steer::steer(&mut interface, overlay, &choices);
+    }
+    settings::write_changed(&mut interface);
+    let is_writing = was_writing || typing::written(&interface).is_some();
+    interface.keys.set_writing(is_writing);
+}
+
+/// A scene that a button or an entry opens.
+struct Opened {
+    scene: SceneFile,
+    /// The entry that its letters are for.
+    writes: Option<EntityId>,
+}
+
+/// Does what was pressed, and puts everything in its place.
+pub fn finish_interface(world: &mut impl Project) {
+    let mut interface = world.interface();
+    if !interface.is_used() && !interface.pause.is_by_overlay {
+        interface.objects.take_new();
+        interface.keys.set_writing(false);
+        return;
+    }
+    let scenes = interface.beginning.scenes();
+    let pressed = interface.button.iter().filter(|(_, button)| button.is_pressed && !button.off);
+    let pressed: Vec<EntityId> = pressed.map(|(id, _)| id).collect();
+    let opened = pressed.into_iter().filter_map(|id| interface.press(id));
+    let opened: Vec<Opened> = opened.collect();
+    let keyboard = interface.missing_keyboard();
+    interface.close_overlays();
+    remove_gone(world);
+    for Opened { scene, writes } in opened.into_iter().chain(keyboard) {
+        let id = add_scene(world, &scenes, &scene.0, Vec2::ZERO);
+        if let Some(overlay) = world.interface().overlay.get_mut(id) {
+            overlay.writes = writes;
+        }
+    }
+
+    let mut interface = world.interface();
+    interface.follow_pause();
+    let is_writing = typing::written(&interface).is_some();
+    interface.keys.set_writing(is_writing);
+    settle(world);
+}
+
+/// Shows all values and puts everything in its place, also before the first tick.
+pub fn settle(world: &mut impl Project) {
+    let mut interface = world.interface();
+    if !interface.is_used() {
+        interface.objects.take_new();
+        return;
+    }
+    settings::read_all(&mut interface);
+    look::show_all(&mut interface);
+    layout::put_in_place(&mut interface);
+}
+
+/// The name of the button that is pressed in this tick.
+pub fn pressed_button<'a>(blocks: &Blocks<'a>) -> Option<&'a str> {
+    let pressed = blocks.button.iter().find(|(_, button)| button.is_pressed);
+    pressed.map(|(id, _)| blocks.objects.name(id))
+}
+
+/// What a player does to click on something that can be chosen: the mouse goes down on it in
+/// one tick, and up in the next.
+pub fn click(world: &impl Project, name: &str) -> Option<Pad> {
+    let blocks = world.blocks();
+    let Blocks { objects, button, slider, picker, entry, .. } = blocks;
+    let can_be_chosen = |id: EntityId| {
+        let is_off = button.get(id).map(|it| it.off);
+        let is_off = is_off.or_else(|| slider.get(id).map(|it| it.off));
+        let is_off = is_off.or_else(|| picker.get(id).map(|it| it.off));
+        is_off.or_else(|| entry.get(id).map(|it| it.off)) == Some(false)
+    };
+    let named = objects.iter().filter(|(_, object)| object.name == name).map(|(id, _)| id);
+    let showing = Showing::of(&blocks);
+    // What is in the overlay on top comes before the rest.
+    let layer = |id: &EntityId| (order_of(&blocks, *id), *id);
+    let shown = named.filter(|id| can_be_chosen(*id) && !showing.is_hidden(*id));
+    let id = shown.max_by_key(layer)?;
+    let held = [crate::Button::MouseLeft];
+    let held = if blocks.keys.is_down(held[0]) { &[] } else { &held[..] };
+    Some(world.press(held, objects.place(blocks.place, id).position))
+}
+
+impl Interface<'_> {
+    /// Does what a button does. Returns the scene that it opens.
+    fn press(&mut self, id: EntityId) -> Option<Opened> {
+        let button = self.button.get(id)?;
+        match button.does {
+            Does::Nothing => {}
+            Does::Open => return Some(Opened { scene: button.scene.clone(), writes: None }),
+            Does::Close => {
+                let overlay = self.overlay_of(id).and_then(|id| self.overlay.get_mut(id));
+                overlay?.is_closing = true;
+            }
+            Does::OpenLevel => {
+                self.beginning.open_level(button.scene.0.clone());
+                self.pause.is_wanted = false;
+            }
+            Does::Restart => self.beginning.restart(),
+            Does::Quit => self.keys.quit(),
+            Does::ChangeKey => {
+                let action = button.action.clone();
+                self.keys.ask_for_key(&action);
+            }
+            Does::FirstKeys => self.keys.use_first_keys(),
+            Does::ShowPage => {
+                let page = button.page?;
+                let pages = self.objects.get(page)?.parent?;
+                self.pages.get_mut(pages)?.shown = Some(page);
+            }
+            Does::Type | Does::Delete => typing::press_letter(self, id),
+        }
+        None
+    }
+
+    /// The keyboard for the entry that the player just began to write into with a controller.
+    fn missing_keyboard(&self) -> Option<Opened> {
+        let id = typing::written(self)?;
+        let entry = self.entry.get(id).filter(|entry| entry.has_keyboard)?;
+        let is_open = self.overlay.iter().any(|(_, overlay)| overlay.writes == Some(id));
+        (!is_open).then(|| Opened { scene: entry.keyboard.clone(), writes: Some(id) })
+    }
+
+    fn close_overlays(&mut self) {
+        for (id, _) in self.overlay.iter().filter(|(_, overlay)| overlay.is_closing) {
+            self.objects.remove(id);
+        }
+    }
+
+    /// Pauses the game when the first overlay appears that wants it, and goes on when the
+    /// last one is gone. In between, a rule can still do something else.
+    fn follow_pause(&mut self) {
+        let is_paused = self.overlay.iter().any(|(_, overlay)| overlay.pauses);
+        if is_paused != self.pause.is_by_overlay {
+            self.pause.is_by_overlay = is_paused;
+            self.pause.is_wanted = is_paused;
+        }
+    }
+}
+
+/// How much higher everything in an overlay is drawn, and whether an object is in one.
+pub fn order_of(blocks: &Blocks, id: EntityId) -> Option<i32> {
+    let all = core::iter::once(id).chain(blocks.objects.parents(id));
+    let layer = all.filter_map(|id| blocks.overlay.get(id)).last()?.layer;
+    Some(layer.saturating_mul(ORDERS_IN_A_LAYER))
+}

@@ -5,6 +5,7 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
 use crate::blocks::moved;
 use crate::camera::{shaken, view};
+use crate::interface::{Area, Showing, order_of};
 use crate::sprite::sheet_of;
 use crate::{
     Align, Blocks, Cells, Color, Form, Mark, Outline, Piece, Place, Sprite, Text, Tiles, Vertical,
@@ -39,6 +40,8 @@ pub struct Item {
     pub half: Vec2,
     pub color: Color,
     pub look: Look,
+    /// Nothing of it shows outside of this, because it is in a list that scrolls.
+    pub area: Option<Area>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -185,6 +188,15 @@ impl Picture {
             let look = Look::Text(Writing::new(text, &place, blocks));
             items.push((text.order, item(id, &place, size, text.color, look)));
         }
+        let showing = Showing::of(blocks);
+        if showing.is_needed() {
+            items.retain(|(_, item)| !showing.is_hidden(item.object));
+            items.iter_mut().for_each(|(_, item)| item.area = showing.area(item.object));
+        }
+        let has_overlay = blocks.overlay.iter().next().is_some();
+        for (order, item) in items.iter_mut().filter(|_| has_overlay) {
+            *order = order.saturating_add(order_of(blocks, item.object).unwrap_or(0));
+        }
         // Objects with the same order keep the order of their ids.
         items.sort_by_key(|(order, item)| (*order, item.object));
         let mut items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
@@ -193,6 +205,10 @@ impl Picture {
             // What the camera takes along has a fixed place on the screen.
             for item in items.iter_mut().filter(|item| is_in_camera(blocks, item.object)) {
                 item.center = moved(item.center, shaken);
+                item.area = item.area.map(|Area { from, to }| Area {
+                    from: moved(from, shaken),
+                    to: moved(to, shaken),
+                });
             }
         }
         Picture {
@@ -208,14 +224,16 @@ impl Picture {
 
 fn is_in_camera(blocks: &Blocks, object: EntityId) -> bool {
     let camera = blocks.camera.iter().next().map(|(id, _)| id);
-    Some(object) == camera || blocks.objects.parents(object).any(|outer| Some(outer) == camera)
+    order_of(blocks, object).is_some()
+        || Some(object) == camera
+        || blocks.objects.parents(object).any(|outer| Some(outer) == camera)
 }
 
 /// An item that is `size` large before the scale of its place.
 fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -> Item {
     let half = |size: Fx, scale: Fx| length(size.saturating_mul(scale)) * Fx::ratio(1, 2);
     let half = Vec2::new(half(size.x, place.scale.x), half(size.y, place.scale.y));
-    Item { object, center: place.position, angle: place.angle, half, color, look }
+    Item { object, center: place.position, angle: place.angle, half, color, look, area: None }
 }
 
 /// Without the sign. Unlike [`Fx::abs`], it works for every number, also for

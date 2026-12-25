@@ -165,6 +165,13 @@ impl Scene {
         self.objects.iter().find(|object| object.id == id)
     }
 
+    /// Whether an object in this scene or in any other one has one of these components.
+    pub(crate) fn uses_any(&self, components: &[&str]) -> bool {
+        let is_used = |part: &Part| components.contains(&part.component.as_str());
+        let mut parts = self.objects.iter().flat_map(|object| &object.parts);
+        parts.any(is_used) || self.others.iter().any(|(_, scene)| scene.uses_any(components))
+    }
+
     pub fn other(&self, name: &str) -> Option<&Scene> {
         self.others.iter().find(|(other, _)| other == name).map(|(_, scene)| scene)
     }

@@ -631,11 +631,13 @@ impl Run {
     }
 
     /// Call it every frame. `input` is what the player does now.
-    pub fn update(&mut self, elapsed: Duration, input: PadBits) {
+    /// Returns whether a tick got the input.
+    pub fn update(&mut self, elapsed: Duration, mut input: PadBits) -> bool {
+        let ticks = self.inputs.len();
         self.read(|run| run.process.as_ref()?.receive());
         self.look_for_trouble();
         if !self.is_ready || self.phase == Phase::Stopped {
-            return;
+            return false;
         }
         if self.must_repeat {
             // One at a time, because every step of a drag changes the scene.
@@ -647,8 +649,11 @@ impl Run {
             while self.clock >= self.pace() && self.open_questions < MOST_OPEN_QUESTIONS {
                 self.clock -= self.pace();
                 self.push(input);
+                // A letter is typed once, also if this frame takes more than one tick.
+                input = Pad::from_bits(input).held_on().to_bits();
             }
             self.wait_for_ticks();
+            return self.inputs.len() > ticks;
         } else if self.is_watching && !self.must_show && !self.must_new_trace() {
             self.watch_on(elapsed);
         } else if self.open_questions == 0 {
@@ -660,6 +665,7 @@ impl Run {
                 self.ask_for_traces();
             }
         }
+        false
     }
 
     /// Graphs should be asked for now. While others are still made, watching goes on.
