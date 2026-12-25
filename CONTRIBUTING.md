@@ -75,4 +75,6 @@ Before each release, a program [breaks the engine on purpose](docs/TESTING.md#pl
 
 You may use AI tools. You are responsible for the result, so read it before you send it.
 
+To make AIs work better with Lindworm, start the skill [`improve-for-ai`](.agents/skills/improve-for-ai/SKILL.md) by its name in your AI app. If your app has no skills, tell it to follow that file. It looks for what changed, lets you choose, and measures whether an improvement helps.
+
 By contributing, you agree that your work is released under the [MIT license](LICENSE).
