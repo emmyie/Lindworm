@@ -245,7 +245,8 @@ impl Ui {
         self.is_dragging(id)
     }
 
-    pub(crate) fn is_dragging(&self, id: Id) -> bool {
+    /// Whether this control follows the mouse, without starting to.
+    pub fn is_dragging(&self, id: Id) -> bool {
         self.drag.as_ref().is_some_and(|drag| drag.id == id)
     }
 
@@ -512,6 +513,13 @@ impl Ui {
     }
 
     pub fn draw_line(&mut self, line: &Line, left: f32, middle: f32, style: Style, color: Color) {
+        // Most of a long list is scrolled out of sight, and its letters need not be
+        // made. They can reach further than the size of the style, such as the marks
+        // above a capital.
+        let reach = 2.0 * style.size();
+        if middle + reach < self.clip.top || middle - reach > self.clip.bottom() {
+            return;
+        }
         let (left, middle) = (left * self.scale, middle * self.scale);
         for placed in self.fonts.place(line, style, self.scale, left, middle) {
             let [width, height] = [placed.spot.width as f32, placed.spot.height as f32];
@@ -590,5 +598,48 @@ impl Clipboard {
     fn get(&mut self) -> String {
         let system = self.system().and_then(|system| system.get_text().ok());
         system.unwrap_or_else(|| self.text.clone()).replace('\r', "")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The letters of one line, drawn so that nothing shows outside of `clip`.
+    fn letters(ui: &mut Ui, clip: Rect, middle: f32, style: Style) -> Vec<Shape> {
+        ui.shapes.clear();
+        let line = ui.lay_out("Ǻg|{Éj_", style);
+        ui.clipped(clip, |ui| ui.draw_line(&line, 10.0, middle, style, ui.theme.text));
+        std::mem::take(&mut ui.shapes)
+    }
+
+    #[test]
+    fn a_line_has_letters_exactly_when_it_can_be_seen() {
+        use Style::{Body, Code, Large, Small, SmallCode, Strong, Title};
+        let mut ui = Ui::new(Theme::default());
+        let clip = Rect::new(0.0, 100.0, 300.0, 100.0);
+        for scale in [1.0, 1.25, 2.0] {
+            let screen = Screen { size: [300.0 * scale, 300.0 * scale], scale };
+            ui.begin_with(Input::default(), screen, Duration::ZERO);
+            for style in [Body, Strong, Small, Title, Large, Code, SmallCode] {
+                for step in 0..600 {
+                    let middle = step as f32 / 2.0;
+                    let all = letters(&mut ui, Rect::new(0.0, 0.0, 300.0, 300.0), middle, style);
+                    let cut = letters(&mut ui, clip, middle, style);
+                    let [bottom, top] = [clip.bottom(), clip.top].map(|y| 150.0 - y);
+                    let can_be_seen = all.iter().any(|shape| {
+                        shape.center[1] + shape.half[1] > bottom
+                            && shape.center[1] - shape.half[1] < top
+                    });
+                    let case = format!("{style:?} at {middle}, scale {scale}");
+                    if can_be_seen {
+                        assert_eq!(cut.len(), all.len(), "{case}");
+                    }
+                    if middle < 50.0 || middle > 250.0 {
+                        assert!(cut.is_empty(), "{case}");
+                    }
+                }
+            }
+        }
     }
 }
