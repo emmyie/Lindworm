@@ -51,7 +51,7 @@ fn is_better_along_y<T>(boxes: &[(Fine2, Fine2, T)]) -> bool {
 /// How many pairs the sweep compares along an axis on which the boxes start at `lows`
 /// and end at `highs`.
 fn comparisons(mut lows: Vec<Fine>, highs: impl Iterator<Item = Fine>) -> u64 {
-    lows.sort_unstable();
+    lows.sort();
     let started = highs.map(|high| lows.partition_point(|low| *low <= high) as u64);
     // Of all that start before a box ends, it is not compared with itself, and not
     // with those before it, which compare themselves with it.
@@ -81,7 +81,7 @@ mod tests {
     fn found(boxes: &Boxes) -> Vec<[u32; 2]> {
         let mut found = Vec::new();
         overlaps(boxes.clone(), |a, b| found.push([a.min(b), a.max(b)]));
-        found.sort_unstable();
+        found.sort();
         found
     }
 
@@ -96,7 +96,7 @@ mod tests {
                 }
             }
         }
-        all.sort_unstable();
+        all.sort();
         all
     }
 
