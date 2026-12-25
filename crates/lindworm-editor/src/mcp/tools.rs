@@ -87,7 +87,7 @@ fn texts(about: &str) -> Value {
 fn changes(values: &Value) -> Value {
     let mut changes = json!({
         "op": {
-            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action"],
+            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action", "settings"],
             "description": "add: a new object with `name`, or with `from` a copy of that \
         scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
         new_scene: makes the empty `scene`; only one with a single object at the top can be placed. \
@@ -100,7 +100,7 @@ fn changes(values: &Value) -> Value {
         `cells` with a `legend`. Look at the object with `project` to see the map in the same signs. trace: makes the collider of `object` a free form that goes around \
         what its picture shows, with at most so many `corners`, and tells its points. action: adds `action`, or \
         changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
-        world.keys.direction_of(\"move\"). remove_action: removes `action`."
+        world.keys.direction_of(\"move\"). remove_action: removes `action`. settings: changes the `settings` of the whole game."
         },
         "object": { "type": "string", "description": "Name or id. For set, remove, paint and trace." },
         "from": { "type": "string", "description": "Only for add: the scene to place a copy of." },
@@ -121,6 +121,7 @@ fn changes(values: &Value) -> Value {
             "items": { "type": "string" },
             "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
         },
+        "settings": { "type": "object", "description": "Only for settings: the new values by name, such as {\"title\": \"Night garden\", \"window\": [1280, 720], \"gravity\": 0}. `project` lists all of them. null brings back the usual value. The background and the gravity are those of cameras and bodies that have none of their own, and smooth_pictures is for pictures that do not say anything else.", "minProperties": 1 },
         "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
         "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
         "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },

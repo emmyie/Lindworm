@@ -124,11 +124,12 @@ pub fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: At) {
     let is_pressed = ui.clicks(area);
     // Dragging also keeps the mouse from other parts of the window.
     ui.drags(Id::new("scene"), area);
-    if !ui.is_typing() && ui.input.key(Key::Enter) {
+    let has_keys = !ui.is_typing() && workspace.view.dialogs.are_closed();
+    if has_keys && ui.input.key(Key::Enter) {
         return finish(workspace, ui);
     }
-    let takes_back = ui.hovers(area) && ui.input.right_clicked
-        || !ui.is_typing() && ui.input.key(Key::Backspace);
+    let takes_back =
+        ui.hovers(area) && ui.input.right_clicked || has_keys && ui.input.key(Key::Backspace);
     if takes_back {
         workspace.view.drawing.corners.pop();
         return;

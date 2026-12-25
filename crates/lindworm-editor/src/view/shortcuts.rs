@@ -1,6 +1,7 @@
+use lindworm_plugin::Menu;
 use lindworm_ui::{Icon, Id, Rect, Style, Ui};
 
-use crate::actions::{ACTIONS, Menu};
+use crate::commands::Commands;
 
 const SIZE: [f32; 2] = [960.0, 720.0];
 const LINE: f32 = 23.0;
@@ -28,10 +29,10 @@ const TYPING: [(&str, &str); 6] = [
 
 /// A page with all keys, made from the list of actions.
 /// Returns whether it stays open.
-pub fn show(ui: &mut Ui, is_new: bool) -> bool {
+pub fn show(ui: &mut Ui, commands: &Commands, is_new: bool) -> bool {
     let of_menu = |menu: Menu| {
-        let with_key = ACTIONS.iter().filter(|info| info.menu == menu);
-        let rows = with_key.map(|info| (info.name, info.shortcut.text()));
+        let inside = commands.all().iter().filter(|info| info.menu == menu);
+        let rows = inside.map(|info| (info.name, commands.text(info.action)));
         rows.filter(|(_, key)| !key.is_empty()).collect::<Vec<_>>()
     };
     let fixed = |list: &[(&'static str, &str)]| {

@@ -1,0 +1,10 @@
+[package]
+name = "theme-editor"
+description = "Changes the colors of the Lindworm editor inside of it."
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+lindworm-plugin = { path = "../../crates/lindworm-plugin" }

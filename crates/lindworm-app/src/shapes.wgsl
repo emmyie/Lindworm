@@ -25,6 +25,8 @@ const FORM = 6u;
 const SMOOTH_SIGN = 7u;
 const SIGN_LINE = 8u;
 const PIXEL_SIGN = 9u;
+// Added to one of the numbers above if the edges are not blended.
+const HARD = 256u;
 
 // How far the picture of a smooth sign reaches out from its edge, in its own pixels.
 const SIGN_REACH = 12.0;
@@ -41,6 +43,7 @@ struct Corner {
     @location(6) @interpolate(flat) fill: vec4f,
     @location(7) @interpolate(flat) border_color: vec4f,
     @location(8) @interpolate(flat) source: u32,
+    @location(9) @interpolate(flat) is_hard: u32,
 }
 
 @group(0) @binding(0) var<uniform> target_size: vec4f;
@@ -65,11 +68,12 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     let bottom = index == 2u || index == 4u || index == 5u;
     let side = vec2f(select(-1.0, 1.0, right), select(-1.0, 1.0, bottom));
 
+    let source = shape.source % HARD;
     let blur = shape.turn_border_blur.w;
     // Room for the soft edge. Smooth letters have theirs in the texture. Tiles have none,
     // and overlap a little, because rounding could leave gaps between them.
-    let is_tile = shape.source == PIXEL_TILE || shape.source == SMOOTH_TILE;
-    let is_letter = shape.source == LETTER || is_smooth_sign(shape.source);
+    let is_tile = source == PIXEL_TILE || source == SMOOTH_TILE;
+    let is_letter = source == LETTER || is_smooth_sign(source);
     let hard_margin = select(0.0, 0.005, is_tile);
     let margin = select(1.0 + blur, hard_margin, is_tile || is_letter);
     let local = side * (abs(shape.center_half.zw) + margin);
@@ -87,8 +91,14 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     corner.spot = shape.spot;
     corner.fill = shape.fill;
     corner.border_color = shape.border_color;
-    corner.source = shape.source;
+    corner.source = source;
+    corner.is_hard = shape.source / HARD;
     return corner;
+}
+
+// How much of a pixel is filled, if its middle is this far inside of an edge.
+fn filled(corner: Corner, inside: f32) -> f32 {
+    return select(clamp(inside + 0.5, 0.0, 1.0), step(0.0, inside), corner.is_hard != 0u);
 }
 
 // Distance to the edge of the box. Negative inside.
@@ -174,8 +184,9 @@ fn picture_color(corner: Corner) -> vec4f {
     var part = place - first;
     if corner.source != SMOOTH_PICTURE && corner.source != SMOOTH_TILE {
         // Blends over just one pixel of the screen, so that all squares look equally
-        // large, and move without jumping.
-        part = clamp((part - 0.5) / width + 0.5, vec2f(0.0), vec2f(1.0));
+        // large, and move without jumping. Hard edges are also between the squares.
+        let past = (part - 0.5) / width;
+        part = vec2f(filled(corner, past.x), filled(corner, past.y));
     }
     let top = mix(
         picture_pixel(corner, first),
@@ -261,7 +272,7 @@ fn fragment(corner: Corner) -> @location(0) vec4f {
         let found = picture_color(corner);
         let past = abs(corner.local) - abs(corner.half);
         let is_tile = corner.source == PIXEL_TILE || corner.source == SMOOTH_TILE;
-        let edge = select(clamp(0.5 - max(past.x, past.y), 0.0, 1.0), 1.0, is_tile);
+        let edge = select(filled(corner, -max(past.x, past.y)), 1.0, is_tile);
         color = vec4f(color.rgb * found.rgb / max(found.a, 0.0001), color.a * found.a * edge);
     } else {
         var distance = 0.0;
@@ -272,14 +283,14 @@ fn fragment(corner: Corner) -> @location(0) vec4f {
         }
         let border = corner.border_blur.x;
         if border > 0.0 {
-            let inner = clamp(0.5 - distance - border, 0.0, 1.0);
+            let inner = filled(corner, -distance - border);
             let edge = corner.border_color;
             let opacity = mix(edge.a, color.a, inner);
             let blended = mix(edge.rgb * edge.a, color.rgb * color.a, inner);
             color = vec4f(blended / max(opacity, 0.0001), opacity);
         }
         let blur = corner.border_blur.y;
-        let sharp = clamp(0.5 - distance, 0.0, 1.0);
+        let sharp = filled(corner, -distance);
         let soft = 1.0 - smoothstep(-blur, blur, distance);
         color.a *= select(sharp, soft, blur > 0.0);
     }

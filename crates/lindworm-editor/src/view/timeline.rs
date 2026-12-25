@@ -3,7 +3,7 @@ use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
 use lindworm_world::TICKS_PER_SECOND;
 
 use super::bottom::show_empty;
-use crate::actions::{self, Action, keys};
+use crate::actions::{self, Action};
 use crate::names::title;
 use crate::run::Phase;
 use crate::stage::decimal;
@@ -38,7 +38,7 @@ impl Axis {
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, mut area: Rect) {
     show_controls(workspace, ui, header);
     if workspace.run.moment().is_none() {
-        let play = keys(Action::PlayOrStop);
+        let play = workspace.commands.key(Action::PlayOrStop);
         let text = format!(
             "Press {play} to play. Afterwards you can go back to every moment of the run, and \
              change the code or the scene while you look at it."

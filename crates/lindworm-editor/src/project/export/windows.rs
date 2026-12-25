@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{fs, io};
 
-use super::job::Job;
+use super::about::About;
+use super::resources::{Details, resources};
 use super::toolchain::Toolchain;
+use crate::job::Job;
 use crate::{programs, settings};
 
 pub const TARGET: &str = "x86_64-pc-windows-gnu";
@@ -13,21 +15,43 @@ pub const TARGET: &str = "x86_64-pc-windows-gnu";
 /// Does the work of a program that Rust expects from MinGW.
 const DLLTOOL: &str = include_str!("../../../template/dlltool.sh");
 
-/// Tells cargo how to link, and to leave out the console window.
+/// The file with the icon and the details of the program, inside of the working folder.
+const RESOURCES: &str = "game.res";
+
+/// Writes what Windows shows about the program into the working folder. Returns it too, so
+/// that a change can be noticed.
+pub fn write_resources(folder: &Path, about: &About, file_name: &str) -> Result<Vec<u8>, String> {
+    /// What Windows needs for lists, the desktop and large views.
+    const SIDES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+    let icons: Vec<_> = SIDES.into_iter().filter_map(|side| about.icon(side)).collect();
+    let (title, version) = (about.title.clone(), about.version.clone());
+    let details = Details { title, version, file_name: file_name.to_owned() };
+    let file = resources(&details, &icons)?;
+    let path = folder.join(RESOURCES);
+    let written = fs::create_dir_all(folder).and_then(|()| fs::write(&path, &file));
+    written.map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(file)
+}
+
+/// Tells cargo how to link, and to leave out the console window. The resources have to be
+/// [there](write_resources) already.
 pub fn prepare(
     cargo: &mut Command,
     toolchain: &Toolchain,
     folder: &Path,
     job: &Job,
 ) -> Result<(), String> {
+    let resources = format!("-Clink-arg={}", folder.join(RESOURCES).display());
     let flags = if toolchain.host.ends_with("msvc") {
         // The last one spares players from installing Microsoft's runtime.
         vec![
             "-Clink-arg=/SUBSYSTEM:WINDOWS".to_owned(),
             "-Clink-arg=/ENTRY:mainCRTStartup".to_owned(),
             "-Ctarget-feature=+crt-static".to_owned(),
+            resources,
         ]
     } else if cfg!(windows) {
+        // The linker of MinGW does not know files with resources.
         vec!["-Clink-arg=-Wl,--subsystem,windows".to_owned()]
     } else {
         let libraries = libraries(&toolchain.version, job)?;
@@ -40,6 +64,7 @@ pub fn prepare(
             format!("-Lnative={}", libraries.display()),
             format!("-Cdlltool={}", dlltool.display()),
             "-Clink-arg=--subsystem=windows".to_owned(),
+            resources,
         ]
     };
     cargo.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));

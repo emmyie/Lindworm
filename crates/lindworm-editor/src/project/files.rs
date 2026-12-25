@@ -313,7 +313,7 @@ fn rename(folder: &Folder, from: &str, to: &str) -> Result<(), String> {
     fs::rename(folder.path(from), folder.path(to)).map_err(|error| format!("{from}: {error}"))
 }
 
-fn move_to_trash(path: &Path) -> Result<(), String> {
+pub fn move_to_trash(path: &Path) -> Result<(), String> {
     // Tests must not fill the trash of whoever runs them.
     if cfg!(test) {
         let removed = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };

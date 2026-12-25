@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use super::job::Job;
+use crate::job::Job;
 use crate::programs;
 
 /// The Rust installation that a project uses.

@@ -10,17 +10,21 @@ use std::{env, fs, process, thread};
 
 use lindworm_app::{Controls, Screen as Window};
 use lindworm_link::{DrawnLook, Moment};
-use lindworm_ui::{Id, Theme, Ui};
+use lindworm_plugin::Plugin;
+use lindworm_ui::{Id, Shortcut, Theme, Ui};
 use lindworm_world::{Button, Pad, PadBits, Part};
 use serde_json::{Value, json};
+use theme_editor::ThemeEditor;
 
 use crate::actions::{self, ACTIONS, Action};
 use crate::mcp::{self, Home};
 use crate::names::title;
 use crate::pictures::tests::write;
+use crate::plugins::Plugins;
 use crate::programs;
 use crate::project::{Folder, MAIN_FILE};
 use crate::run::Phase;
+use crate::themes::ThemeFiles;
 use crate::view::{self, Around};
 use crate::workspace::{Screen, Workspace};
 
@@ -30,6 +34,7 @@ const LONGEST_BUILD: Duration = Duration::from_secs(300);
 const FIRST_GAME: &str = include_str!("../../../docs/manual/first-game.md");
 const CODE: &str = include_str!("../../../docs/manual/code.md");
 const EDITOR: &str = include_str!("../../../docs/manual/editor.md");
+const FILES: &str = include_str!("../../../docs/manual/files.md");
 const INPUT: &str = include_str!("../../../docs/manual/input.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 const SOUND: &str = include_str!("../../../docs/manual/sound.md");
@@ -143,8 +148,10 @@ impl Bench {
         let controls = Controls::default();
         let screen = Window { size: [1280.0, 720.0], scale: 1.0 };
         let window = self.ui.begin(&controls, screen, FRAME);
-        let around = Around { themes: &[], theme: "", recent: &[] };
-        view::show(&mut self.workspace, &mut self.ui, &controls, &around, window);
+        let mut themes = ThemeFiles::built_in();
+        let mut plugins = Plugins::default();
+        let mut around = Around { themes: &mut themes, plugins: &mut plugins, recent: &[] };
+        view::show(&mut self.workspace, &mut self.ui, &controls, &mut around, window);
         self.ui.end();
     }
 
@@ -643,13 +650,21 @@ fn the_manual_explains_every_field() {
     }
 }
 
+#[test]
+fn the_manual_names_what_the_theme_editor_does() {
+    for action in ThemeEditor::default().actions() {
+        let name = format!("**{}**", action.name);
+        assert!(FILES.contains(&name), "the manual does not explain {name}");
+    }
+}
+
 /// Whoever adds something to the editor also has to explain it.
 #[test]
 fn the_manual_names_every_action() {
     for info in ACTIONS {
         let name = format!("**{}**", info.name);
         assert!(EDITOR.contains(&name), "the manual does not explain {name}");
-        let key = info.shortcut.text();
+        let key = info.first_shortcut.map_or(String::new(), Shortcut::text);
         let row = format!("| {name} | {key} |");
         assert!(key.is_empty() || EDITOR.contains(&row), "the manual does not have the row {row}");
     }
