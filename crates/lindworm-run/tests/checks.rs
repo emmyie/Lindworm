@@ -3,8 +3,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use lindworm_run::{
-    History, Recording, RunError, check_independent, check_rollback, check_stored_hashes,
-    hashes_to_store, play,
+    History, Recording, RunError, check_independent, check_rebuild, check_rollback,
+    check_stored_hashes, hashes_to_store, play,
 };
 use lindworm_sim::{Game, Sim, StateHash, StateHasher, System};
 
@@ -588,4 +588,85 @@ fn a_check_names_the_part_that_differs() {
     // It is repeated alone first, so the global makes the second time another one.
     let error = check_independent(&recording::<HIDDEN_PART>()).unwrap_err().to_string();
     assert!(error.ends_with(" ticks. It differs in: the state."), "{error}");
+}
+
+/// Keeps the sum of its list, to save adding it up. `FAULT` picks how that goes wrong.
+#[derive(Clone)]
+struct Kept<const FAULT: u8> {
+    list: Vec<u64>,
+    sum: u64,
+    total: u64,
+}
+
+/// Forgets to change the sum when an entry goes.
+const STALE: u8 = 1;
+/// The rebuilt state loses a part of it.
+const LOSES: u8 = 2;
+
+impl<const FAULT: u8> StateHash for Kept<FAULT> {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        // The sum follows from the list, so it is not a part of the state.
+        let Kept { list, sum: _, total } = self;
+        list.hash_into(hasher);
+        total.hash_into(hasher);
+    }
+}
+
+impl<const FAULT: u8> Game for Kept<FAULT> {
+    type Input = Add;
+    type Start = ();
+    const NAME: &'static str = "kept";
+    const PLAYERS: u32 = 1;
+    const SYSTEMS: &'static [System<Self>] = &[System {
+        name: "add",
+        run: |game, tick| {
+            let value = u64::from(tick.inputs[0].0);
+            game.list.push(value);
+            game.sum += value;
+            if game.list.len() > 3 {
+                let gone = game.list.remove(0);
+                if FAULT != STALE {
+                    game.sum -= gone;
+                }
+            }
+            game.total += game.sum;
+        },
+    }];
+
+    fn new(_: u64, (): &()) -> Self {
+        Kept { list: Vec::new(), sum: 0, total: 0 }
+    }
+
+    fn rebuilt(&self) -> Self {
+        let total = if FAULT == LOSES { 0 } else { self.total };
+        Kept { list: self.list.clone(), sum: self.list.iter().sum(), total }
+    }
+}
+
+fn kept<const FAULT: u8>() -> Recording<Kept<FAULT>> {
+    let mut recording = Recording::new(0, &());
+    (1..20).for_each(|value| recording.push(&[Add(value)]));
+    recording
+}
+
+#[test]
+fn a_shortcut_that_became_wrong_is_caught_only_by_rebuilding() {
+    for every in [1, 7] {
+        check_rebuild(&kept::<0>(), every).unwrap();
+    }
+    // A snapshot copies the wrong sum, so going back gives the same states.
+    check_rollback(&kept::<STALE>(), 4).unwrap();
+    check_independent(&kept::<STALE>()).unwrap();
+    for (every, tick) in [(1, 5), (7, 8)] {
+        let told = told(check_rebuild(&kept::<STALE>(), every));
+        let expected =
+            format!("going on from a rebuilt state: the state first differs after {tick} ticks");
+        assert!(told.starts_with(&expected), "{every}: {told}");
+    }
+}
+
+#[test]
+fn a_rebuild_that_loses_state_is_caught() {
+    let told = told(check_rebuild(&kept::<LOSES>(), 5));
+    assert!(told.starts_with("rebuilding: the state first differs after 5 ticks"), "{told}");
 }
