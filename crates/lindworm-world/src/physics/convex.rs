@@ -135,12 +135,13 @@ impl Convex {
     /// that are inside of a form with several parts, and not for holding them back.
     pub fn meet(&self, other: &Convex, near: Fine, is_whole: bool, found: &mut Vec<Meeting>) {
         let radius = self.radius + other.radius;
-        let own = self.sides_toward(other, is_whole);
-        let others = other.sides_toward(self, is_whole);
+        // With one side that all of the other is further out than this, nothing can be found.
+        let far = near + radius;
+        let Some(own) = self.sides_toward(other, is_whole, None, far) else { return };
+        // A side of the other one only matters if it is further out than this.
+        let floor = own.open.map(|side| side.gap);
+        let Some(others) = other.sides_toward(self, is_whole, floor, far) else { return };
         let largest = own.largest.max(others.largest);
-        if largest > near + radius {
-            return;
-        }
         // Two lines along each other are apart, though neither of them has a side that
         // would tell. So they only count as crossed if they clearly are.
         let are_lines = self.corners.len() <= 2 && other.corners.len() <= 2;
@@ -155,11 +156,14 @@ impl Convex {
         let Some(side) = (if is_second { others.open } else { own.open }) else { return };
         // The middle of a circle is only ever inside of one part.
         let is_point = self.is_circle() || other.is_circle();
-        let covered = holding.largest_covered(held, &side);
-        let is_covered = covered > most + CLEARLY_CLOSER && covered > -self.deep.max(other.deep);
-        if is_covered && !is_point && !is_whole {
-            // It only touches where another part covers this one, and that one holds it.
-            return;
+        // What covers is one of the sides, so there is nothing to look for if none of
+        // them is further out than what holds.
+        if !is_point && !is_whole && largest > most + CLEARLY_CLOSER {
+            let covered = holding.largest_covered(held, &side);
+            if covered > most + CLEARLY_CLOSER && covered > -self.deep.max(other.deep) {
+                // It only touches where another part covers this one, and that one holds it.
+                return;
+            }
         }
         holding.meet_at_side(held, side.start, near, is_second, found);
     }
@@ -190,30 +194,58 @@ impl Convex {
         self.corners.iter().zip(next).filter(|_| !self.is_circle())
     }
 
-    fn sides_toward(&self, other: &Convex, is_whole: bool) -> Sides<'_> {
+    /// Nothing, if all of the other one is more than `far` out along one of the sides.
+    ///
+    /// Sides that are not further out than `floor`, or than the open side found so far,
+    /// are passed over. They can change neither the largest gap nor the open side.
+    fn sides_toward(
+        &self,
+        other: &Convex,
+        is_whole: bool,
+        floor: Option<Fine>,
+        far: Fine,
+    ) -> Option<Sides<'_>> {
         let mut sides = Sides { largest: FAR_INSIDE, open: None };
-        for (side, can_touch) in self.gaps_to(other) {
-            sides.largest = sides.largest.max(side.gap);
-            let is_largest = sides.open.is_none_or(|open| side.gap > open.gap);
-            if (can_touch || is_whole) && is_largest {
-                sides.open = Some(side);
+        for (start, end) in self.sides() {
+            let floor = floor.max(sides.open.map(|open| open.gap));
+            let Some((gap, corner)) = other.lowest_corner(start, floor) else { continue };
+            if gap > far {
+                return None;
+            }
+            sides.largest = sides.largest.max(gap);
+            if is_whole || other.can_touch(corner, start) {
+                sides.open = Some(Side { gap, start, end });
             }
         }
-        sides
+        Some(sides)
     }
 
-    /// Every side, and whether it can touch the corner of the other one that is closest.
-    fn gaps_to<'a>(&'a self, other: &Convex) -> impl Iterator<Item = (Side<'a>, bool)> {
-        self.sides().filter_map(|(start, end)| {
-            let gaps = other.corners.iter().map(|corner| (start.gap_to(corner.at), corner));
-            let (gap, corner) = gaps.min_by_key(|(gap, _)| *gap)?;
-            let can_touch = start.is_open && other.sticks_out(corner, -start.outward);
-            Some((Side { gap, start, end }, can_touch))
-        })
+    /// The corner that is the least far out along a side, the first of equal ones, and how
+    /// far it is. Nothing, as soon as one is not further out than `floor`.
+    fn lowest_corner(&self, side: &Corner, floor: Option<Fine>) -> Option<(Fine, &Corner)> {
+        let mut lowest: Option<(Fine, &Corner)> = None;
+        for corner in &self.corners {
+            let gap = side.gap_to(corner.at);
+            if floor.is_some_and(|floor| gap <= floor) {
+                return None;
+            }
+            if lowest.is_none_or(|(least, _)| gap < least) {
+                lowest = Some((gap, corner));
+            }
+        }
+        lowest
+    }
+
+    /// Whether one of the corners can touch a side of another form.
+    fn can_touch(&self, corner: &Corner, side: &Corner) -> bool {
+        side.is_open && self.sticks_out(corner, -side.outward)
     }
 
     fn blocked_sides<'a>(&'a self, other: &Convex) -> impl Iterator<Item = Side<'a>> {
-        self.gaps_to(other).filter(|(_, can_touch)| !can_touch).map(|(side, _)| side)
+        self.sides().filter_map(|(start, end)| {
+            let (gap, corner) = other.lowest_corner(start, None)?;
+            (!other.can_touch(corner, start)).then_some(Side { gap, start, end })
+        })
     }
 
     /// Whether something can be pushed away from one of the corners in this direction.
@@ -466,5 +498,172 @@ impl Convex {
             part.deep = (high.x - low.x).min(high.y - low.y) * Fine::ratio(1, 4);
         }
         part
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::{Angle, Fx, Rng, Vec2, fx};
+
+    use super::*;
+    use crate::physics::block::Block;
+    use crate::tiles::{TileForm, edges};
+    use crate::{Cell, Points};
+
+    /// What [`Convex::sides_toward`] gives if it compares every side with every corner.
+    fn all_sides<'a>(one: &'a Convex, other: &Convex, is_whole: bool) -> Sides<'a> {
+        let mut sides = Sides { largest: FAR_INSIDE, open: None };
+        for (start, end) in one.sides() {
+            let gaps = other.corners.iter().map(|corner| (start.gap_to(corner.at), corner));
+            let Some((gap, corner)) = gaps.min_by_key(|(gap, _)| *gap) else { continue };
+            sides.largest = sides.largest.max(gap);
+            let can_touch = start.is_open && other.sticks_out(corner, -start.outward);
+            if (can_touch || is_whole) && sides.open.is_none_or(|open| gap > open.gap) {
+                sides.open = Some(Side { gap, start, end });
+            }
+        }
+        sides
+    }
+
+    /// What [`Convex::meet`] finds if it leaves nothing out: every side is compared with
+    /// every corner, and what covers is always looked for.
+    fn meet_plainly(a: &Convex, b: &Convex, near: Fine, is_whole: bool) -> (Vec<Meeting>, bool) {
+        let mut found = Vec::new();
+        let radius = a.radius + b.radius;
+        let (own, others) = (all_sides(a, b, is_whole), all_sides(b, a, is_whole));
+        let largest = own.largest.max(others.largest);
+        if largest > near + radius {
+            return (found, false);
+        }
+        let are_lines = a.corners.len() <= 2 && b.corners.len() <= 2;
+        let is_inside = largest <= if are_lines { -NEARLY } else { Fine::ZERO };
+        if radius > Fine::ZERO && !is_inside {
+            a.meet_rounded(b, near, is_whole, &mut found);
+            return (found, false);
+        }
+        let gap_of = |side: &Option<Side>| side.map(|side| side.gap);
+        let Some(most) = gap_of(&own.open).max(gap_of(&others.open)) else { return (found, false) };
+        let is_second = own.open.is_none_or(|own| most > own.gap + CLEARLY_CLOSER);
+        let (holding, held) = if is_second { (b, a) } else { (a, b) };
+        let chosen = if is_second { others.open } else { own.open };
+        let Some(side) = chosen else { return (found, false) };
+        let covered = holding.largest_covered(held, &side);
+        let is_covered = covered > most + CLEARLY_CLOSER && covered > -a.deep.max(b.deep);
+        if is_covered && !a.is_circle() && !b.is_circle() && !is_whole {
+            return (found, true);
+        }
+        holding.meet_at_side(held, side.start, near, is_second, &mut found);
+        (found, false)
+    }
+
+    /// Numbers from `-most` to `most`, often on a grid of quarters, so that sides touch
+    /// and several of them are equally far away.
+    fn number(rng: &mut Rng, most: i32) -> Fx {
+        let quarters = rng.below(8 * most as u32 + 1) as i32 - 4 * most;
+        let fine = if rng.below(2) == 0 { rng.below(16384) as i32 } else { 0 };
+        Fx::from_raw(quarters * (1 << 14) + fine)
+    }
+
+    fn polygon(rng: &mut Rng, dents: bool) -> Points {
+        loop {
+            let count = 3 + rng.below(10) as i32;
+            let size = fx!(0.25) * Fx::int(1 + rng.below(8) as i32);
+            let points: Vec<Vec2> = (0..count)
+                .map(|i| {
+                    let jitter = rng.below(65536 / count as u32 / 2) as i32;
+                    let angle = Angle::from_raw((i * 65536 / count + jitter) as u16);
+                    let out = if dents && i % 2 == 1 { fx!(0.4) } else { Fx::ONE };
+                    angle.direction() * (size * out)
+                })
+                .collect();
+            if let Ok(points) = Points::try_new(points) {
+                return points;
+            }
+        }
+    }
+
+    /// The solid part of a tile among others, as something with corners meets it.
+    fn tile(rng: &mut Rng) -> Option<Convex> {
+        let forms: Vec<TileForm> = TileForm::all().collect();
+        let around: Vec<Option<TileForm>> = (0..9)
+            .map(|_| {
+                let form = forms[rng.below(forms.len() as u32) as usize];
+                let form = if rng.below(2) == 0 { TileForm::FULL } else { form };
+                (rng.below(3) != 0).then_some(form)
+            })
+            .collect();
+        let middle = Cell::new(1, 1);
+        let sides = edges(middle, |cell| {
+            let is_near = (0..3).contains(&cell.x) && (0..3).contains(&cell.y);
+            let place = is_near.then(|| (cell.y * 3 + cell.x) as usize)?;
+            let form =
+                if place == 4 { around[place].or(Some(TileForm::FULL)) } else { around[place] };
+            form.map(|form| form.corners().to_vec())
+        });
+        let size = Fine2::new(Fine::ONE, Fine::ONE);
+        (!sides.is_empty()).then(|| Block::new(middle, &sides, size).convex())
+    }
+
+    /// The parts of a random form, around the middle.
+    fn forms(rng: &mut Rng) -> Vec<Convex> {
+        let half = |rng: &mut Rng| Fine::from(fx!(0.25) * Fx::int(1 + rng.below(8) as i32));
+        match rng.below(8) {
+            0 => Vec::from([Convex::circle(half(rng))]),
+            1 => Vec::from([Convex::capsule(Fine2::new(half(rng), half(rng)))]),
+            2 => Vec::from([Convex::rect(Fine2::new(half(rng), half(rng)))]),
+            3 => tile(rng).into_iter().collect(),
+            kind => {
+                let points = polygon(rng, kind >= 6);
+                let corners: Vec<Fine2> = points.corners().iter().map(|at| (*at).into()).collect();
+                let mut parts = split(&corners, points.parts(), false);
+                if rng.below(8) == 0 {
+                    parts.iter_mut().for_each(|part| part.radius = Fine::ratio(1, 4));
+                }
+                parts
+            }
+        }
+    }
+
+    fn place(rng: &mut Rng, form: &Convex, most: i32) -> Convex {
+        let center = Vec2::new(number(rng, most), number(rng, most)).into();
+        let turn = match rng.below(3) {
+            0 => 0,
+            1 => rng.below(4) << 30,
+            _ => rng.next_u32(),
+        };
+        let along = Fine2::from_turn(turn);
+        form.placed(&Solid { center, along, half: Fine2::ZERO, is_round: false })
+    }
+
+    #[test]
+    fn what_is_left_out_changes_nothing() {
+        let mut rng = Rng::new(17, 1);
+        let all = |found: &[Meeting]| -> Vec<_> {
+            found.iter().map(|it| (it.point, it.away, it.gap, it.key)).collect()
+        };
+        let (mut met, mut apart, mut covered) = (0, 0, 0);
+        for _ in 0..20_000 {
+            let (one, other) = (forms(&mut rng), forms(&mut rng));
+            let most = 1 + rng.below(4) as i32;
+            let other: Vec<Convex> = other.iter().map(|part| place(&mut rng, part, most)).collect();
+            for part in &one {
+                let part = place(&mut rng, part, 1);
+                for other in &other {
+                    for near in [Fine::ZERO, Fine::ratio(1, 50), Fine::ONE] {
+                        for is_whole in [false, true] {
+                            let (plain, is_covered) = meet_plainly(&part, other, near, is_whole);
+                            let mut found = Vec::new();
+                            part.meet(other, near, is_whole, &mut found);
+                            assert_eq!(all(&found), all(&plain), "{part:?} {other:?} {near:?}");
+                            met += u32::from(!plain.is_empty());
+                            apart += u32::from(plain.is_empty() && !is_covered);
+                            covered += u32::from(is_covered);
+                        }
+                    }
+                }
+            }
+        }
+        // All ways through it were taken.
+        assert!(met > 10_000 && apart > 10_000 && covered > 1000, "{met} {apart} {covered}");
     }
 }
