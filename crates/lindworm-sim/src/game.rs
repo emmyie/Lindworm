@@ -1,3 +1,5 @@
+use alloc::string::String;
+
 use crate::{StateHash, StateHasher};
 
 /// What a system may know about the current tick.
@@ -29,6 +31,26 @@ pub trait Game: Clone + StateHash + 'static {
     /// The state before the first tick. It may depend on nothing but `seed` and
     /// `start`.
     fn new(seed: u64, start: &Self::Start) -> Self;
+
+    /// Calls `part` with each part of the state and its name, in the order in which
+    /// [`StateHash`] takes them. A check that fails can then say where two states differ.
+    fn hash_parts(&self, part: &mut dyn FnMut(&'static str, &dyn StateHash)) {
+        part("the state", self);
+    }
+
+    /// The same state, in which everything that is only kept to save time is worked out
+    /// from nothing. A check goes on with it to notice a shortcut that became wrong. A
+    /// game without any can leave this as it is.
+    fn rebuilt(&self) -> Self {
+        self.clone()
+    }
+
+    /// Says in words what differs in one of the [parts](Game::hash_parts) from the same
+    /// part of the state that was `expected`, if more can be told than the name of the part.
+    fn describe_difference(&self, expected: &Self, part: &'static str) -> Option<String> {
+        let _ = (expected, part);
+        None
+    }
 }
 
 /// A running game: its state plus the tick number. Clone it for a snapshot.
@@ -83,6 +105,11 @@ impl<G: Game> Sim<G> {
             (system.run)(&mut self.game, &tick);
         }
         self.tick += 1;
+    }
+
+    /// The same game with its state [rebuilt](Game::rebuilt).
+    pub fn rebuilt(&self) -> Sim<G> {
+        Sim { tick: self.tick, game: self.game.rebuilt() }
     }
 
     /// Sums up the tick number and the complete state. Two runs that have the

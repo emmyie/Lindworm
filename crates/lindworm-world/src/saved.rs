@@ -8,6 +8,7 @@ use core::str::FromStr;
 
 use lindworm_sim::{StateHash, StateHasher};
 
+use crate::rebuild::Rebuild;
 use crate::text::{escape, unescape};
 
 /// Progress that stays when the game is closed, such as gold, best scores and what is
@@ -29,6 +30,12 @@ use crate::text::{escape, unescape};
 pub struct Saved {
     /// A single value is a list with one.
     values: BTreeMap<String, Vec<String>>,
+}
+
+impl Rebuild for Saved {
+    fn rebuilt(&self) -> Saved {
+        Saved { values: self.values.clone() }
+    }
 }
 
 impl StateHash for Saved {

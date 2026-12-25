@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx, hash_fields};
 
 use crate::blocks::{distance, moved};
+use crate::rebuild::Rebuild;
 use crate::sprite::sheet_of;
 use crate::{Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, Tile, Tiles};
 use block::Block;
@@ -84,6 +85,14 @@ pub struct Touches {
     exact: Vec<Exact>,
 }
 hash_fields!(Touches { all, grips, holds, exact });
+
+impl Rebuild for Touches {
+    fn rebuilt(&self) -> Touches {
+        let Touches { all, grips, holds, exact } = self;
+        let (all, grips) = (all.clone(), grips.clone());
+        Touches { all, grips, holds: holds.clone(), exact: exact.clone() }
+    }
+}
 
 /// Where a body is, before its place was rounded. Without it, slow movements
 /// would get lost or pile up in one direction.

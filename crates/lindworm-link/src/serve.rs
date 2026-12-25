@@ -4,7 +4,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver};
 use std::{process, thread};
 
-use lindworm_run::{History, message_of};
+use lindworm_run::{History, message_of, part_hashes};
 use lindworm_world::{
     Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, RandomPlayer, Scene, Sim,
 };
@@ -474,18 +474,26 @@ impl<W: Project> Host<W> {
     fn hashes(&self) -> Hashes {
         let end = self.history.end().game();
         let mut all = Vec::new();
-        let mut tables: Vec<Vec<u16>> = vec![Vec::new(); end.tables().len()];
+        let names = part_hashes(end).into_iter().map(|(name, _)| name);
+        let mut lists: Vec<(&str, Vec<u16>)> = names.map(|name| (name, Vec::new())).collect();
         self.history.walk(0, u32::MAX, |sim| {
             tell_tick(sim.tick());
             all.push(sim.hash() as u32);
-            for ((_, table), hashes) in sim.game().tables().iter().zip(&mut tables) {
-                hashes.push(table.hash() as u16);
+            for ((_, hash), (_, list)) in part_hashes(sim.game()).into_iter().zip(&mut lists) {
+                list.push(hash as u16);
             }
         });
-        let named = end.tables().into_iter().zip(tables);
-        let tables =
-            named.map(|((name, table), hashes)| TableHashes::new(name, table.fields(), &hashes));
-        Hashes { all, tables: tables.collect() }
+        let tables = end.tables();
+        let mut hashes = Hashes { all, tables: Vec::new(), parts: Vec::new() };
+        for (name, list) in lists {
+            match tables.iter().find(|(table, _)| *table == name) {
+                Some((_, table)) => {
+                    hashes.tables.push(TableHashes::new(name, table.fields(), &list));
+                }
+                None => hashes.parts.push(TableHashes::new(name, &[], &list)),
+            }
+        }
+        hashes
     }
 
     fn start_tracing(

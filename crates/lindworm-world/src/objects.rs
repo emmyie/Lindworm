@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{Changes, EntityId, Pool, StateHash, StateHasher, Table, Watch, hash_fields};
 
 use crate::Place;
+use crate::rebuild::Rebuild;
 
 /// Something in the world. What it is and does is up to its components.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -29,6 +30,15 @@ pub struct Objects {
     /// The objects of the scene that is being added, by their IDs in it. Empty
     /// between two ticks.
     known: Vec<(u32, EntityId)>,
+}
+
+impl Rebuild for Objects {
+    fn rebuilt(&self) -> Objects {
+        let Objects { pool, removed, level, known: _ } = self;
+        // What is known is only there while a scene is added.
+        let known = Vec::new();
+        Objects { pool: pool.without_shortcuts(), removed: removed.clone(), level: *level, known }
+    }
 }
 
 impl StateHash for Objects {
@@ -214,6 +224,12 @@ pub struct Log {
     pub(crate) lines: Vec<String>,
 }
 hash_fields!(Log { lines });
+
+impl Rebuild for Log {
+    fn rebuilt(&self) -> Log {
+        Log { lines: self.lines.clone() }
+    }
+}
 
 impl Log {
     /// The editor shows the line together with the tick.

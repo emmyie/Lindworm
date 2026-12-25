@@ -9,7 +9,7 @@ use lindworm::{
     vec2,
 };
 use lindworm_run::peers::check_wrong_guesses;
-use lindworm_run::{Recording, check_independent, check_rollback, play};
+use lindworm_run::{Recording, check_independent, check_rebuild, check_rollback, play};
 
 fn storm(world: &mut World) {
     let ids: Vec<EntityId> = world.objects.iter().map(|(id, _)| id).collect();
@@ -159,6 +159,8 @@ fn a_storm_can_be_rolled_back() {
     let recording = recording(4, 200);
     check_rollback(&recording, 4).unwrap();
     check_independent(&recording).unwrap();
+    check_rebuild(&recording, 1).unwrap();
+    check_rebuild(&recording, 30).unwrap();
 }
 
 /// A wrong guess opens another level, restarts, or stops the game, and then goes back.

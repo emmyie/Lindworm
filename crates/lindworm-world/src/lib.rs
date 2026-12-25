@@ -19,6 +19,7 @@ mod camera;
 mod color;
 mod component;
 mod debug;
+mod difference;
 mod field;
 mod form;
 mod game_settings;
@@ -29,6 +30,7 @@ mod physics;
 mod picture;
 mod project;
 mod random_player;
+mod rebuild;
 mod run_file;
 mod saved;
 mod scene;
@@ -62,7 +64,7 @@ pub use physics::{Moving, Touch, Touches, physics};
 pub use picture::{Frame, Item, Look, Picture, Writing};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
-pub use run_file::RunFile;
+pub use run_file::{ENGINE_VERSION, RunFile};
 pub use saved::Saved;
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
 pub use settings::{Chosen, Settings};
@@ -79,12 +81,15 @@ pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
 #[doc(hidden)]
 pub mod __private {
     pub use crate::camera::Filming;
+    pub use crate::difference::describe_difference;
     pub use crate::field::{unknown_field, write_field};
+    pub use crate::keys::rebuilt_keys;
     pub use crate::load::{add_scene, load, open_level};
     pub use crate::physics::{Index, Indexed};
     pub use crate::project::{
         Beginning, Next, Pause, begin_system, begin_tick, end_system, end_tick, prepare, restart,
     };
+    pub use crate::rebuild::Rebuild;
     pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;
     pub use crate::tiles::{cell_at, cell_center, cells_of_kind, set_tile, tile_kind};

@@ -10,7 +10,7 @@ use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, WishInfo};
 use lindworm_player::{KeyReader, Media};
 use lindworm_plugin::{Event, Message};
-use lindworm_world::{Form, PadBits, Part, Scene, SceneObject};
+use lindworm_world::{ENGINE_VERSION, Form, PadBits, Part, Scene, SceneObject};
 
 use crate::actions::{self, Request};
 use crate::browse::Browse;
@@ -526,6 +526,7 @@ impl Workspace {
             return;
         }
         kept.run.code = self.built_code;
+        kept.run.engine = ENGINE_VERSION.to_owned();
         let runs = Runs::of(&self.folder);
         let result = match kept.name.clone() {
             Some(name) => runs.write(&name, &kept.run).map(|()| name),
@@ -565,8 +566,18 @@ impl Workspace {
                 self.screen = Screen::Play;
                 self.focus = Focus::Panels;
                 self.view.show_timeline();
-                if run.has_other_code(&self.folder) {
-                    self.say("The code changed since this run, so it can go differently");
+                match (run.other_engine(), run.has_other_code(&self.folder)) {
+                    (None, false) => {}
+                    (None, true) => {
+                        self.say("The code changed since this run, so it can go differently");
+                    }
+                    (Some(engine), false) => self.say(format!(
+                        "This run is from Lindworm {engine}, so it can go differently"
+                    )),
+                    (Some(engine), true) => self.say(format!(
+                        "The code changed, and this run is from Lindworm {engine}, so it can go \
+                         differently"
+                    )),
                 }
             }
             Err(problem) => self.complain(problem),

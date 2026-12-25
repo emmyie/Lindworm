@@ -188,6 +188,17 @@ impl<T> Pool<T> {
         self.free.extend((start as u32..self.slots.len() as u32).rev());
     }
 
+    /// The same pool with nothing in it that only saves time, for a check of such
+    /// shortcuts. Nobody watches it.
+    pub fn without_shortcuts(&self) -> Pool<T>
+    where
+        T: Clone,
+    {
+        // All fields by name, so that a new one cannot be copied along without a thought.
+        let Pool { slots, free, watched: _ } = self;
+        Pool { slots: slots.clone(), free: free.clone(), watched: Watched(None) }
+    }
+
     /// How many entities there are. Unlike counting them one by one, it takes the
     /// same short time for any number.
     pub fn count(&self) -> u32 {
@@ -333,6 +344,16 @@ impl<T> Table<T> {
             return;
         }
         *row = Some(Row { generation: id.generation, value });
+    }
+
+    /// The same table with nothing in it that only saves time, like
+    /// [`Pool::without_shortcuts`]. Its values are cloned.
+    pub fn without_shortcuts(&self) -> Table<T>
+    where
+        T: Clone,
+    {
+        let Table { rows, length, watched: _ } = self;
+        Table { rows: rows.clone(), length: *length, watched: Watched(None) }
     }
 
     pub fn remove(&mut self, id: EntityId) -> Option<T> {

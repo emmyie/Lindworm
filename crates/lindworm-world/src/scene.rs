@@ -6,6 +6,7 @@ use core::fmt::{self, Write};
 
 use lindworm_sim::{StateHash, StateHasher};
 
+use crate::rebuild::Rebuild;
 use crate::text::{escape, unescape};
 use crate::{Actions, Chosen, FieldValue, GameSettings, Kind, Objects, Sheet, game_settings};
 
@@ -141,6 +142,21 @@ impl Part {
     pub fn field(&self, name: &str) -> Option<&str> {
         let (_, value) = self.fields.iter().find(|(field, _)| field == name)?;
         Some(value)
+    }
+}
+
+impl Rebuild for Scene {
+    fn rebuilt(&self) -> Scene {
+        let Scene { game, actions, chosen, sheets, objects, others, level } = self;
+        Scene {
+            game: game.clone(),
+            actions: actions.clone(),
+            chosen: chosen.clone(),
+            sheets: sheets.iter().map(Sheet::rebuilt).collect(),
+            objects: objects.clone(),
+            others: others.iter().map(|(name, scene)| (name.clone(), scene.rebuilt())).collect(),
+            level: level.clone(),
+        }
     }
 }
 

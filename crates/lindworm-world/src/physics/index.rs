@@ -12,6 +12,7 @@ use lindworm_sim::{Changes, EntityId, Table, Watch};
 
 use super::areas::{Area, Areas};
 use super::near::reach_at_most;
+use crate::rebuild::Rebuild;
 use crate::{Blocks, Collider, Objects, Place};
 
 /// With fewer colliders than this, it is quicker to look at all of them.
@@ -35,6 +36,13 @@ pub struct Index {
 impl Clone for Index {
     /// A copy of a world is most often only kept, so it has to be small and quick to make.
     fn clone(&self) -> Index {
+        Index::default()
+    }
+}
+
+/// A new one knows nothing about the world, and has to see again who asks.
+impl Rebuild for Index {
+    fn rebuilt(&self) -> Index {
         Index::default()
     }
 }
