@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 
 use lindworm::prelude::*;
 use lindworm::testing::{
-    RandomPlayer, Recording, Trial, broken_check, check_independent, check_rebuild, check_rollback,
-    check_stored_hashes, hashes_to_store,
+    Recording, Trial, check_independent, check_rebuild, check_rollback, check_stored_hashes,
+    explore, hashes_to_store,
 };
 use lindworm::{Scene, Sim, Wish};
 
@@ -308,15 +308,15 @@ fn the_best_results_are_kept() {
     assert_eq!(crate::best::words(&trial.world), "Most kills {#ffe08a}12{#}");
 }
 
+/// Random keys, which go on from states where something new happened.
 #[test]
 fn random_input_never_breaks_the_rules() {
-    for (seed, arena) in (0..15).zip(ARENAS.iter().cycle()) {
-        let scenes = scenes_at(arena);
-        let mut player = RandomPlayer::new(seed, &scenes.actions);
-        let mut sim = Sim::<World>::new(seed, &scenes);
-        while sim.tick() < 1_500 {
-            sim.step(&[player.press()]);
-            assert_eq!(broken_check(sim.game()), None, "seed {seed}, tick {}", sim.tick());
+    for (seed, arena) in (1..).zip(ARENAS) {
+        if let Err(failure) = explore::<World>(seed, &scenes_at(arena), 8_000) {
+            // The editor shows it under Runs.
+            std::fs::create_dir_all("runs").unwrap();
+            std::fs::write("runs/found.run", failure.run.write()).unwrap();
+            panic!("{arena}: {failure}This run is in runs/found.run.");
         }
     }
 }

@@ -18,7 +18,10 @@
 //! it, so that a mistake that was corrected once does not come back.
 //!
 //! [`broken_check`] asks all [checks](crate::Check) of the game, and a [`Trial`] does so
-//! after every tick. A [`RandomPlayer`] presses anything, to find what breaks them.
+//! after every tick. [`explore`] plays with random keys to find what breaks them, and what
+//! makes a rule panic. It goes on from states where something new happened, and
+//! often gets further than keys from the start would. A [`Failure`] has the run, made as short
+//! as [`shorten`] can make it. A [`RandomPlayer`] presses anything in a loop of your own.
 //!
 //! [`hashes_to_store`] sums up a run as a text to keep, and [`check_stored_hashes`] compares
 //! a run with it, here or on another computer. It names the first tick and the part of the
@@ -53,8 +56,8 @@
 pub use lindworm_run::peers::{GuessError, check_wrong_guesses};
 use lindworm_run::step_or_crash;
 pub use lindworm_run::{
-    Crash, Recording, RunError, check_independent, check_rebuild, check_rollback,
-    check_stored_hashes, compare, hashes_to_store, play,
+    Crash, Explored, Failure, Recording, RunError, check_independent, check_rebuild,
+    check_rollback, check_stored_hashes, compare, explore, hashes_to_store, play, shorten,
 };
 pub use lindworm_world::RandomPlayer;
 use lindworm_world::{Actions, Issue, MAIN, Pad, Project, RunFile, Scene, Sim, Tick};

@@ -39,7 +39,7 @@ The tools also know the components you write yourself.
 
 While a game runs, several objects can have the same name, for example in two copies of a scene. The AI then tells them apart by their path, such as `levels/cave/Way out/Sign`: the level and the copy that the object came with, and its name.
 
-To react to what happens in the game, the AI writes a [bot](code.md#bots). You can ask for one, for example: "Write a bot that plays to the end, and tell me how often it wins in 40 games." To look for mistakes, let it play with the bot `random`, which presses anything. The first games that crash or break a [check](code.md#checks) are saved, so that you can see what happened.
+To react to what happens in the game, the AI writes a [bot](code.md#bots). You can ask for one, for example: "Write a bot that plays to the end, and tell me how often it wins in 40 games." To look for mistakes, let it play with the bot `random`, which presses anything. The first games that crash or break a [check](code.md#checks) are saved, so that you can see what happened. They are made as short as they can be first.
 
 The AI changes your code as files, which most AI apps for programming can do. An app that cannot do this can only change the scene.
 

@@ -63,6 +63,8 @@ pub enum ToGame {
     },
     /// Asks for [`FromGame::Hashes`] of the whole run.
     Hashes,
+    /// Asks for [`FromGame::Shortened`]. The run of the game stays as it is.
+    Shorten,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -157,6 +159,11 @@ pub enum FromGame {
     /// The answer to a [`ToGame::Trace`] whose graphs were not done when the run
     /// changed.
     TracesDropped,
+    /// The inputs of the run, as short and simple as they could be made while the same
+    /// check fails or the same rule panics. Nothing if neither happens in the run.
+    Shortened {
+        inputs: Option<Vec<PadBits>>,
+    },
 }
 
 /// The state after one tick, as far as the editor shows it.

@@ -1,0 +1,339 @@
+//! Makes a run that fails as short and simple as it can, while the same thing still goes
+//! wrong. It tries changes of the run and keeps those that still fail.
+
+use std::cell::Cell;
+use std::panic;
+use std::sync::Once;
+
+use lindworm_sim::Sim;
+use lindworm_world::{Pad, PadBits, Project, RunFile, Ways};
+
+use crate::failure::{Failure, Wrong, parts, step_and_check, way_of, way_part};
+
+/// Ticks that are played to try shorter runs, so that long runs stay quick. A long run
+/// gets a few times its own length on top.
+const EFFORT: u32 = 300_000;
+const EFFORT_PER_TICK: u32 = 4;
+/// States of the shortest run that are kept, to not play its start again and again.
+const MOST_KEPT: usize = 100;
+const CLOSEST_KEPT: usize = 30;
+/// How finely the start of a run is cut off.
+const START_PARTS: usize = 16;
+/// Shorter spans of ticks are not tried, because there are too many of them.
+const SHORTEST_SPAN: usize = 8;
+
+/// Shortens a run that fails: a [check](lindworm_world::Check) of the game does not hold,
+/// or a rule panics. The result fails with the same check, or with the same panic. Returns
+/// nothing if the run does not fail at all.
+///
+/// The same run always gives the same result.
+pub fn shorten<W: Project>(run: &RunFile) -> Option<Box<Failure>> {
+    shorten_while::<W>(run, &mut || true)
+}
+
+/// Like [`shorten`], and asks `go_on` before each shorter run that it tries. With `false`,
+/// it takes the shortest one so far, for those who cannot wait.
+pub fn shorten_while<W: Project>(
+    run: &RunFile,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Option<Box<Failure>> {
+    let mut best = Best::<W>::first(run)?;
+    let ticks_before = best.pads.len() as u32;
+    best.go_on = Some(go_on);
+    quietly(|| best.shorten());
+    let mut run = RunFile { pads: best.pads.clone(), ..run.clone() };
+    let (repeats, wrong) = match Best::<W>::first(&run) {
+        Some(again) if again.wrong.is_like(&best.wrong) && again.pads == run.pads => {
+            (true, again.wrong)
+        }
+        _ => {
+            run.pads = best.first_pads;
+            (false, best.wrong)
+        }
+    };
+    Some(Box::new(Failure { run, ticks_before, wrong, repeats }))
+}
+
+/// The shortest run so far that fails.
+struct Best<'a, W> {
+    wrong: Wrong,
+    pads: Vec<Pad>,
+    /// As it was before anything was changed.
+    first_pads: Vec<Pad>,
+    /// The state after every `stride` ticks, from the start.
+    kept: Vec<Sim<W>>,
+    stride: usize,
+    effort: u32,
+    go_on: Option<&'a mut dyn FnMut() -> bool>,
+}
+
+impl<'a, W: Project> Best<'a, W> {
+    /// The run up to where it first fails.
+    fn first(run: &RunFile) -> Option<Best<'a, W>> {
+        let stride = (run.pads.len() / MOST_KEPT).max(CLOSEST_KEPT);
+        let mut sim = Sim::<W>::new(run.seed, &run.scenes);
+        let mut kept = vec![sim.clone()];
+        for (ticks, pad) in (1..).zip(&run.pads) {
+            if let Some(wrong) = step_and_check(&mut sim, *pad) {
+                let pads = run.pads[..ticks].to_vec();
+                let first_pads = pads.clone();
+                let effort = EFFORT + EFFORT_PER_TICK * pads.len() as u32;
+                return Some(Best { wrong, pads, first_pads, kept, stride, effort, go_on: None });
+            }
+            if ticks % stride == 0 {
+                kept.push(sim.clone());
+            }
+        }
+        None
+    }
+
+    fn shorten(&mut self) {
+        loop {
+            let before = self.pads.clone();
+            // In the whole run at once, which is cheap and makes the changes much fewer.
+            for simpler in simpler() {
+                if simpler.changes(&self.pads) {
+                    self.attempt(simpler.apply(&self.pads));
+                }
+            }
+            self.cut_start();
+            self.take_out();
+            self.take_out_ticks();
+            self.simplify_spans();
+            self.hold_shorter();
+            if self.pads == before || self.effort == 0 {
+                return;
+            }
+        }
+    }
+
+    /// Plays other inputs, and takes them if the same goes wrong. They must be shorter,
+    /// or hold less.
+    fn attempt(&mut self, mut pads: Vec<Pad>) -> bool {
+        if pads == self.pads || self.effort == 0 {
+            return false;
+        }
+        if self.go_on.as_mut().is_some_and(|go_on| !go_on()) {
+            self.effort = 0;
+            return false;
+        }
+        let same = pads.iter().zip(&self.pads).take_while(|(a, b)| a == b).count();
+        let known = (same / self.stride).min(self.kept.len() - 1);
+        let mut sim = self.kept[known].clone();
+        let mut new = Vec::new();
+        for ticks in known * self.stride + 1..=pads.len() {
+            let Some(effort) = self.effort.checked_sub(1) else { return false };
+            self.effort = effort;
+            if let Some(wrong) = step_and_check(&mut sim, pads[ticks - 1]) {
+                if !self.wrong.is_like(&wrong) {
+                    return false;
+                }
+                pads.truncate(ticks);
+                (self.wrong, self.pads) = (wrong, pads);
+                self.kept.truncate(known + 1);
+                self.kept.append(&mut new);
+                return true;
+            }
+            if ticks % self.stride == 0 {
+                new.push(sim.clone());
+            }
+        }
+        false
+    }
+
+    /// Where each span of equal inputs starts, and where the last one ends.
+    fn edges(&self) -> Vec<usize> {
+        let mut edges = vec![0];
+        for same in self.pads.chunk_by(|a, b| a == b) {
+            edges.push(edges[edges.len() - 1] + same.len());
+        }
+        edges
+    }
+
+    /// Starts later: rules that send everything back to where it was make the whole
+    /// start of a run needless, up to ticks that no change of inputs begins at.
+    fn cut_start(&mut self) {
+        for part in (1..START_PARTS).rev() {
+            let later = self.pads.len() * part / START_PARTS;
+            self.attempt(self.pads[later..].to_vec());
+        }
+    }
+
+    /// Takes out spans of changes, or else lets go of everything in them: all of them at
+    /// once, then halves, quarters, and so on down to single ones.
+    fn take_out(&mut self) {
+        let mut size = (self.edges().len() - 1).max(1);
+        while self.effort > 0 {
+            // From the end, because then less has to be played again.
+            let mut end = self.edges().len() - 1;
+            while end > 0 && self.effort > 0 {
+                let edges = self.edges();
+                end = end.min(edges.len() - 1);
+                let start = end.saturating_sub(size);
+                let span = edges[start]..edges[end];
+                let mut pads = self.pads.clone();
+                pads.drain(span.clone());
+                if !self.attempt(pads) {
+                    let mut pads = self.pads.clone();
+                    pads[span].fill(Pad::default());
+                    self.attempt(pads);
+                }
+                end = start;
+            }
+            if size == 1 {
+                return;
+            }
+            size /= 2;
+        }
+    }
+
+    /// The same with spans of ticks, which can start and end in the middle of a change.
+    fn take_out_ticks(&mut self) {
+        let mut size = self.pads.len() / 2;
+        while size >= SHORTEST_SPAN && self.effort > 0 {
+            let mut end = self.pads.len();
+            while end >= size && self.effort > 0 {
+                let mut pads = self.pads.clone();
+                pads.drain(end - size..end);
+                self.attempt(pads);
+                end = (end - size).min(self.pads.len());
+            }
+            size /= 2;
+        }
+    }
+
+    /// Presses something simpler in one span of equal inputs at a time.
+    fn simplify_spans(&mut self) {
+        for simpler in simpler() {
+            // Most of them change nothing anywhere.
+            if !simpler.changes(&self.pads) {
+                continue;
+            }
+            let mut at = 0;
+            while at + 1 < self.edges().len() && self.effort > 0 {
+                let edges = self.edges();
+                let (start, end) = (edges[at], edges[at + 1]);
+                let mut pads = self.pads.clone();
+                let changed = simpler.apply(&pads[start..end]);
+                pads[start..end].copy_from_slice(&changed);
+                self.attempt(pads);
+                at += 1;
+            }
+        }
+    }
+
+    /// Holds each span for as few ticks as still fail, found by halving.
+    fn hold_shorter(&mut self) {
+        let mut at = 0;
+        while at + 1 < self.edges().len() && self.effort > 0 {
+            let edges = self.edges();
+            let (start, mut high) = (edges[at], edges[at + 1] - edges[at]);
+            let pad = self.pads[start];
+            let mut low = 1;
+            while low < high && self.effort > 0 {
+                let middle = low.midpoint(high);
+                let mut pads = self.pads.clone();
+                // The run can have ended in this span by now.
+                let end = (start + high).min(pads.len());
+                if pads.get(start) != Some(&pad) || start + middle >= end {
+                    break;
+                }
+                pads.drain(start + middle..end);
+                if self.attempt(pads) {
+                    high = middle;
+                } else {
+                    low = middle + 1;
+                }
+            }
+            at += 1;
+        }
+    }
+}
+
+fn holds(pad: Pad, part: PadBits) -> bool {
+    pad.to_bits().iter().zip(part).any(|(bits, part)| bits & part != 0)
+}
+
+/// A way to press something simpler.
+#[derive(Clone, Copy)]
+enum Simpler {
+    /// Lets go of what has these bits: a key, action, direction, the mouse or all.
+    LetGo(PadBits),
+    /// Turns the direction in this place to one that keys can point in.
+    Turn(usize, fn([i8; 2]) -> [i8; 2]),
+}
+
+fn simpler() -> impl Iterator<Item = Simpler> {
+    let turns = (0..Ways::default().len()).flat_map(|place| {
+        [Simpler::Turn(place, along_one_axis), Simpler::Turn(place, along_both_axes)]
+    });
+    let everything = Simpler::LetGo([u128::MAX; 3]);
+    std::iter::once(everything).chain(parts().map(Simpler::LetGo)).chain(turns)
+}
+
+impl Simpler {
+    /// Whether any of these pads is pressed differently with it.
+    fn changes(self, pads: &[Pad]) -> bool {
+        match self {
+            Simpler::LetGo(part) => pads.iter().any(|pad| holds(*pad, part)),
+            Simpler::Turn(place, turn) => {
+                pads.iter().any(|pad| turn(way_of(*pad, place)) != way_of(*pad, place))
+            }
+        }
+    }
+
+    fn apply(self, pads: &[Pad]) -> Vec<Pad> {
+        let change = |pad: &Pad| {
+            let mut bits = pad.to_bits();
+            let (mask, new) = match self {
+                Simpler::LetGo(part) => (part, PadBits::default()),
+                Simpler::Turn(place, turn) => {
+                    let way = turn(way_of(*pad, place));
+                    let mask = way_part(place, [-1, -1]).to_bits();
+                    (mask, way_part(place, way).to_bits())
+                }
+            };
+            for ((bits, mask), new) in bits.iter_mut().zip(mask).zip(new) {
+                *bits = *bits & !mask | new;
+            }
+            Pad::from_bits(bits)
+        };
+        pads.iter().map(change).collect()
+    }
+}
+
+/// The larger part of a way, all the way. Nothing stays nothing.
+fn along_one_axis([x, y]: [i8; 2]) -> [i8; 2] {
+    let is_flat = x.unsigned_abs() >= y.unsigned_abs();
+    if is_flat { [x.signum() * Pad::WAY_UNIT, 0] } else { [0, y.signum() * Pad::WAY_UNIT] }
+}
+
+/// One of the 8 ways of the arrow keys.
+fn along_both_axes(way: [i8; 2]) -> [i8; 2] {
+    let longest = way.map(i8::unsigned_abs).into_iter().max().unwrap_or_default();
+    way.map(|part| {
+        let is_telling = part.unsigned_abs() > longest / 2;
+        if is_telling { part.signum() * Pad::WAY_UNIT } else { 0 }
+    })
+}
+
+thread_local! {
+    static QUIET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Does work in which rules panic again and again, without a report of each panic. Other
+/// threads report theirs as before.
+fn quietly(work: impl FnOnce()) {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let before = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            if !QUIET.get() {
+                before(info);
+            }
+        }));
+    });
+    QUIET.set(true);
+    work();
+    QUIET.set(false);
+}

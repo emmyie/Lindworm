@@ -30,12 +30,15 @@ You can read [every fault with its code](../tools/faults/planted), and [plant th
 
 ### What they found
 
-The first 163 faults were planted in December 2026, against all tests that existed then. The tests noticed 137 of them. The other 26:
+The first 163 faults were planted in December 2026, against all tests that existed then. The tests on Linux noticed 137 of them. The other 26:
 
-- Two were noticed by other checks: Clippy refuses math with floats, and a search of the source notices rules that are built with the standard library.
-- 24 were noticed by nothing. The engine did all of these things right, but no test would have told if that had changed.
+- One was noticed by the tests as WebAssembly, and two by other checks: Clippy refuses math with floats, and a search of the source notices rules that are built with the standard library.
+- One only made something slower.
+- 22 were noticed by nothing. The engine did all of these things right, but no test would have told if that had changed.
 
-Each of the 24 has a test now. Some of them:
+Of the 137, 40 were noticed only because a stored hash was another one. Such a test tells that something changed, but not that it was right before.
+
+Each of the 22 has a test now, and so does the slow one. Some of them:
 
 | Fault | Why nothing noticed |
 |---|---|

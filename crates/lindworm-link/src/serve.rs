@@ -2,11 +2,12 @@ use std::cell::RefCell;
 use std::io::{self, Read};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 use std::{process, thread};
 
-use lindworm_run::{History, message_of, part_hashes};
+use lindworm_run::{History, message_of, part_hashes, shorten_while};
 use lindworm_world::{
-    Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, RandomPlayer, Scene, Sim,
+    Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, RandomPlayer, RunFile, Scene, Sim,
 };
 
 use crate::describe::{point, settings, soundscape, wish};
@@ -17,6 +18,9 @@ use crate::{
     BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, Named, ObjectInfo,
     Rows, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, describe, picture,
 };
+
+/// For a game whose ticks are slow, so that nobody waits long for a shorter run.
+const LONGEST_SHORTENING: Duration = Duration::from_secs(20);
 
 thread_local! {
     static PANIC_PLACE: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
@@ -144,6 +148,8 @@ fn send_past(starts: bool) -> io::Result<()> {
 
 struct Host<W: Project> {
     history: History<W>,
+    /// What the run started from.
+    scene: Scene,
     /// The state one tick before the end, because a running game needs it for
     /// every tick while an object is watched.
     before_end: Option<Sim<W>>,
@@ -187,6 +193,7 @@ impl<W: Project> Host<W> {
     fn new() -> Host<W> {
         Host {
             history: History::new(0, &Scene::default()),
+            scene: Scene::default(),
             before_end: None,
             past: None,
             told_strays: None,
@@ -252,7 +259,28 @@ impl<W: Project> Host<W> {
                 self.tell_strays()?;
                 send(&FromGame::Hashes(hashes))
             }
+            ToGame::Shorten => {
+                let inputs = look_back(|| self.shortened())?;
+                send(&FromGame::Shortened { inputs })
+            }
         }
+    }
+
+    fn shortened(&self) -> Option<Vec<PadBits>> {
+        let recording = self.history.recording();
+        let pads = recording.ticks().map(|pads| pads[0]).collect();
+        let run = RunFile {
+            seed: recording.seed,
+            scenes: self.scene.clone(),
+            pads,
+            engine: String::new(),
+        };
+        let start = Instant::now();
+        let failure = shorten_while::<W>(&run, &mut || {
+            tell_tick(0);
+            start.elapsed() < LONGEST_SHORTENING
+        })?;
+        Some(failure.run.pads.into_iter().map(Pad::to_bits).collect())
     }
 
     fn tell_strays(&mut self) -> io::Result<()> {
@@ -268,6 +296,7 @@ impl<W: Project> Host<W> {
         let scene = Scene::parse(scene).map_err(io::Error::other)?;
         let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
+        self.scene = scene;
         self.told_strays = None;
         self.before_end = None;
         self.past = None;
