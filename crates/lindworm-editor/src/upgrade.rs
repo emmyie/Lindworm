@@ -187,7 +187,8 @@ impl Upgrade {
         put_aside(folder).map_err(cannot_keep)?;
         let applied = self.keep(folder).map_err(cannot_keep).and_then(|()| {
             if self.changes_lock {
-                use_tested_versions(folder).map_err(|error| format!("Cargo.lock: {error}"))?;
+                use_tested_versions(folder.root())
+                    .map_err(|error| format!("Cargo.lock: {error}"))?;
             }
             self.write(folder)
         });

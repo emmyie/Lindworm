@@ -21,6 +21,7 @@ mod component;
 mod debug;
 mod field;
 mod form;
+mod game_settings;
 mod keys;
 mod load;
 mod objects;
@@ -48,6 +49,7 @@ pub use component::{AnyTable, Component};
 pub use debug::{DebugDrawing, Mark, MarkForm};
 pub use field::{Field, FieldValue, Kind};
 pub use form::{Form, Outline, Points};
+pub use game_settings::GameSettings;
 pub use keys::{Asked, Button, Keys, Pad, PadBits, Pointer, Ways, Wish, way_of_keys};
 pub use lindworm_derive::{Choice, Component};
 pub use lindworm_sim::{

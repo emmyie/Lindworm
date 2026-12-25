@@ -16,9 +16,10 @@ use crate::checks::Checked;
 use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
 use crate::fonts::FontFiles;
+use crate::game_settings::use_defaults_of;
 use crate::names::time_since;
 use crate::pictures::PictureFiles;
-use crate::project::{ACTIONS, Folder, RUNS};
+use crate::project::{ACTIONS, Folder, GAME_SETTINGS, RUNS};
 use crate::runs::Runs;
 use crate::sounds::SoundFiles;
 use crate::stage::decimal;
@@ -45,6 +46,9 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
     let (file, document) = folder.open_files()?;
     let scene = document.all().clone();
     let mut game = Game::build(folder);
+    if let Ok(game) = &mut game {
+        use_defaults_of(&scene.game, &mut game.components);
+    }
     if components.is_empty() && objects.is_empty() {
         let issues = game.as_mut().ok().map(|game| game.run(0, &scene.write(), Vec::new()));
         let issues = issues.transpose()?.map(|run| run.issues).unwrap_or_default();
@@ -101,7 +105,24 @@ pub fn read_scene(folder: &Folder) -> Result<(Scene, String), String> {
             "Warning: the game has no actions, because {ACTIONS} is damaged ({problem})."
         );
     }
+    if let Some(problem) = &file.damaged().game {
+        let _ = writeln!(
+            warnings,
+            "Warning: the game has the usual settings, because {GAME_SETTINGS} is damaged \
+({problem})."
+        );
+    }
     Ok((document.all().clone(), warnings))
+}
+
+fn list_settings(text: &mut String, scene: &Scene) {
+    text.push_str("\nSettings of the game:");
+    for (name, value) in scene.game.values() {
+        let value = if value.is_empty() { "none" } else { &value };
+        let _ = write!(text, " {name} {value},");
+    }
+    text.pop();
+    text.push('\n');
 }
 
 /// Every scene with its name, from the main scene on.
@@ -193,6 +214,7 @@ fn overview(
         }
         Err(problem) => line(&mut text, 0, problem),
     }
+    list_settings(&mut text, scene);
     list_scenes(&mut text, scene);
     list_actions(&mut text, &scene.actions);
     let _ = writeln!(text, "\nCode in src: {}", folder.code_files().join(", "));
@@ -367,8 +389,10 @@ fn about_picture(pictures: &PictureFiles, scene: &Scene, name: &str) -> String {
     if sheet.rows > 1 {
         let _ = write!(about, " in {} rows", sheet.rows);
     }
-    if sheet.smooth {
-        about.push_str(", smooth");
+    match sheet.smooth {
+        Some(true) => about.push_str(", smooth"),
+        Some(false) => about.push_str(", not smooth"),
+        None => {}
     }
     for clip in &sheet.clips {
         let speed = decimal(number(clip.speed), 2);

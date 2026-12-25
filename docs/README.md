@@ -15,6 +15,7 @@
 | [Playing and looking back](manual/playing.md) | Freezing, going back, and changing a game while it runs |
 | [Working with an AI](manual/ai.md) | Letting an AI play your game, look into runs and find bugs |
 | [Exporting a game](manual/export.md) | Programs for Linux and Windows, and web pages |
+| [Making a plugin](manual/plugins.md) | Panels, actions and settings of your own in the editor |
 | [Project files](manual/files.md) | What is in a project, the scene format, and themes |
 
 ## Work on Lindworm

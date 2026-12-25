@@ -418,7 +418,10 @@ impl Ui {
 
     /// Select all, copy, cut, paste, undo and redo.
     pub fn edit_shortcuts(&mut self, edit: &mut TextEdit) {
-        for letter in self.input.shortcuts.clone() {
+        if !self.input.command {
+            return;
+        }
+        for letter in self.input.letters.clone() {
             match letter {
                 'a' => edit.select_all(),
                 'c' | 'x' if !edit.selected().is_empty() => {
@@ -1057,6 +1060,28 @@ mod tests {
         bench.frame(typing(""), draw);
         bench.frame(click(Rect::new(300.0, 200.0, 10.0, 10.0)), draw);
         assert!(!bench.0.is_open(menu), "a click elsewhere closes it");
+    }
+
+    /// A window over everything, with a menu whose place other controls have too.
+    #[test]
+    fn a_menu_of_a_window_covers_what_the_window_draws_after_it() {
+        let mut bench = Bench::new();
+        let menu = Id::new("menu");
+        let entries = [Entry { text: "First".to_owned(), ..Entry::default() }];
+        let draw = |ui: &mut Ui| {
+            ui.over(Rect::new(0.0, 0.0, 800.0, 600.0), |ui| {
+                let chosen = ui.menu(menu, FIELD, &entries);
+                let place = Rect::new(0.0, 20.0, 200.0, 60.0);
+                (ui.button(place, Button::Raised, None, "Below"), chosen)
+            })
+        };
+        bench.0.open(menu);
+        assert_eq!(bench.frame(typing(""), draw), (false, None));
+        let on_entry = Rect::new(0.0, 24.0, 100.0, 36.0);
+        assert_eq!(bench.frame(click(on_entry), draw), (false, Some(0)));
+        // Without the menu, the button is free.
+        bench.frame(typing(""), draw);
+        assert_eq!(bench.frame(click(on_entry), draw), (true, None));
     }
 
     #[test]

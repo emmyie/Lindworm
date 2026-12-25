@@ -13,7 +13,7 @@ use crate::findings::{Finding, Goal, Repair, in_scene, names_of, warning};
 use crate::fonts::FontFiles;
 use crate::names::title;
 use crate::pictures::PictureFiles;
-use crate::project::{ACTIONS, ANIMATIONS, SCENES};
+use crate::project::{ACTIONS, ANIMATIONS, GAME_SETTINGS, SCENES};
 use crate::sounds::SoundFiles;
 use crate::stage::decimal;
 
@@ -259,6 +259,8 @@ impl Checked<'_> {
         let mut findings = self.damaged_scenes();
         findings.extend(self.damaged_sheets());
         findings.extend(self.damaged_actions());
+        findings.extend(self.damaged_game());
+        findings.extend(self.missing_icon());
         findings.extend(self.broken_files());
         findings.extend(self.broken_copies());
         findings.extend(self.wrong_parents());
@@ -286,6 +288,24 @@ impl Checked<'_> {
         let problem = self.damaged.actions.as_ref()?;
         let details = format!("In {problem}. Until it is repaired, the game has no actions.");
         Some(Finding { is_error: true, ..warning(format!("{ACTIONS} is damaged"), details) })
+    }
+
+    fn damaged_game(&self) -> Option<Finding> {
+        let problem = self.damaged.game.as_ref()?;
+        let details =
+            format!("In {problem}. Until it is repaired, the game has the usual settings.");
+        let finding = warning(format!("{GAME_SETTINGS} is damaged"), details);
+        Some(Finding { is_error: true, ..finding })
+    }
+
+    fn missing_icon(&self) -> Option<Finding> {
+        let icon = &self.scene.game.icon;
+        if icon.is_empty() || self.pictures.exists(icon) {
+            return None;
+        }
+        let details = "Choose another one in the settings, on the page Project.".to_owned();
+        let finding = warning(format!("The icon of the game, {icon}, is missing"), details);
+        Some(Finding { goal: Goal::GameSettings, ..finding })
     }
 
     /// Whether there is a scene that can be added or opened under this name. A
@@ -838,6 +858,9 @@ mod tests {
         let damaged = Damaged { actions: Some("line 3".to_owned()), ..Damaged::default() };
         let found = find(&damaged);
         assert!(found.len() == 1 && found[0].0 == "input.actions is damaged", "{found:?}");
+        let game = Some("line 3".to_owned());
+        let found = find(&Damaged { game, ..damaged });
+        assert!(found.len() == 2 && found[1].0 == "game.settings is damaged", "{found:?}");
     }
 
     #[test]
