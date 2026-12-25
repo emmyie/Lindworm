@@ -249,6 +249,21 @@ fn what_is_off_is_dim_and_cannot_be_chosen() {
     assert_eq!(player.world.click("Resume"), None);
 }
 
+/// Rules use what is chosen to look something up, also in a menu below another one.
+#[test]
+fn what_is_gone_is_not_chosen_anymore() {
+    let mut player = Player::new(&[("menu", MENU), ("more", MORE)]);
+    let menu = player.world.add_scene("menu", Vec2::ZERO);
+    player.wait(1);
+    let resume = player.find("Resume");
+    assert_eq!(player.world.overlay[menu].chosen, Some(resume));
+    player.world.add_scene("more", Vec2::ZERO);
+    player.wait(1);
+    player.world.objects.remove(resume);
+    player.wait(1);
+    assert_eq!(player.world.overlay[menu].chosen, None);
+}
+
 #[test]
 fn a_direction_that_is_held_goes_on() {
     let mut player = Player::at(MENU);

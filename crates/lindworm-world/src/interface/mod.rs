@@ -242,6 +242,7 @@ pub fn settle(world: &mut impl Project) {
         interface.objects.take_new();
         return;
     }
+    interface.forget_removed();
     settings::read_all(&mut interface);
     look::show_all(&mut interface);
     layout::put_in_place(&mut interface);
@@ -350,6 +351,13 @@ impl Interface<'_> {
         let entry = self.entry.get(id).filter(|entry| entry.has_keyboard)?;
         let is_open = self.overlay.iter().any(|(_, overlay)| overlay.writes == Some(id));
         (!is_open).then(|| Opened { scene: entry.keyboard.clone(), writes: Some(id) })
+    }
+
+    /// Rules can remove what is chosen, and look it up later.
+    fn forget_removed(&mut self) {
+        for (_, overlay) in self.overlay.iter_mut() {
+            overlay.chosen = overlay.chosen.filter(|id| self.objects.get(*id).is_some());
+        }
     }
 
     fn close_overlays(&mut self) {
