@@ -18,6 +18,8 @@ Drag a sound from the list into the scene. This makes an object with a [sound](o
 
 If a rule changes the values of a loop, such as **Volume** or **Pitch**, you hear it at once.
 
+Loops and music are never cut off, however many there are. Of the sounds that play once, the 64 newest are heard.
+
 ## From a rule
 
 ```rust
