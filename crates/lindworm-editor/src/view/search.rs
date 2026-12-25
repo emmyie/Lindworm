@@ -2,7 +2,7 @@ use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Ui};
 
 use super::tree::object_icon;
 use super::{asset_icon, component_icon, show_file};
-use crate::actions::{self, ACTIONS, Action, Request};
+use crate::actions::{self, Action, Request};
 use crate::assets::Asset;
 use crate::names::title;
 use crate::used::Place;
@@ -193,9 +193,10 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
     let mut add = |name: &str, icon: Option<Icon>, hint: String, goal: Goal| {
         add_ranked(rank(name, text), name, icon, hint, goal);
     };
-    for info in ACTIONS.iter().filter(|info| info.action != Action::Search) {
+    let actions = workspace.commands.all().iter();
+    for info in actions.filter(|info| info.action != Action::Search) {
         if actions::is_possible(workspace, info.action) {
-            add(info.name, info.icon, info.shortcut.text(), Goal::Do(info.action));
+            add(info.name, info.icon, workspace.commands.text(info.action), Goal::Do(info.action));
         }
     }
     let open = workspace.document.name();

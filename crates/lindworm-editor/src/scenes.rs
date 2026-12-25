@@ -261,10 +261,13 @@ impl Workspace {
         files
     }
 
-    /// Everything a run starts from. `chosen` is what the player chose before it.
-    pub fn scene_to_play(&self, chosen: Chosen) -> String {
+    /// Everything a run starts from. `chosen` is what the player chose before it, as in
+    /// [`Chosen::lines`].
+    pub fn scene_to_play(&self, chosen: &[String]) -> String {
         let level = self.played_level.clone().filter(|level| self.document.get(level).is_some());
-        Scene { level, chosen, ..self.document.all().clone() }.write()
+        let all = self.document.all().clone();
+        let chosen = Chosen::from_lines(chosen, &all.game);
+        Scene { level, chosen, ..all }.write()
     }
 
     /// Which scene the button that plays a single one is about.
@@ -351,7 +354,7 @@ mod tests {
         workspace.show_scene("levels/cave");
         assert_eq!(workspace.single_scene(), Some("levels/cave"));
         workspace.played_level = Some("levels/cave".to_owned());
-        let played = Scene::parse(&workspace.scene_to_play(Chosen::default())).unwrap();
+        let played = Scene::parse(&workspace.scene_to_play(&[])).unwrap();
         assert_eq!((played.level.as_deref(), played.others.len()), (Some("levels/cave"), 2));
         workspace.close_scene(2);
         assert_eq!(workspace.document.name(), "Night gate");

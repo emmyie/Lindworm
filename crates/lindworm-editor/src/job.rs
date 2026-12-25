@@ -52,7 +52,7 @@ impl Remote {
             Ok(message) => Some(message),
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => {
-                Some(Message::Done(Err("The export stopped unexpectedly.".to_owned())))
+                Some(Message::Done(Err("The work stopped unexpectedly.".to_owned())))
             }
         }
     }

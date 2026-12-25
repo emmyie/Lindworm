@@ -10,7 +10,7 @@ use lindworm_app::sound;
 use lindworm_document::Change;
 use lindworm_link::FieldKind;
 use lindworm_player::{Fonts, Pictures};
-use lindworm_world::Sheet;
+use lindworm_world::{GameSettings, Sheet};
 
 use crate::browse::Browse;
 use crate::checks::{texts_with_pictures, uses_of_assets};
@@ -319,6 +319,11 @@ impl Workspace {
                 texts.retain(|text| renamed.iter().any(|(old, _)| text.shows(old)));
                 texts.iter().map(|text| text.renamed(renamed)).collect()
             }));
+            let game = &self.document.all().game;
+            if let Some(icon) = new_name(&game.icon) {
+                let game = GameSettings { icon: icon.clone(), ..game.clone() };
+                changes.push(Change::SetGame(game));
+            }
             for (old, new) in renamed {
                 if let Some(sheet) = self.document.all().sheet(old) {
                     changes.push(Change::SetSheet { picture: old.clone(), sheet: None });

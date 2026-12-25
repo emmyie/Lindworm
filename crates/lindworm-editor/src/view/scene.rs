@@ -254,7 +254,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     } else if workspace.view.scene.gesture.is_some() || is_free && !holds_view {
         use_mouse(workspace, ui, area, at);
     }
-    if workspace.screen == Screen::Scene && workspace.focus == Focus::Panels && !ui.is_typing() {
+    let has_keys = workspace.focus == Focus::Panels && workspace.view.dialogs.are_closed();
+    if workspace.screen == Screen::Scene && has_keys && !ui.is_typing() {
         nudge(workspace, ui);
     }
 
@@ -1007,7 +1008,7 @@ fn show_first_steps(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let mut buttons = lines.cut_top(30.0).middle(264.0, 30.0);
     for (action, name) in [(Action::ToolBox, "Box"), (Action::ToolRound, "Circle")] {
         let info = ActionInfo::of(action);
-        let text = format!("{name}  {}", info.shortcut.text());
+        let text = format!("{name}  {}", workspace.commands.text(action));
         let button = buttons.cut_left(128.0);
         buttons.cut_left(8.0);
         if ui.button(button, lindworm_ui::Button::Raised, info.icon, &text) {
@@ -1084,6 +1085,9 @@ fn show_zoom(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use lindworm_app::Controls;
     use lindworm_ui::Theme;
 
     use super::*;
@@ -1132,6 +1136,29 @@ mod tests {
         finish(workspace, ui, gesture, to);
         workspace.update_stage();
         workspace.selection.clone()
+    }
+
+    #[test]
+    fn arrows_move_nothing_behind_a_dialog() {
+        let mut bench = Bench::empty("nudge", "Nudge");
+        let workspace = &mut bench.workspace;
+        let id = workspace.add_object("Box", None, [0.0; 2], vec![part("shape", &[])]);
+        workspace.focus = Focus::Panels;
+        let mut ui = Ui::new(Theme::default());
+        let mut press_right = |workspace: &mut Workspace| {
+            let screen = lindworm_app::Screen { size: [900.0, 600.0], scale: 1.0 };
+            ui.begin(&Controls::default(), screen, Duration::from_millis(16));
+            ui.input.keys.push(Key::Right);
+            workspace.update_stage();
+            show(workspace, &mut ui, Rect::new(0.0, 0.0, 900.0, 600.0));
+            ui.end();
+            workspace.update_stage();
+            workspace.stage.position(id)[0]
+        };
+        workspace.view.dialogs.are_covered = true;
+        assert_eq!(press_right(workspace), 0.0);
+        workspace.view.dialogs.are_covered = false;
+        assert!(press_right(workspace) > 0.0);
     }
 
     #[test]

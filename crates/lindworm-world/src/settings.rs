@@ -5,11 +5,11 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Fx, hash_fields};
+use lindworm_sim::{Fx, StateHash, StateHasher, hash_fields};
 
-use crate::Saved;
 use crate::field::short;
 use crate::text::{escape, unescape};
+use crate::{GameSettings, Saved};
 
 /// What the player chose in the menu of a game. Rules show it and change it, and an
 /// exported game remembers it. The window and the mouse follow at once.
@@ -34,12 +34,39 @@ pub struct Settings {
     /// Shows a new picture only when the screen is ready for it. Without this, the
     /// picture can tear, but shows a little sooner what the player does.
     pub vsync: bool,
+    /// How many pictures are shown in a second at most, up to [`Settings::MOST_FPS`]. With
+    /// 0, there is no limit but the one of [`vsync`](Settings::vsync). Rules always run 60
+    /// times.
+    pub fps_cap: i32,
+    /// Blends the edges of shapes and pictures with what is behind them. Without this,
+    /// every pixel of the screen has only one of the two colors, and what is turned has
+    /// steps at its edges, as in old games.
+    pub smooth_edges: bool,
     /// How fast the mouse is while the game has it for itself. See
     /// [`Pointer`](crate::Pointer).
     pub mouse_speed: Fx,
     own: Vec<Own>,
 }
-hash_fields!(Settings { full_screen, resolution, vsync, mouse_speed, own });
+
+impl StateHash for Settings {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        let Settings { full_screen, resolution, vsync, fps_cap, smooth_edges, mouse_speed, own } =
+            self;
+        full_screen.hash_into(hasher);
+        resolution.hash_into(hasher);
+        vsync.hash_into(hasher);
+        mouse_speed.hash_into(hasher);
+        own.hash_into(hasher);
+        // These came with 0.1.8. The hashes that games have stored before stay the same. A
+        // cap is never 0 here, so the two cannot be taken for each other.
+        if !smooth_edges {
+            smooth_edges.hash_into(hasher);
+        }
+        if *fps_cap != 0 {
+            fps_cap.hash_into(hasher);
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Own {
@@ -54,6 +81,8 @@ impl Default for Settings {
             full_screen: false,
             resolution: 0,
             vsync: true,
+            fps_cap: 0,
+            smooth_edges: true,
             mouse_speed: Fx::ONE,
             own: Vec::new(),
         }
@@ -61,6 +90,15 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The highest [`fps_cap`](Settings::fps_cap).
+    pub const MOST_FPS: i32 = 1000;
+
+    /// See [`GameSettings::first_settings`].
+    pub(crate) fn first(game: &GameSettings) -> Settings {
+        let GameSettings { full_screen, vsync, fps_cap, smooth_edges, .. } = *game;
+        Settings { full_screen, vsync, fps_cap, smooth_edges, ..Settings::default() }
+    }
+
     /// A setting that only this game has, if it was ever set.
     pub fn get(&self, name: &str) -> Option<Fx> {
         self.own.iter().find(|own| own.name == name).map(|own| own.value)
@@ -74,12 +112,14 @@ impl Settings {
     }
 
     /// Those that every game has, as numbers.
-    fn numbers(&self) -> [(&'static str, Fx); 4] {
+    fn numbers(&self) -> [(&'static str, Fx); 6] {
         let switch = |is_on: bool| Fx::int(is_on.into());
         [
             ("full_screen", switch(self.full_screen)),
             ("resolution", Fx::int(self.resolution.clamp(0, i16::MAX.into()))),
             ("vsync", switch(self.vsync)),
+            ("fps_cap", Fx::int(self.fps_cap.clamp(0, Settings::MOST_FPS))),
+            ("smooth_edges", switch(self.smooth_edges)),
             ("mouse_speed", self.mouse_speed),
         ]
     }
@@ -89,6 +129,8 @@ impl Settings {
             "full_screen" => self.full_screen = value != Fx::ZERO,
             "resolution" => self.resolution = value.floor().max(0),
             "vsync" => self.vsync = value != Fx::ZERO,
+            "fps_cap" => self.fps_cap = value.floor().clamp(0, Settings::MOST_FPS),
+            "smooth_edges" => self.smooth_edges = value != Fx::ZERO,
             "mouse_speed" => self.mouse_speed = value,
             _ => return None,
         }
@@ -110,10 +152,30 @@ impl Chosen {
     /// The words that its lines start with.
     pub const WORDS: [&'static str; 4] = ["volume", "setting", "own_setting", Saved::WORD];
 
-    /// One line for each choice, such as `volume 0.5 music`.
-    pub fn lines(&self) -> Vec<String> {
+    /// What a player of this game starts with.
+    pub fn first(game: &GameSettings) -> Chosen {
+        Chosen { settings: game.first_settings(), ..Chosen::default() }
+    }
+
+    /// The same with these [`lines`](Chosen::lines) on top. One that makes no sense is as
+    /// if it had never been chosen.
+    pub fn from_lines<T: AsRef<str>>(
+        lines: impl IntoIterator<Item = T>,
+        game: &GameSettings,
+    ) -> Chosen {
+        let mut chosen = Chosen::first(game);
+        for line in lines {
+            chosen.read(line.as_ref());
+        }
+        chosen
+    }
+
+    /// One line for each choice, such as `volume 0.5 music`. A setting that is as the
+    /// game began has none, so that it follows if the next version of the game begins in
+    /// another way.
+    pub fn lines(&self, game: &GameSettings) -> Vec<String> {
         let volumes = self.volumes.iter().map(|(name, volume)| ("volume", name.as_str(), *volume));
-        let first = Settings::default().numbers();
+        let first = game.first_settings().numbers();
         let settings = self.settings.numbers().into_iter().zip(first);
         let settings = settings.filter(|(now, first)| now != first);
         let settings = settings.map(|((name, value), _)| ("setting", name, value));
@@ -125,8 +187,8 @@ impl Chosen {
         all.map(line).chain(self.saved.lines()).collect()
     }
 
-    /// Takes over one of the [`lines`](Chosen::lines). Returns nothing if it does not
-    /// make sense.
+    /// Takes over one of the [`lines`](Chosen::lines), on top of what the game
+    /// [begins with](Chosen::first). Returns nothing if it does not make sense.
     pub fn read(&mut self, line: &str) -> Option<()> {
         if let Some(rest) = line.strip_prefix(Saved::WORD).and_then(|rest| rest.strip_prefix(' ')) {
             return self.saved.read(rest);
@@ -156,6 +218,8 @@ mod tests {
             full_screen: true,
             resolution: 1080,
             vsync: false,
+            fps_cap: 144,
+            smooth_edges: false,
             mouse_speed: fx!(1.5),
             ..Settings::default()
         };
@@ -166,12 +230,61 @@ mod tests {
         saved.set("gold", 40_000);
         let chosen = Chosen { volumes, settings, saved };
         let mut read = Chosen::default();
-        for line in chosen.lines() {
+        let game = GameSettings::default();
+        for line in chosen.lines(&game) {
             read.read(&line).unwrap();
         }
         assert_eq!(read, chosen);
-        assert_eq!(chosen.lines()[..2], ["volume 0.5 music", "setting 1 full_screen"]);
-        assert_eq!(Chosen::default().lines(), Vec::<String>::new());
+        assert_eq!(chosen.lines(&game)[..2], ["volume 0.5 music", "setting 1 full_screen"]);
+        assert_eq!(Chosen::default().lines(&game), Vec::<String>::new());
+    }
+
+    /// Otherwise a game that begins on a full screen would do so again after every start.
+    #[test]
+    fn a_choice_against_the_settings_of_the_game_is_written_down() {
+        let game = GameSettings { full_screen: true, vsync: false, ..GameSettings::default() };
+        let mut chosen = Chosen::first(&game);
+        assert_eq!(chosen.lines(&game), Vec::<String>::new());
+        chosen.settings.full_screen = false;
+        assert_eq!(chosen.lines(&game), ["setting 0 full_screen"]);
+        let mut read = Chosen::first(&game);
+        read.read("setting 0 full_screen").unwrap();
+        assert_eq!(read, chosen);
+    }
+
+    /// The hash of the settings as they were in 0.1.7.
+    #[test]
+    fn older_hashes_stay_the_same() {
+        struct Old {
+            full_screen: bool,
+            resolution: i32,
+            vsync: bool,
+            mouse_speed: Fx,
+            own: Vec<Own>,
+        }
+        hash_fields!(Old { full_screen, resolution, vsync, mouse_speed, own });
+        let hash = |value: &dyn Fn(&mut StateHasher)| {
+            let mut hasher = StateHasher::new();
+            value(&mut hasher);
+            hasher.finish()
+        };
+        let old = Old {
+            full_screen: false,
+            resolution: 0,
+            vsync: true,
+            mouse_speed: Fx::ONE,
+            own: Vec::new(),
+        };
+        let mut settings = Settings::default();
+        let before = hash(&|hasher| settings.hash_into(hasher));
+        assert_eq!(before, hash(&|hasher| old.hash_into(hasher)));
+        let mut seen = Vec::from([before]);
+        for (smooth_edges, fps_cap) in [(false, 0), (true, 1), (true, 60), (false, 60)] {
+            (settings.smooth_edges, settings.fps_cap) = (smooth_edges, fps_cap);
+            let now = hash(&|hasher| settings.hash_into(hasher));
+            assert!(!seen.contains(&now), "{smooth_edges} {fps_cap}");
+            seen.push(now);
+        }
     }
 
     #[test]

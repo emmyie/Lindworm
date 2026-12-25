@@ -252,12 +252,11 @@ impl<'scene> Loader<'_, 'scene> {
         }
         for part in &object.parts {
             let component = part.component.as_str();
-            let Some(table) = find_table(&mut self.tables, component) else {
+            if !self.add_component(component, id) {
                 let problem = "the game has no such component".to_owned();
                 self.report(scene, object.id, component, "", problem);
                 continue;
-            };
-            table.add(id);
+            }
             for (field, text) in &part.fields {
                 if is_top && component == "place" && field == "position" {
                     continue;
@@ -271,6 +270,19 @@ impl<'scene> Loader<'_, 'scene> {
         if is_animated && !is_top {
             self.animated.push((id, scene, object.id));
         }
+    }
+
+    /// Returns false if the game has no such component.
+    fn add_component(&mut self, component: &str, id: EntityId) -> bool {
+        let Some(table) = find_table(&mut self.tables, component) else { return false };
+        if !table.has(id) {
+            table.add(id);
+            if let Some((field, text)) = self.all.game.default_of(component) {
+                let written = table.write(id, field, &text, self.objects);
+                debug_assert!(written.is_ok(), "{component} has no {field}");
+            }
+        }
+        true
     }
 
     fn write(

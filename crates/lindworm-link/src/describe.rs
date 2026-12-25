@@ -1,11 +1,11 @@
 use lindworm_world::{
-    Align, Angle, Blocks, Cell, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer,
-    Project, Scene, Vec2, Vertical, Wish, Writing,
+    Align, Angle, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer, Project,
+    Scene, Settings, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
     ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark, MarkForm,
-    PointerInfo, Scenery, SettingsInfo, Soundscape, TileChunk, WishInfo, Words,
+    PointerInfo, Scenery, SettingsInfo, Soundscape, TileChunks, WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -68,6 +68,7 @@ pub fn settings(blocks: &Blocks) -> SettingsInfo {
         full_screen: settings.full_screen,
         resolution: settings.resolution.max(0),
         vsync: settings.vsync,
+        fps_cap: settings.fps_cap.clamp(0, Settings::MOST_FPS) as u32,
         mouse_speed: number(settings.mouse_speed).max(0.0),
         pointer: match blocks.keys.pointer() {
             Pointer::Arrow => PointerInfo::Arrow,
@@ -95,11 +96,7 @@ pub fn picture(picture: &Picture) -> Scenery {
             },
             Look::Sprite(sprite) => DrawnLook::Sprite(frame(sprite)),
             Look::Tiles(tile, cells) => {
-                let chunk = |(corner, tiles): (Cell, &[u16])| TileChunk {
-                    corner: [corner.x, corner.y],
-                    tiles: tiles.to_vec(),
-                };
-                DrawnLook::Tiles(frame(tile), cells.chunks().map(chunk).collect())
+                DrawnLook::Tiles(frame(tile), TileChunks::Shared(cells.clone()))
             }
             Look::Text(writing) => DrawnLook::Text(words(writing)),
         },
@@ -108,6 +105,7 @@ pub fn picture(picture: &Picture) -> Scenery {
         center: point(picture.center),
         height: number(picture.height),
         background: picture.background.0,
+        hard_edges: picture.hard_edges,
         items: items.collect(),
         marks: picture.marks.iter().map(mark).collect(),
     }

@@ -1,5 +1,5 @@
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, TileChunk};
+use lindworm_link::{Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, TileChunks};
 use lindworm_world::{Cells, Pad, Tile};
 
 use crate::{Media, Pictures, TileLook};
@@ -54,6 +54,7 @@ impl Fit {
 
 /// Turns what a game wants to show into shapes.
 pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: Media) {
+    let first = canvas.shapes.len();
     for item in &scenery.items {
         match &item.look {
             DrawnLook::Shape { round, corners, corner, border, border_color } => {
@@ -73,13 +74,18 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
             DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),
         }
     }
+    if scenery.hard_edges {
+        for shape in &mut canvas.shapes[first..] {
+            *shape = shape.with_hard_edges();
+        }
+    }
 }
 
 /// Every tile of a map that can be seen.
 fn tiles(
     canvas: &mut Canvas,
     item: &Drawn,
-    (frame, chunks): (&FrameInfo, &[TileChunk]),
+    (frame, chunks): (&FrameInfo, &TileChunks),
     pictures: &Pictures,
 ) {
     let side = Cells::CHUNK_SIDE;
@@ -98,13 +104,12 @@ fn tiles(
     let Drawn { center, half, angle, color, .. } = *item;
     let look = TileLook { center, half, angle, color: Color(color) };
     let mut shapes = Vec::new();
-    for chunk in chunks {
-        let [left, bottom] = chunk.corner;
+    for ([left, bottom], tiles) in chunks.iter() {
         let middle = [left, bottom].map(|corner| (corner + side / 2) as f32);
         if !is_seen(place(middle), radius(side as f32)) {
             continue;
         }
-        for (bits, at) in chunk.tiles.iter().zip(0..) {
+        for (bits, at) in tiles.iter().zip(0..) {
             let Some(tile) = Tile::from_bits(*bits) else { continue };
             let center =
                 place([left + at % side, bottom + at / side].map(|cell| cell as f32 + 0.5));
@@ -185,6 +190,7 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
         center: if has_cut { now.center } else { point(before.center, now.center) },
         height: mix(before.height, now.height),
         background: now.background,
+        hard_edges: now.hard_edges,
         items,
         marks: now.marks.clone(),
     }
@@ -193,6 +199,7 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Fonts;
 
     fn scenery(object: u64, x: f32, angle: f32) -> Scenery {
         let look = DrawnLook::Text(Default::default());
@@ -207,6 +214,25 @@ mod tests {
         assert!(half.items[0].angle.abs() < 0.1, "it turns the short way");
         let new = between(&scenery(1, 0.0, 0.0), &scenery(2, 4.0, 1.0), 0.5);
         assert_eq!(new.items[0].center[0], 4.0, "a new object does not fly in");
+    }
+
+    #[test]
+    fn only_what_the_game_shows_gets_hard_edges() {
+        let mut night = scenery(1, 0.0, 0.0);
+        let (corners, border_color) = (Vec::new(), [0; 4]);
+        night.items[0].look =
+            DrawnLook::Shape { round: true, corners, corner: 0.0, border: 0.0, border_color };
+        night.hard_edges = true;
+        let (pictures, fonts) = (Pictures::default(), Fonts::default());
+        let mark = Shape::rect([0.0; 2], [1.0; 2], Color::hex(0));
+        let mut canvas = Canvas::new([5.0; 2]);
+        canvas.shapes.push(mark);
+        paint(&mut canvas, &night, Media { pictures: &pictures, fonts: &fonts });
+        assert_eq!(canvas.shapes[0], mark, "a mark of the editor stays as it is");
+        assert_eq!(canvas.shapes[1], canvas.shapes[1].with_hard_edges());
+        night.hard_edges = false;
+        paint(&mut canvas, &night, Media { pictures: &pictures, fonts: &fonts });
+        assert_ne!(canvas.shapes[2], canvas.shapes[1]);
     }
 
     #[test]

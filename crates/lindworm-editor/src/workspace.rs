@@ -7,17 +7,20 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
-use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, SettingsInfo, WishInfo};
+use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, WishInfo};
 use lindworm_player::{KeyReader, Media};
+use lindworm_plugin::{Event, Message};
 use lindworm_world::{Form, PadBits, Part, Scene, SceneObject};
 
 use crate::actions::{self, Request};
 use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
 use crate::code::{OpenCode, find, line_and_column};
+use crate::commands::Commands;
 use crate::filing::FileSteps;
 use crate::findings::forget;
 use crate::fonts::FontFiles;
+use crate::game_settings::use_defaults_of;
 use crate::lock::Lock;
 use crate::marks::{Mark, Marks};
 use crate::names;
@@ -146,8 +149,6 @@ pub struct Workspace {
     pub run: Run,
     /// What the player holds down, for the game and for the page of the actions.
     pub keys: KeyReader,
-    /// What the game wanted from the window and the mouse last.
-    game_settings: SettingsInfo,
     /// The saved runs, from the newest to the oldest.
     pub runs: Vec<Summary>,
     pub code: OpenCode,
@@ -178,10 +179,16 @@ pub struct Workspace {
     pub tool: Tool,
     pub snap: bool,
     pub notice: Option<Notice>,
+    /// Everything that can be done, with the keys that the user has for it.
+    pub commands: Commands,
     /// The notice says that the scene could not be saved. For the rest of the
     /// frame, the message that a change worked does not take its place.
     holds_complaint: bool,
     pub view: ViewState,
+    /// What the plugins still have to be told.
+    pub events: Vec<Event>,
+    was_playing: bool,
+    was_building: bool,
     gestures: u64,
     /// No other editor can open the project while this one is held. It comes last,
     /// so that it is let go after everything else.
@@ -221,7 +228,6 @@ impl Workspace {
             exporter: Exporter::new(folder.clone()),
             run: Run::new(folder.root()),
             keys: KeyReader::new(&document.all().actions),
-            game_settings: SettingsInfo::default(),
             runs: Runs::of(&folder).summaries(&[]),
             // Filled right below, as after every change on the disk.
             files: Vec::new(),
@@ -248,8 +254,12 @@ impl Workspace {
             tool: Tool::Select,
             snap: true,
             notice: None,
+            commands: Commands::default(),
             holds_complaint: false,
             view: ViewState::default(),
+            events: Vec::new(),
+            was_playing: false,
+            was_building: false,
             gestures: 0,
             marks,
             progress,
@@ -257,6 +267,7 @@ impl Workspace {
             _lock: lock,
         };
         workspace.look_at_marks();
+        workspace.look_at_defaults();
         workspace.look_at_files();
         let saved = |path: &str| match path {
             SCENE_FILE => Some(workspace.document.all().write()),
@@ -397,6 +408,7 @@ impl Workspace {
         }
         self.look_at_browse();
         self.run.update(elapsed, input);
+        self.look_at_defaults();
         self.sounds.hear(self.run.take_sounds(), self.run.is_moving());
         if let Some(wish) = self.run.take_wish() {
             self.keys.grant(&wish);
@@ -405,6 +417,7 @@ impl Workspace {
             }
         }
         self.tell_about_window();
+        self.note_events();
         self.keep_run();
         if self.focus == Focus::Game && self.run.phase() != Phase::Running {
             self.focus = Focus::Panels;
@@ -421,6 +434,22 @@ impl Workspace {
         }
         if self.safety.is_due() {
             self.update_safety_copy();
+        }
+    }
+
+    /// Notes for the plugins what is another way now than in the last frame.
+    fn note_events(&mut self) {
+        let is_playing = self.run.is_played();
+        if is_playing != std::mem::replace(&mut self.was_playing, is_playing) {
+            self.events.push(if is_playing { Event::Started } else { Event::Stopped });
+        }
+        let is_building = self.builder.building_for().is_some();
+        if std::mem::replace(&mut self.was_building, is_building) && !is_building {
+            let error = self.builder.problems.iter().find(|problem| problem.is_error);
+            self.events.push(match error {
+                Some(problem) => Event::BuildFailed(problem.text.clone()),
+                None => Event::Built,
+            });
         }
     }
 
@@ -562,6 +591,7 @@ impl Workspace {
         }
         self.staged = (revision, name);
         self.look_at_marks();
+        self.look_at_defaults();
         let scene = self.document.scene();
         self.selection.retain(|id| scene.get(*id).is_some());
         if has_changed {
@@ -576,7 +606,7 @@ impl Workspace {
             self.know_actions();
         } else if !self.builder.is_behind() {
             self.know_actions();
-            let scene = self.scene_to_play(self.run.chosen_before().clone());
+            let scene = self.scene_to_play(self.run.chosen_before());
             self.run.change_scene(scene, &self.document.all().actions);
         }
     }
@@ -595,14 +625,14 @@ impl Workspace {
         self.notify(text.into(), true, None);
     }
 
+    /// What a plugin has to say.
+    pub fn show_message(&mut self, message: Message) {
+        self.notify(message.text, message.is_error, None);
+    }
+
     /// The editor does not change its own window for a game.
     fn tell_about_window(&mut self) {
-        let Some(moment) = self.run.moment() else { return };
-        let window = |of: &SettingsInfo| (of.full_screen, of.resolution, of.vsync);
-        let now = moment.settings.clone();
-        let last = std::mem::replace(&mut self.game_settings, now.clone());
-        let is_first = window(&now) == window(&SettingsInfo::default());
-        if self.run.phase() == Phase::Running && !is_first && window(&now) != window(&last) {
+        if self.run.has_changed_window() {
             self.say("In an exported game, this changes the window. The editor stays as it is.");
         }
     }
@@ -672,6 +702,10 @@ impl Workspace {
         self.file.is_scene_saved(&self.document, name)
     }
 
+    pub fn is_game_saved(&self) -> bool {
+        self.file.is_game_saved(&self.document)
+    }
+
     pub fn are_actions_saved(&self) -> bool {
         self.file.are_actions_saved(&self.document)
     }
@@ -712,7 +746,11 @@ impl Workspace {
         if let Some(conflict) = conflict {
             self.view.dialogs.open(Dialog::Conflict(conflict));
         }
-        self.is_saved()
+        let is_saved = self.is_saved();
+        if is_saved {
+            self.events.push(Event::Saved);
+        }
+        is_saved
     }
 
     /// Ends a conflict, and saves the rest.
@@ -829,6 +867,13 @@ impl Workspace {
     pub fn components(&self) -> &[ComponentInfo] {
         let known = self.run.components();
         if known.is_empty() { &self.blocks } else { known }
+    }
+
+    /// Fields can start with what the settings of the game say.
+    fn look_at_defaults(&mut self) {
+        let game = &self.document.all().game;
+        use_defaults_of(game, &mut self.blocks);
+        use_defaults_of(game, self.run.components_mut());
     }
 
     pub fn component(&self, name: &str) -> Option<&ComponentInfo> {

@@ -1,0 +1,11 @@
+[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The editor corrects this path when it builds the plugin.
+lindworm-plugin = { path = "{engine}" }
+
+[workspace]
