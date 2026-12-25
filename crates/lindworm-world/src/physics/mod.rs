@@ -291,7 +291,8 @@ impl<'a> Group<'a> {
         for _ in group.solver.movers.iter() {
             spreads.push(Spread::default());
         }
-        for part in group.solver.parts.iter().filter(|part| part.is_solid) {
+        // What has no body is never turned.
+        for part in group.solver.parts.iter().filter(|part| part.is_solid && part.mover != 0) {
             spreads[part.mover].add(part);
         }
         for map in maps.iter().filter(|map| group.mover_of(map.object) != 0) {
