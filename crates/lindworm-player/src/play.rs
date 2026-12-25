@@ -8,7 +8,7 @@ use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::{PointerInfo, Scenery, SettingsInfo, WishInfo, soundscape};
 use lindworm_run::{Crash, step_or_crash};
 use lindworm_world::{Actions, Chosen, GameSettings, Pad, Project, Scene, Sim, TICKS_PER_SECOND};
-use web_time::SystemTime;
+use web_time::{Instant, SystemTime};
 
 use crate::{
     Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, TOO_MANY, between,
@@ -18,6 +18,13 @@ use crate::{
 /// After a pause longer than this, the game slows down instead of racing to
 /// catch up.
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
+/// How long one tick of the rules lasts.
+const TICK: Duration = Duration::from_nanos(1_000_000_000 / TICKS_PER_SECOND as u64);
+/// How long the ticks of one frame may take in a game that is too slow. It is three ticks,
+/// because a screen that waits for its refresh makes each frame a little longer than its
+/// work, and fewer ticks then have to share that. With two, such a game could run a third
+/// slower than without a limit. With four, it would show fewer pictures.
+const SLOW_FRAME: Duration = TICK.saturating_mul(3);
 /// What the keys that the player chose are saved as.
 const CHOSEN_KEYS: &str = "keys";
 /// What the volumes and the settings that the player chose are saved as, together with
@@ -72,7 +79,7 @@ pub fn play<W: Project>(
         keys,
         before: start.clone(),
         now: start,
-        clock: Duration::ZERO,
+        clock: Clock::default(),
         mouse: [0, 0],
         crash: None,
         pictures,
@@ -163,8 +170,7 @@ struct Player<W: Project> {
     settings: SettingsInfo,
     before: Sim<W>,
     now: Sim<W>,
-    /// Time that has passed but was not played yet.
-    clock: Duration,
+    clock: Clock,
     mouse: [i16; 2],
     crash: Option<Crash>,
     pictures: Pictures,
@@ -205,11 +211,10 @@ impl<W: Project> Program for Player<W> {
 
         self.keys.read(controls);
         self.save_keys();
-        let tick = Duration::from_secs(1) / TICKS_PER_SECOND;
-        self.clock = (self.clock + elapsed).min(longest_catch_up(self.settings.fps_cap));
+        self.clock.pass(elapsed, self.settings.fps_cap);
         let mut has_switched = controls.full_screen != self.settings.full_screen;
-        while self.clock >= tick && self.crash.is_none() {
-            self.clock -= tick;
+        while self.crash.is_none() && self.clock.take_tick() {
+            let began = Instant::now();
             self.before.clone_from(&self.now);
             let mut pad = self.keys.pad(self.mouse);
             if mem::take(&mut has_switched) {
@@ -230,6 +235,9 @@ impl<W: Project> Program for Player<W> {
                 controls.quit |= wish == WishInfo::Quit && !cfg!(target_family = "wasm");
                 self.keys.grant(&wish);
             }
+            if self.clock.gives_up(began.elapsed(), self.settings.fps_cap) {
+                break;
+            }
         }
 
         self.since_saving += elapsed;
@@ -238,7 +246,7 @@ impl<W: Project> Program for Player<W> {
         }
         self.follow_settings(controls);
 
-        let part = (self.clock.as_secs_f32() / tick.as_secs_f32()).min(1.0);
+        let part = self.clock.part();
         let mut scenery = between(&scenery(&self.before), &scenery(&self.now), part);
         self.keys.fill_in(&mut scenery);
         let fit = Fit::new(&scenery, screen.size);
@@ -334,8 +342,62 @@ fn size_of(rows: i32) -> [u32; 2] {
 /// How much time a frame may catch up on. If the game wants long frames, those are not a
 /// computer that is too slow, and the rules have to keep their speed.
 fn longest_catch_up(fps_cap: u32) -> Duration {
-    let gap = Duration::from_secs(1).checked_div(fps_cap).unwrap_or_default();
-    LONGEST_CATCH_UP + gap
+    LONGEST_CATCH_UP + frame_gap(fps_cap)
+}
+
+/// The time from one frame to the next that the game asks for, or nothing without a cap.
+fn frame_gap(fps_cap: u32) -> Duration {
+    Duration::from_secs(1).checked_div(fps_cap).unwrap_or_default()
+}
+
+/// Says how many ticks of the rules each frame has to do. All times are given to it.
+#[derive(Default)]
+struct Clock {
+    /// Time that has passed but was not played yet.
+    due: Duration,
+    /// How long the ticks of this frame took.
+    spent: Duration,
+    /// Whether the last tick took longer than it lasts.
+    was_slow: bool,
+}
+
+impl Clock {
+    /// Begins a frame, this long after the last one.
+    fn pass(&mut self, elapsed: Duration, fps_cap: u32) {
+        self.due = (self.due + elapsed).min(longest_catch_up(fps_cap));
+        self.spent = Duration::ZERO;
+    }
+
+    /// Whether another tick is due, which then counts as played.
+    fn take_tick(&mut self) -> bool {
+        let is_due = self.due >= TICK;
+        if is_due {
+            self.due -= TICK;
+        }
+        is_due
+    }
+
+    /// Call it after each tick with the time that it took. If it says yes, the frame has
+    /// to be shown now, and the rest of what is due is never played.
+    ///
+    /// Ticks that take longer than they last can never be caught up with, and trying to
+    /// would only show a few pictures a second. One slow tick says nothing about that, so
+    /// it takes two in a row. And if the game wants long frames, ticks may fill them.
+    fn gives_up(&mut self, took: Duration, fps_cap: u32) -> bool {
+        self.spent += took;
+        let is_slow = took > TICK;
+        let was_slow = mem::replace(&mut self.was_slow, is_slow);
+        let gives_up = is_slow && was_slow && self.spent >= frame_gap(fps_cap).max(SLOW_FRAME);
+        if gives_up {
+            self.due = self.due.min(TICK);
+        }
+        gives_up
+    }
+
+    /// How far the picture is from the tick before the last one to the last one.
+    fn part(&self) -> f32 {
+        (self.due.as_secs_f32() / TICK.as_secs_f32()).min(1.0)
+    }
 }
 
 /// Does one tick of the rules. A crash names that tick as the editor does, which
@@ -401,6 +463,152 @@ mod tests {
             assert!(longest_catch_up(cap) >= gap + LONGEST_CATCH_UP, "{cap}");
         }
         assert_eq!(longest_catch_up(0), LONGEST_CATCH_UP);
+    }
+
+    fn millis(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
+
+    /// A screen, and what a game that runs on it needs.
+    #[derive(Clone, Copy, Debug)]
+    struct Run {
+        /// Pictures that the screen shows in a second.
+        screen: u32,
+        vsync: bool,
+        fps_cap: u32,
+        /// How long it takes to draw a picture.
+        drawing: Duration,
+        /// Whether the window stands still now and then.
+        stalls: bool,
+    }
+
+    #[derive(PartialEq, Debug)]
+    struct Played {
+        /// The ticks of each frame, and how far the picture was between two of them.
+        frames: Vec<(u32, f32)>,
+        ticks_per_second: f64,
+        frames_per_second: f64,
+    }
+
+    /// Ten seconds or more of a game. `took` says how long the tick with a number takes,
+    /// and `may_give_up` whether the clock may drop time.
+    fn play_frames(run: Run, took: impl Fn(u32) -> Duration, may_give_up: bool) -> Played {
+        let Run { screen, vsync, fps_cap, drawing, stalls } = run;
+        let mut clock = Clock::default();
+        let refresh = Duration::from_secs(1) / screen;
+        let (mut elapsed, mut ticks, mut passed) = (refresh, 0, Duration::ZERO);
+        let mut frames = Vec::new();
+        for frame in 0..600_u32 {
+            clock.pass(elapsed, fps_cap);
+            let (mut done, mut work) = (0, drawing);
+            while clock.take_tick() {
+                let took = took(ticks);
+                (ticks, done, work) = (ticks + 1, done + 1, work + took);
+                if may_give_up && clock.gives_up(took, fps_cap) {
+                    break;
+                }
+            }
+            frames.push((done, clock.part()));
+            // Without a screen to wait for, a frame still takes a moment.
+            elapsed = work.max(frame_gap(fps_cap)).max(Duration::from_micros(500));
+            if vsync {
+                // Shown at the next refresh.
+                let refreshes = elapsed.as_nanos().div_ceil(refresh.as_nanos()) as u32;
+                elapsed = refresh * refreshes;
+            }
+            if stalls && frame % 97 == 50 {
+                elapsed += millis(u64::from(frame) * 3);
+            }
+            passed += elapsed;
+        }
+        Played {
+            frames,
+            ticks_per_second: f64::from(ticks) / passed.as_secs_f64(),
+            frames_per_second: 600.0 / passed.as_secs_f64(),
+        }
+    }
+
+    fn screens() -> impl Iterator<Item = Run> {
+        [30, 60, 144].into_iter().flat_map(|screen| {
+            [true, false].into_iter().flat_map(move |vsync| {
+                [0, 2, 5].map(|drawing| Run {
+                    screen,
+                    vsync,
+                    fps_cap: 0,
+                    drawing: millis(drawing),
+                    stalls: false,
+                })
+            })
+        })
+    }
+
+    #[test]
+    fn ticks_that_are_fast_enough_run_as_if_there_were_no_limit() {
+        let costs = [0, 1_000, 5_000, 12_000, 16_000, TICK.as_micros() as u64];
+        for screen in screens() {
+            for fps_cap in [0, 10, 30, 60, 144] {
+                let run = Run { fps_cap, stalls: true, ..screen };
+                for cost in costs.map(Duration::from_micros) {
+                    let play = |may| play_frames(run, |_| cost, may);
+                    assert_eq!(play(true), play(false), "{run:?}, {cost:?}");
+                }
+                // One slow tick among fast ones, such as one that loads a level.
+                let took = |tick| millis(if tick % 41 == 7 { 500 } else { 5 });
+                let play = |may| play_frames(run, took, may);
+                assert_eq!(play(true), play(false), "{run:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_stall_is_made_up_as_far_as_ever() {
+        let mut clock = Clock::default();
+        clock.pass(millis(5000), 0);
+        let mut ticks = 0;
+        while clock.take_tick() {
+            ticks += 1;
+            assert!(!clock.gives_up(millis(1), 0));
+        }
+        assert_eq!(ticks, 6);
+    }
+
+    /// Against a clock without a limit. A screen that waits for its refresh costs a slow
+    /// game some of its ticks, but never more than a sixth.
+    #[test]
+    fn ticks_that_are_too_slow_show_more_pictures_and_lose_little() {
+        for run in screens() {
+            for cost in [17, 18, 20, 25, 30, 40, 60] {
+                let [now, before] =
+                    [true, false].map(|may| play_frames(run, |_| millis(cost), may));
+                let ticks = now.ticks_per_second / before.ticks_per_second;
+                assert!(ticks > 0.83, "{run:?}, {cost} ms: {ticks} of the ticks");
+                let pictures = now.frames_per_second / before.frames_per_second;
+                assert!(pictures > 0.999, "{run:?}, {cost} ms: {pictures} of the pictures");
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_of_a_slow_game_gets_the_time_of_three_ticks() {
+        let screen = Run { fps_cap: 0, screen: 60, vsync: true, drawing: millis(2), stalls: true };
+        for (cost, ticks) in [(17, 3), (20, 3), (30, 2), (40, 2), (60, 1)] {
+            let frames = play_frames(screen, |_| millis(cost), true).frames;
+            assert!(frames[10..].iter().all(|&frame| frame == (ticks, 1.0)), "{cost} ms");
+        }
+        // Where the game asks for long frames, ticks fill them.
+        for (fps_cap, ticks) in [(60, 2), (30, 2), (10, 4)] {
+            let frames = play_frames(Run { fps_cap, ..screen }, |_| millis(28), true).frames;
+            assert!(frames[10..].iter().all(|&frame| frame == (ticks, 1.0)), "cap {fps_cap}");
+        }
+    }
+
+    #[test]
+    fn a_game_that_is_fast_again_runs_as_before() {
+        let screen = Run { fps_cap: 0, screen: 60, vsync: true, drawing: millis(2), stalls: true };
+        let took = |tick| millis(if tick < 100 { 30 } else { 5 });
+        let frames = play_frames(screen, took, true).frames;
+        // Once nothing is left over, there is one tick for each frame.
+        assert!(frames[110..140].iter().all(|frame| frame.0 == 1), "{:?}", &frames[95..115]);
     }
 
     #[test]
