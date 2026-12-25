@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use lindworm_run::{Failure, explore, shorten, shorten_while};
 use lindworm_sim::Sim;
 use lindworm_world::{
-    Component, Fx, Pad, Project, RandomPlayer, RunFile, STEP, Scene, Vec2, fx, vec2,
+    Button, Component, Fx, Pad, Project, RandomPlayer, RunFile, STEP, Scene, Vec2, fx, vec2,
 };
 
 /// Walks in a corridor. Whoever leaves it at the sides starts again.
@@ -30,6 +30,7 @@ const PANIC: i32 = 5;
 /// Two checks that a shorter run could mix up.
 const TWO_CHECKS: i32 = 6;
 const ONCE: i32 = 7;
+const WHEEL: i32 = 8;
 
 // Only one test plants this.
 static HAS_FAILED: AtomicBool = AtomicBool::new(false);
@@ -67,6 +68,7 @@ fn stays_well(world: &World) -> Option<String> {
         TWO_KEYS => position.x > fx!(8) && world.keys.held("jump") && world.keys.pressed("shoot"),
         LONG_TIME => walker.age >= 3000,
         TWO_CHECKS => position.x > fx!(8) && world.keys.held("jump"),
+        WHEEL => world.keys.wheel() < 0 && world.keys.uses_controller(),
         ONCE => walker.age > 100 && !HAS_FAILED.swap(true, Ordering::Relaxed),
         _ => false,
     };
@@ -192,6 +194,22 @@ fn shortening_keeps_to_the_same_check() {
         shorten::<World>(&RunFile { seed: SEED, scenes, pads, ..RunFile::default() }).unwrap();
     assert_eq!(failure.check(), Some("stays_well"), "{failure}");
     assert_short(&failure, 81);
+}
+
+/// Whatever a player can do is let go if the mistake does not need it.
+#[test]
+fn a_shorter_run_has_no_letters_and_no_window_that_it_does_not_need() {
+    let pad = Pad::new([Button::A].into_iter(), [100, -100])
+        .with_letter(Some('\u{1f600}'))
+        .with_wheel(-2)
+        .with_window(1000)
+        .with_controller(true);
+    let pads = vec![pad; 20];
+    let run = RunFile { seed: SEED, scenes: scenes(WHEEL), pads, ..RunFile::default() };
+    let failure = shorten::<World>(&run).unwrap();
+    let needed = Pad::default().with_wheel(-2).with_controller(true);
+    assert_eq!(failure.run.pads, [needed], "{failure}");
+    assert!(failure.to_string().contains("\n  1 x wheel -2, a controller\n"), "{failure}");
 }
 
 /// Whoever waits for a slow game has to hear from it, and can give up, also while the

@@ -146,6 +146,17 @@ fn held(pad: Pad, actions: &Actions) -> String {
         let [x, y] = pad.mouse().map(|part| f32::from(part) / f32::from(Pad::MOUSE_UNIT));
         names.push(format!("mouse at ({x:.1}, {y:.1})"));
     }
+    names.extend(pad.letter().map(|letter| format!("letter {letter:?}")));
+    if pad.wheel() != 0 {
+        names.push(format!("wheel {}", pad.wheel()));
+    }
+    if pad.window() != 0 {
+        let shape = f32::from(pad.window()) / f32::from(Pad::WINDOW_UNIT);
+        names.push(format!("a window of {shape:.2} : 1"));
+    }
+    if pad.uses_controller() {
+        names.push("a controller".to_owned());
+    }
     if names.is_empty() { "nothing".to_owned() } else { names.join(", ") }
 }
 
@@ -180,11 +191,43 @@ pub(crate) fn way_of(pad: Pad, place: usize) -> [i8; 2] {
     })
 }
 
-/// Every single thing that can be let go.
+/// Every single thing that can be let go. Each has all bits that it can ever use.
 pub(crate) fn parts() -> impl Iterator<Item = PadBits> {
+    // No letter has all of them.
+    let [some, others] =
+        ['\u{fffff}', char::MAX].map(|letter| Pad::default().with_letter(Some(letter)).to_bits());
+    let letter = std::array::from_fn(|at| some[at] | others[at]);
     let buttons = Button::ALL.iter().map(|button| button_part(*button));
     let actions = (0..u128::BITS).map(action_part);
     let ways = (0..Ways::default().len()).map(|place| way_part(place, [-1, -1]));
-    let others = [Pad::default().with_mouse([-1, -1]), Pad::default().with_switched_window()];
-    buttons.chain(actions).chain(ways).chain(others).map(Pad::to_bits)
+    let nothing = Pad::default();
+    let others = [
+        nothing.with_mouse([-1, -1]),
+        nothing.with_switched_window(),
+        nothing.with_wheel(-1),
+        nothing.with_window(u16::MAX),
+        nothing.with_controller(true),
+    ];
+    let whole = buttons.chain(actions).chain(ways).chain(others).map(Pad::to_bits);
+    whole.chain([letter])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_that_a_pad_can_hold_can_be_let_go() {
+        let mut left = [u128::MAX; 3];
+        for part in parts() {
+            left.iter_mut().zip(part).for_each(|(left, part)| *left &= !part);
+        }
+        assert_eq!(Pad::from_bits(left), Pad::default());
+    }
+
+    #[test]
+    fn letters_and_windows_are_told() {
+        let pad = Pad::default().with_letter(Some('x')).with_window(1024 * 4 / 3);
+        assert_eq!(held(pad, &Actions::default()), "letter 'x', a window of 1.33 : 1");
+    }
 }
