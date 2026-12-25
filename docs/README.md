@@ -12,6 +12,7 @@
 | [Keys and controllers](manual/input.md) | What the player can do, and with which keys |
 | [Menus and other interfaces](manual/interface.md) | Buttons, sliders, health bars, and everything else that stays on the screen |
 | [Sound and music](manual/sound.md) | From an object or a rule, from a place, and in groups with a volume |
+| [Effects](manual/effects.md) | Sparks, smoke, fire and rain, light, movement over time, and fades between levels |
 | [Physics](manual/physics.md) | Falling, pushing, hinges and touches |
 | [Playing and looking back](manual/playing.md) | Freezing, going back, and changing a game while it runs |
 | [Working with an AI](manual/ai.md) | Letting an AI play your game, look into runs and find bugs |

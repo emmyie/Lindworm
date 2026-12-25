@@ -41,6 +41,8 @@ The highlights show what you are looking at. They have the color of your theme w
 
 **Menus.** What is inside of an object with the component [Overlay](objects.md#overlay) stays on the screen of the player, which has a white frame. The button that says `16 : 9` shows it in windows of other shapes. In a [stack](objects.md#stack), dragging changes the order.
 
+**Effects.** [Particles](effects.md) fly in the scene all the time, also without starting the game. While you change one of their values, you see at once what it does.
+
 **Move the view.** Scroll to zoom, and drag with the middle mouse button. Without one, such as on a laptop, hold **Space** and drag. A tap on Space still watches a run again. **F** shows the selection, and **H** shows everything.
 
 **Find.** Point at an object in the list, and the scene outlines it. Click it, and the view moves to it if it is outside. **F** zooms to the selected one. If it is outside of the view, hidden or locked, the line at the very bottom says so.
@@ -107,7 +109,7 @@ The folders of animations, pictures, sounds and fonts start closed, so that the 
 
 If you rename a component, it changes `main.rs`, all your code and all scenes. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.
 
-Scenes are renamed, copied, moved and deleted in the same way, also a whole folder of them. A new name reaches their copies, the fields that lead to them, and `add_scene` and `open_level` in your code. Before a scene is deleted, the editor says who still needs it. A scene does not go to your trash, but **Ctrl Z** brings it back while the project is open. The menu of a scene also starts the game with it, as **Play this scene** does.
+Scenes are renamed, copied, moved and deleted in the same way, also a whole folder of them. A new name reaches their copies, the fields that lead to them, and `add_scene`, `open_level` and `open_level_with` in your code. Before a scene is deleted, the editor says who still needs it. A scene does not go to your trash, but **Ctrl Z** brings it back while the project is open. The menu of a scene also starts the game with it, as **Play this scene** does.
 
 - The main scene keeps its name and place.
 - A scene can only be in the folder `scenes` or a folder inside of it.
@@ -310,6 +312,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Add camera** | | |
 | **Add map of tiles** | | See [Maps](#maps) |
 | **Add part of an interface** | Ctrl Shift I | A button, a slider, a list and so on. See [Menus and other interfaces](interface.md) |
+| **Add effect** | | Fire, rain, sparks, a fade between levels and so on. See [Effects](effects.md) |
 | **Rename** | F2 | |
 | **Hide in the editor** | Ctrl Shift H | The game still shows it |
 | **Lock against the mouse** | Ctrl L | It can no longer be clicked in the scene, for example a background |

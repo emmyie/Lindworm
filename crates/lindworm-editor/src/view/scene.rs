@@ -343,13 +343,14 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
         (Action::ZoomToSelection, true),
         (Action::Delete, true),
     ];
-    const FOR_NOTHING: [(Action, bool); 10] = [
+    const FOR_NOTHING: [(Action, bool); 11] = [
         (Action::AddBox, false),
         (Action::AddRound, false),
         (Action::AddText, false),
         (Action::AddCamera, false),
         (Action::AddMap, false),
         (Action::AddPart, false),
+        (Action::AddEffect, false),
         (Action::AddEmpty, false),
         (Action::Paste, true),
         (Action::SelectAll, true),

@@ -159,6 +159,7 @@ fn show_nothing(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
         Action::AddCamera,
         Action::AddMap,
         Action::AddPart,
+        Action::AddEffect,
         Action::AddEmpty,
     ] {
         let entry = super::entry_for(workspace, ActionInfo::of(action));
@@ -652,6 +653,12 @@ fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compo
     if matches!(component, "button" | "slider" | "picker") {
         keep_what_it_uses(workspace, component, &mut fields);
     }
+    if component == "particles" {
+        keep_what_particles_use(workspace, &mut fields);
+    }
+    if component == "tween" && workspace.first_whole().is_none_or(|it| it.part("shape").is_none()) {
+        fields.retain(|field| field.name != "border_by");
+    }
     if component == "place" {
         show_who_places_it(workspace, ui, rest, &mut fields);
     }
@@ -705,9 +712,29 @@ fn keep_what_it_uses(workspace: &Workspace, component: &str, fields: &mut Vec<Fi
     };
     fields.retain(|field| match field.name.as_str() {
         "scene" => matches!(chosen.as_str(), "Open" | "OpenLevel"),
+        "through" => chosen == "OpenLevel",
         "action" | "value_text" if component == "button" => chosen == "ChangeKey",
         "page" => chosen == "ShowPage",
         "name" => matches!(chosen.as_str(), "Volume" | "Own"),
+        _ => true,
+    });
+}
+
+/// Some fields of particles only matter together with others.
+fn keep_what_particles_use(workspace: &Workspace, fields: &mut Vec<FieldInfo>) {
+    let value = |name: &str| {
+        let field = fields.iter().find(|field| field.name == name)?;
+        shared_value(workspace, "particles", field).0
+    };
+    let is = |name: &str, wanted: &str| value(name).is_some_and(|value| value == wanted);
+    let (is_point, comes_at_once) = (is("area", "0 0"), is("rate", "0"));
+    let has_picture = !is("picture", "");
+    let is_outward = !is_point && is("outward", "true");
+    fields.retain(|field| match field.name.as_str() {
+        "area_form" | "outward" => !is_point,
+        "spread" => !is_outward,
+        "seconds" | "ahead" => !comes_at_once,
+        "form" | "soft" => !has_picture,
         _ => true,
     });
 }

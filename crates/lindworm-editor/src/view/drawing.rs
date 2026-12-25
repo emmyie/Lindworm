@@ -428,7 +428,7 @@ fn without_points(workspace: &Workspace, id: u32, component: &str) -> Option<Cha
 fn can_move(workspace: &Workspace, id: u32, changed: &str) -> bool {
     let Some(object) = workspace.object(id) else { return false };
     let is_outer = workspace.document.scene().objects.iter().any(|other| other.parent == Some(id));
-    let seen = ["sprite", "text", "camera", "tiles", "hinge"];
+    let seen = ["sprite", "text", "camera", "tiles", "hinge", "particles"];
     let is_seen = seen.iter().any(|name| object.part(name).is_some());
     // A free form can be moved back with its points. Other forms are around the object.
     let is_left = ["shape", "collider"].iter().any(|name| {
@@ -634,6 +634,14 @@ mod tests {
         let id = lopsided(&mut bench);
         bench.workspace.add_object("Inside", Some(id), [0.0; 2], Vec::new());
         bench.workspace.select(Some(id));
+        bench.workspace.update_stage();
+        change(&mut bench, "shape", "Box");
+        assert_eq!(bench.workspace.stage.position(id), [10.0, 5.0]);
+
+        // So would its fire.
+        let id = lopsided(&mut bench);
+        bench.workspace.select(Some(id));
+        bench.workspace.add_component("particles");
         bench.workspace.update_stage();
         change(&mut bench, "shape", "Box");
         assert_eq!(bench.workspace.stage.position(id), [10.0, 5.0]);

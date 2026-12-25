@@ -1,0 +1,45 @@
+lindworm-scene 1
+
+object 00000001 Fire
+  place
+    angle 90
+
+object 00000002 Flames
+  in 00000001
+  place
+  particles
+    area 0.3 0.8
+    color ffc45890
+    end_color 90180000
+    end_size 0.3
+    glow 0.7
+    gravity -4
+    life 1
+    middle_color ff6a1ca0
+    order 4
+    rate 60
+    size 1.1
+    soft 1
+    speed 2
+    spread 25
+    sway 0.15
+    vary 0.5
+
+object 00000003 Embers
+  in 00000001
+  place
+  particles
+    area 0.3 0.8
+    color ffd070
+    end_color ff401000
+    glow 1
+    gravity -2
+    life 1.6
+    middle_color ff8a30
+    order 5
+    rate 8
+    size 0.09
+    speed 3
+    spread 40
+    sway 0.5
+    vary 0.6

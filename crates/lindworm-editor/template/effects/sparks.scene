@@ -1,0 +1,20 @@
+lindworm-scene 1
+
+object 00000001 Sparks
+  place
+  particles
+    burst 20
+    color fff0b8
+    drag 5
+    end_color c0302000
+    glow 1
+    life 0.6
+    middle_color ff9a3c
+    order 5
+    rate 0
+    size 0.14
+    speed 12
+    stretch 0.035
+    vary 0.7
+  lifetime
+    seconds 0

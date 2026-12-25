@@ -204,6 +204,7 @@ Press **Ctrl E** and choose what to export for. You get a program for Linux or W
 ## Where to go from here
 
 - Make the stars faster with every point, or add bombs that must not be caught.
+- [Add effects](effects.md#your-first-effects): a fire, sparks for every star, and light.
 - [Add a menu](interface.md#your-first-menu) that pauses the game.
 - [Objects and components](objects.md) shows everything that is built in.
 - [Writing code](code.md) has short answers to common questions.

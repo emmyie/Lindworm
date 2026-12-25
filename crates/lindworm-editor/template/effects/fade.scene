@@ -1,0 +1,20 @@
+lindworm-scene 1
+
+object 00000001 Fade
+  place
+  overlay
+    layer 100
+    pauses true
+    resizes false
+  transition
+
+object 00000002 Darkness
+  in 00000001
+  place
+  shape
+    color 000000
+    size 120 120
+  tween
+    opacity 0
+    plays Backwards
+    seconds 0.5

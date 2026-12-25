@@ -38,6 +38,7 @@ const EDITOR: &str = include_str!("../../../docs/manual/editor.md");
 const FILES: &str = include_str!("../../../docs/manual/files.md");
 const INPUT: &str = include_str!("../../../docs/manual/input.md");
 const INTERFACE: &str = include_str!("../../../docs/manual/interface.md");
+const EFFECTS: &str = include_str!("../../../docs/manual/effects.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 const SOUND: &str = include_str!("../../../docs/manual/sound.md");
 /// A little more than a tick of the game.
@@ -605,7 +606,8 @@ fn the_first_game_of_the_manual_works() {
         fs::write(bench.workspace.folder.code_path(file), code).unwrap();
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
-    fs::write(recipes, examples_in(&format!("{CODE}\n{INPUT}\n{INTERFACE}\n{SOUND}"))).unwrap();
+    fs::write(recipes, examples_in(&format!("{CODE}\n{INPUT}\n{INTERFACE}\n{SOUND}\n{EFFECTS}")))
+        .unwrap();
     // Three of the examples have a component of their own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
     let own = "components {\n        portal: recipes::Portal,\n        talk: recipes::Talk,\n        \

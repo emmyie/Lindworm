@@ -162,6 +162,12 @@ A button with **Does** on **Open** adds another scene on top, such as the settin
 
 What is always there, such as hearts, is an overlay as well. Put it into the main scene or a level. Without a button in it, it never takes the keys.
 
+## Fade to a level
+
+A button with **Does** on **OpenLevel** can cover the screen while the level changes: press **Add effect**, choose **Fade**, **Circle** or **Wipe**, and choose that scene under **Through** of the button.
+
+To let something in a menu move, grow or fade, add a [Tween](effects.md#move-turn-and-fade). Something with a **Pin**, or in a list, stays where that puts it, so give the tween to an object inside of it.
+
 ## The keys
 
 | Action | What it does | At first |

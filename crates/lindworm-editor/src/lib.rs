@@ -13,6 +13,7 @@ mod checks;
 mod code;
 mod command;
 mod commands;
+mod effects;
 mod filing;
 mod findings;
 mod fonts;
