@@ -327,7 +327,11 @@ fn play_many(
         if played.has_broken_rules() {
             failed += 1;
             if failed <= MOST_SAVED {
+                let told = played.hints.len();
                 add_sentence(&mut line, &save(game, &mut played, seed));
+                for hint in &played.hints[told..] {
+                    add_sentence(&mut line, hint.trim_end());
+                }
             }
         }
         let _ = writeln!(lines, "  seed {seed}: {line}");
@@ -475,7 +479,7 @@ impl Played {
         let inputs = match game.shorten() {
             Ok(inputs) => inputs?,
             Err(problem) => {
-                self.hints.push(format!("The run cannot be shortened: {problem}"));
+                self.give_up_shortening(&problem);
                 return None;
             }
         };
@@ -485,7 +489,10 @@ impl Played {
         }
         let shorter = Played::new(game, seed, scene, inputs, &[]);
         if !shorter.can_replace(self) {
-            self.go_back_to(game, seed, scene);
+            match &shorter.crash {
+                Some(crash) if shorter.is_lost => self.give_up_shortening(&crash.message),
+                _ => self.go_back_to(game, seed, scene),
+            }
             return None;
         }
         let hints = std::mem::take(&mut self.hints);
@@ -498,7 +505,13 @@ impl Played {
     /// which rules that use something outside of the world might not do again. And it is
     /// made shorter up to what goes wrong first, so a crash that came later would be lost.
     fn can_replace(&self, longer: &Played) -> bool {
-        self.has_broken_rules() && (longer.crash.is_none() || self.crash.is_some())
+        !self.is_lost && self.has_broken_rules() && (longer.crash.is_none() || self.crash.is_some())
+    }
+
+    /// The game does not answer anymore, so nothing more can be asked of it.
+    fn give_up_shortening(&mut self, problem: &str) {
+        self.is_lost = true;
+        self.hints.push(format!("The run cannot be shortened: {problem}"));
     }
 
     /// Repeats this run again, because the game has played another one since.
@@ -838,10 +851,16 @@ mod tests {
     use super::*;
     use crate::runs::lost_message;
 
-    /// A check does not hold from tick 10 on, and the rules panic in tick 50.
+    /// A check does not hold from tick 10 on, and the rules panic in tick 50. With an
+    /// object called Quits, they end the game instead, when a run is played again.
     const TROUBLE: &str = r#"
 fn trouble(world: &mut World) {
-    assert!(world.tick < 50, "it fell");
+    static PLAYED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if world.objects.find("Quits").is_none() {
+        assert!(world.tick < 50, "it fell");
+    } else if world.tick == 1 && PLAYED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        std::process::exit(3);
+    }
 }
 
 fn is_young(world: &World) -> Option<String> {
@@ -910,6 +929,21 @@ fn is_young(world: &World) -> Option<String> {
     }
 
     #[test]
+    fn a_game_that_is_lost_while_a_run_is_shortened_ends_the_series() {
+        let (root, home) = troubled_game("quit-ai");
+        let inputs = json!([{ "ticks": 20, "bot": "random" }]);
+        let quits = json!([{ "op": "add", "name": "Quits", "components": {} }]);
+        let series = json!({ "inputs": inputs, "games": 3, "changes": quits });
+        let played = ask(&home, "play", &series).unwrap();
+        let told = "Played 1 game. The others were left out, because the game does not answer \
+                    anymore. The next seed is 2.";
+        assert!(played.contains(told), "{played}");
+        assert!(played.contains("Saved as ai-1. The run cannot be shortened: "), "{played}");
+        assert!(!played.contains("crashed in tick 1"), "{played}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_shorter_run_that_does_not_fail_replaces_nothing() {
         let (check, message) = ("is_young".to_owned(), "too old".to_owned());
         let broken = Some(BrokenCheck { tick: 3, check, message });
@@ -917,6 +951,10 @@ fn is_young(world: &World) -> Option<String> {
         let longer = Played { last, ..Played::default() };
         let shorter = Played { last: Some(Moment::default()), ..Played::default() };
         assert!(!shorter.can_replace(&longer));
+        // A game that was lost in the shorter run looks like a crash, and is none.
+        let mut lost = Played::default();
+        lost.lose(Lost { tick: 3, problem: "Gone.".to_owned() });
+        assert!(!lost.can_replace(&longer));
     }
 
     #[test]
