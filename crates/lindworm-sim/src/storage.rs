@@ -346,8 +346,9 @@ impl<T> Table<T> {
     /// Removes the values of all entities for which `keep` is false.
     pub fn retain(&mut self, mut keep: impl FnMut(EntityId) -> bool) {
         for (row, index) in self.rows.iter_mut().zip(0..) {
-            let is_gone = |row: &mut Row<T>| !keep(EntityId { index, generation: row.generation });
-            if row.take_if(is_gone).is_some() {
+            let Some(Row { generation, .. }) = row else { continue };
+            if !keep(EntityId { index, generation: *generation }) {
+                *row = None;
                 self.watched.note(index);
             }
         }
