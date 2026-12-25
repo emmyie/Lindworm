@@ -23,7 +23,7 @@ core.[0-9]*
 *.p12
 *.pfx
 
-# Personal agent settings. Shared ones, such as CLAUDE.md, are committed.
+# Personal agent settings. Shared ones, such as AGENTS.md, are committed.
 CLAUDE.local.md
 .claude/settings.local.json
 .claude/worktrees/
