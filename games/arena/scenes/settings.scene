@@ -16,7 +16,7 @@ object 00000002 Backdrop
 object 00000003 Title
   in 00000001
   place
-    position 0 8.7
+    position 0 8.8
   text
     color 5ad1ff
     order 31
@@ -26,7 +26,7 @@ object 00000003 Title
 object 00000004 Hint
   in 00000001
   place
-    position 0 -9
+    position 0 -9.1
   text
     color 8a93ad
     order 31
@@ -36,7 +36,7 @@ object 00000004 Hint
 object 00000005 Picture
   in 00000001
   place
-    position -12.5 6.9
+    position -12.5 7.15
   text
     align Left
     color 5ad1ff
@@ -48,7 +48,7 @@ object 00000010 Window mode
   from parts/setting
   in 00000001
   place
-    position 2.5 6.9
+    position 2.5 7.15
   row
     does FullScreen
     label Window mode
@@ -57,7 +57,7 @@ object 00000011 Resolution
   from parts/setting
   in 00000001
   place
-    position 2.5 5.92
+    position 2.5 6.2
   row
     does Resolution
     label Resolution
@@ -66,16 +66,25 @@ object 00000012 VSync
   from parts/setting
   in 00000001
   place
-    position 2.5 4.94
+    position 2.5 5.25
   row
     does Vsync
     label VSync
+
+object 0000001f FPS cap
+  from parts/setting
+  in 00000001
+  place
+    position 2.5 4.3
+  row
+    does FpsCap
+    label FPS cap
 
 object 0000001e Smooth edges
   from parts/setting
   in 00000001
   place
-    position 2.5 3.96
+    position 2.5 3.35
   row
     does SmoothEdges
     label Smooth edges
@@ -84,7 +93,7 @@ object 00000013 Camera shake
   from parts/slider
   in 00000001
   place
-    position 2.5 2.98
+    position 2.5 2.4
   row
     does Shake
     label Camera shake
@@ -92,7 +101,7 @@ object 00000013 Camera shake
 object 00000006 Sound
   in 00000001
   place
-    position -12.5 1.78
+    position -12.5 1.25
   text
     align Left
     color 5ad1ff
@@ -104,7 +113,7 @@ object 00000014 Volume
   from parts/slider
   in 00000001
   place
-    position 2.5 1.78
+    position 2.5 1.25
   row
     does Volume
     label Volume
@@ -113,7 +122,7 @@ object 00000015 Music
   from parts/slider
   in 00000001
   place
-    position 2.5 0.8
+    position 2.5 0.3
   row
     does Music
     label Music
@@ -122,7 +131,7 @@ object 00000016 Effects
   from parts/slider
   in 00000001
   place
-    position 2.5 -0.18
+    position 2.5 -0.65
   row
     does Effects
     label Effects
@@ -130,7 +139,7 @@ object 00000016 Effects
 object 00000007 Aim
   in 00000001
   place
-    position -12.5 -1.38
+    position -12.5 -1.8
   text
     align Left
     color 5ad1ff
@@ -142,7 +151,7 @@ object 00000017 Mouse speed
   from parts/slider
   in 00000001
   place
-    position 2.5 -1.38
+    position 2.5 -1.8
   row
     does MouseSpeed
     label Mouse speed
@@ -151,7 +160,7 @@ object 00000018 Stick speed
   from parts/slider
   in 00000001
   place
-    position 2.5 -2.36
+    position 2.5 -2.75
   row
     does StickSpeed
     label Stick speed
@@ -159,7 +168,7 @@ object 00000018 Stick speed
 object 00000008 Keys
   in 00000001
   place
-    position -12.5 -3.56
+    position -12.5 -3.9
   text
     align Left
     color 5ad1ff
@@ -171,7 +180,7 @@ object 00000019 Walk
   from parts/setting
   in 00000001
   place
-    position 2.5 -3.56
+    position 2.5 -3.9
   row
     does KeysToWalk
     label Walk
@@ -180,7 +189,7 @@ object 0000001a Shoot
   from parts/setting
   in 00000001
   place
-    position 2.5 -4.54
+    position 2.5 -4.85
   row
     does KeyToShoot
     label Shoot
@@ -189,7 +198,7 @@ object 0000001b Pause
   from parts/setting
   in 00000001
   place
-    position 2.5 -5.52
+    position 2.5 -5.8
   row
     does KeyToPause
     label Pause
@@ -198,7 +207,7 @@ object 0000001c First keys again
   from parts/setting
   in 00000001
   place
-    position 2.5 -6.5
+    position 2.5 -6.75
   row
     does FirstKeys
     label First keys again
@@ -207,7 +216,7 @@ object 0000001d Back
   from parts/setting
   in 00000001
   place
-    position 2.5 -7.7
+    position 2.5 -7.9
   row
     does Back
     label Back

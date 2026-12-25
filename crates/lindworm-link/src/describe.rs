@@ -1,6 +1,6 @@
 use lindworm_world::{
     Align, Angle, Blocks, Cell, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer,
-    Project, Scene, Vec2, Vertical, Wish, Writing,
+    Project, Scene, Settings, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
@@ -68,6 +68,7 @@ pub fn settings(blocks: &Blocks) -> SettingsInfo {
         full_screen: settings.full_screen,
         resolution: settings.resolution.max(0),
         vsync: settings.vsync,
+        fps_cap: settings.fps_cap.clamp(0, Settings::MOST_FPS) as u32,
         mouse_speed: number(settings.mouse_speed).max(0.0),
         pointer: match blocks.keys.pointer() {
             Pointer::Arrow => PointerInfo::Arrow,

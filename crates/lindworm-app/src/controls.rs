@@ -63,6 +63,8 @@ pub struct Controls {
     pub rows: u32,
     /// Set it to show a new picture without waiting for the screen to be ready.
     pub is_unsynced: bool,
+    /// Set it to show no more pictures than this in a second. With 0, there is no cap.
+    pub fps_cap: u32,
     /// Set it to close the window after this frame.
     pub quit: bool,
 }

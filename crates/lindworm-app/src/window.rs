@@ -18,9 +18,13 @@ use crate::Controls;
 #[cfg(target_os = "linux")]
 use crate::drops::Drops;
 use crate::fitting::Fitting;
+use crate::pace::Pace;
 use crate::renderer::WindowRenderer;
 #[cfg(not(target_family = "wasm"))]
 use crate::waiting::wait_for;
+
+/// How many frames a usual screen shows in a second.
+const USUAL_SCREEN: u32 = 60;
 
 /// Something that fills a window, such as a game or a tool.
 pub trait Program: 'static {
@@ -131,6 +135,7 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         gives_back: None,
         is_covered: false,
         last_frame: Instant::now(),
+        pace: Pace::new(Instant::now()),
         #[cfg(target_os = "linux")]
         drops: Drops::watch(event_loop.owned_display_handle()),
         #[cfg(not(target_family = "wasm"))]
@@ -166,6 +171,7 @@ struct App<P> {
     /// Nothing of the window can be seen. Only some systems tell.
     is_covered: bool,
     last_frame: Instant,
+    pace: Pace,
     #[cfg(target_os = "linux")]
     drops: Option<Drops>,
     #[cfg(not(target_family = "wasm"))]
@@ -176,6 +182,10 @@ impl<P: Program> App<P> {
     fn frame(&mut self) {
         let Some(renderer) = &mut self.renderer else { return };
         let now = Instant::now();
+        // A page must not be kept waiting, so it leaves out some of the frames.
+        if cfg!(target_family = "wasm") && self.pace.is_too_early(now) {
+            return renderer.window.request_redraw();
+        }
         let elapsed = now.duration_since(self.last_frame);
         self.last_frame = now;
         #[cfg(target_os = "linux")]
@@ -213,9 +223,15 @@ impl<P: Program> App<P> {
         // The screen sets the pace of frames that it shows. Without one, they would
         // follow each other as fast as they can, and keep a processor core busy.
         let is_seen = !self.is_covered && renderer.window.is_minimized() != Some(true);
-        if !(has_drawn && is_seen) {
-            pause_before_the_next_frame(now);
-        }
+        let cap = match self.controls.fps_cap {
+            cap if has_drawn && is_seen => cap,
+            0 => USUAL_SCREEN,
+            cap => cap.min(USUAL_SCREEN),
+        };
+        self.pace.plan(now, cap);
+        // Rules run as often as time has passed, so they go on as before.
+        #[cfg(not(target_family = "wasm"))]
+        std::thread::sleep(self.pace.rest(Instant::now()));
         renderer.window.request_redraw();
     }
 
@@ -344,16 +360,6 @@ fn resize(renderer: &mut WindowRenderer, controls: &mut Controls, [width, height
     // it grow around its middle.
     let is_place_lost = renderer.window.inner_position().is_err();
     controls.resize(before, renderer.window_size(), is_place_lost);
-}
-
-/// Waits until a usual screen would ask again, counted from the last frame. Rules
-/// run as often as time has passed, so they go on as before.
-fn pause_before_the_next_frame(last_frame: Instant) {
-    // A browser paces the frames of a hidden page itself, and must not be kept waiting.
-    #[cfg(not(target_family = "wasm"))]
-    std::thread::sleep((Duration::from_secs(1) / 60).saturating_sub(last_frame.elapsed()));
-    #[cfg(target_family = "wasm")]
-    let _ = last_frame;
 }
 
 fn window_attributes(program: &impl Program) -> WindowAttributes {

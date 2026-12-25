@@ -401,6 +401,8 @@ fn settings_can_be_changed_and_stay() {
     press(&mut sim, &["start"]);
     choose(&mut sim, Does::Resolution);
     go(&mut sim, vec2!(-1, 0));
+    choose(&mut sim, Does::FpsCap);
+    go(&mut sim, vec2!(-1, 0));
     choose(&mut sim, Does::SmoothEdges);
     press(&mut sim, &["start"]);
     choose(&mut sim, Does::Music);
@@ -420,7 +422,7 @@ fn settings_can_be_changed_and_stay() {
     let world = sim.game();
     assert_eq!(world.menu.ids(), []);
     assert_eq!((world.settings.full_screen, world.settings.resolution), (true, 1440));
-    assert!(!world.settings.smooth_edges);
+    assert_eq!((world.settings.fps_cap, world.settings.smooth_edges), (1000, false));
     let tenths = [Does::MouseSpeed, Does::Music].map(|does| settings::tenths(world, does));
     assert_eq!(tenths, [11, 9]);
 }

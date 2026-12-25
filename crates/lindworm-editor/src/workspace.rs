@@ -612,7 +612,7 @@ impl Workspace {
     /// The editor does not change its own window for a game.
     fn tell_about_window(&mut self) {
         let Some(moment) = self.run.moment() else { return };
-        let window = |of: &SettingsInfo| (of.full_screen, of.resolution, of.vsync);
+        let window = |of: &SettingsInfo| (of.full_screen, of.resolution, of.vsync, of.fps_cap);
         let now = moment.settings.clone();
         let last = std::mem::replace(&mut self.game_settings, now.clone());
         let is_first = window(&now) == window(&SettingsInfo::default());

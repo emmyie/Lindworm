@@ -34,6 +34,10 @@ pub struct Settings {
     /// Shows a new picture only when the screen is ready for it. Without this, the
     /// picture can tear, but shows a little sooner what the player does.
     pub vsync: bool,
+    /// How many pictures are shown in a second at most, up to [`Settings::MOST_FPS`]. With
+    /// 0, there is no limit but the one of [`vsync`](Settings::vsync). Rules always run 60
+    /// times.
+    pub fps_cap: i32,
     /// Blends the edges of shapes and pictures with what is behind them. Without this,
     /// every pixel of the screen has only one of the two colors, and what is turned has
     /// steps at its edges, as in old games.
@@ -46,15 +50,20 @@ pub struct Settings {
 
 impl StateHash for Settings {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Settings { full_screen, resolution, vsync, smooth_edges, mouse_speed, own } = self;
+        let Settings { full_screen, resolution, vsync, fps_cap, smooth_edges, mouse_speed, own } =
+            self;
         full_screen.hash_into(hasher);
         resolution.hash_into(hasher);
         vsync.hash_into(hasher);
         mouse_speed.hash_into(hasher);
         own.hash_into(hasher);
-        // It came with 0.1.8. The hashes that games have stored before stay the same.
+        // These came with 0.1.8. The hashes that games have stored before stay the same. A
+        // cap is never 0 here, so the two cannot be taken for each other.
         if !smooth_edges {
             smooth_edges.hash_into(hasher);
+        }
+        if *fps_cap != 0 {
+            fps_cap.hash_into(hasher);
         }
     }
 }
@@ -72,6 +81,7 @@ impl Default for Settings {
             full_screen: false,
             resolution: 0,
             vsync: true,
+            fps_cap: 0,
             smooth_edges: true,
             mouse_speed: Fx::ONE,
             own: Vec::new(),
@@ -80,10 +90,13 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The highest [`fps_cap`](Settings::fps_cap).
+    pub const MOST_FPS: i32 = 1000;
+
     /// See [`GameSettings::first_settings`].
     pub(crate) fn first(game: &GameSettings) -> Settings {
-        let GameSettings { full_screen, vsync, smooth_edges, .. } = *game;
-        Settings { full_screen, vsync, smooth_edges, ..Settings::default() }
+        let GameSettings { full_screen, vsync, fps_cap, smooth_edges, .. } = *game;
+        Settings { full_screen, vsync, fps_cap, smooth_edges, ..Settings::default() }
     }
 
     /// A setting that only this game has, if it was ever set.
@@ -99,12 +112,13 @@ impl Settings {
     }
 
     /// Those that every game has, as numbers.
-    fn numbers(&self) -> [(&'static str, Fx); 5] {
+    fn numbers(&self) -> [(&'static str, Fx); 6] {
         let switch = |is_on: bool| Fx::int(is_on.into());
         [
             ("full_screen", switch(self.full_screen)),
             ("resolution", Fx::int(self.resolution.clamp(0, i16::MAX.into()))),
             ("vsync", switch(self.vsync)),
+            ("fps_cap", Fx::int(self.fps_cap.clamp(0, Settings::MOST_FPS))),
             ("smooth_edges", switch(self.smooth_edges)),
             ("mouse_speed", self.mouse_speed),
         ]
@@ -115,6 +129,7 @@ impl Settings {
             "full_screen" => self.full_screen = value != Fx::ZERO,
             "resolution" => self.resolution = value.floor().max(0),
             "vsync" => self.vsync = value != Fx::ZERO,
+            "fps_cap" => self.fps_cap = value.floor().clamp(0, Settings::MOST_FPS),
             "smooth_edges" => self.smooth_edges = value != Fx::ZERO,
             "mouse_speed" => self.mouse_speed = value,
             _ => return None,
@@ -203,6 +218,7 @@ mod tests {
             full_screen: true,
             resolution: 1080,
             vsync: false,
+            fps_cap: 144,
             smooth_edges: false,
             mouse_speed: fx!(1.5),
             ..Settings::default()
@@ -238,7 +254,7 @@ mod tests {
 
     /// The hash of the settings as they were in 0.1.7.
     #[test]
-    fn hashes_from_before_smooth_edges_stay_the_same() {
+    fn older_hashes_stay_the_same() {
         struct Old {
             full_screen: bool,
             resolution: i32,
@@ -262,8 +278,13 @@ mod tests {
         let mut settings = Settings::default();
         let before = hash(&|hasher| settings.hash_into(hasher));
         assert_eq!(before, hash(&|hasher| old.hash_into(hasher)));
-        settings.smooth_edges = false;
-        assert_ne!(before, hash(&|hasher| settings.hash_into(hasher)));
+        let mut seen = Vec::from([before]);
+        for (smooth_edges, fps_cap) in [(false, 0), (true, 1), (true, 60), (false, 60)] {
+            (settings.smooth_edges, settings.fps_cap) = (smooth_edges, fps_cap);
+            let now = hash(&|hasher| settings.hash_into(hasher));
+            assert!(!seen.contains(&now), "{smooth_edges} {fps_cap}");
+            seen.push(now);
+        }
     }
 
     #[test]

@@ -49,6 +49,8 @@ pub struct GameSettings {
     pub full_screen: bool,
     /// See [`Settings::vsync`].
     pub vsync: bool,
+    /// See [`Settings::fps_cap`].
+    pub fps_cap: i32,
     /// See [`Settings::smooth_edges`].
     pub smooth_edges: bool,
     /// Whether the pixels of a picture are blended if its own page does not say so.
@@ -69,6 +71,7 @@ impl Default for GameSettings {
             resizable: true,
             full_screen: false,
             vsync: true,
+            fps_cap: 0,
             smooth_edges: true,
             smooth_pictures: false,
             background: Color::hex(0x14_16_1B),
@@ -129,7 +132,7 @@ impl GameSettings {
     }
 
     /// The name of every setting, and its value as it is in the file.
-    pub fn values(&self) -> [(&'static str, String); 11] {
+    pub fn values(&self) -> [(&'static str, String); 12] {
         let GameSettings {
             title,
             version,
@@ -138,6 +141,7 @@ impl GameSettings {
             resizable,
             full_screen,
             vsync,
+            fps_cap,
             smooth_edges,
             smooth_pictures,
             background,
@@ -151,6 +155,7 @@ impl GameSettings {
             ("resizable", resizable.to_string()),
             ("full_screen", full_screen.to_string()),
             ("vsync", vsync.to_string()),
+            ("fps_cap", fps_cap.to_string()),
             ("smooth_edges", smooth_edges.to_string()),
             ("smooth_pictures", smooth_pictures.to_string()),
             ("background", background.to_string()),
@@ -177,6 +182,7 @@ impl GameSettings {
             "resizable" => self.resizable = read_switch(value)?,
             "full_screen" => self.full_screen = read_switch(value)?,
             "vsync" => self.vsync = read_switch(value)?,
+            "fps_cap" => self.fps_cap = read_cap(value)?,
             "smooth_edges" => self.smooth_edges = read_switch(value)?,
             "smooth_pictures" => self.smooth_pictures = read_switch(value)?,
             "background" => {
@@ -191,6 +197,11 @@ impl GameSettings {
 
 fn read_switch(text: &str) -> Result<bool, &'static str> {
     text.parse().map_err(|_| "expected `true` or `false`")
+}
+
+fn read_cap(text: &str) -> Result<i32, &'static str> {
+    let cap = text.parse().ok().filter(|cap| (0..=Settings::MOST_FPS).contains(cap));
+    cap.ok_or("expected a whole number from 0 to 1000")
 }
 
 fn read_size(text: &str) -> Result<[i32; 2], &'static str> {
@@ -226,6 +237,7 @@ mod tests {
             resizable: false,
             full_screen: true,
             vsync: false,
+            fps_cap: 120,
             smooth_edges: false,
             smooth_pictures: true,
             background: Color([1, 2, 3, 4]),
@@ -245,9 +257,16 @@ mod tests {
 
     #[test]
     fn a_mistake_is_named_with_its_line() {
-        for line in
-            ["cheat true", "vsync yes", "window 800", "window 0 600", "background red", "gravity"]
-        {
+        for line in [
+            "cheat true",
+            "vsync yes",
+            "window 800",
+            "window 0 600",
+            "background red",
+            "gravity",
+            "fps_cap 1001",
+            "fps_cap -1",
+        ] {
             let problem = GameSettings::parse(&format!("{HEADER}\n\n{line}\n")).unwrap_err();
             assert_eq!(problem.line, 3, "{line}");
         }

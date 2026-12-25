@@ -9,6 +9,7 @@ mod controls;
 mod drops;
 mod fitting;
 mod gamepads;
+mod pace;
 mod renderer;
 pub mod sound;
 pub mod storage;

@@ -470,10 +470,11 @@ A menu can show and change these. The window and the mouse follow at once:
 | `world.settings.full_screen` | `false` | Fills the whole screen |
 | `world.settings.resolution` | 0 | How many rows of pixels are drawn, such as 1080 for 1920 x 1080. A window gets this size. On a full screen, fewer rows look softer and are less work for a slow graphics card. With 0, the window keeps its size, and the picture is as sharp as the screen. |
 | `world.settings.vsync` | `true` | Shows a new picture only when the screen is ready for it, so that it never tears |
+| `world.settings.fps_cap` | 0 | How many pictures are shown in a second at most, up to 1000. With 0 there is no cap. With vsync, there are never more than the screen shows. Browsers always use vsync. |
 | `world.settings.smooth_edges` | `true` | Blends the edges of shapes and turned pictures with what is behind them (anti-aliasing). Without it they have steps, as in old games. |
 | `world.settings.mouse_speed` | 1 | How fast the mouse is while the game has a [crosshair](input.md#a-crosshair-instead-of-the-arrow) |
 
-The full screen, vsync and the smooth edges can start with other values. Choose them in the [settings of the project](editor.md#settings).
+The full screen, vsync, the cap and the smooth edges can start with other values. Choose them in the [settings of the project](editor.md#settings).
 
 For everything else, choose a name of your own. Such a setting is a number:
 

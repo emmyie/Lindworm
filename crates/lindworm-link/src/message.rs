@@ -196,6 +196,7 @@ pub struct SettingsInfo {
     pub full_screen: bool,
     pub resolution: i32,
     pub vsync: bool,
+    pub fps_cap: u32,
     pub mouse_speed: f32,
     pub pointer: PointerInfo,
 }
@@ -215,6 +216,7 @@ impl Default for SettingsInfo {
             full_screen: false,
             resolution: 0,
             vsync: true,
+            fps_cap: 0,
             mouse_speed: 1.0,
             pointer: PointerInfo::Arrow,
         }

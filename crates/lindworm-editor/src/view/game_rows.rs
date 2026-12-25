@@ -2,7 +2,7 @@
 //! settings.
 
 use lindworm_ui::{Button, Icon, Id, NumberEdit, NumberField, Rect, Style, Ui};
-use lindworm_world::{Color, Fx, GameSettings, Sheet};
+use lindworm_world::{Color, Fx, GameSettings, Settings, Sheet};
 
 use super::picture::{frame_of, whole_number};
 use super::settings::{line, reset_button};
@@ -21,6 +21,7 @@ pub enum GameRow {
     Resizable,
     FullScreen,
     Vsync,
+    FpsCap,
     Background,
     SmoothEdges,
     SmoothPictures,
@@ -45,7 +46,7 @@ pub struct GamePage<'a> {
 type Pictures<'a> = (&'a PictureFiles, &'a [Sheet]);
 
 impl GameRow {
-    pub const ALL: [(&'static str, GameRow); 11] = [
+    pub const ALL: [(&'static str, GameRow); 12] = [
         ("Game", GameRow::Title),
         ("Game", GameRow::Version),
         ("Game", GameRow::Icon),
@@ -53,6 +54,7 @@ impl GameRow {
         ("Window", GameRow::Resizable),
         ("Window", GameRow::FullScreen),
         ("Window", GameRow::Vsync),
+        ("Window", GameRow::FpsCap),
         ("Pictures", GameRow::Background),
         ("Pictures", GameRow::SmoothEdges),
         ("Pictures", GameRow::SmoothPictures),
@@ -69,6 +71,7 @@ impl GameRow {
             GameRow::Resizable => "resizable",
             GameRow::FullScreen => "full_screen",
             GameRow::Vsync => "vsync",
+            GameRow::FpsCap => "fps_cap",
             GameRow::Background => "background",
             GameRow::SmoothEdges => "smooth_edges",
             GameRow::SmoothPictures => "smooth_pictures",
@@ -85,6 +88,7 @@ impl GameRow {
             GameRow::Resizable => "Resizable window",
             GameRow::FullScreen => "Full screen",
             GameRow::Vsync => "Wait for the screen (vsync)",
+            GameRow::FpsCap => "FPS cap",
             GameRow::Background => "Background",
             GameRow::SmoothEdges => "Smooth edges (anti-aliasing)",
             GameRow::SmoothPictures => "Smooth pictures",
@@ -101,6 +105,7 @@ impl GameRow {
             GameRow::Resizable => "Players can drag its edges",
             GameRow::FullScreen => "Until the player chooses something else",
             GameRow::Vsync => "Until the player chooses something else",
+            GameRow::FpsCap => "Up to 1000, or 0 for none. Rules can change it",
             GameRow::Background => "For cameras without a color of their own",
             GameRow::SmoothEdges => "Without steps. Rules can change it for the player",
             GameRow::SmoothPictures => "Not for pixel art. A picture can differ",
@@ -140,6 +145,11 @@ pub fn show(ui: &mut Ui, rest: &mut Rect, row: GameRow, page: &mut GamePage) {
         GameRow::Resizable => switch(ui, id, area, &mut game.resizable),
         GameRow::FullScreen => switch(ui, id, area, &mut game.full_screen),
         GameRow::Vsync => switch(ui, id, area, &mut game.vsync),
+        GameRow::FpsCap => {
+            let limits = [0, Settings::MOST_FPS];
+            let new = whole_number(ui, id, field, None, game.fps_cap, limits);
+            game.fps_cap = new.unwrap_or(game.fps_cap);
+        }
         GameRow::Background => show_color(ui, id, area, &mut game.background),
         GameRow::SmoothEdges => switch(ui, id, area, &mut game.smooth_edges),
         GameRow::SmoothPictures => switch(ui, id, area, &mut game.smooth_pictures),

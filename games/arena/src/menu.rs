@@ -52,6 +52,7 @@ pub enum Does {
     FullScreen,
     Resolution,
     Vsync,
+    FpsCap,
     SmoothEdges,
     Volume,
     Music,
@@ -145,7 +146,7 @@ fn press(world: &mut World, menu: EntityId, does: Does) {
             add_to_screen(world, "settings", Vec2::ZERO);
         }
         Does::Quit => world.quit(),
-        Does::FullScreen | Does::Resolution | Does::Vsync | Does::SmoothEdges => {
+        Does::FullScreen | Does::Resolution | Does::Vsync | Does::FpsCap | Does::SmoothEdges => {
             settings::change(world, does, 1)
         }
         Does::KeysToWalk => world.keys.ask_for_key("move"),

@@ -114,7 +114,7 @@ gravity 0
 | `icon` | | A file in `pictures`. If it has frames, the first one is the icon. |
 | `window` | 1280 720 | Width and height of the window when the game starts |
 | `resizable` | `true` | Whether players can change the size of the window with the mouse |
-| `full_screen`, `vsync`, `smooth_edges` | `false`, `true`, `true` | Where the [settings of the player](code.md#let-the-player-choose-settings) start |
+| `full_screen`, `vsync`, `fps_cap`, `smooth_edges` | `false`, `true`, 0, `true` | Where the [settings of the player](code.md#let-the-player-choose-settings) start |
 | `smooth_pictures` | `false` | Whether pictures are [smooth](editor.md#pictures) that do not say anything else |
 | `background` | 14161b | The background of every [camera](objects.md#camera) that has no color of its own |
 | `gravity` | 20 | The gravity of every [body](objects.md#body) that has none of its own |

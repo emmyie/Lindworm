@@ -321,6 +321,7 @@ impl<W: Project> Player<W> {
         let is_stretched = controls.full_screen || cfg!(target_family = "wasm");
         controls.rows = if is_stretched { settings.resolution as u32 } else { 0 };
         controls.is_unsynced = !settings.vsync;
+        controls.fps_cap = settings.fps_cap;
     }
 }
 
