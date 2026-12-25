@@ -1,0 +1,140 @@
+//! Covers the screen while the level changes.
+
+use lindworm_sim::{EntityId, Fx, Vec2};
+
+use crate::load::{add_scene, find};
+use crate::project::Project;
+use crate::{Component, Scene, SceneFile, TICKS_PER_SECOND};
+
+/// Covers the screen while the level changes. Every tween inside of it covers something
+/// first, and goes back when the new level is there. Put it next to an overlay, and open a
+/// level with `world.open_level_with("cave", "parts/fade")`.
+#[derive(Component, Debug)]
+pub struct Transition {
+    /// How many seconds it takes to cover the screen. Tweens inside of it should be done by
+    /// then.
+    #[default(0.5)]
+    #[range(0..=3)]
+    pub closes: Fx,
+    /// How many seconds it stays covered.
+    #[default(0.1)]
+    #[range(0..=3)]
+    pub stays: Fx,
+    /// How many seconds it takes to show the new level.
+    #[default(0.5)]
+    #[range(0..=3)]
+    pub opens: Fx,
+    /// The level behind it. It is empty once that is open.
+    #[hidden]
+    pub level: SceneFile,
+    /// Ticks since it began.
+    #[hidden]
+    pub time: u32,
+}
+
+/// What a transition does after a tick.
+enum Next {
+    Nothing,
+    OpenLevel,
+    Remove,
+}
+
+impl Transition {
+    /// How much of the screen it covers, from 0 to 1 and back to 0, for rules that draw one
+    /// by themselves.
+    pub fn covered(&self) -> Fx {
+        let (closes, _, _) = self.ticks();
+        Fx::ratio(self.ticks_for_tweens() as i32, closes.max(1) as i32).min(Fx::ONE)
+    }
+
+    fn ticks(&self) -> (u32, u32, u32) {
+        let ticks = |seconds: Fx| {
+            let ticks = seconds.max(Fx::ZERO).saturating_mul(Fx::int(TICKS_PER_SECOND as i32));
+            ticks.saturating_add(Fx::ratio(1, 2)).floor() as u32
+        };
+        (ticks(self.closes), ticks(self.stays), ticks(self.opens))
+    }
+
+    /// How far the tweens inside of it are. They all go back in the time that it opens.
+    pub(crate) fn ticks_for_tweens(&self) -> u32 {
+        let (closes, stays, opens) = self.ticks();
+        if self.time <= closes + stays {
+            return self.time.min(closes);
+        }
+        let opened = self.time - closes - stays;
+        if opened >= opens { 0 } else { closes - closes * opened / opens }
+    }
+
+    fn advance(&mut self) -> Next {
+        self.time = self.time.saturating_add(1);
+        let (closes, stays, opens) = self.ticks();
+        if self.time == (closes + stays).max(1) {
+            Next::OpenLevel
+        } else if self.time >= closes + stays + opens {
+            Next::Remove
+        } else {
+            Next::Nothing
+        }
+    }
+}
+
+/// Adds a transition that opens a level as soon as the screen is covered. If there is one
+/// already, that one opens this level instead.
+///
+/// # Panics
+///
+/// If one of the scenes does not exist, or if the second has no transition at its top.
+#[track_caller]
+pub fn begin_transition(
+    world: &mut impl Project,
+    all: &Scene,
+    level: SceneFile,
+    scene: &SceneFile,
+) -> EntityId {
+    // Now, and not only once the screen is covered.
+    if let Err(problem) = find(all, &level.0) {
+        panic!("{problem}");
+    }
+    // The last wish counts.
+    world.interface().beginning.forget_level();
+    let table = world.transitions();
+    let closing = table.iter_mut().find(|(_, transition)| !transition.level.0.is_empty());
+    if let Some((id, transition)) = closing {
+        transition.level = level;
+        return id;
+    }
+    let id = add_scene(world, all, &scene.0, Vec2::ZERO);
+    match world.transitions().get_mut(id) {
+        Some(transition) => transition.level = level,
+        None => panic!("`{}` has no transition on its outermost object", scene.0),
+    }
+    if let Some(overlay) = world.interface().overlay.get_mut(id) {
+        // Without it, the level would never open.
+        overlay.closes = false;
+    }
+    id
+}
+
+/// Runs at the end of every tick, also in a pause.
+pub fn advance_transitions(world: &mut impl Project) {
+    for id in world.transitions().ids() {
+        let Some(transition) = world.transitions().get_mut(id) else { continue };
+        let next = transition.advance();
+        let level = core::mem::take(&mut transition.level);
+        match next {
+            Next::Nothing => world.transitions()[id].level = level,
+            Next::Remove => world.tables_mut().0.remove(id),
+            Next::OpenLevel => {
+                let interface = world.interface();
+                // What a rule asked for in this very tick came later, so that counts.
+                if !level.0.is_empty() && !interface.beginning.has_next() {
+                    interface.beginning.open_level(level.0);
+                }
+                // The game stands still until the new level can be seen.
+                if let Some(overlay) = interface.overlay.get_mut(id) {
+                    overlay.pauses = false;
+                }
+            }
+        }
+    }
+}

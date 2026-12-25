@@ -3,13 +3,16 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::blocks::moved;
+use crate::blocks::{distance, moved};
 use crate::camera::{shaken, view};
 use crate::interface::{Area, Showing, is_dim, overlay_around};
+use crate::keys::window_half;
+use crate::particles::Spot;
 use crate::sprite::sheet_of;
+use crate::tween::tint;
 use crate::{
-    Align, Blocks, Cells, Color, Form, Mark, Outline, Overlay, Piece, Place, Sprite, Text, Tiles,
-    Vertical, pieces,
+    Align, Blocks, Cells, Color, Dot, Form, Mark, Outline, Overlay, Particles, Piece, Place,
+    Points, Sprite, Text, Tiles, Vertical, pieces,
 };
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
@@ -21,6 +24,8 @@ pub struct Picture {
     /// How much of the world fits on the screen from top to bottom.
     pub height: Fx,
     pub background: Color,
+    /// How strongly what glows shines on what is around it, from 0 to 1.
+    pub bloom: Fx,
     /// Whether the player turned [`Settings::smooth_edges`](crate::Settings) off.
     pub hard_edges: bool,
     pub items: Vec<Item>,
@@ -39,6 +44,8 @@ pub struct Item {
     /// and the center is the corner where its cells begin.
     pub half: Vec2,
     pub color: Color,
+    /// How much of it is added to what is behind it, from 0 to 1.
+    pub glow: Fx,
     pub look: Look,
     /// Nothing of it shows outside of this, because it is in a list that scrolls.
     pub area: Option<Area>,
@@ -59,6 +66,22 @@ pub enum Look {
     /// Every tile is a frame of the picture. The number of the frame means nothing.
     Tiles(Frame, Cells),
     Text(Writing),
+    /// All particles of an object. The center and the size of the item mean nothing.
+    Particles(Swarm),
+}
+
+/// What all particles of an object have in common, and where each of them is.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Swarm {
+    /// The first frame of their picture. Its number is counted up over their life.
+    pub frame: Option<Frame>,
+    /// As in [`Look::Shape`].
+    pub form: Form,
+    pub corners: Vec<Vec2>,
+    /// How much of the way from the edge to the middle fades out, from 0 to 1.
+    pub soft: Fx,
+    /// The oldest one first.
+    pub dots: Vec<Dot>,
 }
 
 /// What a text says, and how it looks.
@@ -100,15 +123,22 @@ pub struct Frame {
 }
 
 impl Item {
-    fn dim(&mut self) {
-        self.color.dim();
+    /// Changes every color of it.
+    fn recolor(&mut self, change: impl Fn(&mut Color)) {
+        change(&mut self.color);
         match &mut self.look {
-            Look::Shape { border_color, .. } => border_color.dim(),
-            Look::Text(writing) => {
-                writing.outline_color.dim();
-                writing.shadow_color.dim();
-            }
-            Look::Sprite(_) | Look::Tiles(..) => {}
+            Look::Shape { border_color, .. } => change(border_color),
+            Look::Particles(swarm) => swarm.dots.iter_mut().for_each(|dot| change(&mut dot.color)),
+            // The outline and the shadow of a text are drawn as clear as its letters.
+            Look::Sprite(_) | Look::Tiles(..) | Look::Text(_) => {}
+        }
+    }
+
+    fn dim(&mut self) {
+        self.recolor(Color::dim);
+        if let Look::Text(writing) = &mut self.look {
+            writing.outline_color.dim();
+            writing.shadow_color.dim();
         }
     }
 }
@@ -137,6 +167,34 @@ impl Frame {
     fn of_tiles(tiles: &Tiles, blocks: &Blocks) -> Frame {
         let sprite = Sprite { picture: tiles.picture.clone(), ..Sprite::default() };
         Frame::new(&sprite, blocks, false)
+    }
+}
+
+impl Swarm {
+    /// That of an object which is there, also of what is outside of the view.
+    pub fn of(blocks: &Blocks, id: EntityId) -> Option<Swarm> {
+        let (spot, around) = Spot::of(id, blocks.objects, blocks.place, blocks.overlay);
+        Some(Swarm::new(blocks.particles.get(id)?, (&spot, &around), None, blocks))
+    }
+
+    /// `at` is where the object is, and the place of the menu that it belongs to. It has no
+    /// dots if none of them can be in `sight`.
+    fn new(
+        particles: &Particles,
+        at: (&Spot, &Place),
+        sight: Option<&Area>,
+        blocks: &Blocks,
+    ) -> Swarm {
+        let one = Vec2::new(Fx::ONE, Fx::ONE);
+        let frame = (!particles.picture.0.is_empty()).then(|| {
+            let sprite = Sprite { picture: particles.picture.clone(), ..Sprite::default() };
+            Frame::new(&sprite, blocks, false)
+        });
+        let corners = particles.form.outline(one, &Points::default(), one).corners;
+        let soft = particles.soft.clamp(Fx::ZERO, Fx::ONE);
+        let is_seen = sight.is_none_or(|sight| particles.can_reach(at.0, sight));
+        let dots = if is_seen { particles.dots(at.0, at.1) } else { Vec::new() };
+        Swarm { frame, form: particles.form, corners, soft, dots }
     }
 }
 
@@ -173,6 +231,16 @@ fn line_scale(place: &Place) -> Fx {
 
 impl Picture {
     pub fn new(blocks: &Blocks) -> Picture {
+        Picture::with_sight(blocks, None)
+    }
+
+    /// What a window of this shape can show. See [`Project::picture_in`](crate::Project::picture_in).
+    pub fn in_window(blocks: &Blocks, window: u16) -> Picture {
+        Picture::with_sight(blocks, Some(sight(blocks, window)))
+    }
+
+    /// Particles that cannot be in `sight` are left out.
+    fn with_sight(blocks: &Blocks, sight: Option<Area>) -> Picture {
         let (center, camera) = view(blocks);
         let place_of = |id| blocks.objects.place(blocks.place, id);
         let mut items: Vec<(i32, Item)> = Vec::new();
@@ -189,7 +257,7 @@ impl Picture {
                 border_color: shape.border_color,
             };
             let center = place.point(middle);
-            let item = item(id, &place, size, shape.color, look);
+            let item = Item { glow: shape.glow, ..item(id, &place, size, shape.color, look) };
             items.push((shape.order, Item { center, ..item }));
         }
         for (id, sprite) in blocks.sprite.iter() {
@@ -197,7 +265,8 @@ impl Picture {
             let mut frame = Frame::new(sprite, blocks, place.scale.x < Fx::ZERO);
             frame.edge_size = frame.edge_size.saturating_mul(line_scale(&place));
             let look = Look::Sprite(frame);
-            items.push((sprite.order, item(id, &place, sprite.size, sprite.color, look)));
+            let item = item(id, &place, sprite.size, sprite.color, look);
+            items.push((sprite.order, Item { glow: sprite.glow, ..item }));
         }
         for (id, tiles) in blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty()) {
             let look = Look::Tiles(Frame::of_tiles(tiles, blocks), tiles.cells.clone());
@@ -208,7 +277,25 @@ impl Picture {
             let place = place_of(id);
             let size = Vec2::new(text.width, text.size);
             let look = Look::Text(Writing::new(text, &place, blocks));
-            items.push((text.order, item(id, &place, size, text.color, look)));
+            let item = item(id, &place, size, text.color, look);
+            items.push((text.order, Item { glow: text.glow, ..item }));
+        }
+        let own = blocks.particles.iter().map(|(id, particles)| {
+            (id, particles, Spot::of(id, blocks.objects, blocks.place, blocks.overlay))
+        });
+        let nowhere = || (Spot::nowhere(), Place::default());
+        let loose = blocks.loose.iter().map(|(id, particles)| (id, particles, nowhere()));
+        for (id, particles, (spot, around)) in own.chain(loose) {
+            let swarm = Swarm::new(particles, (&spot, &around), sight.as_ref(), blocks);
+            let place = place_of(id);
+            let item = item(id, &place, Vec2::ZERO, Color::WHITE, Look::Particles(swarm));
+            items.push((particles.order, Item { glow: particles.glow, ..item }));
+        }
+        if blocks.tween.iter().next().is_some() {
+            for (_, item) in &mut items {
+                let object = item.object;
+                item.recolor(|color| tint(blocks.tween, blocks.objects, object, color));
+            }
         }
         let showing = Showing::of(blocks);
         if showing.is_needed() {
@@ -232,6 +319,12 @@ impl Picture {
             // What the camera takes along has a fixed place on the screen.
             for item in items.iter_mut().filter(|item| is_in_camera(blocks, item.object)) {
                 item.center = moved(item.center, shaken);
+                if let Look::Particles(swarm) = &mut item.look
+                    && !stays_in_world(blocks, item.object)
+                {
+                    let dots = swarm.dots.iter_mut();
+                    dots.for_each(|dot| dot.center = moved(dot.center, shaken));
+                }
                 item.area = item.area.map(|Area { from, to }| Area {
                     from: moved(from, shaken),
                     to: moved(to, shaken),
@@ -242,11 +335,29 @@ impl Picture {
             center: moved(center, shaken),
             height: camera.height,
             background: camera.background,
+            bloom: camera.bloom,
             hard_edges: !blocks.settings.smooth_edges,
             items,
             marks: blocks.debug.marks().to_vec(),
         }
     }
+}
+
+/// The part of the world that a window of this shape can show. It is twice as wide and high as
+/// the view, because the window can change before the next picture.
+fn sight(blocks: &Blocks, window: u16) -> Area {
+    let (center, camera) = view(blocks);
+    let half = |part: Fx| part.saturating_mul(camera.height).saturating_add(camera.shaking);
+    let window = window_half(window);
+    let half = Vec2::new(half(window.x), half(window.y));
+    Area { from: distance(half, center), to: moved(center, half) }
+}
+
+/// Whether the particles of an object that goes along with the camera stay behind in the
+/// world, such as rain.
+fn stays_in_world(blocks: &Blocks, object: EntityId) -> bool {
+    let is_left = blocks.particles.get(object).is_none_or(|particles| !particles.follows);
+    is_left && overlay_around(blocks, object).is_none()
 }
 
 fn is_in_camera(blocks: &Blocks, object: EntityId) -> bool {
@@ -260,7 +371,8 @@ fn is_in_camera(blocks: &Blocks, object: EntityId) -> bool {
 fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -> Item {
     let half = |size: Fx, scale: Fx| length(size.saturating_mul(scale)) * Fx::ratio(1, 2);
     let half = Vec2::new(half(size.x, place.scale.x), half(size.y, place.scale.y));
-    Item { object, center: place.position, angle: place.angle, half, color, look, area: None }
+    let (center, angle, glow) = (place.position, place.angle, Fx::ZERO);
+    Item { object, center, angle, half, color, glow, look, area: None }
 }
 
 /// Without the sign. Unlike [`Fx::abs`], it works for every number, also for

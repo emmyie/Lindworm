@@ -252,7 +252,10 @@ impl<W: Project> Program for Player<W> {
         self.follow_settings(controls);
 
         let part = self.clock.part();
-        let mut scenery = between(&scenery(&self.before), &scenery(&self.now), part);
+        let mut scenery = {
+            let [before, now] = [&self.before, &self.now].map(|sim| scenery(sim, self.window));
+            between(&before, &now, part)
+        };
         self.keys.fill_in(&mut scenery);
         let fit = Fit::new(&scenery, screen.size);
         let [x, y] = controls.mouse_pixels;
@@ -412,9 +415,10 @@ fn step<W: Project>(sim: &mut Sim<W>, pad: Pad) -> Result<(), Crash> {
     step_or_crash(sim, &[pad]).map_err(|crash| Crash { tick: crash.tick + 1, ..crash })
 }
 
-fn scenery<W: Project>(sim: &Sim<W>) -> Scenery {
+/// What a window of this shape shows.
+fn scenery<W: Project>(sim: &Sim<W>, window: u16) -> Scenery {
     // What the rules draw for the person who makes the game is not for players.
-    Scenery { marks: Vec::new(), ..lindworm_link::picture(&sim.game().picture()) }
+    Scenery { marks: Vec::new(), ..lindworm_link::picture(&sim.game().picture_in(window)) }
 }
 
 /// Players can then tell the author what went wrong.

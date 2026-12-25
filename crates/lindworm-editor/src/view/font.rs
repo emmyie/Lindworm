@@ -73,6 +73,7 @@ fn samples(workspace: &Workspace, ui: &Ui, area: Rect, (font, size): (&str, f32)
             ..Words::default()
         };
         let item = Drawn {
+            glow: 0.0,
             object: 0,
             center: [start[0], start[1] - height],
             angle: 0.0,

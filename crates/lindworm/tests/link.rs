@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use lindworm::prelude::*;
 use lindworm_link::{
-    FieldKind, FromGame, GameProcess, Hashes, Moment, Received, ToGame, Traces, ValueName, Whose,
+    Drawn, DrawnLook, FieldKind, FromGame, GameProcess, Hashes, Moment, Received, ToGame, Traces,
+    ValueName, Whose,
 };
 
 /// Walks where the arrow keys point.
@@ -149,6 +150,7 @@ fn main() {
     game.runs_and_repeats();
     game.forgets_a_past_that_was_cut();
     game.forgets_what_was_before_a_cut_end();
+    game.leaves_out_only_what_the_window_cannot_show();
     game.sends_scenes_and_levels();
     game.follows_a_name();
     game.remembers_a_broken_check();
@@ -394,6 +396,32 @@ impl Game {
         let expected = self.moment().watched;
         self.process.send(ToGame::Cut { tick: 10 });
         assert_eq!(self.moment().watched, expected);
+    }
+
+    /// A run can be looked at in a window of another shape than the one it was played in.
+    fn leaves_out_only_what_the_window_cannot_show(&mut self) {
+        // The view is 20 high, and this is far above it.
+        let high = "place\n    position 0 70\n  particles\n    speed 0\n    ahead true";
+        let scene = SCENE.replace("place\n    position 1 0", high);
+        self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![[0; 3]; 9], show: 9 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let dots = |moment: Moment| {
+            let count = |item: &Drawn| match &item.look {
+                DrawnLook::Particles(swarm) => swarm.dots.len(),
+                _ => 0,
+            };
+            moment.scenery.items.iter().map(count).sum::<usize>()
+        };
+        let all = dots(self.moment());
+        assert!(all > 0, "nobody said how it is shown");
+        let mut show_in = |width: u16, height: u16| {
+            let shape = Pad::WINDOW_UNIT * width / height;
+            self.process.send(ToGame::Window { shape });
+            self.process.send(ToGame::Show { tick: 9 });
+            dots(self.moment())
+        };
+        assert_eq!([show_in(2, 1), show_in(1, 5), show_in(2, 1)], [0, all, 0]);
     }
 
     /// Going back always starts from a snapshot, and going forward from the last tick

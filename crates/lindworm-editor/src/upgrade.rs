@@ -26,14 +26,31 @@ struct Gone {
 }
 
 /// Names that the engine did not use itself at first.
-const NEW_NAMES: [&str; 16] = [
-    "sound", "sounds", "lifetime", "debug", "settings", "saved", "tiles", "overlay", "pin",
-    "stack", "pages", "button", "slider", "picker", "entry", "bar",
+const NEW_NAMES: [&str; 19] = [
+    "sound",
+    "sounds",
+    "lifetime",
+    "debug",
+    "settings",
+    "saved",
+    "tiles",
+    "overlay",
+    "pin",
+    "stack",
+    "pages",
+    "button",
+    "slider",
+    "picker",
+    "entry",
+    "bar",
+    "particles",
+    "tween",
+    "transition",
 ];
 const NAME_IS_TAKEN: &str = "In newer versions of Lindworm, every world has something with this name. Give \
                              your component another one, in main.rs and in the scenes.";
 /// Methods that every world did not have at first. A game may have its own.
-const NEW_METHODS: [&str; 8] = [
+const NEW_METHODS: [&str; 9] = [
     "cell_at",
     "cell_center",
     "tile",
@@ -42,6 +59,7 @@ const NEW_METHODS: [&str; 8] = [
     "set_tile",
     "pressed_button",
     "click",
+    "open_level_with",
 ];
 const METHOD_IS_TAKEN: &str = "In newer versions of Lindworm, every world has a method with this name. Give \
                                yours another one, also where it is called.";

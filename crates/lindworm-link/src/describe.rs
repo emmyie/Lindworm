@@ -4,8 +4,8 @@ use lindworm_world::{
 };
 
 use crate::{
-    ComponentInfo, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark, MarkForm,
-    PointerInfo, Scenery, SettingsInfo, Soundscape, TileChunks, WishInfo, Words,
+    ComponentInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark,
+    MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape, Swarm, TileChunks, WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -87,6 +87,7 @@ pub fn picture(picture: &Picture) -> Scenery {
         angle: radians(item.angle),
         half: point(item.half),
         color: item.color.0,
+        glow: number(item.glow),
         look: match &item.look {
             Look::Shape { form, corners, corner, border, border_color } => DrawnLook::Shape {
                 round: matches!(form, Form::Round | Form::Capsule),
@@ -100,6 +101,7 @@ pub fn picture(picture: &Picture) -> Scenery {
                 DrawnLook::Tiles(frame(tile), TileChunks::Shared(cells.clone()))
             }
             Look::Text(writing) => DrawnLook::Text(words(writing)),
+            Look::Particles(swarm) => DrawnLook::Particles(self::swarm(swarm)),
         },
         area: item.area.map(|area| {
             let ([left, bottom], [right, top]) = (point(area.from), point(area.to));
@@ -110,9 +112,28 @@ pub fn picture(picture: &Picture) -> Scenery {
         center: point(picture.center),
         height: number(picture.height),
         background: picture.background.0,
+        bloom: number(picture.bloom),
         hard_edges: picture.hard_edges,
         items: items.collect(),
         marks: picture.marks.iter().map(mark).collect(),
+    }
+}
+
+pub fn swarm(swarm: &lindworm_world::Swarm) -> Swarm {
+    let dots = swarm.dots.iter().map(|dot| Dot {
+        number: dot.number,
+        center: point(dot.center),
+        angle: radians(dot.angle),
+        half: point(dot.half),
+        color: dot.color.0,
+        part: number(dot.part),
+    });
+    Swarm {
+        frame: swarm.frame.as_ref().map(frame),
+        round: matches!(swarm.form, Form::Round | Form::Capsule),
+        corners: swarm.corners.iter().map(|at| point(*at)).collect(),
+        soft: number(swarm.soft),
+        dots: dots.collect(),
     }
 }
 

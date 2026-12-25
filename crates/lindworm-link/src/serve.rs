@@ -5,7 +5,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 use std::{process, thread};
 
-use lindworm_run::{History, message_of, part_hashes, shorten_while};
+use lindworm_run::{History, PartLists, message_of, shorten_while};
+use lindworm_world::__private::EFFECT_TABLES;
 use lindworm_world::{
     Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, RandomPlayer, RunFile, Scene, Sim,
 };
@@ -160,6 +161,9 @@ struct Host<W: Project> {
     crash: Option<CrashInfo>,
     broken: Option<BrokenCheck>,
     watched: Option<EntityId>,
+    /// The shape of what shows the game, if somebody said it. It can be another one than that
+    /// in the inputs, which come from an earlier day when a run is repeated.
+    window: Option<u16>,
     /// Graphs that were asked for and are not done yet.
     tracing: Option<Tracing<W>>,
 }
@@ -200,6 +204,7 @@ impl<W: Project> Host<W> {
             crash: None,
             broken: None,
             watched: None,
+            window: None,
             tracing: None,
         }
     }
@@ -233,6 +238,10 @@ impl<W: Project> Host<W> {
                 self.crash = None;
                 self.broken.take_if(|broken| broken.tick > end);
                 self.show(tick)
+            }
+            ToGame::Window { shape } => {
+                self.window = Some(shape);
+                Ok(())
             }
             ToGame::Watch { object } => {
                 self.watched = object.map(EntityId::from_bits);
@@ -434,11 +443,13 @@ impl<W: Project> Host<W> {
         let end = self.history.last_tick();
         let tick = tick.min(end);
         let (watched, crash, broken) = (self.watched, self.crash.clone(), self.broken.clone());
+        let window = self.window;
         let (now, before) = self.find(tick, watched.is_some())?;
         let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
         let watched = watched.filter(is_there);
         let watched = watched.map(|id| values(now.game(), before.map(Sim::game), id));
         let world = now.game();
+        let drawn = window.map_or_else(|| world.picture(), |window| world.picture_in(window));
         let blocks = world.blocks();
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
             id: id.to_bits(),
@@ -452,7 +463,7 @@ impl<W: Project> Host<W> {
             end,
             objects: objects.collect(),
             level: blocks.objects.level().map(EntityId::to_bits),
-            scenery: picture(&world.picture()),
+            scenery: picture(&drawn),
             sounds: soundscape(&world.soundscape()),
             watched,
             log: blocks.log.lines().to_vec(),
@@ -509,18 +520,18 @@ impl<W: Project> Host<W> {
     fn hashes(&self) -> Hashes {
         let end = self.history.end().game();
         let mut all = Vec::new();
-        let names = part_hashes(end).into_iter().map(|(name, _)| name);
-        let mut lists: Vec<(&str, Vec<u16>)> = names.map(|name| (name, Vec::new())).collect();
+        let mut parts = PartLists::default();
         self.history.walk(0, u32::MAX, |sim| {
             tell_tick(sim.tick());
             all.push(sim.hash() as u32);
-            for ((_, hash), (_, list)) in part_hashes(sim.game()).into_iter().zip(&mut lists) {
-                list.push(hash as u16);
-            }
+            parts.add(sim.game());
         });
         let tables = end.tables();
         let mut hashes = Hashes { all, tables: Vec::new(), parts: Vec::new() };
-        for (name, list) in lists {
+        // Those that the run never used are there too, so that one which does can be compared.
+        let unused = EFFECT_TABLES.into_iter().filter(|name| !parts.names().any(|it| it == *name));
+        for name in parts.names().chain(unused) {
+            let list: Vec<u16> = parts.list(name).map(|hash| hash as u16).collect();
             match tables.iter().find(|(table, _)| *table == name) {
                 Some((_, table)) => {
                     hashes.tables.push(TableHashes::new(name, table.fields(), &list));

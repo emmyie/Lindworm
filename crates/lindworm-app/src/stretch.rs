@@ -1,5 +1,5 @@
-//! Shows a picture with fewer pixels than the window has. Slow graphics cards then have
-//! less to do.
+//! Shows a picture with fewer pixels than the window has, so that slow graphics cards have
+//! less to do. Also for windows that only take linear colors, which would blend otherwise.
 
 pub(crate) struct Stretcher {
     pipeline: wgpu::RenderPipeline,
@@ -9,7 +9,10 @@ pub(crate) struct Stretcher {
 }
 
 impl Stretcher {
+    /// `format` is that of the window. The picture never converts colors.
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, size: [u32; 2]) -> Stretcher {
+        let plain = format.remove_srgb_suffix();
+        let wants_linear = f64::from(u8::from(format != plain));
         let shader = device.create_shader_module(wgpu::include_wgsl!("stretch.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("stretch"),
@@ -26,7 +29,10 @@ impl Stretcher {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fragment"),
-                compilation_options: Default::default(),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants: &[("wants_linear", wants_linear)],
+                    ..Default::default()
+                },
                 targets: &[Some(format.into())],
             }),
             multiview_mask: None,
@@ -37,8 +43,8 @@ impl Stretcher {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let picture = picture_of(device, format, size);
-        let bindings = bind(device, &pipeline, &sampler, &picture);
+        let picture = picture_of(device, plain, size);
+        let bindings = bind_picture(device, &pipeline, &sampler, &picture);
         Stretcher { pipeline, sampler, picture, bindings }
     }
 
@@ -46,7 +52,7 @@ impl Stretcher {
     pub fn picture(&mut self, device: &wgpu::Device, size: [u32; 2]) -> &wgpu::Texture {
         if [self.picture.width(), self.picture.height()] != size {
             self.picture = picture_of(device, self.picture.format(), size);
-            self.bindings = bind(device, &self.pipeline, &self.sampler, &self.picture);
+            self.bindings = bind_picture(device, &self.pipeline, &self.sampler, &self.picture);
         }
         &self.picture
     }
@@ -79,7 +85,8 @@ impl Stretcher {
     }
 }
 
-fn picture_of(
+/// One that can be drawn on and then read.
+pub(crate) fn picture_of(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     [width, height]: [u32; 2],
@@ -97,7 +104,8 @@ fn picture_of(
     })
 }
 
-fn bind(
+/// For a pipeline that reads one picture.
+pub(crate) fn bind_picture(
     device: &wgpu::Device,
     pipeline: &wgpu::RenderPipeline,
     sampler: &wgpu::Sampler,

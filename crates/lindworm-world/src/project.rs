@@ -7,16 +7,20 @@ use lindworm_sim::{EntityId, Fx, Game, StateHash, StateHasher, Table, Tick, Vec2
 use crate::camera::{Filming, move_cameras, view};
 use crate::interface::{Interface, TABLES, click, finish_interface, pressed_button};
 use crate::load::find;
+use crate::particles::{Emitting, Loose, begin_all, emit, let_loose};
 use crate::physics::{Index, Indexed, near};
 use crate::rebuild::Rebuild;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
+use crate::transition::advance_transitions;
+use crate::tween::{Tweening, tween_all};
 use crate::writing::write_on;
 use crate::{
     AnyTable, Bar, Button, Camera, Chosen, Collider, DebugDrawing, Entry, GameSettings, Keys, Log,
-    Mapped, Moving, Objects, Overlay, Pad, Pages, Picker, Picture, Pin, Place, PushButton, Saved,
-    Scene, Settings, Shape, Sheet, Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles,
+    Mapped, Moving, Objects, Overlay, Pad, Pages, Particles, Picker, Picture, Pin, Place,
+    PushButton, Saved, Scene, Settings, Shape, Sheet, Slider, Sound, Sounds, Soundscape, Sprite,
+    Stack, Text, Tiles, Transition, Tween,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -38,6 +42,11 @@ pub struct Blocks<'a> {
     pub index: &'a Index,
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
+    pub particles: &'a Table<Particles>,
+    #[doc(hidden)]
+    pub loose: &'a Loose,
+    pub tween: &'a Table<Tween>,
+    pub transition: &'a Table<Transition>,
     pub overlay: &'a Table<Overlay>,
     pub pin: &'a Table<Pin>,
     pub stack: &'a Table<Stack>,
@@ -105,6 +114,12 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn indexed(&mut self) -> Indexed<'_>;
 
     fn texts(&mut self) -> &mut Table<Text>;
+
+    fn emitting(&mut self) -> Emitting<'_>;
+
+    fn tweening(&mut self) -> Tweening<'_>;
+
+    fn transitions(&mut self) -> &mut Table<Transition>;
 
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
@@ -186,6 +201,12 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         Picture::new(&self.blocks())
     }
 
+    /// The same for a window of this shape, as in [`Pad::with_window`]. Particles that are far
+    /// outside of it are left out, which makes it much quicker on a large map.
+    fn picture_in(&self, window: u16) -> Picture {
+        Picture::in_window(&self.blocks(), window)
+    }
+
     fn soundscape(&self) -> Soundscape {
         Soundscape::new(&self.blocks())
     }
@@ -247,6 +268,16 @@ impl Beginning {
         self.next = Some(Next::Level(name));
     }
 
+    /// Whether the rules asked for another level or a restart during this tick.
+    pub fn has_next(&self) -> bool {
+        self.next.is_some()
+    }
+
+    /// Takes the wish for another level back.
+    pub fn forget_level(&mut self) {
+        self.next.take_if(|next| matches!(next, Next::Level(_)));
+    }
+
     /// What the rules asked for last during this tick.
     pub fn take_next(&mut self) -> Option<Next> {
         self.next.take()
@@ -270,6 +301,15 @@ impl Pause {
         self.is_wanted = is_wanted;
         if let Some(without) = &mut self.without_overlay {
             *without = is_wanted;
+        }
+    }
+
+    /// The game goes on, but not before the last overlay is gone that pauses it. A menu that
+    /// opens a level behind a transition would otherwise let the old level run on.
+    pub fn end_after_overlay(&mut self) {
+        match &mut self.without_overlay {
+            Some(without) => *without = false,
+            None => self.is_wanted = false,
         }
     }
 
@@ -349,6 +389,9 @@ pub fn begin_tick(
     settings.full_screen ^= tick.inputs[0].has_switched_window();
 }
 
+/// The components of effects, which are only a part of the hash while something uses them.
+pub const EFFECT_TABLES: [&str; 3] = ["particles", "tween", "transition"];
+
 /// The objects of the scene have the same IDs in every round, and those that
 /// rules add never get an old one.
 pub fn restart(new: &mut Objects, old: &Objects) {
@@ -367,6 +410,11 @@ pub fn end_system(world: &mut impl Project, name: &'static str) {
 
 /// Removed objects must not reach the next system.
 pub fn remove_gone(world: &mut impl Project) {
+    if !world.blocks().objects.is_any_leaving() {
+        return;
+    }
+    // First, because this looks at the objects once more.
+    let_loose(world.emitting());
     let (objects, tables) = world.tables_mut();
     if objects.clean_up() {
         drop_leftovers(objects, tables);
@@ -384,10 +432,22 @@ pub fn end_tick(world: &mut impl Project) {
         animate(world.animated());
         move_cameras(world.filming());
     }
+    advance_transitions(world);
+    tween_all(world.tweening());
+    remove_gone(world);
+    emit(world.emitting());
     finish_interface(world);
     write_on(world.texts());
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
+    begin_effects(world);
+}
+
+/// Lets the effects of objects begin that have just come from a scene. A menu that slides in
+/// would be seen where it ends otherwise, for one picture.
+pub fn begin_effects(world: &mut impl Project) {
+    tween_all(Tweening { is_beginning: true, ..world.tweening() });
+    begin_all(world.emitting());
 }
 
 fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
@@ -400,9 +460,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 ///
 /// `World` is a plain struct with one public table per component. Next to the
 /// components of the game it has `place`, `shape`, `sprite`, `animation`, `tiles`,
-/// `text`, `body`, `collider`, `hinge`, `camera`, `sound` and `lifetime`, those of an
-/// interface, which are `overlay`, `pin`, `stack`, `pages`, `button`, `slider`, `picker`,
-/// `entry` and `bar`, and these fields:
+/// `text`, `body`, `collider`, `hinge`, `camera`, `sound`, `lifetime`, `particles`, `tween`
+/// and `transition`, those of an interface, which are `overlay`, `pin`, `stack`, `pages`,
+/// `button`, `slider`, `picker`, `entry` and `bar`, and these fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
 /// - `objects`: all objects with their names. Add and remove them here.
@@ -417,6 +477,7 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 ///
 /// `world.add_scene("bullet", position)` adds a copy of a scene. The main scene stays
 /// for the whole game, and `world.open_level("cave")` changes the level in it.
+/// `world.open_level_with("cave", "parts/fade")` covers the screen meanwhile.
 /// `world.restart()` starts from the beginning, for example after the player lost.
 /// `world.pause()` stops the game until `world.resume()`.
 ///
@@ -484,6 +545,9 @@ macro_rules! project {
             camera: $crate::Camera,
             sound: $crate::Sound,
             lifetime: $crate::Lifetime,
+            particles: $crate::Particles,
+            tween: $crate::Tween,
+            transition: $crate::Transition,
             overlay: $crate::Overlay,
             pin: $crate::Pin,
             stack: $crate::Stack,
@@ -534,6 +598,8 @@ macro_rules! __world {
             pub __beginning: $crate::__private::Beginning,
             #[doc(hidden)]
             pub __index: $crate::__private::Index,
+            #[doc(hidden)]
+            pub __loose: $crate::__private::Loose,
         }
 
         impl $crate::StateHash for World {
@@ -560,6 +626,7 @@ macro_rules! __world {
                     __pause: ::core::default::Default::default(),
                     __beginning: ::core::default::Default::default(),
                     __index: ::core::default::Default::default(),
+                    __loose: ::core::default::Default::default(),
                 }
             }
 
@@ -615,6 +682,27 @@ macro_rules! __world {
             pub fn open_level(&mut self, scene: impl Into<$crate::SceneFile>) {
                 self.__beginning.open_level(scene.into().0);
                 self.__pause.want(false);
+            }
+
+            /// The same behind a scene that covers the screen, such as a ready-made fade. The
+            /// level changes as soon as nothing of it can be seen. Returns the outermost
+            /// object of that scene, whose [`Transition`]($crate::Transition) says how far
+            /// it is.
+            ///
+            /// # Panics
+            ///
+            /// If there is no such scene, or if `through` has no transition.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn open_level_with(
+                &mut self,
+                scene: impl Into<$crate::SceneFile>,
+                through: impl Into<$crate::SceneFile>,
+            ) -> $crate::EntityId {
+                let scenes = self.__beginning.scenes();
+                let (scene, through) = (scene.into(), through.into());
+                self.__pause.end_after_overlay();
+                $crate::__private::begin_transition(self, &scenes, scene, &through)
             }
 
             /// The name of the level that is open.
@@ -804,6 +892,7 @@ macro_rules! __world {
                             Some($crate::__private::Next::Level(name)) => {
                                 $crate::__private::open_level(world, &scenes, &name);
                                 world.__pause.end_overlay();
+                                $crate::__private::begin_effects(world);
                                 return;
                             }
                             None => return,
@@ -822,12 +911,15 @@ macro_rules! __world {
                             debug: world.debug.clone(),
                             ..start
                         };
+                        $crate::__private::begin_effects(world);
                     },
                 },
             ];
 
             fn new(seed: u64, scene: &$crate::Scene) -> World {
-                World::load(seed, scene).0
+                let (mut world, _) = World::load(seed, scene);
+                $crate::__private::begin_effects(&mut world);
+                world
             }
 
             /// Every field is named, so a new one needs a decision here.
@@ -850,6 +942,7 @@ macro_rules! __world {
                     __pause: self.__pause.rebuilt(),
                     __beginning: scenes,
                     __index: self.__index.rebuilt(),
+                    __loose: self.__loose.rebuilt(),
                 }
             }
 
@@ -866,6 +959,7 @@ macro_rules! __world {
                     __beginning: beginning,
                     // It only makes `near` faster.
                     __index: _,
+                    __loose: loose,
                 } = self;
                 part("tick", tick);
                 part("objects", objects);
@@ -880,13 +974,21 @@ macro_rules! __world {
                 let has_interface = beginning.has_interface(&$crate::Project::tables(self));
                 let is_interface =
                     |name: &str| $crate::__private::INTERFACE_TABLES.contains(&name);
-                $(if !is_interface(stringify!($table)) {
+                // Older versions did not have them. They are left out as long as nothing uses them.
+                let is_effect = |name: &str| $crate::__private::EFFECT_TABLES.contains(&name);
+                $(if !is_interface(stringify!($table)) && !is_effect(stringify!($table)) {
                     part(stringify!($table), $table);
                 })*
                 part("the pause", __pause);
                 $(if has_interface && is_interface(stringify!($table)) {
                     part(stringify!($table), $table);
                 })*
+                $(if is_effect(stringify!($table)) && !$crate::AnyTable::is_empty($table) {
+                    part(stringify!($table), $table);
+                })*
+                if !loose.is_empty() {
+                    part("loose particles", loose);
+                }
             }
 
             fn describe_difference(
@@ -917,6 +1019,10 @@ macro_rules! __world {
                     index: &self.__index,
                     text: &self.text,
                     camera: &self.camera,
+                    particles: &self.particles,
+                    loose: &self.__loose,
+                    tween: &self.tween,
+                    transition: &self.transition,
                     overlay: &self.overlay,
                     pin: &self.pin,
                     stack: &self.stack,
@@ -971,6 +1077,36 @@ macro_rules! __world {
                 &mut self.text
             }
 
+            fn emitting(&mut self) -> $crate::__private::Emitting<'_> {
+                $crate::__private::Emitting {
+                    objects: &self.objects,
+                    place: &self.place,
+                    overlay: &self.overlay,
+                    tween: &self.tween,
+                    particles: &mut self.particles,
+                    loose: &mut self.__loose,
+                    tick: self.tick,
+                    is_paused: self.__pause.is_on,
+                }
+            }
+
+            fn tweening(&mut self) -> $crate::__private::Tweening<'_> {
+                $crate::__private::Tweening {
+                    objects: &mut self.objects,
+                    place: &mut self.place,
+                    shape: &mut self.shape,
+                    tween: &mut self.tween,
+                    overlay: &self.overlay,
+                    transition: &self.transition,
+                    is_paused: self.__pause.is_on,
+                    is_beginning: false,
+                }
+            }
+
+            fn transitions(&mut self) -> &mut $crate::Table<$crate::Transition> {
+                &mut self.transition
+            }
+
             fn animated(&mut self) -> $crate::__private::Animated<'_> {
                 $crate::__private::Animated {
                     sprites: &mut self.sprite,
@@ -993,6 +1129,7 @@ macro_rules! __world {
                     objects: &mut self.objects,
                     lifetime: &mut self.lifetime,
                     animation: &self.animation,
+                    particles: &self.particles,
                 }
             }
 
@@ -1015,6 +1152,7 @@ macro_rules! __world {
                     shape: &mut self.shape,
                     sprite: &mut self.sprite,
                     text: &mut self.text,
+                    tween: &mut self.tween,
                     camera: &self.camera,
                     overlay: &mut self.overlay,
                     pin: &self.pin,

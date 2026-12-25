@@ -9,6 +9,8 @@ pub struct Canvas {
     /// The world position in the middle of the view. Move it to shake or scroll.
     pub camera: [f32; 2],
     pub background: Color,
+    /// How strongly what glows shines on what is around it, from 0 to 1.
+    pub bloom: f32,
     pub shapes: Vec<Shape>,
     /// The corners of all forms from [`Canvas::form`], one after the other.
     pub corners: Vec<[f32; 2]>,
@@ -17,7 +19,8 @@ pub struct Canvas {
 impl Canvas {
     pub fn new(view_half: [f32; 2]) -> Canvas {
         let (shapes, corners) = (Vec::new(), Vec::new());
-        Canvas { view_half, camera: [0.0; 2], background: Color::hex(0), shapes, corners }
+        let (camera, background, bloom) = ([0.0; 2], Color::hex(0), 0.0);
+        Canvas { view_half, camera, background, bloom, shapes, corners }
     }
 
     /// Draws a box as a form with straight sides that goes around these corners, in one

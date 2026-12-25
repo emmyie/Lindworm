@@ -6,8 +6,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{Hashes, block};
 
-/// What the editor asks for. The game answers every message except
-/// [`ToGame::Watch`], most of them with a [`Moment`]. It answers in the order of the
+/// What the editor asks for. The game answers every message except [`ToGame::Watch`] and
+/// [`ToGame::Window`], most of them with a [`Moment`]. It answers in the order of the
 /// questions, except for [`ToGame::Trace`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ToGame {
@@ -39,6 +39,11 @@ pub enum ToGame {
     /// The object whose values come with every moment.
     Watch {
         object: Option<u64>,
+    },
+    /// The shape of what shows the game, as in [`Pad::with_window`](lindworm_world::Pad::with_window).
+    /// From then on, moments come without the particles that are far outside of it.
+    Window {
+        shape: u16,
     },
     /// Asks how these fields of an object changed during the run, given as
     /// component and field. With `after`, only what came after that tick.
@@ -358,6 +363,8 @@ pub struct Scenery {
     /// How much of the world fits on the screen from top to bottom.
     pub height: f32,
     pub background: [u8; 4],
+    /// How strongly what glows shines on what is around it.
+    pub bloom: f32,
     /// Whether the edges of shapes and pictures are not blended.
     pub hard_edges: bool,
     pub items: Vec<Drawn>,
@@ -388,6 +395,8 @@ pub struct Drawn {
     pub angle: f32,
     pub half: [f32; 2],
     pub color: [u8; 4],
+    /// How much of it is added to what is behind it, from 0 to 1.
+    pub glow: f32,
     pub look: DrawnLook,
     /// Left, bottom, right and top of the area outside of which nothing of it shows.
     pub area: Option<[f32; 4]>,
@@ -412,6 +421,32 @@ pub enum DrawnLook {
     /// `half` is half of how wide a line can be, or 0, and half the height of a capital
     /// letter.
     Text(Words),
+    /// The center, the angle and `half` of the item mean nothing.
+    Particles(Swarm),
+}
+
+/// See [`lindworm_world::Swarm`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Swarm {
+    pub frame: Option<FrameInfo>,
+    pub round: bool,
+    pub corners: Vec<[f32; 2]>,
+    pub soft: f32,
+    /// The oldest one first.
+    pub dots: Vec<Dot>,
+}
+
+/// One particle.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Dot {
+    /// The same in every tick. A higher one is younger.
+    pub number: u32,
+    pub center: [f32; 2],
+    pub angle: f32,
+    pub half: [f32; 2],
+    pub color: [u8; 4],
+    /// How much of its life is over.
+    pub part: f32,
 }
 
 /// What a text says, and how it looks. See [`lindworm_world::Writing`].

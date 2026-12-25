@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use lindworm_sim::{Game, Sim, StateHasher};
+use lindworm_sim::{Game, Sim};
 
-use crate::{Crash, Recording, step_or_crash};
+use crate::{Crash, PartLists, Recording, step_or_crash};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum RunError {
@@ -64,22 +64,16 @@ pub fn compare(expected: &[u64], actual: &[u64], check: &'static str) -> Result<
     }
 }
 
-/// The hash of each [part](Game::hash_parts) of a state, with its name.
-pub fn part_hashes<G: Game>(game: &G) -> Vec<(&'static str, u64)> {
-    let mut parts = Vec::new();
-    game.hash_parts(&mut |name, part| {
-        let mut hasher = StateHasher::new();
-        part.hash_into(&mut hasher);
-        parts.push((name, hasher.finish()));
-    });
-    parts
-}
-
 /// What differs from the state that was expected, in words.
 fn describe<G: Game>(game: &G, expected: &G) -> String {
-    let both = part_hashes(game).into_iter().zip(part_hashes(expected));
-    let differing = both.filter(|(one, other)| one != other);
-    let differing: Vec<&str> = differing.map(|((name, _), _)| name).collect();
+    let mut both = PartLists::default();
+    both.add(game);
+    both.add(expected);
+    let differs = |name: &&str| {
+        let mut hashes = both.list(name);
+        hashes.next() != hashes.next()
+    };
+    let differing: Vec<&str> = both.names().filter(differs).collect();
     let mut text = format!("It differs in: {}.", differing.join(", "));
     let more = differing.iter().find_map(|part| game.describe_difference(expected, part));
     if let Some(more) = more {

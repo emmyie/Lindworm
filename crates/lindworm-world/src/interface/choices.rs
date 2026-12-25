@@ -46,6 +46,10 @@ pub struct PushButton {
     pub does: Does,
     /// The scene to open.
     pub scene: SceneFile,
+    /// The transition that covers the screen while the level changes, such as a ready-made
+    /// fade.
+    #[later]
+    pub through: SceneFile,
     /// The object to show, if it is one of several pages. While it is shown, the button
     /// looks chosen.
     pub page: Option<EntityId>,

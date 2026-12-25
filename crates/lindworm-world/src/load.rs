@@ -11,7 +11,9 @@ use crate::interface::settle;
 use crate::project::remove_gone;
 use crate::scene::top_of;
 use crate::sprite::{Animated, begin_animations, sheet_of};
-use crate::{AnyTable, Frames, Kind, Objects, Place, Project, Scene, SceneObject, Sheet, Touches};
+use crate::{
+    AnyTable, Frames, Kind, Objects, Place, Project, Scene, SceneFile, SceneObject, Sheet, Touches,
+};
 
 /// Something in a scene that the game cannot use. It is left out.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -77,8 +79,12 @@ pub fn add_scene(world: &mut impl Project, all: &Scene, name: &str, position: Ve
 
 /// Replaces everything that is not a part of the main scene with another scene.
 pub fn open_level(world: &mut impl Project, all: &Scene, name: &str) -> Vec<Issue> {
-    world.tables_mut().0.remove_all_but_main();
+    // A transition that was on the way to another level only shows this one.
+    world.transitions().iter_mut().for_each(|(_, it)| it.level = SceneFile::default());
+    let covering = world.transitions().ids();
+    world.tables_mut().0.remove_all_but_main(|id| covering.contains(&id));
     remove_gone(world);
+    world.emitting().loose.clear();
     *world.moving().touches = Touches::default();
     let (_, issues) = adding(world, all, |loader| {
         let level = loader.objects.add(name);

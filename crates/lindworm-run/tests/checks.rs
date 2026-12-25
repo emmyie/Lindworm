@@ -539,6 +539,8 @@ fn any_order_of_questions_and_changes_gives_the_states_of_a_fresh_repeat() {
 #[derive(Clone)]
 struct Two<const FAULT: u8> {
     left: u64,
+    /// Only a part of the state while it is there, as particles are.
+    late: Option<u64>,
     right: u64,
 }
 
@@ -546,6 +548,12 @@ struct Two<const FAULT: u8> {
 const HEALS: u8 = 1;
 /// The right part is another one from 71 ticks on.
 const STAYS: u8 = 2;
+/// The late part is there from 71 ticks on.
+const LATE: u8 = 3;
+/// The same with another value.
+const LATE_OTHER: u8 = 4;
+/// The same, but it is lost when the state is rebuilt.
+const LATE_LOST: u8 = 5;
 
 impl<const FAULT: u8> StateHash for Two<FAULT> {
     fn hash_into(&self, hasher: &mut StateHasher) {
@@ -566,17 +574,26 @@ impl<const FAULT: u8> Game for Two<FAULT> {
             match (FAULT, tick.number) {
                 (HEALS | STAYS, 70) => game.right += 100,
                 (HEALS, 71) => game.right -= 100,
+                (LATE | LATE_LOST, 70) => game.late = Some(1),
+                (LATE_OTHER, 70) => game.late = Some(2),
                 _ => {}
             }
         },
     }];
 
     fn new(_: u64, (): &()) -> Self {
-        Two { left: 0, right: 0 }
+        Two { left: 0, late: None, right: 0 }
+    }
+
+    fn rebuilt(&self) -> Self {
+        Two { late: self.late.filter(|_| FAULT != LATE_LOST), ..self.clone() }
     }
 
     fn hash_parts(&self, part: &mut dyn FnMut(&'static str, &dyn StateHash)) {
         part("left", &self.left);
+        if let Some(late) = &self.late {
+            part("late", late);
+        }
         part("right", &self.right);
     }
 }
@@ -617,6 +634,21 @@ fn a_difference_that_is_gone_again_is_noticed_with_its_tick_and_part() {
     );
     let stays = told(check_stored_hashes(&two::<STAYS>(150), &stored));
     assert!(stays.contains("after 71 ticks. By tick 120, it differs in: right."), "{stays}");
+}
+
+#[test]
+fn a_part_that_is_only_there_later_is_named_too() {
+    let stored = hashes_to_store(&two::<LATE>(150)).unwrap();
+    check_stored_hashes(&two::<LATE>(150), &stored).unwrap();
+    for other in [
+        told(check_stored_hashes(&two::<LATE_OTHER>(150), &stored)),
+        told(check_stored_hashes(&two::<0>(150), &stored)),
+        told(check_stored_hashes(&two::<LATE>(150), &hashes_to_store(&two::<0>(150)).unwrap())),
+    ] {
+        assert!(other.contains("after 71 ticks. By tick 120, it differs in: late."), "{other}");
+    }
+    let lost = told(check_rebuild(&two::<LATE_LOST>(150), 80));
+    assert!(lost.ends_with("after 80 ticks. It differs in: late."), "{lost}");
 }
 
 #[test]

@@ -68,7 +68,8 @@ Each component has a `Table`, which is a list with one row per index. Rules chan
 2. Run each system in the order of the list, first those under `always`. During a pause, the others are left out, and so is step 4.
 3. After each system, take out the objects it removed, with all their components and everything inside of them.
 4. Play the sounds of new objects, remove objects whose lifetime is over, go on with all animations, and move the camera after what it follows.
-5. Do what the pressed buttons do by themselves. If a rule or a button asked for another level or for a restart, do that now. Ticks and random numbers go on. At last, put everything in an interface in its place.
+5. Go on with [effects](#effects): transitions, tweens and particles, in this order. During a pause, only those in a menu or a transition do.
+6. Do what the pressed buttons do by themselves, and put everything in an interface in its place. If a rule, a button or a transition asked for another level or for a restart, do that now. Ticks and random numbers go on.
 
 ### Scenes
 
@@ -119,6 +120,22 @@ If no scene of a game uses these components, their empty tables are left out of 
 
 What a player does not see yet, such as the lower end of a long list, has a place all the same. `Showing` tells whoever draws it where to cut it off.
 
+### Effects
+
+Particles, tweens and transitions are components too, so an effect is seen in a snapshot, goes back in time, and comes out the same in every run.
+
+**Particles** would make snapshots large if each of them were an object. So `Particles` keeps only what a particle started with: its number, when it came, how long it stays, and where the object was. Where it is now and how it looks follows from its age, and only `picture` works that out. All chance comes from the tick, the object and the number of the particle, and never from the random numbers of the rules, so one more spark changes nothing in a game. If an object is removed, its particles move to the hidden list `Loose`, and fly on. This happens right before, while its place and the tweens around it are still known. In a menu, all places are kept as seen from its overlay, because that goes along with the camera.
+
+Drag and gravity together have no simple formula that is the same on every computer. `Flight` adds them up tick by tick, once for all particles of an object, for as many ticks as the oldest one has lived.
+
+**A tween** changes its object by what is new since the last tick, so that a rule can move the same object. A size cannot be added like this, so a tween remembers the size without itself and the one it wrote last. If it finds another one, a rule or a menu has set it. Stacks, pins and overlays put things in their place in every tick, and add what the tween has moved. Colors never change in the state: `picture` tints them.
+
+**A transition** is an overlay that outlives the level behind it. The tweens inside of it do not count ticks. They follow how much of the screen is covered, which is how they all run back when it opens.
+
+What comes from a scene begins in the same tick, in `begin_effects`. Otherwise a menu that slides in would be seen in its last place for one picture. `World::load` does not do this, so the scene view of the editor shows everything at rest. Its particles fly all the same: `Stage::flow` goes on with those alone, about 60 times per second, and throws the sparks that come only once again and again.
+
+As with interfaces, a game without effects keeps its hashes: their empty tables are left out, and so are the fields with `#[later]` that have their first value.
+
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
@@ -133,6 +150,7 @@ What a player does not see yet, such as the lower end of a long list, has a plac
 3. The world is turned into a **`Scenery`**: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it.
 4. The picture blends the last two ticks, so motion looks smooth at any refresh rate. What moved further than half the height of the view in one tick was put there by a rule, and is shown at its new place at once. The editor then puts the debug lines on top, which exported games throw away.
 5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.
+6. If something glows, the same drawing also fills a second picture that has only the light. What does not glow is black there, and so covers the light behind it. `bloom.rs` makes this picture smaller step by step, adds the steps up again from the smallest to the largest, which spreads the light softly, and puts the result on top. Without anything that glows, none of this happens.
 
 Rules and sceneries only know the names of pictures. `lindworm-player` loads the files and puts them into one large picture for the graphics card. The editor reads them from the project, and exported games contain them.
 
@@ -204,7 +222,7 @@ The panels are drawn anew every frame by plain functions, straight from the stat
 
 The scene view shows an interface as the engine puts it in its place: `Stage` loads the scene, and `show_at_rest` arranges it for a window of the chosen shape. So a drag cannot simply set a position. `stage/interface.rs` turns it into what the engine asks for: how far a pinned object is away from its edge, or the order in a stack.
 
-The ready-made parts in `template/parts` are scenes. `ready.rs` copies them into the project when they are needed for the first time, for the editor and for the AI tools alike.
+The ready-made parts in `template/parts` and the effects in `template/effects` are scenes. `ready.rs` copies them into the project when they are needed for the first time, for the editor and for the AI tools alike.
 
 ### Plugins
 

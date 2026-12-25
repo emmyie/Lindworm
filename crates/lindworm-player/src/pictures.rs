@@ -319,7 +319,16 @@ mod tests {
         let spot = pictures.spot(&frame(1, 1, 0)).unwrap();
         let item = |half: [f32; 2], angle: f32| {
             let look = lindworm_link::DrawnLook::Text(Default::default());
-            Drawn { object: 0, center: [5.0, 0.0], angle, half, color: [255; 4], look, area: None }
+            Drawn {
+                object: 0,
+                center: [5.0, 0.0],
+                angle,
+                half,
+                color: [255; 4],
+                glow: 0.0,
+                look,
+                area: None,
+            }
         };
         let panel = FrameInfo { edge: 3, edge_size: 0.5, ..frame(1, 1, 0) };
         let parts = pictures.stretched(&item([4.0, 2.0], 0.0), &panel).unwrap();

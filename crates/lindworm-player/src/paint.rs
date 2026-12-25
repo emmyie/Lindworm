@@ -1,5 +1,5 @@
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, TileChunks};
+use lindworm_link::{Dot, Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, Swarm, TileChunks};
 use lindworm_world::{Cells, Pad, Tile};
 
 use crate::{Media, Pictures, TileLook};
@@ -34,6 +34,7 @@ impl Fit {
         let mut canvas = Canvas::new(self.half);
         canvas.camera = self.center;
         canvas.background = Color(scenery.background);
+        canvas.bloom = scenery.bloom;
         paint(&mut canvas, scenery, media);
         paint_marks(&mut canvas, &scenery.marks, self.point);
         canvas
@@ -87,6 +88,10 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
             },
             DrawnLook::Tiles(frame, chunks) => tiles(canvas, item, (frame, chunks), pictures),
             DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),
+            DrawnLook::Particles(swarm) => particles(canvas, item, swarm, pictures),
+        }
+        if item.glow > 0.0 && !matches!(item.look, DrawnLook::Text(_)) {
+            canvas.shapes[start..].iter_mut().for_each(|shape| shape.glow = item.glow.min(1.0));
         }
         if let Some(area) = item.area {
             canvas.shapes[start..].iter_mut().for_each(|shape| shape.clip = area);
@@ -95,6 +100,37 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
     if scenery.hard_edges {
         for shape in &mut canvas.shapes[first..] {
             *shape = shape.with_hard_edges();
+        }
+    }
+}
+
+/// Every particle that can be seen.
+fn particles(canvas: &mut Canvas, item: &Drawn, swarm: &Swarm, pictures: &Pictures) {
+    let [width, height] = canvas.view_half;
+    for dot in &swarm.dots {
+        let Dot { center, angle, half, color, part, .. } = *dot;
+        let reach = half[0].max(half[1]) * 1.5;
+        let [x, y] = [0, 1].map(|axis| (center[axis] - canvas.camera[axis]).abs() - reach);
+        if color[3] == 0 || reach <= 0.0 || x > width || y > height {
+            continue;
+        }
+        if let Some(frame) = &swarm.frame {
+            let count = (frame.columns * frame.rows).max(1);
+            let number = ((part * count as f32) as i32).min(count - 1);
+            let frame = FrameInfo { number, ..frame.clone() };
+            let look = Drawn { center, angle, half, color, ..item.clone() };
+            canvas.shapes.push(pictures.shape(&look, &frame));
+            continue;
+        }
+        // The blur reaches as far out as in, so the form gets smaller by that.
+        let blur = half[0].min(half[1]) * swarm.soft / 2.0;
+        let half = half.map(|side| side - blur);
+        let shape = Shape { blur, ..Shape::rect(center, half, Color(color)).turned(angle) };
+        if !swarm.corners.is_empty() {
+            canvas.form(shape, &swarm.corners);
+        } else {
+            let corner = if swarm.round { half[0].min(half[1]) } else { 0.0 };
+            canvas.shapes.push(shape.rounded(corner));
         }
     }
 }
@@ -191,6 +227,11 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
                 - std::f32::consts::PI;
             item.angle = from.angle + turn * part;
             item.half = point(from.half, item.half);
+            if let (DrawnLook::Particles(from), DrawnLook::Particles(to)) =
+                (&from.look, &mut item.look)
+            {
+                blend_dots(&from.dots, &mut to.dots, part);
+            }
             if let (Some(from), Some(area)) = (from.area, &mut item.area) {
                 area.iter_mut().zip(from).for_each(|(to, from)| *to = mix(from, *to));
             }
@@ -201,9 +242,24 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
         center: if has_cut { now.center } else { point(before.center, now.center) },
         height: mix(before.height, now.height),
         background: now.background,
+        bloom: now.bloom,
         hard_edges: now.hard_edges,
         items,
         marks: now.marks.clone(),
+    }
+}
+
+/// Both lists have the oldest particles first, and nothing comes in between.
+fn blend_dots(before: &[Dot], now: &mut [Dot], part: f32) {
+    let mut before = before.iter().peekable();
+    let mix = |from: f32, to: f32| from + (to - from) * part;
+    for dot in now {
+        while before.next_if(|old| old.number < dot.number).is_some() {}
+        let Some(from) = before.peek().filter(|old| old.number == dot.number) else { continue };
+        for axis in 0..2 {
+            dot.center[axis] = mix(from.center[axis], dot.center[axis]);
+            dot.half[axis] = mix(from.half[axis], dot.half[axis]);
+        }
     }
 }
 
@@ -271,6 +327,7 @@ mod tests {
     fn scenery(object: u64, x: f32, angle: f32) -> Scenery {
         let look = DrawnLook::Text(Default::default());
         let item = Drawn {
+            glow: 0.0,
             object,
             center: [x, 0.0],
             angle,
@@ -308,6 +365,44 @@ mod tests {
         night.hard_edges = false;
         paint(&mut canvas, &night, Media { pictures: &pictures, fonts: &fonts });
         assert_ne!(canvas.shapes[2], canvas.shapes[1]);
+    }
+
+    fn dot(number: u32, x: f32) -> Dot {
+        let (center, half) = ([x, 0.0], [1.0; 2]);
+        Dot { number, center, angle: 0.0, half, color: [255; 4], part: 0.0 }
+    }
+
+    fn swarm(soft: f32, dots: Vec<Dot>) -> Scenery {
+        let mut scenery = scenery(1, 0.0, 0.0);
+        let swarm = Swarm { frame: None, round: true, corners: Vec::new(), soft, dots };
+        scenery.items[0].look = DrawnLook::Particles(swarm);
+        scenery
+    }
+
+    #[test]
+    fn each_particle_moves_on_from_its_own_place() {
+        // The first one is gone, and the last one is new.
+        let before = swarm(0.0, vec![dot(4, 0.0), dot(5, 10.0), dot(7, 20.0)]);
+        let now = swarm(0.0, vec![dot(5, 12.0), dot(7, 22.0), dot(8, 40.0)]);
+        let half = between(&before, &now, 0.5);
+        let DrawnLook::Particles(swarm) = &half.items[0].look else { panic!() };
+        let places: Vec<f32> = swarm.dots.iter().map(|dot| dot.center[0]).collect();
+        assert_eq!(places, [11.0, 21.0, 40.0]);
+    }
+
+    #[test]
+    fn a_soft_particle_is_as_large_as_a_hard_one_and_glows_as_well() {
+        let (pictures, fonts) = (Pictures::default(), Fonts::default());
+        for soft in [0.0, 0.5, 1.0] {
+            // The second one is too far away to be seen.
+            let mut scenery = swarm(soft, vec![dot(1, 2.0), dot(2, 50.0)]);
+            scenery.items[0].glow = 0.7;
+            let mut canvas = Canvas::new([5.0; 2]);
+            paint(&mut canvas, &scenery, Media { pictures: &pictures, fonts: &fonts });
+            let [shape] = canvas.shapes[..] else { panic!("{}", canvas.shapes.len()) };
+            assert_eq!((shape.half[0] + shape.blur, shape.blur), (1.0, soft / 2.0));
+            assert_eq!(shape.glow, 0.7);
+        }
     }
 
     #[test]

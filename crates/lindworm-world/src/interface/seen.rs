@@ -4,6 +4,7 @@
 use lindworm_sim::{EntityId, Fx, Table, Vec2};
 
 use super::{Interface, Pages, Pin, Stack};
+use crate::blocks::{distance, moved};
 use crate::picture::length;
 use crate::{Blocks, Objects, Place};
 
@@ -17,6 +18,12 @@ pub struct Area {
 impl Area {
     pub fn has(&self, at: Vec2) -> bool {
         (self.from.x..=self.to.x).contains(&at.x) && (self.from.y..=self.to.y).contains(&at.y)
+    }
+
+    /// The same with this much more on every side.
+    pub fn wider(&self, by: Fx) -> Area {
+        let by = Vec2::new(by, by);
+        Area { from: distance(by, self.from), to: moved(self.to, by) }
     }
 
     /// What is in both of them.

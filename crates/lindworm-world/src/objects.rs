@@ -77,6 +77,21 @@ impl Objects {
         self.removed.push(id);
     }
 
+    /// Whether any object goes with the next [`Objects::clean_up`].
+    pub(crate) fn is_any_leaving(&self) -> bool {
+        !self.removed.is_empty()
+    }
+
+    /// Which objects those are, with everything inside of them.
+    pub(crate) fn leaving(&self) -> impl Fn(EntityId) -> bool {
+        let mut removed = self.removed.clone();
+        removed.sort();
+        move |id| {
+            let mut around = core::iter::once(id).chain(self.parents(id));
+            self.get(id).is_some() && around.any(|id| removed.binary_search(&id).is_ok())
+        }
+    }
+
     pub fn get(&self, id: EntityId) -> Option<&Object> {
         self.pool.get(id)
     }
@@ -122,8 +137,11 @@ impl Objects {
         object.is_some_and(|object| object.scene_id.is_some() && object.part_of.is_none())
     }
 
-    pub(crate) fn remove_all_but_main(&mut self) {
-        let ids = self.iter().map(|(id, _)| id).filter(|id| !self.is_in_main(*id));
+    /// Also leaves what `stays` names, with everything inside of it.
+    pub(crate) fn remove_all_but_main(&mut self, stays: impl Fn(EntityId) -> bool) {
+        let stays = |id| core::iter::once(id).chain(self.parents(id)).any(&stays);
+        let ids = self.iter().map(|(id, _)| id);
+        let ids = ids.filter(|id| !self.is_in_main(*id) && !stays(*id));
         let ids: Vec<EntityId> = ids.collect();
         self.removed.extend(ids);
     }
@@ -153,6 +171,18 @@ impl Objects {
     pub fn place(&self, places: &Table<Place>, id: EntityId) -> Place {
         let own = places.get(id).cloned().unwrap_or_default();
         self.place_in(places, id, own)
+    }
+
+    /// Where an object is as seen from another one that it is inside of.
+    pub(crate) fn place_within(
+        &self,
+        places: &Table<Place>,
+        id: EntityId,
+        outer: EntityId,
+    ) -> Place {
+        let around = core::iter::once(id).chain(self.parents(id));
+        let around = around.take_while(|id| *id != outer).filter_map(|id| places.get(id));
+        around.fold(Place::default(), |inner, outer| outer.of(&inner))
     }
 
     /// What the place of an object is relative to: that of everything around it.

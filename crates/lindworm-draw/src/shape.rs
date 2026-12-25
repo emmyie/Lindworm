@@ -30,6 +30,10 @@ pub struct Shape {
     /// What it is made of: one of the numbers below, which the shader knows too.
     /// The functions of this type choose the right one.
     pub source: u32,
+    /// From 0 to 1. At 0 it covers what is behind it, and at 1 its color is added to that.
+    /// It also shines on what is around it, as far as [`Canvas::bloom`](crate::Canvas::bloom)
+    /// says.
+    pub glow: f32,
 }
 
 const BOX: u32 = 0;
@@ -66,6 +70,7 @@ impl Shape {
             fill,
             border_color: Color::CLEAR,
             source: BOX,
+            glow: 0.0,
         }
     }
 

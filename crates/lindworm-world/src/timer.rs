@@ -7,7 +7,7 @@ use core::fmt;
 
 use lindworm_sim::{Fx, StateHash, StateHasher, Table};
 
-use crate::{Animation, Component, FieldValue, Kind, Objects, TICKS_PER_SECOND};
+use crate::{Animation, Component, FieldValue, Kind, Objects, Particles, TICKS_PER_SECOND};
 
 /// Counts down to zero, such as the time until the next shot.
 ///
@@ -122,7 +122,8 @@ impl FieldValue for Timer {
 #[derive(Component, Debug)]
 pub struct Lifetime {
     /// How long the object is there. Everything inside of it goes as well. With 0, it
-    /// goes when its animation is over.
+    /// goes when its animation is over and the last particle is gone, also of what is
+    /// inside.
     #[default(1)]
     #[range(0..=10)]
     pub seconds: Timer,
@@ -139,6 +140,7 @@ pub struct Aging<'a> {
     pub objects: &'a mut Objects,
     pub lifetime: &'a mut Table<Lifetime>,
     pub animation: &'a Table<Animation>,
+    pub particles: &'a Table<Particles>,
 }
 
 /// Runs at the end of every tick. Animations go on after it, so that the last frame
@@ -148,7 +150,13 @@ pub fn end_lifetimes(world: Aging) {
         let is_over = if lifetime.seconds.is_running() {
             lifetime.seconds.run()
         } else {
-            world.animation.get(id).is_some_and(Animation::is_over)
+            let is_inside = |inner| world.objects.parents(inner).any(|outer| outer == id);
+            let particles = world.particles.iter();
+            let particles = particles.filter(|(inner, _)| *inner == id || is_inside(*inner));
+            let animation = world.animation.get(id).map(Animation::is_over);
+            let mut all = animation.into_iter().chain(particles.map(|(_, one)| one.is_over()));
+            // It waits for the last of them. Without any, there is nothing to wait for.
+            all.next().is_some_and(|first| first && all.all(|is_over| is_over))
         };
         if is_over {
             world.objects.remove(id);

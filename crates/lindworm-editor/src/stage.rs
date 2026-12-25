@@ -8,10 +8,10 @@ use std::collections::{HashMap, HashSet};
 use lindworm_document::{Change, Document};
 use lindworm_link::{Drawn, DrawnLook, Scenery, number, point, radians};
 use lindworm_player::{KeyReader, Media, Pictures};
-use lindworm_world::__private::{is_in_sight, show_at_rest};
+use lindworm_world::__private::{emit_for_editor, is_in_sight, keep_for_editor, show_at_rest};
 use lindworm_world::{
-    Align, Cell, EntityId, FieldValue, Form, Fx, Objects, Outline, Part, Place, Points, Project,
-    Scene, Sheet, Tiles, Vec2, Vertical, edges,
+    Align, AreaForm, Cell, EntityId, FieldValue, Form, Fx, Objects, Outline, Part, Place, Points,
+    Project, Scene, Sheet, Swarm, Tiles, Vec2, Vertical, edges,
 };
 
 use crate::outline::{self, At};
@@ -24,6 +24,9 @@ lindworm_world::project! {
     components {}
     systems {}
 }
+
+/// After how many ticks particles that are over start again.
+const ROUND: u32 = 90;
 
 /// The smallest size that dragging can make.
 const SMALLEST: f32 = 0.05;
@@ -48,6 +51,8 @@ pub struct Stage {
     wanted: Vec<u32>,
     /// The main scene, which is not on this stage, has a camera.
     pub has_outer_camera: bool,
+    /// How long the particles have been flying.
+    ticks: u32,
 }
 
 /// A box around an object in the world, turned like the object.
@@ -131,7 +136,38 @@ impl Stage {
             unseen,
             wanted,
             has_outer_camera: false,
+            ticks: 0,
         }
+    }
+
+    /// Lets the particles fly on, while nothing else moves. Those of chosen objects also
+    /// show if they are off.
+    pub fn flow(&mut self, ticks: u32, chosen: &[u32]) {
+        if self.world.particles.iter().next().is_none() {
+            return;
+        }
+        let of_chosen = |id| placed(&self.world.objects, id).is_some_and(|id| chosen.contains(&id));
+        let with = self.world.particles.iter().map(|(id, _)| id).filter(|id| of_chosen(*id));
+        let with: Vec<EntityId> = with.collect();
+        for _ in 0..ticks {
+            self.ticks = self.ticks.wrapping_add(1);
+            let is_new_round = self.ticks.is_multiple_of(ROUND);
+            emit_for_editor(self.world.emitting(), |id| with.contains(&id), is_new_round);
+        }
+        for item in &mut self.scenery.items {
+            if let DrawnLook::Particles(swarm) = &mut item.look
+                && let Some(now) = Swarm::of(&self.world.blocks(), EntityId::from_bits(item.object))
+            {
+                *swarm = lindworm_link::swarm(&now);
+            }
+        }
+    }
+
+    /// Goes on with the particles that flew before something was changed.
+    pub fn keep_particles(&mut self, before: &mut Stage) {
+        keep_for_editor(before.world.emitting(), self.world.emitting());
+        self.ticks = before.ticks;
+        self.flow(0, &[]);
     }
 
     /// Whether something in the scenery belongs to the object.
@@ -571,6 +607,17 @@ impl Stage {
         let half = point(camera.area).map(|side| side / 2.0);
         let bounds = Bounds { center: point(camera.area_center), angle: 0.0, half };
         half.iter().all(|half| *half > 0.0).then_some(bounds)
+    }
+
+    /// Where the particles of an object appear, and whether that is round. Nothing if they
+    /// all come out of one point.
+    pub fn emitting(&self, id: u32) -> Option<(Bounds, bool)> {
+        let particles = self.world.particles.get(self.entity(id)?)?;
+        let (size, scale) = (point(particles.area), point(self.place(id).scale));
+        let half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
+        let is_round = particles.area_form != AreaForm::Box;
+        let bounds = Bounds { half, ..self.bounds(id) };
+        (half != [0.0; 2]).then_some((bounds, is_round))
     }
 
     /// The outline of every collider.

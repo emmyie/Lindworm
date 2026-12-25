@@ -89,6 +89,11 @@ pub struct Text {
     /// How many letters appear per second. With 0, all of them are there at once.
     #[range(0..=60)]
     pub speed: Fx,
+    /// Adds the color of the letters to what is behind them, and lets them shine on what is
+    /// around them.
+    #[range(0..=1)]
+    #[later]
+    pub glow: Fx,
     /// Whatever has a higher number is drawn on top.
     #[default(10)]
     pub order: i32,

@@ -664,21 +664,26 @@ impl Keys {
     /// Half the width and height of what the window shows, where 1 is half the height of
     /// the camera. A narrow window shows more above and below.
     pub fn window_half(&self) -> Vec2 {
-        let normal = Fx::ratio(16, 9);
-        let shape = Fx::ratio(self.window.into(), Pad::WINDOW_UNIT.into());
-        if self.window == 0 {
-            Vec2::new(normal, Fx::ONE)
-        } else if shape >= normal {
-            Vec2::new(shape, Fx::ONE)
-        } else {
-            Vec2::new(normal, normal.saturating_div(shape))
-        }
+        window_half(self.window)
     }
 
     /// Whether the mouse was moved in this tick. This tells apart who aims with it and
     /// who aims with a stick.
     pub fn has_mouse_moved(&self) -> bool {
         self.has_mouse_moved
+    }
+}
+
+/// [`Keys::window_half`] of a window with this shape, as in [`Pad::with_window`].
+pub(crate) fn window_half(window: u16) -> Vec2 {
+    let normal = Fx::ratio(16, 9);
+    let shape = Fx::ratio(window.into(), Pad::WINDOW_UNIT.into());
+    if window == 0 {
+        Vec2::new(normal, Fx::ONE)
+    } else if shape >= normal {
+        Vec2::new(shape, Fx::ONE)
+    } else {
+        Vec2::new(normal, normal.saturating_div(shape))
     }
 }
 

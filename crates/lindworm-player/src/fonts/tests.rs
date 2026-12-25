@@ -129,6 +129,7 @@ fn letters_and_pictures_appear_one_after_the_other() {
     assert_eq!(red, [1, 2]);
 
     let item = Drawn {
+        glow: 0.0,
         object: 1,
         center: [0.0; 2],
         angle: 0.0,
@@ -153,6 +154,7 @@ fn a_full_atlas_does_not_take_letters_from_the_frame_that_is_made() {
     let mut fonts = Fonts::default();
     let count = |fonts: &Fonts, text: &str| {
         let item = Drawn {
+            glow: 0.0,
             object: 1,
             center: [0.0; 2],
             angle: 0.0,
