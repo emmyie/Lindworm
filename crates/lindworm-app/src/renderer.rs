@@ -11,7 +11,8 @@ use crate::window::{Layer, Screen};
 /// Draws canvases to a texture of one format.
 struct ShapePainter {
     pipeline: wgpu::RenderPipeline,
-    buffer: wgpu::Buffer,
+    /// The shapes from back to front, with [`MOST_IN_BUFFER`] in each but the last.
+    buffers: Vec<wgpu::Buffer>,
     /// Width and height of the target, for the shader.
     target_size: wgpu::Buffer,
     letters: wgpu::Texture,
@@ -78,11 +79,11 @@ impl ShapePainter {
         let signs = atlas_texture(device, 1, LETTERS);
         let textures = [&letters, &pictures, &corners, &signs];
         let bindings = bind(device, &pipeline, &target_size, textures);
-        let buffer = shape_buffer(device, 1024);
+        let buffers = vec![shape_buffer(device, 1024)];
         let has_told_too_large = false;
         ShapePainter {
             pipeline,
-            buffer,
+            buffers,
             target_size,
             letters,
             pictures,
@@ -109,10 +110,7 @@ impl ShapePainter {
             corners.extend_from_slice(&layer.canvas.corners);
         }
         self.load_corners(device, queue, corners);
-        if self.buffer.size() < size_of_val(&shapes[..]) as u64 {
-            self.buffer = shape_buffer(device, shapes.len().next_power_of_two());
-        }
-        queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&shapes));
+        self.load_shapes(device, queue, &shapes);
         let size = [target.width() as f32, target.height() as f32, 0.0, 0.0];
         queue.write_buffer(&self.target_size, 0, bytemuck::cast_slice(&size));
 
@@ -136,10 +134,23 @@ impl ShapePainter {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
-        pass.set_vertex_buffer(0, self.buffer.slice(..));
-        pass.draw(0..6, 0..shapes.len() as u32);
+        for (buffer, shapes) in self.buffers.iter().zip(shapes.chunks(MOST_IN_BUFFER)) {
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..6, 0..shapes.len() as u32);
+        }
         drop(pass);
         queue.submit([encoder.finish()]);
+    }
+
+    fn load_shapes(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, shapes: &[Shape]) {
+        for (place, shapes) in shapes.chunks(MOST_IN_BUFFER).enumerate() {
+            let known = self.buffers.get(place).map_or(0, wgpu::Buffer::size);
+            if known < size_of_val(shapes) as u64 {
+                self.buffers.truncate(place);
+                self.buffers.push(shape_buffer(device, shapes.len().next_power_of_two()));
+            }
+            queue.write_buffer(&self.buffers[place], 0, bytemuck::cast_slice(shapes));
+        }
     }
 
     /// Takes over what changed in the letters since the last time.
@@ -281,6 +292,10 @@ fn to_pixels(layer: &Layer) -> impl Iterator<Item = Shape> {
     });
     std::iter::once(backdrop).chain(shapes)
 }
+
+/// How many shapes one buffer holds. A buffer may have at most 256 MB, so more shapes need
+/// several. Tests have few shapes, and also need several.
+const MOST_IN_BUFFER: usize = if cfg!(test) { 1 << 10 } else { 1 << 20 };
 
 fn shape_buffer(device: &wgpu::Device, shapes: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
@@ -526,5 +541,90 @@ impl WindowRenderer {
         self.window.pre_present_notify();
         self.queue.present(frame);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_draw::{Canvas, Color};
+
+    use super::*;
+    use crate::waiting::wait_for as now;
+
+    const SIDE: u32 = 64;
+
+    /// Nothing on computers without a graphics card, such as some that only run tests.
+    fn open() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = now(instance.request_adapter(&Default::default())).ok()?;
+        let required_limits = wgpu::Limits::downlevel_webgl2_defaults();
+        let wanted = wgpu::DeviceDescriptor { required_limits, ..Default::default() };
+        now(adapter.request_device(&wanted)).ok()
+    }
+
+    /// The red of each pixel, row by row from the top.
+    fn reds(device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture) -> Vec<u8> {
+        let row = 4 * SIDE;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * SIDE),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(row),
+            rows_per_image: None,
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo { buffer: &buffer, layout },
+            target.size(),
+        );
+        queue.submit([encoder.finish()]);
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |result| result.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let bytes = buffer.slice(..).get_mapped_range().unwrap();
+        bytes.iter().step_by(4).copied().collect()
+    }
+
+    #[test]
+    fn more_shapes_than_a_buffer_holds_are_all_drawn_in_order() {
+        let Some((device, queue)) = open() else { return };
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: SIDE, height: SIDE, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let mut painter = ShapePainter::new(&device, target.format());
+        // One for each pixel, then fewer again, which leaves buffers over.
+        for count in [SIDE * SIDE, SIDE * SIDE - 1500, 10] {
+            assert!(count == 10 || count as usize > 2 * MOST_IN_BUFFER);
+            let half = SIDE as f32 / 2.0;
+            let mut canvas = Canvas::new([half; 2]);
+            canvas.background = Color::hex(0x000000);
+            for place in 0..count {
+                let [x, y] = [place % SIDE, place / SIDE].map(|part| part as f32 + 0.5 - half);
+                canvas.rect([x, -y], [0.5; 2], Color::hex(0x640000));
+            }
+            // The last one covers the first.
+            canvas.rect([0.5 - half, half - 0.5], [0.5; 2], Color::hex(0xc80000));
+            let viewport = [0.0, 0.0, SIDE as f32, SIDE as f32];
+            painter.paint(&device, &queue, &target, &[Layer { viewport, canvas }]);
+            let expected = |place| match place {
+                0 => 200,
+                _ if place < count => 100,
+                _ => 0,
+            };
+            let reds = reds(&device, &queue, &target);
+            assert!(reds.into_iter().eq((0..SIDE * SIDE).map(expected)), "{count}");
+        }
     }
 }
