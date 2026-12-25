@@ -168,6 +168,21 @@ fn a_cut_is_the_same_as_a_branch() {
     }
 }
 
+/// The states between two old snapshots are made again and kept for the next question.
+/// After a cut, they would be those of a past that is gone.
+#[test]
+fn a_cut_forgets_what_was_looked_at_after_it() {
+    let mut history = History::<Counter<CORRECT>>::new(7, &100);
+    (0..5000).for_each(|_| history.push(&[Add(1)]).unwrap());
+    history.at(500);
+    history.cut(200);
+    (0..5000).for_each(|_| history.push(&[Add(2)]).unwrap());
+    let hashes = play(history.recording()).unwrap();
+    for tick in [500, 300, 200, 100] {
+        assert_eq!(history.at(tick).hash(), hashes[tick as usize], "tick {tick}");
+    }
+}
+
 #[test]
 fn a_long_run_is_the_same_with_few_old_snapshots() {
     let mut history = History::<Counter<CORRECT>>::new(7, &100);
