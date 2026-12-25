@@ -45,14 +45,16 @@ test: -p lindworm-world --test interface a_name_can_be_written
     let _ = was_writing;
 >>>
 
-=== new-things-in-a-stack-come-in-the-order-of-their-places
-What a rule adds to a stack comes before what was there
-test: -p lindworm-world --test interface a_stack_keeps_the_order_of_the_scene_and_puts_new_ones_last
+=== new-things-in-a-stack-come-in-the-order-of-their-slots
+What a rule adds to a stack is sorted by the slots that it got
+test: -p lindworm-world --test interface new_things_in_a_stack_come_in_the_order_in_which_they_were_added
 @ crates/lindworm-world/src/interface/layout.rs
 <<<
     let all = || old.iter().chain(is_new).copied();
 ---
-    let all = || is_new.iter().chain(&old).copied();
+    let mut is_new = is_new.to_vec();
+    is_new.sort();
+    let all = || old.iter().chain(&is_new).copied();
 >>>
 
 === what-is-pinned-does-not-know-the-window

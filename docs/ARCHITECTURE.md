@@ -64,11 +64,11 @@ Each component has a `Table`, which is a list with one row per index. Rules chan
 
 `project!` makes `World` from the lists of components and systems. A tick goes like this:
 
-1. Take over the inputs, and clear the log and the debug lines. If a rule asked for a pause in the last tick, it begins now.
+1. Take over the inputs, and clear the log and the debug lines. If a rule asked for a pause in the last tick, it begins now. Then find out what the player chose and pressed in [an interface](#menus-and-other-interfaces).
 2. Run each system in the order of the list, first those under `always`. During a pause, the others are left out, and so is step 4.
 3. After each system, take out the objects it removed, with all their components and everything inside of them.
 4. Play the sounds of new objects, remove objects whose lifetime is over, go on with all animations, and move the camera after what it follows.
-5. If a rule asked for another level or for a restart, do that now. Ticks and random numbers go on.
+5. Do what the pressed buttons do by themselves. If a rule or a button asked for another level or for a restart, do that now. Ticks and random numbers go on. At last, put everything in an interface in its place.
 
 ### Scenes
 
@@ -106,10 +106,23 @@ A collider with corners is one or more parts without dents (`Convex`), each with
 
 For the physics, each solid tile is a block with few corners. The blocks know which of their sides are covered by the tile next to them, and never push at those. This is what keeps things from getting caught between two tiles, which happens if a floor is made of separate boxes.
 
+### Menus and other interfaces
+
+The parts of a menu are ordinary objects with components from `interface/`. There is no second kind of thing for the screen. So they are drawn, saved, hashed and looked at like everything else, and an AI finds a button in the state and not in a picture.
+
+- **At the start of a tick**, `use_interface` turns keys, mouse and wheel into what is chosen, pressed or moved. Rules run after that, so they notice a press in the same tick.
+- **At its end**, `finish_interface` opens and closes scenes, and `settle` puts everything in its place: an `overlay` before the camera, what is in a `stack` in its line, and what has a `pin` at its edge. It does this after the camera has moved, or a menu would shake with it.
+
+Rules do not know how large a text is, so a stack takes its `width`. They do know the shape of the window, because it is a part of the input. A run therefore comes out the same in every window, and shows the menus as they were for the player. A letter that the player types and a turn of the wheel are parts of the input too. While somebody writes, `Keys` holds nothing for rules, so that no letter is also a jump.
+
+If no scene of a game uses these components, their empty tables are left out of the hash. That way, older games keep the hashes that they stored.
+
+What a player does not see yet, such as the lower end of a long list, has a place all the same. `Showing` tells whoever draws it where to cut it off.
+
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
-- **`Recording`** is a seed, all scenes and every input. An input is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, and one for a switch between a window and a full screen.
+- **`Recording`** is a seed, all scenes and every input. An input is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, one for a switch between a window and a full screen, the shape of the window, a typed letter, how far the wheel turned, and whether a controller was used last.
 - **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. While somebody steps or drags through the past, it also keeps a state every 8 ticks of the second they are in, so that a step back does not repeat the whole second. If a rule panics, it gets back to the last good state in the same way.
 - **`Crash`** says which system panicked in which tick.
 
@@ -186,6 +199,12 @@ The editor reads `main.rs` line by line to add, rename and remove components. It
 ### The interface
 
 The panels are drawn anew every frame by plain functions, straight from the state of the `Workspace`. There are no widgets with a copy of it. A panel only remembers what it needs to notice that something changed elsewhere, such as which objects were selected. All colors come from a `Theme`.
+
+### Interfaces of games
+
+The scene view shows an interface as the engine puts it in its place: `Stage` loads the scene, and `show_at_rest` arranges it for a window of the chosen shape. So a drag cannot simply set a position. `stage/interface.rs` turns it into what the engine asks for: how far a pinned object is away from its edge, or the order in a stack.
+
+The ready-made parts in `template/parts` are scenes. `ready.rs` copies them into the project when they are needed for the first time, for the editor and for the AI tools alike.
 
 ### Plugins
 
