@@ -115,6 +115,7 @@ pub struct ViewState {
     code_menu: Rect,
     /// Where the player's mouse is, in the units of a pad.
     game_mouse: [i16; 2],
+    is_mouse_on_game: bool,
     /// The shape of the area that the game has, as in [`Pad::with_window`](lindworm_world::Pad).
     game_window: u16,
     /// Where the game was shown in the last frame, in pixels: left, top, width and height.
@@ -158,6 +159,7 @@ impl Default for ViewState {
             find: find::FindState::default(),
             code_menu: Rect::default(),
             game_mouse: [0, 0],
+            is_mouse_on_game: false,
             game_window: 0,
             game_area: None,
             closed_sections: HashSet::new(),
@@ -287,6 +289,7 @@ fn draw_and_perform(
         ui.finish_typing();
     }
     workspace.view.game_area = None;
+    workspace.view.is_mouse_on_game = false;
 
     ui.fill(window, ui.theme.window);
     let top = window.cut_top(TOP_BAR);

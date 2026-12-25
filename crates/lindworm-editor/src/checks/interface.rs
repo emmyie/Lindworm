@@ -3,7 +3,7 @@
 use std::iter::successors;
 
 use lindworm_document::Document;
-use lindworm_world::{ActionKind, MAIN, Scene, SceneObject};
+use lindworm_world::{MAIN, Scene, SceneObject};
 
 use super::{Checked, scenes_of};
 use crate::findings::{Finding, Goal, in_scene, names_of, warning};
@@ -107,21 +107,19 @@ impl Checked<'_> {
     /// Something that nobody has said yet what it is for.
     fn unfinished(&self, object: &SceneObject) -> Option<Mistake> {
         let value = |field| self.value(object, "button", field);
-        let is_action = |name: &str| {
-            let action = self.scene.actions.get(name);
-            action.is_some_and(|action| action.kind == ActionKind::Button)
-        };
         let button = match value("does") {
             "Open" | "OpenLevel" if value("scene").is_empty() => Some(Mistake::NO_SCENE),
             "ShowPage" if value("page").is_empty() => Some(Mistake::NO_PAGE),
-            "ChangeKey" if !is_action(value("action")) => Some(Mistake::NO_ACTION),
+            "ChangeKey" if self.scene.actions.get(value("action")).is_none() => {
+                Some(Mistake::NO_ACTION)
+            }
             _ => None,
         };
         let is_nameless = |component: &&str| {
             let sets = self.value(object, component, "sets");
             matches!(sets, "Volume" | "Own") && self.value(object, component, "name").is_empty()
         };
-        let sets = ["slider", "picker"].iter().any(|it| is_nameless(&it));
+        let sets = ["slider", "picker"].iter().any(is_nameless);
         button.or(sets.then_some(Mistake::NO_NAME))
     }
 }
@@ -168,7 +166,7 @@ impl Mistake {
         Mistake { text: "shows no page", details: "Choose the page of its component button." };
     const NO_ACTION: Mistake = Mistake {
         text: "changes no key",
-        details: "The action of its component button has to be the name of one that is a button.",
+        details: "The action of its component button has to be the name of one on the page Input.",
     };
     const NO_NAME: Mistake = Mistake {
         text: "sets nothing",
@@ -253,6 +251,13 @@ object 4 Jump
     action jump
     does ChangeKey
 
+object 9 Walk
+  from parts/button
+  in 1
+  button
+    action walk
+    does ChangeKey
+
 object 5 Music
   in 1
   shape
@@ -280,11 +285,14 @@ object 8 Second
             "Second (in main) has an overlay, but is inside of another object",
             "Play (in main) opens nothing",
             "Jump (in main) changes no key",
+            "Walk (in main) changes no key",
             "Music (in main) sets nothing",
         ];
         assert_eq!(mistakes(&all), expected);
 
-        all.actions = Actions::parse("lindworm-actions 1\n\nbutton jump\n  Space\n").unwrap();
-        assert!(!mistakes(&all).iter().any(|text| text.starts_with("Jump")));
+        // The player can also change the keys of a direction.
+        let actions = "lindworm-actions 1\n\nbutton jump\n  Space\n\ndirection walk\n  W A S D\n";
+        all.actions = Actions::parse(actions).unwrap();
+        assert!(!mistakes(&all).iter().any(|text| text.contains("changes no key")));
     }
 }

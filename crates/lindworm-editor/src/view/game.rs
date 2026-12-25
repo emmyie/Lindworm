@@ -31,6 +31,8 @@ pub fn pad(workspace: &Workspace, ui: &Ui) -> PadBits {
         return Pad::default().with_window(workspace.view.game_window).to_bits();
     }
     let pad = workspace.keys.pad(workspace.view.game_mouse);
+    // Elsewhere, the wheel scrolls another panel and not a list in the game.
+    let pad = if workspace.view.is_mouse_on_game { pad } else { pad.with_wheel(0) };
     pad.with_window(workspace.view.game_window).to_bits()
 }
 
@@ -61,6 +63,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let mut canvas = fit.canvas(&scenery, workspace.media());
 
     workspace.view.game_area = Some(ui.pixels(area));
+    workspace.view.is_mouse_on_game = ui.hovers(area);
     let mouse = ui.input.mouse;
     let from_middle = [mouse[0] - area.center()[0], area.center()[1] - mouse[1]];
     workspace.view.game_mouse = fit.mouse(from_middle);

@@ -310,12 +310,8 @@ fn a_stack_keeps_the_order_of_the_scene_and_puts_new_ones_last() {
     };
     assert_eq!(places(&player, &["Resume", "More", "Volume"]), [fx!(3), fx!(0), fx!(-3)]);
 
-    for name in ["First", "Second"] {
-        let id = player.world.objects.add(name);
-        player.world.objects.get_mut(id).unwrap().parent = Some(list);
-        player.world.place.set(id, Place::default());
-        player.world.shape.set(id, Shape { size: vec2!(4, 1), ..Shape::default() });
-    }
+    add_box(&mut player, list, "First");
+    add_box(&mut player, list, "Second");
     player.world.objects.remove(player.find("More"));
     player.wait(1);
     // 2 + 2 + 1 + 1 high, with three gaps of 1.
@@ -326,6 +322,32 @@ fn a_stack_keeps_the_order_of_the_scene_and_puts_new_ones_last() {
     let across: Vec<Fx> = names.iter().map(|name| player.inner(name)[0]).collect();
     // 6 + 8 + 4 + 4 wide.
     assert_eq!(across, [fx!(-9.5), fx!(-1.5), fx!(5.5), fx!(10.5)]);
+}
+
+fn add_box(player: &mut Player, list: EntityId, name: &str) {
+    let id = player.world.objects.add(name);
+    player.world.objects.get_mut(id).unwrap().parent = Some(list);
+    player.world.place.set(id, Place::default());
+    player.world.shape.set(id, Shape { size: vec2!(4, 1), ..Shape::default() });
+}
+
+/// New objects take the slots of removed ones, which can be in any order.
+#[test]
+fn new_things_in_a_stack_come_in_the_order_in_which_they_were_added() {
+    let mut player = Player::at(MENU);
+    let list = player.find("List");
+    let old = ["A", "B", "C"];
+    old.iter().for_each(|name| add_box(&mut player, list, name));
+    player.wait(1);
+    old.iter().rev().for_each(|name| player.world.objects.remove(player.find(name)));
+    player.wait(1);
+    let new = ["D", "E", "F"];
+    new.iter().for_each(|name| add_box(&mut player, list, name));
+    let slots = new.map(|name| player.find(name));
+    assert!(!slots.is_sorted(), "this would say nothing about the order: {slots:?}");
+    player.wait(1);
+    let height = |name: &str| player.inner(name)[1];
+    assert!(height("D") > height("E") && height("E") > height("F"));
 }
 
 /// Six shapes in a panel, and one that holds on to its edge.

@@ -160,6 +160,7 @@ fn hits<'a>(
         } else {
             large_enough(workspace, bounds).contains(at, 0.0)
         };
+        let is_hit = is_hit && !is_cut_off(item, at);
         let Some(id) = stage.object(item.object).filter(|_| is_hit) else { continue };
         // What is behind a background cannot be seen there.
         if backgrounds.is_empty() && !is_map && !is_background(workspace, bounds.half) {
@@ -180,6 +181,13 @@ fn hits<'a>(
         }
     }
     found
+}
+
+/// Whether a list that scrolls does not show the item at this point.
+fn is_cut_off(item: &Drawn, [x, y]: [f32; 2]) -> bool {
+    item.area.is_some_and(|[left, bottom, right, top]| {
+        !(left..=right).contains(&x) || !(bottom..=top).contains(&y)
+    })
 }
 
 /// The cameras whose frame goes through a point, the closest first. Inside of its
@@ -364,6 +372,20 @@ mod tests {
 
         assert_eq!(object_at(workspace, mark_place(workspace, camera)), Some(camera));
         assert_eq!(objects_at(workspace, [0.0; 2]), [player, walls, floor]);
+    }
+
+    #[test]
+    fn what_a_list_has_scrolled_away_is_not_under_the_mouse() {
+        let mut bench = Bench::empty("scrolled-away", "List");
+        let workspace = &mut bench.workspace;
+        let list = [part("stack", &[("holds", "Top"), ("shows", "2"), ("gap", "0")])];
+        let list = workspace.add_object("List", None, [0.0; 2], list.into());
+        let rows = [0.0, -1.0, -2.0, -3.0];
+        let rows = rows.map(|y| add_box(workspace, Some(list), [0.0, y], "3 1"));
+        update(workspace);
+        let at = rows.map(|row| workspace.stage.bounds(row).center);
+        let found = at.map(|at| object_at(workspace, at));
+        assert_eq!(found, [Some(rows[0]), Some(rows[1]), None, None]);
     }
 
     /// Boxes, marks and floors that lie over each other, some of them locked.

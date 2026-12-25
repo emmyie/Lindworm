@@ -76,6 +76,16 @@ impl Stage {
         screen.unwrap_or_else(|| self.bounds(id))
     }
 
+    /// The space that the whole scene takes up. What is in an overlay is left out, because
+    /// nobody sees more of it than the screen shows.
+    pub fn whole_space(&self) -> Vec<Bounds> {
+        let is_in_overlay = |id: EntityId| {
+            self.world.objects.parents(id).any(|around| self.world.overlay.has(around))
+        };
+        let shown = self.ids.iter().filter(|(_, entity)| !is_in_overlay(**entity));
+        shown.map(|(id, _)| self.space_of(*id)).collect()
+    }
+
     /// Whether new parts of an interface go into it: a stack, a page or an overlay.
     pub fn holds_parts(&self, id: u32) -> bool {
         let is_page = || {
@@ -392,6 +402,34 @@ object 00000002 Heart
         assert!(workspace.stage.screen().unwrap().half[0] > screen.half[0] + 1.0);
         assert!((gap(workspace) - before).abs() < 0.01);
         assert_eq!(workspace.stage.placed_by(1).map(|note| note.len() > 5), Some(true));
+    }
+
+    #[test]
+    fn the_whole_scene_is_no_larger_than_the_screen_and_what_is_beside_it() {
+        let menu = "
+object 00000001 Menu
+  place
+  overlay
+
+object 00000002 Backdrop
+  in 00000001
+  place
+  shape
+    size 80 80
+";
+        let bench = open("stage-whole", menu);
+        let stage = &bench.workspace.stage;
+        assert_eq!(stage.whole_space(), [stage.screen().unwrap()]);
+
+        let tower = "
+object 00000003 Tower
+  place
+  shape
+    size 1 90
+";
+        let bench = open("stage-tower", &format!("{menu}{tower}"));
+        let spaces = bench.workspace.stage.whole_space();
+        assert!(spaces.len() == 2 && spaces.iter().any(|space| space.half[1] == 45.0));
     }
 
     #[test]

@@ -222,9 +222,13 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     show_tabs(workspace, ui, area.cut_top(HEADER));
 
     if let Some(wanted) = workspace.view.zoom_to.take() {
-        let objects = workspace.document.scene().objects.iter().map(|object| object.id);
-        let wanted = objects.filter(|id| wanted.is_empty() || wanted.contains(id));
-        let boxes: Vec<Bounds> = wanted.map(|id| workspace.stage.space_of(id)).collect();
+        let boxes = if wanted.is_empty() {
+            workspace.stage.whole_space()
+        } else {
+            let objects = workspace.document.scene().objects.iter().map(|object| object.id);
+            let wanted = objects.filter(|id| wanted.contains(id));
+            wanted.map(|id| workspace.stage.space_of(id)).collect()
+        };
         workspace.view.scene.show_all(area, &boxes);
     }
     let tools = Rect::new(area.left + 10.0, area.top + 10.0, 318.5, 36.0);
