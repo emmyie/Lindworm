@@ -32,7 +32,7 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [Particles, tweens and the change between levels](../tools/faults/planted/effects.txt) | 23 | Particles in the world fly on while the game is paused |
 | [What the hash of the state covers](../tools/faults/planted/hashes.txt) | 24 | The hash forgets the random numbers |
 | [Going back in time](../tools/faults/planted/history.txt) | 12 | The timeline shows a state of a run that was cut |
-| [Keys, mouse, controllers and several players](../tools/faults/planted/inputs.txt) | 12 | Sticks count although a key is held |
+| [Keys, mouse, controllers and several players](../tools/faults/planted/inputs.txt) | 13 | Sticks count although a key is held |
 | [Menus and other interfaces](../tools/faults/planted/interface.txt) | 7 | Rules notice the keys of a player who writes a name |
 | [Changing the level and starting again](../tools/faults/planted/levels.txt) | 8 | A new level keeps the touches of the old one |
 | [The index that makes `near` fast](../tools/faults/planted/near.txt) | 33 | The index does not ask for changed places |
@@ -45,7 +45,7 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [Random numbers](../tools/faults/planted/random.txt) | 5 | A very wide range uses up two random numbers |
 | [Failed runs that are made shorter](../tools/faults/planted/shorten.txt) | 4 | A shorter run that only breaks a check takes the place of a crash |
 | [Pauses, timers and music](../tools/faults/planted/time.txt) | 8 | A pause begins in the middle of a tick |
-| **All** | **241** | |
+| **All** | **242** | |
 
 The tests notice all of them.
 

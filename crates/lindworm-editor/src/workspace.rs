@@ -421,6 +421,9 @@ impl Workspace {
         self.look_at_browse();
         if self.run.update(elapsed, input) {
             self.keys.next_tick();
+        } else if self.run.phase() != Phase::Running || !self.run.is_ready() {
+            // It would otherwise be the first thing that the next game notices.
+            self.keys.forget_taps();
         }
         self.keys.set_writing(self.run.moment().is_some_and(|moment| moment.settings.is_writing));
         self.look_at_defaults();

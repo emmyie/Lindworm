@@ -141,10 +141,25 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::{Key, Part};
+    use std::time::Duration;
+
+    use lindworm_app::{Controls, KeyCode};
+    use lindworm_world::{Key, Pad, Part};
 
     use super::*;
     use crate::trial::Bench;
+
+    #[test]
+    fn a_game_does_not_get_what_was_tapped_before_it_ran() {
+        let mut bench = Bench::empty("tapped-keys", "Keys");
+        let workspace = &mut bench.workspace;
+        let mut controls = Controls::default();
+        controls.tap(KeyCode::Space);
+        workspace.keys.read(&controls);
+        assert!(workspace.keys.pad([0, 0]) != Pad::default());
+        workspace.update(Duration::ZERO, Pad::default().to_bits());
+        assert_eq!(workspace.keys.pad([0, 0]), Pad::default());
+    }
 
     #[test]
     fn a_new_name_reaches_the_code_and_the_texts() {
