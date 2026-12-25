@@ -185,7 +185,7 @@ impl Objects {
     fn by_parent(&self) -> Vec<(EntityId, EntityId)> {
         let inside = self.iter().filter_map(|(id, object)| Some((object.parent?, id)));
         let mut inside: Vec<(EntityId, EntityId)> = inside.collect();
-        inside.sort_unstable();
+        inside.sort();
         inside
     }
 }
@@ -236,7 +236,8 @@ mod tests {
     }
 
     fn pick(rng: &mut Rng, ids: &[EntityId]) -> EntityId {
-        ids[rng.below(ids.len() as u32) as usize]
+        let index = rng.below(ids.len() as u32);
+        *ids.iter().zip(0..).find(|(_, at)| *at == index).expect("there is one").0
     }
 
     /// Adds objects, most of them inside of others: deep chains, wide groups and, with
@@ -267,7 +268,7 @@ mod tests {
 
     #[test]
     fn many_removals_free_the_slots_in_the_same_order_as_a_search_of_all_objects() {
-        let mut most_gone = 0;
+        let mut long_rounds = 0;
         for seed in 0..500 {
             let mut rng = Rng::new(seed, 0);
             let mut objects = Objects::new();
@@ -296,10 +297,10 @@ mod tests {
                 let mut plain = objects.clone();
                 let before = objects.pool.count();
                 assert_eq!(objects.clean_up(), plain_clean_up(&mut plain));
-                most_gone = most_gone.max(before - objects.pool.count());
+                long_rounds += u32::from(before - objects.pool.count() > 32);
                 assert_eq!(hash(&objects), hash(&plain), "seed {seed}, round {round}");
             }
         }
-        assert!(most_gone > 200, "the index is hardly used: {most_gone}");
+        assert!(long_rounds > 1000, "the index is hardly used: {long_rounds}");
     }
 }
