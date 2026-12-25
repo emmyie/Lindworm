@@ -5,6 +5,7 @@ mod list;
 mod near;
 mod solid;
 mod solver;
+mod sweep;
 
 use alloc::vec::Vec;
 
@@ -21,6 +22,7 @@ use fine::{Fine, Fine2};
 use list::List;
 pub use near::near;
 use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
+use sweep::overlaps;
 
 /// Bodies stop this far from the middle of the world. Up to here, two of their
 /// positions can always be subtracted. The length of the difference can still be
@@ -449,31 +451,23 @@ impl<'a> Group<'a> {
             let solid = part.solid(movers);
             let haste = haste_of(&movers[part.mover], part.reach);
             let reach = solid.reach() + Fine2::new(haste, haste);
-            boxes.push((solid.center - reach, solid.center + reach, index, part));
+            boxes.push((solid.center - reach, solid.center + reach, (index, part)));
         }
-        boxes.sort_by_key(|(low, _, index, _)| (low.x, *index));
-
         let mut found: Vec<[u32; 2]> = Vec::new();
-        let mut rest = boxes.as_slice();
-        while let Some(((low, high, index, part), after)) = rest.split_first() {
-            rest = after;
-            for (other_low, other_high, other_index, other) in after {
-                if other_low.x > high.x {
-                    break;
-                }
-                let is_same =
-                    part.object == other.object || part.mover == other.mover && part.mover != 0;
-                if !is_same && other_low.y <= high.y && other_high.y >= low.y {
-                    found.push([*index.min(other_index), *index.max(other_index)]);
-                }
+        overlaps(boxes, |(index, part): (u32, &Part), (other_index, other)| {
+            let is_same =
+                part.object == other.object || part.mover == other.mover && part.mover != 0;
+            if !is_same {
+                found.push([index.min(other_index), index.max(other_index)]);
             }
-        }
+        });
         for (index, tile) in self.near_tiles(maps) {
             let tile = self.solver.parts.push(tile);
             found.push([index, tile]);
         }
         // The grips have to be in the order of their objects. Without maps, that is the
-        // same as the order of the parts.
+        // same as the order of the parts. No two pairs are equal, so the order in which
+        // they were found does not matter.
         let parts = &self.solver.parts;
         found.sort_by_key(|pair| (pair.map(|part| parts[part].object), *pair));
         // Whatever meets a form with corners of its own has to be one as well.
