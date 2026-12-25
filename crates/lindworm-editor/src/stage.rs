@@ -698,7 +698,8 @@ impl Stage {
     }
 
     /// Puts objects inside of `parent` without moving them in the world. `before`
-    /// is the object that they come before, or nothing for the end.
+    /// is the object that they come before, or nothing for the end. What goes into a stack
+    /// also gets its place in there.
     pub fn put_into(
         &self,
         document: &Document,
@@ -736,6 +737,10 @@ impl Stage {
                 }
             }
             changes.push(Change::Move { object: *id, parent, place });
+        }
+        let around = parent.and_then(|id| self.entity(id));
+        if let Some(stack) = around.filter(|id| self.world.stack.has(*id)) {
+            changes.extend(self.put_into_stack(stack, ids, before));
         }
         changes
     }

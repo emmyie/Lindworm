@@ -54,7 +54,7 @@ use crate::workspace::{Focus, Screen, Workspace};
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
-pub use game::{has_controls, hold_mouse, pad};
+pub use game::{has_controls, hold_mouse, nothing_held, pad};
 pub use game_rows::GamePage;
 pub use search::Search;
 pub use settings::{Outcome, Reach, SettingsWindow};
@@ -117,7 +117,7 @@ pub struct ViewState {
     game_mouse: [i16; 2],
     is_mouse_on_game: bool,
     /// The shape of the area that the game has, as in [`Pad::with_window`](lindworm_world::Pad).
-    game_window: u16,
+    pub game_window: u16,
     /// Where the game was shown in the last frame, in pixels: left, top, width and height.
     game_area: Option<[f32; 4]>,
     closed_sections: HashSet<String>,

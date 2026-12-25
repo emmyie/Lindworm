@@ -10,6 +10,9 @@ use lindworm_world::{EntityId, Pad, SceneObject, Stack};
 use super::{Bounds, Sized, Stage, World, placed, set, snap, to_vec, vector};
 use crate::outline::At;
 
+/// How far after the last thing in a stack another one is put, so that it is the last.
+const FAR: f32 = 5.0;
+
 /// The shape of the window in which the scene view shows an interface.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Window {
@@ -96,6 +99,16 @@ impl Stage {
         self.is_stack(id) || self.is_overlay(id) || is_page() == Some(true)
     }
 
+    /// The page that is shown now, if an object holds pages. Whoever selects tabs means what
+    /// is on them.
+    pub fn page_in(&self, id: u32) -> Option<u32> {
+        let entity = self.entity(id)?;
+        let items = self.world.stack.get(entity).map(|stack| stack.items.as_slice());
+        let mut near = std::iter::once(&entity).chain(items.unwrap_or_default());
+        let shown = near.find_map(|id| self.world.pages.get(*id))?.shown?;
+        self.world.objects.get(shown)?.scene_id
+    }
+
     /// A point in the world, as measured inside of an object.
     pub fn inside(&self, id: u32, at: At) -> At {
         point(self.place(id).inner_point(to_vec(at)))
@@ -104,7 +117,6 @@ impl Stage {
     /// The position after everything that is in a stack. It has to be after what the scene
     /// says about the others, and not after where they are shown.
     pub fn end_of(&self, document: &Document, id: u32) -> Option<At> {
-        const FAR: f32 = 5.0;
         let columns = self.world.stack.get(self.entity(id)?)?.columns;
         let objects = document.scene().objects.iter().filter(|object| object.parent == Some(id));
         let position = |object: &SceneObject| -> Option<At> {
@@ -304,13 +316,36 @@ impl Stage {
             };
             order.insert(slot.min(order.len()), item);
         }
-        if order == *items {
-            return Vec::new();
+        if order == *items { Vec::new() } else { self.write_order(stack, &order) }
+    }
+
+    /// Puts objects into a stack, before one that is in it or at its end.
+    pub(super) fn put_into_stack(
+        &self,
+        stack: EntityId,
+        ids: &[u32],
+        before: Option<u32>,
+    ) -> Vec<Change> {
+        let moved: Vec<EntityId> = ids.iter().filter_map(|id| self.entity(*id)).collect();
+        let mut order = self.world.stack[stack].items.clone();
+        order.retain(|item| !moved.contains(item));
+        let before = before.and_then(|id| self.entity(id));
+        let slot = order.iter().position(|item| Some(*item) == before).unwrap_or(order.len());
+        order.splice(slot..slot, moved);
+        self.write_order(stack, &order)
+    }
+
+    /// Gives everything in a stack a position that puts it into this order.
+    fn write_order(&self, stack: EntityId, order: &[EntityId]) -> Vec<Change> {
+        let Stack { items, columns, .. } = &self.world.stack[stack];
+        let position = |item: &EntityId| Some(point(self.world.place.get(*item)?.position));
+        let mut slots: Vec<At> = items.iter().filter_map(position).collect();
+        while slots.len() < order.len() {
+            let [x, y] = slots.last().copied().unwrap_or_default();
+            slots.push(if *columns <= 0 { [x + FAR, y] } else { [x, y - FAR] });
         }
-        let slots = items.iter().map(|item| point(self.world.place[*item].position));
         let own = |item: EntityId| self.world.objects.get(item)?.scene_id;
-        let moved = order.into_iter().zip(slots);
-        let moved = moved.filter_map(|(item, slot)| Some((own(item)?, slot)));
+        let moved = order.iter().zip(slots).filter_map(|(item, slot)| Some((own(*item)?, slot)));
         moved.map(|(id, slot)| set(id, "place", "position", vector(slot))).collect()
     }
 
@@ -469,6 +504,80 @@ object 00000003 Tower
         let goal = workspace.stage.past_next(button, [0.0, 1.0]).unwrap();
         drag(workspace, &[(button, goal)], None);
         assert_eq!(order(workspace), [button, panel, slider], "it is the first already");
+    }
+
+    #[test]
+    fn moving_in_the_list_of_objects_changes_the_order_of_a_stack() {
+        let button = |id: u32, parent: u32, y: i32| {
+            format!(
+                "\nobject {id:08x} Button {id}\n  in {parent:08x}\n  place\n    position 0 {y}\n  \
+                 shape\n    size 6 1\n  button\n"
+            )
+        };
+        let menu = "
+object 00000001 Menu
+  place
+  overlay
+
+object 00000002 List
+  in 00000001
+  place
+  stack
+";
+        let buttons = [(3, 2, 0), (4, 2, -5), (5, 2, -10), (6, 1, 0)];
+        let buttons = buttons.map(|(id, parent, y)| button(id, parent, y)).concat();
+        let mut bench = open("stage-tree", &format!("{menu}{buttons}"));
+        let workspace = &mut bench.workspace;
+        let mut put = |ids: &[u32], before: Option<u32>| {
+            let changes = workspace.stage.put_into(&workspace.document, ids, Some(2), before);
+            workspace.document.apply("Move", changes);
+            workspace.update_stage();
+            let document = &workspace.document;
+            let listed: Vec<u32> = document.children(Some(2)).map(|object| object.id).collect();
+            let mut seen = listed.clone();
+            let height = |id: &u32| -workspace.stage.position(*id)[1];
+            seen.sort_by(|one, other| height(one).total_cmp(&height(other)));
+            assert_eq!(seen, listed);
+            seen
+        };
+        assert_eq!(put(&[5], Some(3)), [5, 3, 4]);
+        assert_eq!(put(&[5, 3], None), [4, 5, 3]);
+        assert_eq!(put(&[6], Some(5)), [4, 6, 5, 3], "from somewhere else");
+        assert_eq!(put(&[4], None), [6, 5, 3, 4]);
+    }
+
+    #[test]
+    fn tabs_take_space_in_a_list() {
+        let mut bench = Bench::empty("stage-tabs", "Interface");
+        let workspace = &mut bench.workspace;
+        workspace.add_ready(Ready::Panel);
+        let panel = workspace.selection[0];
+        let mut add_to = |around: Option<u32>, ready: Ready| {
+            workspace.select(around);
+            workspace.update_stage();
+            workspace.add_ready(ready);
+            workspace.update_stage();
+            let id = workspace.selection[0];
+            (id, workspace.stage.space_of(id), workspace.stage.space_of(panel))
+        };
+        let (above, ..) = add_to(Some(panel), Ready::Button);
+        let (tabs, ..) = add_to(Some(panel), Ready::Tabs);
+        let (below, _, before) = add_to(Some(panel), Ready::Button);
+        let (inside, _, after) = add_to(Some(tabs), Ready::Button);
+        assert!(after.half[1] > before.half[1] + 0.2, "the panel grows with the page");
+        let find = |name: &str| {
+            let objects = &workspace.document.scene().objects;
+            objects.iter().find(|object| object.name == name).unwrap().id
+        };
+        assert_eq!(workspace.document.parent(inside), Some(find("First page")));
+        let first_tab = find("First button");
+        let bounds = [above, first_tab, inside, below].map(|id| workspace.stage.bounds(id));
+        for (upper, lower) in bounds.iter().zip(&bounds[1..]) {
+            let gap = upper.center[1] - upper.half[1] - lower.center[1] - lower.half[1];
+            assert!(gap > 0.0, "nothing lies over something else: {bounds:?}");
+        }
+        let bottom = |bounds: &Bounds| bounds.center[1] - bounds.half[1];
+        assert!(bottom(&bounds[3]) > bottom(&after), "all of it is in the panel");
     }
 
     #[test]

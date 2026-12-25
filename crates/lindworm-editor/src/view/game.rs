@@ -25,10 +25,15 @@ pub fn hold_mouse(workspace: &Workspace, ui: &Ui, controls: &mut Controls) {
     }
 }
 
+/// A pad of somebody who does nothing, in the window that the game is seen in.
+pub fn nothing_held(workspace: &Workspace) -> PadBits {
+    Pad::default().with_window(workspace.view.game_window).to_bits()
+}
+
 /// What the player holds down, for the next ticks.
 pub fn pad(workspace: &Workspace, ui: &Ui) -> PadBits {
     if !has_controls(workspace, ui) {
-        return Pad::default().with_window(workspace.view.game_window).to_bits();
+        return nothing_held(workspace);
     }
     let pad = workspace.keys.pad(workspace.view.game_mouse);
     // Elsewhere, the wheel scrolls another panel and not a list in the game.

@@ -295,7 +295,11 @@ impl Workspace {
         let next = self.document.new_id();
         let mut adding = Adding { next, objects: Vec::new(), changes, files: Vec::new() };
         let outer = self.outer_for(ready, &mut adding);
-        let spot = self.spot_in(outer, middle);
+        let mut spot = self.spot_in(outer, middle);
+        if ready == Ready::Tabs && !outer.is_some_and(|id| self.stage.is_stack(id)) {
+            // Its pages need the space below.
+            spot.position[1] += 4.0;
+        }
         let name = self.document.free_name(ready.name());
         let id = match source {
             Some((from, parts)) => adding.add(name, Some(from), &spot, parts),
@@ -382,11 +386,14 @@ impl Workspace {
     }
 }
 
-/// The object that a new part belongs in: the closest stack, page or overlay around the
-/// selection, or else an overlay of the scene.
+/// The object that a new part belongs in: the page of tabs, or the closest stack, page or
+/// overlay around the selection, or else an overlay of the scene.
 fn holder(stage: &Stage, document: &Document, selection: &[u32]) -> Option<u32> {
     let mut around = selection.first().copied();
     while let Some(id) = around {
+        if let Some(page) = stage.page_in(id) {
+            return Some(page);
+        }
         if stage.holds_parts(id) {
             return Some(id);
         }
@@ -414,11 +421,14 @@ fn add_group(adding: &mut Adding, ready: Ready, name: String, spot: &Spot) -> u3
             adding.add(name, None, spot, vec![part("shape", &shape), part("stack", &stack)])
         }
         Ready::Tabs => {
-            let tabs = adding.add(name, None, spot, Vec::new());
+            // It holds on to its top, so that the buttons stay where they are when another
+            // page is larger.
+            let all = part("stack", &[("holds", "Top")]);
+            let tabs = adding.add(name, None, spot, vec![all]);
             let line = part("stack", &[("columns", "0"), ("gap", "0.2")]);
-            let line = adding.add("Buttons".to_owned(), None, &inside(tabs, 0.0, 4.0), vec![line]);
+            let line = adding.add("Buttons".to_owned(), None, &inside(tabs, 0.0, 0.0), vec![line]);
             let pages = part("pages", &[]);
-            let pages = adding.add("Pages".to_owned(), None, &inside(tabs, 0.0, 2.9), vec![pages]);
+            let pages = adding.add("Pages".to_owned(), None, &inside(tabs, 0.0, -5.0), vec![pages]);
             for (place, name) in [(0.0, "First"), (1.0, "Second")] {
                 let stack = part("stack", &[("holds", "Top")]);
                 let page = format!("{name} page");

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use lindworm_app::{Controls, KeyCode};
 use lindworm_plugin::Menu;
 use lindworm_ui::{Cap, Icon, Input, Shortcut, TextEdit, Ui};
-use lindworm_world::{PadBits, Part};
+use lindworm_world::Part;
 
 use crate::brush::{Stamp, Way};
 use crate::code::CodeFile;
@@ -728,7 +728,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             workspace.say("The next run starts as if it was the first");
         }
         Action::StepBack => workspace.run.show(workspace.run.ticks().0 - 1),
-        Action::StepForward => workspace.run.step(PadBits::default()),
+        Action::StepForward => workspace.run.step(view::nothing_held(workspace)),
         Action::TenBack => workspace.run.show(workspace.run.ticks().0.saturating_sub(10)),
         Action::TenForward => workspace.run.show(workspace.run.ticks().0 + 10),
         Action::ToStart => workspace.run.show(0),
