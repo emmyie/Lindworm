@@ -279,6 +279,11 @@ fn walk(world: &mut World) {
         let sheet = json!([{ "op": "picture", "picture": "lamp.png", "columns": 2 }]);
         ask(home, "edit_scene", &json!({ "changes": sheet })).unwrap();
         assert_eq!(look().1, 7, "another picture and sheet");
+        // It also has its own settings of the game.
+        let settings =
+            json!([{ "op": "settings", "settings": { "gravity": 0, "title": "Later" } }]);
+        ask(home, "edit_scene", &json!({ "changes": settings })).unwrap();
+        assert_eq!(look().1, 7, "other settings of the game");
         // The actions of now are those that the run is repeated with.
         let jump = json!([{ "op": "action", "action": "jump", "keys": ["J"] }]);
         ask(home, "edit_scene", &json!({ "changes": jump })).unwrap();
