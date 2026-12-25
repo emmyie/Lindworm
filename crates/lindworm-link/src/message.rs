@@ -7,7 +7,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::Hashes;
 
 /// What the editor asks for. The game answers every message except
-/// [`ToGame::Watch`], most of them with a [`Moment`].
+/// [`ToGame::Watch`], most of them with a [`Moment`]. It answers in the order of the
+/// questions, except for [`ToGame::Trace`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ToGame {
     /// Starts anew, repeats these inputs, and shows the state after `show` ticks
@@ -41,6 +42,10 @@ pub enum ToGame {
     },
     /// Asks how these fields of an object changed during the run, given as
     /// component and field. With `after`, only what came after that tick.
+    ///
+    /// The graphs are about the run as it is now. They can take long, so the answer
+    /// can come after those to later messages. If [`ToGame::Run`] or [`ToGame::Cut`]
+    /// comes before they are done, the answer is [`FromGame::TracesDropped`].
     Trace {
         object: u64,
         fields: Vec<(String, String)>,
@@ -148,6 +153,9 @@ pub enum FromGame {
     DoesNotRepeat {
         tick: u32,
     },
+    /// The answer to a [`ToGame::Trace`] whose graphs were not done when the run
+    /// changed.
+    TracesDropped,
 }
 
 /// The state after one tick, as far as the editor shows it.

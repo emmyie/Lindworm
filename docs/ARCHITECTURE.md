@@ -108,7 +108,7 @@ For the physics, each solid tile is a block with few corners. The blocks know wh
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
 - **`Recording`** is a seed, all scenes and every input. An input is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, and one for a switch between a window and a full screen.
-- **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. If a rule panics, it gets back to the last good state in the same way.
+- **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. While somebody steps or drags through the past, it also keeps a state every 8 ticks of the second they are in, so that a step back does not repeat the whole second. If a rule panics, it gets back to the last good state in the same way.
 - **`Crash`** says which system panicked in which tick.
 
 ## How a game is shown
@@ -160,6 +160,8 @@ editor  ── Run, Step, Show, Cut, Watch, … ───▶  game
 ```
 
 The editor builds the game with cargo and starts it as another program. Both talk over standard input and output in small binary messages. A game that crashes or hangs therefore never stops the editor.
+
+The game answers in the order of the questions, with one exception. The graphs of an object go through up to 20,000 ticks, so the game makes them only while nothing else is asked, and can answer later questions first. If the run changes before they are done, it gives them up, and the editor asks again.
 
 The game keeps the `History`. The editor keeps the seed, the scenes and the inputs. That is enough to start a new process with new code, repeat the run, and show the same tick again. That is how a game changes while it runs. No code is swapped in a running program, so nothing of the old one is left over.
 

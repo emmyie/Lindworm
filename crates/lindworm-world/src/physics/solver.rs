@@ -39,6 +39,10 @@ const SLOWEST_BOUNCE: Fine = Fine::ratio(1, 2);
 
 const FASTEST: Fine = Fine::ratio(2000, 1);
 
+/// Stands for a part that no pair asks for.
+const NOWHERE: Solid =
+    Solid { center: Fine2::ZERO, along: Fine2::RIGHT, half: Fine2::ZERO, is_round: false };
+
 /// Contacts of the same sides and corners are one if they are this close. Those of a map
 /// can also be far apart, because all of its tiles have the same sides.
 const SAME_PLACE: Fine = Fine::ratio(1, 500);
@@ -252,6 +256,10 @@ impl Solver {
     /// this returns the ones for the next.
     pub fn run(&mut self, grips: &[Grip]) -> Vec<Grip> {
         let mut grips = grips.to_vec();
+        // Most of the scenery of a level is in no pair, and placing it in every step would
+        // be for nothing. What cannot move is only looked at in the first step.
+        let in_pairs = self.parts_in(|_| true);
+        let in_moving_pairs = self.parts_in(|pair| pair.can_move);
         for step in 0..STEPS {
             for mover in self.movers.iter_mut() {
                 mover.speed_up();
@@ -259,7 +267,9 @@ impl Solver {
             for pin in &self.pins {
                 pin.swing_back(&mut self.movers);
             }
-            let mut contacts = self.find_contacts(&grips, step == 0);
+            let is_first_step = step == 0;
+            let is_needed = if is_first_step { &in_pairs } else { &in_moving_pairs };
+            let mut contacts = self.find_contacts(&grips, is_first_step, is_needed);
             let Solver { movers, pairs, pins, .. } = self;
 
             for contact in &contacts {
@@ -298,15 +308,36 @@ impl Solver {
         grips
     }
 
-    /// Finds out where solid parts meet, and notices the other touches.
-    fn find_contacts(&mut self, grips: &[Grip], is_first_step: bool) -> Vec<Contact> {
+    /// Which parts are in one of the wanted pairs.
+    fn parts_in(&self, is_wanted: impl Fn(&Pair) -> bool) -> List<bool> {
+        let mut found = List::new();
+        for _ in self.parts.iter() {
+            found.push(false);
+        }
+        for pair in self.pairs.iter().filter(|pair| is_wanted(pair)) {
+            for part in pair.parts {
+                found[part] = true;
+            }
+        }
+        found
+    }
+
+    /// Finds out where solid parts meet, and notices the other touches. Only the parts
+    /// that are needed get placed, which has to be those of all pairs that it looks at.
+    fn find_contacts(
+        &mut self,
+        grips: &[Grip],
+        is_first_step: bool,
+        is_needed: &List<bool>,
+    ) -> Vec<Contact> {
         let Solver { movers, parts, pairs, .. } = self;
         let mut solids = List::new();
         let mut forms = List::new();
-        for part in parts.iter() {
-            let solid = part.solid(movers);
+        for (part, is_needed) in parts.iter().zip(is_needed.iter()) {
+            let solid = if *is_needed { part.solid(movers) } else { NOWHERE };
             solids.push(solid);
-            forms.push(part.convex.as_ref().map(|convex| convex.placed(&solid)));
+            let convex = part.convex.as_ref().filter(|_| *is_needed);
+            forms.push(convex.map(|convex| convex.placed(&solid)));
         }
         let mut contacts = Vec::new();
         let mut meetings = Vec::new();
