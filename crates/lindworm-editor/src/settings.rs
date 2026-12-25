@@ -14,6 +14,9 @@ const MOST_RECENT: usize = 8;
 /// In front of the name of an action, in a line that says which key it has.
 const KEY: &str = "key.";
 
+/// In front of the names of a plugin and one of its settings.
+const PLUGIN: &str = "plugin.";
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Settings {
     pub recent: Vec<PathBuf>,
@@ -22,6 +25,9 @@ pub struct Settings {
     pub keys: ChosenKeys,
     /// The names of the plugins that are switched off, also of those that are not here.
     pub plugins_off: Vec<String>,
+    /// What was chosen for plugins, also for those that are not here: the names of the plugin
+    /// and the setting with a dot between them, and the value.
+    plugin_values: Vec<(String, String)>,
     /// Why the file could not be read. It is then not written over.
     unreadable: Option<String>,
 }
@@ -34,6 +40,7 @@ impl Default for Settings {
             loudness: Loudness::default(),
             keys: ChosenKeys::default(),
             plugins_off: Vec::new(),
+            plugin_values: Vec::new(),
             unreadable: None,
         }
     }
@@ -73,6 +80,8 @@ impl Settings {
                 Some((name, key)) => {
                     if let Some(action) = name.strip_prefix(KEY) {
                         settings.keys.add_line(action, key);
+                    } else if let Some(name) = name.strip_prefix(PLUGIN) {
+                        settings.plugin_values.push((name.to_owned(), key.to_owned()));
                     }
                 }
                 None => {}
@@ -101,6 +110,9 @@ impl Settings {
         for name in &self.plugins_off {
             text.push_str(&format!("plugin_off = {name}\n"));
         }
+        for (name, value) in &self.plugin_values {
+            text.push_str(&format!("{PLUGIN}{name} = {value}\n"));
+        }
         for (action, key) in self.keys.lines() {
             text.push_str(&format!("{KEY}{action} = {key}\n"));
         }
@@ -118,6 +130,24 @@ impl Settings {
 
     pub fn forget(&mut self, project: &Path) {
         self.recent.retain(|path| path != project);
+    }
+
+    pub fn plugin_value(&self, plugin: &str, setting: &str) -> Option<&str> {
+        let wanted = format!("{plugin}.{setting}");
+        let mut values = self.plugin_values.iter();
+        values.find(|(name, _)| *name == wanted).map(|(_, value)| value.as_str())
+    }
+
+    /// Without a value, it is as if nobody had chosen one.
+    pub fn set_plugin_value(&mut self, plugin: &str, setting: &str, value: Option<&str>) {
+        let wanted = format!("{plugin}.{setting}");
+        let place = self.plugin_values.iter().position(|(name, _)| *name == wanted);
+        match (place, value) {
+            (Some(place), Some(value)) => value.clone_into(&mut self.plugin_values[place].1),
+            (Some(place), None) => _ = self.plugin_values.remove(place),
+            (None, Some(value)) => self.plugin_values.push((wanted, value.to_owned())),
+            (None, None) => {}
+        }
     }
 
     pub fn switch_plugin(&mut self, name: &str, is_on: bool) {
@@ -189,11 +219,15 @@ mod tests {
     /// Also for a plugin that is not in this build of the editor.
     #[test]
     fn keys_and_plugins_are_remembered() {
-        let text = "key.Greeter: Say hello = Ctrl =\nkey.Save = none\nplugin_off = Greeter\n";
+        let text = "key.Greeter: Say hello = Ctrl =\nkey.Save = none\nplugin_off = Greeter\n\
+                    plugin.Greeter.How often = 3\nplugin.Greeter.Greeting = \n";
         let settings = Settings::read(text);
         let keys: Vec<_> = settings.keys.lines().collect();
         assert_eq!(keys, [("Greeter: Say hello", "Ctrl ="), ("Save", "none")]);
         assert_eq!(settings.plugins_off, ["Greeter"]);
+        assert_eq!(settings.plugin_value("Greeter", "How often"), Some("3"));
+        assert_eq!(settings.plugin_value("Greeter", "Greeting"), Some(""));
+        assert_eq!(settings.plugin_value("Greeter", "often"), None);
         assert_eq!(Settings::read(&settings.write()), settings);
     }
 

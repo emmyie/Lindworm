@@ -20,6 +20,7 @@ pub mod painting;
 mod pick;
 mod picker;
 mod picture;
+mod plugin_rows;
 mod runs;
 mod scene;
 mod search;

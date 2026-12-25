@@ -5,9 +5,9 @@ use std::process::Command;
 use std::{fs, io};
 
 use super::about::About;
-use super::job::Job;
 use super::resources::{Details, resources};
 use super::toolchain::Toolchain;
+use crate::job::Job;
 use crate::{programs, settings};
 
 pub const TARGET: &str = "x86_64-pc-windows-gnu";

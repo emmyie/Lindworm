@@ -41,6 +41,7 @@ The price is that rules need their own math and random numbers. The [determinism
 | **The editor** | |
 | `lindworm-document` | The scenes of a game while they are edited, with undo |
 | `lindworm-ui` | Buttons, text fields, code editing and themes |
+| `lindworm-plugin` | The one crate that plugins of the editor use |
 | `lindworm-editor` | The editor itself: projects, builds, runs, exports and all panels |
 
 Crates only depend on those above them. The one exception is `lindworm-world`, which uses `lindworm-derive`. The rules use no libraries from others. Only `lindworm-derive` does, and it runs while a game is built, not while it is played.
@@ -181,6 +182,14 @@ The editor reads `main.rs` line by line to add, rename and remove components. It
 ### The interface
 
 The panels are drawn anew every frame by plain functions, straight from the state of the `Workspace`. There are no widgets with a copy of it. A panel only remembers what it needs to notice that something changed elsewhere, such as which objects were selected. All colors come from a `Theme`.
+
+### Plugins
+
+A plugin is a crate that is compiled into the editor. Rust has no stable way to load compiled code into a running program, and a program of its own could not draw into a panel in the same frame. `plugins/theme-editor` comes with every editor.
+
+Plugins of the user need another program. The editor writes a small package that depends on `lindworm-editor` and on those plugins, and builds it in its folder for downloads (`own/package.rs`). `lindworm-editor` then starts that program and waits until it ends (`own/start.rs`). The two talk through one small file: it says whether the window ever appeared, and whether somebody wants a restart. So the editor as it comes can take over when a plugin breaks the other one, and `export` and `mcp` never run code of plugins. A build only fits the very program that made it, so after an update the plugins are built again.
+
+The editor asks a plugin for its name, its actions and its settings only once, and catches a panic in every call. Themes, settings and the folder of the project reach a plugin through `Host`, which is made anew for each call. `Workspace` collects events during a frame, and `app.rs` hands them on when nothing else holds the workspace.
 
 ## How a game is exported
 

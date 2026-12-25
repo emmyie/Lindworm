@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, ObjectInfo, SettingsInfo, WishInfo};
 use lindworm_player::{KeyReader, Media};
-use lindworm_plugin::Message;
+use lindworm_plugin::{Event, Message};
 use lindworm_world::{Form, PadBits, Part, Scene, SceneObject};
 
 use crate::actions::{self, Request};
@@ -187,6 +187,10 @@ pub struct Workspace {
     /// frame, the message that a change worked does not take its place.
     holds_complaint: bool,
     pub view: ViewState,
+    /// What the plugins still have to be told.
+    pub events: Vec<Event>,
+    was_playing: bool,
+    was_building: bool,
     gestures: u64,
     /// No other editor can open the project while this one is held. It comes last,
     /// so that it is let go after everything else.
@@ -256,6 +260,9 @@ impl Workspace {
             commands: Commands::default(),
             holds_complaint: false,
             view: ViewState::default(),
+            events: Vec::new(),
+            was_playing: false,
+            was_building: false,
             gestures: 0,
             marks,
             progress,
@@ -413,6 +420,7 @@ impl Workspace {
             }
         }
         self.tell_about_window();
+        self.note_events();
         self.keep_run();
         if self.focus == Focus::Game && self.run.phase() != Phase::Running {
             self.focus = Focus::Panels;
@@ -429,6 +437,22 @@ impl Workspace {
         }
         if self.safety.is_due() {
             self.update_safety_copy();
+        }
+    }
+
+    /// Notes for the plugins what is another way now than in the last frame.
+    fn note_events(&mut self) {
+        let is_playing = self.run.phase() != Phase::Stopped && !self.run.is_watching();
+        if is_playing != std::mem::replace(&mut self.was_playing, is_playing) {
+            self.events.push(if is_playing { Event::Started } else { Event::Stopped });
+        }
+        let is_building = self.builder.building_for().is_some();
+        if std::mem::replace(&mut self.was_building, is_building) && !is_building {
+            let error = self.builder.problems.iter().find(|problem| problem.is_error);
+            self.events.push(match error {
+                Some(problem) => Event::BuildFailed(problem.text.clone()),
+                None => Event::Built,
+            });
         }
     }
 
@@ -730,7 +754,11 @@ impl Workspace {
         if let Some(conflict) = conflict {
             self.view.dialogs.open(Dialog::Conflict(conflict));
         }
-        self.is_saved()
+        let is_saved = self.is_saved();
+        if is_saved {
+            self.events.push(Event::Saved);
+        }
+        is_saved
     }
 
     /// Ends a conflict, and saves the rest.

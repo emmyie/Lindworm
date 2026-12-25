@@ -5,7 +5,8 @@
 mod file;
 
 use lindworm_plugin::{
-    Action, Button, Color, Entry, Host, Icon, Id, Menu, Plugin, Rect, Style, Theme, Ui,
+    Action, Button, Color, Entry, Host, Icon, Id, Kind, Menu, Plugin, Rect, Setting, Style, Theme,
+    Ui,
 };
 
 const EDIT: usize = 0;
@@ -13,6 +14,10 @@ const ACTIONS: &[Action] = &[
     Action::new("Edit the theme", Menu::Themes).with_icon(Icon::Palette),
     Action::new("Make a copy of the theme", Menu::Themes).with_icon(Icon::Copy),
 ];
+
+const WARNS: &str = "Warn about texts that are hard to read";
+const SETTINGS: &[Setting] =
+    &[Setting::new(WARNS, Kind::Switch(true)).with_about("While you change the colors")];
 
 const ROW: f32 = 28.0;
 const SIDE: f32 = 12.0;
@@ -62,6 +67,11 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
     ),
 ];
 
+/// The editor calls this when it starts.
+pub fn plugin() -> Box<dyn Plugin> {
+    Box::new(ThemeEditor::default())
+}
+
 #[derive(Default)]
 pub struct ThemeEditor {
     /// The texts of the theme before each change.
@@ -83,6 +93,10 @@ impl Plugin for ThemeEditor {
 
     fn actions(&self) -> &'static [Action] {
         ACTIONS
+    }
+
+    fn settings(&self) -> &'static [Setting] {
+        SETTINGS
     }
 
     fn perform(&mut self, action: usize, host: &mut Host) {
@@ -178,7 +192,8 @@ impl ThemeEditor {
 
     fn show_values(&mut self, ui: &mut Ui, rest: &mut Rect, host: &mut Host) {
         // In place of the heading, as a line of its own would move what is just dragged.
-        match hard_to_read(host.themes.text()) {
+        let problem = hard_to_read(host.themes.text()).filter(|_| host.settings.is_on(WARNS));
+        match problem {
             Some(problem) => heading(ui, rest, problem, ui.theme.warning),
             None => heading(ui, rest, "All colors follow from these", ui.accent),
         }

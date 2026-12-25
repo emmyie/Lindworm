@@ -5,8 +5,10 @@ use lindworm_plugin::{Menu, Themes};
 use lindworm_ui::{Button, Cap, Entry, Icon, Id, ROW, Rect, Shortcut, Style, Ui};
 
 use super::game_rows::{self, GamePage, GameRow};
+use super::plugin_rows::{OwnPage, show_setting};
 use crate::actions::{Action, ActionInfo};
 use crate::commands::Commands;
+use crate::own::OwnPlugins;
 use crate::plugins::Plugins;
 use crate::project::GAME_SETTINGS;
 use crate::settings::Settings;
@@ -61,6 +63,8 @@ enum Row {
     Key(ActionInfo),
     /// The place in the list of plugins.
     Plugin(usize),
+    /// The place of the plugin, and of the setting in its list.
+    PluginSetting(usize, usize),
 }
 
 /// What the window reads and changes.
@@ -68,6 +72,7 @@ pub struct Reach<'a> {
     pub settings: &'a mut Settings,
     pub themes: &'a mut ThemeFiles,
     pub plugins: &'a mut Plugins,
+    pub own_plugins: &'a mut OwnPlugins,
     pub commands: &'a Commands,
     /// The settings of the project, if one is open.
     pub game: Option<GamePage<'a>>,
@@ -80,6 +85,14 @@ pub enum Outcome {
     Closed,
     /// It closes, and a plugin does this. See [`Action::Plugin`].
     Plugin(usize, usize),
+    /// It closes, and the editor starts again.
+    Restart,
+}
+
+/// What a page wants from the rest of the editor.
+enum Wanted {
+    Action(Action),
+    Restart,
 }
 
 pub struct SettingsWindow {
@@ -90,6 +103,7 @@ pub struct SettingsWindow {
     /// A key that was pressed for an action, but does something else already.
     taken: Option<(Action, Shortcut)>,
     problem: Option<String>,
+    own_page: OwnPage,
     /// The click that opened it is still going on.
     is_new: bool,
 }
@@ -102,6 +116,7 @@ impl Default for SettingsWindow {
             waits_for: None,
             taken: None,
             problem: None,
+            own_page: OwnPage::default(),
             is_new: true,
         }
     }
@@ -140,9 +155,12 @@ impl SettingsWindow {
             if let Some(problem) = &self.problem {
                 ui.text(inside.cut_bottom(22.0), problem, Style::Small, ui.theme.bad);
             }
-            let action = self.show_rows(ui, inside, reach);
-            match action {
-                Some(Action::Plugin(plugin, action)) => Outcome::Plugin(plugin, action),
+            let wanted = self.show_rows(ui, inside, reach);
+            match wanted {
+                Some(Wanted::Restart) => Outcome::Restart,
+                Some(Wanted::Action(Action::Plugin(plugin, action))) => {
+                    Outcome::Plugin(plugin, action)
+                }
                 _ if is_closed => Outcome::Closed,
                 _ => Outcome::StaysOpen,
             }
@@ -218,8 +236,8 @@ impl SettingsWindow {
         }
     }
 
-    /// Shows one page, or all that fits to the search. Returns an action to do.
-    fn show_rows(&mut self, ui: &mut Ui, area: Rect, reach: &mut Reach) -> Option<Action> {
+    /// Shows one page, or all that fits to the search.
+    fn show_rows(&mut self, ui: &mut Ui, area: Rect, reach: &mut Reach) -> Option<Wanted> {
         let typed = self.search.trim().to_lowercase();
         let pages: Vec<Page> = if typed.is_empty() { vec![self.page] } else { Page::ALL.to_vec() };
         let mut wanted = None;
@@ -244,7 +262,14 @@ impl SettingsWindow {
                     rest.cut_top(if is_first { 0.0 } else { 14.0 });
                     ui.text(rest.cut_top(26.0), group, Style::Strong, ui.accent);
                 }
-                wanted = self.show_row(ui, &mut rest, row, reach).or(wanted.take());
+                let action = self.show_row(ui, &mut rest, row, reach);
+                wanted = action.map(Wanted::Action).or(wanted.take());
+            }
+            if pages == [Page::Plugins]
+                && reach.own_plugins.folder().is_some()
+                && self.own_page.show(ui, &mut rest, reach.own_plugins)
+            {
+                wanted = Some(Wanted::Restart);
             }
             if is_empty {
                 let text = "No setting fits to that.";
@@ -298,6 +323,15 @@ impl SettingsWindow {
             }
             Row::Plugin(place) => {
                 show_plugin(ui, rest, place, reach);
+                None
+            }
+            Row::PluginSetting(place, setting) => {
+                let name = reach.plugins.list().nth(place).map_or("", |plugin| plugin.name);
+                if let Some(mut values) = reach.plugins.values(place).cloned() {
+                    let setting = &values.settings()[setting];
+                    show_setting(ui, rest, name, setting, &mut values);
+                    reach.plugins.set_values(place, values);
+                }
                 None
             }
         }
@@ -500,12 +534,15 @@ fn rows(page: Page, reach: &Reach) -> Vec<(&'static str, Row)> {
             let of_plugins = all.iter().filter(|info| !info.plugin.is_empty());
             own.chain(of_plugins.map(|info| (info.plugin, Row::Key(*info)))).collect()
         }
-        Page::Plugins => reach
-            .plugins
-            .list()
-            .enumerate()
-            .map(|(place, _)| ("Plugins", Row::Plugin(place)))
-            .collect(),
+        Page::Plugins => {
+            let places = 0..reach.plugins.list().count();
+            let rows = places.flat_map(|place| {
+                let settings = reach.plugins.values(place).map_or(0, |of| of.settings().len());
+                let settings = (0..settings).map(move |setting| Row::PluginSetting(place, setting));
+                std::iter::once(Row::Plugin(place)).chain(settings)
+            });
+            rows.map(|row| ("Plugins", row)).collect()
+        }
     }
 }
 
@@ -526,6 +563,10 @@ fn fits(row: Row, group: &str, typed: &str, reach: &Reach) -> bool {
                 .list()
                 .nth(place)
                 .is_some_and(|plugin| has(plugin.name) || has(plugin.about)),
+            Row::PluginSetting(place, setting) => {
+                let setting = reach.plugins.values(place).and_then(|of| of.settings().get(setting));
+                setting.is_some_and(|setting| has(setting.name) || has(setting.about))
+            }
         }
 }
 
@@ -624,6 +665,7 @@ mod tests {
         settings: Settings,
         themes: ThemeFiles,
         plugins: Plugins,
+        own_plugins: OwnPlugins,
         game: GameSettings,
         pictures: PictureFiles,
     }
@@ -641,6 +683,7 @@ mod tests {
                 settings: Settings::default(),
                 themes: ThemeFiles::built_in(),
                 plugins: Plugins::default(),
+                own_plugins: OwnPlugins::nowhere(),
                 game: GameSettings::default(),
                 pictures: PictureFiles::default(),
             }
@@ -656,6 +699,7 @@ mod tests {
                 settings: &mut self.settings,
                 themes: &mut self.themes,
                 plugins: &mut self.plugins,
+                own_plugins: &mut self.own_plugins,
                 commands: &commands,
                 game: Some(page(&self.game, &self.pictures)),
             };
@@ -685,6 +729,7 @@ mod tests {
                 settings: &mut self.settings,
                 themes: &mut self.themes,
                 plugins: &mut self.plugins,
+                own_plugins: &mut self.own_plugins,
                 commands: &commands,
                 game: Some(page(&self.game, &self.pictures)),
             };
@@ -737,6 +782,7 @@ mod tests {
             settings: &mut bench.settings,
             themes: &mut bench.themes,
             plugins: &mut bench.plugins,
+            own_plugins: &mut bench.own_plugins,
             commands: &commands,
             game: Some(page(&bench.game, &bench.pictures)),
         };

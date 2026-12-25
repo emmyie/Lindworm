@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use lindworm_app::{Controls, Layer, Program, Screen, WindowSize};
 use lindworm_draw::Atlas;
-use lindworm_plugin::{Message, Plugin, Themes};
+use lindworm_plugin::{Event, Message, Themes};
 use lindworm_ui::Ui;
 
 use crate::actions::{Action, Request};
 use crate::browse::Browse;
 use crate::commands::Commands;
 use crate::names;
-use crate::plugins::Plugins;
+use crate::own::OwnPlugins;
+use crate::plugins::{Named, Plugins};
 use crate::project::Folder;
 use crate::settings::{self, Settings};
 use crate::themes::ThemeFiles;
@@ -33,13 +34,19 @@ pub struct Editor {
     saved: Settings,
     themes: ThemeFiles,
     plugins: Plugins,
+    own_plugins: OwnPlugins,
     commands: Commands,
     settings_window: Option<SettingsWindow>,
     place: Place,
     /// The system's window for choosing a folder, and what the folder is for.
     browse: Option<(Browse<PathBuf>, BrowseFor)>,
     must_quit: bool,
+    /// How many frames there were, up to [`STARTED`].
+    frames: u32,
 }
+
+/// After so many frames, the editor and its plugins have started well.
+const STARTED: u32 = 30;
 
 #[derive(Clone, Copy, PartialEq)]
 enum BrowseFor {
@@ -51,10 +58,12 @@ enum BrowseFor {
 impl Editor {
     /// Opens a project. Without one, or if it cannot be opened, this shows the start
     /// screen.
-    pub fn new(project: Option<&Path>, plugins: Vec<Box<dyn Plugin>>) -> Editor {
+    pub fn new(project: Option<&Path>, plugins: &[Named], own_plugins: OwnPlugins) -> Editor {
         let settings = Settings::load();
         let (themes, problem) = ThemeFiles::open(&settings.theme);
-        let plugins = Plugins::new(plugins, &settings.plugins_off);
+        let (plugins, mut problems) = Plugins::new(plugins, &settings);
+        problems.splice(0..0, own_plugins.problem.clone());
+        problems.extend(problem);
         let mut editor = Editor {
             ui: Ui::new(themes.theme().clone()),
             commands: Commands::new(&plugins.actions(), &settings.keys),
@@ -62,16 +71,19 @@ impl Editor {
             settings,
             themes,
             plugins,
+            own_plugins,
             settings_window: None,
             place: Place::Start(StartScreen::default()),
             browse: None,
             must_quit: false,
+            frames: 0,
         };
         // Not every start has a terminal that could show why there is no project, so
         // the start screen says it. That is worth more than a problem with the theme.
         let refused = project.and_then(|project| editor.open(project).err());
-        if let Some(problem) = refused.or(problem) {
-            editor.complain(problem);
+        let problems: Vec<String> = refused.into_iter().chain(problems).collect();
+        if !problems.is_empty() {
+            editor.complain(problems.join(" "));
         }
         editor
     }
@@ -85,7 +97,10 @@ impl Editor {
         workspace.sounds.loudness = self.settings.loudness;
         workspace.commands = self.commands.clone();
         self.settings.remember(workspace.folder.root());
+        self.tell_about_closing();
+        self.plugins.project = Some(workspace.folder.root().to_owned());
         self.place = Place::Project(Box::new(workspace));
+        self.tell_plugins(&Event::Opened);
         self.save_settings();
         Ok(())
     }
@@ -180,8 +195,15 @@ impl Editor {
 
     fn answer(&mut self, request: Request) {
         match request {
-            Request::Quit => self.must_quit = true,
-            Request::CloseProject => self.place = Place::Start(StartScreen::default()),
+            Request::Quit => {
+                self.tell_about_closing();
+                self.must_quit = true;
+            }
+            Request::CloseProject => {
+                self.tell_about_closing();
+                self.place = Place::Start(StartScreen::default());
+            }
+            Request::Restart => self.restart(),
             Request::Browse => self.browse(BrowseFor::Project),
             Request::Open(root) => {
                 if let Err(problem) = self.open(&root) {
@@ -192,6 +214,57 @@ impl Editor {
             Request::Plugin(plugin, action) => {
                 let message = self.plugins.perform(plugin, action, &mut self.themes);
                 self.show_message(message);
+            }
+        }
+    }
+
+    /// Ends the editor, so that the program that waits for it starts the next one.
+    fn restart(&mut self) {
+        let project = match &self.place {
+            Place::Project(workspace) => Some(workspace.folder.root()),
+            Place::Start(_) => None,
+        };
+        match self.own_plugins.ask_for_restart(project) {
+            Ok(()) => self.answer(Request::Quit),
+            Err(problem) => self.complain(problem),
+        }
+    }
+
+    fn tell_plugins(&mut self, event: &Event) {
+        for message in self.plugins.tell(event, &mut self.themes) {
+            self.show_message(Some(message));
+        }
+    }
+
+    /// Tells the plugins once that the project that is open is about to be closed.
+    fn tell_about_closing(&mut self) {
+        if self.plugins.project.is_some() {
+            self.tell_plugins(&Event::Closing);
+            self.plugins.project = None;
+        }
+    }
+
+    /// Tells the plugins what happened in the project, and looks after their build.
+    fn look_at_plugins(&mut self) {
+        if let Place::Project(workspace) = &mut self.place {
+            for event in std::mem::take(&mut workspace.events) {
+                self.tell_plugins(&event);
+            }
+        }
+        // The page about them shows it by itself.
+        if let Some(is_built) = self.own_plugins.update()
+            && self.settings_window.is_none()
+        {
+            let text = match is_built {
+                true => "Your plugins are built. Start the editor again to use them.",
+                false => "Your plugins have a mistake. The settings tell which one.",
+            };
+            self.show_message(Some(Message { text: text.to_owned(), is_error: !is_built }));
+        }
+        if self.frames < STARTED {
+            self.frames += 1;
+            if self.frames == STARTED {
+                self.own_plugins.has_started();
             }
         }
     }
@@ -220,6 +293,7 @@ impl Editor {
             settings: &mut self.settings,
             themes: &mut self.themes,
             plugins: &mut self.plugins,
+            own_plugins: &mut self.own_plugins,
             commands: &self.commands,
             game,
         };
@@ -231,8 +305,18 @@ impl Editor {
         if outcome != Outcome::StaysOpen {
             self.settings_window = None;
         }
-        if let Outcome::Plugin(plugin, action) = outcome {
-            self.answer(Request::Plugin(plugin, action));
+        match outcome {
+            Outcome::Plugin(plugin, action) => self.answer(Request::Plugin(plugin, action)),
+            Outcome::Restart => {
+                let request = match &mut self.place {
+                    Place::Project(workspace) => workspace.leave(Request::Restart),
+                    Place::Start(_) => Some(Request::Restart),
+                };
+                if let Some(request) = request {
+                    self.answer(request);
+                }
+            }
+            Outcome::StaysOpen | Outcome::Closed => {}
         }
     }
 
@@ -244,6 +328,7 @@ impl Editor {
                 workspace.commands = self.commands.clone();
             }
         }
+        self.plugins.keep_values(&mut self.settings);
         if self.settings.theme != self.themes.name() {
             self.themes.name().clone_into(&mut self.settings.theme);
         }
@@ -330,6 +415,7 @@ impl Program for Editor {
             }
         }
         self.show_settings(controls);
+        self.look_at_plugins();
         if let Place::Project(workspace) = &mut self.place {
             workspace.sounds.loudness = self.settings.loudness;
         }
@@ -365,7 +451,13 @@ impl Program for Editor {
                 workspace.view.wants_to_quit = true;
                 false
             }
-            Place::Project(workspace) => workspace.leave(Request::Quit).is_some(),
+            Place::Project(workspace) => {
+                let may_close = workspace.leave(Request::Quit).is_some();
+                if may_close {
+                    self.tell_about_closing();
+                }
+                may_close
+            }
         }
     }
 }

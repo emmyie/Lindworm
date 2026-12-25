@@ -1,4 +1,4 @@
-use lindworm_plugin::{THEMES, Themes};
+use lindworm_plugin::{THEMES, Themes, Values};
 
 use super::*;
 
@@ -78,7 +78,7 @@ fn every_color_of_a_theme_can_be_changed() {
 fn undo_takes_back_one_change_after_the_other() {
     let mut themes = Fake::new();
     let first = themes.text.clone();
-    let mut host = Host::new(&mut themes, true);
+    let mut host = Host::new(&mut themes, Values::new(SETTINGS));
     let (mut editor, ui) = (ThemeEditor::default(), Ui::new(Theme::default()));
     for value in ["111111", "222222"] {
         let text = file::with(host.themes.text(), "bad", value);
@@ -98,7 +98,7 @@ fn undo_takes_back_one_change_after_the_other() {
 #[test]
 fn a_change_that_is_no_theme_is_refused_and_not_a_step() {
     let mut themes = Fake::new();
-    let mut host = Host::new(&mut themes, true);
+    let mut host = Host::new(&mut themes, Values::new(SETTINGS));
     let mut editor = ThemeEditor::default();
     let text = file::with(host.themes.text(), "bad", "red");
     editor.change(&Ui::new(Theme::default()), &mut host, text);

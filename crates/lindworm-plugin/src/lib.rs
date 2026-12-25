@@ -1,11 +1,17 @@
 //! What plugins of the editor are made with. It is the one crate that they need.
 //!
 //! A plugin is a type with the trait [`Plugin`]. It is compiled into the editor, and can
-//! add [`Action`]s to the menus and show a panel at the right side of the window. The
-//! theme editor in `plugins/theme-editor` is one, and a good start for your own.
+//! add [`Action`]s to the menus, show a panel at the right side of the window, notice
+//! [`Event`]s, and have [`Setting`]s. The theme editor in `plugins/theme-editor` is one, and
+//! a good start for your own.
 //!
 //! ```
-//! use lindworm_plugin::{Action, Host, Menu, Plugin, Rect, Style, Ui};
+//! use lindworm_plugin::{Action, Event, Host, Menu, Plugin, Rect, Style, Ui};
+//!
+//! /// The editor calls the function with this name in every plugin of yours.
+//! pub fn plugin() -> Box<dyn Plugin> {
+//!     Box::new(Greeter::default())
+//! }
 //!
 //! #[derive(Default)]
 //! struct Greeter {
@@ -31,6 +37,12 @@
 //!         host.shows_panel = true;
 //!     }
 //!
+//!     fn on(&mut self, event: &Event, host: &mut Host) {
+//!         if *event == Event::Opened {
+//!             host.say("Hello again!");
+//!         }
+//!     }
+//!
 //!     fn show_panel(&mut self, ui: &mut Ui, mut area: Rect, _host: &mut Host) {
 //!         let text = format!("Said hello {} times.", self.greetings);
 //!         ui.paragraph(&mut area, &text, Style::Body, ui.theme.text);
@@ -38,15 +50,26 @@
 //! }
 //! ```
 
+mod values;
+
+/// The examples in the manual are tested too.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/manual/plugins.md")]
+struct Manual;
+
+use std::path::Path;
+
 pub use lindworm_draw::Color;
 pub use lindworm_ui::*;
+pub use values::{Kind, Setting, Values};
 
 /// A part of the editor that somebody else can write.
 ///
-/// If one of its functions panics, the editor switches the plugin off and goes on.
+/// If one of its functions panics, the editor switches the plugin off and goes on. It asks
+/// for the name, the actions and all else that does not change only once, when it starts.
 pub trait Plugin {
     /// A short name that no other plugin has. The editor also remembers the keys of its
-    /// actions with it, so it should stay the same.
+    /// actions and its settings with it, so it should stay the same.
     fn name(&self) -> &'static str;
 
     /// One sentence for the list of plugins.
@@ -57,9 +80,19 @@ pub trait Plugin {
         &[]
     }
 
+    /// What the user can choose for it. The values are in [`Host::settings`].
+    fn settings(&self) -> &'static [Setting] {
+        &[]
+    }
+
     /// Does one of its [`actions`](Plugin::actions), given by its place in that list.
     fn perform(&mut self, action: usize, host: &mut Host) {
         let _ = (action, host);
+    }
+
+    /// Notices that something happened. Only plugins that are on are told.
+    fn on(&mut self, event: &Event, host: &mut Host) {
+        let _ = (event, host);
     }
 
     /// Draws its panel. The editor calls this in every frame while
@@ -67,6 +100,26 @@ pub trait Plugin {
     fn show_panel(&mut self, ui: &mut Ui, area: Rect, host: &mut Host) {
         let _ = (ui, area, host);
     }
+}
+
+/// Something that happened in the editor. There may be more of them in later versions.
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[non_exhaustive]
+pub enum Event {
+    /// A project was opened. Its folder is [`Host::project`].
+    Opened,
+    /// The project is about to be closed, maybe together with the editor.
+    Closing,
+    /// All scenes and all code are saved now.
+    Saved,
+    /// The code of the game was built.
+    Built,
+    /// The code has a mistake. This is what the compiler says about the first one.
+    BuildFailed(String),
+    /// The game runs in the editor now.
+    Started,
+    /// It does not run any more.
+    Stopped,
 }
 
 /// Where the editor lists an [`Action`].
@@ -114,6 +167,11 @@ impl Action {
 /// The editor, as far as a plugin can reach it.
 pub struct Host<'a> {
     pub themes: &'a mut dyn Themes,
+    /// What the user chose for this plugin. If the plugin changes something here, the
+    /// editor remembers that too.
+    pub settings: Values,
+    /// The folder of the project that is open. The editor notices when files in it change.
+    pub project: Option<&'a Path>,
     /// Whether the panel of this plugin is open. Set it to open or to close it. Only
     /// one plugin has its panel open at a time.
     pub shows_panel: bool,
@@ -129,8 +187,8 @@ pub struct Message {
 
 impl<'a> Host<'a> {
     /// The editor makes one for each call. In a test, a plugin can be given its own.
-    pub fn new(themes: &'a mut dyn Themes, shows_panel: bool) -> Host<'a> {
-        Host { themes, shows_panel, message: None }
+    pub fn new(themes: &'a mut dyn Themes, settings: Values) -> Host<'a> {
+        Host { themes, settings, project: None, shows_panel: false, message: None }
     }
 
     /// Tells the user that something was done.

@@ -474,6 +474,8 @@ pub enum Request {
     Browse,
     Open(PathBuf),
     Settings,
+    /// Ends the editor and starts it again, with the plugins that were just built.
+    Restart,
     /// Something that a plugin does. See [`Action::Plugin`].
     Plugin(usize, usize),
 }

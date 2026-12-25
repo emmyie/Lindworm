@@ -1,7 +1,6 @@
 //! Makes programs that run without the editor.
 
 mod about;
-mod job;
 mod licenses;
 mod lock;
 mod resources;
@@ -15,7 +14,6 @@ use std::time::{Duration, Instant, SystemTime};
 use std::{fs, io};
 
 use about::About;
-use job::{Job, Message, Remote};
 use toolchain::Toolchain;
 
 use super::builder::{Problem, read_output};
@@ -24,6 +22,7 @@ use super::{
     ACTIONS, ANIMATIONS, FileEntry, Folder, GAME_SETTINGS, MAIN_FILE, SCENES, files, manifest,
 };
 use crate::assets::Asset;
+use crate::job::{self, Job, Message, Remote};
 use crate::programs;
 
 /// How `main` starts a game that also runs without the editor.
@@ -211,9 +210,10 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
     write_files(folder, platform, &about, (&program, target), job)
 }
 
-/// Makes a project use the versions of libraries that the engine was tested with.
-pub fn use_tested_versions(folder: &Folder) -> io::Result<()> {
-    lock::use_tested_versions(folder.root(), &engine_root())
+/// Makes the package in a folder use the versions of libraries that the engine was tested
+/// with.
+pub fn use_tested_versions(package: &Path) -> io::Result<()> {
+    lock::use_tested_versions(package, &engine_root())
 }
 
 /// The same for a project that is opened, if it has other versions of them.
@@ -229,7 +229,7 @@ fn compile(
     (toolchain, target): (&Toolchain, &str),
     job: &Job,
 ) -> Result<PathBuf, String> {
-    use_tested_versions(folder).map_err(|error| format!("Cargo.lock: {error}"))?;
+    use_tested_versions(folder.root()).map_err(|error| format!("Cargo.lock: {error}"))?;
     let mut cargo = programs::command("cargo");
     cargo
         .current_dir(folder.root())
@@ -256,7 +256,7 @@ fn compile(
 }
 
 /// Why the build failed, in the words of the compiler.
-fn first_error(problems: &[Problem]) -> String {
+pub fn first_error(problems: &[Problem]) -> String {
     let Some(error) = problems.iter().find(|problem| problem.is_error) else {
         return "cargo made no program.".to_owned();
     };
