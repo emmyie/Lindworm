@@ -131,6 +131,11 @@ jobs:
           RUSTDOCFLAGS: --deny warnings
       - name: Every rules crate bans the same types
         run: cmp crates/lindworm-sim/clippy.toml crates/lindworm-world/clippy.toml
+      - name: Every rules crate is without the standard library
+        run: |
+          for crate in sim world; do
+            grep -qx '#!\[no_std\]' "crates/lindworm-$crate/src/lib.rs"
+          done
       - name: The arena bans the same types as a new game
         run: cmp crates/lindworm-editor/template/clippy.toml games/arena/clippy.toml
       - name: No rules crate has a static, an address as a number, or a question for the platform

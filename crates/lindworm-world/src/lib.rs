@@ -81,8 +81,9 @@ pub mod __private {
     pub use crate::camera::Filming;
     pub use crate::field::{unknown_field, write_field};
     pub use crate::load::{add_scene, load, open_level};
+    pub use crate::physics::{Index, Indexed};
     pub use crate::project::{
-        Beginning, Next, Pause, begin_tick, end_system, end_tick, prepare, restart,
+        Beginning, Next, Pause, begin_system, begin_tick, end_system, end_tick, prepare, restart,
     };
     pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;

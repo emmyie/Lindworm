@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Vec2};
 
-use crate::project::end_system;
+use crate::project::remove_gone;
 use crate::scene::top_of;
 use crate::sprite::{Animated, begin_animations, sheet_of};
 use crate::{AnyTable, Frames, Kind, Objects, Place, Project, Scene, SceneObject, Sheet, Touches};
@@ -76,7 +76,7 @@ pub fn add_scene(world: &mut impl Project, all: &Scene, name: &str, position: Ve
 /// Replaces everything that is not a part of the main scene with another scene.
 pub fn open_level(world: &mut impl Project, all: &Scene, name: &str) -> Vec<Issue> {
     world.tables_mut().0.remove_all_but_main();
-    end_system(world);
+    remove_gone(world);
     *world.moving().touches = Touches::default();
     let (_, issues) = adding(world, all, |loader| {
         let level = loader.objects.add(name);

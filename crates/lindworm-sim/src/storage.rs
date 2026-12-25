@@ -1,6 +1,8 @@
 #![expect(clippy::disallowed_types, reason = "turns u32 indices into usize")]
 
+use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::{Index, IndexMut};
@@ -36,9 +38,94 @@ impl EntityId {
     pub const fn from_bits(bits: u64) -> EntityId {
         EntityId { index: bits as u32, generation: (bits >> 32) as u32 }
     }
+
+    /// The place in the pool. Another entity can have it after this one is removed.
+    pub const fn index(self) -> u32 {
+        self.index
+    }
 }
 
 crate::hash_fields!(EntityId { index, generation });
+
+/// Tells the changes that somebody asked for from those that others asked for, with
+/// [`Table::watch`]. Two of them are only the same if one is a clone of the other.
+#[derive(Clone, Default)]
+pub struct Watch(Arc<()>);
+
+impl Watch {
+    fn is(&self, other: &Watch) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Which places in a pool may have another value than when somebody began to watch.
+pub struct Changes {
+    watch: Watch,
+    /// Whether everything may have changed. Then `words` says nothing.
+    is_all: bool,
+    /// One bit for each place, 64 in a word. What is missing at the end did not change.
+    words: Vec<u64>,
+}
+
+impl Changes {
+    fn note(&mut self, index: u32) {
+        let word = (index / 64) as usize;
+        if word >= self.words.len() {
+            self.words.resize(word + 1, 0);
+        }
+        self.words[word] |= 1 << (index % 64);
+    }
+
+    /// Whether the value at this place may have changed.
+    pub fn has(&self, index: u32) -> bool {
+        self.word(index / 64) & 1 << (index % 64) != 0
+    }
+
+    /// The same for 64 places at once. The lowest bit is for the place `64 * word`.
+    pub fn word(&self, word: u32) -> u64 {
+        self.words.get(word as usize).copied().unwrap_or(0)
+    }
+
+    /// How many words there are. All after them are 0.
+    pub fn words(&self) -> u32 {
+        self.words.len() as u32
+    }
+}
+
+/// The [`Changes`] of a table or a pool, if somebody watches it. They are not a part of
+/// the state: no hash has them, and a clone begins without them.
+#[derive(Default)]
+struct Watched(Option<Box<Changes>>);
+
+impl Clone for Watched {
+    fn clone(&self) -> Watched {
+        Watched(None)
+    }
+}
+
+impl Watched {
+    fn start(&mut self, watch: &Watch) {
+        let changes = Changes { watch: watch.clone(), is_all: false, words: Vec::new() };
+        self.0 = Some(Box::new(changes));
+    }
+
+    #[inline]
+    fn note(&mut self, index: u32) {
+        if let Some(changes) = &mut self.0 {
+            changes.note(index);
+        }
+    }
+
+    fn note_all(&mut self) {
+        if let Some(changes) = &mut self.0 {
+            changes.is_all = true;
+        }
+    }
+
+    fn since(&self, watch: &Watch) -> Option<&Changes> {
+        self.0.as_deref().filter(|changes| changes.watch.is(watch) && !changes.is_all)
+    }
+}
 
 #[derive(Clone)]
 struct Slot<T> {
@@ -53,11 +140,12 @@ struct Slot<T> {
 pub struct Pool<T> {
     slots: Vec<Slot<T>>,
     free: Vec<u32>,
+    watched: Watched,
 }
 
 impl<T> Pool<T> {
     pub const fn new() -> Pool<T> {
-        Pool { slots: Vec::new(), free: Vec::new() }
+        Pool { slots: Vec::new(), free: Vec::new(), watched: Watched(None) }
     }
 
     pub fn add(&mut self, value: T) -> EntityId {
@@ -65,10 +153,12 @@ impl<T> Pool<T> {
             let slot = &mut self.slots[index as usize];
             let generation = slot.next;
             *slot = Slot { generation, next: generation.wrapping_add(1), value: Some(value) };
+            self.watched.note(index);
             return EntityId { index, generation };
         }
         let index = u32::try_from(self.slots.len()).expect("a pool holds over 4 billion entities");
         self.slots.push(Slot { generation: 0, next: 1, value: Some(value) });
+        self.watched.note(index);
         EntityId { index, generation: 0 }
     }
 
@@ -80,6 +170,7 @@ impl<T> Pool<T> {
         }
         let value = slot.value.take()?;
         self.free.push(id.index);
+        self.watched.note(id.index);
         Some(value)
     }
 
@@ -111,6 +202,7 @@ impl<T> Pool<T> {
 
     pub fn get_mut(&mut self, id: EntityId) -> Option<&mut T> {
         let slot = self.slots.get_mut(id.index as usize)?;
+        self.watched.note(id.index);
         slot.value.as_mut().filter(|_| slot.generation == id.generation)
     }
 
@@ -119,6 +211,16 @@ impl<T> Pool<T> {
             let id = EntityId { index, generation: slot.generation };
             slot.value.as_ref().map(|value| (id, value))
         })
+    }
+
+    /// The same as [`Table::watch`].
+    pub fn watch(&mut self, watch: &Watch) {
+        self.watched.start(watch);
+    }
+
+    /// The same as [`Table::changes`]. Added and removed entities are among them.
+    pub fn changes(&self, watch: &Watch) -> Option<&Changes> {
+        self.watched.since(watch)
     }
 }
 
@@ -139,7 +241,8 @@ impl<T: StateHash> StateHash for Slot<T> {
 
 impl<T: StateHash> StateHash for Pool<T> {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Pool { slots, free } = self;
+        // Who watches is not a part of the state.
+        let Pool { slots, free, watched: _ } = self;
         slots.hash_into(hasher);
         free.hash_into(hasher);
     }
@@ -202,6 +305,7 @@ pub struct Table<T> {
     /// How many rows there would be if empty ones were kept at the end. The hash has
     /// them all.
     length: usize,
+    watched: Watched,
 }
 
 #[derive(Clone)]
@@ -212,12 +316,13 @@ struct Row<T> {
 
 impl<T> Table<T> {
     pub const fn new() -> Table<T> {
-        Table { rows: Vec::new(), length: 0 }
+        Table { rows: Vec::new(), length: 0, watched: Watched(None) }
     }
 
     /// Gives a value to an entity, in place of the one it had. Nothing happens if the
     /// value of a newer entity is in this slot, because then `id` is an old one.
     pub fn set(&mut self, id: EntityId, value: T) {
+        self.watched.note(id.index);
         let index = id.index as usize;
         if index >= self.rows.len() {
             self.rows.resize_with(index + 1, || None);
@@ -232,6 +337,7 @@ impl<T> Table<T> {
 
     pub fn remove(&mut self, id: EntityId) -> Option<T> {
         let row = self.rows.get_mut(id.index as usize)?;
+        self.watched.note(id.index);
         let removed = row.take_if(|row| row.generation == id.generation);
         self.drop_empty_end();
         removed.map(|row| row.value)
@@ -240,7 +346,10 @@ impl<T> Table<T> {
     /// Removes the values of all entities for which `keep` is false.
     pub fn retain(&mut self, mut keep: impl FnMut(EntityId) -> bool) {
         for (row, index) in self.rows.iter_mut().zip(0..) {
-            row.take_if(|row| !keep(EntityId { index, generation: row.generation }));
+            let is_gone = |row: &mut Row<T>| !keep(EntityId { index, generation: row.generation });
+            if row.take_if(is_gone).is_some() {
+                self.watched.note(index);
+            }
         }
         self.drop_empty_end();
     }
@@ -262,7 +371,14 @@ impl<T> Table<T> {
 
     pub fn get_mut(&mut self, id: EntityId) -> Option<&mut T> {
         let row = self.rows.get_mut(id.index as usize)?.as_mut()?;
+        self.watched.note(id.index);
         (row.generation == id.generation).then_some(&mut row.value)
+    }
+
+    /// The value at a place in the pool, and the entity that it belongs to.
+    pub fn at_index(&self, index: u32) -> Option<(EntityId, &T)> {
+        let Row { generation, value } = self.rows.get(index as usize)?.as_ref()?;
+        Some((EntityId { index, generation: *generation }, value))
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (EntityId, &T)> {
@@ -273,6 +389,7 @@ impl<T> Table<T> {
     }
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (EntityId, &mut T)> {
+        self.watched.note_all();
         self.rows.iter_mut().zip(0..).filter_map(|(row, index)| {
             let Row { generation, value } = row.as_mut()?;
             Some((EntityId { index, generation: *generation }, value))
@@ -282,6 +399,18 @@ impl<T> Table<T> {
     /// A copy of the current IDs, for loops that need to change the table.
     pub fn ids(&self) -> Vec<EntityId> {
         self.iter().map(|(id, _)| id).collect()
+    }
+
+    /// Notes from now on which values may have changed, for something that is worked out
+    /// from them. It forgets what was noted for another watch.
+    pub fn watch(&mut self, watch: &Watch) {
+        self.watched.start(watch);
+    }
+
+    /// What may have changed since [`Table::watch`] was called with this watch. Nothing,
+    /// if everything may have, for example because this is another table than then.
+    pub fn changes(&self, watch: &Watch) -> Option<&Changes> {
+        self.watched.since(watch)
     }
 }
 
@@ -334,7 +463,8 @@ impl<T: StateHash> StateHash for Row<T> {
 
 impl<T: StateHash> StateHash for Table<T> {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Table { rows, length } = self;
+        // Who watches is not a part of the state.
+        let Table { rows, length, watched: _ } = self;
         let empty = (rows.len()..*length).map(|_| &None);
         hash_list(*length, rows.iter().chain(empty), hasher);
     }
@@ -452,6 +582,67 @@ mod tests {
         check(&mut table, 2, Some(8), 3);
         table.retain(|_| false);
         assert_eq!((table.rows.len(), table.length), (0, 5));
+    }
+
+    fn changed(changes: Option<&Changes>) -> Option<Vec<u32>> {
+        let changes = changes?;
+        Some((0..64 * changes.words()).filter(|index| changes.has(*index)).collect())
+    }
+
+    #[test]
+    fn a_watched_table_notes_every_way_to_change_it() {
+        let mut pool = Pool::new();
+        let ids: Vec<EntityId> = (0..200).map(|number| pool.add(number)).collect();
+        let mut table = Table::new();
+        ids.iter().for_each(|id| table.set(*id, 0));
+        let watch = Watch::default();
+        assert_eq!(changed(table.changes(&watch)), None, "nobody watches");
+
+        table.watch(&watch);
+        assert_eq!(changed(table.changes(&watch)), Some(Vec::new()));
+        table[ids[3]] += 1;
+        *table.get_mut(ids[70]).unwrap() += 1;
+        table.set(ids[64], 1);
+        table.remove(ids[199]);
+        table.retain(|id| id != ids[130]);
+        assert_eq!(changed(table.changes(&watch)), Some([3, 64, 70, 130, 199].to_vec()));
+        assert_eq!(changed(table.changes(&Watch::default())), None, "of somebody else");
+        assert_eq!(changed(table.clone().changes(&watch)), None, "a clone is not watched");
+
+        let _ = table.iter_mut();
+        assert_eq!(changed(table.changes(&watch)), None, "everything may have changed");
+        table.watch(&watch);
+        assert_eq!(changed(table.changes(&watch)), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_watched_pool_notes_every_way_to_change_it() {
+        let mut pool = Pool::new();
+        let ids = ['a', 'b', 'c', 'd'].map(|name| pool.add(name));
+        pool.remove(ids[3]);
+        let watch = Watch::default();
+        pool.watch(&watch);
+        assert_eq!(changed(pool.changes(&watch)), Some(Vec::new()));
+        pool.remove(ids[1]);
+        assert_eq!(changed(pool.changes(&watch)), Some([1].to_vec()));
+        pool.add('e');
+        pool.add('f');
+        *pool.get_mut(ids[0]).unwrap() = 'g';
+        pool.add('h');
+        assert_eq!(changed(pool.changes(&watch)), Some([0, 1, 3, 4].to_vec()));
+        assert_eq!(changed(pool.clone().changes(&watch)), None);
+    }
+
+    #[test]
+    fn a_table_knows_who_is_at_a_place() {
+        let mut pool = Pool::new();
+        let mut table = Table::new();
+        let old = pool.add('a');
+        pool.remove(old);
+        let new = pool.add('b');
+        table.set(new, 1);
+        assert_eq!((new.index(), table.at_index(0)), (0, Some((new, &1))));
+        assert_eq!(table.at_index(1), None);
     }
 
     #[test]
