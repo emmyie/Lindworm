@@ -166,8 +166,7 @@ impl Objects {
             }
             gone += 1;
             if gone <= SEARCHES {
-                let inside = self.iter().filter(|(_, object)| object.parent == Some(id));
-                removed.extend(inside.map(|(id, _)| id));
+                self.search_inside(id, &mut removed);
             } else {
                 let index = index.get_or_insert_with(|| self.by_parent());
                 let start = index.partition_point(|(parent, _)| *parent < id);
@@ -177,6 +176,14 @@ impl Objects {
             }
         }
         gone > 0
+    }
+
+    /// Adds what is inside of `id`, found by looking at all objects. It is a function of
+    /// its own because its loop was slower as a part of the larger one.
+    #[inline(never)]
+    fn search_inside(&self, id: EntityId, found: &mut Vec<EntityId>) {
+        let inside = self.iter().filter(|(_, object)| object.parent == Some(id));
+        found.extend(inside.map(|(id, _)| id));
     }
 
     /// Every object that is inside of another one, as that one and itself. Sorted, so
