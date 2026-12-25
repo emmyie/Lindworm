@@ -75,6 +75,7 @@ pub fn settings(blocks: &Blocks) -> SettingsInfo {
             Pointer::Crosshair => PointerInfo::Crosshair,
             Pointer::Hidden => PointerInfo::Hidden,
         },
+        is_writing: blocks.keys.is_writing(),
     }
 }
 
@@ -100,6 +101,10 @@ pub fn picture(picture: &Picture) -> Scenery {
             }
             Look::Text(writing) => DrawnLook::Text(words(writing)),
         },
+        area: item.area.map(|area| {
+            let ([left, bottom], [right, top]) = (point(area.from), point(area.to));
+            [left, bottom, right, top]
+        }),
     });
     Scenery {
         center: point(picture.center),
@@ -145,6 +150,8 @@ fn frame(frame: &Frame) -> FrameInfo {
         number: frame.number,
         flip: frame.flip,
         smooth: frame.smooth,
+        edge: frame.edge,
+        edge_size: number(frame.edge_size),
     }
 }
 

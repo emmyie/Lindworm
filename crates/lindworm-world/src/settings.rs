@@ -46,13 +46,23 @@ pub struct Settings {
     /// How fast the mouse is while the game has it for itself. See
     /// [`Pointer`](crate::Pointer).
     pub mouse_speed: Fx,
+    /// How large every [`Overlay`](crate::Overlay) is that follows it. 1 is as it was made.
+    pub interface_size: Fx,
     own: Vec<Own>,
 }
 
 impl Rebuild for Settings {
     fn rebuilt(&self) -> Settings {
-        let Settings { full_screen, resolution, vsync, fps_cap, smooth_edges, mouse_speed, own } =
-            self;
+        let Settings {
+            full_screen,
+            resolution,
+            vsync,
+            fps_cap,
+            smooth_edges,
+            mouse_speed,
+            interface_size,
+            own,
+        } = self;
         Settings {
             full_screen: *full_screen,
             resolution: *resolution,
@@ -60,6 +70,7 @@ impl Rebuild for Settings {
             fps_cap: *fps_cap,
             smooth_edges: *smooth_edges,
             mouse_speed: *mouse_speed,
+            interface_size: *interface_size,
             own: own.clone(),
         }
     }
@@ -67,8 +78,16 @@ impl Rebuild for Settings {
 
 impl StateHash for Settings {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Settings { full_screen, resolution, vsync, fps_cap, smooth_edges, mouse_speed, own } =
-            self;
+        let Settings {
+            full_screen,
+            resolution,
+            vsync,
+            fps_cap,
+            smooth_edges,
+            mouse_speed,
+            interface_size,
+            own,
+        } = self;
         full_screen.hash_into(hasher);
         resolution.hash_into(hasher);
         vsync.hash_into(hasher);
@@ -81,6 +100,11 @@ impl StateHash for Settings {
         }
         if *fps_cap != 0 {
             fps_cap.hash_into(hasher);
+        }
+        // And this with 0.1.9. The words before it tell it apart from a cap.
+        if *interface_size != Fx::ONE {
+            "interface_size".as_bytes().hash_into(hasher);
+            interface_size.hash_into(hasher);
         }
     }
 }
@@ -101,6 +125,7 @@ impl Default for Settings {
             fps_cap: 0,
             smooth_edges: true,
             mouse_speed: Fx::ONE,
+            interface_size: Fx::ONE,
             own: Vec::new(),
         }
     }
@@ -129,7 +154,7 @@ impl Settings {
     }
 
     /// Those that every game has, as numbers.
-    fn numbers(&self) -> [(&'static str, Fx); 6] {
+    fn numbers(&self) -> [(&'static str, Fx); 7] {
         let switch = |is_on: bool| Fx::int(is_on.into());
         [
             ("full_screen", switch(self.full_screen)),
@@ -138,6 +163,7 @@ impl Settings {
             ("fps_cap", Fx::int(self.fps_cap.clamp(0, Settings::MOST_FPS))),
             ("smooth_edges", switch(self.smooth_edges)),
             ("mouse_speed", self.mouse_speed),
+            ("interface_size", self.interface_size),
         ]
     }
 
@@ -149,6 +175,7 @@ impl Settings {
             "fps_cap" => self.fps_cap = value.floor().clamp(0, Settings::MOST_FPS),
             "smooth_edges" => self.smooth_edges = value != Fx::ZERO,
             "mouse_speed" => self.mouse_speed = value,
+            "interface_size" => self.interface_size = value,
             _ => return None,
         }
         Some(())
@@ -302,6 +329,8 @@ mod tests {
             assert!(!seen.contains(&now), "{smooth_edges} {fps_cap}");
             seen.push(now);
         }
+        settings.interface_size = fx!(1.5);
+        assert!(!seen.contains(&hash(&|hasher| settings.hash_into(hasher))));
     }
 
     #[test]

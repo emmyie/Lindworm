@@ -222,15 +222,22 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     show_tabs(workspace, ui, area.cut_top(HEADER));
 
     if let Some(wanted) = workspace.view.zoom_to.take() {
-        let objects = workspace.document.scene().objects.iter().map(|object| object.id);
-        let wanted = objects.filter(|id| wanted.is_empty() || wanted.contains(id));
-        let boxes: Vec<Bounds> = wanted.map(|id| workspace.stage.bounds(id)).collect();
+        let boxes = if wanted.is_empty() {
+            workspace.stage.whole_space()
+        } else {
+            let objects = workspace.document.scene().objects.iter().map(|object| object.id);
+            let wanted = objects.filter(|id| wanted.contains(id));
+            wanted.map(|id| workspace.stage.space_of(id)).collect()
+        };
         workspace.view.scene.show_all(area, &boxes);
     }
     let tools = Rect::new(area.left + 10.0, area.top + 10.0, 318.5, 36.0);
     let zoom = Rect::new(area.right() - 112.0, area.top + 10.0, 102.0, 36.0);
+    let has_screen = workspace.stage.has_overlay();
+    let width = if has_screen { 74.0 } else { 0.0 };
+    let window = Rect::new(zoom.left - width - 8.0, zoom.top, width, 36.0);
     let mouse = ui.input.mouse;
-    let is_free = !tools.contains(mouse) && !zoom.contains(mouse);
+    let is_free = ![tools, zoom, window].iter().any(|area| area.contains(mouse));
     if is_free {
         focus_on_click(workspace, ui, area, Focus::Panels);
     }
@@ -267,6 +274,9 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     }
     show_tools(workspace, ui, tools);
     show_zoom(workspace, ui, zoom);
+    if has_screen {
+        show_window(workspace, ui, window);
+    }
     let has_own_use = matches!(workspace.tool, Tool::Paint | Tool::Free) || was_drawing;
     if is_over && ui.input.right_clicked && !has_own_use {
         match handle_at(workspace, at) {
@@ -317,7 +327,7 @@ fn open_menu(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) {
 }
 
 fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
-    const FOR_OBJECT: [(Action, bool); 13] = [
+    const FOR_OBJECT: [(Action, bool); 14] = [
         (Action::AddComponent, false),
         (Action::Rename, true),
         (Action::Duplicate, false),
@@ -325,6 +335,7 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
         (Action::Copy, false),
         (Action::Paste, false),
         (Action::AddInside, true),
+        (Action::AddPart, false),
         (Action::Hide, false),
         (Action::Lock, false),
         (Action::MakeScene, true),
@@ -332,12 +343,13 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
         (Action::ZoomToSelection, true),
         (Action::Delete, true),
     ];
-    const FOR_NOTHING: [(Action, bool); 9] = [
+    const FOR_NOTHING: [(Action, bool); 10] = [
         (Action::AddBox, false),
         (Action::AddRound, false),
         (Action::AddText, false),
         (Action::AddCamera, false),
         (Action::AddMap, false),
+        (Action::AddPart, false),
         (Action::AddEmpty, false),
         (Action::Paste, true),
         (Action::SelectAll, true),
@@ -405,12 +417,12 @@ fn nudge(workspace: &mut Workspace, ui: &Ui) {
         if !ui.input.key(key) || workspace.selection.is_empty() {
             continue;
         }
-        let changes: Vec<_> = selected_places(workspace)
-            .into_iter()
-            .map(|(id, [left, up])| {
-                workspace.stage.move_to(&workspace.document, id, [left + x * step, up + y * step])
-            })
-            .collect();
+        let goals = selected_places(workspace).into_iter().map(|(id, [left, up])| {
+            let goal = workspace.stage.past_next(id, [x, y]);
+            (id, goal.unwrap_or([left + x * step, up + y * step]))
+        });
+        let goals: Vec<(u32, [f32; 2])> = goals.collect();
+        let changes = workspace.stage.move_all(&workspace.document, &goals, None);
         let name = format!("Move {}", workspace.selection_name());
         workspace.document.apply(&name, changes);
     }
@@ -466,9 +478,14 @@ fn open_source(workspace: &mut Workspace, at: [f32; 2]) -> bool {
     true
 }
 
-/// The snapped point if snapping is on. Ctrl does the opposite of the setting.
+/// Whether things stop at the lines of the grid. Ctrl does the opposite of the setting.
+fn snaps(workspace: &Workspace, ui: &Ui) -> bool {
+    workspace.snap != ui.input.command
+}
+
+/// The snapped point if snapping is on.
 pub fn snapped(workspace: &Workspace, ui: &Ui, at: [f32; 2]) -> [f32; 2] {
-    if workspace.snap != ui.input.command {
+    if snaps(workspace, ui) {
         at.map(|value| snap(value, workspace.view.scene.grid_step()))
     } else {
         at
@@ -566,11 +583,12 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             }
             let goal = snapped(workspace, ui, [first[0] + way[0], first[1] + way[1]]);
             let way = [goal[0] - first[0], goal[1] - first[1]];
-            let moved = objects.iter().map(|(id, start)| {
-                let position = [start[0] + way[0], start[1] + way[1]];
-                workspace.stage.move_to(&workspace.document, *id, position)
-            });
-            (if *copies { "Duplicate" } else { "Move" }, moved.collect())
+            let goals =
+                objects.iter().map(|(id, start)| (*id, [start[0] + way[0], start[1] + way[1]]));
+            let goals: Vec<(u32, [f32; 2])> = goals.collect();
+            let step = snaps(workspace, ui).then(|| workspace.view.scene.grid_step());
+            let changes = workspace.stage.move_all(&workspace.document, &goals, step);
+            (if *copies { "Duplicate" } else { "Move" }, changes)
         }
         Gesture::Corner { object, component, corners, place, start, from, has_moved } => {
             let way = [at[0] - from[0], at[1] - from[1]];
@@ -602,7 +620,7 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
         Gesture::Turn { object, start, from } => {
             let around = workspace.stage.position(*object);
             let mut angle = start.angle + angle_to(around, at) - *from;
-            if workspace.snap != ui.input.command {
+            if snaps(workspace, ui) {
                 angle = snap(angle, 15_f32.to_radians());
             }
             ("Turn", vec![workspace.stage.turn_to(&workspace.document, *object, angle)])
@@ -816,6 +834,10 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
     for camera in pick::objects_with(workspace, "camera").filter(|id| !stage.is_hidden(*id)) {
         let color = cameras::frame_color(workspace, ui, camera);
         paint::outline(&mut canvas, stage.bounds(camera), false, 1.0 * point, color);
+    }
+    if let Some(screen) = stage.screen() {
+        let color = ui.theme.muted.opacity(0.9);
+        paint::outline(&mut canvas, screen, false, 1.0 * point, color);
     }
     for id in pick::objects_with(workspace, "hinge").filter(|id| !stage.is_hidden(*id)) {
         let is_selected = workspace.selection.contains(&id);
@@ -1068,6 +1090,17 @@ fn show_more_forms(workspace: &mut Workspace, ui: &mut Ui, button: Rect) {
     }
 }
 
+/// The shape of the window in which interfaces are shown.
+fn show_window(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
+    ui.floating_box(area);
+    let button = area.inset(4.0, 4.0);
+    let name = workspace.view.window.name();
+    if ui.button(button, lindworm_ui::Button::Plain, None, &name) {
+        actions::perform(workspace, ui, Action::ChangeWindow);
+    }
+    ui.tip(button, "The shape of the window. Click to see the interface in another one");
+}
+
 fn show_zoom(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     ui.floating_box(area);
     let mut row = area.inset(5.0, 4.0);
@@ -1212,8 +1245,8 @@ mod tests {
         (workspace.view.scene.before, workspace.view.gesture) = (vec![id], 7);
         workspace.update_stage();
         for x in [5.0, 9.0] {
-            let step = workspace.stage.move_to(&workspace.document, id, [x, 0.0]);
-            workspace.document.apply_during(7, "Move", [step]);
+            let step = workspace.stage.move_all(&workspace.document, &[(id, [x, 0.0])], None);
+            workspace.document.apply_during(7, "Move", step);
         }
         put_back(workspace);
         assert_eq!(*workspace.document.all(), before);

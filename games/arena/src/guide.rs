@@ -1,6 +1,5 @@
 use lindworm::prelude::*;
 
-use crate::hud::add_to_screen;
 use crate::{World, waves};
 
 /// What the little robot says in a level. Every arena has its own words.
@@ -56,7 +55,7 @@ pub fn update(world: &mut World) {
 
 fn say(world: &mut World, words: &str) {
     let first = world.speech.ids().first().copied();
-    let id = first.unwrap_or_else(|| add_to_screen(world, "parts/speech", vec2!(0, -7.9)));
+    let id = first.unwrap_or_else(|| world.add_scene("parts/speech", Vec2::ZERO));
     let speech = &mut world.speech[id];
     speech.leaving.start(speech.stays);
     if let Some(text) = speech.words.and_then(|text| world.text.get_mut(text)) {

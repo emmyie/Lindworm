@@ -79,6 +79,7 @@ fn samples(workspace: &Workspace, ui: &Ui, area: Rect, (font, size): (&str, f32)
             half: [area.width / 2.0, size / 2.0],
             color: ui.theme.text.0,
             look: DrawnLook::Text(words),
+            area: None,
         };
         let mut scenery = Scenery { items: vec![item], ..Scenery::default() };
         let media = workspace.media();

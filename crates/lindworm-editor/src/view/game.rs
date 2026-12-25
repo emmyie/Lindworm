@@ -25,12 +25,20 @@ pub fn hold_mouse(workspace: &Workspace, ui: &Ui, controls: &mut Controls) {
     }
 }
 
+/// A pad of somebody who does nothing, in the window that the game is seen in.
+pub fn nothing_held(workspace: &Workspace) -> PadBits {
+    Pad::default().with_window(workspace.view.game_window).to_bits()
+}
+
 /// What the player holds down, for the next ticks.
 pub fn pad(workspace: &Workspace, ui: &Ui) -> PadBits {
     if !has_controls(workspace, ui) {
-        return Pad::default().to_bits();
+        return nothing_held(workspace);
     }
-    workspace.keys.pad(workspace.view.game_mouse).to_bits()
+    let pad = workspace.keys.pad(workspace.view.game_mouse);
+    // Elsewhere, the wheel scrolls another panel and not a list in the game.
+    let pad = if workspace.view.is_mouse_on_game { pad } else { pad.with_wheel(0) };
+    pad.with_window(workspace.view.game_window).to_bits()
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
@@ -60,9 +68,11 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let mut canvas = fit.canvas(&scenery, workspace.media());
 
     workspace.view.game_area = Some(ui.pixels(area));
+    workspace.view.is_mouse_on_game = ui.hovers(area);
     let mouse = ui.input.mouse;
     let from_middle = [mouse[0] - area.center()[0], area.center()[1] - mouse[1]];
     workspace.view.game_mouse = fit.mouse(from_middle);
+    workspace.view.game_window = fit.window();
     let at = fit.world(from_middle);
 
     let is_frozen = workspace.run.phase() == Phase::Frozen;

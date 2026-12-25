@@ -351,7 +351,8 @@ fn list_problems(
         code: &code,
         damaged,
     };
-    for finding in checked.findings() {
+    let beyond = checked.beyond_the_screen();
+    for finding in checked.findings().into_iter().chain(beyond) {
         let place = match &finding.goal {
             Goal::Code(file, number, _) => format!("src/{file}:{number}: "),
             _ => String::new(),
@@ -393,6 +394,10 @@ fn about_picture(pictures: &PictureFiles, scene: &Scene, name: &str) -> String {
         Some(true) => about.push_str(", smooth"),
         Some(false) => about.push_str(", not smooth"),
         None => {}
+    }
+    if sheet.edge > 0 {
+        let size = decimal(number(sheet.edge_size), 2);
+        let _ = write!(about, ", edge of {} pixels, {size} wide in the world", sheet.edge);
     }
     for clip in &sheet.clips {
         let speed = decimal(number(clip.speed), 2);

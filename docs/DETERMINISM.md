@@ -36,6 +36,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 - Every game runs at 60 ticks per second. Rules see only the tick number.
 - Each player gives one input per tick, made of integers. The place of the mouse and of a stick is rounded before it reaches `step`.
+- The shape of the window is a part of the input, because menus hold on to its edges. Nothing else about the window reaches the rules.
 - An input says which actions the player does. Rules never see which key it was, not even after `ask_for_key`, because two players can have different ones.
 
 ## Sound

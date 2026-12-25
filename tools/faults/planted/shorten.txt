@@ -1,0 +1,44 @@
+# Failed runs that are made shorter. A fault here hides what went wrong.
+
+=== a-shorter-run-loses-the-crash
+A shorter run that only breaks a check takes the place of a crash
+test: -p lindworm-editor --lib mcp::play::tests::a_crash_after_a_broken_check_is_not_lost_when_a_run_is_shortened
+@ crates/lindworm-editor/src/mcp/play.rs
+<<<
+        !self.is_lost && self.has_broken_rules() && (longer.crash.is_none() || self.crash.is_some())
+---
+        let _ = longer;
+        !self.is_lost && self.has_broken_rules()
+>>>
+
+=== shortening-is-silent-at-first
+Nobody hears from a game while shortening plays the whole run
+test: -p lindworm-run --test explore shortening_asks_in_every_tick_whether_to_go_on
+@ crates/lindworm-run/src/shorten.rs
+<<<
+            if !go_on() {
+                return None;
+            }
+---
+>>>
+
+=== a-run-that-does-not-fail-again-comes-back
+A shorter run is sent back although it does not fail when it is repeated
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+        failure.repeats().then(|| failure.run.pads.into_iter().map(Pad::to_bits).collect())
+---
+        Some(failure.run.pads.into_iter().map(Pad::to_bits).collect())
+>>>
+
+=== a-series-goes-on-with-a-game-that-is-gone
+A series of games goes on after its game was lost
+test: -p lindworm-editor --lib mcp::play::tests::a_game_that_is_lost_while_a_run_is_shortened_ends_the_series
+@ crates/lindworm-editor/src/mcp/play.rs
+<<<
+        self.is_lost = true;
+        self.hints.push(format!("The run cannot be shortened: {problem}"));
+---
+        self.hints.push(format!("The run cannot be shortened: {problem}"));
+>>>

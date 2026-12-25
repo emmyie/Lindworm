@@ -45,6 +45,17 @@ impl Fit {
         [0, 1].map(|axis| self.center[axis] + from_middle[axis] * self.point)
     }
 
+    /// The shape of the area for a [`Pad`], as in [`Pad::with_window`].
+    pub fn window(&self) -> u16 {
+        /// Windows are rarely exactly 16 by 9.
+        const CLOSE: f32 = 0.01;
+        let shape = self.half[0] / self.half[1].max(0.01);
+        if (shape - NORMAL_RATIO).abs() < CLOSE {
+            return 0;
+        }
+        (shape * f32::from(Pad::WINDOW_UNIT)).max(1.0) as u16
+    }
+
     /// The same distance in the units of a [`Pad`].
     pub fn mouse(&self, from_middle: [f32; 2]) -> [i16; 2] {
         let unit = f32::from(Pad::MOUSE_UNIT) * self.point / self.camera_half;
@@ -56,6 +67,7 @@ impl Fit {
 pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: Media) {
     let first = canvas.shapes.len();
     for item in &scenery.items {
+        let start = canvas.shapes.len();
         match &item.look {
             DrawnLook::Shape { round, corners, corner, border, border_color } => {
                 let corner = if *round { item.half[0].min(item.half[1]) } else { *corner };
@@ -69,9 +81,15 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
                     canvas.form(shape, corners);
                 }
             }
-            DrawnLook::Sprite(frame) => canvas.shapes.push(pictures.shape(item, frame)),
+            DrawnLook::Sprite(frame) => match pictures.stretched(item, frame) {
+                Some(parts) => canvas.shapes.extend(parts),
+                None => canvas.shapes.push(pictures.shape(item, frame)),
+            },
             DrawnLook::Tiles(frame, chunks) => tiles(canvas, item, (frame, chunks), pictures),
             DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),
+        }
+        if let Some(area) = item.area {
+            canvas.shapes[start..].iter_mut().for_each(|shape| shape.clip = area);
         }
     }
     if scenery.hard_edges {
@@ -173,6 +191,9 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
                 - std::f32::consts::PI;
             item.angle = from.angle + turn * part;
             item.half = point(from.half, item.half);
+            if let (Some(from), Some(area)) = (from.area, &mut item.area) {
+                area.iter_mut().zip(from).for_each(|(to, from)| *to = mix(from, *to));
+            }
         }
     }
     let has_cut = jumped(before.center, now.center);
@@ -249,7 +270,15 @@ mod tests {
 
     fn scenery(object: u64, x: f32, angle: f32) -> Scenery {
         let look = DrawnLook::Text(Default::default());
-        let item = Drawn { object, center: [x, 0.0], angle, half: [1.0; 2], color: [0; 4], look };
+        let item = Drawn {
+            object,
+            center: [x, 0.0],
+            angle,
+            half: [1.0; 2],
+            color: [0; 4],
+            look,
+            area: None,
+        };
         Scenery { center: [x, 0.0], height: 10.0, items: vec![item], ..Scenery::default() }
     }
 

@@ -11,8 +11,7 @@ use lindworm::testing::{
 use lindworm::{Scene, Sim, Wish};
 
 use crate::bots::steer;
-use crate::menu::Does;
-use crate::{World, game, menu, settings};
+use crate::{World, game};
 
 /// One run that is won and one that is lost, with the hashes that every computer must get.
 const RUNS: [(&str, Player, &str); 2] = [
@@ -25,6 +24,9 @@ const SEED: u64 = 1;
 const SECOND: u32 = 60;
 /// How long the bot goes on after the game is over.
 const AFTER_THE_END: u32 = 2 * SECOND;
+
+/// What Escape does. It opens the pause menu, and closes it again.
+const ESCAPE: [&str; 2] = ["pause", "menu_back"];
 
 /// Decides what to press.
 type Player = fn(&World) -> Pad;
@@ -162,7 +164,7 @@ fn a_new_round_starts_with_everything() {
     while !is_over(sim.game()) {
         sim.step(&[Pad::default()]);
     }
-    let start = sim.game().act(&["start"], &[], Vec2::ZERO);
+    let start = sim.game().act(&["menu_press"], &[], Vec2::ZERO);
     for pad in [Pad::default(), start, Pad::default()] {
         sim.step(&[pad]);
     }
@@ -294,7 +296,7 @@ fn the_best_results_are_kept() {
     };
     let again = |trial: &mut Trial<World>| {
         for _ in 0..2 {
-            let start = trial.world.act(&["start"], &[], Vec2::ZERO);
+            let start = trial.world.act(&["menu_press"], &[], Vec2::ZERO);
             trial.step(start);
             trial.wait(1);
         }
@@ -306,6 +308,21 @@ fn the_best_results_are_kept() {
     assert_eq!(lose(&mut trial, 9, 400), "");
     // Only a game that is won has a time.
     assert_eq!(crate::best::words(&trial.world), "Most kills {#ffe08a}12{#}");
+}
+
+/// Space also shoots, and nobody stops to shoot in time.
+#[test]
+fn whoever_shoots_to_the_end_still_sees_the_ending() {
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+    crate::ending::lose(&mut trial.world);
+    for held in [&["shoot", "menu_press"][..], &["menu_press"]] {
+        trial.wait(1);
+        assert!(is_over(&trial.world));
+        let pad = trial.world.act(held, &[], Vec2::ZERO);
+        trial.step(pad);
+    }
+    trial.wait(1);
+    assert!(!is_over(&trial.world));
 }
 
 /// Random keys, which go on from states where something new happened.
@@ -330,11 +347,20 @@ fn a_player_outside_of_the_arena_is_noticed() {
     trial.wait(1);
 }
 
-/// Every file is played in a run that is won or in one that is lost.
+/// Every file is played in a run that is won, in one that is lost, or in the menus.
 #[test]
 fn everything_can_be_heard() {
+    let mut menus = start(SEED);
+    let mut in_menus = Vec::new();
+    for (held, way) in
+        [(None, vec2!(0, 0)), (None, vec2!(0, -1)), (Some("menu_press"), vec2!(0, 0))]
+    {
+        let pad = menus.game().act(held.as_slice(), &[("menu_move", way)], Vec2::ZERO);
+        menus.step(&[pad]);
+        in_menus.extend(menus.game().soundscape().played.into_iter().map(|sound| sound.file));
+    }
     let runs = RUNS.map(|(_, player, _)| play(SEED, player).heard);
-    let heard: BTreeSet<String> = runs.into_iter().flatten().collect();
+    let heard: BTreeSet<String> = runs.into_iter().flatten().chain(in_menus).collect();
     let files = lindworm::sounds!().iter().map(|(name, _)| (*name).to_owned());
     assert_eq!(heard, files.collect());
 }
@@ -350,21 +376,27 @@ fn press(sim: &mut Sim<World>, actions: &[&str]) {
 
 /// Pushes a direction and lets go of it again.
 fn go(sim: &mut Sim<World>, way: Vec2) {
-    let held = sim.game().act(&[], &[("move", way)], Vec2::ZERO);
+    let held = sim.game().act(&[], &[("menu_move", way)], Vec2::ZERO);
     sim.step(&[held]);
     sim.step(&[Pad::default()]);
 }
 
-/// Goes down to the row that does this.
-fn choose(sim: &mut Sim<World>, does: Does) {
-    let chosen = |world: &World| menu::chosen(world).map(|row| world.row[row].does);
-    for _ in 0..20 {
-        if chosen(sim.game()) == Some(does) {
+/// The menu that has the keys, and the name of what is chosen in it.
+fn chosen(world: &World) -> Option<&str> {
+    let open = world.overlay.iter().filter(|(_, overlay)| overlay.chosen.is_some());
+    let (_, top) = open.max_by_key(|(_, overlay)| overlay.layer)?;
+    top.chosen.map(|id| world.objects.name(id))
+}
+
+/// Goes down to the line with this name.
+fn choose(sim: &mut Sim<World>, name: &str) {
+    for _ in 0..30 {
+        if chosen(sim.game()) == Some(name) {
             return;
         }
         go(sim, vec2!(0, -1));
     }
-    panic!("no row does {does:?}");
+    panic!("there is no {name}");
 }
 
 #[test]
@@ -384,8 +416,9 @@ fn a_fight_can_be_paused() {
     assert_eq!(walk(&mut sim, SECOND), before);
     assert_eq!(sim.game().keys.pointer(), Pointer::Arrow);
 
-    press(&mut sim, &["pause"]);
-    assert_eq!(sim.game().menu.ids(), []);
+    let back = sim.game().act(&ESCAPE, &[], Vec2::ZERO);
+    sim.step(&[back]);
+    assert_eq!(chosen(sim.game()), None);
     assert!(walk(&mut sim, SECOND).x > before.x);
     assert_eq!(sim.game().keys.pointer(), Pointer::Crosshair);
 }
@@ -394,71 +427,51 @@ fn a_fight_can_be_paused() {
 fn settings_can_be_changed_and_stay() {
     let mut sim = Sim::<World>::new(SEED, &scenes_at("arena1"));
     press(&mut sim, &["shoot", "pause"]);
-    choose(&mut sim, Does::Settings);
-    press(&mut sim, &["start"]);
-    choose(&mut sim, Does::FullScreen);
-    press(&mut sim, &["start"]);
-    choose(&mut sim, Does::Resolution);
-    go(&mut sim, vec2!(-1, 0));
-    choose(&mut sim, Does::FpsCap);
-    go(&mut sim, vec2!(-1, 0));
-    choose(&mut sim, Does::SmoothEdges);
-    press(&mut sim, &["start"]);
-    choose(&mut sim, Does::Music);
-    go(&mut sim, vec2!(-1, 0));
-    choose(&mut sim, Does::MouseSpeed);
-    go(&mut sim, vec2!(1, 0));
-    choose(&mut sim, Does::KeyToShoot);
-    let start = sim.game().act(&["start"], &[], Vec2::ZERO);
+    choose(&mut sim, "Settings");
+    press(&mut sim, &["menu_press"]);
+    choose(&mut sim, "Window mode");
+    press(&mut sim, &["menu_press"]);
+    for (name, way) in [
+        ("Resolution", vec2!(-1, 0)),
+        ("FPS cap", vec2!(-1, 0)),
+        ("Smooth edges", vec2!(1, 0)),
+        ("Music", vec2!(-1, 0)),
+        ("Mouse speed", vec2!(1, 0)),
+        ("Stick speed", vec2!(-1, 0)),
+    ] {
+        choose(&mut sim, name);
+        go(&mut sim, way);
+    }
+    choose(&mut sim, "Shoot");
+    let start = sim.game().act(&["menu_press"], &[], Vec2::ZERO);
     sim.step(&[start]);
     assert_eq!(sim.game().keys.wish(), Some(&Wish::NewKey("shoot".to_owned())));
 
     // Back to the pause, and then to the start.
-    press(&mut sim, &["back"]);
-    assert_eq!(sim.game().menu.ids().len(), 1);
-    choose(&mut sim, Does::StartOver);
-    press(&mut sim, &["start"]);
+    press(&mut sim, &["menu_back"]);
+    assert_eq!(chosen(sim.game()), Some("Settings"));
+    choose(&mut sim, "Start over");
+    press(&mut sim, &["menu_press"]);
     let world = sim.game();
-    assert_eq!(world.menu.ids(), []);
+    assert_eq!((world.level(), chosen(world)), (Some("arena1"), None));
     assert_eq!((world.settings.full_screen, world.settings.resolution), (true, 1440));
     assert_eq!((world.settings.fps_cap, world.settings.smooth_edges), (1000, false));
-    let tenths = [Does::MouseSpeed, Does::Music].map(|does| settings::tenths(world, does));
-    assert_eq!(tenths, [11, 9]);
-}
-
-#[test]
-fn bars_can_be_dragged_with_the_mouse() {
-    let mut sim = Sim::<World>::new(SEED, &scenes_at("arena1"));
-    press(&mut sim, &["pause"]);
-    choose(&mut sim, Does::Settings);
-    press(&mut sim, &["start"]);
-    let world = sim.game();
-    let row = world.row.iter().find(|(_, row)| row.does == Does::Effects).unwrap().1;
-    let bar = row.bar.unwrap();
-    let place = world.objects.place(&world.place, bar).position;
-    let width = world.shape[bar].size.x;
-    // Also far beyond the end of the bar, and in another row.
-    for (way, volume) in [(fx!(-0.2), 3), (fx!(0.3), 8), (fx!(-3), 0)] {
-        let up = if way < fx!(-1) { fx!(2) } else { fx!(0) };
-        let mouse = place + Vec2 { x: width * way, y: up };
-        let mouse = sim.game().act(&[], &[], mouse).mouse();
-        sim.step(&[Pad::new([Button::MouseLeft].into_iter(), mouse)]);
-        assert_eq!(settings::tenths(sim.game(), Does::Effects), volume);
-    }
+    assert_eq!((world.settings.mouse_speed, world.sounds.volume("music")), (fx!(1.1), fx!(0.9)));
+    assert_eq!(world.settings.get("stick_speed"), Some(fx!(0.9)));
 }
 
 #[test]
 fn the_title_leads_to_the_game_and_out_of_it() {
     let mut sim = start(SEED);
     sim.step(&[Pad::default()]);
-    press(&mut sim, &["back"]);
-    choose(&mut sim, Does::Quit);
-    let start = sim.game().act(&["start"], &[], Vec2::ZERO);
-    sim.step(&[start]);
+    press(&mut sim, &["menu_back"]);
+    choose(&mut sim, "Quit");
+    let quit = sim.game().act(&["menu_press"], &[], Vec2::ZERO);
+    sim.step(&[quit]);
     assert_eq!(sim.game().keys.wish(), Some(&Wish::Quit));
-    choose(&mut sim, Does::Play);
+    choose(&mut sim, "Play");
     // A controller has one button for both.
-    let start = sim.game().act(&["start", "pause"], &[], Vec2::ZERO);
+    let start = sim.game().act(&["menu_press", "pause"], &[], Vec2::ZERO);
     sim.step(&[start]);
     assert_eq!(sim.game().level(), Some("arena1"));
 }
@@ -506,7 +519,7 @@ fn going_back_after_wrong_guesses_changes_nothing() {
     while rounds == 0 || fighting < 10 * SECOND {
         let world = sim.game();
         if is_over(world) {
-            let again = world.act(&["start"], &[], Vec2::ZERO);
+            let again = world.act(&["menu_press"], &[], Vec2::ZERO);
             for pad in [Pad::default(), again, Pad::default()] {
                 step(&mut sim, pad);
             }
@@ -514,7 +527,7 @@ fn going_back_after_wrong_guesses_changes_nothing() {
         } else if sim.tick() % (3 * SECOND) == 2 * SECOND {
             // Stops the game for a moment.
             for _ in 0..2 {
-                let pause = sim.game().act(&["pause"], &[], Vec2::ZERO);
+                let pause = sim.game().act(&ESCAPE, &[], Vec2::ZERO);
                 step(&mut sim, pause);
                 for _ in 0..SECOND / 4 {
                     step(&mut sim, Pad::default());

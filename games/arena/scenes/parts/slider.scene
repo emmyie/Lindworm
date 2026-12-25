@@ -3,16 +3,19 @@ lindworm-scene 1
 object 00000001 Slider
   place
   shape
+    border 0.06
+    border_color 3a4766
     color 1a1f2e
     corner 0.15
-    order 31
+    order 21
     size 20 0.86
-  row
+  slider
+    bar 00000004
+    fill 00000005
+    grows 0.015
     label Slider
     label_text 00000002
     value_text 00000003
-    bar 00000004
-    fill 00000005
 
 object 00000002 Label
   in 00000001
@@ -21,9 +24,9 @@ object 00000002 Label
   text
     align Left
     color e8ecf5
-    order 32
+    order 22
     size 0.5
-    text Slider
+    text Label
 
 object 00000003 Value
   in 00000001
@@ -32,26 +35,25 @@ object 00000003 Value
   text
     align Right
     color e8ecf5
-    order 32
+    order 22
     size 0.5
-    text 5
+    text Value
 
 object 00000004 Bar
   in 00000001
   place
-    position 4.2 0
+    position 3.4 0
   shape
     color 0b0e16
     corner 0.15
-    order 32
+    order 22
     size 8 0.3
 
 object 00000005 Fill
   in 00000004
   place
-    position -2 0
   shape
-    color e8ecf5
+    color 5ad1ff
     corner 0.15
-    order 33
-    size 4 0.3
+    order 23
+    size 8 0.3

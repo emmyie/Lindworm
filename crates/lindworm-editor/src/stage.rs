@@ -8,12 +8,17 @@ use std::collections::{HashMap, HashSet};
 use lindworm_document::{Change, Document};
 use lindworm_link::{Drawn, DrawnLook, Scenery, number, point, radians};
 use lindworm_player::{KeyReader, Media, Pictures};
+use lindworm_world::__private::{is_in_sight, show_at_rest};
 use lindworm_world::{
     Align, Cell, EntityId, FieldValue, Form, Fx, Objects, Outline, Part, Place, Points, Project,
     Scene, Sheet, Tiles, Vec2, Vertical, edges,
 };
 
 use crate::outline::{self, At};
+
+mod interface;
+
+pub use interface::{Sight, Window};
 
 lindworm_world::project! {
     components {}
@@ -37,6 +42,10 @@ pub struct Stage {
     texts: HashMap<u64, [[f32; 2]; 2]>,
     /// What the user does not want to see at the moment.
     hidden: HashSet<u32>,
+    /// What is on another page of an interface, or scrolled out of sight.
+    unseen: HashSet<u32>,
+    /// The objects whose pages are shown.
+    wanted: Vec<u32>,
     /// The main scene, which is not on this stage, has a camera.
     pub has_outer_camera: bool,
 }
@@ -80,14 +89,21 @@ pub enum Sized {
 
 impl Stage {
     pub fn new(scene: &Scene) -> Stage {
-        Stage::without(scene, HashSet::new())
+        Stage::seen(scene, Sight::default())
     }
 
-    pub fn without(scene: &Scene, hidden: HashSet<u32>) -> Stage {
+    /// The scene as the user looks at it.
+    pub fn seen(scene: &Scene, sight: Sight) -> Stage {
+        let Sight { hidden, window, wanted } = sight;
         // What the game's own components hold does not matter here.
-        let (world, _) = World::load(0, scene);
+        let (mut world, _) = World::load(0, scene);
         let own = world.objects.iter().filter(|(_, object)| object.part_of.is_none());
-        let ids = own.filter_map(|(id, object)| Some((object.scene_id?, id))).collect();
+        let ids: HashMap<u32, EntityId> =
+            own.filter_map(|(id, object)| Some((object.scene_id?, id))).collect();
+        let entities: Vec<EntityId> = wanted.iter().filter_map(|id| ids.get(id).copied()).collect();
+        show_at_rest(&mut world, window.shape(), &entities);
+        let is_unseen = |(_, entity): &(&u32, &EntityId)| !is_in_sight(&world, **entity);
+        let unseen = ids.iter().filter(is_unseen).map(|(id, _)| *id).collect();
         let places = scene.objects.iter().zip(0..).map(|(object, place)| (object.id, place));
         let mut contents: HashMap<u32, Vec<EntityId>> = HashMap::new();
         for (id, _) in world.objects.iter().filter(|(_, object)| object.part_of.is_some()) {
@@ -112,6 +128,8 @@ impl Stage {
             drawn,
             texts: HashMap::new(),
             hidden,
+            unseen,
+            wanted,
             has_outer_camera: false,
         }
     }
@@ -155,7 +173,7 @@ impl Stage {
     }
 
     pub fn is_hidden(&self, id: u32) -> bool {
-        self.hidden.contains(&id)
+        self.hidden.contains(&id) || self.unseen.contains(&id)
     }
 
     pub fn entity(&self, id: u32) -> Option<EntityId> {
@@ -206,6 +224,8 @@ impl Stage {
             Sized::Collider
         } else if world.camera.has(entity) {
             Sized::Camera
+        } else if world.stack.has(entity) {
+            Sized::Contents
         } else {
             Sized::Nothing
         }
@@ -213,6 +233,7 @@ impl Stage {
 
     pub fn bounds(&self, id: u32) -> Bounds {
         match self.entity(id) {
+            Some(entity) if self.world.stack.has(entity) => self.entity_bounds(entity),
             Some(_) if self.sized(id) == Sized::Contents => self.around_contents(id),
             Some(entity) => self.entity_bounds(entity),
             None => Bounds { center: [0.0; 2], angle: 0.0, half: [0.0; 2] },
@@ -227,6 +248,11 @@ impl Stage {
         }
         if let Some(figure) = self.entity_figure(entity) {
             return figure.bounds;
+        }
+        if self.sized_entity(entity) == Sized::Contents
+            && let Some(stack) = self.world.stack.get(entity)
+        {
+            return self.around_stack(entity, stack);
         }
         let place = self.world.objects.place(&self.world.place, entity);
         let angle = radians(place.angle);
@@ -570,8 +596,8 @@ impl Stage {
         set(id, "hinge", "at", vector(point(place.inner_point(to_vec(at)))))
     }
 
-    /// Puts an object at a place in the world.
-    pub fn move_to(&self, document: &Document, id: u32, position: [f32; 2]) -> Change {
+    /// Puts an object that nothing else puts in its place somewhere in the world.
+    fn move_to(&self, document: &Document, id: u32, position: [f32; 2]) -> Change {
         let outer = self.outer(document.parent(id));
         set(id, "place", "position", vector(point(outer.inner_point(to_vec(position)))))
     }
@@ -605,7 +631,7 @@ impl Stage {
             bounds.half[axis] * 2.0 / scale
         });
         let place = self.place_in_text(id, bounds).unwrap_or(bounds.center);
-        let mut changes = vec![self.move_to(document, id, place)];
+        let mut changes = self.move_resized(document, id, place, bounds.half);
         match self.sized(id) {
             Sized::Shape => {
                 changes.push(set(id, "shape", "size", vector(size)));
@@ -649,7 +675,9 @@ impl Stage {
         let place = self.place_in_text(id, bounds).unwrap_or(bounds.center);
         let scale = point(self.place(id).scale)[0].abs();
         let width = bounds.half[0] * 2.0 / if scale == 0.0 { 1.0 } else { scale };
-        vec![self.move_to(document, id, place), set(id, "text", "width", decimal(width, 2))]
+        let mut changes = self.move_all(document, &[(id, place)], None);
+        changes.push(set(id, "text", "width", decimal(width, 2)));
+        changes
     }
 
     /// How an object looks if its size is that of a free form, for [`Stage::resize_to`].
@@ -670,7 +698,8 @@ impl Stage {
     }
 
     /// Puts objects inside of `parent` without moving them in the world. `before`
-    /// is the object that they come before, or nothing for the end.
+    /// is the object that they come before, or nothing for the end. What goes into a stack
+    /// also gets its place in there.
     pub fn put_into(
         &self,
         document: &Document,
@@ -708,6 +737,10 @@ impl Stage {
                 }
             }
             changes.push(Change::Move { object: *id, parent, place });
+        }
+        let around = parent.and_then(|id| self.entity(id));
+        if let Some(stack) = around.filter(|id| self.world.stack.has(*id)) {
+            changes.extend(self.put_into_stack(stack, ids, before));
         }
         changes
     }

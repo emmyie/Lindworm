@@ -25,6 +25,7 @@ use crate::findings::forget;
 use crate::game_settings::use_defaults_of;
 use crate::outline::MOST_TRACED;
 use crate::project::{ACTIONS, Folder, GAME_SETTINGS};
+use crate::ready;
 use crate::sheets::make_smooth;
 use crate::stage::{Stage, collider_like};
 
@@ -129,6 +130,8 @@ pub struct PictureEdit {
     columns: Option<i32>,
     rows: Option<i32>,
     smooth: Option<bool>,
+    edge: Option<i32>,
+    edge_size: Option<f32>,
     /// `None` removes the animation.
     #[serde(default)]
     animations: BTreeMap<String, Option<ClipEdit>>,
@@ -338,6 +341,21 @@ fn set_action(
     Ok(done)
 }
 
+/// Makes the scene of a ready-made part, such as `parts/button`, if there is none yet.
+fn make_ready(document: &mut Document, name: &str) -> String {
+    if document.get(name).is_some() {
+        return String::new();
+    }
+    let Some(changes) = ready::making(document, name) else { return String::new() };
+    let made = changes.iter().filter_map(|change| match change {
+        Change::AddScene { name, .. } => Some(name.as_str()),
+        _ => None,
+    });
+    let made = made.collect::<Vec<_>>().join(", ");
+    document.apply("Add a part", changes);
+    format!(". Made the scenes {made}")
+}
+
 /// `null` gives a setting its usual value again.
 fn change_settings(
     folder: &Folder,
@@ -464,6 +482,14 @@ fn change_picture(
     if [sheet.columns, sheet.rows].iter().any(|side| !(1..=Sheet::MOST).contains(side)) {
         return Err(format!("columns and rows go from 1 to {}", Sheet::MOST));
     }
+    if let Some(edge) = edit.edge {
+        let in_range = Some(edge).filter(|edge| (0..=1024).contains(edge));
+        sheet.edge = in_range.ok_or("edge is a number of pixels up to 1024")?;
+    }
+    if let Some(size) = edit.edge_size {
+        let size = Fx::parse(&size.to_string()).filter(|size| *size >= Fx::ZERO);
+        sheet.edge_size = size.ok_or("edge_size is a number from 0")?;
+    }
     if edit.columns.is_some() || edit.rows.is_some() {
         frames_have_pixels(folder, &sheet)?;
     }
@@ -506,6 +532,7 @@ fn apply(
             unreachable!()
         }
         Edit::Add { name, from, parent, components, .. } => {
+            let made = from.as_deref().map(|from| make_ready(document, from)).unwrap_or_default();
             let name = match (name, &from) {
                 (Some(name), _) => name,
                 (None, Some(from)) => {
@@ -524,7 +551,7 @@ fn apply(
             let object = SceneObject { id, name: name.clone(), from, parent, parts: Vec::new() };
             document.apply("Add", [Change::Insert(vec![(place, object)])]);
             let notes = set(document, known, id, components)?;
-            Ok(format!("Added {name} ({id:08x}){}{notes}", with_parts(document, id)))
+            Ok(format!("Added {name} ({id:08x}){}{notes}{made}", with_parts(document, id)))
         }
         Edit::Set { object, name, parent, components, .. } => {
             let id = find(document.scene(), &object)?;

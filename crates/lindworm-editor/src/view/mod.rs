@@ -17,6 +17,7 @@ mod input;
 mod inspector;
 pub mod paint;
 pub mod painting;
+pub mod parts;
 mod pick;
 mod picker;
 mod picture;
@@ -46,13 +47,14 @@ use crate::actions::{self, Action, ActionInfo, Request};
 use crate::assets::Asset;
 use crate::plugins::Plugins;
 use crate::run::Phase;
+use crate::stage::Window;
 use crate::themes::ThemeFiles;
 use crate::workspace::{Focus, Screen, Workspace};
 
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
-pub use game::{has_controls, hold_mouse, pad};
+pub use game::{has_controls, hold_mouse, nothing_held, pad};
 pub use game_rows::GamePage;
 pub use search::Search;
 pub use settings::{Outcome, Reach, SettingsWindow};
@@ -75,6 +77,8 @@ pub struct ViewState {
     beside_code: f32,
     pub grid: bool,
     pub colliders: bool,
+    /// The shape of the window in which the scene shows interfaces.
+    pub window: Window,
     pub paths: bool,
     scene: scene::SceneView,
     painting: painting::PaintState,
@@ -93,6 +97,8 @@ pub struct ViewState {
     pub files: files::FilesState,
     pub inspector: inspector::InspectorState,
     picker: picker::Picker,
+    /// Where the menu with parts of an interface opens.
+    parts_at: Rect,
     pub shown_file: shown::ShownFile,
     bottom_tab: bottom::BottomTab,
     /// How many lines of output were there, to notice new ones.
@@ -109,6 +115,9 @@ pub struct ViewState {
     code_menu: Rect,
     /// Where the player's mouse is, in the units of a pad.
     game_mouse: [i16; 2],
+    is_mouse_on_game: bool,
+    /// The shape of the area that the game has, as in [`Pad::with_window`](lindworm_world::Pad).
+    pub game_window: u16,
     /// Where the game was shown in the last frame, in pixels: left, top, width and height.
     game_area: Option<[f32; 4]>,
     closed_sections: HashSet<String>,
@@ -124,6 +133,7 @@ impl Default for ViewState {
             beside_code: 430.0,
             grid: true,
             colliders: false,
+            window: Window::default(),
             paths: true,
             scene: scene::SceneView::default(),
             painting: painting::PaintState::default(),
@@ -137,6 +147,7 @@ impl Default for ViewState {
             files: files::FilesState::default(),
             inspector: inspector::InspectorState::default(),
             picker: picker::Picker::default(),
+            parts_at: Rect::default(),
             shown_file: shown::ShownFile::default(),
             bottom_tab: bottom::BottomTab::Problems,
             output_lines: 0,
@@ -148,6 +159,8 @@ impl Default for ViewState {
             find: find::FindState::default(),
             code_menu: Rect::default(),
             game_mouse: [0, 0],
+            is_mouse_on_game: false,
+            game_window: 0,
             game_area: None,
             closed_sections: HashSet::new(),
         }
@@ -276,6 +289,7 @@ fn draw_and_perform(
         ui.finish_typing();
     }
     workspace.view.game_area = None;
+    workspace.view.is_mouse_on_game = false;
 
     ui.fill(window, ui.theme.window);
     let top = window.cut_top(TOP_BAR);
@@ -288,6 +302,7 @@ fn draw_and_perform(
         request = actions::perform(workspace, ui, action).or(request);
     }
 
+    parts::show(workspace, ui);
     toast::show(workspace, ui);
     // They wait until the settings are closed, which Esc would do to both.
     if workspace.view.dialogs.are_covered {
@@ -457,6 +472,15 @@ fn component_icon(name: &str) -> Icon {
         "camera" => Icon::Camera,
         "sound" => Icon::Volume,
         "lifetime" => Icon::Clock,
+        "overlay" => Icon::Computer,
+        "pin" => Icon::Pin,
+        "stack" => Icon::Rows,
+        "pages" => Icon::File,
+        "button" => Icon::Press,
+        "slider" => Icon::Slider,
+        "picker" => Icon::ChevronDown,
+        "entry" => Icon::Keyboard,
+        "bar" => Icon::Bar,
         _ => Icon::Braces,
     }
 }

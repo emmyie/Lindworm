@@ -32,6 +32,7 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [What the hash of the state covers](../tools/faults/planted/hashes.txt) | 24 | The hash forgets the random numbers |
 | [Going back in time](../tools/faults/planted/history.txt) | 12 | The timeline shows a state of a run that was cut |
 | [Keys, mouse, controllers and several players](../tools/faults/planted/inputs.txt) | 12 | Sticks count although a key is held |
+| [Menus and other interfaces](../tools/faults/planted/interface.txt) | 7 | Rules notice the keys of a player who writes a name |
 | [Changing the level and starting again](../tools/faults/planted/levels.txt) | 8 | A new level keeps the touches of the old one |
 | [The index that makes `near` fast](../tools/faults/planted/near.txt) | 33 | The index does not ask for changed places |
 | [Numbers, vectors and angles](../tools/faults/planted/numbers.txt) | 20 | A product is rounded down and not to the nearest |
@@ -41,8 +42,9 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [What the editor and a running game tell each other](../tools/faults/planted/pipe.txt) | 10 | A message that was cut off is read as far as it goes |
 | [Differences between systems](../tools/faults/planted/platforms.txt) | 8 | The rules do something else on Windows |
 | [Random numbers](../tools/faults/planted/random.txt) | 5 | A very wide range uses up two random numbers |
+| [Failed runs that are made shorter](../tools/faults/planted/shorten.txt) | 4 | A shorter run that only breaks a check takes the place of a crash |
 | [Pauses, timers and music](../tools/faults/planted/time.txt) | 8 | A pause begins in the middle of a tick |
-| **All** | **207** | |
+| **All** | **218** | |
 
 The tests notice all of them.
 

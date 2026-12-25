@@ -5,10 +5,11 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
 use crate::blocks::moved;
 use crate::camera::{shaken, view};
+use crate::interface::{Area, Showing, is_dim, overlay_around};
 use crate::sprite::sheet_of;
 use crate::{
-    Align, Blocks, Cells, Color, Form, Mark, Outline, Piece, Place, Sprite, Text, Tiles, Vertical,
-    pieces,
+    Align, Blocks, Cells, Color, Form, Mark, Outline, Overlay, Piece, Place, Sprite, Text, Tiles,
+    Vertical, pieces,
 };
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
@@ -39,6 +40,8 @@ pub struct Item {
     pub half: Vec2,
     pub color: Color,
     pub look: Look,
+    /// Nothing of it shows outside of this, because it is in a list that scrolls.
+    pub area: Option<Area>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -90,6 +93,24 @@ pub struct Frame {
     /// Shown as in a mirror.
     pub flip: bool,
     pub smooth: bool,
+    /// How many pixels at each side are not stretched, and how wide they are in the world. See
+    /// [`Sheet::edge`](crate::Sheet::edge).
+    pub edge: i32,
+    pub edge_size: Fx,
+}
+
+impl Item {
+    fn dim(&mut self) {
+        self.color.dim();
+        match &mut self.look {
+            Look::Shape { border_color, .. } => border_color.dim(),
+            Look::Text(writing) => {
+                writing.outline_color.dim();
+                writing.shadow_color.dim();
+            }
+            Look::Sprite(_) | Look::Tiles(..) => {}
+        }
+    }
 }
 
 impl Frame {
@@ -103,6 +124,8 @@ impl Frame {
             number: sprite.frame,
             flip: sprite.flip != is_mirrored,
             smooth: smooth.unwrap_or(blocks.game.smooth_pictures),
+            edge: sheet.map_or(0, |sheet| sheet.edge),
+            edge_size: sheet.map_or(Fx::ZERO, |sheet| sheet.edge_size),
         }
     }
 
@@ -171,7 +194,9 @@ impl Picture {
         }
         for (id, sprite) in blocks.sprite.iter() {
             let place = place_of(id);
-            let look = Look::Sprite(Frame::new(sprite, blocks, place.scale.x < Fx::ZERO));
+            let mut frame = Frame::new(sprite, blocks, place.scale.x < Fx::ZERO);
+            frame.edge_size = frame.edge_size.saturating_mul(line_scale(&place));
+            let look = Look::Sprite(frame);
             items.push((sprite.order, item(id, &place, sprite.size, sprite.color, look)));
         }
         for (id, tiles) in blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty()) {
@@ -185,14 +210,32 @@ impl Picture {
             let look = Look::Text(Writing::new(text, &place, blocks));
             items.push((text.order, item(id, &place, size, text.color, look)));
         }
-        // Objects with the same order keep the order of their ids.
-        items.sort_by_key(|(order, item)| (*order, item.object));
+        let showing = Showing::of(blocks);
+        if showing.is_needed() {
+            items.retain(|(_, item)| !showing.is_hidden(item.object));
+            items.iter_mut().for_each(|(_, item)| item.area = showing.area(item.object));
+        }
+        if blocks.overlay.iter().next().is_some() {
+            for (_, item) in items.iter_mut().filter(|(_, item)| is_dim(blocks, item.object)) {
+                item.dim();
+            }
+            // Overlays lie over the world, and one with all of it over the other.
+            let height = |object| overlay_around(blocks, object).map(Overlay::height_on_screen);
+            items.sort_by_cached_key(|(order, item)| (height(item.object), *order, item.object));
+        } else {
+            // Objects with the same order keep the order of their ids.
+            items.sort_by_key(|(order, item)| (*order, item.object));
+        }
         let mut items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
         let shaken = shaken(blocks, &camera);
         if shaken != Vec2::ZERO {
             // What the camera takes along has a fixed place on the screen.
             for item in items.iter_mut().filter(|item| is_in_camera(blocks, item.object)) {
                 item.center = moved(item.center, shaken);
+                item.area = item.area.map(|Area { from, to }| Area {
+                    from: moved(from, shaken),
+                    to: moved(to, shaken),
+                });
             }
         }
         Picture {
@@ -208,14 +251,16 @@ impl Picture {
 
 fn is_in_camera(blocks: &Blocks, object: EntityId) -> bool {
     let camera = blocks.camera.iter().next().map(|(id, _)| id);
-    Some(object) == camera || blocks.objects.parents(object).any(|outer| Some(outer) == camera)
+    overlay_around(blocks, object).is_some()
+        || Some(object) == camera
+        || blocks.objects.parents(object).any(|outer| Some(outer) == camera)
 }
 
 /// An item that is `size` large before the scale of its place.
 fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -> Item {
     let half = |size: Fx, scale: Fx| length(size.saturating_mul(scale)) * Fx::ratio(1, 2);
     let half = Vec2::new(half(size.x, place.scale.x), half(size.y, place.scale.y));
-    Item { object, center: place.position, angle: place.angle, half, color, look }
+    Item { object, center: place.position, angle: place.angle, half, color, look, area: None }
 }
 
 /// Without the sign. Unlike [`Fx::abs`], it works for every number, also for

@@ -96,6 +96,12 @@ pub struct Pad {
     actions: u128,
     ways: Ways,
     has_switched_window: bool,
+    /// Width by height of the window, in units of 1/[`Pad::WINDOW_UNIT`]. 0 for 16 by 9.
+    window: u16,
+    /// Whether a controller was used last, and not the keyboard or the mouse.
+    uses_controller: bool,
+    letter: Option<char>,
+    wheel: i8,
 }
 
 impl Pad {
@@ -105,6 +111,9 @@ impl Pad {
 
     /// How many steps of a stick are between its middle and its edge.
     pub const WAY_UNIT: i8 = 127;
+
+    /// The shape of a window that is as high as it is wide.
+    pub const WINDOW_UNIT: u16 = 1024;
 
     /// `mouse` is measured from the middle of the view in units of
     /// 1/[`Pad::MOUSE_UNIT`] of half its height. Positive `y` is up.
@@ -126,6 +135,34 @@ impl Pad {
         Pad { has_switched_window: true, ..self }
     }
 
+    /// The same, but the window has this width by height, in units of
+    /// 1/[`Pad::WINDOW_UNIT`]. 0 stands for 16 by 9.
+    pub fn with_window(self, window: u16) -> Pad {
+        Pad { window, ..self }
+    }
+
+    /// The same, and the player uses a controller.
+    pub fn with_controller(self, uses_controller: bool) -> Pad {
+        Pad { uses_controller, ..self }
+    }
+
+    /// The same, and the player types this letter, or takes one out with
+    /// [`Entry::DELETE`](crate::Entry::DELETE).
+    pub fn with_letter(self, letter: Option<char>) -> Pad {
+        Pad { letter, ..self }
+    }
+
+    /// The same, and the wheel of the mouse turns by so many steps. Positive is up.
+    pub fn with_wheel(self, wheel: i8) -> Pad {
+        Pad { wheel, ..self }
+    }
+
+    /// What is still so in the tick after this one if the player does nothing new: a key
+    /// stays down, but a letter is typed once.
+    pub fn held_on(self) -> Pad {
+        Pad { letter: None, wheel: 0, has_switched_window: false, ..self }
+    }
+
     pub(crate) fn has_switched_window(self) -> bool {
         self.has_switched_window
     }
@@ -140,6 +177,26 @@ impl Pad {
         self.mouse
     }
 
+    /// The letter that is typed, as in [`Pad::with_letter`].
+    pub fn letter(self) -> Option<char> {
+        self.letter
+    }
+
+    /// How far the wheel turns, as in [`Pad::with_wheel`].
+    pub fn wheel(self) -> i8 {
+        self.wheel
+    }
+
+    /// The shape of the window, as in [`Pad::with_window`].
+    pub fn window(self) -> u16 {
+        self.window
+    }
+
+    /// Whether the player uses a controller.
+    pub fn uses_controller(self) -> bool {
+        self.uses_controller
+    }
+
     /// The pad as numbers, to send it to another program or to save it. The first one
     /// is all there was in older versions, whose runs can still be read: the buttons,
     /// the mouse, 32 actions and 2 ways. Everything else is in the other two.
@@ -150,8 +207,13 @@ impl Pad {
         let start = some_actions << 64 | x << 48 | y << 32 | u128::from(self.buttons);
         [
             pack(&[first, second]) << 96 | start,
-            u128::from(self.has_switched_window) << 96 | self.actions >> 32,
-            pack(&others),
+            u128::from(self.uses_controller) << 113
+                | u128::from(self.window) << 97
+                | u128::from(self.has_switched_window) << 96
+                | self.actions >> 32,
+            u128::from(self.wheel.cast_unsigned()) << 117
+                | self.letter.map_or(0, |letter| u128::from(u32::from(letter))) << 96
+                | pack(&others),
         ]
     }
 
@@ -166,6 +228,10 @@ impl Pad {
             actions: more << 32 | u128::from((start >> 64) as u32),
             ways: [way(start >> 96), way(start >> 112), a, b, c, d, e, f],
             has_switched_window: more >> 96 & 1 != 0,
+            window: (more >> 97) as u16,
+            uses_controller: more >> 113 & 1 != 0,
+            letter: char::from_u32((others >> 96) as u32 & 0x1f_ffff).filter(|it| *it != '\0'),
+            wheel: ((others >> 117) as u8).cast_signed(),
         }
     }
 
@@ -281,6 +347,14 @@ pub struct Keys {
     ways: [Vec2; 8],
     wish: Option<Wish>,
     pointer: Pointer,
+    /// As in a [`Pad`].
+    window: u16,
+    uses_controller: bool,
+    letter: Option<char>,
+    wheel: i8,
+    /// Whether the player writes into an [`Entry`](crate::Entry), so that rules notice no
+    /// keys.
+    is_writing: bool,
     /// The same during a whole run.
     actions: Arc<Actions>,
 }
@@ -293,7 +367,21 @@ struct Held {
 
 /// The keys with the actions taken from the scenes again, which they are a copy of.
 pub fn rebuilt_keys(keys: &Keys, scenes: &Scene) -> Keys {
-    let Keys { now, before, mouse, has_mouse_moved, ways, wish, pointer, actions: _ } = keys;
+    let Keys {
+        now,
+        before,
+        mouse,
+        has_mouse_moved,
+        ways,
+        wish,
+        pointer,
+        window,
+        uses_controller,
+        letter,
+        wheel,
+        is_writing,
+        actions: _,
+    } = keys;
     Keys {
         now: *now,
         before: *before,
@@ -302,13 +390,40 @@ pub fn rebuilt_keys(keys: &Keys, scenes: &Scene) -> Keys {
         ways: *ways,
         wish: wish.clone(),
         pointer: *pointer,
+        window: *window,
+        uses_controller: *uses_controller,
+        letter: *letter,
+        wheel: *wheel,
+        is_writing: *is_writing,
         actions: Arc::new(scenes.actions.clone()),
     }
 }
 
 impl StateHash for Keys {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Keys { now, before, mouse, has_mouse_moved, ways, wish, pointer, actions } = self;
+        let Keys {
+            now,
+            before,
+            mouse,
+            has_mouse_moved,
+            ways,
+            wish,
+            pointer,
+            window,
+            uses_controller,
+            letter,
+            wheel,
+            is_writing,
+            actions,
+        } = self;
+        // These came with 0.1.9. The hashes that games have stored before stay the same.
+        let letter = letter.map_or(0, u32::from);
+        let new = [(*window).into(), letter, u32::from(wheel.cast_unsigned())];
+        let is_new = [*uses_controller, *is_writing];
+        if new != [0; 3] || is_new != [false; 2] {
+            new.hash_into(hasher);
+            is_new.hash_into(hasher);
+        }
         (*pointer as u8).hash_into(hasher);
         now.buttons.hash_into(hasher);
         before.buttons.hash_into(hasher);
@@ -346,6 +461,11 @@ impl Keys {
         self.now = Held { buttons: pad.buttons, actions: pad.actions };
         let [x, y] = pad.mouse.map(|value| Fx::ratio(value.into(), Pad::MOUSE_UNIT.into()));
         let mouse = Vec2::new(x, y);
+        self.window = pad.window;
+        self.uses_controller = pad.uses_controller;
+        self.letter = pad.letter;
+        self.wheel = pad.wheel;
+        self.is_writing = false;
         self.has_mouse_moved = mouse != self.mouse;
         self.mouse = mouse;
         self.ways = pad.ways.map(|way| {
@@ -392,10 +512,47 @@ impl Keys {
 
     #[track_caller]
     fn is_held(&self, held: Held, what: Asked) -> bool {
-        match what {
+        // An action that does not exist is a mistake at any time.
+        let is_held = match what {
             Asked::Button(button) => held.buttons & button.bit() != 0,
             Asked::Action(name) => held.actions >> self.place(name, ActionKind::Button) & 1 != 0,
-        }
+        };
+        is_held && !self.is_writing
+    }
+
+    /// The same as [`Keys::held`], also while the player writes.
+    pub(crate) fn is_down(&self, button: Button) -> bool {
+        self.now.buttons & button.bit() != 0
+    }
+
+    pub(crate) fn set_window(&mut self, window: u16) {
+        self.window = window;
+    }
+
+    pub(crate) fn set_writing(&mut self, is_writing: bool) {
+        self.is_writing = is_writing;
+    }
+
+    /// Whether the player writes into an [`Entry`](crate::Entry). Meanwhile, no key is held
+    /// and no direction points anywhere, so that no rule takes a letter for something else.
+    pub fn is_writing(&self) -> bool {
+        self.is_writing
+    }
+
+    /// The letter that was typed in this tick, as long as the player writes into an
+    /// [`Entry`](crate::Entry).
+    pub fn letter(&self) -> Option<char> {
+        self.letter
+    }
+
+    /// How far the wheel of the mouse turned in this tick. Positive is up.
+    pub fn wheel(&self) -> i32 {
+        self.wheel.into()
+    }
+
+    /// Whether the player used a controller last, and not the keyboard or the mouse.
+    pub fn uses_controller(&self) -> bool {
+        self.uses_controller
     }
 
     /// Where an action such as `move` points. The length is from 0 to 1, because a
@@ -406,7 +563,8 @@ impl Keys {
     /// If there is no such action, or if it is a button.
     #[track_caller]
     pub fn direction_of(&self, action: &str) -> Vec2 {
-        way_at(self.ways, self.place(action, ActionKind::Direction))
+        let way = way_at(self.ways, self.place(action, ActionKind::Direction));
+        if self.is_writing { Vec2::ZERO } else { way }
     }
 
     #[track_caller]
@@ -503,6 +661,20 @@ impl Keys {
         self.mouse
     }
 
+    /// Half the width and height of what the window shows, where 1 is half the height of
+    /// the camera. A narrow window shows more above and below.
+    pub fn window_half(&self) -> Vec2 {
+        let normal = Fx::ratio(16, 9);
+        let shape = Fx::ratio(self.window.into(), Pad::WINDOW_UNIT.into());
+        if self.window == 0 {
+            Vec2::new(normal, Fx::ONE)
+        } else if shape >= normal {
+            Vec2::new(shape, Fx::ONE)
+        } else {
+            Vec2::new(normal, normal.saturating_div(shape))
+        }
+    }
+
     /// Whether the mouse was moved in this tick. This tells apart who aims with it and
     /// who aims with a stick.
     pub fn has_mouse_moved(&self) -> bool {
@@ -530,7 +702,8 @@ mod tests {
         let held = [0, 31, 32, 95, 127];
         let old = Pad::new([Button::A, Button::MouseMiddle].into_iter(), [-7, 300]);
         let full = old.with_actions(held.into_iter(), ways);
-        for pad in [full, full.with_switched_window()] {
+        let new = full.with_window(u16::MAX).with_controller(true).with_letter(Some(char::MAX));
+        for pad in [full, full.with_switched_window(), new, new.with_wheel(-128)] {
             assert_eq!(Pad::from_bits(pad.to_bits()), pad);
         }
         assert_eq!(full.actions.count_ones(), 5);

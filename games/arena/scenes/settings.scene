@@ -2,16 +2,19 @@ lindworm-scene 1
 
 object 00000001 Settings
   place
-  menu
+  overlay
     layer 2
+    move_sound tick.wav
+    press_sound press.wav
+    resizes false
 
 object 00000002 Backdrop
   in 00000001
   place
   shape
     color 10131d
-    order 30
-    size 60 24
+    order 10
+    size 80 80
 
 object 00000003 Title
   in 00000001
@@ -19,7 +22,7 @@ object 00000003 Title
     position 0 8.8
   text
     color 5ad1ff
-    order 31
+    order 22
     size 1.1
     text Settings
 
@@ -29,194 +32,264 @@ object 00000004 Hint
     position 0 -9.1
   text
     color 8a93ad
-    order 31
+    order 22
     size 0.45
-    text Left and right change it. {back} goes back.
+    text Left and right change it. {menu_back} goes back.
 
-object 00000005 Picture
+object 00000021 List
   in 00000001
   place
-    position -12.5 7.15
+    position 0 7.8
+  stack
+    gap 0.09
+    holds Top
+    room 0.1
+    shows 15
+    thumb 00000023
+
+object 00000005 Picture
+  in 00000021
+  place
+    position 0 0
   text
     align Left
     color 5ad1ff
-    order 31
+    order 22
     size 0.5
     text Picture
 
 object 00000010 Window mode
   from parts/setting
-  in 00000001
+  in 00000021
   place
-    position 2.5 7.15
-  row
-    does FullScreen
+    position 0 -1
+  picker
+    choices Window, Full screen
     label Window mode
+    sets FullScreen
 
 object 00000011 Resolution
   from parts/setting
-  in 00000001
+  in 00000021
   place
-    position 2.5 6.2
-  row
-    does Resolution
+    position 0 -2
+  picker
+    choices Automatic, 1280 x 720, 1600 x 900, 1920 x 1080, 2560 x 1440
     label Resolution
+    numbers 0, 720, 900, 1080, 1440
+    sets Resolution
 
 object 00000012 VSync
   from parts/setting
-  in 00000001
+  in 00000021
   place
-    position 2.5 5.25
-  row
-    does Vsync
+    position 0 -3
+  picker
+    choices Off, On
     label VSync
+    sets Vsync
 
 object 0000001f FPS cap
   from parts/setting
-  in 00000001
+  in 00000021
   place
-    position 2.5 4.3
-  row
-    does FpsCap
+    position 0 -4
+  picker
+    choices None, 30, 60, 120, 144, 240, 500, 1000
     label FPS cap
+    numbers 0, 30, 60, 120, 144, 240, 500, 1000
+    sets FpsCap
 
 object 0000001e Smooth edges
   from parts/setting
-  in 00000001
+  in 00000021
   place
-    position 2.5 3.35
-  row
-    does SmoothEdges
+    position 0 -5
+  picker
+    choices Off, On
     label Smooth edges
+    sets SmoothEdges
 
 object 00000013 Camera shake
   from parts/slider
-  in 00000001
+  in 00000021
   place
-    position 2.5 2.4
-  row
-    does Shake
+    position 0 -6
+  slider
     label Camera shake
+    name shake
+    percent true
+    sets Own
+    value 1
+
+object 00000020 Interface size
+  from parts/slider
+  in 00000021
+  place
+    position 0 -7
+  slider
+    label Interface size
+    least 0.7
+    most 1.3
+    percent true
+    sets InterfaceSize
+    value 1
 
 object 00000006 Sound
-  in 00000001
+  in 00000021
   place
-    position -12.5 1.25
+    position 0 -8
   text
     align Left
     color 5ad1ff
-    order 31
+    order 22
     size 0.5
     text Sound
 
 object 00000014 Volume
   from parts/slider
-  in 00000001
+  in 00000021
   place
-    position 2.5 1.25
-  row
-    does Volume
+    position 0 -9
+  slider
     label Volume
+    name all
+    percent true
+    sets Volume
+    value 1
 
 object 00000015 Music
   from parts/slider
-  in 00000001
+  in 00000021
   place
-    position 2.5 0.3
-  row
-    does Music
+    position 0 -10
+  slider
     label Music
+    name music
+    percent true
+    sets Volume
+    value 1
 
 object 00000016 Effects
   from parts/slider
-  in 00000001
+  in 00000021
   place
-    position 2.5 -0.65
-  row
-    does Effects
+    position 0 -11
+  slider
     label Effects
+    name effects
+    percent true
+    sets Volume
+    value 1
 
 object 00000007 Aim
-  in 00000001
+  in 00000021
   place
-    position -12.5 -1.8
+    position 0 -12
   text
     align Left
     color 5ad1ff
-    order 31
+    order 22
     size 0.5
     text Aim
 
 object 00000017 Mouse speed
   from parts/slider
-  in 00000001
+  in 00000021
   place
-    position 2.5 -1.8
-  row
-    does MouseSpeed
+    position 0 -13
+  slider
     label Mouse speed
+    least 0.2
+    most 3
+    percent true
+    sets MouseSpeed
+    value 1
 
 object 00000018 Stick speed
   from parts/slider
-  in 00000001
+  in 00000021
   place
-    position 2.5 -2.75
-  row
-    does StickSpeed
+    position 0 -14
+  slider
     label Stick speed
+    least 0.1
+    name stick_speed
+    percent true
+    sets Own
+    value 1
 
 object 00000008 Keys
-  in 00000001
+  in 00000021
   place
-    position -12.5 -3.9
+    position 0 -15
   text
     align Left
     color 5ad1ff
-    order 31
+    order 22
     size 0.5
     text Keys
 
 object 00000019 Walk
-  from parts/setting
-  in 00000001
+  from parts/key
+  in 00000021
   place
-    position 2.5 -3.9
-  row
-    does KeysToWalk
+    position 0 -16
+  button
+    action move
     label Walk
 
 object 0000001a Shoot
-  from parts/setting
-  in 00000001
+  from parts/key
+  in 00000021
   place
-    position 2.5 -4.85
-  row
-    does KeyToShoot
+    position 0 -17
+  button
+    action shoot
     label Shoot
 
 object 0000001b Pause
-  from parts/setting
-  in 00000001
+  from parts/key
+  in 00000021
   place
-    position 2.5 -5.8
-  row
-    does KeyToPause
+    position 0 -18
+  button
+    action pause
     label Pause
 
 object 0000001c First keys again
-  from parts/setting
-  in 00000001
+  from parts/line
+  in 00000021
   place
-    position 2.5 -6.75
-  row
+    position 0 -19
+  button
     does FirstKeys
     label First keys again
 
-object 0000001d Back
-  from parts/setting
+object 00000022 Track
   in 00000001
   place
-    position 2.5 -7.9
-  row
-    does Back
+    position 10.8 0.3
+  shape
+    color 1a1f2e
+    corner 0.15
+    order 21
+    size 0.3 15
+
+object 00000023 Thumb
+  in 00000022
+  place
+  shape
+    color 5ad1ff
+    corner 0.15
+    order 22
+    size 0.3 5
+
+object 0000001d Back
+  from parts/line
+  in 00000001
+  place
+    position 0 -8.1
+  button
+    does Close
     label Back

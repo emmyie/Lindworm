@@ -446,7 +446,7 @@ fn move_to_middle(workspace: &Workspace, id: u32, component: &str, middle: At) -
     if shift == Vec2::ZERO {
         return Vec::new();
     }
-    let mut changes = vec![workspace.stage.move_to(&workspace.document, id, middle)];
+    let mut changes = workspace.stage.move_all(&workspace.document, &[(id, middle)], None);
     for name in ["shape", "collider"] {
         let Some((points, _)) = points_outline(object, name) else { continue };
         let moved: Vec<At> = points.iter().map(|at| lindworm_link::point(at - shift)).collect();

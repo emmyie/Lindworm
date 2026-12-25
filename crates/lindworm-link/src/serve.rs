@@ -280,7 +280,8 @@ impl<W: Project> Host<W> {
             tell_tick(0);
             start.elapsed() < LONGEST_SHORTENING
         })?;
-        Some(failure.run.pads.into_iter().map(Pad::to_bits).collect())
+        // One that does not fail again must not take the place of the run.
+        failure.repeats().then(|| failure.run.pads.into_iter().map(Pad::to_bits).collect())
     }
 
     fn tell_strays(&mut self) -> io::Result<()> {
@@ -358,7 +359,12 @@ impl<W: Project> Host<W> {
             Some((_, bot)) => Box::new(bot),
             None if bot == RandomPlayer::NAME => {
                 let mut player = self.random_player();
-                Box::new(move |_| Some(player.press()))
+                Box::new(move |world| {
+                    let is_writing = world.blocks().keys.is_writing();
+                    let pad = player.press();
+                    // Otherwise nothing reads it, and the inputs would only get longer.
+                    Some(if is_writing { pad } else { pad.with_letter(None) })
+                })
             }
             None => return Ok(Some(format!("The game has no bot called `{bot}`."))),
         };

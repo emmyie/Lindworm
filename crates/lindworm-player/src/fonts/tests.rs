@@ -115,14 +115,8 @@ fn the_name_of_a_key_stays_together() {
 #[test]
 fn letters_and_pictures_appear_one_after_the_other() {
     let mut fonts = Fonts::default();
-    let frame = FrameInfo {
-        picture: "coin.png".to_owned(),
-        columns: 1,
-        rows: 1,
-        number: 0,
-        flip: false,
-        smooth: false,
-    };
+    let frame =
+        FrameInfo { picture: "coin.png".to_owned(), columns: 1, rows: 1, ..FrameInfo::default() };
     let text = "{jump}{#ff0000}a{coin.png}{#}b{other}";
     let words = Words {
         keys: vec![key("jump", "Left click")],
@@ -141,6 +135,7 @@ fn letters_and_pictures_appear_one_after_the_other() {
         half: [0.0, 0.5],
         color: [255; 4],
         look: lindworm_link::DrawnLook::Text(words.clone()),
+        area: None,
     };
     let count = |shown| {
         let mut canvas = Canvas::new([10.0; 2]);
@@ -164,6 +159,7 @@ fn a_full_atlas_does_not_take_letters_from_the_frame_that_is_made() {
             half: [0.0, 0.5],
             color: [255; 4],
             look: lindworm_link::DrawnLook::Text(words("pixel", text)),
+            area: None,
         };
         let mut canvas = Canvas::new([10.0; 2]);
         fonts.paint(&mut canvas, &item, &words("pixel", text), &Pictures::default());

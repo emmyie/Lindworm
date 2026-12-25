@@ -21,6 +21,9 @@ fn menu(world: &mut World) {
     if world.keys.pressed(Button::Enter) {
         world.open_level("cave");
     }
+    if world.keys.pressed(Button::Q) {
+        world.objects.remove(world.objects.find("Stone").unwrap());
+    }
 }
 
 fn walk(world: &mut World) {
@@ -260,6 +263,20 @@ fn a_pause_stops_everything_but_the_menu() {
     assert_eq!(x_of(&sim, "Hero"), fx!(3));
     assert!(height(&sim) < before);
     assert_eq!(heard(&sim), ["fire.ogg", "theme.ogg"]);
+}
+
+/// The systems in the list `always` are like all others in this.
+#[test]
+fn what_the_menu_removes_never_reaches_the_next_system() {
+    let (mut world, _) = World::load(1, &Scene::parse(GAME).unwrap());
+    let stone = world.objects.find("Stone").unwrap();
+    let pad = Pad::new([Button::Q].into_iter(), [0, 0]);
+    let last = World::SYSTEMS.iter().position(|system| system.name == "menu").unwrap();
+    for system in &World::SYSTEMS[..=last] {
+        assert!(world.body.has(stone), "before {}", system.name);
+        (system.run)(&mut world, &Tick { number: 0, inputs: &[pad] });
+    }
+    assert!(world.objects.get(stone).is_none() && !world.body.has(stone));
 }
 
 #[test]

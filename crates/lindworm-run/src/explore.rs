@@ -146,6 +146,10 @@ impl<W: Project> Search<W> {
             if tick % stretch == 0 {
                 pad = self.player.press();
             }
+            if !sim.game().blocks().keys.is_writing() {
+                // Nothing reads it, and the inputs would only get longer.
+                pad = pad.with_letter(None);
+            }
             pads.push(pad);
             *left -= 1;
             if let Some(wrong) = step_and_check(&mut sim, pad) {

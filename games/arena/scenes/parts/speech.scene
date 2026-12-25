@@ -2,17 +2,27 @@ lindworm-scene 1
 
 object 00000001 Speech
   place
+  speech
+    face 00000002
+    words 00000003
+  overlay
+    closes false
+
+object 00000004 Panel
+  in 00000001
+  place
+    position 0 -7.9
   shape
     color 10131dd9
     corner 0.3
     order 14
     size 19 2.6
-  speech
-    face 00000002
-    words 00000003
+  pin
+    away 0 0.8
+    to Bottom
 
 object 00000002 Robot
-  in 00000001
+  in 00000004
   place
     position -7.9 0
   sprite
@@ -23,7 +33,7 @@ object 00000002 Robot
     frames listen
 
 object 00000003 Words
-  in 00000001
+  in 00000004
   place
     position -6.2 0
   text

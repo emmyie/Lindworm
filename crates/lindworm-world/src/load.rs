@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Vec2};
 
+use crate::interface::settle;
 use crate::project::remove_gone;
 use crate::scene::top_of;
 use crate::sprite::{Animated, begin_animations, sheet_of};
@@ -30,8 +31,9 @@ pub struct Issue {
 pub fn load(world: &mut impl Project, all: &Scene) -> Vec<Issue> {
     let (_, mut issues) =
         adding(world, all, |loader| loader.add_all("", &all.objects, Within::World));
-    if let Some(level) = &all.level {
-        issues.extend(open_level(world, all, level));
+    match &all.level {
+        Some(level) => issues.extend(open_level(world, all, level)),
+        None => settle(world),
     }
     issues
 }
@@ -89,6 +91,7 @@ pub fn open_level(world: &mut impl Project, all: &Scene, name: &str) -> Vec<Issu
             Err(problem) => loader.report("", 0, "", "", problem),
         }
     });
+    settle(world);
     issues
 }
 

@@ -1,13 +1,18 @@
+use std::collections::VecDeque;
+
 use lindworm_app::{Controls, KeyCode, MouseButton, PadButton};
 use lindworm_link::{DrawnLook, KeyInfo, Scenery, WishInfo};
 use lindworm_world::{
-    Action, ActionKind, Actions, Binding, Button, Key, Pad, Piece, Stick, Ways, pieces, way_of_keys,
+    Action, ActionKind, Actions, Binding, Button, Entry, Key, Pad, Piece, Stick, Ways, pieces,
+    way_of_keys,
 };
 
 /// A stick that nobody touches is rarely exactly in its middle, and does not always
 /// reach its edge. Both are parts of the way from the middle to the edge.
 const DEAD_ZONE: f32 = 0.2;
 const EDGE: f32 = 0.95;
+/// A wheel that turns while no tick runs is not remembered further than this.
+const MOST_WHEEL: f32 = 4.0;
 /// How far to push a stick to choose it, or to show that the controller is used.
 const PUSHED: f32 = 0.6;
 
@@ -31,6 +36,12 @@ pub struct KeyReader {
     asked: Option<Asked>,
     /// Texts name the keys of whatever was used last.
     uses_controller: bool,
+    /// Whether the player writes, so that the game needs letters.
+    is_writing: bool,
+    /// What was typed and is not in a pad yet. There is one letter in each.
+    letters: VecDeque<char>,
+    /// How far the wheel turned that is not in a pad yet.
+    wheel: f32,
 }
 
 /// The player is asked for another key.
@@ -111,6 +122,11 @@ impl KeyReader {
         let held = Key::ALL.iter().copied().filter(|key| is_held(controls, *key)).collect();
         let sticks = [Stick::Left, Stick::Right].map(|stick| stick_of(controls, stick));
         self.notice(held, sticks);
+        self.wheel = (self.wheel + controls.scrolled).clamp(-MOST_WHEEL, MOST_WHEEL);
+        if self.is_writing {
+            self.letters.extend(controls.text.chars());
+            self.letters.extend(controls.typed(KeyCode::Backspace).then_some(Entry::DELETE));
+        }
         self.controllers = controls.gamepads.iter().map(|gamepad| gamepad.name.clone()).collect();
     }
 
@@ -129,6 +145,21 @@ impl KeyReader {
         self.choose();
     }
 
+    /// Whether the player writes into an [`Entry`]. Otherwise, letters do not become a part
+    /// of the run.
+    pub fn set_writing(&mut self, is_writing: bool) {
+        self.is_writing = is_writing;
+        if !is_writing {
+            self.letters.clear();
+        }
+    }
+
+    /// A tick has got the last [`pad`](KeyReader::pad), so the next letter can follow.
+    pub fn next_tick(&mut self) {
+        self.letters.pop_front();
+        self.wheel -= self.wheel.trunc();
+    }
+
     /// What the player does. `mouse` is where it points, as in [`Pad::new`].
     pub fn pad(&self, mouse: [i16; 2]) -> Pad {
         if self.asked.is_some() {
@@ -143,7 +174,9 @@ impl KeyReader {
         for (way, action) in ways.iter_mut().zip(self.now.of_kind(ActionKind::Direction)) {
             *way = self.way(action);
         }
-        Pad::new(buttons, mouse).with_actions(actions, ways)
+        let pad = Pad::new(buttons, mouse).with_actions(actions, ways);
+        let pad = pad.with_controller(self.uses_controller).with_wheel(self.wheel as i8);
+        pad.with_letter(self.letters.front().copied())
     }
 
     /// Keys are stronger than sticks, and the stick that is pushed further is
@@ -439,7 +472,7 @@ button shoot
 
     fn push(reader: &mut KeyReader, keys: &[Key], left: [f32; 2]) -> Pad {
         reader.notice(keys.to_vec(), [left, [0.0; 2]]);
-        reader.pad([0, 0])
+        reader.pad([0, 0]).with_controller(false)
     }
 
     fn first(way: [i8; 2]) -> Ways {
@@ -457,6 +490,32 @@ button shoot
         let keys = reader.keys_in("{move}, {shoot}, {other}");
         assert!(keys.iter().all(|key| key.action != "other"), "there is no such action");
         keys.into_iter().map(|key| key.label).collect::<Vec<_>>().join(", ")
+    }
+
+    #[test]
+    fn each_letter_is_typed_in_one_tick() {
+        let mut reader = reader();
+        let type_and_scroll = |reader: &mut KeyReader, text: &str, scrolled: f32| {
+            let mut controls = Controls::default();
+            (controls.text, controls.scrolled) = (text.to_owned(), scrolled);
+            reader.read(&controls);
+        };
+        type_and_scroll(&mut reader, "wasd", 0.0);
+        assert_eq!(reader.pad([0, 0]), Pad::default(), "nobody writes");
+        reader.set_writing(true);
+        type_and_scroll(&mut reader, "Hi", 1.5);
+        let typed = |letter| Pad::default().with_letter(letter);
+        assert_eq!(reader.pad([0, 0]), typed(Some('H')).with_wheel(1));
+        type_and_scroll(&mut reader, "", 0.0);
+        assert_eq!(reader.pad([0, 0]), typed(Some('H')).with_wheel(1), "no tick has got it");
+        reader.next_tick();
+        type_and_scroll(&mut reader, "", 0.5);
+        assert_eq!(reader.pad([0, 0]), typed(Some('i')).with_wheel(1), "two halves");
+        reader.next_tick();
+        assert_eq!(reader.pad([0, 0]), Pad::default());
+
+        reader.notice(vec![Key::PadRightTrigger], [[0.0; 2]; 2]);
+        assert_eq!(reader.pad([0, 0]), doing(true, [0, 0]).with_controller(true));
     }
 
     #[test]

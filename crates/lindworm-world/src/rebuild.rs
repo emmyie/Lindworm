@@ -12,6 +12,7 @@
 //! | Chunks of a map, which copies share | `Cells` | read again into new chunks |
 //! | A copy of the actions of the game | `Keys` | taken from the scenes |
 //! | IDs while a scene is added | `Objects` | empty, as between two ticks |
+//! | What was added during a tick | `Objects` | empty, as between two ticks |
 //!
 //! The scenes and their sheets are read once, and nothing in them is worked out from the
 //! rest. The blocks of tiles and everything that the physics solves are made anew in each

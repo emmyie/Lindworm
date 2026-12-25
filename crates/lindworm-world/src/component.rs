@@ -26,6 +26,8 @@ pub trait AnyTable {
     fn doc(&self) -> &'static str;
     fn fields(&self) -> &'static [Field];
     fn has(&self, id: EntityId) -> bool;
+    /// Whether no object has this component.
+    fn is_empty(&self) -> bool;
     /// Gives the object a component with default values, if it has none yet.
     fn add(&mut self, id: EntityId);
     fn read(&self, id: EntityId, field: &str, objects: &Objects) -> Option<String>;
@@ -59,6 +61,10 @@ impl<T: Component> AnyTable for Table<T> {
 
     fn has(&self, id: EntityId) -> bool {
         Table::has(self, id)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
     }
 
     fn add(&mut self, id: EntityId) {

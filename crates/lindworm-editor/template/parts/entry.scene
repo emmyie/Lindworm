@@ -1,0 +1,25 @@
+lindworm-scene 1
+
+object 00000001 Entry
+  place
+  shape
+    border 0.06
+    border_color 4a5878
+    color 1f2638
+    corner 0.25
+    size 10 1.2
+  entry
+    empty Write here
+    keyboard parts/keyboard
+    value_text 00000002
+
+object 00000002 Words
+  in 00000001
+  place
+    position -4.6 0
+  text
+    align Left
+    color e8ecf5
+    order 2
+    size 0.55
+    text Write here

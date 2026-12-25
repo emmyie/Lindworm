@@ -14,7 +14,7 @@ Contributions are welcome. Lindworm is young and its API still changes a lot, so
 
 | To add | Do this |
 |---|---|
-| A built-in component | Add the struct to `lindworm-world/src/blocks.rs`, its table to `project!`, and its name to `TAKEN` in `lindworm-editor/src/names.rs`. Explain it in [the manual](docs/manual/objects.md). |
+| A built-in component | Add the struct to `lindworm-world/src/blocks.rs`, or to `src/interface` if it is for menus, its table to `project!`, and its name to `TAKEN` in `lindworm-editor/src/names.rs`. Explain it in [the manual](docs/manual/objects.md). |
 | A key that players can choose | Add it to the list in `lindworm-world/src/actions.rs`, and say in `lindworm-player/src/input.rs` where it is found. The list of `Button` in `keys.rs` is full: an input has 32 bits for keys that rules ask for directly. |
 | Something to do in the editor | Add it to `ACTIONS` in `lindworm-editor/src/actions.rs`. Menus, search and shortcuts follow from there. Add it to [the manual](docs/manual/editor.md#all-actions) too. |
 | Another name for something that games use, or its removal | Add it to `RENAMES` or `GONE` in `lindworm-editor/src/upgrade.rs`, so that old projects can follow. |

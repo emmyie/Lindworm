@@ -66,6 +66,9 @@ fn walk(world: &mut World) {
     if world.keys.pressed(Button::W) {
         end_with_last_words();
     }
+    if world.keys.pressed(Button::V) {
+        panic_only_twice();
+    }
 }
 
 /// Set in a second program, which only writes what the game says last.
@@ -86,6 +89,13 @@ fn end_with_last_words() {
 fn panic_only_when_repeated() {
     static SEEN: AtomicBool = AtomicBool::new(false);
     assert!(!SEEN.swap(true, Ordering::Relaxed), "only the second time");
+}
+
+/// Rules must not do this either. It stands for one that uses something outside of
+/// the world, and so goes wrong in a run but not when that is repeated later.
+fn panic_only_twice() {
+    static TIMES: AtomicU32 = AtomicU32::new(0);
+    assert!(TIMES.fetch_add(1, Ordering::Relaxed) >= 2, "only twice");
 }
 
 /// Walks to the right for three ticks, and fails where the walker began too far
@@ -144,6 +154,7 @@ fn main() {
     game.remembers_a_broken_check();
     game.lets_bots_play();
     game.tells_that_a_run_does_not_repeat();
+    game.does_not_shorten_what_does_not_repeat();
     game.reports_crashes_with_their_place();
     game.can_be_ended_while_it_hangs();
     Game::start().tells_everything_before_its_end();
@@ -533,6 +544,25 @@ impl Game {
         let problem = problem.expect("a mistake in the bot");
         assert!(problem.starts_with("too high (") && problem.contains("link.rs:"), "{problem}");
         assert!(inputs.is_empty());
+    }
+
+    /// The run crashes, and crashes again when shortening plays it first. Later tries
+    /// do not, so there is no shorter run that fails.
+    fn does_not_shorten_what_does_not_repeat(&mut self) {
+        let [nothing, crash] = [vec![], vec![Button::V]]
+            .map(|held: Vec<Button>| Pad::new(held.into_iter(), [0, 0]).to_bits());
+        let inputs = vec![nothing, nothing, crash, nothing];
+        self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        while !matches!(self.next(), FromGame::Repeated { .. }) {}
+        self.moment();
+        self.process.send(ToGame::Shorten);
+        let mut answer = self.next();
+        while matches!(answer, FromGame::Past(_)) {
+            answer = self.next();
+        }
+        let FromGame::Shortened { inputs } = answer else { panic!("{answer:?}") };
+        assert_eq!(inputs, None, "a run that does not fail must not replace one that does");
     }
 
     fn reports_crashes_with_their_place(&mut self) {

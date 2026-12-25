@@ -95,7 +95,7 @@ test: -p lindworm-world --test physics a_pile_stands_still
 
 === removed-objects-reach-the-next-system-of-the-menu
 Removed objects reach the next system of the menu
-test: --manifest-path games/arena/Cargo.toml tests::settings_can_be_changed_and_stay
+test: -p lindworm-world --test everyday what_the_menu_removes_never_reaches_the_next_system
 @ crates/lindworm-world/src/project.rs
 <<<
                         $always(world);

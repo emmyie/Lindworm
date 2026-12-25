@@ -6,7 +6,7 @@ use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
 use lindworm_world::{MAIN, Scene, SceneObject};
 
 use crate::assets::Asset;
-use crate::checks::Checked;
+use crate::checks::{Checked, beyond_the_screen};
 use crate::filing::removing;
 use crate::names::title;
 use crate::project::MAIN_FILE;
@@ -157,6 +157,7 @@ impl Workspace {
         let (sheets, code) = (&scene.sheets, &self.code_mentions);
         let checked = Checked { pictures, sounds, fonts, scene, sheets, components, code, damaged };
         findings.extend(checked.findings());
+        findings.extend(beyond_the_screen(scene, self.document.name(), &self.stage));
         findings.extend(self.sounds_not_there(&findings));
         findings.extend(self.scenes_damaged_just_now(&findings));
         let does_not_repeat =

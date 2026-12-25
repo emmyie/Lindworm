@@ -52,7 +52,10 @@ object 00000010 Title
   place
   title
     leads_to arena1
-  menu
+  overlay
+    closes false
+    move_sound tick.wav
+    press_sound press.wav
 
 object 00000011 Band
   in 00000010
@@ -77,29 +80,40 @@ object 00000012 Name
     size 3
     text ARENA
 
-object 00000013 Play
-  from parts/button
-  in 00000010
-  place
-    position 0 0.4
-  row
-    label Play
-
-object 00000014 Settings
-  from parts/button
+object 00000019 Buttons
   in 00000010
   place
     position 0 -1.1
-  row
-    does Settings
+  stack
+    gap 0.3
+
+object 00000013 Play
+  from parts/button
+  in 00000019
+  place
+    position 0 0
+  button
+    does OpenLevel
+    label Play
+    scene arena1
+    sound start.wav
+
+object 00000014 Settings
+  from parts/button
+  in 00000019
+  place
+    position 0 -1
+  button
+    does Open
     label Settings
+    scene settings
 
 object 00000015 Quit
   from parts/button
-  in 00000010
+  in 00000019
   place
-    position 0 -2.6
-  row
+    position 0 -2
+  button
     does Quit
     label Quit
 

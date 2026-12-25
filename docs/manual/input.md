@@ -61,6 +61,8 @@ pub fn change_keys(world: &mut World) {
 
 The next key or button that the player presses is the new one for `jump`. Until then, a text with `{jump}` says `(press a key)`, and the game gets no other keys. Escape leaves everything as it was. A new key replaces those on the keyboard and the mouse, and a new button of a controller replaces the ones there.
 
+A [button in a menu](interface.md#settings-without-code) can do this without a rule.
+
 An exported game remembers the choice. `world.keys.use_first_keys()` brings back the keys that the game came with.
 
 In the editor, a choice lasts until you play the next time. The page never changes by it.
@@ -94,6 +96,10 @@ On Linux and in browsers, most controllers work. On Windows, those for Xbox do, 
 A browser only finds a controller after a button on it was pressed.
 
 If the page says that no controller is connected although there is one, look at whether your system knows it. On Linux, you need the right to read it, which most systems give to whoever sits in front of the computer.
+
+## Letters and the wheel
+
+For a name that the player writes, use an [entry](interface.md#write-a-name). It also works with a controller. The wheel scrolls [lists](interface.md#put-things-in-their-place) by itself. For anything else, such as a zoom, `world.keys.wheel()` says how many steps it turned in this tick. Up is positive.
 
 ## Runs and other keys
 

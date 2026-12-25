@@ -54,13 +54,19 @@ struct Arguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Row {
-    ticks: u32,
+    /// What clicks or writes can leave it out.
+    ticks: Option<u32>,
     #[serde(default)]
     held: Vec<String>,
     /// Actions that are directions, with where they point.
     #[serde(default)]
     ways: BTreeMap<String, [f32; 2]>,
     mouse: Option<Mouse>,
+    /// The mouse goes down here in the first tick, and up in the second.
+    click: Option<Mouse>,
+    /// One letter in every tick.
+    #[serde(default)]
+    write: String,
     bot: Option<String>,
 }
 
@@ -69,6 +75,15 @@ struct Row {
 enum Mouse {
     Place([f32; 2]),
     Object(String),
+}
+
+impl Row {
+    /// How many ticks it takes.
+    fn length(&self) -> usize {
+        let clicks = if self.click.is_some() { 2 } else { 0 };
+        let done = self.write.chars().count() + clicks;
+        done.max(self.ticks.unwrap_or(0) as usize)
+    }
 }
 
 /// A [`Row`] that fits the game.
@@ -86,21 +101,50 @@ enum Order<'a> {
 }
 
 impl<'a> Order<'a> {
-    fn new(row: &'a Row, bots: &'a [String], actions: &Actions) -> Result<Order<'a>, String> {
-        let ticks = row.ticks;
-        let Some(wanted) = &row.bot else {
-            let pad = pad(&row.held, &row.ways, actions)?;
-            return Ok(Order::Keys { ticks, pad, mouse: row.mouse.as_ref() });
-        };
-        if !row.held.is_empty() || !row.ways.is_empty() || row.mouse.is_some() {
-            return Err(
-                "A bot chooses keys and mouse by itself. Leave out `held`, `ways` and `mouse`, \
-                 or `bot`."
-                    .to_owned(),
-            );
+    /// What a row asks for, one after the other.
+    fn all_of(
+        row: &'a Row,
+        bots: &'a [String],
+        actions: &Actions,
+    ) -> Result<Vec<Order<'a>>, String> {
+        let Some(wanted) = &row.bot else { return Order::by_hand(row, actions) };
+        let has_keys = !row.held.is_empty() || !row.ways.is_empty() || !row.write.is_empty();
+        if has_keys || row.mouse.is_some() || row.click.is_some() {
+            return Err("A bot chooses keys and mouse by itself. Leave out `held`, `ways`, \
+                        `mouse`, `click` and `write`, or `bot`."
+                .to_owned());
         }
-        Ok(Order::Bot { ticks, name: find_bot(bots, wanted)? })
+        let ticks = row.ticks.ok_or_else(no_ticks)?;
+        Ok(vec![Order::Bot { ticks, name: find_bot(bots, wanted)? }])
     }
+
+    /// First the click, then the letters, and then whatever is left of its ticks.
+    fn by_hand(row: &'a Row, actions: &Actions) -> Result<Vec<Order<'a>>, String> {
+        let up = pad(&row.held, &row.ways, actions)?;
+        let mouse = row.mouse.as_ref();
+        let mut orders = Vec::new();
+        if let Some(place) = &row.click {
+            if mouse.is_some() {
+                return Err("Leave out `mouse`, because `click` moves it.".to_owned());
+            }
+            let held = row.held.iter().cloned().chain(["MouseLeft".to_owned()]);
+            let down = pad(&held.collect::<Vec<_>>(), &row.ways, actions)?;
+            orders.push(Order::Keys { ticks: 1, pad: down, mouse: Some(place) });
+            orders.push(Order::Keys { ticks: 1, pad: up, mouse: None });
+        }
+        for letter in row.write.chars() {
+            orders.push(Order::Keys { ticks: 1, pad: up.with_letter(Some(letter)), mouse });
+        }
+        if let Some(ticks) = row.ticks {
+            let done = u32::try_from(orders.len()).unwrap_or(u32::MAX);
+            orders.push(Order::Keys { ticks: ticks.saturating_sub(done), pad: up, mouse });
+        }
+        if orders.is_empty() { Err(no_ticks()) } else { Ok(orders) }
+    }
+}
+
+fn no_ticks() -> String {
+    "This step needs `ticks`, for how long it is.".to_owned()
 }
 
 /// A bot can be named with its module or without it.
@@ -154,7 +198,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         return Err(format!("{name} has no tick {until}. It ends after {}.", run.ticks()));
     }
     let repeated = earlier.as_ref().map_or(0, |(run, _)| until.unwrap_or(run.ticks())) as usize;
-    let all = rows.iter().fold(repeated, |sum, row| sum.saturating_add(row.ticks as usize));
+    let all = rows.iter().fold(repeated, |sum, row| sum.saturating_add(row.length()));
     if all == 0 {
         return Err("Say what the player does with `inputs`, or name a `run` to repeat. \
 [{\"ticks\": 60}] waits for a second."
@@ -177,8 +221,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let mut inputs = earlier.as_ref().map(|(run, _)| run.inputs()).unwrap_or_default();
     inputs.truncate(repeated);
     let bots = game.bots.clone();
-    let orders = rows.iter().map(|row| Order::new(row, &bots, &scene.actions));
-    let orders = orders.collect::<Result<Vec<_>, String>>()?;
+    let orders = rows.iter().map(|row| Order::all_of(row, &bots, &scene.actions));
+    let orders: Vec<Order> =
+        orders.collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect();
     let asked = Asked::new(&values, &game.components)?;
     // A repeated run keeps its level, and what the player had chosen before it.
     let start = earlier.as_ref().and_then(|(run, _)| Scene::parse(&run.scene).ok());
@@ -327,7 +372,11 @@ fn play_many(
         if played.has_broken_rules() {
             failed += 1;
             if failed <= MOST_SAVED {
+                let told = played.hints.len();
                 add_sentence(&mut line, &save(game, &mut played, seed));
+                for hint in &played.hints[told..] {
+                    add_sentence(&mut line, hint.trim_end());
+                }
             }
         }
         let _ = writeln!(lines, "  seed {seed}: {line}");
@@ -466,8 +515,8 @@ impl Played {
         run
     }
 
-    /// Plays a shorter run instead, if rules went wrong and one can be found. Returns
-    /// how many ticks there were before.
+    /// Plays a shorter run instead, if rules went wrong and one can be found that can
+    /// replace this one. Returns how many ticks there were before.
     fn shorten(&mut self, game: &mut Game, seed: u64, scene: &str) -> Option<usize> {
         if !self.has_broken_rules() || self.is_lost || self.has_failed {
             return None;
@@ -475,7 +524,7 @@ impl Played {
         let inputs = match game.shorten() {
             Ok(inputs) => inputs?,
             Err(problem) => {
-                self.hints.push(format!("The run cannot be shortened: {problem}"));
+                self.give_up_shortening(&problem);
                 return None;
             }
         };
@@ -483,10 +532,39 @@ impl Played {
         if inputs.len() >= before {
             return None;
         }
+        let shorter = Played::new(game, seed, scene, inputs, &[]);
+        if !shorter.can_replace(self) {
+            match &shorter.crash {
+                Some(crash) if shorter.is_lost => self.give_up_shortening(&crash.message),
+                _ => self.go_back_to(game, seed, scene),
+            }
+            return None;
+        }
         let hints = std::mem::take(&mut self.hints);
-        *self = Played::new(game, seed, scene, inputs, &[]);
+        *self = shorter;
         self.hints.splice(0..0, hints);
         Some(before)
+    }
+
+    /// Whether this shorter run can be kept instead of the longer one. It has to fail,
+    /// which rules that use something outside of the world might not do again. And it is
+    /// made shorter up to what goes wrong first, so a crash that came later would be lost.
+    fn can_replace(&self, longer: &Played) -> bool {
+        !self.is_lost && self.has_broken_rules() && (longer.crash.is_none() || self.crash.is_some())
+    }
+
+    /// The game does not answer anymore, so nothing more can be asked of it.
+    fn give_up_shortening(&mut self, problem: &str) {
+        self.is_lost = true;
+        self.hints.push(format!("The run cannot be shortened: {problem}"));
+    }
+
+    /// Repeats this run again, because the game has played another one since.
+    fn go_back_to(&mut self, game: &mut Game, seed: u64, scene: &str) {
+        if let Err(lost) = game.run(seed, scene, self.inputs.clone()) {
+            self.is_lost = true;
+            self.hints.push(format!("The game was lost: {}", lost.problem));
+        }
     }
 
     fn has_broken_rules(&self) -> bool {
@@ -808,8 +886,64 @@ pub fn first_difference<'a>(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::{fs, process};
+
+    use serde_json::json;
+
+    use super::super::Home;
+    use super::super::kept::tests::{ask, change_code, server};
     use super::*;
     use crate::runs::lost_message;
+
+    /// A check does not hold from tick 10 on, and the rules panic in tick 50. With an
+    /// object called Quits, they end the game instead, when a run is played again.
+    const TROUBLE: &str = r#"
+fn trouble(world: &mut World) {
+    static PLAYED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if world.objects.find("Quits").is_none() {
+        assert!(world.tick < 50, "it fell");
+    } else if world.tick == 1 && PLAYED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        std::process::exit(3);
+    }
+}
+
+fn is_young(world: &World) -> Option<String> {
+    (world.tick >= 10).then(|| "too old".to_owned())
+}
+"#;
+
+    /// A new project with these rules, and a server for it.
+    fn troubled_game(name: &str) -> (PathBuf, Home) {
+        let root = std::env::temp_dir().join(format!("lindworm-{name}-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        Folder::create(&root, "Trouble").unwrap();
+        change_code(&root, "systems {", "systems {\n        trouble,");
+        change_code(
+            &root,
+            "}\n}\n\nfn main",
+            "}\n    checks {\n        is_young,\n    }\n}\n\nfn main",
+        );
+        change_code(&root, "lindworm::project!", "use lindworm::prelude::*;\n\nlindworm::project!");
+        let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        fs::write(root.join("src/main.rs"), main + TROUBLE).unwrap();
+        let home = server(&root);
+        (root, home)
+    }
+
+    #[test]
+    fn a_crash_after_a_broken_check_is_not_lost_when_a_run_is_shortened() {
+        let (root, home) = troubled_game("crash-ai");
+        let inputs = json!([{ "ticks": 100, "bot": "random" }]);
+        let played = ask(&home, "play", &json!({ "inputs": inputs })).unwrap();
+        assert!(played.starts_with("Saved as ai-1: 50 ticks"), "{played}");
+        assert!(played.contains("Crash in tick 50, in the system `trouble`: it fell"), "{played}");
+        assert!(played.contains("is_young` does not hold in tick 10: too old"), "{played}");
+        let saved = Runs::of(&Folder::open(&root).unwrap()).load("ai-1").unwrap();
+        assert_eq!(saved.crash.map(|crash| crash.tick), Some(50));
+        assert_eq!(saved.hashes.len(), 50, "the game is back at this run");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn the_first_difference_counts() {
@@ -837,6 +971,35 @@ mod tests {
         assert!(same.contains("it still crashes in the same way."), "{same}");
         let other = compared(&run("walk", "left\n1"), &run("walk", "left\n2"));
         assert!(other.contains("tick 2 before too, but with another message."), "{other}");
+    }
+
+    #[test]
+    fn a_game_that_is_lost_while_a_run_is_shortened_ends_the_series() {
+        let (root, home) = troubled_game("quit-ai");
+        let inputs = json!([{ "ticks": 20, "bot": "random" }]);
+        let quits = json!([{ "op": "add", "name": "Quits", "components": {} }]);
+        let series = json!({ "inputs": inputs, "games": 3, "changes": quits });
+        let played = ask(&home, "play", &series).unwrap();
+        let told = "Played 1 game. The others were left out, because the game does not answer \
+                    anymore. The next seed is 2.";
+        assert!(played.contains(told), "{played}");
+        assert!(played.contains("Saved as ai-1. The run cannot be shortened: "), "{played}");
+        assert!(!played.contains("crashed in tick 1"), "{played}");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_shorter_run_that_does_not_fail_replaces_nothing() {
+        let (check, message) = ("is_young".to_owned(), "too old".to_owned());
+        let broken = Some(BrokenCheck { tick: 3, check, message });
+        let last = Some(Moment { broken, ..Moment::default() });
+        let longer = Played { last, ..Played::default() };
+        let shorter = Played { last: Some(Moment::default()), ..Played::default() };
+        assert!(!shorter.can_replace(&longer));
+        // A game that was lost in the shorter run looks like a crash, and is none.
+        let mut lost = Played::default();
+        lost.lose(Lost { tick: 3, problem: "Gone.".to_owned() });
+        assert!(!lost.can_replace(&longer));
     }
 
     #[test]

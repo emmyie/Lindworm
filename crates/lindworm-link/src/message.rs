@@ -160,7 +160,8 @@ pub enum FromGame {
     /// changed.
     TracesDropped,
     /// The inputs of the run, as short and simple as they could be made while the same
-    /// check fails or the same rule panics. Nothing if neither happens in the run.
+    /// check fails or the same rule panics. Nothing if neither happens in the run, or if
+    /// it does not happen again when the run is repeated.
     Shortened {
         inputs: Option<Vec<PadBits>>,
     },
@@ -218,6 +219,8 @@ pub struct SettingsInfo {
     pub fps_cap: u32,
     pub mouse_speed: f32,
     pub pointer: PointerInfo,
+    /// Whether the player writes, so that the game needs letters.
+    pub is_writing: bool,
 }
 
 /// See [`lindworm_world::Pointer`].
@@ -238,6 +241,7 @@ impl Default for SettingsInfo {
             fps_cap: 0,
             mouse_speed: 1.0,
             pointer: PointerInfo::Arrow,
+            is_writing: false,
         }
     }
 }
@@ -385,6 +389,8 @@ pub struct Drawn {
     pub half: [f32; 2],
     pub color: [u8; 4],
     pub look: DrawnLook,
+    /// Left, bottom, right and top of the area outside of which nothing of it shows.
+    pub area: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -506,7 +512,7 @@ pub struct TileChunk {
 }
 
 /// One frame of a picture. See [`lindworm_world::Frame`].
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct FrameInfo {
     pub picture: String,
     pub columns: i32,
@@ -514,6 +520,9 @@ pub struct FrameInfo {
     pub number: i32,
     pub flip: bool,
     pub smooth: bool,
+    /// How many pixels at each side are not stretched, and how wide they are in the world.
+    pub edge: i32,
+    pub edge_size: f32,
 }
 
 /// What there is to hear after a tick. See [`lindworm_world::Soundscape`].

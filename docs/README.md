@@ -10,6 +10,7 @@
 | [Objects and components](manual/objects.md) | What games are made of, and everything that is built in |
 | [Writing code](manual/code.md) | Components, rules, and short answers to common questions |
 | [Keys and controllers](manual/input.md) | What the player can do, and with which keys |
+| [Menus and other interfaces](manual/interface.md) | Buttons, sliders, health bars, and everything else that stays on the screen |
 | [Sound and music](manual/sound.md) | From an object or a rule, from a place, and in groups with a volume |
 | [Physics](manual/physics.md) | Falling, pushing, hinges and touches |
 | [Playing and looking back](manual/playing.md) | Freezing, going back, and changing a game while it runs |

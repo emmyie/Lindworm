@@ -85,6 +85,13 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
     bench.input = PadBits::default();
     bench.perform(Action::FreezeOrPlayOn);
     bench.wait_for("the last tick", |workspace| workspace.run.is_settled());
+    // One more tick has the shape of the window that the game is seen in, or what is
+    // pinned to its edges would jump.
+    bench.workspace.view.game_window = 1000;
+    let last = bench.workspace.run.ticks().1;
+    bench.perform(Action::StepForward);
+    bench.wait_for("one more tick", |workspace| workspace.run.ticks().1 == last + 1);
+    bench.wait_for("its state", |workspace| workspace.run.is_settled());
     let place = bench.position();
     let ticks = bench.workspace.run.ticks().1;
     bench.perform(Action::PlayOrStop);
@@ -101,7 +108,10 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
     fs::write(bench.workspace.folder.root().join("input.actions"), actions.write()).unwrap();
     bench.wait_for("the other list", |workspace| workspace.actions().0.len() == 3);
     let name = bench.workspace.runs[0].listed.name.clone();
-    assert_eq!(Runs::of(&bench.workspace.folder).load(&name).unwrap().ticks(), ticks);
+    let saved = Runs::of(&bench.workspace.folder).load(&name).unwrap();
+    assert_eq!(saved.ticks(), ticks);
+    let inputs = saved.inputs();
+    assert_eq!(inputs.last().map(|pad| Pad::from_bits(*pad).window()), Some(1000));
     bench.workspace.open_run(&name);
     bench.wait_for("its end", |workspace| {
         workspace.run.is_settled() && workspace.run.ticks().1 == ticks

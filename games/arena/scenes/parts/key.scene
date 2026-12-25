@@ -1,0 +1,39 @@
+lindworm-scene 1
+
+object 00000001 Key
+  place
+  shape
+    border 0.06
+    border_color 3a4766
+    color 1a1f2e
+    corner 0.15
+    order 21
+    size 20 0.86
+  button
+    does ChangeKey
+    grows 0.015
+    label Key
+    label_text 00000002
+    value_text 00000003
+
+object 00000002 Label
+  in 00000001
+  place
+    position -9.6 0
+  text
+    align Left
+    color e8ecf5
+    order 22
+    size 0.5
+    text Label
+
+object 00000003 Value
+  in 00000001
+  place
+    position 9.6 0
+  text
+    align Right
+    color e8ecf5
+    order 22
+    size 0.5
+    text Value

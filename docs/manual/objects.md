@@ -249,6 +249,179 @@ Removes the object by itself, together with everything inside of it. This is for
 
 While the game runs, **Seconds** shows how much is left.
 
+### Overlay
+
+Keeps everything inside of it in front of the camera, such as a menu or a health bar. It has the same size on the screen, no matter how much of the world the camera shows. [Menus and other interfaces](interface.md) shows how to make one.
+
+It belongs on the outermost object of its scene. Overlays lie over the world, whatever **Order** things have there. If several of them have something to choose, the highest one gets the keys.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Height | 20 | How many units of it fit on the screen from top to bottom, in a window of 16 : 9. A narrower window shows more above and below, so that nothing is cut off. |
+| Layer | 0 | Overlays with a higher number lie over the others. With the same number, the one that was opened last is on top. |
+| Pauses | off | The game is paused as long as it is there. A pause that a rule began before goes on after it. |
+| Closes | on | The action `menu_back` closes it |
+| Move sound | none | When something else is chosen, or a slider moves |
+| Press sound | none | When a button is pressed |
+| Resizes | on | Follows the [setting](code.md#let-the-player-choose-settings) `interface_size` |
+| Hint text | none | The text that shows the hint of whatever is chosen |
+| Chosen | none | What is chosen at first. Without this, it is the highest one. |
+
+### Pin
+
+Holds on to an edge or a corner of the screen, whatever shape the window has. Inside of an object with a shape or a sprite, it holds on to that instead.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| To | Middle | The edge or corner |
+| Away | 0, 0 | How far it is away from there, to the inside. Along an edge and in the middle, it goes to the right and up. |
+
+### Stack
+
+Puts everything inside of it below or next to each other, such as the buttons of a menu. Drag them in the scene to change their order. What rules add comes last. Something with a **Pin** is left out.
+
+The place for a text is as wide as its **Width**, because rules never know how wide letters are.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Columns | 1 | How many are next to each other before the next line begins. With 0, all of them are in one line. |
+| Gap | 0.3 | The space between them |
+| Holds | Middle | Which part of it stays where it is when it gets larger. If it has a shape or a sprite, its content holds on to this edge of that. |
+| Room | 0 | The space between its edge and what is inside |
+| Fits | off | Its own shape or sprite gets as large as its content |
+| Shows | 0 | How much of it can be seen, from top to bottom, or from left to right if it is one line. The rest scrolls with the wheel, and follows what is chosen. With 0, all of it can be seen. |
+| Thumb | none | The object that shows how far it is scrolled. It moves inside of the object that it is in, and the mouse can drag it. |
+
+### Pages
+
+Shows only one of the objects inside of it, such as the pages of a menu with tabs.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Shown | none | The object that is shown. Without this, it is the first. |
+
+### Button
+
+Can be chosen and pressed with the mouse, the keyboard and a controller. Its shape or sprite is where the mouse can press it. Like a slider, a picker and an entry, it works inside of an **Overlay**.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Label | empty | What its text says. Without this, the text stays as it is. |
+| Label text | none | The text for the label |
+| Does | Nothing | What happens when it is pressed, see below |
+| Scene | none | The scene for **Open** and **OpenLevel** |
+| Page | none | The object that **ShowPage** shows. The button looks chosen while it is shown. |
+| Action | empty | The action that **ChangeKey** changes |
+| Value text | none | The text that shows the key of that action |
+| Sound | none | Instead of the press sound of the overlay |
+| Hint | empty | What the hint text of the overlay says while this is chosen |
+| Chosen color | 34507a | The color of its shape while it is chosen |
+| Grows | 0.06 | How much larger it gets while it is chosen. With 0, it stays as it is. |
+| Off | off | It can neither be chosen nor pressed, and looks dim |
+
+| Does | When it is pressed |
+|---|---|
+| Nothing | Only [your rules](interface.md#react-to-a-button) notice it |
+| Open | Adds a scene, such as another menu, on top of this one |
+| Close | Closes the overlay that it is in |
+| OpenLevel | Changes the level, and ends the pause |
+| Restart | Starts the game again from the main scene |
+| Quit | Ends the game |
+| ChangeKey | Asks the player for another key for an action |
+| FirstKeys | Gives all actions their first keys again |
+| ShowPage | Shows a page |
+| Type | Writes its label into an entry. The label `Space` writes a space. |
+| Delete | Takes the last letter of an entry out again |
+
+### Slider
+
+A number that the player changes with the mouse, or with left and right.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Label | empty | What its text says. Without this, the text stays as it is. |
+| Label text | none | The text for the label |
+| Value | 0 | The number |
+| Least | 0 | The smallest that it can be |
+| Most | 1 | The largest that it can be |
+| Step | 0.1 | How far it goes with one press. With 0, it is a tenth of the way. |
+| Sets | Nothing | The setting that it changes by itself, see below |
+| Name | empty | Which volume, or which setting of your own |
+| Bar | none | The object that the mouse drags along |
+| Fill | none | The object inside of the bar that fills it |
+| Value text | none | The text that shows the value |
+| Percent | off | Shows 0.5 as 50 % |
+| Hint | empty | What the hint text of the overlay says while this is chosen |
+| Chosen color | 34507a | The color of its shape while it is chosen |
+| Grows | 0.02 | How much larger it gets while it is chosen |
+| Off | off | It cannot be chosen, and looks dim |
+
+| Sets | What it changes |
+|---|---|
+| Nothing | Nothing. Your rules use its value. |
+| Volume | How loud a [group of sounds](sound.md) is. The name is `all`, `music`, `effects`, or a group of your own. |
+| FullScreen | Whether the game fills the screen |
+| Resolution | How many rows of pixels the picture has. 0 is as many as the window. |
+| Vsync | Whether the game waits for the screen |
+| FpsCap | The most pictures in a second. 0 is no limit. |
+| SmoothEdges | Whether edges are smooth |
+| MouseSpeed | How fast the crosshair is |
+| InterfaceSize | How large every overlay is that **resizes**. 1 is as you made it. |
+| Own | A setting that only your game has, by its name |
+
+All of them are [settings](code.md#let-the-player-choose-settings), which an exported game remembers.
+
+### Picker
+
+One of several choices, such as Off and On. Left and right change it, and so does a click.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Label | empty | What its text says. Without this, the text stays as it is. |
+| Label text | none | The text for the label |
+| Choices | Off, On | The words, with commas between them |
+| Picked | 0 | Which one it is, counted from 0 |
+| Sets | Nothing | The setting that it changes by itself, as with a slider |
+| Name | empty | Which volume, or which setting of your own |
+| Numbers | empty | The number that each choice stands for in the setting, such as `0, 30, 60`. Without this, they are 0, 1, 2 and so on. |
+| Value text | none | The text that shows the choice |
+| Hint | empty | What the hint text of the overlay says while this is chosen |
+| Chosen color | 34507a | The color of its shape while it is chosen |
+| Grows | 0.02 | How much larger it gets while it is chosen |
+| Off | off | It cannot be chosen, and looks dim |
+
+### Entry
+
+A line that the player can write, such as a name. Enter or a click begins and ends it, and Escape gives it up. Meanwhile, no key does anything else in the game.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Text | empty | What is written |
+| Empty | empty | What it shows as long as nothing is written |
+| Most | 12 | The most letters it can have |
+| Value text | none | The text that shows what is written |
+| Keyboard | none | The scene of a keyboard on the screen. It opens for a player who uses a controller. |
+| Hint | empty | What the hint text of the overlay says while this is chosen |
+| Chosen color | 34507a | The color of its shape while it is chosen |
+| Grows | 0.02 | How much larger it gets while it is chosen |
+| Off | off | It cannot be chosen, and looks dim |
+
+### Bar
+
+Shows how much there is of something, such as health. It works in an overlay, and also in the world, such as over an enemy.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Value | 1 | How much there is |
+| Most | 1 | The value with which it is full |
+| Fill | none | The object inside of it that fills it |
+| Rest | none | Another one behind that, which follows more slowly and shows how much is lost |
+| From | Left | The edge where it begins |
+| Room | 0 | The space between its edge and what fills it |
+| Glides | on | Glides to a new value instead of jumping there |
+| Value text | none | The text that shows the value |
+| Percent | off | Shows 3 of 4 as 75 %, and not as 3 / 4 |
+
 ## Your own components
 
 Press **Add**, type a new name and press Enter. [Writing code](code.md) shows what goes into the file.
