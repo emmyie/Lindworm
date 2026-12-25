@@ -154,6 +154,10 @@ fn space_for(interface: &Interface, id: EntityId) -> Vec2 {
             Vec2::new(text.width, height)
         })
     });
+    scaled(size, scale)
+}
+
+fn scaled(size: Vec2, scale: Vec2) -> Vec2 {
     let length = |size: Fx, scale: Fx| size.saturating_mul(scale).max(-Fx::MAX).abs();
     Vec2::new(length(size.x, scale.x), length(size.y, scale.y))
 }
@@ -286,7 +290,7 @@ fn pinned_at(interface: &Interface, id: EntityId) -> Option<Vec2> {
         }
         None => (interface.size_of(parent)?, middle(parent)),
     };
-    let own = interface.size_of(id).unwrap_or(Vec2::ZERO);
+    let own = scaled(interface.size_of(id).unwrap_or(Vec2::ZERO), interface.first_scale(id));
     let at = plus(pinned(pin.to, pin.away, around, own), from);
     let middle = if pin.to == Side::Middle { Vec2::ZERO } else { middle(id) };
     Some(Vec2::new(at.x.saturating_sub(middle.x), at.y.saturating_sub(middle.y)))

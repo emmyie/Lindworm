@@ -6,6 +6,9 @@ use super::steer::{BACK, PRESS, is_pressed, play_move};
 use super::{Entry, Interface};
 use crate::{Button, Does};
 
+/// The label of a button that writes a space.
+const SPACE: &str = "Space";
+
 /// The entry that the player writes into.
 pub fn written(interface: &Interface) -> Option<EntityId> {
     interface.entry.iter().find(|(_, entry)| entry.is_writing).map(|(id, _)| id)
@@ -75,7 +78,7 @@ pub fn press_letter(interface: &mut Interface, button: EntityId) {
     };
     match button.does {
         Does::Delete => entry.write(Entry::DELETE),
-        _ if button.label.is_empty() => entry.write(' '),
+        _ if button.label == SPACE => entry.write(' '),
         _ => button.label.chars().for_each(|letter| entry.write(letter)),
     }
 }

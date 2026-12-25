@@ -90,7 +90,7 @@ pub mod __private {
     pub use crate::field::{unknown_field, write_field};
     pub use crate::interface::{
         Arranged, Interface, TABLES as INTERFACE_TABLES, arrange, finish_interface, held_by,
-        order_by_place, pinned, use_interface,
+        is_in_sight, order_by_place, pinned, show_at_rest, use_interface,
     };
     pub use crate::keys::rebuilt_keys;
     pub use crate::load::{add_scene, load, open_level};

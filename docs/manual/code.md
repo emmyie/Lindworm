@@ -77,6 +77,8 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.place`, `world.shape`, `world.rain`, … | A table for each component, built-in ones and yours |
 | `world.objects` | All objects, with their names |
 | `world.keys` | What the [player does](input.md) |
+| `world.pressed_button()` | The name of the [button](interface.md#react-to-a-button) that is pressed in this tick, or `None` |
+| `world.click("Play")` | What a player does to [click on a button](interface.md#let-a-bot-press-buttons), for bots and tests |
 | `world.mouse()` | Where the mouse points in the world |
 | `world.touches` | What [touched what](physics.md#touches) in the last physics |
 | `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
@@ -459,11 +461,13 @@ pub fn pause_or_go_on(world: &mut World) {
 }
 ```
 
+A menu does not need any of this. Its [overlay](interface.md#your-first-menu) pauses the game by itself, and goes on when it is closed.
+
 The systems under `always` run in every tick, also without a pause, and before all others. Music goes on while the game is paused, and sounds that repeat are silent. Another level or `world.restart()` ends the pause.
 
 ### Let the player choose settings
 
-A menu can show and change these. The window and the mouse follow at once:
+[Sliders, switches and choices](interface.md#settings-without-code) can change these without a rule. The window and the mouse follow at once:
 
 | Setting | Starts at | Meaning |
 |---|---|---|
@@ -473,6 +477,7 @@ A menu can show and change these. The window and the mouse follow at once:
 | `world.settings.fps_cap` | 0 | How many pictures are shown in a second at most, up to 1000. With 0 there is no cap. With vsync, there are never more than the screen shows. Browsers always use vsync. |
 | `world.settings.smooth_edges` | `true` | Blends the edges of shapes and turned pictures with what is behind them (anti-aliasing). Without it they have steps, as in old games. |
 | `world.settings.mouse_speed` | 1 | How fast the mouse is while the game has a [crosshair](input.md#a-crosshair-instead-of-the-arrow) |
+| `world.settings.interface_size` | 1 | How large menus and everything else in an [overlay](objects.md#overlay) is, for players who need larger letters |
 
 The full screen, vsync, the cap and the smooth edges can start with other values. Choose them in the [settings of the project](editor.md#settings).
 
@@ -497,7 +502,7 @@ pub fn shake_as_chosen(world: &mut World) {
 
 Settings stay when the level changes, and after `world.restart()`. An exported game also remembers them until the next time, together with the [volumes](sound.md#let-the-player-set-the-volume) and the [keys](input.md#let-the-player-choose-other-keys). In the editor, every run starts with the values that a new player has, and the window of the editor never changes.
 
-The [arena](../../games/arena) has a whole menu for all of this, for keys, controllers and the mouse. Take `menu.rs`, `settings.rs` and the scenes `settings`, `pause` and `parts/setting` from there if you need one.
+The [arena](../../games/arena) has a whole menu for all of this. Look at its scenes `settings` and `pause`.
 
 ### Save progress
 

@@ -153,7 +153,7 @@ fn change(interface: &mut Interface, overlay: EntityId, id: EntityId, steps: i32
 }
 
 /// Scrolls the stacks around something until it can be seen.
-fn follow(interface: &mut Interface, id: EntityId) {
+pub fn follow(interface: &mut Interface, id: EntityId) {
     let around: Vec<EntityId> = interface.objects.parents(id).collect();
     let mut inner = id;
     for outer in around {

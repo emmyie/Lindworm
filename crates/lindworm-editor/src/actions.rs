@@ -17,7 +17,7 @@ use crate::names::title;
 use crate::project::files::name;
 use crate::run::Phase;
 use crate::upgrade;
-use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search, drawing, painting};
+use crate::view::{self, Dialog, FindBox, NewFile, NewKind, Search, drawing, painting, parts};
 use crate::workspace::{Focus, Screen, Subject, Tool, Workspace};
 
 const ISSUES: &str = "https://github.com/emmyie/Lindworm/issues";
@@ -52,6 +52,7 @@ pub enum Action {
     AddText,
     AddCamera,
     AddMap,
+    AddPart,
     Hide,
     Lock,
     AddComponent,
@@ -80,6 +81,7 @@ pub enum Action {
     Snap,
     Grid,
     Colliders,
+    ChangeWindow,
     ZoomToSelection,
     ZoomToAll,
     Find,
@@ -192,6 +194,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::AddText, "Add text", Some(Icon::Text), Menu::Object, NO_KEY),
     info(Action::AddCamera, "Add camera", Some(Icon::Camera), Menu::Object, NO_KEY),
     info(Action::AddMap, "Add map of tiles", Some(Icon::Tiles), Menu::Object, NO_KEY),
+    info(Action::AddPart, "Add part of an interface", Some(Icon::Computer), Menu::Object, command_shift('i')),
     info(Action::Rename, "Rename", None, Menu::Object, key(KeyCode::F2)),
     info(Action::Hide, "Hide in the editor", Some(Icon::EyeOff), Menu::Object, command_shift('h')),
     info(Action::Lock, "Lock against the mouse", Some(Icon::Lock), Menu::Object, command('l')),
@@ -219,6 +222,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::Snap, "Snap to grid", Some(Icon::Snap), Menu::View, letter('n')),
     info(Action::Grid, "Grid", Some(Icon::Grid), Menu::View, letter('g')),
     info(Action::Colliders, "Outlines of colliders", Some(Icon::Collider), Menu::View, letter('c')),
+    info(Action::ChangeWindow, "Another shape of window", Some(Icon::Computer), Menu::View, letter('w')),
     info(Action::ZoomToSelection, "Zoom to selection", Some(Icon::Crosshair), Menu::View, letter('f')),
     info(Action::ZoomToAll, "Zoom to everything", Some(Icon::Maximize), Menu::View, letter('h')),
     info(Action::Settings, "Settings", Some(Icon::Settings), Menu::Edit, command(',')),
@@ -652,6 +656,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::AddText => add(workspace, "Text", vec![new_text()]),
         Action::AddCamera => add(workspace, "Camera", vec![part("camera", &[])]),
         Action::AddMap => add_map(workspace),
+        Action::AddPart => parts::open(workspace, ui),
         Action::ToolSelect => workspace.tool = Tool::Select,
         Action::ToolBox
         | Action::ToolRound
@@ -689,6 +694,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::Snap => workspace.snap = !workspace.snap,
         Action::Grid => workspace.view.grid = !workspace.view.grid,
         Action::Colliders => workspace.view.colliders = !workspace.view.colliders,
+        Action::ChangeWindow => workspace.change_window(),
         Action::ZoomToSelection => workspace.view.zoom_to = Some(workspace.selection.clone()),
         Action::ZoomToAll => workspace.view.zoom_to = Some(Vec::new()),
         Action::PlayOrStop => {

@@ -32,7 +32,7 @@ use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
 use crate::scenes::Origins;
 use crate::sounds::SoundFiles;
-use crate::stage::{self, Stage};
+use crate::stage::{self, Sight, Stage};
 use crate::upgrade::{self, Age, Upgrade};
 use crate::view::{Dialog, ViewState};
 
@@ -130,6 +130,8 @@ pub struct Workspace {
     pub stage: Stage,
     /// The state of the document that the stage shows, and the scene.
     staged: (u64, String),
+    /// The selection that the stage was last turned to.
+    shown_selection: Vec<u32>,
     /// The names of the scenes that have a tab.
     pub open_scenes: Vec<String>,
     /// The scene that the last run started in, if it was a single one.
@@ -221,6 +223,7 @@ impl Workspace {
         let mut workspace = Workspace {
             stage: Stage::new(document.all()),
             staged: (document.revision(), document.name().to_owned()),
+            shown_selection: Vec::new(),
             open_scenes: vec![document.name().to_owned()],
             played_level: None,
             waiting_game: None,
@@ -350,7 +353,9 @@ impl Workspace {
     fn look_at_marks(&mut self) {
         let scene = self.document.scene();
         let hidden = self.marks.with_contents(Mark::Hidden, scene);
-        self.stage = Stage::without(&self.document.alone(), hidden);
+        let wanted = self.stage.wanted_with(&self.selection);
+        let sight = Sight { hidden, window: self.view.window, wanted };
+        self.stage = Stage::seen(&self.document.alone(), sight);
         // Loading the main scene too is only needed to judge the cameras of a level.
         self.stage.has_outer_camera = self.single_scene().is_some()
             && self.stage.has_camera()
@@ -592,6 +597,7 @@ impl Workspace {
         let (revision, name) = (self.document.revision(), self.document.name());
         let has_changed = self.staged.0 != revision;
         if !has_changed && self.staged.1 == name {
+            self.show_selection();
             return;
         }
         let name = name.to_owned();
@@ -612,6 +618,25 @@ impl Workspace {
         if has_changed {
             self.show_changes_in_game();
         }
+    }
+
+    /// Turns to the page of an interface, or scrolls to the part of a list, where something
+    /// is that was just selected.
+    fn show_selection(&mut self) {
+        if self.shown_selection == self.selection {
+            return;
+        }
+        self.shown_selection.clone_from(&self.selection);
+        if self.stage.is_out_of_sight(&self.selection) {
+            self.look_at_marks();
+        }
+    }
+
+    /// Shows interfaces in a window of another shape.
+    pub fn change_window(&mut self) {
+        self.view.window = self.view.window.next();
+        self.look_at_marks();
+        self.view.zoom_to = Some(Vec::new());
     }
 
     /// Gives the game the scenes and actions as they are now. It keeps the old ones
@@ -1201,9 +1226,10 @@ impl Workspace {
         let place = |id: &u32| {
             let position = self.stage.position(*id);
             let goal = [0, 1].map(|axis| position[axis] + at[axis] - middle[axis]);
-            self.stage.move_to(&self.document, *id, goal)
+            (*id, goal)
         };
-        let changes: Vec<Change> = moved.iter().map(place).collect();
+        let goals: Vec<(u32, [f32; 2])> = moved.iter().map(place).collect();
+        let changes = self.stage.move_all(&self.document, &goals, None);
         self.document.apply_during(gesture, "Paste", changes);
         true
     }

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use lindworm_app::{Controls, Screen as Window};
-use lindworm_link::{DrawnLook, Moment};
+use lindworm_link::{DrawnLook, FieldKind, Moment};
 use lindworm_plugin::Plugin;
 use lindworm_ui::{Id, Shortcut, Theme, Ui};
 use lindworm_world::{Button, ENGINE_VERSION, Pad, PadBits, Part};
@@ -37,6 +37,7 @@ const CODE: &str = include_str!("../../../docs/manual/code.md");
 const EDITOR: &str = include_str!("../../../docs/manual/editor.md");
 const FILES: &str = include_str!("../../../docs/manual/files.md");
 const INPUT: &str = include_str!("../../../docs/manual/input.md");
+const INTERFACE: &str = include_str!("../../../docs/manual/interface.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 const SOUND: &str = include_str!("../../../docs/manual/sound.md");
 /// A little more than a tick of the game.
@@ -525,7 +526,9 @@ fn files_in(page: &'static str) -> Vec<(&'static str, &'static str)> {
 fn examples_in(page: &str) -> String {
     let parts = page.split("```rust\n").skip(1);
     let examples: Vec<&str> = parts.filter_map(|part| Some(part.split_once("```")?.0)).collect();
-    format!("use lindworm::prelude::*;\n\nuse crate::World;\n\n{}", examples.join("\n"))
+    let begin = "use lindworm::prelude::*;\n\nuse crate::World;\n\n";
+    // One that is a whole file has the same lines at its start.
+    format!("{begin}{}", examples.join("\n").replace(begin, ""))
 }
 
 /// Draws the objects of the manual's first game, in the order of its steps.
@@ -602,7 +605,7 @@ fn the_first_game_of_the_manual_works() {
         fs::write(bench.workspace.folder.code_path(file), code).unwrap();
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
-    fs::write(recipes, examples_in(&format!("{CODE}\n{INPUT}\n{SOUND}"))).unwrap();
+    fs::write(recipes, examples_in(&format!("{CODE}\n{INPUT}\n{INTERFACE}\n{SOUND}"))).unwrap();
     // Three of the examples have a component of their own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
     let own = "components {\n        portal: recipes::Portal,\n        talk: recipes::Talk,\n        \
@@ -662,7 +665,9 @@ fn the_manual_explains_every_field() {
         let heading = format!("### {}\n", title(&component.name));
         let section = OBJECTS.split_once(&heading).map(|(_, rest)| rest).unwrap_or_default();
         let section = section.split("\n### ").next().unwrap_or_default();
-        for field in &component.fields {
+        // Those that only rules set are for whoever looks at a running game.
+        let fields = component.fields.iter().filter(|field| field.kind != FieldKind::Hidden);
+        for field in fields {
             let row = format!("| {} |", title(&field.name));
             assert!(section.contains(&row), "the manual does not explain {row} of {heading}");
         }

@@ -1,0 +1,442 @@
+//! What the scene view has to know about interfaces: how large the screen is, and what to
+//! change when something is dragged that a pin or a stack puts in its place.
+
+use std::collections::HashSet;
+
+use lindworm_document::{Change, Document};
+use lindworm_link::{number, point, radians};
+use lindworm_world::{EntityId, Pad, SceneObject, Stack};
+
+use super::{Bounds, Sized, Stage, placed, set, snap, to_vec, vector};
+use crate::outline::At;
+
+/// The shape of the window in which the scene view shows an interface.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Window {
+    #[default]
+    Normal,
+    Wide,
+    Narrow,
+}
+
+/// How the user looks at a scene.
+#[derive(Default)]
+pub struct Sight {
+    pub hidden: HashSet<u32>,
+    pub window: Window,
+    /// Objects whose pages are shown. The last one counts most.
+    pub wanted: Vec<u32>,
+}
+
+impl Window {
+    pub const ALL: [Window; 3] = [Window::Normal, Window::Wide, Window::Narrow];
+
+    /// Width and height.
+    fn sides(self) -> [u16; 2] {
+        match self {
+            Window::Normal => [16, 9],
+            Window::Wide => [21, 9],
+            Window::Narrow => [3, 4],
+        }
+    }
+
+    pub fn name(self) -> String {
+        let [width, height] = self.sides();
+        format!("{width} : {height}")
+    }
+
+    pub fn next(self) -> Window {
+        let place = Window::ALL.iter().position(|window| *window == self).unwrap_or(0);
+        Window::ALL[(place + 1) % Window::ALL.len()]
+    }
+
+    /// As in [`Pad::with_window`].
+    pub(super) fn shape(self) -> u16 {
+        let [width, height] = self.sides();
+        if self == Window::Normal { 0 } else { Pad::WINDOW_UNIT * width / height }
+    }
+}
+
+impl Stage {
+    pub fn has_overlay(&self) -> bool {
+        self.world.overlay.iter().next().is_some()
+    }
+
+    pub fn is_overlay(&self, id: u32) -> bool {
+        self.entity(id).is_some_and(|entity| self.world.overlay.has(entity))
+    }
+
+    pub fn is_stack(&self, id: u32) -> bool {
+        self.entity(id).is_some_and(|entity| self.world.stack.has(entity))
+    }
+
+    /// The space that an object takes up. That of an overlay is the whole screen.
+    pub fn space_of(&self, id: u32) -> Bounds {
+        let screen = self.screen().filter(|_| self.is_overlay(id));
+        screen.unwrap_or_else(|| self.bounds(id))
+    }
+
+    /// Whether new parts of an interface go into it: a stack, a page or an overlay.
+    pub fn holds_parts(&self, id: u32) -> bool {
+        let is_page = || {
+            let entity = self.entity(id)?;
+            let parent = self.world.objects.get(entity)?.parent?;
+            Some(self.world.pages.has(parent))
+        };
+        self.is_stack(id) || self.is_overlay(id) || is_page() == Some(true)
+    }
+
+    /// A point in the world, as measured inside of an object.
+    pub fn inside(&self, id: u32, at: At) -> At {
+        point(self.place(id).inner_point(to_vec(at)))
+    }
+
+    /// The position after everything that is in a stack. It has to be after what the scene
+    /// says about the others, and not after where they are shown.
+    pub fn end_of(&self, document: &Document, id: u32) -> Option<At> {
+        const FAR: f32 = 5.0;
+        let columns = self.world.stack.get(self.entity(id)?)?.columns;
+        let objects = document.scene().objects.iter().filter(|object| object.parent == Some(id));
+        let position = |object: &SceneObject| -> Option<At> {
+            let (x, y) = object.part("place")?.field("position")?.split_once(' ')?;
+            Some([x.parse().ok()?, y.parse().ok()?])
+        };
+        let places = objects.map(|object| position(object).unwrap_or_default());
+        let end = if columns <= 0 {
+            [places.map(|[x, _]| x + FAR).fold(0.0, f32::max), 0.0]
+        } else {
+            [0.0, places.map(|[_, y]| y - FAR).fold(0.0, f32::min)]
+        };
+        Some(end)
+    }
+
+    /// What the player sees of the scene, if something in it is made for the screen.
+    pub fn screen(&self) -> Option<Bounds> {
+        let half = point(self.world.keys.window_half());
+        let height = self.scenery.height / 2.0;
+        let half = half.map(|side| side * height);
+        self.has_overlay().then_some(Bounds { center: self.scenery.center, angle: 0.0, half })
+    }
+
+    /// Whether one of these is on another page, or scrolled out of sight.
+    pub fn is_out_of_sight(&self, ids: &[u32]) -> bool {
+        ids.iter().any(|id| self.unseen.contains(id))
+    }
+
+    /// What to show when the stage is built again: the same pages as now, but those of the
+    /// selection first.
+    pub fn wanted_with(&self, selection: &[u32]) -> Vec<u32> {
+        // A few are enough to remember the page of every menu in a scene.
+        const MOST: usize = 20;
+        let kept = self.wanted.iter().filter(|id| !selection.contains(id));
+        let mut wanted: Vec<u32> = kept.chain(selection).copied().collect();
+        wanted.drain(..wanted.len().saturating_sub(MOST));
+        wanted
+    }
+
+    pub(super) fn around_stack(&self, entity: EntityId, stack: &Stack) -> Bounds {
+        let place = self.world.objects.place(&self.world.place, entity);
+        let (seen, scale) = (point(stack.seen), point(place.scale));
+        Bounds {
+            center: point(place.point(stack.middle)),
+            angle: radians(place.angle),
+            half: [0, 1].map(|axis| (seen[axis] * scale[axis]).abs() / 2.0),
+        }
+    }
+
+    /// The stack that puts an object in its place.
+    fn stack_around(&self, id: u32) -> Option<EntityId> {
+        let entity = self.entity(id)?;
+        let parent = self.world.objects.get(entity)?.parent?;
+        let is_item = self.world.stack.get(parent)?.items.contains(&entity);
+        is_item.then_some(parent)
+    }
+
+    /// What else decides where an object is, in words. Nothing if its position does.
+    pub fn placed_by(&self, id: u32) -> Option<String> {
+        let entity = self.entity(id)?;
+        let world = &self.world;
+        if let Some(stack) = self.stack_around(id) {
+            let name = world.objects.name(stack);
+            return Some(format!(
+                "{name} is a stack and puts this in its place. The position only says which \
+                 one comes first."
+            ));
+        }
+        if world.overlay.has(entity) {
+            return Some("An overlay is always in front of the camera.".to_owned());
+        }
+        let is_pinned = world.pin.has(entity) && world.objects.get(entity)?.parent.is_some();
+        is_pinned.then(|| "The pin below says where this is.".to_owned())
+    }
+
+    /// Puts objects at places in the world. What is in a stack changes its place in the
+    /// order, and what is pinned stays pinned, `step` by step.
+    pub fn move_all(
+        &self,
+        document: &Document,
+        goals: &[(u32, At)],
+        step: Option<f32>,
+    ) -> Vec<Change> {
+        let mut changes = Vec::new();
+        let mut stacks: Vec<EntityId> = Vec::new();
+        for (id, goal) in goals {
+            if self.is_overlay(*id) {
+                continue;
+            }
+            match self.stack_around(*id) {
+                Some(stack) if stacks.contains(&stack) => {}
+                Some(stack) => stacks.push(stack),
+                None => {
+                    let pinned = self.move_pinned(document, *id, *goal, None, step);
+                    changes.push(pinned.unwrap_or_else(|| self.move_to(document, *id, *goal)));
+                }
+            }
+        }
+        changes.extend(stacks.into_iter().flat_map(|stack| self.put_in_order(stack, goals)));
+        changes
+    }
+
+    /// The same for something that gets half of a new size.
+    pub(super) fn move_resized(
+        &self,
+        document: &Document,
+        id: u32,
+        goal: At,
+        half: At,
+    ) -> Vec<Change> {
+        if self.stack_around(id).is_some() || self.is_overlay(id) {
+            return Vec::new();
+        }
+        let has_size = matches!(self.sized(id), Sized::Shape | Sized::Sprite);
+        let pinned = self.move_pinned(document, id, goal, has_size.then_some(half), None);
+        vec![pinned.unwrap_or_else(|| self.move_to(document, id, goal))]
+    }
+
+    /// How far something is away from the edge that it is pinned to.
+    fn move_pinned(
+        &self,
+        document: &Document,
+        id: u32,
+        goal: At,
+        half: Option<At>,
+        step: Option<f32>,
+    ) -> Option<Change> {
+        let entity = self.entity(id)?;
+        let pin = self.world.pin.get(entity)?;
+        let outer = self.outer(Some(document.parent(id)?));
+        let scale = point(outer.scale).map(|scale| scale.abs().max(0.001));
+        let before = point(self.world.place.get(entity)?.position);
+        let after = point(outer.inner_point(to_vec(goal)));
+        let old_half = self.bounds(id).half;
+        let half = half.unwrap_or(old_half);
+        let (way, away) = (pin.to.way().map(number), point(pin.away));
+        let away = [0, 1].map(|axis| {
+            let moved = after[axis] - before[axis];
+            let grown = (half[axis] - old_half[axis]) / scale[axis];
+            let new = match way[axis] {
+                0.0 => away[axis] + moved,
+                way => away[axis] - way * moved - grown,
+            };
+            step.map_or(new, |step| snap(new, step / scale[axis]))
+        });
+        Some(set(id, "pin", "away", vector(away)))
+    }
+
+    /// Changes the order of a stack, so that the objects come where they were dragged to.
+    fn put_in_order(&self, stack: EntityId, goals: &[(u32, At)]) -> Vec<Change> {
+        let columns = self.world.stack[stack].columns;
+        let items = &self.world.stack[stack].items;
+        let place =
+            |item: EntityId| point(self.world.objects.place(&self.world.place, item).position);
+        let goal_of = |item: &EntityId| {
+            let id = placed(&self.world.objects, *item);
+            goals.iter().find(|(moved, _)| Some(*moved) == id).map(|(_, goal)| *goal)
+        };
+        let mut order: Vec<EntityId> =
+            items.iter().copied().filter(|item| goal_of(item).is_none()).collect();
+        for (item, goal) in items.iter().filter_map(|item| Some((*item, goal_of(item)?))) {
+            let slot = if columns > 1 {
+                let far = |at: At| (at[0] - goal[0]).hypot(at[1] - goal[1]);
+                let slots = (0..items.len()).map(|slot| (slot, far(place(items[slot]))));
+                slots.min_by(|one, other| one.1.total_cmp(&other.1)).map_or(0, |(slot, _)| slot)
+            } else {
+                // It passes others once it is beyond their middle. Then it stays there when
+                // they make room, also if they are larger.
+                let is_before = |other: &&EntityId| match columns {
+                    1 => place(**other)[1] > goal[1],
+                    _ => place(**other)[0] < goal[0],
+                };
+                order.iter().filter(is_before).count()
+            };
+            order.insert(slot.min(order.len()), item);
+        }
+        if order == *items {
+            return Vec::new();
+        }
+        let slots = items.iter().map(|item| point(self.world.place[*item].position));
+        let own = |item: EntityId| self.world.objects.get(item)?.scene_id;
+        let moved = order.into_iter().zip(slots);
+        let moved = moved.filter_map(|(item, slot)| Some((own(item)?, slot)));
+        moved.map(|(id, slot)| set(id, "place", "position", vector(slot))).collect()
+    }
+
+    /// Where something in a stack goes with an arrow key: just past the next one.
+    pub fn past_next(&self, id: u32, way: At) -> Option<At> {
+        let stack = &self.world.stack[self.stack_around(id)?];
+        let place =
+            |item: &EntityId| point(self.world.objects.place(&self.world.place, *item).position);
+        let from = self.position(id);
+        let along = |at: At| (at[0] - from[0]) * way[0] + (at[1] - from[1]) * way[1];
+        let aside = |at: At| (at[0] - from[0]) * way[1] - (at[1] - from[1]) * way[0];
+        let ahead = stack.items.iter().map(place).filter(|at| along(*at) > 0.01);
+        let far = |at: &At| along(*at) + 2.0 * aside(*at).abs();
+        let next = ahead.min_by(|one, other| far(one).total_cmp(&far(other)));
+        let goal = next.map_or(from, |at| [at[0] + way[0] * 0.01, at[1] + way[1] * 0.01]);
+        Some(goal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_world::Scene;
+
+    use super::*;
+    use crate::ready::Ready;
+    use crate::trial::Bench;
+    use crate::workspace::Workspace;
+
+    /// What a drag of these objects changes in the scene.
+    fn drag(workspace: &mut Workspace, goals: &[(u32, At)], step: Option<f32>) {
+        let changes = workspace.stage.move_all(&workspace.document, goals, step);
+        workspace.document.apply("Move", changes);
+        workspace.update_stage();
+    }
+
+    fn open(name: &str, objects: &str) -> Bench {
+        let mut bench = Bench::empty(name, "Interface");
+        let scene = Scene::parse(&format!("lindworm-scene 1\n{objects}")).unwrap();
+        let objects = scene.objects.into_iter().enumerate().collect();
+        bench.workspace.document.apply("Add", [Change::Insert(objects)]);
+        bench.workspace.update_stage();
+        bench
+    }
+
+    #[test]
+    fn what_is_pinned_stays_pinned_when_it_is_dragged() {
+        let mut bench = open(
+            "stage-pin",
+            "
+object 00000001 Hud
+  place
+  overlay
+    height 10
+
+object 00000002 Heart
+  in 00000001
+  place
+  shape
+    size 2 2
+  pin
+    away 0.5 0.5
+    to TopRight
+",
+        );
+        let workspace = &mut bench.workspace;
+        let screen = workspace.stage.screen().unwrap();
+        let height = screen.half[1];
+        let [x, y] = workspace.stage.position(2);
+        // The overlay is as high as 10 of its units.
+        let unit = height / 5.0;
+        drag(workspace, &[(2, [x - 2.0 * unit, y - unit])], None);
+        let away = |workspace: &Workspace| {
+            let heart = workspace.document.scene().get(2).unwrap();
+            heart.part("pin").unwrap().field("away").unwrap().to_owned()
+        };
+        assert_eq!(away(workspace), "2.5 1.5");
+        let moved = workspace.stage.position(2);
+        assert!((moved[0] - x + 2.0 * unit).abs() < 0.01, "it is where it was dragged to");
+        drag(workspace, &[(2, [x + 0.45 * unit, y])], Some(unit));
+        assert_eq!(away(workspace), "0 1", "it stops at the edge");
+
+        // In another window, it is at another place, but as far away from the edge.
+        let gap = |workspace: &Workspace| {
+            let half = workspace.stage.screen().unwrap().half[0];
+            half - workspace.stage.position(2)[0]
+        };
+        let before = gap(workspace);
+        workspace.change_window();
+        assert!(workspace.stage.screen().unwrap().half[0] > screen.half[0] + 1.0);
+        assert!((gap(workspace) - before).abs() < 0.01);
+        assert_eq!(workspace.stage.placed_by(1).map(|note| note.len() > 5), Some(true));
+    }
+
+    #[test]
+    fn dragging_in_a_stack_changes_the_order() {
+        let mut bench = Bench::empty("stage-stack", "Interface");
+        let workspace = &mut bench.workspace;
+        workspace.add_ready(Ready::List);
+        let list = workspace.selection[0];
+        let all = [Ready::Button, Ready::Panel, Ready::Slider].map(|ready| {
+            workspace.select(Some(list));
+            workspace.update_stage();
+            workspace.add_ready(ready);
+            workspace.selection[0]
+        });
+        let [button, panel, slider] = all;
+        workspace.update_stage();
+        let order = |workspace: &Workspace| {
+            let mut order = all.to_vec();
+            let height = |id: &u32| -workspace.stage.position(*id)[1];
+            order.sort_by(|one, other| height(one).total_cmp(&height(other)));
+            order
+        };
+        assert_eq!(order(workspace), [button, panel, slider]);
+        let start = workspace.stage.position(button);
+        drag(workspace, &[(button, [start[0], start[1] - 0.1])], None);
+        assert_eq!(order(workspace), [button, panel, slider], "not far enough");
+
+        // The panel is larger than the button and makes room. Nothing jumps back.
+        let below = workspace.stage.position(panel)[1] - 0.05;
+        for _ in 0..3 {
+            drag(workspace, &[(button, [3.0, below])], None);
+            assert_eq!(order(workspace), [panel, button, slider]);
+        }
+        let goal = workspace.stage.past_next(button, [0.0, 1.0]).unwrap();
+        drag(workspace, &[(button, goal)], None);
+        assert_eq!(order(workspace), [button, panel, slider], "an arrow key goes one further");
+        let goal = workspace.stage.past_next(button, [0.0, 1.0]).unwrap();
+        drag(workspace, &[(button, goal)], None);
+        assert_eq!(order(workspace), [button, panel, slider], "it is the first already");
+    }
+
+    #[test]
+    fn a_page_is_shown_when_something_on_it_is_selected() {
+        let mut bench = Bench::empty("stage-pages", "Interface");
+        let workspace = &mut bench.workspace;
+        workspace.add_ready(Ready::Tabs);
+        workspace.update_stage();
+        let page = |workspace: &Workspace, name: &str| {
+            let objects = &workspace.document.scene().objects;
+            objects.iter().find(|object| object.name == name).unwrap().id
+        };
+        let [first, second] = ["First page", "Second page"].map(|name| page(workspace, name));
+        let mut add_to = |id| {
+            workspace.select(Some(id));
+            workspace.update_stage();
+            workspace.add_ready(Ready::Button);
+            workspace.update_stage();
+            workspace.selection[0]
+        };
+        let [one, two] = [add_to(first), add_to(second)];
+        let hidden = |workspace: &Workspace| [one, two].map(|id| workspace.stage.is_hidden(id));
+        assert_eq!(hidden(workspace), [true, false]);
+        workspace.select(None);
+        workspace.document.apply("Rename", [Change::Rename { object: one, name: "One".into() }]);
+        workspace.update_stage();
+        assert_eq!(hidden(workspace), [true, false], "it stays open");
+        workspace.select(Some(one));
+        workspace.update_stage();
+        assert_eq!(hidden(workspace), [false, true]);
+    }
+}

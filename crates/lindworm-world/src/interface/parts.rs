@@ -69,7 +69,7 @@ pub enum Side {
 
 impl Side {
     /// 1 for right and up, -1 for left and down, 0 for the middle.
-    pub(super) fn way(self) -> [Fx; 2] {
+    pub fn way(self) -> [Fx; 2] {
         let (x, y) = match self {
             Side::Middle => (0, 0),
             Side::Top => (0, 1),

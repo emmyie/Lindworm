@@ -23,13 +23,20 @@ fn label(workspace: &Workspace, id: u32) -> Option<String> {
 
 /// Writes the label of a camera, if the object is one, next to its mark.
 pub fn show_label(workspace: &Workspace, ui: &mut Ui, id: u32, [x, y]: [f32; 2]) {
-    if workspace.stage.sized(id) != Sized::Camera {
+    let is_overlay = workspace.stage.is_overlay(id);
+    if workspace.stage.sized(id) != Sized::Camera && !is_overlay {
         return;
     }
-    let Some(text) = label(workspace, id) else { return };
+    let name = |id| Some(workspace.document.scene().get(id)?.name.clone());
+    let text = if is_overlay {
+        name(id).map(|name| format!("{name}, on the screen"))
+    } else {
+        label(workspace, id)
+    };
+    let Some(text) = text else { return };
     let color = if workspace.selection.contains(&id) {
         ui.accent
-    } else if workspace.stage.is_looked_through(id) {
+    } else if is_overlay || workspace.stage.is_looked_through(id) {
         ui.theme.muted
     } else {
         ui.theme.faint

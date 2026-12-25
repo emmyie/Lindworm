@@ -39,6 +39,8 @@ The highlights show what you are looking at. They have the color of your theme w
 | Alt | Moves a copy |
 | Ctrl | Does not snap to the grid, or snaps if **Snap to grid** is off |
 
+**Menus.** What is inside of an object with the component [Overlay](objects.md#overlay) stays on the screen of the player, which has a white frame. The button that says `16 : 9` shows it in windows of other shapes. In a [stack](objects.md#stack), dragging changes the order.
+
 **Move the view.** Scroll to zoom, and drag with the middle mouse button. Without one, such as on a laptop, hold **Space** and drag. A tap on Space still watches a run again. **F** shows the selection, and **H** shows everything.
 
 **Find.** Point at an object in the list, and the scene outlines it. Click it, and the view moves to it if it is outside. **F** zooms to the selected one. If it is outside of the view, hidden or locked, the line at the very bottom says so.
@@ -307,6 +309,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Add text** | | |
 | **Add camera** | | |
 | **Add map of tiles** | | See [Maps](#maps) |
+| **Add part of an interface** | Ctrl Shift I | A button, a slider, a list and so on. See [Menus and other interfaces](interface.md) |
 | **Rename** | F2 | |
 | **Hide in the editor** | Ctrl Shift H | The game still shows it |
 | **Lock against the mouse** | Ctrl L | It can no longer be clicked in the scene, for example a background |
@@ -342,6 +345,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Snap to grid** | N | |
 | **Grid** | G | |
 | **Outlines of colliders** | C | Shows what can touch what |
+| **Another shape of window** | W | Shows menus as in a wide window, or as on a phone |
 | **Zoom to selection** | F | |
 | **Zoom to everything** | H | |
 

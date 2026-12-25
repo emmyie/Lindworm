@@ -247,6 +247,35 @@ pub fn settle(world: &mut impl Project) {
     layout::put_in_place(&mut interface);
 }
 
+/// Shows an interface while nobody plays, for the editor: in a window of this shape, as in
+/// [`Pad::with_window`], and scrolled and turned to the pages where these objects are.
+pub fn show_at_rest(world: &mut impl Project, window: u16, wanted: &[EntityId]) {
+    let mut interface = world.interface();
+    interface.keys.set_window(window);
+    for id in wanted {
+        let around: Vec<EntityId> = interface.objects.parents(*id).collect();
+        for (page, outer) in core::iter::once(*id).chain(around.iter().copied()).zip(&around) {
+            if let Some(pages) = interface.pages.get_mut(*outer) {
+                pages.shown = Some(page);
+            }
+        }
+    }
+    layout::put_in_place(&mut interface);
+    for id in wanted {
+        steer::follow(&mut interface, *id);
+    }
+    interface.stack.iter_mut().for_each(|(_, stack)| stack.glided = stack.scrolled);
+    layout::put_in_place(&mut interface);
+}
+
+/// Whether an object is neither on a page that is not shown nor scrolled out of sight.
+pub fn is_in_sight(world: &impl Project, id: EntityId) -> bool {
+    let blocks = world.blocks();
+    let showing = Showing::of(&blocks);
+    let position = blocks.objects.place(blocks.place, id).position;
+    !showing.is_hidden(id) && showing.area(id).is_none_or(|area| area.has(position))
+}
+
 /// The name of the button that is pressed in this tick.
 pub fn pressed_button<'a>(blocks: &Blocks<'a>) -> Option<&'a str> {
     let pressed = blocks.button.iter().find(|(_, button)| button.is_pressed);

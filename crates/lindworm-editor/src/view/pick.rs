@@ -288,15 +288,22 @@ impl<'a> Squares<'a> {
 }
 
 /// Where the mark of an object is. A camera has it at the corner of its frame,
-/// because its center is often where the player is.
+/// because its center is often where the player is. An overlay has it below the corner of
+/// the screen, and a stack next to its corner, because its middle is full.
 fn mark_place(workspace: &Workspace, id: u32) -> [f32; 2] {
-    let bounds = workspace.stage.bounds(id);
-    if !matches!(workspace.stage.sized(id), Sized::Camera) {
-        return bounds.center;
+    let stage = &workspace.stage;
+    let bounds = stage.bounds(id);
+    let point = 1.0 / workspace.view.scene.zoom();
+    if let Some(screen) = stage.screen().filter(|_| stage.is_overlay(id)) {
+        let [x, y] = screen.corners()[3];
+        return [x + 10.0 * point, y - 16.0 * point];
     }
     let [x, y] = bounds.corners()[0];
-    let point = 1.0 / workspace.view.scene.zoom();
-    [x + 10.0 * point, y + 16.0 * point]
+    match stage.sized(id) {
+        Sized::Camera => [x + 10.0 * point, y + 16.0 * point],
+        Sized::Contents if stage.is_stack(id) => [x - 12.0 * point, y - 8.0 * point],
+        _ => bounds.center,
+    }
 }
 
 fn marked_objects(workspace: &Workspace) -> Vec<u32> {

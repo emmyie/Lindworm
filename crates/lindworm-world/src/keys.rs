@@ -505,6 +505,10 @@ impl Keys {
         self.now.buttons & button.bit() != 0
     }
 
+    pub(crate) fn set_window(&mut self, window: u16) {
+        self.window = window;
+    }
+
     pub(crate) fn set_writing(&mut self, is_writing: bool) {
         self.is_writing = is_writing;
     }

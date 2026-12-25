@@ -158,6 +158,7 @@ fn show_nothing(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
         Action::AddText,
         Action::AddCamera,
         Action::AddMap,
+        Action::AddPart,
         Action::AddEmpty,
     ] {
         let entry = super::entry_for(workspace, ActionInfo::of(action));
@@ -648,6 +649,12 @@ fn show_component(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, compo
     if matches!(component, "shape" | "collider") {
         keep_what_the_form_uses(workspace, component, &mut fields);
     }
+    if matches!(component, "button" | "slider" | "picker") {
+        keep_what_it_uses(workspace, component, &mut fields);
+    }
+    if component == "place" {
+        show_who_places_it(workspace, ui, rest, &mut fields);
+    }
     if fields.iter().all(|field| field.kind == FieldKind::Hidden) {
         let row = rest.cut_top(ROW).inset(18.0, 0.0);
         let text =
@@ -686,6 +693,39 @@ fn keep_what_the_form_uses(workspace: &Workspace, component: &str, fields: &mut 
         "corner" => form == "Box",
         _ => true,
     });
+}
+
+/// Most fields of a button are only for one of the things that it can do, and only some
+/// settings have a name.
+fn keep_what_it_uses(workspace: &Workspace, component: &str, fields: &mut Vec<FieldInfo>) {
+    let which = if component == "button" { "does" } else { "sets" };
+    let field = fields.iter().find(|field| field.name == which);
+    let Some(chosen) = field.and_then(|field| shared_value(workspace, component, field).0) else {
+        return;
+    };
+    fields.retain(|field| match field.name.as_str() {
+        "scene" => matches!(chosen.as_str(), "Open" | "OpenLevel"),
+        "action" | "value_text" if component == "button" => chosen == "ChangeKey",
+        "page" => chosen == "ShowPage",
+        "name" => matches!(chosen.as_str(), "Volume" | "Own"),
+        _ => true,
+    });
+}
+
+/// Something in a stack, or with a pin, is not where its position says.
+fn show_who_places_it(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    rest: &mut Rect,
+    fields: &mut Vec<FieldInfo>,
+) {
+    let placed = workspace.selection.iter().map(|id| workspace.stage.placed_by(*id));
+    let Some(notes) = placed.collect::<Option<Vec<String>>>() else { return };
+    let Some(note) = notes.first() else { return };
+    fields.retain(|field| field.name != "position");
+    let mut lines = rest.inset(18.0, 0.0);
+    ui.paragraph(&mut lines, note, Style::Small, ui.theme.faint);
+    rest.cut_top(lines.top - rest.top + 4.0);
 }
 
 fn unknown_fields(workspace: &Workspace, component: &str) -> Vec<FieldInfo> {
