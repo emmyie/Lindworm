@@ -12,6 +12,8 @@ const RECENT: u32 = 60 * SNAPSHOT_EVERY;
 /// Ticks between those that are kept of the time before that, because the state of a
 /// large game has half a megabyte.
 const OLD_EVERY: u32 = 10 * SNAPSHOT_EVERY;
+/// Ticks between the states that are kept of the second that somebody steps through.
+const NEAR_EVERY: u32 = 8;
 
 /// A run that can be looked at on any tick, and continued from there.
 pub struct History<G: Game> {
@@ -22,6 +24,11 @@ pub struct History<G: Game> {
     /// The snapshots of the last gap that somebody looked into, made again. The first one
     /// is where the gap starts.
     reopened: RefCell<Vec<Sim<G>>>,
+    /// States of one second, [`NEAR_EVERY`] ticks apart. The first one is where the
+    /// second starts.
+    near: RefCell<Vec<Sim<G>>>,
+    /// The past tick that was asked for last.
+    asked: Cell<Option<u32>>,
     end: Sim<G>,
     crash: Option<Crash>,
     /// A rule stopped halfway through a tick, so `end` is half updated.
@@ -38,6 +45,8 @@ impl<G: Game> History<G> {
             recording: Recording::new(seed, start),
             snapshots: vec![first.clone()],
             reopened: RefCell::default(),
+            near: RefCell::default(),
+            asked: Cell::new(None),
             end: first,
             crash: None,
             is_broken: false,
@@ -129,9 +138,32 @@ impl<G: Game> History<G> {
         }
         let snapshot = &self.snapshots[self.last_before(tick)];
         if tick - snapshot.tick() < SNAPSHOT_EVERY {
-            return self.go_on(snapshot.clone(), tick);
+            return self.go_near(snapshot.clone(), tick);
         }
-        self.go_on(self.reopen(snapshot, tick), tick)
+        self.go_near(self.reopen(snapshot, tick), tick)
+    }
+
+    /// Goes on from `start`, the start of the second of `tick`. Steps and drags ask
+    /// for one tick close to another, so then some states on the way are kept. A jump
+    /// from further away would pay for those copies and might never use them.
+    fn go_near(&self, start: Sim<G>, tick: u32) -> Sim<G> {
+        let before = self.asked.replace(Some(tick));
+        let is_close = before.is_some_and(|it| it.abs_diff(tick) < SNAPSHOT_EVERY);
+        let mut near = self.near.borrow_mut();
+        if near.first().is_none_or(|first| first.tick() != start.tick()) {
+            if !is_close {
+                return self.go_on(start, tick);
+            }
+            *near = vec![start];
+        }
+        let place = ((tick - near[0].tick()) / NEAR_EVERY) as usize;
+        while is_close && near.len() <= place {
+            let last = near[near.len() - 1].clone();
+            let next = last.tick() + NEAR_EVERY;
+            near.push(self.go_on(last, next));
+        }
+        let known = near[place.min(near.len() - 1)].clone();
+        self.go_on(known, tick)
     }
 
     /// The state at the start of the second of `tick`, which is in the gap after
@@ -161,6 +193,7 @@ impl<G: Game> History<G> {
         let snapshot = self.snapshots[self.last_before(tick)].tick();
         let first = snapshot.max(tick.saturating_sub(SNAPSHOT_EVERY - 1));
         if (first..=tick).contains(&known.tick()) && tick <= self.last_tick() {
+            self.asked.set(Some(tick));
             return self.go_on(known, tick);
         }
         self.at(tick)
@@ -192,10 +225,29 @@ impl<G: Game> History<G> {
         let mut sim = self.at(first);
         visit(&sim);
         while sim.tick() < last.min(self.last_tick()) {
-            self.repeat_next(&mut sim);
-            self.compare(&sim);
+            self.walk_on(&mut sim);
             visit(&sim);
         }
+    }
+
+    /// Where a walk can start that is done in parts, with [`History::walk_on`]: a
+    /// stored state at or before `tick`. Unlike [`History::at`], it repeats nothing.
+    ///
+    /// # Panics
+    ///
+    /// If `tick` is after the end.
+    pub fn walk_from(&self, tick: u32) -> Sim<G> {
+        assert!(tick <= self.last_tick(), "tick {tick} is after the end, {}", self.last_tick());
+        if tick == self.last_tick() && !self.is_broken {
+            return self.end.clone();
+        }
+        self.snapshots[self.last_before(tick)].clone()
+    }
+
+    /// Takes a state of a walk one tick further, which must not be the end.
+    pub fn walk_on(&self, sim: &mut Sim<G>) {
+        self.repeat_next(sim);
+        self.compare(sim);
     }
 
     /// Notices rules that do something else when they are repeated.
@@ -234,9 +286,17 @@ impl<G: Game> History<G> {
         let mut recording = self.recording.clone();
         recording.truncate(tick);
         let snapshots = self.snapshots[..=self.last_before(tick)].to_vec();
-        let reopened = RefCell::default();
-        let strays_from = Cell::new(self.strays_from().filter(|it| *it <= tick));
-        History { recording, snapshots, reopened, end, crash: None, is_broken: false, strays_from }
+        History {
+            recording,
+            snapshots,
+            reopened: RefCell::default(),
+            near: RefCell::default(),
+            asked: Cell::new(None),
+            end,
+            crash: None,
+            is_broken: false,
+            strays_from: Cell::new(self.strays_from().filter(|it| *it <= tick)),
+        }
     }
 
     /// Ends this history at `tick`, to continue in a different way. Unlike
@@ -254,6 +314,7 @@ impl<G: Game> History<G> {
         self.recording.truncate(tick);
         self.snapshots.truncate(self.last_before(tick) + 1);
         self.reopened.take();
+        self.near.take();
         self.crash = None;
         self.strays_from.set(self.strays_from().filter(|it| *it <= tick));
     }

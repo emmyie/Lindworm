@@ -42,12 +42,6 @@ pub struct Tiles {
 }
 
 impl Tiles {
-    /// The solid part of the tile in a cell, with its corners counterclockwise.
-    pub(crate) fn corners(&self, sheet: Option<&Sheet>, cell: Cell) -> Option<Vec<HalfPoint>> {
-        let tile = self.cells.get(cell)?;
-        Some(sheet?.form(tile.number)?.corners_of(tile))
-    }
-
     /// The place of a map and the size of its tiles, as everything has to see them that asks
     /// where a cell is. A map is never mirrored, so neither the scale nor the size has a sign.
     pub fn grid(&self, place: &Place) -> (Place, Vec2) {
