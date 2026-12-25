@@ -1,0 +1,45 @@
+# Checks the tests: plants faults in the engine, one at a time, and fails if a test
+# does not notice one. The Release workflow runs it before every release.
+# See docs/TESTING.md.
+name: Faults
+
+on:
+  # Only for changes to the faults and the tool. All others are checked before a release.
+  pull_request:
+    branches: [main]
+    paths:
+      - "tools/faults/**"
+      - ".github/workflows/faults.yml"
+  # By hand, to look at any branch.
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: faults-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  plant:
+    name: Plant faults (${{ matrix.part }} of 8)
+    strategy:
+      # All that is missed is good to know at once.
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      # No cache: a release does not trust what others may have put there.
+      - run: cargo run --release --locked --manifest-path tools/faults/Cargo.toml -- --part "$PART/8"
+        env:
+          PART: ${{ matrix.part }}

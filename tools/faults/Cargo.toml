@@ -1,0 +1,10 @@
+[package]
+name = "faults"
+description = "Plants faults in Lindworm, one at a time, and checks that the tests notice each of them."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Not a part of the engine: the packed editor comes without it.
+[workspace]

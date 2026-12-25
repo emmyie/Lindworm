@@ -88,6 +88,13 @@ jobs:
     if: needs.version.outputs.checked != 'true'
     uses: $/.github/workflows/checks.yml
 
+  # Whether the tests would notice if something broke.
+  faults:
+    name: Plant faults
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    uses: $/.github/workflows/faults.yml
+
   # This does not wait for the checks, to save time. Publishing does.
   # The cache holds the libraries, not the engine. Only runs on main save it, and
   # GitHub keeps what a pull request saves away from main. So a pull request can
@@ -164,11 +171,11 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [version, checks, editor]
+    needs: [version, checks, faults, editor]
     # Without the first part, GitHub skips this job when it skips the checks.
     if: >-
       !cancelled() && needs.version.outputs.publish == 'true'
-      && needs.editor.result == 'success'
+      && needs.editor.result == 'success' && needs.faults.result == 'success'
       && (needs.checks.result == 'success' || needs.version.outputs.checked == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -204,6 +211,11 @@ jobs:
             echo "## Changes"
             echo
             git log --no-merges --format='- %s (%h)' "${previous:+$previous..}HEAD"
+            echo
+            echo "## Tests"
+            echo
+            faults=$(cat tools/faults/planted/*.txt | grep -c '^=== ')
+            echo "Before this release, $faults faults were planted in the engine on purpose, one at a time. The tests noticed every one of them. [What this says, and what it does not]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$TAG/docs/TESTING.md)"
             if [ -n "$previous" ]; then
               echo
               echo "[Compare with $previous]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$TAG)"
