@@ -156,20 +156,10 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
     let point = |from: [f32; 2], to: [f32; 2]| [mix(from[0], to[0]), mix(from[1], to[1])];
     let jumped =
         |from: [f32; 2], to: [f32; 2]| (to[0] - from[0]).hypot(to[1] - from[1]) > JUMP * now.height;
-    let mut next = before.items.iter();
+    let mut earlier = Earlier::new(&before.items);
     let mut items = now.items.clone();
     for item in &mut items {
-        // Both lists are in the same order apart from what came and went, so the
-        // search goes on where the last one ended.
-        let same = |other: &&Drawn| other.object == item.object;
-        let mut ahead = next.clone();
-        let found = match ahead.find(same) {
-            Some(found) => {
-                next = ahead;
-                Some(found)
-            }
-            None => before.items.iter().find(same),
-        };
+        let found = earlier.find(item.object);
         if let Some(from) = found.filter(|from| !jumped(from.center, item.center)) {
             item.center = point(from.center, item.center);
             // The short way around.
@@ -188,6 +178,62 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
         items,
         marks: now.marks.clone(),
     }
+}
+
+/// Walking through the list of the tick before may pass over this many times its
+/// length, before an index is made of it. Making one costs about as much.
+const WALKS: usize = 8;
+
+/// The items of the tick before, in which those of this tick are looked up.
+struct Earlier<'a> {
+    items: &'a [Drawn],
+    /// Both lists are in the same order apart from what came, went and was sorted
+    /// anew, so the search goes on where the last one ended.
+    next: usize,
+    /// How many items the walks have passed over.
+    passed: usize,
+    /// The object and place of every item, sorted.
+    index: Option<Vec<(u64, usize)>>,
+}
+
+impl<'a> Earlier<'a> {
+    fn new(items: &'a [Drawn]) -> Self {
+        Earlier { items, next: 0, passed: 0, index: None }
+    }
+
+    /// The first item of this object after the one that was found last, or else the
+    /// first one at all.
+    fn find(&mut self, object: u64) -> Option<&'a Drawn> {
+        let items = self.items;
+        if let Some(at) = self.place_from(self.next, object) {
+            self.next = at + 1;
+            return Some(&items[at]);
+        }
+        self.place_from(0, object).map(|at| &items[at])
+    }
+
+    /// The place of the first item of this object from `start` on.
+    fn place_from(&mut self, start: usize, object: u64) -> Option<usize> {
+        let is_it = |item: &Drawn| item.object == object;
+        // Mostly it is the very next one.
+        if self.items.get(start).is_some_and(is_it) {
+            return Some(start);
+        }
+        if self.index.is_none() && self.passed <= WALKS * self.items.len() {
+            let found = self.items[start..].iter().position(is_it);
+            self.passed += found.unwrap_or(self.items.len() - start);
+            return found.map(|skipped| start + skipped);
+        }
+        let index = self.index.get_or_insert_with(|| sorted_places(self.items));
+        let first = index.partition_point(|&entry| entry < (object, start));
+        index.get(first).filter(|entry| entry.0 == object).map(|entry| entry.1)
+    }
+}
+
+fn sorted_places(items: &[Drawn]) -> Vec<(u64, usize)> {
+    let mut places: Vec<(u64, usize)> = items.iter().map(|item| item.object).zip(0..).collect();
+    places.sort_unstable();
+    places
 }
 
 #[cfg(test)]
@@ -233,6 +279,50 @@ mod tests {
         let half = between(&before, &now, 0.5);
         let places: Vec<f32> = half.items.iter().map(|item| item.center[0]).collect();
         assert_eq!(places, [11.0, 21.0, 31.0, 40.0]);
+    }
+
+    /// The search as it is without any shortcut, to compare with.
+    fn plain(items: &[Drawn], next: &mut usize, object: u64) -> Option<usize> {
+        let is_it = |item: &Drawn| item.object == object;
+        match items[*next..].iter().position(is_it) {
+            Some(skipped) => {
+                let at = *next + skipped;
+                *next = at + 1;
+                Some(at)
+            }
+            None => items.iter().position(is_it),
+        }
+    }
+
+    #[test]
+    fn the_index_finds_what_a_walk_through_the_list_finds() {
+        let mut state = 23_u64;
+        let mut random = |limit: u64| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (state >> 33) % limit
+        };
+        let item = |object: u64| scenery(object, 0.0, 0.0).items.remove(0);
+        let mut indexed = 0;
+        for round in 0..2000 {
+            // Few different objects make many items of the same one.
+            let objects = 1 + random(1 + round % 90);
+            let items: Vec<Drawn> = (0..random(80)).map(|_| item(random(objects))).collect();
+            let mut earlier = Earlier::new(&items);
+            let mut next = 0;
+            let mut object = 0;
+            for _ in 0..random(120) {
+                // Often the one that follows, as in a game, and also some that are new.
+                object = match random(3) {
+                    0 => random(objects + 3),
+                    _ => items.get(earlier.next).map_or(object, |item| item.object),
+                };
+                let found = earlier.find(object).map(std::ptr::from_ref);
+                let expected = plain(&items, &mut next, object).map(|at| &raw const items[at]);
+                assert_eq!((found, earlier.next), (expected, next), "round {round}");
+            }
+            indexed += usize::from(earlier.index.is_some());
+        }
+        assert!((200..1800).contains(&indexed), "both ways were taken: {indexed}");
     }
 
     #[test]
