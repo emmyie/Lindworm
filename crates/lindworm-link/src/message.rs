@@ -4,7 +4,7 @@ use lindworm_world::{Cells, PadBits};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::Hashes;
+use crate::{Hashes, block};
 
 /// What the editor asks for. The game answers every message except
 /// [`ToGame::Watch`], most of them with a [`Moment`].
@@ -460,6 +460,7 @@ impl Serialize for TileChunks {
         #[derive(Serialize)]
         struct Borrowed<'a> {
             corner: [i32; 2],
+            #[serde(serialize_with = "block::serialize")]
             tiles: &'a [u16],
         }
         // The pipe needs to know how many there are before the first one.
@@ -484,6 +485,7 @@ pub struct TileChunk {
     pub corner: [i32; 2],
     /// [`lindworm_world::Tile::to_bits`] for each cell, row by row from the bottom. A
     /// row has [`lindworm_world::Cells::CHUNK_SIDE`] of them.
+    #[serde(with = "block")]
     pub tiles: Vec<u16>,
 }
 
@@ -590,7 +592,13 @@ mod tests {
                     number(spread) - spread as i32 / 2,
                     number(spread) - spread as i32 / 2,
                 );
-                let tile = (number(3) > 0).then(|| Tile::new(number(4_000)));
+                // Left of the middle only tiles that go over the pipe as one byte.
+                let tile = (number(3) > 0).then(|| match cell.x < 0 {
+                    true => Tile::new(number(255)),
+                    false => {
+                        Tile { number: number(4_096), flip: number(2) > 0, turns: number(4) as u8 }
+                    }
+                });
                 cells.set(cell, tile);
             }
             let list: Vec<TileChunk> = cells
@@ -609,6 +617,46 @@ mod tests {
             assert_eq!(parts(&shared), listed);
             assert_eq!(parts(&read), listed);
         }
+        // Several maps in one message, one of them empty.
+        let layers = [Cells::default(), cells.clone(), cells].map(TileChunks::Shared);
+        let bytes = postcard::to_stdvec(&layers).unwrap();
+        let read: [TileChunks; 3] = postcard::from_bytes(&bytes).unwrap();
+        for (read, sent) in read.iter().zip(&layers) {
+            assert!(read.iter().eq(sent.iter()));
+        }
+    }
+
+    #[test]
+    fn a_damaged_chunk_is_refused() {
+        /// A [`TileChunk`] whose tiles are any bytes.
+        #[derive(Serialize)]
+        struct Raw<'a> {
+            corner: [i32; 2],
+            tiles: &'a [u8],
+        }
+        let written = |tiles: &[u8]| postcard::to_stdvec(&Raw { corner: [0; 2], tiles }).unwrap();
+        // One byte for each tile, whatever it is.
+        let every: Vec<u8> = (0..=255).collect();
+        let chunk: TileChunk = postcard::from_bytes(&written(&every)).unwrap();
+        assert!(chunk.tiles.iter().copied().eq(0..256));
+        for bits in chunk.tiles {
+            assert_eq!(Tile::from_bits(bits).map_or(0, Tile::to_bits), bits);
+        }
+        let is_read = |bytes: &[u8]| postcard::from_bytes::<TileChunk>(bytes).is_ok();
+        let whole = written(&[0; 512]);
+        assert!(is_read(&whole) && is_read(&written(&[0; 256])));
+        for length in [0, 1, 255, 257, 511, 513, 1_024] {
+            assert!(!is_read(&written(&vec![0; length])), "{length} bytes");
+        }
+        // Nothing that is mirrored or turned, and numbers after the last one.
+        for bits in [0x2000_u16, 0x4000, 4_097, 0x1FFF] {
+            let mut tiles = [0; 512];
+            tiles[..2].copy_from_slice(&bits.to_le_bytes());
+            assert!(!is_read(&written(&tiles)), "{bits:#x}");
+        }
+        assert!((0..whole.len()).all(|end| !is_read(&whole[..end])), "cut off");
+        // It says that far more follows than does.
+        assert!(!is_read(&[0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 1, 2]));
     }
 
     #[test]
