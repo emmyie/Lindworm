@@ -8,6 +8,7 @@
 //! editor keeps the scene and the inputs, which is enough to repeat the run
 //! after the game was built anew.
 
+mod block;
 mod describe;
 mod framing;
 mod hashes;
