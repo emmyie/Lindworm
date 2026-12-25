@@ -599,7 +599,7 @@ bots {
 
 A bot only sees the world and cannot change it, so it can do nothing that a player could not do. The run it plays is saved like any other, as a list of inputs. When an AI plays many games in a row, only the first ones that crash or break a [check](#checks) are saved.
 
-One bot is always there. `random` presses anything, with the keys, the mouse and your actions, and finds situations that nobody thought of. Together with checks it is a good way to look for mistakes: "Play 50 games with the random bot, and tell me what goes wrong."
+One bot is always there. `random` presses anything, with the keys, the mouse and your actions, and finds situations that nobody thought of. Together with checks it is a good way to look for mistakes: "Play 50 games with the random bot, and tell me what goes wrong." A run of it that crashes or breaks a check is [made shorter](#find-mistakes-with-random-play) before it is saved.
 
 ## Checks
 
@@ -675,6 +675,8 @@ mod tests {
 | `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
 | `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. |
 | `broken_check(sim.game())` | The first of your [checks](#checks) that does not hold. A `Trial` asks them after every tick, and fails. |
+| `explore::<World>(seed, &scenes, ticks)` | [Plays with random keys](#find-mistakes-with-random-play), to find what crashes the rules or breaks a check |
+| `shorten::<World>(&run)` | Makes a failing `RunFile` as short as it can |
 | `RandomPlayer::new(seed, &scenes().actions)` | Presses anything. `player.press()` gives the pad for the next tick. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
@@ -684,7 +686,34 @@ mod tests {
 
 The hashes tell whether a run still comes out as it did before, or on another computer: store them, and compare. A test that starts in a level, as **Play this scene** does, loads `Scene { level: Some("cave".to_owned()), ..scenes() }`.
 
-The [tests of the arena](../../games/arena/src/tests.rs) do all of this. [Its check](../../games/arena/src/checks.rs) holds while random keys are pressed, [its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.
+The [tests of the arena](../../games/arena/src/tests.rs) do most of this. [Its check](../../games/arena/src/checks.rs) holds while random keys are pressed, [its bot](../../games/arena/src/bots.rs) plays whole games, and stored hashes show whether they come out the same on every system.
+
+### Find mistakes with random play
+
+`explore` presses random keys for as many ticks as you give it, and asks your [checks](#checks) after every tick. Keys that are pressed from the start of a game rarely get far. So `explore` keeps the states in which something new happened, such as another level, place, object, value or sound, and goes on from them with other keys. You have to write nothing for this. The same seed does the same.
+
+```rust
+#[cfg(test)]
+mod random_play {
+    use lindworm::testing::explore;
+
+    use crate::World;
+
+    #[test]
+    fn nothing_goes_wrong() {
+        let scenes = lindworm::start_scene!("../scenes/main.scene").unwrap();
+        if let Err(failure) = explore::<World>(1, &scenes, 20_000) {
+            std::fs::create_dir_all("runs").unwrap();
+            std::fs::write("runs/found.run", failure.run.write()).unwrap();
+            panic!("{failure}This run is in runs/found.run.");
+        }
+    }
+}
+```
+
+The run of a `failure` is made short before you get it: ticks are taken out and keys let go, as long as the same check still fails, or the same rule still panics. Its message says when that happens, and what is pressed. With the two lines above, the run is also in the list of files of the editor, to [watch it](#repeat-a-run-in-a-test). Name the file after the mistake once you have corrected it, and keep it as a test.
+
+A run that passes can still hide mistakes. Random keys rarely win a fight or solve a puzzle, and what needs that stays unseen. A [bot](#bots) can get there.
 
 ### Repeat a run in a test
 
