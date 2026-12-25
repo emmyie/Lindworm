@@ -63,6 +63,7 @@ mod tests {
         })
     }
 
+    #[expect(clippy::disallowed_types, reason = "turns a u32 index into usize")]
     fn pick(rng: &mut Rng, ids: &[EntityId]) -> EntityId {
         ids[rng.below(ids.len() as u32) as usize]
     }
