@@ -52,16 +52,16 @@
 
 mod values;
 
-/// The examples in the manual are tested too.
-#[cfg(doctest)]
-#[doc = include_str!("../../../docs/manual/plugins.md")]
-struct Manual;
-
 use std::path::Path;
 
 pub use lindworm_draw::Color;
 pub use lindworm_ui::*;
 pub use values::{Kind, Setting, Values};
+
+/// The examples in the manual are tested too.
+#[cfg(doctest)]
+#[doc = include_str!("../../../docs/manual/plugins.md")]
+struct Manual;
 
 /// A part of the editor that somebody else can write.
 ///
@@ -237,7 +237,8 @@ pub trait Themes {
     ///
     /// # Errors
     ///
-    /// If the text is not a theme. The old one then stays.
+    /// If the text is not a theme, or if the file of the one that is used has a mistake,
+    /// which this would write over. The old one then stays.
     fn change(&mut self, text: String) -> Result<(), String>;
 
     /// Makes a new theme of the user that looks like the one that is used, and uses it.
@@ -261,4 +262,23 @@ pub trait Themes {
     ///
     /// If it came with the editor, or if the system refuses.
     fn delete(&mut self) -> Result<(), String>;
+}
+
+#[cfg(test)]
+mod tests {
+    const MANUAL: &str = include_str!("../../../docs/manual/plugins.md");
+
+    /// The whole examples are built as tests of the documentation. The pieces of the
+    /// tutorial cannot be, so each has to be in the plugin that they lead to.
+    #[test]
+    fn the_steps_in_the_manual_lead_to_the_whole_plugin() {
+        let (_, whole) = MANUAL.split_once("<details>").unwrap();
+        let (whole, _) = whole.split_once("</details>").unwrap();
+        let pieces: Vec<&str> = MANUAL.split("```rust,ignore\n").skip(1).collect();
+        assert!(!pieces.is_empty());
+        for piece in pieces {
+            let (piece, _) = piece.split_once("```").unwrap();
+            assert!(whole.contains(piece), "not in the whole plugin:\n{piece}");
+        }
+    }
 }

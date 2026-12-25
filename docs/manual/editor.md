@@ -238,6 +238,8 @@ Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. 
 
 **Ctrl ,** or the button with the gear opens all settings, also on the start screen. At the left are the pages, and the field at the top searches in all of them. Changes count at once.
 
+![The page Project of the settings](../images/settings.png)
+
 - **Project** is about the game that is open: its title, version and icon, the window that it starts with, an FPS cap, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
 - **Editor** has the theme and the volume of the editor.
 - **Keys** lists every action with its key. Click a key, and then press the one that you want instead. If something else has it already, the window tells you what, and **Take it** moves the key over. The cross leaves an action without a key, and the arrow gives it its first key back.
@@ -257,7 +259,7 @@ A plugin adds something to the editor. Its actions are in the menus, in the sear
 
 The [theme editor](files.md#themes) comes with Lindworm. If a plugin makes a mistake, the editor switches it off, tells you, and goes on.
 
-You can [make plugins](plugins.md) yourself, for all of your projects at once.
+You can make plugins yourself, for all of your projects at once. [Making a plugin](plugins.md) shows how, step by step.
 
 ## All actions
 
