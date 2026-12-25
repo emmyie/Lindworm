@@ -1,6 +1,6 @@
-# Checks every push to main, unless its pull request was checked with the same
-# code, and publishes a release if the version is not released yet. Only the owner
-# can merge to main, so only the owner can release.
+# Checks every push to main and publishes a release if the version is not released
+# yet. The checks on Linux are left out if the pull request passed them with the same
+# code. Only the owner can merge to main, so only the owner can release.
 # Starting it by hand is a rehearsal: it builds everything and publishes nothing.
 # See docs/RELEASING.md.
 name: Release
@@ -95,6 +95,11 @@ jobs:
     if: needs.version.outputs.build == 'true'
     uses: $/.github/workflows/faults.yml
 
+  # Always, because no pull request was tested on Windows.
+  windows:
+    name: Windows
+    uses: $/.github/workflows/windows.yml
+
   # This does not wait for the checks, to save time. Publishing does.
   # The cache holds the libraries, not the engine. Only runs on main save it, and
   # GitHub keeps what a pull request saves away from main. So a pull request can
@@ -171,11 +176,12 @@ jobs:
 
   publish:
     name: Publish the release
-    needs: [version, checks, faults, editor]
+    needs: [version, checks, windows, faults, editor]
     # Without the first part, GitHub skips this job when it skips the checks.
     if: >-
       !cancelled() && needs.version.outputs.publish == 'true'
       && needs.editor.result == 'success' && needs.faults.result == 'success'
+      && needs.windows.result == 'success'
       && (needs.checks.result == 'success' || needs.version.outputs.checked == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10

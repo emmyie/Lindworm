@@ -1,5 +1,10 @@
 name: Checks
 
+# What a pull request waits for. All of it runs on Linux, which is much faster to
+# start and to build on than Windows. It checks the code for Windows and builds the
+# game for it, but runs neither. windows.yml does that after every merge, and
+# nothing is released before it has passed.
+
 on:
   push:
     # Push to ci/<anything> to test on every platform without a pull request.
@@ -34,13 +39,31 @@ env:
   CARGO_BUILD_BUILD_DIR: ${{ github.workspace }}/target
 
 jobs:
+  # In parts, because most of the time is spent on tests that build whole games, one
+  # after the other. The two parts of the editor are a filter and its opposite, so
+  # that no test can be in neither.
   test:
-    name: Test (${{ matrix.os }})
+    name: Test ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+        include:
+          - part: engine
+            cache: engine
+            run: cargo test --workspace --exclude lindworm-editor --locked
+          - part: editor
+            cache: editor
+            run: "cargo test -p lindworm-editor --locked -- --skip mcp::"
+          - part: tools for AI
+            cache: editor
+            run: "cargo test -p lindworm-editor --locked -- mcp::"
+          # Players get a release build, which must not come to another state.
+          - part: arena
+            cache: arena
+            run: |
+              cargo test --manifest-path games/arena/Cargo.toml --locked
+              cargo test --manifest-path games/arena/Cargo.toml --release --locked
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,14 +72,21 @@ jobs:
       - run: rustup update stable --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --workspace --locked
-      - run: cargo test --manifest-path games/arena/Cargo.toml --locked
-      # Players get a release build, which must not come to another state.
-      - run: cargo test --manifest-path games/arena/Cargo.toml --release --locked
+          shared-key: test-${{ matrix.cache }}
+          # The tools for AI use the libraries of the editor, which saves them.
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part != 'tools for AI' }}
+      - run: ${{ matrix.run }}
 
   test-wasm:
-    name: Test (WebAssembly)
+    name: Test ${{ matrix.part }} (WebAssembly)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: engine
+            run: cargo test -p lindworm-sim -p lindworm-world -p lindworm-run --lib --tests --target wasm32-wasip1 --locked
+          - part: arena
+            run: cargo test --manifest-path games/arena/Cargo.toml --target wasm32-wasip1 --locked
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -71,25 +101,18 @@ jobs:
       - run: rustup target add wasm32-wasip1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: wasm-${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test -p lindworm-sim -p lindworm-world -p lindworm-run --lib --tests --target wasm32-wasip1 --locked
-      - run: cargo test --manifest-path games/arena/Cargo.toml --target wasm32-wasip1 --locked
+      - run: ${{ matrix.run }}
 
   export:
-    name: Export (${{ matrix.os }})
+    name: Export for ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            platforms: linux windows web
-          - os: windows-latest
-            platforms: windows web
-    runs-on: ${{ matrix.os }}
+        platform: [linux, windows, web]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,10 +120,11 @@ jobs:
       - run: rustup update stable --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: export-${{ matrix.platform }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo run -p lindworm-editor --locked -- export games/arena $PLATFORMS
+      - run: cargo run -p lindworm-editor --locked -- export games/arena "$PLATFORM"
         env:
-          PLATFORMS: ${{ matrix.platforms }}
+          PLATFORM: ${{ matrix.platform }}
       - name: The project itself did not change
         run: git diff --exit-code
 
@@ -137,6 +161,22 @@ jobs:
           cargo clippy --manifest-path tools/faults/Cargo.toml --all-targets --locked -- --deny warnings
           cargo test --manifest-path tools/faults/Cargo.toml --locked
 
+  # Finds what does not even compile there, without a computer that runs Windows.
+  lint-windows:
+    name: Lint the code for Windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: rustup target add x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- --deny warnings
+
   dependencies:
     name: Dependencies
     runs-on: ubuntu-latest
@@ -170,7 +210,7 @@ jobs:
   passed:
     name: All checks passed
     if: always()
-    needs: [test, test-wasm, export, lint, dependencies, workflows]
+    needs: [test, test-wasm, export, lint, lint-windows, dependencies, workflows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
