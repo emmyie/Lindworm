@@ -467,6 +467,8 @@ button shoot
         assert_eq!(push(&mut reader, &[], [0.1, -0.1]), doing(false, [0, 0]), "nobody touches it");
         let slow = push(&mut reader, &[], [-0.5, 0.0]);
         assert_eq!(slow, doing(false, [-51, 0]), "walks slowly");
+        let both = push(&mut reader, &[Key::D], [-1.0, 0.0]);
+        assert_eq!(both, hold(&mut reader, &[Key::D]), "keys are stronger");
         // The rules see to it that this is not faster.
         let pad = hold(&mut reader, &[Key::W, Key::D]);
         let buttons = Pad::new([Button::W, Button::D].into_iter(), [0, 0]);

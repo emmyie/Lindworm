@@ -3,7 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Button, Component, EntityId, Fx, Game, Pad, STEP, Scene, SceneFile, check, fx, vec2,
+    Body, Button, Collider, Component, EntityId, Fx, Game, Pad, Place, STEP, Scene, SceneFile,
+    check, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback, play};
 
@@ -408,4 +409,41 @@ object 00000001 Map
     assert!(Scene::parse(without_field).is_err());
     let after_a_value = text.replace("    cells\n", "    cells 7\n");
     assert!(Scene::parse(&after_a_value).is_err());
+}
+
+#[test]
+fn what_rules_added_is_gone_in_a_new_level() {
+    let mut world = world();
+    run(&mut world, 1, &[Button::Space]);
+    assert!(names(&world).contains(&"Spark"));
+    run(&mut world, 1, &[Button::Enter]);
+    assert!(!names(&world).contains(&"Spark"), "{:?}", names(&world));
+}
+
+#[test]
+fn the_last_level_asked_for_is_opened() {
+    let mut world = world();
+    world.open_level("cave");
+    world.open_level("field");
+    run(&mut world, 1, &[]);
+    assert_eq!(world.level(), Some("field"));
+}
+
+/// Two parts of the main scene stay, but in a new level they touch anew.
+#[test]
+fn a_new_level_begins_without_touches() {
+    let mut world = world();
+    let [one, other] = ["Score", "Camera"].map(|name| named(&world, name));
+    for id in [one, other] {
+        world.place.set(id, Place::default());
+        world.collider.set(id, Collider { solid: false, ..Collider::default() });
+    }
+    world.body.set(one, Body { gravity: fx!(0), ..Body::default() });
+    run(&mut world, 2, &[]);
+    let is_new = |world: &World| world.touches.between(one, other).map(|touch| touch.is_new);
+    assert_eq!(is_new(&world), Some(false));
+    run(&mut world, 1, &[Button::Enter]);
+    assert_eq!(is_new(&world), None);
+    run(&mut world, 1, &[]);
+    assert_eq!(is_new(&world), Some(true));
 }

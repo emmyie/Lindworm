@@ -246,3 +246,16 @@ impl AddAssign for Fine2 {
         *self = *self + other;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_numbers_are_below_also_left_of_zero() {
+        let floors = [(7, 2, 3), (4, 2, 2), (0, 1, 0), (-1, 8, -1), (-4, 2, -2), (-5, 2, -3)];
+        for (over, under, floor) in floors {
+            assert_eq!(Fine::ratio(over, under).floor(), floor, "{over}/{under}");
+        }
+    }
+}

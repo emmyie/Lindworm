@@ -439,3 +439,25 @@ fn runs_repeat_exactly() {
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }
+
+#[test]
+fn nothing_gets_faster_than_the_top_speed() {
+    let mut world = World::empty(0);
+    let id = ball(&mut world, "Ball", Vec2::ZERO);
+    world.body[id].velocity = vec2!(30000, -30000);
+    run(&mut world, 1);
+    assert_eq!(world.body[id].velocity, vec2!(2000, -2000));
+}
+
+/// Where a body is inside of another one follows from where that one is after the tick.
+#[test]
+fn bodies_inside_of_each_other_fall_together() {
+    let mut world = World::empty(0);
+    // The inner one is older, so its ID comes first.
+    let inner = loose(&mut world, "Inner", vec2!(3, 0), BOX);
+    let outer = loose(&mut world, "Outer", vec2!(0, 0), BOX);
+    world.objects.get_mut(inner).unwrap().parent = Some(outer);
+    run(&mut world, 60);
+    assert!(world.place[outer].position.y < fx!(-4));
+    assert_close(world.place[inner].position.y, fx!(0), fx!(0.001));
+}

@@ -87,7 +87,27 @@ mod tests {
             plain.next_u32();
             plain.next_u32();
         }
-        assert_eq!(rng, plain);
+        // Also where there is nothing to choose, and for the widest range there is.
+        assert_eq!(rng.below(1), 0);
+        rng.below(u32::MAX);
         rng.between(Fx::MIN, Fx::MAX);
+        (0..3).for_each(|_| _ = plain.next_u32());
+        assert_eq!(rng, plain);
+    }
+
+    /// The same numbers on every computer, however wide its addresses are.
+    #[test]
+    fn choices_are_the_same_everywhere() {
+        let mut rng = Rng::new(42, 54);
+        assert_eq!(
+            [6, 6, 6, 1000, 1000, u32::MAX].map(|limit| rng.below(limit)),
+            [3, 2, 4, 514, 748, 3_421_331_565]
+        );
+        let range = |low, high| (Fx::int(low), Fx::int(high));
+        let between = [range(0, 1), range(-2, 3), (Fx::MIN, Fx::MAX)];
+        assert_eq!(
+            between.map(|(low, high)| rng.between(low, high).raw()),
+            [49_094, 34_287, 1_713_320_025]
+        );
     }
 }

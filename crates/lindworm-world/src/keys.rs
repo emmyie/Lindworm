@@ -555,6 +555,11 @@ mod tests {
         let moved = "button jump\nbutton shoot\ndirection aim\n  RightStick\ndirection move\n";
         let expected = pad(&[0], [[0, 0], [50, 0]]);
         assert_eq!(read(moved), expected);
+        // The same with the second direction, which was the first one before.
+        let two = actions("direction move\ndirection aim\n");
+        let turned = actions("direction aim\ndirection move\n").since(&two);
+        let both = pad(&[], [[50, 0], [0, 70]]);
+        assert_eq!(both.translated(&turned), pad(&[], [[0, 70], [50, 0]]));
         let switched = played.with_switched_window().translated(&actions(moved).since(&old));
         assert_eq!(switched, expected.with_switched_window());
         // It is still the second one in the list.
