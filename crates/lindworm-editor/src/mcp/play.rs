@@ -429,7 +429,9 @@ impl Played {
             return run;
         }
         match game.hashes() {
-            Ok(hashes) => (run.hashes, run.tables) = (hashes.all, hashes.tables),
+            Ok(hashes) => {
+                (run.hashes, run.tables, run.parts) = (hashes.all, hashes.tables, hashes.parts);
+            }
             Err(problem) => {
                 self.hints.push(format!("Going through the run once more failed: {problem}"));
             }

@@ -291,7 +291,9 @@ impl Game {
         assert_eq!(rows, vec![row.to_vec(); 5]);
         assert_eq!(self.repeated, 7, "a long answer says how far it is");
         self.process.send(ToGame::Hashes);
-        let FromGame::Hashes(Hashes { mut all, tables }) = self.next() else { panic!("no hashes") };
+        let FromGame::Hashes(Hashes { mut all, tables, parts }) = self.next() else {
+            panic!("no hashes")
+        };
         assert_eq!(self.repeated, 30);
         assert_eq!(all.len(), 31, "the start and each tick");
         all.sort_unstable();
@@ -300,6 +302,8 @@ impl Game {
         let table = |name: &str| tables.iter().find(|table| table.component == name).unwrap();
         assert_eq!(table("place").first_difference(table("place")), None);
         assert_eq!(table("text").first_difference(table("sound")), None, "nothing has them");
+        let names: Vec<&str> = parts.iter().map(|part| part.component.as_str()).collect();
+        assert!(names.contains(&"random numbers") && !names.contains(&"place"), "{names:?}");
         assert_eq!(table("place").first_difference(table("text")), Some(0));
         self.process.send(ToGame::Cut { tick: 10 });
         assert_eq!(self.moment().end, 10);

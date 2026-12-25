@@ -11,12 +11,16 @@ pub struct Hashes {
     /// runs that differ would have to give the same half on each tick to look the same.
     pub all: Vec<u32>,
     pub tables: Vec<TableHashes>,
+    /// The same for the parts of the state that are no component, such as the random
+    /// numbers.
+    pub parts: Vec<TableHashes>,
 }
 
-/// The same for all values of one component. These are shorter, because a run has many
-/// of them, and only have to say which component differs.
+/// The same for one part of the state, such as all values of one component. These are
+/// shorter, because a run has many of them, and only have to say which part differs.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct TableHashes {
+    /// For a part that is no component, this is its name.
     pub component: String,
     /// Another number if the component has other fields.
     fields: u32,

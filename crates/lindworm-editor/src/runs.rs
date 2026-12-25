@@ -116,6 +116,9 @@ pub struct SavedRun {
     /// The same for each component.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tables: Vec<TableHashes>,
+    /// The same for the other parts of the state, such as the random numbers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<TableHashes>,
     /// What an AI only tried out. The scenes of the project do not have it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<serde_json::Value>,
@@ -141,6 +144,7 @@ impl SavedRun {
             code: 0,
             hashes: Vec::new(),
             tables: Vec::new(),
+            parts: Vec::new(),
             changes: Vec::new(),
         }
     }
@@ -415,6 +419,7 @@ mod tests {
         let mut run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
         run.hashes = vec![7, u32::MAX];
         run.tables = vec![TableHashes::new("place", &[], &[7, 7, 9])];
+        run.parts = vec![TableHashes::new("log", &[], &[7, 9, 9])];
         assert_eq!((run.inputs(), run.ticks()), (inputs.to_vec(), 6));
         let name = runs.add(&run).unwrap();
         assert_eq!((name.as_str(), runs.load(&name)), ("you-1", Ok(run)));
@@ -448,7 +453,7 @@ mod tests {
         let run = SavedRun::new(Player::User, 3, "", &[[7, 0, 0], [u128::MAX, 0, 0]]);
         let text = serde_json::to_string(&run).unwrap();
         assert!(
-            !text.contains("hashes") && !text.contains("tables"),
+            !text.contains("hashes") && !text.contains("tables") && !text.contains("parts"),
             "older versions had none: {text}"
         );
         let old = text.replace(",0,0]", "]");
