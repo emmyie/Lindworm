@@ -33,6 +33,8 @@ pub enum StartRequest {
     GetRust,
     /// Takes a project off the list. Its files stay.
     Forget(PathBuf),
+    /// Opens the window with the settings.
+    Settings,
 }
 
 impl Default for StartScreen {
@@ -64,6 +66,8 @@ impl StartScreen {
         let mut title = area.cut_top(58.0);
         ui.icon(title.cut_left(44.0), Icon::Worm, 44.0, ui.accent);
         title.cut_left(12.0);
+        let gear = title.cut_right(32.0).middle(32.0, 32.0);
+        let opens_settings = ui.icon_button(gear, Icon::Settings, "Settings", false);
         ui.text(title, "Lindworm", Style::Large, ui.theme.text);
         area.cut_top(18.0);
         let mut left = area;
@@ -83,7 +87,7 @@ impl StartScreen {
             below.top += below.height;
         }
         self.show_problem(ui, below);
-        request.or(rust)
+        request.or(rust).or(opens_settings.then_some(StartRequest::Settings))
     }
 
     /// Below both cards, because either of them may be what it is about.

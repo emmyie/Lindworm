@@ -2,7 +2,7 @@ use lindworm_ui::{Button, Entry, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
 use super::{HEADER, drawing, find, focus_on_click, has_controls, pick, runs, show_file, timeline};
-use crate::actions::{Action, keys};
+use crate::actions::Action;
 use crate::assets::Asset;
 use crate::findings::{Finding, Goal, Repair};
 use crate::run::Phase;
@@ -162,6 +162,7 @@ fn show_finding(
             }
             Goal::File(asset, name) => show_file(workspace, *asset, name),
             Goal::Tick(tick) => workspace.run.show(*tick),
+            Goal::GameSettings => workspace.view.wants_game_settings = true,
         }
     }
 
@@ -381,12 +382,18 @@ fn out_of_reach(workspace: &Workspace) -> Option<String> {
     let &[id] = workspace.selection.as_slice() else { return None };
     let name = &workspace.document.scene().get(id)?.name;
     let text = if workspace.stage.is_hidden(id) {
-        format!("{name} is hidden in the editor. {} shows it.", keys(Action::Hide))
+        format!(
+            "{name} is hidden in the editor. {} shows it.",
+            workspace.commands.key(Action::Hide)
+        )
     } else if workspace.is_locked(id) {
-        let unlock = keys(Action::Lock);
+        let unlock = workspace.commands.key(Action::Lock);
         format!("{name} is locked, so the mouse leaves it alone here. {unlock} unlocks it.")
     } else if !workspace.view.scene.sees(&workspace.stage.bounds(id)) {
-        format!("{name} is outside of the view. {} shows it.", keys(Action::ZoomToSelection))
+        format!(
+            "{name} is outside of the view. {} shows it.",
+            workspace.commands.key(Action::ZoomToSelection)
+        )
     } else {
         return None;
     };
@@ -404,7 +411,8 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
     }
     let text = match (workspace.screen, workspace.focus) {
         _ if has_controls(workspace, ui) => {
-            let [freeze, stop] = [Action::FreezeOrPlayOn, Action::PlayOrStop].map(keys);
+            let [freeze, stop] = [Action::FreezeOrPlayOn, Action::PlayOrStop]
+                .map(|action| workspace.commands.key(action));
             return format!("The game gets your keys. {freeze} freezes it, {stop} stops it.");
         }
         (Screen::Scene | Screen::Code | Screen::Input, Focus::Tree)
@@ -413,7 +421,7 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
             "Shift selects up to a row, Ctrl one more. Drag to put objects into others."
         }
         (_, Focus::Files) => {
-            let rename = keys(Action::Rename);
+            let rename = workspace.commands.key(Action::Rename);
             let marked = workspace.view.files.marked.as_deref().unwrap_or_default();
             if Asset::of(marked).is_some() {
                 return format!(
@@ -423,28 +431,29 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
             return format!("Enter opens it, {rename} renames it. Drag files into folders.");
         }
         (_, Focus::Component) => {
-            let [copy, delete] = [Action::Copy, Action::Delete].map(keys);
+            let [copy, delete] =
+                [Action::Copy, Action::Delete].map(|action| workspace.commands.key(action));
             return format!(
                 "{copy} copies it with its values, {delete} removes it. Drag it to change the \
                  order."
             );
         }
         (Screen::Code, _) => {
-            let save = keys(Action::Save);
+            let save = workspace.commands.key(Action::Save);
             return format!("{save} saves and builds. A running game goes on with the new code.");
         }
         (Screen::Input, _) => {
             "Hold a key or a button to see what it does. Play the game to try it out here."
         }
-        (Screen::Play, _) => return play_hint(workspace.run.phase()),
+        (Screen::Play, _) => return play_hint(workspace),
         (Screen::Scene, _) => match workspace.tool {
             Tool::Select if workspace.view.scene.draws_box() => {
                 "Selects what is inside of the box. Shift or Ctrl keeps what was selected before."
             }
             Tool::Select if workspace.selection.is_empty() => {
                 let tools = [Action::ToolBox, Action::ToolRound, Action::ToolText];
-                let [draw_box, round, text] = tools.map(keys);
-                let find = keys(Action::Search);
+                let [draw_box, round, text] = tools.map(|action| workspace.commands.key(action));
+                let find = workspace.commands.key(Action::Search);
                 return format!(
                     "{draw_box} draws a box, {round} a circle, {text} writes text. {find} finds \
                      everything."
@@ -483,14 +492,17 @@ fn shows_corners(workspace: &Workspace) -> bool {
 }
 
 /// What can be done with the game on the screen for it.
-fn play_hint(phase: Phase) -> String {
-    match phase {
-        Phase::Stopped => format!("{} plays the game.", keys(Action::PlayOrStop)),
+fn play_hint(workspace: &Workspace) -> String {
+    match workspace.run.phase() {
+        Phase::Stopped => format!("{} plays the game.", workspace.commands.key(Action::PlayOrStop)),
         Phase::Running => {
-            format!("{} freezes the game, to look at it.", keys(Action::FreezeOrPlayOn))
+            format!(
+                "{} freezes the game, to look at it.",
+                workspace.commands.key(Action::FreezeOrPlayOn)
+            )
         }
         Phase::Frozen => {
-            let again = keys(Action::WatchAgain);
+            let again = workspace.commands.key(Action::WatchAgain);
             format!("Click an object to follow its values. {again} shows the run again.")
         }
     }

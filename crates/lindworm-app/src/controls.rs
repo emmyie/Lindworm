@@ -63,6 +63,8 @@ pub struct Controls {
     pub rows: u32,
     /// Set it to show a new picture without waiting for the screen to be ready.
     pub is_unsynced: bool,
+    /// Set it to show no more pictures than this in a second. With 0, there is no cap.
+    pub fps_cap: u32,
     /// Set it to close the window after this frame.
     pub quit: bool,
 }
@@ -88,10 +90,10 @@ impl Controls {
         self.typed.contains(&key)
     }
 
-    /// Like [`Controls::typed`], but for the letter that the user's keyboard
-    /// layout has on the key. Use it for shortcuts such as Ctrl Z.
-    pub fn letter(&self, letter: char) -> bool {
-        self.letters.contains(&letter)
+    /// Like [`Controls::typed`], but the letters that the user's keyboard layout has
+    /// on the keys. Use them for shortcuts such as Ctrl Z.
+    pub fn letters(&self) -> &[char] {
+        &self.letters
     }
 
     /// Whether Ctrl is held.

@@ -50,8 +50,9 @@ pub fn scenes() -> Result<TokenStream> {
     Ok(list(files))
 }
 
-pub fn actions() -> Result<TokenStream> {
-    let path = project()?.join("input.actions");
+/// A file right in the project, if it has one with this name.
+pub fn single(name: &str) -> Result<TokenStream> {
+    let path = project()?.join(name);
     let path = path.is_file().then(|| path.to_string_lossy().into_owned());
     let file = match path {
         Some(path) => quote!(::core::option::Option::Some(::core::include_str!(#path))),

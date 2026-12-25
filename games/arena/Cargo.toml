@@ -7,7 +7,7 @@ publish = false
 
 [package.metadata.lindworm]
 # The version of the editor that this project was last opened with.
-version = "0.1.7"
+version = "0.1.8"
 
 [dependencies]
 # The editor corrects this path when it opens the project.

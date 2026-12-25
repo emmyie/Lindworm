@@ -2,7 +2,7 @@
 //! and naming their animations.
 
 use lindworm_document::Change;
-use lindworm_world::{Sheet, is_clip_name};
+use lindworm_world::{GameSettings, Sheet, is_clip_name};
 
 use crate::assets::Asset;
 use crate::checks::{uses_of_animations, uses_of_assets};
@@ -13,11 +13,26 @@ use crate::project::files::name;
 use crate::stage;
 use crate::workspace::Workspace;
 
+/// A picture that is like the settings of the game goes along with them.
+pub fn make_smooth(sheet: &mut Sheet, is_smooth: bool, game: &GameSettings) {
+    sheet.smooth = (is_smooth != game.smooth_pictures).then_some(is_smooth);
+}
+
 impl Workspace {
     /// How a picture is cut into frames.
     pub fn sheet(&self, picture: &str) -> Sheet {
         let sheet = self.document.all().sheet(picture);
         sheet.cloned().unwrap_or_else(|| Sheet::new(picture))
+    }
+
+    /// Whether the pixels of a picture are blended, also if only the settings of the game
+    /// say so.
+    pub fn is_smooth(&self, sheet: &Sheet) -> bool {
+        sheet.smooth.unwrap_or(self.document.all().game.smooth_pictures)
+    }
+
+    pub fn make_smooth(&self, sheet: &mut Sheet, is_smooth: bool) {
+        make_smooth(sheet, is_smooth, &self.document.all().game);
     }
 
     pub fn set_sheet(&mut self, step: &str, sheet: Sheet, gesture: Option<u64>) {
@@ -262,6 +277,47 @@ mod tests {
         bench.workspace.folder.write(MAIN_FILE, &main).unwrap();
         bench.workspace.rename_file("pictures/moth.png", "owl").unwrap();
         assert_eq!(bench.workspace.folder.read(MAIN_FILE).unwrap(), main);
+    }
+
+    #[test]
+    fn the_icon_of_the_game_follows_its_picture() {
+        let mut bench = moths("icon");
+        let game = GameSettings { icon: "moth.png".to_owned(), ..GameSettings::default() };
+        bench.workspace.change_game("Change icon", game, false);
+        assert!(bench.workspace.save());
+        bench.workspace.rename_file("pictures/moth.png", "owl").unwrap();
+        assert_eq!(bench.workspace.document.all().game.icon, "owl.png");
+        assert_eq!(problems(&bench.workspace), Vec::<String>::new());
+        let deletion = bench.workspace.deletion("pictures/owl.png").unwrap();
+        assert!(deletion.has_icon);
+        assert!(!bench.workspace.deletion("src/wings.rs").unwrap().has_icon);
+
+        fs::remove_file(bench.workspace.folder.path("pictures/owl.png")).unwrap();
+        bench.workspace.look_at_files();
+        let findings = bench.workspace.findings();
+        let missing = findings.iter().find(|finding| finding.goal == Goal::GameSettings).unwrap();
+        assert_eq!(missing.text, "The icon of the game, owl.png, is missing");
+    }
+
+    #[test]
+    fn a_picture_follows_the_game_until_it_differs() {
+        let mut bench = moths("smooth");
+        let workspace = &mut bench.workspace;
+        let smooth = |workspace: &Workspace| workspace.is_smooth(&workspace.sheet("moth.png"));
+        let change = |workspace: &mut Workspace, smooth_pictures: bool| {
+            let game = GameSettings { smooth_pictures, ..GameSettings::default() };
+            workspace.change_game("Change smooth pictures", game, false);
+        };
+        assert!(!smooth(workspace));
+        change(workspace, true);
+        assert!(smooth(workspace));
+        let mut sheet = workspace.sheet("moth.png");
+        workspace.make_smooth(&mut sheet, false);
+        workspace.set_sheet("Change smooth", sheet, None);
+        assert!(!smooth(workspace), "it differs now");
+        let mut sheet = workspace.sheet("moth.png");
+        workspace.make_smooth(&mut sheet, true);
+        assert_eq!(sheet.smooth, None, "it is like the others again");
     }
 
     #[test]
