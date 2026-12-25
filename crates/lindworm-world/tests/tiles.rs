@@ -465,13 +465,19 @@ fn several_maps_hold_things_as_each_does_alone() {
     let mut other = sheet();
     other.picture = "other.png".into();
     other.forms.insert(0, TileForm::named("bottom").unwrap());
-    let cases = [("land.png", 1, 0), ("other.png", 1, 0), ("land.png", 2, 0), ("land.png", 1, 9)];
-    let rest = |wanted: &[usize]| -> Vec<(Vec2, Angle)> {
+    // Where each map starts, its picture, the size of its tiles and its turn in degrees.
+    let cases = [
+        (0, "land.png", 1, 0),
+        (30, "other.png", 1, 0),
+        (60, "land.png", 2, 0),
+        (90, "land.png", 1, 9),
+    ];
+    let rest = |wanted: &[(i32, &str, i32, i32)]| -> Vec<(Vec2, Angle)> {
         let scene = Scene { sheets: vec![sheet(), other.clone()], ..Scene::default() };
         let (mut world, _) = World::load(0, &scene);
         let mut boxes = Vec::new();
-        for (case, (picture, size, turn)) in wanted.iter().map(|case| (*case, cases[*case])) {
-            let start = Vec2::new(Fx::int(case as i32 * 30), Fx::ZERO);
+        for &(x, picture, size, turn) in wanted {
+            let start = Vec2::new(Fx::int(x), Fx::ZERO);
             let map = world.objects.add("Map");
             let place = Place { angle: Angle::degrees(turn), ..Place::at(start) };
             world.place.set(map, place);
@@ -486,8 +492,8 @@ fn several_maps_hold_things_as_each_does_alone() {
         run(&mut world, 90);
         boxes.iter().map(|id| (world.place[*id].position, world.place[*id].angle)).collect()
     };
-    let together = rest(&[0, 1, 2, 3]);
-    let alone: Vec<_> = (0..4).flat_map(|case| rest(&[case])).collect();
+    let together = rest(&cases);
+    let alone: Vec<_> = cases.iter().flat_map(|case| rest(&[*case])).collect();
     assert_eq!(together, alone);
     assert!(together[0].0.y != together[1].0.y, "the pictures make a difference");
 }

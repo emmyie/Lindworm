@@ -87,8 +87,9 @@ mod tests {
     }
 
     /// A sheet whose frame 0 is the form `first`, and so on.
-    fn sheet(first: usize) -> Sheet {
-        let forms = TileForm::all().skip(first).zip(0..).map(|(form, number)| (number, form));
+    fn sheet(first: i32) -> Sheet {
+        let forms = (0..).zip(TileForm::all()).filter(|(place, _)| *place >= first);
+        let forms = forms.map(|(place, form)| (place - first, form));
         Sheet { columns: 8, rows: 8, forms: forms.collect(), ..Sheet::new("land.png") }
     }
 
@@ -128,7 +129,11 @@ mod tests {
                 };
                 tiles.cells.set(cell, (random.below(8) > 0).then_some(tile));
             }
-            let size = [vec2!(1, 1), vec2!(2, 0.5), vec2!(0.3, 1.7)][round % 3];
+            let size = match round % 3 {
+                0 => vec2!(1, 1),
+                1 => vec2!(2, 0.5),
+                _ => vec2!(0.3, 1.7),
+            };
             // From the last form on, some numbers have none.
             compare(&tiles, &sheet(round % 17), size);
         }
