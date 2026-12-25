@@ -1282,6 +1282,18 @@ fn ready_made_transitions_cover_every_screen_and_begin_with_nothing() {
     }
 }
 
+#[test]
+fn an_object_can_have_any_number_of_particles() {
+    let many = Particles { rate: fx!(1000), life: fx!(10), vary: Fx::ZERO, ..Particles::default() };
+    let ahead = Particles { ahead: true, ..many.clone() };
+    let (run, id) = emitting(ahead, 1);
+    assert_eq!(run.world.particles[id].count(), 10_000);
+    let (mut run, id) = emitting(Particles { burst: 50_000, ..many }, 1);
+    run.world.particles[id].throw(100_000);
+    step(&mut run, 1);
+    assert_eq!(run.world.particles[id].count(), 150_000 + 2 * 1000 / 60);
+}
+
 /// Often nothing, so that the others have to do it alone. Otherwise a number as the editor
 /// offers it, or now and then one that only a rule can set.
 fn some(random: &mut Rng, low: i32, high: i32) -> Fx {

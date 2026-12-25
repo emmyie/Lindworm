@@ -205,4 +205,4 @@ If a transition is still closing, `open_level_with` lets that one open the new l
 | A tween hardly moves or turns something | A rule sets its **Position** or **Angle** in every tick. Put the tween on an object inside of it, such as its picture. |
 | Something gets larger and larger | A rule changes its **Scale** a little in every tick, such as `scale * fx!(1.01)`, while a tween has made it larger. Put the tween on an object inside of it. |
 | Something gets larger with every hit | A rule sets a new tween each time. Use `start_over`, as [above](#from-a-rule). |
-| The game gets slow | Too many particles. There are about as many as **Rate** times **Life**, and never more than 2,000 for one object. |
+| The game gets slow | Too many particles. There are about as many as **Rate** times **Life**. The engine sets no limit, and one particle needs 32 bytes of memory. While you edit a scene, it shows at most about 100,000 of each object. The game has all of them. |

@@ -3,9 +3,10 @@
 use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 
-use lindworm_sim::{Fx, StateHash, StateHasher, Table};
+use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table};
 
 use crate::{Animation, Component, FieldValue, Kind, Objects, Particles, TICKS_PER_SECOND};
 
@@ -146,15 +147,25 @@ pub struct Aging<'a> {
 /// Runs at the end of every tick. Animations go on after it, so that the last frame
 /// is shown for its full time.
 pub fn end_lifetimes(world: Aging) {
+    let waits = |id: EntityId| world.lifetime.get(id).is_some_and(|it| !it.seconds.is_running());
+    // The effects that wait, with whether one of their emitters is over. Every emitter is
+    // asked once, because there can be thousands of effects at the same time.
+    let mut particles: Vec<(EntityId, bool)> = Vec::new();
+    if world.lifetime.iter().any(|(_, lifetime)| !lifetime.seconds.is_running()) {
+        for (id, one) in world.particles.iter() {
+            let around = core::iter::once(id).chain(world.objects.parents(id));
+            particles.extend(around.filter(|id| waits(*id)).map(|id| (id, one.is_over())));
+        }
+        particles.sort();
+    }
     for (id, lifetime) in world.lifetime.iter_mut() {
         let is_over = if lifetime.seconds.is_running() {
             lifetime.seconds.run()
         } else {
-            let is_inside = |inner| world.objects.parents(inner).any(|outer| outer == id);
-            let particles = world.particles.iter();
-            let particles = particles.filter(|(inner, _)| *inner == id || is_inside(*inner));
+            let start = particles.partition_point(|(effect, _)| *effect < id);
+            let own = particles[start..].iter().take_while(|(effect, _)| *effect == id);
             let animation = world.animation.get(id).map(Animation::is_over);
-            let mut all = animation.into_iter().chain(particles.map(|(_, one)| one.is_over()));
+            let mut all = animation.into_iter().chain(own.map(|(_, is_over)| *is_over));
             // It waits for the last of them. Without any, there is nothing to wait for.
             all.next().is_some_and(|first| first && all.all(|is_over| is_over))
         };

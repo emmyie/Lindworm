@@ -184,11 +184,8 @@ pub struct Dot {
 /// the way.
 const JUMP: Fx = Fx::int(5);
 
-/// In ticks. Ten minutes are longer than any particle has to live.
-const LONGEST: u32 = 36_000;
-
-/// More would only be slow. With 200 a second that live for 10 seconds, it is this many.
-const MOST: u32 = 2_000;
+/// In ticks. It is as many seconds as fit into a number, which are more than nine hours.
+const LONGEST: u32 = 32_767 * TICKS_PER_SECOND;
 
 /// What a number is drawn for, so that a fast particle is not always a large one too.
 #[derive(Clone, Copy)]
@@ -221,7 +218,7 @@ impl Particles {
 
     /// How many are there.
     pub fn count(&self) -> u32 {
-        self.cloud.specks.len() as u32
+        u32::try_from(self.cloud.specks.len()).unwrap_or(u32::MAX)
     }
 
     fn has_more(&self) -> bool {
@@ -259,8 +256,8 @@ impl Particles {
             self.cloud.time += 1;
             let count = self.due();
             self.add(count, place);
-            self.cloud.forget_old();
         }
+        self.cloud.forget_old();
     }
 
     /// How many come in this tick by themselves. It never gets out of step.
@@ -272,8 +269,6 @@ impl Particles {
     }
 
     fn add(&mut self, count: u32, place: &Place) {
-        let room = MOST.saturating_sub(self.count());
-        let count = count.min(room);
         let mut way = distance(self.cloud.last, place.position);
         if !way.is_within(JUMP, Vec2::ZERO) {
             way = Vec2::ZERO;
@@ -283,12 +278,23 @@ impl Particles {
             let number = self.cloud.count;
             self.cloud.count = number.wrapping_add(1);
             // Along the way of this tick, or something fast would leave a trail with gaps.
-            let part = Fx::ratio(one as i32, count as i32);
+            let part = Fx::from_raw(((u64::from(one) << 16) / u64::from(count)) as i32);
             let position = moved(start, times(way, part));
             let life = less(self.life, self.vary, self.cloud.chance(number, Chance::Life));
             let (born, life) = (self.cloud.time, ticks_of(life).clamp(1, LONGEST));
             let at = Place { position, ..place.clone() };
             self.cloud.specks.push(Speck { number, born, life, at });
+        }
+    }
+
+    /// Lets fewer come, so that there are never many more than `most` at the same time.
+    fn thin_out(&mut self, most: i64) {
+        let of_rate =
+            i64::from(self.rate.max(Fx::ZERO).raw()) * i64::from(self.life.max(Fx::ZERO).raw());
+        let all = (of_rate >> 32) + i64::from(self.burst.max(0));
+        if all > most {
+            self.rate = Fx::from_raw((i64::from(self.rate.raw()) * most / all) as i32);
+            self.burst = (i64::from(self.burst) * most / all) as i32;
         }
     }
 
@@ -378,7 +384,9 @@ impl Particles {
         let age = self.cloud.age(speck);
         let part = Fx::ratio(age as i32, speck.life as i32).min(Fx::ONE);
 
-        let mut center = self.position(speck, place, flight, age);
+        let course = self.course(speck);
+        let at = |age| self.position(speck, &course, place, (age, flight));
+        let mut center = at(age);
         let size = mix(self.size, self.end_size, part);
         let size = less(size, self.vary, chance(Chance::Size)).max(Fx::ZERO);
         let width = |scale: Fx| size.saturating_mul(scale.max(-Fx::MAX).abs()) * HALF;
@@ -391,7 +399,9 @@ impl Particles {
         }
         if self.stretch > Fx::ZERO {
             let (from, to) = (age.saturating_sub(1), age.max(1));
-            let [from, to] = [from, to].map(|age| self.position(speck, place, flight, age));
+            // One of the two is the age itself.
+            let from = if from == age { center } else { at(from) };
+            let to = if to == age { center } else { at(to) };
             let way = distance(from, to);
             let ticks = self.stretch.saturating_mul(Fx::int(TICKS_PER_SECOND as i32));
             let behind = times(way, ticks.saturating_mul(HALF));
@@ -410,14 +420,15 @@ impl Particles {
         Dot { number: speck.number, center, angle, half, color, part }
     }
 
-    /// Where a particle is at this age.
-    fn position(&self, speck: &Speck, place: &Place, flight: &Flight, age: u32) -> Vec2 {
+    /// What stays the same about the way of a particle, however old it is.
+    fn course(&self, speck: &Speck) -> Course {
         let chance = |what| self.cloud.chance(speck.number, what);
-        let round = turn(chance(Chance::Across) * Fx::int(360)).direction();
+        let round = || turn(chance(Chance::Across) * Fx::int(360)).direction();
         let from_middle = match self.area_form {
+            _ if self.area == Vec2::ZERO && !self.outward => Vec2::ZERO,
             // The root spreads them evenly.
-            AreaForm::Circle => times(round, root(chance(Chance::Up)) * HALF),
-            AreaForm::Ring => times(round, HALF),
+            AreaForm::Circle => times(round(), root(chance(Chance::Up)) * HALF),
+            AreaForm::Ring => times(round(), HALF),
             AreaForm::Box => Vec2::new(chance(Chance::Across) - HALF, chance(Chance::Up) - HALF),
         };
         let start = Vec2::new(
@@ -428,17 +439,30 @@ impl Particles {
         let ahead = turn(apart).direction();
         let direction = if self.outward { from_middle.normalized_or(ahead) } else { ahead };
         let speed = less(self.speed, self.vary, chance(Chance::Speed));
-        let (way, fall) = flight.at(age);
-        let way = speed.saturating_mul(way);
+        Course { start, direction, speed }
+    }
 
-        let mut at = moved(start, times(direction, way));
+    /// Where a particle is in the world at some age.
+    fn position(
+        &self,
+        speck: &Speck,
+        course: &Course,
+        place: &Place,
+        (age, flight): (u32, &Flight),
+    ) -> Vec2 {
+        let (way, fall) = flight.at(age);
+        let way = course.speed.saturating_mul(way);
+
+        let mut at = moved(course.start, times(course.direction, way));
         let life = Fx::ratio(age as i32, speck.life as i32).min(Fx::ONE);
         at = times(at, Fx::ONE.saturating_sub(self.pull.saturating_mul(life)));
-        at = turned(at, turn(self.swirl.saturating_mul(seconds(age))));
+        if self.swirl != Fx::ZERO {
+            at = turned(at, turn(self.swirl.saturating_mul(seconds(age))));
+        }
         if self.sway != Fx::ZERO {
             // Not a full wave in a second, and each at another time.
             let wave = |what, pace: Fx| {
-                let start = chance(what) * Fx::int(360);
+                let start = self.cloud.chance(speck.number, what) * Fx::int(360);
                 let now = start.saturating_add(pace.saturating_mul(seconds(age)));
                 turn(now).sin() - turn(start).sin()
             };
@@ -481,6 +505,14 @@ impl Cloud {
         let number = mixed(self.seed ^ number).wrapping_add((what as u32) << 24 | what as u32);
         Fx::from_raw((mixed(number) >> 16) as i32)
     }
+}
+
+/// See [`Particles::course`].
+struct Course {
+    /// Seen from the object.
+    start: Vec2,
+    direction: Vec2,
+    speed: Fx,
 }
 
 /// How far something flies that is one unit per second fast, or falls that gets one faster
@@ -625,6 +657,10 @@ pub fn emit(world: Emitting) {
     }
 }
 
+/// About how many particles of an object are shown while its scene is edited. There is no limit
+/// in a game, but a number with a few digits too many must not end the editor.
+const MOST_IN_EDITOR: i64 = 100_000;
+
 /// Goes on by one tick in a scene that is edited, where nothing else moves. Those that are
 /// off only fly if they are chosen. In a new round, what is over starts again, so that a
 /// burst can be seen while someone changes it.
@@ -633,11 +669,12 @@ pub fn emit_for_editor(world: Emitting, is_chosen: impl Fn(EntityId) -> bool, is
         if particles.is_over() && is_new_round {
             particles.cloud = Cloud::default();
         }
-        let is_on = particles.on;
+        let (is_on, rate, burst) = (particles.on, particles.rate, particles.burst);
         particles.on |= is_chosen(id);
+        particles.thin_out(MOST_IN_EDITOR);
         let (spot, _) = Spot::of(id, world.objects, world.place, world.overlay);
         particles.advance(id, &spot, world.tick);
-        particles.on = is_on;
+        (particles.on, particles.rate, particles.burst) = (is_on, rate, burst);
     }
 }
 

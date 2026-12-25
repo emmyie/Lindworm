@@ -979,6 +979,27 @@ object 00000003 Moon
         assert_eq!(Stage::new(document.scene()).bounds(2).angle, 0.0);
     }
 
+    #[test]
+    fn a_number_with_too_many_digits_does_not_end_the_editor() {
+        for values in [
+            "burst 2000000000",
+            "rate 32767\n    life 32767\n    ahead true",
+            "burst 2147483647\n    rate 32767\n    life 32767\n    ahead true",
+        ] {
+            let scene = format!(
+                "lindworm-scene 1\n\nobject 00000001 Sparks\n  place\n  particles\n    {values}\n"
+            );
+            let mut stage = Stage::new(&Scene::parse(&scene).unwrap());
+            let [id] = stage.world.particles.ids()[..] else { panic!("one object") };
+            let (rate, burst) = (stage.world.particles[id].rate, stage.world.particles[id].burst);
+            stage.flow(3, &[]);
+            let particles = &stage.world.particles[id];
+            let count = particles.count();
+            assert!((50_000..150_000).contains(&count), "{values}: {count}");
+            assert_eq!((particles.rate, particles.burst), (rate, burst), "only what is shown");
+        }
+    }
+
     /// A map is never mirrored, so a cell is where it is seen.
     #[test]
     fn the_cells_of_a_map_do_not_care_about_the_sign_of_its_scale() {
