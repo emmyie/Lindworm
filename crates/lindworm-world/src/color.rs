@@ -19,6 +19,11 @@ impl Color {
         Color([red, green, blue, to_byte(opacity * Fx::int(255))])
     }
 
+    /// Lets through more of what is behind it.
+    pub(crate) fn dim(&mut self) {
+        self.0[3] = (u32::from(self.0[3]) * 2 / 5) as u8;
+    }
+
     /// This color at 0, `other` at 1, and a mix in between.
     pub fn mix(self, other: Color, part: Fx) -> Color {
         let part = part.clamp(Fx::ZERO, Fx::ONE);

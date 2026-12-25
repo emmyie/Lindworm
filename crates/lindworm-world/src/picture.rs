@@ -5,7 +5,7 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
 use crate::blocks::moved;
 use crate::camera::{shaken, view};
-use crate::interface::{Area, Showing, order_of};
+use crate::interface::{Area, Showing, is_dim, order_of};
 use crate::sprite::sheet_of;
 use crate::{
     Align, Blocks, Cells, Color, Form, Mark, Outline, Piece, Place, Sprite, Text, Tiles, Vertical,
@@ -97,6 +97,20 @@ pub struct Frame {
     /// [`Sheet::edge`](crate::Sheet::edge).
     pub edge: i32,
     pub edge_size: Fx,
+}
+
+impl Item {
+    fn dim(&mut self) {
+        self.color.dim();
+        match &mut self.look {
+            Look::Shape { border_color, .. } => border_color.dim(),
+            Look::Text(writing) => {
+                writing.outline_color.dim();
+                writing.shadow_color.dim();
+            }
+            Look::Sprite(_) | Look::Tiles(..) => {}
+        }
+    }
 }
 
 impl Frame {
@@ -204,6 +218,9 @@ impl Picture {
         let has_overlay = blocks.overlay.iter().next().is_some();
         for (order, item) in items.iter_mut().filter(|_| has_overlay) {
             *order = order.saturating_add(order_of(blocks, item.object).unwrap_or(0));
+            if is_dim(blocks, item.object) {
+                item.dim();
+            }
         }
         // Objects with the same order keep the order of their ids.
         items.sort_by_key(|(order, item)| (*order, item.object));

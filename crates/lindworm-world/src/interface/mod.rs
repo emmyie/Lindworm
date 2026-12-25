@@ -257,22 +257,30 @@ pub fn pressed_button<'a>(blocks: &Blocks<'a>) -> Option<&'a str> {
 /// one tick, and up in the next.
 pub fn click(world: &impl Project, name: &str) -> Option<Pad> {
     let blocks = world.blocks();
-    let Blocks { objects, button, slider, picker, entry, .. } = blocks;
-    let can_be_chosen = |id: EntityId| {
-        let is_off = button.get(id).map(|it| it.off);
-        let is_off = is_off.or_else(|| slider.get(id).map(|it| it.off));
-        let is_off = is_off.or_else(|| picker.get(id).map(|it| it.off));
-        is_off.or_else(|| entry.get(id).map(|it| it.off)) == Some(false)
-    };
-    let named = objects.iter().filter(|(_, object)| object.name == name).map(|(id, _)| id);
+    let named = blocks.objects.iter().filter(|(_, object)| object.name == name).map(|(id, _)| id);
     let showing = Showing::of(&blocks);
     // What is in the overlay on top comes before the rest.
     let layer = |id: &EntityId| (order_of(&blocks, *id), *id);
-    let shown = named.filter(|id| can_be_chosen(*id) && !showing.is_hidden(*id));
+    let shown = named.filter(|id| is_off(&blocks, *id) == Some(false) && !showing.is_hidden(*id));
     let id = shown.max_by_key(layer)?;
     let held = [crate::Button::MouseLeft];
     let held = if blocks.keys.is_down(held[0]) { &[] } else { &held[..] };
-    Some(world.press(held, objects.place(blocks.place, id).position))
+    Some(world.press(held, blocks.objects.place(blocks.place, id).position))
+}
+
+/// Whether something that could be chosen is off. Nothing if it never can be.
+fn is_off(blocks: &Blocks, id: EntityId) -> Option<bool> {
+    let Blocks { button, slider, picker, entry, .. } = blocks;
+    let off = button.get(id).map(|it| it.off);
+    let off = off.or_else(|| slider.get(id).map(|it| it.off));
+    let off = off.or_else(|| picker.get(id).map(|it| it.off));
+    off.or_else(|| entry.get(id).map(|it| it.off))
+}
+
+/// Whether it belongs to something that is off, which shows it.
+pub fn is_dim(blocks: &Blocks, id: EntityId) -> bool {
+    let around = core::iter::once(id).chain(blocks.objects.parents(id));
+    around.into_iter().any(|id| is_off(blocks, id) == Some(true))
 }
 
 impl Interface<'_> {

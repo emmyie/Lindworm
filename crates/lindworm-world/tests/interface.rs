@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Button, EntityId, Entry, Fx, Game, Pad, Place, Project, Scene, Shape, Sim, Text, Tick, Vec2,
-    fx, vec2,
+    Button, EntityId, Entry, Fx, Game, Pad, Picture, Place, Project, Scene, Shape, Sim, Text, Tick,
+    Vec2, fx, vec2,
 };
 use lindworm_run::{Recording, check_independent, check_rebuild, check_rollback};
 use lindworm_world::RandomPlayer;
@@ -231,6 +231,22 @@ fn a_menu_works_with_keys_alone() {
     player.press(Button::Up);
     player.press(Button::Enter);
     assert!(!player.has("Menu") && !player.world.is_paused());
+}
+
+#[test]
+fn what_is_off_is_dim_and_cannot_be_chosen() {
+    let mut player = Player::at(MENU);
+    let resume = player.find("Resume");
+    let opacity = |player: &Player| {
+        let picture = Picture::new(&player.world.blocks());
+        let item = picture.items.into_iter().find(|item| item.object == resume).unwrap();
+        item.color.0[3]
+    };
+    assert_eq!((opacity(&player), player.chosen()), (255, "Resume"));
+    player.world.button[resume].off = true;
+    player.wait(1);
+    assert_eq!((opacity(&player), player.chosen()), (102, "More"));
+    assert_eq!(player.world.click("Resume"), None);
 }
 
 #[test]
