@@ -400,6 +400,8 @@ impl FieldValue for Cells {
 
 #[cfg(test)]
 mod tests {
+    use alloc::format;
+
     use lindworm_sim::Rng;
 
     use super::*;
@@ -413,7 +415,7 @@ mod tests {
         let mut text = String::new();
         for (y, row) in rows.iter().rev() {
             let mut next = row.keys().next().copied().unwrap_or(0);
-            text += &alloc::format!("\n{next} {y}");
+            text += &format!("\n{next} {y}");
             let mut runs: Vec<(Option<Tile>, i32)> = Vec::new();
             for (x, tile) in row {
                 if *x > next {
@@ -429,7 +431,7 @@ mod tests {
                 text += " ";
                 text += &tile.map_or_else(|| ".".into(), Tile::write);
                 if count != 1 {
-                    text += &alloc::format!("*{count}");
+                    text += &format!("*{count}");
                 }
             }
         }
