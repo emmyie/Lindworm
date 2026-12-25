@@ -1,6 +1,7 @@
 mod block;
 mod convex;
 mod fine;
+mod hung;
 mod list;
 mod near;
 mod shapes;
@@ -18,6 +19,7 @@ use crate::{Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, T
 use block::Block;
 use convex::{Convex, Weight, split};
 use fine::{Fine, Fine2};
+use hung::Hung;
 use list::List;
 pub use near::near;
 use shapes::Shapes;
@@ -420,9 +422,7 @@ impl<'a> Group<'a> {
             }
             let own = self.objects.place(place, object);
             let other = to.map(|to| self.objects.place(place, to)).unwrap_or_default();
-            let hold =
-                before.iter().find(|hold| (hold.object, hold.to, hold.at) == (object, to, at));
-            let hold = hold.cloned().unwrap_or_else(|| {
+            let hold = hung::kept(before, object, to, at).cloned().unwrap_or_else(|| {
                 let point = other.inner_point(own.point(at));
                 let angle = own.angle - other.angle;
                 Hold { object, to, at, point, angle, push: Fine2::ZERO }
@@ -480,14 +480,12 @@ impl<'a> Group<'a> {
                 part.convex = Some(part.as_convex());
             }
         }
+        let hung = Hung::new(holds, &self.movers, &self.solver.movers);
+        let hangs = |a: &Part, b: &Part| hung.on(a.mover, b.object, b.mover);
         for (parts_of_pair, is_convex) in found.into_iter().zip(convex) {
             let [a, b] = parts_of_pair.map(|part| &self.solver.parts[part]);
             let can_move = a.mover != 0 || b.mover != 0;
-            let is_solid = a.is_solid
-                && b.is_solid
-                && can_move
-                && !self.hangs(holds, a, b)
-                && !self.hangs(holds, b, a);
+            let is_solid = a.is_solid && b.is_solid && can_move && !hangs(a, b) && !hangs(b, a);
             let parts = parts_of_pair;
             self.solver.pairs.push(Pair { parts, is_solid, is_convex, can_move, touch: None });
         }
@@ -517,16 +515,6 @@ impl<'a> Group<'a> {
             }
         }
         near
-    }
-
-    /// Whether the first of two parts hangs on the second.
-    fn hangs(&self, holds: &[Hold], a: &Part, b: &Part) -> bool {
-        holds.iter().any(|hold| {
-            self.movers.get(hold.object) == Some(&a.mover)
-                && hold.to.is_some_and(|to| {
-                    to == b.object || b.mover != 0 && self.movers.get(to) == Some(&b.mover)
-                })
-        })
     }
 }
 
