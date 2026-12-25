@@ -3,6 +3,8 @@ lindworm-scene 1
 object 00000001 HUD
   place
   hud
+  overlay
+    closes false
 
 object 00000002 Band
   in 00000001
@@ -12,42 +14,56 @@ object 00000002 Band
     color 10131dcc
     order 8
     size 60 0.76
+  pin
+    away 0 0
+    to Top
+
+object 00000010 Hearts
+  in 00000001
+  place
+    position -14.3 9.52
+  stack
+    columns 0
+    gap 0.05
+  pin
+    away 1.72 0.13
+    to TopLeft
 
 object 00000011 Heart 1
   from parts/heart
-  in 00000001
+  in 00000010
   place
-    position -15.7 9.62
+    position 1 0
 
 object 00000012 Heart 2
   from parts/heart
-  in 00000001
+  in 00000010
   place
-    position -15 9.62
+    position 2 0
   heart
     number 2
 
 object 00000013 Heart 3
   from parts/heart
-  in 00000001
+  in 00000010
   place
-    position -14.3 9.62
+    position 3 0
   heart
     number 3
 
 object 00000014 Heart 4
   from parts/heart
-  in 00000001
+  in 00000010
   place
-    position -13.6 9.62
+    position 4 0
   heart
     number 4
 
 object 00000015 Heart 5
   from parts/heart
-  in 00000001
+  in 00000010
   place
-    position -12.9 9.62
+    position 5 0
   heart
     number 5
 
@@ -62,6 +78,9 @@ object 00000021 Wave
     size 0.42
     text Wave 0/3
   counter
+  pin
+    away 0 0.38
+    to Top
 
 object 00000022 Kills
   in 00000001
@@ -76,6 +95,9 @@ object 00000022 Kills
     text {chaser.png} 0
   counter
     shows Kills
+  pin
+    away 2.78 0.38
+    to TopRight
 
 object 00000023 Time
   in 00000001
@@ -90,3 +112,6 @@ object 00000023 Time
     text 0:00.0
   counter
     shows Time
+  pin
+    away 7.78 0.38
+    to TopRight

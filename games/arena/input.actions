@@ -14,16 +14,26 @@ button shoot
   Space
   PadRightTrigger
 
-button start
-  Enter
-  PadA
-  PadStart
-
 button pause
   Escape
   P
   PadStart
 
-button back
+direction menu_move
+  W A S D
+  Up Left Down Right
+  LeftStick
+  PadUp PadLeft PadDown PadRight
+
+button menu_press
+  Enter
+  Space
+  PadA
+  PadStart
+
+button menu_back
+  Escape
+  P
   Backspace
   PadB
+  PadStart

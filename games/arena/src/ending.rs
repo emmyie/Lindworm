@@ -1,9 +1,8 @@
 use lindworm::prelude::*;
 
-use crate::hud::add_to_screen;
 use crate::{World, best};
 
-/// The big words when the game is over. The key that starts the game starts it again.
+/// The big words when the game is over. The key that presses a button starts it again.
 ///
 /// The portal of the last arena opens its scene as a level. A lost game adds it
 /// over the arena.
@@ -19,7 +18,7 @@ pub struct Ending {
 }
 
 pub fn lose(world: &mut World) {
-    let id = add_to_screen(world, "ending", Vec2::ZERO);
+    let id = world.add_scene("ending", Vec2::ZERO);
     if let Some(text) = world.ending[id].title.and_then(|title| world.text.get_mut(title)) {
         text.text = "You died".to_owned();
         text.color = Color::hex(0xFF5D5D);
@@ -38,7 +37,7 @@ pub fn update(world: &mut World) {
             }
         }
     }
-    if world.keys.pressed("start") && !world.ending.ids().is_empty() {
+    if world.keys.pressed("menu_press") && !world.ending.ids().is_empty() {
         world.restart();
     }
 }

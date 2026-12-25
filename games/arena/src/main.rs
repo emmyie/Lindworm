@@ -52,8 +52,6 @@ lindworm::project! {
         heart: heart::Heart,
         counter: counter::Counter,
         ending: ending::Ending,
-        menu: menu::Menu,
-        row: menu::Row,
     }
     // These also run while the game is paused, before all others.
     always {
@@ -64,6 +62,7 @@ lindworm::project! {
     systems {
         game::open_first_level,
         game::count_time,
+        hud::update,
         player::walk,
         player::aim,
         player::shoot,
@@ -77,7 +76,6 @@ lindworm::project! {
         spark::fade,
         rising::update,
         room::follow,
-        hud::update,
         heart::update,
         counter::update,
         ending::update,

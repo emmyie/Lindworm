@@ -3,11 +3,14 @@ lindworm-scene 1
 object 00000001 Setting
   place
   shape
+    border 0.06
+    border_color 3a4766
     color 1a1f2e
     corner 0.15
-    order 31
+    order 21
     size 20 0.86
-  row
+  picker
+    grows 0.015
     label Setting
     label_text 00000002
     value_text 00000003
@@ -19,9 +22,9 @@ object 00000002 Label
   text
     align Left
     color e8ecf5
-    order 32
+    order 22
     size 0.5
-    text Setting
+    text Label
 
 object 00000003 Value
   in 00000001
@@ -30,6 +33,6 @@ object 00000003 Value
   text
     align Right
     color e8ecf5
-    order 32
+    order 22
     size 0.5
     text Value

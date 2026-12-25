@@ -8,6 +8,8 @@ object 00000001 Ending
   sound
     file win.wav
     volume 0.7
+  overlay
+    closes false
 
 object 00000002 Band
   in 00000001
@@ -81,4 +83,4 @@ object 00000007 Hint
     font pixel
     order 21
     size 0.6
-    text Press {start} to play again
+    text Press {menu_press} to play again

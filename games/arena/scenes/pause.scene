@@ -2,8 +2,11 @@ lindworm-scene 1
 
 object 00000001 Pause
   place
-  menu
+  overlay
     layer 1
+    move_sound tick.wav
+    pauses true
+    press_sound press.wav
 
 object 00000002 Band
   in 00000001
@@ -26,38 +29,46 @@ object 00000003 Title
     size 1.5
     text Paused
 
-object 00000004 Go on
-  from parts/button
+object 00000008 Buttons
   in 00000001
   place
-    position 0 0.9
-  row
-    does GoOn
+    position 0 -1.35
+  stack
+    gap 0.3
+
+object 00000004 Go on
+  from parts/button
+  in 00000008
+  place
+    position 0 0
+  button
+    does Close
     label Go on
 
 object 00000005 Settings
   from parts/button
-  in 00000001
+  in 00000008
   place
-    position 0 -0.6
-  row
-    does Settings
+    position 0 -1
+  button
+    does Open
     label Settings
+    scene settings
 
 object 00000006 Start over
   from parts/button
-  in 00000001
+  in 00000008
   place
-    position 0 -2.1
-  row
-    does StartOver
+    position 0 -2
+  button
+    does Restart
     label Start over
 
 object 00000007 Quit
   from parts/button
-  in 00000001
+  in 00000008
   place
-    position 0 -3.6
-  row
+    position 0 -3
+  button
     does Quit
     label Quit

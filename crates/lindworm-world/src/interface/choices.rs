@@ -214,7 +214,10 @@ impl Slider {
         if self.step > Fx::ZERO {
             return self.step;
         }
-        self.most.saturating_sub(self.least).saturating_mul(Fx::ratio(1, 10))
+        let tenth = self.most.saturating_sub(self.least).saturating_div(Fx::int(10));
+        let near = to_thousandths(tenth);
+        // Dividing rounds down, so 0.1 could be a little too small.
+        if near.saturating_sub(tenth).abs() <= Fx::from_raw(1) { near } else { tenth }
     }
 
     /// How full it is, from 0 to 1.
@@ -245,7 +248,47 @@ impl Slider {
         let steps = wanted.saturating_sub(self.least).saturating_div(step);
         let steps = steps.saturating_add(Fx::ratio(1, 2)).floor();
         let value = self.least.saturating_add(step.saturating_mul(Fx::int(steps)));
+        // 0.1 cannot be written exactly, and after eleven steps that would make 1.10006.
+        let is_short = [step, self.least].iter().all(|it| to_thousandths(*it) == *it);
+        let value = if is_short { to_thousandths(value) } else { value };
         self.value = value.clamp(self.least, self.most);
+    }
+}
+
+/// The closest number with three decimals, rounded as [`Fx::parse`] does it.
+fn to_thousandths(value: Fx) -> Fx {
+    let one = i64::from(Fx::ONE.raw());
+    let raw = i64::from(value.raw());
+    let thousandths = (raw.abs() * 1000 + one / 2) / one;
+    let near = (thousandths * one + 999) / 1000 * raw.signum();
+    i32::try_from(near).map_or(value, Fx::from_raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::fx;
+
+    use super::*;
+
+    #[test]
+    fn a_slider_stops_at_numbers_without_a_rest() {
+        let tenths = Slider { most: fx!(2), step: fx!(0.1), ..Slider::default() };
+        let free = Slider { most: fx!(1), step: Fx::ZERO, ..Slider::default() };
+        let below = Slider { least: fx!(-1), most: fx!(1), value: fx!(-1), ..tenths.clone() };
+        for (mut slider, steps, value) in [
+            (tenths.clone(), 11, fx!(1.1)),
+            (tenths, 9, fx!(0.9)),
+            (free, 7, fx!(0.7)),
+            (below, 3, fx!(-0.7)),
+        ] {
+            for _ in 0..steps {
+                slider.go(1);
+            }
+            assert_eq!(slider.value, value);
+        }
+        let mut thirds = Slider { step: Fx::ratio(1, 3), ..Slider::default() };
+        thirds.go(2);
+        assert_eq!(thirds.value, Fx::ratio(1, 3) * fx!(2), "other steps stay as they are");
     }
 }
 

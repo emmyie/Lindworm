@@ -10,7 +10,7 @@ pub fn careful(world: &World) -> Option<Pad> {
 /// Leaves the title screen, fights the waves, and then walks into the portal.
 pub fn steer(world: &World) -> Pad {
     if !world.title.ids().is_empty() {
-        return world.act(&["start"], &[], Vec2::ZERO);
+        return world.act(&["menu_press"], &[], Vec2::ZERO);
     }
     let Some(&player) = world.player.ids().first() else {
         return Pad::default();

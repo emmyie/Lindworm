@@ -1,7 +1,6 @@
 use lindworm::prelude::*;
 
 use crate::World;
-use crate::hud::add_to_screen;
 
 /// A text that moves up and fades, such as the damage of a hit.
 #[derive(Component)]
@@ -33,8 +32,13 @@ pub fn show_damage(world: &mut World, position: Vec2, damage: i32, is_lucky: boo
 
 /// Shows big words above the middle of the screen for a moment.
 pub fn announce(world: &mut World, words: String) {
-    let id = add_to_screen(world, "parts/announcement", vec2!(0, 3));
+    let id = world.add_scene("parts/announcement", vec2!(0, 3));
     world.text[id].text = words;
+    // Inside of the hud, it stays at its place on the screen when the camera moves.
+    let hud = world.hud.ids().first().copied();
+    if let Some(object) = world.objects.get_mut(id) {
+        object.parent = hud;
+    }
 }
 
 pub fn update(world: &mut World) {
