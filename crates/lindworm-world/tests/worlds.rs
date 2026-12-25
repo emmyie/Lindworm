@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Angle, Animation, Body, Button, Camera, Choice, Collider, Component, EntityId, Frames, Fx,
-    Game, Kind, Look, Pad, Place, Project, Scene, Shape, Sprite, Vec2, fx, vec2,
+    Angle, Animation, Body, Button, Camera, Choice, Collider, Color, Component, EntityId, Frames,
+    Fx, Game, GameSettings, Kind, Look, Pad, Place, Project, Scene, Shape, Sprite, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback, play};
 
@@ -366,6 +366,107 @@ object 00000001 Lantern
   animation
     frames glow
 ";
+
+const WITH_SETTINGS: &str = "lindworm-scene 1
+
+game title Night
+
+game full_screen true
+
+game smooth_edges false
+
+game smooth_pictures true
+
+game background 102030
+
+game gravity 3
+
+object 00000001 Moth
+  place
+  body
+  sprite
+    picture moth.png
+
+object 00000002 Stone
+  place
+  body
+    gravity 9
+
+object 00000003 View
+  place
+  camera
+
+scene cave
+
+object 00000001 Bat
+  body
+";
+
+#[test]
+fn a_scene_starts_with_the_settings_of_the_game() {
+    let scene = Scene::parse(WITH_SETTINGS).unwrap();
+    assert_eq!(scene.write(), WITH_SETTINGS);
+    let (mut world, issues) = World::load(1, &scene);
+    assert_eq!(issues, []);
+    assert_eq!(world.game_settings().title, "Night");
+    let gravity = |world: &World, name: &str| {
+        let id = world.objects.find(name).unwrap();
+        world.body[id].gravity
+    };
+    assert_eq!(gravity(&world, "Moth"), fx!(3));
+    assert_eq!(gravity(&world, "Stone"), fx!(9), "its own value counts");
+    let new = world.objects.add("New");
+    world.body.set(new, Body::default());
+    assert_eq!(world.body[new].gravity, Body::default().gravity, "rules know what they add");
+
+    let picture = world.picture();
+    assert_eq!((picture.background, picture.hard_edges), (Color::hex(0x10_20_30), true));
+    let Look::Sprite(frame) = &picture.items[0].look else { panic!("no sprite") };
+    assert!(frame.smooth);
+
+    // A level that is opened later is the same, and so is a new round.
+    world.open_level("cave");
+    run(&mut world, 1, Pad::default());
+    assert_eq!(gravity(&world, "Bat"), fx!(3));
+    world.restart();
+    run(&mut world, 1, Pad::default());
+    assert_eq!(gravity(&world, "Moth"), fx!(3));
+}
+
+#[test]
+fn the_player_starts_with_the_settings_of_the_game_and_can_change_them() {
+    let scene = Scene::parse(WITH_SETTINGS).unwrap();
+    let mut world = World::new(1, &scene);
+    assert!(world.settings.full_screen && !world.settings.smooth_edges);
+    let game = scene.game.clone();
+    assert_eq!(world.blocks().chosen().lines(&game), Vec::<String>::new());
+    world.settings.full_screen = false;
+    world.settings.smooth_edges = true;
+    let chosen = world.blocks().chosen();
+    assert_eq!(chosen.lines(&game), ["setting 0 full_screen", "setting 1 smooth_edges"]);
+    assert!(!world.picture().hard_edges);
+
+    // The next start brings the choices back.
+    let again = Scene::parse(&Scene { chosen, ..scene }.write()).unwrap();
+    let world = World::new(1, &again);
+    assert!(!world.settings.full_screen && world.settings.smooth_edges);
+}
+
+#[test]
+fn a_picture_with_a_word_about_smoothness_does_not_follow_the_game() {
+    let text = WITH_SETTINGS.replacen("object", "picture moth.png\n  smooth false\n\nobject", 1);
+    let world = World::new(1, &Scene::parse(&text).unwrap());
+    let Look::Sprite(frame) = &world.picture().items[0].look else { panic!("no sprite") };
+    assert!(!frame.smooth);
+}
+
+#[test]
+fn a_world_without_a_camera_has_the_background_of_the_game() {
+    let background = Color::hex(0x10_20_30);
+    let mut scene = Scene::default();
+    scene.set_game(GameSettings { background, ..GameSettings::default() });
+    assert_eq!(World::new(1, &scene).picture().background, background);
+}
 
 #[test]
 fn animations_go_on_by_themselves() {

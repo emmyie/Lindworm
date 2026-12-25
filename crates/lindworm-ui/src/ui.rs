@@ -68,14 +68,16 @@ pub struct Ui {
 
     layers: Vec<Layer>,
     shapes: Vec<Shape>,
-    /// Shapes on top of everything else, such as menus.
-    top_shapes: Vec<Shape>,
-    pub(crate) on_top: bool,
+    /// Shapes on top of everything else, such as menus, and shapes on top of those.
+    top_shapes: Vec<Vec<Shape>>,
+    /// How many times [`Ui::over`] is going on. What it draws at 2, such as the menu of a
+    /// dialog, is above all that is drawn at 1.
+    level: usize,
     clip: Rect,
-    /// Where menus are this frame, and where they were in the last one. Nothing
-    /// below them reacts to the mouse.
-    top_areas: Vec<Rect>,
-    covered: Vec<Rect>,
+    /// Where menus are this frame, with their levels, and where they were in the last one.
+    /// Nothing below them reacts to the mouse.
+    top_areas: Vec<(usize, Rect)>,
+    covered: Vec<(usize, Rect)>,
 
     /// Whether something was typed in when this frame began.
     was_typing: bool,
@@ -120,7 +122,7 @@ impl Ui {
             layers: Vec::new(),
             shapes: Vec::new(),
             top_shapes: Vec::new(),
-            on_top: false,
+            level: 0,
             clip: Rect::default(),
             top_areas: Vec::new(),
             covered: Vec::new(),
@@ -169,6 +171,8 @@ impl Ui {
         self.last_field = None;
         let area = Rect::new(0.0, 0.0, self.size[0], self.size[1]);
         self.clip = area;
+        // Still set if whoever drew the last frame stopped in the middle of it.
+        self.level = 0;
         area
     }
 
@@ -205,9 +209,10 @@ impl Ui {
         self.draw_tip();
         self.covered = std::mem::take(&mut self.top_areas);
         self.flush();
-        let shapes = std::mem::take(&mut self.top_shapes);
-        let layer = self.layer(shapes);
-        self.layers.push(layer);
+        for shapes in std::mem::take(&mut self.top_shapes) {
+            let layer = self.layer(shapes);
+            self.layers.push(layer);
+        }
         std::mem::take(&mut self.layers)
     }
 
@@ -224,7 +229,7 @@ impl Ui {
         let mouse = self.input.mouse;
         rect.overlap(self.clip).contains(mouse)
             && self.drag.is_none()
-            && (self.on_top || !self.covered.iter().any(|area| area.contains(mouse)))
+            && !self.covered.iter().any(|(level, area)| *level > self.level && area.contains(mouse))
     }
 
     pub fn clicks(&self, rect: Rect) -> bool {
@@ -269,7 +274,8 @@ impl Ui {
 
     /// Ends typing as if Enter was pressed. Call it before drawing the fields.
     pub fn finish_typing(&mut self) {
-        self.finished = self.typing.take();
+        // It may have been called before in this frame.
+        self.finished = self.typing.take().or(self.finished.take());
     }
 
     /// Selects everything in a text field that is drawn later in this frame.
@@ -321,7 +327,7 @@ impl Ui {
 
     /// Explains `rect` while the mouse rests on it.
     pub fn tip(&mut self, rect: Rect, text: &str) {
-        let is_below_a_menu = self.open.is_some() && !self.on_top;
+        let is_below_a_menu = self.open.is_some() && self.level == 0;
         if !self.hovers(rect) || text.is_empty() || is_below_a_menu {
             return;
         }
@@ -337,7 +343,7 @@ impl Ui {
 
     fn draw_tip(&mut self) {
         let Some((rect, text)) = self.tip_text.take() else { return };
-        self.on_top = true;
+        self.level = self.top_shapes.len() + 1;
         let lines = self.wrap(&text, Style::Small, 300.0);
         let mut width: f32 = 0.0;
         for line in &lines {
@@ -357,7 +363,7 @@ impl Ui {
         for line in lines {
             self.text(rows.cut_top(17.0), &line, Style::Small, self.theme.text);
         }
-        self.on_top = false;
+        self.level = 0;
     }
 
     pub fn copy(&mut self, text: &str) {
@@ -391,15 +397,16 @@ impl Ui {
         result
     }
 
-    /// Runs `draw` so that everything goes on top of the rest of the window.
-    /// `area` hides what is below it from the mouse.
+    /// Runs `draw` so that everything goes on top of the rest of the window, also of what is
+    /// drawn after it. `area` hides what is below it from the mouse. Inside of another
+    /// `over`, it goes on top of that one.
     pub fn over<T>(&mut self, area: Rect, draw: impl FnOnce(&mut Ui) -> T) -> T {
-        let before = (self.on_top, self.clip);
-        self.on_top = true;
+        let before = (self.level, self.clip);
+        self.level += 1;
         self.clip = Rect::new(0.0, 0.0, self.size[0], self.size[1]);
-        self.top_areas.push(area);
+        self.top_areas.push((self.level, area));
         let result = draw(self);
-        (self.on_top, self.clip) = before;
+        (self.level, self.clip) = before;
         result
     }
 
@@ -413,7 +420,11 @@ impl Ui {
         let [left, top] = self.to_canvas([self.clip.left, self.clip.top]);
         let [right, bottom] = self.to_canvas([self.clip.right(), self.clip.bottom()]);
         let shape = Shape { clip: [left, bottom, right, top], ..shape };
-        if self.on_top { self.top_shapes.push(shape) } else { self.shapes.push(shape) }
+        let Some(above) = self.level.checked_sub(1) else { return self.shapes.push(shape) };
+        if self.top_shapes.len() <= above {
+            self.top_shapes.resize_with(above + 1, Vec::new);
+        }
+        self.top_shapes[above].push(shape);
     }
 
     pub fn fill(&mut self, rect: Rect, color: Color) {

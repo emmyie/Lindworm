@@ -1,4 +1,4 @@
-use lindworm_world::{Actions, MAIN, Part, Scene, SceneObject, Sheet};
+use lindworm_world::{Actions, GameSettings, MAIN, Part, Scene, SceneObject, Sheet};
 
 /// One edit of the scene that is open. Objects are named by their lasting ids.
 ///
@@ -49,6 +49,8 @@ pub enum Change {
     },
     /// Puts other actions in place of all there are.
     SetActions(Actions),
+    /// Puts other settings in place of those of the whole game.
+    SetGame(GameSettings),
     /// Changes another scene than the one that is open.
     In {
         scene: String,
@@ -83,6 +85,11 @@ impl Change {
             Change::SetActions(actions) => {
                 let old = std::mem::replace(&mut all.actions, actions);
                 (old != all.actions).then_some(Change::SetActions(old))
+            }
+            Change::SetGame(game) => {
+                let old = all.game.clone();
+                all.set_game(game);
+                (old != all.game).then_some(Change::SetGame(old))
             }
             Change::In { scene, changes } => {
                 let undone = changes.into_iter().filter_map(|change| change.apply(all, &scene));
@@ -164,6 +171,7 @@ impl Change {
             // They are about more than one scene.
             Change::SetSheet { .. }
             | Change::SetActions(_)
+            | Change::SetGame(_)
             | Change::In { .. }
             | Change::AddScene { .. }
             | Change::RemoveScene { .. }
@@ -181,7 +189,8 @@ impl Change {
                 Change::SetField { object: b, component: d, field: g, .. },
             ) => (a, c, f) == (b, d, g),
             (Change::SetSheet { picture: a, .. }, Change::SetSheet { picture: b, .. }) => a == b,
-            (Change::SetActions(_), Change::SetActions(_)) => true,
+            (Change::SetActions(_), Change::SetActions(_))
+            | (Change::SetGame(_), Change::SetGame(_)) => true,
             _ => false,
         }
     }

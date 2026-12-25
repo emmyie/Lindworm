@@ -7,8 +7,8 @@ use crate::blocks::moved;
 use crate::camera::{shaken, view};
 use crate::sprite::sheet_of;
 use crate::{
-    Align, Blocks, Cells, Color, Form, Mark, Outline, Piece, Place, Sheet, Sprite, Text, Tiles,
-    Vertical, pieces,
+    Align, Blocks, Cells, Color, Form, Mark, Outline, Piece, Place, Sprite, Text, Tiles, Vertical,
+    pieces,
 };
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
@@ -20,6 +20,8 @@ pub struct Picture {
     /// How much of the world fits on the screen from top to bottom.
     pub height: Fx,
     pub background: Color,
+    /// Whether the player turned [`Settings::smooth_edges`](crate::Settings) off.
+    pub hard_edges: bool,
     pub items: Vec<Item>,
     /// On top of everything, but only for the person who makes the game.
     pub marks: Vec<Mark>,
@@ -91,32 +93,34 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn new(sprite: &Sprite, sheet: Option<&Sheet>, is_mirrored: bool) -> Frame {
+    fn new(sprite: &Sprite, blocks: &Blocks, is_mirrored: bool) -> Frame {
+        let sheet = sheet_of(blocks.sheets, &sprite.picture);
+        let smooth = sheet.and_then(|sheet| sheet.smooth);
         Frame {
             picture: sprite.picture.0.clone(),
             columns: sheet.map_or(1, |sheet| sheet.columns),
             rows: sheet.map_or(1, |sheet| sheet.rows),
             number: sprite.frame,
             flip: sprite.flip != is_mirrored,
-            smooth: sheet.is_some_and(|sheet| sheet.smooth),
+            smooth: smooth.unwrap_or(blocks.game.smooth_pictures),
         }
     }
 
-    fn of_mark(picture: &str, number: i32, sheets: &[Sheet]) -> Frame {
+    fn of_mark(picture: &str, number: i32, blocks: &Blocks) -> Frame {
         let sprite = Sprite { picture: picture.into(), frame: number, ..Sprite::default() };
-        Frame::new(&sprite, sheet_of(sheets, &sprite.picture), false)
+        Frame::new(&sprite, blocks, false)
     }
 
-    fn of_tiles(tiles: &Tiles, sheet: Option<&Sheet>) -> Frame {
+    fn of_tiles(tiles: &Tiles, blocks: &Blocks) -> Frame {
         let sprite = Sprite { picture: tiles.picture.clone(), ..Sprite::default() };
-        Frame::new(&sprite, sheet, false)
+        Frame::new(&sprite, blocks, false)
     }
 }
 
 impl Writing {
-    fn new(text: &Text, place: &Place, sheets: &[Sheet]) -> Writing {
+    fn new(text: &Text, place: &Place, blocks: &Blocks) -> Writing {
         let picture = |piece: &Piece| match piece {
-            Piece::Picture(name, number) => Some(Frame::of_mark(name, *number, sheets)),
+            Piece::Picture(name, number) => Some(Frame::of_mark(name, *number, blocks)),
             _ => None,
         };
         let scale = line_scale(place);
@@ -167,20 +171,18 @@ impl Picture {
         }
         for (id, sprite) in blocks.sprite.iter() {
             let place = place_of(id);
-            let sheet = sheet_of(blocks.sheets, &sprite.picture);
-            let look = Look::Sprite(Frame::new(sprite, sheet, place.scale.x < Fx::ZERO));
+            let look = Look::Sprite(Frame::new(sprite, blocks, place.scale.x < Fx::ZERO));
             items.push((sprite.order, item(id, &place, sprite.size, sprite.color, look)));
         }
         for (id, tiles) in blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty()) {
-            let sheet = sheet_of(blocks.sheets, &tiles.picture);
-            let look = Look::Tiles(Frame::of_tiles(tiles, sheet), tiles.cells.clone());
+            let look = Look::Tiles(Frame::of_tiles(tiles, blocks), tiles.cells.clone());
             let (place, size) = tiles.grid(&place_of(id));
             items.push((tiles.order, item(id, &place, size, tiles.color, look)));
         }
         for (id, text) in blocks.text.iter() {
             let place = place_of(id);
             let size = Vec2::new(text.width, text.size);
-            let look = Look::Text(Writing::new(text, &place, blocks.sheets));
+            let look = Look::Text(Writing::new(text, &place, blocks));
             items.push((text.order, item(id, &place, size, text.color, look)));
         }
         // Objects with the same order keep the order of their ids.
@@ -197,6 +199,7 @@ impl Picture {
             center: moved(center, shaken),
             height: camera.height,
             background: camera.background,
+            hard_edges: !blocks.settings.smooth_edges,
             items,
             marks: blocks.debug.marks().to_vec(),
         }

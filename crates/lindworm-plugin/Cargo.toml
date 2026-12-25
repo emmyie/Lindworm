@@ -1,0 +1,12 @@
+[package]
+name = "lindworm-plugin"
+description = "What plugins of the Lindworm editor are made with."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+lindworm-draw.workspace = true
+lindworm-ui.workspace = true

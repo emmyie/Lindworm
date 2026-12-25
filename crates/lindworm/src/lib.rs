@@ -5,20 +5,21 @@
 //! every run can be repeated.
 
 #[doc(hidden)]
-pub use lindworm_derive::{actions, animations, fonts, pictures, scenes, sounds};
+pub use lindworm_derive::{actions, animations, fonts, game_settings, pictures, scenes, sounds};
 pub use lindworm_link::serve;
 #[cfg(feature = "window")]
 pub use lindworm_player::play;
 pub use lindworm_world::*;
 
 /// Everything a game starts from, as a `Result<Scene, String>`: the main scene, all
-/// others in the folder `scenes`, the animations of the pictures, and the actions of
-/// the player. Give it the path from this file to the main scene.
+/// others in the folder `scenes`, the animations of the pictures, the actions of the
+/// player, and the settings of the game. Give it the path from this file to the main scene.
 #[macro_export]
 macro_rules! start_scene {
     ($scene:literal) => {
         $crate::Scene::gather(include_str!($scene), $crate::scenes!(), $crate::animations!())
             .and_then(|scene| scene.with_actions($crate::actions!()))
+            .and_then(|scene| scene.with_game_settings($crate::game_settings!()))
     };
 }
 

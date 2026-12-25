@@ -64,6 +64,8 @@ pub enum Goal {
     File(Asset, String),
     /// Of the run that is shown.
     Tick(u32),
+    /// The page Project of the settings.
+    GameSettings,
 }
 
 #[derive(Clone, PartialEq, Debug)]

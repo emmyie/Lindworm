@@ -2,6 +2,7 @@
 //! this, so that a game looks and feels the same in both.
 
 mod fonts;
+mod icon;
 mod input;
 mod paint;
 mod pictures;
@@ -10,6 +11,7 @@ mod pointer;
 mod sounds;
 
 pub use fonts::{Fonts, Media};
+pub use icon::{icon_file, icon_of};
 pub use input::{Choosing, KeyReader};
 pub use paint::{Fit, NORMAL_RATIO, between, paint};
 pub use pictures::{Pictures, Seen, TOO_MANY, TileLook};

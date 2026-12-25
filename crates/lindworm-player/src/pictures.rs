@@ -42,10 +42,10 @@ struct Loaded {
 
 /// A decoded picture. The colors are already multiplied with the opacity, so that
 /// they can be blended.
-struct Image {
-    width: u32,
-    height: u32,
-    pixels: Vec<u8>,
+pub(crate) struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
 }
 
 /// Which pixels of a frame can be seen, row by row from the top.
@@ -194,6 +194,13 @@ impl Pictures {
     }
 }
 
+/// Where the first frame of an image is that is cut into this many.
+pub(crate) fn frame_of(image: &Image, columns: i32, rows: i32) -> Option<Spot> {
+    let picture = String::new();
+    let frame = FrameInfo { picture, columns, rows, number: 0, flip: false, smooth: false };
+    part(Spot { left: 0, top: 0, width: image.width, height: image.height }, &frame, 0)
+}
+
 /// Where one frame is. Nothing if the picture has fewer pixels than frames.
 fn part(spot: Spot, frame: &FrameInfo, number: i32) -> Option<Spot> {
     let count = |value: i32| u32::try_from(value).unwrap_or(1).max(1);
@@ -214,7 +221,7 @@ fn part(spot: Spot, frame: &FrameInfo, number: i32) -> Option<Spot> {
 }
 
 impl Image {
-    fn read(file: &[u8]) -> Result<Image, String> {
+    pub fn read(file: &[u8]) -> Result<Image, String> {
         let problem = |error: png::DecodingError| format!("it is no PNG file: {error}");
         let mut decoder = png::Decoder::new(Cursor::new(file));
         // Eight bits for each part, and always with opacity.

@@ -6,8 +6,8 @@ use lindworm_document::{Change, Damaged, Document, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
 use lindworm_player::Pictures;
 use lindworm_world::{
-    Action, ActionKind, Actions, Binding, Cells, Clip, FieldValue, Fx, MAIN, Objects, Part, Points,
-    Scene, SceneObject, Sheet, is_action_name, is_clip_name,
+    Action, ActionKind, Actions, Binding, Cells, Clip, FieldValue, Fx, GameSettings, MAIN, Objects,
+    Part, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -22,8 +22,10 @@ use crate::assets::Asset;
 use crate::checks::{broken_range, cut_kinds, is_cut_too_small, missing_solid_tile};
 use crate::filing::{checked_name, renaming_scenes};
 use crate::findings::forget;
+use crate::game_settings::use_defaults_of;
 use crate::outline::MOST_TRACED;
-use crate::project::{ACTIONS, Folder};
+use crate::project::{ACTIONS, Folder, GAME_SETTINGS};
+use crate::sheets::make_smooth;
 use crate::stage::{Stage, collider_like};
 
 type Values = BTreeMap<String, BTreeMap<String, Value>>;
@@ -93,6 +95,9 @@ pub enum Edit {
     #[serde(rename = "remove_action")]
     RemoveAction {
         action: String,
+    },
+    Settings {
+        settings: BTreeMap<String, Value>,
     },
 }
 
@@ -207,6 +212,8 @@ fn make(
     let mut known = issues(game, document.all())?;
     let mut done = Vec::new();
     for (edit, number) in changes.into_iter().zip(1..) {
+        // The last change may have been one of the settings.
+        use_defaults_of(&document.all().game, &mut game.components);
         let own_scene = edit.own_scene().map(str::to_owned);
         let target = own_scene.as_deref().or(scene.as_deref()).unwrap_or(MAIN);
         let result = match edit {
@@ -230,6 +237,12 @@ fn make(
             Edit::Action { .. } | Edit::RemoveAction { .. } => match &damaged.actions {
                 Some(problem) => Err(format!(
                     "the file {ACTIONS} is damaged ({problem}). Repair or delete it first"
+                )),
+                None => apply(folder, document, &game.components, edit),
+            },
+            Edit::Settings { .. } => match &damaged.game {
+                Some(problem) => Err(format!(
+                    "the file {GAME_SETTINGS} is damaged ({problem}). Repair or delete it first"
                 )),
                 None => apply(folder, document, &game.components, edit),
             },
@@ -325,6 +338,48 @@ fn set_action(
     Ok(done)
 }
 
+/// `null` gives a setting its usual value again.
+fn change_settings(
+    folder: &Folder,
+    document: &mut Document,
+    settings: BTreeMap<String, Value>,
+) -> Result<String, String> {
+    let usual = GameSettings::default().values();
+    let mut game = document.all().game.clone();
+    for (name, value) in &settings {
+        let value = match value {
+            Value::Null => usual.iter().find(|(known, _)| known == name).map(|(_, text)| text),
+            value => Some(&setting_text(value)),
+        };
+        let text = value.map_or("", String::as_str);
+        if name == "icon" && !text.is_empty() && !is_picture(folder, text) {
+            return Err(format!("there is no picture `{text}` in the folder pictures"));
+        }
+        game.set(name, text).map_err(|problem| {
+            let names: Vec<&str> = usual.iter().map(|(name, _)| *name).collect();
+            format!("{name}: {problem}. The settings are {}", names.join(", "))
+        })?;
+    }
+    let now = game.values().into_iter().filter(|(name, _)| settings.contains_key(*name));
+    let now: Vec<String> = now.map(|(name, value)| format!("{name} {value}")).collect();
+    document.apply("Settings of the game", [Change::SetGame(game)]);
+    Ok(format!("The game now has {}", now.join(", ")))
+}
+
+/// The value as it is in the file.
+fn setting_text(value: &Value) -> String {
+    match value {
+        // Two lines in a title stay a single line of the file.
+        Value::String(text) => text.replace('\\', "\\\\").replace('\n', "\\n"),
+        Value::Array(parts) => parts.iter().map(setting_text).collect::<Vec<_>>().join(" "),
+        other => other.to_string(),
+    }
+}
+
+fn is_picture(folder: &Folder, name: &str) -> bool {
+    folder.files().iter().any(|file| Asset::Picture.name_of(file) == Some(name))
+}
+
 fn remove_action(document: &mut Document, name: &str) -> Result<String, String> {
     let mut actions = document.all().actions.clone();
     if actions.get(name).is_none() {
@@ -395,7 +450,7 @@ fn change_picture(
 ) -> Result<String, String> {
     let picture = edit.picture;
     // Another way to write the same name would lead to a second file for it.
-    if !folder.files().iter().any(|file| Asset::Picture.name_of(file) == Some(&picture)) {
+    if !is_picture(folder, &picture) {
         return Err(format!("there is no picture `{picture}` in the folder pictures"));
     }
     let old = document.all().sheet(&picture).cloned();
@@ -403,7 +458,9 @@ fn change_picture(
     let frames_before = sheet.count();
     sheet.columns = edit.columns.unwrap_or(sheet.columns);
     sheet.rows = edit.rows.unwrap_or(sheet.rows);
-    sheet.smooth = edit.smooth.unwrap_or(sheet.smooth);
+    if let Some(is_smooth) = edit.smooth {
+        make_smooth(&mut sheet, is_smooth, &document.all().game);
+    }
     if [sheet.columns, sheet.rows].iter().any(|side| !(1..=Sheet::MOST).contains(side)) {
         return Err(format!("columns and rows go from 1 to {}", Sheet::MOST));
     }
@@ -435,6 +492,7 @@ fn apply(
     edit: Edit,
 ) -> Result<String, String> {
     match edit {
+        Edit::Settings { settings } => change_settings(folder, document, settings),
         Edit::Picture(edit) => change_picture(folder, document, edit),
         Edit::Paint(edit) => {
             let id = find(document.scene(), &edit.object)?;
@@ -895,6 +953,44 @@ mod tests {
         add(json!({ "body": { "weight": 0.1, "bounce": 1, "gravity": -5 } })).unwrap();
         add(json!({ "camera": { "height": 80 }, "text": { "size": 6 } })).unwrap();
         add(json!({ "walker": { "speed": 30 } })).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn settings_of_the_game_are_changed_by_name() {
+        let root = env::temp_dir().join(format!("lindworm-game-edits-{}", process::id()));
+        let folder = Folder::create(&root, "Game edits").unwrap();
+        let mut document = Document::new(Scene::default());
+        let mut edit = |settings: Value| {
+            let change = json!({ "op": "settings", "settings": settings });
+            let done = apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap());
+            (done, document.all().game.clone())
+        };
+        let new = json!({ "title": "Two\nmoths", "window": [800, 600], "gravity": -1.5,
+            "full_screen": true, "background": "102030" });
+        let (done, game) = edit(new);
+        assert_eq!(
+            done.unwrap(),
+            "The game now has title Two\\nmoths, window 800 600, \
+            full_screen true, background 102030, gravity -1.5"
+        );
+        assert_eq!((game.title.as_str(), game.window), ("Two\nmoths", [800, 600]));
+        assert!(game.full_screen && game.vsync);
+
+        let (done, same) = edit(json!({ "title": "Owl", "vsync": "often" }));
+        assert!(done.unwrap_err().starts_with("vsync: expected `true` or `false`"));
+        assert_eq!(same, game, "nothing changes if one of them does not fit");
+        let problem = edit(json!({ "speed": 3 })).0.unwrap_err();
+        assert!(problem.contains("there is no such setting") && problem.contains("smooth_edges"));
+        assert!(edit(json!({ "icon": "owl.png" })).0.unwrap_err().contains("no picture `owl.png`"));
+        crate::pictures::tests::write(&folder, "owl.png", 8, 8);
+        assert_eq!(edit(json!({ "icon": "owl.png" })).1.icon, "owl.png");
+        let (_, game) = edit(json!({ "icon": null, "gravity": null, "window": null }));
+        let usual = GameSettings::default();
+        assert_eq!(
+            (game.icon, game.gravity, game.window),
+            (usual.icon, usual.gravity, usual.window)
+        );
         fs::remove_dir_all(&root).unwrap();
     }
 
