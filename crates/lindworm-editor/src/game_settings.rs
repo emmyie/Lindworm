@@ -31,8 +31,8 @@ mod tests {
     use lindworm_world::fx;
 
     use super::*;
-    use crate::project::Folder;
     use crate::project::GAME_SETTINGS;
+    use crate::trial::Bench;
 
     fn default_of(workspace: &Workspace, component: &str, field: &str) -> String {
         let info = workspace.component(component).unwrap();
@@ -41,10 +41,9 @@ mod tests {
 
     #[test]
     fn defaults_follow_the_settings_and_come_back_with_undo() {
-        let root = std::env::temp_dir().join(format!("lindworm-defaults-{}", std::process::id()));
-        Folder::create(&root, "defaults").unwrap();
-        let mut workspace = Workspace::open(&root).unwrap();
-        let workspace = &mut workspace;
+        // Without a build. On Windows, its folder could not be deleted while one runs.
+        let mut bench = Bench::empty("defaults", "Defaults");
+        let workspace = &mut bench.workspace;
         assert_eq!(default_of(workspace, "body", "gravity"), "20");
         let game = GameSettings { gravity: fx!(9.8), ..GameSettings::default() };
         workspace.change_game("Change the gravity", game, false);
@@ -60,6 +59,5 @@ mod tests {
         assert_eq!(default_of(workspace, "body", "gravity"), "20");
         assert!(workspace.save());
         assert_eq!(workspace.folder.read(GAME_SETTINGS).unwrap(), "lindworm-game 1\n");
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }
