@@ -120,11 +120,14 @@ A map: a grid that you paint with small pictures, for floors, walls and whole le
 | Color | ffffff | The picture is multiplied with this color, so white leaves it as it is |
 | Order | 0 | Like that of a shape. A floor needs a lower number than what stands on it. |
 | Friction | 0.5 | How well solid tiles grip what touches them. At 0, everything slides off. |
+| Layers | nothing | What its solid tiles are, such as `wall`. [Who meets whom](physics.md#who-meets-whom) explains it. |
+| Meets | nothing | The layers that its solid tiles touch. With nothing, they touch everything. |
 | Cells | | Which tile is where. You paint this. |
 
 - The lower left corner of the first cell is at the place of the object.
 - A map is never mirrored: with a **Scale** below zero, its own or that of an object around it, it is as large as with the same number above zero.
 - Which tiles are solid belongs to the picture, so that it is the same in all maps. A map needs no **Collider**. With one that has **Solid** off, nothing stops at its tiles.
+- Tiles can [move](editor.md#moving-tiles), such as water.
 - One object is one layer. For something that hangs over the player, add a second map with a higher **Order**.
 - [Rules can read and change maps](code.md#maps) while the game runs.
 
@@ -170,6 +173,34 @@ They have the letters of all languages that use the Latin alphabet, Greek and Cy
 
 So `Pay {#ffcc33}20{#} {coin.png} with {buy}` shows a yellow 20, a coin and a key.
 
+### Drawing
+
+Changes how an object is drawn, together with everything inside of it.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Hidden | off | Shows nothing of it. It still moves, touches things and runs its rules. In a menu it cannot be chosen, and a **Stack** closes the gap. |
+| Order | 0 | Added to the **Order** of the object and of everything inside of it, so that all of it goes to the front or the back at once |
+| By height | off | Whoever stands further down is in front, as in games that are seen from above at an angle |
+| Foot | 0 | How far below its middle it stands on the ground. A line shows it in the scene while the object is selected. |
+
+With **By height** on the player, the enemies and the trees, somebody can walk behind a tree and in front of it. It sorts all things that have it and the same **Order**. An object with several parts, such as a tree with a trunk and a crown, needs it only on the outermost one, and then stays together.
+
+A rule hides something with `world.drawing.set(id, Drawing { hidden: true, ..Drawing::default() })`.
+
+### Backdrop
+
+Makes a layer out of the object and everything inside of it, which goes by slower or faster than the world. [Layers with depth](effects.md#layers-with-depth) shows how.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Scroll | 0.5, 0.5 | How fast it goes by when the camera moves, to the sides and up or down. 1 is as fast as the world. Less looks further away, more looks closer, and 0 stays on the screen. |
+| Repeat | 0, 0 | After how many units it begins again, to the sides and up or down. With 0, it is only there once. Where dozens of copies would lie on top of each other, some are left out. |
+| Drift | 0, 0 | How far it moves by itself in a second, such as clouds |
+| Age | | Only in a running game: for how many ticks it has been drifting |
+
+A layer is only there to be seen. What it moves on the screen does not change where things are for the rules.
+
 ### Body
 
 Lets the object move by itself, fall and be pushed. [Physics](physics.md) explains the details.
@@ -183,6 +214,7 @@ Lets the object move by itself, fall and be pushed. [Physics](physics.md) explai
 | Drag | 0 | How quickly it loses speed and spin, from 0 to 20 |
 | Bounce | 0 | How much speed it keeps when it hits something, from 0 to 1 |
 | Upright | off | Never falls over. Good for people. |
+| Falls through | off | Gets down through [platforms](physics.md#platforms-to-jump-through) that only stop what comes from above. For rules. |
 
 ### Collider
 
@@ -195,6 +227,9 @@ The part of an object that touches others. It can differ from the shape.
 | Points | nothing | The corners of a free form. The editor can also [find them in the picture](editor.md#free-forms). |
 | Solid | on | Stops bodies. If it is off, touches are only noticed, as for a coin or a goal. |
 | Friction | 0.5 | How well it grips, from 0 to 1. At 0, everything slides off. |
+| One way | off | Only stops what comes from above, for [platforms](physics.md#platforms-to-jump-through) |
+| Layers | nothing | What it is, such as `player` or `enemy, flying`. [Who meets whom](physics.md#who-meets-whom) explains it. |
+| Meets | nothing | The layers that it touches. With nothing, it touches everything. |
 
 ### Hinge
 
@@ -208,7 +243,7 @@ Holds an object at one point, so that it can only turn: a door, a wheel, a seesa
 
 ### Camera
 
-What the player sees. The view is centered on the object. If there are several, only the first one counts.
+What the player sees. The view is centered on the object. If there are several, only the first one counts, unless they are for [several players](players.md#3-share-the-window) or have a small **Part** of the window.
 
 | Field | Starts at | Meaning |
 |---|---|---|
@@ -219,6 +254,10 @@ What the player sees. The view is centered on the object. If there are several, 
 | Delay | 0.2 | How many seconds it is behind that object, from 0 to 2. At 0 it is always right there. |
 | Area | 0, 0 | Width and height of the part of the world that can be seen while the camera follows something. The view stops at its edges. With 0, there is no edge. |
 | Area center | 0, 0 | The middle of that part |
+| Player | 0 | Whose view it is. The cameras of all players who are there [share the window](players.md#3-share-the-window). With 0, it is for everybody. |
+| Part | 1, 1 | How much of the window it has, to the sides and up. With less than all of it, it is a small view over the others, such as [a map in a corner](players.md#a-map-in-a-corner). |
+| Side | Middle | Where a small view is |
+| Away | 0, 0 | How far a small view is away from that side, as a part of the window |
 | Shaking | | Only in a running game: how far the picture shakes right now |
 | Followed | | Only in a running game: what it followed in the last tick |
 
@@ -226,7 +265,7 @@ What the player sees. The view is centered on the object. If there are several, 
 
 While the camera is selected, the scene shows its **Area** as a box.
 
-What is inside of the camera stays where it is on the screen. This is the place for points and hearts.
+What is inside of the camera stays where it is on the screen. This is the place for points and hearts. What is inside of a camera for one player, or of a small one, is only seen in its own part of the window.
 
 ### Sound
 
@@ -234,7 +273,7 @@ Plays a WAV or OGG file. [Sound and music](sound.md) explains the details.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| File | nothing | A file in the folder `sounds` |
+| File | nothing | A file in the folder `sounds`. With several, [one of them by chance](sound.md#sounds-that-do-not-get-boring). |
 | Play | Once | **Once** when the object appears, **Loop** for as long as it is there, or **Music**, which goes on until other music starts |
 | Volume | 1 | From 0 to 1, where 1 is as loud as the file |
 | Pitch | 1 | From 0.5 to 2, where 2 is an octave higher and twice as fast |
@@ -279,6 +318,40 @@ Throws many small things, such as sparks, smoke, fire or rain. [Effects](effects
 | End color | c0302000 | At the end of it. The last two digits say how see-through it is, so this one fades out. |
 | Glow | 0 | At 1, their colors are added to what is behind them, and they [shine](effects.md#light) |
 | Order | 0 | Like that of a shape |
+
+### Trail
+
+Draws a ribbon along the way that the object came, such as the streak of a bullet or of a sword.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| On | on | Whether it gets longer. If a rule turns it off, what is there still fades, and with the next time another piece begins. |
+| Life | 0.3 | For how many seconds the way stays there, so a fast object has a long trail |
+| Width | 0.3 | How wide it is at the object |
+| End width | 0 | How wide it is at its end |
+| Color | ffe08a | At the object |
+| End color | ff8a3c00 | At its end. The last two digits say how see-through it is, so this one fades out. |
+| Glow | 0 | At 1, its color is added to what is behind it, and it [shines](effects.md#light) |
+| Order | 0 | Like that of a shape |
+| Way | | Only in a running game: how many points it has |
+
+If the object is removed, its trail stays until it has faded. When a rule puts the object somewhere else, `world.trail[id].clear()` keeps the trail from going there in a straight line.
+
+### Line
+
+Draws a line through points, or from one object to another, such as a rope, a laser or a path on a map. [Draw it](editor.md#lines) in the scene.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Points | 0 0, 2 0 | Where it goes, seen from the place of the object. It can have as many as you like. |
+| Closed | off | Goes back from the last point to the first |
+| To | nothing | The last point is at this object instead, wherever it goes. If that object is removed, there is no line. |
+| Width | 0.1 | |
+| Color | ffffff | |
+| Glow | 0 | At 1, its color is added to what is behind it, and it [shines](effects.md#light) |
+| Order | 0 | Like that of a shape |
+
+Nothing touches a line. [`world.on_line`](physics.md) tells a rule what is in its way. A rule gives it other points with `world.line[id].points = Path::new([vec2!(0, 0), vec2!(3, 1)])`.
 
 ### Tween
 
@@ -345,6 +418,7 @@ It belongs on the outermost object of its scene. Overlays lie over the world, wh
 |---|---|---|
 | Height | 20 | How many units of it fit on the screen from top to bottom, in a window of 16 : 9. A narrower window shows more above and below, so that nothing is cut off. |
 | Layer | 0 | Overlays with a higher number lie over the others. With the same number, the one that was opened last is on top. |
+| Player | 0 | Who can use it. It lies in the [part of the window](players.md#4-give-everybody-a-menu) of this player. With 0, it lies over all of the window, and is for everybody. |
 | Pauses | off | The game is paused as long as it is there. A pause that a rule began before goes on after it. |
 | Closes | on | The action `menu_back` closes it |
 | Move sound | none | When something else is chosen, or a slider moves |
@@ -452,7 +526,15 @@ A number that the player changes with the mouse, or with left and right.
 | Vsync | Whether the game waits for the screen |
 | FpsCap | The most pictures in a second. 0 is no limit. |
 | SmoothEdges | Whether edges are smooth |
+| WholePixels | Whether pixel art has sharp pixels that are all alike. It needs a resolution. |
+| LowLatency | Whether the screen shows sooner what the player does |
+| BackgroundFpsCap | The most pictures in a second while another window is in front |
+| Brightness | How bright everything is. 1 is as you made it. |
+| Bloom | How strongly things shine. 1 is as strongly as the camera says. |
+| Shake | How far the picture shakes. 1 is as far as your rules say. |
+| Particles | How many of all particles are drawn, from 0 to 1 |
 | MouseSpeed | How fast the crosshair is |
+| Rumble | How strongly controllers shake, from 0 to 1 |
 | InterfaceSize | How large every overlay is that **resizes**. 1 is as you made it. |
 | Own | A setting that only your game has, by its name |
 

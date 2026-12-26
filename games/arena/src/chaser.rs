@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::{World, rock, words};
+use crate::{World, player, wall, words};
 
 const COLOR: Color = Color::hex(0xFF5D5D);
 const KNOCKBACK: Fx = fx!(9);
@@ -17,7 +17,7 @@ pub struct Hit {
     pub is_lucky: bool,
 }
 
-/// Runs after the player, and around walls and rocks. The waves add these while the game
+/// Runs after the closest player, and around walls and rocks. The waves add these while the game
 /// runs.
 #[derive(Component)]
 pub struct Chaser {
@@ -43,27 +43,30 @@ pub struct Chaser {
 
 pub fn update(world: &mut World) {
     let shows_ways = world.game.iter().any(|(_, game)| game.shows_ways);
-    let target = world.player.ids().first().map(|id| world.objects.place(&world.place, *id));
     for id in world.chaser.ids() {
         let chaser = &mut world.chaser[id];
         chaser.stunned.run();
         let (speed, grip) = (chaser.speed, chaser.grip);
         let is_stunned = chaser.stunned.is_running();
         world.animation[id].play(if is_stunned { "hurt" } else { "hop" });
+        // It lands. With so many of them, only those close to the view are heard.
+        if !is_stunned && world.animation[id].reaches(1) {
+            let step = Sound::of("step1.wav, step2.wav, step3.wav");
+            let step = Sound { volume: fx!(0.16), vary: fx!(0.15), reach: fx!(11), ..step };
+            world.sounds.play_at(step, world.place[id].position);
+        }
         // The picture looks to the right.
         let across = world.body[id].velocity.x;
         if across.abs() > fx!(0.5) {
             world.sprite[id].flip = across < Fx::ZERO;
         }
 
-        let way = match &target {
-            Some(target) if !is_stunned => target.position - world.place[id].position,
-            _ => Vec2::ZERO,
-        };
+        let position = world.place[id].position;
+        let target = player::closest(world, position).filter(|_| !is_stunned);
+        let way = target.map_or(Vec2::ZERO, |target| target - position);
         let way = way.normalized_or(Vec2::ZERO);
         let way = go_around(world, id, way);
         if shows_ways {
-            let position = world.place[id].position;
             world.debug.line(position, position + way * fx!(2), COLOR);
         }
         let wanted = way * speed;
@@ -75,14 +78,14 @@ pub fn update(world: &mut World) {
 /// The way to the player, or along what is in between.
 fn go_around(world: &mut World, id: EntityId, way: Vec2) -> Vec2 {
     let turns = most_turns(world, id);
-    let Some(along) = rock::way_around(world, id, way, turns % 2 != 0) else { return way };
+    let Some(along) = wall::way_around(world, id, way, turns % 2 != 0) else { return way };
     world.chaser[id].turns = turns;
     if along.dot(way) >= fx!(-0.5) {
         return along;
     }
     // It would go back, as in a corner between a rock and a wall. The other side is better.
     world.chaser[id].turns += 1;
-    rock::way_around(world, id, way, turns % 2 == 0).unwrap_or(way)
+    wall::way_around(world, id, way, turns % 2 == 0).unwrap_or(way)
 }
 
 /// Those that touch at a wall go the same way, or they would block each other. The one that
@@ -107,6 +110,7 @@ pub fn hit(world: &mut World, id: EntityId, hit: &Hit) {
     words::show_damage(world, position, hit.damage, hit.is_lucky);
     if hit.is_lucky {
         push_away(world, position);
+        world.rumble(fx!(0.4), fx!(0.12));
     }
     if is_gone {
         for (_, game) in world.game.iter_mut() {

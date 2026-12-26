@@ -2,7 +2,7 @@ use std::time::Duration;
 use std::{io, mem};
 
 use lindworm_app::{
-    Controls, Icon, KeyCode, Layer, Program, Screen, WindowSize, open_window, storage,
+    Controls, Icon, KeyCode, Layer, Program, Quality, Screen, WindowSize, open_window, storage,
 };
 use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::{PointerInfo, Scenery, SettingsInfo, WishInfo, soundscape};
@@ -12,7 +12,7 @@ use web_time::{Instant, SystemTime};
 
 use crate::{
     Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, TOO_MANY, between,
-    hold_mouse, icon_of, paint_crosshair,
+    hold_mouse, icon_of, layers, paint_crosshair,
 };
 
 /// After a pause longer than this, the game slows down instead of racing to
@@ -163,7 +163,7 @@ fn title(name: &str, game: &GameSettings) -> String {
 struct Seen {
     tick: u32,
     window: u16,
-    scenery: Scenery,
+    views: Vec<Scenery>,
 }
 
 /// Works out what these two ticks look like. That takes the longest of all with many
@@ -173,7 +173,7 @@ fn look<W: Project>(seen: &mut Vec<Seen>, ticks: [&Sim<W>; 2], window: u16) {
     for sim in ticks {
         let is_it = |seen: &Seen| (seen.tick, seen.window) == (sim.tick(), window);
         let known = old.iter().position(is_it).map(|place| old.swap_remove(place));
-        let new = || Seen { tick: sim.tick(), window, scenery: scenery(sim, window) };
+        let new = || Seen { tick: sim.tick(), window, views: views(sim, window) };
         seen.push(known.unwrap_or_else(new));
     }
 }
@@ -210,8 +210,8 @@ impl<W: Project> Program for Player<W> {
 
     fn window_size(&self) -> WindowSize {
         match self.settings.resolution {
-            0 => WindowSize::Normal(self.game.window.map(|side| side.max(1) as u32)),
-            rows => WindowSize::Pixels(size_of(rows)),
+            rows if rows > 0 && !self.settings.whole_pixels => WindowSize::Pixels(size_of(rows)),
+            _ => WindowSize::Normal(self.game.window.map(|side| side.max(1) as u32)),
         }
     }
 
@@ -236,17 +236,19 @@ impl<W: Project> Program for Player<W> {
 
         self.keys.read(controls);
         self.save_keys();
-        self.clock.pass(elapsed, self.settings.fps_cap);
+        let fps_cap = controls.current_cap();
+        self.clock.pass(elapsed, fps_cap);
         let mut has_switched = controls.full_screen != self.settings.full_screen;
         while self.crash.is_none() && self.clock.take_tick() {
             let began = Instant::now();
             self.before.clone_from(&self.now);
-            let mut pad = self.keys.pad(self.mouse).with_window(self.window);
+            let pads = self.keys.pads(self.mouse);
+            let mut first = pads.first().with_window(self.window);
             if mem::take(&mut has_switched) {
-                pad = pad.with_switched_window();
+                first = first.with_switched_window();
             }
             self.keys.next_tick();
-            if let Err(crash) = step(&mut self.now, pad) {
+            if let Err(crash) = step(&mut self.now, &pads.with_first(first)) {
                 eprintln!("{crash}");
                 // The last good state stays on the screen.
                 self.now.clone_from(&self.before);
@@ -255,14 +257,14 @@ impl<W: Project> Program for Player<W> {
                 break;
             }
             self.sounds.hear(&soundscape(&self.now.game().soundscape()));
-            self.keys.set_writing(self.now.game().blocks().keys.is_writing());
+            self.keys.follow(&lindworm_link::settings(&self.now.game().blocks()));
             if let Some(wish) = self.now.game().blocks().keys.wish() {
                 let wish = lindworm_link::wish(wish);
                 // A page cannot close itself, and would only stand still.
                 controls.quit |= wish == WishInfo::Quit && !cfg!(target_family = "wasm");
                 self.keys.grant(&wish);
             }
-            if self.clock.gives_up(began.elapsed(), self.settings.fps_cap) {
+            if self.clock.gives_up(began.elapsed(), fps_cap) {
                 break;
             }
         }
@@ -272,26 +274,31 @@ impl<W: Project> Program for Player<W> {
             self.save_chosen();
         }
         self.follow_settings(controls);
+        if self.crash.is_none() {
+            controls.rumble = self.keys.rumble(&self.settings);
+        }
 
         let part = self.clock.part();
         look(&mut self.seen, [&self.before, &self.now], self.window);
-        let mut scenery = between(&self.seen[0].scenery, &self.seen[1].scenery, part);
-        self.keys.fill_in(&mut scenery);
-        let fit = Fit::new(&scenery, screen.size);
+        let mut views = between(&self.seen[0].views, &self.seen[1].views, part);
+        views.iter_mut().for_each(|view| self.keys.fill_in(view));
+        let fit = Fit::new(&views[0], screen.size);
         let [x, y] = controls.mouse_pixels;
         let from_middle = [x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y];
         self.mouse = fit.mouse(from_middle);
         self.window = fit.window();
         self.fonts.begin_frame();
         let media = Media { pictures: &self.pictures, fonts: &self.fonts };
-        let mut canvas = fit.canvas(&scenery, media);
-        if self.settings.pointer == PointerInfo::Crosshair && self.crash.is_none() {
-            paint_crosshair(&mut canvas, fit.world(from_middle));
+        let mut layers = layers(&views, viewport, media);
+        if let (Some(Layer { canvas, .. }), Some(top)) = (layers.last_mut(), views.last()) {
+            if self.settings.pointer == PointerInfo::Crosshair && self.crash.is_none() {
+                paint_crosshair(canvas, Fit::new(top, screen.size).world(from_middle));
+            }
+            if let Some(crash) = &self.crash {
+                show_crash(canvas, crash);
+            }
         }
-        if let Some(crash) = &self.crash {
-            show_crash(&mut canvas, crash);
-        }
-        vec![Layer { viewport, canvas }]
+        layers
     }
 
     fn pictures(&mut self) -> Option<&mut Atlas> {
@@ -350,15 +357,23 @@ impl<W: Project> Player<W> {
         }
         let is_window = !controls.full_screen;
         let has_changed = settings.resolution != last.resolution
+            || settings.whole_pixels != last.whole_pixels
             || is_window && settings.full_screen != last.full_screen;
-        if settings.resolution > 0 && is_window && has_changed {
+        if settings.resolution > 0 && !settings.whole_pixels && is_window && has_changed {
             controls.wanted_size = Some(size_of(settings.resolution));
         }
         // A window has the size that was chosen, but a screen and a page do not.
-        let is_stretched = controls.full_screen || cfg!(target_family = "wasm");
-        controls.rows = if is_stretched { settings.resolution as u32 } else { 0 };
-        controls.is_unsynced = !settings.vsync;
+        let is_stretched =
+            controls.full_screen || settings.whole_pixels || cfg!(target_family = "wasm");
+        controls.quality = Quality {
+            rows: if is_stretched { settings.resolution as u32 } else { 0 },
+            whole_pixels: settings.whole_pixels,
+            is_unsynced: !settings.vsync,
+            low_latency: settings.low_latency,
+            brightness: settings.brightness,
+        };
         controls.fps_cap = settings.fps_cap;
+        controls.background_fps_cap = settings.background_fps_cap;
     }
 }
 
@@ -431,14 +446,17 @@ impl Clock {
 
 /// Does one tick of the rules. A crash names that tick as the editor does, which
 /// counts the first one as 1.
-fn step<W: Project>(sim: &mut Sim<W>, pad: Pad) -> Result<(), Crash> {
-    step_or_crash(sim, &[pad]).map_err(|crash| Crash { tick: crash.tick + 1, ..crash })
+fn step<W: Project>(sim: &mut Sim<W>, pads: &[Pad]) -> Result<(), Crash> {
+    step_or_crash(sim, pads).map_err(|crash| Crash { tick: crash.tick + 1, ..crash })
 }
 
 /// What a window of this shape shows.
-fn scenery<W: Project>(sim: &Sim<W>, window: u16) -> Scenery {
+fn views<W: Project>(sim: &Sim<W>, window: u16) -> Vec<Scenery> {
+    let mut views: Vec<Scenery> =
+        sim.game().pictures_in(window).iter().map(lindworm_link::picture).collect();
     // What the rules draw for the person who makes the game is not for players.
-    Scenery { marks: Vec::new(), ..lindworm_link::picture(&sim.game().picture_in(window)) }
+    views.iter_mut().for_each(|view| view.marks.clear());
+    views
 }
 
 /// Players can then tell the author what went wrong.
@@ -498,8 +516,8 @@ mod tests {
         assert_eq!(shown(&seen), [(0, 100), (1, 100)]);
 
         // A mark shows which ones were kept.
-        let mark = |seen: &mut Vec<Seen>| seen[1].scenery.background = [1, 2, 3, 4];
-        let is_marked = |seen: &Seen| seen.scenery.background == [1, 2, 3, 4];
+        let mark = |seen: &mut Vec<Seen>| seen[1].views[0].background = [1, 2, 3, 4];
+        let is_marked = |seen: &Seen| seen.views[0].background == [1, 2, 3, 4];
         mark(&mut seen);
         look(&mut seen, [&start, &next], 100);
         assert!(is_marked(&seen[1]), "nothing changed");
@@ -670,9 +688,9 @@ mod tests {
     #[test]
     fn a_crash_names_the_tick_that_could_not_be_done() {
         let mut sim = Sim::<World>::new(0, &Scene::default());
-        assert!(step(&mut sim, Pad::default()).is_ok());
-        assert!(step(&mut sim, Pad::default()).is_ok());
-        let crash = step(&mut sim, Pad::default()).expect_err("the rule fails");
+        assert!(step(&mut sim, &[Pad::default()]).is_ok());
+        assert!(step(&mut sim, &[Pad::default()]).is_ok());
+        let crash = step(&mut sim, &[Pad::default()]).expect_err("the rule fails");
         assert_eq!((crash.tick, crash.system), (3, "fail"));
     }
 }

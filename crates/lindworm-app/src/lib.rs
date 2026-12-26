@@ -11,8 +11,10 @@ mod drops;
 mod fitting;
 mod gamepads;
 mod pace;
+mod quality;
 mod renderer;
 pub mod sound;
+mod stopwatch;
 pub mod storage;
 mod stretch;
 #[cfg(not(target_family = "wasm"))]
@@ -23,6 +25,7 @@ mod window;
 pub use browser::show_panics;
 pub use controls::Controls;
 pub use gamepads::{Gamepad, PadButton};
+pub use quality::{FrameTimes, Quality};
 pub use window::{Icon, Layer, Program, Screen, WindowSize, open_window};
 pub use winit::event::MouseButton;
 pub use winit::keyboard::KeyCode;

@@ -16,6 +16,20 @@ pub struct Canvas {
     pub corners: Vec<[f32; 2]>,
 }
 
+/// A point that a ribbon goes through.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Bend {
+    pub at: [f32; 2],
+    /// Half the width of the ribbon there.
+    pub half: f32,
+    /// How much of the color of its end it has, from 0 to 1.
+    pub part: f32,
+}
+
+/// The graphics card looks at all lines of a piece for each of its pixels, so a long ribbon is
+/// made of several.
+const LINES_IN_PIECE: usize = 16;
+
 impl Canvas {
     pub fn new(view_half: [f32; 2]) -> Canvas {
         let (shapes, corners) = (Vec::new(), Vec::new());
@@ -33,6 +47,26 @@ impl Canvas {
         }
         let first = self.corners.len() - corners.len();
         self.shapes.push(shape.with_corners(first, corners.len()));
+    }
+
+    /// Draws a line through all of these places, with round ends. Where it crosses itself, or
+    /// where two of its lines meet, nothing is drawn twice.
+    pub fn ribbon(&mut self, bends: &[Bend], color: Color, end_color: Color) {
+        let lines = bends.len().saturating_sub(1);
+        for start in (0..lines).step_by(LINES_IN_PIECE) {
+            let end = (start + LINES_IN_PIECE).min(lines);
+            let Some((center, half)) = box_around(&bends[start..=end]) else { continue };
+            // With one more line at both sides, a piece knows where the next one begins.
+            let first = start.saturating_sub(1);
+            let all = &bends[first..=(end + 1).min(lines)];
+            let place = self.corners.len();
+            for bend in all {
+                let at = [0, 1].map(|axis| (bend.at[axis] - center[axis]) / half[axis]);
+                self.corners.extend([at, [bend.half / half[1], bend.part]]);
+            }
+            let shape = Shape::rect(center, half, color).bordered(0.0, end_color);
+            self.shapes.push(shape.with_bends(place, all.len(), [start - first, end - first]));
+        }
     }
 
     pub fn rect(&mut self, center: [f32; 2], half: [f32; 2], color: Color) {
@@ -61,5 +95,51 @@ impl Canvas {
     pub fn text_width(height: f32, text: &str) -> f32 {
         let columns: usize = text.chars().map(|letter| font::width(letter) + 1).sum();
         columns.saturating_sub(1) as f32 * height / font::HEIGHT as f32
+    }
+}
+
+/// The middle and half the size of a box around a piece of a ribbon. Nothing if it has no width.
+fn box_around(bends: &[Bend]) -> Option<([f32; 2], [f32; 2])> {
+    let (mut low, mut high) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for Bend { at, half, .. } in bends {
+        for axis in [0, 1] {
+            low[axis] = low[axis].min(at[axis] - half);
+            high[axis] = high[axis].max(at[axis] + half);
+        }
+    }
+    let center = [0, 1].map(|axis| (low[axis] + high[axis]) / 2.0);
+    let half = [0, 1].map(|axis| (high[axis] - low[axis]) / 2.0);
+    let is_there = bends.iter().any(|bend| bend.half > 0.0) && half[0] > 0.0 && half[1] > 0.0;
+    is_there.then_some((center, half))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_ribbon_is_made_of_pieces_that_know_their_neighbors() {
+        let bend = |x: usize| Bend { at: [x as f32, 0.0], half: 0.5, part: 0.0 };
+        let bends: Vec<Bend> = (0..40).map(bend).collect();
+        let mut canvas = Canvas::new([1.0; 2]);
+        canvas.ribbon(&bends, Color::hex(0), Color::hex(0));
+        let spots: Vec<[f32; 4]> = canvas.shapes.iter().map(|shape| shape.spot).collect();
+        // 39 lines, of which each belongs to one piece.
+        assert_eq!(
+            spots,
+            [[0.0, 18.0, 0.0, 16.0], [36.0, 19.0, 1.0, 17.0], [74.0, 9.0, 1.0, 8.0],]
+        );
+        assert_eq!(canvas.corners.len(), 92);
+        assert_eq!((canvas.shapes[2].center, canvas.shapes[2].half), ([35.5, 0.0], [4.0, 0.5]));
+    }
+
+    #[test]
+    fn a_ribbon_without_length_or_width_is_nothing() {
+        let bend = Bend { at: [0.0; 2], half: 0.0, part: 0.0 };
+        let mut canvas = Canvas::new([1.0; 2]);
+        for bends in [&[][..], &[Bend { half: 1.0, ..bend }], &[bend, bend]] {
+            canvas.ribbon(bends, Color::hex(0), Color::hex(0));
+        }
+        assert!(canvas.shapes.is_empty() && canvas.corners.is_empty());
     }
 }

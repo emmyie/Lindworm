@@ -12,9 +12,11 @@
 | Something seen from above | The same, with **Gravity** 0. Some **Drag** makes it stop by itself. |
 | A person | The same, with **Upright** on |
 | A coin, a goal or a trap | Shape, Collider with **Solid** off |
+| A lift, or a wall that moves | Shape, Collider, and a [Tween](effects.md#move-turn-and-fade) that moves it |
+| A platform that can be jumped through | Shape, Collider with **One way** on |
 | A door, a wheel or a seesaw | Shape, Collider, Body, Hinge |
 
-An object without a body never moves by itself, and nothing can push it.
+Nothing can push an object without a body. It only moves if a tween or a rule moves it.
 
 ## Weight and falling over
 
@@ -42,6 +44,49 @@ Put objects with colliders inside of an object with a body, and they all move as
 
 For a touch, the whole map is the other object. [Rules can find out](code.md#maps) which tile it was.
 
+## Lifts and other things that move
+
+Whatever a [tween](effects.md#move-turn-and-fade) moves or turns carries what stands on it, and pushes away what is in its way. It needs a **Collider** or solid tiles, and no **Body**.
+
+Try it: give a box a **Collider** and a **Tween** with **Plays** on `BackAndForth` and **Move by** on `4, 0`. Put another box with a **Body** on top, and start the game.
+
+- A rule can move it too, by changing `world.place[id].position` a little in every tick. That rule belongs before `lindworm::physics`.
+- If it gets further than 1 unit in a single tick, or turns by more than 45 degrees, the engine takes it for a jump to another place. Then it carries and pushes nothing.
+- What stands on it is held by **Friction**. If a lift brakes hard, things slide.
+- `world.velocity_of(id)` tells how fast it is, in units per second. A player who jumps off a lift can keep that speed.
+
+## Platforms to jump through
+
+A **Collider** with **One way** on only stops what comes from above. Everything else passes through it, and does not even touch it. For maps, there are [forms of tiles](editor.md#solid-tiles) that do the same.
+
+- What was above it when the tick began lands on it. So nothing gets caught in the middle of a jump, and something that is too low falls back.
+- If the object is turned, above turns with it. It can stand at most 60 degrees steep.
+- It can move, like a lift.
+- To let somebody get down through it, turn on **Falls through** of their body for as long as they want to:
+
+```rust
+world.body[id].falls_through = world.keys.held("down");
+```
+
+## Who meets whom
+
+Every collider can say what it is, with **Layers**, and what it touches, with **Meets**. Both are lists of names with commas between them, and you make the names up: `player`, `enemy, flying`.
+
+| Object | Layers | Meets |
+|---|---|---|
+| Player | `player` | |
+| Enemy | `enemy` | |
+| A shot of the player | `shot` | `enemy, wall` |
+| A ghost | `enemy` | `player` |
+
+- With nothing in **Meets**, it touches everything.
+- **Both have to want it.** The shot passes through the player, although the player touches everything.
+- Things that do not meet pass through each other, and there is no touch.
+- [Tiles](objects.md#tiles) have the same two lists.
+- The arrow next to a field lists all layers of the game. A click puts one in, or takes it out.
+- **Problems** tells about a name in **Meets** that nothing has as a layer, which often is a typing mistake.
+- `world.is_in_layer(id, "enemy")` asks in a rule. It saves a component that is only there to tell things apart.
+
 ## Hinges
 
 A hinge holds one point of its object. **At** is that point, seen from the middle of the object, so a door of width 2 hangs at `-1, 0`. **To** is what it hangs on, and the two do not stop each other.
@@ -60,6 +105,7 @@ A seesaw is a long box with Body, Collider and Hinge, and nothing in **To**. Put
 | `touch.other` | The other object |
 | `touch.away` | The direction away from the other one, with length 1. It points up if this object stands on the other. |
 | `touch.is_new` | Whether they did not touch in the tick before |
+| `world.ground_under(id)` | The touch with what this object stands on, or `None` in the air. Only solid things count, and nothing that is steeper than 60 degrees. |
 
 ## What is near
 
@@ -77,11 +123,33 @@ The nearest enemy is the first one that is an enemy: `world.near(position, fx!(1
 
 The distance counts from the edge of a collider, whether it is solid or not. An object that asks about its own place finds itself too. [Maps](code.md#maps) are not included, but you can look at their cells.
 
+`near` does not look at layers. Leave out what does not count with `is_in_layer`.
+
 Hundreds of calls in a tick are fine, also in a game with thousands of colliders. A rule that asks often only looks at what is close, and at everything that changed since the rule began. Three things take longer:
 
 - The first tick in which a rule asks often. It looks at every collider in each call.
 - `world.place.iter_mut()` and `world.collider.iter_mut()` before a call in the same rule, because then everything may have changed. Change single objects with `world.place[id]` instead.
 - Thousands of objects that all ask and move in the same rule. Let some of them ask in one tick and the others in the next.
+
+## What is on a line
+
+`world.on_line(from, to)` gives everything with a collider or solid tiles on the way from one place to another, the closest first. Can an enemy see the player?
+
+```rust
+let hits = world.on_line(eyes, player);
+let sees = !hits.iter().any(|hit| world.is_in_layer(hit.object, "wall"));
+```
+
+| Code | What it gives |
+|---|---|
+| `hit.object` | What it is |
+| `hit.at` | Where the line gets into it |
+| `hit.away` | The direction that its surface points there. `0, 0` if the line begins inside. |
+| `hit.distance` | How far this is from the start of the line |
+| `hit.is_solid` | Whether it stops bodies |
+| `hit.cell` | [The tile](code.md#maps), if it is a map. A map is there once, with its first tile. |
+
+Platforms that can be jumped through are only found from above.
 
 ## Moving bodies with rules
 
@@ -90,5 +158,5 @@ Change `world.body[id].velocity`, and let the physics do the rest. If you change
 ## Limits
 
 - A touch with a collider that has **Solid** off is only noticed while the two overlap in a tick. Something fast and small can therefore pass a thin coin or goal without touching it: from about the size of both together in one tick, which is 1/60 of a second. Make the collider larger. Solid things do not have this problem, because the physics looks ahead for them.
-- A platform that is moved by a rule does not carry what stands on it.
+- Something between a lift and a wall is not crushed. It is pushed out to one side, or stays stuck until there is room. To let that hurt, look in a rule for touches from two opposite sides.
 - A round collider is always a circle, even if the shape is a pill. **Capsule** is the form for that, and a new collider takes it by itself.

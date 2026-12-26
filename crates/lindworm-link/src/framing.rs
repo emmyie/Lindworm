@@ -9,14 +9,16 @@ const MARK: [u8; 4] = [0xFF, b'L', b'W', 0xFE];
 const LENGTH_BYTES: usize = 4;
 
 /// Writes one message at once, so that text cannot end up inside of it.
-pub fn write<T: Serialize>(to: &mut impl Write, message: &T) -> io::Result<()> {
+/// Returns how many bytes they were.
+pub fn write<T: Serialize>(to: &mut impl Write, message: &T) -> io::Result<u32> {
     let content = postcard::to_stdvec(message).map_err(io::Error::other)?;
     let length = u32::try_from(content.len()).map_err(io::Error::other)?;
     let mut bytes = MARK.to_vec();
     bytes.extend(length.to_le_bytes());
     bytes.extend(content);
     to.write_all(&bytes)?;
-    to.flush()
+    to.flush()?;
+    Ok(length)
 }
 
 /// Takes messages and printed text apart.

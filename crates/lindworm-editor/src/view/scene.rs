@@ -231,7 +231,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         };
         workspace.view.scene.show_all(area, &boxes);
     }
-    let tools = Rect::new(area.left + 10.0, area.top + 10.0, 318.5, 36.0);
+    let tools = Rect::new(area.left + 10.0, area.top + 10.0, 348.0, 36.0);
     let zoom = Rect::new(area.right() - 112.0, area.top + 10.0, 102.0, 36.0);
     let has_screen = workspace.stage.has_overlay();
     let width = if has_screen { 74.0 } else { 0.0 };
@@ -739,6 +739,8 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     let bounds = workspace.stage.bounds(object);
     let zoom = workspace.view.scene.zoom;
     let free = drawing::edited(workspace, object);
+    let is_open = free.as_ref().is_some_and(|(part, _)| *part == "line")
+        && !workspace.stage.is_closed_line(object);
     let has_free_size = workspace.stage.free_figure(object).is_some();
     let gap = if has_free_size { FREE_GAP } else { HANDLE_GAP } / zoom;
     // Handles do not crowd a tiny object, which would leave nothing to move it by.
@@ -750,6 +752,7 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     if let Some((_, corners)) = &free {
         found.extend(corners.iter().enumerate().map(|(place, at)| (Handle::Corner(place), *at)));
         let between = drawing::between(corners, zoom).into_iter();
+        let between = between.filter(|(place, _)| !is_open || place + 1 < corners.len());
         found.extend(between.map(|(place, at)| (Handle::Between(place, at), at)));
     }
     for side in [
@@ -772,7 +775,7 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
             _ => false,
         };
         let has_handle = is_corner || has_sides;
-        if has_handle && !matches!(sized, Sized::Contents | Sized::Tiles) {
+        if has_handle && !matches!(sized, Sized::Contents | Sized::Tiles | Sized::Line) {
             let at = bounds.outer([side[0] * outside[0], side[1] * outside[1]]);
             found.push((Handle::Side(side), at));
         }
@@ -828,8 +831,12 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
 
     let stage = &workspace.stage;
     if workspace.view.colliders {
-        for figure in stage.colliders() {
-            paint::outline_figure(&mut canvas, &figure, 1.5 * point, ui.theme.good);
+        for (figure, is_platform) in stage.colliders() {
+            let color = ui.theme.good.opacity(if is_platform { paint::OPEN } else { 1.0 });
+            paint::outline_figure(&mut canvas, &figure, 1.5 * point, color);
+            for [start, end] in figure.tops().into_iter().filter(|_| is_platform) {
+                canvas.shapes.push(Shape::line(start, end, 2.5 * point, ui.theme.good));
+            }
         }
         painting::draw_solid(&mut canvas, workspace, 1.5 * point, ui.theme.good);
     }
@@ -853,6 +860,10 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
         }
         if let Some(area) = stage.area_of(*id).filter(|_| !stage.is_hidden(*id)) {
             paint::outline(&mut canvas, area, false, 1.0 * point, ui.theme.muted);
+        }
+        if let Some(ground) = stage.ground_of(*id).filter(|_| !stage.is_hidden(*id)) {
+            let color = ui.theme.muted.opacity(0.9);
+            canvas.shapes.push(Shape::line(ground[0], ground[1], 1.0 * point, color));
         }
         if let Some((area, is_round)) = stage.emitting(*id).filter(|_| !stage.is_hidden(*id)) {
             paint::outline(&mut canvas, area, is_round, 1.0 * point, ui.theme.muted);
@@ -962,6 +973,12 @@ fn outline_object(workspace: &Workspace, canvas: &mut Canvas, id: u32, width: f3
         let around = Bounds { half: [radius; 2], ..bounds };
         return paint::outline(canvas, around, true, width, color);
     }
+    if stage.sized(id) == Sized::Line {
+        for [start, end] in stage.line_sides(id) {
+            canvas.shapes.push(Shape::line(start, end, width, color));
+        }
+        return;
+    }
     let figure =
         stage.figure(id).unwrap_or(Figure { bounds, is_round: false, corners: Vec::new() });
     paint::outline_figure(canvas, &Figure { bounds, ..figure }, width, color);
@@ -1055,7 +1072,12 @@ fn show_tools(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     );
     show_more_forms(workspace, ui, row.cut_left(28.0));
     row.cut_left(1.5);
-    show_buttons(workspace, ui, &mut row, &[Action::ToolFree, Action::ToolText, Action::ToolPaint]);
+    show_buttons(
+        workspace,
+        ui,
+        &mut row,
+        &[Action::ToolFree, Action::ToolLine, Action::ToolText, Action::ToolPaint],
+    );
     row.cut_left(5.0);
     let line = row.cut_left(1.0);
     ui.fill(line.inset(0.0, 5.0), ui.theme.raised_hover);

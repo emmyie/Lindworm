@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "lindworm-derive",
  "lindworm-link",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-app"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "libc",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-derive"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -776,14 +776,14 @@ dependencies = [
 
 [[package]]
 name = "lindworm-draw"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
 ]
 
 [[package]]
 name = "lindworm-link"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "lindworm-run",
  "lindworm-world",
@@ -793,7 +793,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-player"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "lindworm-app",
  "lindworm-draw",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "lindworm-run"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "lindworm-sim",
  "lindworm-world",
@@ -815,15 +815,15 @@ dependencies = [
 
 [[package]]
 name = "lindworm-sim"
-version = "0.1.10"
+version = "0.2.0"
 
 [[package]]
 name = "lindworm-sound"
-version = "0.1.10"
+version = "0.2.0"
 
 [[package]]
 name = "lindworm-world"
-version = "0.1.10"
+version = "0.2.0"
 dependencies = [
  "lindworm-derive",
  "lindworm-sim",
@@ -1449,9 +1449,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "34611df00ec4384840ce3db3961b9140195898b223594a99760834a95c39a2b0"
 dependencies = [
  "unicode-ident",
 ]

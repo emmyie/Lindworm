@@ -163,6 +163,47 @@ pub struct Action {
     pub name: String,
     pub kind: ActionKind,
     pub bindings: Vec<Binding>,
+    /// Other keys for a second person at the same keyboard. Whoever plays alone can use them
+    /// all the same.
+    pub second: Vec<Binding>,
+}
+
+/// Stands before keys for a second person in the file.
+const SECOND: &str = "second ";
+
+impl Action {
+    /// Whatever does it, also for a second person.
+    pub fn everything(&self) -> impl Iterator<Item = Binding> {
+        self.bindings.iter().chain(&self.second).copied()
+    }
+
+    /// Everything that does it, as its lines in the file.
+    pub fn keys(&self) -> impl Iterator<Item = String> {
+        let second = self.second.iter().map(|binding| format!("{SECOND}{}", binding.write()));
+        self.bindings.iter().map(|binding| binding.write()).chain(second)
+    }
+
+    /// Adds what such a line says.
+    ///
+    /// # Errors
+    ///
+    /// If nothing like that can do this action.
+    pub fn add_key(&mut self, line: &str) -> Result<(), &'static str> {
+        let second = line.strip_prefix(SECOND);
+        let binding = Binding::parse(second.unwrap_or(line)).filter(|it| it.fits(self.kind));
+        let binding = binding.ok_or(match self.kind {
+            ActionKind::Button => "expected the name of a key",
+            ActionKind::Direction => "expected four keys for up, left, down and right, or a stick",
+        })?;
+        match second {
+            Some(_) if binding.is_on_controller() => {
+                return Err("only keys on the keyboard can be for a second person");
+            }
+            Some(_) => self.second.push(binding),
+            None => self.bindings.push(binding),
+        }
+        Ok(())
+    }
 }
 
 /// The actions of a game. Rules ask for them by name, with
@@ -178,11 +219,12 @@ pub struct Action {
 ///
 /// direction move
 ///   W A S D
-///   LeftStick
+///   second Up Left Down Right
 ///
 /// button jump
 ///   Space
 ///   PadA
+///   second Enter
 /// ";
 /// let actions = Actions::parse(text).unwrap();
 /// assert_eq!(actions.get("move").unwrap().bindings[0].label(), "W A S D");
@@ -244,15 +286,13 @@ impl Actions {
     /// Everything after the first line, which is the same inside of a scene.
     pub(crate) fn write_all(&self) -> String {
         let mut text = String::new();
-        for Action { name, kind, bindings } in &self.0 {
-            let kind = match kind {
+        for action in &self.0 {
+            let kind = match action.kind {
                 ActionKind::Button => "button",
                 ActionKind::Direction => "direction",
             };
-            text.push_str(&format!("\n{kind} {name}\n"));
-            for binding in bindings {
-                text.push_str(&format!("  {}\n", binding.write()));
-            }
+            text.push_str(&format!("\n{kind} {}\n", action.name));
+            action.keys().for_each(|key| text.push_str(&format!("  {key}\n")));
         }
         text
     }
@@ -263,17 +303,9 @@ impl Actions {
     }
 
     pub(crate) fn read_line(&mut self, line: &str) -> Result<(), &'static str> {
-        if let Some(binding) = line.strip_prefix("  ") {
+        if let Some(key) = line.strip_prefix("  ") {
             let action = self.0.last_mut().ok_or("expected a `button` or `direction` first")?;
-            let binding = Binding::parse(binding).filter(|binding| binding.fits(action.kind));
-            let binding = binding.ok_or(match action.kind {
-                ActionKind::Button => "expected the name of a key",
-                ActionKind::Direction => {
-                    "expected four keys for up, left, down and right, or a stick"
-                }
-            })?;
-            action.bindings.push(binding);
-            return Ok(());
+            return action.add_key(key);
         }
         let (kind, name) = match line.split_once(' ') {
             Some(("button", name)) => (ActionKind::Button, name),
@@ -289,7 +321,12 @@ impl Actions {
         if !self.has_space(kind) {
             return Err("there can be at most 128 buttons and 8 directions");
         }
-        self.0.push(Action { name: name.to_owned(), kind, bindings: Vec::new() });
+        self.0.push(Action {
+            name: name.to_owned(),
+            kind,
+            bindings: Vec::new(),
+            second: Vec::new(),
+        });
         Ok(())
     }
 
@@ -354,7 +391,7 @@ pub(crate) enum Source {
 }
 
 fn buttons_of(action: &Action) -> Vec<Vec<Option<Button>>> {
-    let buttons = action.bindings.iter().filter_map(|binding| match binding {
+    let buttons = action.everything().filter_map(|binding| match binding {
         Binding::Key(key) => Some(Vec::from([key.button()])),
         Binding::Keys(keys) => Some(keys.iter().map(|key| key.button()).collect()),
         Binding::Stick(_) => None,

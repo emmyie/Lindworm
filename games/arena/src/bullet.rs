@@ -32,11 +32,8 @@ pub fn fire(world: &mut World, position: Vec2, angle: Angle) {
 
 pub fn update(world: &mut World) {
     for id in world.bullet.ids() {
-        // It flies over what does not stop anything, such as the portal.
-        let is_target = |other: &EntityId| {
-            !world.player.has(*other) && world.collider.get(*other).is_none_or(|it| it.solid)
-        };
-        let hit = world.touches.of(id).map(|touch| touch.other).find(is_target);
+        // Its collider says what it meets: chasers and walls, but not the player or a portal.
+        let hit = world.touches.of(id).map(|touch| touch.other).next();
         if let Some(other) = hit.filter(|other| world.chaser.has(*other)) {
             let hit = roll(world, id);
             chaser::hit(world, other, &hit);

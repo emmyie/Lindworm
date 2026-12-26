@@ -26,6 +26,7 @@ const FORM = 6u;
 const SMOOTH_SIGN = 7u;
 const SIGN_LINE = 8u;
 const PIXEL_SIGN = 9u;
+const RIBBON = 10u;
 // Added to one of the numbers above if the edges are not blended.
 const HARD = 256u;
 
@@ -116,10 +117,7 @@ fn distance_to_edge(local: vec2f, half: vec2f, corners: vec4f) -> f32 {
 
 // A corner of a form, seen from its center. In the list, `y` goes up.
 fn form_corner(corner: Corner, place: f32) -> vec2f {
-    let index = u32(corner.spot.x + place);
-    let columns = textureDimensions(form_corners).x;
-    let at = textureLoad(form_corners, vec2u(index % columns, index / columns), 0).xy;
-    return at * corner.half * vec2f(1.0, -1.0);
+    return listed(corner.spot.x + place) * corner.half * vec2f(1.0, -1.0);
 }
 
 // Distance to the closest side of a form. Negative inside, which is where a line to the
@@ -143,6 +141,49 @@ fn distance_to_form(corner: Corner) -> f32 {
         before = next;
     }
     return sqrt(closest) * select(1.0, -1.0, is_inside);
+}
+
+// Of two lines that are equally close, the first one counts. Another piece of the ribbon has to
+// say the same, although its numbers are not exactly those of this one.
+const CLOSER = 0.001;
+
+// A number from the list of corners.
+fn listed(place: f32) -> vec2f {
+    let index = u32(place);
+    let columns = textureDimensions(form_corners).x;
+    return textureLoad(form_corners, vec2u(index % columns, index / columns), 0).xy;
+}
+
+// A bend of a ribbon: its place seen from the center, half its width, and its part of the
+// color of the end.
+fn ribbon_bend(corner: Corner, number: f32) -> vec4f {
+    let first = corner.spot.x + number * 2.0;
+    let at = listed(first) * corner.half * vec2f(1.0, -1.0);
+    let more = listed(first + 1.0);
+    return vec4f(at, more.x * corner.half.y, more.y);
+}
+
+// Distance to the edge of a ribbon, negative inside, and the part of the color of its end.
+fn ribbon(corner: Corner) -> vec2f {
+    var closest = 1e18;
+    var part = 0.0;
+    var is_own = false;
+    var before = ribbon_bend(corner, 0.0);
+    for (var number = 1.0; number < corner.spot.y; number += 1.0) {
+        let next = ribbon_bend(corner, number);
+        let side = next.xy - before.xy;
+        let way = corner.local - before.xy;
+        let along = clamp(dot(way, side) / max(dot(side, side), 1e-9), 0.0, 1.0);
+        let bend = mix(before, next, along);
+        let distance = length(way - side * along) - bend.z;
+        if distance < closest - CLOSER {
+            closest = distance;
+            part = bend.w;
+            is_own = number > corner.spot.z && number <= corner.spot.w;
+        }
+        before = next;
+    }
+    return vec2f(select(1e9, closest, is_own), part);
 }
 
 // One pixel of a picture, or of a letter made of squares. Beyond the edge of its frame,
@@ -262,6 +303,10 @@ fn look(corner: Corner) -> vec4f {
         color.a *= pow(ink, mix(1.0, 0.78, light));
     } else if is_smooth_sign(corner.source) {
         color.a *= sign_ink(corner);
+    } else if corner.source == RIBBON {
+        let found = ribbon(corner);
+        color = mix(corner.fill, corner.border_color, found.y);
+        color.a *= filled(corner, -found.x);
     } else if corner.source != BOX && corner.source != FORM {
         let found = picture_color(corner);
         let past = abs(corner.local) - abs(corner.half);

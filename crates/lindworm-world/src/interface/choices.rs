@@ -97,6 +97,25 @@ pub enum Sets {
     InterfaceSize,
     /// One of the settings that only this game has. The name is that of the setting.
     Own,
+    // The hash of a slider has the number of its choice. So new ones come last, although they
+    // would fit better above.
+    /// How strongly controllers shake, from 0 to 1.
+    Rumble,
+    /// How bright everything is. 1 is as it was made.
+    Brightness,
+    /// How much light shines around what glows. 1 is as much as the camera says.
+    Bloom,
+    /// How far the picture shakes. 1 is as far as the rules say.
+    Shake,
+    /// How many of all particles are drawn, from 0 to 1.
+    Particles,
+    /// With a resolution, sharp pixels that are all alike.
+    WholePixels,
+    /// Prepares fewer pictures ahead, so that the screen shows a little sooner what the player
+    /// does.
+    LowLatency,
+    /// The FPS cap while another window is in front.
+    BackgroundFpsCap,
 }
 
 /// A number that the player can change with the mouse, with left and right.

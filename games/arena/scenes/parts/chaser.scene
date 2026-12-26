@@ -2,6 +2,9 @@ lindworm-scene 1
 
 object 00000001 Chaser
   place
+  drawing
+    by_height true
+    foot 0.5
   sprite
     order 2
     picture chaser.png
@@ -11,6 +14,7 @@ object 00000001 Chaser
   collider
     form Round
     friction 0
+    layers chaser
     size 0.9 0.9
   body
     gravity 0

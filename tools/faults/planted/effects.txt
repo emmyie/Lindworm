@@ -45,9 +45,9 @@ The particles of a removed object are gone at once
 test: -p lindworm-world --test effects smoke_goes_on_without_its_rocket_but_not_in_the_next_level
 @ crates/lindworm-world/src/particles.rs
 <<<
-        if particles.follows || spot.is_in_overlay {
+        let Some(order) = order.filter(|_| !particles.follows && !spot.is_in_overlay) else {
 ---
-        if !particles.follows || spot.is_in_overlay {
+        let Some(order) = order.filter(|_| particles.follows && !spot.is_in_overlay) else {
 >>>
 
 === a-pause-does-not-stop-particles
@@ -285,4 +285,15 @@ test: -p lindworm-app --lib renderer::tests::a_frame_with_many_large_shapes_is_s
         pixels += (width * height).min(screen);
 ---
         pixels = (width * height).min(screen);
+>>>
+
+=== a-loop-changes-its-file
+A sound that goes on takes another file when its vary changes
+test: -p lindworm-world --test sounds a_loop_with_several_files_stays_with_one_of_them
+@ crates/lindworm-world/src/sound.rs
+<<<
+        let chosen = chance.below(names.len() as u32);
+---
+        let used = u32::from(sound.vary > Fx::ZERO);
+        let chosen = (chance.below(names.len() as u32) + used) % names.len() as u32;
 >>>

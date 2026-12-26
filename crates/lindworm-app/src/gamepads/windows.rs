@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{Gamepad, PadButton, TRIGGER};
+use super::{Gamepad, PadButton, Rumble, Rumbles, TRIGGER, strength_for, whole};
 
 /// `XInput` has places for this many.
 const PLACES: usize = 4;
@@ -40,15 +40,39 @@ struct State {
 #[link(name = "xinput1_4", kind = "raw-dylib")]
 unsafe extern "system" {
     fn XInputGetState(place: u32, state: *mut State) -> u32;
+    /// The strong and the weak motor.
+    fn XInputSetState(place: u32, motors: *mut [u16; 2]) -> u32;
 }
 
 #[derive(Default)]
 pub struct Gamepads {
     looked: Option<Instant>,
     is_there: [bool; PLACES],
+    rumble: [Rumble; PLACES],
+}
+
+impl Drop for Gamepads {
+    /// They would shake on without the program.
+    fn drop(&mut self) {
+        self.rumble(&[]);
+    }
 }
 
 impl Gamepads {
+    /// Call it once per frame.
+    pub fn rumble(&mut self, all: &Rumbles) {
+        for (place, rumble) in self.rumble.iter_mut().enumerate() {
+            let strength = strength_for(place as u32, all);
+            if !self.is_there[place] || !rumble.has_to_tell(strength, Instant::now()) {
+                continue;
+            }
+            let mut motors = strength.map(whole);
+            // SAFETY: `motors` has the layout that the function reads, and lives longer than the
+            // call. If it fails, the controller is gone.
+            unsafe { XInputSetState(place as u32, &raw mut motors) };
+        }
+    }
+
     pub fn read(&mut self) -> Vec<Gamepad> {
         let must_look = self.looked.is_none_or(|looked| looked.elapsed() > LOOK_EVERY);
         if must_look {
@@ -59,7 +83,7 @@ impl Gamepads {
             if *is_there || must_look {
                 let state = state(place as u32);
                 *is_there = state.is_some();
-                all.extend(state.map(|state| gamepad(&state)));
+                all.extend(state.map(|state| gamepad(place as u32, &state)));
             }
         }
         all
@@ -74,8 +98,10 @@ fn state(place: u32) -> Option<State> {
     (error == 0).then_some(state)
 }
 
-fn gamepad(state: &State) -> Gamepad {
-    let mut gamepad = Gamepad { name: "Xbox controller".to_owned(), ..Gamepad::default() };
+fn gamepad(id: u32, state: &State) -> Gamepad {
+    // Windows tells nothing about those that cannot shake.
+    let name = "Xbox controller".to_owned();
+    let mut gamepad = Gamepad { id, name, can_shake: true, ..Gamepad::default() };
     for (bit, button) in BUTTONS {
         gamepad.set(button, state.buttons & bit != 0);
     }

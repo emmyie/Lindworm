@@ -53,6 +53,14 @@ pub struct GameSettings {
     pub fps_cap: i32,
     /// See [`Settings::smooth_edges`].
     pub smooth_edges: bool,
+    /// See [`Settings::resolution`].
+    pub resolution: i32,
+    /// See [`Settings::whole_pixels`].
+    pub whole_pixels: bool,
+    /// See [`Settings::low_latency`].
+    pub low_latency: bool,
+    /// See [`Settings::background_fps_cap`].
+    pub background_fps_cap: i32,
     /// Whether the pixels of a picture are blended if its own page does not say so.
     pub smooth_pictures: bool,
     /// Of a camera in a scene that has no color of its own.
@@ -73,6 +81,10 @@ impl Default for GameSettings {
             vsync: true,
             fps_cap: 0,
             smooth_edges: true,
+            resolution: 0,
+            whole_pixels: false,
+            low_latency: false,
+            background_fps_cap: 0,
             smooth_pictures: false,
             background: Color::hex(0x14_16_1B),
             gravity: Fx::int(20),
@@ -132,7 +144,7 @@ impl GameSettings {
     }
 
     /// The name of every setting, and its value as it is in the file.
-    pub fn values(&self) -> [(&'static str, String); 12] {
+    pub fn values(&self) -> [(&'static str, String); 16] {
         let GameSettings {
             title,
             version,
@@ -143,6 +155,10 @@ impl GameSettings {
             vsync,
             fps_cap,
             smooth_edges,
+            resolution,
+            whole_pixels,
+            low_latency,
+            background_fps_cap,
             smooth_pictures,
             background,
             gravity,
@@ -156,6 +172,10 @@ impl GameSettings {
             ("full_screen", full_screen.to_string()),
             ("vsync", vsync.to_string()),
             ("fps_cap", fps_cap.to_string()),
+            ("background_fps_cap", background_fps_cap.to_string()),
+            ("low_latency", low_latency.to_string()),
+            ("resolution", resolution.to_string()),
+            ("whole_pixels", whole_pixels.to_string()),
             ("smooth_edges", smooth_edges.to_string()),
             ("smooth_pictures", smooth_pictures.to_string()),
             ("background", background.to_string()),
@@ -183,6 +203,10 @@ impl GameSettings {
             "full_screen" => self.full_screen = read_switch(value)?,
             "vsync" => self.vsync = read_switch(value)?,
             "fps_cap" => self.fps_cap = read_cap(value)?,
+            "background_fps_cap" => self.background_fps_cap = read_cap(value)?,
+            "low_latency" => self.low_latency = read_switch(value)?,
+            "resolution" => self.resolution = read_rows(value)?,
+            "whole_pixels" => self.whole_pixels = read_switch(value)?,
             "smooth_edges" => self.smooth_edges = read_switch(value)?,
             "smooth_pictures" => self.smooth_pictures = read_switch(value)?,
             "background" => {
@@ -202,6 +226,11 @@ fn read_switch(text: &str) -> Result<bool, &'static str> {
 fn read_cap(text: &str) -> Result<i32, &'static str> {
     let cap = text.parse().ok().filter(|cap| (0..=Settings::MOST_FPS).contains(cap));
     cap.ok_or("expected a whole number from 0 to 1000")
+}
+
+fn read_rows(text: &str) -> Result<i32, &'static str> {
+    let rows = text.parse().ok().filter(|rows| (0..=GameSettings::LARGEST_WINDOW).contains(rows));
+    rows.ok_or("expected a whole number from 0 to 16384")
 }
 
 fn read_size(text: &str) -> Result<[i32; 2], &'static str> {
@@ -239,6 +268,10 @@ mod tests {
             vsync: false,
             fps_cap: 120,
             smooth_edges: false,
+            resolution: 180,
+            whole_pixels: true,
+            low_latency: true,
+            background_fps_cap: 15,
             smooth_pictures: true,
             background: Color([1, 2, 3, 4]),
             gravity: fx!(-9.8),
@@ -266,6 +299,8 @@ mod tests {
             "gravity",
             "fps_cap 1001",
             "fps_cap -1",
+            "resolution -1",
+            "background_fps_cap none",
         ] {
             let problem = GameSettings::parse(&format!("{HEADER}\n\n{line}\n")).unwrap_err();
             assert_eq!(problem.line, 3, "{line}");

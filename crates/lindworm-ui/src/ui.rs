@@ -428,6 +428,10 @@ impl Ui {
         self.top_shapes[above].push(shape);
     }
 
+    pub fn line(&mut self, from: [f32; 2], to: [f32; 2], width: f32, color: Color) {
+        self.push(Shape::line(self.to_canvas(from), self.to_canvas(to), width, color));
+    }
+
     pub fn fill(&mut self, rect: Rect, color: Color) {
         self.push(self.shape(rect, color));
     }

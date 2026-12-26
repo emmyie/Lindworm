@@ -13,13 +13,16 @@ use super::block::Block;
 use super::convex::Convex;
 use super::fine::{Fine, Fine2};
 use super::list::List;
+use super::one_way::UPWARD;
 use super::solid::{Meeting, Solid};
 use crate::TICKS_PER_SECOND;
+use crate::layers::Meets;
 
 /// Small steps per tick.
 pub const STEPS: u32 = 4;
 const STEPS_PER_SECOND: Fine = Fine::ratio(TICKS_PER_SECOND as i64 * STEPS as i64, 1);
 const STEP: Fine = Fine::ONE.over(STEPS_PER_SECOND);
+const TICK: Fine = Fine::ratio(1, TICKS_PER_SECOND as i64);
 
 /// How often all pushes are gone through in each step.
 const ROUNDS: u32 = 2;
@@ -94,6 +97,10 @@ pub struct Mover {
     pub bounce: Fine,
     /// Where its right side points.
     pub along: Fine2,
+    /// Whether it has no body, and a tween or a rule moves it.
+    pub is_driven: bool,
+    /// Whether it gets down through platforms.
+    pub falls_through: bool,
 }
 
 /// A collider that belongs to a mover.
@@ -108,6 +115,9 @@ pub struct Part {
     pub half: Fine2,
     pub is_round: bool,
     pub is_solid: bool,
+    /// Whether it only stops what comes from above.
+    pub is_platform: bool,
+    pub meets: Meets,
     /// The root of its friction. Two of them make the friction of a contact.
     pub grip: Fine,
     /// For a tile, which part of its box is solid. It is always the second of a pair.
@@ -124,8 +134,10 @@ pub struct Pair {
     pub is_solid: bool,
     /// Whether one of them is neither a box nor a circle nor a tile.
     pub is_convex: bool,
-    /// Whether one of them has a body. If not, they meet in all small steps or in none.
+    /// Whether one of them has a body. If not, they are only looked at once in a tick.
     pub can_move: bool,
+    /// If one of them only stops what is above it: where the first has to be pushed.
+    pub up: Option<Fine2>,
     /// Set once they touched: from the second toward the first.
     pub touch: Option<Fine2>,
 }
@@ -152,6 +164,13 @@ pub struct Grip {
     rub: Fine,
 }
 hash_fields!(Grip { objects, key, push, rub });
+
+impl Grip {
+    /// Whether these two objects held each other in the last tick. The grips are sorted.
+    pub fn is_any(grips: &[Grip], objects: [EntityId; 2]) -> bool {
+        grips.binary_search_by_key(&objects, |grip| grip.objects).is_ok()
+    }
+}
 
 struct Contact {
     pair: u32,
@@ -186,6 +205,16 @@ impl Mover {
     /// The reverse of [`Mover::point`].
     pub fn inner(&self, point: Fine2) -> Fine2 {
         (point - self.position).turned_back(self.along)
+    }
+
+    /// How far it comes in this tick, if that is known before.
+    pub fn way(&self) -> Fine2 {
+        if self.is_driven { self.velocity * TICK } else { Fine2::ZERO }
+    }
+
+    /// Whether anything can push it.
+    pub fn is_loose(&self) -> bool {
+        self.lightness > Fine::ZERO
     }
 
     /// How far it can get in one step, for a part that reaches this far out.
@@ -239,6 +268,11 @@ impl Part {
             None => Convex::rect(self.half),
         }
     }
+
+    /// Its corners, whatever form it has.
+    pub fn outline(&self) -> Convex {
+        self.convex.clone().unwrap_or_else(|| self.as_convex())
+    }
 }
 
 /// How fast the first of two movers leaves the second at a point.
@@ -256,20 +290,14 @@ impl Solver {
     /// this returns the ones for the next.
     pub fn run(&mut self, grips: &[Grip]) -> Vec<Grip> {
         let mut grips = grips.to_vec();
-        // Most of the scenery of a level is in no pair, and placing it in every step would
-        // be for nothing. What cannot move is only looked at in the first step.
-        let in_pairs = self.parts_in(|_| true);
-        let in_moving_pairs = self.parts_in(|pair| pair.can_move);
-        for step in 0..STEPS {
+        for _ in 0..STEPS {
             for mover in self.movers.iter_mut() {
                 mover.speed_up();
             }
             for pin in &self.pins {
                 pin.swing_back(&mut self.movers);
             }
-            let is_first_step = step == 0;
-            let is_needed = if is_first_step { &in_pairs } else { &in_moving_pairs };
-            let mut contacts = self.find_contacts(&grips, is_first_step, is_needed);
+            let mut contacts = self.find_contacts(&grips, true);
             let Solver { movers, pairs, pins, .. } = self;
 
             for contact in &contacts {
@@ -308,6 +336,12 @@ impl Solver {
         grips
     }
 
+    /// Notices the touches of what no push can move. Call it when everything is where it ends
+    /// up, before [`Drive::go_back`](super::driven::Drive::go_back).
+    pub fn notice_still(&mut self) {
+        self.find_contacts(&[], false);
+    }
+
     /// Which parts are in one of the wanted pairs.
     fn parts_in(&self, is_wanted: impl Fn(&Pair) -> bool) -> List<bool> {
         let mut found = List::new();
@@ -322,14 +356,12 @@ impl Solver {
         found
     }
 
-    /// Finds out where solid parts meet, and notices the other touches. Only the parts
-    /// that are needed get placed, which has to be those of all pairs that it looks at.
-    fn find_contacts(
-        &mut self,
-        grips: &[Grip],
-        is_first_step: bool,
-        is_needed: &List<bool>,
-    ) -> Vec<Contact> {
+    /// Finds out where solid parts meet, and notices the other touches. It looks at the pairs
+    /// that can move or at all others.
+    fn find_contacts(&mut self, grips: &[Grip], can_move: bool) -> Vec<Contact> {
+        // Most of the scenery of a level is in no pair, and placing it in every step would
+        // be for nothing.
+        let is_needed = self.parts_in(|pair| pair.can_move == can_move);
         let Solver { movers, parts, pairs, .. } = self;
         let mut solids = List::new();
         let mut forms = List::new();
@@ -345,7 +377,7 @@ impl Solver {
         // Where the first of the contacts of these two objects is.
         let mut first = 0;
         for (index, pair) in (0..).zip(pairs.iter_mut()) {
-            if !pair.can_move && !is_first_step {
+            if pair.can_move != can_move {
                 continue;
             }
             let [a, b] = pair.parts;
@@ -371,6 +403,9 @@ impl Solver {
                     pair.touch.get_or_insert(meeting.away);
                 }
                 continue;
+            }
+            if let Some(up) = pair.up {
+                meetings.retain(|meeting| meeting.away.dot(up) > UPWARD);
             }
             let ends = [&parts[a], &parts[b]];
             let objects = Some(ends.map(|part| part.object));

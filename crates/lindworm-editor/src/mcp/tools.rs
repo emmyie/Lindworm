@@ -38,6 +38,10 @@ kind such as wall, belongs to the picture.\n\
 Hexagon, or are Free and go around their own `points`, with dents if you like. Use one free form for \
 a hill, a rock or a bowl, and not many boxes. For the collider of a sprite, let the change `trace` of \
 `edit_scene` find the points.\n\
+- For everything that falls, stands or is in the way, read {manual}/physics.md. A lift is a collider \
+with a tween and without a body, and carries what stands on it. `one_way` makes a platform to jump \
+through, `layers` and `meets` say who touches whom, and rules ask with world.ground_under(id), \
+world.near(place, radius) and world.on_line(from, to).\n\
 - Sounds are WAV or OGG files in the folder sounds. Rules play them with \
 world.sounds.play(\"jump.wav\"), and the component `sound` plays one for an object.\n\
 - A text can have the font pixel or smooth, or a TTF or OTF file in the folder fonts. Its `width` \
@@ -129,7 +133,7 @@ fn changes(values: &Value) -> Value {
         "keys": {
             "type": "array",
             "items": { "type": "string" },
-            "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
+            "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D. With `second ` before it, such as `second Up Left Down Right`, it is for a second person at the same keyboard.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
         },
         "settings": { "type": "object", "description": "Only for settings: the new values by name, such as {\"title\": \"Night garden\", \"window\": [1280, 720], \"gravity\": 0}. `project` lists all of them. null brings back the usual value. The background and the gravity are those of cameras and bodies that have none of their own, and smooth_pictures is for pictures that do not say anything else.", "minProperties": 1 },
         "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
@@ -154,8 +158,22 @@ fn changes(values: &Value) -> Value {
     let more = json!({
         "solid": {
             "type": "object",
-            "description": format!("Only for picture: which tiles things cannot go through, by the solid part of the tile, such as {{\"full\": \"0-3 7\"}}. `none` takes it away. The names say where the solid part is. Two directions are a slope, and low and high are the halves of a gentle slope that is two tiles long: {}.", TileForm::all().map(TileForm::name).collect::<Vec<_>>().join(", ")),
+            "description": format!("Only for picture: which tiles things cannot go through, by the solid part of the tile, such as {{\"full\": \"0-3 7\"}}. `none` takes it away. The names say where the solid part is. Two directions are a slope, and low and high are the halves of a gentle slope that is two tiles long. The platforms only stop what comes from above, and right and left say where a sloped one is high: {}.", TileForm::all().map(TileForm::name).collect::<Vec<_>>().join(", ")),
             "additionalProperties": { "type": "string" }
+        },
+        "moving": {
+            "type": "object",
+            "description": "Only for picture: tiles that show several frames in turn, such as water, by their numbers, as in {\"64-67\": {\"frames\": 4, \"step\": 4, \"speed\": 6}}. In a map, use the first frame. All that are the same move at the same time. null lets them stand still.",
+            "additionalProperties": {
+                "type": ["object", "null"],
+                "properties": {
+                    "frames": { "type": "integer", "minimum": 1, "description": "How many each tile has, together with itself." },
+                    "step": { "type": "integer", "minimum": 1, "description": "How many tiles further the next frame is, 1 if nothing else is said." },
+                    "speed": { "type": "number", "minimum": 0, "description": "Frames per second, 8 if nothing else is said." }
+                },
+                "required": ["frames"],
+                "additionalProperties": false
+            }
         },
         "kinds": {
             "type": "object",
@@ -302,6 +320,22 @@ made as short as it can be before it is saved.",
                                 ]
                             },
                             "write": { "type": "string", "description": "Type this, one letter in every tick. Click on an entry first, and press Enter in a step after it." },
+                            "others": {
+                                "type": "array",
+                                "description": "What player 2 does meanwhile, player 3, and so on, if the \
+            rules let them join with `world.keys.join_up_to`. Everybody in this list is there, also with {}. The step itself is for player 1.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "held": { "type": "array", "items": { "type": "string" } },
+                                        "ways": {
+                                            "type": "object",
+                                            "additionalProperties": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+                                        }
+                                    },
+                                    "additionalProperties": false
+                                }
+                            },
                             "bot": {
                                 "type": "string",
                                 "description": "A bot from the code of the game, which `project` lists. \
@@ -332,7 +366,8 @@ made as short as it can be before it is saved.",
                 "values": at_the_end,
                 "note": { "type": "string", "description": "What this run is for, in a few words. The user sees it." },
                 "keep": { "type": "string", "description": "Also write the run to the folder `runs` of the project under this name, such as falls-through-bridge. \
-            A test can repeat it from there, so that a mistake that was corrected does not come back. Not together with `games`." }
+            A test can repeat it from there, so that a mistake that was corrected does not come back. Not together with `games`." },
+                "times": { "type": "boolean", "description": "Also tell how long the rules took, and which are the slowest. It differs a little each time. Not together with `games`." }
             }),
             &[],
         ),

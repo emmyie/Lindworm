@@ -1,7 +1,7 @@
 //! Finds and marks things in what a game shows.
 
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, DrawnLook, Scenery, TileChunks};
+use lindworm_link::{BendInfo, Drawn, DrawnLook, Scenery, TileChunks};
 use lindworm_world::Cells;
 
 use crate::stage::{Bounds, Figure};
@@ -9,8 +9,11 @@ use crate::stage::{Bounds, Figure};
 /// The box of something in a scenery.
 pub fn bounds(item: &Drawn) -> Bounds {
     let (mut center, mut half) = (item.center, item.half);
-    if let DrawnLook::Tiles(_, chunks) = &item.look {
+    if let DrawnLook::Tiles(_, chunks, _) = &item.look {
         return around_tiles(item, chunks);
+    }
+    if let DrawnLook::Ribbon { bends, .. } = &item.look {
+        return around_bends(bends);
     }
     if let DrawnLook::Text(words) = &item.look
         && let Some(area) = words.area
@@ -18,6 +21,32 @@ pub fn bounds(item: &Drawn) -> Bounds {
         [center, half] = area;
     }
     Bounds { center, angle: item.angle, half }
+}
+
+/// A box around a ribbon.
+fn around_bends(bends: &[BendInfo]) -> Bounds {
+    let side = |axis: usize, way: f32| {
+        bends.iter().map(move |bend| bend.at[axis] * way + bend.half).fold(f32::MIN, f32::max) * way
+    };
+    let ends = [0, 1].map(|axis| (side(axis, -1.0), side(axis, 1.0)));
+    let center = ends.map(|(low, high)| (low + high) / 2.0);
+    Bounds { center, angle: 0.0, half: ends.map(|(low, high)| (high - low) / 2.0) }
+}
+
+/// Whether a point is on a ribbon, or this close to it.
+fn is_on_ribbon(bends: &[BendInfo], at: [f32; 2], margin: f32) -> bool {
+    bends.windows(2).any(|ends| {
+        let [start, end] = [&ends[0], &ends[1]];
+        if end.starts {
+            return false;
+        }
+        let side = [end.at[0] - start.at[0], end.at[1] - start.at[1]];
+        let way = [at[0] - start.at[0], at[1] - start.at[1]];
+        let length = (side[0] * side[0] + side[1] * side[1]).max(f32::MIN_POSITIVE);
+        let along = ((way[0] * side[0] + way[1] * side[1]) / length).clamp(0.0, 1.0);
+        let half = start.half + (end.half - start.half) * along;
+        (way[0] - side[0] * along).hypot(way[1] - side[1] * along) <= half + margin
+    })
 }
 
 /// A box around all tiles of a map.
@@ -44,7 +73,10 @@ fn around_tiles(item: &Drawn, chunks: &TileChunks) -> Bounds {
 /// Whether something in a scenery is at this point. The empty cells of a map are not, and
 /// neither is what is only in the box around a form.
 pub fn is_at(item: &Drawn, at: [f32; 2], margin: f32) -> bool {
-    let DrawnLook::Tiles(_, chunks) = &item.look else {
+    if let DrawnLook::Ribbon { bends, .. } = &item.look {
+        return is_on_ribbon(bends, at, margin);
+    }
+    let DrawnLook::Tiles(_, chunks, _) = &item.look else {
         let figure = figure(item);
         // What is thinner than the margin is taken by its box.
         let is_large = figure.bounds.half.iter().all(|half| *half > margin * 2.0);
@@ -80,6 +112,9 @@ pub fn figure(item: &Drawn) -> Figure {
     Figure { bounds: bounds(item), is_round, corners }
 }
 
+/// How strong the sides of a platform are that things go through.
+pub const OPEN: f32 = 0.3;
+
 /// Like [`outline`], for any form.
 pub fn outline_figure(canvas: &mut Canvas, figure: &Figure, width: f32, color: Color) {
     let Figure { bounds, is_round, corners } = figure;
@@ -92,7 +127,18 @@ pub fn outline_figure(canvas: &mut Canvas, figure: &Figure, width: f32, color: C
     canvas.form(shape, corners);
 }
 
-/// The topmost thing at a point in the world.
+/// The topmost thing at a point in the world. What repeats without end, such as fog, is
+/// everywhere, and leaves the mouse to all else.
 pub fn item_at(scenery: &Scenery, at: [f32; 2], margin: f32) -> Option<&Drawn> {
-    scenery.items.iter().rev().find(|item| is_at(item, at, margin))
+    let mut found = scenery.items.iter().rev().filter(|item| is_at(item, at, margin));
+    let first = found.next()?;
+    if !is_everywhere(first) {
+        return Some(first);
+    }
+    found.find(|item| !is_everywhere(item)).or(Some(first))
+}
+
+/// Whether it repeats to a side without end.
+pub fn is_everywhere(item: &Drawn) -> bool {
+    item.repeat != [0.0; 2]
 }

@@ -2,16 +2,19 @@ use lindworm::prelude::*;
 
 use crate::World;
 
-/// Stands in an arena and stops everything: a rock, a crystal, a pillar. Its collider has
-/// the form of its picture.
-#[derive(Component)]
-pub struct Rock;
+/// The layer of everything that stops others: the walls of an arena, and the rocks,
+/// crystals and pillars in it.
+const WALL: &str = "wall";
+
+/// Whether nothing is in the way of a shot.
+pub fn is_free_between(world: &World, from: Vec2, to: Vec2) -> bool {
+    !world.on_line(from, to).iter().any(|hit| world.is_in_layer(hit.object, WALL))
+}
 
 /// Where to go if a wall or a rock is in the way, and nothing if the way is free. That is
 /// along it, with the wall on the right, or on the left if it `is_mirrored`.
 pub fn way_around(world: &World, id: EntityId, way: Vec2, is_mirrored: bool) -> Option<Vec2> {
-    let is_fixed = |id: EntityId| world.tiles.has(id) || world.rock.has(id);
-    let walls = world.touches.of(id).filter(|touch| is_fixed(touch.other));
+    let walls = world.touches.of(id).filter(|touch| world.is_in_layer(touch.other, WALL));
     let walls: Vec<Vec2> = walls.map(|touch| touch.away).collect();
     if walls.iter().all(|away| away.dot(way) >= Fx::ZERO) {
         return None;

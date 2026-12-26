@@ -2,12 +2,15 @@ lindworm-scene 1
 
 object 00000001 Crystal
   place
+  drawing
+    by_height true
+    foot 0.4
   sprite
-    order 1
+    order 2
     picture crystal.png
     size 1.5 2.5
   collider
-    form Diamond
-    size 1.4 2.5
+    form Free
+    points 0 -1.25, 0.7 -0.25, 0 0.3, -0.7 -0.25
     friction 0
-  rock
+    layers wall

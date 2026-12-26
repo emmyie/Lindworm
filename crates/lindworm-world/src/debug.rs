@@ -1,7 +1,9 @@
 //! Lines and circles for the person who makes the game.
 
-use alloc::string::String;
+use alloc::borrow::ToOwned;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
 use lindworm_sim::{Fx, StateHash, StateHasher, Vec2, hash_fields};
 
@@ -14,12 +16,31 @@ use crate::rebuild::Rebuild;
 #[derive(Clone, Default)]
 pub struct DebugDrawing {
     marks: Vec<Mark>,
+    values: Vec<DebugValue>,
 }
-hash_fields!(DebugDrawing { marks });
+
+/// One of the values of [`DebugDrawing::value`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DebugValue {
+    pub name: String,
+    pub value: String,
+}
+hash_fields!(DebugValue { name, value });
+
+impl StateHash for DebugDrawing {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        self.marks.hash_into(hasher);
+        // They came with 0.2.0.
+        if !self.values.is_empty() {
+            "values".as_bytes().hash_into(hasher);
+            self.values.hash_into(hasher);
+        }
+    }
+}
 
 impl Rebuild for DebugDrawing {
     fn rebuilt(&self) -> DebugDrawing {
-        DebugDrawing { marks: self.marks.clone() }
+        DebugDrawing { marks: self.marks.clone(), values: self.values.clone() }
     }
 }
 
@@ -97,6 +118,20 @@ impl DebugDrawing {
         self.add(MarkForm::Text { center, text: text.into() }, color);
     }
 
+    /// Something that the statistics of the editor show with its name, such as how many
+    /// enemies there are. With the same name again, it takes the place of the one before.
+    pub fn value(&mut self, name: &str, value: impl fmt::Display) {
+        let value = value.to_string();
+        match self.values.iter_mut().find(|known| known.name == name) {
+            Some(known) => known.value = value,
+            None => self.values.push(DebugValue { name: name.to_owned(), value }),
+        }
+    }
+
+    pub fn values(&self) -> &[DebugValue] {
+        &self.values
+    }
+
     fn add(&mut self, form: MarkForm, color: Color) {
         self.marks.push(Mark { color, form });
     }
@@ -107,5 +142,24 @@ impl DebugDrawing {
 
     pub(crate) fn begin_tick(&mut self) {
         self.marks.clear();
+        self.values.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_takes_the_place_of_the_one_before() {
+        let mut debug = DebugDrawing::default();
+        for (name, value) in [("Stars", 3), ("Lives", 1), ("Stars", 4)] {
+            debug.value(name, value);
+        }
+        let values = debug.values().iter().map(|it| (it.name.as_str(), it.value.as_str()));
+        assert!(values.eq([("Stars", "4"), ("Lives", "1")]));
+        assert_eq!(debug.rebuilt().values(), debug.values());
+        debug.begin_tick();
+        assert!(debug.values().is_empty());
     }
 }

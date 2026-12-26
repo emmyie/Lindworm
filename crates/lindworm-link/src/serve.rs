@@ -10,16 +10,18 @@ use std::{mem, process, thread};
 use lindworm_run::{History, PartLists, message_of, shorten_while};
 use lindworm_world::__private::EFFECT_TABLES;
 use lindworm_world::{
-    Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, RandomPlayer, RunFile, Scene, Sim,
+    Cells, EntityId, Field, Kind, Objects, Pads, Project, RandomPlayer, RunFile, Scene, Sim,
 };
 
+use crate::clock::{RuleClock, nanos};
 use crate::describe::{point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
 use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
-    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, Named, ObjectInfo,
-    Rows, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, describe, picture,
+    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, Inputs, IssueInfo, Moment, Named,
+    ObjectInfo, Rows, Scenery, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work,
+    describe, picture,
 };
 
 /// How often the editor hears that the game still works on a long answer.
@@ -72,7 +74,8 @@ fn answer_the_editor<W: Project>() -> io::Result<()> {
     let engine = VERSION.to_owned();
     let bots = W::BOTS.iter().map(|(name, _)| (*name).to_owned()).collect();
     let checks = W::CHECKS.iter().map(|(name, _)| (*name).to_owned()).collect();
-    send(&FromGame::Ready { engine, components: describe::<W>(), bots, checks })?;
+    let rules = W::SYSTEMS.iter().map(|system| system.name.to_owned()).collect();
+    send(&FromGame::Ready { engine, components: describe::<W>(), bots, checks, rules })?;
     let mut host = Host::<W>::new();
     let mut next = messages.recv().ok();
     while let Some(message) = next {
@@ -126,7 +129,7 @@ fn place_of_panic() -> String {
 }
 
 fn send(message: &FromGame) -> io::Result<()> {
-    framing::write(&mut io::stdout().lock(), message)
+    framing::write(&mut io::stdout().lock(), message).map(drop)
 }
 
 /// Shows whoever waits for a long answer that the game does not hang.
@@ -179,7 +182,7 @@ fn with_signs_of_life<T>(mut goes_on: impl FnMut() -> bool + Send, work: impl Fn
 fn send_past(starts: bool) -> io::Result<()> {
     let message = FromGame::Past(starts);
     send(&message)?;
-    framing::write(&mut io::stderr().lock(), &message)
+    framing::write(&mut io::stderr().lock(), &message).map(drop)
 }
 
 struct Host<W: Project> {
@@ -201,6 +204,10 @@ struct Host<W: Project> {
     window: Option<u16>,
     /// Graphs that were asked for and are not done yet.
     tracing: Option<Tracing<W>>,
+    /// What the last tick took, until the editor was told.
+    took: Option<Work>,
+    /// How long it took to write the last moment for the editor, and how many bytes it had.
+    sent: (u32, u32),
 }
 
 /// The graphs of one object, as far as they are made. They end at the tick that was
@@ -220,7 +227,7 @@ struct Tracing<W: Project> {
 }
 
 /// Decides what to press, as a [`Bot`](lindworm_world::Bot) does.
-type Choose<W> = Box<dyn FnMut(&W) -> Option<Pad>>;
+type Choose<W> = Box<dyn FnMut(&W) -> Option<Pads>>;
 
 struct Past<W: Project> {
     now: Sim<W>,
@@ -241,6 +248,8 @@ impl<W: Project> Host<W> {
             watched: None,
             window: None,
             tracing: None,
+            took: None,
+            sent: (0, 0),
         }
     }
 
@@ -253,7 +262,7 @@ impl<W: Project> Host<W> {
             }
             ToGame::Step { input } => {
                 let before = self.watched.map(|_| self.history.end().clone());
-                if self.step(input)? {
+                if self.step(&input)? {
                     self.before_end = before;
                 }
                 self.show(self.history.last_tick())
@@ -312,9 +321,9 @@ impl<W: Project> Host<W> {
         }
     }
 
-    fn shortened(&self) -> Option<Vec<PadBits>> {
+    fn shortened(&self) -> Option<Vec<Inputs>> {
         let recording = self.history.recording();
-        let pads = recording.ticks().map(|pads| pads[0]).collect();
+        let pads = recording.ticks().map(Pads::from).collect();
         let run = RunFile {
             seed: recording.seed,
             scenes: self.scene.clone(),
@@ -327,7 +336,7 @@ impl<W: Project> Host<W> {
             start.elapsed() < LONGEST_SHORTENING
         })?;
         // One that does not fail again must not take the place of the run.
-        failure.repeats().then(|| failure.run.pads.into_iter().map(Pad::to_bits).collect())
+        failure.repeats().then(|| failure.run.pads.iter().map(Pads::to_bits).collect())
     }
 
     fn tell_strays(&mut self) -> io::Result<()> {
@@ -339,7 +348,7 @@ impl<W: Project> Host<W> {
         Ok(())
     }
 
-    fn run(&mut self, seed: u64, scene: &str, inputs: &[PadBits]) -> io::Result<()> {
+    fn run(&mut self, seed: u64, scene: &str, inputs: &[Inputs]) -> io::Result<()> {
         let scene = Scene::parse(scene).map_err(io::Error::other)?;
         let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
@@ -357,25 +366,32 @@ impl<W: Project> Host<W> {
             problem: issue.problem,
         });
         send(&FromGame::Started { issues: issues.collect() })?;
-        let mut log = Vec::new();
+        let (mut log, mut times) = (Vec::new(), Vec::new());
         for input in inputs {
-            if !self.step(*input)? {
+            if !self.step(input)? {
                 break;
             }
             let tick = self.history.last_tick();
             send(&FromGame::Repeating { tick })?;
+            times.extend(self.took.take().map(|took| took.rules));
             let lines = self.history.end().game().blocks().log.lines();
             log.extend(lines.iter().map(|line| (tick, line.clone())));
         }
-        send(&FromGame::Repeated { log })
+        send(&FromGame::Repeated { log, times })
     }
 
     /// Returns whether the rules could go on.
-    fn step(&mut self, input: PadBits) -> io::Result<bool> {
+    fn step(&mut self, input: &Inputs) -> io::Result<bool> {
         if self.crash.is_some() {
             return Ok(false);
         }
-        let Err(crash) = self.history.push_or_break(&[Pad::from_bits(input)]) else {
+        let mut clock = RuleClock::default();
+        let inputs = Pads::from_bits(input);
+        let result = self.history.push_or_break(&inputs, &mut |rule| clock.next(rule));
+        let (rules, keeping) = clock.stop();
+        let kept = self.history.bytes();
+        self.took = result.is_ok().then(|| Work { rules, keeping, kept, ..Work::default() });
+        let Err(crash) = result else {
             self.before_end = None;
             if self.broken.is_none() {
                 self.broken = broken_check(self.history.end());
@@ -406,10 +422,11 @@ impl<W: Project> Host<W> {
             None if bot == RandomPlayer::NAME => {
                 let mut player = self.random_player();
                 Box::new(move |world| {
-                    let is_writing = world.blocks().keys.is_writing();
-                    let pad = player.press();
+                    let keys = world.blocks().keys;
+                    let pads = player.press_for(keys.places());
                     // Otherwise nothing reads it, and the inputs would only get longer.
-                    Some(if is_writing { pad } else { pad.with_letter(None) })
+                    let first = pads.first().with_letter(None);
+                    Some(if keys.is_writing() { pads } else { pads.with_first(first) })
                 })
             }
             None => return Ok(Some(format!("The game has no bot called `{bot}`."))),
@@ -419,8 +436,8 @@ impl<W: Project> Host<W> {
         }
         for _ in 0..ticks {
             let world = self.history.end().game();
-            let pad = match panic::catch_unwind(AssertUnwindSafe(|| choose(world))) {
-                Ok(Some(pad)) => pad,
+            let pads = match panic::catch_unwind(AssertUnwindSafe(|| choose(world))) {
+                Ok(Some(pads)) => pads,
                 Ok(None) => break,
                 Err(panic) => {
                     let mut message = message_of(&*panic);
@@ -428,13 +445,14 @@ impl<W: Project> Host<W> {
                     return Ok(Some(format!("{message}{}", place_of_panic())));
                 }
             };
-            let input = pad.to_bits();
-            send(&FromGame::Pressed { input })?;
-            if !self.step(input)? {
+            let input = pads.to_bits();
+            send(&FromGame::Pressed { input: input.clone() })?;
+            if !self.step(&input)? {
                 break;
             }
             let log = self.history.end().game().blocks().log.lines().to_vec();
-            send(&FromGame::Played { log })?;
+            let times = self.took.take().unwrap_or_default().rules;
+            send(&FromGame::Played { log, times })?;
         }
         Ok(None)
     }
@@ -481,17 +499,21 @@ impl<W: Project> Host<W> {
         let end = self.history.last_tick();
         let tick = tick.min(end);
         let (watched, crash, broken) = (self.watched, self.crash.clone(), self.broken.clone());
-        let window = self.window;
+        let (window, took, (sending, bytes)) = (self.window, self.took.take(), self.sent);
         let (now, before) = self.find(tick, watched.is_some())?;
         let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
         let watched = watched.filter(is_there);
         let watched = watched.map(|id| values(now.game(), before.map(Sim::game), id));
         let world = now.game();
         // This can take seconds with millions of particles.
-        let scenery = with_signs_of_life(
-            || true,
-            || picture(&window.map_or_else(|| world.picture(), |window| world.picture_in(window))),
-        );
+        let start = Instant::now();
+        let seen = || match window {
+            Some(window) => world.pictures_in(window),
+            None => vec![world.picture()],
+        };
+        let views =
+            with_signs_of_life(|| true, || seen().iter().map(picture).collect::<Vec<Scenery>>());
+        let picture = nanos(start.elapsed());
         let blocks = world.blocks();
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
             id: id.to_bits(),
@@ -500,12 +522,13 @@ impl<W: Project> Host<W> {
             name: object.name.clone(),
             parent: object.parent.map(EntityId::to_bits),
         });
-        send(&FromGame::Moment(Box::new(Moment {
+        let values = blocks.debug.values().iter();
+        let moment = FromGame::Moment(Box::new(Moment {
             tick,
             end,
             objects: objects.collect(),
             level: blocks.objects.level().map(EntityId::to_bits),
-            scenery,
+            views,
             sounds: soundscape(&world.soundscape()),
             watched,
             log: blocks.log.lines().to_vec(),
@@ -514,7 +537,13 @@ impl<W: Project> Host<W> {
             chosen: blocks.chosen().lines(blocks.game),
             crash,
             broken,
-        })))
+            values: values.map(|named| (named.name.clone(), named.value.clone())).collect(),
+            work: took.map(|took| Work { picture, sending, bytes, ..took }),
+        }));
+        let start = Instant::now();
+        let bytes = framing::write(&mut io::stdout().lock(), &moment)?;
+        self.sent = (nanos(start.elapsed()), bytes);
+        Ok(())
     }
 
     /// The values of all objects after `tick` ticks.

@@ -2,10 +2,10 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Fx, StateHash, StateHasher, Vec2};
+use lindworm_sim::{Fx, StateHash, StateHasher, Vec2, hash_fields};
 
 use crate::actions::Source;
-use crate::{ActionKind, Actions, Scene, Translation};
+use crate::{ActionKind, Actions, STEP, Scene, Translation};
 
 macro_rules! buttons {
     ($($name:ident),+ $(,)?) => {
@@ -102,6 +102,10 @@ pub struct Pad {
     uses_controller: bool,
     letter: Option<char>,
     wheel: i8,
+    /// Whether it belongs to a player who is there.
+    is_here: bool,
+    /// Whether that player has nothing to play with, because a controller was unplugged.
+    is_lost: bool,
 }
 
 impl Pad {
@@ -155,6 +159,26 @@ impl Pad {
     /// The same, and the wheel of the mouse turns by so many steps. Positive is up.
     pub fn with_wheel(self, wheel: i8) -> Pad {
         Pad { wheel, ..self }
+    }
+
+    /// The same, and it belongs to a player who is there. See [`Pads`](crate::Pads).
+    pub fn of_player(self) -> Pad {
+        Pad { is_here: true, ..self }
+    }
+
+    /// Whether it belongs to a player who is there.
+    pub fn is_here(self) -> bool {
+        self.is_here
+    }
+
+    /// Whether it is that of a player whose controller is gone.
+    pub fn is_lost(self) -> bool {
+        self.is_lost
+    }
+
+    /// That of a player who is there, but whose controller is gone.
+    pub fn lost() -> Pad {
+        Pad { is_here: true, is_lost: true, ..Pad::default() }
     }
 
     /// What is still so in the tick after this one if the player does nothing new: a key
@@ -211,7 +235,9 @@ impl Pad {
                 | u128::from(self.window) << 97
                 | u128::from(self.has_switched_window) << 96
                 | self.actions >> 32,
-            u128::from(self.wheel.cast_unsigned()) << 117
+            u128::from(self.is_lost) << 126
+                | u128::from(self.is_here) << 125
+                | u128::from(self.wheel.cast_unsigned()) << 117
                 | self.letter.map_or(0, |letter| u128::from(u32::from(letter))) << 96
                 | pack(&others),
         ]
@@ -232,6 +258,31 @@ impl Pad {
             uses_controller: more >> 113 & 1 != 0,
             letter: char::from_u32((others >> 96) as u32 & 0x1f_ffff).filter(|it| *it != '\0'),
             wheel: ((others >> 117) as u8).cast_signed(),
+            is_here: others >> 125 & 1 != 0,
+            is_lost: others >> 126 & 1 != 0,
+        }
+    }
+
+    /// Only what no player does: where the mouse is, the window, and what is typed.
+    pub(crate) fn of_nobody(self) -> Pad {
+        Pad { buttons: 0, actions: 0, ways: Ways::default(), is_here: false, ..self }
+    }
+
+    /// What two people do together: everything that one of them holds, and the direction that
+    /// is pushed further. All else is that of the first one.
+    fn together(self, other: Pad) -> Pad {
+        let length = |[x, y]: [i8; 2]| i32::from(x).pow(2) + i32::from(y).pow(2);
+        let mut ways = self.ways;
+        for (way, other) in ways.iter_mut().zip(other.ways) {
+            if length(other) > length(*way) {
+                *way = other;
+            }
+        }
+        Pad {
+            buttons: self.buttons | other.buttons,
+            actions: self.actions | other.actions,
+            ways,
+            ..self
         }
     }
 
@@ -337,7 +388,8 @@ pub enum Pointer {
     Hidden,
 }
 
-/// What the player holds down and has just pressed.
+/// What is held down and was just pressed, by anybody. [`Keys::of`] has the same for one of
+/// several players.
 #[derive(Clone, Default)]
 pub struct Keys {
     now: Held,
@@ -355,9 +407,34 @@ pub struct Keys {
     /// Whether the player writes into an [`Entry`](crate::Entry), so that rules notice no
     /// keys.
     is_writing: bool,
+    /// What shakes the controllers now.
+    rumbles: Vec<Rumble>,
+    /// How many people can play besides player 1.
+    more_places: u32,
+    /// Those who have to leave after this tick.
+    sent_away: Vec<i32>,
+    /// Each player from player 1 on, unless player 1 is alone. Then, everything is theirs.
+    players: Vec<Keys>,
+    /// What is only told about one of those players.
+    is_here: bool,
+    is_lost: bool,
+    has_joined: bool,
     /// The same during a whole run.
     actions: Arc<Actions>,
+    /// Those of a player who is not there.
+    nobody: Option<Arc<Keys>>,
 }
+
+#[derive(Clone, Copy)]
+struct Rumble {
+    /// Everybody with 0.
+    player: i32,
+    strong: Fx,
+    weak: Fx,
+    /// How many ticks are left.
+    ticks: u32,
+}
+hash_fields!(Rumble { player, strong, weak, ticks });
 
 #[derive(Clone, Copy, Default)]
 struct Held {
@@ -380,8 +457,18 @@ pub fn rebuilt_keys(keys: &Keys, scenes: &Scene) -> Keys {
         letter,
         wheel,
         is_writing,
+        rumbles,
+        more_places,
+        sent_away,
+        players,
+        is_here,
+        is_lost,
+        has_joined,
         actions: _,
+        nobody: _,
     } = keys;
+    let mut fresh = Keys::default();
+    fresh.know(&scenes.actions);
     Keys {
         now: *now,
         before: *before,
@@ -395,7 +482,14 @@ pub fn rebuilt_keys(keys: &Keys, scenes: &Scene) -> Keys {
         letter: *letter,
         wheel: *wheel,
         is_writing: *is_writing,
-        actions: Arc::new(scenes.actions.clone()),
+        rumbles: rumbles.clone(),
+        more_places: *more_places,
+        sent_away: sent_away.clone(),
+        players: players.iter().map(|player| rebuilt_keys(player, scenes)).collect(),
+        is_here: *is_here,
+        is_lost: *is_lost,
+        has_joined: *has_joined,
+        ..fresh
     }
 }
 
@@ -414,7 +508,15 @@ impl StateHash for Keys {
             letter,
             wheel,
             is_writing,
+            rumbles,
+            more_places,
+            sent_away,
+            players,
+            is_here,
+            is_lost,
+            has_joined,
             actions,
+            nobody: _,
         } = self;
         // These came with 0.1.9. The hashes that games have stored before stay the same.
         let letter = letter.map_or(0, u32::from);
@@ -423,6 +525,20 @@ impl StateHash for Keys {
         if new != [0; 3] || is_new != [false; 2] {
             new.hash_into(hasher);
             is_new.hash_into(hasher);
+        }
+        // And these with 0.2.0.
+        if !rumbles.is_empty() {
+            rumbles.hash_into(hasher);
+        }
+        if *more_places != 0 || !players.is_empty() {
+            more_places.hash_into(hasher);
+            players.hash_into(hasher);
+        }
+        if !sent_away.is_empty() {
+            sent_away.hash_into(hasher);
+        }
+        if *is_here {
+            [*is_here, *is_lost, *has_joined].hash_into(hasher);
         }
         (*pointer as u8).hash_into(hasher);
         now.buttons.hash_into(hasher);
@@ -454,9 +570,53 @@ impl Keys {
 
     pub(crate) fn know(&mut self, actions: &Actions) {
         self.actions = Arc::new(actions.clone());
+        let nobody = Keys { actions: self.actions.clone(), ..Keys::default() };
+        self.nobody = Some(Arc::new(nobody));
     }
 
-    pub(crate) fn update(&mut self, pad: Pad) {
+    /// Takes what everybody does in this tick, as in [`Pads`](crate::Pads).
+    pub(crate) fn update(&mut self, pads: &[Pad]) {
+        let first = pads.first().copied().unwrap_or_default();
+        let players = (0..self.places()).zip(pads.get(1..).unwrap_or_default());
+        let players = players.map(|(_, pad)| pad);
+        let together = players.clone().fold(first, |all, player| all.together(*player));
+        let is_alone = !players.clone().skip(1).any(|player| player.is_here);
+        if is_alone && players.clone().next().is_none_or(|player| player.is_here) {
+            self.players.clear();
+        } else {
+            self.update_players(first.window, players);
+        }
+        self.follow(together);
+    }
+
+    /// Some players are there, and not only the first one.
+    fn update_players<'a>(&mut self, window: u16, pads: impl Iterator<Item = &'a Pad>) {
+        let were_alone = self.players.is_empty();
+        if were_alone {
+            // Until now, everything was theirs. What they already hold is not pressed again.
+            let (now, ways, mouse) = (self.now, self.ways, self.mouse);
+            let actions = self.actions.clone();
+            let first = Keys { now, ways, mouse, actions, is_here: true, ..Keys::default() };
+            self.players.push(first);
+        }
+        let mut count = 0;
+        for (place, pad) in pads.enumerate() {
+            if place >= self.players.len() {
+                self.players.push(Keys { actions: self.actions.clone(), ..Keys::default() });
+            }
+            let player = &mut self.players[place];
+            player.has_joined = pad.is_here && !player.is_here;
+            (player.is_here, player.is_lost) = (pad.is_here, pad.is_lost);
+            // They all look at the same window.
+            player.follow(if pad.is_here { *pad } else { Pad::default() }.with_window(window));
+            // Whoever does not have the mouse any more did not move it to the middle.
+            player.has_mouse_moved &= !were_alone && !player.has_joined;
+            count = place + 1;
+        }
+        self.players.truncate(count);
+    }
+
+    fn follow(&mut self, pad: Pad) {
         self.before = self.now;
         self.now = Held { buttons: pad.buttons, actions: pad.actions };
         let [x, y] = pad.mouse.map(|value| Fx::ratio(value.into(), Pad::MOUSE_UNIT.into()));
@@ -475,6 +635,116 @@ impl Keys {
             if is_short { way } else { way.normalized_or(Vec2::ZERO) }
         });
         self.wish = None;
+        self.sent_away.clear();
+        self.rumbles.iter_mut().for_each(|rumble| rumble.ticks -= 1);
+        self.rumbles.retain(|rumble| rumble.ticks > 0);
+    }
+
+    // Several players
+
+    /// Lets people join until this many play. Whoever presses a button on a controller or a
+    /// key that nobody plays with is the next one. At the start of a game it is 1, and player 1
+    /// plays with everything that there is.
+    ///
+    /// With a lower number than before, those who have a higher one leave. With the number of
+    /// those who are there, nobody can join any more.
+    pub fn join_up_to(&mut self, players: i32) {
+        self.more_places = players.max(1).cast_unsigned() - 1;
+    }
+
+    /// How many can play now. See [`Keys::join_up_to`].
+    pub fn places(&self) -> i32 {
+        self.more_places.saturating_add(1).try_into().unwrap_or(i32::MAX)
+    }
+
+    /// The same as `world.keys`, but only for what this player does. The first one has the
+    /// number 1. With 0, it is anybody, so that something in the world can belong to a player
+    /// or to all of them. A player who is not there holds nothing.
+    ///
+    /// ```
+    /// # use lindworm_world::Keys;
+    /// # fn jump(keys: &Keys, number: i32) {
+    /// if keys.of(number).pressed("jump") {
+    ///     // This one jumps.
+    /// }
+    /// # }
+    /// ```
+    pub fn of(&self, player: i32) -> &Keys {
+        let is_everybody = player == 0 || player == 1 && self.players.is_empty();
+        if is_everybody {
+            return self;
+        }
+        let own = (1..).zip(&self.players).find(|(number, _)| *number == player);
+        let own = own.map(|(_, keys)| keys).filter(|keys| keys.is_here);
+        own.or(self.nobody.as_deref()).unwrap_or(self)
+    }
+
+    /// The numbers of all players who are there, from the lowest to the highest. This is only 1
+    /// if somebody plays alone.
+    pub fn players(&self) -> Vec<i32> {
+        if self.players.is_empty() {
+            return Vec::from([1]);
+        }
+        self.numbers(|player| player.is_here)
+    }
+
+    /// The numbers of those who joined in this tick.
+    pub fn joined(&self) -> Vec<i32> {
+        self.numbers(|player| player.has_joined)
+    }
+
+    fn numbers(&self, is_wanted: impl Fn(&Keys) -> bool) -> Vec<i32> {
+        let players = (1..).zip(&self.players).filter(|(_, player)| is_wanted(player));
+        players.map(|(number, _)| number).collect()
+    }
+
+    pub fn is_here(&self, player: i32) -> bool {
+        self.players().contains(&player)
+    }
+
+    /// Whether the controller of a player was unplugged. They stay in the game and hold
+    /// nothing, until somebody presses a button on it again or on another one that is free. A
+    /// game can pause meanwhile. Somebody who plays alone is never lost, because everything else
+    /// works for them as well.
+    pub fn is_lost(&self, player: i32) -> bool {
+        player != 0 && self.of(player).is_lost
+    }
+
+    /// Lets a player leave. Somebody else can have the place, if there still is one.
+    pub fn send_away(&mut self, player: i32) {
+        self.sent_away.push(player);
+    }
+
+    /// Those who were sent away in this tick.
+    pub fn sent_away(&self) -> &[i32] {
+        &self.sent_away
+    }
+
+    /// Shakes the controllers of everybody. Most have two motors: a strong one that is felt as a
+    /// thud, and a weak one that buzzes. Both go from 0 to 1. `world.rumble` uses both of them
+    /// alike.
+    pub fn rumble(&mut self, strong: Fx, weak: Fx, seconds: Fx) {
+        self.rumble_for(0, [strong, weak], seconds);
+    }
+
+    /// The same as [`Keys::rumble`] for one player, with the strong and the weak motor.
+    pub fn rumble_for(&mut self, player: i32, [strong, weak]: [Fx; 2], seconds: Fx) {
+        let ticks = seconds.max(Fx::ZERO).saturating_div(STEP).floor().max(0) as u32;
+        let part = |strength: Fx| strength.clamp(Fx::ZERO, Fx::ONE);
+        let (strong, weak) = (part(strong), part(weak));
+        self.rumbles.push(Rumble { player, strong, weak, ticks: ticks + 1 });
+    }
+
+    /// How strongly the two motors of a player's controller shake now. They stand still if the
+    /// player does not use it.
+    pub fn rumbling(&self, player: i32) -> [Fx; 2] {
+        let uses_controller = self.of(player).uses_controller;
+        let is_for =
+            |rumble: &&Rumble| rumble.player == 0 || rumble.player == player || player == 0;
+        let now = self.rumbles.iter().filter(|_| uses_controller).filter(is_for);
+        now.fold([Fx::ZERO; 2], |[strong, weak], rumble| {
+            [strong.max(rumble.strong), weak.max(rumble.weak)]
+        })
     }
 
     /// Whether a button is down, or an action is done: `held(Button::Space)`, or
@@ -496,7 +766,9 @@ impl Keys {
     #[track_caller]
     pub fn pressed<'a>(&self, what: impl Into<Asked<'a>>) -> bool {
         let what = what.into();
+        let by_player = |player: &Keys| player.pressed(what);
         self.is_held(self.now, what) && !self.is_held(self.before, what)
+            || self.players.iter().any(by_player)
     }
 
     /// Whether it was let go in this tick.
@@ -507,7 +779,9 @@ impl Keys {
     #[track_caller]
     pub fn released<'a>(&self, what: impl Into<Asked<'a>>) -> bool {
         let what = what.into();
+        let by_player = |player: &Keys| player.released(what);
         !self.is_held(self.now, what) && self.is_held(self.before, what)
+            || self.players.iter().any(by_player)
     }
 
     #[track_caller]
@@ -531,6 +805,7 @@ impl Keys {
 
     pub(crate) fn set_writing(&mut self, is_writing: bool) {
         self.is_writing = is_writing;
+        self.players.iter_mut().for_each(|player| player.is_writing = is_writing);
     }
 
     /// Whether the player writes into an [`Entry`](crate::Entry). Meanwhile, no key is held
@@ -664,7 +939,17 @@ impl Keys {
     /// Half the width and height of what the window shows, where 1 is half the height of
     /// the camera. A narrow window shows more above and below.
     pub fn window_half(&self) -> Vec2 {
-        window_half(self.window)
+        half_of(self.window_shape())
+    }
+
+    /// Width by height of the window.
+    pub(crate) fn window_shape(&self) -> Fx {
+        shape_of(self.window)
+    }
+
+    /// The same as in a [`Pad`].
+    pub(crate) fn window(&self) -> u16 {
+        self.window
     }
 
     /// Whether the mouse was moved in this tick. This tells apart who aims with it and
@@ -674,13 +959,18 @@ impl Keys {
     }
 }
 
-/// [`Keys::window_half`] of a window with this shape, as in [`Pad::with_window`].
-pub(crate) fn window_half(window: u16) -> Vec2 {
-    let normal = Fx::ratio(16, 9);
-    let shape = Fx::ratio(window.into(), Pad::WINDOW_UNIT.into());
-    if window == 0 {
-        Vec2::new(normal, Fx::ONE)
-    } else if shape >= normal {
+/// The shape of most windows.
+const NORMAL: Fx = Fx::ratio(16, 9);
+
+/// Width by height of a window, as in [`Pad::with_window`].
+pub(crate) fn shape_of(window: u16) -> Fx {
+    if window == 0 { NORMAL } else { Fx::ratio(window.into(), Pad::WINDOW_UNIT.into()) }
+}
+
+/// [`Keys::window_half`] of a window or a part of it with this shape.
+pub(crate) fn half_of(shape: Fx) -> Vec2 {
+    let normal = NORMAL;
+    if shape >= normal {
         Vec2::new(shape, Fx::ONE)
     } else {
         Vec2::new(normal, normal.saturating_div(shape))
@@ -732,7 +1022,7 @@ mod tests {
         keys.know(&all);
         let ways = [("direction7", Vec2::new(Fx::ONE, Fx::ZERO))];
         let last = keys.act(Pad::default(), &["button127"], &ways);
-        keys.update(last);
+        keys.update(&[last]);
         assert!(keys.pressed("button127") && !keys.held("button95"));
         let points = |name| keys.direction_of(name) != Vec2::ZERO;
         assert!(points("direction7") && !points("direction0") && !points("direction6"));
@@ -771,21 +1061,94 @@ mod tests {
     fn rules_ask_for_actions_by_name() {
         let mut keys = Keys::default();
         keys.know(&actions("button jump\ndirection move\ndirection aim\n"));
-        keys.update(pad(&[0], [[127, 127], [0, -64]]));
+        keys.update(&[pad(&[0], [[127, 127], [0, -64]])]);
         assert!(keys.pressed("jump") && keys.held("jump") && keys.held(Button::A));
         let length = keys.direction_of("move").length();
         assert!((length - Fx::ONE).abs() < Fx::ratio(1, 100), "no faster at an angle: {length}");
         assert!(keys.direction_of("aim").y > Fx::ratio(-51, 100), "half of the way");
-        keys.update(Pad::default());
+        keys.update(&[]);
         assert!(keys.released("jump") && !keys.held("jump"));
         assert!(keys.has_mouse_moved());
-        keys.update(Pad::default());
+        keys.update(&[]);
         assert!(!keys.has_mouse_moved());
 
         keys.ask_for_key("jump");
         assert_eq!(keys.wish(), Some(&Wish::NewKey("jump".into())));
-        keys.update(Pad::default());
+        keys.update(&[]);
         assert_eq!(keys.wish(), None, "once is enough");
+    }
+
+    #[test]
+    fn the_strongest_rumble_counts_and_ends_by_itself() {
+        let mut keys = Keys::default();
+        let played = |keys: &mut Keys, ticks: u32| {
+            (0..ticks).for_each(|_| keys.update(&[Pad::default().with_controller(true)]));
+            keys.rumbling(0)
+        };
+        let strong = Fx::ratio(3, 4);
+        keys.rumble(strong, Fx::ZERO, Fx::ratio(1, 6));
+        keys.rumble(Fx::ratio(1, 4), Fx::int(9), Fx::ratio(1, 2));
+        assert_eq!(keys.rumbling(0), [Fx::ZERO; 2], "nobody holds a controller");
+        assert_eq!(played(&mut keys, 9), [strong, Fx::ONE]);
+        assert_eq!(played(&mut keys, 2), [Fx::ratio(1, 4), Fx::ONE]);
+        assert_eq!(played(&mut keys, 20), [Fx::ZERO; 2]);
+    }
+
+    /// Two people, of whom the first one plays alone in the beginning.
+    #[test]
+    fn everybody_has_keys_of_their_own() {
+        let mut keys = Keys::default();
+        keys.know(&actions("button jump\ndirection move\n"));
+        let jumps = pad(&[0], [[0; 2]; 2]);
+        let walks = pad(&[], [[127, 0], [0; 2]]);
+        let both = |one: Pad, two: Pad| [Pad::default(), one.of_player(), two.of_player()];
+        keys.update(&both(jumps, jumps));
+        assert_eq!((keys.places(), keys.players()), (1, [1].into()), "nobody can join yet");
+        assert!(!keys.is_here(2) && !keys.of(2).held("jump") && keys.of(1).held("jump"));
+
+        keys.join_up_to(2);
+        keys.update(&[jumps.with_mouse([900, 0])]);
+        keys.update(&both(jumps, jumps));
+        assert!(!keys.of(1).has_mouse_moved(), "it is only somebody else's now");
+        assert_eq!((keys.players(), keys.joined()), ([1, 2].into(), [2].into()));
+        assert!(keys.of(2).pressed("jump"), "with what they joined with");
+        assert!(!keys.of(1).pressed("jump"), "it was down before");
+        assert!(keys.pressed("jump"), "somebody did");
+        keys.update(&both(jumps, walks));
+        assert!(keys.joined().is_empty() && keys.of(2).released("jump"));
+        assert!(keys.held("jump") && keys.of(1).held("jump") && !keys.of(2).held("jump"));
+        assert_eq!(keys.of(1).direction_of("move"), Vec2::ZERO);
+        assert_eq!(keys.of(2).direction_of("move"), keys.direction_of("move"));
+        // Nobody has these numbers.
+        assert!([3, -1, i32::MIN, i32::MAX].iter().all(|player| !keys.of(*player).held("jump")));
+
+        keys.update(&[Pad::default(), walks.of_player(), Pad::lost()]);
+        assert!(keys.is_here(2) && keys.is_lost(2) && !keys.is_lost(1));
+        assert_eq!(keys.of(2).direction_of("move"), Vec2::ZERO);
+        keys.send_away(2);
+        keys.send_away(5);
+        assert_eq!(keys.sent_away(), [2, 5]);
+        keys.update(&[Pad::default(), walks.of_player()]);
+        assert_eq!((keys.players(), keys.sent_away()), ([1].into(), &[][..]));
+        assert!(!keys.is_lost(2) && keys.of(1).direction_of("move") != Vec2::ZERO);
+        // The first one can also be the one who leaves.
+        keys.update(&[Pad::default(), Pad::default(), jumps.of_player()]);
+        assert_eq!(keys.players(), [2]);
+        assert!(!keys.of(1).held("jump") && keys.of(2).held("jump"));
+    }
+
+    #[test]
+    fn only_the_controller_of_one_player_shakes() {
+        let mut keys = Keys::default();
+        let pad = Pad::default().with_controller(true).of_player();
+        keys.join_up_to(3);
+        keys.rumble_for(2, [Fx::ONE, Fx::ZERO], Fx::ONE);
+        keys.update(&[Pad::default(), Pad::default().of_player(), pad, pad]);
+        let shaking = [1, 2, 3].map(|player| keys.rumbling(player));
+        assert_eq!(shaking, [[Fx::ZERO; 2], [Fx::ONE, Fx::ZERO], [Fx::ZERO; 2]]);
+        keys.rumble(Fx::ZERO, Fx::ONE, Fx::ONE);
+        let shaking = [1, 2, 3].map(|player| keys.rumbling(player));
+        assert_eq!(shaking, [[Fx::ZERO; 2], [Fx::ONE; 2], [Fx::ZERO, Fx::ONE]]);
     }
 
     #[test]

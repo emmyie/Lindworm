@@ -132,10 +132,10 @@ A kept run is not translated to the actions of today
 test: -p lindworm --test kept an_action_in_another_place_still_does_the_same
 @ crates/lindworm-world/src/run_file.rs
 <<<
-            *pad = pad.translated(&translation);
+            *pads = pads.translated(&translation);
 ---
             let _ = &translation;
-            let _ = pad;
+            let _ = pads;
 >>>
 
 === runs-of-the-editor-with-two-numbers-are-refused
@@ -143,19 +143,18 @@ Runs of the editor with two numbers are refused
 test: -p lindworm-editor --lib runs::tests::runs_of_older_versions_can_be_read
 @ crates/lindworm-editor/src/runs.rs
 <<<
-            [ticks, start] => (ticks, [start, 0, 0]),
+            [ticks, start] => (*ticks, vec![[*start, 0, 0]]),
 ---
 >>>
 
-=== the-list-of-runs-forgets-the-second-and-third-number
-The list of runs forgets the second and third number
-test: -p lindworm-editor --lib runs::tests::a_run_that_cannot_be_read_is_listed_with_the_reason
+=== the-list-of-runs-forgets-what-the-second-player-did
+The list of runs forgets what the second player did
+test: -p lindworm-editor --lib runs::tests::a_saved_run_has_the_same_inputs
 @ crates/lindworm-editor/src/runs.rs
 <<<
-        vec![row.ticks.into(), start, more, others]
+        let pads = row.input.into_iter().flatten();
 ---
-        let _ = (more, others);
-        vec![row.ticks.into(), start]
+        let pads = row.input.into_iter().take(1).flatten();
 >>>
 
 === settings-written-before-smooth-edges-change-their-hash
@@ -168,4 +167,17 @@ test: -p lindworm-world --lib settings::tests::older_hashes_stay_the_same
         }
 ---
         smooth_edges.hash_into(hasher);
+>>>
+
+=== moving-tiles-are-checked-too-early
+A change to moving tiles is refused because of others that it changes as well
+test: -p lindworm-editor --lib mcp::edits::tests::tiles_can_be_made_to_move
+@ crates/lindworm-editor/src/mcp/edits.rs
+<<<
+        tiles::change_motion(&mut sheet, numbers, edit.as_ref())?;
+---
+        tiles::change_motion(&mut sheet, numbers, edit.as_ref())?;
+        if missing_frame(&sheet).is_some() {
+            return Err("moving tiles would show frame 16, and the last one is 15".to_owned());
+        }
 >>>

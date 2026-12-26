@@ -1,12 +1,17 @@
-//! What the tiles of a picture are, for all maps: which parts of them are solid, and which
-//! ones belong to the same kind.
+//! What the tiles of a picture are, for all maps: which parts of them are solid, which ones
+//! belong to the same kind, and which ones move.
 
 use lindworm_draw::Color;
+use lindworm_link::number;
 use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
-use lindworm_world::{Joints, Sheet, TileForm, TileKind, is_clip_name};
+use lindworm_world::{Fx, Joints, Sheet, TileForm, TileKind, is_clip_name};
 
-use super::picture::{Step, cell, draw_cuts, frame_at, place_picture, show_faint};
+use super::picture::{
+    Step, cell, draw_cuts, frame_at, place_picture, show_faint, speed_field, whole_number,
+};
 use crate::layout::{self, Layout};
+use crate::motions::{Motion, motion_of, set_motion};
+use crate::stage::decimal;
 use crate::workspace::Workspace;
 
 /// What clicking on the frames of a picture changes.
@@ -16,6 +21,7 @@ pub enum Mode {
     Animations,
     Solid,
     Kinds,
+    Moving,
 }
 
 pub struct MarkState {
@@ -26,6 +32,8 @@ pub struct MarkState {
     kind: usize,
     /// Marks a whole block of tiles with the next click.
     layout: Option<Layout>,
+    /// How the tiles move that are marked next.
+    motion: Motion,
     /// Whether the stroke over the picture adds marks, and does not remove them.
     adds: bool,
     last: Option<i32>,
@@ -38,19 +46,21 @@ impl Default for MarkState {
             form: Some(TileForm::FULL),
             kind: 0,
             layout: None,
+            motion: Motion { frames: 4, step: 1, speed: Fx::int(8) },
             adds: true,
             last: None,
         }
     }
 }
 
-/// The three things that can be done with the frames of a picture.
+/// The things that can be done with the frames of a picture.
 pub fn show_modes(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) {
     let mut row = rest.cut_top(30.0).inset(12.0, 1.0);
     for (mode, name, tip) in [
         (Mode::Animations, "Animations", "Frames that follow each other"),
         (Mode::Solid, "Solid", "Tiles that things in a map cannot go through"),
         (Mode::Kinds, "Kinds", "Tiles that find their edges by themselves, such as a wall"),
+        (Mode::Moving, "Moving", "Tiles that show several frames in turn, such as water"),
     ] {
         let width = ui.text_width(name, Style::Body) + 20.0;
         let button = row.cut_left(width);
@@ -80,6 +90,11 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut
         }
         let step = mark_solid(ui, area, sheet, state);
         return show_forms(ui, rest, state).or(step);
+    }
+    if mode == Mode::Moving {
+        draw_moving(ui, area, sheet);
+        let step = mark_moving(ui, area, sheet, state);
+        return show_motion(ui, rest, sheet, state).or(step);
     }
     state.kind = state.kind.min(sheet.kinds.len().saturating_sub(1));
     if let Some(kind) = sheet.kinds.get(state.kind) {
@@ -131,6 +146,62 @@ fn mark_solid(ui: &mut Ui, area: Rect, sheet: &mut Sheet, state: &mut MarkState)
     (sheet.forms != before).then_some("Mark solid tiles")
 }
 
+/// Strong where a tile moves, and weak where it finds its next frames.
+fn draw_moving(ui: &mut Ui, area: Rect, sheet: &Sheet) {
+    let count = sheet.count();
+    for tile in 0..count {
+        let Some(motion) = motion_of(sheet, tile) else { continue };
+        ui.fill(cell(area, sheet, tile), ui.accent.opacity(0.55));
+        for frame in motion.later(tile).filter(|frame| (0..count).contains(frame)) {
+            ui.fill(cell(area, sheet, frame), ui.accent.opacity(0.2));
+        }
+    }
+}
+
+fn mark_moving(ui: &mut Ui, area: Rect, sheet: &mut Sheet, state: &mut MarkState) -> Step {
+    let pointed = frame_at(area, sheet, ui.input.mouse);
+    let known = motion_of(sheet, pointed);
+    let about = known.map_or("does not move".to_owned(), |motion| {
+        let Motion { frames, step, speed } = motion;
+        let speed = decimal(number(speed), 2);
+        format!("{frames} frames, each {step} further than the last, {speed} per second")
+    });
+    ui.tip(cell(area, sheet, pointed), &format!("Tile {pointed}, {about}"));
+    let is_start = ui.clicks(area);
+    let tiles = stroke(ui, area, sheet, state)?;
+    if is_start {
+        // A second click with the same numbers takes it away again.
+        state.adds = known != Some(state.motion);
+    }
+    let before = sheet.motions.clone();
+    set_motion(sheet, tiles, state.adds.then_some(state.motion));
+    (sheet.motions != before).then_some("Mark moving tiles")
+}
+
+/// The numbers that the next tiles get.
+fn show_motion(ui: &mut Ui, rest: &mut Rect, sheet: &Sheet, state: &mut MarkState) -> Step {
+    let id = Id::new(("tile motion", &sheet.picture));
+    let motion = &mut state.motion;
+    let mut row = rest.cut_top(26.0).inset(12.0, 0.0);
+    let mut right = row.cut_right((row.width - 4.0) / 2.0);
+    right.cut_left(4.0);
+    ui.tip(row, "How many frames a tile has, together with itself");
+    ui.tip(right, "How many tiles further the next frame is. 1 if they are next to each other");
+    let most = sheet.count().max(1);
+    let frames = whole_number(ui, id.with("frames"), row, Some("frames"), motion.frames, [1, most]);
+    let step = whole_number(ui, id.with("step"), right, Some("step"), motion.step, [1, most]);
+    motion.frames = frames.unwrap_or(motion.frames);
+    motion.step = step.unwrap_or(motion.step);
+    rest.cut_top(3.0);
+    let row = rest.cut_top(26.0).inset(12.0, 0.0);
+    motion.speed = speed_field(ui, id.with("speed"), row, motion.speed);
+    rest.cut_top(5.0);
+    let text = "Choose the numbers and drag over the first frame of the tiles that move. Their \
+                other frames are marked weakly. This counts for every map with the picture.";
+    show_faint(ui, rest, text);
+    None
+}
+
 /// The forms to choose from.
 fn show_forms(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) -> Step {
     const SIDE: f32 = 26.0;
@@ -149,7 +220,8 @@ fn show_forms(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) -> Step {
         match form {
             Some(form) => {
                 fill_form(ui, inside, form, ui.theme.good);
-                ui.tip(button, &format!("Solid: {}", form.name()));
+                let solid = if form.is_platform() { "Only from above" } else { "Solid" };
+                ui.tip(button, &format!("{solid}: {}", form.name()));
             }
             None => {
                 ui.icon(inside, Icon::Eraser, 15.0, ui.theme.muted);
@@ -171,9 +243,11 @@ fn show_forms(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) -> Step {
     None
 }
 
-/// Fills the solid part of a tile, line by line.
+/// Fills the solid part of a tile, line by line. Of a platform, only the top is strong.
 fn fill_form(ui: &mut Ui, area: Rect, form: TileForm, color: Color) {
     let corners = form.corners();
+    let strong = color;
+    let color = if form.is_platform() { color.opacity(0.4) } else { color };
     let lines = area.height.round().max(1.0);
     for line in 0..lines as i32 {
         // From the bottom, in halves of a tile.
@@ -196,6 +270,24 @@ fn fill_form(ui: &mut Ui, area: Rect, form: TileForm, color: Color) {
                 height,
             };
             ui.fill(part, color);
+        }
+    }
+    if form.is_platform() {
+        draw_top(ui, area, form, strong);
+    }
+}
+
+/// The side of a platform that holds things.
+fn draw_top(ui: &mut Ui, area: Rect, form: TileForm, color: Color) {
+    let place = |[x, y]: [i8; 2]| {
+        let [x, y] = [x, y].map(|half| f32::from(half) / 2.0);
+        [area.left + x * area.width, area.bottom() - y * area.height]
+    };
+    let corners = form.corners();
+    for (start, end) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+        // They go around counterclockwise, so the top goes to the left.
+        if end[0] < start[0] {
+            ui.line(place(*start), place(*end), (area.height / 6.0).max(2.0), color);
         }
     }
 }
@@ -396,6 +488,8 @@ mod tests {
         let mut sheet = Sheet { columns: 4, ..Sheet::new("land.png") };
         sheet.forms.extend(marked.map(|tile| (tile, TileForm::FULL)));
         let tiles = marked.map(|tile| (tile, Joints::default())).into_iter().collect();
+        let motion = Motion { frames: 3, step: 1, speed: Fx::ONE };
+        set_motion(&mut sheet, marked, Some(motion));
         sheet.kinds.push(TileKind { name: "wall".to_owned(), tiles });
         workspace.view.shown_file.picture.marks.mode = mode;
         let mut ui = Ui::new(Theme::default());
@@ -411,7 +505,7 @@ mod tests {
         let mut bench = Bench::empty("gone-marks", "Gone marks");
         write(&bench.workspace.folder, "land.png", 64, 16);
         bench.workspace.look_at_files();
-        for mode in [Mode::Solid, Mode::Kinds] {
+        for mode in [Mode::Solid, Mode::Kinds, Mode::Moving] {
             let bare = drawn(&mut bench.workspace, mode, None);
             assert!(drawn(&mut bench.workspace, mode, Some(1)) > bare, "{mode:?}");
             assert_eq!(drawn(&mut bench.workspace, mode, Some(9)), bare, "{mode:?}");

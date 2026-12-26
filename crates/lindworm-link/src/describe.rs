@@ -1,11 +1,12 @@
 use lindworm_world::{
-    Align, Angle, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer, Project,
-    Scene, Settings, Vec2, Vertical, Wish, Writing,
+    Align, Angle, Area, Bend, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture,
+    Pointer, Project, Scene, Settings, Swap, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
-    ComponentInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark,
-    MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape, Swarm, TileChunks, WishInfo, Words,
+    BendInfo, ComponentInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard,
+    Mark, MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape, SwapInfo, Swarm, TileChunks,
+    WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -47,6 +48,8 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Scene => FieldKind::Scene,
         Kind::Tiles => FieldKind::Tiles,
         Kind::Points => FieldKind::Points,
+        Kind::Path => FieldKind::Path,
+        Kind::Layers => FieldKind::Layers,
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),
@@ -62,13 +65,20 @@ pub fn wish(wish: &Wish) -> WishInfo {
     }
 }
 
+fn rumble(blocks: &Blocks) -> Vec<[f32; 2]> {
+    let last = blocks.keys.players().last().copied().unwrap_or(1);
+    let part = |part: Fx| number(part.saturating_mul(blocks.settings.rumble));
+    (0..=last).map(|player| blocks.keys.rumbling(player).map(part)).collect()
+}
+
 pub fn settings(blocks: &Blocks) -> SettingsInfo {
     let settings = blocks.settings;
+    let cap = |cap: i32| cap.clamp(0, Settings::MOST_FPS) as u32;
     SettingsInfo {
         full_screen: settings.full_screen,
         resolution: settings.resolution.max(0),
         vsync: settings.vsync,
-        fps_cap: settings.fps_cap.clamp(0, Settings::MOST_FPS) as u32,
+        fps_cap: cap(settings.fps_cap),
         mouse_speed: number(settings.mouse_speed).max(0.0),
         pointer: match blocks.keys.pointer() {
             Pointer::Arrow => PointerInfo::Arrow,
@@ -76,6 +86,13 @@ pub fn settings(blocks: &Blocks) -> SettingsInfo {
             Pointer::Hidden => PointerInfo::Hidden,
         },
         is_writing: blocks.keys.is_writing(),
+        places: blocks.keys.places().cast_unsigned(),
+        sent_away: blocks.keys.sent_away().to_vec(),
+        rumble: rumble(blocks),
+        brightness: number(settings.brightness),
+        whole_pixels: settings.whole_pixels,
+        low_latency: settings.low_latency,
+        background_fps_cap: cap(settings.background_fps_cap),
     }
 }
 
@@ -97,18 +114,26 @@ pub fn picture(picture: &Picture) -> Scenery {
                 border_color: border_color.0,
             },
             Look::Sprite(sprite) => DrawnLook::Sprite(frame(sprite)),
-            Look::Tiles(tile, cells) => {
-                DrawnLook::Tiles(frame(tile), TileChunks::Shared(cells.clone()))
+            Look::Tiles(tile, cells, swaps) => {
+                let swap = |&Swap { first, last, by }: &Swap| SwapInfo { first, last, by };
+                let swaps = swaps.iter().map(swap).collect();
+                DrawnLook::Tiles(frame(tile), TileChunks::Shared(cells.clone()), swaps)
             }
             Look::Text(writing) => DrawnLook::Text(words(writing)),
             Look::Particles(swarm) => DrawnLook::Particles(self::swarm(swarm)),
+            Look::Ribbon(ribbon) => DrawnLook::Ribbon {
+                bends: ribbon.bends.iter().map(bend).collect(),
+                end_color: ribbon.end_color.0,
+                is_trail: ribbon.is_trail,
+            },
         },
-        area: item.area.map(|area| {
-            let ([left, bottom], [right, top]) = (point(area.from), point(area.to));
-            [left, bottom, right, top]
-        }),
+        area: item.area.as_ref().map(edges),
+        repeat: point(item.repeat),
     });
     Scenery {
+        part: edges(&picture.part),
+        is_clear: picture.is_clear,
+        player: picture.player,
         center: point(picture.center),
         height: number(picture.height),
         background: picture.background.0,
@@ -117,6 +142,17 @@ pub fn picture(picture: &Picture) -> Scenery {
         items: items.collect(),
         marks: picture.marks.iter().map(mark).collect(),
     }
+}
+
+/// Left, bottom, right and top.
+fn edges(area: &Area) -> [f32; 4] {
+    let ([left, bottom], [right, top]) = (point(area.from), point(area.to));
+    [left, bottom, right, top]
+}
+
+fn bend(bend: &Bend) -> BendInfo {
+    let Bend { number: count, at, half, part, starts } = *bend;
+    BendInfo { number: count, at: point(at), half: number(half), part: number(part), starts }
 }
 
 pub fn swarm(swarm: &lindworm_world::Swarm) -> Swarm {

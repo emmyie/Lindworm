@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, StateHash, StateHasher, Vec2};
 
 use super::split::{At, area_inside, crossing, split, without_flat};
+use crate::path::{read_points, write_points};
 use crate::{FieldValue, Kind, Objects};
 
 /// The points that a free form goes around, seen from the place of its object. Together
@@ -140,30 +141,10 @@ impl Points {
         &self.0.parts
     }
 
-    /// Such as `0 0, 4 0, 4 2.5`.
-    fn write(&self, objects: &Objects) -> String {
-        let points: Vec<String> = self.iter().map(|point| point.to_text(objects)).collect();
-        points.join(", ")
-    }
-
     /// Reads what [`Points::to_text`](FieldValue::to_text) wrote, or tells why it makes no
     /// form.
     pub fn parse(text: &str) -> Result<Points, String> {
-        let mut points = Vec::new();
-        for (point, place) in text.split(',').zip(1..) {
-            let mut numbers = point.split_whitespace().map(Fx::parse);
-            match (numbers.next(), numbers.next(), numbers.next()) {
-                (Some(Some(x)), Some(Some(y)), None) => points.push(Vec2::new(x, y)),
-                (None, ..) if text.trim().is_empty() => {}
-                _ => {
-                    return Err(format!(
-                        "point {place} is `{}`, and not two numbers such as `1.5 -2`",
-                        point.trim()
-                    ));
-                }
-            }
-        }
-        Points::try_new(points)
+        Points::try_new(read_points(text)?)
     }
 }
 
@@ -178,7 +159,7 @@ impl FieldValue for Points {
     const KIND: Kind = Kind::Points;
 
     fn to_text(&self, objects: &Objects) -> String {
-        self.write(objects)
+        write_points(self.iter(), objects)
     }
 
     fn from_text(text: &str, _: &Objects) -> Option<Points> {
@@ -196,7 +177,7 @@ mod tests {
     fn points_are_written_as_someone_would_write_them() {
         let text = "0 0, 4 0, 4 2.5, 1 1";
         let points = Points::parse(text).unwrap();
-        assert_eq!(points.write(&Objects::new()), text);
+        assert_eq!(points.to_text(&Objects::new()), text);
         assert_eq!(points.bounds(), Some([vec2!(0, 0), vec2!(4, 2.5)]));
         assert_eq!(Points::parse(" 0 0,4 0 ,  4 2.5,1 1,0 0"), Ok(points), "closed by hand");
         assert_eq!(Points::parse(""), Ok(Points::default()));

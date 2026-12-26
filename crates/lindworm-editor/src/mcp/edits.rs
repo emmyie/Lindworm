@@ -6,8 +6,8 @@ use lindworm_document::{Change, Damaged, Document, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
 use lindworm_player::Pictures;
 use lindworm_world::{
-    Action, ActionKind, Actions, Binding, Cells, Clip, FieldValue, Fx, GameSettings, MAIN, Objects,
-    Part, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
+    Action, ActionKind, Actions, Cells, Clip, FieldValue, Fx, GameSettings, MAIN, Objects, Part,
+    Path, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -16,7 +16,7 @@ use super::game::Game;
 use super::overview::{
     components_of, find_component, find_in_scene, no_such_object, no_such_scene, shown_fields,
 };
-use super::tiles::{self, KindEdit, Painting};
+use super::tiles::{self, KindEdit, MotionEdit, Painting};
 use super::tools::read;
 use crate::assets::Asset;
 use crate::checks::{broken_range, cut_kinds, is_cut_too_small, missing_solid_tile};
@@ -24,6 +24,7 @@ use crate::effects::scene_text;
 use crate::filing::{checked_name, renaming_scenes};
 use crate::findings::forget;
 use crate::game_settings::use_defaults_of;
+use crate::motions::missing_frame;
 use crate::outline::MOST_TRACED;
 use crate::project::{ACTIONS, Folder, GAME_SETTINGS};
 use crate::ready;
@@ -142,6 +143,9 @@ pub struct PictureEdit {
     /// `None` removes the kind.
     #[serde(default)]
     kinds: BTreeMap<String, Option<KindEdit>>,
+    /// `None` lets tiles stand still.
+    #[serde(default)]
+    moving: BTreeMap<String, Option<MotionEdit>>,
 }
 
 /// Makes a component of an object go around what its picture shows.
@@ -322,14 +326,14 @@ fn set_action(
         (None, Some(old)) => actions.0[old].kind,
         (None, None) => ActionKind::Button,
     };
-    let bindings = keys.iter().map(|text| {
-        let binding = Binding::parse(text).filter(|binding| binding.fits(kind));
-        binding.ok_or_else(|| format!("`{text}` does not fit {name}. See `keys` of this tool"))
-    });
-    let bindings = bindings.collect::<Result<Vec<_>, String>>()?;
-    let labels: Vec<String> = bindings.iter().map(|binding| binding.label()).collect();
-    let done = format!("{name} is on {}", labels.join(", "));
-    let action = Action { name, kind, bindings };
+    let mut action = Action { name, kind, bindings: Vec::new(), second: Vec::new() };
+    for text in keys {
+        action.add_key(text).map_err(|problem| {
+            format!("`{text}` does not fit {}: {problem}. See `keys` of this tool", action.name)
+        })?;
+    }
+    let labels: Vec<String> = action.everything().map(|binding| binding.label()).collect();
+    let done = format!("{} is on {}", action.name, labels.join(", "));
     let is_new_kind = old.is_none_or(|old| actions.0[old].kind != kind);
     if is_new_kind && !actions.has_space(kind) {
         return Err(format!("there can be no more than {} of this kind", Actions::most(kind)));
@@ -430,7 +434,7 @@ fn new_scene(document: &mut Document, damaged: &Damaged, name: &str) -> Result<S
         document.apply("Add effect", changes);
         return Ok(format!("Made the scene {name}, which is ready-made"));
     }
-    let change = Change::AddScene { name: name.to_owned(), scene: Scene::default() };
+    let change = Change::AddScene { name: name.to_owned(), scene: Box::default() };
     document.apply("New scene", [change]);
     Ok(format!("Made the scene {name}"))
 }
@@ -504,6 +508,15 @@ fn change_picture(
     tiles::change_solid(&mut sheet, &edit.solid)?;
     for (name, edit) in edit.kinds {
         tiles::change_kind(&mut sheet, &name, edit)?;
+    }
+    for (numbers, edit) in &edit.moving {
+        tiles::change_motion(&mut sheet, numbers, edit.as_ref())?;
+    }
+    if !edit.moving.is_empty()
+        && let Some(last) = missing_frame(&sheet)
+    {
+        let count = sheet.count() - 1;
+        return Err(format!("moving tiles would show frame {last}, and the last one is {count}"));
     }
     if sheet.count() < frames_before {
         nothing_is_cut_off(&sheet)?;
@@ -637,6 +650,12 @@ other `frames` in the same change, or remove them with null",
         return Err(format!(
             "with {count} frames, some tiles that are solid do not exist. Take that away in the \
 same change with \"solid\": {{\"none\": \"{count}-{last}\"}}"
+        ));
+    }
+    if let Some(last) = missing_frame(sheet) {
+        return Err(format!(
+            "with {count} frames, there is no frame {last}, which some moving tiles show. Change \
+             `moving` in the same change, or let them stand still with null"
         ));
     }
     let cut = cut_kinds(sheet);
@@ -831,8 +850,8 @@ fn lacks_points(document: &Document, object: u32, component: &str) -> bool {
     })
 }
 
-/// Points of a free form, from text or from a list such as `[[0, 0], [4, 0], [4, 2]]`.
-fn points_of(value: &Value) -> Result<String, String> {
+/// Points of a free form or a line, from text or from a list such as `[[0, 0], [4, 0], [4, 2]]`.
+fn points_of(value: &Value, kind: &FieldKind) -> Result<String, String> {
     let text = match value {
         Value::String(text) => text.clone(),
         Value::Array(points) => {
@@ -847,8 +866,11 @@ fn points_of(value: &Value) -> Result<String, String> {
         }
         _ => return Err("points are text such as `0 0, 4 0, 4 2`".to_owned()),
     };
-    let points = Points::parse(&text)?;
-    Ok(points.to_text(&Objects::new()))
+    let objects = Objects::new();
+    match kind {
+        FieldKind::Path => Ok(Path::parse(&text)?.to_text(&objects)),
+        _ => Ok(Points::parse(&text)?.to_text(&objects)),
+    }
 }
 
 pub fn no_such_field<'a>(
@@ -870,7 +892,9 @@ fn has_field(document: &Document, object: u32, component: &str, field: &str) -> 
 fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<String>, String> {
     let text = match value {
         Value::Null => return Ok(None),
-        points if *kind == FieldKind::Points => return points_of(points).map(Some),
+        points if matches!(kind, FieldKind::Points | FieldKind::Path) => {
+            return points_of(points, kind).map(Some);
+        }
         Value::String(text) if *kind == FieldKind::Object && !text.is_empty() => {
             format!("{:08x}", find(scene, text)?)
         }
@@ -881,6 +905,10 @@ fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<Stri
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
         Value::Bool(switch) => switch.to_string(),
+        Value::Array(names) if *kind == FieldKind::Layers => {
+            let names: Option<Vec<&str>> = names.iter().map(Value::as_str).collect();
+            names.ok_or("a list of layers may only contain names")?.join(", ")
+        }
         Value::Array(parts) => {
             let parts: Option<Vec<String>> =
                 parts.iter().map(|part| part.is_number().then(|| part.to_string())).collect();
@@ -950,6 +978,35 @@ mod tests {
         assert!(problem.contains("these kinds have tiles that do not exist: wall."), "{problem}");
         let gone = json!({ "wall": { "tiles": { "3": null } } });
         edit(json!({ "columns": 2, "solid": { "none": "2-3" }, "kinds": gone })).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tiles_can_be_made_to_move() {
+        let root = env::temp_dir().join(format!("lindworm-moving-{}", process::id()));
+        let folder = Folder::create(&root, "Moving").unwrap();
+        crate::pictures::tests::write(&folder, "water.png", 64, 64);
+        let mut document = Document::new(Scene::default());
+        let mut edit = |mut change: Value| {
+            change["op"] = json!("picture");
+            change["picture"] = json!("water.png");
+            apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap())?;
+            Ok::<String, String>(tiles::about_tiles(document.scene().sheet("water.png").unwrap()))
+        };
+        let slow = json!({ "frames": 4, "step": 4, "speed": 6 });
+        let text = edit(json!({ "columns": 4, "rows": 4, "moving": { "0-3": slow } })).unwrap();
+        assert_eq!(text, ", moving 0-3 frames 4 step 4 speed 6");
+        let problem = edit(json!({ "moving": { "4": slow } })).unwrap_err();
+        assert!(problem.contains("would show frame 16, and the last one is 15"), "{problem}");
+        let problem = edit(json!({ "rows": 2 })).unwrap_err();
+        assert!(problem.contains("there is no frame 15"), "{problem}");
+        let text = edit(json!({ "rows": 2, "moving": { "0-3": null, "1": { "frames": 2 } } }));
+        assert_eq!(text.unwrap(), ", moving 1 frames 2 step 1 speed 8");
+        // It only has to fit once all of it is changed.
+        edit(json!({ "rows": 4, "moving": { "1": null, "4-7": { "frames": 3, "step": 4 } } }))
+            .unwrap();
+        let text = edit(json!({ "rows": 2, "moving": { "0": { "frames": 2 }, "4-7": null } }));
+        assert_eq!(text.unwrap(), ", moving 0 frames 2 step 1 speed 8");
         fs::remove_dir_all(&root).unwrap();
     }
 

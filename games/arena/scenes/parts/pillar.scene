@@ -2,12 +2,15 @@ lindworm-scene 1
 
 object 00000001 Pillar
   place
+  drawing
+    by_height true
+    foot 0.3
   sprite
-    order 1
+    order 2
     picture pillar.png
     size 2 2.125
   collider
     form Free
-    points -0.9375 0.25, -0.4375 1, 0.4375 1, 0.9375 0.25, 0.9375 -0.25, 0.4375 -1, -0.4375 -1, -0.9375 -0.25
+    points -0.9375 -0.05, -0.4375 0.4, 0.4375 0.4, 0.9375 -0.05, 0.9375 -0.35, 0.4375 -1, -0.4375 -1, -0.9375 -0.35
     friction 0
-  rock
+    layers wall

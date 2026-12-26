@@ -1,0 +1,162 @@
+# The time between pictures, slow computers, the newest keys, and how long everything takes.
+
+=== what-is-missing-between-pictures-is-never-made-up-for
+What is missing between pictures is never made up for
+test: -p lindworm-app --lib pace::tests::frames_of_a_screen_are_even_although_the_clock_is_not
+@ crates/lindworm-app/src/pace.rs
+<<<
+        let time = elapsed.as_secs_f64() + self.owed;
+---
+        let time = elapsed.as_secs_f64();
+>>>
+
+=== a-late-picture-counts-as-one-in-time
+A late picture counts as one in time
+test: -p lindworm-app --lib pace::tests::a_frame_that_is_really_late_is_told_as_it_was
+@ crates/lindworm-app/src/pace.rs
+<<<
+    const CLOSE: f64 = 1.0 / 8.0;
+---
+    const CLOSE: f64 = 1.0 / 2.0;
+>>>
+
+=== a-game-behind-other-windows-draws-as-often-as-ever
+A game behind other windows draws as often as ever
+test: -p lindworm-app --lib controls::tests::a_window_behind_another_one_can_have_a_lower_cap
+@ crates/lindworm-app/src/controls.rs
+<<<
+            (cap, behind) if behind == 0 || !self.is_away => cap,
+---
+            (cap, _) if cap != 0 => cap,
+            (cap, behind) if behind == 0 || !self.is_away => cap,
+>>>
+
+=== whole-pixels-begin-in-the-corner-of-the-window
+Whole pixels begin in the corner of the window
+test: -p lindworm-app --lib quality::tests::whole_pixels_are_all_alike_and_in_the_middle
+@ crates/lindworm-app/src/quality.rs
+<<<
+            let [left, top] = [width.saturating_sub(area[0]) / 2, (height - area[1]) / 2];
+---
+            let [left, top] = [0, 0];
+>>>
+
+=== the-mouse-is-beside-its-place-if-the-edges-are-black
+The mouse is beside its place if the edges are black
+test: -p lindworm-app --lib quality::tests::whole_pixels_are_all_alike_and_in_the_middle
+@ crates/lindworm-app/src/quality.rs
+<<<
+        [(x - left) * self.shrink(), (y - top) * self.shrink()]
+---
+        let _ = (left, top);
+        [x * self.shrink(), y * self.shrink()]
+>>>
+
+=== two-quick-presses-are-one-long-one
+Two quick presses are one long one
+test: -p lindworm-player --lib input::tests::a_quick_tap_between_two_frames_counts_for_one_tick
+@ crates/lindworm-player/src/hands.rs
+<<<
+        self.told.contains(&key) && self.tapped.contains(&key)
+---
+        self.told.contains(&key) && self.tapped.contains(&key) && false
+>>>
+
+=== a-game-that-is-too-slow-gets-keys-from-long-ago
+A game that is too slow gets keys from long ago
+test: -p lindworm-editor --lib run::tests::a_game_that_is_too_slow_gets_new_keys_and_not_old_ones
+@ crates/lindworm-editor/src/run.rs
+<<<
+const MOST_WHILE_LATE: u32 = 2;
+---
+const MOST_WHILE_LATE: u32 = MOST_OPEN_QUESTIONS;
+>>>
+
+=== nobody-hears-that-a-tick-was-late
+Nobody hears that a tick was late
+test: -p lindworm-editor --lib run::tests::a_game_that_is_too_slow_gets_new_keys_and_not_old_ones
+@ crates/lindworm-editor/src/run.rs
+<<<
+            let is_late = self.open_questions > 0 && self.clock >= self.pace();
+---
+            let is_late = self.open_questions > MOST_OPEN_QUESTIONS;
+>>>
+
+=== a-player-who-wants-no-shaking-gets-it-anyway
+A player who wants no shaking gets it anyway
+test: -p lindworm-world --test looks players_choose_how_much_shines_and_shakes
+@ crates/lindworm-world/src/camera.rs
+<<<
+    let far = camera.shaking.saturating_mul(blocks.settings.shake.max(Fx::ZERO));
+---
+    let far = camera.shaking;
+>>>
+
+=== with-fewer-particles-only-the-first-ones-are-drawn
+With fewer particles, only the first ones are drawn
+test: -p lindworm-world --test looks a_part_of_all_particles_is_spread_evenly_and_stays
+@ crates/lindworm-world/src/picture.rs
+<<<
+    let place = number.wrapping_mul(0x9E37_79B9) >> 16;
+---
+    let place = number;
+>>>
+
+=== keys-leave-a-long-list-before-its-end
+Keys leave a long list before its end
+test: -p lindworm-world --test interface a_long_list_goes_on_to_its_end_before_what_is_below_it
+@ crates/lindworm-world/src/interface/steer.rs
+<<<
+        if let Some((next, _)) = closest(far) {
+            return next;
+        }
+---
+        let _ = closest(far);
+>>>
+
+=== a-rule-is-measured-together-with-those-before-it
+A rule is measured together with those before it
+test: -p lindworm-link --lib clock::tests::each_rule_has_its_own_time
+@ crates/lindworm-link/src/clock.rs
+<<<
+        if let Some(began) = self.began.take() {
+            self.times.push(nanos(now - began));
+        }
+        match rule {
+            Some(_) => self.began = Some(now),
+---
+        if let Some(began) = self.began {
+            self.times.push(nanos(now - began));
+        }
+        match rule {
+            Some(_) => _ = self.began.get_or_insert(now),
+>>>
+
+=== a-tick-that-is-looked-at-again-counts-as-played
+A tick that is looked at again counts as played
+program: -p lindworm --test link
+@ crates/lindworm-link/src/serve.rs
+<<<
+self.took.take(), self.sent);
+---
+self.took.clone(), self.sent);
+>>>
+
+=== ticks-that-were-cut-off-still-count-for-the-speed
+Ticks that were cut off still count for the speed
+test: -p lindworm-editor --lib speed::tests::what_is_cut_off_no_longer_counts
+@ crates/lindworm-editor/src/speed.rs
+<<<
+            self.replace(ticks);
+---
+            self.ticks = ticks;
+>>>
+
+=== a-value-of-a-rule-is-shown-for-ever
+A value of a rule is shown for ever
+test: -p lindworm-world --lib debug::tests::a_value_takes_the_place_of_the_one_before
+@ crates/lindworm-world/src/debug.rs
+<<<
+        self.values.clear();
+---
+>>>

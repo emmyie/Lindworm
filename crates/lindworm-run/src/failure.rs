@@ -4,7 +4,7 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use lindworm_sim::Sim;
-use lindworm_world::{ActionKind, Actions, Button, Pad, PadBits, Project, RunFile, Ways};
+use lindworm_world::{ActionKind, Actions, Button, Pad, PadBits, Pads, Project, RunFile, Ways};
 
 use crate::{message_of, step_or_crash};
 
@@ -37,8 +37,8 @@ fn without_numbers(text: &str) -> String {
 
 /// Does one tick, and says what is wrong after it. A rule that panics leaves a half
 /// updated state, which must not be used again.
-pub(crate) fn step_and_check<W: Project>(sim: &mut Sim<W>, pad: Pad) -> Option<Wrong> {
-    if let Err(crash) = step_or_crash(sim, &[pad]) {
+pub(crate) fn step_and_check<W: Project>(sim: &mut Sim<W>, pads: &Pads) -> Option<Wrong> {
+    if let Err(crash) = step_or_crash(sim, pads) {
         return Some(Wrong::Panic { system: crash.system, said: crash.message });
     }
     W::CHECKS.iter().find_map(|(name, check)| {
@@ -106,7 +106,7 @@ impl fmt::Display for Failure {
         writeln!(f, "What is pressed, from the first tick on:")?;
         let mut rows = self.run.pads.chunk_by(|a, b| a == b);
         for same in rows.by_ref().take(MOST_LINES) {
-            writeln!(f, "  {} x {}", same.len(), held(same[0], &self.run.scenes.actions))?;
+            writeln!(f, "  {} x {}", same.len(), held_by_all(&same[0], &self.run.scenes.actions))?;
         }
         let left = rows.count();
         if left > 0 {
@@ -121,6 +121,18 @@ impl fmt::Debug for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "\n{self}")
     }
+}
+
+/// Everything that all pads hold, by name.
+fn held_by_all(pads: &Pads, actions: &Actions) -> String {
+    let by_player = (1..).zip(&pads[1..]).filter(|(_, pad)| **pad != Pad::default());
+    let mut names: Vec<String> = by_player
+        .map(|(player, pad)| format!("player {player}: {}", held(*pad, actions)))
+        .collect();
+    if names.is_empty() || pads.first() != Pad::default() {
+        names.insert(0, held(pads.first(), actions));
+    }
+    names.join("; ")
 }
 
 /// Everything that one pad holds, by name.
@@ -156,6 +168,9 @@ fn held(pad: Pad, actions: &Actions) -> String {
     }
     if pad.uses_controller() {
         names.push("a controller".to_owned());
+    }
+    if pad.is_lost() {
+        names.push("a controller that was unplugged".to_owned());
     }
     if names.is_empty() { "nothing".to_owned() } else { names.join(", ") }
 }
@@ -207,9 +222,17 @@ pub(crate) fn parts() -> impl Iterator<Item = PadBits> {
         nothing.with_wheel(-1),
         nothing.with_window(u16::MAX),
         nothing.with_controller(true),
+        nothing.of_player(),
+        only_lost(),
     ];
     let whole = buttons.chain(actions).chain(ways).chain(others).map(Pad::to_bits);
     whole.chain([letter])
+}
+
+/// What a pad whose controller is gone has more than others.
+fn only_lost() -> Pad {
+    let [lost, here] = [Pad::lost(), Pad::default().of_player()].map(Pad::to_bits);
+    Pad::from_bits(std::array::from_fn(|at| lost[at] & !here[at]))
 }
 
 #[cfg(test)]
@@ -229,5 +252,10 @@ mod tests {
     fn letters_and_windows_are_told() {
         let pad = Pad::default().with_letter(Some('x')).with_window(1024 * 4 / 3);
         assert_eq!(held(pad, &Actions::default()), "letter 'x', a window of 1.33 : 1");
+        let all = |pads: Pads| held_by_all(&pads, &Actions::default());
+        let space = button_part(Button::Space);
+        assert_eq!(all(space.into()), "Space");
+        let both = Pads::of_players([Pad::default(), space]);
+        assert_eq!(all(both), "player 1: nothing; player 2: Space");
     }
 }

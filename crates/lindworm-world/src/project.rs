@@ -4,23 +4,26 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Game, StateHash, StateHasher, Table, Tick, Vec2};
 
-use crate::camera::{Filming, move_cameras, view};
+use crate::camera::{Filming, move_cameras};
 use crate::interface::{Interface, TABLES, click, finish_interface, pressed_button};
 use crate::load::find;
 use crate::particles::{Emitting, Loose, begin_all, emit, let_loose};
-use crate::physics::{Index, Indexed, near};
+use crate::physics::{Index, Indexed, is_solid, near, on_line};
 use crate::rebuild::Rebuild;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
+use crate::tiles::move_tiles;
 use crate::timer::{Aging, end_lifetimes};
 use crate::transition::advance_transitions;
-use crate::tween::{Tweening, tween_all};
+use crate::tween::{TweenPart, Tweening, tween_all};
+use crate::view::{Cameras, view_with_mouse};
 use crate::writing::write_on;
 use crate::{
-    AnyTable, Bar, Button, Camera, Chosen, Collider, DebugDrawing, Entry, GameSettings, Keys, Log,
-    Mapped, Moving, Objects, Overlay, Pad, Pages, Particles, Picker, Picture, Pin, Place,
-    PushButton, Saved, Scene, Settings, Shape, Sheet, Slider, Sound, Sounds, Soundscape, Sprite,
-    Stack, Text, Tiles, Transition, Tween,
+    AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing, Drawing, Entry,
+    GameSettings, Hit, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad, Pads, Pages,
+    Particles, Picker, Picture, Pin, Place, PushButton, Saved, Scene, Settings, Shape, Sheet,
+    Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
+    Transition, Tween,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -35,14 +38,20 @@ pub struct Blocks<'a> {
     pub place: &'a Table<Place>,
     pub shape: &'a Table<Shape>,
     pub sprite: &'a Table<Sprite>,
+    pub drawing: &'a Table<Drawing>,
+    pub backdrop: &'a Table<Backdrop>,
     pub sheets: &'a [Sheet],
     pub tiles: &'a Table<Tiles>,
     pub collider: &'a Table<Collider>,
+    pub body: &'a Table<Body>,
+    pub touches: &'a Touches,
     #[doc(hidden)]
     pub index: &'a Index,
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub particles: &'a Table<Particles>,
+    pub trail: &'a Table<Trail>,
+    pub line: &'a Table<Line>,
     #[doc(hidden)]
     pub loose: &'a Loose,
     pub tween: &'a Table<Tween>,
@@ -81,7 +90,9 @@ impl Blocks<'_> {
 /// Plays a game in place of a person. It looks at the world and decides what to
 /// press in the next tick, for example with [`Project::press`]. The run ends if it
 /// returns nothing.
-pub type Bot<W> = fn(&W) -> Option<Pad>;
+///
+/// In the code of a game, it can return a [`Pad`] if one person plays, or [`Pads`] for several.
+pub type Bot<W> = fn(&W) -> Option<Pads>;
 
 /// Says what is wrong with the world, or nothing if all is well. The editor and the tests
 /// ask it after every tick, but exported games do not.
@@ -117,7 +128,10 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     fn emitting(&mut self) -> Emitting<'_>;
 
-    fn tweening(&mut self) -> Tweening<'_>;
+    /// Moves every backdrop that moves by itself.
+    fn drift(&mut self);
+
+    fn tweening(&mut self, part: TweenPart) -> Tweening<'_>;
 
     fn transitions(&mut self) -> &mut Table<Transition>;
 
@@ -126,11 +140,21 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     fn tables_mut(&mut self) -> (&mut Objects, Vec<(&'static str, &mut dyn AnyTable)>);
 
-    /// Where the mouse points to in the world.
+    /// Where the mouse points to in the world. If the window is shared, it is what the player
+    /// sees in whose part the mouse is.
     fn mouse(&self) -> Vec2 {
+        self.mouse_of(0)
+    }
+
+    /// Where the mouse points to in what this player sees, also if it left that part of the
+    /// window. There is only one mouse, and it belongs to whoever has the keyboard. For all
+    /// others it stays in the middle of the window, and
+    /// `world.keys.of(player).uses_controller()` tells who aims with a stick.
+    fn mouse_of(&self, player: i32) -> Vec2 {
         let blocks = self.blocks();
-        let (center, camera) = view(&blocks);
-        center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+        let (mouse, window) = (blocks.keys.of(player).mouse_in_view(), blocks.keys.window());
+        let view = view_with_mouse(&Cameras::of(&blocks), player, mouse, window);
+        view.under_mouse(mouse, window)
     }
 
     /// Every object with a [`Collider`] that is not further away from a place than `radius`,
@@ -140,8 +164,70 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         near(&self.blocks(), position, radius)
     }
 
+    /// Everything with a [`Collider`] or solid tiles on the line between two places, the
+    /// closest first. A map is there once, with its first tile. Platforms that only stop what
+    /// comes from above are only there from above.
+    ///
+    /// ```
+    /// # use lindworm_world::{Collider, Hit, Place, Project, Table, Vec2, vec2};
+    /// # extern crate lindworm_world as lindworm;
+    /// # lindworm::project! { components {} systems {} }
+    /// # let mut world = World::empty(0);
+    /// # let wall = world.objects.add("Wall");
+    /// # world.place.set(wall, Place::at(vec2!(5, 0)));
+    /// # world.collider.set(wall, Collider::default());
+    /// # let (eyes, goal) = (Vec2::ZERO, vec2!(9, 0));
+    /// let wall = world.on_line(eyes, goal).into_iter().find(|hit| hit.is_solid);
+    /// # assert_eq!(wall.unwrap().at, vec2!(4.5, 0));
+    /// ```
+    fn on_line(&self, from: Vec2, to: Vec2) -> Vec<Hit> {
+        on_line(&self.blocks(), from, to)
+    }
+
+    /// Whether the collider or the map of an object is in a layer, such as `enemy`.
+    fn is_in_layer(&self, id: EntityId, layer: &str) -> bool {
+        let Blocks { collider, tiles, .. } = self.blocks();
+        let collider = collider.get(id).is_some_and(|collider| collider.layers.has(layer));
+        collider || tiles.get(id).is_some_and(|tiles| tiles.layers.has(layer))
+    }
+
+    /// What an object stands on, if it is solid: the touch of the last physics that points up the
+    /// most. There is none for something steeper than 60 degrees, nor for a coin or a goal.
+    ///
+    /// ```
+    /// # use lindworm_world::{EntityId, Project, fx};
+    /// # extern crate lindworm_world as lindworm;
+    /// # lindworm::project! { components {} systems {} }
+    /// # fn jump(world: &mut World, player: EntityId) {
+    /// if world.keys.pressed("jump") && world.ground_under(player).is_some() {
+    ///     world.body[player].velocity.y = fx!(10);
+    /// }
+    /// # }
+    /// ```
+    fn ground_under(&self, id: EntityId) -> Option<Touch> {
+        const STEEPEST: Fx = Fx::ratio(1, 2);
+
+        let Blocks { collider, touches, .. } = self.blocks();
+        let floors = touches.of(id).filter(|touch| touch.away.y > STEEPEST);
+        let floor =
+            floors.filter(|touch| is_solid(collider, touch.other)).max_by_key(|touch| touch.away.y);
+        floor.filter(|_| is_solid(collider, id)).copied()
+    }
+
+    /// How fast something is, in units per second. This also goes for what has no body, if it
+    /// is solid and a tween or a rule moved it before the last physics, such as a lift.
+    fn velocity_of(&self, id: EntityId) -> Vec2 {
+        let Blocks { body, objects, touches, .. } = self.blocks();
+        let mut around = core::iter::once(id).chain(objects.parents(id));
+        let velocity = around.find_map(|id| {
+            let own = body.get(id).map(|body| body.velocity);
+            own.or_else(|| touches.drive(id).map(|drive| drive.velocity()))
+        });
+        velocity.unwrap_or(Vec2::ZERO)
+    }
+
     /// What a [`Bot`] presses: it holds these buttons down, and points the mouse
-    /// to this place in the world.
+    /// to this place in the world, as the first camera shows it.
     fn press(&self, held: &[Button], mouse: Vec2) -> Pad {
         Pad::new(held.iter().copied(), self.in_view(mouse))
     }
@@ -171,7 +257,12 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     /// The name of the button that the player pressed in this tick, for rules such as
     /// `if world.pressed_button() == Some("Buy")`.
     fn pressed_button(&self) -> Option<&str> {
-        pressed_button(&self.blocks())
+        pressed_button(&self.blocks(), None)
+    }
+
+    /// The same in the overlays of one player.
+    fn pressed_button_of(&self, player: i32) -> Option<&str> {
+        pressed_button(&self.blocks(), Some(player))
     }
 
     /// What a [`Bot`] does to press the button with this name, or to click on something else
@@ -187,23 +278,20 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     /// Where a place in the world is for the mouse of a [`Pad`].
     fn in_view(&self, mouse: Vec2) -> [i16; 2] {
-        let (center, camera) = view(&self.blocks());
-        // A camera without any height must not stop the game.
-        let half = (camera.height * Fx::ratio(1, 2)).max(Fx::ratio(1, 4));
-        let unit = Fx::int(Pad::MOUSE_UNIT.into()) / half;
-        // As far as a pad can point.
-        let most = half * Fx::ratio(799, 100);
-        let way = mouse - center;
-        [way.x, way.y].map(|part| (part.clamp(-most, most) * unit).floor() as i16)
+        let blocks = self.blocks();
+        Cameras::of(&blocks).views()[0].mouse_at(mouse, blocks.keys.window())
     }
 
+    /// What the first camera sees.
     fn picture(&self) -> Picture {
         Picture::new(&self.blocks())
     }
 
-    /// The same for a window of this shape, as in [`Pad::with_window`]. Particles that are far
-    /// outside of it are left out, which makes it much quicker on a large map.
-    fn picture_in(&self, window: u16) -> Picture {
+    /// Everything that a window of this shape shows, as in [`Pad::with_window`], from the bottom
+    /// to the top. There is more than one picture if several players share the window, or if a
+    /// small camera lies over it. Particles that are far outside of it are left out, which makes
+    /// it much quicker on a large map.
+    fn pictures_in(&self, window: u16) -> Vec<Picture> {
         Picture::in_window(&self.blocks(), window)
     }
 
@@ -385,12 +473,14 @@ pub fn begin_tick(
     debug.begin_tick();
     sounds.begin_tick();
     index.begin_tick();
-    keys.update(tick.inputs[0]);
-    settings.full_screen ^= tick.inputs[0].has_switched_window();
+    keys.update(tick.inputs);
+    settings.full_screen ^= tick.inputs.iter().any(|pad| pad.has_switched_window());
 }
 
-/// The components of effects, which are only a part of the hash while something uses them.
-pub const EFFECT_TABLES: [&str; 3] = ["particles", "tween", "transition"];
+/// The components that came after 0.1.7 and are not for menus. They are only a part of the hash
+/// while something uses them.
+pub const EFFECT_TABLES: [&str; 7] =
+    ["particles", "tween", "transition", "drawing", "backdrop", "trail", "line"];
 
 /// The objects of the scene have the same IDs in every round, and those that
 /// rules add never get an old one.
@@ -424,18 +514,29 @@ pub fn remove_gone(world: &mut impl Project) {
 /// Does what no rule has to think of: plays the sounds of new objects, removes those
 /// whose time is over, goes on with all animations and texts, and moves the camera. In the end it
 /// catches values that were set for objects that were already gone.
+/// Everything in the world that moves without a rule or a body moves first, so that the rules
+/// and the physics see where it is in this tick.
+pub fn move_world(world: &mut impl Project) {
+    if !world.blocks().is_paused {
+        tween_all(world.tweening(TweenPart::World));
+        remove_gone(world);
+    }
+}
+
 pub fn end_tick(world: &mut impl Project) {
     play_objects(world.sounding());
     if !world.blocks().is_paused {
         end_lifetimes(world.aging());
         remove_gone(world);
         animate(world.animated());
+        move_tiles(world.mapped());
         move_cameras(world.filming());
     }
     advance_transitions(world);
-    tween_all(world.tweening());
+    tween_all(world.tweening(TweenPart::Screen));
     remove_gone(world);
     emit(world.emitting());
+    world.drift();
     finish_interface(world);
     write_on(world.texts());
     let (objects, tables) = world.tables_mut();
@@ -448,14 +549,14 @@ pub fn end_tick(world: &mut impl Project) {
 pub fn bytes(blocks: &Blocks) -> u64 {
     const OF_AN_OBJECT: u64 = 500;
     let own = blocks.particles.iter().map(|(_, particles)| particles.bytes());
-    let loose = blocks.loose.iter().map(|(_, particles)| particles.bytes());
+    let loose = blocks.loose.particles().map(|(_, left)| left.it.bytes());
     u64::from(blocks.objects.count()) * OF_AN_OBJECT + own.chain(loose).sum::<u64>()
 }
 
 /// Lets the effects of objects begin that have just come from a scene. A menu that slides in
 /// would be seen where it ends otherwise, for one picture.
 pub fn begin_effects(world: &mut impl Project) {
-    tween_all(Tweening { is_beginning: true, ..world.tweening() });
+    tween_all(world.tweening(TweenPart::New));
     begin_all(world.emitting());
 }
 
@@ -469,8 +570,8 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 ///
 /// `World` is a plain struct with one public table per component. Next to the
 /// components of the game it has `place`, `shape`, `sprite`, `animation`, `tiles`,
-/// `text`, `body`, `collider`, `hinge`, `camera`, `sound`, `lifetime`, `particles`, `tween`
-/// and `transition`, those of an interface, which are `overlay`, `pin`, `stack`, `pages`,
+/// `text`, `body`, `collider`, `hinge`, `camera`, `sound`, `lifetime`, `particles`, `tween`,
+/// `transition`, `drawing`, `backdrop`, `trail` and `line`, those of an interface, which are `overlay`, `pin`, `stack`, `pages`,
 /// `button`, `slider`, `picker`, `entry` and `bar`, and these fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
@@ -557,6 +658,10 @@ macro_rules! project {
             particles: $crate::Particles,
             tween: $crate::Tween,
             transition: $crate::Transition,
+            drawing: $crate::Drawing,
+            backdrop: $crate::Backdrop,
+            trail: $crate::Trail,
+            line: $crate::Line,
             overlay: $crate::Overlay,
             pin: $crate::Pin,
             stack: $crate::Stack,
@@ -850,6 +955,15 @@ macro_rules! __world {
             pub fn shake_camera(&mut self, strength: $crate::Fx) {
                 self.camera.iter_mut().for_each(|(_, camera)| camera.shake(strength));
             }
+
+            /// Shakes the controller of the player, from 0 to 1, for example when something
+            /// explodes. Nothing happens if they use the keyboard. If several shakes come
+            /// together, the strongest one counts. They can make it weaker with
+            /// `world.settings.rumble`.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn rumble(&mut self, strength: $crate::Fx, seconds: $crate::Fx) {
+                self.keys.rumble(strength, strength, seconds);
+            }
         }
 
         impl $crate::Game for World {
@@ -871,6 +985,7 @@ macro_rules! __world {
                             tick,
                         );
                         $crate::__private::use_interface(world);
+                        $crate::__private::move_world(world);
                     },
                 },
                 $($crate::System {
@@ -1015,7 +1130,7 @@ macro_rules! __world {
 
         impl $crate::Project for World {
             const BOTS: &'static [(&'static str, $crate::Bot<World>)] =
-                &[$((stringify!($bot), $bot)),*];
+                &[$((stringify!($bot), |world| $bot(world).map(::core::convert::Into::into))),*];
             const CHECKS: &'static [(&'static str, $crate::Check<World>)] =
                 &[$((stringify!($check), $check)),*];
 
@@ -1026,13 +1141,19 @@ macro_rules! __world {
                     place: &self.place,
                     shape: &self.shape,
                     sprite: &self.sprite,
+                    drawing: &self.drawing,
+                    backdrop: &self.backdrop,
                     sheets: self.__beginning.sheets(),
                     tiles: &self.tiles,
                     collider: &self.collider,
+                    body: &self.body,
+                    touches: &self.touches,
                     index: &self.__index,
                     text: &self.text,
                     camera: &self.camera,
                     particles: &self.particles,
+                    trail: &self.trail,
+                    line: &self.line,
                     loose: &self.__loose,
                     tween: &self.tween,
                     transition: &self.transition,
@@ -1095,15 +1216,30 @@ macro_rules! __world {
                     objects: &self.objects,
                     place: &self.place,
                     overlay: &self.overlay,
+                    drawing: &self.drawing,
+                    backdrop: &self.backdrop,
                     tween: &self.tween,
                     particles: &mut self.particles,
+                    trail: &mut self.trail,
                     loose: &mut self.__loose,
                     tick: self.tick,
                     is_paused: self.__pause.is_on,
                 }
             }
 
-            fn tweening(&mut self) -> $crate::__private::Tweening<'_> {
+            fn drift(&mut self) {
+                $crate::__private::drift(
+                    &mut self.backdrop,
+                    &self.objects,
+                    &self.overlay,
+                    self.__pause.is_on,
+                );
+            }
+
+            fn tweening(
+                &mut self,
+                part: $crate::__private::TweenPart,
+            ) -> $crate::__private::Tweening<'_> {
                 $crate::__private::Tweening {
                     objects: &mut self.objects,
                     place: &mut self.place,
@@ -1111,8 +1247,7 @@ macro_rules! __world {
                     tween: &mut self.tween,
                     overlay: &self.overlay,
                     transition: &self.transition,
-                    is_paused: self.__pause.is_on,
-                    is_beginning: false,
+                    part,
                 }
             }
 
@@ -1167,6 +1302,7 @@ macro_rules! __world {
                     text: &mut self.text,
                     tween: &mut self.tween,
                     camera: &self.camera,
+                    drawing: &mut self.drawing,
                     overlay: &mut self.overlay,
                     pin: &self.pin,
                     stack: &mut self.stack,

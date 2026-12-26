@@ -24,6 +24,7 @@ mod layout;
 mod lock;
 mod marks;
 mod mcp;
+mod motions;
 mod names;
 mod outline;
 mod own;
@@ -41,7 +42,9 @@ mod scenes;
 mod settings;
 mod sheets;
 mod sounds;
+mod speed;
 mod stage;
+mod stats;
 #[cfg(test)]
 mod tests;
 mod themes;

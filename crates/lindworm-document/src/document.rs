@@ -153,7 +153,7 @@ impl Document {
         for (name, new) in all.others {
             match old.other(&name) {
                 Some(old) => changes.extend(replace_objects(&name, old, &new)),
-                None => changes.push(Change::AddScene { name, scene: new }),
+                None => changes.push(Change::AddScene { name, scene: Box::new(new) }),
             }
         }
         self.apply(name, changes)
@@ -632,7 +632,10 @@ mod tests {
         let copy = |from: &str| SceneObject { from: Some(from.to_owned()), ..object(2, Some(1)) };
         let scene = |objects| Scene { objects, ..Scene::default() };
         let mut document = document();
-        let add = |name: &str, scene| Change::AddScene { name: name.to_owned(), scene };
+        let add = |name: &str, scene: Scene| {
+            let (name, scene) = (name.to_owned(), Box::new(scene));
+            Change::AddScene { name, scene }
+        };
         let changes = [
             add("room", scene(vec![object(1, None), copy("gate")])),
             add("level", scene(vec![object(1, None), copy("room"), object(3, None)])),

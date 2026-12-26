@@ -2,9 +2,16 @@ use lindworm::prelude::*;
 
 use crate::{World, bullet, ending, game, settings};
 
-/// Walks, aims with the mouse or a stick, and shoots.
+/// What the second player is tinted with.
+const SECOND: Color = Color::hex(0xFFB05A);
+
+/// Walks, aims with the mouse or a stick, and shoots. All players share their hearts.
 #[derive(Component)]
 pub struct Player {
+    /// Who plays it.
+    #[default(1)]
+    #[range(1..=2)]
+    pub number: i32,
     /// Units per second.
     #[default(8)]
     #[range(0..=20)]
@@ -30,11 +37,43 @@ pub struct Player {
     /// Whether it was aimed with a stick last, and not with the mouse.
     #[hidden]
     pub uses_stick: bool,
+    /// Whether the game was paused because the controller is gone.
+    #[hidden]
+    pub is_missed: bool,
+}
+
+/// The first one stands in every arena. A second one comes and goes with whoever plays it.
+pub fn come_and_go(world: &mut World) {
+    let players = world.player.ids();
+    let Some(&first) = players.first() else { return };
+    let position = world.objects.place(&world.place, first).position;
+    for number in world.keys.players() {
+        if !world.player.iter().any(|(_, player)| player.number == number) {
+            let id = world.add_scene("parts/player", position);
+            world.player[id].number = number;
+            if number > 1 {
+                world.sprite[id].color = SECOND;
+            }
+            world.add_scene("parts/puff", position);
+        }
+    }
+    for id in players {
+        if !world.keys.is_here(world.player[id].number) {
+            world.objects.remove(id);
+        }
+    }
+}
+
+/// The player who is the closest to a place.
+pub fn closest(world: &World, place: Vec2) -> Option<Vec2> {
+    let players = world.player.iter();
+    let places = players.map(|(id, _)| world.objects.place(&world.place, id).position);
+    places.min_by_key(|player| (*player - place).length_squared())
 }
 
 pub fn walk(world: &mut World) {
-    let direction = world.keys.direction_of("move");
     for (id, player) in world.player.iter() {
+        let direction = world.keys.of(player.number).direction_of("move");
         let velocity = &mut world.body[id].velocity;
         *velocity += (direction * player.speed - *velocity) * (player.grip * STEP);
         let is_walking = direction != Vec2::ZERO;
@@ -43,11 +82,17 @@ pub fn walk(world: &mut World) {
 }
 
 pub fn aim(world: &mut World) {
-    let stick = world.keys.direction_of("aim");
     let stick_speed = settings::stick_speed(world);
-    let mouse = world.mouse();
-    let has_mouse_moved = world.keys.has_mouse_moved();
-    for (id, player) in world.player.iter_mut() {
+    let is_shared = world.keys.players().len() > 1;
+    for id in world.player.ids() {
+        let number = world.player[id].number;
+        let (keys, mouse) = (world.keys.of(number), world.mouse_of(number));
+        let (stick, has_mouse_moved) = (keys.direction_of("aim"), keys.has_mouse_moved());
+        let player = &mut world.player[id];
+        if is_shared && keys.uses_controller() {
+            // The mouse is for the other one.
+            player.uses_stick = true;
+        }
         if stick != Vec2::ZERO {
             player.uses_stick = true;
             let angle = &mut world.place[id].angle;
@@ -65,15 +110,18 @@ pub fn aim(world: &mut World) {
 }
 
 pub fn shoot(world: &mut World) {
-    let is_shooting = world.keys.held("shoot");
     for id in world.player.ids() {
         let player = &mut world.player[id];
+        let is_shooting = world.keys.of(player.number).held("shoot");
         player.loading.run();
         if is_shooting && !player.loading.is_running() {
             player.loading.start(player.reload);
+            let number = player.number;
             let place = world.objects.place(&world.place, id);
             // From the end of the gun in the picture.
             bullet::fire(world, place.point(vec2!(0.75, -0.19)), place.angle);
+            // Only the weak motor, because this is felt all the time.
+            world.keys.rumble_for(number, [Fx::ZERO, fx!(0.25)], fx!(0.06));
         }
     }
 }
@@ -87,19 +135,22 @@ pub fn get_hurt(world: &mut World) {
         player.safe.run();
         if let Some(touch) = hit.filter(|_| !player.safe.is_running()) {
             player.safe.start(player.safe_time);
+            let number = player.number;
             for (_, game) in world.game.iter_mut() {
                 game.health -= 1;
             }
             let health = game::health(world);
-            world.log.write(format!("The player is hit, health {health}"));
+            world.log.write(format!("Player {number} is hit, health {health}"));
             world.body[id].velocity += touch.away * KNOCKBACK;
             let position = world.objects.place(&world.place, id).position;
             world.add_scene("parts/hurt", position);
-            world.shake_camera(fx!(0.35) * settings::shake(world));
+            world.shake_camera(fx!(0.35));
+            world.keys.rumble_for(number, [fx!(0.8); 2], fx!(0.25));
             world.sounds.play("hurt.wav");
             if health <= 0 {
-                world.objects.remove(id);
+                world.player.ids().into_iter().for_each(|id| world.objects.remove(id));
                 ending::lose(world);
+                return;
             }
         }
         flicker(world, id);

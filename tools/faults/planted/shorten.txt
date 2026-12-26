@@ -27,9 +27,9 @@ A shorter run is sent back although it does not fail when it is repeated
 program: -p lindworm --test link
 @ crates/lindworm-link/src/serve.rs
 <<<
-        failure.repeats().then(|| failure.run.pads.into_iter().map(Pad::to_bits).collect())
+        failure.repeats().then(|| failure.run.pads.iter().map(Pads::to_bits).collect())
 ---
-        Some(failure.run.pads.into_iter().map(Pad::to_bits).collect())
+        Some(failure.run.pads.iter().map(Pads::to_bits).collect())
 >>>
 
 === a-series-goes-on-with-a-game-that-is-gone

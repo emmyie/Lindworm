@@ -452,6 +452,27 @@ fn a_long_list_scrolls_to_what_is_chosen() {
     assert!((top - fx!(2.1)).abs() < fx!(0.01), "at the upper end of the track: {top}");
 }
 
+/// What was scrolled out lies behind the button below the list, which once followed instead of
+/// it. So the last lines could not be reached without a mouse.
+#[test]
+fn a_long_list_goes_on_to_its_end_before_what_is_below_it() {
+    let back = "\nobject 00000030 Back\n  in 00000001\n  place\n    position 0 -7\n  shape\n    \
+                size 6 1\n  button\n";
+    let mut player = Player::at(&(long_list() + back));
+    let numbers = (0..10).map(|number| format!("Button {number}"));
+    let mut all: Vec<String> = numbers.chain(["Back".to_owned()]).collect();
+    for key in [Button::Down, Button::Up] {
+        // Twice, so that it also gets from the end to the start.
+        for name in all.iter().chain(&all) {
+            assert_eq!(player.chosen(), name, "{key:?}");
+            // Sometimes before the list has scrolled all the way.
+            player.press(key);
+        }
+        player.press(if key == Button::Down { Button::Up } else { Button::Down });
+        all.reverse();
+    }
+}
+
 const NAME: &str = "lindworm-scene 1
 
 object 00000001 Menu
@@ -943,4 +964,29 @@ fn keys_work_however_close_the_camera_is() {
         chosen.push(player.chosen().to_owned());
     }
     assert_eq!(chosen, ["Resume", "More", "Volume", "Resume"]);
+}
+
+/// What is hidden leaves no gap, and nobody can get to it.
+#[test]
+fn a_hidden_line_of_a_menu_is_not_there_for_the_player() {
+    let mut player = Player::at(MENU);
+    let places = |player: &Player| {
+        let place = |name| player.world.place[player.find(name)].position.y;
+        [place("Resume"), place("More"), place("Volume")]
+    };
+    let [first, second, _] = places(&player);
+    let resume = player.find("Resume");
+    let hidden = lindworm::Drawing { hidden: true, ..lindworm::Drawing::default() };
+    player.world.drawing.set(resume, hidden);
+    player.wait(1);
+    let [_, more, volume] = places(&player);
+    assert!(more > second, "the ones below come up, {more} {second}");
+    assert_eq!(more - volume, first - second);
+    for _ in 0..4 {
+        player.press(Button::Down);
+        assert_ne!(player.chosen(), "Resume");
+    }
+    player.world.drawing[resume].hidden = false;
+    player.wait(1);
+    assert_eq!(places(&player)[0], first, "it still has its turn");
 }

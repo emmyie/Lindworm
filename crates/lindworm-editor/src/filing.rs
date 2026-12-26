@@ -622,7 +622,7 @@ impl Workspace {
         let mut free = (2..)
             .filter_map(|number| self.free_scene_name(&format!("{stem}_{number}"), folder).ok());
         let copy = free.next().unwrap_or_default();
-        let change = Change::AddScene { name: copy.clone(), scene };
+        let change = Change::AddScene { name: copy.clone(), scene: Box::new(scene) };
         let step = format!("Duplicate {}", files::name(path));
         self.change_files(&step, Vec::new(), vec![change])?;
         self.look_at_files();

@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
-use lindworm_world::{Cells, FontFile, Fx, MAIN, Points, SceneObject, is_clip_name};
+use lindworm_world::{
+    Cells, FontFile, Fx, Layers, MAIN, Path, Points, SceneObject, SoundFile, is_clip_name,
+};
 
 use super::tree::{object_icon, went_far};
 use super::{
@@ -13,6 +15,7 @@ use super::{
 };
 use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
+use crate::checks::names_of_layers;
 use crate::findings::{Repair, hangs_on_itself};
 use crate::names::title;
 use crate::run::Phase;
@@ -31,6 +34,8 @@ pub struct InspectorState {
     /// Shows what the scene starts with while a game is on the screen.
     pub shows_start: bool,
     search: String,
+    /// Which of several files of a sound is heard next.
+    heard: usize,
     /// The component that Delete and Copy are about.
     pub marked: Option<String>,
     /// Opens the list of components as soon as the inspector is drawn.
@@ -908,6 +913,11 @@ fn show_field(
             show_points(workspace, ui, row, component, value.as_deref());
             None
         }
+        FieldKind::Path => {
+            show_path(workspace, ui, row, component, value.as_deref());
+            None
+        }
+        FieldKind::Layers => show_layers(workspace, ui, id, row, value.as_deref()),
         FieldKind::Text if has_lines(workspace, component, field) => {
             let hint = if value.is_none() { MIXED } else { "" };
             ui.tip(row, "Enter keeps it. Shift Enter starts a new line.");
@@ -929,6 +939,36 @@ fn show_field(
 
 fn is_form(component: &str, field: &FieldInfo) -> bool {
     matches!(component, "shape" | "collider") && field.name == "form"
+}
+
+/// The names of layers, which can be typed, or chosen from those that the game has already.
+fn show_layers(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    id: Id,
+    mut row: Rect,
+    value: Option<&str>,
+) -> Option<Edit> {
+    let list = id.with("list");
+    if ui.icon_button(row.cut_right(24.0), Icon::ChevronDown, "Layers of this game", false) {
+        ui.open(list);
+    }
+    row.cut_right(2.0);
+    let hint = if value.is_none() { MIXED } else { "" };
+    let typed = ui.text_field(id, row, value.unwrap_or_default(), hint).map(Edit::Text);
+    if !ui.is_open(list) {
+        return typed;
+    }
+    let own = Layers::from(value.unwrap_or_default());
+    let known = names_of_layers(workspace.document.all(), workspace.components());
+    let mut entries: Vec<Entry> =
+        known.iter().map(|name| checked(own.has(name), name.as_str())).collect();
+    if entries.is_empty() {
+        let text = "None yet. Type a name to make one".to_owned();
+        entries.push(Entry { text, disabled: true, ..Entry::default() });
+    }
+    let name = known.iter().nth(ui.menu(list, row, &entries)?)?;
+    Some(Edit::Layer(name.clone(), !own.has(name)))
 }
 
 /// How many corners a free form has, and what can be done with them. They are moved in
@@ -972,6 +1012,34 @@ fn show_points(
     ui.text(left, &text, Style::Body, ui.theme.muted);
 }
 
+/// How many points a line has. They are moved in the scene.
+fn show_path(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    mut row: Rect,
+    component: &str,
+    value: Option<&str>,
+) {
+    let count = value.map(|text| Path::parse(text).map_or(0, |path| path.iter().count()));
+    let text = match count {
+        None => MIXED.to_owned(),
+        Some(0) => "None yet".to_owned(),
+        Some(1) => "1 point".to_owned(),
+        Some(count) => format!("{count} points"),
+    };
+    // Only the line of the engine is drawn in the scene.
+    if component == "line" {
+        let is_single = workspace.selection.len() == 1;
+        if is_single && ui.icon_button(row.cut_right(24.0), Icon::Line, "Draw it anew", false) {
+            drawing::start(workspace, Some(component));
+        }
+        if ui.clicks(row) {
+            drawing::choose(workspace, component);
+        }
+    }
+    ui.text(row.inset(7.0, 0.0), &text, Style::Body, ui.theme.muted);
+}
+
 /// How many tiles a map has. They are painted in the scene.
 fn show_tiles(counted: &mut CountedMap, ui: &mut Ui, row: Rect, value: Option<&str>) {
     let count = value.map(|text| counted.count(text));
@@ -1001,7 +1069,7 @@ fn change(workspace: &mut Workspace, component: &str, field: &FieldInfo, edit: &
     }
     // Everything up to the next click is undone at once.
     let gesture = match edit {
-        Edit::Text(_) => None,
+        Edit::Text(_) | Edit::Layer(..) => None,
         _ => Some(workspace.view.gesture),
     };
     workspace.set_fields(component, &field.name, values, gesture);
@@ -1015,6 +1083,8 @@ enum Edit {
     Text(String),
     /// What was picked, which has no opacity of its own.
     Color(Color),
+    /// Whether this layer is one of those that are named.
+    Layer(String, bool),
     Number(NumberEdit),
     /// Only `x` or only `y` of a vector.
     Axis(usize, NumberEdit),
@@ -1026,6 +1096,12 @@ impl Edit {
         match self {
             Edit::Text(new) => new.clone(),
             Edit::Color(new) => write_color(*new, read_color(old)),
+            Edit::Layer(name, true) => format!("{old}, {name}"),
+            Edit::Layer(name, false) => {
+                let old = Layers::from(old);
+                let others: Vec<&str> = old.iter().filter(|other| other != name).collect();
+                others.join(", ")
+            }
             Edit::Number(edit) => new_number(edit, old, field, step),
             Edit::Axis(axis, edit) => {
                 let (x, y) = old.split_once(' ').unwrap_or(("0", "0"));
@@ -1180,16 +1256,47 @@ fn show_sound(
     mut row: Rect,
     value: Option<&str>,
 ) -> Option<String> {
-    let name = value.unwrap_or_default();
-    if workspace.sounds.player.get(name).is_some() {
+    let names: Vec<&str> = SoundFile::names_in(value.unwrap_or_default()).collect();
+    let mut found = None;
+    if !names.is_empty() {
+        found = show_more_sounds(workspace, ui, id, row.cut_right(26.0).middle(24.0, 24.0), &names);
+    }
+    let there: Vec<&str> =
+        names.iter().copied().filter(|name| workspace.sounds.player.get(name).is_some()).collect();
+    if !there.is_empty() {
         let button = row.cut_right(26.0).middle(24.0, 24.0);
-        let is_playing = workspace.sounds.player.is_trying_out(name);
-        let icon = if is_playing { Icon::Stop } else { Icon::Play };
+        let playing = there.iter().position(|name| workspace.sounds.player.is_trying_out(name));
+        let icon = if playing.is_some() { Icon::Stop } else { Icon::Play };
         if ui.icon_button(button, icon, "Hear the sound", false) {
-            workspace.sounds.try_out(name);
+            // Of several, each click plays the next one.
+            let place = playing.unwrap_or(workspace.view.inspector.heard % there.len());
+            workspace.view.inspector.heard = place + 1;
+            workspace.sounds.try_out(there[place]);
         }
     }
-    choose_file(workspace, ui, id, row, Asset::Sound, value)
+    found.or(choose_file(workspace, ui, id, row, Asset::Sound, value))
+}
+
+/// Adds other files to a sound, or takes them away again. One of them is played by chance.
+fn show_more_sounds(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    id: Id,
+    button: Rect,
+    names: &[&str],
+) -> Option<String> {
+    let menu = id.with("more sounds");
+    if ui.icon_button(button, Icon::Plus, "More files, one of them by chance", false) {
+        ui.open(menu);
+    }
+    let files = workspace.assets(Asset::Sound);
+    let entries: Vec<Entry> =
+        files.iter().map(|file| checked(names.contains(&file.as_str()), file.as_str())).collect();
+    let file = files.get(ui.menu(menu, button, &entries)?)?;
+    let is_new = !names.contains(&file.as_str());
+    let kept = names.iter().copied().filter(|name| name != file);
+    let all: Vec<&str> = kept.chain(is_new.then_some(file.as_str())).collect();
+    Some(all.join(", "))
 }
 
 /// A field for the name of a font. Every game has some, which are no files.
@@ -1614,6 +1721,18 @@ mod tests {
         let picked = Edit::Color(Color::hex(0x102030));
         let new = ["ff000040", "00ff00", "0000ff80"].map(|old| picked.apply(old, &color, 1.0));
         assert_eq!(new, ["10203040", "102030", "10203080"]);
+    }
+
+    #[test]
+    fn every_object_keeps_its_other_layers() {
+        let layers = field(FieldKind::Layers, None);
+        let new = |is_on| {
+            let edit = Edit::Layer("enemy".to_owned(), is_on);
+            let new = ["", "enemy", "wall, enemy"].map(|old| edit.apply(old, &layers, 1.0));
+            new.map(|new| check(&layers.kind, &new).unwrap())
+        };
+        assert_eq!(new(true), ["enemy", "enemy", "enemy, wall"]);
+        assert_eq!(new(false), ["", "", "wall"]);
     }
 
     /// The opacity of a copy can be the one that its scene gives it.

@@ -2,8 +2,11 @@ lindworm-scene 1
 
 object 00000001 Player
   place
+  drawing
+    by_height true
+    foot 0.5
   sprite
-    order 3
+    order 2
     picture player.png
     size 1.5 1.5
   animation

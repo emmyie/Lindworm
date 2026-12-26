@@ -104,7 +104,7 @@ mod tests {
     use crate::runs::Player;
 
     fn run(scene: &str, hashes: &[u32], tables: &[(&str, &[Field], &[u16])]) -> SavedRun {
-        let mut run = SavedRun::new(Player::Ai, 0, scene, &[Default::default(); 3]);
+        let mut run = SavedRun::new(Player::Ai, 0, scene, &vec![Default::default(); 3]);
         run.hashes = hashes.to_vec();
         let tables =
             tables.iter().map(|(name, fields, hashes)| TableHashes::new(name, fields, hashes));

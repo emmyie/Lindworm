@@ -80,6 +80,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.pressed_button()` | The name of the [button](interface.md#react-to-a-button) that is pressed in this tick, or `None` |
 | `world.click("Play")` | What a player does to [click on a button](interface.md#let-a-bot-press-buttons), for bots and tests |
 | `world.mouse()` | Where the mouse points in the world |
+| `world.keys.of(2)` | What only [player 2](players.md) does |
 | `world.touches` | What [touched what](physics.md#touches) in the last physics |
 | `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
 | `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
@@ -88,7 +89,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.saved` | [Progress](#save-progress) that stays when the game is closed |
 | `world.random` | Random numbers |
 | `world.log` | Notes for the timeline |
-| `world.debug` | [Lines and circles](#see-what-a-rule-is-doing) that only the editor shows |
+| `world.debug` | [Lines, circles and values](#see-what-a-rule-is-doing) that only the editor shows |
 | `world.tick` | The number of this tick, starting at 1 |
 | `world.tile_kind(map, cell)` | What is in a cell of a [map](#maps) |
 | `world.add_scene("bullet", position)` | Adds a copy of a [scene](objects.md#scenes), and returns its outermost object |
@@ -160,13 +161,12 @@ To try something out, a rule can also ask for a key itself, as in `world.keys.he
 
 ### Jump
 
-An object stands on something if a touch points up, away from the ground.
+Nobody jumps out of thin air, so the rule asks whether there is ground under the object.
 
 ```rust
 pub fn jump(world: &mut World) {
     for id in world.basket.ids() {
-        let is_on_ground = world.touches.of(id).any(|touch| touch.away.y > fx!(0.5));
-        if is_on_ground && world.keys.pressed("jump") {
+        if world.keys.pressed("jump") && world.ground_under(id).is_some() {
             world.body[id].velocity.y = fx!(10);
         }
     }
@@ -240,6 +240,20 @@ pub fn animate(world: &mut World) {
 The editor lists a name that no picture has under **Problems**.
 
 An animation that does not repeat stays at its last frame. `is_over()` tells when that was shown, and `start_over()` shows it again. Without a name, `play(0..=3)` shows these frames again and again.
+
+`reaches` tells when a frame appears. It is true for one tick, so this plays a sound each time a foot touches the ground:
+
+```rust
+pub fn steps(world: &mut World) {
+    for id in world.basket.ids() {
+        // The third frame of the animation, counted from 0.
+        let has_landed = world.animation.get(id).is_some_and(|animation| animation.reaches(2));
+        if has_landed {
+            world.sounds.play("step.wav");
+        }
+    }
+}
+```
 
 A rule can also make an object with an animation:
 
@@ -478,28 +492,35 @@ The systems under `always` run in every tick, also without a pause, and before a
 | `world.settings.resolution` | 0 | How many rows of pixels are drawn, such as 1080 for 1920 x 1080. A window gets this size. On a full screen, fewer rows look softer and are less work for a slow graphics card. With 0, the window keeps its size, and the picture is as sharp as the screen. |
 | `world.settings.vsync` | `true` | Shows a new picture only when the screen is ready for it, so that it never tears |
 | `world.settings.fps_cap` | 0 | How many pictures are shown in a second at most, up to 1000. With 0 there is no cap. With vsync, there are never more than the screen shows. Browsers always use vsync. |
+| `world.settings.background_fps_cap` | 0 | The same while another window is in front, which saves power. With 0 there is only the other cap. The rules go on at their speed. |
+| `world.settings.low_latency` | `false` | Prepares only one picture ahead, and not two. The screen shows a little sooner what the player does, but a slow computer shows fewer pictures. |
+| `world.settings.whole_pixels` | `false` | For [pixel art](editor.md#pixel-art). With a `resolution`, every pixel of the picture becomes a sharp square of 2 x 2, 3 x 3 or more pixels on the screen, and all are the same size. What is left over at the edges stays black. A window keeps its size. |
 | `world.settings.smooth_edges` | `true` | Blends the edges of shapes and turned pictures with what is behind them (anti-aliasing). Without it they have steps, as in old games. |
+| `world.settings.brightness` | 1 | How bright everything is. More is for screens that are too dark, and black stays black. 0.5 to 1.5 is a good range. |
+| `world.settings.bloom` | 1 | How strongly things shine, as a part of the **Bloom** of the [camera](objects.md#camera). With 0, a slow graphics card has less to do. |
+| `world.settings.shake` | 1 | How far `world.shake_camera` shakes the picture. Some players get sick from it, so let them choose 0. |
+| `world.settings.particles` | 1 | How many of all [particles](effects.md) are drawn, from 0 for none to 1 for all. Rules never notice. |
 | `world.settings.mouse_speed` | 1 | How fast the mouse is while the game has a [crosshair](input.md#a-crosshair-instead-of-the-arrow) |
+| `world.settings.rumble` | 1 | How strongly [controllers shake](input.md#let-the-controller-shake), from 0 for not at all to 1 |
 | `world.settings.interface_size` | 1 | How large menus and everything else in an [overlay](objects.md#overlay) is, for players who need larger letters |
 
-The full screen, vsync, the cap and the smooth edges can start with other values. Choose them in the [settings of the project](editor.md#settings).
+The first eight can start with other values. Choose them in the [settings of the project](editor.md#settings).
 
 For everything else, choose a name of your own. Such a setting is a number:
 
 ```rust
-pub fn choose_shaking(world: &mut World) {
-    if world.keys.pressed("less_shaking") {
-        world.settings.set("shaking", fx!(0.3));
+pub fn choose_help(world: &mut World) {
+    if world.keys.pressed("more_help") {
+        world.settings.set("aim_help", fx!(0.5));
     }
     if world.keys.pressed("full_screen") {
         world.settings.full_screen = !world.settings.full_screen;
     }
 }
 
-pub fn shake_as_chosen(world: &mut World) {
-    // 1, if the player never chose anything.
-    let shaking = world.settings.get("shaking").unwrap_or(fx!(1));
-    world.shake_camera(fx!(0.5) * shaking);
+pub fn aim_help(world: &World) -> Fx {
+    // 0, if the player never chose anything.
+    world.settings.get("aim_help").unwrap_or(fx!(0))
 }
 ```
 
@@ -577,6 +598,16 @@ pub fn show_ways(world: &mut World) {
 ```
 
 There is also `rect(center, size, color)` for the outline of a box. Everything stays for one tick, so draw it again in every tick. The lines are thin at any zoom, and the texts are always small.
+
+A value that belongs to no place goes to the [statistics](playing.md#see-how-fast-it-runs), which **F9** shows:
+
+```rust
+pub fn count_stars(world: &mut World) {
+    world.debug.value("Stars", world.star.iter().count());
+}
+```
+
+It also stays for one tick. With the same name again, it takes the place of the one before.
 
 ## Bots
 
@@ -678,7 +709,7 @@ mod tests {
 | Code | What it does |
 |---|---|
 | `Sim::<World>::new(seed, &scenes)` | A game before its first tick. The same seed gives the same random numbers. |
-| `sim.step(&[pad])` | Plays one tick with what is pressed |
+| `sim.step(&[pad])` | Plays one tick with what is pressed. With [several players](players.md#bots-tests-and-ais), it is `sim.step(&pads)`. |
 | `sim.game()` | The [world](#the-world), to look at |
 | `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
 | `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. |

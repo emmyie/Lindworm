@@ -62,9 +62,9 @@ What is pinned stays at the edge of a window of 16 by 9
 test: -p lindworm-world --test interface what_is_pinned_holds_on_to_the_edge_of_every_window
 @ crates/lindworm-world/src/interface/layout.rs
 <<<
-            let window = interface.keys.window_half();
+            let window = view.window_half(interface.keys.window());
 ---
-            let window = Vec2::new(Fx::ratio(16, 9), Fx::ONE);
+            let window = view.window_half(0);
 >>>
 
 === every-game-has-the-hash-of-an-interface

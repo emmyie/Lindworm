@@ -5,14 +5,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use lindworm_link::{
-    ComponentInfo, FromGame, GameProcess, Hashes, IssueInfo, Moment, Named, ObjectInfo, Received,
-    Rows, ToGame, ValueName, Watched,
+    ComponentInfo, FromGame, GameProcess, Hashes, Inputs, IssueInfo, Moment, Named, ObjectInfo,
+    Received, Rows, ToGame, ValueName, Watched,
 };
-use lindworm_world::{EntityId, PadBits, TICKS_PER_SECOND};
+use lindworm_world::{EntityId, TICKS_PER_SECOND};
 
 use crate::findings::why_it_strays;
 use crate::project::{Folder, Problem, build_now};
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, lost_message};
+use crate::speed::Speed;
 use crate::upgrade;
 
 /// A tick, or the start of the game, that takes longer counts as an endless loop.
@@ -40,6 +41,8 @@ pub struct Game {
     pub warnings: Vec<String>,
     /// What the game printed since it started the last run.
     pub printed: String,
+    /// How long the rules of the last run took.
+    pub speed: Speed,
     /// See [`FromGame::DoesNotRepeat`].
     strays_from: Option<u32>,
 }
@@ -105,7 +108,7 @@ pub struct Repeated {
 #[derive(Default)]
 pub struct BotRun {
     /// Also the one of a tick that could not be finished.
-    pub inputs: Vec<PadBits>,
+    pub inputs: Vec<Inputs>,
     /// What the rules wrote in each finished tick.
     pub logs: Vec<Vec<String>>,
     /// What is wrong with the code of the bot. The rules are not to blame.
@@ -166,10 +169,12 @@ impl Game {
             checks: Vec::new(),
             warnings: build.warnings,
             printed: String::new(),
+            speed: Speed::default(),
             strays_from: None,
         };
         match game.next(LONGEST_TICK)? {
-            FromGame::Ready { components, bots, checks, .. } => {
+            FromGame::Ready { components, bots, checks, rules, .. } => {
+                game.speed = Speed::new(rules);
                 game.components = components;
                 game.bots = bots;
                 game.checks = checks;
@@ -257,9 +262,10 @@ impl Game {
     }
 
     /// Starts anew, and repeats these inputs up to the end or to a crash.
-    pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<PadBits>) -> Result<Repeated, Lost> {
+    pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<Inputs>) -> Result<Repeated, Lost> {
         self.printed.clear();
         self.strays_from = None;
+        self.speed.replace(Vec::new());
         self.process.send(ToGame::Run { seed, scene: scene.to_owned(), inputs, show: u32::MAX });
         let mut found = Vec::new();
         let mut lines = Vec::new();
@@ -269,7 +275,10 @@ impl Game {
             match message.map_err(|problem| Lost { tick: done + 1, problem })? {
                 FromGame::Started { issues } => found = issues,
                 FromGame::Repeating { tick } => done = tick,
-                FromGame::Repeated { log } => lines = log,
+                FromGame::Repeated { log, times } => {
+                    lines = log;
+                    self.speed.replace(times);
+                }
                 FromGame::Moment(moment) => {
                     return Ok(Repeated { issues: found, log: lines, moment: *moment });
                 }
@@ -279,9 +288,13 @@ impl Game {
     }
 
     /// Goes one tick further.
-    pub fn step(&mut self, input: PadBits) -> Result<Moment, String> {
+    pub fn step(&mut self, input: Inputs) -> Result<Moment, String> {
         self.process.send(ToGame::Step { input });
-        self.moment(LONGEST_TICK)
+        let mut moment = self.moment(LONGEST_TICK)?;
+        if let Some(work) = moment.work.take() {
+            self.speed.add(moment.tick, work.rules);
+        }
+        Ok(moment)
     }
 
     /// Lets a bot go on for at most this many ticks. There is no moment if the
@@ -292,7 +305,10 @@ impl Game {
         loop {
             match self.next(LONGEST_TICK) {
                 Ok(FromGame::Pressed { input }) => run.inputs.push(input),
-                Ok(FromGame::Played { log }) => run.logs.push(log),
+                Ok(FromGame::Played { log, times }) => {
+                    run.logs.push(log);
+                    self.speed.push(times);
+                }
                 Ok(FromGame::BotDone { problem }) => {
                     run.problem = problem;
                     let moment = self.moment(LONGEST_ANSWER);
@@ -341,7 +357,7 @@ impl Game {
 
     /// The inputs of the run, made as short as they can be while the same goes wrong.
     /// Nothing if nothing does.
-    pub fn shorten(&mut self) -> Result<Option<Vec<PadBits>>, String> {
+    pub fn shorten(&mut self) -> Result<Option<Vec<Inputs>>, String> {
         self.process.send(ToGame::Shorten);
         match self.answer(LONGEST_ANSWER)? {
             FromGame::Shortened { inputs } => Ok(inputs),

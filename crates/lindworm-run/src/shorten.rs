@@ -6,7 +6,7 @@ use std::panic;
 use std::sync::Once;
 
 use lindworm_sim::Sim;
-use lindworm_world::{Pad, PadBits, Project, RunFile, Ways};
+use lindworm_world::{Pad, PadBits, Pads, Project, RunFile, Ways};
 
 use crate::failure::{Failure, Wrong, parts, step_and_check, way_of, way_part};
 use crate::history::{ROOM, bytes_of, has_room};
@@ -71,9 +71,9 @@ fn shorten_in<W: Project>(
 /// The shortest run so far that fails.
 struct Best<'a, W> {
     wrong: Wrong,
-    pads: Vec<Pad>,
+    pads: Vec<Pads>,
     /// As it was before anything was changed.
-    first_pads: Vec<Pad>,
+    first_pads: Vec<Pads>,
     /// The state after every `stride` ticks, from the start.
     kept: Vec<Sim<W>>,
     stride: usize,
@@ -89,11 +89,11 @@ impl<'a, W: Project> Best<'a, W> {
         let mut stride = (run.pads.len() / MOST_KEPT).max(CLOSEST_KEPT);
         let mut sim = Sim::<W>::new(run.seed, &run.scenes);
         let mut kept = vec![sim.clone()];
-        for (ticks, pad) in (1..).zip(&run.pads) {
+        for (ticks, pads) in (1..).zip(&run.pads) {
             if !go_on() {
                 return None;
             }
-            if let Some(wrong) = step_and_check(&mut sim, *pad) {
+            if let Some(wrong) = step_and_check(&mut sim, pads) {
                 let pads = run.pads[..ticks].to_vec();
                 let first_pads = pads.clone();
                 let effort = EFFORT + EFFORT_PER_TICK * pads.len() as u32;
@@ -112,11 +112,17 @@ impl<'a, W: Project> Best<'a, W> {
         None
     }
 
+    /// Everything that could be simpler, for each player there ever was.
+    fn simpler(&self) -> impl Iterator<Item = Simpler> + use<W> {
+        let most = self.pads.iter().map(|pads| pads.len()).max().unwrap_or(1);
+        (0..most).flat_map(|place| changes().map(move |change| Simpler { place, change }))
+    }
+
     fn shorten(&mut self) {
         loop {
             let before = self.pads.clone();
             // In the whole run at once, which is cheap and makes the changes much fewer.
-            for simpler in simpler() {
+            for simpler in self.simpler() {
                 if simpler.changes(&self.pads) {
                     self.attempt(simpler.apply(&self.pads));
                 }
@@ -134,7 +140,7 @@ impl<'a, W: Project> Best<'a, W> {
 
     /// Plays other inputs, and takes them if the same goes wrong. They must be shorter,
     /// or hold less.
-    fn attempt(&mut self, mut pads: Vec<Pad>) -> bool {
+    fn attempt(&mut self, mut pads: Vec<Pads>) -> bool {
         if pads == self.pads || self.effort == 0 {
             return false;
         }
@@ -149,7 +155,7 @@ impl<'a, W: Project> Best<'a, W> {
                 return false;
             }
             self.effort = effort;
-            if let Some(wrong) = step_and_check(&mut sim, pads[ticks - 1]) {
+            if let Some(wrong) = step_and_check(&mut sim, &pads[ticks - 1]) {
                 if !self.wrong.is_like(&wrong) {
                     return false;
                 }
@@ -202,7 +208,7 @@ impl<'a, W: Project> Best<'a, W> {
                 pads.drain(span.clone());
                 if !self.attempt(pads) {
                     let mut pads = self.pads.clone();
-                    pads[span].fill(Pad::default());
+                    pads[span].fill(Pads::default());
                     self.attempt(pads);
                 }
                 end = start;
@@ -231,7 +237,7 @@ impl<'a, W: Project> Best<'a, W> {
 
     /// Presses something simpler in one span of equal inputs at a time.
     fn simplify_spans(&mut self) {
-        for simpler in simpler() {
+        for simpler in self.simpler() {
             // Most of them change nothing anywhere.
             if !simpler.changes(&self.pads) {
                 continue;
@@ -242,7 +248,7 @@ impl<'a, W: Project> Best<'a, W> {
                 let (start, end) = (edges[at], edges[at + 1]);
                 let mut pads = self.pads.clone();
                 let changed = simpler.apply(&pads[start..end]);
-                pads[start..end].copy_from_slice(&changed);
+                pads[start..end].clone_from_slice(&changed);
                 self.attempt(pads);
                 at += 1;
             }
@@ -255,14 +261,14 @@ impl<'a, W: Project> Best<'a, W> {
         while at + 1 < self.edges().len() && self.effort > 0 {
             let edges = self.edges();
             let (start, mut high) = (edges[at], edges[at + 1] - edges[at]);
-            let pad = self.pads[start];
+            let held = self.pads[start].clone();
             let mut low = 1;
             while low < high && self.effort > 0 {
                 let middle = low.midpoint(high);
                 let mut pads = self.pads.clone();
                 // The run can have ended in this span by now.
                 let end = (start + high).min(pads.len());
-                if pads.get(start) != Some(&pad) || start + middle >= end {
+                if pads.get(start) != Some(&held) || start + middle >= end {
                     break;
                 }
                 pads.drain(start + middle..end);
@@ -277,53 +283,72 @@ impl<'a, W: Project> Best<'a, W> {
     }
 }
 
+/// The pad in this place, which is 0 for that of no player.
+fn pad_at(pads: &Pads, place: usize) -> Pad {
+    pads.get(place).copied().unwrap_or_default()
+}
+
 fn holds(pad: Pad, part: PadBits) -> bool {
     pad.to_bits().iter().zip(part).any(|(bits, part)| bits & part != 0)
 }
 
-/// A way to press something simpler.
+/// A way to press something simpler, for the pad in one place.
 #[derive(Clone, Copy)]
-enum Simpler {
+struct Simpler {
+    place: usize,
+    change: Change,
+}
+
+#[derive(Clone, Copy)]
+enum Change {
     /// Lets go of what has these bits: a key, action, direction, the mouse or all.
     LetGo(PadBits),
     /// Turns the direction in this place to one that keys can point in.
     Turn(usize, fn([i8; 2]) -> [i8; 2]),
 }
 
-fn simpler() -> impl Iterator<Item = Simpler> {
+fn changes() -> impl Iterator<Item = Change> {
     let turns = (0..Ways::default().len()).flat_map(|place| {
-        [Simpler::Turn(place, along_one_axis), Simpler::Turn(place, along_both_axes)]
+        [Change::Turn(place, along_one_axis), Change::Turn(place, along_both_axes)]
     });
-    let everything = Simpler::LetGo([u128::MAX; 3]);
-    std::iter::once(everything).chain(parts().map(Simpler::LetGo)).chain(turns)
+    let everything = Change::LetGo([u128::MAX; 3]);
+    std::iter::once(everything).chain(parts().map(Change::LetGo)).chain(turns)
+}
+
+impl Change {
+    fn apply(self, pad: Pad) -> Pad {
+        let mut bits = pad.to_bits();
+        let (mask, new) = match self {
+            Change::LetGo(part) => (part, PadBits::default()),
+            Change::Turn(place, turn) => {
+                let way = turn(way_of(pad, place));
+                let mask = way_part(place, [-1, -1]).to_bits();
+                (mask, way_part(place, way).to_bits())
+            }
+        };
+        for ((bits, mask), new) in bits.iter_mut().zip(mask).zip(new) {
+            *bits = *bits & !mask | new;
+        }
+        Pad::from_bits(bits)
+    }
 }
 
 impl Simpler {
-    /// Whether any of these pads is pressed differently with it.
-    fn changes(self, pads: &[Pad]) -> bool {
-        match self {
-            Simpler::LetGo(part) => pads.iter().any(|pad| holds(*pad, part)),
-            Simpler::Turn(place, turn) => {
-                pads.iter().any(|pad| turn(way_of(*pad, place)) != way_of(*pad, place))
-            }
-        }
+    /// Whether anything is pressed differently with it in one of these ticks.
+    fn changes(self, pads: &[Pads]) -> bool {
+        pads.iter().map(|pads| pad_at(pads, self.place)).any(|pad| match self.change {
+            Change::LetGo(part) => holds(pad, part),
+            Change::Turn(place, turn) => turn(way_of(pad, place)) != way_of(pad, place),
+        })
     }
 
-    fn apply(self, pads: &[Pad]) -> Vec<Pad> {
-        let change = |pad: &Pad| {
-            let mut bits = pad.to_bits();
-            let (mask, new) = match self {
-                Simpler::LetGo(part) => (part, PadBits::default()),
-                Simpler::Turn(place, turn) => {
-                    let way = turn(way_of(*pad, place));
-                    let mask = way_part(place, [-1, -1]).to_bits();
-                    (mask, way_part(place, way).to_bits())
-                }
-            };
-            for ((bits, mask), new) in bits.iter_mut().zip(mask).zip(new) {
-                *bits = *bits & !mask | new;
+    fn apply(self, pads: &[Pads]) -> Vec<Pads> {
+        let change = |pads: &Pads| {
+            let mut all = pads.to_vec();
+            if let Some(pad) = all.get_mut(self.place) {
+                *pad = self.change.apply(*pad);
             }
-            Pad::from_bits(bits)
+            Pads::from(all.as_slice())
         };
         pads.iter().map(change).collect()
     }
@@ -396,7 +421,7 @@ mod tests {
         let mut random = Rng::new(1, 0);
         let mut pad = || {
             let keys = [Button::A, Button::D, Button::W].into_iter();
-            Pad::new(keys.filter(|_| random.below(4) == 0), [0, 0])
+            Pad::new(keys.filter(|_| random.below(4) == 0), [0, 0]).into()
         };
         let pads = (0..900).map(|_| pad()).collect();
         let run = RunFile { seed: 1, scenes: Scene::default(), pads, ..RunFile::default() };
@@ -414,7 +439,7 @@ mod tests {
             failure.run.pads
         });
         assert!(little == much && little.len() == 719, "{} and {}", little.len(), much.len());
-        let held = |pads: &[Pad]| pads.iter().filter(|pad| **pad != Pad::default()).count();
+        let held = |pads: &[Pads]| pads.iter().filter(|pads| **pads != Pads::default()).count();
         assert_eq!(held(&little), 1, "only the two keys are left");
     }
 }

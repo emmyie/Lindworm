@@ -11,7 +11,7 @@ use lindworm_player::{KeyReader, Media, Pictures};
 use lindworm_world::__private::{emit_for_editor, is_in_sight, keep_for_editor, show_at_rest};
 use lindworm_world::{
     Align, AreaForm, Cell, EntityId, FieldValue, Form, Fx, Objects, Outline, Part, Place, Points,
-    Project, Scene, Sheet, Swarm, Tiles, Vec2, Vertical, edges,
+    Project, Scene, Sheet, Swarm, Tile, TileForm, Tiles, Vec2, Vertical, edges,
 };
 
 use crate::outline::{self, At};
@@ -30,6 +30,16 @@ const ROUND: u32 = 90;
 
 /// The smallest size that dragging can make.
 const SMALLEST: f32 = 0.05;
+
+/// Who looks through a camera.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum SeenBy {
+    Nobody,
+    Everybody,
+    Player(i32),
+    /// It has a part of the window, over the others.
+    Small,
+}
 
 pub struct Stage {
     world: World,
@@ -75,6 +85,17 @@ pub struct Figure {
     pub corners: Vec<At>,
 }
 
+/// A side of something solid, as a line in the world.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Side {
+    pub ends: [At; 2],
+    /// Things go through it, because it belongs to a platform and does not point up.
+    pub is_open: bool,
+}
+
+/// A side of a platform holds things if it points up at least this much, as in the physics.
+const UPWARD: f32 = 0.5;
+
 /// What dragging a corner changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sized {
@@ -83,6 +104,8 @@ pub enum Sized {
     Collider,
     Text,
     Camera,
+    /// Its points are moved one by one.
+    Line,
     /// Painted, and not resized. It can be moved and turned.
     Tiles,
     /// A copy with nothing to show itself, but with things inside of it that have.
@@ -107,6 +130,11 @@ impl Stage {
             own.filter_map(|(id, object)| Some((object.scene_id?, id))).collect();
         let entities: Vec<EntityId> = wanted.iter().filter_map(|id| ids.get(id).copied()).collect();
         show_at_rest(&mut world, window.shape(), &entities);
+        // They are edited where they belong, wherever the camera is.
+        world
+            .backdrop
+            .iter_mut()
+            .for_each(|(_, backdrop)| backdrop.scroll = Vec2::new(Fx::ONE, Fx::ONE));
         let is_unseen = |(_, entity): &(&u32, &EntityId)| !is_in_sight(&world, **entity);
         let unseen = ids.iter().filter(is_unseen).map(|(id, _)| *id).collect();
         let places = scene.objects.iter().zip(0..).map(|(object, place)| (object.id, place));
@@ -201,11 +229,26 @@ impl Stage {
         self.world.camera.iter().next().is_some()
     }
 
-    /// Whether the game looks through this camera. It takes the first one, and
-    /// those of the main scene are there before those of a level.
+    /// Who sees what this camera shows. The game takes the first one for everybody, and the
+    /// first one of each player. Those of the main scene are there before those of a level.
+    pub fn seen_by(&self, id: u32) -> SeenBy {
+        let camera = self.entity(id).and_then(|entity| self.world.camera.get(entity));
+        let Some(camera) = camera else { return SeenBy::Nobody };
+        if camera.is_small() {
+            return SeenBy::Small;
+        }
+        let large = || self.world.camera.iter().filter(|(_, camera)| !camera.is_small());
+        let first = |player: i32| large().find(|(_, camera)| camera.player == player);
+        let is_first = first(camera.player).map(|(entity, _)| entity) == self.entity(id);
+        match camera.player {
+            0 if is_first && !self.has_outer_camera && first(1).is_none() => SeenBy::Everybody,
+            1.. if is_first => SeenBy::Player(camera.player),
+            _ => SeenBy::Nobody,
+        }
+    }
+
     pub fn is_looked_through(&self, id: u32) -> bool {
-        let first = self.world.camera.iter().next().map(|(entity, _)| entity);
-        !self.has_outer_camera && first.is_some() && first == self.entity(id)
+        self.seen_by(id) != SeenBy::Nobody
     }
 
     pub fn is_hidden(&self, id: u32) -> bool {
@@ -258,6 +301,8 @@ impl Stage {
             Sized::Tiles
         } else if world.collider.has(entity) {
             Sized::Collider
+        } else if self.sides_of(entity).is_some() {
+            Sized::Line
         } else if world.camera.has(entity) {
             Sized::Camera
         } else if world.stack.has(entity) {
@@ -289,6 +334,11 @@ impl Stage {
             && let Some(stack) = self.world.stack.get(entity)
         {
             return self.around_stack(entity, stack);
+        }
+        if self.sized_entity(entity) == Sized::Line
+            && let Some(sides) = self.sides_of(entity)
+        {
+            return around_points(sides.as_flattened());
         }
         let place = self.world.objects.place(&self.world.place, entity);
         let angle = radians(place.angle);
@@ -347,6 +397,12 @@ impl Stage {
     /// Nothing if the component has another form, or no points.
     pub fn corners(&self, id: u32, component: &str) -> Option<Vec<At>> {
         let entity = self.entity(id)?;
+        if component == "line" {
+            let mut points = self.points_of_line(id)?;
+            // The last one is wherever the other object is.
+            points.truncate(points.len() - usize::from(self.world.line[entity].to.is_some()));
+            return Some(points);
+        }
         let (form, _, points) = self.form_of(entity, component)?;
         let place = self.place(id);
         let corners: Vec<At> = points.iter().map(|at| point(place.point(at))).collect();
@@ -393,6 +449,59 @@ impl Stage {
             changes.push(set(id, part, "points", text.clone()));
         }
         changes
+    }
+
+    /// All points of a line in the world, in the order in which they are written.
+    pub fn points_of_line(&self, id: u32) -> Option<Vec<At>> {
+        let line = self.world.line.get(self.entity(id)?)?;
+        let place = self.place(id);
+        let points: Vec<At> = line.points.iter().map(|at| point(place.point(at))).collect();
+        (!points.is_empty()).then_some(points)
+    }
+
+    pub fn is_closed_line(&self, id: u32) -> bool {
+        self.entity(id).and_then(|id| self.world.line.get(id)).is_some_and(|line| line.closed)
+    }
+
+    /// Every straight part of the line of an object, as it is drawn.
+    pub fn line_sides(&self, id: u32) -> Vec<[At; 2]> {
+        self.entity(id).and_then(|entity| self.sides_of(entity)).unwrap_or_default()
+    }
+
+    fn sides_of(&self, entity: EntityId) -> Option<Vec<[At; 2]>> {
+        let line = self.world.line.get(entity)?;
+        let bends = line.bends(entity, &self.world.blocks())?;
+        let ends: Vec<At> = bends.iter().map(|bend| point(bend.at)).collect();
+        Some(ends.windows(2).map(|ends| [ends[0], ends[1]]).collect())
+    }
+
+    /// Makes a line go through these points in the world.
+    pub fn go_through(&self, id: u32, points: &[At]) -> Vec<Change> {
+        let place = self.place(id);
+        let inner = points.iter().map(|at| point(place.inner_point(to_vec(*at))));
+        vec![set(id, "line", "points", points_text(&inner.collect::<Vec<At>>()))]
+    }
+
+    /// Like [`Stage::go_through`], with the points that [`Stage::corners`] told.
+    pub fn move_points(&self, id: u32, points: &[At]) -> Vec<Change> {
+        let mut points = points.to_vec();
+        let has_end = self
+            .entity(id)
+            .and_then(|id| self.world.line.get(id))
+            .is_some_and(|it| it.to.is_some());
+        let last = self.points_of_line(id).and_then(|all| all.last().copied());
+        points.extend(last.filter(|_| has_end));
+        self.go_through(id, &points)
+    }
+
+    /// Where something stands that is sorted by height, as a line as wide as it is.
+    pub fn ground_of(&self, id: u32) -> Option<[At; 2]> {
+        let drawing = self.world.drawing.get(self.entity(id)?)?;
+        let place = self.place(id);
+        let height = point(place.position)[1] - number(drawing.foot) * point(place.scale)[1].abs();
+        let Bounds { center, half, .. } = self.bounds(id);
+        let across = half[0].max(half[1]);
+        drawing.by_height.then_some([[center[0] - across, height], [center[0] + across, height]])
     }
 
     /// Whether an object can go around these points in the world.
@@ -523,7 +632,7 @@ impl Stage {
                 let height = number(world.camera.get(entity)?.height);
                 Some([height * lindworm_player::NORMAL_RATIO, height])
             }
-            Sized::Collider | Sized::Tiles | Sized::Contents | Sized::Nothing => None,
+            Sized::Collider | Sized::Line | Sized::Tiles | Sized::Contents | Sized::Nothing => None,
         }
     }
 
@@ -567,9 +676,9 @@ impl Stage {
         }
     }
 
-    /// The sides of solid tiles that things can touch, as lines in the world. Only those
-    /// of cells that are at least partly in `view`.
-    pub fn solid_sides(&self, view: Bounds) -> Vec<[[f32; 2]; 2]> {
+    /// The sides of solid tiles that things can touch. Only those of cells that are at least
+    /// partly in `view`.
+    pub fn solid_sides(&self, view: Bounds) -> Vec<Side> {
         let mut sides = Vec::new();
         for (entity, tiles) in self.world.tiles.iter() {
             let is_hidden =
@@ -582,19 +691,31 @@ impl Stage {
             let most = |values: [i32; 4]| values.into_iter().fold(i32::MIN, i32::max);
             let low = Cell::new(least(xs), least(ys));
             let high = Cell::new(most(xs), most(ys));
-            let corners_at = |cell| {
-                let tile = tiles.cells.get(cell)?;
-                Some(sheet.form(tile.number)?.corners_of(tile))
-            };
-            for (cell, _) in tiles.cells.within(low, high) {
+            let is_platform =
+                |tile: Tile| sheet.form(tile.number).is_some_and(TileForm::is_platform);
+            for (cell, tile) in tiles.cells.within(low, high) {
+                let is_wood = is_platform(tile);
+                // What goes through a platform can touch the tiles next to it.
+                let corners_at = |cell| {
+                    let tile =
+                        tiles.cells.get(cell).filter(|tile| is_wood || !is_platform(*tile))?;
+                    Some(sheet.form(tile.number)?.corners_of(tile))
+                };
                 // Corners are counted in halves of a tile.
                 let place = |[x, y]: [i8; 2]| {
                     let [x, y] = [(x, cell.x), (y, cell.y)]
                         .map(|(half, cell)| cell as f32 + f32::from(half) / 2.0);
                     corner.outer([x * side[0], y * side[1]])
                 };
-                let open = edges(cell, corners_at).into_iter().filter(|edge| edge.is_open);
-                sides.extend(open.map(|edge| [place(edge.start), place(edge.end)]));
+                let seen = edges(cell, corners_at).into_iter().filter(|edge| edge.is_open);
+                sides.extend(seen.map(|edge| {
+                    let along = [0, 1].map(|axis| f32::from(edge.end[axis] - edge.start[axis]));
+                    // In a mirror, they go around the other way.
+                    let way = (side[0] * side[1]).signum();
+                    let along = [along[0] * side[0] * way, along[1] * side[1] * way];
+                    let ends = [place(edge.start), place(edge.end)];
+                    Side { ends, is_open: is_wood && !points_up(along) }
+                }));
             }
         }
         sides
@@ -620,13 +741,15 @@ impl Stage {
         (half != [0.0; 2]).then_some((bounds, is_round))
     }
 
-    /// The outline of every collider.
-    pub fn colliders(&self) -> impl Iterator<Item = Figure> {
-        let is_shown = |(entity, _): &(EntityId, &_)| {
-            placed(&self.world.objects, *entity).is_none_or(|id| !self.is_hidden(id))
+    /// The outline of every collider, and whether it only stops what comes from above.
+    pub fn colliders(&self) -> impl Iterator<Item = (Figure, bool)> {
+        let is_shown = |entity: EntityId| {
+            placed(&self.world.objects, entity).is_none_or(|id| !self.is_hidden(id))
         };
-        let shown = self.world.collider.iter().filter(is_shown);
-        shown.filter_map(|(entity, _)| self.figure_of(entity, "collider"))
+        let shown = self.world.collider.iter().filter(move |(entity, _)| is_shown(*entity));
+        shown.filter_map(|(entity, collider)| {
+            Some((self.figure_of(entity, "collider")?, collider.one_way))
+        })
     }
 
     /// The point where a hinge holds the object, and the middle of the other
@@ -691,7 +814,7 @@ impl Stage {
             Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
             Sized::Text => changes.extend(self.resize_text(id, bounds, size[0])),
             Sized::Camera => changes.push(set(id, "camera", "height", decimal(size[1], 2))),
-            Sized::Tiles | Sized::Contents | Sized::Nothing => {}
+            Sized::Line | Sized::Tiles | Sized::Contents | Sized::Nothing => {}
         }
         changes
     }
@@ -802,7 +925,45 @@ fn placed(objects: &Objects, entity: EntityId) -> Option<u32> {
     object.scene_id
 }
 
+/// Whether a side points up that goes along here, counterclockwise around what is solid.
+fn points_up([x, y]: At) -> bool {
+    -x > UPWARD * x.hypot(y)
+}
+
+/// An upright box around some points.
+fn around_points(points: &[At]) -> Bounds {
+    let ends = [0, 1].map(|axis| {
+        let along = || points.iter().map(|at| at[axis]);
+        (along().fold(f32::MAX, f32::min), along().fold(f32::MIN, f32::max))
+    });
+    let center = ends.map(|(low, high)| (low + high) / 2.0);
+    Bounds { center, angle: 0.0, half: ends.map(|(low, high)| (high - low) / 2.0) }
+}
+
 impl Figure {
+    /// The sides that hold something if this is a platform. Something round has none.
+    pub fn tops(&self) -> Vec<[At; 2]> {
+        const BOX: [At; 4] = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+
+        if self.is_round {
+            return Vec::new();
+        }
+        let corners = if self.corners.is_empty() { &BOX[..] } else { &self.corners };
+        let half = self.bounds.half;
+        let sized = |[x, y]: &At| [x * half[0], y * half[1]];
+        let ends = corners.iter().map(sized).zip(corners.iter().cycle().skip(1).map(sized));
+        let sides: Vec<[At; 2]> = ends.map(|(start, end)| [start, end]).collect();
+        // Free forms can go around the other way.
+        let area: f32 =
+            sides.iter().map(|[start, end]| start[0] * end[1] - end[0] * start[1]).sum();
+        let way = area.signum();
+        let is_top = |[start, end]: &[At; 2]| {
+            points_up([(end[0] - start[0]) * way, (end[1] - start[1]) * way])
+        };
+        let tops = sides.into_iter().filter(is_top);
+        tops.map(|side| side.map(|end| self.bounds.outer(end))).collect()
+    }
+
     pub fn contains(&self, at: At) -> bool {
         if self.corners.is_empty() {
             return self.bounds.contains(at, 0.0);
@@ -1261,6 +1422,45 @@ object 00000003 Right
             let text = document.scene().get(1).unwrap().part("text").unwrap();
             assert_eq!(text.field("width"), Some("12"));
         }
+    }
+
+    /// A platform shows which of its sides holds things, whichever way it is turned.
+    #[test]
+    fn only_what_points_up_is_the_top_of_a_platform() {
+        let tops = |more: &str| {
+            let text = format!("lindworm-scene 1\n\nobject 1 Plank\n{more}");
+            let stage = Stage::new(&Scene::parse(&text).unwrap());
+            let (figure, is_platform) = stage.colliders().next().unwrap();
+            assert!(is_platform);
+            figure.tops()
+        };
+        let sized = "  collider\n    size 4 2\n    one_way true\n";
+        let [[right, left]] = tops(sized)[..] else { panic!("a box has one") };
+        assert!(close(right, [2.0, 1.0]) && close(left, [-2.0, 1.0]));
+        // The physics takes what is up for the platform itself.
+        let turned = format!("  place\n    angle 90\n{sized}");
+        let [[right, left]] = tops(&turned)[..] else { panic!("a box has one") };
+        assert!(close(right, [-1.0, 2.0]) && close(left, [-1.0, -2.0]));
+        // Clockwise, with a roof that has two sides.
+        let free = "  collider\n    form Free\n    points -2 0, 0 1, 2 0\n    one_way true\n";
+        assert_eq!(tops(free).len(), 2);
+        assert!(tops("  collider\n    form Round\n    one_way true\n").is_empty());
+    }
+
+    #[test]
+    fn things_go_through_the_sides_and_the_bottom_of_platform_tiles() {
+        let text = "lindworm-scene 1\n\nobject 1 Land\n  tiles\n    picture land.png\n    \
+                    cells \n      0 0 0 1\n";
+        let mut scene = Scene::parse(text).unwrap();
+        let platform = TileForm::named("platform").unwrap();
+        let forms = [(0, platform), (1, TileForm::FULL)].into_iter().collect();
+        scene.sheets.push(Sheet { columns: 2, forms, ..Sheet::new("land.png") });
+        let stage = Stage::new(&scene);
+        let view = Bounds { center: [0.0; 2], angle: 0.0, half: [5.0; 2] };
+        let sides = stage.solid_sides(view);
+        let open = sides.iter().filter(|side| side.is_open);
+        // The full tile covers the right side of the platform, but not the other way round.
+        assert_eq!((sides.len(), open.count()), (7, 2), "{sides:?}");
     }
 
     const EXTREME: &str = "lindworm-scene 1

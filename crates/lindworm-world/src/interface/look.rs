@@ -20,7 +20,9 @@ pub fn show_all(interface: &mut Interface) {
     show_values(interface);
     show_hints(interface);
     interface.bar.ids().into_iter().for_each(|id| show_bar(interface, id));
-    let chosen = interface.top().and_then(|(overlay, _)| interface.overlay[overlay].chosen);
+    let tops = interface.players().into_iter().filter_map(|player| interface.top(player));
+    let chosen: Vec<EntityId> =
+        tops.filter_map(|(overlay, _)| interface.overlay[overlay].chosen).collect();
     let is_down = interface.keys.is_down(Button::MouseLeft);
     let grabbed = interface.overlay.iter().filter_map(|(_, overlay)| overlay.grabbed);
     let grabbed: Vec<EntityId> = grabbed.filter(|_| is_down).collect();
@@ -33,7 +35,7 @@ pub fn show_all(interface: &mut Interface) {
             && interface.button.has(id)
             && interface.is_mouse_over(id, Fx::ZERO);
         let is_open = interface.button.get(id).is_some_and(|button| is_open(interface, button));
-        let glow = match chosen == Some(id) {
+        let glow = match chosen.contains(&id) {
             true => Fx::ONE,
             false if is_open => fx!(0.6),
             false => Fx::ZERO,

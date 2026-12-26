@@ -16,6 +16,7 @@ use crate::marks::Mark;
 use crate::names::title;
 use crate::project::files::name;
 use crate::run::Phase;
+use crate::stats::Level;
 use crate::upgrade;
 use crate::view::{
     self, Dialog, FindBox, NewFile, NewKind, Search, drawing, effects, painting, parts,
@@ -71,6 +72,7 @@ pub enum Action {
     ToolDiamond,
     ToolHexagon,
     ToolFree,
+    ToolLine,
     ToolText,
     ToolPaint,
     Erase,
@@ -104,6 +106,7 @@ pub enum Action {
     WatchAgain,
     SlowMotion,
     Mute,
+    Statistics,
     KeepProgress,
     ForgetProgress,
     StepBack,
@@ -237,6 +240,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, key(KeyCode::Space)),
     info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, letter('m')),
     info(Action::Mute, "Mute the game", Some(Icon::VolumeOff), Menu::Game, NO_KEY),
+    info(Action::Statistics, "Statistics", Some(Icon::Gauge), Menu::Game, key(KeyCode::F9)),
     info(Action::KeepProgress, "Keep progress between runs", None, Menu::Game, NO_KEY),
     info(Action::ForgetProgress, "Forget the kept progress", None, Menu::Game, NO_KEY),
     info(Action::StepBack, "One tick back", Some(Icon::StepBack), Menu::Game, letter(',')),
@@ -263,6 +267,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::ToolDiamond, "Draw a diamond", Some(Icon::Diamond), Menu::None, NO_KEY),
     info(Action::ToolHexagon, "Draw a hexagon", Some(Icon::Hexagon), Menu::None, NO_KEY),
     info(Action::ToolFree, "Draw a free form", Some(Icon::Free), Menu::None, letter('d')),
+    info(Action::ToolLine, "Draw a line", Some(Icon::Line), Menu::None, letter('l')),
     info(Action::ToolText, "Write text", Some(Icon::Text), Menu::None, letter('t')),
     info(Action::ToolPaint, "Paint tiles", Some(Icon::Brush), Menu::None, letter('p')),
     info(Action::Erase, "Erase tiles", Some(Icon::Eraser), Menu::None, letter('e')),
@@ -446,6 +451,7 @@ pub fn is_on(workspace: &Workspace, action: Action) -> bool {
         Action::Grid => workspace.view.grid,
         Action::Colliders => workspace.view.colliders,
         Action::Mute => workspace.sounds.loudness.is_muted,
+        Action::Statistics => workspace.stats.level != Level::Off,
         Action::KeepProgress => workspace.progress.is_on(),
         Action::WatchAgain => workspace.run.is_watching(),
         Action::SlowMotion => workspace.run.is_slow(),
@@ -459,7 +465,8 @@ pub fn is_on(workspace: &Workspace, action: Action) -> bool {
         | Action::ToolHexagon => {
             drawing::drawn_by(action).is_some_and(|(form, _)| workspace.tool == Tool::Form(form))
         }
-        Action::ToolFree => workspace.tool == Tool::Free,
+        Action::ToolFree => workspace.tool == Tool::Free && !drawing::is_line(workspace),
+        Action::ToolLine => workspace.tool == Tool::Free && drawing::is_line(workspace),
         Action::ToolText => workspace.tool == Tool::Text,
         Action::ToolPaint => workspace.tool == Tool::Paint,
         Action::Hide => are_marked(workspace, Mark::Hidden),
@@ -675,6 +682,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             }
         }
         Action::ToolFree => drawing::start(workspace, None),
+        Action::ToolLine => drawing::start_line(workspace),
         Action::ToolText => workspace.tool = Tool::Text,
         Action::ToolPaint => painting::choose_way(workspace, Way::Brush),
         Action::Erase => painting::choose_way(workspace, Way::Eraser),
@@ -727,6 +735,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::SlowMotion => workspace.run.toggle_slow_motion(),
         // Remembered by the window, for all projects.
         Action::Mute => workspace.sounds.loudness.is_muted ^= true,
+        Action::Statistics => workspace.stats.level = workspace.stats.level.next(),
         Action::KeepProgress => workspace.progress.toggle(),
         Action::ForgetProgress => {
             workspace.progress.forget();

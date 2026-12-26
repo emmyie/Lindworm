@@ -7,8 +7,9 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Rng, StateHash, StateHasher, Table, Vec2, hash_fields};
 
-use crate::camera::view;
+use crate::blocks::distance;
 use crate::rebuild::Rebuild;
+use crate::view::{Cameras, View};
 use crate::{Blocks, Choice, Component, FieldValue, Kind, Objects, Place};
 
 /// The name of a file in the folder `sounds` of the project, such as `jump.wav`.
@@ -18,6 +19,18 @@ pub struct SoundFile(pub String);
 impl From<&str> for SoundFile {
     fn from(name: &str) -> SoundFile {
         SoundFile(name.to_owned())
+    }
+}
+
+impl SoundFile {
+    /// The files that it is one of, which is mostly only one.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        SoundFile::names_in(&self.0)
+    }
+
+    /// The files in a text such as `step1.wav, step2.wav`.
+    pub fn names_in(text: &str) -> impl Iterator<Item = &str> {
+        text.split(',').map(str::trim).filter(|name| !name.is_empty())
     }
 }
 
@@ -56,7 +69,8 @@ pub enum Play {
 /// Plays a sound. The place of the object says where it comes from.
 #[derive(Component, Debug)]
 pub struct Sound {
-    /// A WAV or OGG file in the folder `sounds`.
+    /// A WAV or OGG file in the folder `sounds`. With several, such as `step1.wav, step2.wav`,
+    /// it is one of them by chance, and never the same twice in a row.
     pub file: SoundFile,
     /// Once, again and again for as long as the object is there, or as the music of
     /// the game, which goes on until other music starts.
@@ -119,13 +133,37 @@ pub struct Sounds {
     music: Option<Sound>,
     /// The groups whose volume was changed.
     groups: Vec<Group>,
+    /// Which one it was last of several files.
+    picks: Vec<Pick>,
 }
-hash_fields!(Sounds { played, music, groups });
+
+impl StateHash for Sounds {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        let Sounds { played, music, groups, picks } = self;
+        played.hash_into(hasher);
+        music.hash_into(hasher);
+        groups.hash_into(hasher);
+        // These came with 0.2.0. The hashes that games have stored before stay the same.
+        if !picks.is_empty() {
+            picks.hash_into(hasher);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Pick {
+    files: SoundFile,
+    last: u32,
+    /// How often one was chosen.
+    count: u32,
+}
+hash_fields!(Pick { files, last, count });
 
 impl Rebuild for Sounds {
     fn rebuilt(&self) -> Sounds {
-        let Sounds { played, music, groups } = self;
-        Sounds { played: played.clone(), music: music.clone(), groups: groups.clone() }
+        let Sounds { played, music, groups, picks } = self;
+        let (played, music) = (played.clone(), music.clone());
+        Sounds { played, music, groups: groups.clone(), picks: picks.clone() }
     }
 }
 
@@ -164,16 +202,47 @@ impl Sounds {
     }
 
     fn add(&mut self, sound: Sound, place: Option<Vec2>) {
-        self.played.push(Played { sound: Sound { play: Play::Once, ..sound }, place });
+        let file = self.pick(sound.file);
+        self.played.push(Played { sound: Sound { file, play: Play::Once, ..sound }, place });
+    }
+
+    /// One of several files. The chance is not that of the rules, so that a sound never
+    /// changes what happens.
+    fn pick(&mut self, files: SoundFile) -> SoundFile {
+        let names: Vec<&str> = files.names().collect();
+        let count = names.len() as u32;
+        if count < 2 {
+            return files;
+        }
+        let known = self.picks.iter().position(|pick| pick.files == files);
+        let known = known.unwrap_or_else(|| {
+            self.picks.push(Pick { files: files.clone(), last: count, count: 0 });
+            self.picks.len() - 1
+        });
+        let pick = &mut self.picks[known];
+        let mut chance = Rng::new(pick.count.into(), count.into());
+        // Among all but the last one, which is only one of them after the first time.
+        let is_first = pick.last >= count;
+        let chosen = chance.below(if is_first { count } else { count - 1 });
+        pick.last = chosen + u32::from(!is_first && chosen >= pick.last);
+        pick.count = pick.count.wrapping_add(1);
+        let chosen = names.into_iter().zip(0..).find(|(_, number)| *number == pick.last);
+        chosen.map_or_else(SoundFile::default, |(name, _)| SoundFile::from(name))
     }
 
     /// Plays this again and again, and fades out the music from before. If it is
     /// already playing, it goes on.
     pub fn play_music(&mut self, music: impl Into<Sound>) {
         let music = music.into();
-        let last = self.music.take().filter(|last| last.file == music.file);
-        let age = last.map_or(0, |last| last.age);
-        self.music = Some(Sound { play: Play::Music, age, ..music });
+        let is_it = |last: &Sound| {
+            last.file == music.file || music.file.names().any(|name| name == last.file.0)
+        };
+        let last = self.music.take().filter(is_it);
+        let (file, age) = match last {
+            Some(last) => (last.file, last.age),
+            None => (self.pick(music.file), 0),
+        };
+        self.music = Some(Sound { file, play: Play::Music, age, ..music });
     }
 
     /// Fades the music out.
@@ -275,8 +344,12 @@ pub struct Heard {
 impl Soundscape {
     pub fn new(blocks: &Blocks) -> Soundscape {
         let sounds = blocks.sounds;
+        let mut views = Cameras::of(blocks).views();
+        // Nobody stands where a map in the corner looks.
+        views.retain(|view| !view.is_small);
         let played = (0..).zip(&sounds.played).map(|(number, played)| {
-            heard(blocks, &played.sound, played.place, Rng::new(blocks.tick.into(), number))
+            let chance = Rng::new(blocks.tick.into(), number);
+            heard(blocks, &views, &played.sound, played.place, chance)
         });
         let mut going = Vec::new();
         for (id, sound) in blocks.sound.iter() {
@@ -284,12 +357,12 @@ impl Soundscape {
             if matches!(sound.play, Play::Loop) && sound.age > 0 && !blocks.is_paused {
                 let place = blocks.objects.place(blocks.place, id).position;
                 let place = (sound.reach > Fx::ZERO).then_some(place);
-                let heard = heard(blocks, sound, place, Rng::new(id.to_bits(), 0));
+                let heard = heard(blocks, &views, sound, place, Rng::new(id.to_bits(), 0));
                 going.push(Going { object: Some(id), age: sound.age - 1, heard });
             }
         }
         if let Some(music) = &sounds.music {
-            let heard = heard(blocks, music, None, Rng::new(0, 0));
+            let heard = heard(blocks, &views, music, None, Rng::new(0, 0));
             going.push(Going { object: None, age: music.age, heard });
         }
         Soundscape { played: played.collect(), going }
@@ -297,22 +370,44 @@ impl Soundscape {
 }
 
 /// The chance is not that of the rules, so that a sound never changes what happens.
-fn heard(blocks: &Blocks, sound: &Sound, place: Option<Vec2>, mut chance: Rng) -> Heard {
+///
+/// If several players share the window, each sound is heard as by the one who is closest to it.
+fn heard(
+    blocks: &Blocks,
+    views: &[View],
+    sound: &Sound,
+    place: Option<Vec2>,
+    mut chance: Rng,
+) -> Heard {
     let group = blocks.sounds.volume(sound.group()).saturating_mul(blocks.sounds.volume("all"));
+    // What goes on was not picked when it started, so it has to be the same one every time, and
+    // comes before all else that is left to chance.
+    let names: Vec<&str> = sound.file.names().collect();
+    let file = if names.len() < 2 {
+        sound.file.0.clone()
+    } else {
+        let chosen = chance.below(names.len() as u32);
+        let found = names.into_iter().zip(0..).find(|(_, number)| *number == chosen);
+        found.map_or_else(String::new, |(name, _)| name.to_owned())
+    };
     let vary = sound.vary.clamp(Fx::ZERO, Fx::ONE);
     let varied = if vary > Fx::ZERO { chance.between(-vary, vary) } else { Fx::ZERO };
-    let (center, camera) = view(blocks);
-    let reach = if sound.reach > Fx::ZERO {
-        sound.reach
-    } else {
-        camera.height.saturating_mul(Fx::ratio(3, 2))
+    let from_view = |place: Vec2| {
+        let ways = views.iter().map(|view| {
+            let way = distance(view.center, place);
+            let reach = if sound.reach > Fx::ZERO {
+                sound.reach
+            } else {
+                view.height.saturating_mul(Fx::ratio(3, 2))
+            };
+            (way, reach)
+        });
+        ways.min_by_key(|(way, _)| way.length_squared()).unwrap_or_default()
     };
-    let from_center =
-        |place: Vec2| Vec2::new(place.x.saturating_sub(center.x), place.y.saturating_sub(center.y));
     Heard {
-        file: sound.file.0.clone(),
+        file,
         volume: sound.volume.saturating_mul(group),
         pitch: sound.pitch.saturating_mul(Fx::ONE + varied),
-        place: place.map(|place| (from_center(place), reach)),
+        place: place.map(from_view),
     }
 }

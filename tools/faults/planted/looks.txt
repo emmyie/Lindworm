@@ -1,0 +1,226 @@
+# What is hidden, in front, far away or moving, trails and lines, and sounds by chance.
+
+=== what-is-inside-of-something-hidden-stays
+Something hidden leaves on the screen what is inside of it
+test: -p lindworm-world --test looks what_is_hidden_takes_all_that_is_inside_along
+@ crates/lindworm-world/src/interface/seen.rs
+<<<
+        let is_off = |id| self.drawing.get(id).is_some_and(|drawing| drawing.hidden);
+---
+        let is_off = |other| other == id && self.drawing.get(id).is_some_and(|it| it.hidden);
+>>>
+
+=== something-hidden-leaves-a-gap-in-a-menu
+Something hidden leaves a gap in a stack
+test: -p lindworm-world --test interface a_hidden_line_of_a_menu_is_not_there_for_the_player
+@ crates/lindworm-world/src/interface/layout.rs
+<<<
+    let is_shown = |item: &EntityId| !interface.drawing.get(*item).is_some_and(|it| it.hidden);
+---
+    let is_shown = |item: &EntityId| interface.drawing.get(*item).is_none_or(|_| true);
+>>>
+
+=== an-order-is-only-for-the-object-itself
+The order of a drawing does not lift what is inside
+test: -p lindworm-world --test looks an_order_lifts_all_that_is_inside
+@ crates/lindworm-world/src/drawing.rs
+<<<
+            rank.order = rank.order.saturating_add(drawing.order);
+---
+            let own = if id == object { drawing.order } else { 0 };
+            rank.order = rank.order.saturating_add(own);
+>>>
+
+=== the-foot-does-not-count
+Things are sorted by their middle, and not by where they stand
+test: -p lindworm-world --test looks whoever_stands_further_down_is_in_front
+@ crates/lindworm-world/src/drawing.rs
+<<<
+                rank.height = Some((Reverse(self.ground(id, drawing.foot)), id));
+---
+                rank.height = Some((Reverse(self.ground(id, Fx::ZERO)), id));
+>>>
+
+=== a-layer-goes-by-the-wrong-way-around
+What should look far away goes by quickly, and what is close slowly
+test: -p lindworm-world --test looks a_layer_goes_by_at_its_own_speed
+@ crates/lindworm-world/src/drawing.rs
+<<<
+.saturating_mul(Fx::ONE.saturating_sub(scroll));
+---
+.saturating_mul(scroll);
+>>>
+
+=== a-layer-drifts-away
+A layer that repeats drifts further and further, until its number is too large
+test: -p lindworm-world --test looks a_layer_drifts_and_begins_again
+@ crates/lindworm-world/src/drawing.rs
+<<<
+    let way = if repeat > Fx::ZERO { way % i64::from(repeat.raw()) } else { way };
+---
+    let way = if repeat > Fx::MAX { way % i64::from(repeat.raw()) } else { way };
+>>>
+
+=== a-trail-goes-with-its-object
+A trail is gone at once with its object
+test: -p lindworm-world --test looks a_trail_fades_where_something_stands_still_and_after_it_is_gone
+@ crates/lindworm-world/src/trail.rs
+<<<
+        world.loose.trails.push(Left { it: loose, layer: world.layer_around(id) });
+---
+        loose.way = Way::default();
+        world.loose.trails.push(Left { it: loose, layer: world.layer_around(id) });
+>>>
+
+=== a-trail-never-gets-shorter-where-something-stands
+A trail stays as long as it is where its object stands still
+test: -p lindworm-world --test looks a_trail_fades_where_something_stands_still_and_after_it_is_gone
+@ crates/lindworm-world/src/trail.rs
+<<<
+        self.way.knots.retain(|knot| time - knot.born <= life);
+---
+        let most = life as usize + 1;
+        self.way.knots.dedup_by_key(|knot| knot.at);
+        let old = self.way.knots.len().saturating_sub(most);
+        self.way.knots.drain(..old);
+>>>
+
+=== a-line-to-something-gone-stays
+A line whose goal is gone stays, and goes to a point of its own
+test: -p lindworm-world --test looks a_line_follows_the_object_that_it_goes_to
+@ crates/lindworm-world/src/line.rs
+<<<
+        if let Some(to) = self.to {
+---
+        if let Some(to) = self.to.filter(|to| blocks.objects.get(*to).is_some()) {
+>>>
+
+=== moving-tiles-skip-their-step
+Moving tiles always take the tile next to them as their next frame
+test: -p lindworm-world --test looks moving_tiles_show_their_frames_in_turn
+@ crates/lindworm-world/src/sheet.rs
+<<<
+            let by = (passed % i64::from(frames.max(1))) as i32 * step;
+---
+            let by = (passed % i64::from(frames.max(1))) as i32 * step.min(1);
+>>>
+
+=== the-same-sound-twice-in-a-row
+One of several sounds can come twice in a row
+test: -p lindworm-world --test sounds one_of_several_files_is_played_by_chance
+@ crates/lindworm-world/src/sound.rs
+<<<
+        let is_first = pick.last >= count;
+---
+        let is_first = true || pick.last >= count;
+>>>
+
+=== a-frame-is-reached-for-as-long-as-it-shows
+A frame is reached in every tick that it shows, so that one step makes many sounds
+test: -p lindworm-world --lib sprite::tests::an_animation_that_ends_reaches_its_last_frame_once
+@ crates/lindworm-world/src/sprite.rs
+<<<
+            new: if self.shown.has_begun { self.shown.next.min(count) } else { 1 },
+---
+            new: 1,
+>>>
+
+=== a-rumble-never-ends
+The controller goes on shaking
+test: -p lindworm-world --lib keys::tests::the_strongest_rumble_counts_and_ends_by_itself
+@ crates/lindworm-world/src/keys.rs
+<<<
+        self.rumbles.iter_mut().for_each(|rumble| rumble.ticks -= 1);
+---
+        self.rumbles.iter_mut().for_each(|rumble| rumble.ticks -= rumble.ticks.min(0));
+>>>
+
+=== a-text-comes-from-where-a-trail-was
+What is left of an object is taken for its trail, which is gone, and jumps for a moment
+test: -p lindworm-player --lib paint::tests::what_is_left_of_an_object_is_not_taken_for_its_trail
+@ crates/lindworm-player/src/paint.rs
+<<<
+    (item.object, look)
+---
+    (item.object, look.min(0))
+>>>
+
+=== something-hidden-appears-when-it-is-removed
+The trail and the smoke of something hidden appear when it is removed
+test: -p lindworm-world --test looks nothing_appears_when_something_hidden_is_removed
+@ crates/lindworm-world/src/particles.rs
+<<<
+            (!drawing.hidden).then(|| order.saturating_add(drawing.order))
+---
+            Some(order.saturating_add(drawing.order))
+>>>
+
+=== a-trail-leaves-its-layer
+A trail jumps out of its backdrop when its object is gone
+test: -p lindworm-world --test looks what_is_left_of_something_stays_in_its_layer
+@ crates/lindworm-world/src/trail.rs
+<<<
+        world.loose.trails.push(Left { it: loose, layer: world.layer_around(id) });
+---
+        world.loose.trails.push(Left { it: loose, layer: None });
+>>>
+
+=== snow-stays-behind-the-camera
+Snow in a backdrop is gone once the camera is far away
+test: -p lindworm-world --test looks particles_in_a_layer_are_seen_wherever_the_camera_is
+@ crates/lindworm-world/src/picture.rs
+<<<
+                Some(moved) => sight.and_then(|sight| moved.sight(sight)),
+---
+                Some(_) => sight,
+>>>
+
+=== a-tree-on-a-cart-falls-apart
+The parts of a tree on a cart are drawn in the order that they were made
+test: -p lindworm-world --test looks what_is_sorted_by_height_inside_of_something_else_keeps_its_own_order
+@ crates/lindworm-world/src/drawing.rs
+<<<
+                rank.inner.insert(0, (rank.order, rank.height));
+---
+                rank.inner = Vec::from([(rank.order, None)]);
+>>>
+
+=== fog-catches-every-click
+A click on something in the fog takes the fog
+test: -p lindworm-editor --lib view::pick::tests::fog_in_front_leaves_the_mouse_to_what_is_behind
+@ crates/lindworm-editor/src/view/pick.rs
+<<<
+        if paint::is_everywhere(item) {
+---
+        if false {
+>>>
+
+=== a-trail-jumps-when-it-is-on-again
+A trail that is on again leads there in a straight line
+test: -p lindworm-world --test looks a_trail_that_is_on_again_begins_another_piece
+@ crates/lindworm-world/src/trail.rs
+<<<
+            let starts = knots.last().is_none_or(|last| last.born + 1 < time);
+---
+            let starts = knots.is_empty();
+>>>
+
+=== both-pieces-of-a-trail-are-joined
+What is between two pieces of a trail is drawn as well
+test: -p lindworm-player --lib paint::tests::a_trail_that_is_on_again_does_not_grow_out_of_the_old_piece
+@ crates/lindworm-player/src/paint.rs
+<<<
+            for piece in bends.chunk_by(|_, next| !next.starts) {
+---
+            for piece in bends.chunk_by(|_, _| true) {
+>>>
+
+=== clouds-that-can-be-seen-are-left-out
+In a layer that repeats, clouds are missing where only a few lie on top of each other
+test: -p lindworm-player --lib paint::tests::copies_are_only_left_out_where_they_lie_in_heaps
+@ crates/lindworm-player/src/paint.rs
+<<<
+    let (heap, closest) = if is_both { (32.0, 1.0 / 125.0) } else { (1024.0, 1.0 / 500.0) };
+---
+    let (heap, closest) = (8.0, 1.0 / 500.0);
+>>>

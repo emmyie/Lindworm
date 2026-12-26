@@ -58,7 +58,7 @@ pub enum Change {
     },
     AddScene {
         name: String,
-        scene: Scene,
+        scene: Box<Scene>,
     },
     /// The main scene always stays. Copies of a removed one do too, without anything
     /// to show.
@@ -101,14 +101,14 @@ impl Change {
                 if name == MAIN || all.other(&name).is_some() {
                     return None;
                 }
-                all.others.push((name.clone(), scene));
+                all.others.push((name.clone(), *scene));
                 sort_scenes(all);
                 Some(Change::RemoveScene { name })
             }
             Change::RemoveScene { name } => {
                 let place = all.others.iter().position(|(other, _)| *other == name)?;
                 let (name, scene) = all.others.remove(place);
-                Some(Change::AddScene { name, scene })
+                Some(Change::AddScene { name, scene: Box::new(scene) })
             }
             Change::RenameScene { name, new } => {
                 if new == MAIN || all.other(&new).is_some() {

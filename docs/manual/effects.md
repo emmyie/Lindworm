@@ -82,7 +82,7 @@ They fly to where the object points, and that is to the right at first. Turn it 
 | Lines, such as rain and fast sparks | A small number for **Stretch** |
 | It should not look as if it just began | **Ahead** |
 | From a wide place, such as snow from the sky | **Area** and **Area form**. The scene shows the area while the object is selected. |
-| A trail | **Speed** 0, and put it inside of what moves |
+| A trail of smoke | **Speed** 0, and put it inside of what moves. For a smooth streak, use a [trail](#trails-and-lines) instead. |
 | A shield or an aura that moves along | **Follows** |
 | Everything flows into the middle | **Area form** on **Ring**, **Speed** 0, **Pull** 1, and some **Swirl** |
 | Leaves, coins, or an animation | A **Picture**. If it has several frames, each particle shows them once in its life. |
@@ -94,9 +94,30 @@ If an object is removed, its particles fly on to the end of their life. So the t
 
 Particles are only there to be seen. They touch nothing, and stand still while the game is [paused](code.md#pause), apart from those in an [overlay](interface.md).
 
+## Trails and lines
+
+A **Trail** draws a smooth ribbon behind whatever has it. Add it to a bullet, and give it a **Life** of 0.1 for a short streak or 0.5 for a long one. For a sword, put an empty object with a trail at its tip. With a **Color** and an **End color** of its own, it looks like fire, ice or light.
+
+A **Line** goes through points that you [draw in the scene](editor.md#lines), or from its object to another one, if you choose that under **To**. A rope between two boats needs nothing else: the line follows both of them.
+
+[Trail](objects.md#trail) and [Line](objects.md#line) in the list of components explain every value.
+
+## Layers with depth
+
+Mountains that go by slowly and clouds that go by even slower make a world look deep. Each of them is a layer:
+
+1. Press **Ctrl Shift N** for an empty object, and call it `Mountains`.
+2. Put a sprite of mountains inside of it, and give the sprite a low **Order**, such as -10, so that it is behind everything else.
+3. Press **Add** and choose **Backdrop** for `Mountains`. Its **Scroll** says how fast the layer goes by: 0.5 for mountains, 0.2 for something far away, 0 for a sky that never moves, and 1.3 for leaves right in front of the camera.
+4. If the picture fits to itself at its left and right edge, set the first number of **Repeat** to its width. Then the layer never ends, however far the camera goes.
+
+**Drift** lets a layer move by itself, such as clouds or fog. With a **Repeat**, it goes on forever.
+
+The scene in the editor shows every layer at its own place. In the game, it is there while the camera is in the same place, and goes by at its own speed from then on. So put the layer where the camera starts.
+
 ## Light
 
-A **Shape**, a **Sprite**, a **Text** and **Particles** have a value called **Glow**. At 0, the thing covers what is behind it. At 1, its color is added to what is behind it, so that many of them together get brighter, up to white. It also shines on what is around it. How strongly it does that is the **Bloom** of the camera, and with 0 there is none.
+A **Shape**, a **Sprite**, a **Text**, a **Line**, a **Trail** and **Particles** have a value called **Glow**. At 0, the thing covers what is behind it. At 1, its color is added to what is behind it, so that many of them together get brighter, up to white. It also shines on what is around it. How strongly it does that is the **Bloom** of the camera, and with 0 there is none.
 
 - Light looks best on a dark background. On a white one, nothing can get brighter.
 - What does not glow covers the light of what is behind it.

@@ -6,6 +6,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{Hashes, block};
 
+/// What everybody does in one tick, as in [`Pads::to_bits`](lindworm_world::Pads::to_bits).
+pub type Inputs = Vec<PadBits>;
+
 /// What the editor asks for. The game answers every message except [`ToGame::Watch`] and
 /// [`ToGame::Window`], most of them with a [`Moment`]. It answers in the order of the
 /// questions, except for [`ToGame::Trace`].
@@ -16,12 +19,12 @@ pub enum ToGame {
     Run {
         seed: u64,
         scene: String,
-        inputs: Vec<PadBits>,
+        inputs: Vec<Inputs>,
         show: u32,
     },
     /// Adds one tick at the end and shows it.
     Step {
-        input: PadBits,
+        input: Inputs,
     },
     /// Lets a bot go on from the end for at most this many ticks, and shows the
     /// new end.
@@ -111,6 +114,8 @@ pub enum FromGame {
         bots: Vec<String>,
         /// What is checked after every tick.
         checks: Vec<String>,
+        /// The rules in the order in which they run, also those of the engine.
+        rules: Vec<String>,
     },
     /// The run starts anew. This comes before the first tick.
     Started {
@@ -125,19 +130,21 @@ pub enum FromGame {
     /// The game still works on an answer about the past. It comes about once a second.
     Working,
     /// All inputs of [`ToGame::Run`] were repeated. `log` holds all lines so far
-    /// with their ticks.
+    /// with their ticks, and `times` one for each tick that was done.
     Repeated {
         log: Vec<(u32, String)>,
+        times: Vec<RuleTimes>,
     },
     /// A bot chose this input for the next tick. If nothing follows, the rules
     /// hang in that tick.
     Pressed {
-        input: PadBits,
+        input: Inputs,
     },
     /// The rules did the tick of a bot, and wrote these lines. If nothing
     /// follows, the bot hangs.
     Played {
         log: Vec<String>,
+        times: RuleTimes,
     },
     /// [`ToGame::Play`] is over. If the code of the bot failed, this says why.
     BotDone {
@@ -170,7 +177,7 @@ pub enum FromGame {
     /// check fails or the same rule panics. Nothing if neither happens in the run, or if
     /// it does not happen again when the run is repeated.
     Shortened {
-        inputs: Option<Vec<PadBits>>,
+        inputs: Option<Vec<Inputs>>,
     },
 }
 
@@ -183,7 +190,9 @@ pub struct Moment {
     pub objects: Vec<ObjectInfo>,
     /// The object that has the whole level inside of it.
     pub level: Option<u64>,
-    pub scenery: Scenery,
+    /// What the window shows, from the bottom to the top. There is always one, and more if several
+    /// cameras are used.
+    pub views: Vec<Scenery>,
     pub sounds: Soundscape,
     pub watched: Option<Watched>,
     /// What the rules wrote during this tick.
@@ -197,6 +206,29 @@ pub struct Moment {
     pub crash: Option<CrashInfo>,
     /// The first check that did not hold in this run, also if that was at another tick.
     pub broken: Option<BrokenCheck>,
+    /// What the rules gave to [`DebugDrawing::value`](lindworm_world::DebugDrawing::value),
+    /// with its names.
+    pub values: Vec<(String, String)>,
+    /// Of this tick, if it was played just now and not only looked at again.
+    pub work: Option<Work>,
+}
+
+/// How long each of the rules in [`FromGame::Ready`] took in one tick, in nanoseconds. More
+/// than about four seconds are only shown as that.
+pub type RuleTimes = Vec<u32>;
+
+/// What a tick took, with all that the game does for the editor. The times are in nanoseconds.
+#[derive(Clone, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+pub struct Work {
+    pub rules: RuleTimes,
+    /// Making the picture.
+    pub picture: u32,
+    /// Writing the moment before this one for the editor, and how many bytes it had.
+    pub sending: u32,
+    pub bytes: u32,
+    /// Keeping what is needed to go back to this tick, and how many bytes all of that has.
+    pub keeping: u32,
+    pub kept: u64,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -228,6 +260,17 @@ pub struct SettingsInfo {
     pub pointer: PointerInfo,
     /// Whether the player writes, so that the game needs letters.
     pub is_writing: bool,
+    /// How many can play.
+    pub places: u32,
+    /// Those who were just told to leave.
+    pub sent_away: Vec<i32>,
+    /// How strongly the two motors of controllers shake now, from 0 to 1: at first of all of
+    /// them if somebody plays alone, and then of that of each player.
+    pub rumble: Vec<[f32; 2]>,
+    pub brightness: f32,
+    pub whole_pixels: bool,
+    pub low_latency: bool,
+    pub background_fps_cap: u32,
 }
 
 /// See [`lindworm_world::Pointer`].
@@ -249,6 +292,13 @@ impl Default for SettingsInfo {
             mouse_speed: 1.0,
             pointer: PointerInfo::Arrow,
             is_writing: false,
+            places: 1,
+            sent_away: Vec::new(),
+            rumble: Vec::new(),
+            brightness: 1.0,
+            whole_pixels: false,
+            low_latency: false,
+            background_fps_cap: 0,
         }
     }
 }
@@ -358,9 +408,15 @@ pub struct FieldTrace {
     pub values: Vec<Option<f32>>,
 }
 
-/// What there is to draw, from the bottom to the top.
+/// What there is to draw in one part of the window, from the bottom to the top.
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Scenery {
+    /// Left, bottom, right and top of its part of the window, from 0 to 1.
+    pub part: [f32; 4],
+    /// Whether what is behind it still shows, because it has no background.
+    pub is_clear: bool,
+    /// Who sees it, or 0 for everybody.
+    pub player: i32,
     pub center: [f32; 2],
     /// How much of the world fits on the screen from top to bottom.
     pub height: f32,
@@ -402,6 +458,9 @@ pub struct Drawn {
     pub look: DrawnLook,
     /// Left, bottom, right and top of the area outside of which nothing of it shows.
     pub area: Option<[f32; 4]>,
+    /// After how many units it is there again, to the sides and up or down. With 0 it is only
+    /// there once.
+    pub repeat: [f32; 2],
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -419,12 +478,39 @@ pub enum DrawnLook {
     Sprite(FrameInfo),
     /// The center is where the cells begin, and `half` is half of a tile. The number of
     /// the frame means nothing.
-    Tiles(FrameInfo, TileChunks),
+    Tiles(FrameInfo, TileChunks, Vec<SwapInfo>),
     /// `half` is half of how wide a line can be, or 0, and half the height of a capital
     /// letter.
     Text(Words),
     /// The center, the angle and `half` of the item mean nothing.
     Particles(Swarm),
+    /// The angle and `half` of the item mean nothing.
+    Ribbon {
+        bends: Vec<BendInfo>,
+        end_color: [u8; 4],
+        /// And not a line, which the same object can have as well.
+        is_trail: bool,
+    },
+}
+
+/// Tiles from `first` to `last` show the frame that is `by` higher. See
+/// [`lindworm_world::Swap`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SwapInfo {
+    pub first: i32,
+    pub last: i32,
+    pub by: i32,
+}
+
+/// A point that a ribbon goes through. See [`lindworm_world::Bend`].
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct BendInfo {
+    /// The same in every tick, and higher for those that came later.
+    pub number: u32,
+    pub at: [f32; 2],
+    pub half: f32,
+    pub part: f32,
+    pub starts: bool,
 }
 
 /// See [`lindworm_world::Swarm`].
@@ -625,6 +711,10 @@ pub enum FieldKind {
     Tiles,
     /// The outline of a free form, such as `0 0, 4 0, 4 2`.
     Points,
+    /// Points that something goes through, in the same form.
+    Path,
+    /// Names with commas between them, such as `enemy, flying`.
+    Layers,
     Object,
     Choice(Vec<String>),
     Hidden,

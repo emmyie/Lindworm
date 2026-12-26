@@ -160,14 +160,15 @@ Exact positions of bodies not hashed
 test: -p lindworm-world --test forms runs_with_free_forms_repeat_exactly
 @ crates/lindworm-world/src/physics/mod.rs
 <<<
-hash_fields!(Touches { all, grips, holds, exact });
+hash_fields!(Touches { all, grips, holds, exact, driven });
 ---
 impl lindworm_sim::StateHash for Touches {
     fn hash_into(&self, hasher: &mut lindworm_sim::StateHasher) {
-        let Touches { all, grips, holds, exact: _ } = self;
+        let Touches { all, grips, holds, exact: _, driven } = self;
         lindworm_sim::StateHash::hash_into(all, hasher);
         lindworm_sim::StateHash::hash_into(grips, hasher);
         lindworm_sim::StateHash::hash_into(holds, hasher);
+        lindworm_sim::StateHash::hash_into(driven, hasher);
     }
 }
 >>>

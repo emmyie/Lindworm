@@ -20,6 +20,11 @@ impl Area {
         Area { low: center - reach, high: center + reach }
     }
 
+    /// The smallest one with two points inside.
+    pub fn between(one: Fine2, other: Fine2) -> Area {
+        Area { low: one, high: one }.with(Area { low: other, high: other })
+    }
+
     /// Whether they have at least a point in common, be it on their edges.
     fn meets(&self, other: &Area) -> bool {
         self.low.x <= other.high.x

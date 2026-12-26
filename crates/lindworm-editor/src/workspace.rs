@@ -7,10 +7,10 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
-use lindworm_link::{ComponentInfo, FieldKind, WishInfo};
+use lindworm_link::{ComponentInfo, FieldKind, Inputs, WishInfo};
 use lindworm_player::{KeyReader, Media};
 use lindworm_plugin::{Event, Message};
-use lindworm_world::{ENGINE_VERSION, Form, PadBits, Part, Scene, SceneObject, TICKS_PER_SECOND};
+use lindworm_world::{ENGINE_VERSION, Form, Part, Scene, SceneObject, TICKS_PER_SECOND};
 
 use crate::actions::{self, Request};
 use crate::browse::Browse;
@@ -33,6 +33,7 @@ use crate::safety::{SafetyCopy, Unsaved};
 use crate::scenes::Origins;
 use crate::sounds::SoundFiles;
 use crate::stage::{self, Sight, Stage};
+use crate::stats::Stats;
 use crate::upgrade::{self, Age, Upgrade};
 use crate::view::{Dialog, ViewState};
 
@@ -162,6 +163,7 @@ pub struct Workspace {
     pub unreadable_scenes: Vec<(String, String)>,
     pub pictures: PictureFiles,
     pub sounds: SoundFiles,
+    pub stats: Stats,
     pub fonts: FontFiles,
     /// The code files relative to `src`.
     pub code_files: Vec<String>,
@@ -240,6 +242,7 @@ impl Workspace {
             unreadable_scenes: Vec::new(),
             pictures: PictureFiles::default(),
             sounds: SoundFiles::default(),
+            stats: Stats::default(),
             fonts: FontFiles::default(),
             code_files: Vec::new(),
             own_code: Vec::new(),
@@ -388,8 +391,8 @@ impl Workspace {
         self.look_at_marks();
     }
 
-    /// Call it every frame. `input` is what the player does now.
-    pub fn update(&mut self, elapsed: Duration, input: PadBits) {
+    /// Call it every frame. `input` says what the player does in the next tick.
+    pub fn update(&mut self, elapsed: Duration, input: impl Fn(&KeyReader) -> Inputs) {
         self.holds_complaint = false;
         self.update_stage();
         self.let_particles_flow(elapsed);
@@ -419,13 +422,19 @@ impl Workspace {
             }
         }
         self.look_at_browse();
-        if self.run.update(elapsed, input) {
-            self.keys.next_tick();
-        } else if self.run.phase() != Phase::Running || !self.run.is_ready() {
+        let keys = &mut self.keys;
+        self.run.update(elapsed, self.view.game_window, || {
+            let input = input(keys);
+            keys.next_tick();
+            input
+        });
+        if self.run.phase() != Phase::Running || !self.run.is_ready() {
             // It would otherwise be the first thing that the next game notices.
             self.keys.forget_taps();
         }
-        self.keys.set_writing(self.run.moment().is_some_and(|moment| moment.settings.is_writing));
+        if let Some(settings) = self.run.take_settings() {
+            self.keys.follow(&settings);
+        }
         self.look_at_defaults();
         self.sounds.hear(self.run.take_sounds(), self.run.is_moving());
         if let Some(wish) = self.run.take_wish() {
@@ -1275,7 +1284,7 @@ impl Workspace {
 
 /// Reads what was typed into a field. Returns nothing if it does not fit.
 pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
-    use lindworm_world::{Angle, Cells, Color, Fx, Points, Vec2};
+    use lindworm_world::{Angle, Cells, Color, Fx, Layers, Path, Points, Vec2};
     match kind {
         FieldKind::Number => stage::check::<Fx>(text),
         FieldKind::Whole => stage::check::<i64>(text),
@@ -1285,6 +1294,8 @@ pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
         FieldKind::Switch => stage::check::<bool>(text),
         FieldKind::Tiles => stage::check::<Cells>(text),
         FieldKind::Points => stage::check::<Points>(text),
+        FieldKind::Path => stage::check::<Path>(text),
+        FieldKind::Layers => stage::check::<Layers>(text),
         _ => Some(text.to_owned()),
     }
 }
@@ -1515,7 +1526,7 @@ mod tests {
         workspace.say("Sway added");
         let notice = workspace.notice.as_ref().unwrap();
         assert!(notice.is_error && notice.text.starts_with("Cannot save the scene"));
-        workspace.update(Duration::ZERO, lindworm_world::PadBits::default());
+        workspace.update(Duration::ZERO, |_| Inputs::default());
         workspace.say("Sway added");
         assert_eq!(workspace.notice.as_ref().unwrap().text, "Sway added");
     }

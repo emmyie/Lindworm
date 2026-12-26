@@ -1,5 +1,6 @@
 //! The page with the actions of the player, and the keys for them.
 
+use lindworm_app::Gamepad;
 use lindworm_player::Choosing;
 use lindworm_ui::{Button, Entry, Icon, Id, Rect, Style, Tab, Ui};
 use lindworm_world::{Action, ActionKind, Actions, Binding, Key, Stick};
@@ -22,9 +23,14 @@ enum Done {
     Rename(String, String),
     Remove(String),
     AddKey(String, Binding),
+    /// For a second person at the same keyboard.
+    AddSecondKey(String, Binding),
     RemoveKey(String, usize),
-    /// Waits for a key.
-    Press(Action),
+    /// Waits for a key, which can also be for a second person.
+    Press {
+        action: Action,
+        is_second: bool,
+    },
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
@@ -74,16 +80,24 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
 
 /// Which controllers there are, so that nobody has to guess why one does nothing.
 fn show_controllers(workspace: &Workspace, ui: &mut Ui, mut area: Rect) {
-    let names = workspace.keys.controllers();
-    let (text, color) = match names {
-        [] => ("No controller connected".to_owned(), ui.theme.faint),
-        [one] => (one.clone(), ui.theme.good),
-        many => (format!("{} controllers", many.len()), ui.theme.good),
-    };
+    let all = workspace.keys.controllers();
+    let text = about_controllers(all);
+    let color = if all.is_empty() { ui.theme.faint } else { ui.theme.good };
     let width = ui.text_width(&text, Style::Small).min(area.width - 24.0);
     ui.text(area.cut_right(width), &text, Style::Small, color);
     area.cut_right(7.0);
     ui.icon(area.cut_right(16.0), Icon::Gamepad, 15.0, color);
+}
+
+fn about_controllers(all: &[Gamepad]) -> String {
+    let still = all.iter().filter(|one| !one.can_shake).count();
+    match (all, still) {
+        ([], _) => "No controller connected".to_owned(),
+        ([one], 0) => one.name.clone(),
+        ([one], _) => format!("{}, cannot shake", one.name),
+        (many, 0) => format!("{} controllers", many.len()),
+        (many, _) => format!("{} controllers, {still} cannot shake", many.len()),
+    }
 }
 
 /// Returns the name of an action that was added.
@@ -134,7 +148,7 @@ fn show_card(workspace: &Workspace, ui: &mut Ui, rest: &mut Rect, action: &Actio
     let places = chip_places(ui, action, add, inside_width);
     let rows = places.last().map_or(1.0, |place| place.top / (CHIP + GAP) + 1.0);
     let card = rest.cut_top(10.0 + 28.0 + 8.0 + rows * (CHIP + GAP) - GAP + 10.0);
-    let is_used = action.bindings.iter().any(|binding| workspace.keys.is_used(*binding));
+    let is_used = action.everything().any(|binding| workspace.keys.is_used(binding));
     let is_lit = is_used && !ui.is_typing();
     let border = if is_lit { ui.accent.opacity(0.7) } else { ui.theme.line };
     let shape = ui.shape(card, ui.theme.raised.opacity(0.35));
@@ -148,13 +162,17 @@ fn show_card(workspace: &Workspace, ui: &mut Ui, rest: &mut Rect, action: &Actio
         top: inside.top + place.top,
         ..*place
     };
-    for (index, binding) in action.bindings.iter().enumerate() {
-        let is_lit = is_lit && workspace.keys.is_used(*binding);
-        if show_chip(ui, at(&places[index]), *binding, is_lit) {
+    let all = action.everything().zip(labels(action)).enumerate();
+    for (index, (binding, label)) in all {
+        let is_lit = is_lit && workspace.keys.is_used(binding);
+        if index >= action.bindings.len() {
+            ui.tip(at(&places[index]), "Whoever plays alone can use this as well");
+        }
+        if show_chip(ui, at(&places[index]), (binding, &label), is_lit) {
             done = Some(Done::RemoveKey(action.name.clone(), index));
         }
     }
-    let button = at(&places[action.bindings.len()]);
+    let button = places.last().map(at)?;
     let menu = Id::new(("keys for an action", &action.name));
     if ui.button(button, Button::Plain, Some(Icon::Plus), add) {
         ui.open(menu);
@@ -187,12 +205,17 @@ fn show_first_row(ui: &mut Ui, mut row: Rect, action: &Action) -> Option<Done> {
     done
 }
 
+/// What each key is called, and also for whom it is.
+fn labels(action: &Action) -> impl Iterator<Item = String> {
+    let second = action.second.iter().map(|binding| format!("{}, 2nd person", binding.label()));
+    action.bindings.iter().map(|binding| binding.label()).chain(second)
+}
+
 /// Where each key goes, and at last the button for another one. They are counted
 /// from the top left of the first one, and start a new row when there is no space.
 fn chip_places(ui: &mut Ui, action: &Action, add: &str, width: f32) -> Vec<Rect> {
-    let chips = action.bindings.iter().map(|binding| binding.label());
     let mut widths: Vec<f32> =
-        chips.map(|label| ui.text_width(&label, Style::Body) + 58.0).collect();
+        labels(action).map(|label| ui.text_width(&label, Style::Body) + 58.0).collect();
     widths.push(ui.button_width(Some(Icon::Plus), add));
     let (mut left, mut top) = (0.0, 0.0);
     let mut places = Vec::new();
@@ -207,7 +230,7 @@ fn chip_places(ui: &mut Ui, action: &Action, add: &str, width: f32) -> Vec<Rect>
 }
 
 /// One key. Returns whether it is taken away.
-fn show_chip(ui: &mut Ui, area: Rect, binding: Binding, is_lit: bool) -> bool {
+fn show_chip(ui: &mut Ui, area: Rect, (binding, label): (Binding, &str), is_lit: bool) -> bool {
     let fill = if is_lit { ui.accent.opacity(0.35) } else { ui.theme.raised };
     ui.round(area, fill);
     let mut inside = area.inset(8.0, 0.0);
@@ -215,7 +238,7 @@ fn show_chip(ui: &mut Ui, area: Rect, binding: Binding, is_lit: bool) -> bool {
     ui.icon(inside.cut_left(16.0), icon_of(binding), 15.0, color);
     inside.cut_left(6.0);
     let remove = Rect { left: area.right() - 23.0, width: 20.0, ..area }.middle(20.0, 20.0);
-    ui.text(inside, &binding.label(), Style::Body, ui.theme.text);
+    ui.text(inside, label, Style::Body, ui.theme.text);
     ui.icon_button(remove, Icon::Close, "Take it away", false)
 }
 
@@ -243,10 +266,23 @@ fn show_keys(ui: &mut Ui, menu: Id, button: Rect, action: &Action) -> Option<Don
             ("Press four keys...", [&keys[..], &sticks[..], &[Binding::D_PAD]].concat())
         }
     };
-    let free: Vec<Binding> =
-        all.into_iter().filter(|binding| !action.bindings.contains(binding)).collect();
-    let mut entries =
-        vec![Entry { icon: Some(Icon::Target), text: press.to_owned(), ..Entry::default() }];
+    let is_free = |binding: &Binding| action.everything().all(|other| other != *binding);
+    let free: Vec<Binding> = all.into_iter().filter(is_free).collect();
+    let entry =
+        |icon, text: &str| Entry { icon: Some(icon), text: text.to_owned(), ..Entry::default() };
+    let second = match action.kind {
+        ActionKind::Button => vec![(None, "Press a key for a second person...")],
+        ActionKind::Direction => vec![
+            (None, "Press four keys for a second person..."),
+            (Some(Binding::ARROWS), "Arrow keys for a second person"),
+        ],
+    };
+    let is_new = |(binding, _): &(Option<Binding>, &str)| {
+        binding.is_none_or(|binding| !action.second.contains(&binding))
+    };
+    let second: Vec<_> = second.into_iter().filter(is_new).collect();
+    let mut entries = vec![entry(Icon::Target, press)];
+    entries.extend(second.iter().map(|(_, text)| entry(Icon::Keyboard, text)));
     let mut last = None;
     for binding in &free {
         let icon = icon_of(*binding);
@@ -259,10 +295,16 @@ fn show_keys(ui: &mut Ui, menu: Id, button: Rect, action: &Action) -> Option<Don
             ..Entry::default()
         });
     }
-    match ui.menu(menu, button, &entries)?.checked_sub(1) {
-        None => Some(Done::Press(action.clone())),
-        Some(place) => Some(Done::AddKey(action.name.clone(), free[place])),
-    }
+    let place = ui.menu(menu, button, &entries)?;
+    let name = action.name.clone();
+    Some(match place.checked_sub(1) {
+        None => Done::Press { action: action.clone(), is_second: false },
+        Some(place) if place < second.len() => match second[place].0 {
+            None => Done::Press { action: action.clone(), is_second: true },
+            Some(binding) => Done::AddSecondKey(name, binding),
+        },
+        Some(place) => Done::AddKey(name, free[place - second.len()]),
+    })
 }
 
 fn answer(workspace: &mut Workspace, done: Done) {
@@ -274,7 +316,11 @@ fn answer(workspace: &mut Workspace, done: Done) {
         Done::Remove(name) => workspace.remove_action(&name),
         Done::AddKey(name, binding) => workspace.add_key(&name, binding),
         Done::RemoveKey(name, place) => workspace.remove_key(&name, place),
-        Done::Press(action) => workspace.view.dialogs.open(Dialog::NewKey(NewKey::new(&action))),
+        Done::AddSecondKey(name, binding) => workspace.add_second_key(&name, binding),
+        Done::Press { action, is_second } => {
+            let new = NewKey { is_second, ..NewKey::new(&action) };
+            workspace.view.dialogs.open(Dialog::NewKey(new));
+        }
     }
 }
 
@@ -283,6 +329,8 @@ pub struct NewKey {
     action: String,
     kind: ActionKind,
     choosing: Choosing,
+    /// Whether it is for a second person at the same keyboard.
+    is_second: bool,
     /// The click that opened it does not count.
     is_new: bool,
 }
@@ -290,7 +338,7 @@ pub struct NewKey {
 impl NewKey {
     fn new(Action { name, kind, .. }: &Action) -> NewKey {
         let choosing = Choosing::new(*kind);
-        NewKey { action: name.clone(), kind: *kind, choosing, is_new: true }
+        NewKey { action: name.clone(), kind: *kind, choosing, is_second: false, is_new: true }
     }
 }
 
@@ -321,9 +369,33 @@ pub fn ask_for_key(workspace: &mut Workspace, ui: &mut Ui, mut new: NewKey) -> O
     if std::mem::take(&mut new.is_new) {
         return Some(new);
     }
-    if let Some(binding) = new.choosing.look(&workspace.keys) {
+    let Some(binding) = new.choosing.look(&workspace.keys) else { return Some(new) };
+    if !new.is_second {
         workspace.add_key(&new.action, binding);
-        return None;
+    } else if binding.is_on_controller() {
+        // A second person has a whole controller, and not a part of one.
+        return Some(NewKey { choosing: Choosing::new(new.kind), ..new });
+    } else {
+        workspace.add_second_key(&new.action, binding);
     }
-    Some(new)
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_controller_that_cannot_shake_is_named() {
+        let one = |can_shake| {
+            let mut one = Gamepad::default();
+            (one.name, one.can_shake) = ("Pad".to_owned(), can_shake);
+            one
+        };
+        assert_eq!(about_controllers(&[]), "No controller connected");
+        assert_eq!(about_controllers(&[one(true)]), "Pad");
+        assert_eq!(about_controllers(&[one(false)]), "Pad, cannot shake");
+        assert_eq!(about_controllers(&[one(true), one(true)]), "2 controllers");
+        assert_eq!(about_controllers(&[one(true), one(false)]), "2 controllers, 1 cannot shake");
+    }
 }

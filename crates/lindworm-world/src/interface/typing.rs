@@ -4,7 +4,7 @@ use lindworm_sim::{EntityId, Fx};
 
 use super::steer::{BACK, PRESS, is_pressed, play_move};
 use super::{Entry, Interface};
-use crate::{Button, Does};
+use crate::{Button, Does, Keys};
 
 /// The label of a button that writes a space.
 const SPACE: &str = "Space";
@@ -14,9 +14,14 @@ pub fn written(interface: &Interface) -> Option<EntityId> {
     interface.entry.iter().find(|(_, entry)| entry.is_writing).map(|(id, _)| id)
 }
 
+/// What whoever can write into an entry does.
+fn keys_of<'a>(interface: &'a Interface, id: EntityId) -> &'a Keys {
+    interface.overlay_of(id).map_or(&*interface.keys, |overlay| interface.keys_for(overlay))
+}
+
 /// Lets the player begin to write.
 pub fn begin(interface: &mut Interface, id: EntityId) {
-    let has_controller = interface.keys.uses_controller();
+    let has_controller = keys_of(interface, id).uses_controller();
     let entry = &mut interface.entry[id];
     entry.is_writing = true;
     entry.has_keyboard = has_controller && !entry.keyboard.0.is_empty();
@@ -48,13 +53,12 @@ pub fn write(interface: &mut Interface) -> bool {
     }
 
     // On a keyboard, the actions are on keys that also write, such as Space.
-    let has_controller = interface.keys.uses_controller();
-    let does = |action: &str| has_controller && is_pressed(interface.keys, action, &[]);
-    let is_done = interface.keys.pressed(Button::Enter) || does(PRESS);
-    let is_given_up = interface.keys.pressed(Button::Escape) || does(BACK);
-    let is_elsewhere =
-        interface.keys.pressed(Button::MouseLeft) && !interface.is_mouse_over(id, Fx::ZERO);
-    let is_covered = interface.top().map(|(overlay, _)| overlay) != interface.overlay_of(id);
+    let keys = keys_of(interface, id);
+    let does = |action: &str| keys.uses_controller() && is_pressed(keys, action, &[]);
+    let is_done = keys.pressed(Button::Enter) || does(PRESS);
+    let is_given_up = keys.pressed(Button::Escape) || does(BACK);
+    let is_elsewhere = keys.pressed(Button::MouseLeft) && !interface.is_mouse_over(id, Fx::ZERO);
+    let is_covered = !interface.is_on_top(interface.overlay_of(id));
     let entry = &mut interface.entry[id];
     if is_given_up {
         entry.text = core::mem::take(&mut entry.before);

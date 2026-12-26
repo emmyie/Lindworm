@@ -9,19 +9,21 @@ use crate::run::Phase;
 use crate::stage::decimal;
 use crate::workspace::{Focus, Workspace};
 
-const LABELS: f32 = 190.0;
+pub const LABELS: f32 = 190.0;
 const RULER: f32 = 34.0;
 const GRAPH: f32 = 30.0;
+/// How much of the row each button takes.
+const BUTTON: f32 = 28.0;
 /// The width of one piece of a graph.
-const PIECE: f32 = 2.0;
+pub const PIECE: f32 = 2.0;
 /// A short run does not fill the whole width.
 const SHORTEST: u32 = 10 * TICKS_PER_SECOND;
 
 /// Where ticks are in the window.
 #[derive(Clone, Copy)]
-struct Axis {
-    left: f32,
-    width: f32,
+pub struct Axis {
+    pub left: f32,
+    pub width: f32,
     ticks: f32,
 }
 
@@ -30,19 +32,38 @@ impl Axis {
         self.left + tick as f32 / self.ticks * self.width
     }
 
-    fn tick(self, x: f32) -> u32 {
+    pub fn tick(self, x: f32) -> u32 {
         ((x - self.left) / self.width * self.ticks).round().max(0.0) as u32
     }
 }
 
-pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, mut area: Rect) {
+/// What stands below the ruler with all moments.
+pub struct Rows {
+    /// What there is to see after playing.
+    pub promise: &'static str,
+    /// How much room it needs to the right of the ticks.
+    pub right: f32,
+    pub show: fn(&mut Workspace, &mut Ui, Rect, Axis, u32),
+}
+
+pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
+    let promise = "Afterwards you can go back to every moment of the run, and change the code or \
+                   the scene while you look at it.";
+    let rows = Rows { promise, right: 18.0, show: show_graphs };
+    show_over_time(workspace, ui, header, area, &rows);
+}
+
+pub fn show_over_time(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    header: Rect,
+    mut area: Rect,
+    rows: &Rows,
+) {
     show_controls(workspace, ui, header);
     if workspace.run.moment().is_none() {
         let play = workspace.commands.key(Action::PlayOrStop);
-        let text = format!(
-            "Press {play} to play. Afterwards you can go back to every moment of the run, and \
-             change the code or the scene while you look at it."
-        );
+        let text = format!("Press {play} to play. {}", rows.promise);
         let mut lines = area.inset(16.0, 10.0);
         lines.width = lines.width.min(620.0);
         ui.paragraph(&mut lines, &text, Style::Body, ui.theme.faint);
@@ -51,12 +72,12 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, mut area: Rect
     let (tick, end) = workspace.run.ticks();
     let axis = Axis {
         left: area.left + LABELS,
-        width: (area.width - LABELS - 18.0).max(1.0),
+        width: (area.width - LABELS - rows.right).max(1.0),
         ticks: end.max(SHORTEST) as f32,
     };
     let whole = area;
     show_ruler(workspace, ui, area.cut_top(RULER), axis);
-    show_graphs(workspace, ui, area, axis, tick);
+    (rows.show)(workspace, ui, area, axis, tick);
 
     // The playhead goes over everything.
     let x = axis.place(tick);
@@ -70,16 +91,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, mut area: Rect
 fn show_controls(workspace: &mut Workspace, ui: &mut Ui, header: Rect) {
     let mut row = header;
     row.cut_left(10.0);
-    for action in [
-        Action::PreviousEvent,
-        Action::StepBack,
-        Action::FreezeOrPlayOn,
-        Action::StepForward,
-        Action::NextEvent,
-        Action::WatchAgain,
-        Action::SlowMotion,
-    ] {
-        let button = row.cut_left(28.0).middle(26.0, 26.0);
+    let (tick, end) = workspace.run.ticks();
+    let number_width = ui.text_width(&tick.to_string(), Style::Strong);
+    for action in buttons_in(row.width - number_width - 2.0) {
+        let button = row.cut_left(BUTTON).middle(26.0, 26.0);
         if super::action_button(workspace, ui, button, action) {
             actions::perform(workspace, ui, action);
         }
@@ -87,9 +102,7 @@ fn show_controls(workspace: &mut Workspace, ui: &mut Ui, header: Rect) {
     if workspace.run.moment().is_none() {
         return;
     }
-    let (tick, end) = workspace.run.ticks();
     // In a narrow panel, the number needs the gap too.
-    let number_width = ui.text_width(&tick.to_string(), Style::Strong);
     row.cut_left((row.width - number_width).clamp(2.0, 12.0));
     let (text, time) = tick_texts(ui, tick, row.width);
     let width = ui.text_width(&text, Style::Strong) + 10.0;
@@ -114,6 +127,26 @@ fn show_controls(workspace: &mut Workspace, ui: &mut Ui, header: Rect) {
     let events = workspace.run.log().iter().filter(|(at, _)| *at == tick);
     let events: Vec<&str> = events.map(|(_, text)| text.as_str()).collect();
     ui.text(row, &events.join("   "), Style::Small, ui.theme.text);
+}
+
+/// The buttons that fit. Those that are needed least go first. All are in the menu Game too.
+fn buttons_in(room: f32) -> Vec<Action> {
+    let mut buttons = vec![
+        Action::PreviousEvent,
+        Action::StepBack,
+        Action::FreezeOrPlayOn,
+        Action::StepForward,
+        Action::NextEvent,
+        Action::WatchAgain,
+        Action::SlowMotion,
+    ];
+    for least in [Action::SlowMotion, Action::WatchAgain, Action::NextEvent, Action::PreviousEvent]
+    {
+        if buttons.len() as f32 * BUTTON > room {
+            buttons.retain(|button| *button != least);
+        }
+    }
+    buttons
 }
 
 /// The tick and its time in seconds, as far as there is room for them. The time goes
@@ -270,5 +303,15 @@ mod tests {
         assert_eq!(at(300.0), ("Tick 888".to_owned(), Some("14.80 s".to_owned())));
         assert_eq!(at(80.0), ("Tick 888".to_owned(), None));
         assert_eq!(at(31.0), ("888".to_owned(), None));
+    }
+
+    #[test]
+    fn buttons_that_do_not_fit_are_left_out() {
+        assert_eq!(buttons_in(7.0 * BUTTON).len(), 7);
+        let most = [Action::PreviousEvent, Action::StepBack, Action::FreezeOrPlayOn];
+        assert_eq!(buttons_in(5.5 * BUTTON)[..3], most);
+        assert_eq!(buttons_in(5.5 * BUTTON).len(), 5);
+        let least = [Action::StepBack, Action::FreezeOrPlayOn, Action::StepForward];
+        assert_eq!(buttons_in(10.0), least);
     }
 }

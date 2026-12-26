@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::Rng;
 
-use crate::{ActionKind, Actions, Button, Entry, Pad, Ways};
+use crate::{ActionKind, Actions, Button, Entry, Pad, Pads, Ways};
 
 /// Presses anything, to find what breaks the rules of a game. The same seed always
 /// presses the same.
@@ -30,6 +30,16 @@ pub struct RandomPlayer {
     pad: Pad,
     window: u16,
     uses_controller: bool,
+    /// Those with a higher number, if others can play as well.
+    others: Vec<Other>,
+}
+
+/// Somebody who comes and goes.
+#[derive(Clone)]
+struct Other {
+    player: RandomPlayer,
+    is_here: bool,
+    is_lost: bool,
 }
 
 impl RandomPlayer {
@@ -39,6 +49,7 @@ impl RandomPlayer {
     /// How many ticks something is held, on average. With something else in every tick,
     /// a player would stay where it is.
     const HELD: u32 = 20;
+    const MOST_PLAYERS: i32 = 8;
 
     /// Half the height of the view, so that the mouse is sometimes outside of it.
     const FARTHEST: u32 = 2 * Pad::MOUSE_UNIT as u32;
@@ -57,7 +68,33 @@ impl RandomPlayer {
             pad: Pad::default(),
             window: 0,
             uses_controller: false,
+            others: Vec::new(),
         }
+    }
+
+    /// What everybody does in the next tick, if so many can play. See
+    /// [`Keys::places`](crate::Keys::places). They come and go, and sometimes a controller is
+    /// unplugged. There are never more than eight.
+    pub fn press_for(&mut self, places: i32) -> Pads {
+        let first = self.press();
+        if places < 2 {
+            return first.into();
+        }
+        // A game can also let everybody join who wants to.
+        let places = places.min(Self::MOST_PLAYERS);
+        for number in (2..=places).skip(self.others.len()) {
+            // Apart from this one, and from all others.
+            let mut player = self.clone();
+            player.others.clear();
+            let seed = u64::from(self.more.next_u32()) << 32 | u64::from(number.unsigned_abs());
+            (player.random, player.more) = (Rng::new(seed, 0x9A2D), Rng::new(seed, 0x9A2E));
+            self.others.push(Other { player, is_here: false, is_lost: false });
+        }
+        let others = (2..=places).zip(&mut self.others);
+        others.fold(Pads::of_players([first]), |pads, (number, other)| match other.press() {
+            Some(pad) => pads.with_player(number, pad),
+            None => pads,
+        })
     }
 
     /// What is held in the next tick.
@@ -121,6 +158,21 @@ impl RandomPlayer {
     }
 }
 
+impl Other {
+    fn press(&mut self) -> Option<Pad> {
+        /// How many ticks it takes on average until this one joins or leaves.
+        const COMES: u32 = 60;
+        const GOES: u32 = 900;
+
+        let changes = self.player.more.below(if self.is_here { GOES } else { COMES }) == 0;
+        self.is_here ^= changes;
+        self.is_lost &= self.is_here;
+        self.is_lost ^= self.is_here && self.player.more.below(GOES) == 0;
+        let pad = self.player.press().with_letter(None);
+        self.is_here.then(|| if self.is_lost { Pad::lost() } else { pad })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +192,20 @@ mod tests {
         let changes = held.windows(2).filter(|pair| pair[0] != pair[1]);
         assert!((800..1200).contains(&changes.count()), "held for a while");
         assert!(pads.iter().any(|pad| *pad != pad.held_on()), "types and scrolls");
+    }
+
+    #[test]
+    fn others_come_and_go() {
+        let actions = Actions::parse("lindworm-actions 1\n\nbutton jump\n").unwrap();
+        let mut player = RandomPlayer::new(3, &actions);
+        let pads: Vec<Pads> = (0..20_000).map(|_| player.press_for(3)).collect();
+        let ticks = |is_so: &dyn Fn(&Pads) -> bool| pads.iter().filter(|pads| is_so(pads)).count();
+        assert!(ticks(&|pads| pads.len() == 4) > 5000, "all of them are there");
+        assert!(ticks(&|pads| pads.len() == 2) > 50, "or only player 1");
+        assert!(ticks(&|pads| pads.contains(&Pad::lost())) > 500);
+        assert!(ticks(&|pads| pads.len() == 4 && pads[2] != pads[3]) > 5000, "each on their own");
+
+        let mut alone = RandomPlayer::new(3, &actions);
+        assert!((0..100).all(|_| alone.press_for(1).len() == 1));
     }
 }

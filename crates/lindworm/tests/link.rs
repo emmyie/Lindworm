@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use lindworm::prelude::*;
 use lindworm_link::{
-    Drawn, DrawnLook, FieldKind, FromGame, GameProcess, Hashes, Moment, Received, ToGame, Traces,
-    ValueName, Whose,
+    Drawn, DrawnLook, FieldKind, FromGame, GameProcess, Hashes, Inputs, Moment, Received, ToGame,
+    Traces, ValueName, Whose,
 };
 
 /// Walks where the arrow keys point.
@@ -150,6 +150,11 @@ object 0000002a Hero
     wings 2
 ";
 
+/// One tick in which the only player holds these keys.
+fn holding(keys: &[Button]) -> Inputs {
+    Pads::from(Pad::new(keys.iter().copied(), [0, 0])).to_bits()
+}
+
 fn main() {
     if std::env::var_os(LAST_WORDS).is_some() {
         sleep(Duration::from_millis(300));
@@ -166,6 +171,7 @@ fn main() {
     game.forgets_what_was_before_a_cut_end();
     game.leaves_out_only_what_the_window_cannot_show();
     game.says_that_it_works_on_a_slow_answer();
+    game.tells_how_long_its_rules_took();
     game.sends_scenes_and_levels();
     game.follows_a_name();
     game.remembers_a_broken_check();
@@ -204,6 +210,7 @@ fn a_message_that_cannot_be_read_ends_it() {
 
 struct Game {
     process: GameProcess,
+    rules: Vec<String>,
     printed: String,
     /// The last tick that was done again.
     repeated: u32,
@@ -214,10 +221,17 @@ impl Game {
     fn start() -> Game {
         let program = std::env::current_exe().expect("this program has a path");
         let process = GameProcess::start(&program, Path::new(".")).expect("the game starts");
-        let mut game = Game { process, printed: String::new(), repeated: 0, signs_of_life: 0 };
-        let FromGame::Ready { components, bots, checks, .. } = game.next() else {
+        let mut game = Game {
+            process,
+            rules: Vec::new(),
+            printed: String::new(),
+            repeated: 0,
+            signs_of_life: 0,
+        };
+        let FromGame::Ready { components, bots, checks, rules, .. } = game.next() else {
             panic!("not ready")
         };
+        game.rules = rules;
         assert_eq!((bots.as_slice(), checks.len()), (["pilot".to_owned()].as_slice(), 2));
         let walker = components.iter().find(|component| component.name == "walker").unwrap();
         assert_eq!(walker.doc, "Walks where the arrow keys point.");
@@ -260,14 +274,14 @@ impl Game {
         assert_eq!((hero.name.as_str(), hero.scene_id), ("Hero", Some(0x2a)));
 
         self.process.send(ToGame::Watch { object: Some(hero.id) });
-        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let right = holding(&[Button::Right]);
         let mut last = Moment::default();
         for _ in 0..30 {
-            self.process.send(ToGame::Step { input: right });
+            self.process.send(ToGame::Step { input: right.clone() });
             last = self.moment();
         }
         assert_eq!((last.tick, last.end), (30, 30));
-        let x = last.scenery.items[0].center[0];
+        let x = last.views[0].items[0].center[0];
         assert!((x - 4.0).abs() < 0.01, "half a second at 6 per second from 1: {x}");
         let watched = last.watched.expect("the hero is watched");
         let (_, walker) = watched.parts.iter().find(|(name, _)| name == "walker").unwrap();
@@ -299,7 +313,7 @@ impl Game {
         assert!(both.append(rest) && both == traces);
         assert!(!both.append(traces.clone()), "these ticks are known");
         assert_eq!((traces.first, traces.path.len()), (0, 31));
-        assert_eq!(traces.path[5], Some(fifth.scenery.items[0].center));
+        assert_eq!(traces.path[5], Some(fifth.views[0].items[0].center));
         assert_eq!(traces.fields[0].values[0], Some(1.0));
         let axes: Vec<&str> = traces.fields.iter().map(|trace| trace.axis.as_str()).collect();
         assert_eq!(axes, ["x", "y"], "a vector has two graphs");
@@ -341,7 +355,7 @@ impl Game {
         self.process.send(ToGame::Cut { tick: 10 });
         assert_eq!(self.moment().end, 10);
         // A tick that prints something, to know that all from before has arrived.
-        let here = Pad::new([Button::A].into_iter(), [0, 0]).to_bits();
+        let here = holding(&[Button::A]);
         self.process.send(ToGame::Step { input: here });
         self.moment();
         self.wait_for_text("here\n");
@@ -358,10 +372,10 @@ impl Game {
             show: 30,
         });
         assert!(matches!(self.next(), FromGame::Started { .. }));
-        let FromGame::Repeated { log } = self.next() else { panic!("not repeated") };
+        let FromGame::Repeated { log, .. } = self.next() else { panic!("not repeated") };
         assert_eq!(log, [(5, "five".to_owned())]);
         assert_eq!(self.repeated, 30);
-        let x = self.moment().scenery.items[0].center[0];
+        let x = self.moment().views[0].items[0].center[0];
         assert!((x - 5.0).abs() < 0.01, "{x}");
     }
 
@@ -379,17 +393,17 @@ impl Game {
 
     /// The tick that was shown last stays in memory, but only until another run has it.
     fn forgets_a_past_that_was_cut(&mut self) {
-        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let right = holding(&[Button::Right]);
         let (scene, inputs) = (SCENE.to_owned(), vec![right; 30]);
         self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 20 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
         assert_eq!(self.moment().tick, 20);
         self.process.send(ToGame::Cut { tick: 10 });
-        let x_of = |moment: &Moment| moment.scenery.items[0].center[0];
+        let x_of = |moment: &Moment| moment.views[0].items[0].center[0];
         let stands = x_of(&self.moment());
         for _ in 0..15 {
-            self.process.send(ToGame::Step { input: Pad::default().to_bits() });
+            self.process.send(ToGame::Step { input: Vec::new() });
             self.moment();
         }
         self.process.send(ToGame::Show { tick: 20 });
@@ -400,7 +414,7 @@ impl Game {
 
     /// The same for the values one tick before the end, which are shown next to the new ones.
     fn forgets_what_was_before_a_cut_end(&mut self) {
-        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let right = holding(&[Button::Right]);
         let (scene, inputs) = (SCENE.to_owned(), vec![right; 30]);
         self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
@@ -421,7 +435,7 @@ impl Game {
         // The view is 20 high, and this is far above it.
         let high = "place\n    position 0 70\n  particles\n    speed 0\n    ahead true";
         let scene = SCENE.replace("place\n    position 1 0", high);
-        self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![[0; 3]; 9], show: 9 });
+        self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![vec![]; 9], show: 9 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
         let dots = |moment: Moment| {
@@ -429,7 +443,7 @@ impl Game {
                 DrawnLook::Particles(swarm) => swarm.dots.len(),
                 _ => 0,
             };
-            moment.scenery.items.iter().map(count).sum::<usize>()
+            moment.views[0].items.iter().map(count).sum::<usize>()
         };
         let all = dots(self.moment());
         assert!(all > 0, "nobody said how it is shown");
@@ -444,8 +458,8 @@ impl Game {
 
     /// The editor could not notice it otherwise.
     fn does_not_pretend_to_work_while_it_hangs(mut self) {
-        let hangs = Pad::new([Button::R].into_iter(), [0, 0]).to_bits();
-        let mut inputs = vec![Pad::default().to_bits(); 9];
+        let hangs = holding(&[Button::R]);
+        let mut inputs = vec![holding(&[]); 9];
         inputs[3] = hangs;
         self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 9 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
@@ -462,7 +476,7 @@ impl Game {
 
     /// The editor would otherwise take it for a game that hangs.
     fn says_that_it_works_on_a_slow_answer(&mut self) {
-        let slow = Pad::new([Button::T].into_iter(), [0, 0]).to_bits();
+        let slow = holding(&[Button::T]);
         let (scene, inputs) = (SCENE.to_owned(), vec![slow; 50]);
         self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 50 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
@@ -476,6 +490,32 @@ impl Game {
 
     /// Going back always starts from a snapshot, and going forward from the last tick
     /// that was shown.
+    /// Of every tick that is played, one time for each rule. A tick that is only looked at
+    /// again has none.
+    fn tells_how_long_its_rules_took(&mut self) {
+        let rule = self.rules.iter().position(|rule| rule.ends_with("walk")).expect("a rule");
+        let least = 50_000_000;
+        let is_slow = |times: &[u32]| {
+            let slowest = times.iter().max().expect("there are rules");
+            times[rule] >= least && *slowest == times[rule]
+        };
+        let slow = holding(&[Button::T]);
+        let inputs = vec![holding(&[]), slow.clone(), holding(&[])];
+        let scene = SCENE.to_owned();
+        self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 3 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        let FromGame::Repeated { times, .. } = self.next() else { panic!("not repeated") };
+        assert_eq!([times.len(), times[0].len()], [3, self.rules.len()]);
+        assert!(is_slow(&times[1]) && !is_slow(&times[2]), "{times:?}");
+        assert_eq!(self.moment().work, None, "all were told already");
+
+        self.process.send(ToGame::Step { input: slow });
+        let work = self.moment().work.expect("it was played");
+        assert!(is_slow(&work.rules) && work.picture > 0 && work.bytes > 0, "{work:?}");
+        self.process.send(ToGame::Show { tick: 2 });
+        assert_eq!(self.moment().work, None);
+    }
+
     fn shows_the_same_in_any_order(&mut self) {
         let mut show = |tick: u32| {
             self.process.send(ToGame::Show { tick });
@@ -491,7 +531,7 @@ impl Game {
     }
 
     fn tells_that_a_run_does_not_repeat(&mut self) {
-        let strange = Pad::new([Button::Q].into_iter(), [0, 0]).to_bits();
+        let strange = holding(&[Button::Q]);
         let inputs = vec![strange; 130];
         self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 0 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
@@ -520,9 +560,8 @@ impl Game {
 
     /// In every tick with E, another spark takes the place of the last one.
     fn follows_a_name(&mut self) {
-        let [nothing, new] = [vec![], vec![Button::E]]
-            .map(|held: Vec<Button>| Pad::new(held.into_iter(), [0, 0]).to_bits());
-        let inputs = vec![nothing, new, nothing, new, nothing];
+        let new = [Button::E];
+        let inputs = [&[], &new[..], &[], &new, &[]].map(holding).to_vec();
         self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 0 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
@@ -547,21 +586,21 @@ impl Game {
     }
 
     fn remembers_a_broken_check(&mut self) {
-        let right = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+        let right = holding(&[Button::Right]);
         let mut play = |scene: String, inputs: Vec<_>| {
             self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
             assert!(matches!(self.next(), FromGame::Started { .. }));
             assert!(matches!(self.next(), FromGame::Repeated { .. }));
             self.moment()
         };
-        let moment = play(SCENE.replace("position 1 0", "position 1 20"), vec![right]);
+        let moment = play(SCENE.replace("position 1 0", "position 1 20"), vec![right.clone()]);
         let broken = moment.broken.expect("a check that panics");
         assert_eq!((broken.tick, broken.check.as_str()), (1, "is_low"));
         let said = "it stopped: out of sight (";
         assert!(broken.message.starts_with(said) && broken.message.contains("link.rs:"));
 
         // From 1 to 10 with 6 units per second.
-        let moment = play(SCENE.to_owned(), vec![right; 120]);
+        let moment = play(SCENE.to_owned(), vec![right.clone(); 120]);
         assert_eq!((moment.tick, moment.end), (0, 120), "the run goes on");
         let broken = moment.broken.expect("it walks too far");
         assert!((90..=92).contains(&broken.tick) && broken.check == "is_near", "{broken:?}");
@@ -570,7 +609,7 @@ impl Game {
             self.process.send(ToGame::Cut { tick: cut });
             assert_eq!(self.moment().broken.is_some(), is_broken, "cut at {cut}");
         }
-        self.process.send(ToGame::Step { input: right });
+        self.process.send(ToGame::Step { input: right.clone() });
         assert_eq!(self.moment().broken, Some(broken.clone()));
         self.shortens_a_run_that_fails(broken.tick);
     }
@@ -615,7 +654,7 @@ impl Game {
         let expected = Pad::new([Button::Right].into_iter(), [half * 2, -Pad::MOUSE_UNIT]);
         let (inputs, problem) = play(SCENE.to_owned());
         assert_eq!((inputs.len(), problem), (3, None), "it stops by itself");
-        let [x, y] = Pad::from_bits(inputs[0]).mouse();
+        let [x, y] = Pads::from_bits(&inputs[0]).first().mouse();
         assert!((x - half * 2).abs() <= 2 && y == expected.mouse()[1], "{x} {y}");
 
         let (inputs, problem) = play(SCENE.replace("position 1 0", "position 1 6"));
@@ -627,9 +666,7 @@ impl Game {
     /// The run crashes, and crashes again when shortening plays it first. Later tries
     /// do not, so there is no shorter run that fails.
     fn does_not_shorten_what_does_not_repeat(&mut self) {
-        let [nothing, crash] = [vec![], vec![Button::V]]
-            .map(|held: Vec<Button>| Pad::new(held.into_iter(), [0, 0]).to_bits());
-        let inputs = vec![nothing, nothing, crash, nothing];
+        let inputs = [&[], &[], &[Button::V][..], &[]].map(holding).to_vec();
         self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 0 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         while !matches!(self.next(), FromGame::Repeated { .. }) {}
@@ -644,14 +681,14 @@ impl Game {
     }
 
     fn reports_crashes_with_their_place(&mut self) {
-        let inputs = vec![Pad::new([Button::Right].into_iter(), [0, 0]).to_bits(); 10];
+        let inputs = vec![holding(&[Button::Right]); 10];
         let printed = |game: &Game| game.printed.matches("five steps\n").count();
         let before = printed(self);
         self.process.send(ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: 10 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
         assert_eq!(self.moment().end, 10);
-        let crash = Pad::new([Button::X].into_iter(), [0, 0]).to_bits();
+        let crash = holding(&[Button::X]);
         self.process.send(ToGame::Step { input: crash });
         let moment = self.moment();
         let crash = moment.crash.expect("the rules stopped");
@@ -666,9 +703,9 @@ impl Game {
     }
 
     fn can_be_ended_while_it_hangs(mut self) {
-        let endless = Pad::new([Button::Z].into_iter(), [0, 0]).to_bits();
-        let nothing = Pad::default().to_bits();
-        let (scene, inputs) = (SCENE.to_owned(), vec![nothing, nothing, endless, nothing]);
+        let endless = holding(&[Button::Z]);
+        let inputs = vec![holding(&[]), holding(&[]), endless, holding(&[])];
+        let scene = SCENE.to_owned();
         self.repeated = 0;
         self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 0 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
@@ -690,7 +727,7 @@ impl Game {
     }
 
     fn tells_everything_before_its_end(mut self) {
-        let end = Pad::new([Button::W].into_iter(), [0, 0]).to_bits();
+        let end = holding(&[Button::W]);
         let scene = SCENE.to_owned();
         self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![end], show: 0 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
@@ -699,9 +736,9 @@ impl Game {
     }
 
     fn says_why_it_ends_outside_of_a_tick(mut self) {
-        let once = Pad::new([Button::S].into_iter(), [0, 0]).to_bits();
+        let once = holding(&[Button::S]);
         let scene = SCENE.to_owned();
-        let inputs = vec![once, Pad::default().to_bits()];
+        let inputs = vec![once, holding(&[])];
         self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 2 });
         assert!(matches!(self.next(), FromGame::Started { .. }));
         assert!(matches!(self.next(), FromGame::Repeated { .. }));
@@ -723,7 +760,6 @@ impl Game {
 
     /// Graphs are made between the messages, and are as if nothing else had come.
     fn answers_while_graphs_are_made(mut self) {
-        let pad = |held: &[Button]| Pad::new(held.iter().copied(), [0, 0]).to_bits();
         // Walks to and fro, and lets sparks appear. The last ticks take long, so that
         // the graphs are not done before the next message arrives.
         let inputs: Vec<_> = (0..4000_u32)
@@ -732,7 +768,7 @@ impl Game {
                 held.extend((tick == 10).then_some(Button::A));
                 held.extend((tick % 300 == 7).then_some(Button::E));
                 held.extend((tick >= 3400).then_some(Button::C));
-                pad(&held)
+                holding(&held)
             })
             .collect();
         let run =
@@ -796,7 +832,7 @@ impl Game {
 
         // A step adds a tick. The graphs still end where they did when asked for.
         self.process.send(trace(None));
-        self.process.send(ToGame::Step { input: pad(&[Button::Right]) });
+        self.process.send(ToGame::Step { input: holding(&[Button::Right]) });
         assert_eq!(self.moment().end, 4001);
         assert!(self.traces() == alone[0]);
 
@@ -815,7 +851,7 @@ impl Game {
         assert!(self.traces() == alone[0]);
 
         // Each run printed it once, and looking back, also in parts, did not.
-        self.process.send(ToGame::Step { input: pad(&[Button::W]) });
+        self.process.send(ToGame::Step { input: holding(&[Button::W]) });
         self.wait_for_the_end();
         assert_eq!(self.printed.matches("here\n").count(), 2, "{}", self.printed);
     }

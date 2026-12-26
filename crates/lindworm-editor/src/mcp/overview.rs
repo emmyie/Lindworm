@@ -2,9 +2,7 @@ use std::fmt::Write;
 
 use lindworm_document::{Damaged, sheet_file};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo, number};
-use lindworm_world::{
-    Action, ActionKind, Actions, Clip, MAIN, RandomPlayer, Scene, SceneObject, Sheet,
-};
+use lindworm_world::{ActionKind, Actions, Clip, MAIN, RandomPlayer, Scene, SceneObject, Sheet};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -12,7 +10,7 @@ use super::edits::describe_issue;
 use super::game::Game;
 use super::tiles;
 use super::tools::{count, read};
-use crate::checks::Checked;
+use crate::checks::{Checked, names_of_layers};
 use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
 use crate::fonts::FontFiles;
@@ -217,6 +215,7 @@ fn overview(
     list_settings(&mut text, scene);
     list_scenes(&mut text, scene);
     list_actions(&mut text, &scene.actions);
+    list_layers(&mut text, scene, game.as_ref().map_or(&[], |game| &game.components));
     let _ = writeln!(text, "\nCode in src: {}", folder.code_files().join(", "));
     text.push('\n');
     let components = game.as_ref().map(|game| game.components.clone()).unwrap_or_default();
@@ -241,11 +240,20 @@ fn list_actions(text: &mut String, actions: &Actions) {
         return;
     }
     text.push_str("\nActions of the player, which rules ask world.keys for:\n");
-    for Action { name, kind, bindings } in &actions.0 {
-        let kind = if *kind == ActionKind::Button { "button" } else { "direction" };
-        let keys: Vec<String> = bindings.iter().map(|binding| binding.write()).collect();
+    for action in &actions.0 {
+        let (name, kind) = (&action.name, action.kind);
+        let kind = if kind == ActionKind::Button { "button" } else { "direction" };
+        let keys: Vec<String> = action.keys().collect();
         let keys = if keys.is_empty() { "no keys".to_owned() } else { keys.join(", ") };
         line(text, 1, &format!("{name} ({kind}): {keys}"));
+    }
+}
+
+/// The layers that colliders and maps are in, or look for.
+fn list_layers(text: &mut String, all: &Scene, known: &[ComponentInfo]) {
+    let names: Vec<String> = names_of_layers(all, known).into_iter().collect();
+    if !names.is_empty() {
+        let _ = writeln!(text, "\nLayers of colliders and maps: {}", names.join(", "));
     }
 }
 
@@ -514,7 +522,9 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Color => "color such as ffdf9a, or with opacity ffdf9a80".to_owned(),
             FieldKind::Text => "text".to_owned(),
             FieldKind::Picture => "PNG file in the folder pictures, such as player.png".to_owned(),
-            FieldKind::Sound => "WAV or OGG file in the folder sounds, such as jump.wav".to_owned(),
+            FieldKind::Sound => "WAV or OGG file in the folder sounds, such as jump.wav. With \
+                                 commas between several, one of them by chance"
+                .to_owned(),
             FieldKind::Font => "pixel, smooth, or a TTF or OTF file in the folder fonts, such as \
                                 title.ttf. Without a name, small capitals"
                 .to_owned(),
@@ -524,6 +534,10 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Points => "points in units, seen from the place of the object, such as \
                                   `0 0, 4 0, 4 2.5` or [[0, 0], [4, 0], [4, 2.5]]"
                 .to_owned(),
+            FieldKind::Path => "points in units that it goes through, seen from the place of the \
+                                object, such as `0 0, 4 0, 4 2.5` or [[0, 0], [4, 0], [4, 2.5]]"
+                .to_owned(),
+            FieldKind::Layers => "names of layers, such as `enemy, flying`".to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),
             FieldKind::Choice(names) => names.join(" or "),
             FieldKind::Hidden => String::new(),

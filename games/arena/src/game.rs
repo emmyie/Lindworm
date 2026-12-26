@@ -11,6 +11,10 @@ pub struct Game {
     /// How many hits the player can take.
     #[default(5)]
     pub health: i32,
+    /// How many can play. The title changes it.
+    #[default(1)]
+    #[range(1..=2)]
+    pub players: i32,
     /// Draws where every chaser wants to go. Exported games never show it.
     pub shows_ways: bool,
     #[hidden]
@@ -30,6 +34,12 @@ pub fn open_first_level(world: &mut World) {
     }
 }
 
+/// Whoever presses something on a free controller or keyboard joins, if there is a place.
+pub fn let_others_join(world: &mut World) {
+    let places = places(world);
+    world.keys.join_up_to(places);
+}
+
 /// The clock runs while the player is in an arena.
 pub fn count_time(world: &mut World) {
     if world.player.ids().is_empty() {
@@ -42,6 +52,11 @@ pub fn count_time(world: &mut World) {
 
 pub fn health(world: &World) -> i32 {
     world.game.iter().next().map_or(0, |(_, game)| game.health)
+}
+
+/// How many can play, whether they are there or not.
+pub fn places(world: &World) -> i32 {
+    world.game.iter().next().map_or(1, |(_, game)| game.players)
 }
 
 pub fn kills(world: &World) -> i32 {

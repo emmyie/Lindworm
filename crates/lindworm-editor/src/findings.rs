@@ -591,7 +591,7 @@ mod tests {
             let mob = part("mob", &[("speed", &format!("2.{number}"))]);
             workspace.add_object(&format!("Mob {number}"), None, [0.0; 2], vec![mob]);
         }
-        let cave = Change::AddScene { name: "cave".to_owned(), scene: Scene::default() };
+        let cave = Change::AddScene { name: "cave".to_owned(), scene: Box::default() };
         workspace.document.apply("Add", [cave]);
         workspace.document.open("cave");
         // One has the new field already, and the value of the other fits nowhere.

@@ -15,7 +15,7 @@ pub use kind::{Joints, Paint, TileKind, kind_of, paint};
 
 use crate::picture::length;
 use crate::sprite::sheet_of;
-use crate::{Blocks, Color, Component, PictureFile, Place, Project, Sheet};
+use crate::{Blocks, Color, Component, Layers, PictureFile, Place, Project, Sheet};
 
 /// Fills a grid with tiles from a picture, for floors, walls and whole levels. Which
 /// tiles are solid is a part of the picture.
@@ -37,8 +37,19 @@ pub struct Tiles {
     #[default(0.5)]
     #[range(0..=1)]
     pub friction: Fx,
+    /// What its solid tiles are, such as `wall`, as with a collider.
+    #[later]
+    pub layers: Layers,
+    /// The layers that its solid tiles touch. Without any, they touch everything that does
+    /// not leave them out.
+    #[later]
+    pub meets: Layers,
     /// Which tile is where.
     pub cells: Cells,
+    /// For how many ticks its tiles have been moving, if the picture has any that do.
+    #[hidden]
+    #[later]
+    pub age: u32,
 }
 
 impl Tiles {
@@ -54,6 +65,15 @@ impl Tiles {
 pub struct Mapped<'a> {
     pub tiles: &'a mut Table<Tiles>,
     pub sheets: &'a [Sheet],
+}
+
+/// Runs at the end of every tick.
+pub fn move_tiles(world: Mapped) {
+    for (_, tiles) in world.tiles.iter_mut() {
+        if sheet_of(world.sheets, &tiles.picture).is_some_and(|sheet| !sheet.motions.is_empty()) {
+            tiles.age = tiles.age.saturating_add(1);
+        }
+    }
 }
 
 /// The cell of a map that a place in the world is in.

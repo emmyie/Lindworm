@@ -1,0 +1,143 @@
+# Lifts, platforms to jump through, layers, and what is on a line.
+
+=== lifts-are-moved-after-the-physics
+Lifts are moved after the physics, so that whoever stands on one is always a tick behind
+test: -p lindworm-world --test platforms a_lift_carries_what_stands_on_it
+@ crates/lindworm-world/src/tween.rs
+<<<
+            TweenPart::World => !is_on_screen(),
+            TweenPart::Screen => is_on_screen(),
+---
+            TweenPart::World => false,
+            TweenPart::Screen => true || is_on_screen(),
+>>>
+
+=== a-jump-of-a-lift-throws-everything-away
+What a rule puts somewhere else throws away what stood on it
+test: -p lindworm-world --test platforms what_a_rule_puts_somewhere_else_throws_nothing_away
+@ crates/lindworm-world/src/physics/driven.rs
+<<<
+const FURTHEST: Fx = fx!(1);
+---
+const FURTHEST: Fx = fx!(100);
+>>>
+
+=== nothing-turns-clockwise
+What turns clockwise carries nothing
+test: -p lindworm-world --test platforms a_wheel_that_a_tween_turns_moves_what_lies_on_it
+@ crates/lindworm-world/src/physics/driven.rs
+<<<
+        let turned = turn.raw().min(turn.raw().wrapping_neg());
+---
+        let turned = turn.raw();
+>>>
+
+=== the-hash-forgets-what-moves-without-a-body
+The hash forgets what moves without a body
+test: -p lindworm-world --test platforms runs_with_lifts_repeat_exactly
+@ crates/lindworm-world/src/physics/driven.rs
+<<<
+        if !moving.is_empty() {
+---
+        if moving.len() > 1_000_000 {
+>>>
+
+=== platforms-stop-what-comes-from-below
+Platforms also stop what comes from below
+test: -p lindworm-world --test platforms a_jump_that_is_too_low_falls_back_through
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+            let is_open = !platform.is_platform || platform.block.is_some();
+---
+            let is_open = true || !platform.is_platform || platform.block.is_some();
+>>>
+
+=== platforms-of-tiles-stop-what-comes-from-below
+Platforms that are tiles also stop what comes from below
+test: -p lindworm-world --test platforms a_platform_next_to_a_wall_covers_it_only_from_above
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+        if !form.is_some_and(TileForm::is_platform) {
+---
+        if form.is_some() || !form.is_some_and(TileForm::is_platform) {
+>>>
+
+=== nobody-gets-down-through-a-platform
+Nobody gets down through a platform
+test: -p lindworm-world --test platforms what_falls_through_gets_down_from_one_platform_at_a_time
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+        if its.falls_through {
+---
+        if false && its.falls_through {
+>>>
+
+=== platforms-forget-that-they-moved
+A platform that rises passes through what was above it
+test: -p lindworm-world --test platforms a_platform_that_rises_takes_along_what_was_above_it
+@ crates/lindworm-world/src/physics/one_way.rs
+<<<
+        lowest(outward).map(|lowest| lowest - at.dot(outward) + way.dot(outward) - round)
+---
+        lowest(outward).map(|lowest| lowest - at.dot(outward) - way.dot(outward) - round)
+>>>
+
+=== one-collider-decides-who-meets
+Two colliders meet if only one of them wants it
+test: -p lindworm-world --lib layers::tests::both_have_to_look_for_the_other
+@ crates/lindworm-world/src/layers.rs
+<<<
+        self.meets.find(&other.layers) && other.meets.find(&self.layers)
+---
+        self.meets.find(&other.layers) || other.meets.find(&self.layers)
+>>>
+
+=== maps-have-no-layers
+Everything meets the tiles of a map, whatever their layers are
+test: -p lindworm-world --test platforms colliders_only_meet_what_both_look_for
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+                if part.mover == mover || !part.meets.agree(&map.meets) {
+---
+                if part.mover == mover {
+>>>
+
+=== a-map-that-is-not-solid-stops-things
+A map stops things although its collider is not solid
+test: -p lindworm-world --test tiles a_map_with_a_collider_that_is_not_solid_stops_nothing
+@ crates/lindworm-world/src/physics/mod.rs
+<<<
+        Map { is_solid: is_solid(collider, id), ..map }
+---
+        Map { is_solid: is_solid(collider, id) || map.is_solid, ..map }
+>>>
+
+=== what-is-on-a-line-is-in-any-order
+What is on a line comes in the order of the objects, and not the closest first
+test: -p lindworm-world --test platforms a_line_finds_what_it_crosses_in_order
+@ crates/lindworm-world/src/physics/line.rs
+<<<
+    found.sort_by_key(|hit| (hit.distance, hit.object, hit.cell));
+---
+    found.sort_by_key(|hit| (hit.object, hit.cell));
+>>>
+
+=== lines-skip-tiles
+A line misses some of the tiles that it crosses
+test: -p lindworm-world --test platforms a_line_finds_the_first_tile_of_a_map_also_if_it_is_turned
+@ crates/lindworm-world/src/physics/line.rs
+<<<
+        let cell = |at: Fine2| Cell::new(at.x.over(size.x).floor(), at.y.over(size.y).floor());
+---
+        let cell = |at: Fine2| Cell::new(at.x.floor(), at.y.over(size.y).floor());
+>>>
+
+=== coins-are-ground
+Somebody stands on a coin
+test: -p lindworm-world --test platforms the_ground_is_what_is_solid_and_points_up_the_most
+@ crates/lindworm-world/src/project.rs
+<<<
+            floors.filter(|touch| is_solid(collider, touch.other)).max_by_key(|touch| touch.away.y);
+---
+            floors.max_by_key(|touch| touch.away.y);
+>>>

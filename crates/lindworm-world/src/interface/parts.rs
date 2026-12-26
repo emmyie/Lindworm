@@ -32,6 +32,11 @@ pub struct Overlay {
     /// Follows the size of the interface that the player chose.
     #[default(true)]
     pub resizes: bool,
+    /// Who can use it, from 1 on. It lies in the part of the window that this player has. With
+    /// 0, it is for everybody and lies over the whole window.
+    #[range(0..=4)]
+    #[later]
+    pub player: i32,
     /// The text that shows the hint of whatever is chosen.
     pub hint_text: Option<EntityId>,
     /// What is chosen. At first, it is the highest one if nothing else is said here.

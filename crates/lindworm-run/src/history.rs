@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use lindworm_sim::{Game, Sim};
 
+use crate::crash::step_and_watch;
 use crate::{Crash, Recording, step_or_crash};
 
 /// Ticks between stored snapshots. More snapshots make jumps faster but use
@@ -44,6 +45,8 @@ pub struct History<G: Game> {
     strays_from: Cell<Option<u32>>,
     /// See [`History::repeated`].
     repeated: Arc<AtomicU32>,
+    /// How much memory the snapshots take, as they were counted last.
+    bytes: u64,
 }
 
 impl<G: Game> History<G> {
@@ -61,7 +64,13 @@ impl<G: Game> History<G> {
             is_broken: false,
             strays_from: Cell::new(None),
             repeated: Arc::default(),
+            bytes: 0,
         }
+    }
+
+    /// Roughly how much memory the states take that make it possible to go back.
+    pub fn bytes(&self) -> u64 {
+        self.bytes
     }
 
     /// Adds one tick at the end.
@@ -71,7 +80,7 @@ impl<G: Game> History<G> {
     /// If a rule panics, now or earlier. The history then ends with the last good
     /// state, and the recording includes the inputs that caused the panic.
     pub fn push(&mut self, inputs: &[G::Input]) -> Result<(), Crash> {
-        let result = self.push_or_break(inputs);
+        let result = self.push_or_break(inputs, &mut |_| {});
         self.repair();
         result
     }
@@ -80,16 +89,22 @@ impl<G: Game> History<G> {
     /// which must not be used before a call of [`History::repair`]. That one runs
     /// rules again, so the caller can hide what they print.
     ///
+    /// `watch` gets the name of each system before it runs, and nothing after the last one.
+    ///
     /// # Errors
     ///
     /// If a rule panics, now or earlier.
-    pub fn push_or_break(&mut self, inputs: &[G::Input]) -> Result<(), Crash> {
+    pub fn push_or_break(
+        &mut self,
+        inputs: &[G::Input],
+        watch: &mut dyn FnMut(Option<&'static str>),
+    ) -> Result<(), Crash> {
         if let Some(crash) = &self.crash {
             return Err(crash.clone());
         }
         self.recording.push(inputs);
         // A copy of the state for every tick would take longer than most ticks.
-        if let Err(crash) = step_or_crash(&mut self.end, inputs) {
+        if let Err(crash) = step_and_watch(&mut self.end, inputs, watch) {
             self.crash = Some(crash.clone());
             self.is_broken = true;
             return Err(crash);
@@ -98,6 +113,7 @@ impl<G: Game> History<G> {
             self.snapshots.push(self.end.clone());
             self.thin_out();
             self.make_room();
+            self.bytes = bytes_of(&self.snapshots);
         }
         Ok(())
     }
@@ -349,6 +365,7 @@ impl<G: Game> History<G> {
             is_broken: false,
             strays_from: Cell::new(self.strays_from().filter(|it| *it <= tick)),
             repeated: self.repeated.clone(),
+            bytes: self.bytes,
         }
     }
 

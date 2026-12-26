@@ -12,7 +12,10 @@ pub type HalfPoint = [i8; 2];
 /// Every form with its corners, counterclockwise. The names say where the solid part
 /// is. Those with two directions are slopes. `low` and `high` are the two halves of a
 /// gentle slope, which is two tiles long.
-const FORMS: [(&str, &[HalfPoint]); 17] = [
+///
+/// The platforms at the end only stop what comes from above. The names of those that are
+/// slopes say on which side they are high.
+const FORMS: [(&str, &[HalfPoint]); 24] = [
     ("full", &[[0, 0], [2, 0], [2, 2], [0, 2]]),
     ("bottom", &[[0, 0], [2, 0], [2, 1], [0, 1]]),
     ("top", &[[0, 1], [2, 1], [2, 2], [0, 2]]),
@@ -30,7 +33,17 @@ const FORMS: [(&str, &[HalfPoint]); 17] = [
     ("top-right-high", &[[0, 1], [2, 0], [2, 2], [0, 2]]),
     ("top-left-low", &[[0, 1], [2, 2], [0, 2]]),
     ("top-left-high", &[[0, 0], [2, 1], [2, 2], [0, 2]]),
+    ("platform", &[[0, 0], [2, 0], [2, 2], [0, 2]]),
+    ("platform-right", &[[0, 0], [2, 0], [2, 2]]),
+    ("platform-left", &[[0, 0], [2, 0], [0, 2]]),
+    ("platform-right-low", &[[0, 0], [2, 0], [2, 1]]),
+    ("platform-right-high", &[[0, 0], [2, 0], [2, 2], [0, 1]]),
+    ("platform-left-low", &[[0, 0], [2, 0], [0, 1]]),
+    ("platform-left-high", &[[0, 0], [2, 0], [2, 1], [0, 2]]),
 ];
+
+/// The place of the first platform among the [`FORMS`].
+const FIRST_PLATFORM: u8 = 17;
 
 impl TileForm {
     pub const FULL: TileForm = TileForm(0);
@@ -45,6 +58,11 @@ impl TileForm {
 
     pub fn named(name: &str) -> Option<TileForm> {
         TileForm::all().find(|form| form.name() == name)
+    }
+
+    /// Whether it only stops what comes from above.
+    pub fn is_platform(self) -> bool {
+        self.0 >= FIRST_PLATFORM
     }
 
     /// Its corners, counterclockwise.

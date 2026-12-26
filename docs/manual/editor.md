@@ -11,7 +11,7 @@ Only one editor at a time can have a project open, so that two never write over 
 - **Objects** on the left lists what is in the scene. **Files** below it holds the code.
 - The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, or the running game under **Play**. Switch at the top, or with F1, F3, F8 and F4.
 - The **Inspector** on the right shows what the selected object is made of.
-- The panel at the bottom has the **Problems**, the **Output** of the game, the **Log** of your rules, the **Timeline**, your last **Runs**, and what you **Find** in the code.
+- The panel at the bottom has the **Problems**, the **Output** of the game, the **Log** of your rules, the **Timeline**, the [**Speed**](playing.md#see-how-fast-it-runs) of your rules, your last **Runs**, and what you **Find** in the code.
 - The line at the very bottom tells what the keys do where you are now.
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
@@ -27,6 +27,7 @@ The highlights show what you are looking at. They have the color of your theme w
 - Drag to draw a box, and it selects everything inside. Start on an empty place, or on something large such as a floor.
 - A large object is only dragged once it is selected. Click it first.
 - If objects cover each other, press the right mouse button. The menu starts with the names of everything under the mouse. A selected object can be dragged even if something covers it.
+- Fog, stars and all else that repeats without end is only clicked where there is nothing else.
 - Objects that are tiny on the screen can be clicked a little next to them.
 
 **Cameras.** Click a camera at the line of its frame or at its name. Once it is selected, you can also drag it from inside the frame. The game looks through the first camera of the main scene, or through the first of the level if the main scene has none. The others are fainter and say **not used**.
@@ -73,6 +74,14 @@ In the inspector, **Form** turns any shape or collider into a free one that look
 **Find the outline of the picture** is for objects with a sprite. It goes around everything that can be seen in the frame, along its largest part. Do that once for the collider, and then correct it by hand. With several objects selected, it does this for each one, and names those for which it cannot.
 
 If the shape and the collider of an object have the same corners, both change together. If they differ, click the number of corners in the inspector to see the dots of that one.
+
+### Lines
+
+**Draw a line** (**L**) works the same way: click point by point, or hold the button and draw by hand. Enter or a double click ends the line, and a click on its first point closes it. The right button takes the last point back.
+
+While a line is selected, it has a dot at every point. Drag one to move it, or one of the small dots between them for a new point. The right button removes one. Unlike a form, a line can cross itself.
+
+The [line](objects.md#line) can also end at another object. Choose that in the inspector under **To**.
 
 ## Components
 
@@ -131,11 +140,23 @@ Click a picture to see how it is cut into frames, in place of the inspector:
 - **Edge** is for panels and buttons. So many pixels at each side keep their form when a sprite gets larger, and only what is between them is stretched. Then **Edge size** says how wide these sides are in the world.
 - **Add** gives some of the frames a name, such as `walk`. Drag over the frames to choose them, and set how many are shown in a second, and whether they start over at the end.
 
-The buttons **Solid** and **Kinds** above the frames are for pictures with [tiles](#maps).
+The buttons **Solid**, **Kinds** and **Moving** above the frames are for pictures with [tiles](#maps).
 
 All objects with the picture share this. Choose one of the names in their **Animation**, or [start it from a rule](code.md#change-the-animation).
 
 You can rename pictures and animations at any time. All scenes and your code follow.
+
+### Pixel art
+
+A picture with large pixels only looks right if all of them are squares of the same size on the screen. For tiles of 16 x 16 pixels that are one square of the grid each:
+
+1. Choose how many rows of pixels your game has, such as 180, in the [settings of the project](#settings) under **Rows of pixels**.
+2. Switch on **Whole pixels** below it, and switch off **Smooth edges**.
+3. Give the [camera](objects.md#camera) the **Height** 11.25, which is 180 divided by 16.
+
+On a screen with 1080 rows, every pixel is then a sharp square of 6 x 6. Where the screen has rows left over, they stay black, and a wider screen shows more of the world at its sides.
+
+This counts in the game that you [export](export.md). The panel **Game** in the editor always draws as many pixels as it has.
 
 ## Maps
 
@@ -170,7 +191,9 @@ Each stroke is one step for **Undo**. **Esc** while you paint puts back what the
 
 Click the picture in **Files**, and then **Solid**. Choose a form, and drag over the tiles that have it: whole tiles, halves, and slopes, also gentle ones that are two tiles long. A second click takes it away again. This counts for every map with the picture.
 
-**Outlines of colliders** (**C**) draws a green line around everything that is solid.
+The forms at the end, which have a strong line at the top, only stop what comes from above. [Physics](physics.md#platforms-to-jump-through) says more about them.
+
+**Outlines of colliders** (**C**) draws a green line around everything that is solid. Of a platform, only the side where something can stand is strong.
 
 ### Kinds of tiles
 
@@ -189,6 +212,16 @@ Click the picture in **Files**, and then **Kinds**. **Add** makes a kind. Then t
 - **By hand.** Click the middle of a tile to add it, and then its edges and corners where the kind goes on. They are blue. The right end of a wall, for example, only goes on to the left.
 
 If no tile fits exactly, the closest one is used, so a few are enough to begin with. If several fit, they are mixed, which makes a long wall less even. Rules also know the kinds [by their names](code.md#maps).
+
+### Moving tiles
+
+Water, lava and torches are tiles that show several frames in turn. All frames of a tile are in the same picture, each as far from the one before: next to each other, or below each other.
+
+1. Click the picture in **Files**, and then **Moving**.
+2. Say how many **frames** a tile has, how many tiles further the next one is (the **step**), and how many are shown in a second. If the frames of a tile are below each other, the step is as large as the number of **Columns**.
+3. Drag over the first frame of all tiles that move this way. They are marked strongly, and their other frames weakly. A second click takes the mark away again.
+
+Paint with the first frame. In the game, all tiles that are the same move at the same time, in every map with the picture. In a pause, they stand still.
 
 ## Sounds
 
@@ -217,7 +250,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, a [layer](physics.md#who-meets-whom) that nothing is in, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 
@@ -245,7 +278,7 @@ Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. 
 
 ![The page Project of the settings](../images/settings.png)
 
-- **Project** is about the game that is open: its title, version and icon, the window that it starts with, an FPS cap, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
+- **Project** is about the game that is open: its title, version and icon, the window that it starts with, FPS caps, how many pixels are drawn, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
 - **Editor** has the theme and the volume of the editor.
 - **Keys** lists every action with its key. Click a key, and then press the one that you want instead. If something else has it already, the window tells you what, and **Take it** moves the key over. The cross leaves an action without a key, and the arrow gives it its first key back.
 - **Plugins** switches [plugins](#plugins) on and off, has the settings of each, and builds your own.
@@ -371,6 +404,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Next event** | | |
 | **Saved runs** | | Lists the last runs, [yours and those of an AI](playing.md#runs-you-played-before) |
 | **Mute the game** | | Turns its [sound](sound.md#in-the-editor) off and on, only in the editor |
+| **Statistics** | F9 | Shows [how fast the game runs](playing.md#see-how-fast-it-runs): a little, then all, then nothing |
 | **Keep progress between runs** | | Each run starts with what the last one [saved](code.md#save-progress), and with its settings and volumes, as in an exported game |
 | **Forget the kept progress** | | The next run starts as if it was the first |
 | **Build again** | Ctrl B | The editor also builds by itself after every change to the code |
@@ -396,6 +430,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Draw a diamond** | | |
 | **Draw a hexagon** | | |
 | **Draw a free form** | D | [Corner by corner or by hand](#free-forms) |
+| **Draw a line** | L | [Point by point or by hand](#lines) |
 | **Write text** | T | |
 | **Paint tiles** | P | Paints the selected [map](#maps), or the first one of the scene |
 | **Erase tiles** | E | While you paint |

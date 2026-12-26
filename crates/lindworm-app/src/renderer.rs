@@ -1,13 +1,17 @@
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 use lindworm_draw::{Atlas, Shape};
+use web_time::Instant;
 
 use crate::bloom::{Bloom, LIGHT, attachment, step_format};
-use crate::stretch::Stretcher;
+use crate::quality::{Fill, Quality};
+use crate::stopwatch::Stopwatch;
+use crate::stretch::{Stretch, Stretcher};
 use crate::window::{Layer, Screen};
 
 /// Draws canvases to a texture of one format.
@@ -315,24 +319,29 @@ impl Painter {
         Painter { shapes, format, stretcher: None }
     }
 
-    /// `size` is how many pixels are drawn, which can be fewer than the target has.
+    /// Draws as many pixels as `fill` says, which can be fewer than the target has.
     fn paint(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target: &wgpu::Texture,
-        size: [u32; 2],
+        fill: &Fill,
+        quality: &Quality,
         layers: &[Layer],
     ) {
         let is_plain = self.format == self.format.remove_srgb_suffix();
-        if is_plain && size == [target.width(), target.height()] {
+        let size = fill.size;
+        let is_whole = size == [target.width(), target.height()];
+        if is_plain && is_whole && quality.brightness == 1.0 {
             self.shapes.paint(device, queue, target, layers);
             return;
         }
         let new = || Stretcher::new(device, self.format, size);
         let stretcher = self.stretcher.get_or_insert_with(new);
         self.shapes.paint(device, queue, stretcher.picture(device, size), layers);
-        stretcher.stretch(device, queue, target);
+        let is_sharp = quality.whole_pixels && !is_whole;
+        let how = Stretch { area: fill.area, is_sharp, brightness: quality.brightness };
+        stretcher.stretch(device, queue, target, &how);
     }
 }
 
@@ -545,8 +554,12 @@ async fn open_device(
         .await
         .map_err(|error| format!("no usable graphics adapter: {error}"))?;
     let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+    // Only for measuring. Nothing that is drawn depends on it.
+    let required_features = adapter.features() & Stopwatch::NEEDS;
+    let wanted =
+        wgpu::DeviceDescriptor { required_limits: limits, required_features, ..Default::default() };
     let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor { required_limits: limits, ..Default::default() })
+        .request_device(&wanted)
         .await
         .map_err(|error| format!("cannot open the graphics device: {error}"))?;
     Ok((adapter, device, queue))
@@ -559,13 +572,17 @@ const BACKENDS: [wgpu::Backends; 2] = [wgpu::Backends::PRIMARY, wgpu::Backends::
 /// A window and everything needed to draw in it.
 pub(crate) struct WindowRenderer {
     pub window: Arc<Window>,
+    /// What the next picture is drawn on, if that is known already. It has to be let go of
+    /// before the surface changes.
+    next: Option<wgpu::SurfaceTexture>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     device: wgpu::Device,
     queue: wgpu::Queue,
     painter: Painter,
-    /// How many rows of pixels are drawn. With 0, as many as the window has.
-    rows: u32,
+    quality: Quality,
+    /// Only while somebody wants to know.
+    stopwatch: Option<Stopwatch>,
 }
 
 impl WindowRenderer {
@@ -623,7 +640,18 @@ impl WindowRenderer {
             return Err(format!("cannot set up the window: {error}"));
         }
         let painter = Painter::new(&device, config.format, step_format(&adapter));
-        Ok(WindowRenderer { window, surface, config, device, queue, painter, rows: 0 })
+        let (next, quality, stopwatch) = (None, Quality::default(), None);
+        Ok(WindowRenderer {
+            window,
+            next,
+            surface,
+            config,
+            device,
+            queue,
+            painter,
+            quality,
+            stopwatch,
+        })
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -632,19 +660,27 @@ impl WindowRenderer {
             let limit = self.device.limits().max_texture_dimension_2d;
             self.config.width = width.min(limit);
             self.config.height = height.min(limit);
-            self.surface.configure(&self.device, &self.config);
+            self.configure();
         }
     }
 
-    /// How the next pictures are drawn. `is_unsynced` means that they do not wait for the
-    /// screen to be ready.
-    pub fn set_quality(&mut self, rows: u32, is_unsynced: bool) {
-        self.rows = rows;
-        let mode =
-            if is_unsynced { wgpu::PresentMode::AutoNoVsync } else { wgpu::PresentMode::AutoVsync };
-        if self.config.present_mode != mode {
-            self.config.present_mode = mode;
-            self.surface.configure(&self.device, &self.config);
+    fn configure(&mut self) {
+        self.next = None;
+        self.surface.configure(&self.device, &self.config);
+    }
+
+    /// How the next pictures are drawn.
+    pub fn set_quality(&mut self, quality: Quality) {
+        self.quality = quality;
+        let mode = match quality.is_unsynced {
+            true => wgpu::PresentMode::AutoNoVsync,
+            false => wgpu::PresentMode::AutoVsync,
+        };
+        let ahead = if quality.low_latency { 1 } else { 2 };
+        let config = &mut self.config;
+        if (config.present_mode, config.desired_maximum_frame_latency) != (mode, ahead) {
+            (config.present_mode, config.desired_maximum_frame_latency) = (mode, ahead);
+            self.configure();
         }
     }
 
@@ -653,24 +689,15 @@ impl WindowRenderer {
         [self.config.width, self.config.height]
     }
 
-    /// Width and height of what is drawn, which can be less than the window has.
-    fn drawn_size(&self) -> [u32; 2] {
-        let (width, height) = (self.config.width, self.config.height);
-        if self.rows == 0 || self.rows >= height {
-            return [width, height];
-        }
-        let columns = f64::from(width) * f64::from(self.rows) / f64::from(height);
-        [(columns.round() as u32).max(1), self.rows]
-    }
-
-    /// How large a pixel of the window is in what is drawn. 1 is the same size.
-    pub fn shrink(&self) -> f32 {
-        self.drawn_size()[1] as f32 / self.config.height as f32
+    /// What is drawn now, and which part of the window it fills.
+    pub fn fill(&self) -> Fill {
+        Fill::new(&self.quality, self.window_size())
     }
 
     pub fn screen(&self) -> Screen {
-        let size = self.drawn_size().map(|side| side as f32);
-        Screen { size, scale: self.window.scale_factor() as f32 * self.shrink() }
+        let fill = self.fill();
+        let size = fill.size.map(|side| side as f32);
+        Screen { size, scale: self.window.scale_factor() as f32 * fill.shrink() }
     }
 
     pub fn load_letters(&mut self, atlas: &mut Atlas) {
@@ -685,24 +712,56 @@ impl WindowRenderer {
         self.painter.shapes.load_signs(&self.device, &self.queue, atlas);
     }
 
-    /// Returns whether the window shows a new picture now.
-    pub fn draw(&mut self, layers: &[Layer]) -> bool {
+    /// Waits until the screen can take another picture. Without this, [`WindowRenderer::draw`]
+    /// waits, and what the player did before it is older by that time. Browsers do not wait.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn wait(&mut self) {
+        if self.next.is_none() {
+            self.next = self.take_next();
+        }
+    }
+
+    fn take_next(&mut self) -> Option<wgpu::SurfaceTexture> {
         use wgpu::CurrentSurfaceTexture::{Lost, Outdated, Suboptimal, Success};
-        let frame = match self.surface.get_current_texture() {
-            Success(frame) | Suboptimal(frame) => frame,
+        match self.surface.get_current_texture() {
+            Success(next) | Suboptimal(next) => Some(next),
             Outdated | Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return false;
+                self.configure();
+                None
             }
             // Hidden or busy: skip this frame.
-            _ => return false,
-        };
-        let size = self.drawn_size();
-        let (device, queue) = (&self.device, &self.queue);
-        self.painter.paint(device, queue, &frame.texture, size, layers);
+            _ => None,
+        }
+    }
+
+    /// Returns how long it took, or nothing if the window shows no new picture. The time that
+    /// it waits is not in it.
+    pub fn draw(&mut self, layers: &[Layer], is_measured: bool) -> Option<Duration> {
+        let next = self.next.take().or_else(|| self.take_next())?;
+        let start = Instant::now();
+        let fill = self.fill();
+        let (device, queue, target) = (&self.device, &self.queue, &next.texture);
+        if !is_measured {
+            self.stopwatch = None;
+        } else if self.stopwatch.is_none() {
+            self.stopwatch = Stopwatch::new(device, queue);
+        }
+        if let Some(stopwatch) = &self.stopwatch {
+            stopwatch.start(device, queue, target);
+        }
+        self.painter.paint(device, queue, target, &fill, &self.quality, layers);
+        if let Some(stopwatch) = &mut self.stopwatch {
+            stopwatch.stop(device, queue, target);
+        }
         self.window.pre_present_notify();
-        self.queue.present(frame);
-        true
+        self.queue.present(next);
+        Some(start.elapsed())
+    }
+
+    /// How long the graphics card worked on one of the last pictures, if that is measured and
+    /// it can tell.
+    pub fn graphics_time(&mut self) -> Option<Duration> {
+        self.stopwatch.as_mut()?.read(&self.device)
     }
 }
 
@@ -721,7 +780,9 @@ mod tests {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = now(instance.request_adapter(&Default::default())).ok()?;
         let required_limits = wgpu::Limits::downlevel_webgl2_defaults();
-        let wanted = wgpu::DeviceDescriptor { required_limits, ..Default::default() };
+        let required_features = adapter.features() & Stopwatch::NEEDS;
+        let wanted =
+            wgpu::DeviceDescriptor { required_limits, required_features, ..Default::default() };
         now(adapter.request_device(&wanted)).ok()
     }
 
@@ -826,7 +887,10 @@ mod tests {
             canvas.shapes.push(Shape { glow, ..Shape::circle([0.0; 2], 6.0, RED) });
             canvas.shapes.extend(covers);
             let viewport = [0.0, 0.0, SIDE as f32, SIDE as f32];
-            painter.paint(&device, &queue, target, [SIDE; 2], &[Layer { viewport, canvas }]);
+            let quality = Quality::default();
+            let fill = Fill::new(&quality, [SIDE; 2]);
+            let layers = [Layer { viewport, canvas }];
+            painter.paint(&device, &queue, target, &fill, &quality, &layers);
             let reds = reds(&device, &queue, target);
             [0, 9, 14, 28].map(|right| reds[((SIDE + 1) * SIDE / 2 + right) as usize])
         };
@@ -857,5 +921,62 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The reds of a picture with one pixel in its upper left corner.
+    fn one_pixel(quality: &Quality) -> Option<Vec<u8>> {
+        let (device, queue) = open()?;
+        let target = target(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut painter = Painter::new(&device, target.format(), LIGHT);
+        let fill = Fill::new(quality, [SIDE; 2]);
+        let [width, height] = fill.size.map(|side| side as f32);
+        let mut canvas = Canvas::new([width / 2.0, height / 2.0]);
+        canvas.background = Color::hex(0x320000);
+        canvas.rect([0.5 - width / 2.0, height / 2.0 - 0.5], [0.5; 2], RED);
+        let layers = [Layer { viewport: [0.0, 0.0, width, height], canvas }];
+        painter.paint(&device, &queue, &target, &fill, quality, &layers);
+        Some(reds(&device, &queue, &target))
+    }
+
+    #[test]
+    fn whole_pixels_stay_sharp_squares() {
+        // Three times as large, which leaves two rows above and below, and a column.
+        let quality = Quality { rows: 20, whole_pixels: true, ..Quality::default() };
+        let Some(reds) = one_pixel(&quality) else { return };
+        let expected = |place: u32| match (place % SIDE, place / SIDE) {
+            (63, _) | (_, 0 | 1 | 62 | 63) => 0,
+            (0..3, 2..5) => 200,
+            _ => 50,
+        };
+        assert!(reds.into_iter().eq((0..SIDE * SIDE).map(expected)));
+    }
+
+    #[test]
+    fn a_brighter_picture_keeps_its_black() {
+        let red = |brightness| {
+            let quality = Quality { brightness, ..Quality::default() };
+            one_pixel(&quality).map(|reds| [reds[0], reds[1]])
+        };
+        let Some(usual) = red(1.0) else { return };
+        assert_eq!(usual, [200, 50]);
+        let [Some(bright), Some(dark)] = [2.0, 0.5].map(red) else { panic!("there is a card") };
+        // 255 * (50 / 255) ^ (1 / 2), and ^ 2.
+        assert_eq!((bright, dark), ([226, 113], [157, 10]));
+    }
+
+    #[test]
+    fn a_card_that_can_tell_its_time_does() {
+        let Some((device, queue)) = open() else { return };
+        let Some(mut stopwatch) = Stopwatch::new(&device, &queue) else { return };
+        let target = target(&device, wgpu::TextureFormat::Rgba8Unorm);
+        assert_eq!(stopwatch.read(&device), None);
+        // More than can be on their way at once.
+        for _ in 0..10 {
+            stopwatch.start(&device, &queue, &target);
+            stopwatch.stop(&device, &queue, &target);
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let time = stopwatch.read(&device).expect("all of them are done");
+        assert!(time < Duration::from_secs(1), "{time:?} for nothing");
     }
 }

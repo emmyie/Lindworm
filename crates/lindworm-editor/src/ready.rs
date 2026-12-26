@@ -147,7 +147,7 @@ pub fn making(document: &Document, name: &str) -> Option<Vec<Change>> {
         };
         if document.get(name).is_none() {
             let scene = Scene::parse(&text).ok()?;
-            changes.push(Change::AddScene { name: name.to_owned(), scene });
+            changes.push(Change::AddScene { name: name.to_owned(), scene: Box::new(scene) });
         }
     }
     if name != BAR && scene_text(name).is_none() {

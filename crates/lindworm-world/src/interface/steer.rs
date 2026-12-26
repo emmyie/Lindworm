@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use lindworm_sim::{EntityId, Fx, fx};
+use lindworm_sim::{EntityId, Fx, Vec2, fx};
 
 use super::Interface;
 use super::layout::plus;
@@ -29,7 +29,12 @@ pub fn forget_presses(interface: &mut Interface) {
 pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId]) {
     let before = chosen_or_first(interface, overlay, choices);
     let mut chosen = before;
-    if is_pressed(interface.keys, BACK, &[Button::Escape]) && interface.overlay[overlay].closes {
+    let keys = interface.keys_for(overlay);
+    let (goes_back, presses) = (
+        is_pressed(keys, BACK, &[Button::Escape]),
+        is_pressed(keys, PRESS, &[Button::Enter, Button::Space]),
+    );
+    if goes_back && interface.overlay[overlay].closes {
         interface.overlay[overlay].is_closing = true;
         play(interface, overlay, None);
         return;
@@ -41,7 +46,7 @@ pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId])
     } else if [across, down] != [0, 0] {
         chosen = neighbor(interface, overlay, (chosen, choices), [across, down]);
     }
-    if is_pressed(interface.keys, PRESS, &[Button::Enter, Button::Space]) {
+    if presses {
         press(interface, overlay, chosen);
     }
     if chosen != before {
@@ -75,7 +80,7 @@ pub fn is_pressed(keys: &Keys, action: &str, others: &[Button]) -> bool {
 
 /// How many steps to go to the right and down.
 fn steps(interface: &mut Interface, overlay: EntityId) -> [i32; 2] {
-    let keys = &interface.keys;
+    let keys = interface.keys_for(overlay);
     let has_action = keys.actions().place(MOVE, ActionKind::Direction).is_some();
     let way = if has_action { keys.direction_of(MOVE) } else { keys.direction() };
     let step = |part: Fx| i32::from(part > fx!(0.5)) - i32::from(part < fx!(-0.5));
@@ -100,14 +105,60 @@ fn neighbor(
     interface: &Interface,
     overlay: EntityId,
     (from, choices): (EntityId, &[EntityId]),
-    [across, down]: [i32; 2],
+    way: [i32; 2],
 ) -> EntityId {
     // As measured in the overlay. In the world, all of it is tiny if the camera is close.
     let around = interface.place_of(overlay);
     let position = |id: EntityId| around.inner_point(interface.place_of(id).position);
-    let start = position(from);
-    let others = choices.iter().copied().filter(|id| *id != from).map(|id| {
-        let to = position(id);
+    let others = || choices.iter().copied().filter(|id| *id != from);
+
+    // A list goes on to its end before something outside of it can follow. What was scrolled
+    // out of it lies behind that.
+    let scrolls = |id: &EntityId| {
+        interface.stack.get(*id).is_some_and(|stack| stack.scrolls_along(way[0] != 0))
+    };
+    for list in interface.objects.parents(from).filter(scrolls) {
+        let inside = others().filter(|id| interface.objects.parents(*id).any(|id| id == list));
+        let far = inside.map(|id| (id, Far::new(position(from), position(id), way)));
+        if let Some((next, _)) = closest(far) {
+            return next;
+        }
+    }
+
+    // From outside, all that was scrolled out of a list is at its edge.
+    let edge = |id: EntityId| {
+        let position = interface.place_of(id).position;
+        let area = interface.showing().area(id);
+        around.inner_point(area.map_or(position, |area| area.nearest(position)))
+    };
+    let far = others().map(|id| {
+        let real = Far::new(position(from), position(id), way).along;
+        (id, Far { real, ..Far::new(edge(from), edge(id), way) })
+    });
+    let behind = || {
+        // Only in a line, or the way back would be somewhere else.
+        let behind = far.clone().filter(|(_, far)| far.all < Fx::ZERO);
+        behind.min_by_key(|(_, far)| (far.all, far.real))
+    };
+    closest(far.clone()).or_else(behind).map_or(from, |(id, _)| id)
+}
+
+fn closest(all: impl Iterator<Item = (EntityId, Far)>) -> Option<(EntityId, Far)> {
+    all.filter(|(_, far)| far.along > fx!(0.1)).min_by_key(|(_, far)| (far.all, far.real))
+}
+
+/// How far something is away in a direction.
+#[derive(Clone, Copy)]
+struct Far {
+    along: Fx,
+    /// Together with what it lies to the side.
+    all: Fx,
+    /// Like `along`, also for what was scrolled out of a list.
+    real: Fx,
+}
+
+impl Far {
+    fn new(start: Vec2, to: Vec2, [across, down]: [i32; 2]) -> Far {
         let (x, y) = (to.x.saturating_sub(start.x), start.y.saturating_sub(to.y));
         let (along, aside) = match across {
             0 => (y.saturating_mul(Fx::int(down)), x),
@@ -115,16 +166,8 @@ fn neighbor(
         };
         // What lies to the side counts as further away.
         let aside = aside.max(-Fx::MAX).abs().saturating_mul(fx!(2));
-        (id, along, along.saturating_add(aside))
-    });
-    let ahead = others.clone().filter(|(_, along, _)| *along > fx!(0.1));
-    let next = ahead.min_by_key(|(.., far)| *far);
-    let around = || {
-        // Only in a line, or the way back would be somewhere else.
-        let behind = others.clone().filter(|(_, _, far)| *far < Fx::ZERO);
-        behind.min_by_key(|(.., far)| *far)
-    };
-    next.or_else(around).map_or(from, |(id, ..)| id)
+        Far { along, all: along.saturating_add(aside), real: along }
+    }
 }
 
 /// Does what Enter does.
@@ -175,14 +218,14 @@ pub fn follow(interface: &mut Interface, id: EntityId) {
 
 /// Scrolls with the wheel: what is under the mouse, or else what is around what is chosen.
 fn scroll(interface: &mut Interface, overlay: EntityId, chosen: EntityId) {
-    let wheel = interface.keys.wheel();
+    let wheel = interface.keys_for(overlay).wheel();
     if wheel == 0 {
         return;
     }
     let scrolls = |id: &EntityId| interface.stack.get(*id).is_some_and(|it| it.shows > Fx::ZERO);
     let is_under = |id: &EntityId| {
         let area = interface.showing().area_of(*id);
-        area.is_some_and(|area| area.has(interface.mouse()))
+        area.is_some_and(|area| area.has(interface.mouse_for(*id)))
     };
     let in_overlay = |id: &EntityId| interface.overlay_of(*id) == Some(overlay);
     let ids = interface.stack.ids().into_iter().filter(scrolls).filter(in_overlay);
@@ -220,7 +263,7 @@ fn drag_thumb(interface: &mut Interface, thumb: EntityId, id: EntityId) {
     let (Some(space), Some(size)) = (interface.size_of(track), interface.size_of(thumb)) else {
         return;
     };
-    let at = interface.place_of(track).inner_point(interface.mouse());
+    let at = interface.place_of(track).inner_point(interface.mouse_for(track));
     let part = |at: Fx, space: Fx, size: Fx| {
         let way = space.saturating_sub(size);
         if way <= Fx::ZERO { Fx::ZERO } else { at.saturating_div(way).saturating_add(fx!(0.5)) }
@@ -239,7 +282,7 @@ fn use_mouse(
     overlay: EntityId,
     choices: &[EntityId],
 ) -> Option<EntityId> {
-    let is_down = interface.keys.held(Button::MouseLeft);
+    let is_down = interface.keys_for(overlay).held(Button::MouseLeft);
     let grabbed = interface.overlay[overlay].grabbed;
     if let Some((thumb, id)) = grabbed.and_then(|id| Some((id, scrolled_by(interface, id)?))) {
         match is_down {
@@ -260,8 +303,9 @@ fn use_mouse(
         return Some(grabbed);
     }
     interface.overlay[overlay].grabbed = None;
-    let is_new = interface.keys.pressed(Button::MouseLeft);
-    if !is_new && !interface.keys.has_mouse_moved() {
+    let keys = interface.keys_for(overlay);
+    let is_new = keys.pressed(Button::MouseLeft);
+    if !is_new && !keys.has_mouse_moved() {
         return None;
     }
     if is_new && let Some(thumb) = thumb_under_mouse(interface, overlay) {
@@ -290,7 +334,7 @@ fn drag(interface: &mut Interface, overlay: EntityId, id: EntityId) {
     let Some(slider) = interface.slider.get(id) else { return };
     let bar = slider.bar.unwrap_or(id);
     let Some(size) = interface.size_of(bar).filter(|size| size.x > Fx::ZERO) else { return };
-    let at = interface.place_of(bar).inner_point(interface.mouse()).x;
+    let at = interface.place_of(bar).inner_point(interface.mouse_for(bar)).x;
     let part = at.saturating_div(size.x).saturating_add(fx!(0.5)).clamp(Fx::ZERO, Fx::ONE);
     let slider = &mut interface.slider[id];
     let before = slider.value;

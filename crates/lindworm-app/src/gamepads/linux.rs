@@ -3,12 +3,12 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io;
-use std::mem::size_of_val;
+use std::io::{self, Write as _};
+use std::mem::{size_of, size_of_val, zeroed};
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
-use super::{Gamepad, PadButton, TRIGGER};
+use super::{Gamepad, LONGEST_RUMBLE, PadButton, Rumble, Rumbles, TRIGGER, strength_for, whole};
 
 const FOLDER: &str = "/dev/input";
 /// How often to look for new controllers.
@@ -20,7 +20,13 @@ const GET_NAME: u8 = 0x06;
 const GET_HELD_KEYS: u8 = 0x18;
 const GET_KEYS: u8 = 0x21;
 const GET_AXES: u8 = 0x23;
+const GET_FORCES: u8 = 0x35;
 const GET_AXIS: u8 = 0x40;
+
+const SET_FORCE: u8 = 0x80;
+/// The kind of force that two motors make. It is also its place in the list of forces.
+const RUMBLE: u16 = 0x50;
+const FORCE_EVENT: u16 = 0x15;
 
 /// Every controller has this button, and nothing else does.
 const SOUTH: usize = 0x130;
@@ -63,9 +69,12 @@ pub struct Gamepads {
     /// The files that were looked into, so that each one is only opened once.
     known: HashSet<String>,
     open: Vec<Device>,
+    /// How many there have been so far.
+    count: u32,
 }
 
 struct Device {
+    id: u32,
     file: File,
     /// Such as `event20`.
     file_name: String,
@@ -74,6 +83,9 @@ struct Device {
     /// The drivers for Xbox controllers have them the wrong way round.
     has_north_on_top: bool,
     axes: [u8; 8],
+    /// The number of its force, once it has one. Nothing if it cannot shake.
+    force: Option<i16>,
+    rumble: Rumble,
 }
 
 impl Gamepads {
@@ -97,11 +109,25 @@ impl Gamepads {
         all
     }
 
+    /// Call it once per frame.
+    pub fn rumble(&mut self, all: &Rumbles) {
+        for device in &mut self.open {
+            let strength = strength_for(device.id, all);
+            if device.rumble.has_to_tell(strength, Instant::now()) {
+                // One that cannot shake is no reason to stop anything.
+                drop(device.shake(strength));
+            }
+        }
+    }
+
     fn look(&mut self) {
         let files = fs::read_dir(FOLDER).into_iter().flatten().flatten();
         let names = files.map(|file| file.file_name().to_string_lossy().into_owned());
         let names: HashSet<String> = names.filter(|name| name.starts_with("event")).collect();
         self.known.retain(|name| names.contains(name));
+        // The one that was plugged in first is the first one, and not any of them.
+        let mut names: Vec<String> = names.into_iter().collect();
+        names.sort_by_key(|name| number_of(name));
         for name in names {
             if self.known.contains(&name) {
                 continue;
@@ -113,8 +139,16 @@ impl Gamepads {
                 continue;
             }
             // Right after it was plugged in, it may not be allowed yet.
-            let Ok(file) = File::open(format!("{FOLDER}/{name}")) else { continue };
-            self.open.extend(Device::new(file, &name));
+            // Without the right to write, it cannot shake.
+            let path = format!("{FOLDER}/{name}");
+            let writable = File::options().read(true).write(true).open(&path);
+            let can_write = writable.is_ok();
+            let Ok(file) = writable.or_else(|_| File::open(&path)) else { continue };
+            if let Some(mut device) = Device::new(file, &name, self.count) {
+                device.force = device.force.filter(|_| can_write);
+                self.open.push(device);
+                self.count += 1;
+            }
             self.known.insert(name);
         }
     }
@@ -122,7 +156,7 @@ impl Gamepads {
 
 impl Device {
     /// Nothing if this is no controller.
-    fn new(file: File, file_name: &str) -> Option<Device> {
+    fn new(file: File, file_name: &str, id: u32) -> Option<Device> {
         let mut keys = [0; 96];
         ask(&file, GET_KEYS, &mut keys).ok()?;
         if !has(&keys, SOUTH) {
@@ -134,21 +168,52 @@ impl Device {
         ask(&file, GET_NAME, &mut name).ok()?;
         let end = name.iter().position(|byte| *byte == 0).unwrap_or(name.len());
         // The bus, the maker, the product and the version.
-        let mut id = [0_u16; 4];
-        ask(&file, GET_ID, &mut id).ok()?;
+        let mut kind = [0_u16; 4];
+        ask(&file, GET_ID, &mut kind).ok()?;
+        let mut forces = [0; 16];
+        let can_shake = ask(&file, GET_FORCES, &mut forces).is_ok() && has(&forces, RUMBLE.into());
         Some(Device {
+            id,
             file,
             file_name: file_name.to_owned(),
             name: String::from_utf8_lossy(&name[..end]).into_owned(),
-            has_north_on_top: [SONY, NINTENDO].contains(&id[1]),
+            has_north_on_top: [SONY, NINTENDO].contains(&kind[1]),
             axes,
+            // With -1, the system chooses a number.
+            force: can_shake.then_some(-1),
+            rumble: Rumble::default(),
         })
+    }
+
+    /// Tells the motors how strongly they turn from now on, but not for longer than
+    /// [`LONGEST_RUMBLE`].
+    fn shake(&mut self, strength: [f32; 2]) -> io::Result<()> {
+        let Some(number) = self.force else { return Ok(()) };
+        // SAFETY: all of its parts are numbers, for which 0 is fine.
+        let mut force: libc::ff_effect = unsafe { zeroed() };
+        (force.type_, force.id) = (RUMBLE, number);
+        force.replay.length = LONGEST_RUMBLE.as_millis() as u16;
+        let strength: [u16; 2] = strength.map(whole);
+        // In the form for motors, the strong and the weak one come first.
+        // SAFETY: this part is much larger than two numbers, and they fit in anywhere.
+        unsafe { (&raw mut force.u).cast::<[u16; 2]>().write_unaligned(strength) };
+        self.force = Some(set_force(&self.file, &mut force)?);
+        let is_on = strength != [0; 2];
+        // SAFETY: as above.
+        let mut event: libc::input_event = unsafe { zeroed() };
+        (event.type_, event.code, event.value) = (FORCE_EVENT, force.id as u16, is_on.into());
+        // SAFETY: the system wants the bytes of the event, whatever is in its gaps.
+        let bytes = unsafe {
+            std::slice::from_raw_parts((&raw const event).cast(), size_of::<libc::input_event>())
+        };
+        (&self.file).write_all(bytes)
     }
 
     fn read(&self) -> io::Result<Gamepad> {
         let mut held = [0; 96];
         ask(&self.file, GET_HELD_KEYS, &mut held)?;
-        let mut gamepad = Gamepad { name: self.name.clone(), ..Gamepad::default() };
+        let (name, can_shake) = (self.name.clone(), self.force.is_some());
+        let mut gamepad = Gamepad { id: self.id, name, can_shake, ..Gamepad::default() };
         for (key, button) in BUTTONS {
             gamepad.set(button, has(&held, key));
         }
@@ -198,6 +263,11 @@ impl Device {
     }
 }
 
+/// The number of a file such as `event20`. The system counts them up as they are plugged in.
+fn number_of(file_name: &str) -> Option<u32> {
+    file_name.strip_prefix("event")?.parse().ok()
+}
+
 /// Asks `/sys` whether a device has the button that every controller has, which
 /// does not open it. Nothing if it cannot be asked.
 fn has_south(name: &str) -> Option<bool> {
@@ -233,6 +303,17 @@ fn ask<T: bytemuck::Pod, const N: usize>(
     // than that. Every value is a valid number.
     let result = unsafe { libc::ioctl(file.as_raw_fd(), request as _, answer.as_mut_ptr()) };
     if result < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Gives a force to a device, or changes it. Returns its number.
+fn set_force(file: &File, force: &mut libc::ff_effect) -> io::Result<i16> {
+    const WRITE: u32 = 1 << 30;
+    let size = size_of::<libc::ff_effect>() as u32;
+    let request = WRITE | size << 16 | u32::from(b'E') << 8 | u32::from(SET_FORCE);
+    // SAFETY: the request says how large `force` is. The system reads it, and writes only the
+    // number into it.
+    let result = unsafe { libc::ioctl(file.as_raw_fd(), request as _, &raw mut *force) };
+    if result < 0 { Err(io::Error::last_os_error()) } else { Ok(force.id) }
 }
 
 #[cfg(test)]

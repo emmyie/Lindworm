@@ -5,7 +5,7 @@ use crate::{StateHash, StateHasher};
 /// What a system may know about the current tick.
 pub struct Tick<'a, I> {
     pub number: u32,
-    /// One input per player.
+    /// One input per player. There can be more than [`Game::PLAYERS`].
     pub inputs: &'a [I],
 }
 
@@ -24,6 +24,8 @@ pub trait Game: Clone + StateHash + 'static {
     type Start: Clone + 'static;
 
     const NAME: &'static str;
+    /// How many inputs every tick has at least. In a game that people can join, some ticks
+    /// have more.
     const PLAYERS: u32;
     /// Every rule, in the order it runs each tick.
     const SYSTEMS: &'static [System<Self>];
@@ -84,7 +86,7 @@ impl<G: Game> Sim<G> {
     ///
     /// # Panics
     ///
-    /// If `inputs` does not hold one input per player, or if a rule panics.
+    /// If `inputs` holds fewer than [`Game::PLAYERS`], or if a rule panics.
     #[track_caller]
     pub fn step(&mut self, inputs: &[G::Input]) {
         self.step_observed(inputs, &mut |_| {});
@@ -99,7 +101,7 @@ impl<G: Game> Sim<G> {
         before_system: &mut dyn FnMut(&'static str),
     ) {
         assert!(
-            u32::try_from(inputs.len()) == Ok(G::PLAYERS),
+            u32::try_from(inputs.len()).is_ok_and(|count| count >= G::PLAYERS),
             "{} needs one input for each of its {} players, but got {}",
             G::NAME,
             G::PLAYERS,

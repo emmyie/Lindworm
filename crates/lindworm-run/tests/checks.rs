@@ -380,7 +380,7 @@ fn a_crash_after_a_snapshot_leaves_the_last_good_state() {
     let mut history = History::<Counter<LATE_OVERFLOW>>::new(7, &100);
     (0..75).for_each(|tick| history.push(&[Add(tick)]).unwrap());
     let last_good = history.end().hash();
-    let crash = history.push_or_break(&[Add(200)]).unwrap_err();
+    let crash = history.push_or_break(&[Add(200)], &mut |_| {}).unwrap_err();
     assert_ne!(history.end().hash(), last_good, "the first system went through");
     history.repair();
     assert_eq!((history.last_tick(), history.end().hash()), (75, last_good));

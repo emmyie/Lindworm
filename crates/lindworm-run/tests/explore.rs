@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use lindworm_run::{Failure, explore, shorten, shorten_while};
 use lindworm_sim::Sim;
 use lindworm_world::{
-    Button, Component, Fx, Pad, Project, RandomPlayer, RunFile, STEP, Scene, Vec2, fx, vec2,
+    Button, Component, Fx, Pad, Pads, Project, RandomPlayer, RunFile, STEP, Scene, Vec2, fx, vec2,
 };
 
 /// Walks in a corridor. Whoever leaves it at the sides starts again.
@@ -118,8 +118,8 @@ fn found(fault: i32) -> Box<Failure> {
 /// The first tick after which the check does not hold.
 fn first_broken(run: &RunFile) -> Option<usize> {
     let mut sim = Sim::<World>::new(run.seed, &run.scenes);
-    let step = |pad: &Pad| {
-        sim.step(&[*pad]);
+    let step = |pads: &Pads| {
+        sim.step(pads);
         stays_well(sim.game()).is_some()
     };
     run.pads.iter().position(step).map(|at| at + 1)
@@ -188,8 +188,8 @@ fn shortening_keeps_to_the_same_check() {
     let scenes = scenes(TWO_CHECKS);
     let (world, _) = World::load(SEED, &scenes);
     let right = [("move", vec2!(1, 0))];
-    let mut pads = vec![world.act(&[], &right, Vec2::ZERO); 40];
-    pads.resize(100, world.act(&["jump"], &right, Vec2::ZERO));
+    let mut pads = vec![Pads::from(world.act(&[], &right, Vec2::ZERO)); 40];
+    pads.resize(100, world.act(&["jump"], &right, Vec2::ZERO).into());
     let failure =
         shorten::<World>(&RunFile { seed: SEED, scenes, pads, ..RunFile::default() }).unwrap();
     assert_eq!(failure.check(), Some("stays_well"), "{failure}");
@@ -204,11 +204,11 @@ fn a_shorter_run_has_no_letters_and_no_window_that_it_does_not_need() {
         .with_wheel(-2)
         .with_window(1000)
         .with_controller(true);
-    let pads = vec![pad; 20];
+    let pads = vec![Pads::from(pad); 20];
     let run = RunFile { seed: SEED, scenes: scenes(WHEEL), pads, ..RunFile::default() };
     let failure = shorten::<World>(&run).unwrap();
     let needed = Pad::default().with_wheel(-2).with_controller(true);
-    assert_eq!(failure.run.pads, [needed], "{failure}");
+    assert_eq!(failure.run.pads, [Pads::from(needed)], "{failure}");
     assert!(failure.to_string().contains("\n  1 x wheel -2, a controller\n"), "{failure}");
 }
 
@@ -216,7 +216,7 @@ fn a_shorter_run_has_no_letters_and_no_window_that_it_does_not_need() {
 /// whole run is played for the first time.
 #[test]
 fn shortening_asks_in_every_tick_whether_to_go_on() {
-    let pads = vec![Pad::default(); 4000];
+    let pads = vec![Pads::default(); 4000];
     let run = RunFile { seed: SEED, scenes: scenes(LONG_TIME), pads, ..RunFile::default() };
     let shorten_for = |longest: u32| {
         let mut asked = 0;
@@ -240,7 +240,7 @@ fn a_run_without_a_mistake_is_not_shortened() {
     let run = RunFile {
         seed: SEED,
         scenes: scenes(NONE),
-        pads: vec![Pad::default(); 100],
+        pads: vec![Pads::default(); 100],
         ..RunFile::default()
     };
     assert!(shorten::<World>(&run).is_none());

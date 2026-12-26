@@ -153,8 +153,11 @@ where
         let right = inputs(tick.min(ticks - 1));
         // Each player on a tick of its own, so that they are put together anew.
         let players = 0..right.len();
-        let mut guess: Vec<G::Input> =
-            players.map(|player| inputs(random.below(ticks))[player]).collect();
+        let mut other = |player: usize| {
+            // Not everybody is there in every tick.
+            inputs(random.below(ticks)).get(player).copied().unwrap_or(right[player])
+        };
+        let mut guess: Vec<G::Input> = players.map(&mut other).collect();
         if guess == right {
             let (player, [a, b]) = self.differs;
             guess[player] = if a == right[player] { b } else { a };

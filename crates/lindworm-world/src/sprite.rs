@@ -1,6 +1,7 @@
 use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
+use core::fmt;
 use core::ops::RangeInclusive;
 
 use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2};
@@ -146,6 +147,39 @@ pub struct Animation {
     /// Whether the last frame was shown for its full time.
     #[hidden]
     pub over: bool,
+    #[hidden]
+    pub shown: Shown,
+}
+
+/// Which frames have just appeared.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct Shown {
+    /// Whether the first one was there since the animation started.
+    has_begun: bool,
+    /// The newest one, counted from the first of the animation.
+    last: i32,
+    /// How many came with it, of how many that there are.
+    new: i32,
+    of: i32,
+    /// How many come in the next tick.
+    next: i32,
+}
+
+/// What the editor shows.
+impl fmt::Debug for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.has_begun {
+            write!(f, "{} of {}", self.last + 1, self.of)
+        } else {
+            f.write_str("none")
+        }
+    }
+}
+
+/// Nothing. It follows from how the time and the speed were in the ticks before, which are in
+/// the hashes of those. So a game keeps the hashes that it stored before there was any of this.
+impl StateHash for Shown {
+    fn hash_into(&self, _: &mut StateHasher) {}
 }
 
 impl Animation {
@@ -170,6 +204,27 @@ impl Animation {
         self.time = Fx::ZERO;
         self.rest = 0;
         self.over = false;
+        self.shown = Shown::default();
+    }
+
+    /// Whether this frame has just appeared, for example that of a step or a blow. It is true
+    /// for one tick each time. Frames are counted from 0, which is the first of the animation
+    /// that plays.
+    ///
+    /// ```
+    /// # use lindworm_world::{Animation, EntityId};
+    /// # extern crate lindworm_world as lindworm;
+    /// # lindworm::project! { components {} systems {} }
+    /// # fn walk(world: &mut World, id: EntityId) {
+    /// if world.animation[id].reaches(2) {
+    ///     world.sounds.play("step.wav");
+    /// }
+    /// # }
+    /// ```
+    pub fn reaches(&self, frame: i32) -> bool {
+        let Shown { last, new, of, .. } = self.shown;
+        // A fast one can skip some, which also count.
+        (0..of).contains(&frame) && (last - frame).rem_euclid(of) < new
     }
 
     /// Whether the last frame was shown for its full time. It never is if the
@@ -190,6 +245,14 @@ impl Animation {
         const WHOLE: i64 = Fx::ONE.raw() as i64 * TICKS_PER_SECOND as i64;
         // Even nonsense from the rules must not stop the game. A speed below zero
         // counts as none, and the two highest numbers still have a product that fits.
+        let count = frames_of(clip);
+        self.shown = Shown {
+            has_begun: true,
+            last: self.time.floor().clamp(0, count - 1),
+            new: if self.shown.has_begun { self.shown.next.min(count) } else { 1 },
+            of: count,
+            next: 0,
+        };
         let speed = clip.speed.max(Fx::ZERO);
         let times = self.speed.max(Fx::ZERO);
         let count = Fx::int(frames_of(clip));
@@ -198,6 +261,9 @@ impl Animation {
         let time = i64::from(self.time.clamp(Fx::ZERO, count).raw()) + new / WHOLE;
         let end = i64::from(count.raw());
         self.over = !clip.repeat && time >= end;
+        let now = (time / i64::from(Fx::ONE.raw())).min(i64::from(i32::MAX)) as i32;
+        let now = if clip.repeat { now } else { now.min(frames_of(clip) - 1) };
+        self.shown.next = now - self.shown.last;
         self.rest = if self.over { 0 } else { (new % WHOLE) as i32 };
         let time = if clip.repeat { time % end } else { time.min(end) };
         self.time = Fx::from_raw(time as i32);
@@ -280,5 +346,52 @@ mod tests {
         let once = Clip { repeat: false, ..clip.clone() };
         assert_eq!(after(1, Fx::MAX, Fx::MAX, once), (999, true));
         assert!(after(1000, Fx::MAX, Fx::MAX, clip).0 < 1000);
+    }
+
+    /// A step must be heard once for each time that its frame comes, however fast it is.
+    #[test]
+    fn a_frame_is_reached_once_in_every_round() {
+        for speed in [7, 24, 60, 90, 200] {
+            let clip = Clip { speed: Fx::int(speed), ..Clip::new("", 5, 9) };
+            let mut animation = Animation::default();
+            let mut reached = [0; 5];
+            let mut before = None;
+            for _ in 0..600 {
+                let shown = animation.frame(&clip) - clip.first;
+                animation.advance(&clip);
+                if before != Some(shown) {
+                    assert!(animation.reaches(shown), "frame {shown} at {speed} per second");
+                }
+                before = Some(shown);
+                for (count, frame) in reached.iter_mut().zip(0..) {
+                    *count += u32::from(animation.reaches(frame));
+                }
+                assert!(!animation.reaches(5) && !animation.reaches(-1));
+            }
+            // Ten seconds, and five frames in each round. The last round may be cut short.
+            let rounds = (speed * 2) as u32;
+            let is_right = |count: &u32| count.abs_diff(rounds) <= 1;
+            assert!(reached.iter().all(is_right), "{reached:?} at {speed} per second");
+        }
+    }
+
+    #[test]
+    fn the_editor_says_which_frame_is_there() {
+        let mut animation = Animation { time: Fx::int(2), ..Animation::default() };
+        assert_eq!(format!("{:?}", animation.shown), "none");
+        animation.advance(&Clip::new("", 5, 9));
+        assert_eq!(format!("{:?}", animation.shown), "3 of 5");
+    }
+
+    #[test]
+    fn an_animation_that_ends_reaches_its_last_frame_once() {
+        let clip = Clip { repeat: false, speed: Fx::int(30), ..Clip::new("", 0, 3) };
+        let mut animation = Animation::default();
+        let mut count = 0;
+        for _ in 0..60 {
+            animation.advance(&clip);
+            count += u32::from(animation.reaches(3));
+        }
+        assert_eq!((count, animation.is_over()), (1, true));
     }
 }

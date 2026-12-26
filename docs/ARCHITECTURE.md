@@ -64,11 +64,11 @@ Each component has a `Table`, which is a list with one row per index. Rules chan
 
 `project!` makes `World` from the lists of components and systems. A tick goes like this:
 
-1. Take over the inputs, and clear the log and the debug lines. If a rule asked for a pause in the last tick, it begins now. Then find out what the player chose and pressed in [an interface](#menus-and-other-interfaces).
-2. Run each system in the order of the list, first those under `always`. During a pause, the others are left out, and so is step 4.
+1. Take over the inputs, and clear the log and the debug lines. If a rule asked for a pause in the last tick, it begins now. Then find out what the player chose and pressed in [an interface](#menus-and-other-interfaces). Last, go on with the tweens in the world, so that rules and physics see where everything is in this tick.
+2. Run each system in the order of the list, first those under `always`. During a pause, the others are left out, and so are step 4 and the tweens of step 1.
 3. After each system, take out the objects it removed, with all their components and everything inside of them.
 4. Play the sounds of new objects, remove objects whose lifetime is over, go on with all animations, and move the camera after what it follows.
-5. Go on with [effects](#effects): transitions, tweens and particles, in this order. During a pause, only those in a menu or a transition do.
+5. Go on with [effects](#effects): transitions, the tweens in menus and transitions, and particles, in this order. During a pause, particles only do in a menu or a transition.
 6. Do what the pressed buttons do by themselves, and put everything in an interface in its place. If a rule, a button or a transition asked for another level or for a restart, do that now. Ticks and random numbers go on.
 
 ### Scenes
@@ -85,6 +85,16 @@ How a picture is cut into frames, and what its animations are called, belongs to
 
 `input.actions` lists what the player can do, and the keys for it. In memory it is a part of the main `Scene`, like the sheets, so every run contains the list that it was played with. The outside turns keys, mouse and controllers into actions, and an input only says which of them were done. A run therefore stays the same with other keys. If the list itself changed since a run, `Actions::since` says which action is which, and the inputs are translated before they are repeated.
 
+### Several players
+
+A tick takes a list of `Pad`s, called `Pads`. The first one has everything that belongs to nobody or to everybody: the mouse, the window, typed letters, and devices that no player has. After it comes one for each player who is there. Whoever plays alone has only the first one, so a game for one is the same as before there were others, and so are its hashes and its runs.
+
+Who plays with what is decided outside: `Seats` in `lindworm-player` gives a free device to the next player, and keeps the place of somebody whose controller is unplugged. Rules never learn which device it is. They only say how many may join, and ask `world.keys.of(2)`.
+
+`Cameras` in `view.rs` works out who sees what from the cameras, the players who are there and the shape of the window: a list of `View`s, each with a part of the window. The picture, the mouse, menus and sounds all ask this one place, so a click always lands where the picture is.
+
+### New keys
+
 Rules can ask for a new key, but this only leaves the game as a `Wish`, like the lines of the log. The outside waits for the key, and tells whoever draws the text what to put into `Press {jump}`. The state of a game never has the key in it.
 
 ### Settings of the game
@@ -94,6 +104,10 @@ Rules can ask for a new key, but this only leaves the game as a `Wish`, like the
 ### Physics
 
 Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
+
+What has no body and still moves, such as a lift with a tween, gets its speed from the physics: `Touches` remembers where every solid thing without a body was, and what is somewhere else now moves there during the four steps. Only what moved is hashed, because all other places are those of the objects.
+
+A platform that only stops what comes from above is decided once in a tick, when the pairs are found: it stops a body whose lowest point was above it at the start of the tick, and otherwise there is no pair at all. For a map, each body has its own answer for each cell. A platform that lets it through counts as empty, so that the tiles next to it are open there.
 
 `world.near` finds colliders around a place without physics. For a rule that asks often, the engine makes an index right before it runs: a box around each collider, with close ones in the same group. From then on, the tables of places and colliders and the list of objects note what changes. A call looks at what the index finds, and at all that changed since, the way they are now. So the index only saves time, and never decides an answer. It is not a part of the state, and a snapshot does not contain it.
 
@@ -139,15 +153,15 @@ As with interfaces, a game without effects keeps its hashes: their empty tables 
 ## How a run is recorded
 
 - **`Sim`** is a running game. `step` advances it by a tick, `clone` takes a snapshot, and `hash` sums up the state.
-- **`Recording`** is a seed, all scenes and every input. An input is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, one for a switch between a window and a full screen, the shape of the window, a typed letter, how far the wheel turned, and whether a controller was used last.
+- **`Recording`** is a seed, all scenes and every input. An input is a list of pads, one for [each player](#several-players). A pad is 384 bits: one for each key that rules can ask for directly, the place of the mouse, one for each action, where the directions point, one for a switch between a window and a full screen, the shape of the window, a typed letter, how far the wheel turned, and whether a controller was used last.
 - **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. While somebody steps or drags through the past, it also keeps a state every 8 ticks of the second they are in, so that a step back does not repeat the whole second. All snapshots together take about a gigabyte at most: with hundreds of thousands of particles there are fewer of them, and going back repeats more ticks. If a rule panics, it gets back to the last good state in the same way.
 - **`Crash`** says which system panicked in which tick.
 
 ## How a game is shown
 
-1. `lindworm-app` measures how much time has passed since the last frame.
-2. For each tick that is due, the player reads the keys and controllers, and calls `step`.
-3. The world is turned into a **`Scenery`**: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it.
+1. `lindworm-app` waits until the screen is ready for another picture, and measures how much time has passed since the last one. `Steady` follows the steps of the screen, because the measured time trembles a little. Only then are the keys and controllers read, so that they are as new as they can be.
+2. For each tick that is due, the player calls `step`. A computer that is too slow does a few ticks at most, and the game runs slower. A key that went down and up between two pictures still counts for one tick.
+3. The world is turned into a **`Scenery`** for each view: a list of shapes, sprites and texts from the bottom to the top, with nothing about graphics cards in it. With one view, there is only one. With several, the overlays of each player and those for everybody lie over them as sceneries of their own.
 4. The picture blends the last two ticks, so motion looks smooth at any refresh rate. What moved further than half the height of the view in one tick was put there by a rule, and is shown at its new place at once. The editor then puts the debug lines on top, which exported games throw away.
 5. `lindworm-app` draws all of them in one go. The graphics card works out the edges, corners and borders of each.
 6. If something glows, the same drawing also fills a second picture that has only the light. What does not glow is black there, and so covers the light behind it. `bloom.rs` makes this picture smaller step by step, adds the steps up again from the smallest to the largest, which spreads the light softly, and puts the result on top. Without anything that glows, none of this happens. A frame that covers the screen more than a hundred times goes to the graphics card in several pieces, because a system takes a card for broken if one piece needs seconds.
@@ -197,6 +211,8 @@ The editor builds the game with cargo and starts it as another program. Both tal
 The game answers in the order of the questions, with one exception. The graphs of an object go through up to 20,000 ticks, so the game makes them only while nothing else is asked, and can answer later questions first. If the run changes before they are done, it gives them up, and the editor asks again.
 
 The game keeps the `History`. The editor keeps the seed, the scenes and the inputs. That is enough to start a new process with new code, repeat the run, and show the same tick again. That is how a game changes while it runs. No code is swapped in a running program, so nothing of the old one is left over.
+
+The game also measures how long each rule takes, and sends that along with the tick. The clock is in `lindworm-link`, so no rule can read it, and the times are part of neither the state nor a saved run. Exported games measure nothing.
 
 ### One list of actions
 

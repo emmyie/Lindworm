@@ -20,14 +20,19 @@ mod color;
 mod component;
 mod debug;
 mod difference;
+mod drawing;
 mod field;
 mod form;
 mod game_settings;
 mod interface;
 mod keys;
+mod layers;
+mod line;
 mod load;
 mod objects;
+mod pads;
 mod particles;
+mod path;
 mod physics;
 mod picture;
 mod project;
@@ -43,8 +48,10 @@ mod sprite;
 mod text;
 mod tiles;
 mod timer;
+mod trail;
 mod transition;
 mod tween;
+mod view;
 mod writing;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
@@ -52,7 +59,8 @@ pub use blocks::{Body, Collider, Hinge, Place, Shape};
 pub use camera::Camera;
 pub use color::Color;
 pub use component::{AnyTable, Component};
-pub use debug::{DebugDrawing, Mark, MarkForm};
+pub use debug::{DebugDrawing, DebugValue, Mark, MarkForm};
+pub use drawing::{Backdrop, Drawing};
 pub use field::{Field, FieldValue, Kind};
 pub use form::{Form, Outline, Points};
 pub use game_settings::GameSettings;
@@ -61,29 +69,34 @@ pub use interface::{
     Slider, Stack,
 };
 pub use keys::{Asked, Button, Keys, Pad, PadBits, Pointer, Ways, Wish, way_of_keys};
+pub use layers::Layers;
 pub use lindworm_derive::{Choice, Component};
 pub use lindworm_sim::{
     Angle, EntityId, Fx, Game, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2, fx,
     vec2,
 };
+pub use line::Line;
 pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
+pub use pads::Pads;
 pub use particles::{AreaForm, Dot, Particles};
-pub use physics::{Moving, Touch, Touches, physics};
-pub use picture::{Frame, Item, Look, Picture, Swarm, Writing};
+pub use path::Path;
+pub use physics::{Hit, Moving, Touch, Touches, physics};
+pub use picture::{Frame, Item, Look, Picture, Swap, Swarm, Writing};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
 pub use run_file::{ENGINE_VERSION, RunFile};
 pub use saved::Saved;
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
 pub use settings::{Chosen, Settings};
-pub use sheet::{Clip, Sheet, is_clip_name};
+pub use sheet::{Clip, Sheet, TileMotion, is_clip_name};
 pub use sound::{Going, Heard, Play, Sound, SoundFile, Sounds, Soundscape};
 pub use sprite::{Animation, Frames, PictureFile, Sprite};
 pub use tiles::{
     Cell, Cells, Edge, Joints, Mapped, Paint, Tile, TileForm, TileKind, Tiles, edges, paint,
 };
 pub use timer::{Lifetime, Timer};
+pub use trail::{Bend, Ribbon, Trail};
 pub use transition::Transition;
 pub use tween::{Ease, Plays, Tween};
 pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
@@ -93,6 +106,7 @@ pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
 pub mod __private {
     pub use crate::camera::Filming;
     pub use crate::difference::describe_difference;
+    pub use crate::drawing::drift;
     pub use crate::field::{unknown_field, write_field};
     pub use crate::interface::{
         Arranged, Interface, TABLES as INTERFACE_TABLES, arrange, finish_interface, held_by,
@@ -104,7 +118,7 @@ pub mod __private {
     pub use crate::physics::{Index, Indexed};
     pub use crate::project::{
         Beginning, EFFECT_TABLES, Next, Pause, begin_effects, begin_system, begin_tick, bytes,
-        end_system, end_tick, prepare, restart,
+        end_system, end_tick, move_world, prepare, restart,
     };
     pub use crate::rebuild::Rebuild;
     pub use crate::sound::Sounding;
@@ -112,7 +126,7 @@ pub mod __private {
     pub use crate::tiles::{cell_at, cell_center, cells_of_kind, set_tile, tile_kind};
     pub use crate::timer::Aging;
     pub use crate::transition::begin_transition;
-    pub use crate::tween::Tweening;
+    pub use crate::tween::{TweenPart, Tweening};
     pub use alloc::format;
     pub use alloc::string::String;
     pub use alloc::sync::Arc;

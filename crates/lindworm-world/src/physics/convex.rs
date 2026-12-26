@@ -357,6 +357,71 @@ impl Convex {
         (edge - self.radius).max(Fine::ZERO)
     }
 
+    /// Where a line first gets into it: how far that is from its start, and where the surface
+    /// points there. `way` has length 1. The second one has no length if the line begins
+    /// inside.
+    pub fn first_on(&self, start: Fine2, way: Fine2, length: Fine) -> Option<(Fine, Fine2)> {
+        if self.distance_to(start) == Fine::ZERO {
+            return Some((Fine::ZERO, Fine2::ZERO));
+        }
+        let found = if self.radius == Fine::ZERO && self.corners.len() > 2 {
+            self.enters(start, way)
+        } else {
+            self.first_on_round(start, way)
+        };
+        found.filter(|(distance, _)| *distance <= length)
+    }
+
+    /// For straight sides: the line is inside once it has crossed all of them, and outside
+    /// again after the first that it leaves by.
+    fn enters(&self, start: Fine2, way: Fine2) -> Option<(Fine, Fine2)> {
+        let mut enters: Option<(Fine, Fine2)> = None;
+        let mut leaves: Option<Fine> = None;
+        for (side, _) in self.sides() {
+            let (gap, speed) = (side.gap_to(start), way.dot(side.outward));
+            let distance = (-gap).over(speed);
+            if speed == Fine::ZERO {
+                if gap > Fine::ZERO {
+                    return None;
+                }
+            } else if speed < Fine::ZERO {
+                if enters.is_none_or(|(most, _)| distance > most) {
+                    enters = Some((distance, side.outward));
+                }
+            } else {
+                leaves = Some(leaves.map_or(distance, |least| least.min(distance)));
+            }
+        }
+        let (distance, _) = enters?;
+        let is_through = distance >= Fine::ZERO && leaves.is_none_or(|leaves| distance <= leaves);
+        enters.filter(|_| is_through)
+    }
+
+    /// For circles and capsules: their straight sides, and the circles around their corners.
+    fn first_on_round(&self, start: Fine2, way: Fine2) -> Option<(Fine, Fine2)> {
+        let sides = self.sides().filter_map(|(side, _)| {
+            let speed = way.dot(side.outward);
+            let distance = (self.radius - side.gap_to(start)).over(speed);
+            let along = (start + way * distance - side.at).dot(side.outward.left());
+            let is_there = speed < Fine::ZERO && is_over(along, side.half, [false; 2]);
+            is_there.then_some((distance, side.outward))
+        });
+        let rounds = self.corners.iter().filter_map(|corner| {
+            let offset = start - corner.at;
+            let toward = -offset.dot(way);
+            // How far the line passes by the middle.
+            let aside = offset.cross(way);
+            let inside = self.radius * self.radius - aside * aside;
+            if inside < Fine::ZERO {
+                return None;
+            }
+            let distance = toward - inside.root();
+            Some((distance, unit(offset + way * distance, self.radius)))
+        });
+        let ahead = sides.chain(rounds).filter(|(distance, _)| *distance >= Fine::ZERO);
+        ahead.min_by_key(|(distance, _)| *distance)
+    }
+
     /// Lower left and upper right corner of a box around it.
     pub fn bounds(&self) -> [Fine2; 2] {
         let mut corners = self.corners.iter().map(|corner| corner.at);

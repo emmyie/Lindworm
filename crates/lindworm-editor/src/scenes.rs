@@ -60,7 +60,7 @@ impl Workspace {
             parts: vec![part("place", &[])],
         };
         let scene = Scene { objects: vec![object], ..Scene::default() };
-        let change = Change::AddScene { name: name.clone(), scene };
+        let change = Change::AddScene { name: name.clone(), scene: Box::new(scene) };
         self.change_scenes(&format!("Make the scene {name}"), vec![change]);
         self.show_scene(&name);
         Ok(name)
@@ -119,7 +119,7 @@ impl Workspace {
         let place = kept_before.filter(|other| !inside.contains(&other.id)).count();
         let scene = Scene { objects: moved, ..Scene::default() };
         let changes = vec![
-            Change::AddScene { name: name.clone(), scene },
+            Change::AddScene { name: name.clone(), scene: Box::new(scene) },
             Change::Remove(inside),
             Change::Insert(vec![(place, copy)]),
         ];
@@ -605,7 +605,7 @@ object 00000002 Glow
 
         // With two that could be it, there is none.
         let copy = workspace.document.get("portal").unwrap().clone();
-        let copy = Change::AddScene { name: "gate".to_owned(), scene: copy };
+        let copy = Change::AddScene { name: "gate".to_owned(), scene: Box::new(copy) };
         workspace.document.apply("Copy", [copy]);
         assert!(workspace.written(&moment, &moment.objects[6]).is_none());
         assert!(workspace.written(&moment, &moment.objects[7]).is_none());

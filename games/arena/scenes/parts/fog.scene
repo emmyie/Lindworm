@@ -1,0 +1,13 @@
+lindworm-scene 1
+
+object 00000001 Fog
+  place
+  backdrop
+    drift 0.6 0.2
+    repeat 16 16
+    scroll 1.25 1.25
+  sprite
+    color 9db4f02e
+    order 6
+    picture fog.png
+    size 16 16

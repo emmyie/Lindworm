@@ -7,11 +7,13 @@ pub struct Recording<G: Game> {
     start: G::Start,
     /// Inputs for tick 0, then tick 1, and so on, one per player.
     inputs: Vec<G::Input>,
+    /// Where those of each tick end, because people can join a game and leave it.
+    ends: Vec<usize>,
 }
 
 impl<G: Game> Recording<G> {
     pub fn new(seed: u64, start: &G::Start) -> Recording<G> {
-        Recording { seed, start: start.clone(), inputs: Vec::new() }
+        Recording { seed, start: start.clone(), inputs: Vec::new(), ends: Vec::new() }
     }
 
     /// The game before the first tick.
@@ -23,25 +25,29 @@ impl<G: Game> Recording<G> {
     ///
     /// # Panics
     ///
-    /// If `inputs` does not hold one input per player.
+    /// If `inputs` holds fewer than [`Game::PLAYERS`].
     pub fn push(&mut self, inputs: &[G::Input]) {
-        assert_eq!(inputs.len(), G::PLAYERS as usize, "a recording needs one input per player");
+        assert!(inputs.len() >= G::PLAYERS as usize, "a recording needs one input per player");
         self.inputs.extend(inputs);
+        self.ends.push(self.inputs.len());
     }
 
     /// The inputs that were given during one tick, or `None` after the end.
     pub fn inputs_at(&self, tick: u32) -> Option<&[G::Input]> {
-        self.ticks().nth(tick as usize)
+        let end = *self.ends.get(tick as usize)?;
+        let start = tick.checked_sub(1).map_or(0, |before| self.ends[before as usize]);
+        Some(&self.inputs[start..end])
     }
 
     /// Keeps only the first `ticks` ticks.
     pub fn truncate(&mut self, ticks: u32) {
-        self.inputs.truncate(ticks as usize * G::PLAYERS as usize);
+        self.ends.truncate(ticks as usize);
+        self.inputs.truncate(self.ends.last().copied().unwrap_or(0));
     }
 
     /// The inputs of each tick, in order.
     pub fn ticks(&self) -> impl Iterator<Item = &[G::Input]> {
-        self.inputs.chunks_exact(G::PLAYERS as usize)
+        (0..self.ends.len() as u32).filter_map(|tick| self.inputs_at(tick))
     }
 }
 
@@ -79,5 +85,11 @@ mod tests {
         assert_eq!((recording.ticks().count(), recording.inputs_at(3)), (3, None));
         recording.truncate(2);
         assert!(recording.ticks().eq([[1, 2], [3, 4]]));
+        // Somebody joins, and leaves again.
+        recording.push(&[7, 8, 9]);
+        recording.push(&[1, 1]);
+        assert!(recording.ticks().skip(2).eq([&[7, 8, 9][..], &[1, 1]]));
+        recording.truncate(3);
+        assert_eq!((recording.ticks().count(), recording.inputs_at(2)), (3, Some(&[7, 8, 9][..])));
     }
 }

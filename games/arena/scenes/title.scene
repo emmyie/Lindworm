@@ -63,12 +63,12 @@ object 00000011 Band
   shape
     color 10131dcc
     order 20
-    size 60 14
+    size 60 15.4
 
 object 00000012 Name
   in 00000010
   place
-    position 0 3.9
+    position 0 5.1
   text
     color 5ad1ff
     font PressStart2P.ttf
@@ -98,11 +98,22 @@ object 00000013 Play
     scene arena1
     sound start.wav
 
-object 00000014 Settings
+object 0000001a Two players
   from parts/button
   in 00000019
   place
     position 0 -1
+  button
+    does OpenLevel
+    label Two players
+    scene arena1
+    sound start.wav
+
+object 00000014 Settings
+  from parts/button
+  in 00000019
+  place
+    position 0 -2
   button
     does Open
     label Settings
@@ -112,7 +123,7 @@ object 00000015 Quit
   from parts/button
   in 00000019
   place
-    position 0 -2
+    position 0 -3
   button
     does Quit
     label Quit
@@ -120,7 +131,7 @@ object 00000015 Quit
 object 00000016 Keys
   in 00000010
   place
-    position 0 -4.8
+    position 0 -5.4
   text
     color 8a93ad
     font pixel
@@ -131,7 +142,7 @@ object 00000016 Keys
 object 00000017 Aim
   in 00000010
   place
-    position 0 -5.7
+    position 0 -6.3
   text
     color 8a93ad
     font pixel
@@ -142,7 +153,7 @@ object 00000017 Aim
 object 00000018 Best
   in 00000010
   place
-    position 0 1.95
+    position 0 2.65
   text
     color 8a93ad
     font pixel

@@ -30,7 +30,9 @@ mod settings;
 mod shortcuts;
 mod shown;
 mod sound;
+mod speed;
 mod start;
+mod stats;
 mod tile_marks;
 mod timeline;
 mod toast;
@@ -55,7 +57,7 @@ use crate::workspace::{Focus, Screen, Workspace};
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
-pub use game::{has_controls, hold_mouse, nothing_held, pad};
+pub use game::{has_controls, hold_mouse, input, nothing_held};
 pub use game_rows::GamePage;
 pub use search::Search;
 pub use settings::{Outcome, Reach, SettingsWindow};
@@ -476,6 +478,10 @@ fn component_icon(name: &str) -> Icon {
         "lifetime" => Icon::Clock,
         "particles" => Icon::Sparkles,
         "tween" => Icon::Ease,
+        "drawing" => Icon::Eye,
+        "backdrop" => Icon::Backdrop,
+        "trail" => Icon::Slow,
+        "line" => Icon::Line,
         "transition" => Icon::Transition,
         "overlay" => Icon::Computer,
         "pin" => Icon::Pin,

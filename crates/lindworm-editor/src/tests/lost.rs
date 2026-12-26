@@ -30,8 +30,8 @@ pub fn update(world: &mut World) {
 }
 "#;
 
-fn held(button: Button) -> PadBits {
-    Pad::new([button].into_iter(), [0, 0]).to_bits()
+fn held(button: Button) -> Inputs {
+    hold(button)
 }
 
 /// Like [`Bench::wait_for`], for a game that is meant to be lost.
@@ -49,7 +49,7 @@ fn wait_even_if_lost(bench: &mut Bench, what: &str, is_done: impl Fn(&Workspace)
 fn lose_it(bench: &mut Bench) {
     bench.input = held(Button::Right);
     wait_even_if_lost(bench, "the loss", |workspace| workspace.run.failure().is_some());
-    bench.input = PadBits::default();
+    bench.input = Inputs::default();
     wait_even_if_lost(bench, "another game", |workspace| workspace.run.is_settled());
 }
 
@@ -89,7 +89,7 @@ fn a_lost_game_does_not_stop_the_editor() {
         bench.frame(FRAME);
     }
     bench.perform(Action::PlayOrStop);
-    bench.input = PadBits::default();
+    bench.input = Inputs::default();
     wait_even_if_lost(&mut bench, "another game", |workspace| {
         workspace.run.failure().is_some() || workspace.run.is_settled()
     });
@@ -101,7 +101,7 @@ fn a_lost_game_does_not_stop_the_editor() {
     let last = bench.workspace.run.ticks().1;
     bench.input = held(Button::Down);
     wait_even_if_lost(&mut bench, "the flood", |workspace| workspace.run.failure().is_some());
-    bench.input = PadBits::default();
+    bench.input = Inputs::default();
     wait_even_if_lost(&mut bench, "another game", |workspace| workspace.run.is_settled());
     assert!(bench.workspace.run.ticks().1 >= last, "the run is still there");
     bench.perform(Action::FreezeOrPlayOn);

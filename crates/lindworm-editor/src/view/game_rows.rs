@@ -22,7 +22,11 @@ pub enum GameRow {
     FullScreen,
     Vsync,
     FpsCap,
+    BackgroundFpsCap,
+    LowLatency,
     Background,
+    Resolution,
+    WholePixels,
     SmoothEdges,
     SmoothPictures,
     Gravity,
@@ -46,7 +50,7 @@ pub struct GamePage<'a> {
 type Pictures<'a> = (&'a PictureFiles, &'a [Sheet]);
 
 impl GameRow {
-    pub const ALL: [(&'static str, GameRow); 12] = [
+    pub const ALL: [(&'static str, GameRow); 16] = [
         ("Game", GameRow::Title),
         ("Game", GameRow::Version),
         ("Game", GameRow::Icon),
@@ -55,7 +59,11 @@ impl GameRow {
         ("Window", GameRow::FullScreen),
         ("Window", GameRow::Vsync),
         ("Window", GameRow::FpsCap),
+        ("Window", GameRow::BackgroundFpsCap),
+        ("Window", GameRow::LowLatency),
         ("Pictures", GameRow::Background),
+        ("Pictures", GameRow::Resolution),
+        ("Pictures", GameRow::WholePixels),
         ("Pictures", GameRow::SmoothEdges),
         ("Pictures", GameRow::SmoothPictures),
         ("Physics", GameRow::Gravity),
@@ -72,6 +80,10 @@ impl GameRow {
             GameRow::FullScreen => "full_screen",
             GameRow::Vsync => "vsync",
             GameRow::FpsCap => "fps_cap",
+            GameRow::BackgroundFpsCap => "background_fps_cap",
+            GameRow::LowLatency => "low_latency",
+            GameRow::Resolution => "resolution",
+            GameRow::WholePixels => "whole_pixels",
             GameRow::Background => "background",
             GameRow::SmoothEdges => "smooth_edges",
             GameRow::SmoothPictures => "smooth_pictures",
@@ -89,6 +101,10 @@ impl GameRow {
             GameRow::FullScreen => "Full screen",
             GameRow::Vsync => "Wait for the screen (vsync)",
             GameRow::FpsCap => "FPS cap",
+            GameRow::BackgroundFpsCap => "FPS cap in the background",
+            GameRow::LowLatency => "Low latency",
+            GameRow::Resolution => "Rows of pixels",
+            GameRow::WholePixels => "Whole pixels (for pixel art)",
             GameRow::Background => "Background",
             GameRow::SmoothEdges => "Smooth edges (anti-aliasing)",
             GameRow::SmoothPictures => "Smooth pictures",
@@ -106,6 +122,10 @@ impl GameRow {
             GameRow::FullScreen => "Until the player chooses something else",
             GameRow::Vsync => "Until the player chooses something else",
             GameRow::FpsCap => "Up to 1000, or 0 for none. Rules can change it",
+            GameRow::BackgroundFpsCap => "While another window is in front, or 0",
+            GameRow::LowLatency => "Keys show sooner, but slow computers stutter",
+            GameRow::Resolution => "Such as 180 for pixel art, or 0 for all of the window",
+            GameRow::WholePixels => "Sharp, and all of the same size",
             GameRow::Background => "For cameras without a color of their own",
             GameRow::SmoothEdges => "Without steps. Rules can change it for the player",
             GameRow::SmoothPictures => "Not for pixel art. A picture can differ",
@@ -145,11 +165,15 @@ pub fn show(ui: &mut Ui, rest: &mut Rect, row: GameRow, page: &mut GamePage) {
         GameRow::Resizable => switch(ui, id, area, &mut game.resizable),
         GameRow::FullScreen => switch(ui, id, area, &mut game.full_screen),
         GameRow::Vsync => switch(ui, id, area, &mut game.vsync),
-        GameRow::FpsCap => {
-            let limits = [0, Settings::MOST_FPS];
-            let new = whole_number(ui, id, field, None, game.fps_cap, limits);
-            game.fps_cap = new.unwrap_or(game.fps_cap);
+        GameRow::FpsCap => show_number(ui, id, field, &mut game.fps_cap, Settings::MOST_FPS),
+        GameRow::BackgroundFpsCap => {
+            show_number(ui, id, field, &mut game.background_fps_cap, Settings::MOST_FPS);
         }
+        GameRow::LowLatency => switch(ui, id, area, &mut game.low_latency),
+        GameRow::Resolution => {
+            show_number(ui, id, field, &mut game.resolution, GameSettings::LARGEST_WINDOW);
+        }
+        GameRow::WholePixels => switch(ui, id, area, &mut game.whole_pixels),
         GameRow::Background => show_color(ui, id, area, &mut game.background),
         GameRow::SmoothEdges => switch(ui, id, area, &mut game.smooth_edges),
         GameRow::SmoothPictures => switch(ui, id, area, &mut game.smooth_pictures),
@@ -176,6 +200,12 @@ fn tip(usual: &str) -> String {
 
 fn switch(ui: &mut Ui, id: Id, mut area: Rect, is_on: &mut bool) {
     *is_on ^= ui.switch(id, area.cut_right(36.0), *is_on);
+}
+
+/// A whole number from 0 to the most.
+fn show_number(ui: &mut Ui, id: Id, field: Rect, number: &mut i32, most: i32) {
+    let new = whole_number(ui, id, field, None, *number, [0, most]);
+    *number = new.unwrap_or(*number);
 }
 
 fn show_size(ui: &mut Ui, id: Id, area: Rect, size: &mut [i32; 2]) {

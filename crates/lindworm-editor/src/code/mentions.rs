@@ -52,6 +52,11 @@ impl CodeMentions {
         }
     }
 
+    /// Whether this is anywhere in the code, whatever it means there.
+    pub fn has_text(&self, text: &str) -> bool {
+        self.files.values().any(|(code, _)| code.contains(text))
+    }
+
     /// The names together with the file that they are in.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Mention)> {
         let files = self.files.iter();
@@ -132,10 +137,25 @@ pub fn mentions(code: &str) -> Vec<Mention> {
         } else {
             continue;
         };
-        let (line, column) = line_and_column(code, range.start);
-        mentions.push(Mention { what, name: name.to_owned(), range, line, column });
+        let names = if what == Named::Sound { names_in_list(code, range) } else { vec![range] };
+        mentions.extend(names.into_iter().map(|range| {
+            let (line, column) = line_and_column(code, range.start);
+            Mention { what, name: code[range.clone()].to_owned(), range, line, column }
+        }));
     }
     mentions
+}
+
+/// Where the names are in a text with commas between them, without the spaces around them.
+fn names_in_list(code: &str, list: Range<usize>) -> Vec<Range<usize>> {
+    let mut start = list.start;
+    let names = code[list].split(',').map(|part| {
+        let name = part.trim();
+        let first = start + part.len() - part.trim_start().len();
+        start += part.len() + 1;
+        first..first + name.len()
+    });
+    names.collect()
 }
 
 /// The lines with a text that is just this name, where nothing tells what it means.
@@ -420,11 +440,14 @@ pub fn update(world: &mut World) {
             world.sounds.play_at(Sound { volume: fx!(0.5), ..Sound::of("hit.OGG") }, place);
             world.sounds.set_volume("music", fx!(0.5));
             world.sounds.play(format!("step{number}.wav"));
+            world.sounds.play("step1.wav, step2.wav");
         "#;
         let found: Vec<_> =
             mentions(code).into_iter().map(|found| (found.what, found.name)).collect();
-        let sounds = ["boom.wav", "pop", "hit.OGG"];
+        let sounds = ["boom.wav", "pop", "hit.OGG", "step1.wav", "step2.wav"];
         assert_eq!(found, sounds.map(|name| (Named::Sound, name.to_owned())));
+        let renamed = rename(code, Named::Sound, "step2.wav", "stone.wav").unwrap();
+        assert!(renamed.contains(r#".play("step1.wav, stone.wav")"#), "{renamed}");
     }
 
     #[test]

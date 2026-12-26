@@ -477,23 +477,28 @@ fn show_range(ui: &mut Ui, mut row: Rect, id: Id, clip: &mut Clip, end: i32) {
 fn show_speed(ui: &mut Ui, mut row: Rect, id: Id, clip: &mut Clip) {
     let mut right = row.cut_right((row.width - 4.0) / 2.0);
     row.cut_right(4.0);
-    ui.tip(row, "How many frames are shown in one second");
-    let now = number(clip.speed);
-    let text = decimal(now, 2);
-    let field = NumberField { text: &text, name: None, unit: "per s", part: None };
-    let new = ui.number_field(id.with("speed"), row, field).and_then(|edit| match edit {
-        NumberEdit::Typed(typed) => typed.trim().replace(',', ".").parse().ok(),
-        NumberEdit::Steps(steps) => Some(now + steps as f32 * 0.5),
-        NumberEdit::Part(_) => None,
-    });
-    let speed = new.and_then(|new: f32| Fx::parse(&decimal(new.max(0.0), 2)));
-    clip.speed = speed.unwrap_or(clip.speed);
+    clip.speed = speed_field(ui, id.with("speed"), row, clip.speed);
 
     right.cut_left(4.0);
     ui.tip(right, "Whether it starts over after the last frame");
     let switch = right.cut_right(34.0);
     ui.text(right, "Repeat", Style::Body, ui.theme.muted);
     clip.repeat ^= ui.switch(id.with("repeat"), switch, clip.repeat);
+}
+
+/// Frames per second.
+pub fn speed_field(ui: &mut Ui, id: Id, row: Rect, speed: Fx) -> Fx {
+    ui.tip(row, "How many frames are shown in one second");
+    let now = number(speed);
+    let text = decimal(now, 2);
+    let field = NumberField { text: &text, name: None, unit: "per s", part: None };
+    let new = ui.number_field(id, row, field).and_then(|edit| match edit {
+        NumberEdit::Typed(typed) => typed.trim().replace(',', ".").parse().ok(),
+        NumberEdit::Steps(steps) => Some(now + steps as f32 * 0.5),
+        NumberEdit::Part(_) => None,
+    });
+    let new = new.and_then(|new: f32| Fx::parse(&decimal(new.max(0.0), 2)));
+    new.unwrap_or(speed)
 }
 
 /// Plays the animation in a small box.

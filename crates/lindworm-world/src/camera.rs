@@ -2,10 +2,14 @@
 
 use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx};
 
-use crate::{Blocks, Color, Component, Objects, Place, STEP};
+use crate::view::View;
+use crate::{Blocks, Color, Component, Objects, Place, STEP, Side};
 
-/// What the player sees. The view is centered on the object. Only the first
-/// camera is used.
+/// What the player sees. The view is centered on the object.
+///
+/// Only the first camera is used, unless there are some for several players, who then share the
+/// window, or small ones that lie over the others. What is inside of one of those is only seen
+/// by it.
 #[derive(Component, Debug)]
 pub struct Camera {
     /// How much of the world fits on the screen from top to bottom.
@@ -31,6 +35,22 @@ pub struct Camera {
     pub area: Vec2,
     /// The middle of that part.
     pub area_center: Vec2,
+    /// Whose view it is, from 1 on. The window is shared by the cameras of all players who are
+    /// there. With 0, it is for everybody.
+    #[range(0..=4)]
+    #[later]
+    pub player: i32,
+    /// How much of the window it has, to the sides and up. A small camera lies over the others,
+    /// such as a map in a corner.
+    #[default(1, 1)]
+    #[later]
+    pub part: Vec2,
+    /// Where in the window a small camera is.
+    #[later]
+    pub side: Side,
+    /// How far a small camera is away from there, to the inside, in parts of the window.
+    #[later]
+    pub away: Vec2,
     /// How far the picture shakes right now.
     #[hidden]
     pub shaking: Fx,
@@ -68,16 +88,11 @@ impl Camera {
     }
 }
 
-/// The middle of the view, and the camera. A world without a camera is seen by
-/// a new one in the middle.
-pub(crate) fn view(blocks: &Blocks) -> (Vec2, Camera) {
-    match blocks.camera.iter().next() {
-        Some((id, camera)) => (blocks.objects.place(blocks.place, id).position, camera.clone()),
-        None => {
-            let background = blocks.game.background;
-            (Vec2::ZERO, Camera { background, ..Camera::default() })
-        }
-    }
+/// The camera of a view. A world without a camera is seen by a new one in the middle.
+pub(crate) fn camera_of(blocks: &Blocks, view: &View) -> Camera {
+    let camera = view.camera.and_then(|id| blocks.camera.get(id)).cloned();
+    let background = blocks.game.background;
+    camera.unwrap_or_else(|| Camera { background, ..Camera::default() })
 }
 
 /// How far the picture is away from the middle of the view. The mouse and the sounds
@@ -89,7 +104,8 @@ pub(crate) fn shaken(blocks: &Blocks, camera: &Camera) -> Vec2 {
     // Uneven steps, so that it does not look like a circle.
     let turn = (blocks.tick % 360 * 137) as i32;
     let way = Angle::degrees(turn).direction();
-    Vec2::new(way.x.saturating_mul(camera.shaking), way.y.saturating_mul(camera.shaking))
+    let far = camera.shaking.saturating_mul(blocks.settings.shake.max(Fx::ZERO));
+    Vec2::new(way.x.saturating_mul(far), way.y.saturating_mul(far))
 }
 
 /// What it takes to move cameras.

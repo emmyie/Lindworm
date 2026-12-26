@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use lindworm_link::{BrokenCheck, CrashInfo, Moment, ObjectInfo};
+use lindworm_link::{BrokenCheck, CrashInfo, Inputs, Moment, ObjectInfo, Scenery};
 use lindworm_world::{
-    ActionKind, Actions, Button, Chosen, ENGINE_VERSION, Pad, PadBits, RandomPlayer, Scene,
+    ActionKind, Actions, Button, Chosen, ENGINE_VERSION, Pad, Pads, RandomPlayer, Scene,
     TICKS_PER_SECOND, Ways,
 };
 use serde::Deserialize;
@@ -49,6 +49,9 @@ struct Arguments {
     note: String,
     /// The name of a file for a test.
     keep: Option<String>,
+    /// Whether to tell how long the rules took.
+    #[serde(default)]
+    times: bool,
 }
 
 #[derive(Deserialize)]
@@ -67,7 +70,19 @@ struct Row {
     /// One letter in every tick.
     #[serde(default)]
     write: String,
+    /// What player 2 does meanwhile, player 3, and so on.
+    #[serde(default)]
+    others: Vec<Other>,
     bot: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Other {
+    #[serde(default)]
+    held: Vec<String>,
+    #[serde(default)]
+    ways: BTreeMap<String, [f32; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -88,10 +103,10 @@ impl Row {
 
 /// A [`Row`] that fits the game.
 enum Order<'a> {
-    /// The pad has everything but the mouse.
+    /// The pads have everything but the mouse.
     Keys {
         ticks: u32,
-        pad: Pad,
+        pads: Pads,
         mouse: Option<&'a Mouse>,
     },
     Bot {
@@ -109,9 +124,10 @@ impl<'a> Order<'a> {
     ) -> Result<Vec<Order<'a>>, String> {
         let Some(wanted) = &row.bot else { return Order::by_hand(row, actions) };
         let has_keys = !row.held.is_empty() || !row.ways.is_empty() || !row.write.is_empty();
-        if has_keys || row.mouse.is_some() || row.click.is_some() {
+        let has_mouse = row.mouse.is_some() || row.click.is_some();
+        if has_keys || has_mouse || !row.others.is_empty() {
             return Err("A bot chooses keys and mouse by itself. Leave out `held`, `ways`, \
-                        `mouse`, `click` and `write`, or `bot`."
+                        `mouse`, `click`, `write` and `others`, or `bot`."
                 .to_owned());
         }
         let ticks = row.ticks.ok_or_else(no_ticks)?;
@@ -120,6 +136,12 @@ impl<'a> Order<'a> {
 
     /// First the click, then the letters, and then whatever is left of its ticks.
     fn by_hand(row: &'a Row, actions: &Actions) -> Result<Vec<Order<'a>>, String> {
+        let others = row.others.iter().map(|other| pad(&other.held, &other.ways, actions));
+        let others: Vec<Pad> = others.collect::<Result<_, _>>()?;
+        let with_others = |first: Pad| match others[..] {
+            [] => Pads::from(first),
+            _ => Pads::of_players(std::iter::once(first).chain(others.iter().copied())),
+        };
         let up = pad(&row.held, &row.ways, actions)?;
         let mouse = row.mouse.as_ref();
         let mut orders = Vec::new();
@@ -129,15 +151,18 @@ impl<'a> Order<'a> {
             }
             let held = row.held.iter().cloned().chain(["MouseLeft".to_owned()]);
             let down = pad(&held.collect::<Vec<_>>(), &row.ways, actions)?;
-            orders.push(Order::Keys { ticks: 1, pad: down, mouse: Some(place) });
-            orders.push(Order::Keys { ticks: 1, pad: up, mouse: None });
+            let (down, up) = (with_others(down), with_others(up));
+            orders.push(Order::Keys { ticks: 1, pads: down, mouse: Some(place) });
+            orders.push(Order::Keys { ticks: 1, pads: up, mouse: None });
         }
         for letter in row.write.chars() {
-            orders.push(Order::Keys { ticks: 1, pad: up.with_letter(Some(letter)), mouse });
+            let pads = with_others(up.with_letter(Some(letter)));
+            orders.push(Order::Keys { ticks: 1, pads, mouse });
         }
         if let Some(ticks) = row.ticks {
             let done = u32::try_from(orders.len()).unwrap_or(u32::MAX);
-            orders.push(Order::Keys { ticks: ticks.saturating_sub(done), pad: up, mouse });
+            let (ticks, pads) = (ticks.saturating_sub(done), with_others(up));
+            orders.push(Order::Keys { ticks, pads, mouse });
         }
         if orders.is_empty() { Err(no_ticks()) } else { Ok(orders) }
     }
@@ -169,8 +194,9 @@ fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
 }
 
 pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { inputs: rows, run, until, seed, games, level, changes, values, note, keep } =
-        read(arguments)?;
+    let arguments: Arguments = read(arguments)?;
+    let Arguments { inputs: rows, run, until, seed, games, level, .. } = arguments;
+    let Arguments { changes, values, note, keep, times, .. } = arguments;
     let edits: Vec<Edit> = read(Value::Array(changes.clone()))?;
     if run.is_some() && seed.is_some() {
         return Err("A repeated run keeps its seed. Leave out `seed` or `run`.".to_owned());
@@ -186,6 +212,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     if keep.is_some() && games.is_some() {
         return Err("Only a single game can be kept. Leave out `games` or `keep`.".to_owned());
+    }
+    if times && games.is_some() {
+        return Err("Only a single game is measured. Leave out `games` or `times`.".to_owned());
     }
     let runs = Runs::of(folder);
     // Before a long game is played for nothing.
@@ -271,6 +300,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         played.hints.push(shortened);
     }
     let end = played.read_end(&mut game, &asked);
+    let took = times.then(|| game.speed.tell());
     let (name, saved) = save(&mut game, &mut played, seed, note);
     // The game was played. What came out of it is told even if it cannot be kept.
     let saved_as = match name {
@@ -307,6 +337,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     if let Some(end) = end.filter(|end| !end.is_empty()) {
         let _ = writeln!(text, "At the end: {}", asked.tell(&end));
+    }
+    if let Some(took) = took {
+        let _ = writeln!(text, "{took}");
     }
     describe_log(&mut text, &saved.log);
     let printed = game.printed.trim();
@@ -454,7 +487,7 @@ fn sum_up(played: &Played, scene: &Scene, values: &str) -> String {
 #[derive(Default)]
 struct Played {
     /// Also the one of the tick that crashed.
-    inputs: Vec<PadBits>,
+    inputs: Vec<Inputs>,
     log: Vec<(u32, String)>,
     crash: Option<CrashInfo>,
     last: Option<Moment>,
@@ -472,7 +505,7 @@ impl Played {
         game: &mut Game,
         seed: u64,
         scene: &str,
-        inputs: Vec<PadBits>,
+        inputs: Vec<Inputs>,
         orders: &[Order],
     ) -> Played {
         let mut played = Played { inputs, ..Played::default() };
@@ -488,7 +521,7 @@ impl Played {
                 break;
             }
             match order {
-                Order::Keys { ticks, pad, mouse } => played.press(game, *ticks, *pad, *mouse),
+                Order::Keys { ticks, pads, mouse } => played.press(game, *ticks, pads, *mouse),
                 Order::Bot { ticks, name } => played.follow(game, *ticks, name),
             }
         }
@@ -599,7 +632,7 @@ impl Played {
             Some(CrashInfo { tick: lost.tick, system, message: lost.problem, place: None });
     }
 
-    fn press(&mut self, game: &mut Game, ticks: u32, pad: Pad, mouse: Option<&Mouse>) {
+    fn press(&mut self, game: &mut Game, ticks: u32, pads: &Pads, mouse: Option<&Mouse>) {
         let mut is_found = false;
         if let (Some(Mouse::Object(wanted)), Some(now)) = (mouse, &self.last)
             && let Some(problem) = several(&find(&now.objects, wanted), wanted, &now.objects)
@@ -610,9 +643,9 @@ impl Played {
             let Some(last) = self.last.as_ref().filter(|_| self.crash.is_none()) else { return };
             let target = mouse.and_then(|mouse| place_of(last, mouse));
             is_found |= target.is_some();
-            let mouse = target.map_or_else(|| self.mouse(), |target| in_view(last, target));
-            let input = pad.with_mouse(mouse).to_bits();
-            self.inputs.push(input);
+            let mouse = target.map_or_else(|| self.mouse(), |(view, at)| in_view(view, at));
+            let input = with_mouse(pads, mouse).to_bits();
+            self.inputs.push(input.clone());
             match game.step(input) {
                 Ok(moment) => {
                     if moment.crash.is_none() {
@@ -661,30 +694,52 @@ impl Played {
 
     /// Where the mouse is now, in the units of a [`Pad`].
     fn mouse(&self) -> [i16; 2] {
-        let bits = self.inputs.last().copied().unwrap_or_default();
-        Pad::from_bits(bits).mouse()
+        self.inputs.last().map_or([0, 0], |input| Pads::from_bits(input).first().mouse())
+    }
+}
+
+/// The mouse belongs to player 1.
+fn with_mouse(pads: &Pads, mouse: [i16; 2]) -> Pads {
+    let all = pads.clone().with_first(pads.first().with_mouse(mouse));
+    match pads.get(1) {
+        Some(player) => all.with_player(1, player.with_mouse(mouse)),
+        None => all,
     }
 }
 
 /// Where the mouse should point to in the world. An object may not be there yet,
 /// or be gone.
-fn place_of(now: &Moment, mouse: &Mouse) -> Option<[f32; 2]> {
+///
+/// Player 1 has the first view. With a shared window, menus are in views of their own.
+fn place_of<'a>(now: &'a Moment, mouse: &Mouse) -> Option<(&'a Scenery, [f32; 2])> {
     let wanted = match mouse {
-        Mouse::Place(place) => return Some(*place),
+        Mouse::Place(place) => return Some((&now.views[0], *place)),
         Mouse::Object(wanted) => find(&now.objects, wanted),
     };
     let is_wanted = |id: u64| wanted.iter().any(|object| object.id == id);
-    now.scenery.items.iter().find(|item| is_wanted(item.object)).map(|item| item.center)
+    now.views.iter().find_map(|view| {
+        let found = view.items.iter().find(|item| is_wanted(item.object))?;
+        Some((view, found.center))
+    })
 }
 
-/// Where the mouse has to be in the view, in the units of a [`Pad`].
-fn in_view(now: &Moment, place: [f32; 2]) -> [i16; 2] {
-    let view = &now.scenery;
+/// Where the mouse has to be in the window for this place in a view, in the units of a [`Pad`].
+fn in_view(view: &Scenery, place: [f32; 2]) -> [i16; 2] {
+    // Half of a window is this many times as wide and high as half the height of a camera. The
+    // keys of this tool come from a window that is just as wide as every camera has to be.
+    const WINDOW: [f32; 2] = [16.0 / 9.0, 1.0];
+    let [left, bottom, right, top] = view.part;
+    let size = [right - left, top - bottom];
+    // Where a part is higher than that, it shows more above and below, and else at the sides.
+    let shape = size[0] / size[1];
+    let shown = if shape >= 1.0 { [WINDOW[0] * shape, 1.0] } else { [WINDOW[0], 1.0 / shape] };
+    let middle = [left + right - 1.0, bottom + top - 1.0];
     let half = (view.height / 2.0).max(f32::EPSILON);
     let part = |axis: usize| {
-        let distance = (place[axis] - view.center[axis]) / half;
+        let inner = (place[axis] - view.center[axis]) / half / shown[axis];
+        let outer = (inner * size[axis] + middle[axis]) * WINDOW[axis];
         // The conversion stops at the ends of the range.
-        (distance * f32::from(Pad::MOUSE_UNIT)).round() as i16
+        (outer * f32::from(Pad::MOUSE_UNIT)).round() as i16
     };
     [part(0), part(1)]
 }
@@ -895,6 +950,7 @@ mod tests {
     use super::super::kept::tests::{ask, change_code, server};
     use super::*;
     use crate::runs::lost_message;
+    use lindworm_world::{Game as _, Project, Tick, fx};
 
     /// A check does not hold from tick 10 on, and the rules panic in tick 50. With an
     /// object called Quits, they end the game instead, when a run is played again.
@@ -960,7 +1016,7 @@ fn is_young(world: &World) -> Option<String> {
     #[test]
     fn what_a_lost_game_printed_is_not_how_it_crashed() {
         let run = |system: &str, message: &str| {
-            let mut run = SavedRun::new(Player::Ai, 0, "", &[PadBits::default(); 2]);
+            let mut run = SavedRun::new(Player::Ai, 0, "", &vec![Inputs::default(); 2]);
             let (system, message) = (system.to_owned(), message.to_owned());
             run.crash = Some(CrashInfo { tick: 2, system, message, place: None });
             run
@@ -1014,6 +1070,26 @@ fn is_young(world: &World) -> Option<String> {
     }
 
     #[test]
+    fn a_row_says_what_every_player_does() {
+        let actions = "lindworm-actions 1\nbutton jump\n  Space\n";
+        let actions = Actions::parse(actions).unwrap();
+        let row = |text: Value| serde_json::from_value::<Row>(text).unwrap();
+        let both =
+            row(json!({ "held": ["jump"], "others": [{}, { "held": ["jump"] }], "ticks": 3 }));
+        let orders = Order::all_of(&both, &[], &actions).unwrap();
+        let [Order::Keys { ticks: 3, pads, .. }] = &orders[..] else { panic!("one order") };
+        let pads = with_mouse(pads, [5, 6]);
+        let jumps = |pad: &Pad| pad.with_mouse([0, 0]) == pads[1].with_mouse([0, 0]);
+        assert_eq!(pads.iter().map(jumps).collect::<Vec<_>>(), [false, true, false, true]);
+        let mouse = pads.iter().map(|pad| pad.mouse());
+        assert_eq!(mouse.collect::<Vec<_>>(), [[5, 6], [5, 6], [0, 0], [0, 0]]);
+        let with_bot = row(json!({ "bot": "random", "others": [{}], "ticks": 3 }));
+        assert!(Order::all_of(&with_bot, &["random".to_owned()], &actions).is_err());
+        let wrong = row(json!({ "others": [{ "held": ["fly"] }], "ticks": 3 }));
+        assert!(Order::all_of(&wrong, &[], &actions).is_err());
+    }
+
+    #[test]
     fn bots_are_found_with_and_without_their_module() {
         let bots = ["bots::careful".to_owned(), "bots::wild".to_owned()];
         assert_eq!(find_bot(&bots, "wild"), Ok("bots::wild"));
@@ -1024,9 +1100,41 @@ fn is_young(world: &World) -> Option<String> {
 
     #[test]
     fn the_mouse_points_into_the_world() {
-        let mut now = Moment::default();
-        now.scenery.height = 20.0;
-        now.scenery.center = [4.0, 0.0];
-        assert_eq!(in_view(&now, [9.0, -10.0]), [Pad::MOUSE_UNIT / 2, -Pad::MOUSE_UNIT]);
+        let part = [0.0, 0.0, 1.0, 1.0];
+        let view = Scenery { part, height: 20.0, center: [4.0, 0.0], ..Scenery::default() };
+        assert_eq!(in_view(&view, [9.0, -10.0]), [Pad::MOUSE_UNIT / 2, -Pad::MOUSE_UNIT]);
+    }
+
+    /// The game has to find the place again that was meant.
+    #[test]
+    fn the_mouse_points_into_a_part_of_the_window() {
+        let camera = |player: i32, x: i32| {
+            format!(
+                "object 0000000{player} Camera {player}\n  place\n    position {x} 5\n  camera\n    \
+                 player {player}\n    height 12\n\n"
+            )
+        };
+        let menu = "object 00000009 Menu\n  place\n    position 3 2\n  overlay\n  shape\n\n";
+        let scene = ["lindworm-scene 1\n\n", &camera(1, 10), &camera(2, 90), &camera(3, 50), menu];
+        for players in 1..=3 {
+            let scene = Scene::parse(&scene.concat()).unwrap();
+            let (mut world, issues) = crate::stage::World::load(1, &scene);
+            assert_eq!(issues, []);
+            world.keys.join_up_to(3);
+            let pads = (1..=players)
+                .fold(Pads::default(), |pads, player| pads.with_player(player, Pad::default()));
+            let mut step = |mouse: [i16; 2]| {
+                let tick = Tick { number: 0, inputs: &with_mouse(&pads, mouse) };
+                crate::stage::World::SYSTEMS.iter().for_each(|it| (it.run)(&mut world, &tick));
+                let views = world.pictures_in(0).iter().map(lindworm_link::picture).collect();
+                (world.mouse_of(1), Moment { views, ..Moment::default() })
+            };
+            let (_, now) = step([0, 0]);
+            let has_all = now.views[0].part == [0.0, 0.0, 1.0, 1.0];
+            assert_eq!(has_all, players == 1, "the window is shared");
+            let (found, _) = step(in_view(&now.views[0], [11.5, 3.25]));
+            let away = [found.x - fx!(11.5), found.y - fx!(3.25)].map(|way| way.abs() < fx!(0.02));
+            assert_eq!(away, [true; 2], "{players} players: {found:?}");
+        }
     }
 }

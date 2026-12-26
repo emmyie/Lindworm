@@ -1,12 +1,12 @@
-use lindworm_app::Controls;
+use lindworm_app::{Controls, Layer};
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::PointerInfo;
-use lindworm_player::{Fit, paint_crosshair};
+use lindworm_link::{Drawn, Inputs, PointerInfo, Scenery};
+use lindworm_player::{Fit, KeyReader, layers, paint_crosshair};
 use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
-use lindworm_world::{Pad, PadBits};
+use lindworm_world::Pads;
 
 use super::sound::show_volume;
-use super::{HEADER, action_button, focus_on_click, paint};
+use super::{HEADER, action_button, focus_on_click, paint, stats};
 use crate::actions::{self, Action};
 use crate::run::Phase;
 use crate::workspace::{Focus, Workspace};
@@ -16,29 +16,44 @@ pub fn has_controls(workspace: &Workspace, ui: &Ui) -> bool {
     workspace.focus == Focus::Game && workspace.view.dialogs.are_closed() && !ui.is_typing()
 }
 
-/// Gives the mouse to a game that wants it, for as long as it also gets the keys.
+/// Gives the mouse to a game that wants it, and shakes the controller, for as long as it also
+/// gets the keys.
 pub fn hold_mouse(workspace: &Workspace, ui: &Ui, controls: &mut Controls) {
     let is_played = has_controls(workspace, ui) && workspace.run.phase() == Phase::Running;
     let area = workspace.view.game_area.filter(|_| is_played);
     if let (Some(area), Some(moment)) = (area, workspace.run.moment()) {
         lindworm_player::hold_mouse(controls, area, &moment.settings);
+        controls.rumble = workspace.keys.rumble(&moment.settings);
     }
 }
 
-/// A pad of somebody who does nothing, in the window that the game is seen in.
-pub fn nothing_held(workspace: &Workspace) -> PadBits {
-    Pad::default().with_window(workspace.view.game_window).to_bits()
+/// Everybody is still there and does nothing, in the window that the game is seen in.
+pub fn nothing_held(workspace: &Workspace) -> Inputs {
+    in_window(workspace.keys.idle(), workspace.view.game_window).to_bits()
 }
 
-/// What the player holds down, for the next ticks.
-pub fn pad(workspace: &Workspace, ui: &Ui) -> PadBits {
-    if !has_controls(workspace, ui) {
-        return nothing_held(workspace);
+fn in_window(pads: Pads, window: u16) -> Pads {
+    let first = pads.first().with_window(window);
+    pads.with_first(first)
+}
+
+/// What the player does in each of the next ticks.
+pub fn input(workspace: &Workspace, ui: &Ui) -> impl Fn(&KeyReader) -> Inputs + use<> {
+    let has_controls = has_controls(workspace, ui);
+    let view = &workspace.view;
+    let (mouse, window, is_mouse_on_game) =
+        (view.game_mouse, view.game_window, view.is_mouse_on_game);
+    move |keys| {
+        if !has_controls {
+            return in_window(keys.idle(), window).to_bits();
+        }
+        let mut pads = keys.pads(mouse);
+        if !is_mouse_on_game {
+            // Elsewhere, the wheel scrolls another panel and not a list in the game.
+            pads = pads.without_wheel();
+        }
+        in_window(pads, window).to_bits()
     }
-    let pad = workspace.keys.pad(workspace.view.game_mouse);
-    // Elsewhere, the wheel scrolls another panel and not a list in the game.
-    let pad = if workspace.view.is_mouse_on_game { pad } else { pad.with_wheel(0) };
-    pad.with_window(workspace.view.game_window).to_bits()
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
@@ -50,6 +65,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     if ui.icon_button(button, Icon::Body, "Show the path of the selected object", is_on) {
         workspace.view.paths = !is_on;
     }
+    let button = rest.cut_right(28.0).middle(26.0, 26.0);
+    if action_button(workspace, ui, button, Action::Statistics) {
+        actions::perform(workspace, ui, Action::Statistics);
+    }
     rest.cut_right(8.0);
     show_volume(workspace, ui, rest.cut_right(84.0));
     let button = rest.cut_right(28.0).middle(26.0, 26.0);
@@ -57,15 +76,19 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         actions::perform(workspace, ui, Action::Mute);
     }
 
-    let Some(mut scenery) = workspace.run.scenery() else {
+    let Some(mut views) = workspace.run.views() else {
         ui.fill(area, ui.theme.window);
         return show_not_running(workspace, ui, area);
     };
-    workspace.keys.fill_in(&mut scenery);
-    workspace.fonts.loaded.measure(&mut scenery, &workspace.pictures.loaded);
-    let fit = Fit::new(&scenery, [area.width, area.height]);
-    let point = fit.point;
-    let mut canvas = fit.canvas(&scenery, workspace.media());
+    for view in &mut views {
+        workspace.keys.fill_in(view);
+        workspace.fonts.loaded.measure(view, &workspace.pictures.loaded);
+    }
+    let whole = [area.left, area.top, area.width, area.height];
+    let mut layers = layers(&views, whole, workspace.media());
+    let parts: Vec<Shown> =
+        views.iter().zip(&layers).map(|(view, layer)| Shown::new(view, layer.viewport)).collect();
+    let fit = Fit::new(&views[0], [area.width, area.height]);
 
     workspace.view.game_area = Some(ui.pixels(area));
     workspace.view.is_mouse_on_game = ui.hovers(area);
@@ -73,38 +96,47 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let from_middle = [mouse[0] - area.center()[0], area.center()[1] - mouse[1]];
     workspace.view.game_mouse = fit.mouse(from_middle);
     workspace.view.game_window = fit.window();
-    let at = fit.world(from_middle);
 
     let is_frozen = workspace.run.phase() == Phase::Frozen;
     if is_frozen {
         focus_on_click(workspace, ui, area, Focus::Panels);
-        let found = paint::item_at(&scenery, at, 3.0 * point);
-        if let Some(item) = found.filter(|_| ui.hovers(area)) {
-            let color = ui.accent.opacity(0.6);
-            paint::outline_figure(&mut canvas, &paint::figure(item), point, color);
+        let found = parts.iter().map(|part| part.item_at(mouse)).enumerate();
+        let found = found.filter_map(|(place, item)| Some((place, item?))).next_back();
+        if let Some((place, item)) = found.filter(|_| ui.hovers(area)) {
+            let (canvas, point) = (&mut layers[place].canvas, parts[place].fit.point);
+            paint::outline_figure(canvas, &paint::figure(item), point, ui.accent.opacity(0.6));
         }
         if ui.clicks(area) {
-            let object = found.map(|item| item.object);
+            let object = found.map(|(_, item)| item.object);
             workspace.select_running(object);
         }
     } else {
         focus_on_click(workspace, ui, area, Focus::Game);
     }
-    if workspace.view.paths && is_frozen {
-        draw_path(workspace, ui, &mut canvas, point);
-    }
     let misses_path = workspace.view.paths && is_frozen && workspace.run.watched().is_none();
     let watched = workspace.run.watched();
-    for item in scenery.items.iter().filter(|item| Some(item.object) == watched) {
-        paint::outline_figure(&mut canvas, &paint::figure(item), 1.5 * point, ui.accent);
+    for (part, layer) in parts.iter().zip(&mut layers) {
+        let (canvas, point) = (&mut layer.canvas, part.fit.point);
+        if workspace.view.paths && is_frozen && !part.view.is_clear {
+            draw_path(workspace, ui, canvas, point);
+        }
+        for item in part.view.items.iter().filter(|item| Some(item.object) == watched) {
+            paint::outline_figure(canvas, &paint::figure(item), 1.5 * point, ui.accent);
+        }
     }
     let pointer = workspace.run.moment().map(|moment| moment.settings.pointer);
     if pointer == Some(PointerInfo::Crosshair) && !is_frozen && has_controls(workspace, ui) {
-        paint_crosshair(&mut canvas, at);
+        // The last one always covers all of the area.
+        if let (Some(part), Some(layer)) = (parts.last(), layers.last_mut()) {
+            paint_crosshair(&mut layer.canvas, part.world(mouse));
+        }
     }
-    let ink = Theme::text_on(canvas.background).opacity(0.6);
-    ui.embed(area, canvas);
+    let ink = Theme::text_on(layers[0].canvas.background).opacity(0.6);
+    for Layer { viewport: [left, top, width, height], canvas } in layers {
+        ui.embed(Rect::new(left, top, width, height), canvas);
+    }
 
+    stats::show(&workspace.stats, ui, area);
     if has_controls(workspace, ui) {
         // The keys go to the game now, which must be easy to see.
         let border = ui.shape(area, Color::CLEAR).bordered(2.0, ui.accent);
@@ -119,6 +151,31 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         ui.text_at(hint, text, Style::Body, ink, 0.5);
     }
     show_trouble(workspace, ui, area);
+}
+
+/// What one camera shows, and where on the screen.
+struct Shown<'a> {
+    view: &'a Scenery,
+    area: Rect,
+    fit: Fit,
+}
+
+impl Shown<'_> {
+    fn new(view: &Scenery, [left, top, width, height]: [f32; 4]) -> Shown<'_> {
+        let area = Rect::new(left, top, width, height);
+        Shown { view, area, fit: Fit::new(view, [width, height]) }
+    }
+
+    fn world(&self, mouse: [f32; 2]) -> [f32; 2] {
+        let middle = self.area.center();
+        self.fit.world([mouse[0] - middle[0], middle[1] - mouse[1]])
+    }
+
+    /// The topmost thing at a point on the screen.
+    fn item_at(&self, mouse: [f32; 2]) -> Option<&Drawn> {
+        let item = paint::item_at(self.view, self.world(mouse), 3.0 * self.fit.point);
+        item.filter(|_| self.area.contains(mouse))
+    }
 }
 
 /// Where the selected object was, and in fainter color where it will be.

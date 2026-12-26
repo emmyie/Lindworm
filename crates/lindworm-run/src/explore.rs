@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use lindworm_sim::{Rng, Sim, StateHash, StateHasher};
 use lindworm_world::{
-    AnyTable, Blocks, ENGINE_VERSION, EntityId, Kind, Pad, Project, RandomPlayer, RunFile, Scene,
+    AnyTable, Blocks, ENGINE_VERSION, EntityId, Kind, Pads, Project, RandomPlayer, RunFile, Scene,
     Wish,
 };
 
@@ -85,7 +85,7 @@ struct Kept<W> {
 /// Inputs that follow those of an earlier part. The first part has none.
 struct Path {
     before: usize,
-    pads: Vec<Pad>,
+    pads: Vec<Pads>,
 }
 
 struct Search<W> {
@@ -129,7 +129,7 @@ impl<W: Project> Search<W> {
 
     /// Plays on from where the long game is, or else from a kept state. If something goes
     /// wrong, it fails with all inputs from the start.
-    fn round(&mut self, is_long: bool, left: &mut u32) -> Result<(), (Vec<Pad>, Wrong)> {
+    fn round(&mut self, is_long: bool, left: &mut u32) -> Result<(), (Vec<Pads>, Wrong)> {
         let (mut sim, mut path) = match self.long.take() {
             Some(long) if is_long => long,
             long => {
@@ -142,18 +142,19 @@ impl<W: Project> Search<W> {
         let mut pads = Vec::new();
         // In half of the rounds, everything is held longer, to get somewhere.
         let stretch = if self.random.below(2) == 0 { 1 } else { 4 };
-        let mut pad = Pad::default();
+        let mut now = Pads::default();
         for tick in 0..ROUND.min(*left) {
             if tick % stretch == 0 {
-                pad = self.player.press();
+                now = self.player.press_for(sim.game().blocks().keys.places());
             }
             if !sim.game().blocks().keys.is_writing() {
                 // Nothing reads it, and the inputs would only get longer.
-                pad = pad.with_letter(None);
+                let first = now.first().with_letter(None);
+                now = now.with_first(first);
             }
-            pads.push(pad);
+            pads.push(now.clone());
             *left -= 1;
-            if let Some(wrong) = step_and_check(&mut sim, pad) {
+            if let Some(wrong) = step_and_check(&mut sim, &now) {
                 let mut all = self.inputs(path);
                 all.append(&mut pads);
                 return Err((all, wrong));
@@ -177,7 +178,7 @@ impl<W: Project> Search<W> {
     }
 
     /// Stores the inputs that came after `before`, and takes them out of the list.
-    fn add_path(&mut self, before: usize, pads: &mut Vec<Pad>) -> usize {
+    fn add_path(&mut self, before: usize, pads: &mut Vec<Pads>) -> usize {
         self.paths.push(Path { before, pads: std::mem::take(pads) });
         self.paths.len() - 1
     }
@@ -199,13 +200,13 @@ impl<W: Project> Search<W> {
     }
 
     /// All inputs from the start to the end of this part.
-    fn inputs(&self, mut path: usize) -> Vec<Pad> {
+    fn inputs(&self, mut path: usize) -> Vec<Pads> {
         let mut parts = Vec::new();
         while path > 0 {
             parts.push(&self.paths[path].pads);
             path = self.paths[path].before;
         }
-        parts.into_iter().rev().flatten().copied().collect()
+        parts.into_iter().rev().flatten().cloned().collect()
     }
 
     /// Notes what there is to see, and tells whether any of it is new.

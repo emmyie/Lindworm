@@ -11,19 +11,18 @@ object 00000001 Bullet
     frames shine
   collider
     form Round
+    layers shot
+    meets chaser, wall
     size 0.3 0.3
     solid false
   body
     gravity 0
   lifetime
-  particles
-    color ffe08a60
+  trail
+    color ffe08ab0
     end_color ff6a3c00
     glow 1
-    life 0.22
-    middle_color ff9a4c40
+    life 0.1
     order 3
-    rate 200
-    size 0.26
-    speed 0.4
+    width 0.32
   bullet

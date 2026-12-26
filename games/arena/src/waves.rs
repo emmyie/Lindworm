@@ -41,6 +41,8 @@ pub struct Waves {
 }
 
 pub fn update(world: &mut World) {
+    world.debug.value("Chasers", world.chaser.iter().count());
+    let players = world.player.ids().len();
     for id in world.waves.ids() {
         let waves = &mut world.waves[id];
         waves.countdown.run();
@@ -55,7 +57,9 @@ pub fn update(world: &mut World) {
             open_a_gate(world, haste);
         } else if world.chaser.ids().is_empty() && waves.number < waves.count {
             waves.number += 1;
-            waves.waiting = waves.first + waves.more * (waves.number - 1);
+            let chasers = waves.first + waves.more * (waves.number - 1);
+            // Half as many more for two players.
+            waves.waiting = if players > 1 { chasers + chasers / 2 } else { chasers };
             waves.countdown.start(waves.pause);
             let number = waves.number;
             let is_last = number > 1 && number == waves.count;

@@ -7,6 +7,7 @@ use lindworm_sim::{EntityId, Fx, Vec2, fx};
 
 use super::arrange::{arrange, held_by, order_by_place, pinned};
 use super::{Interface, Side, Stack};
+use crate::view::View;
 use crate::{Align, Place, Text, Vertical};
 
 const HALF: Fx = Fx::ratio(1, 2);
@@ -29,8 +30,9 @@ pub fn put_in_place(interface: &mut Interface) {
         fill(interface, id);
     }
 
-    let (center, height) = interface.view();
-    for (id, overlay) in interface.overlay.iter() {
+    for id in interface.overlay.ids() {
+        let overlay = &interface.overlay[id];
+        let View { center, height, .. } = interface.cameras().view_for_overlay(overlay.player);
         let scale = height.saturating_div(overlay.height.max(Fx::ONE));
         let scale = scale.saturating_mul(interface.size_of_overlay(overlay.resizes));
         let mut place = Place { scale: Vec2::new(scale, scale), ..Place::at(center) };
@@ -110,8 +112,10 @@ fn order(interface: &mut Interface, id: EntityId, inside: &[EntityId]) {
 /// Puts everything in a stack in its place, scrolls it, and makes the stack as large as it.
 fn fill(interface: &mut Interface, id: EntityId) {
     let stack = &interface.stack[id];
-    let sizes = stack.items.iter().map(|item| space_for(interface, *item));
-    let sizes: Vec<Vec2> = sizes.collect();
+    // What is hidden takes no room, and keeps its turn for when it shows again.
+    let is_shown = |item: &EntityId| !interface.drawing.get(*item).is_some_and(|it| it.hidden);
+    let items: Vec<EntityId> = stack.items.iter().copied().filter(is_shown).collect();
+    let sizes: Vec<Vec2> = items.iter().map(|item| space_for(interface, *item)).collect();
     let arranged = arrange(&sizes, stack.columns, stack.gap);
     let own = interface.own_size(id);
     let stack = &mut interface.stack[id];
@@ -136,7 +140,7 @@ fn fill(interface: &mut Interface, id: EntityId) {
         None => held_by(stack.holds, stack.seen),
     };
     let (middle, shift) = (stack.middle, stack.shift());
-    let (items, seen, fits) = (stack.items.clone(), stack.seen, stack.fits);
+    let (seen, fits) = (stack.seen, stack.fits);
     for (item, place) in items.into_iter().zip(arranged.places) {
         let aside = aside(interface.text.get(item).filter(|_| interface.own_size(item).is_none()));
         let at = Vec2::new(
@@ -206,6 +210,11 @@ impl Stack {
     /// Whether everything is next to each other, so that it scrolls to the side.
     fn is_line(&self) -> bool {
         self.columns <= 0
+    }
+
+    /// Whether it can scroll, and to the side or up and down.
+    pub(super) fn scrolls_along(&self, is_across: bool) -> bool {
+        self.shows > Fx::ZERO && self.is_line() == is_across
     }
 
     /// How far it can scroll.
@@ -310,7 +319,8 @@ fn pinned_at(interface: &Interface, id: EntityId) -> Option<Vec2> {
         Some(overlay) => {
             let size = interface.size_of_overlay(overlay.resizes);
             let half = overlay.height.saturating_div(size);
-            let window = interface.keys.window_half();
+            let view = interface.cameras().view_for_overlay(overlay.player);
+            let window = view.window_half(interface.keys.window());
             let window = Vec2::new(window.x.saturating_mul(half), window.y.saturating_mul(half));
             (window, Vec2::ZERO)
         }

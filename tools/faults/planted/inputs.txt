@@ -1,11 +1,11 @@
-# Keys, the mouse, sticks, and more than one player.
+# Keys, the mouse, sticks, and the inputs of a recording.
 
 === a-recording-is-cut-as-if-there-were-one-player
 A recording is cut as if there were one player
 test: -p lindworm-run --lib recording::tests::a_tick_has_an_input_of_every_player
 @ crates/lindworm-run/src/recording.rs
 <<<
-        self.inputs.truncate(ticks as usize * G::PLAYERS as usize);
+        self.inputs.truncate(self.ends.last().copied().unwrap_or(0));
 ---
         self.inputs.truncate(ticks as usize);
 >>>
@@ -15,9 +15,9 @@ The inputs of a tick are one player wide
 test: -p lindworm-run --lib recording::tests::a_tick_has_an_input_of_every_player
 @ crates/lindworm-run/src/recording.rs
 <<<
-        self.inputs.chunks_exact(G::PLAYERS as usize)
+        Some(&self.inputs[start..end])
 ---
-        self.inputs.chunks_exact(1)
+        Some(&self.inputs[start..end.min(start + 1)])
 >>>
 
 === height-of-the-mouse-upside-down-for-large-values
@@ -60,7 +60,7 @@ test: -p lindworm-player --lib input::tests::keys_and_sticks_do_the_same
             return way;
         }
 ---
-        if way != [0, 0] && self.sticks == [[0.0; 2]; 2] {
+        if way != [0, 0] && self.hands.iter().all(|hands| hands.sticks == [[0.0; 2]; 2]) {
             return way;
         }
 >>>
@@ -127,9 +127,9 @@ test: -p lindworm-world --lib keys::tests::inputs_can_be_read_with_a_newer_list
 === a-quick-tap-is-missed
 A key that goes down and up between two pictures does nothing
 test: -p lindworm-player input::tests::a_key_that_is_up_again_before_the_next_picture_is_not_missed
-@ crates/lindworm-player/src/input.rs
+@ crates/lindworm-player/src/hands.rs
 <<<
-        self.held.contains(&key) || self.tapped.contains(&key)
+        (self.held.contains(&key) || self.tapped.contains(&key)) && !self.is_again(key)
 ---
-        self.held.contains(&key)
+        self.held.contains(&key) && !self.is_again(key)
 >>>
