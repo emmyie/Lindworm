@@ -57,6 +57,8 @@ pub struct Blocks<'a> {
     pub far: &'a Table<Far>,
     pub resting: &'a Resting,
     pub regions: &'a Regions,
+    /// The seed of the run.
+    pub seed: u64,
     #[doc(hidden)]
     pub loose: &'a Loose,
     pub tween: &'a Table<Tween>,
@@ -113,6 +115,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     /// Every check with its path in the code.
     const CHECKS: &'static [(&'static str, Check<Self>)];
+    /// The levels whose land the game makes, with the functions that make it.
+    const GENERATORS: &'static [(&'static str, crate::Generator)];
 
     fn blocks(&self) -> Blocks<'_>;
 
@@ -146,6 +150,11 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn resting_mut(&mut self) -> &mut Resting;
 
     fn regions_mut(&mut self) -> &mut Regions;
+
+    /// The function that makes the land of a level, if the game has one for it.
+    fn generator(&self, level: &str) -> Option<crate::Generator> {
+        Self::GENERATORS.iter().find(|(name, _)| *name == level).map(|(_, generator)| *generator)
+    }
 
     fn log_mut(&mut self) -> &mut Log;
 
@@ -686,8 +695,11 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// After the systems, there can be a list of [bots](Bot), such as
 /// `bots { bots::careful }`. An AI can let them play.
 ///
-/// At the end, there can be a list of [checks](Check), such as
+/// Then there can be a list of [checks](Check), such as
 /// `checks { checks::nobody_is_in_a_wall }`, for what has to be true after every tick.
+///
+/// At the end, there can be a list of [generators](Generator) that make the land of levels,
+/// such as `generate { "island" => land::island }`.
 ///
 /// ```
 /// use lindworm_world::{Component, Fx, Project, STEP, vec2};
@@ -728,6 +740,7 @@ macro_rules! project {
         systems { $($system:path),* $(,)? }
         $(bots { $($bot:path),* $(,)? })?
         $(checks { $($check:path),* $(,)? })?
+        $(generate { $($level:literal => $generator:path),* $(,)? })?
     ) => {
         $crate::__world! {
             place: $crate::Place,
@@ -770,6 +783,8 @@ macro_rules! project {
             $($($bot),*)?
             ;
             $($($check),*)?
+            ;
+            $($($level => $generator),*)?
         }
     };
 }
@@ -779,7 +794,8 @@ macro_rules! project {
 macro_rules! __world {
     (
         $($table:ident: $component:ty,)* ; $($rows:ident: $row:ty,)* ;
-        $($always:path),* ; $($system:path),* ; $($bot:path),* ; $($check:path),*
+        $($always:path),* ; $($system:path),* ; $($bot:path),* ; $($check:path),* ;
+        $($level:literal => $generator:path),*
     ) => {
         /// The state of the game: every object, one table for each component,
         /// and what the player does.
@@ -809,6 +825,9 @@ macro_rules! __world {
             pub __resting: $crate::Resting,
             #[doc(hidden)]
             pub __regions: $crate::Regions,
+            /// The seed of the run, which the land of generated levels is made with.
+            #[doc(hidden)]
+            pub __seed: u64,
         }
 
         $(impl $crate::InTable for $row {
@@ -843,6 +862,7 @@ macro_rules! __world {
                     __loose: ::core::default::Default::default(),
                     __resting: ::core::default::Default::default(),
                     __regions: ::core::default::Default::default(),
+                    __seed: seed,
                 }
             }
 
@@ -852,14 +872,16 @@ macro_rules! __world {
                 seed: u64,
                 scene: &$crate::Scene,
             ) -> (World, $crate::__private::Vec<$crate::Issue>) {
-                World::begin(seed, $crate::__private::Arc::new(scene.clone()))
+                World::begin(seed, seed, $crate::__private::Arc::new(scene.clone()))
             }
 
             fn begin(
                 seed: u64,
+                land_seed: u64,
                 scenes: $crate::__private::Arc<$crate::Scene>,
             ) -> (World, $crate::__private::Vec<$crate::Issue>) {
                 let mut world = World::empty(seed);
+                world.__seed = land_seed;
                 let World { keys, sounds, settings, saved, .. } = &mut world;
                 $crate::__private::prepare(keys, sounds, (settings, saved), &scenes);
                 world.__beginning = $crate::__private::Beginning::new(scenes.clone());
@@ -1211,7 +1233,7 @@ macro_rules! __world {
                             }
                             None => return,
                         }
-                        let (mut start, _) = World::begin(0, scenes);
+                        let (mut start, _) = World::begin(0, world.__seed, scenes);
                         $crate::__private::restart(&mut start.objects, &world.objects);
                         *world = World {
                             tick: world.tick,
@@ -1261,7 +1283,8 @@ macro_rules! __world {
                     __index: self.__index.rebuilt(),
                     __loose: self.__loose.rebuilt(),
                     __resting: self.__resting.clone(),
-                    __regions: self.__regions.clone(),
+                    __regions: self.__regions.rebuilt(),
+                    __seed: self.__seed,
                 }
             }
 
@@ -1277,6 +1300,7 @@ macro_rules! __world {
                     __loose,
                     __resting,
                     __regions,
+                    __seed,
                 } = now;
                 self.tick = *tick;
                 self.objects.follow(objects, watch);
@@ -1296,6 +1320,7 @@ macro_rules! __world {
                 self.__loose.clone_from(__loose);
                 self.__resting.clone_from(__resting);
                 self.__regions.clone_from(__regions);
+                self.__seed = *__seed;
             }
 
             fn bytes(&self) -> u64 {
@@ -1320,6 +1345,8 @@ macro_rules! __world {
                     __loose: loose,
                     __resting: resting,
                     __regions: regions,
+                    // The same in every run of this recording, and in the hash of the regions.
+                    __seed: _,
                 } = self;
                 part("tick", tick);
                 part("objects", objects);
@@ -1371,6 +1398,8 @@ macro_rules! __world {
                 &[$((stringify!($bot), |world| $bot(world).map(::core::convert::Into::into))),*];
             const CHECKS: &'static [(&'static str, $crate::Check<World>)] =
                 &[$((stringify!($check), $check)),*];
+            const GENERATORS: &'static [(&'static str, $crate::Generator)] =
+                &[$(($level, $generator)),*];
 
             fn blocks(&self) -> $crate::Blocks<'_> {
                 $crate::Blocks {
@@ -1395,6 +1424,7 @@ macro_rules! __world {
                     far: &self.far,
                     resting: &self.__resting,
                     regions: &self.__regions,
+                    seed: self.__seed,
                     loose: &self.__loose,
                     tween: &self.tween,
                     transition: &self.transition,

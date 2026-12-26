@@ -460,4 +460,11 @@ object 00000030 Far
         lines.len() == 1 && lines[0].starts_with("Region 0 0, object 00000020, line to:"),
         "{lines:?}"
     );
+    // One that is opened as the game starts says so as well: the log is cleared in the first
+    // tick.
+    let (_, issues) = World::load(0, &all);
+    assert!(
+        issues.iter().any(|issue| issue.object == 0x20 && issue.scene == "island"),
+        "{issues:?}"
+    );
 }

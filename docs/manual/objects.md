@@ -69,6 +69,8 @@ A level can be so large that it should not be in memory all at once. Then it is 
 
 **When not to:** a level of a few screens is quicker as a whole, and resting is enough for it.
 
+A level can also go on without end, with land that [your game makes](endless.md) as the players get near.
+
 **Always there** are maps (but not their tiles), cameras, menus, backdrops, objects without a place, and objects with **Always loaded** of the component [Far](#far), each with everything inside of it.
 
 **What happens to the rest:**

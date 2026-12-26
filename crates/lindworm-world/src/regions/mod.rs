@@ -6,8 +6,11 @@
 //! is.
 
 mod files;
+mod generate;
 
 pub use files::{join, split};
+pub use generate::{Generator, Layer, NewLand, NewObject, Patch, Seeded};
+use generate::{MadeBefore, Making, MapShape, NewMap};
 
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -21,7 +24,9 @@ use core::fmt;
 use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Vec2};
 
 use crate::project::Blocks;
-use crate::{Cells, Choice, Project, Scene, SceneObject};
+use crate::sprite::sheet_of;
+use crate::tiles::grid_of;
+use crate::{Cells, Choice, Issue, Project, Scene, SceneObject};
 
 /// What becomes of the objects of a region that is not needed any more.
 #[derive(Choice, Default, Debug)]
@@ -177,11 +182,19 @@ impl PartialEq for LandRef {
 
 impl Eq for LandRef {}
 
+/// The side of a region of a generated level whose scene names none.
+const USUAL_SIDE: i32 = 128;
+
 /// The level that is loaded in regions.
 struct InRegions {
     name: String,
     /// The side of a region in units.
     side: i32,
+    /// What makes land beyond what was made by hand, and the seed it makes it with.
+    generator: Option<Generator>,
+    seed: u64,
+    /// Its maps as they were when it was opened, which the generator fills.
+    maps: Vec<MapShape>,
     /// The object that has all objects of the level inside of it.
     top: EntityId,
     /// The objects of the scene of the level, which are always there, by their IDs in it.
@@ -236,6 +249,8 @@ pub struct Regions {
     asked: Vec<(RegionKey, u32)>,
     /// Every region that was there, and what is kept of it while it is not.
     visited: Arc<BTreeMap<RegionKey, Arc<Left>>>,
+    /// What the generator made before, which is not part of the state.
+    made: MadeBefore,
 }
 
 impl Regions {
@@ -249,6 +264,12 @@ impl Regions {
         &self.active
     }
 
+    /// The same state, with nothing that could be worked out again.
+    #[doc(hidden)]
+    pub fn rebuilt(&self) -> Regions {
+        Regions { made: MadeBefore::default(), ..self.clone() }
+    }
+
     fn is_active(&self, key: RegionKey) -> bool {
         self.active.binary_search(&key).is_ok()
     }
@@ -259,6 +280,9 @@ impl StateHash for Regions {
         let Some(level) = &self.level else { return };
         hasher.write(level.name.as_bytes());
         level.side.hash_into(hasher);
+        if level.generator.is_some() {
+            level.seed.hash_into(hasher);
+        }
         for key in &self.active {
             key.hash_into(hasher);
         }
@@ -280,51 +304,93 @@ pub(crate) fn open(
     side: i32,
     top: EntityId,
     own: Vec<(u32, EntityId)>,
-) {
-    let level = InRegions { name: name.to_owned(), side: side.max(1), top, own };
+) -> Vec<Issue> {
+    let side = if side > 0 { side } else { USUAL_SIDE };
+    let (generator, seed) = (world.generator(name), world.blocks().seed);
+    let maps = if generator.is_some() { map_shapes(&world.blocks(), &own) } else { Vec::new() };
+    let level = InRegions { name: name.to_owned(), side, generator, seed, maps, top, own };
     *world.regions_mut() = Regions { level: Some(Arc::new(level)), ..Regions::default() };
-    update(world, 0);
+    update(world, 0)
 }
 
 /// Asks for the regions that will be needed, brings in those whose time has come, and puts
 /// away those that nobody is near.
-pub(crate) fn update(world: &mut impl Project, delay: u32) {
+pub(crate) fn update(world: &mut impl Project, delay: u32) -> Vec<Issue> {
     let blocks = world.blocks();
     let tick = blocks.tick;
-    let Some(level) = blocks.regions.level.clone() else { return };
-    let Some(LandRef(land)) = blocks.scenes.land.clone() else { return };
-    let wanted = keys_around(&blocks, &*land, &level, level.side / 2);
-    let kept = keys_around(&blocks, &*land, &level, level.side);
+    let Some(level) = blocks.regions.level.clone() else { return Vec::new() };
+    let land = blocks.scenes.land.clone();
+    let wanted = keys_around(&blocks, &level, level.side / 2);
+    let kept = keys_around(&blocks, &level, level.side);
     let leaving: Vec<RegionKey> =
         blocks.regions.active.iter().copied().filter(|key| !kept.contains(key)).collect();
     if !leaving.is_empty() {
-        leave(world, &*land, &level, &leaving);
+        leave(world, &level, &leaving);
     }
 
     let regions = world.regions_mut();
     regions.asked.retain(|(key, _)| kept.contains(key));
+    forget_unwanted(regions);
     for key in wanted {
         let is_asked = regions.asked.binary_search_by_key(&key, |(asked, _)| *asked);
         let Err(at) = is_asked else { continue };
         if !regions.is_active(key) {
-            land.ask(&level.name, key);
+            if let Some(LandRef(land)) = &land {
+                land.ask(&level.name, key);
+            }
             regions.asked.insert(at, (key, tick.saturating_add(delay)));
         }
     }
     let arriving: Vec<RegionKey> =
         regions.asked.iter().filter(|(_, due)| *due <= tick).map(|(key, _)| *key).collect();
+    let mut issues = Vec::new();
     for key in arriving {
-        arrive(world, &*land, &level, key);
+        issues.extend(arrive(world, &level, key));
+    }
+    make_ahead(world, &level);
+    issues
+}
+
+/// Drops what was made of regions that are neither there nor on their way.
+fn forget_unwanted(regions: &mut Regions) {
+    let wanted = |key: &RegionKey| {
+        regions.active.binary_search(key).is_ok()
+            || regions.asked.binary_search_by_key(key, |(asked, _)| *asked).is_ok()
+    };
+    if !regions.made.regions.keys().all(wanted) {
+        let dropped: Vec<RegionKey> =
+            regions.made.regions.keys().copied().filter(|key| !wanted(key)).collect();
+        let made = Arc::make_mut(&mut regions.made.regions);
+        dropped.iter().for_each(|key| {
+            made.remove(key);
+        });
+    }
+}
+
+/// Makes some of the regions that are on their way, so that the work of a generator is spread
+/// over the ticks until they arrive.
+fn make_ahead(world: &mut impl Project, level: &InRegions) {
+    if level.generator.is_none() {
+        return;
+    }
+    let tick = world.blocks().tick;
+    let regions = world.blocks().regions;
+    let waiting: Vec<(RegionKey, u32)> = regions
+        .asked
+        .iter()
+        .filter(|(key, _)| !regions.made.regions.contains_key(key))
+        .copied()
+        .collect();
+    let Some(first_due) = waiting.iter().map(|(_, due)| *due).min() else { return };
+    let ticks = first_due.saturating_sub(tick).max(1);
+    let count = u32::try_from(waiting.len()).unwrap_or(u32::MAX).div_ceil(ticks);
+    for (_, (key, _)) in (0..count).zip(waiting) {
+        base_of(world, level, key);
     }
 }
 
 /// The regions with anything in them around all that is awake, with this much room around it.
-fn keys_around(
-    blocks: &Blocks,
-    land: &dyn Land,
-    level: &InRegions,
-    room: i32,
-) -> BTreeSet<RegionKey> {
+fn keys_around(blocks: &Blocks, level: &InRegions, room: i32) -> BTreeSet<RegionKey> {
     let room = Vec2::new(Fx::int(room), Fx::int(room));
     let corners = |(low, high): (Vec2, Vec2)| {
         (RegionKey::at(low - room, level.side), RegionKey::at(high + room, level.side))
@@ -333,7 +399,13 @@ fn keys_around(
     let boxes: BTreeSet<_> = crate::resting::areas(blocks).into_iter().map(corners).collect();
     let mut keys = BTreeSet::new();
     for (low, high) in boxes {
-        keys.extend(land.keys(&level.name, low, high));
+        if level.generator.is_some() {
+            // There is land everywhere.
+            let row = |y| (low.x..=high.x).map(move |x| RegionKey::new(x, y));
+            keys.extend((low.y..=high.y).flat_map(row));
+        } else if let Some(LandRef(land)) = &blocks.scenes.land {
+            keys.extend(land.keys(&level.name, low, high));
+        }
         // Rules can leave things where the land has nothing.
         keys.extend(between(&blocks.regions.visited, low, high));
     }
@@ -391,7 +463,51 @@ fn maps_of<'a>(blocks: &'a Blocks, level: &'a InRegions) -> impl Iterator<Item =
     level.own.iter().copied().filter(|(_, id)| blocks.tiles.has(*id))
 }
 
-fn leave(world: &mut impl Project, land: &dyn Land, level: &InRegions, leaving: &[RegionKey]) {
+/// What a region holds before anyone changed it: what was made by hand, and what the generator
+/// of the level adds to it.
+fn base_of(world: &mut impl Project, level: &InRegions, key: RegionKey) -> Arc<Region> {
+    if let Some(region) = world.blocks().regions.made.regions.get(&key) {
+        return region.clone();
+    }
+    let land = world.blocks().scenes.land.clone();
+    let made = land.map(|LandRef(land)| land.region(&level.name, key)).unwrap_or_default();
+    let Some(generator) = level.generator else { return made };
+    let mut layers = core::mem::take(&mut world.regions_mut().made.layers);
+    let region = {
+        let blocks = world.blocks();
+        let maps = level.maps.iter().map(|shape| {
+            let sheet = sheet_of(blocks.sheets, &shape.picture);
+            NewMap { shape, sheet }
+        });
+        let making = Making {
+            level: &level.name,
+            side: level.side,
+            seed: level.seed,
+            generator,
+            maps: maps.collect(),
+        };
+        Arc::new(making.region(key, &made, &mut layers))
+    };
+    let made = &mut world.regions_mut().made;
+    made.layers = layers;
+    Arc::make_mut(&mut made.regions).insert(key, region.clone());
+    region
+}
+
+/// The maps of a level as they are, for its generator.
+fn map_shapes(blocks: &Blocks, own: &[(u32, EntityId)]) -> Vec<MapShape> {
+    let found = own.iter().filter_map(|&(id, map)| {
+        let tiles = blocks.tiles.get(map)?;
+        let name = blocks.objects.get(map)?.name.clone();
+        let grid = grid_of(blocks.sheets, tiles);
+        let (place, size) = tiles.grid(&blocks.objects.place(blocks.place, map));
+        let picture = tiles.picture.clone();
+        Some(MapShape { name, id, grid, place, size, picture })
+    });
+    found.collect()
+}
+
+fn leave(world: &mut impl Project, level: &InRegions, leaving: &[RegionKey]) {
     let blocks = world.blocks();
     let takes_objects = blocks.game.far_objects == crate::FarObjects::Leave;
     let mut objects =
@@ -399,7 +515,7 @@ fn leave(world: &mut impl Project, land: &dyn Land, level: &InRegions, leaving: 
     for &key in leaving {
         let left = Left {
             away: objects.remove(&key).unwrap_or_default(),
-            maps: take_tiles(world, land, level, key),
+            maps: take_tiles(world, level, key),
             ..Left::default()
         };
         put_away(world, key, left);
@@ -428,13 +544,8 @@ fn put_away(world: &mut impl Project, key: RegionKey, mut left: Left) {
 
 /// Takes the tiles of a region out of the maps, and returns those of the maps that differ
 /// from what the land has.
-fn take_tiles(
-    world: &mut impl Project,
-    land: &dyn Land,
-    level: &InRegions,
-    key: RegionKey,
-) -> Vec<(u32, Cells)> {
-    let base = land.region(&level.name, key);
+fn take_tiles(world: &mut impl Project, level: &InRegions, key: RegionKey) -> Vec<(u32, Cells)> {
+    let base = base_of(world, level, key);
     let (low, high) = key.corners(level.side);
     let blocks = world.blocks();
     let mut taken = Vec::new();
@@ -462,14 +573,15 @@ fn take_tiles(
     changed
 }
 
-fn arrive(world: &mut impl Project, land: &dyn Land, level: &InRegions, key: RegionKey) {
-    let base = land.region(&level.name, key);
+fn arrive(world: &mut impl Project, level: &InRegions, key: RegionKey) -> Vec<Issue> {
+    let base = base_of(world, level, key);
     let left = world.blocks().regions.visited.get(&key).cloned();
     let scenes = world.moving().scenes.clone();
+    let mut issues = Vec::new();
     match &left {
         None => {
             put_tiles(world, level, &base.maps);
-            add_objects(world, &scenes, level, key, &base.objects);
+            issues = add_objects(world, &scenes, level, key, &base.objects);
         }
         Some(left) => {
             let is_kept = |map: u32| left.maps.iter().any(|(kept, _)| *kept == map);
@@ -487,6 +599,7 @@ fn arrive(world: &mut impl Project, land: &dyn Land, level: &InRegions, key: Reg
         regions.active.insert(at, key);
     }
     regions.asked.retain(|(asked, _)| *asked != key);
+    issues
 }
 
 /// Adds the objects of a region that was not there yet, and says in the log what does not fit.
@@ -496,15 +609,18 @@ fn add_objects(
     level: &InRegions,
     key: RegionKey,
     objects: &[SceneObject],
-) {
+) -> Vec<Issue> {
     // Such as a reference to an object of another region, which may not be there.
-    for issue in crate::load::add_region(world, scenes, level.top, &level.own, objects) {
+    let mut issues = crate::load::add_region(world, scenes, level.top, &level.own, objects);
+    for issue in &mut issues {
+        issue.scene.clone_from(&level.name);
         let (x, y, object) = (key.x, key.y, issue.object);
-        let (component, field, problem) = (issue.component, issue.field, issue.problem);
+        let (component, field, problem) = (&issue.component, &issue.field, &issue.problem);
         world
             .log_mut()
             .write(format!("Region {x} {y}, object {object:08x}, {component} {field}: {problem}"));
     }
+    issues
 }
 
 /// Sets tiles, but not where there is one already: rules put it there while the region was
@@ -541,8 +657,9 @@ fn bring_back(world: &mut impl Project, left: &Left) {
 pub fn is_loaded(blocks: &Blocks, position: Vec2) -> bool {
     let Some(level) = &blocks.regions.level else { return true };
     let key = RegionKey::at(position, level.side);
-    let Some(LandRef(land)) = &blocks.scenes.land else { return true };
+    let land = blocks.scenes.land.as_ref();
+    let has_land = land.is_some_and(|LandRef(land)| !land.keys(&level.name, key, key).is_empty());
     let has_more =
-        blocks.regions.visited.contains_key(&key) || !land.keys(&level.name, key, key).is_empty();
+        level.generator.is_some() || has_land || blocks.regions.visited.contains_key(&key);
     blocks.regions.is_active(key) || !has_more
 }

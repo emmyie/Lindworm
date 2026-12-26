@@ -725,6 +725,8 @@ checks {
 }
 ```
 
+After them can come a list of the levels whose [land the game makes](endless.md), such as `generate { "island" => land::island }`.
+
 From then on, every run is checked: when you play, when an [AI](ai.md) plays, and in [tests](#tests) with a `Trial`. The game goes on, and the first tick where a check does not hold is listed under **Problems**. Click it to see that tick. A check cannot change the world, and exported games do without them.
 
 ## Tests

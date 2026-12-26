@@ -159,14 +159,14 @@ pub fn open_level(world: &mut impl Project, all: &Scene, name: &str) -> Vec<Issu
     world.emitting().loose.clear();
     *world.moving().touches = Touches::default();
     *world.regions_mut() = Regions::default();
-    let (in_regions, issues) = adding(world, all, |loader| {
+    let (opened, issues) = adding(world, all, |loader| {
         let level = loader.objects.add(name);
         loader.objects.set_level(level);
         match find(all, name) {
             Ok((name, scene)) => {
                 loader.around.push(name);
                 let own = loader.add_all(name, &scene.objects, Within::Level(level));
-                (scene.regions > 0).then_some((name, scene.regions, level, own))
+                Some((name, scene.regions, level, own))
             }
             Err(problem) => {
                 loader.report("", 0, "", "", problem);
@@ -175,8 +175,12 @@ pub fn open_level(world: &mut impl Project, all: &Scene, name: &str) -> Vec<Issu
         }
     });
     settle(world);
-    if let Some((name, side, top, own)) = in_regions.filter(|_| all.land.is_some()) {
-        crate::regions::open(world, name, side, top, own);
+    let mut issues = issues;
+    if let Some((name, side, top, own)) = opened {
+        let has_land = side > 0 && all.land.is_some();
+        if has_land || world.generator(name).is_some() {
+            issues.extend(crate::regions::open(world, name, side, top, own));
+        }
     }
     issues
 }

@@ -131,11 +131,12 @@ impl Listing {
     /// Removes a module, and the components, tables and systems that come from it.
     pub fn remove_module(&mut self, name: &str) {
         let path = format!("{name}::");
-        for block in ["checks", "bots", "systems", "always", "tables", "components"] {
+        for block in ["generate", "checks", "bots", "systems", "always", "tables", "components"] {
             let Some((start, end)) = self.block(block) else { continue };
             let is_from_it = |line: &str| {
                 let line = line.trim();
-                let after = line.split_once(": ").map_or(line, |(_, path)| path);
+                let after = line.split_once("=> ").or_else(|| line.split_once(": "));
+                let after = after.map_or(line, |(_, path)| path);
                 after.starts_with(&path)
             };
             let kept: Vec<String> =
@@ -272,6 +273,10 @@ lindworm::project! {
         let mut listing = Listing::new(&checks);
         listing.remove_module("moth");
         assert_eq!(listing.text(), bots("").replace("bots {", "checks {"));
+        let land = bots("        \"island\" => moth::island,\n").replace("bots {", "generate {");
+        let mut listing = Listing::new(&land);
+        listing.remove_module("moth");
+        assert_eq!(listing.text(), bots("").replace("bots {", "generate {"));
     }
 
     #[test]

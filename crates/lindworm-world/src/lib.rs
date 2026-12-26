@@ -94,7 +94,8 @@ pub use picture::{Frame, Item, Look, Painted, Picture, Swap, Swarm, Writing, lon
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
 pub use regions::{
-    FarObjects, Land, LandRef, MemoryLand, Region, RegionKey, Regions, between, join, split,
+    FarObjects, Generator, Land, LandRef, Layer, MemoryLand, NewLand, NewObject, Patch, Region,
+    RegionKey, Regions, Seeded, between, join, split,
 };
 pub use resting::{Far, Resting, WhenFar};
 pub use rows::{AnyRows, DataRow, DataTable, InTable, Row, RowOf, Rows};
