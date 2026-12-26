@@ -50,6 +50,12 @@ pub fn update(world: &mut World) {
         let (speed, grip) = (chaser.speed, chaser.grip);
         let is_stunned = chaser.stunned.is_running();
         world.animation[id].play(if is_stunned { "hurt" } else { "hop" });
+        // It lands. With so many of them, only those close to the view are heard.
+        if !is_stunned && world.animation[id].reaches(1) {
+            let step = Sound::of("step1.wav, step2.wav, step3.wav");
+            let step = Sound { volume: fx!(0.16), vary: fx!(0.15), reach: fx!(11), ..step };
+            world.sounds.play_at(step, world.place[id].position);
+        }
         // The picture looks to the right.
         let across = world.body[id].velocity.x;
         if across.abs() > fx!(0.5) {
@@ -107,6 +113,7 @@ pub fn hit(world: &mut World, id: EntityId, hit: &Hit) {
     words::show_damage(world, position, hit.damage, hit.is_lucky);
     if hit.is_lucky {
         push_away(world, position);
+        world.rumble(fx!(0.4), fx!(0.12));
     }
     if is_gone {
         for (_, game) in world.game.iter_mut() {

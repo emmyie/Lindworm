@@ -1,8 +1,10 @@
 lindworm-frames 1
 
 columns 8
-rows 9
+rows 11
 solid full 0-55
+moving 72-73 frames 4 step 2 speed 4
+moving 80-81 frames 4 step 2 speed 4
 
 kind wall
   tile 0 ... .#. ...

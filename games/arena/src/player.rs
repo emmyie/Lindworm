@@ -74,6 +74,8 @@ pub fn shoot(world: &mut World) {
             let place = world.objects.place(&world.place, id);
             // From the end of the gun in the picture.
             bullet::fire(world, place.point(vec2!(0.75, -0.19)), place.angle);
+            // Only the weak motor, because this is felt all the time.
+            world.keys.rumble(Fx::ZERO, fx!(0.25), fx!(0.06));
         }
     }
 }
@@ -96,6 +98,7 @@ pub fn get_hurt(world: &mut World) {
             let position = world.objects.place(&world.place, id).position;
             world.add_scene("parts/hurt", position);
             world.shake_camera(fx!(0.35) * settings::shake(world));
+            world.rumble(fx!(0.8), fx!(0.25));
             world.sounds.play("hurt.wav");
             if health <= 0 {
                 world.objects.remove(id);

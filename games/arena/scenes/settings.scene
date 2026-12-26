@@ -122,6 +122,17 @@ object 00000013 Camera shake
     sets Own
     value 1
 
+object 00000030 Rumble
+  from parts/slider
+  in 00000021
+  place
+    position 0 -7
+  slider
+    label Controller rumble
+    percent true
+    sets Rumble
+    value 1
+
 object 00000020 Interface size
   from parts/slider
   in 00000021
