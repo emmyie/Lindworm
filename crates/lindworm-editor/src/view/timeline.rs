@@ -12,6 +12,8 @@ use crate::workspace::{Focus, Workspace};
 pub const LABELS: f32 = 190.0;
 const RULER: f32 = 34.0;
 const GRAPH: f32 = 30.0;
+/// How much of the row each button takes.
+const BUTTON: f32 = 28.0;
 /// The width of one piece of a graph.
 pub const PIECE: f32 = 2.0;
 /// A short run does not fill the whole width.
@@ -89,16 +91,10 @@ pub fn show_over_time(
 fn show_controls(workspace: &mut Workspace, ui: &mut Ui, header: Rect) {
     let mut row = header;
     row.cut_left(10.0);
-    for action in [
-        Action::PreviousEvent,
-        Action::StepBack,
-        Action::FreezeOrPlayOn,
-        Action::StepForward,
-        Action::NextEvent,
-        Action::WatchAgain,
-        Action::SlowMotion,
-    ] {
-        let button = row.cut_left(28.0).middle(26.0, 26.0);
+    let (tick, end) = workspace.run.ticks();
+    let number_width = ui.text_width(&tick.to_string(), Style::Strong);
+    for action in buttons_in(row.width - number_width - 2.0) {
+        let button = row.cut_left(BUTTON).middle(26.0, 26.0);
         if super::action_button(workspace, ui, button, action) {
             actions::perform(workspace, ui, action);
         }
@@ -106,9 +102,7 @@ fn show_controls(workspace: &mut Workspace, ui: &mut Ui, header: Rect) {
     if workspace.run.moment().is_none() {
         return;
     }
-    let (tick, end) = workspace.run.ticks();
     // In a narrow panel, the number needs the gap too.
-    let number_width = ui.text_width(&tick.to_string(), Style::Strong);
     row.cut_left((row.width - number_width).clamp(2.0, 12.0));
     let (text, time) = tick_texts(ui, tick, row.width);
     let width = ui.text_width(&text, Style::Strong) + 10.0;
@@ -133,6 +127,26 @@ fn show_controls(workspace: &mut Workspace, ui: &mut Ui, header: Rect) {
     let events = workspace.run.log().iter().filter(|(at, _)| *at == tick);
     let events: Vec<&str> = events.map(|(_, text)| text.as_str()).collect();
     ui.text(row, &events.join("   "), Style::Small, ui.theme.text);
+}
+
+/// The buttons that fit. Those that are needed least go first. All are in the menu Game too.
+fn buttons_in(room: f32) -> Vec<Action> {
+    let mut buttons = vec![
+        Action::PreviousEvent,
+        Action::StepBack,
+        Action::FreezeOrPlayOn,
+        Action::StepForward,
+        Action::NextEvent,
+        Action::WatchAgain,
+        Action::SlowMotion,
+    ];
+    for least in [Action::SlowMotion, Action::WatchAgain, Action::NextEvent, Action::PreviousEvent]
+    {
+        if buttons.len() as f32 * BUTTON > room {
+            buttons.retain(|button| *button != least);
+        }
+    }
+    buttons
 }
 
 /// The tick and its time in seconds, as far as there is room for them. The time goes
@@ -289,5 +303,15 @@ mod tests {
         assert_eq!(at(300.0), ("Tick 888".to_owned(), Some("14.80 s".to_owned())));
         assert_eq!(at(80.0), ("Tick 888".to_owned(), None));
         assert_eq!(at(31.0), ("888".to_owned(), None));
+    }
+
+    #[test]
+    fn buttons_that_do_not_fit_are_left_out() {
+        assert_eq!(buttons_in(7.0 * BUTTON).len(), 7);
+        let most = [Action::PreviousEvent, Action::StepBack, Action::FreezeOrPlayOn];
+        assert_eq!(buttons_in(5.5 * BUTTON)[..3], most);
+        assert_eq!(buttons_in(5.5 * BUTTON).len(), 5);
+        let least = [Action::StepBack, Action::FreezeOrPlayOn, Action::StepForward];
+        assert_eq!(buttons_in(10.0), least);
     }
 }
