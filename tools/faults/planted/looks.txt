@@ -194,3 +194,23 @@ test: -p lindworm-editor --lib view::pick::tests::fog_in_front_leaves_the_mouse_
 ---
         if false {
 >>>
+
+=== a-trail-jumps-when-it-is-on-again
+A trail that is on again leads there in a straight line
+test: -p lindworm-world --test looks a_trail_that_is_on_again_begins_another_piece
+@ crates/lindworm-world/src/trail.rs
+<<<
+            let starts = knots.last().is_none_or(|last| last.born + 1 < time);
+---
+            let starts = knots.is_empty();
+>>>
+
+=== both-pieces-of-a-trail-are-joined
+What is between two pieces of a trail is drawn as well
+test: -p lindworm-player --lib paint::tests::a_trail_that_is_on_again_does_not_grow_out_of_the_old_piece
+@ crates/lindworm-player/src/paint.rs
+<<<
+            for piece in bends.chunk_by(|_, next| !next.starts) {
+---
+            for piece in bends.chunk_by(|_, _| true) {
+>>>

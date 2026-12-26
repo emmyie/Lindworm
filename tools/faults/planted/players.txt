@@ -130,3 +130,63 @@ test: -p lindworm-world --test players the_window_is_shared_by_those_who_are_the
 ---
             marks: blocks.debug.marks().to_vec(),
 >>>
+
+=== an-update-takes-the-second-keys-away
+Whoever chose a key loses the keys for a second person with an update of the game
+test: -p lindworm-player --lib input::tests::keys_for_a_second_person_are_those_of_the_newest_version
+@ crates/lindworm-player/src/input.rs
+<<<
+        self.take_from_second();
+    }
+
+    // The keys in texts
+---
+        for action in &mut self.now.0 {
+            if let Some(saved) = chosen.get(&action.name) {
+                action.second.clone_from(&saved.second);
+            }
+        }
+    }
+
+    // The keys in texts
+>>>
+
+=== a-chosen-key-belongs-to-two-people
+A key that a player chose also belongs to a second person
+test: -p lindworm-player --lib input::tests::a_key_that_a_player_chose_is_not_for_a_second_person
+@ crates/lindworm-player/src/input.rs
+<<<
+        let chosen: Vec<Key> = chosen.collect();
+---
+        let chosen: Vec<Key> = chosen.take(0).collect();
+>>>
+
+=== one-player-feels-what-is-for-another
+The controller of somebody who plays alone shakes for player 2
+test: -p lindworm-player --lib input::tests::a_controller_that_was_unplugged_is_missed
+@ crates/lindworm-player/src/input.rs
+<<<
+                true => 1,
+---
+                true => 0,
+>>>
+
+=== the-mouse-of-a-tool-forgets-the-parts-of-the-window
+The mouse of the tool play points into the whole window and not into a part of it
+test: -p lindworm-editor --lib mcp::play::tests::the_mouse_points_into_a_part_of_the_window
+@ crates/lindworm-editor/src/mcp/play.rs
+<<<
+    let [left, bottom, right, top] = view.part;
+---
+    let [left, bottom, right, top] = [0.0, 0.0, 1.0, 1.0];
+>>>
+
+=== a-controller-is-asked-for-too-much
+A controller is told to shake more than it can, which a browser refuses
+test: -p lindworm-app --lib gamepads::tests::a_controller_never_shakes_more_than_it_can
+@ crates/lindworm-app/src/gamepads/mod.rs
+<<<
+    found.map_or([0.0; 2], |(_, strength)| strength.map(|part| part.clamp(0.0, 1.0)))
+---
+    found.map_or([0.0; 2], |(_, strength)| *strength)
+>>>

@@ -168,3 +168,16 @@ test: -p lindworm-world --lib settings::tests::older_hashes_stay_the_same
 ---
         smooth_edges.hash_into(hasher);
 >>>
+
+=== moving-tiles-are-checked-too-early
+A change to moving tiles is refused because of others that it changes as well
+test: -p lindworm-editor --lib mcp::edits::tests::tiles_can_be_made_to_move
+@ crates/lindworm-editor/src/mcp/edits.rs
+<<<
+        tiles::change_motion(&mut sheet, numbers, edit.as_ref())?;
+---
+        tiles::change_motion(&mut sheet, numbers, edit.as_ref())?;
+        if missing_frame(&sheet).is_some() {
+            return Err("moving tiles would show frame 16, and the last one is 15".to_owned());
+        }
+>>>

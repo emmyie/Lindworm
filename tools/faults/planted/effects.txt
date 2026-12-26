@@ -286,3 +286,14 @@ test: -p lindworm-app --lib renderer::tests::a_frame_with_many_large_shapes_is_s
 ---
         pixels = (width * height).min(screen);
 >>>
+
+=== a-loop-changes-its-file
+A sound that goes on takes another file when its vary changes
+test: -p lindworm-world --test sounds a_loop_with_several_files_stays_with_one_of_them
+@ crates/lindworm-world/src/sound.rs
+<<<
+        let chosen = chance.below(names.len() as u32);
+---
+        let used = u32::from(sound.vary > Fx::ZERO);
+        let chosen = (chance.below(names.len() as u32) + used) % names.len() as u32;
+>>>
