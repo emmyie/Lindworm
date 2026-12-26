@@ -214,3 +214,13 @@ test: -p lindworm-player --lib paint::tests::a_trail_that_is_on_again_does_not_g
 ---
             for piece in bends.chunk_by(|_, _| true) {
 >>>
+
+=== clouds-that-can-be-seen-are-left-out
+In a layer that repeats, clouds are missing where only a few lie on top of each other
+test: -p lindworm-player --lib paint::tests::copies_are_only_left_out_where_they_lie_in_heaps
+@ crates/lindworm-player/src/paint.rs
+<<<
+    let (heap, closest) = if is_both { (32.0, 1.0 / 125.0) } else { (1024.0, 1.0 / 500.0) };
+---
+    let (heap, closest) = (8.0, 1.0 / 500.0);
+>>>
