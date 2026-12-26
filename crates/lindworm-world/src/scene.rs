@@ -7,6 +7,7 @@ use core::fmt::{self, Write};
 use lindworm_sim::{StateHash, StateHasher};
 
 use crate::rebuild::Rebuild;
+use crate::regions::LandRef;
 use crate::text::{escape, unescape};
 use crate::{
     Actions, Chosen, DataTable, FieldValue, GameSettings, Kind, Language, Objects, Sheet,
@@ -14,6 +15,8 @@ use crate::{
 };
 
 const HEADER: &str = "lindworm-scene 1";
+/// The largest side of a region.
+const MOST_SIDE: i32 = 1 << 20;
 /// In front of each of the settings of the game.
 const GAME: &str = "game";
 /// In front of the name of a table of data.
@@ -78,6 +81,10 @@ pub struct Scene {
     pub others: Vec<(String, Scene)>,
     /// The level that is open when the game starts, to try a single one.
     pub level: Option<String>,
+    /// For a level that is loaded in regions, their side in units. 0 for one that is whole.
+    pub regions: i32,
+    /// Where the regions of levels come from, which only the main scene has.
+    pub land: Option<LandRef>,
 }
 
 /// The name of a file in the folder `scenes` of the project, without its ending,
@@ -160,9 +167,23 @@ impl Part {
 
 impl Rebuild for Scene {
     fn rebuilt(&self) -> Scene {
-        let Scene { game, actions, chosen, sheets, tables, languages, objects, others, level } =
-            self;
+        let Scene {
+            game,
+            actions,
+            chosen,
+            sheets,
+            tables,
+            languages,
+            objects,
+            others,
+            level,
+            regions,
+            land,
+        } = self;
         Scene {
+            regions: *regions,
+            // It only reads what never changes during a run.
+            land: land.clone(),
             game: game.clone(),
             actions: actions.clone(),
             chosen: chosen.clone(),
@@ -216,7 +237,8 @@ impl Scene {
     ) -> Result<Scene, String> {
         let read = |name: &str, text: &str| {
             let scene = Scene::parse(text).map_err(|error| format!("{name}.scene: {error}"))?;
-            Ok::<Scene, String>(Scene { objects: scene.objects, ..Scene::default() })
+            let (objects, regions) = (scene.objects, scene.regions);
+            Ok::<Scene, String>(Scene { objects, regions, ..Scene::default() })
         };
         let mut all = read(MAIN, main)?;
         for (name, text) in others.iter().filter(|(name, _)| *name != MAIN) {
@@ -345,6 +367,16 @@ impl Scene {
             }
             if indent.is_empty() && word == "level" {
                 all.level = Some(unescape(rest));
+                continue;
+            }
+            if indent.is_empty() && word == "regions" {
+                let side = rest.parse().ok().filter(|side| (1..=MOST_SIDE).contains(side));
+                let side = side.ok_or_else(|| error("expected a side from 1 to 1048576"))?;
+                // It belongs to the scene that the objects before it are in.
+                match all.others.last_mut() {
+                    Some((_, scene)) => scene.regions = side,
+                    None => all.regions = side,
+                }
                 continue;
             }
             if indent.is_empty() && word == "scene" {
@@ -477,6 +509,9 @@ impl Scene {
     /// other scenes.
     pub fn write_objects(&self) -> String {
         let mut text = format!("{HEADER}\n");
+        if self.regions > 0 {
+            text.push_str(&format!("\nregions {}\n", self.regions));
+        }
         for object in &self.objects {
             write_object(&mut text, object).expect("writing to a String cannot fail");
         }

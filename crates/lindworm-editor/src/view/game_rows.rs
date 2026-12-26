@@ -2,7 +2,7 @@
 //! settings.
 
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, Rect, Style, Ui};
-use lindworm_world::{Color, Fx, GameSettings, Language, Settings, Sheet, WhenFar};
+use lindworm_world::{Color, FarObjects, Fx, GameSettings, Language, Settings, Sheet, WhenFar};
 
 use super::languages::choose_language;
 use super::picture::{frame_of, whole_number};
@@ -35,6 +35,8 @@ pub enum GameRow {
     Far,
     FarEvery,
     FarScreens,
+    FarObjects,
+    LoadTicks,
 }
 
 /// What the page reads, and what it changes.
@@ -55,7 +57,7 @@ pub struct GamePage<'a> {
 type Pictures<'a> = (&'a PictureFiles, &'a [Sheet]);
 
 impl GameRow {
-    pub const ALL: [(&'static str, GameRow); 20] = [
+    pub const ALL: [(&'static str, GameRow); 22] = [
         ("Game", GameRow::Title),
         ("Game", GameRow::Version),
         ("Game", GameRow::Icon),
@@ -76,6 +78,8 @@ impl GameRow {
         ("Far from the players", GameRow::Far),
         ("Far from the players", GameRow::FarEvery),
         ("Far from the players", GameRow::FarScreens),
+        ("Levels in regions", GameRow::FarObjects),
+        ("Levels in regions", GameRow::LoadTicks),
     ];
 
     /// The name of the setting in the file.
@@ -101,6 +105,8 @@ impl GameRow {
             GameRow::Far => "far",
             GameRow::FarEvery => "far_every",
             GameRow::FarScreens => "far_screens",
+            GameRow::FarObjects => "far_objects",
+            GameRow::LoadTicks => "load_ticks",
         }
     }
 
@@ -126,6 +132,8 @@ impl GameRow {
             GameRow::Far => "What far things do",
             GameRow::FarEvery => "When run slower, every",
             GameRow::FarScreens => "Far begins after",
+            GameRow::FarObjects => "Objects of far regions",
+            GameRow::LoadTicks => "A region arrives after",
         }
     }
 
@@ -151,6 +159,8 @@ impl GameRow {
             GameRow::Far => "Resting saves time. An object can differ",
             GameRow::FarEvery => "Ticks. There are 60 of them in a second",
             GameRow::FarScreens => "Screens beyond what a player sees",
+            GameRow::FarObjects => "Leaving saves memory. An object can differ",
+            GameRow::LoadTicks => "Ticks. The disk has that long",
         }
     }
 
@@ -204,6 +214,11 @@ pub fn show(ui: &mut Ui, rest: &mut Rect, row: GameRow, page: &mut GamePage, typ
         GameRow::Far => show_far(ui, id, field, &mut game.far),
         GameRow::FarEvery => show_number(ui, id, field, &mut game.far_every, i32::MAX),
         GameRow::FarScreens => show_screens(ui, id, area, &mut game.far_screens),
+        GameRow::FarObjects => {
+            let now = game.far_objects;
+            game.far_objects = choose(ui, id, field, &FAR_OBJECTS, now);
+        }
+        GameRow::LoadTicks => show_number(ui, id, field, &mut game.load_ticks, i32::MAX),
     }
     let usual = row.value(&GameSettings::default());
     if row.value(&before) != usual && reset_button(ui, arrow, &tip(&usual)) {
@@ -275,23 +290,38 @@ fn show_gravity(ui: &mut Ui, id: Id, area: Rect, gravity: &mut Fx) {
 const WHEN_FAR: [(WhenFar, &str); 3] =
     [(WhenFar::Rests, "Rest"), (WhenFar::RunsSlower, "Run slower"), (WhenFar::Runs, "Run")];
 
+const FAR_OBJECTS: [(FarObjects, &str); 2] =
+    [(FarObjects::Stay, "Stay"), (FarObjects::Leave, "Leave with it")];
+
 fn show_far(ui: &mut Ui, id: Id, field: Rect, far: &mut WhenFar) {
     // `AsGame` means nothing for the game itself, and so it runs.
     let now = if *far == WhenFar::AsGame { WhenFar::Runs } else { *far };
-    let name = WHEN_FAR.iter().find(|(does, _)| *does == now).map_or("", |(_, name)| name);
+    let chosen = choose(ui, id, field, &WHEN_FAR, now);
+    if chosen != now {
+        *far = chosen;
+    }
+}
+
+/// A button that opens a list of these, and returns the one that is chosen.
+fn choose<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: Id,
+    field: Rect,
+    choices: &[(T, &str)],
+    now: T,
+) -> T {
+    let name = choices.iter().find(|(choice, _)| *choice == now).map_or("", |(_, name)| name);
     if ui.button(field, Button::Raised, None, name) {
         ui.open(id);
-        return;
+        return now;
     }
-    let entry = |(does, name): &(WhenFar, &str)| Entry {
-        icon: (*does == now).then_some(Icon::Check),
+    let entry = |(choice, name): &(T, &str)| Entry {
+        icon: (*choice == now).then_some(Icon::Check),
         text: (*name).to_owned(),
         ..Entry::default()
     };
-    let entries: Vec<Entry> = WHEN_FAR.iter().map(entry).collect();
-    if let Some(chosen) = ui.menu(id, field, &entries) {
-        *far = WHEN_FAR[chosen].0;
-    }
+    let entries: Vec<Entry> = choices.iter().map(entry).collect();
+    ui.menu(id, field, &entries).map_or(now, |chosen| choices[chosen].0)
 }
 
 fn show_screens(ui: &mut Ui, id: Id, area: Rect, screens: &mut Fx) {

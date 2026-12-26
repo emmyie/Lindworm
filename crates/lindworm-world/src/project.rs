@@ -10,6 +10,7 @@ use crate::load::find;
 use crate::particles::{Emitting, Loose, begin_all, emit, let_loose};
 use crate::physics::{Index, Indexed, is_solid, near, on_line};
 use crate::rebuild::Rebuild;
+use crate::regions::Regions;
 use crate::resting::{Far, Resting, look};
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
@@ -55,6 +56,7 @@ pub struct Blocks<'a> {
     pub line: &'a Table<Line>,
     pub far: &'a Table<Far>,
     pub resting: &'a Resting,
+    pub regions: &'a Regions,
     #[doc(hidden)]
     pub loose: &'a Loose,
     pub tween: &'a Table<Tween>,
@@ -142,6 +144,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn transitions(&mut self) -> &mut Table<Transition>;
 
     fn resting_mut(&mut self) -> &mut Resting;
+
+    fn regions_mut(&mut self) -> &mut Regions;
 
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
@@ -585,6 +589,8 @@ pub fn remove_gone(world: &mut impl Project) {
 /// and the physics see where it is in this tick.
 pub fn move_world(world: &mut impl Project) {
     if !world.blocks().is_paused {
+        let delay = u32::try_from(world.blocks().game.load_ticks).unwrap_or(0);
+        crate::regions::update(world, delay);
         find_resting(world);
         let stopped = world.blocks().resting.stopped();
         hide(world, stopped);
@@ -799,6 +805,8 @@ macro_rules! __world {
             pub __loose: $crate::__private::Loose,
             #[doc(hidden)]
             pub __resting: $crate::Resting,
+            #[doc(hidden)]
+            pub __regions: $crate::Regions,
         }
 
         $(impl $crate::InTable for $row {
@@ -832,6 +840,7 @@ macro_rules! __world {
                     __index: ::core::default::Default::default(),
                     __loose: ::core::default::Default::default(),
                     __resting: ::core::default::Default::default(),
+                    __regions: ::core::default::Default::default(),
                 }
             }
 
@@ -869,6 +878,21 @@ macro_rules! __world {
             #[allow(dead_code, reason = "not every game needs it")]
             pub fn passed(&self, id: $crate::EntityId) -> u32 {
                 self.__resting.passed(id, self.tick)
+            }
+
+            /// Whether what is at a place is in the world. It always is, unless the level is
+            /// loaded in regions and the region there has not arrived.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn is_loaded(&self, position: $crate::Vec2) -> bool {
+                $crate::__private::is_loaded(&$crate::Project::blocks(self), position)
+            }
+
+            /// Whether a region that the next tick needs is not there yet. The window waits
+            /// with the tick then, where it must not wait for a file.
+            #[doc(hidden)]
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn is_waiting_for_land(&self) -> bool {
+                $crate::__private::is_waiting(&$crate::Project::blocks(self))
             }
 
             /// Lets every one of these objects look at the world and decide something, on
@@ -1243,6 +1267,7 @@ macro_rules! __world {
                     __index: self.__index.rebuilt(),
                     __loose: self.__loose.rebuilt(),
                     __resting: self.__resting.clone(),
+                    __regions: self.__regions.clone(),
                 }
             }
 
@@ -1257,6 +1282,7 @@ macro_rules! __world {
                     __index,
                     __loose,
                     __resting,
+                    __regions,
                 } = now;
                 self.tick = *tick;
                 self.objects.follow(objects, watch);
@@ -1275,6 +1301,7 @@ macro_rules! __world {
                 self.__index.clone_from(__index);
                 self.__loose.clone_from(__loose);
                 self.__resting.clone_from(__resting);
+                self.__regions.clone_from(__regions);
             }
 
             fn bytes(&self) -> u64 {
@@ -1298,6 +1325,7 @@ macro_rules! __world {
                     __index: _,
                     __loose: loose,
                     __resting: resting,
+                    __regions: regions,
                 } = self;
                 part("tick", tick);
                 part("objects", objects);
@@ -1329,6 +1357,9 @@ macro_rules! __world {
                 }
                 if !resting.is_idle() {
                     part("resting", resting);
+                }
+                if regions.is_on() {
+                    part("regions", regions);
                 }
             }
 
@@ -1369,6 +1400,7 @@ macro_rules! __world {
                     line: &self.line,
                     far: &self.far,
                     resting: &self.__resting,
+                    regions: &self.__regions,
                     loose: &self.__loose,
                     tween: &self.tween,
                     transition: &self.transition,
@@ -1546,6 +1578,10 @@ macro_rules! __world {
 
             fn resting_mut(&mut self) -> &mut $crate::Resting {
                 &mut self.__resting
+            }
+
+            fn regions_mut(&mut self) -> &mut $crate::Regions {
+                &mut self.__regions
             }
 
             fn tables_mut(

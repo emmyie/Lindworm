@@ -193,7 +193,8 @@ impl Files {
             match read_scene(text) {
                 Ok(scene) if name == MAIN => all.objects = scene.objects,
                 Ok(scene) => {
-                    let scene = Scene { objects: scene.objects, ..Scene::default() };
+                    let (objects, regions) = (scene.objects, scene.regions);
+                    let scene = Scene { objects, regions, ..Scene::default() };
                     all.others.push((name.clone(), scene));
                 }
                 Err(problem) => _ = damaged.scenes.insert(name.clone(), problem),

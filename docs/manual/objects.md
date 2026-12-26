@@ -444,6 +444,7 @@ What an object does [far from the players](#far-from-the-players). An object wit
 | Every | 10 | For `RunsSlower`: rules see it every so many ticks. There are 60 in a second. |
 | Counts time | off | Time goes on while it rests. `world.passed(id)` tells the rules how many ticks went by. |
 | Keeps awake | 0 | How far around it the world stays awake, as around a camera. A base that you watch over gets one. |
+| Always loaded | off | In a level that is loaded in regions: it is always in memory, and does not leave with its region. |
 
 ### Overlay
 

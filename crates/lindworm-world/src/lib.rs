@@ -40,6 +40,7 @@ mod picture;
 mod project;
 mod random_player;
 mod rebuild;
+mod regions;
 mod resting;
 mod rows;
 mod run_file;
@@ -92,6 +93,7 @@ pub use physics::{Hit, Moving, Touch, Touches, physics};
 pub use picture::{Frame, Item, Look, Painted, Picture, Swap, Swarm, Writing, longest};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
+pub use regions::{FarObjects, Land, LandRef, MemoryLand, Region, RegionKey, Regions, between};
 pub use resting::{Far, Resting, WhenFar};
 pub use rows::{AnyRows, DataRow, DataTable, InTable, Row, RowOf, Rows};
 pub use run_file::{ENGINE_VERSION, RunFile};
@@ -131,6 +133,7 @@ pub mod __private {
         end_system, end_tick, move_world, prepare, restart,
     };
     pub use crate::rebuild::Rebuild;
+    pub use crate::regions::{is_loaded, is_waiting};
     pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;
     pub use crate::think::think_together;

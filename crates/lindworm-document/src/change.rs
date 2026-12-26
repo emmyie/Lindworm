@@ -63,6 +63,8 @@ pub enum Change {
     SetActions(Actions),
     /// Puts other settings in place of those of the whole game.
     SetGame(GameSettings),
+    /// Makes a level one that is loaded in regions with this side, or with 0 a whole one.
+    SetRegions(i32),
     /// Changes another scene than the one that is open.
     In {
         scene: String,
@@ -148,6 +150,10 @@ impl Change {
 
     fn apply_to(self, scene: &mut Scene) -> Option<Change> {
         match self {
+            Change::SetRegions(side) => {
+                let old = std::mem::replace(&mut scene.regions, side.max(0));
+                (old != scene.regions).then_some(Change::SetRegions(old))
+            }
             Change::Insert(objects) => insert(scene, objects),
             Change::Remove(ids) => remove(scene, &ids),
             Change::Rename { object, name } => {

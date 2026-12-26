@@ -41,6 +41,8 @@ pub struct Far {
     pub counts_time: bool,
     /// How far around it the world stays awake, as around a camera. 0 for not at all.
     pub keeps_awake: Fx,
+    /// In a level that is loaded in regions: it does not leave with its region.
+    pub always_loaded: bool,
 }
 
 /// Each thing is looked at again every so many ticks, so that a large world costs little. It
@@ -178,7 +180,7 @@ fn some(marks: &Arc<Vec<u64>>) -> Option<Arc<Vec<u64>>> {
 
 /// The word and the bit for the place of an object in the pool.
 #[expect(clippy::disallowed_types, reason = "turns a u32 index into a place in a list")]
-fn place_of(id: EntityId) -> (usize, u64) {
+pub(crate) fn place_of(id: EntityId) -> (usize, u64) {
     (id.index() as usize / 64, 1 << (id.index() % 64))
 }
 
@@ -266,6 +268,18 @@ impl Awake {
         }
         awake
     }
+}
+
+/// The boxes around all that is awake, and around what runs far away, for what has to be
+/// loaded there.
+pub(crate) fn areas(blocks: &Blocks) -> Vec<(Vec2, Vec2)> {
+    let awake = Awake::of(blocks);
+    let mut areas: Vec<(Vec2, Vec2)> =
+        awake.wakes.iter().map(|area| (area.low, area.high)).collect();
+    let runs = blocks.far.iter_all().filter(|(_, far)| far.does == WhenFar::Runs);
+    let places = runs.map(|(id, _)| blocks.objects.place(blocks.place, id).position);
+    areas.extend(places.map(|position| (position, position)));
+    areas
 }
 
 /// Where a camera is, and what it goes after. It may lag far behind that.
@@ -405,7 +419,7 @@ fn remember(blocks: &Blocks, unseen: &[u64], far: &[u64], now: &mut Resting) {
 
 /// Whether it is inside of something whose place is on the screen and not in the world, such as
 /// a button of a menu or a picture that is held by a camera. That never rests.
-fn is_on_screen(blocks: &Blocks, id: EntityId) -> bool {
+pub(crate) fn is_on_screen(blocks: &Blocks, id: EntityId) -> bool {
     let holds = |around| {
         blocks.overlay.has(around) || blocks.camera.has(around) || blocks.backdrop.has(around)
     };

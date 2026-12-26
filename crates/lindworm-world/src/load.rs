@@ -10,6 +10,7 @@ use lindworm_sim::{EntityId, Vec2};
 use crate::interface::settle;
 use crate::list::split;
 use crate::project::remove_gone;
+use crate::regions::Regions;
 use crate::scene::top_of;
 use crate::sprite::{Animated, begin_animations, sheet_of};
 use crate::{
@@ -129,6 +130,25 @@ pub fn add_scene(world: &mut impl Project, all: &Scene, name: &str, position: Ve
     id
 }
 
+/// Adds the objects of a region to the level that is open. They can refer to the objects of
+/// its scene, which `own` names.
+pub(crate) fn add_region(
+    world: &mut impl Project,
+    all: &Scene,
+    level: EntityId,
+    own: &[(u32, EntityId)],
+    objects: &[SceneObject],
+) -> Vec<Issue> {
+    if objects.is_empty() {
+        return Vec::new();
+    }
+    let ((), issues) = adding(world, all, |loader| {
+        loader.beside = own.to_vec();
+        loader.add_all("", objects, Within::Level(level));
+    });
+    issues
+}
+
 /// Replaces everything that is not a part of the main scene with another scene.
 pub fn open_level(world: &mut impl Project, all: &Scene, name: &str) -> Vec<Issue> {
     // A transition that was on the way to another level only shows this one.
@@ -138,18 +158,26 @@ pub fn open_level(world: &mut impl Project, all: &Scene, name: &str) -> Vec<Issu
     remove_gone(world);
     world.emitting().loose.clear();
     *world.moving().touches = Touches::default();
-    let (_, issues) = adding(world, all, |loader| {
+    *world.regions_mut() = Regions::default();
+    let (in_regions, issues) = adding(world, all, |loader| {
         let level = loader.objects.add(name);
         loader.objects.set_level(level);
         match find(all, name) {
             Ok((name, scene)) => {
                 loader.around.push(name);
-                loader.add_all(name, &scene.objects, Within::Level(level));
+                let own = loader.add_all(name, &scene.objects, Within::Level(level));
+                (scene.regions > 0).then_some((name, scene.regions, level, own))
             }
-            Err(problem) => loader.report("", 0, "", "", problem),
+            Err(problem) => {
+                loader.report("", 0, "", "", problem);
+                None
+            }
         }
     });
     settle(world);
+    if let Some((name, side, top, own)) = in_regions.filter(|_| all.land.is_some()) {
+        crate::regions::open(world, name, side, top, own);
+    }
     issues
 }
 
@@ -193,6 +221,8 @@ struct Loader<'world, 'scene> {
     /// The scenes that are being added right now, each inside of the one before.
     around: Vec<&'scene str>,
     added: Vec<EntityId>,
+    /// Objects of another scene that those which are added now can refer to as well.
+    beside: Vec<(u32, EntityId)>,
     /// Which of the added objects have an animation or a sprite of their own, and
     /// where that is written.
     animated: Vec<(EntityId, &'scene str, u32)>,
@@ -213,6 +243,7 @@ fn adding<'scene, T>(
         all,
         around: Vec::new(),
         added: Vec::new(),
+        beside: Vec::new(),
         animated: Vec::new(),
         issues: Vec::new(),
     };
@@ -225,7 +256,13 @@ fn adding<'scene, T>(
 }
 
 impl<'scene> Loader<'_, 'scene> {
-    fn add_all(&mut self, scene: &'scene str, objects: &'scene [SceneObject], within: Within) {
+    /// Returns the objects of this scene with their IDs in it.
+    fn add_all(
+        &mut self,
+        scene: &'scene str,
+        objects: &'scene [SceneObject],
+        within: Within,
+    ) -> Vec<(u32, EntityId)> {
         let top = match within {
             Within::Copy(id) => top_of(objects).map(|top| (top.id, id)),
             _ => None,
@@ -244,6 +281,8 @@ impl<'scene> Loader<'_, 'scene> {
             known.push((object.id, id));
         }
         let ids: Vec<EntityId> = known.iter().map(|(_, id)| *id).collect();
+        let own = known.clone();
+        known.extend_from_slice(&self.beside);
         // The scene around this one goes on with its own afterwards.
         let around = self.objects.know(known);
         for (object, id) in objects.iter().zip(&ids) {
@@ -264,6 +303,7 @@ impl<'scene> Loader<'_, 'scene> {
             self.fill(scene, object, id, within == Within::Copy(id));
         }
         self.objects.know(around);
+        own
     }
 
     /// Puts an object that is inside of itself, directly or through others, on the

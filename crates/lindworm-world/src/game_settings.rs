@@ -9,7 +9,7 @@ use lindworm_sim::Fx;
 
 use crate::field::short;
 use crate::text::{escape, unescape};
-use crate::{Color, FieldValue, Objects, SceneError, Settings, WhenFar};
+use crate::{Color, FarObjects, FieldValue, Objects, SceneError, Settings, WhenFar};
 
 const HEADER: &str = "lindworm-game 1";
 
@@ -76,6 +76,10 @@ pub struct GameSettings {
     pub far_every: i32,
     /// How many screens around what a player sees still count as near.
     pub far_screens: Fx,
+    /// In a level that is loaded in regions: whether its objects leave with them.
+    pub far_objects: FarObjects,
+    /// After how many ticks a region arrives that is wanted. The disk has that long.
+    pub load_ticks: i32,
 }
 
 impl Default for GameSettings {
@@ -101,6 +105,8 @@ impl Default for GameSettings {
             far: WhenFar::Runs,
             far_every: 10,
             far_screens: Fx::int(2),
+            far_objects: FarObjects::Stay,
+            load_ticks: 30,
         }
     }
 }
@@ -157,7 +163,7 @@ impl GameSettings {
     }
 
     /// The name of every setting, and its value as it is in the file.
-    pub fn values(&self) -> [(&'static str, String); 20] {
+    pub fn values(&self) -> [(&'static str, String); 22] {
         let GameSettings {
             title,
             version,
@@ -179,6 +185,8 @@ impl GameSettings {
             far,
             far_every,
             far_screens,
+            far_objects,
+            load_ticks,
         } = self;
         [
             ("title", escape(title)),
@@ -201,6 +209,8 @@ impl GameSettings {
             ("far", far.to_text(&Objects::new())),
             ("far_every", far_every.to_string()),
             ("far_screens", short(far_screens, Fx::parse)),
+            ("far_objects", far_objects.to_text(&Objects::new())),
+            ("load_ticks", load_ticks.to_string()),
         ]
     }
 
@@ -247,6 +257,14 @@ impl GameSettings {
             "far_screens" => {
                 let screens = Fx::parse(value).filter(|screens| *screens >= Fx::ZERO);
                 self.far_screens = screens.ok_or("expected a number from 0 on")?;
+            }
+            "far_objects" => {
+                let does = FarObjects::from_text(value, &Objects::new());
+                self.far_objects = does.ok_or("expected Stay or Leave")?;
+            }
+            "load_ticks" => {
+                let ticks = value.parse().ok().filter(|ticks| *ticks >= 0);
+                self.load_ticks = ticks.ok_or("expected a whole number from 0 on")?;
             }
             _ => return Err("there is no such setting"),
         }
@@ -322,6 +340,8 @@ mod tests {
             far: WhenFar::RunsSlower,
             far_every: 30,
             far_screens: fx!(1.5),
+            far_objects: FarObjects::Leave,
+            load_ticks: 0,
         }
     }
 
@@ -349,6 +369,8 @@ mod tests {
             "far Sleeps",
             "far_every 0",
             "far_screens -1",
+            "far_objects Gone",
+            "load_ticks -1",
             "resolution -1",
             "background_fps_cap none",
             "language",

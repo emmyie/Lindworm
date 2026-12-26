@@ -96,6 +96,11 @@ pub fn cell_at(world: &impl Project, map: EntityId, position: Vec2) -> Cell {
     let Blocks { objects, place, tiles, sheets, .. } = world.blocks();
     let grid = grid_of(sheets, &tiles[map]);
     let (place, size) = tiles[map].grid(&objects.place(place, map));
+    cell_in(grid, &place, size, position)
+}
+
+/// The same for a map with this grid, at this place, with tiles of this size.
+fn cell_in(grid: Grid, place: &Place, size: Vec2, position: Vec2) -> Cell {
     let inner = place.inner_point(position);
     if grid != Grid::Square && size.x != Fx::ZERO && size.y != Fx::ZERO {
         let [x, y] = [(inner.x, size.x), (inner.y, size.y)]
@@ -114,6 +119,11 @@ pub fn cell_center(world: &impl Project, map: EntityId, cell: Cell) -> Vec2 {
     let Blocks { objects, place, tiles, sheets, .. } = world.blocks();
     let grid = grid_of(sheets, &tiles[map]);
     let (place, size) = tiles[map].grid(&objects.place(place, map));
+    center_in(grid, &place, size, cell)
+}
+
+/// The same for a map with this grid, at this place, with tiles of this size.
+fn center_in(grid: Grid, place: &Place, size: Vec2, cell: Cell) -> Vec2 {
     if grid != Grid::Square {
         let [x, y] = grid.middle(cell).map(|quarters| Fine::ratio(quarters, 4));
         return place.point(Fine2::new(x * size.x.into(), y * size.y.into()).to_vec());
@@ -124,6 +134,27 @@ pub fn cell_center(world: &impl Project, map: EntityId, cell: Cell) -> Vec2 {
     };
     let inner = Vec2::new(middle(cell.x, size.x), middle(cell.y, size.y));
     place.point(inner)
+}
+
+/// The tiles of a map whose middle is in a box, from `low` up to but not including `high`.
+pub(crate) fn tiles_in(blocks: &Blocks, map: EntityId, low: Vec2, high: Vec2) -> Vec<(Cell, Tile)> {
+    let Some(tiles) = blocks.tiles.get(map) else { return Vec::new() };
+    let grid = grid_of(blocks.sheets, tiles);
+    let (place, size) = tiles.grid(&blocks.objects.place(blocks.place, map));
+    // The corners as seen from the map are within a box of cells, turned or not.
+    let corners = [low, high, Vec2::new(low.x, high.y), Vec2::new(high.x, low.y)];
+    let cells = corners.map(|corner| cell_in(grid, &place, size, corner));
+    let [first, others @ ..] = cells;
+    let lowest =
+        others.iter().fold(first, |all, cell| Cell::new(all.x.min(cell.x), all.y.min(cell.y)));
+    let highest =
+        others.iter().fold(first, |all, cell| Cell::new(all.x.max(cell.x), all.y.max(cell.y)));
+    let is_inside = |(cell, _): &(Cell, Tile)| {
+        let middle = center_in(grid, &place, size, *cell);
+        middle.x >= low.x && middle.x < high.x && middle.y >= low.y && middle.y < high.y
+    };
+    let around = tiles.cells.within(lowest.beside(-2, -2), highest.beside(2, 2));
+    around.filter(is_inside).collect()
 }
 
 /// The cells that have a side in common with this one, counterclockwise.

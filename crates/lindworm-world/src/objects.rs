@@ -32,24 +32,31 @@ pub struct Objects {
     known: Vec<(u32, EntityId)>,
     /// The objects that were added in this tick, in their order. Empty between two ticks.
     new: Vec<EntityId>,
+    /// Those of a level in regions whose values are put away, as one bit for each place in
+    /// the pool. No zero words at the end.
+    away: Vec<u64>,
 }
 
 impl Rebuild for Objects {
     fn rebuilt(&self) -> Objects {
-        let Objects { pool, removed, level, known: _, new: _ } = self;
+        let Objects { pool, removed, level, known: _, new: _, away } = self;
         // What is known is only there while a scene is added, and what is new during a tick.
         let (known, new) = (Vec::new(), Vec::new());
         let pool = pool.without_shortcuts();
-        Objects { pool, removed: removed.clone(), level: *level, known, new }
+        Objects { pool, removed: removed.clone(), level: *level, known, new, away: away.clone() }
     }
 }
 
 impl StateHash for Objects {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Objects { pool, removed, level, known: _, new: _ } = self;
+        let Objects { pool, removed, level, known: _, new: _, away } = self;
         pool.hash_into(hasher);
         removed.hash_into(hasher);
         level.hash_into(hasher);
+        // Only if any object is away, so that other games keep the hashes that they stored.
+        if !away.is_empty() {
+            away.iter().for_each(|word| word.hash_into(hasher));
+        }
     }
 }
 
@@ -60,7 +67,8 @@ impl Objects {
 
     /// The same as [`Table::follow`].
     pub fn follow(&mut self, now: &mut Objects, watch: &Watch) {
-        let Objects { pool, removed, level, known, new } = now;
+        let Objects { pool, removed, level, known, new, away } = now;
+        self.away.clone_from(away);
         self.pool.follow(pool, watch);
         self.removed.clone_from(removed);
         self.level = *level;
@@ -120,8 +128,38 @@ impl Objects {
         self.pool.get_mut(id)
     }
 
+    /// Every object, but not those that are [away](Objects::is_away).
     pub fn iter(&self) -> impl Iterator<Item = (EntityId, &Object)> {
+        self.pool.iter().filter(|(id, _)| !self.is_marked(*id))
+    }
+
+    /// Every object, also those that are away.
+    pub fn iter_all(&self) -> impl Iterator<Item = (EntityId, &Object)> {
         self.pool.iter()
+    }
+
+    /// Whether an object of a level in regions is put away with its region. It has no
+    /// components meanwhile, but its ID stays what it is, and it comes back with them.
+    pub fn is_away(&self, id: EntityId) -> bool {
+        self.get(id).is_some() && self.is_marked(id)
+    }
+
+    fn is_marked(&self, id: EntityId) -> bool {
+        let (word, bit) = crate::resting::place_of(id);
+        self.away.get(word).is_some_and(|word| word & bit != 0)
+    }
+
+    pub(crate) fn set_away(&mut self, id: EntityId, is_away: bool) {
+        let (word, bit) = crate::resting::place_of(id);
+        if is_away {
+            self.away.resize(self.away.len().max(word + 1), 0);
+            self.away[word] |= bit;
+        } else if let Some(word) = self.away.get_mut(word) {
+            *word &= !bit;
+            while self.away.last() == Some(&0) {
+                self.away.pop();
+            }
+        }
     }
 
     /// The name, or nothing if the object is gone.
@@ -160,7 +198,7 @@ impl Objects {
     /// Also leaves what `stays` names, with everything inside of it.
     pub(crate) fn remove_all_but_main(&mut self, stays: impl Fn(EntityId) -> bool) {
         let stays = |id| core::iter::once(id).chain(self.parents(id)).any(&stays);
-        let ids = self.iter().map(|(id, _)| id);
+        let ids = self.iter_all().map(|(id, _)| id);
         let ids = ids.filter(|id| !self.is_in_main(*id) && !stays(*id));
         let ids: Vec<EntityId> = ids.collect();
         self.removed.extend(ids);
@@ -260,6 +298,8 @@ impl Objects {
             if self.pool.remove(id).is_none() {
                 continue;
             }
+            // Whoever comes to this place in the pool next is not away.
+            self.set_away(id, false);
             gone += 1;
             if gone <= SEARCHES {
                 self.search_inside(id, &mut removed);
@@ -278,7 +318,7 @@ impl Objects {
     /// its own because its loop was slower as a part of the larger one.
     #[inline(never)]
     fn search_inside(&self, id: EntityId, found: &mut Vec<EntityId>) {
-        let inside = self.iter().filter(|(_, object)| object.parent == Some(id));
+        let inside = self.iter_all().filter(|(_, object)| object.parent == Some(id));
         found.extend(inside.map(|(id, _)| id));
     }
 
@@ -286,7 +326,7 @@ impl Objects {
     /// that those inside of the same one are next to each other, in the order of
     /// their IDs, which is the order in which `iter` finds them.
     fn by_parent(&self) -> Vec<(EntityId, EntityId)> {
-        let inside = self.iter().filter_map(|(id, object)| Some((object.parent?, id)));
+        let inside = self.iter_all().filter_map(|(id, object)| Some((object.parent?, id)));
         let mut inside: Vec<(EntityId, EntityId)> = inside.collect();
         inside.sort();
         inside

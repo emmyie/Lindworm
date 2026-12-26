@@ -32,17 +32,18 @@ impl Nesting {
     }
 }
 
-/// What makes the objects of a scene the same as in another one.
-fn replace_objects(name: &str, old: &Scene, new: &Scene) -> Option<Change> {
-    if old.objects == new.objects {
-        return None;
+/// What makes a scene the same as another one of the same name.
+fn replace_scene(name: &str, old: &Scene, new: &Scene) -> Option<Change> {
+    let mut changes = Vec::new();
+    if old.objects != new.objects {
+        let gone = old.objects.iter().map(|object| object.id).collect();
+        let new = new.objects.iter().cloned().enumerate().collect();
+        changes.extend([Change::Remove(gone), Change::Insert(new)]);
     }
-    let gone = old.objects.iter().map(|object| object.id).collect();
-    let new = new.objects.iter().cloned().enumerate().collect();
-    Some(Change::In {
-        scene: name.to_owned(),
-        changes: vec![Change::Remove(gone), Change::Insert(new)],
-    })
+    if old.regions != new.regions {
+        changes.push(Change::SetRegions(new.regions));
+    }
+    (!changes.is_empty()).then(|| Change::In { scene: name.to_owned(), changes })
 }
 
 /// What the user sees as one edit. It is in the list for undo or in the one for
@@ -92,8 +93,21 @@ impl Document {
         let Scene { game, chosen, actions, sheets, tables, languages, others, .. } =
             self.all.clone();
         let objects = self.scene().objects.clone();
-        let level = None;
-        Scene { game, chosen, actions, sheets, tables, languages, objects, others, level }
+        // The editor has all of a level, and shows it as one that is whole.
+        let (level, regions, land) = (None, 0, None);
+        Scene {
+            game,
+            chosen,
+            actions,
+            sheets,
+            tables,
+            languages,
+            objects,
+            others,
+            level,
+            regions,
+            land,
+        }
     }
 
     /// The main scene, with the settings of the game, the actions, the sheets and the other
@@ -172,10 +186,10 @@ impl Document {
         for (gone, _) in old.others.iter().filter(|(name, _)| all.other(name).is_none()) {
             changes.push(Change::RemoveScene { name: gone.clone() });
         }
-        changes.extend(replace_objects(MAIN, old, &all));
+        changes.extend(replace_scene(MAIN, old, &all));
         for (name, new) in all.others {
             match old.other(&name) {
-                Some(old) => changes.extend(replace_objects(&name, old, &new)),
+                Some(old) => changes.extend(replace_scene(&name, old, &new)),
                 None => changes.push(Change::AddScene { name, scene: Box::new(new) }),
             }
         }
