@@ -151,8 +151,8 @@ fn edges(area: &Area) -> [f32; 4] {
 }
 
 fn bend(bend: &Bend) -> BendInfo {
-    let Bend { number: count, at, half, part } = *bend;
-    BendInfo { number: count, at: point(at), half: number(half), part: number(part) }
+    let Bend { number: count, at, half, part, starts } = *bend;
+    BendInfo { number: count, at: point(at), half: number(half), part: number(part), starts }
 }
 
 pub fn swarm(swarm: &lindworm_world::Swarm) -> Swarm {

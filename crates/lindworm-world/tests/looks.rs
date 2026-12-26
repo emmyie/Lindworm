@@ -243,6 +243,23 @@ fn a_trail_that_was_cleared_begins_where_the_object_is_now() {
     assert_eq!(bends[0].at, vec2!(100, 0));
 }
 
+#[test]
+fn a_trail_that_is_on_again_begins_another_piece() {
+    let (mut run, id) = comet(Trail::default());
+    fly_on(&mut run, id, 3);
+    run.world.trail[id].on = false;
+    fly_on(&mut run, id, 4);
+    run.world.trail[id].on = true;
+    // It also begins where it stands still.
+    run.step(3);
+    fly_on(&mut run, id, 2);
+    let [bends] = &run.ribbons()[..] else { panic!("there is one trail") };
+    let bends: Vec<_> = bends.iter().map(|bend| (bend.at.x.floor(), bend.starts)).collect();
+    let (on, starts) = (false, true);
+    let expected = [(1, starts), (2, on), (3, on), (7, starts), (7, on), (8, on), (9, on)];
+    assert_eq!(bends, expected);
+}
+
 fn ways(run: &Run) -> Vec<Vec<Vec2>> {
     let ways = run.ribbons().into_iter();
     ways.map(|bends| bends.into_iter().map(|bend| bend.at).collect()).collect()

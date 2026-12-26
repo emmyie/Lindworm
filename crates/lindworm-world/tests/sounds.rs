@@ -232,6 +232,23 @@ fn one_of_several_files_is_played_by_chance() {
 }
 
 #[test]
+fn a_loop_with_several_files_stays_with_one_of_them() {
+    let mut world = World::empty(1);
+    let loops = Sound { play: Play::Loop, vary: fx!(0.1), ..Sound::of("a.ogg, b.ogg, c.ogg") };
+    for _ in 0..20 {
+        let id = world.objects.add("Wind");
+        world.sound.set(id, Sound { age: 1, ..loops.clone() });
+    }
+    let files = |world: &World| -> Vec<String> {
+        world.soundscape().going.into_iter().map(|going| going.heard.file).collect()
+    };
+    let before = files(&world);
+    assert_eq!(before.len(), 20);
+    world.sound.iter_mut().for_each(|(_, sound)| sound.vary = Fx::ZERO);
+    assert_eq!(files(&world), before);
+}
+
+#[test]
 fn music_with_several_files_stays_with_one_of_them() {
     let mut sounds = lindworm::Sounds::default();
     sounds.play_music("day.ogg, night.ogg");

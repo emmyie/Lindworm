@@ -380,6 +380,16 @@ fn heard(
     mut chance: Rng,
 ) -> Heard {
     let group = blocks.sounds.volume(sound.group()).saturating_mul(blocks.sounds.volume("all"));
+    // What goes on was not picked when it started, so it has to be the same one every time, and
+    // comes before all else that is left to chance.
+    let names: Vec<&str> = sound.file.names().collect();
+    let file = if names.len() < 2 {
+        sound.file.0.clone()
+    } else {
+        let chosen = chance.below(names.len() as u32);
+        let found = names.into_iter().zip(0..).find(|(_, number)| *number == chosen);
+        found.map_or_else(String::new, |(name, _)| name.to_owned())
+    };
     let vary = sound.vary.clamp(Fx::ZERO, Fx::ONE);
     let varied = if vary > Fx::ZERO { chance.between(-vary, vary) } else { Fx::ZERO };
     let from_view = |place: Vec2| {
@@ -393,15 +403,6 @@ fn heard(
             (way, reach)
         });
         ways.min_by_key(|(way, _)| way.length_squared()).unwrap_or_default()
-    };
-    // What goes on was not picked when it started, so it has to be the same one every time.
-    let names: Vec<&str> = sound.file.names().collect();
-    let file = if names.len() < 2 {
-        sound.file.0.clone()
-    } else {
-        let chosen = chance.below(names.len() as u32);
-        let found = names.into_iter().zip(0..).find(|(_, number)| *number == chosen);
-        found.map_or_else(String::new, |(name, _)| name.to_owned())
     };
     Heard {
         file,

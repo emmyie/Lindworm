@@ -37,6 +37,9 @@ fn around_bends(bends: &[BendInfo]) -> Bounds {
 fn is_on_ribbon(bends: &[BendInfo], at: [f32; 2], margin: f32) -> bool {
     bends.windows(2).any(|ends| {
         let [start, end] = [&ends[0], &ends[1]];
+        if end.starts {
+            return false;
+        }
         let side = [end.at[0] - start.at[0], end.at[1] - start.at[1]];
         let way = [at[0] - start.at[0], at[1] - start.at[1]];
         let length = (side[0] * side[0] + side[1] * side[1]).max(f32::MIN_POSITIVE);

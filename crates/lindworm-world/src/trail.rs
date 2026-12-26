@@ -58,8 +58,10 @@ struct Knot {
     born: u32,
     /// How much larger the object was than usual.
     scale: Fx,
+    /// Whether the trail was off before, so that nothing leads here.
+    starts: bool,
 }
-hash_fields!(Knot { at, born, scale });
+hash_fields!(Knot { at, born, scale, starts });
 
 /// A ribbon as it is drawn.
 #[derive(Clone, PartialEq, Debug)]
@@ -82,6 +84,8 @@ pub struct Bend {
     pub half: Fx,
     /// How much of the way to the end it is, from 0 to 1.
     pub part: Fx,
+    /// Whether another piece begins here, so that nothing is drawn from the bend before to it.
+    pub starts: bool,
 }
 
 impl Trail {
@@ -102,13 +106,15 @@ impl Trail {
         if let Some(place) = now.filter(|_| self.on) {
             // While it stands still, its last place is always the newest one.
             let knots = &mut self.way.knots;
-            let stands = |place: &Place| matches!(knots[..], [.., one, other] if one.at == other.at && other.at == place.position);
-            if stands(place) {
-                self.way.knots.pop();
-            }
             let Place { position: at, scale, .. } = *place;
+            let starts = knots.last().is_none_or(|last| last.born + 1 < time);
+            let stands =
+                |one: &Knot, other: &Knot| one.at == other.at && other.at == at && !other.starts;
+            if matches!(&knots[..], [.., one, other] if stands(one, other)) {
+                knots.pop();
+            }
             let scale = scale.x.max(-Fx::MAX).abs().min(scale.y.max(-Fx::MAX).abs());
-            self.way.knots.push(Knot { at, born: time, scale });
+            knots.push(Knot { at, born: time, scale, starts });
         }
         self.way.knots.retain(|knot| time - knot.born <= life);
     }
@@ -122,7 +128,8 @@ impl Trail {
             );
             let end = self.end_width.saturating_sub(self.width).saturating_mul(part);
             let width = self.width.saturating_add(end).max(Fx::ZERO).saturating_mul(knot.scale);
-            Bend { number: knot.born, at: around.point(knot.at), half: width * fx!(0.5), part }
+            let (number, starts, half) = (knot.born, knot.starts, width * fx!(0.5));
+            Bend { number, at: around.point(knot.at), half, part, starts }
         });
         Ribbon { bends: bends.collect(), end_color: self.end_color, is_trail: true }
     }
@@ -133,7 +140,7 @@ impl Trail {
 
     /// Whether nothing of it can be seen, also in the next ticks if its object is gone.
     pub(crate) fn is_gone(&self) -> bool {
-        self.way.knots.len() < 2
+        self.way.knots.iter().skip(1).all(|knot| knot.starts)
     }
 }
 

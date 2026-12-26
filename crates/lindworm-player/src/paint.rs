@@ -211,8 +211,10 @@ fn paint_item(canvas: &mut Canvas, item: &Drawn, Media { pictures, fonts }: Medi
         DrawnLook::Particles(swarm) => particles(canvas, item, swarm, pictures),
         DrawnLook::Ribbon { bends, end_color, .. } => {
             let bend = |&BendInfo { at, half, part, .. }: &BendInfo| Bend { at, half, part };
-            let bends: Vec<Bend> = bends.iter().map(bend).collect();
-            canvas.ribbon(&bends, Color(item.color), Color(*end_color));
+            for piece in bends.chunk_by(|_, next| !next.starts) {
+                let bends: Vec<Bend> = piece.iter().map(bend).collect();
+                canvas.ribbon(&bends, Color(item.color), Color(*end_color));
+            }
         }
     }
     if item.glow > 0.0 && !matches!(item.look, DrawnLook::Text(_)) {
@@ -403,15 +405,19 @@ fn round_of(from: &Drawn, to: &Drawn) -> [f32; 2] {
     })
 }
 
-/// Both lists have the oldest bends first. What is new grows out of the last one before.
+/// Both lists have the oldest bends first. What is new grows out of the last one before, but
+/// another piece begins where it is.
 fn blend_bends(before: &[BendInfo], now: &mut [BendInfo], (round, part): ([f32; 2], f32)) {
-    let Some(last) = before.last() else { return };
+    let Some(mut last) = before.last().copied() else { return };
     let mix = |from: f32, to: f32| from + (to - from) * part;
     let mut before = before.iter().peekable();
     for bend in now {
         while before.next_if(|old| old.number < bend.number).is_some() {}
         let from = before.peek().filter(|old| old.number == bend.number).copied();
-        let from = from.unwrap_or(last);
+        if from.is_none() && bend.starts {
+            last = BendInfo { at: [0, 1].map(|axis| bend.at[axis] - round[axis]), ..*bend };
+        }
+        let from = from.unwrap_or(&last);
         for axis in 0..2 {
             bend.at[axis] = mix(from.at[axis] + round[axis], bend.at[axis]);
         }
@@ -617,7 +623,9 @@ mod tests {
     }
 
     fn ribbon(object: u64, numbers: std::ops::Range<u32>, x: f32) -> Drawn {
-        let bend = |number| BendInfo { number, at: [x + number as f32, 0.0], half: 1.0, part: 0.0 };
+        let at = |number| [x + number as f32, 0.0];
+        let bend =
+            |number| BendInfo { number, at: at(number), half: 1.0, part: 0.0, starts: false };
         let bends = numbers.map(bend).collect();
         let look = DrawnLook::Ribbon { bends, end_color: [0; 4], is_trail: true };
         Drawn { look, ..scenery(object, x, 0.0).items.remove(0) }
@@ -638,6 +646,26 @@ mod tests {
         let DrawnLook::Ribbon { bends, .. } = &half.items[0].look else { panic!() };
         let places: Vec<f32> = bends.iter().map(|bend| bend.at[0]).collect();
         assert_eq!(places, [1.0, 2.0, 3.0, 3.5]);
+    }
+
+    /// It was off for a while, so there are two pieces with nothing in between.
+    #[test]
+    fn a_trail_that_is_on_again_does_not_grow_out_of_the_old_piece() {
+        let mut again = ribbon(1, 0..12, 0.0);
+        let DrawnLook::Ribbon { bends, .. } = &mut again.look else { panic!() };
+        bends.retain(|bend| bend.number < 4 || bend.number > 9);
+        bends[4].starts = true;
+        let before = all_of(vec![ribbon(1, 0..4, 0.0)]);
+        let half = view_between(&before, &all_of(vec![again]), 0.5);
+        let DrawnLook::Ribbon { bends, .. } = &half.items[0].look else { panic!() };
+        let places: Vec<f32> = bends.iter().map(|bend| bend.at[0]).collect();
+        assert_eq!(places, [0.0, 1.0, 2.0, 3.0, 10.0, 10.5]);
+
+        let mut canvas = Canvas::new([16.0, 9.0]);
+        let media = (Pictures::default(), Fonts::default());
+        let media = Media { pictures: &media.0, fonts: &media.1 };
+        paint_item(&mut canvas, &half.items[0], media);
+        assert_eq!(canvas.shapes.len(), 2);
     }
 
     /// An object with a trail and a text has two things to draw. The trail is gone, and must not

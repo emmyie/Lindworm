@@ -510,6 +510,7 @@ pub struct BendInfo {
     pub at: [f32; 2],
     pub half: f32,
     pub part: f32,
+    pub starts: bool,
 }
 
 /// See [`lindworm_world::Swarm`].

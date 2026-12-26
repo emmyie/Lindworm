@@ -48,7 +48,7 @@ impl Line {
         let first = points.first().copied().filter(|_| self.closed);
         points.extend(first);
         let half = self.width.max(Fx::ZERO).saturating_mul(line_scale(&place)) * fx!(0.5);
-        let bend = |(at, number)| Bend { number, at, half, part: Fx::ZERO };
+        let bend = |(at, number)| Bend { number, at, half, part: Fx::ZERO, starts: false };
         let bends: Vec<Bend> = points.into_iter().zip(0..).map(bend).collect();
         (bends.len() > 1).then_some(bends)
     }

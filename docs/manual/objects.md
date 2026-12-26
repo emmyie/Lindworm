@@ -325,7 +325,7 @@ Draws a ribbon along the way that the object came, such as the streak of a bulle
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| On | on | Whether it gets longer. If a rule turns it off, what is there still fades. |
+| On | on | Whether it gets longer. If a rule turns it off, what is there still fades, and with the next time another piece begins. |
 | Life | 0.3 | For how many seconds the way stays there, so a fast object has a long trail |
 | Width | 0.3 | How wide it is at the object |
 | End width | 0 | How wide it is at its end |
