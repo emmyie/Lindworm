@@ -33,7 +33,7 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [Even pictures, slow computers, and how long everything takes](../tools/faults/planted/frames.txt) | 15 | Two quick presses are one long one |
 | [What the hash of the state covers](../tools/faults/planted/hashes.txt) | 24 | The hash forgets the random numbers |
 | [Going back in time](../tools/faults/planted/history.txt) | 16 | The timeline shows a state of a run that was cut |
-| [Keys, mouse, controllers and several players](../tools/faults/planted/inputs.txt) | 13 | Sticks count although a key is held |
+| [Keys, mouse and controllers](../tools/faults/planted/inputs.txt) | 13 | Sticks count although a key is held |
 | [Menus and other interfaces](../tools/faults/planted/interface.txt) | 7 | Rules notice the keys of a player who writes a name |
 | [Changing the level and starting again](../tools/faults/planted/levels.txt) | 8 | A new level keeps the touches of the old one |
 | [Lifts, platforms, layers, and what is on a line](../tools/faults/planted/lifts.txt) | 14 | Whoever stands on a lift is always a tick behind |
@@ -45,10 +45,11 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [How things fall, hit, rest and hang](../tools/faults/planted/physics.txt) | 24 | There is no top speed |
 | [What the editor and a running game tell each other](../tools/faults/planted/pipe.txt) | 12 | A message that was cut off is read as far as it goes |
 | [Differences between systems](../tools/faults/planted/platforms.txt) | 8 | The rules do something else on Windows |
+| [Several people at one computer](../tools/faults/planted/players.txt) | 12 | The menu of one player also listens to the others |
 | [Random numbers](../tools/faults/planted/random.txt) | 5 | A very wide range uses up two random numbers |
 | [Failed runs that are made shorter](../tools/faults/planted/shorten.txt) | 4 | A shorter run that only breaks a check takes the place of a crash |
 | [Pauses, timers and music](../tools/faults/planted/time.txt) | 8 | A pause begins in the middle of a tick |
-| **All** | **293** | |
+| **All** | **305** | |
 
 The tests notice all of them.
 

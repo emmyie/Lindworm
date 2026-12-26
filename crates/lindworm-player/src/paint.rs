@@ -517,6 +517,19 @@ mod tests {
     }
 
     #[test]
+    fn a_view_does_not_slide_into_that_of_somebody_who_joins() {
+        let of = |player: i32, x: f32| Scenery { player, ..scenery(1, x, 0.0) };
+        let halfway = |before: &[Scenery], now: &[Scenery]| -> Vec<f32> {
+            between(before, now, 0.5).iter().map(|view| view.center[0]).collect()
+        };
+        let both = [of(1, 0.0), of(2, 8.0)];
+        assert_eq!(halfway(&both, &[of(1, 4.0), of(2, 4.0)]), [2.0, 6.0]);
+        // Player 1 leaves, and what was the second view is the first one.
+        assert_eq!(halfway(&both, &[of(2, 8.0), of(0, 6.0)]), [8.0, 6.0]);
+        assert_eq!(halfway(&both[..1], &[of(1, 4.0), of(2, 8.0)]), [4.0, 8.0]);
+    }
+
+    #[test]
     fn only_what_the_game_shows_gets_hard_edges() {
         let mut night = scenery(1, 0.0, 0.0);
         let (corners, border_color) = (Vec::new(), [0; 4]);

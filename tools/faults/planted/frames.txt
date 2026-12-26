@@ -55,7 +55,7 @@ test: -p lindworm-app --lib quality::tests::whole_pixels_are_all_alike_and_in_th
 === two-quick-presses-are-one-long-one
 Two quick presses are one long one
 test: -p lindworm-player --lib input::tests::a_quick_tap_between_two_frames_counts_for_one_tick
-@ crates/lindworm-player/src/input.rs
+@ crates/lindworm-player/src/hands.rs
 <<<
         self.told.contains(&key) && self.tapped.contains(&key)
 ---

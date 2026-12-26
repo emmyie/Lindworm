@@ -1,0 +1,122 @@
+# Several people at one computer: their keys, their parts of the window and their menus.
+
+=== everybody-steers-every-hero
+What one player does counts for all of them
+test: -p lindworm-world --test players each_hero_follows_its_own_player
+@ crates/lindworm-world/src/keys.rs
+<<<
+        let is_everybody = player == 0 || player == 1 && self.players.is_empty();
+---
+        let is_everybody = player >= 0;
+>>>
+
+=== player-1-joins-when-player-2-comes
+Player 1 joins again when player 2 comes
+test: -p lindworm-world --test players each_hero_follows_its_own_player
+@ crates/lindworm-world/src/keys.rs
+<<<
+actions, is_here: true, ..Keys::default() };
+---
+actions, ..Keys::default() };
+>>>
+
+=== everybody-feels-the-rumble-of-one-player
+A controller shakes for somebody else
+test: -p lindworm-world --lib keys::tests::only_the_controller_of_one_player_shakes
+@ crates/lindworm-world/src/keys.rs
+<<<
+            |rumble: &&Rumble| rumble.player == 0 || rumble.player == player || player == 0;
+---
+            |rumble: &&Rumble| rumble.player >= 0;
+>>>
+
+=== what-is-in-the-camera-of-somebody-who-is-gone-is-seen
+What is inside of the camera of somebody who is not there is seen by all
+test: -p lindworm-world --test players the_window_is_shared_by_those_who_are_there
+@ crates/lindworm-world/src/picture.rs
+<<<
+        let is_own = camera.player != 0 || camera.is_small() || has_view();
+---
+        let is_own = has_view();
+>>>
+
+=== the-menu-of-somebody-who-is-gone-is-seen
+The menu of somebody who is not there is seen
+test: -p lindworm-world --test players the_window_is_shared_by_those_who_are_there
+@ crates/lindworm-world/src/view.rs
+<<<
+        player != 0 && !self.keys.is_here(player)
+---
+        player < 0 && !self.keys.is_here(player)
+>>>
+
+=== three-players-share-the-window-in-one-row
+Three players sit in one row, and each part is narrow
+test: -p lindworm-world --lib view::tests::everybody_has_the_same_part_of_the_window
+@ crates/lindworm-world/src/view.rs
+<<<
+    let across = (1..).find(|across| across * across >= count).unwrap_or(1);
+---
+    let across = count.max(1);
+>>>
+
+=== a-menu-listens-to-every-player
+The menu of one player also listens to the others
+test: -p lindworm-world --test players everybody_steers_their_own_menu
+@ crates/lindworm-world/src/interface/mod.rs
+<<<
+            (player == 0 || [0, player].contains(&own)) && !cameras.is_for_nobody(own)
+---
+            !cameras.is_for_nobody(own)
+>>>
+
+=== only-player-1-hears-something
+A sound that is close to player 2 is far away, because player 1 is
+test: -p lindworm-world --test players a_sound_is_heard_by_whoever_is_closest
+@ crates/lindworm-world/src/sound.rs
+<<<
+        ways.min_by_key(|(way, _)| way.length_squared()).unwrap_or_default()
+---
+        ways.into_iter().next().unwrap_or_default()
+>>>
+
+=== the-keys-of-the-second-person-move-the-first
+The keys of the second person at the keyboard also move the first
+test: -p lindworm-player --lib input::tests::two_people_share_a_keyboard
+@ crates/lindworm-player/src/input.rs
+<<<
+            Device::SecondKeys => owner.or_else(|| self.seats.player_with(Device::Keyboard)),
+---
+            Device::SecondKeys => self.seats.player_with(Device::Keyboard),
+>>>
+
+=== whoever-loses-the-controller-leaves
+Somebody whose controller is unplugged leaves the game
+test: -p lindworm-player --lib input::tests::a_controller_that_was_unplugged_is_missed
+@ crates/lindworm-player/src/seats.rs
+<<<
+        lost.for_each(|seat| *seat = Some(Seat::Lost));
+---
+        lost.for_each(|seat| *seat = None);
+>>>
+
+=== a-view-slides-into-that-of-somebody-else
+When somebody joins, the picture slides over to them
+test: -p lindworm-player --lib paint::tests::a_view_does_not_slide_into_that_of_somebody_who_joins
+@ crates/lindworm-player/src/paint.rs
+<<<
+        (before.part, before.player) == (now.part, now.player)
+---
+        before.part == now.part
+>>>
+
+=== others-of-an-ai-have-the-mouse
+The other players of an AI point with the mouse too
+test: -p lindworm-editor --lib mcp::play::tests::a_row_says_what_every_player_does
+@ crates/lindworm-editor/src/mcp/play.rs
+<<<
+    let all = pads.clone().with_first(pads.first().with_mouse(mouse));
+---
+    let all = pads.iter().map(|pad| pad.with_mouse(mouse)).collect::<Vec<_>>();
+    let all = Pads::from(&all[..]);
+>>>

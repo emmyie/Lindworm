@@ -5,12 +5,10 @@ The mouse of the rules shakes with the picture
 test: -p lindworm-world --test everyday a_shake_moves_the_picture_and_not_the_mouse
 @ crates/lindworm-world/src/project.rs
 <<<
-        let (center, camera) = view(&blocks);
-        center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+        view.under_mouse(mouse, window)
 ---
-        let (center, camera) = view(&blocks);
-        let center = center + crate::camera::shaken(&blocks, &camera);
-        center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+        let camera = crate::camera::camera_of(&blocks, &view);
+        view.under_mouse(mouse, window) + crate::camera::shaken(&blocks, &camera)
 >>>
 
 === the-shake-of-the-picture-moves-the-camera-itself
