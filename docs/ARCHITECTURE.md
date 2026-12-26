@@ -121,7 +121,9 @@ What has no body and still moves, such as a lift with a tween, gets its speed fr
 
 A platform that only stops what comes from above is decided once in a tick, when the pairs are found: it stops a body whose lowest point was above it at the start of the tick, and otherwise there is no pair at all. For a map, each body has its own answer for each cell. A platform that lets it through counts as empty, so that the tiles next to it are open there.
 
-`world.near` finds colliders around a place without physics. For a rule that asks often, the engine makes an index right before it runs: a box around each collider, with close ones in the same group. From then on, the tables of places and colliders and the list of objects note what changes. A call looks at what the index finds, and at all that changed since, the way they are now. So the index only saves time, and never decides an answer. It is not a part of the state, and a snapshot does not contain it.
+Most of a level never moves, so physics remembers the colliders that stand still (`still.rs`). In each tick it only looks at those that changed, and at those close to something that moves. The tables note what changes for this. What it remembers is not a part of the state, and a snapshot does not contain it. A tick without it has the same result, which the tests compare.
+
+`world.near` and `world.on_line` find colliders without physics. They use an index: a box around each collider, in lists that say which boxes are in which part of the world. The tables of places and colliders and the list of objects note what changes, and each question first takes over what changed since the one before. This works although a question only has a shared world, because the index is made of atomic numbers. A call then looks at what the index finds, the way it is now. So the index only saves time, and never decides an answer. It is not a part of the state either.
 
 ### Maps
 

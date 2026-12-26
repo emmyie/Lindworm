@@ -1,4 +1,4 @@
-mod areas;
+mod area;
 mod block;
 mod convex;
 mod driven;
@@ -8,6 +8,7 @@ mod index;
 mod inside;
 mod line;
 mod list;
+mod lists;
 mod near;
 mod one_way;
 mod shapes;
@@ -31,7 +32,7 @@ use crate::{
     Body, Cell, Collider, Form, Grid, Hinge, Log, Objects, Place, Project, Sheet, Tile, TileForm,
     Tiles,
 };
-use areas::Area;
+use area::Area;
 use block::Block;
 use convex::{Convex, Weight, split};
 use driven::{Drive, Driven};
@@ -557,8 +558,7 @@ impl<'a> Group<'a> {
     /// What a collider is made of: usually one part, and nothing if it has no size.
     fn parts(&self, id: EntityId, collider: &Collider, place: &Place) -> Vec<Part> {
         let scale = Fine2::from(place.scale);
-        let side = |size: Fx, scale: Fine| (Fine::from(size) * scale).abs() * Fine::ratio(1, 2);
-        let half = Fine2::new(side(collider.size.x, scale.x), side(collider.size.y, scale.y));
+        let half = half_of(collider, place);
         let is_flipped = (scale.x < Fine::ZERO) != (scale.y < Fine::ZERO);
         let forms = match collider.form {
             Form::Box | Form::Round => {
@@ -589,16 +589,14 @@ impl<'a> Group<'a> {
         id: EntityId,
         collider: &Collider,
         place: &Place,
-        mut half: Fine2,
+        half: Fine2,
         form: Option<(Fine2, Convex)>,
     ) -> Option<Part> {
         if half.x == Fine::ZERO || half.y == Fine::ZERO {
             return None;
         }
         let is_round = collider.form == Form::Round;
-        if is_round {
-            half = Fine2::new(half.x.max(half.y), half.x.max(half.y));
-        }
+        let half = if is_round { half.widened() } else { half };
         let mover = match self.mover_of(id) {
             // Something that only notices touches is where it is now, and pushes nothing.
             mover if !collider.solid && self.solver.movers[mover].is_driven => 0,
@@ -841,6 +839,12 @@ impl Part {
 
 fn depth(objects: &Objects, id: EntityId) -> u32 {
     objects.parents(id).fold(0, |depth, _| depth + 1)
+}
+
+/// Half of the width and height of a collider with a form of its own.
+fn half_of(collider: &Collider, place: &Place) -> Fine2 {
+    let side = |size: Fx, scale: Fx| (Fine::from(size) * scale.into()).abs() * Fine::ratio(1, 2);
+    Fine2::new(side(collider.size.x, place.scale.x), side(collider.size.y, place.scale.y))
 }
 
 /// Points, further away from the middle or closer to it.

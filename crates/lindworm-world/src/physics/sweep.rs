@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use super::areas::Area;
+use super::area::Area;
 use super::fine::Fine;
 
 /// From this many comparisons for each box along x on, it is worth counting along y.

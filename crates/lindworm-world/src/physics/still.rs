@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Table, Watch};
 
-use super::areas::Area;
+use super::area::Area;
 use super::inside::Inside;
 use super::list::Marks;
 use super::solver::{Mover, Part};

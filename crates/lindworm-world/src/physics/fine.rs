@@ -26,6 +26,10 @@ impl Fine {
         self.0
     }
 
+    pub const fn from_raw(raw: i64) -> Fine {
+        Fine(raw)
+    }
+
     /// The closest `Fx`.
     pub fn to_fx(self) -> Fx {
         // It always fits, because both cover the same numbers.
@@ -163,6 +167,11 @@ impl Fine2 {
         }
         // So small that the arc and the line next to it are the same.
         coarse + coarse.left() * Fine(i64::from(rest)).times(Fine::TURN)
+    }
+
+    /// The larger part for both.
+    pub fn widened(self) -> Fine2 {
+        Fine2::new(self.x.max(self.y), self.x.max(self.y))
     }
 
     /// With the signs of another one.

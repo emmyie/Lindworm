@@ -1,37 +1,45 @@
 //! Lets [`near`](super::near) look at a few colliders and not at all of them.
 //!
 //! The index is only there to save time. It is not a part of the state, a copy of a world
-//! begins without it, and `near` gives the same answers with it, without it, and however
-//! old it is. For this, it only ever says which colliders may be near. `near` then looks at
-//! each of them the way they are now.
+//! begins without it, and `near` gives the same answers with it and without it. For this, it
+//! only ever says which colliders may be near. `near` then looks at each of them the way they
+//! are now.
+//!
+//! Rules often ask and change something in turn, thousands of times. So each question first
+//! takes over what changed since the one before. `near` only has a shared world, so the index
+//! is made of atomic numbers, with a lock around them for two threads that ask at once.
 
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::hint::spin_loop;
+use core::sync::atomic::{AtomicBool, Ordering};
 
-use lindworm_sim::{Changes, EntityId, Table, Watch};
+use lindworm_sim::{EntityId, Table, Watch};
 
-use super::areas::{Area, Areas};
+use super::area::Area;
+use super::lists::{Family, Lists};
 use super::near::reach_at_most;
 use super::still::Still;
 use crate::rebuild::Rebuild;
 use crate::{Blocks, Collider, Objects, Place};
 
-/// With fewer colliders than this, it is quicker to look at all of them.
+/// With fewer objects than this, it is quicker to look at all of them.
 const FEW: u32 = 64;
 
-/// Making the index takes about as long as looking at each collider this many times.
-const EFFORT: u32 = 8;
+/// There is room for at least this many more objects than there are when a system begins, for
+/// one that builds a level and asks for a free place each time. It takes 0.4 MB.
+const MORE: u32 = 4096;
 
-/// Finds the colliders around a place, if it was worth the time to prepare for that.
+/// After this many ticks without any question, the memory is given back. It is ten seconds.
+const PATIENCE: u32 = 600;
+
+/// Finds the colliders around a place.
 #[derive(Default)]
 pub struct Index {
-    made: Option<Made>,
-    /// The systems that ask what is near, and about how often in a tick.
-    askers: Vec<(&'static str, u32)>,
-    /// How often somebody asked since the last system began. `near` only has a shared world,
-    /// so this is the one thing that it can change there. An atomic number keeps it possible
-    /// to share a world between threads. No answer depends on it.
-    asked: AtomicU32,
+    nearby: Option<Nearby>,
+    /// For how many ticks nobody has asked. A copy goes on from this, because it most likely has
+    /// the same rules.
+    quiet: u32,
+    is_asked: AtomicBool,
     /// What physics knows about colliders that stand still.
     pub(super) still: Still,
 }
@@ -39,11 +47,11 @@ pub struct Index {
 impl Clone for Index {
     /// A copy of a world is most often only kept, so it has to be small and quick to make.
     fn clone(&self) -> Index {
-        Index::default()
+        Index { quiet: self.quiet, ..Index::default() }
     }
 }
 
-/// A new one knows nothing about the world, and has to see again who asks.
+/// A new one knows nothing about the world, and has to see again whether somebody asks.
 impl Rebuild for Index {
     fn rebuilt(&self) -> Index {
         Index::default()
@@ -60,182 +68,160 @@ pub struct Indexed<'a> {
 }
 
 impl Indexed<'_> {
-    /// Makes the index, if this system will most likely save time with it.
-    pub fn begin_system(self, name: &str) {
+    /// Makes sure that there is room for all objects. Call it before every system, because
+    /// nothing can grow while one runs.
+    pub fn begin_system(self) {
         let Indexed { objects, place, collider, index } = self;
-        let asker = index.askers.iter().find(|(asker, _)| *asker == name);
-        // With fewer questions than this, no number of colliders is worth the effort.
-        let Some((_, times)) = asker.filter(|(_, times)| *times > EFFORT) else { return };
-        let count = collider.iter().count() as u32;
-        let world = Known { objects, place, collider };
-        // How many colliders each question would have to look at without need.
-        let unsure = match index.made.as_ref().and_then(|made| made.changed(world)) {
-            Some(changed) => changed.colliders().len() as u32,
-            None => count,
-        };
-        let effort = u64::from(EFFORT) * u64::from(count);
-        if count < FEW || u64::from(*times) * u64::from(unsure) <= effort {
+        let count = objects.places().max(place.places()).max(collider.places());
+        if index.quiet >= PATIENCE && !*index.is_asked.get_mut() {
+            index.nearby = None;
             return;
         }
-        let made = Made::new(world);
-        objects.watch(&made.watch);
-        place.watch(&made.watch);
-        collider.watch(&made.watch);
-        index.made = Some(made);
+        let is_known = |watch: &Watch| {
+            let (place, collider) = (place.noted(watch), collider.noted(watch));
+            objects.noted(watch).is_some() && place.is_some() && collider.is_some()
+        };
+        let old = index.nearby.take().filter(|nearby| nearby.room >= count);
+        let nearby = match old {
+            Some(nearby) if is_known(&nearby.watch) => {
+                index.nearby = Some(nearby);
+                return;
+            }
+            // A rule put another table in the place of an old one.
+            Some(nearby) => Nearby { is_new: AtomicBool::new(true), ..nearby },
+            None => Nearby::new(count + MORE.max(count / 4)),
+        };
+        objects.watch(&nearby.watch);
+        place.watch(&nearby.watch);
+        collider.watch(&nearby.watch);
+        index.nearby = Some(nearby);
     }
 }
 
 impl Index {
-    /// Forgets the questions that bots and checks asked between two ticks.
     pub fn begin_tick(&mut self) {
-        *self.asked.get_mut() = 0;
+        let is_asked = core::mem::take(self.is_asked.get_mut());
+        self.quiet = if is_asked { 0 } else { self.quiet.saturating_add(1) };
     }
 
-    /// Notes how often the system asked.
-    pub fn end_system(&mut self, name: &'static str) {
-        let asked = core::mem::take(self.asked.get_mut());
-        match self.askers.iter_mut().find(|(asker, _)| *asker == name) {
-            // Some rules only ask in every tenth tick, or so. The index has to be there when
-            // they do, so the number goes down slowly.
-            Some((_, times)) => *times = asked.max(*times - times.div_ceil(8)),
-            None if asked > 0 => self.askers.push((name, asked)),
-            None => {}
+    #[cfg(test)]
+    pub(super) fn has_room(&self) -> bool {
+        self.nearby.is_some()
+    }
+
+    /// The colliders that may be in one of these areas, in the order of their places in the
+    /// pool. Nothing if it could be any of them, or if it is quicker to look at all.
+    pub(super) fn maybe_in(
+        &self,
+        areas: impl Iterator<Item = Area>,
+        blocks: &Blocks,
+    ) -> Option<Vec<EntityId>> {
+        // Only to read is quicker, if this is one of many questions.
+        if !self.is_asked.load(Ordering::Relaxed) {
+            self.is_asked.store(true, Ordering::Relaxed);
         }
-    }
-
-    pub(super) fn note_question(&self) {
-        self.asked.fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// The colliders that may be in an area, some of them twice. Nothing if it could be any
-    /// of them, or if there are so many that it is quicker to look at all of them in order.
-    pub(super) fn maybe_in(&self, area: Area, blocks: &Blocks) -> Option<Vec<EntityId>> {
-        let Blocks { objects, place, collider, .. } = *blocks;
-        let made = self.made.as_ref()?;
-        let mut found = made.changed(Known { objects, place, collider })?.colliders();
-        found.extend(&made.strange);
-        found.extend(made.areas.meeting(area));
-        (found.len() as u32 <= made.count / 2).then_some(found)
+        let nearby = self.nearby.as_ref()?;
+        let mut found = Vec::new();
+        {
+            let _lock = Lock::wait_for(&nearby.lock);
+            nearby.take_over(blocks)?;
+            for area in areas {
+                nearby.lists.meeting(&area, |index| found.push(index)).then_some(())?;
+            }
+        }
+        found.sort();
+        found.dedup();
+        let colliders = found.into_iter().filter_map(|index| blocks.collider.at_index(index));
+        Some(colliders.map(|(id, _)| id).collect())
     }
 }
 
-/// What decides where a collider is.
-#[derive(Clone, Copy)]
-struct Known<'a> {
-    objects: &'a Objects,
-    place: &'a Table<Place>,
-    collider: &'a Table<Collider>,
-}
-
-/// The index, as it was when it was made.
-struct Made {
+/// Where all colliders were at the last question.
+struct Nearby {
     /// For the changes since then.
     watch: Watch,
-    /// How many colliders there were.
-    count: u32,
-    areas: Areas,
-    /// What is directly inside of an object. Only objects are here that have a collider, or
-    /// something with a collider further inside.
-    inside: Table<Vec<EntityId>>,
-    /// Colliders inside of themselves, or of something that is gone. They can move without a
-    /// change of any object around them, so they may always be anywhere.
-    strange: Vec<EntityId>,
+    /// Whether it has to look at everything once, because it cannot know the changes.
+    is_new: AtomicBool,
+    lock: AtomicBool,
+    /// There is only room for objects with a lower place in the pool.
+    room: u32,
+    lists: Lists,
+    family: Family,
 }
 
-impl Made {
-    fn new(world: Known) -> Made {
-        let Known { objects, place, collider } = world;
-        let mut areas = Vec::new();
-        let mut inside = Table::new();
-        let mut strange = Vec::new();
-        for (id, collider) in collider.iter() {
-            let outermost = objects.parents(id).last().unwrap_or(id);
-            if objects.get(outermost).is_none_or(|object| object.parent.is_some()) {
-                strange.push(id);
-                continue;
-            }
-            put_inside(&mut inside, objects, id);
-            let place = objects.place(place, id);
-            let area = Area::around(place.position.into(), reach_at_most(collider, &place));
-            areas.push((place.position, area, id));
+impl Nearby {
+    fn new(room: u32) -> Nearby {
+        Nearby {
+            watch: Watch::default(),
+            is_new: AtomicBool::new(true),
+            lock: AtomicBool::new(false),
+            room,
+            lists: Lists::new(room),
+            family: Family::new(room),
         }
-        let count = (areas.len() + strange.len()) as u32;
-        Made { watch: Watch::default(), count, areas: Areas::new(areas), inside, strange }
     }
 
-    /// What changed since the index was made. Nothing if that is not known, for example
-    /// because a rule put another table in place of the old one.
-    fn changed<'a>(&'a self, world: Known<'a>) -> Option<Changed<'a>> {
-        let changes = [
-            world.objects.changes(&self.watch)?,
-            world.place.changes(&self.watch)?,
-            world.collider.changes(&self.watch)?,
-        ];
-        Some(Changed { changes, inside: &self.inside, collider: world.collider })
+    /// Takes over what changed since the last time. Nothing if it is quicker without, or if this
+    /// is not possible before the next system.
+    fn take_over(&self, world: &Blocks) -> Option<()> {
+        let Blocks { objects, place, collider, .. } = *world;
+        let changes =
+            [objects.noted(&self.watch)?, place.noted(&self.watch)?, collider.noted(&self.watch)?];
+        let count = objects.places().max(place.places()).max(collider.places());
+        if count < FEW || count > self.room {
+            return None;
+        }
+        let mut changed = Vec::new();
+        let mut is_known = !self.is_new.swap(false, Ordering::Relaxed);
+        for changes in changes {
+            is_known &= changes.take(|index| changed.push(index));
+        }
+        if !is_known {
+            changed = (0..count).collect();
+        }
+        for index in &changed {
+            let outer = objects.at_index(*index).and_then(|(_, object)| object.parent);
+            self.family.put(*index, outer.map(EntityId::index).filter(|outer| *outer < count));
+        }
+        for index in changed {
+            self.family.with_inner(index, |index| self.put(index, world));
+        }
+        Some(())
     }
-}
 
-/// Notes what is inside of what, from an object to the outermost one around it.
-fn put_inside(inside: &mut Table<Vec<EntityId>>, objects: &Objects, id: EntityId) {
-    // If something is noted to be inside of it, then so is where it is itself.
-    if inside.has(id) {
-        return;
-    }
-    let mut inner = id;
-    for outer in objects.parents(id) {
-        if let Some(others) = inside.get_mut(outer) {
-            others.push(inner);
+    fn put(&self, index: u32, world: &Blocks) {
+        let Blocks { objects, place, collider, .. } = *world;
+        let Some((id, own)) = collider.at_index(index) else {
+            self.lists.take_out(index);
+            return;
+        };
+        // What is inside of itself, or of something that is gone, can be somewhere else without
+        // a change of any object around it.
+        let outermost = objects.parents(id).last().unwrap_or(id);
+        if objects.get(outermost).is_none_or(|object| object.parent.is_some()) {
+            self.lists.put(index, None);
             return;
         }
-        inside.set(outer, Vec::from([inner]));
-        inner = outer;
+        let place = objects.place(place, id);
+        let area = Area::around(place.position.into(), reach_at_most(own, &place));
+        self.lists.put(index, Some(&area));
     }
 }
 
-/// What changed since the index was made, by places in the pool.
-struct Changed<'a> {
-    changes: [&'a Changes; 3],
-    inside: &'a Table<Vec<EntityId>>,
-    collider: &'a Table<Collider>,
+/// Keeps other threads out until it is dropped.
+struct Lock<'a>(&'a AtomicBool);
+
+impl Lock<'_> {
+    fn wait_for(is_taken: &AtomicBool) -> Lock<'_> {
+        while is_taken.swap(true, Ordering::Acquire) {
+            spin_loop();
+        }
+        Lock(is_taken)
+    }
 }
 
-impl Changed<'_> {
-    fn has(&self, index: u32) -> bool {
-        self.changes.iter().any(|changes| changes.has(index))
-    }
-
-    /// Every collider that may be somewhere else than before, or have another form.
-    fn colliders(&self) -> Vec<EntityId> {
-        let mut found = Vec::new();
-        let words = self.changes.iter().map(|changes| changes.words()).max().unwrap_or(0);
-        for word in 0..words {
-            let mut bits = self.changes.iter().fold(0, |bits, changes| bits | changes.word(word));
-            while bits != 0 {
-                self.add_all_at(64 * word + bits.trailing_zeros(), &mut found);
-                // Without the lowest one.
-                bits &= bits - 1;
-            }
-        }
-        found
-    }
-
-    /// Adds the collider at a place in the pool, and all that move along with it.
-    ///
-    /// Something that was put into another object since then has changed itself, so it is
-    /// enough to know what was inside when the index was made. What is inside and changed as
-    /// well has its own turn, together with all that is inside of it.
-    fn add_all_at(&self, index: u32, found: &mut Vec<EntityId>) {
-        found.extend(self.collider.at_index(index).map(|(id, _)| id));
-        let Some((_, inside)) = self.inside.at_index(index) else { return };
-        let mut waiting = inside.clone();
-        while let Some(id) = waiting.pop() {
-            if self.has(id.index()) {
-                continue;
-            }
-            if self.collider.has(id) {
-                found.push(id);
-            }
-            waiting.extend(self.inside.get(id).into_iter().flatten());
-        }
+impl Drop for Lock<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }

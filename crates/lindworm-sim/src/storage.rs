@@ -5,6 +5,7 @@ use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::{Index, IndexMut};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use crate::{StateHash, StateHasher};
 
@@ -53,16 +54,26 @@ crate::hash_fields!(EntityId { index, generation });
 pub struct Watch(Arc<()>);
 
 /// Which places in a pool may have another value than when somebody began to watch.
+///
+/// The numbers are atomic so that [`Changes::take`] works with a world that is only shared.
 pub struct Changes {
     /// Does not keep the watch alive.
     watch: Weak<()>,
-    /// Whether everything may have changed. Then `words` says nothing.
-    is_all: bool,
+    /// Whether everything may have changed. Then `words` does not say all of it.
+    is_all: AtomicBool,
     /// One bit for each place, 64 in a word. What is missing at the end did not change.
-    words: Vec<u64>,
+    words: Vec<AtomicU64>,
+    /// One bit for each word that has any, so that a few changes are found quickly among
+    /// millions of places.
+    groups: Vec<AtomicU64>,
 }
 
 impl Changes {
+    fn new(watch: &Watch) -> Changes {
+        let (words, groups) = (Vec::new(), Vec::new());
+        Changes { watch: Arc::downgrade(&watch.0), is_all: AtomicBool::new(false), words, groups }
+    }
+
     fn is_for(&self, watch: &Watch) -> bool {
         core::ptr::eq(self.watch.as_ptr(), Arc::as_ptr(&watch.0))
     }
@@ -70,9 +81,11 @@ impl Changes {
     fn note(&mut self, index: u32) {
         let word = (index / 64) as usize;
         if word >= self.words.len() {
-            self.words.resize(word + 1, 0);
+            self.words.resize_with(word + 1, AtomicU64::default);
+            self.groups.resize_with(word / 64 + 1, AtomicU64::default);
         }
-        self.words[word] |= 1 << (index % 64);
+        *self.words[word].get_mut() |= 1 << (index % 64);
+        *self.groups[word / 64].get_mut() |= 1 << (word % 64);
     }
 
     /// Whether the value at this place may have changed.
@@ -82,7 +95,7 @@ impl Changes {
 
     /// The same for 64 places at once. The lowest bit is for the place `64 * word`.
     pub fn word(&self, word: u32) -> u64 {
-        self.words.get(word as usize).copied().unwrap_or(0)
+        self.words.get(word as usize).map_or(0, |word| word.load(Relaxed))
     }
 
     /// How many words there are. All after them are 0.
@@ -91,16 +104,39 @@ impl Changes {
     }
 
     /// The places that [`Changes::has`], in their order.
-    fn places(&self) -> impl Iterator<Item = usize> {
-        self.words.iter().enumerate().flat_map(|(number, word)| {
-            let mut left = *word;
-            core::iter::from_fn(move || {
-                let bit = (left != 0).then_some(left.trailing_zeros())?;
-                left &= left - 1;
-                Some(number * 64 + bit as usize)
-            })
-        })
+    pub fn places(&self) -> impl Iterator<Item = u32> {
+        let groups = (0..).zip(&self.groups);
+        let words = groups.flat_map(|(number, group)| bits(64 * number, group.load(Relaxed)));
+        words.flat_map(|word| bits(64 * word, self.word(word)))
     }
+
+    /// Calls `found` for each place that changed, and forgets it. From then on, only what
+    /// changes after this counts. Returns whether these are all of them. If not, everything may
+    /// have changed.
+    ///
+    /// If two threads do this at the same time, each change goes to only one of them.
+    pub fn take(&self, mut found: impl FnMut(u32)) -> bool {
+        for (number, group) in (0..).zip(&self.groups) {
+            // Most have none, and only to read is quicker.
+            if group.load(Relaxed) == 0 {
+                continue;
+            }
+            for word in bits(64 * number, group.swap(0, Relaxed)) {
+                let places = self.words[word as usize].swap(0, Relaxed);
+                bits(64 * word, places).for_each(&mut found);
+            }
+        }
+        !(self.is_all.load(Relaxed) && self.is_all.swap(false, Relaxed))
+    }
+}
+
+/// The places of the bits in a word, whose lowest one is for the place `first`.
+fn bits(first: u32, mut word: u64) -> impl Iterator<Item = u32> {
+    core::iter::from_fn(move || {
+        let bit = (word != 0).then_some(word.trailing_zeros())?;
+        word &= word - 1;
+        Some(first + bit)
+    })
 }
 
 /// The [`Changes`] of a table or a pool, for each who watches it. They are not a part of
@@ -117,13 +153,10 @@ impl Clone for Watched {
 impl Watched {
     fn start(&mut self, watch: &Watch) {
         self.0.retain(|changes| changes.watch.strong_count() > 0);
-        if let Some(changes) = self.0.iter_mut().find(|changes| changes.is_for(watch)) {
-            changes.is_all = false;
-            changes.words.fill(0);
-            return;
+        match self.of(watch) {
+            Some(changes) => _ = changes.take(|_| {}),
+            None => self.0.push(Changes::new(watch)),
         }
-        let watch = Arc::downgrade(&watch.0);
-        self.0.push(Changes { watch, is_all: false, words: Vec::new() });
     }
 
     #[inline]
@@ -135,12 +168,16 @@ impl Watched {
 
     fn note_all(&mut self) {
         for changes in &mut self.0 {
-            changes.is_all = true;
+            *changes.is_all.get_mut() = true;
         }
     }
 
+    fn of(&self, watch: &Watch) -> Option<&Changes> {
+        self.0.iter().find(|changes| changes.is_for(watch))
+    }
+
     fn since(&self, watch: &Watch) -> Option<&Changes> {
-        self.0.iter().find(|changes| changes.is_for(watch)).filter(|changes| !changes.is_all)
+        self.of(watch).filter(|changes| !changes.is_all.load(Relaxed))
     }
 }
 
@@ -151,7 +188,8 @@ fn follow<T: Clone>(rows: &mut Vec<T>, now: &[T], changes: Option<&Changes>) {
     let (known, new) = now.split_at(rows.len());
     match changes {
         Some(changes) => {
-            for place in changes.places().take_while(|place| *place < known.len()) {
+            let places = changes.places().map(|place| place as usize);
+            for place in places.take_while(|place| *place < known.len()) {
                 rows[place].clone_from(&known[place]);
             }
         }
@@ -284,6 +322,17 @@ impl<T> Pool<T> {
     /// The same as [`Table::changes`]. Added and removed entities are among them.
     pub fn changes(&self, watch: &Watch) -> Option<&Changes> {
         self.watched.since(watch)
+    }
+
+    /// The same as [`Table::noted`].
+    pub fn noted(&self, watch: &Watch) -> Option<&Changes> {
+        self.watched.of(watch)
+    }
+
+    /// How many places there are, also those of entities that are gone. The index of every
+    /// entity is lower.
+    pub fn places(&self) -> u32 {
+        self.slots.len() as u32
     }
 
     /// The same as [`Table::follow`].
@@ -500,6 +549,12 @@ impl<T> Table<T> {
         self.iter().map(|(id, _)| id).collect()
     }
 
+    /// How many places there are, also without a value. The index of every entity that has one
+    /// is lower.
+    pub fn places(&self) -> u32 {
+        self.rows.len() as u32
+    }
+
     /// Notes from now on which values may have changed, for something that is worked out
     /// from them. Any number of others can watch as well.
     pub fn watch(&mut self, watch: &Watch) {
@@ -510,6 +565,11 @@ impl<T> Table<T> {
     /// if everything may have, for example because this is another table than then.
     pub fn changes(&self, watch: &Watch) -> Option<&Changes> {
         self.watched.since(watch)
+    }
+
+    /// The same, also if everything may have changed, for [`Changes::take`].
+    pub fn noted(&self, watch: &Watch) -> Option<&Changes> {
+        self.watched.of(watch)
     }
 
     /// Makes this the same as `now`, and watches that from now on. If this is what the last call

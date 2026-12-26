@@ -125,11 +125,10 @@ The distance counts from the edge of a collider, whether it is solid or not. An 
 
 `near` does not look at layers. Leave out what does not count with `is_in_layer`.
 
-Hundreds of calls in a tick are fine, also in a game with thousands of colliders. A rule that asks often only looks at what is close, and at everything that changed since the rule began. Three things take longer:
+Thousands of calls in a tick are fine, also in a level with a hundred thousand colliders. Each one only looks at what is close, and it does not matter whether objects move in between. Two things take longer:
 
-- The first tick in which a rule asks often. It looks at every collider in each call.
-- `world.place.iter_mut()` and `world.collider.iter_mut()` before a call in the same rule, because then everything may have changed. Change single objects with `world.place[id]` instead.
-- Thousands of objects that all ask and move in the same rule. Let some of them ask in one tick and the others in the next.
+- `world.place.iter_mut()` and `world.collider.iter_mut()` between two calls, because then everything may have changed. Change single objects with `world.place[id]` instead.
+- A rule that adds many thousands of new objects and asks after each of them. Add them all first, and ask in the next rule.
 
 ## What is on a line
 

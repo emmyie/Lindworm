@@ -38,6 +38,12 @@ impl<T> List<T> {
     }
 }
 
+impl<T> FromIterator<T> for List<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> List<T> {
+        List(items.into_iter().collect())
+    }
+}
+
 impl<T> Index<u32> for List<T> {
     type Output = T;
     fn index(&self, index: u32) -> &T {

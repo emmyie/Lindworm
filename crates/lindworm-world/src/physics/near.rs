@@ -1,23 +1,24 @@
 //! Finds the objects around a place.
 
 use alloc::vec::Vec;
+use core::iter::once;
 
 use lindworm_sim::{EntityId, Fx, Vec2};
 
-use super::Group;
-use super::areas::Area;
+use super::area::Area;
 use super::fine::{Fine, Fine2};
 use super::list::List;
+use super::solid::Solid;
 use super::solver::{Mover, Part};
+use super::{Group, half_of, turn};
 use crate::{Blocks, Collider, Form, Place};
 
 /// Everything with a collider that is at most `radius` away from `point`, the closest
 /// first. Those that are equally far away are in the order of their IDs.
 pub fn near(blocks: &Blocks, point: Vec2, radius: Fx) -> Vec<EntityId> {
-    blocks.index.note_question();
     let (point, radius) = (Fine2::from(point), Fine::from(radius));
     let colliders = blocks.collider;
-    let mut found = match blocks.index.maybe_in(Area::around(point, radius), blocks) {
+    let mut found = match blocks.index.maybe_in(once(Area::around(point, radius)), blocks) {
         Some(ids) => {
             let some = ids.into_iter().filter_map(|id| Some((id, colliders.get(id)?)));
             look_at(some, blocks, point, radius)
@@ -25,8 +26,6 @@ pub fn near(blocks: &Blocks, point: Vec2, radius: Fx) -> Vec<EntityId> {
         None => look_at(colliders.iter(), blocks, point, radius),
     };
     found.sort();
-    // The index can name something twice, but it is equally far away both times.
-    found.dedup();
     found.into_iter().map(|(_, id)| id).collect()
 }
 
@@ -37,9 +36,6 @@ fn look_at<'a>(
     point: Fine2,
     radius: Fine,
 ) -> Vec<(Fine, EntityId)> {
-    // Everything belongs to the mover that stands still, as if nothing had a body.
-    let group = Group::empty(blocks.objects);
-
     let mut found = Vec::new();
     for (id, collider) in colliders {
         let place = blocks.objects.place(blocks.place, id);
@@ -50,13 +46,41 @@ fn look_at<'a>(
         {
             continue;
         }
-        let parts = group.parts(id, collider, &place);
-        let distances = parts.iter().map(|part| distance(part, &group.solver.movers, point));
-        if let Some(distance) = distances.min().filter(|distance| *distance <= radius) {
-            found.push((distance, id));
-        }
+        let distance = match simple(collider, &place) {
+            Some(solid) => Some(solid.distance_to(point)),
+            None => distance_to_parts(id, collider, &place, point, blocks),
+        };
+        found
+            .extend(distance.filter(|distance| *distance <= radius).map(|distance| (distance, id)));
     }
     found
+}
+
+/// A box or a circle, which most colliders are. It needs none of what physics has to know.
+fn simple(collider: &Collider, place: &Place) -> Option<Solid> {
+    let half = half_of(collider, place);
+    let is_round = collider.form == Form::Round;
+    let is_simple = is_round || collider.form == Form::Box;
+    // Without a size, there is nothing.
+    (is_simple && half.x > Fine::ZERO && half.y > Fine::ZERO).then(|| Solid {
+        center: place.position.into(),
+        along: Fine2::from_turn(turn(place.angle)),
+        half: if is_round { half.widened() } else { half },
+        is_round,
+    })
+}
+
+fn distance_to_parts(
+    id: EntityId,
+    collider: &Collider,
+    place: &Place,
+    point: Fine2,
+    blocks: &Blocks,
+) -> Option<Fine> {
+    // Everything belongs to the mover that stands still, as if nothing had a body.
+    let group = Group::empty(blocks.objects);
+    let parts = group.parts(id, collider, place);
+    parts.iter().map(|part| distance(part, &group.solver.movers, point)).min()
 }
 
 /// At least as much as [`reach`], and quicker for a free form with many corners.

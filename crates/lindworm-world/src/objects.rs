@@ -219,6 +219,16 @@ impl Objects {
         self.pool.at_index(index)
     }
 
+    /// The same as [`Table::noted`].
+    pub(crate) fn noted(&self, watch: &Watch) -> Option<&Changes> {
+        self.pool.noted(watch)
+    }
+
+    /// The same as [`Pool::places`].
+    pub(crate) fn places(&self) -> u32 {
+        self.pool.places()
+    }
+
     /// The same as [`Table::changes`].
     pub(crate) fn changes(&self, watch: &Watch) -> Option<&Changes> {
         self.pool.changes(watch)

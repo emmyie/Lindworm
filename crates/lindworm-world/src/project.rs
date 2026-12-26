@@ -501,12 +501,11 @@ pub fn restart(new: &mut Objects, old: &Objects) {
 }
 
 /// Gets ready for the questions that the system will most likely ask.
-pub fn begin_system(world: &mut impl Project, name: &'static str) {
-    world.indexed().begin_system(name);
+pub fn begin_system(world: &mut impl Project) {
+    world.indexed().begin_system();
 }
 
-pub fn end_system(world: &mut impl Project, name: &'static str) {
-    world.indexed().index.end_system(name);
+pub fn end_system(world: &mut impl Project) {
     remove_gone(world);
 }
 
@@ -1040,18 +1039,18 @@ macro_rules! __world {
                 $($crate::System {
                     name: stringify!($always),
                     run: |world, _| {
-                        $crate::__private::begin_system(world, stringify!($always));
+                        $crate::__private::begin_system(world);
                         $always(world);
-                        $crate::__private::end_system(world, stringify!($always));
+                        $crate::__private::end_system(world);
                     },
                 },)*
                 $($crate::System {
                     name: stringify!($system),
                     run: |world, _| {
                         if !world.__pause.is_on {
-                            $crate::__private::begin_system(world, stringify!($system));
+                            $crate::__private::begin_system(world);
                             $system(world);
-                            $crate::__private::end_system(world, stringify!($system));
+                            $crate::__private::end_system(world);
                         }
                     },
                 },)*

@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Vec2, hash_fields};
 
-use super::areas::Area;
+use super::area::Area;
 use super::convex::Convex;
 use super::fine::{Fine, Fine2};
 use super::near::reach_at_most;
@@ -39,16 +39,21 @@ struct Line {
     length: Fine,
 }
 
+/// Colliders are looked for around pieces of a line, which are about this long.
+const PIECE: Fine = Fine::ratio(8, 1);
+
+/// A very long line has this many of them, which are longer then.
+const PIECES: i64 = 64;
+
 /// How many tiles of a line are looked at in one go.
 const TILES_AT_ONCE: i64 = 8;
 
 /// Everything with a collider or solid tiles on the line between two points, the closest
 /// first. If some are equally far away, they are in the order of their IDs.
 pub fn on_line(blocks: &Blocks, from: Vec2, to: Vec2) -> Vec<Hit> {
-    blocks.index.note_question();
     let Some(line) = Line::between(from.into(), to.into()) else { return Vec::new() };
     let colliders = blocks.collider;
-    let mut found = match blocks.index.maybe_in(Area::between(from.into(), to.into()), blocks) {
+    let mut found = match blocks.index.maybe_in(line.areas(), blocks) {
         Some(ids) => {
             let some = ids.into_iter().filter_map(|id| Some((id, colliders.get(id)?)));
             colliders_on(&line, some, blocks)
@@ -62,8 +67,6 @@ pub fn on_line(blocks: &Blocks, from: Vec2, to: Vec2) -> Vec<Hit> {
         found.extend(line.first_tile(&map).map(|hit| Hit { is_solid, ..hit }));
     }
     found.sort_by_key(|hit| (hit.distance, hit.object, hit.cell));
-    // The index can name something twice.
-    found.dedup();
     found
 }
 
@@ -103,6 +106,20 @@ impl Line {
         let part = |part: Fine| part.over(length);
         let way = Fine2::new(part((end - start).x), part((end - start).y));
         (length > Fine::ZERO).then_some(Line { start, way, length })
+    }
+
+    /// Boxes with all of the line inside. One around a whole slanted line would have half of a
+    /// level in it.
+    fn areas(&self) -> impl Iterator<Item = Area> {
+        let step = PIECE.max(self.length * Fine::ratio(1, PIECES));
+        // More than what is rounded away on such a line.
+        let room = self.length * Fine::ratio(1, 1 << 28) + Fine::ratio(1, 1000);
+        let room = Fine2::new(room, room);
+        let starts = core::iter::successors(Some(Fine::ZERO), move |start| Some(*start + step));
+        starts.take_while(|start| *start < self.length).map(move |start| {
+            let ends = Area::between(self.at(start), self.at((start + step).min(self.length)));
+            Area { low: ends.low - room, high: ends.high + room }
+        })
     }
 
     fn at(&self, distance: Fine) -> Fine2 {

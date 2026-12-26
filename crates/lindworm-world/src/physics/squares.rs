@@ -11,17 +11,17 @@ use core::ops::RangeInclusive;
 
 use lindworm_sim::EntityId;
 
-use super::areas::Area;
+use super::area::Area;
 
 /// The size of a square, its row, and its place in the row.
-type Square = (u32, i64, i64);
+pub type Square = (u32, i64, i64);
 
 /// The smallest squares. Smaller ones would only take more memory: measured with one thing on
 /// each 0.5 to 1,000 square units.
-const SMALLEST: u32 = 34;
+pub const SMALLEST: u32 = 34;
 
 /// There are only four of these, which end where the numbers do.
-const LARGEST: u32 = i64::BITS - 1;
+pub const LARGEST: u32 = i64::BITS - 1;
 
 #[derive(Default)]
 pub struct Squares {
@@ -73,7 +73,7 @@ impl Squares {
     }
 }
 
-fn square_of(area: &Area) -> Square {
+pub fn square_of(area: &Area) -> Square {
     let [low, high] = area.corners();
     let side = (0..2).map(|axis| high[axis].saturating_sub(low[axis])).fold(0, i64::max);
     let size = (i64::BITS - side.leading_zeros()).clamp(SMALLEST, LARGEST);
@@ -84,7 +84,7 @@ fn square_of(area: &Area) -> Square {
 
 /// The first and the last square of this size, from the left and from below, that may have
 /// something in this area.
-fn around(area: &Area, size: u32) -> [[i64; 2]; 2] {
+pub fn around(area: &Area, size: u32) -> [[i64; 2]; 2] {
     if size == LARGEST {
         // Only here, a box can be larger than its square.
         return [[-1; 2], [0; 2]];
