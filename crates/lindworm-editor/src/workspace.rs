@@ -24,6 +24,7 @@ use crate::game_settings::use_defaults_of;
 use crate::lock::Lock;
 use crate::marks::{Mark, Marks};
 use crate::names;
+use crate::outline::At;
 use crate::pictures::PictureFiles;
 use crate::progress::Progress;
 use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode, RUNS, SCENE_FILE};
@@ -362,7 +363,8 @@ impl Workspace {
         let scene = self.document.scene();
         let hidden = self.marks.with_contents(Mark::Hidden, scene);
         let wanted = self.stage.wanted_with(&self.selection);
-        let sight = Sight { hidden, window: self.view.window, wanted };
+        let middle = self.view.middle_of_scene(false);
+        let sight = Sight { hidden, window: self.view.window, wanted, middle };
         let mut alone = self.document.alone();
         alone.chosen.settings.language.clone_from(&self.view.language);
         let stage = Stage::seen(&alone, sight);
@@ -374,6 +376,13 @@ impl Workspace {
             && Stage::new(self.document.all()).has_camera();
         self.locked = self.marks.with_contents(Mark::Locked, scene);
         self.measure_texts();
+    }
+
+    /// Shows the scene as seen from closer by, if the view is far away from where it was.
+    pub fn follow_view(&mut self) {
+        if self.stage.is_far_from(self.view.middle_of_scene(false)) {
+            self.look_at_marks();
+        }
     }
 
     /// The sizes of texts depend on the fonts and pictures too.
@@ -1219,7 +1228,7 @@ impl Workspace {
         &mut self,
         name: &str,
         parent: Option<u32>,
-        position: [f32; 2],
+        position: At,
         parts: Vec<Part>,
     ) -> u32 {
         self.add_object_with(name, parent, position, parts, Vec::new())
@@ -1230,7 +1239,7 @@ impl Workspace {
         &mut self,
         name: &str,
         parent: Option<u32>,
-        position: [f32; 2],
+        position: At,
         parts: Vec<Part>,
         more: Vec<Change>,
     ) -> u32 {
@@ -1262,7 +1271,7 @@ impl Workspace {
 
     /// Adds copied objects, and selects them. Returns whether the text was one.
     /// `at` is where their middle goes, if not where they were copied.
-    pub fn paste(&mut self, text: &str, at: Option<[f32; 2]>) -> bool {
+    pub fn paste(&mut self, text: &str, at: Option<At>) -> bool {
         if let Some(reason) = self.document.cycle_in(text) {
             self.complain(reason);
             return true;
@@ -1274,17 +1283,17 @@ impl Workspace {
         let Some(at) = at else { return true };
         self.update_stage();
         let moved = self.document.outermost(&self.selection);
-        let centers: Vec<[f32; 2]> = moved.iter().map(|id| self.stage.bounds(*id).center).collect();
+        let centers: Vec<At> = moved.iter().map(|id| self.stage.bounds(*id).center).collect();
         let middle = [0, 1].map(|axis| {
             let values = || centers.iter().map(|center| center[axis]);
-            (values().fold(f32::MAX, f32::min) + values().fold(f32::MIN, f32::max)) / 2.0
+            (values().fold(f64::MAX, f64::min) + values().fold(f64::MIN, f64::max)) / 2.0
         });
         let place = |id: &u32| {
             let position = self.stage.position(*id);
             let goal = [0, 1].map(|axis| position[axis] + at[axis] - middle[axis]);
             (*id, goal)
         };
-        let goals: Vec<(u32, [f32; 2])> = moved.iter().map(place).collect();
+        let goals: Vec<(u32, At)> = moved.iter().map(place).collect();
         let changes = self.stage.move_all(&self.document, &goals, None);
         self.document.apply_during(gesture, "Paste", changes);
         true

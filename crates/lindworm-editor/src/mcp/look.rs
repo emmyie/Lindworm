@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use lindworm_link::{
-    FieldKind, Heard, Mark, MarkForm, Named, ObjectInfo, Soundscape, ValueName, Watched, Whose,
+    FieldKind, Heard, MarkForm, Named, ObjectInfo, Scenery, Soundscape, ValueName, Watched, Whose,
 };
 use lindworm_world::{ENGINE_VERSION, EntityId};
 use serde::Deserialize;
@@ -74,7 +74,7 @@ pub fn look(folder: &Folder, arguments: Value, kept: &mut Kept) -> Result<String
         describe_log(&mut text, &log);
     }
     describe_sounds(&mut text, &moment.sounds);
-    describe_marks(&mut text, &moment.views[0].marks);
+    describe_marks(&mut text, &moment.views[0]);
     describe_progress(&mut text, &moment.chosen);
     let is_wanted =
         |name: &str| components.is_empty() || components.iter().any(|known| known == name);
@@ -187,22 +187,30 @@ fn compare_objects(text: &mut String, rows: &[Row]) {
 }
 
 /// What rules drew with `world.debug`.
-fn describe_marks(text: &mut String, marks: &[Mark]) {
+fn describe_marks(text: &mut String, view: &Scenery) {
+    let marks = &view.marks;
     if marks.is_empty() {
         return;
     }
     text.push_str("Drawn with world.debug:\n");
-    let at = |[x, y]: [f32; 2]| format!("{} {}", decimal(x, 2), decimal(y, 2));
+    let two = |x: f64, y: f64| format!("{} {}", decimal(x, 2), decimal(y, 2));
+    let at = |at: &[f32; 2]| {
+        let [x, y] = view.in_world(*at);
+        two(x, y)
+    };
     for mark in marks.iter().take(MOST_MARKS) {
         let about = match &mark.form {
-            MarkForm::Line { from, to } => format!("line from {} to {}", at(*from), at(*to)),
+            MarkForm::Line { from, to } => format!("line from {} to {}", at(from), at(to)),
             MarkForm::Rect { center, half } => {
-                format!("rect at {} of the size {}", at(*center), at(half.map(|half| half * 2.0)))
+                format!("rect at {} of the size {}", at(center), {
+                    let [width, height] = half.map(|half| f64::from(half) * 2.0);
+                    two(width, height)
+                })
             }
             MarkForm::Circle { center, radius } => {
-                format!("circle at {} with the radius {}", at(*center), decimal(*radius, 2))
+                format!("circle at {} with the radius {}", at(center), decimal(*radius, 2))
             }
-            MarkForm::Text { center, text } => format!("text at {}: {text}", at(*center)),
+            MarkForm::Text { center, text } => format!("text at {}: {text}", at(center)),
         };
         let _ = writeln!(text, "  {about}");
     }
@@ -566,7 +574,7 @@ deterministic.\n",
 
 #[cfg(test)]
 mod tests {
-    use lindworm_link::Moment;
+    use lindworm_link::{Mark, Moment};
 
     use super::*;
     use crate::runs::Player;
@@ -663,22 +671,27 @@ mod tests {
     #[test]
     fn what_rules_draw_is_told() {
         let mark = |form| Mark { color: [255; 4], form };
-        let mut marks = vec![
+        let marks = vec![
             mark(MarkForm::Line { from: [0.0, 1.0], to: [2.5, 1.0] }),
             mark(MarkForm::Rect { center: [1.0, 1.0], half: [2.0, 0.5] }),
             mark(MarkForm::Circle { center: [1.0, 1.0], radius: 3.0 }),
             mark(MarkForm::Text { center: [0.0, 0.0], text: "awake".to_owned() }),
         ];
+        let mut view = Scenery { marks, ..Scenery::default() };
         let mut text = String::new();
-        describe_marks(&mut text, &marks);
+        describe_marks(&mut text, &view);
         assert_eq!(
             text,
             "Drawn with world.debug:\n  line from 0 1 to 2.5 1\n  rect at 1 1 of the size 4 1\n  \
              circle at 1 1 with the radius 3\n  text at 0 0: awake\n"
         );
-        marks.extend(vec![marks[0].clone(); 30]);
-        describe_marks(&mut text, &marks);
+        view.marks.extend(vec![view.marks[0].clone(); 30]);
+        describe_marks(&mut text, &view);
         assert!(text.ends_with("  ... and 14 more\n"), "{text}");
+        view.origin = [1_000_000_000, 0];
+        text.clear();
+        describe_marks(&mut text, &view);
+        assert!(text.contains("line from 1000000000 1 to 1000000002.5 1\n"), "{text}");
     }
 
     #[test]

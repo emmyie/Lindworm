@@ -6,6 +6,7 @@ use lindworm_world::Part;
 use crate::actions::part;
 use crate::assets::{Asset, KnownFiles};
 use crate::names::title;
+use crate::outline::At;
 use crate::project::files::name;
 use crate::project::{FileEntry, Folder};
 use crate::workspace::Workspace;
@@ -54,7 +55,7 @@ impl Workspace {
     }
 
     /// Adds a text that is written with a font.
-    pub fn add_font_object(&mut self, font: &str, at: [f32; 2]) {
+    pub fn add_font_object(&mut self, font: &str, at: At) {
         let file = name(font);
         let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
         self.add_object(&title(stem), None, at, vec![part("text", &[("font", font)])]);

@@ -88,7 +88,7 @@ struct Other {
 #[derive(Deserialize)]
 #[serde(untagged, expecting = "expected a place such as [3, 0.5], or the name of an object")]
 enum Mouse {
-    Place([f32; 2]),
+    Place([f64; 2]),
     Object(String),
 }
 
@@ -711,7 +711,7 @@ fn with_mouse(pads: &Pads, mouse: [i16; 2]) -> Pads {
 /// or be gone.
 ///
 /// Player 1 has the first view. With a shared window, menus are in views of their own.
-fn place_of<'a>(now: &'a Moment, mouse: &Mouse) -> Option<(&'a Scenery, [f32; 2])> {
+fn place_of<'a>(now: &'a Moment, mouse: &Mouse) -> Option<(&'a Scenery, [f64; 2])> {
     let wanted = match mouse {
         Mouse::Place(place) => return Some((&now.views[0], *place)),
         Mouse::Object(wanted) => find(&now.objects, wanted),
@@ -719,12 +719,12 @@ fn place_of<'a>(now: &'a Moment, mouse: &Mouse) -> Option<(&'a Scenery, [f32; 2]
     let is_wanted = |id: u64| wanted.iter().any(|object| object.id == id);
     now.views.iter().find_map(|view| {
         let found = view.items.iter().find(|item| is_wanted(item.object))?;
-        Some((view, found.center))
+        Some((view, view.in_world(found.center)))
     })
 }
 
 /// Where the mouse has to be in the window for this place in a view, in the units of a [`Pad`].
-fn in_view(view: &Scenery, place: [f32; 2]) -> [i16; 2] {
+fn in_view(view: &Scenery, place: [f64; 2]) -> [i16; 2] {
     // Half of a window is this many times as wide and high as half the height of a camera. The
     // keys of this tool come from a window that is just as wide as every camera has to be.
     const WINDOW: [f32; 2] = [16.0 / 9.0, 1.0];
@@ -735,6 +735,7 @@ fn in_view(view: &Scenery, place: [f32; 2]) -> [i16; 2] {
     let shown = if shape >= 1.0 { [WINDOW[0] * shape, 1.0] } else { [WINDOW[0], 1.0 / shape] };
     let middle = [left + right - 1.0, bottom + top - 1.0];
     let half = (view.height / 2.0).max(f32::EPSILON);
+    let place = view.seen_from_origin(place);
     let part = |axis: usize| {
         let inner = (place[axis] - view.center[axis]) / half / shown[axis];
         let outer = (inner * size[axis] + middle[axis]) * WINDOW[axis];
@@ -1102,7 +1103,10 @@ fn is_young(world: &World) -> Option<String> {
     fn the_mouse_points_into_the_world() {
         let part = [0.0, 0.0, 1.0, 1.0];
         let view = Scenery { part, height: 20.0, center: [4.0, 0.0], ..Scenery::default() };
-        assert_eq!(in_view(&view, [9.0, -10.0]), [Pad::MOUSE_UNIT / 2, -Pad::MOUSE_UNIT]);
+        let wanted = [Pad::MOUSE_UNIT / 2, -Pad::MOUSE_UNIT];
+        assert_eq!(in_view(&view, [9.0, -10.0]), wanted);
+        let far = Scenery { origin: [2_000_000_000, -7], ..view };
+        assert_eq!(in_view(&far, [2_000_000_009.0, -17.0]), wanted);
     }
 
     /// The game has to find the place again that was meant.

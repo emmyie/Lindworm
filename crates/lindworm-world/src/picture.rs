@@ -4,19 +4,19 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::blocks::moved;
+use crate::blocks::{distance, moved};
 use crate::camera::{camera_of, shaken};
 use crate::drawing::{Layer, Moved, Ranking, backdrop_around};
 use crate::interface::{Area, Showing, is_dim, overlay_around, player_of_overlay};
 use crate::particles::{Left, Spot};
-use crate::physics::fine::Fine;
+use crate::physics::fine::{Fine, Fine2};
 use crate::sprite::sheet_of;
 use crate::tween::tint;
 use crate::view::{Cameras, View, own_view};
 use crate::writing::letters;
 use crate::{
     Align, Blocks, Cells, Color, Dot, Entry, Form, Grid, Ground, Mark, Outline, Overlay, Particles,
-    Piece, Place, Points, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
+    Piece, Place, Points, Quarters, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
 };
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
@@ -101,6 +101,9 @@ pub struct Painted {
     pub ground: Option<Ground>,
     /// Whether there is a [`Look::TileRow`] for each of its rows.
     pub by_row: bool,
+    /// Where the map is, and the width and height of its cells.
+    place: Place,
+    size: Vec2,
 }
 
 /// Tiles that move show another frame of the picture.
@@ -243,6 +246,7 @@ impl Frame {
 
 impl Painted {
     fn new(id: EntityId, tiles: &Tiles, blocks: &Blocks) -> Painted {
+        let (place, size) = tiles.grid(&blocks.objects.place(blocks.place, id));
         let sprite = Sprite { picture: tiles.picture.clone(), ..Sprite::default() };
         let sheet = sheet_of(blocks.sheets, &tiles.picture);
         let is_sorted = blocks.drawing.get(id).is_some_and(|drawing| drawing.by_height);
@@ -255,7 +259,34 @@ impl Painted {
             grid: sheet.map_or(Grid::Square, |sheet| sheet.grid),
             ground: sheet.and_then(|sheet| sheet.ground),
             by_row: tiles.by_row && is_sorted && layer.is_none(),
+            place,
+            size,
         }
+    }
+
+    /// A place in the map that is close to `middle`, or its corner if that is close enough. It
+    /// comes as the way there from the corner, in [`Quarters`] of a cell, and as where it is in
+    /// the world.
+    ///
+    /// Whoever draws with fewer digits counts from there. Cells far away from the corner would
+    /// not be exactly next to each other otherwise.
+    pub fn start_near(&self, middle: Vec2) -> (Quarters, Vec2) {
+        /// This many cells to a side can still be drawn exactly.
+        const CLOSE: i64 = 1024;
+        let along = Fine2::from(self.place.angle.direction());
+        let way = Fine2::from(distance(self.place.position, middle)).turned_back(along);
+        let size = Vec2::new(
+            self.size.x.saturating_mul(self.place.scale.x),
+            self.size.y.saturating_mul(self.place.scale.y),
+        );
+        let cells = [way.x.over(size.x.into()), way.y.over(size.y.into())];
+        let cells = cells.map(|at| i64::from(at.floor()) / CLOSE * CLOSE);
+        if cells == [0; 2] {
+            return ([0; 2], self.place.position);
+        }
+        let [x, y] = cells.map(|cells| Fine::ratio(cells, 1));
+        let inner = Fine2::new(x * self.size.x.into(), y * self.size.y.into());
+        (cells.map(|cells| cells * 4), self.place.point(inner.to_vec()))
     }
 
     /// The heights of its rows, if each of them stands by itself.

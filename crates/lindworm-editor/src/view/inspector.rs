@@ -1197,7 +1197,8 @@ fn new_number(edit: &NumberEdit, old: &str, field: &FieldInfo, step: f32) -> Str
     match (edit, field.range) {
         (NumberEdit::Typed(typed), _) => typed.trim().replace(',', "."),
         (NumberEdit::Steps(steps), _) => {
-            decimal(old.parse().unwrap_or(0.0) + *steps as f32 * step, digits)
+            let old: f64 = old.parse().unwrap_or(0.0);
+            decimal(old + f64::from(*steps) * exact(step), digits)
         }
         (NumberEdit::Part(part), Some([low, high])) => {
             let exact = low + part * (high - low);
@@ -1205,6 +1206,11 @@ fn new_number(edit: &NumberEdit, old: &str, field: &FieldInfo, step: f32) -> Str
         }
         (NumberEdit::Part(_), None) => old.to_owned(),
     }
+}
+
+/// A step as it is meant. An `f32` holds 0.1 with an error that shows in large numbers.
+fn exact(step: f32) -> f64 {
+    (f64::from(step) * 10_000.0).round() / 10_000.0
 }
 
 /// The field for a value of the first selected object.
@@ -1778,7 +1784,7 @@ fn show_value(
 
 /// A number with fewer digits. They would only flicker while the game runs.
 fn short(number: &str, digits: usize) -> String {
-    number.parse().map_or(number.to_owned(), |number| decimal(number, digits))
+    number.parse().map_or(number.to_owned(), |number: f64| decimal(number, digits))
 }
 
 fn link_name(workspace: &Workspace, scene: &str, text: &str) -> String {

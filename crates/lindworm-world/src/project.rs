@@ -1243,6 +1243,7 @@ macro_rules! __world {
                     tiles: &self.tiles,
                     sheets: self.__beginning.sheets(),
                     touches: &mut self.touches,
+                    log: &mut self.log,
                 }
             }
 

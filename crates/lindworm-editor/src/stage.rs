@@ -6,12 +6,13 @@
 use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document};
-use lindworm_link::{Drawn, DrawnLook, Scenery, number, point, radians};
+use lindworm_link::{Drawn, DrawnLook, Scenery, exact_point as point};
 use lindworm_player::{KeyReader, Media, Pictures};
 use lindworm_world::__private::{emit_for_editor, is_in_sight, keep_for_editor, show_at_rest};
 use lindworm_world::{
-    Align, AreaForm, Cell, EntityId, FieldValue, Form, Fx, Grid, Objects, Outline, Part, Place,
-    Points, Project, Quarters, Scene, Sheet, Swarm, Tile, TileForm, Tiles, Vec2, Vertical, edges,
+    Align, Angle, AreaForm, Cell, EntityId, FieldValue, Form, Fx, Grid, Objects, Outline, Part,
+    Place, Points, Project, Quarters, Scene, Sheet, Swarm, Tile, TileForm, Tiles, Vec2, Vertical,
+    edges,
 };
 
 use crate::outline::{self, At};
@@ -29,7 +30,7 @@ lindworm_world::project! {
 const ROUND: u32 = 90;
 
 /// The smallest size that dragging can make.
-const SMALLEST: f32 = 0.05;
+const SMALLEST: f64 = 0.05;
 
 /// Who looks through a camera.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -52,7 +53,7 @@ pub struct Stage {
     /// The objects that something in the scenery belongs to.
     drawn: HashSet<u32>,
     /// The middle of each text, and half its width and height, once they are measured.
-    texts: HashMap<u64, [[f32; 2]; 2]>,
+    texts: HashMap<u64, [At; 2]>,
     /// What the user does not want to see at the moment.
     hidden: HashSet<u32>,
     /// What is on another page of an interface, or scrolled out of sight.
@@ -68,10 +69,10 @@ pub struct Stage {
 /// A box around an object in the world, turned like the object.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Bounds {
-    pub center: [f32; 2],
+    pub center: At,
     /// In radians.
-    pub angle: f32,
-    pub half: [f32; 2],
+    pub angle: f64,
+    pub half: At,
 }
 
 /// The outline of a shape or a collider in the world.
@@ -94,7 +95,7 @@ pub struct Side {
 }
 
 /// A side of a platform holds things if it points up at least this much, as in the physics.
-const UPWARD: f32 = 0.5;
+const UPWARD: f64 = 0.5;
 
 /// What dragging a corner changes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -115,6 +116,15 @@ pub enum Sized {
     Nothing,
 }
 
+/// Where the scenery is seen from if the middle of the view is here. It stays the same for most
+/// moves of the view.
+fn origin_at(middle: At) -> [i32; 2] {
+    middle.map(|at| (at / CLOSE).round() as i32 * CLOSE as i32)
+}
+
+/// So far away, a number with 32 bits still has steps of less than a thousandth.
+const CLOSE: f64 = 2048.0;
+
 impl Stage {
     pub fn new(scene: &Scene) -> Stage {
         Stage::seen(scene, Sight::default())
@@ -122,7 +132,7 @@ impl Stage {
 
     /// The scene as the user looks at it.
     pub fn seen(scene: &Scene, sight: Sight) -> Stage {
-        let Sight { hidden, window, wanted } = sight;
+        let Sight { hidden, window, wanted, middle } = sight;
         // What the game's own components hold does not matter here.
         let (mut world, _) = World::load(0, scene);
         let own = world.objects.iter().filter(|(_, object)| object.part_of.is_none());
@@ -144,7 +154,8 @@ impl Stage {
                 contents.entry(copy).or_default().push(id);
             }
         }
-        let mut scenery = lindworm_link::picture(&world.picture());
+        let origin = origin_at(middle);
+        let mut scenery = lindworm_link::picture_from(&world.picture(), origin);
         if !hidden.is_empty() {
             let id = |entity| placed(&world.objects, EntityId::from_bits(entity));
             scenery.items.retain(|item| id(item.object).is_none_or(|id| !hidden.contains(&id)));
@@ -186,9 +197,15 @@ impl Stage {
             if let DrawnLook::Particles(swarm) = &mut item.look
                 && let Some(now) = Swarm::of(&self.world.blocks(), EntityId::from_bits(item.object))
             {
-                *swarm = lindworm_link::swarm(&now);
+                *swarm = lindworm_link::swarm(&now, self.scenery.origin);
             }
         }
+    }
+
+    /// Whether the view went so far that the scenery should be seen from somewhere else, so
+    /// that nothing in it is less exact than the screen.
+    pub fn is_far_from(&self, middle: At) -> bool {
+        (0..2).any(|axis| (middle[axis] - f64::from(self.scenery.origin[axis])).abs() > CLOSE * 1.5)
     }
 
     /// Goes on with the particles that flew before something was changed.
@@ -219,7 +236,10 @@ impl Stage {
         keys.fill_in(&mut self.scenery);
         media.fonts.measure(&mut self.scenery, media.pictures);
         let texts = self.scenery.items.iter().filter_map(|item| match &item.look {
-            DrawnLook::Text(words) => Some((item.object, words.area?)),
+            DrawnLook::Text(words) => {
+                let [center, half] = words.area?;
+                Some((item.object, [self.scenery.in_world(center), half.map(f64::from)]))
+            }
             _ => None,
         });
         self.texts = texts.collect();
@@ -277,7 +297,7 @@ impl Stage {
     }
 
     /// Where the point of the object is that moving it sets.
-    pub fn position(&self, id: u32) -> [f32; 2] {
+    pub fn position(&self, id: u32) -> At {
         point(self.place(id).position)
     }
 
@@ -426,7 +446,7 @@ impl Stage {
             let radius = width.min(height);
             let ends = [width - radius, height - radius];
             let corner = |place: usize| {
-                let angle = (place as f32 + 0.5) / ROUND as f32 * std::f32::consts::TAU;
+                let angle = (place as f64 + 0.5) / ROUND as f64 * std::f64::consts::TAU;
                 let way = [angle.cos(), angle.sin()];
                 [0, 1].map(|axis| way[axis] * radius + ends[axis].copysign(way[axis]))
             };
@@ -524,8 +544,8 @@ impl Stage {
     }
 
     /// A size in the world, as an object has to write it.
-    pub fn unscaled(&self, id: u32, size: [f32; 2]) -> [f32; 2] {
-        divide(size, point(self.place(id).scale)).map(f32::abs)
+    pub fn unscaled(&self, id: u32, size: At) -> At {
+        divide(size, point(self.place(id).scale)).map(f64::abs)
     }
 
     /// The outline of what the sprite of an object shows, in the world.
@@ -542,19 +562,23 @@ impl Stage {
         let seen = seen.ok_or_else(|| format!("The picture {} is missing", frame.picture))?;
         let line = outline::trace(&seen);
         let line = line.ok_or_else(|| format!("Nothing can be seen in {}", frame.picture))?;
-        let bounds = Bounds { center: item.center, angle: item.angle, half: item.half };
+        let bounds = Bounds {
+            center: self.scenery.in_world(item.center),
+            angle: item.angle.into(),
+            half: item.half.map(f64::from),
+        };
         let mirror = if frame.flip { -1.0 } else { 1.0 };
-        let pixel = [bounds.half[0] / seen.width as f32, bounds.half[1] / seen.height as f32];
+        let pixel = [bounds.half[0] / seen.width as f64, bounds.half[1] / seen.height as f64];
         let line: Vec<At> = line
             .into_iter()
             .map(|[x, y]| {
-                let x = (x * 2.0 - seen.width as f32) * pixel[0] * mirror;
-                [x, (seen.height as f32 - y * 2.0) * pixel[1]]
+                let x = (x * 2.0 - seen.width as f64) * pixel[0] * mirror;
+                [x, (seen.height as f64 - y * 2.0) * pixel[1]]
             })
             .collect();
         // Close enough that no step between pixels is left, and at large pictures no
         // detail that nobody would notice.
-        let pixels = (seen.width.max(seen.height) as f32 / 50.0).max(0.9);
+        let pixels = (seen.width.max(seen.height) as f64 / 50.0).max(0.9);
         let closeness = pixels * 2.0 * pixel[0].max(pixel[1]);
         let found = outline::few(&line, closeness, most);
         let found = found.ok_or_else(|| format!("What {} shows is too small", frame.picture))?;
@@ -577,7 +601,7 @@ impl Stage {
     }
 
     /// Which part of a text is at the place of its object, as in [`lindworm_link::Words`].
-    fn anchor(&self, entity: EntityId) -> [f32; 2] {
+    fn anchor(&self, entity: EntityId) -> At {
         let Some(text) = self.world.text.get(entity) else { return [0.0; 2] };
         let across = match text.align {
             Align::Left => -1.0,
@@ -607,7 +631,7 @@ impl Stage {
         let turned =
             Bounds { center: point(place.position), angle: radians(place.angle), half: [0.0; 2] };
         let corners = self.contents(id).flat_map(|bounds| bounds.corners());
-        let (mut least, mut most) = ([f32::MAX; 2], [f32::MIN; 2]);
+        let (mut least, mut most) = ([f64::MAX; 2], [f64::MIN; 2]);
         for corner in corners.map(|corner| turned.inner(corner)) {
             least = [0, 1].map(|axis| least[axis].min(corner[axis]));
             most = [0, 1].map(|axis| most[axis].max(corner[axis]));
@@ -620,7 +644,7 @@ impl Stage {
     }
 
     /// Width and height, without the scale of the object.
-    fn size(&self, entity: EntityId) -> Option<[f32; 2]> {
+    fn size(&self, entity: EntityId) -> Option<At> {
         let world = &self.world;
         match self.sized_entity(entity) {
             Sized::Shape => Some(point(world.shape.get(entity)?.size)),
@@ -630,7 +654,7 @@ impl Stage {
             // A common shape of screens.
             Sized::Camera => {
                 let height = number(world.camera.get(entity)?.height);
-                Some([height * lindworm_player::NORMAL_RATIO, height])
+                Some([height * f64::from(lindworm_player::NORMAL_RATIO), height])
             }
             Sized::Collider | Sized::Line | Sized::Tiles | Sized::Contents | Sized::Nothing => None,
         }
@@ -650,7 +674,7 @@ impl Stage {
 
     /// The place where the cells of a map begin, and the way from one cell to the next
     /// one to the right and up.
-    fn grid_of(&self, map: EntityId) -> (Bounds, [f32; 2]) {
+    fn grid_of(&self, map: EntityId) -> (Bounds, At) {
         let place = self.world.objects.place(&self.world.place, map);
         let (place, size) = self.world.tiles[map].grid(&place);
         let (size, scale) = (point(size), point(place.scale));
@@ -660,7 +684,7 @@ impl Stage {
     }
 
     /// The cell of a map at a point in the world.
-    pub fn cell_at(&self, map: EntityId, at: [f32; 2]) -> Cell {
+    pub fn cell_at(&self, map: EntityId, at: At) -> Cell {
         self.world.cell_at(map, to_vec(at))
     }
 
@@ -672,7 +696,7 @@ impl Stage {
     /// The box around a cell of a map.
     pub fn around_cell(&self, map: EntityId, cell: Cell) -> Bounds {
         let (corner, side) = self.grid_of(map);
-        let middle = self.grid(map).middle(cell).map(|quarters| quarters as f32 / 4.0);
+        let middle = self.grid(map).middle(cell).map(|quarters| quarters as f64 / 4.0);
         Bounds {
             center: corner.outer([middle[0] * side[0], middle[1] * side[1]]),
             half: side.map(|side| side / 2.0),
@@ -683,7 +707,7 @@ impl Stage {
     /// A box around all cells of a map from the first to the last one.
     fn around_area(&self, map: EntityId, area: [Cell; 2]) -> Bounds {
         let (corner, side) = self.grid_of(map);
-        let [low, high] = self.grid(map).room(area).map(|at| at.map(|quarters| quarters as f32));
+        let [low, high] = self.grid(map).room(area).map(|at| at.map(|quarters| quarters as f64));
         let middle = [0, 1].map(|axis| (low[axis] + high[axis]) / 8.0 * side[axis]);
         let half = [0, 1].map(|axis| (high[axis] - low[axis]) / 8.0 * side[axis]);
         Bounds { center: corner.outer(middle), half, ..corner }
@@ -692,21 +716,21 @@ impl Stage {
     /// The part of a map that a box reaches, in quarters of its cells.
     fn part_in(&self, map: EntityId, view: Bounds) -> [Quarters; 2] {
         /// Further than any map goes.
-        const FAR: f32 = 1e9;
+        const FAR: f64 = 1e9;
         let (corner, side) = self.grid_of(map);
         let corners = view.corners().map(|at| corner.inner(at));
-        let end = |axis: usize, pick: fn(f32, f32) -> f32| {
+        let end = |axis: usize, pick: fn(f64, f64) -> f64| {
             let at = corners.iter().map(|at| at[axis]).reduce(pick).unwrap_or(0.0);
             if side[axis] > 0.0 { (at / side[axis] * 4.0).clamp(-FAR, FAR) } else { 0.0 }
         };
         [
-            [0, 1].map(|axis| end(axis, f32::min).floor() as i64),
-            [0, 1].map(|axis| end(axis, f32::max).ceil() as i64),
+            [0, 1].map(|axis| end(axis, f64::min).floor() as i64),
+            [0, 1].map(|axis| end(axis, f64::max).ceil() as i64),
         ]
     }
 
     /// The line around the cells of a map from the first to the last one, as pieces.
-    pub fn around_cells(&self, map: EntityId, area: [Cell; 2]) -> Vec<[[f32; 2]; 2]> {
+    pub fn around_cells(&self, map: EntityId, area: [Cell; 2]) -> Vec<[At; 2]> {
         let [low, high] = area;
         let is_inside =
             |cell: Cell| (low.x..=high.x).contains(&cell.x) && (low.y..=high.y).contains(&cell.y);
@@ -725,7 +749,7 @@ impl Stage {
 
     /// The lines between all cells of a map that are in a box. Nothing if there are too many to
     /// see any of them, or if the cells are smaller than `least`.
-    pub fn cell_lines(&self, map: EntityId, view: Bounds, least: f32) -> Vec<[[f32; 2]; 2]> {
+    pub fn cell_lines(&self, map: EntityId, view: Bounds, least: f64) -> Vec<[At; 2]> {
         let ((_, side), grid) = (self.grid_of(map), self.grid(map));
         if side.iter().any(|side| *side < least) {
             return Vec::new();
@@ -749,12 +773,12 @@ impl Stage {
         map: EntityId,
         cell: Cell,
         is_wanted: impl Fn(Cell) -> bool,
-    ) -> Vec<[[f32; 2]; 2]> {
+    ) -> Vec<[At; 2]> {
         let ((corner, side), grid) = (self.grid_of(map), self.grid(map));
         let middle = grid.middle(cell);
         let place = |[x, y]: [i8; 2]| {
             let [x, y] = [middle[0] + i64::from(x), middle[1] + i64::from(y)];
-            corner.outer([x as f32 / 4.0 * side[0], y as f32 / 4.0 * side[1]])
+            corner.outer([x as f64 / 4.0 * side[0], y as f64 / 4.0 * side[1]])
         };
         let sides = grid.sides();
         let next = sides.iter().cycle().skip(1);
@@ -789,12 +813,12 @@ impl Stage {
                 let middle = grid.middle(cell);
                 let place = |[x, y]: [i8; 2]| {
                     let [x, y] = [(x, middle[0]), (y, middle[1])]
-                        .map(|(corner, middle)| (middle + i64::from(corner)) as f32 / 4.0);
+                        .map(|(corner, middle)| (middle + i64::from(corner)) as f64 / 4.0);
                     corner.outer([x * side[0], y * side[1]])
                 };
                 let seen = edges(grid, cell, tile_at).into_iter().filter(|edge| edge.is_open);
                 sides.extend(seen.map(|edge| {
-                    let along = [0, 1].map(|axis| f32::from(edge.end[axis] - edge.start[axis]));
+                    let along = [0, 1].map(|axis| f64::from(edge.end[axis] - edge.start[axis]));
                     // In a mirror, they go around the other way.
                     let way = (side[0] * side[1]).signum();
                     let along = [along[0] * side[0] * way, along[1] * side[1] * way];
@@ -839,26 +863,26 @@ impl Stage {
 
     /// The point where a hinge holds the object, and the middle of the other
     /// object that it hangs on.
-    pub fn hinge(&self, id: u32) -> Option<([f32; 2], Option<[f32; 2]>)> {
+    pub fn hinge(&self, id: u32) -> Option<(At, Option<At>)> {
         let hinge = self.world.hinge.get(self.entity(id)?)?;
         let other = hinge.to.map(|to| self.world.objects.place(&self.world.place, to));
         Some((point(self.place(id).point(hinge.at)), other.map(|place| point(place.position))))
     }
 
     /// Holds an object at another point in the world.
-    pub fn hinge_at(&self, id: u32, at: [f32; 2]) -> Change {
+    pub fn hinge_at(&self, id: u32, at: At) -> Change {
         let place = self.place(id);
         set(id, "hinge", "at", vector(point(place.inner_point(to_vec(at)))))
     }
 
     /// Puts an object that nothing else puts in its place somewhere in the world.
-    fn move_to(&self, document: &Document, id: u32, position: [f32; 2]) -> Change {
+    fn move_to(&self, document: &Document, id: u32, position: At) -> Change {
         let outer = self.outer(document.parent(id));
         set(id, "place", "position", vector(point(outer.inner_point(to_vec(position)))))
     }
 
     /// Turns an object to an angle in the world, in radians.
-    pub fn turn_to(&self, document: &Document, id: u32, angle: f32) -> Change {
+    pub fn turn_to(&self, document: &Document, id: u32, angle: f64) -> Change {
         let outer = radians(self.outer(document.parent(id)).angle);
         let degrees = (angle - outer).to_degrees().rem_euclid(360.0);
         set(id, "place", "angle", decimal(degrees, 1))
@@ -913,7 +937,7 @@ impl Stage {
 
     /// Makes the letters of a text larger, and its width with them, so that the lines end
     /// where they did.
-    fn resize_text(&self, id: u32, bounds: Bounds, width: f32) -> Vec<Change> {
+    fn resize_text(&self, id: u32, bounds: Bounds, width: f64) -> Vec<Change> {
         let text = self.entity(id).and_then(|entity| self.world.text.get(entity));
         let Some(text) = text else { return Vec::new() };
         let growth = bounds.half[1] / self.bounds(id).half[1].max(0.001);
@@ -945,7 +969,7 @@ impl Stage {
     }
 
     /// A collider that has the size of the shape or sprite keeps it.
-    fn resize_collider(&self, id: u32, size: [f32; 2]) -> Option<Change> {
+    fn resize_collider(&self, id: u32, size: At) -> Option<Change> {
         let entity = self.entity(id)?;
         let collider = self.world.collider.get(entity).filter(|known| known.form != Form::Free)?;
         let is_same = point(collider.size) == self.size(entity)?;
@@ -1019,7 +1043,7 @@ fn points_up([x, y]: At) -> bool {
 fn around_points(points: &[At]) -> Bounds {
     let ends = [0, 1].map(|axis| {
         let along = || points.iter().map(|at| at[axis]);
-        (along().fold(f32::MAX, f32::min), along().fold(f32::MIN, f32::max))
+        (along().fold(f64::MAX, f64::min), along().fold(f64::MIN, f64::max))
     });
     let center = ends.map(|(low, high)| (low + high) / 2.0);
     Bounds { center, angle: 0.0, half: ends.map(|(low, high)| (high - low) / 2.0) }
@@ -1039,7 +1063,7 @@ impl Figure {
         let ends = corners.iter().map(sized).zip(corners.iter().cycle().skip(1).map(sized));
         let sides: Vec<[At; 2]> = ends.map(|(start, end)| [start, end]).collect();
         // Free forms can go around the other way.
-        let area: f32 =
+        let area: f64 =
             sides.iter().map(|[start, end]| start[0] * end[1] - end[0] * start[1]).sum();
         let way = area.signum();
         let is_top = |[start, end]: &[At; 2]| {
@@ -1061,29 +1085,29 @@ impl Figure {
 
 impl Bounds {
     /// A point from the world, seen from the middle of the box.
-    pub fn inner(&self, at: [f32; 2]) -> [f32; 2] {
+    pub fn inner(&self, at: At) -> At {
         turn([at[0] - self.center[0], at[1] - self.center[1]], -self.angle)
     }
 
     /// The reverse of [`Bounds::inner`].
-    pub fn outer(&self, inner: [f32; 2]) -> [f32; 2] {
+    pub fn outer(&self, inner: At) -> At {
         let turned = turn(inner, self.angle);
         [turned[0] + self.center[0], turned[1] + self.center[1]]
     }
 
-    pub fn contains(&self, at: [f32; 2], margin: f32) -> bool {
+    pub fn contains(&self, at: At, margin: f64) -> bool {
         let inner = self.inner(at);
         (0..2).all(|axis| inner[axis].abs() <= self.half[axis] + margin)
     }
 
-    pub fn corners(&self) -> [[f32; 2]; 4] {
+    pub fn corners(&self) -> [At; 4] {
         [[-1.0, 1.0], [1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]]
-            .map(|side: [f32; 2]| self.outer([side[0] * self.half[0], side[1] * self.half[1]]))
+            .map(|side: At| self.outer([side[0] * self.half[0], side[1] * self.half[1]]))
     }
 
     /// Moves the side or corner in the direction `side` to a point in the world.
     /// The other side stays, or moves the other way with `both_sides`.
-    pub fn drag(&self, side: [f32; 2], to: [f32; 2], ratio: bool, both_sides: bool) -> Bounds {
+    pub fn drag(&self, side: At, to: At, ratio: bool, both_sides: bool) -> Bounds {
         let inner = self.inner(to);
         let mut half = self.half;
         for axis in 0..2 {
@@ -1114,13 +1138,15 @@ pub fn set(object: u32, component: &str, field: &str, value: String) -> Change {
 }
 
 /// The closest point on a grid.
-pub fn snap(value: f32, step: f32) -> f32 {
+pub fn snap(value: f64, step: f64) -> f64 {
     (value / step).round() * step
 }
 
 /// A number the way it is stored, with at most this many digits after the point.
-pub fn decimal(value: f32, digits: usize) -> String {
-    let text = format!("{:.digits$}", value.clamp(-32_000.0, 32_000.0));
+pub fn decimal(value: impl Into<f64>, digits: usize) -> String {
+    /// As far as a number of the game goes.
+    const MOST: f64 = 2_147_483_647.0;
+    let text = format!("{:.digits$}", value.into().clamp(-MOST, MOST));
     let short = if text.contains('.') {
         text.trim_end_matches('0').trim_end_matches('.')
     } else {
@@ -1129,7 +1155,7 @@ pub fn decimal(value: f32, digits: usize) -> String {
     if short == "-0" { "0".to_owned() } else { short.to_owned() }
 }
 
-pub fn vector([x, y]: [f32; 2]) -> String {
+pub fn vector([x, y]: [impl Into<f64>; 2]) -> String {
     format!("{} {}", decimal(x, 3), decimal(y, 3))
 }
 
@@ -1151,23 +1177,32 @@ pub fn points_text(points: &[At]) -> String {
     points.iter().map(|at| vector(*at)).collect::<Vec<_>>().join(", ")
 }
 
-fn turn([x, y]: [f32; 2], angle: f32) -> [f32; 2] {
+fn turn([x, y]: At, angle: f64) -> At {
     let (sin, cos) = angle.sin_cos();
     [x * cos - y * sin, x * sin + y * cos]
 }
 
-fn divide(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+fn divide(a: At, b: At) -> At {
     [0, 1].map(|axis| if b[axis] == 0.0 { a[axis] } else { a[axis] / b[axis] })
 }
 
 /// The closest value that rules can use. Only for editing: rules never see a
 /// float.
-fn from_f32(value: f32) -> Fx {
-    Fx::saturating_from_raw((f64::from(value) * 65_536.0).round() as i64)
+fn from_f64(value: f64) -> Fx {
+    Fx::saturating_from_raw((value * 65_536.0).round() as i64)
 }
 
-fn to_vec(point: [f32; 2]) -> Vec2 {
-    Vec2::new(from_f32(point[0]), from_f32(point[1]))
+fn number(value: Fx) -> f64 {
+    value.raw() as f64 / 65_536.0
+}
+
+/// Counterclockwise.
+fn radians(angle: Angle) -> f64 {
+    f64::from(angle.raw()) / 65_536.0 * std::f64::consts::TAU
+}
+
+fn to_vec(point: At) -> Vec2 {
+    Vec2::new(from_f64(point[0]), from_f64(point[1]))
 }
 
 /// Reads a value the way the game will, and returns it in its shortest form.
@@ -1209,7 +1244,7 @@ object 00000003 Moon
         Document::new(Scene::parse(SCENE).unwrap())
     }
 
-    fn close(a: [f32; 2], b: [f32; 2]) -> bool {
+    fn close(a: At, b: At) -> bool {
         (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01
     }
 
@@ -1390,7 +1425,7 @@ object 00000001 Ramp
         assert_eq!((both.center, both.half), ([0.0, 0.0], [3.0, 2.0]));
         let ratio = bounds.drag([1.0, 1.0], [3.0, 1.0], true, false);
         assert_eq!((ratio.center, ratio.half), ([1.0, 1.0], [2.0, 2.0]));
-        let turned = Bounds { angle: std::f32::consts::FRAC_PI_2, ..bounds };
+        let turned = Bounds { angle: std::f64::consts::FRAC_PI_2, ..bounds };
         let corner = turned.outer([-1.0, -1.0]);
         let larger = turned.drag([1.0, 1.0], [-4.0, 5.0], false, false);
         assert!(close(larger.outer([-larger.half[0], -larger.half[1]]), corner), "{larger:?}");
@@ -1466,7 +1501,7 @@ object 00000003 Right
             let mut document = Document::new(Scene::parse(&text).unwrap());
             let stage = measured(&document);
             let bounds = stage.bounds(1);
-            let drawn = crate::view::paint::bounds(&stage.scenery.items[0]);
+            let drawn = crate::view::paint::bounds(&stage.scenery, &stage.scenery.items[0]);
             assert!(close(bounds.center, drawn.center), "{align}: {bounds:?} {drawn:?}");
             // It is turned, so that its letters go up.
             assert!(close(bounds.center, [3.0, 2.0 - anchor * bounds.half[0]]), "{bounds:?}");

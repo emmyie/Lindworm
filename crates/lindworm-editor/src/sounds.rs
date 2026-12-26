@@ -10,6 +10,7 @@ use lindworm_world::Part;
 use crate::actions::part;
 use crate::assets::{Asset, KnownFiles};
 use crate::names::title;
+use crate::outline::At;
 use crate::project::files::name;
 use crate::project::{FileEntry, Folder};
 use crate::workspace::Workspace;
@@ -121,7 +122,7 @@ impl SoundFiles {
 
 impl Workspace {
     /// Makes an object that plays a sound as soon as it is there.
-    pub fn add_sound_object(&mut self, sound: &str, at: [f32; 2]) {
+    pub fn add_sound_object(&mut self, sound: &str, at: At) {
         let stem = name(sound).rsplit_once('.').map_or(sound, |(stem, _)| stem);
         let part: Part = part("sound", &[("file", sound)]);
         let name = title(&stem.replace(['-', ' '], "_"));

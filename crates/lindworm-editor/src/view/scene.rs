@@ -2,53 +2,54 @@ use std::collections::{HashMap, HashSet};
 
 use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
+use lindworm_link::Scenery;
 use lindworm_ui::{Entry, Icon, Id, Key, Rect, Style, Tab, TabClick, Ui};
 use lindworm_world::{FieldValue, Form, Fx, Objects, Points, Vec2};
 
 use super::cameras;
 use super::hand::Hand;
+use super::paint::{OPEN, Sketch};
 use super::pick::{self, REACH};
 use super::tree::object_icon;
 use super::under::{self, Choice};
-use super::{
-    HEADER, action_button, drawing, entry_for, focus_on_click, inspector, paint, painting,
-};
+use super::{HEADER, action_button, drawing, entry_for, focus_on_click, inspector, painting};
 use crate::actions::{self, Action, ActionInfo, part};
 use crate::fonts::new_text;
+use crate::outline::At;
 use crate::stage::{Bounds, Figure, Sized, decimal, snap, vector};
 use crate::workspace::{Focus, Screen, Tool, Workspace};
 
 /// Points per unit that the zoom calls 100 %. An empty scene is shown so; others
 /// are fitted into the view.
-const NORMAL_ZOOM: f32 = 40.0;
-const ZOOMS: [f32; 2] = [2.0, 2000.0];
+const NORMAL_ZOOM: f64 = 40.0;
+const ZOOMS: [f64; 2] = [2.0, 2000.0];
 /// The distance of the handles from the object, and their size, in points.
-const HANDLE_GAP: f32 = 5.0;
+const HANDLE_GAP: f64 = 5.0;
 /// The same around a free form, whose corners have handles of their own.
-const FREE_GAP: f32 = 15.0;
+const FREE_GAP: f64 = 15.0;
 const HANDLE: f32 = 4.0;
-const TURN_HANDLE: f32 = 24.0;
+const TURN_HANDLE: f64 = 24.0;
 
 pub struct SceneView {
     /// The camera and the zoom of the scenes that are not shown right now.
-    others: HashMap<String, ([f32; 2], f32)>,
+    others: HashMap<String, (At, f64)>,
     /// The middle of the view in the world.
-    camera: [f32; 2],
+    camera: At,
     /// Points per unit.
-    zoom: f32,
+    zoom: f64,
     gesture: Option<Gesture>,
     /// The selection as the gesture found it.
     before: Vec<u32>,
     /// Where the view was taken hold of in the window, and the camera then.
-    pan: Option<([f32; 2], [f32; 2])>,
+    pan: Option<([f32; 2], At)>,
     /// Space, which takes hold of the view.
     pub hand: Hand,
     /// Where the mouse is in the world, if it is over the scene.
-    pub mouse: Option<[f32; 2]>,
+    pub mouse: Option<At>,
     /// The part of the window that shows the scene.
     pub area: Rect,
     /// Where the menu was opened, in the window and in the world.
-    menu: Option<(Rect, [f32; 2])>,
+    menu: Option<(Rect, At)>,
     /// The objects that were under the mouse then, which the menu names.
     under_menu: Vec<u32>,
 }
@@ -57,8 +58,8 @@ pub struct SceneView {
 enum Gesture {
     Move {
         /// Every moved object with its place at the beginning.
-        objects: Vec<(u32, [f32; 2])>,
-        from: [f32; 2],
+        objects: Vec<(u32, At)>,
+        from: At,
         has_moved: bool,
         /// Leaves the objects where they are, and moves copies of them.
         copies: bool,
@@ -71,9 +72,9 @@ enum Gesture {
     Resize {
         object: u32,
         start: Bounds,
-        side: [f32; 2],
+        side: At,
         /// From the mouse to the exact corner.
-        offset: [f32; 2],
+        offset: At,
         /// How a free form looked before.
         figure: Option<Figure>,
     },
@@ -81,28 +82,28 @@ enum Gesture {
     Corner {
         object: u32,
         component: &'static str,
-        corners: Vec<[f32; 2]>,
+        corners: Vec<At>,
         place: usize,
         /// Where the corner was, and the mouse.
-        start: [f32; 2],
-        from: [f32; 2],
+        start: At,
+        from: At,
         has_moved: bool,
     },
     Turn {
         object: u32,
         start: Bounds,
-        from: f32,
+        from: f64,
     },
     /// Moves the point where a hinge holds the object.
     Hinge {
         object: u32,
     },
     Draw {
-        from: [f32; 2],
+        from: At,
     },
     /// Selects everything in a box, next to what was selected before.
     Collect {
-        from: [f32; 2],
+        from: At,
         before: Vec<u32>,
         /// What the box was started on. A click selects it.
         clicked: Option<u32>,
@@ -137,13 +138,14 @@ impl SceneView {
         left.is_some()
     }
 
-    pub fn middle(&self, snapped: bool) -> [f32; 2] {
+    pub fn middle(&self, snapped: bool) -> At {
         if snapped { self.camera.map(|value| snap(value, self.grid_step())) } else { self.camera }
     }
 
     /// Whether any of a box is in the view.
     pub fn sees(&self, bounds: &Bounds) -> bool {
-        let half = [self.area.width, self.area.height].map(|side| side / 2.0 / self.zoom);
+        let half =
+            [self.area.width, self.area.height].map(|side| f64::from(side) / 2.0 / self.zoom);
         let corners = bounds.corners();
         (0..2).all(|axis| {
             let from_middle = corners.map(|corner| corner[axis] - self.camera[axis]);
@@ -174,42 +176,50 @@ impl SceneView {
     }
 
     /// Points per unit.
-    pub fn zoom(&self) -> f32 {
+    pub fn zoom(&self) -> f64 {
         self.zoom
     }
 
-    pub fn menu_place(&self) -> Option<[f32; 2]> {
+    /// How large a point is in the world.
+    fn point(&self) -> f32 {
+        (1.0 / self.zoom) as f32
+    }
+
+    pub fn menu_place(&self) -> Option<At> {
         self.menu.map(|(_, at)| at)
     }
 
     /// The finest grid that is still easy to see.
-    pub fn grid_step(&self) -> f32 {
+    pub fn grid_step(&self) -> f64 {
         let steps = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
         steps.into_iter().find(|step| step * self.zoom >= 12.0).unwrap_or(100.0)
     }
 
-    pub fn to_world(&self, area: Rect, point: [f32; 2]) -> [f32; 2] {
+    pub fn to_world(&self, area: Rect, point: [f32; 2]) -> At {
         let [x, y] = area.center();
-        [self.camera[0] + (point[0] - x) / self.zoom, self.camera[1] - (point[1] - y) / self.zoom]
+        let way = [point[0] - x, y - point[1]];
+        [0, 1].map(|axis| self.camera[axis] + f64::from(way[axis]) / self.zoom)
     }
 
-    fn to_window(&self, area: Rect, point: [f32; 2]) -> [f32; 2] {
+    fn to_window(&self, area: Rect, at: At) -> [f32; 2] {
         let [x, y] = area.center();
-        [x + (point[0] - self.camera[0]) * self.zoom, y - (point[1] - self.camera[1]) * self.zoom]
+        let way = [0, 1].map(|axis| ((at[axis] - self.camera[axis]) * self.zoom) as f32);
+        [x + way[0], y - way[1]]
     }
 
     /// Makes everything in these boxes fit into the view.
     fn show_all(&mut self, area: Rect, boxes: &[Bounds]) {
         let corners = || boxes.iter().flat_map(Bounds::corners);
-        let least = |axis: usize| corners().map(|at| at[axis]).fold(f32::MAX, f32::min);
-        let most = |axis: usize| corners().map(|at| at[axis]).fold(f32::MIN, f32::max);
+        let least = |axis: usize| corners().map(|at| at[axis]).fold(f64::MAX, f64::min);
+        let most = |axis: usize| corners().map(|at| at[axis]).fold(f64::MIN, f64::max);
         if boxes.is_empty() {
             (self.camera, self.zoom) = ([0.0; 2], NORMAL_ZOOM);
             return;
         }
         self.camera = [0, 1].map(|axis| (least(axis) + most(axis)) / 2.0);
         let size = [0, 1].map(|axis| (most(axis) - least(axis)).max(1.0));
-        let fits = (area.width / size[0]).min(area.height / size[1]) * 0.8;
+        let sides = [area.width, area.height].map(f64::from);
+        let fits = (sides[0] / size[0]).min(sides[1] / size[1]) * 0.8;
         // Places alone have no size to fill the view with, such as the one object of
         // a new scene.
         let has_size = boxes.iter().any(|bounds| bounds.half != [0.0; 2]);
@@ -246,6 +256,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         focus_on_click(workspace, ui, area, Focus::Panels);
     }
     move_view(workspace, ui, area);
+    workspace.follow_view();
     if workspace.tool == Tool::Paint && painting::map(workspace).is_none() {
         workspace.tool = Tool::Select;
     }
@@ -321,7 +332,7 @@ fn show_tabs(workspace: &mut Workspace, ui: &mut Ui, mut header: Rect) {
     }
 }
 
-fn open_menu(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) {
+fn open_menu(workspace: &mut Workspace, ui: &mut Ui, at: At) {
     workspace.focus = Focus::Panels;
     workspace.tool = Tool::Select;
     match pick::grabbed_at(workspace, at) {
@@ -386,7 +397,7 @@ fn move_view(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     let view = &mut workspace.view.scene;
     if hovered && ui.input.scrolled != 0.0 {
         let before = view.to_world(area, mouse);
-        let zoom = view.zoom * 1.15_f32.powf(ui.input.scrolled);
+        let zoom = view.zoom * 1.15_f64.powf(ui.input.scrolled.into());
         view.zoom = zoom.clamp(ZOOMS[0], ZOOMS[1]);
         let after = view.to_world(area, mouse);
         view.camera = [0, 1].map(|axis| view.camera[axis] + before[axis] - after[axis]);
@@ -402,8 +413,8 @@ fn move_view(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
     }
     if let Some((from, camera)) = view.pan {
         view.camera = [
-            camera[0] - (mouse[0] - from[0]) / view.zoom,
-            camera[1] + (mouse[1] - from[1]) / view.zoom,
+            camera[0] - f64::from(mouse[0] - from[0]) / view.zoom,
+            camera[1] + f64::from(mouse[1] - from[1]) / view.zoom,
         ];
         ui.cursor = CursorIcon::Grabbing;
         // While something else is dragged, the left button does not move the view.
@@ -429,14 +440,14 @@ fn nudge(workspace: &mut Workspace, ui: &Ui) {
             let goal = workspace.stage.past_next(id, [x, y]);
             (id, goal.unwrap_or([left + x * step, up + y * step]))
         });
-        let goals: Vec<(u32, [f32; 2])> = goals.collect();
+        let goals: Vec<(u32, At)> = goals.collect();
         let changes = workspace.stage.move_all(&workspace.document, &goals, None);
         let name = format!("Move {}", workspace.selection_name());
         workspace.document.apply(&name, changes);
     }
 }
 
-fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
+fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: At) {
     if workspace.tool != Tool::Select && ui.hovers(area) {
         ui.cursor = CursorIcon::Crosshair;
     }
@@ -476,7 +487,7 @@ fn put_back(workspace: &mut Workspace) {
 }
 
 /// A double click on a copy goes to its scene. Returns whether it did.
-fn open_source(workspace: &mut Workspace, at: [f32; 2]) -> bool {
+fn open_source(workspace: &mut Workspace, at: At) -> bool {
     if workspace.tool != Tool::Select || handle_at(workspace, at).is_some() {
         return false;
     }
@@ -492,7 +503,7 @@ fn snaps(workspace: &Workspace, ui: &Ui) -> bool {
 }
 
 /// The snapped point if snapping is on.
-pub fn snapped(workspace: &Workspace, ui: &Ui, at: [f32; 2]) -> [f32; 2] {
+pub fn snapped(workspace: &Workspace, ui: &Ui, at: At) -> At {
     if snaps(workspace, ui) {
         at.map(|value| snap(value, workspace.view.scene.grid_step()))
     } else {
@@ -500,7 +511,7 @@ pub fn snapped(workspace: &Workspace, ui: &Ui, at: [f32; 2]) -> [f32; 2] {
     }
 }
 
-fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) -> Option<Gesture> {
+fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: At) -> Option<Gesture> {
     if workspace.tool != Tool::Select {
         return Some(Gesture::Draw { from: snapped(workspace, ui, at) });
     }
@@ -561,13 +572,13 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: [f32; 2]) -> Option
 }
 
 /// Every object that a move of the selection takes along by itself.
-fn selected_places(workspace: &Workspace) -> Vec<(u32, [f32; 2])> {
+fn selected_places(workspace: &Workspace) -> Vec<(u32, At)> {
     let moved = workspace.document.outermost(&workspace.selection).into_iter();
     let moved = moved.filter(|id| !workspace.is_locked(*id));
     moved.map(|id| (id, workspace.stage.position(id))).collect()
 }
 
-fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2]) {
+fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: At) {
     let zoom = workspace.view.scene.zoom;
     let (name, changes) = match gesture {
         Gesture::Move { objects, from, has_moved, copies, .. } => {
@@ -593,7 +604,7 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             let way = [goal[0] - first[0], goal[1] - first[1]];
             let goals =
                 objects.iter().map(|(id, start)| (*id, [start[0] + way[0], start[1] + way[1]]));
-            let goals: Vec<(u32, [f32; 2])> = goals.collect();
+            let goals: Vec<(u32, At)> = goals.collect();
             let step = snaps(workspace, ui).then(|| workspace.view.scene.grid_step());
             let changes = workspace.stage.move_all(&workspace.document, &goals, step);
             (if *copies { "Duplicate" } else { "Move" }, changes)
@@ -629,7 +640,7 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
             let around = workspace.stage.position(*object);
             let mut angle = start.angle + angle_to(around, at) - *from;
             if snaps(workspace, ui) {
-                angle = snap(angle, 15_f32.to_radians());
+                angle = snap(angle, 15_f64.to_radians());
             }
             ("Turn", vec![workspace.stage.turn_to(&workspace.document, *object, angle)])
         }
@@ -652,11 +663,11 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: [f32; 2
 }
 
 /// Whether the mouse moved so little that an unsteady hand explains it.
-pub fn is_click(at: &[f32; 2], from: &[f32; 2], zoom: f32) -> bool {
+pub fn is_click(at: &At, from: &At, zoom: f64) -> bool {
     (at[0] - from[0]).hypot(at[1] - from[1]) * zoom <= 4.0
 }
 
-fn finish(workspace: &mut Workspace, ui: &mut Ui, gesture: Gesture, at: [f32; 2]) {
+fn finish(workspace: &mut Workspace, ui: &mut Ui, gesture: Gesture, at: At) {
     match &gesture {
         Gesture::Move { clicked: Some(object), adds, has_moved: false, .. } => {
             if *adds {
@@ -697,7 +708,7 @@ fn finish(workspace: &mut Workspace, ui: &mut Ui, gesture: Gesture, at: [f32; 2]
 }
 
 /// What dragging with a drawing tool makes. Shift keeps it square.
-fn drawn_box(workspace: &Workspace, ui: &Ui, from: [f32; 2], at: [f32; 2]) -> Bounds {
+fn drawn_box(workspace: &Workspace, ui: &Ui, from: At, at: At) -> Bounds {
     let mut to = snapped(workspace, ui, at);
     if ui.input.shift {
         let size = (to[0] - from[0]).abs().max((to[1] - from[1]).abs());
@@ -706,7 +717,7 @@ fn drawn_box(workspace: &Workspace, ui: &Ui, from: [f32; 2], at: [f32; 2]) -> Bo
     between(from, to)
 }
 
-fn between(a: [f32; 2], b: [f32; 2]) -> Bounds {
+fn between(a: At, b: At) -> Bounds {
     Bounds {
         center: [0, 1].map(|axis| (a[axis] + b[axis]) / 2.0),
         angle: 0.0,
@@ -714,7 +725,7 @@ fn between(a: [f32; 2], b: [f32; 2]) -> Bounds {
     }
 }
 
-fn angle_to(from: [f32; 2], to: [f32; 2]) -> f32 {
+fn angle_to(from: At, to: At) -> f64 {
     (to[1] - from[1]).atan2(to[0] - from[0])
 }
 
@@ -723,15 +734,15 @@ enum Handle {
     Turn,
     /// Where a hinge holds the object.
     Hinge,
-    Side([f32; 2]),
+    Side(At),
     /// A corner of a free form.
     Corner(usize),
     /// The place between a corner of a free form and the next one.
-    Between(usize, [f32; 2]),
+    Between(usize, At),
 }
 
 /// A handle and where it is in the world.
-type PlacedHandle = (Handle, [f32; 2]);
+type PlacedHandle = (Handle, At);
 
 /// The handles of the selected object, if there is just one.
 fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
@@ -794,22 +805,22 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     Some((object, bounds, found))
 }
 
-fn handle_at(workspace: &Workspace, at: [f32; 2]) -> Option<(u32, Bounds, Handle)> {
+fn handle_at(workspace: &Workspace, at: At) -> Option<(u32, Bounds, Handle)> {
     let (object, bounds, handles) = handles(workspace)?;
     let reach = REACH / workspace.view.scene.zoom;
-    let distance = |place: &[f32; 2]| (place[0] - at[0]).hypot(place[1] - at[1]);
+    let distance = |place: &At| (place[0] - at[0]).hypot(place[1] - at[1]);
     let found = handles.into_iter().find(|(_, place)| distance(place) < reach);
     found.map(|(handle, _)| (object, bounds, handle))
 }
 
-fn cursor_at(workspace: &Workspace, at: [f32; 2]) -> CursorIcon {
+fn cursor_at(workspace: &Workspace, at: At) -> CursorIcon {
     match handle_at(workspace, at) {
         Some((_, _, Handle::Turn | Handle::Hinge | Handle::Corner(_))) => CursorIcon::Grab,
         Some((_, _, Handle::Between(..))) => CursorIcon::Copy,
         Some((_, bounds, Handle::Side(side))) => {
             // The direction on the screen, in eighths of a turn.
             let angle = side[1].atan2(side[0]) + bounds.angle;
-            match (angle / std::f32::consts::FRAC_PI_4).round().rem_euclid(4.0) as u32 {
+            match (angle / std::f64::consts::FRAC_PI_4).round().rem_euclid(4.0) as u32 {
                 0 => CursorIcon::EwResize,
                 1 => CursorIcon::NeswResize,
                 2 => CursorIcon::NsResize,
@@ -823,57 +834,58 @@ fn cursor_at(workspace: &Workspace, at: [f32; 2]) -> CursorIcon {
     }
 }
 
-fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool) -> Canvas {
+fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Canvas {
     let view = &workspace.view.scene;
-    let point = 1.0 / view.zoom;
+    let (scenery, point) = (&workspace.stage.scenery, view.point());
     let mut canvas = Canvas::new([area.width / 2.0 * point, area.height / 2.0 * point]);
-    canvas.camera = view.camera;
+    canvas.camera = scenery.seen_from_origin(view.camera);
     // The same as in the game, so that colors can be judged here.
-    canvas.background = Color(workspace.stage.scenery.background);
-    canvas.bloom = workspace.stage.scenery.bloom;
+    canvas.background = Color(scenery.background);
+    canvas.bloom = scenery.bloom;
     if workspace.view.grid && !painting::shows_own_cells(workspace) {
-        draw_grid(&mut canvas, view);
+        draw_grid(&mut canvas, view, scenery);
     }
-    lindworm_player::paint(&mut canvas, &workspace.stage.scenery, workspace.media());
+    lindworm_player::paint(&mut canvas, scenery, workspace.media());
+    let mut sketch = Sketch::new(&mut canvas, scenery, point);
 
     let stage = &workspace.stage;
     if workspace.view.colliders {
         for (figure, is_platform) in stage.colliders() {
-            let color = ui.theme.good.opacity(if is_platform { paint::OPEN } else { 1.0 });
-            paint::outline_figure(&mut canvas, &figure, 1.5 * point, color);
+            let color = ui.theme.good.opacity(if is_platform { OPEN } else { 1.0 });
+            sketch.outline_figure(&figure, 1.5, color);
             for [start, end] in figure.tops().into_iter().filter(|_| is_platform) {
-                canvas.shapes.push(Shape::line(start, end, 2.5 * point, ui.theme.good));
+                sketch.line(start, end, 2.5, ui.theme.good);
             }
         }
-        painting::draw_solid(&mut canvas, workspace, 1.5 * point, ui.theme.good);
+        painting::draw_solid(&mut sketch, workspace, 1.5, ui.theme.good);
     }
     for camera in pick::objects_with(workspace, "camera").filter(|id| !stage.is_hidden(*id)) {
         let color = cameras::frame_color(workspace, ui, camera);
-        paint::outline(&mut canvas, stage.bounds(camera), false, 1.0 * point, color);
+        sketch.outline(stage.bounds(camera), false, 1.0, color);
     }
     if let Some(screen) = stage.screen() {
         let color = ui.theme.muted.opacity(0.9);
-        paint::outline(&mut canvas, screen, false, 1.0 * point, color);
+        sketch.outline(screen, false, 1.0, color);
     }
     for id in pick::objects_with(workspace, "hinge").filter(|id| !stage.is_hidden(*id)) {
         let is_selected = workspace.selection.contains(&id);
         let color = if is_selected { ui.accent } else { ui.theme.muted };
-        draw_hinge(&mut canvas, workspace, ui, id, color);
+        draw_hinge(&mut sketch, workspace, ui, id, color);
     }
     for id in &workspace.selection {
         if let Some(reach) = workspace.reach_of(*id).filter(|_| !stage.is_hidden(*id)) {
-            let bounds = Bounds { angle: 0.0, half: [reach; 2], ..stage.bounds(*id) };
-            paint::outline(&mut canvas, bounds, true, 1.0 * point, ui.theme.muted.opacity(0.7));
+            let bounds = Bounds { angle: 0.0, half: [reach.into(); 2], ..stage.bounds(*id) };
+            sketch.outline(bounds, true, 1.0, ui.theme.muted.opacity(0.7));
         }
         if let Some(area) = stage.area_of(*id).filter(|_| !stage.is_hidden(*id)) {
-            paint::outline(&mut canvas, area, false, 1.0 * point, ui.theme.muted);
+            sketch.outline(area, false, 1.0, ui.theme.muted);
         }
         if let Some(ground) = stage.ground_of(*id).filter(|_| !stage.is_hidden(*id)) {
             let color = ui.theme.muted.opacity(0.9);
-            canvas.shapes.push(Shape::line(ground[0], ground[1], 1.0 * point, color));
+            sketch.line(ground[0], ground[1], 1.0, color);
         }
         if let Some((area, is_round)) = stage.emitting(*id).filter(|_| !stage.is_hidden(*id)) {
-            paint::outline(&mut canvas, area, is_round, 1.0 * point, ui.theme.muted);
+            sketch.outline(area, is_round, 1.0, ui.theme.muted);
         }
     }
     let is_idle = view.gesture.is_none() && is_over && workspace.tool == Tool::Select;
@@ -887,39 +899,40 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
     let hovered = under_mouse.or(listed).filter(|id| !workspace.selection.contains(id));
     if let Some(hovered) = hovered {
         let color = ui.accent.opacity(0.55);
-        outline_object(workspace, &mut canvas, hovered, point, color);
+        outline_object(workspace, &mut sketch, hovered, 1.0, color);
     }
     for id in &workspace.selection {
-        outline_object(workspace, &mut canvas, *id, 1.5 * point, ui.accent);
+        outline_object(workspace, &mut sketch, *id, 1.5, ui.accent);
         // The collider of a sprite would not be seen otherwise.
         if let Some(figure) = drawing::edited(workspace, *id).and_then(|(part, _)| {
             (part == "collider" && stage.sized(*id) != Sized::Collider && !stage.is_hidden(*id))
                 .then(|| stage.free(*id, part))?
         }) {
-            paint::outline_figure(&mut canvas, &figure, 1.5 * point, ui.theme.good);
+            sketch.outline_figure(&figure, 1.5, ui.theme.good);
         }
     }
-    drawing::draw_refused(&mut canvas, workspace, ui, point);
+    drawing::draw_refused(&mut sketch, workspace, ui);
     // While something is dragged, the handles would only be in the way.
     if view.gesture.is_none() && !matches!(workspace.tool, Tool::Paint | Tool::Free) {
-        draw_handles(&mut canvas, workspace, ui, point);
+        draw_handles(&mut sketch, workspace, ui);
     }
     if workspace.tool == Tool::Paint {
-        painting::draw(&mut canvas, workspace, ui, is_over.then_some(at), point);
+        painting::draw(&mut sketch, workspace, ui, is_over.then_some(at));
     }
     if workspace.tool == Tool::Free {
-        drawing::draw(&mut canvas, workspace, ui, is_over.then_some(at), point);
+        drawing::draw(&mut sketch, workspace, ui, is_over.then_some(at));
     }
     match &view.gesture {
         Some(Gesture::Collect { from, .. }) => {
             let bounds = between(*from, at);
-            canvas.rect(bounds.center, bounds.half, ui.accent.opacity(0.1));
-            paint::outline(&mut canvas, bounds, false, point, ui.accent);
+            let figure = Figure { bounds, is_round: false, corners: Vec::new() };
+            sketch.fill(&figure, ui.accent.opacity(0.1));
+            sketch.outline_figure(&figure, 1.0, ui.accent);
         }
         Some(Gesture::Draw { from }) => {
             if let Tool::Form(form) = workspace.tool {
                 let bounds = drawn_box(workspace, ui, *from, at);
-                draw_new(&mut canvas, ui, bounds, form, point);
+                draw_new(&mut sketch, ui, bounds, form);
             }
         }
         _ => {}
@@ -928,105 +941,96 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
 }
 
 /// A form while it is drawn.
-fn draw_new(canvas: &mut Canvas, ui: &Ui, bounds: Bounds, form: Form, point: f32) {
+fn draw_new(sketch: &mut Sketch, ui: &Ui, bounds: Bounds, form: Form) {
     let is_round = matches!(form, Form::Round | Form::Capsule);
     let one = Vec2::new(Fx::ONE, Fx::ONE);
     let corners = form.outline(one, &Points::default(), one).corners;
-    let corners = corners.into_iter().map(lindworm_link::point).collect();
+    let corners = corners.into_iter().map(lindworm_link::exact_point).collect();
     let figure = Figure { bounds, is_round, corners };
-    let corner = if is_round { bounds.half[0].min(bounds.half[1]) } else { 0.0 };
-    let fill = Shape::rect(bounds.center, bounds.half, ui.accent.opacity(0.25)).rounded(corner);
-    if figure.corners.is_empty() {
-        canvas.shapes.push(fill);
-    } else {
-        canvas.form(fill, &figure.corners);
-    }
-    paint::outline_figure(canvas, &figure, 1.5 * point, ui.accent);
+    sketch.fill(&figure, ui.accent.opacity(0.25));
+    sketch.outline_figure(&figure, 1.5, ui.accent);
 }
 
-fn draw_grid(canvas: &mut Canvas, view: &SceneView) {
+fn draw_grid(canvas: &mut Canvas, view: &SceneView, scenery: &Scenery) {
     let step = view.grid_step();
-    let point = 1.0 / view.zoom;
-    let [half_width, half_height] = canvas.view_half;
-    let [x, y] = view.camera;
-    let lines = |middle: f32, half: f32| {
-        let first = ((middle - half) / step).floor() as i32;
-        let last = ((middle + half) / step).ceil() as i32;
-        first..=last
+    let half_line = view.point() / 2.0;
+    let half = canvas.view_half;
+    let lines = |axis: usize| {
+        let (middle, half) = (view.camera[axis], f64::from(half[axis]));
+        ((middle - half) / step).floor() as i64..=((middle + half) / step).ceil() as i64
     };
     let back = canvas.background;
     let ink = Color::hex(if back.brightness() < 0.5 { 0xffffff } else { 0 });
-    let color = |line: i32| match line {
+    let color = |line: i64| match line {
         0 => back.mix(ink, 0.28),
         // Every fifth line helps to count.
         _ if line % 5 == 0 => back.mix(ink, 0.095),
         _ => back.mix(ink, 0.045),
     };
-    for line in lines(x, half_width) {
-        let at = line as f32 * step;
-        canvas.rect([at, y], [point / 2.0, half_height], color(line));
+    for line in lines(0) {
+        let at = scenery.seen_from_origin([line as f64 * step, view.camera[1]]);
+        canvas.rect(at, [half_line, half[1]], color(line));
     }
-    for line in lines(y, half_height) {
-        let at = line as f32 * step;
-        canvas.rect([x, at], [half_width, point / 2.0], color(line));
+    for line in lines(1) {
+        let at = scenery.seen_from_origin([view.camera[0], line as f64 * step]);
+        canvas.rect(at, [half[0], half_line], color(line));
     }
 }
 
-fn outline_object(workspace: &Workspace, canvas: &mut Canvas, id: u32, width: f32, color: Color) {
+fn outline_object(workspace: &Workspace, sketch: &mut Sketch, id: u32, width: f32, color: Color) {
     let stage = &workspace.stage;
     let bounds = pick::large_enough(workspace, stage.bounds(id));
     if stage.sized(id) == Sized::Nothing {
         let radius = 13.0 / workspace.view.scene.zoom;
         let around = Bounds { half: [radius; 2], ..bounds };
-        return paint::outline(canvas, around, true, width, color);
+        return sketch.outline(around, true, width, color);
     }
     if stage.sized(id) == Sized::Line {
         for [start, end] in stage.line_sides(id) {
-            canvas.shapes.push(Shape::line(start, end, width, color));
+            sketch.line(start, end, width, color);
         }
         return;
     }
     let figure =
         stage.figure(id).unwrap_or(Figure { bounds, is_round: false, corners: Vec::new() });
-    paint::outline_figure(canvas, &Figure { bounds, ..figure }, width, color);
+    sketch.outline_figure(&Figure { bounds, ..figure }, width, color);
 }
 
-fn draw_handles(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, point: f32) {
+fn draw_handles(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui) {
     let Some((_, bounds, handles)) = handles(workspace) else { return };
     let (fill, accent) = (ui.theme.window, ui.accent);
     for (handle, at) in handles.into_iter().rev() {
         match handle {
             // `draw_hinge` already draws a ring for every hinge.
             Handle::Hinge => {}
-            Handle::Corner(_) => drawing::draw_corner(canvas, ui, at, point),
-            Handle::Between(..) => drawing::draw_between(canvas, ui, at, point),
+            Handle::Corner(_) => drawing::draw_corner(sketch, ui, at),
+            Handle::Between(..) => drawing::draw_between(sketch, ui, at),
             Handle::Turn => {
-                let top = bounds.outer([0.0, bounds.half[1] + HANDLE_GAP * point]);
-                canvas.shapes.push(Shape::line(top, at, point, accent));
-                let circle = Shape::circle(at, 5.0 * point, fill).bordered(1.5 * point, accent);
-                canvas.shapes.push(circle);
+                let gap = HANDLE_GAP / workspace.view.scene.zoom;
+                let top = bounds.outer([0.0, bounds.half[1] + gap]);
+                sketch.line(top, at, 1.0, accent);
+                sketch.ring(at, 5.0, fill, accent);
             }
             Handle::Side(_) => {
-                let square = Shape::rect(at, [HANDLE * point; 2], fill)
+                let point = workspace.view.scene.point();
+                let square = Shape::rect(sketch.at(at), [HANDLE * point; 2], fill)
                     .rounded(1.5 * point)
                     .bordered(1.5 * point, accent)
-                    .turned(bounds.angle);
-                canvas.shapes.push(square);
+                    .turned(bounds.angle as f32);
+                sketch.canvas.shapes.push(square);
             }
         }
     }
 }
 
 /// A ring at the point that is held, and a line to what it hangs on.
-fn draw_hinge(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, id: u32, color: Color) {
+fn draw_hinge(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, id: u32, color: Color) {
     let Some((at, other)) = workspace.stage.hinge(id) else { return };
-    let point = 1.0 / workspace.view.scene.zoom;
     if let Some(other) = other {
-        canvas.shapes.push(Shape::line(at, other, point, color.opacity(0.6)));
+        sketch.line(at, other, 1.0, color.opacity(0.6));
     }
-    let ring = Shape::circle(at, 6.0 * point, ui.theme.window).bordered(1.5 * point, color);
-    canvas.shapes.push(ring);
-    canvas.shapes.push(Shape::circle(at, 2.0 * point, color));
+    sketch.ring(at, 6.0, ui.theme.window, color);
+    sketch.dot(at, 2.0, color);
 }
 
 /// Icons for what cannot be seen in the game.
@@ -1171,6 +1175,7 @@ mod tests {
 
     use lindworm_app::Controls;
     use lindworm_ui::Theme;
+    use lindworm_world::{Cell, Cells, Tile};
 
     use super::*;
     use crate::trial::Bench;
@@ -1211,13 +1216,95 @@ mod tests {
     }
 
     /// What is selected after the button went down at one place and up at another.
-    fn drag(workspace: &mut Workspace, ui: &mut Ui, from: [f32; 2], to: [f32; 2]) -> Vec<u32> {
+    fn drag(workspace: &mut Workspace, ui: &mut Ui, from: At, to: At) -> Vec<u32> {
         workspace.view.gesture = workspace.new_gesture();
         let mut gesture = start_gesture(workspace, ui, from).unwrap();
         follow(workspace, ui, &mut gesture, to);
         finish(workspace, ui, gesture, to);
         workspace.update_stage();
         workspace.selection.clone()
+    }
+
+    /// A scene with some of everything, this far away from the middle of the world. Its map is in
+    /// the middle, and only its cells are far away.
+    fn far_scene(bench: &mut Bench, [x, y]: [i32; 2]) -> u32 {
+        let workspace = &mut bench.workspace;
+        let mut cells = Cells::default();
+        for column in 0..5 {
+            cells.set(Cell::new(x + column, y - 1), Some(Tile::new(column % 3)));
+        }
+        let map = [("picture", "ground.png"), ("cells", &cells.write())];
+        workspace.add_object("Map", None, [0.0; 2], vec![part("tiles", &map)]);
+        let sheet =
+            lindworm_world::Sheet { columns: 3, ..lindworm_world::Sheet::new("ground.png") };
+        workspace.set_sheet("Cut", sheet, None);
+        let at = |right: f64, up: f64| [f64::from(x) + right, f64::from(y) + up];
+        let turned = vec![part("shape", &[("form", "Hexagon"), ("size", "2 1")])];
+        let points = part("line", &[("points", "0 0, 2 1, 3 0"), ("width", "0.2")]);
+        workspace.add_object("Line", None, at(-3.0, 2.25), vec![points]);
+        workspace.add_object("Text", None, at(1.5, 3.0), vec![new_text()]);
+        workspace.add_object("Camera", None, at(0.0, 1.0), vec![part("camera", &[])]);
+        workspace.add_object("Stone", None, at(1.25, 0.125), turned)
+    }
+
+    fn look_at(workspace: &mut Workspace, middle: At) {
+        (workspace.view.scene.camera, workspace.view.grid) = (middle, false);
+        workspace.view.colliders = true;
+        workspace.follow_view();
+        workspace.update_stage();
+    }
+
+    #[test]
+    fn a_scene_looks_the_same_wherever_it_is() {
+        let ui = Ui::new(Theme::default());
+        let drawn = |name: &str, far: [i32; 2]| {
+            let mut bench = Bench::empty(name, "Far");
+            let stone = far_scene(&mut bench, far);
+            let workspace = &mut bench.workspace;
+            workspace.select(Some(stone));
+            let middle = [f64::from(far[0]) + 0.5, f64::from(far[1]) + 1.0];
+            look_at(workspace, middle);
+            let mouse = [middle[0] + 0.75, middle[1] - 0.875];
+            assert_eq!(pick::object_at(workspace, mouse), Some(stone));
+            let area = Rect::new(0.0, 0.0, 900.0, 600.0);
+            let canvas = draw(workspace, &ui, area, mouse, true);
+            let camera = canvas.camera;
+            let place = |shape: &Shape| [0, 1].map(|axis| shape.center[axis] - camera[axis]);
+            canvas.shapes.iter().map(|shape| (place(shape), shape.half)).collect::<Vec<_>>()
+        };
+        let near = drawn("near", [0; 2]);
+        assert!(near.len() > 20, "{} shapes", near.len());
+        for (name, far) in [("far", [499_999_904, -70_000]), ("left", [-70_000, 400_000_000])] {
+            let far = drawn(name, far);
+            assert_eq!(near.len(), far.len(), "{name}");
+            for (place, (near, far)) in near.iter().zip(&far).enumerate() {
+                let is_same =
+                    |a: [f32; 2], b: [f32; 2]| (0..2).all(|i| (a[i] - b[i]).abs() < 0.002);
+                let is_same = is_same(near.0, far.0) && is_same(near.1, far.1);
+                assert!(is_same, "{name}, shape {place}: {near:?} {far:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_dragged_far_away_stops_exactly_at_the_grid() {
+        let mut bench = Bench::empty("far-drag", "Far drag");
+        let stone = far_scene(&mut bench, [1_000_000, -250_000_000]);
+        let workspace = &mut bench.workspace;
+        look_at(workspace, [1_000_000.0, -250_000_000.0]);
+        workspace.select(Some(stone));
+        let mut ui = Ui::new(Theme::default());
+        let from = [1_000_001.25, -249_999_999.875];
+        drag(workspace, &mut ui, from, [1_000_003.3, -249_999_997.6]);
+        let place = |workspace: &Workspace| {
+            let object = workspace.object(stone).unwrap();
+            object.part("place").unwrap().field("position").unwrap().to_owned()
+        };
+        assert_eq!(place(workspace), "1000003.5 -249999997.5", "the lines are 0.5 apart");
+        workspace.snap = false;
+        let from = [1_000_003.5, -249_999_997.5];
+        drag(workspace, &mut ui, from, [1_000_003.987, -249_999_997.512]);
+        assert_eq!(place(workspace), "1000003.987 -249999997.512");
     }
 
     #[test]

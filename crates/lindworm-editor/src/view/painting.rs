@@ -4,18 +4,20 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use lindworm_app::CursorIcon;
-use lindworm_draw::{Canvas, Color, Shape};
+use lindworm_draw::Color;
 use lindworm_link::{FrameInfo, number};
 use lindworm_player::TileLook;
 use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
 use lindworm_world::{Cell, Cells, EntityId, Grid, Paint, Sheet};
 
+use super::paint::{OPEN, Sketch};
 use super::picture::{cell, draw_cuts, frame_at, frame_of, place_picture};
 use super::tile_cells;
 use crate::assets::Asset;
 use crate::brush::{
     Brush, MOST_AT_ONCE, Stamp, Way, alike, all_between, corners, count_between, line,
 };
+use crate::outline::At;
 use crate::stage::{self, Bounds, Side, decimal};
 use crate::workspace::{Tool, Workspace};
 
@@ -149,7 +151,7 @@ fn take(workspace: &mut Workspace, brush: Brush) {
 }
 
 /// What the mouse does over the scene while something is painted.
-pub fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: [f32; 2]) {
+pub fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: At) {
     let Some((id, map)) = map(workspace).and_then(|id| Some((id, workspace.stage.map(id)?.0)))
     else {
         workspace.view.painting.stroke = None;
@@ -348,18 +350,18 @@ fn finish(workspace: &mut Workspace) {
 }
 
 /// Shows what a click would do, or the area of the rectangle that is dragged.
-pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<[f32; 2]>, point: f32) {
+pub fn draw(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, at: Option<At>) {
     let Some((map, tiles, sheet)) = map(workspace).and_then(|id| workspace.stage.map(id)) else {
         return;
     };
     let painting = &workspace.view.painting;
     let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
     if grid != Grid::Square && workspace.view.grid {
-        draw_cells(canvas, workspace, map, point);
+        draw_cells(sketch, workspace, map);
     }
     let mut show = |cells: [Cell; 2], color: Color| {
         for [start, end] in workspace.stage.around_cells(map, cells) {
-            canvas.shapes.push(Shape::line(start, end, 1.5 * point, color));
+            sketch.line(start, end, 1.5, color);
         }
     };
     if let Some(stroke) = &painting.stroke {
@@ -388,7 +390,7 @@ pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<[f32
     };
     for cell in &cells {
         for [start, end] in workspace.stage.cell_sides(map, *cell, |next| !cells.contains(&next)) {
-            canvas.shapes.push(Shape::line(start, end, 1.5 * point, ui.accent));
+            sketch.line(start, end, 1.5, ui.accent);
         }
     }
     // The tiles as they would be, over those that are there.
@@ -408,28 +410,28 @@ pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<[f32
         let Some(tile) = after.get(cell) else { continue };
         let Bounds { center, half, angle } = workspace.stage.around_cell(map, cell);
         let color = Color::hex(0xff_ff_ff).opacity(0.75);
+        let (center, half, angle) = (sketch.at(center), half.map(|it| it as f32), angle as f32);
         let look = TileLook { center, half, angle, color, grid, ground };
-        canvas.shapes.push(workspace.pictures.loaded.tile(look, &frame, tile));
+        sketch.canvas.shapes.push(workspace.pictures.loaded.tile(look, &frame, tile));
     }
 }
 
 /// The lines between the cells of a map, which are not those of the scene.
-fn draw_cells(canvas: &mut Canvas, workspace: &Workspace, map: EntityId, point: f32) {
+fn draw_cells(sketch: &mut Sketch, workspace: &Workspace, map: EntityId) {
     /// Smaller cells, in points, would only be gray.
-    const LEAST: f32 = 8.0;
-    let view = Bounds { center: canvas.camera, angle: 0.0, half: canvas.view_half };
-    let ink = if canvas.background.brightness() < 0.5 { 0xff_ff_ff } else { 0 };
-    for [start, end] in workspace.stage.cell_lines(map, view, LEAST * point) {
-        canvas.shapes.push(Shape::line(start, end, point, Color::hex(ink).opacity(0.13)));
+    const LEAST: f64 = 8.0;
+    let least = LEAST / workspace.view.scene.zoom();
+    let ink = if sketch.canvas.background.brightness() < 0.5 { 0xff_ff_ff } else { 0 };
+    for [start, end] in workspace.stage.cell_lines(map, sketch.view(), least) {
+        sketch.line(start, end, 1.0, Color::hex(ink).opacity(0.13));
     }
 }
 
 /// The sides of solid tiles, next to the outlines of colliders.
-pub fn draw_solid(canvas: &mut Canvas, workspace: &Workspace, width: f32, color: Color) {
-    let view = Bounds { center: canvas.camera, angle: 0.0, half: canvas.view_half };
-    for Side { ends: [start, end], is_open } in workspace.stage.solid_sides(view) {
-        let color = color.opacity(if is_open { super::paint::OPEN } else { 1.0 });
-        canvas.shapes.push(Shape::line(start, end, width, color));
+pub fn draw_solid(sketch: &mut Sketch, workspace: &Workspace, width: f32, color: Color) {
+    for Side { ends: [start, end], is_open } in workspace.stage.solid_sides(sketch.view()) {
+        let color = color.opacity(if is_open { OPEN } else { 1.0 });
+        sketch.line(start, end, width, color);
     }
 }
 
@@ -696,7 +698,7 @@ mod tests {
         painter.frame(|_| {});
         let zoom = painter.bench.workspace.view.scene.zoom();
         // The second row begins half a cell further right, and lies three quarters higher.
-        let at = [2.0 * zoom, -1.25 * zoom];
+        let at = [2.0, -1.25].map(|cells| (cells * zoom) as f32);
         painter.press(at, false, false);
         painter.release(at);
         let entity = painter.bench.workspace.stage.map(map).unwrap().1;

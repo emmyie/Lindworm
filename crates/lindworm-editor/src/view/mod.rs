@@ -51,6 +51,7 @@ use lindworm_ui::{Entry, Icon, Id, Rect, Tab, Ui};
 
 use crate::actions::{self, Action, ActionInfo, Request};
 use crate::assets::Asset;
+use crate::outline::At;
 use crate::plugins::Plugins;
 use crate::run::Phase;
 use crate::stage::Window;
@@ -191,12 +192,12 @@ impl ViewState {
     }
 
     /// Where new objects appear.
-    pub fn middle_of_scene(&self, snap: bool) -> [f32; 2] {
+    pub fn middle_of_scene(&self, snap: bool) -> At {
         self.scene.middle(snap)
     }
 
     /// Where the menu of the scene was opened, as long as it is used.
-    pub fn place_for_new(&self) -> Option<[f32; 2]> {
+    pub fn place_for_new(&self) -> Option<At> {
         self.scene.menu_place()
     }
 

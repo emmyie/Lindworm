@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use lindworm_world::{Cell, Cells, Grid, PadBits};
+use lindworm_world::{Cell, Cells, Grid, PadBits, Quarters};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -362,7 +362,7 @@ pub struct Traces {
     pub object: u64,
     pub first: u32,
     /// Where it was in the world.
-    pub path: Vec<Option<[f32; 2]>>,
+    pub path: Vec<Option<[f64; 2]>>,
     pub fields: Vec<FieldTrace>,
 }
 
@@ -421,6 +421,9 @@ pub struct Scenery {
     pub is_clear: bool,
     /// Who sees it, or 0 for everybody.
     pub player: i32,
+    /// All places in it are seen from here, which is close to the center. An `f32` has too few
+    /// digits for places far away from the middle of the world.
+    pub origin: [i32; 2],
     pub center: [f32; 2],
     /// How much of the world fits on the screen from top to bottom.
     pub height: f32,
@@ -432,6 +435,18 @@ pub struct Scenery {
     pub items: Vec<Drawn>,
     /// Lines and circles for the person who makes the game, on top of everything.
     pub marks: Vec<Mark>,
+}
+
+impl Scenery {
+    /// Where one of its places is in the world.
+    pub fn in_world(&self, at: [f32; 2]) -> [f64; 2] {
+        [0, 1].map(|axis| f64::from(self.origin[axis]) + f64::from(at[axis]))
+    }
+
+    /// The reverse of [`Scenery::in_world`].
+    pub fn seen_from_origin(&self, at: [f64; 2]) -> [f32; 2] {
+        [0, 1].map(|axis| (at[axis] - f64::from(self.origin[axis])) as f32)
+    }
 }
 
 /// See [`lindworm_world::DebugDrawing`].
@@ -480,7 +495,7 @@ pub enum DrawnLook {
         border_color: [u8; 4],
     },
     Sprite(FrameInfo),
-    /// The center is where the cells begin, and `half` is half of a cell.
+    /// The center is where [`MapInfo::start`] is, and `half` is half of a cell.
     Tiles(MapInfo),
     /// See [`lindworm_world::Look::TileRow`]. The rest is like that of the map.
     TileRow(i64),
@@ -510,6 +525,8 @@ pub struct MapInfo {
     /// The left edge, the lower edge, the width and the height, in pixels.
     pub ground: Option<[i32; 4]>,
     pub by_row: bool,
+    /// See [`lindworm_world::Painted::start_near`].
+    pub start: Quarters,
 }
 
 /// A [`Grid`] goes over the pipe as its place among all of them.
@@ -883,7 +900,7 @@ mod tests {
             let values: Vec<Option<f32>> =
                 (first..first + ticks).map(|tick| Some(tick as f32)).collect();
             let field = FieldTrace { values: values.clone(), ..FieldTrace::default() };
-            let path = values.iter().map(|tick| Some([(*tick)?, 0.0])).collect();
+            let path = values.iter().map(|tick| Some([f64::from((*tick)?), 0.0])).collect();
             Traces { object: 1, first, path, fields: vec![field] }
         };
         let mut known = traces(5, LONGEST_TRACE);

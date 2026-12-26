@@ -9,6 +9,7 @@ use lindworm_world::{Actions, MAIN, Part, Scene, SceneObject};
 
 use crate::actions::part;
 use crate::effects::scene_text;
+use crate::outline::At;
 use crate::project::FileChange;
 use crate::stage::{Stage, vector};
 use crate::workspace::{Screen, Workspace};
@@ -252,7 +253,7 @@ object {:08x} {name}
 /// Where a new part goes.
 struct Spot {
     parent: Option<u32>,
-    position: [f32; 2],
+    position: At,
 }
 
 /// Collects everything that one step adds, and gives ids to new objects.
@@ -372,7 +373,7 @@ impl Workspace {
 
     /// The place inside of an object that is closest to a point in the world, or after
     /// everything else if it is a stack.
-    fn spot_in(&self, parent: Option<u32>, middle: [f32; 2]) -> Spot {
+    fn spot_in(&self, parent: Option<u32>, middle: At) -> Spot {
         let known = parent.filter(|id| self.stage.entity(*id).is_some());
         let position = match known {
             Some(id) => {
@@ -406,7 +407,7 @@ fn holder(stage: &Stage, document: &Document, selection: &[u32]) -> Option<u32> 
 
 /// Parts that are made of objects, and not a copy of a scene. Returns the outermost one.
 fn add_group(adding: &mut Adding, ready: Ready, name: String, spot: &Spot) -> u32 {
-    let inside = |parent: u32, x: f32, y: f32| Spot { parent: Some(parent), position: [x, y] };
+    let inside = |parent: u32, x: f64, y: f64| Spot { parent: Some(parent), position: [x, y] };
     match ready {
         Ready::List => adding.add(name, None, spot, vec![part("stack", &[])]),
         Ready::Panel => {

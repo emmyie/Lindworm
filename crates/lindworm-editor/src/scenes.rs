@@ -12,6 +12,7 @@ use lindworm_world::{Chosen, MAIN, Scene, SceneObject};
 use crate::actions::part;
 use crate::filing::checked_name;
 use crate::names::title;
+use crate::outline::At;
 use crate::project::files::{is_inside, join, name};
 use crate::project::{FileEntry, SCENES};
 use crate::stage::vector;
@@ -68,7 +69,7 @@ impl Workspace {
 
     /// Puts a copy of a scene into the open one, and selects it. `position` is
     /// relative to the parent.
-    pub fn place_copy(&mut self, scene: &str, parent: Option<u32>, position: [f32; 2]) {
+    pub fn place_copy(&mut self, scene: &str, parent: Option<u32>, position: At) {
         if let Err(problem) = self.document.can_place(scene) {
             return self.complain(problem);
         }

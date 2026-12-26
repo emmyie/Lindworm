@@ -18,7 +18,8 @@ mod process;
 mod serve;
 
 pub use describe::{
-    describe, describe_tables, number, picture, point, radians, settings, soundscape, swarm, wish,
+    describe, describe_tables, exact_point, number, picture, picture_from, point, radians,
+    settings, soundscape, swarm, wish,
 };
 pub use hashes::{Hashes, TableHashes};
 pub use message::{

@@ -15,6 +15,7 @@ mod solver;
 mod sweep;
 
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx, hash_fields};
@@ -24,7 +25,8 @@ use crate::layers::Meets;
 use crate::rebuild::Rebuild;
 use crate::sprite::sheet_of;
 use crate::{
-    Body, Cell, Collider, Form, Grid, Hinge, Objects, Place, Project, Sheet, Tile, TileForm, Tiles,
+    Body, Cell, Collider, Form, Grid, Hinge, Log, Objects, Place, Project, Sheet, Tile, TileForm,
+    Tiles,
 };
 use block::Block;
 use convex::{Convex, Weight, split};
@@ -61,6 +63,7 @@ pub struct Moving<'a> {
     pub tiles: &'a Table<Tiles>,
     pub sheets: &'a [Sheet],
     pub touches: &'a mut Touches,
+    pub log: &'a mut Log,
 }
 
 /// One object touching another.
@@ -169,7 +172,7 @@ pub fn physics(world: &mut impl Project) {
 }
 
 fn advance(moving: Moving) {
-    let Moving { objects, place, body, collider, hinge, tiles, sheets, touches } = moving;
+    let Moving { objects, place, body, collider, hinge, tiles, sheets, touches, log } = moving;
     let maps = tiles.iter().map(|(id, tiles)| {
         let map = Map::new(id, tiles, sheet_of(sheets, &tiles.picture), &objects.place(place, id));
         Map { is_solid: is_solid(collider, id), ..map }
@@ -191,7 +194,12 @@ fn advance(moving: Moving) {
     touches.driven = driven;
     touches.grips = solver.run(&touches.grips);
     for (id, mover) in &bodies {
-        write_back(&solver.movers[*mover], *id, objects, place, body);
+        if write_back(&solver.movers[*mover], *id, objects, place, body) {
+            log.write(format!(
+                "{} stops a billion units away from the middle of the world. No body gets further.",
+                objects.name(*id)
+            ));
+        }
     }
     let exact = bodies.iter().map(|(id, mover)| {
         let Mover { position, turn, .. } = solver.movers[*mover];
@@ -775,15 +783,16 @@ impl Spread {
     }
 }
 
+/// Returns whether it was stopped at the edge of the world just now.
 fn write_back(
     mover: &Mover,
     id: EntityId,
     objects: &Objects,
     places: &mut Table<Place>,
     bodies: &mut Table<Body>,
-) {
-    let position = mover.position.to_vec();
-    let position = Vec2::new(position.x.clamp(-EDGE, EDGE), position.y.clamp(-EDGE, EDGE));
+) -> bool {
+    let wanted = mover.position.to_vec();
+    let position = Vec2::new(wanted.x.clamp(-EDGE, EDGE), wanted.y.clamp(-EDGE, EDGE));
     let angle = angle(mover.turn);
     // Objects around it may have moved as well, but it does not go with them.
     let now = objects.place(places, id);
@@ -801,4 +810,10 @@ fn write_back(
         body.velocity = mover.velocity.to_vec();
         body.spin = (mover.spin * Fine::ratio(360, 1)).over(Fine::TURN).to_fx();
     }
+    // One that lies there and pushes on was stopped before.
+    let is_stopped = |wanted: Fx, stop: Fx, before: Fx| {
+        wanted != stop && before.saturating_sub(stop).abs() > fx!(0.001)
+    };
+    is_stopped(wanted.x, position.x, now.position.x)
+        || is_stopped(wanted.y, position.y, now.position.y)
 }

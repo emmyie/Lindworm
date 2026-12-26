@@ -364,6 +364,26 @@ fn wild_numbers_do_not_end_the_game() {
 }
 
 #[test]
+fn a_body_says_once_that_it_stops_at_the_edge() {
+    let mut world = World::empty(0);
+    let far = loose(&mut world, "Far", vec2!(2000000000, 5), BOX);
+    let near = loose(&mut world, "Near", vec2!(999999999, 0), BOX);
+    world.body[near].velocity = vec2!(300, 0);
+    let mut lines = Vec::new();
+    for _ in 0..30 {
+        run(&mut world, 1);
+        lines.extend(world.log.lines().to_vec());
+    }
+    let told = |name: &str| {
+        format!(
+            "{name} stops a billion units away from the middle of the world. No body gets further."
+        )
+    };
+    assert_eq!(lines, [told("Far"), told("Near")]);
+    assert_eq!([far, near].map(|id| world.place[id].position.x), [fx!(1000000000); 2]);
+}
+
+#[test]
 fn a_hinge_can_reach_across_the_world() {
     let mut world = World::empty(0);
     let far = fixed(&mut world, "Far", vec2!(-20000, 0), BOX);

@@ -373,7 +373,9 @@ pub fn status_bar(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
     bar.cut_right(18.0);
     if let Some([x, y]) = workspace.view.scene.mouse.filter(|_| workspace.screen == Screen::Scene) {
         let place = format!("{}, {}", decimal(x, 2), decimal(y, 2));
-        ui.text_at(bar.cut_right(110.0), &place, Style::Small, ui.theme.muted, 1.0);
+        // Wider for places far away, but never so narrow that it moves with every digit.
+        let width = ui.text_width(&place, Style::Small).max(110.0);
+        ui.text_at(bar.cut_right(width), &place, Style::Small, ui.theme.muted, 1.0);
         bar.cut_right(18.0);
     }
 

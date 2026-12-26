@@ -1301,7 +1301,7 @@ mod tests {
     #[test]
     fn a_step_only_adds_a_tick_to_the_graphs() {
         let traces = |first: u32, ticks: usize| {
-            let path = (0..ticks).map(|tick| Some([first as f32 + tick as f32, 0.0])).collect();
+            let path = (0..ticks).map(|tick| Some([f64::from(first) + tick as f64, 0.0])).collect();
             Traces { object: 7, first, path, fields: Vec::new() }
         };
         let mut run = Run::new(Path::new("."));

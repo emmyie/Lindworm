@@ -313,7 +313,8 @@ impl Game {
         assert!(both.append(rest) && both == traces);
         assert!(!both.append(traces.clone()), "these ticks are known");
         assert_eq!((traces.first, traces.path.len()), (0, 31));
-        assert_eq!(traces.path[5], Some(fifth.views[0].items[0].center));
+        let view = &fifth.views[0];
+        assert_eq!(traces.path[5], Some(view.in_world(view.items[0].center)));
         assert_eq!(traces.fields[0].values[0], Some(1.0));
         let axes: Vec<&str> = traces.fields.iter().map(|trace| trace.axis.as_str()).collect();
         assert_eq!(axes, ["x", "y"], "a vector has two graphs");

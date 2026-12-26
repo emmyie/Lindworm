@@ -95,15 +95,16 @@ impl Fit {
 pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: Media) {
     let first = canvas.shapes.len();
     let maps = scenery.items.iter().filter_map(|item| match &item.look {
-        DrawnLook::Tiles(map) if map.by_row => Some((item.object, map, room_of(map))),
+        DrawnLook::Tiles(map) if map.by_row => Some((item, map, room_of(map))),
         _ => None,
     });
-    let maps: Vec<(u64, &MapInfo, _)> = maps.collect();
+    let maps: Vec<(&Drawn, &MapInfo, _)> = maps.collect();
     for item in &scenery.items {
         if let DrawnLook::TileRow(height) = item.look {
-            let own = maps.iter().find(|(object, ..)| *object == item.object);
-            if let Some((_, map, room)) = own {
-                rows(canvas, item, (map, *room), Some(height), pictures);
+            // The map says where its cells are seen from.
+            let own = maps.iter().find(|(own, ..)| own.object == item.object);
+            if let Some((own, map, room)) = own {
+                rows(canvas, own, (map, *room), Some(height), pictures);
             }
             continue;
         }
@@ -162,8 +163,11 @@ fn reach(item: &Drawn) -> [f32; 2] {
         DrawnLook::Tiles(map) => {
             let side = Cells::CHUNK_SIDE;
             let corners = map.chunks.iter().flat_map(|([x, y], _)| [[x, y], [x + side, y + side]]);
-            let cells = corners.map(|[x, y]| x.unsigned_abs().max(y.unsigned_abs())).max();
-            size * 2.0 * cells.unwrap_or(0) as f32
+            let start = map.start.map(|quarters| quarters / 4);
+            let far = |[x, y]: [i32; 2]| {
+                (i64::from(x) - start[0]).abs().max((i64::from(y) - start[1]).abs())
+            };
+            size * 2.0 * corners.map(far).max().unwrap_or(0) as f32
         }
         // Nobody knows how many letters fit on a line before they are painted.
         DrawnLook::Text(words) => size.max(y * 3.0 * words.text.len() as f32),
@@ -353,7 +357,9 @@ impl<'a> TilePainter<'a> {
             None => 0.0,
             Some(_) => pictures.tile_reach(&map.frame, map.ground, item.half),
         };
-        let (seen, turn) = (seen_part(canvas, item, more), item.angle.sin_cos());
+        let seen = seen_part(canvas, item, more);
+        let seen = seen.map(|[x, y]| [x + map.start[0], y + map.start[1]]);
+        let turn = item.angle.sin_cos();
         let radius = more.max(item.half[0].hypot(item.half[1]));
         let view = (canvas.camera, canvas.view_half.map(|half| half + radius));
         Some(TilePainter { item, map, pictures, seen, view, turn, shapes: Vec::new() })
@@ -361,12 +367,12 @@ impl<'a> TilePainter<'a> {
 
     fn show(&mut self, cell: Cell, bits: u16) {
         let Some(mut tile) = Tile::from_bits(bits) else { return };
-        let MapInfo { frame, swaps, grid, ground, .. } = self.map;
+        let MapInfo { frame, swaps, grid, ground, start, .. } = self.map;
         let swap = swaps.iter().find(|swap| (swap.first..=swap.last).contains(&tile.number));
         tile.number += swap.map_or(0, |swap| swap.by);
         let Drawn { center, half, angle, color, .. } = *self.item;
         let middle = grid.middle(cell);
-        let [x, y] = [0, 1].map(|axis| middle[axis] as f32 * (half[axis] / 2.0));
+        let [x, y] = [0, 1].map(|axis| (middle[axis] - start[axis]) as f32 * (half[axis] / 2.0));
         let (sine, cosine) = self.turn;
         let center = [center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine];
         let (camera, far) = self.view;
@@ -379,7 +385,8 @@ impl<'a> TilePainter<'a> {
     }
 }
 
-/// The part of a map that is on the canvas or at most this far away from it.
+/// The part of a map that is on the canvas or at most this far away from it, as seen from its
+/// [`MapInfo::start`].
 fn seen_part(canvas: &Canvas, item: &Drawn, more: f32) -> [Quarters; 2] {
     /// Further than any map goes.
     const FAR: f32 = 1e9;
@@ -451,10 +458,13 @@ fn view_between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
     let point = |from: [f32; 2], to: [f32; 2]| [mix(from[0], to[0]), mix(from[1], to[1])];
     let jumped =
         |from: [f32; 2], to: [f32; 2]| (to[0] - from[0]).hypot(to[1] - from[1]) > JUMP * now.height;
+    // Both are seen from other places if the view went far.
+    let shift = [0, 1].map(|axis| (before.origin[axis].wrapping_sub(now.origin[axis])) as f32);
     let mut earlier = Earlier::new(&before.items);
     let mut items = now.items.clone();
     for item in &mut items {
-        let found = earlier.find(item).map(|from| (from, round_of(from, item)));
+        let found = earlier.find(item).filter(|from| start_of(from) == start_of(item));
+        let found = found.map(|from| (from, round_of(from, item, shift)));
         let near = found.filter(|(from, round)| !jumped(add(from.center, *round), item.center));
         if let Some((from, round)) = near {
             item.center = point(add(from.center, round), item.center);
@@ -474,17 +484,21 @@ fn view_between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
             {
                 blend_bends(from, to, (round, part));
             }
-            if let (Some(from), Some(area)) = (from.area, &mut item.area) {
+            if let (Some([left, bottom, right, top]), Some(area)) = (from.area, &mut item.area) {
+                let [x, y] = shift;
+                let from = [left + x, bottom + y, right + x, top + y];
                 area.iter_mut().zip(from).for_each(|(to, from)| *to = mix(from, *to));
             }
         }
     }
-    let has_cut = jumped(before.center, now.center);
+    let center = add(before.center, shift);
+    let has_cut = jumped(center, now.center);
     Scenery {
         part: now.part,
         is_clear: now.is_clear,
         player: now.player,
-        center: if has_cut { now.center } else { point(before.center, now.center) },
+        origin: now.origin,
+        center: if has_cut { now.center } else { point(center, now.center) },
         height: mix(before.height, now.height),
         background: now.background,
         bloom: now.bloom,
@@ -500,11 +514,23 @@ fn add(at: [f32; 2], way: [f32; 2]) -> [f32; 2] {
 
 /// Something that repeats can be a whole round further in one tick than in the one before, and
 /// looks the same. This is how far to move the earlier one, so that both are in the same round.
-fn round_of(from: &Drawn, to: &Drawn) -> [f32; 2] {
+/// `shift` is how far it has to go anyway.
+fn round_of(from: &Drawn, to: &Drawn, shift: [f32; 2]) -> [f32; 2] {
     [0, 1].map(|axis| match to.repeat[axis] {
-        repeat if repeat > 0.0 => ((to.center[axis] - from.center[axis]) / repeat).round() * repeat,
-        _ => 0.0,
+        repeat if repeat > 0.0 => {
+            let way = to.center[axis] - from.center[axis] - shift[axis];
+            shift[axis] + (way / repeat).round() * repeat
+        }
+        _ => shift[axis],
     })
+}
+
+/// A map that is now seen from another of its places did not move there.
+fn start_of(item: &Drawn) -> Quarters {
+    match &item.look {
+        DrawnLook::Tiles(map) => map.start,
+        _ => [0; 2],
+    }
 }
 
 /// Both lists have the oldest bends first. What is new grows out of the last one before, but
@@ -648,6 +674,28 @@ mod tests {
         assert_eq!(new.items[0].center[0], 4.0, "a new object does not fly in");
     }
 
+    /// The view goes on over the place where all others are counted from another origin.
+    #[test]
+    fn movement_goes_on_when_the_origin_changes() {
+        let mut before = scenery(1, 1000.0, 0.0);
+        before.items[0].area = Some([990.0, -5.0, 1010.0, 5.0]);
+        let mut now = scenery(1, -1044.0, 0.0);
+        now.items[0].area = Some([-1054.0, -5.0, -1034.0, 5.0]);
+        now.origin = [2048, 0];
+        let half = view_between(&before, &now, 0.5);
+        assert_eq!(half.in_world(half.center), [1002.0, 0.0]);
+        assert_eq!(half.in_world(half.items[0].center), [1002.0, 0.0]);
+        assert_eq!(half.items[0].area, Some([-1056.0, -5.0, -1036.0, 5.0]));
+
+        // What repeats is moved by whole rounds on top of that.
+        for item in [&mut before.items[0], &mut now.items[0]] {
+            item.repeat = [10.0, 0.0];
+        }
+        before.items[0].center[0] = 1031.0;
+        let half = view_between(&before, &now, 0.5);
+        assert_eq!(half.in_world(half.items[0].center), [1002.5, 0.0]);
+    }
+
     #[test]
     fn copies_are_only_left_out_where_they_lie_in_heaps() {
         let canvas = Canvas::new([16.0, 9.0]);
@@ -722,7 +770,7 @@ mod tests {
         let frame =
             FrameInfo { picture: "a.png".into(), columns: 8, rows: 8, ..Default::default() };
         let (chunks, swaps) = (TileChunks::Shared(cells), Vec::new());
-        let look = MapInfo { frame, chunks, swaps, grid, ground, by_row: false };
+        let look = MapInfo { frame, chunks, swaps, grid, ground, by_row: false, start: [0; 2] };
         let look = DrawnLook::Tiles(look);
         Drawn { look, half: [0.5, 0.3], angle, ..scenery(1, 0.7, 0.0).items.remove(0) }
     }
@@ -733,6 +781,33 @@ mod tests {
         let fonts = Fonts::default();
         paint(&mut canvas, &all_of(items.to_vec()), Media { pictures, fonts: &fonts });
         canvas.shapes
+    }
+
+    #[test]
+    fn a_map_looks_the_same_around_any_of_its_cells() {
+        let pictures = Pictures::default();
+        for grid in Grid::ALL {
+            let near = map(grid, None, 0.6);
+            let mut far = near.clone();
+            let DrawnLook::Tiles(info) = &mut far.look else { unreachable!() };
+            let way = [400_000_000, -16_000];
+            let mut cells = Cells::default();
+            for (chunk, tiles) in info.chunks.iter() {
+                for (bits, at) in tiles.iter().zip(0..).filter(|(bits, _)| **bits != 0) {
+                    let side = Cells::CHUNK_SIDE;
+                    let cell =
+                        Cell::new(chunk[0] + way[0] + at % side, chunk[1] + way[1] + at / side);
+                    cells.set(cell, Tile::from_bits(*bits));
+                }
+            }
+            info.chunks = TileChunks::Shared(cells);
+            // The middles of two cells differ by the same way in every grid.
+            let middle = |x: i32, y: i32| grid.middle(Cell::new(x, y));
+            let ([x, y], [left, low]) = (middle(way[0], way[1]), middle(0, 0));
+            info.start = [x - left, y - low];
+            let [near, far] = [near, far].map(|map| painted(&[map], [6.0, 3.0], &pictures));
+            assert!(near.len() > 50 && near == far, "{grid:?}: {} {}", near.len(), far.len());
+        }
     }
 
     /// A small view has to show the same as a large one that shows the whole map, apart from what

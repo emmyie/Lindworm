@@ -116,16 +116,21 @@ pub fn settings(blocks: &Blocks) -> SettingsInfo {
     }
 }
 
-/// Turns the picture of a world into plain numbers for drawing.
+/// Turns the picture of a world into plain numbers for drawing. Near the middle of the world,
+/// all places stay as they are.
 pub fn picture(picture: &Picture) -> Scenery {
-    let items = picture.items.iter().map(|item| Drawn {
-        object: item.object.to_bits(),
-        center: point(item.center),
-        angle: radians(item.angle),
-        half: point(item.half),
-        color: item.color.0,
-        glow: number(item.glow),
-        look: match &item.look {
+    /// So far away, an `f32` still has steps of less than a thousandth.
+    const CLOSE: i32 = 2048;
+    let near = |at: Fx| at.floor() / CLOSE * CLOSE;
+    picture_from(picture, [near(picture.center.x), near(picture.center.y)])
+}
+
+/// The same with a [`Scenery::origin`] that somebody else chose.
+pub fn picture_from(picture: &Picture, origin: [i32; 2]) -> Scenery {
+    let from = Origin::new(origin);
+    let items = picture.items.iter().map(|item| {
+        let mut center = item.center;
+        let look = match &item.look {
             Look::Shape { form, corners, corner, border, border_color } => DrawnLook::Shape {
                 round: matches!(form, Form::Round | Form::Capsule),
                 corners: corners.iter().map(|at| point(*at)).collect(),
@@ -134,60 +139,116 @@ pub fn picture(picture: &Picture) -> Scenery {
                 border_color: border_color.0,
             },
             Look::Sprite(sprite) => DrawnLook::Sprite(frame(sprite)),
-            Look::Tiles(map) => DrawnLook::Tiles(painted(map)),
+            Look::Tiles(map) => {
+                let start = map.start_near(from.0);
+                center = start.1;
+                DrawnLook::Tiles(MapInfo { start: start.0, ..painted(map) })
+            }
             Look::TileRow(height) => DrawnLook::TileRow(*height),
             Look::Text(writing) => DrawnLook::Text(words(writing)),
-            Look::Particles(swarm) => DrawnLook::Particles(self::swarm(swarm)),
+            Look::Particles(swarm) => DrawnLook::Particles(from.swarm(swarm)),
             Look::Ribbon(ribbon) => DrawnLook::Ribbon {
-                bends: ribbon.bends.iter().map(bend).collect(),
+                bends: ribbon.bends.iter().map(|bend| from.bend(bend)).collect(),
                 end_color: ribbon.end_color.0,
                 is_trail: ribbon.is_trail,
             },
-        },
-        area: item.area.as_ref().map(edges),
-        repeat: point(item.repeat),
+        };
+        Drawn {
+            object: item.object.to_bits(),
+            center: from.point(center),
+            angle: radians(item.angle),
+            half: point(item.half),
+            color: item.color.0,
+            glow: number(item.glow),
+            look,
+            area: item.area.as_ref().map(|area| from.edges(area)),
+            repeat: point(item.repeat),
+        }
     });
     Scenery {
-        part: edges(&picture.part),
+        part: Origin::default().edges(&picture.part),
         is_clear: picture.is_clear,
         player: picture.player,
-        center: point(picture.center),
+        origin,
+        center: from.point(picture.center),
         height: number(picture.height),
         background: picture.background.0,
         bloom: number(picture.bloom),
         hard_edges: picture.hard_edges,
         items: items.collect(),
-        marks: picture.marks.iter().map(mark).collect(),
+        marks: picture.marks.iter().map(|mark| from.mark(mark)).collect(),
     }
 }
 
-/// Left, bottom, right and top.
-fn edges(area: &Area) -> [f32; 4] {
-    let ([left, bottom], [right, top]) = (point(area.from), point(area.to));
-    [left, bottom, right, top]
-}
+/// Where the places in a picture are seen from.
+#[derive(Clone, Copy, Default)]
+struct Origin(Vec2);
 
-fn bend(bend: &Bend) -> BendInfo {
-    let Bend { number: count, at, half, part, starts } = *bend;
-    BendInfo { number: count, at: point(at), half: number(half), part: number(part), starts }
-}
-
-pub fn swarm(swarm: &lindworm_world::Swarm) -> Swarm {
-    let dots = swarm.dots.iter().map(|dot| Dot {
-        number: dot.number,
-        center: point(dot.center),
-        angle: radians(dot.angle),
-        half: point(dot.half),
-        color: dot.color.0,
-        part: number(dot.part),
-    });
-    Swarm {
-        frame: swarm.frame.as_ref().map(frame),
-        round: matches!(swarm.form, Form::Round | Form::Capsule),
-        corners: swarm.corners.iter().map(|at| point(*at)).collect(),
-        soft: number(swarm.soft),
-        dots: dots.collect(),
+impl Origin {
+    fn new(origin: [i32; 2]) -> Origin {
+        Origin(Vec2::new(Fx::int(origin[0]), Fx::int(origin[1])))
     }
+
+    /// The rest is small, so that hardly anything is lost.
+    fn point(self, at: Vec2) -> [f32; 2] {
+        point(Vec2::new(at.x.saturating_sub(self.0.x), at.y.saturating_sub(self.0.y)))
+    }
+
+    /// Left, bottom, right and top.
+    fn edges(self, area: &Area) -> [f32; 4] {
+        let ([left, bottom], [right, top]) = (self.point(area.from), self.point(area.to));
+        [left, bottom, right, top]
+    }
+
+    fn bend(self, bend: &Bend) -> BendInfo {
+        let Bend { number: count, at, half, part, starts } = *bend;
+        let (at, half, part) = (self.point(at), number(half), number(part));
+        BendInfo { number: count, at, half, part, starts }
+    }
+
+    fn swarm(self, swarm: &lindworm_world::Swarm) -> Swarm {
+        let dots = swarm.dots.iter().map(|dot| Dot {
+            number: dot.number,
+            center: self.point(dot.center),
+            angle: radians(dot.angle),
+            half: point(dot.half),
+            color: dot.color.0,
+            part: number(dot.part),
+        });
+        Swarm {
+            frame: swarm.frame.as_ref().map(frame),
+            round: matches!(swarm.form, Form::Round | Form::Capsule),
+            corners: swarm.corners.iter().map(|at| point(*at)).collect(),
+            soft: number(swarm.soft),
+            dots: dots.collect(),
+        }
+    }
+
+    fn mark(self, mark: &lindworm_world::Mark) -> Mark {
+        use lindworm_world::MarkForm as Form;
+
+        let form = match &mark.form {
+            Form::Line { from, to } => {
+                MarkForm::Line { from: self.point(*from), to: self.point(*to) }
+            }
+            Form::Rect { center, size } => {
+                let half = point(*size).map(|side| side / 2.0);
+                MarkForm::Rect { center: self.point(*center), half }
+            }
+            Form::Circle { center, radius } => {
+                MarkForm::Circle { center: self.point(*center), radius: number(*radius) }
+            }
+            Form::Text { center, text } => {
+                MarkForm::Text { center: self.point(*center), text: text.clone() }
+            }
+        };
+        Mark { color: mark.color.0, form }
+    }
+}
+
+/// The particles of an object, for a scenery with this [`Scenery::origin`].
+pub fn swarm(swarm: &lindworm_world::Swarm, origin: [i32; 2]) -> Swarm {
+    Origin::new(origin).swarm(swarm)
 }
 
 fn words(writing: &Writing) -> Words {
@@ -225,6 +286,7 @@ fn painted(map: &Painted) -> MapInfo {
         grid: map.grid,
         ground: map.ground.map(|it| [it.left, it.bottom, it.width, it.height]),
         by_row: map.by_row,
+        start: [0; 2],
     }
 }
 
@@ -239,24 +301,6 @@ fn frame(frame: &Frame) -> FrameInfo {
         edge: frame.edge,
         edge_size: number(frame.edge_size),
     }
-}
-
-fn mark(mark: &lindworm_world::Mark) -> Mark {
-    use lindworm_world::MarkForm as Form;
-
-    let form = match &mark.form {
-        Form::Line { from, to } => MarkForm::Line { from: point(*from), to: point(*to) },
-        Form::Rect { center, size } => {
-            MarkForm::Rect { center: point(*center), half: point(*size).map(|side| side / 2.0) }
-        }
-        Form::Circle { center, radius } => {
-            MarkForm::Circle { center: point(*center), radius: number(*radius) }
-        }
-        Form::Text { center, text } => {
-            MarkForm::Text { center: point(*center), text: text.clone() }
-        }
-    };
-    Mark { color: mark.color.0, form }
 }
 
 /// Turns what there is to hear into plain numbers for a loudspeaker.
@@ -294,6 +338,11 @@ pub fn number(value: Fx) -> f32 {
 
 pub fn point(value: Vec2) -> [f32; 2] {
     [number(value.x), number(value.y)]
+}
+
+/// The same with enough digits for the whole world.
+pub fn exact_point(value: Vec2) -> [f64; 2] {
+    [value.x, value.y].map(|part| part.raw() as f64 / 65_536.0)
 }
 
 /// Counterclockwise.

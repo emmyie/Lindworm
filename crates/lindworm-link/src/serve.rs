@@ -14,7 +14,7 @@ use lindworm_world::{
 };
 
 use crate::clock::{RuleClock, nanos};
-use crate::describe::{point, settings, soundscape, wish};
+use crate::describe::{exact_point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
 use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
@@ -222,7 +222,7 @@ struct Tracing<W: Project> {
     /// Only what came after an earlier answer was asked for.
     is_more: bool,
     fields: Vec<(String, String)>,
-    path: Vec<Option<[f32; 2]>>,
+    path: Vec<Option<[f64; 2]>>,
     /// Of `x` and `y` for each field. A field with one number has only `x`.
     numbers: Vec<[Vec<Option<f32>>; 2]>,
 }
@@ -687,7 +687,7 @@ impl<W: Project> Tracing<W> {
         let world = self.sim.game();
         let blocks = world.blocks();
         let place = blocks.place.get(id).map(|_| blocks.objects.place(blocks.place, id));
-        self.path.push(place.map(|place| point(place.position)));
+        self.path.push(place.map(|place| exact_point(place.position)));
         let tables = world.tables();
         for ((component, field), numbers) in self.fields.iter().zip(&mut self.numbers) {
             let table = tables.iter().find(|(name, _)| name == component);
