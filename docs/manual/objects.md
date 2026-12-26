@@ -120,6 +120,8 @@ A map: a grid that you paint with small pictures, for floors, walls and whole le
 | Color | ffffff | The picture is multiplied with this color, so white leaves it as it is |
 | Order | 0 | Like that of a shape. A floor needs a lower number than what stands on it. |
 | Friction | 0.5 | How well solid tiles grip what touches them. At 0, everything slides off. |
+| Layers | nothing | What its solid tiles are, such as `wall`. [Who meets whom](physics.md#who-meets-whom) explains it. |
+| Meets | nothing | The layers that its solid tiles touch. With nothing, they touch everything. |
 | Cells | | Which tile is where. You paint this. |
 
 - The lower left corner of the first cell is at the place of the object.
@@ -183,6 +185,7 @@ Lets the object move by itself, fall and be pushed. [Physics](physics.md) explai
 | Drag | 0 | How quickly it loses speed and spin, from 0 to 20 |
 | Bounce | 0 | How much speed it keeps when it hits something, from 0 to 1 |
 | Upright | off | Never falls over. Good for people. |
+| Falls through | off | Gets down through [platforms](physics.md#platforms-to-jump-through) that only stop what comes from above. For rules. |
 
 ### Collider
 
@@ -195,6 +198,9 @@ The part of an object that touches others. It can differ from the shape.
 | Points | nothing | The corners of a free form. The editor can also [find them in the picture](editor.md#free-forms). |
 | Solid | on | Stops bodies. If it is off, touches are only noticed, as for a coin or a goal. |
 | Friction | 0.5 | How well it grips, from 0 to 1. At 0, everything slides off. |
+| One way | off | Only stops what comes from above, for [platforms](physics.md#platforms-to-jump-through) |
+| Layers | nothing | What it is, such as `player` or `enemy, flying`. [Who meets whom](physics.md#who-meets-whom) explains it. |
+| Meets | nothing | The layers that it touches. With nothing, it touches everything. |
 
 ### Hinge
 

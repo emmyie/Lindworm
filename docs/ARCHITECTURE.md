@@ -64,11 +64,11 @@ Each component has a `Table`, which is a list with one row per index. Rules chan
 
 `project!` makes `World` from the lists of components and systems. A tick goes like this:
 
-1. Take over the inputs, and clear the log and the debug lines. If a rule asked for a pause in the last tick, it begins now. Then find out what the player chose and pressed in [an interface](#menus-and-other-interfaces).
-2. Run each system in the order of the list, first those under `always`. During a pause, the others are left out, and so is step 4.
+1. Take over the inputs, and clear the log and the debug lines. If a rule asked for a pause in the last tick, it begins now. Then find out what the player chose and pressed in [an interface](#menus-and-other-interfaces). Last, go on with the tweens in the world, so that rules and physics see where everything is in this tick.
+2. Run each system in the order of the list, first those under `always`. During a pause, the others are left out, and so are step 4 and the tweens of step 1.
 3. After each system, take out the objects it removed, with all their components and everything inside of them.
 4. Play the sounds of new objects, remove objects whose lifetime is over, go on with all animations, and move the camera after what it follows.
-5. Go on with [effects](#effects): transitions, tweens and particles, in this order. During a pause, only those in a menu or a transition do.
+5. Go on with [effects](#effects): transitions, the tweens in menus and transitions, and particles, in this order. During a pause, particles only do in a menu or a transition.
 6. Do what the pressed buttons do by themselves, and put everything in an interface in its place. If a rule, a button or a transition asked for another level or for a restart, do that now. Ticks and random numbers go on.
 
 ### Scenes
@@ -94,6 +94,10 @@ Rules can ask for a new key, but this only leaves the game as a `Wish`, like the
 ### Physics
 
 Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
+
+What has no body and still moves, such as a lift with a tween, gets its speed from the physics: `Touches` remembers where every solid thing without a body was, and what is somewhere else now moves there during the four steps. Only what moved is hashed, because all other places are those of the objects.
+
+A platform that only stops what comes from above is decided once in a tick, when the pairs are found: it stops a body whose lowest point was above it at the start of the tick, and otherwise there is no pair at all. For a map, each body has its own answer for each cell. A platform that lets it through counts as empty, so that the tiles next to it are open there.
 
 `world.near` finds colliders around a place without physics. For a rule that asks often, the engine makes an index right before it runs: a box around each collider, with close ones in the same group. From then on, the tables of places and colliders and the list of objects note what changes. A call looks at what the index finds, and at all that changed since, the way they are now. So the index only saves time, and never decides an answer. It is not a part of the state, and a snapshot does not contain it.
 

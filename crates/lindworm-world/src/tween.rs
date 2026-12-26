@@ -273,24 +273,36 @@ pub struct Tweening<'a> {
     pub tween: &'a mut Table<Tween>,
     pub overlay: &'a Table<Overlay>,
     pub transition: &'a Table<Transition>,
-    pub is_paused: bool,
-    /// Only puts those that have just been added to where they start.
-    pub is_beginning: bool,
+    pub part: TweenPart,
 }
 
-/// Runs at the end of every tick. In a pause, only those in menus go on. Those in a
-/// transition go as far as the screen is covered.
+/// Which tweens go on. Each of them does once in a tick.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TweenPart {
+    /// Those that have just been added are only put to where they start.
+    New,
+    /// Those in the world, before the rules and the physics. What stands on a lift would
+    /// otherwise always be a tick behind it. In a pause, they stand still.
+    World,
+    /// Those in menus and transitions, at the end of the tick, when it is known how far these
+    /// are. They also go on in a pause.
+    Screen,
+}
+
+/// Those in a transition go as far as the screen is covered.
 pub fn tween_all(world: Tweening) {
     let Tweening { objects, place, shape, tween, overlay, transition, .. } = world;
-    let Tweening { is_paused, is_beginning, .. } = world;
+    let is_beginning = world.part == TweenPart::New;
     for (id, tween) in tween.iter_mut() {
-        if is_beginning && tween.state.ticks > 0 {
-            continue;
-        }
         let around = || core::iter::once(id).chain(objects.parents(id));
         let covering = around().find_map(|id| transition.get(id));
-        let stands_still = is_paused && !is_beginning;
-        if covering.is_none() && stands_still && !around().any(|id| overlay.has(id)) {
+        let is_on_screen = || covering.is_some() || around().any(|id| overlay.has(id));
+        let goes_on = match world.part {
+            TweenPart::New => tween.state.ticks == 0,
+            TweenPart::World => !is_on_screen(),
+            TweenPart::Screen => is_on_screen(),
+        };
+        if !goes_on {
             continue;
         }
         tween.state.ticks = match covering {

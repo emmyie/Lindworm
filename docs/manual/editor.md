@@ -170,6 +170,8 @@ Each stroke is one step for **Undo**. **Esc** while you paint puts back what the
 
 Click the picture in **Files**, and then **Solid**. Choose a form, and drag over the tiles that have it: whole tiles, halves, and slopes, also gentle ones that are two tiles long. A second click takes it away again. This counts for every map with the picture.
 
+The forms at the end, whose names begin with `platform`, only stop what comes from above. [Physics](physics.md#platforms-to-jump-through) says more about them.
+
 **Outlines of colliders** (**C**) draws a green line around everything that is solid.
 
 ### Kinds of tiles

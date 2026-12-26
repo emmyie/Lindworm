@@ -31,11 +31,19 @@ impl<'a> Shapes<'a> {
     }
 
     /// The solid part of the tile in a cell, or nothing if it has none, or if other
-    /// tiles cover it.
-    pub fn block(&mut self, cell: Cell, tile: Tile) -> Option<Block> {
+    /// tiles cover it. A cell counts as empty if `is_there` says no.
+    pub fn block(
+        &mut self,
+        cell: Cell,
+        tile: Tile,
+        mut is_there: impl FnMut(Cell) -> bool,
+    ) -> Option<Block> {
         // Backgrounds are painted with many tiles that have none.
         self.sheet.form(tile.number)?;
-        let nine = PLACES.map(|[right, up]| self.tiles.cells.bits(cell.beside(right, up)));
+        let nine = PLACES.map(|[right, up]| {
+            let cell = cell.beside(right, up);
+            if is_there(cell) { self.tiles.cells.bits(cell) } else { 0 }
+        });
         let (sheet, size) = (self.sheet, self.size);
         let block = self.known.entry(nine).or_insert_with(|| shape(&nine, sheet, size));
         block.as_ref().map(|block| block.at(cell))
@@ -79,7 +87,7 @@ mod tests {
         let mut shapes = Shapes::new(tiles, sheet, size);
         let mut found = Vec::new();
         for (cell, tile) in tiles.cells.iter() {
-            let block = shapes.block(cell, tile);
+            let block = shapes.block(cell, tile, |_| true);
             assert_eq!(block, plain(tiles, sheet, size, cell), "{cell:?} {tile:?}");
             found.extend(block.map(|block| (cell, block)));
         }

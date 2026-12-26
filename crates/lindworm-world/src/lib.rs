@@ -25,6 +25,7 @@ mod form;
 mod game_settings;
 mod interface;
 mod keys;
+mod layers;
 mod load;
 mod objects;
 mod particles;
@@ -61,6 +62,7 @@ pub use interface::{
     Slider, Stack,
 };
 pub use keys::{Asked, Button, Keys, Pad, PadBits, Pointer, Ways, Wish, way_of_keys};
+pub use layers::Layers;
 pub use lindworm_derive::{Choice, Component};
 pub use lindworm_sim::{
     Angle, EntityId, Fx, Game, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2, fx,
@@ -69,7 +71,7 @@ pub use lindworm_sim::{
 pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
 pub use particles::{AreaForm, Dot, Particles};
-pub use physics::{Moving, Touch, Touches, physics};
+pub use physics::{Hit, Moving, Touch, Touches, physics};
 pub use picture::{Frame, Item, Look, Picture, Swarm, Writing};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
@@ -104,7 +106,7 @@ pub mod __private {
     pub use crate::physics::{Index, Indexed};
     pub use crate::project::{
         Beginning, EFFECT_TABLES, Next, Pause, begin_effects, begin_system, begin_tick, bytes,
-        end_system, end_tick, prepare, restart,
+        end_system, end_tick, move_world, prepare, restart,
     };
     pub use crate::rebuild::Rebuild;
     pub use crate::sound::Sounding;
@@ -112,7 +114,7 @@ pub mod __private {
     pub use crate::tiles::{cell_at, cell_center, cells_of_kind, set_tile, tile_kind};
     pub use crate::timer::Aging;
     pub use crate::transition::begin_transition;
-    pub use crate::tween::Tweening;
+    pub use crate::tween::{TweenPart, Tweening};
     pub use alloc::format;
     pub use alloc::string::String;
     pub use alloc::sync::Arc;

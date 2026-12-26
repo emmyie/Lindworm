@@ -2,13 +2,13 @@
 
 use alloc::vec::Vec;
 
-use lindworm_sim::{EntityId, Fx, Table, Vec2};
+use lindworm_sim::{EntityId, Fx, Vec2};
 
 use super::Group;
 use super::areas::Area;
 use super::fine::{Fine, Fine2};
 use super::list::List;
-use super::solver::{Mover, Part, Solver};
+use super::solver::{Mover, Part};
 use crate::{Blocks, Collider, Form, Place};
 
 /// Everything with a collider that is at most `radius` away from `point`, the closest
@@ -38,10 +38,7 @@ fn look_at<'a>(
     radius: Fine,
 ) -> Vec<(Fine, EntityId)> {
     // Everything belongs to the mover that stands still, as if nothing had a body.
-    let mut movers = List::new();
-    movers.push(Mover { along: Fine2::RIGHT, ..Mover::default() });
-    let solver = Solver { movers, parts: List::new(), pairs: List::new(), pins: Vec::new() };
-    let group = Group { objects: blocks.objects, solver, bodies: Vec::new(), movers: Table::new() };
+    let group = Group::empty(blocks.objects);
 
     let mut found = Vec::new();
     for (id, collider) in colliders {

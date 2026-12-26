@@ -11,10 +11,7 @@ use crate::{Body, Pad, Points, Project, Scene, StateHash};
 
 /// `near` as simply as it can be written, which is also how it once was.
 fn plain(blocks: &Blocks, point: Vec2, radius: Fx) -> Vec<EntityId> {
-    let mut movers = List::new();
-    movers.push(Mover { along: Fine2::RIGHT, ..Mover::default() });
-    let solver = Solver { movers, parts: List::new(), pairs: List::new(), pins: Vec::new() };
-    let group = Group { objects: blocks.objects, solver, bodies: Vec::new(), movers: Table::new() };
+    let group = Group::empty(blocks.objects);
 
     let (point, radius) = (Fine2::from(point), Fine::from(radius));
     let mut found: Vec<(Fine, EntityId)> = Vec::new();

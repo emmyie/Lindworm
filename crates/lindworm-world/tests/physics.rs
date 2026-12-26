@@ -345,7 +345,10 @@ fn wild_numbers_do_not_end_the_game() {
             let (spin, gravity, bounce) = (Fx::MAX, Fx::MAX, Fx::MAX);
             let drag = if index == 0 { Fx::MAX } else { Fx::MIN };
             let upright = false;
-            world.body.set(id, Body { velocity, spin, weight, gravity, drag, bounce, upright });
+            world.body.set(
+                id,
+                Body { velocity, spin, weight, gravity, drag, bounce, upright, ..Body::default() },
+            );
             world.collider[id].friction = if index == 1 { Fx::MAX } else { Fx::MIN };
             let to = wild.last().copied();
             world.hinge.set(id, Hinge { to, at: vec2!(100, 100), spring: Fx::MAX });

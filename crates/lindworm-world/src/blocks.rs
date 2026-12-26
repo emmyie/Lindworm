@@ -1,6 +1,6 @@
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::{Color, Component, Form, Points};
+use crate::{Color, Component, Form, Layers, Points};
 
 /// Where the object is. If the object is inside another one, this is relative
 /// to that one.
@@ -133,6 +133,10 @@ pub struct Body {
     /// Whether it stays upright when something hits it, such as a person who must
     /// not fall over.
     pub upright: bool,
+    /// Whether it falls through platforms that only stop what comes from above. A rule
+    /// turns it on for as long as the player wants to get down.
+    #[later]
+    pub falls_through: bool,
 }
 
 /// Notices when the object touches others that have a collider.
@@ -153,6 +157,17 @@ pub struct Collider {
     #[default(0.5)]
     #[range(0..=1)]
     pub friction: Fx,
+    /// Only stops what comes from above, such as a platform that can be jumped through from
+    /// below. If the object is turned, above turns with it.
+    #[later]
+    pub one_way: bool,
+    /// What it is, such as `player` or `enemy, flying`. Others can name it in **Meets**.
+    #[later]
+    pub layers: Layers,
+    /// The layers that it touches. Everything else passes through it. Without any, it
+    /// touches everything that does not leave it out.
+    #[later]
+    pub meets: Layers,
 }
 
 /// Holds the object at one point, so that it can only turn around it, such as a

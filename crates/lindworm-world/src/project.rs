@@ -8,19 +8,19 @@ use crate::camera::{Filming, move_cameras, view};
 use crate::interface::{Interface, TABLES, click, finish_interface, pressed_button};
 use crate::load::find;
 use crate::particles::{Emitting, Loose, begin_all, emit, let_loose};
-use crate::physics::{Index, Indexed, near};
+use crate::physics::{Index, Indexed, near, on_line};
 use crate::rebuild::Rebuild;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::timer::{Aging, end_lifetimes};
 use crate::transition::advance_transitions;
-use crate::tween::{Tweening, tween_all};
+use crate::tween::{TweenPart, Tweening, tween_all};
 use crate::writing::write_on;
 use crate::{
-    AnyTable, Bar, Button, Camera, Chosen, Collider, DebugDrawing, Entry, GameSettings, Keys, Log,
-    Mapped, Moving, Objects, Overlay, Pad, Pages, Particles, Picker, Picture, Pin, Place,
-    PushButton, Saved, Scene, Settings, Shape, Sheet, Slider, Sound, Sounds, Soundscape, Sprite,
-    Stack, Text, Tiles, Transition, Tween,
+    AnyTable, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing, Entry, GameSettings, Hit,
+    Keys, Log, Mapped, Moving, Objects, Overlay, Pad, Pages, Particles, Picker, Picture, Pin,
+    Place, PushButton, Saved, Scene, Settings, Shape, Sheet, Slider, Sound, Sounds, Soundscape,
+    Sprite, Stack, Text, Tiles, Touches, Transition, Tween,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -38,6 +38,8 @@ pub struct Blocks<'a> {
     pub sheets: &'a [Sheet],
     pub tiles: &'a Table<Tiles>,
     pub collider: &'a Table<Collider>,
+    pub body: &'a Table<Body>,
+    pub touches: &'a Touches,
     #[doc(hidden)]
     pub index: &'a Index,
     pub text: &'a Table<Text>,
@@ -117,7 +119,7 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     fn emitting(&mut self) -> Emitting<'_>;
 
-    fn tweening(&mut self) -> Tweening<'_>;
+    fn tweening(&mut self, part: TweenPart) -> Tweening<'_>;
 
     fn transitions(&mut self) -> &mut Table<Transition>;
 
@@ -138,6 +140,45 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     /// not included. It sees what a rule just moved, added or changed, also in the same system.
     fn near(&self, position: Vec2, radius: Fx) -> Vec<EntityId> {
         near(&self.blocks(), position, radius)
+    }
+
+    /// Everything with a [`Collider`] or solid tiles on the line between two places, the
+    /// closest first. A map is there once, with its first tile. Platforms that only stop what
+    /// comes from above are only there from above.
+    ///
+    /// ```
+    /// # use lindworm_world::{Collider, Hit, Place, Project, Table, Vec2, vec2};
+    /// # extern crate lindworm_world as lindworm;
+    /// # lindworm::project! { components {} systems {} }
+    /// # let mut world = World::empty(0);
+    /// # let wall = world.objects.add("Wall");
+    /// # world.place.set(wall, Place::at(vec2!(5, 0)));
+    /// # world.collider.set(wall, Collider::default());
+    /// # let (eyes, goal) = (Vec2::ZERO, vec2!(9, 0));
+    /// let wall = world.on_line(eyes, goal).into_iter().find(|hit| hit.is_solid);
+    /// # assert_eq!(wall.unwrap().at, vec2!(4.5, 0));
+    /// ```
+    fn on_line(&self, from: Vec2, to: Vec2) -> Vec<Hit> {
+        on_line(&self.blocks(), from, to)
+    }
+
+    /// Whether the collider or the map of an object is in a layer, such as `enemy`.
+    fn is_in_layer(&self, id: EntityId, layer: &str) -> bool {
+        let Blocks { collider, tiles, .. } = self.blocks();
+        let collider = collider.get(id).is_some_and(|collider| collider.layers.has(layer));
+        collider || tiles.get(id).is_some_and(|tiles| tiles.layers.has(layer))
+    }
+
+    /// How fast something is, in units per second. This also goes for what has no body, if it
+    /// is solid and a tween or a rule moved it before the last physics, such as a lift.
+    fn velocity_of(&self, id: EntityId) -> Vec2 {
+        let Blocks { body, objects, touches, .. } = self.blocks();
+        let mut around = core::iter::once(id).chain(objects.parents(id));
+        let velocity = around.find_map(|id| {
+            let own = body.get(id).map(|body| body.velocity);
+            own.or_else(|| touches.drive(id).map(|drive| drive.velocity()))
+        });
+        velocity.unwrap_or(Vec2::ZERO)
     }
 
     /// What a [`Bot`] presses: it holds these buttons down, and points the mouse
@@ -424,6 +465,15 @@ pub fn remove_gone(world: &mut impl Project) {
 /// Does what no rule has to think of: plays the sounds of new objects, removes those
 /// whose time is over, goes on with all animations and texts, and moves the camera. In the end it
 /// catches values that were set for objects that were already gone.
+/// Everything in the world that moves without a rule or a body moves first, so that the rules
+/// and the physics see where it is in this tick.
+pub fn move_world(world: &mut impl Project) {
+    if !world.blocks().is_paused {
+        tween_all(world.tweening(TweenPart::World));
+        remove_gone(world);
+    }
+}
+
 pub fn end_tick(world: &mut impl Project) {
     play_objects(world.sounding());
     if !world.blocks().is_paused {
@@ -433,7 +483,7 @@ pub fn end_tick(world: &mut impl Project) {
         move_cameras(world.filming());
     }
     advance_transitions(world);
-    tween_all(world.tweening());
+    tween_all(world.tweening(TweenPart::Screen));
     remove_gone(world);
     emit(world.emitting());
     finish_interface(world);
@@ -455,7 +505,7 @@ pub fn bytes(blocks: &Blocks) -> u64 {
 /// Lets the effects of objects begin that have just come from a scene. A menu that slides in
 /// would be seen where it ends otherwise, for one picture.
 pub fn begin_effects(world: &mut impl Project) {
-    tween_all(Tweening { is_beginning: true, ..world.tweening() });
+    tween_all(world.tweening(TweenPart::New));
     begin_all(world.emitting());
 }
 
@@ -871,6 +921,7 @@ macro_rules! __world {
                             tick,
                         );
                         $crate::__private::use_interface(world);
+                        $crate::__private::move_world(world);
                     },
                 },
                 $($crate::System {
@@ -1029,6 +1080,8 @@ macro_rules! __world {
                     sheets: self.__beginning.sheets(),
                     tiles: &self.tiles,
                     collider: &self.collider,
+                    body: &self.body,
+                    touches: &self.touches,
                     index: &self.__index,
                     text: &self.text,
                     camera: &self.camera,
@@ -1103,7 +1156,10 @@ macro_rules! __world {
                 }
             }
 
-            fn tweening(&mut self) -> $crate::__private::Tweening<'_> {
+            fn tweening(
+                &mut self,
+                part: $crate::__private::TweenPart,
+            ) -> $crate::__private::Tweening<'_> {
                 $crate::__private::Tweening {
                     objects: &mut self.objects,
                     place: &mut self.place,
@@ -1111,8 +1167,7 @@ macro_rules! __world {
                     tween: &mut self.tween,
                     overlay: &self.overlay,
                     transition: &self.transition,
-                    is_paused: self.__pause.is_on,
-                    is_beginning: false,
+                    part,
                 }
             }
 

@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Angle, Body, Cell, Collider, EntityId, Form, Fx, Game, Pad, Paint, Place, Project, Scene,
-    Sheet, Tick, Tile, TileForm, Tiles, Touch, Vec2, fx, vec2,
+    Angle, Body, Cell, Collider, EntityId, Form, Fx, Game, Pad, Paint, Place, Points, Project,
+    Scene, Sheet, Tick, Tile, TileForm, Tiles, Touch, Vec2, fx, vec2,
 };
 use lindworm_run::{History, check_independent, check_rollback};
 
@@ -415,6 +415,23 @@ fn rules_can_open_a_floor() {
 }
 
 /// What is drawn, what holds things, and what rules ask for are the same cells.
+#[test]
+fn a_map_with_a_collider_that_is_not_solid_stops_nothing() {
+    let (mut world, map) = world(&["#####", "#####"]);
+    let id = loose(&mut world, vec2!(2.5, 4), Form::Box, vec2!(1, 1));
+    // Somewhere else, so that only the tiles are in the way.
+    let points = [vec2!(50, 50), vec2!(51, 50), vec2!(50, 51)];
+    let form = Collider { form: Form::Free, points: Points::new(points), ..Collider::default() };
+    world.collider.set(map, Collider { solid: false, ..form });
+    let mut touched = false;
+    for _ in 0..90 {
+        step(&mut world);
+        touched |= world.touches.between(id, map).is_some();
+    }
+    assert!(world.place[id].position.y < fx!(-1), "it fell through");
+    assert!(touched, "and rules noticed it");
+}
+
 #[test]
 fn a_map_is_never_mirrored() {
     for (outer, inner) in [(vec2!(1, 1), vec2!(-2, 1)), (vec2!(-1, -1), vec2!(2, 1))] {
