@@ -65,6 +65,9 @@ pub struct Controls {
     pub is_unsynced: bool,
     /// Set it to show no more pictures than this in a second. With 0, there is no cap.
     pub fps_cap: u32,
+    /// Set it for one frame to shake the controllers, with their strong and their weak motor
+    /// from 0 to 1.
+    pub rumble: [f32; 2],
     /// Set it to close the window after this frame.
     pub quit: bool,
 }
@@ -236,6 +239,8 @@ impl Controls {
         if self.has_mouse {
             self.pointer = self.mouse_pixels.map(|place| place / shrink);
         }
+        let strength = std::mem::take(&mut self.rumble);
+        self.readable.rumble(if self.is_away { [0.0; 2] } else { strength });
         self.mouse_way = [0.0; 2];
         self.pressed.clear();
         self.typed.clear();

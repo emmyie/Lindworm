@@ -5,6 +5,7 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
 use crate::blocks::{distance, moved};
 use crate::camera::{shaken, view};
+use crate::drawing::{Ranking, backdrop_around};
 use crate::interface::{Area, Showing, is_dim, overlay_around};
 use crate::keys::window_half;
 use crate::particles::Spot;
@@ -12,7 +13,7 @@ use crate::sprite::sheet_of;
 use crate::tween::tint;
 use crate::{
     Align, Blocks, Cells, Color, Dot, Form, Mark, Outline, Overlay, Particles, Piece, Place,
-    Points, Sprite, Text, Tiles, Vertical, pieces,
+    Points, Ribbon, Sprite, Text, Tiles, Vertical, pieces,
 };
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
@@ -49,6 +50,9 @@ pub struct Item {
     pub look: Look,
     /// Nothing of it shows outside of this, because it is in a list that scrolls.
     pub area: Option<Area>,
+    /// After how many units it is there again, to the sides and up or down. With 0 it is only
+    /// there once.
+    pub repeat: Vec2,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -63,11 +67,24 @@ pub enum Look {
         border_color: Color,
     },
     Sprite(Frame),
-    /// Every tile is a frame of the picture. The number of the frame means nothing.
-    Tiles(Frame, Cells),
+    /// Every tile is a frame of the picture. The number of the frame means nothing. Some tiles
+    /// are shown as others for now, because they move.
+    Tiles(Frame, Cells, Vec<Swap>),
     Text(Writing),
     /// All particles of an object. The center and the size of the item mean nothing.
     Particles(Swarm),
+    /// The angle and the size of the item mean nothing.
+    Ribbon(Ribbon),
+}
+
+/// Tiles that move show another frame of the picture.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Swap {
+    /// The first and the last number of these tiles.
+    pub first: i32,
+    pub last: i32,
+    /// How much higher the number of the frame is that each of them shows.
+    pub by: i32,
 }
 
 /// What all particles of an object have in common, and where each of them is.
@@ -123,12 +140,27 @@ pub struct Frame {
 }
 
 impl Item {
+    /// Moves all of it.
+    fn go(&mut self, way: Vec2) {
+        self.center = moved(self.center, way);
+        match &mut self.look {
+            Look::Particles(swarm) => {
+                swarm.dots.iter_mut().for_each(|dot| dot.center = moved(dot.center, way));
+            }
+            Look::Ribbon(ribbon) => {
+                ribbon.bends.iter_mut().for_each(|bend| bend.at = moved(bend.at, way));
+            }
+            Look::Shape { .. } | Look::Sprite(_) | Look::Tiles(..) | Look::Text(_) => {}
+        }
+    }
+
     /// Changes every color of it.
     fn recolor(&mut self, change: impl Fn(&mut Color)) {
         change(&mut self.color);
         match &mut self.look {
             Look::Shape { border_color, .. } => change(border_color),
             Look::Particles(swarm) => swarm.dots.iter_mut().for_each(|dot| change(&mut dot.color)),
+            Look::Ribbon(ribbon) => change(&mut ribbon.end_color),
             // The outline and the shadow of a text are drawn as clear as its letters.
             Look::Sprite(_) | Look::Tiles(..) | Look::Text(_) => {}
         }
@@ -225,7 +257,7 @@ impl Writing {
 
 /// How much wider lines get. They follow the smaller side, so that they have the same
 /// width everywhere.
-fn line_scale(place: &Place) -> Fx {
+pub(crate) fn line_scale(place: &Place) -> Fx {
     length(place.scale.x).min(length(place.scale.y))
 }
 
@@ -243,6 +275,7 @@ impl Picture {
     fn with_sight(blocks: &Blocks, sight: Option<Area>) -> Picture {
         let (center, camera) = view(blocks);
         let place_of = |id| blocks.objects.place(blocks.place, id);
+        let ranking = Ranking::of(blocks);
         let mut items: Vec<(i32, Item)> = Vec::new();
         for (id, shape) in blocks.shape.iter() {
             let place = place_of(id);
@@ -269,7 +302,9 @@ impl Picture {
             items.push((sprite.order, Item { glow: sprite.glow, ..item }));
         }
         for (id, tiles) in blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty()) {
-            let look = Look::Tiles(Frame::of_tiles(tiles, blocks), tiles.cells.clone());
+            let sheet = sheet_of(blocks.sheets, &tiles.picture);
+            let swaps = sheet.map_or_else(Vec::new, |sheet| sheet.swaps(tiles.age));
+            let look = Look::Tiles(Frame::of_tiles(tiles, blocks), tiles.cells.clone(), swaps);
             let (place, size) = tiles.grid(&place_of(id));
             items.push((tiles.order, item(id, &place, size, tiles.color, look)));
         }
@@ -291,6 +326,28 @@ impl Picture {
             let item = item(id, &place, Vec2::ZERO, Color::WHITE, Look::Particles(swarm));
             items.push((particles.order, Item { glow: particles.glow, ..item }));
         }
+        for (id, line) in blocks.line.iter() {
+            let Some(bends) = line.bends(id, blocks) else { continue };
+            let ribbon = Ribbon { bends, end_color: line.color, is_trail: false };
+            let item = item(id, &place_of(id), Vec2::ZERO, line.color, Look::Ribbon(ribbon));
+            items.push((line.order, Item { glow: line.glow, ..item }));
+        }
+        let own = blocks.trail.iter().map(|(id, trail)| {
+            (id, trail, Spot::of(id, blocks.objects, blocks.place, blocks.overlay).1)
+        });
+        let loose = blocks.loose.trails.iter();
+        let loose = loose.filter_map(|trail| Some((trail.owner()?, trail, Place::default())));
+        for (id, trail, around) in own.chain(loose).filter(|(_, trail, _)| !trail.is_gone()) {
+            let look = Look::Ribbon(trail.ribbon(&around));
+            let item = item(id, &Place::default(), Vec2::ZERO, trail.color, look);
+            items.push((trail.order, Item { glow: trail.glow, ..item }));
+        }
+        for (_, item) in &mut items {
+            if let Some(moved) = backdrop_around(blocks, item.object, center) {
+                item.go(moved.way);
+                item.repeat = moved.repeat;
+            }
+        }
         if blocks.tween.iter().next().is_some() {
             for (_, item) in &mut items {
                 let object = item.object;
@@ -306,9 +363,12 @@ impl Picture {
             for (_, item) in items.iter_mut().filter(|(_, item)| is_dim(blocks, item.object)) {
                 item.dim();
             }
-            // Overlays lie over the world, and one with all of it over the other.
-            let height = |object| overlay_around(blocks, object).map(Overlay::height_on_screen);
-            items.sort_by_cached_key(|(order, item)| (height(item.object), *order, item.object));
+        }
+        let height = |object| overlay_around(blocks, object).map(Overlay::height_on_screen);
+        if blocks.overlay.iter().next().is_some() || blocks.drawing.iter().next().is_some() {
+            items.sort_by_cached_key(|(order, item)| {
+                ranking.rank(item.object, *order).in_overlay(height(item.object))
+            });
         } else {
             // Objects with the same order keep the order of their ids.
             items.sort_by_key(|(order, item)| (*order, item.object));
@@ -318,12 +378,15 @@ impl Picture {
         if shaken != Vec2::ZERO {
             // What the camera takes along has a fixed place on the screen.
             for item in items.iter_mut().filter(|item| is_in_camera(blocks, item.object)) {
-                item.center = moved(item.center, shaken);
-                if let Look::Particles(swarm) = &mut item.look
-                    && !stays_in_world(blocks, item.object)
-                {
-                    let dots = swarm.dots.iter_mut();
-                    dots.for_each(|dot| dot.center = moved(dot.center, shaken));
+                let is_left = match item.look {
+                    Look::Particles(_) => stays_in_world(blocks, item.object),
+                    Look::Ribbon(Ribbon { is_trail: true, .. }) => {
+                        overlay_around(blocks, item.object).is_none()
+                    }
+                    _ => false,
+                };
+                if !is_left {
+                    item.go(shaken);
                 }
                 item.area = item.area.map(|Area { from, to }| Area {
                     from: moved(from, shaken),
@@ -372,7 +435,7 @@ fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -
     let half = |size: Fx, scale: Fx| length(size.saturating_mul(scale)) * Fx::ratio(1, 2);
     let half = Vec2::new(half(size.x, place.scale.x), half(size.y, place.scale.y));
     let (center, angle, glow) = (place.position, place.angle, Fx::ZERO);
-    Item { object, center, angle, half, color, glow, look, area: None }
+    Item { object, center, angle, half, color, glow, look, area: None, repeat: Vec2::ZERO }
 }
 
 /// Without the sign. Unlike [`Fx::abs`], it works for every number, also for

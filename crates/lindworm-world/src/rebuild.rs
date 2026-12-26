@@ -56,6 +56,7 @@ fn is_read_again(kind: Kind) -> bool {
         | Kind::Font
         | Kind::Frames
         | Kind::Scene
+        | Kind::Path
         | Kind::Layers
         | Kind::Object
         | Kind::Choice(_)

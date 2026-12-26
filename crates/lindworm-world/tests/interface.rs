@@ -944,3 +944,28 @@ fn keys_work_however_close_the_camera_is() {
     }
     assert_eq!(chosen, ["Resume", "More", "Volume", "Resume"]);
 }
+
+/// What is hidden leaves no gap, and nobody can get to it.
+#[test]
+fn a_hidden_line_of_a_menu_is_not_there_for_the_player() {
+    let mut player = Player::at(MENU);
+    let places = |player: &Player| {
+        let place = |name| player.world.place[player.find(name)].position.y;
+        [place("Resume"), place("More"), place("Volume")]
+    };
+    let [first, second, _] = places(&player);
+    let resume = player.find("Resume");
+    let hidden = lindworm::Drawing { hidden: true, ..lindworm::Drawing::default() };
+    player.world.drawing.set(resume, hidden);
+    player.wait(1);
+    let [_, more, volume] = places(&player);
+    assert!(more > second, "the ones below come up, {more} {second}");
+    assert_eq!(more - volume, first - second);
+    for _ in 0..4 {
+        player.press(Button::Down);
+        assert_ne!(player.chosen(), "Resume");
+    }
+    player.world.drawing[resume].hidden = false;
+    player.wait(1);
+    assert_eq!(places(&player)[0], first, "it still has its turn");
+}

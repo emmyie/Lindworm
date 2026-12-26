@@ -2,10 +2,10 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Fx, StateHash, StateHasher, Vec2};
+use lindworm_sim::{Fx, StateHash, StateHasher, Vec2, hash_fields};
 
 use crate::actions::Source;
-use crate::{ActionKind, Actions, Scene, Translation};
+use crate::{ActionKind, Actions, STEP, Scene, Translation};
 
 macro_rules! buttons {
     ($($name:ident),+ $(,)?) => {
@@ -355,9 +355,20 @@ pub struct Keys {
     /// Whether the player writes into an [`Entry`](crate::Entry), so that rules notice no
     /// keys.
     is_writing: bool,
+    /// What shakes the controller now.
+    rumbles: Vec<Rumble>,
     /// The same during a whole run.
     actions: Arc<Actions>,
 }
+
+#[derive(Clone, Copy)]
+struct Rumble {
+    strong: Fx,
+    weak: Fx,
+    /// How many ticks are left.
+    ticks: u32,
+}
+hash_fields!(Rumble { strong, weak, ticks });
 
 #[derive(Clone, Copy, Default)]
 struct Held {
@@ -380,6 +391,7 @@ pub fn rebuilt_keys(keys: &Keys, scenes: &Scene) -> Keys {
         letter,
         wheel,
         is_writing,
+        rumbles,
         actions: _,
     } = keys;
     Keys {
@@ -395,6 +407,7 @@ pub fn rebuilt_keys(keys: &Keys, scenes: &Scene) -> Keys {
         letter: *letter,
         wheel: *wheel,
         is_writing: *is_writing,
+        rumbles: rumbles.clone(),
         actions: Arc::new(scenes.actions.clone()),
     }
 }
@@ -414,6 +427,7 @@ impl StateHash for Keys {
             letter,
             wheel,
             is_writing,
+            rumbles,
             actions,
         } = self;
         // These came with 0.1.9. The hashes that games have stored before stay the same.
@@ -423,6 +437,10 @@ impl StateHash for Keys {
         if new != [0; 3] || is_new != [false; 2] {
             new.hash_into(hasher);
             is_new.hash_into(hasher);
+        }
+        // And these with 0.2.0.
+        if !rumbles.is_empty() {
+            rumbles.hash_into(hasher);
         }
         (*pointer as u8).hash_into(hasher);
         now.buttons.hash_into(hasher);
@@ -475,6 +493,25 @@ impl Keys {
             if is_short { way } else { way.normalized_or(Vec2::ZERO) }
         });
         self.wish = None;
+        self.rumbles.iter_mut().for_each(|rumble| rumble.ticks -= 1);
+        self.rumbles.retain(|rumble| rumble.ticks > 0);
+    }
+
+    /// Shakes the controller. Most have two motors: a strong one that is felt as a thud, and a
+    /// weak one that buzzes. Both go from 0 to 1. `world.rumble` uses both of them alike.
+    pub fn rumble(&mut self, strong: Fx, weak: Fx, seconds: Fx) {
+        let ticks = seconds.max(Fx::ZERO).saturating_div(STEP).floor().max(0) as u32;
+        let part = |strength: Fx| strength.clamp(Fx::ZERO, Fx::ONE);
+        self.rumbles.push(Rumble { strong: part(strong), weak: part(weak), ticks: ticks + 1 });
+    }
+
+    /// How strongly the two motors of the controller shake now. They stand still if the player
+    /// does not use it.
+    pub fn rumbling(&self) -> [Fx; 2] {
+        let now = self.rumbles.iter().filter(|_| self.uses_controller);
+        now.fold([Fx::ZERO; 2], |[strong, weak], rumble| {
+            [strong.max(rumble.strong), weak.max(rumble.weak)]
+        })
     }
 
     /// Whether a button is down, or an action is done: `held(Button::Space)`, or
@@ -786,6 +823,22 @@ mod tests {
         assert_eq!(keys.wish(), Some(&Wish::NewKey("jump".into())));
         keys.update(Pad::default());
         assert_eq!(keys.wish(), None, "once is enough");
+    }
+
+    #[test]
+    fn the_strongest_rumble_counts_and_ends_by_itself() {
+        let mut keys = Keys::default();
+        let played = |keys: &mut Keys, ticks: u32| {
+            (0..ticks).for_each(|_| keys.update(Pad::default().with_controller(true)));
+            keys.rumbling()
+        };
+        let strong = Fx::ratio(3, 4);
+        keys.rumble(strong, Fx::ZERO, Fx::ratio(1, 6));
+        keys.rumble(Fx::ratio(1, 4), Fx::int(9), Fx::ratio(1, 2));
+        assert_eq!(keys.rumbling(), [Fx::ZERO; 2], "nobody holds a controller");
+        assert_eq!(played(&mut keys, 9), [strong, Fx::ONE]);
+        assert_eq!(played(&mut keys, 2), [Fx::ratio(1, 4), Fx::ONE]);
+        assert_eq!(played(&mut keys, 20), [Fx::ZERO; 2]);
     }
 
     #[test]

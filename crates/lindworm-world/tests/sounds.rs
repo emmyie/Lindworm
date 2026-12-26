@@ -19,6 +19,9 @@ fn make_noise(world: &mut World) {
         world.sounds.set_volume("music", fx!(0.5));
         world.sounds.set_volume("all", fx!(0.5));
     }
+    if world.keys.pressed(Button::A) {
+        world.sounds.play("step1.wav, step2.wav, step3.wav");
+    }
     if world.keys.pressed(Button::Enter) {
         world.open_level("cave");
     }
@@ -210,5 +213,32 @@ fn the_setting_follows_when_the_window_was_switched() {
     for (tick, (pad, is_full)) in (1..).zip([(switched, true), (same, true), (switched, false)]) {
         history.push(&[pad]).unwrap();
         assert_eq!(history.at(tick).game().settings.full_screen, is_full, "tick {tick}");
+    }
+}
+
+/// Steps are not the same twice in a row, and all of them are heard sometimes.
+#[test]
+fn one_of_several_files_is_played_by_chance() {
+    let keys: Vec<(u32, Button)> = (1..60).step_by(2).map(|tick| (tick, Button::A)).collect();
+    let (heard, history) = play(&keys, 60);
+    let steps: Vec<&str> =
+        heard.iter().filter_map(|now| now.split(", ").find(|it| it.starts_with("step"))).collect();
+    assert_eq!(steps.len(), 30);
+    assert!(steps.windows(2).all(|pair| pair[0] != pair[1]), "{steps:?}");
+    for file in ["step1.wav", "step2.wav", "step3.wav"] {
+        assert!(steps.contains(&file), "{file} is never heard");
+    }
+    check_rollback(history.recording(), 8).unwrap();
+}
+
+#[test]
+fn music_with_several_files_stays_with_one_of_them() {
+    let mut sounds = lindworm::Sounds::default();
+    sounds.play_music("day.ogg, night.ogg");
+    let chosen = sounds.music().unwrap().to_owned();
+    assert!(["day.ogg", "night.ogg"].contains(&chosen.as_str()));
+    for _ in 0..5 {
+        sounds.play_music("day.ogg, night.ogg");
+        assert_eq!(sounds.music(), Some(chosen.as_str()));
     }
 }

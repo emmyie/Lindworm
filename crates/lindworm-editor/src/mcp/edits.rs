@@ -7,7 +7,7 @@ use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
 use lindworm_player::Pictures;
 use lindworm_world::{
     Action, ActionKind, Actions, Binding, Cells, Clip, FieldValue, Fx, GameSettings, MAIN, Objects,
-    Part, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
+    Part, Path, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -16,7 +16,7 @@ use super::game::Game;
 use super::overview::{
     components_of, find_component, find_in_scene, no_such_object, no_such_scene, shown_fields,
 };
-use super::tiles::{self, KindEdit, Painting};
+use super::tiles::{self, KindEdit, MotionEdit, Painting};
 use super::tools::read;
 use crate::assets::Asset;
 use crate::checks::{broken_range, cut_kinds, is_cut_too_small, missing_solid_tile};
@@ -24,6 +24,7 @@ use crate::effects::scene_text;
 use crate::filing::{checked_name, renaming_scenes};
 use crate::findings::forget;
 use crate::game_settings::use_defaults_of;
+use crate::motions::missing_frame;
 use crate::outline::MOST_TRACED;
 use crate::project::{ACTIONS, Folder, GAME_SETTINGS};
 use crate::ready;
@@ -142,6 +143,9 @@ pub struct PictureEdit {
     /// `None` removes the kind.
     #[serde(default)]
     kinds: BTreeMap<String, Option<KindEdit>>,
+    /// `None` lets tiles stand still.
+    #[serde(default)]
+    moving: BTreeMap<String, Option<MotionEdit>>,
 }
 
 /// Makes a component of an object go around what its picture shows.
@@ -505,6 +509,9 @@ fn change_picture(
     for (name, edit) in edit.kinds {
         tiles::change_kind(&mut sheet, &name, edit)?;
     }
+    for (numbers, edit) in &edit.moving {
+        tiles::change_motion(&mut sheet, numbers, edit.as_ref())?;
+    }
     if sheet.count() < frames_before {
         nothing_is_cut_off(&sheet)?;
     }
@@ -637,6 +644,12 @@ other `frames` in the same change, or remove them with null",
         return Err(format!(
             "with {count} frames, some tiles that are solid do not exist. Take that away in the \
 same change with \"solid\": {{\"none\": \"{count}-{last}\"}}"
+        ));
+    }
+    if let Some(last) = missing_frame(sheet) {
+        return Err(format!(
+            "with {count} frames, there is no frame {last}, which some moving tiles show. Change \
+             `moving` in the same change, or let them stand still with null"
         ));
     }
     let cut = cut_kinds(sheet);
@@ -831,8 +844,8 @@ fn lacks_points(document: &Document, object: u32, component: &str) -> bool {
     })
 }
 
-/// Points of a free form, from text or from a list such as `[[0, 0], [4, 0], [4, 2]]`.
-fn points_of(value: &Value) -> Result<String, String> {
+/// Points of a free form or a line, from text or from a list such as `[[0, 0], [4, 0], [4, 2]]`.
+fn points_of(value: &Value, kind: &FieldKind) -> Result<String, String> {
     let text = match value {
         Value::String(text) => text.clone(),
         Value::Array(points) => {
@@ -847,8 +860,11 @@ fn points_of(value: &Value) -> Result<String, String> {
         }
         _ => return Err("points are text such as `0 0, 4 0, 4 2`".to_owned()),
     };
-    let points = Points::parse(&text)?;
-    Ok(points.to_text(&Objects::new()))
+    let objects = Objects::new();
+    match kind {
+        FieldKind::Path => Ok(Path::parse(&text)?.to_text(&objects)),
+        _ => Ok(Points::parse(&text)?.to_text(&objects)),
+    }
 }
 
 pub fn no_such_field<'a>(
@@ -870,7 +886,9 @@ fn has_field(document: &Document, object: u32, component: &str, field: &str) -> 
 fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<String>, String> {
     let text = match value {
         Value::Null => return Ok(None),
-        points if *kind == FieldKind::Points => return points_of(points).map(Some),
+        points if matches!(kind, FieldKind::Points | FieldKind::Path) => {
+            return points_of(points, kind).map(Some);
+        }
         Value::String(text) if *kind == FieldKind::Object && !text.is_empty() => {
             format!("{:08x}", find(scene, text)?)
         }
@@ -954,6 +972,30 @@ mod tests {
         assert!(problem.contains("these kinds have tiles that do not exist: wall."), "{problem}");
         let gone = json!({ "wall": { "tiles": { "3": null } } });
         edit(json!({ "columns": 2, "solid": { "none": "2-3" }, "kinds": gone })).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tiles_can_be_made_to_move() {
+        let root = env::temp_dir().join(format!("lindworm-moving-{}", process::id()));
+        let folder = Folder::create(&root, "Moving").unwrap();
+        crate::pictures::tests::write(&folder, "water.png", 64, 64);
+        let mut document = Document::new(Scene::default());
+        let mut edit = |mut change: Value| {
+            change["op"] = json!("picture");
+            change["picture"] = json!("water.png");
+            apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap())?;
+            Ok::<String, String>(tiles::about_tiles(document.scene().sheet("water.png").unwrap()))
+        };
+        let slow = json!({ "frames": 4, "step": 4, "speed": 6 });
+        let text = edit(json!({ "columns": 4, "rows": 4, "moving": { "0-3": slow } })).unwrap();
+        assert_eq!(text, ", moving 0-3 frames 4 step 4 speed 6");
+        let problem = edit(json!({ "moving": { "4": slow } })).unwrap_err();
+        assert!(problem.contains("would show frame 16, and the last one is 15"), "{problem}");
+        let problem = edit(json!({ "rows": 2 })).unwrap_err();
+        assert!(problem.contains("there is no frame 15"), "{problem}");
+        let text = edit(json!({ "rows": 2, "moving": { "0-3": null, "1": { "frames": 2 } } }));
+        assert_eq!(text.unwrap(), ", moving 1 frames 2 step 1 speed 8");
         fs::remove_dir_all(&root).unwrap();
     }
 

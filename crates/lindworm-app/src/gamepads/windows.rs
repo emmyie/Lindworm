@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{Gamepad, PadButton, TRIGGER};
+use super::{Gamepad, PadButton, Rumble, TRIGGER, whole};
 
 /// `XInput` has places for this many.
 const PLACES: usize = 4;
@@ -40,15 +40,39 @@ struct State {
 #[link(name = "xinput1_4", kind = "raw-dylib")]
 unsafe extern "system" {
     fn XInputGetState(place: u32, state: *mut State) -> u32;
+    /// The strong and the weak motor.
+    fn XInputSetState(place: u32, motors: *mut [u16; 2]) -> u32;
 }
 
 #[derive(Default)]
 pub struct Gamepads {
     looked: Option<Instant>,
     is_there: [bool; PLACES],
+    rumble: Rumble,
+}
+
+impl Drop for Gamepads {
+    /// They would shake on without the program.
+    fn drop(&mut self) {
+        self.rumble([0.0; 2]);
+    }
 }
 
 impl Gamepads {
+    /// Shakes all controllers, with their strong and their weak motor from 0 to 1. Call it once
+    /// per frame.
+    pub fn rumble(&mut self, strength: [f32; 2]) {
+        if !self.rumble.has_to_tell(strength, Instant::now()) {
+            return;
+        }
+        for (place, _) in self.is_there.iter().enumerate().filter(|(_, is_there)| **is_there) {
+            let mut motors = strength.map(whole);
+            // SAFETY: `motors` has the layout that the function reads, and lives longer than the
+            // call. If it fails, the controller is gone.
+            unsafe { XInputSetState(place as u32, &raw mut motors) };
+        }
+    }
+
     pub fn read(&mut self) -> Vec<Gamepad> {
         let must_look = self.looked.is_none_or(|looked| looked.elapsed() > LOOK_EVERY);
         if must_look {

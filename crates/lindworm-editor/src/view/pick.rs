@@ -155,7 +155,10 @@ fn hits<'a>(
         let is_map = matches!(item.look, DrawnLook::Tiles(..));
         let is_form = matches!(&item.look, DrawnLook::Shape { corners, .. } if !corners.is_empty());
         let is_large = bounds.half.iter().all(|half| *half * zoom >= SMALLEST_HIT);
-        let is_hit = if by_mark || is_map || is_form && is_large {
+        let is_hit = if matches!(item.look, DrawnLook::Ribbon { .. }) {
+            // Even a long one is thin.
+            paint::is_at(item, at, SMALLEST_HIT / 2.0 / zoom)
+        } else if by_mark || is_map || is_form && is_large {
             paint::is_at(item, at, 0.0)
         } else {
             large_enough(workspace, bounds).contains(at, 0.0)
@@ -163,7 +166,9 @@ fn hits<'a>(
         let is_hit = is_hit && !is_cut_off(item, at);
         let Some(id) = stage.object(item.object).filter(|_| is_hit) else { continue };
         // What is behind a background cannot be seen there.
-        if backgrounds.is_empty() && !is_map && !is_background(workspace, bounds.half) {
+        let is_ribbon = matches!(item.look, DrawnLook::Ribbon { .. });
+        let is_large = !is_ribbon && is_background(workspace, bounds.half);
+        if backgrounds.is_empty() && !is_map && !is_large {
             drawn.push(id);
         } else {
             backgrounds.push(id);

@@ -1,11 +1,12 @@
 use lindworm_world::{
-    Align, Angle, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer, Project,
-    Scene, Settings, Vec2, Vertical, Wish, Writing,
+    Align, Angle, Bend, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer,
+    Project, Scene, Settings, Swap, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
-    ComponentInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard, Mark,
-    MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape, Swarm, TileChunks, WishInfo, Words,
+    BendInfo, ComponentInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard,
+    Mark, MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape, SwapInfo, Swarm, TileChunks,
+    WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -47,6 +48,7 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Scene => FieldKind::Scene,
         Kind::Tiles => FieldKind::Tiles,
         Kind::Points => FieldKind::Points,
+        Kind::Path => FieldKind::Path,
         Kind::Layers => FieldKind::Layers,
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
@@ -77,6 +79,7 @@ pub fn settings(blocks: &Blocks) -> SettingsInfo {
             Pointer::Hidden => PointerInfo::Hidden,
         },
         is_writing: blocks.keys.is_writing(),
+        rumble: blocks.keys.rumbling().map(|part| number(part.saturating_mul(settings.rumble))),
     }
 }
 
@@ -98,16 +101,24 @@ pub fn picture(picture: &Picture) -> Scenery {
                 border_color: border_color.0,
             },
             Look::Sprite(sprite) => DrawnLook::Sprite(frame(sprite)),
-            Look::Tiles(tile, cells) => {
-                DrawnLook::Tiles(frame(tile), TileChunks::Shared(cells.clone()))
+            Look::Tiles(tile, cells, swaps) => {
+                let swap = |&Swap { first, last, by }: &Swap| SwapInfo { first, last, by };
+                let swaps = swaps.iter().map(swap).collect();
+                DrawnLook::Tiles(frame(tile), TileChunks::Shared(cells.clone()), swaps)
             }
             Look::Text(writing) => DrawnLook::Text(words(writing)),
             Look::Particles(swarm) => DrawnLook::Particles(self::swarm(swarm)),
+            Look::Ribbon(ribbon) => DrawnLook::Ribbon {
+                bends: ribbon.bends.iter().map(bend).collect(),
+                end_color: ribbon.end_color.0,
+                is_trail: ribbon.is_trail,
+            },
         },
         area: item.area.map(|area| {
             let ([left, bottom], [right, top]) = (point(area.from), point(area.to));
             [left, bottom, right, top]
         }),
+        repeat: point(item.repeat),
     });
     Scenery {
         center: point(picture.center),
@@ -118,6 +129,11 @@ pub fn picture(picture: &Picture) -> Scenery {
         items: items.collect(),
         marks: picture.marks.iter().map(mark).collect(),
     }
+}
+
+fn bend(bend: &Bend) -> BendInfo {
+    let Bend { number: count, at, half, part } = *bend;
+    BendInfo { number: count, at: point(at), half: number(half), part: number(part) }
 }
 
 pub fn swarm(swarm: &lindworm_world::Swarm) -> Swarm {

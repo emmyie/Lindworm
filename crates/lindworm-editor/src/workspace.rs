@@ -1275,7 +1275,7 @@ impl Workspace {
 
 /// Reads what was typed into a field. Returns nothing if it does not fit.
 pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
-    use lindworm_world::{Angle, Cells, Color, Fx, Layers, Points, Vec2};
+    use lindworm_world::{Angle, Cells, Color, Fx, Layers, Path, Points, Vec2};
     match kind {
         FieldKind::Number => stage::check::<Fx>(text),
         FieldKind::Whole => stage::check::<i64>(text),
@@ -1285,6 +1285,7 @@ pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
         FieldKind::Switch => stage::check::<bool>(text),
         FieldKind::Tiles => stage::check::<Cells>(text),
         FieldKind::Points => stage::check::<Points>(text),
+        FieldKind::Path => stage::check::<Path>(text),
         FieldKind::Layers => stage::check::<Layers>(text),
         _ => Some(text.to_owned()),
     }

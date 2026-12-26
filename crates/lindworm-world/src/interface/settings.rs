@@ -17,6 +17,7 @@ fn read(settings: &Settings, sounds: &Sounds, sets: Sets, name: &str) -> Option<
         Sets::SmoothEdges => switch(settings.smooth_edges),
         Sets::MouseSpeed => Some(settings.mouse_speed),
         Sets::InterfaceSize => Some(settings.interface_size),
+        Sets::Rumble => Some(settings.rumble),
         Sets::Own => settings.get(name),
     }
 }
@@ -33,6 +34,7 @@ fn write(settings: &mut Settings, sounds: &mut Sounds, (sets, name): (Sets, &str
         Sets::SmoothEdges => settings.smooth_edges = is_on,
         Sets::MouseSpeed => settings.mouse_speed = value,
         Sets::InterfaceSize => settings.interface_size = value,
+        Sets::Rumble => settings.rumble = value,
         Sets::Own => settings.set(name, value),
     }
 }

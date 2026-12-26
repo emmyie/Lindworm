@@ -46,6 +46,7 @@ const FORM: u32 = 6;
 const SMOOTH_SIGN: u32 = 7;
 const SIGN_LINE: u32 = 8;
 const PIXEL_SIGN: u32 = 9;
+const RIBBON: u32 = 10;
 /// Added to one of the numbers above if the edges are not blended.
 const HARD: u32 = 256;
 
@@ -153,12 +154,21 @@ impl Shape {
         Shape { spot: [first as f32, count as f32, 0.0, 0.0], source: FORM, ..self }
     }
 
+    /// A piece of a ribbon in a box around it. `first` is the place of its first bend in the
+    /// list of corners, where each takes two. Of `count` bends, it only draws what is closest
+    /// to the lines from number `from` to number `to`.
+    pub(crate) const fn with_bends(self, first: usize, count: usize, own: [usize; 2]) -> Shape {
+        let spot = [first as f32, count as f32, own[0] as f32, own[1] as f32];
+        Shape { spot, source: RIBBON, ..self }
+    }
+
     /// The same shape on a canvas whose list of corners comes after this many others.
     pub fn after_corners(self, others: usize) -> Shape {
-        let [first, count, ..] = self.spot;
-        let is_form = self.source % HARD == FORM;
-        let spot = if is_form { [first + others as f32, count, 0.0, 0.0] } else { self.spot };
-        Shape { spot, ..self }
+        let [first, rest @ ..] = self.spot;
+        let has_corners = [FORM, RIBBON].contains(&(self.source % HARD));
+        let [second, third, last] = rest;
+        let first = if has_corners { first + others as f32 } else { first };
+        Shape { spot: [first, second, third, last], ..self }
     }
 
     pub const fn rounded(self, radius: f32) -> Shape {
@@ -206,6 +216,11 @@ mod tests {
         for form in [form, form.with_hard_edges()] {
             let moved = form.after_corners(10);
             assert_eq!(moved, Shape { spot: [13.0, 5.0, 0.0, 0.0], ..form });
+        }
+        let ribbon = form.with_bends(3, 5, [1, 4]);
+        for ribbon in [ribbon, ribbon.with_hard_edges()] {
+            let moved = ribbon.after_corners(10);
+            assert_eq!(moved, Shape { spot: [13.0, 5.0, 1.0, 4.0], ..ribbon });
         }
         let letter = Shape { source: LETTER, ..form };
         assert_eq!(letter.after_corners(10), letter);

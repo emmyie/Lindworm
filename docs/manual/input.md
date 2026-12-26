@@ -97,6 +97,21 @@ A browser only finds a controller after a button on it was pressed.
 
 If the page says that no controller is connected although there is one, look at whether your system knows it. On Linux, you need the right to read it, which most systems give to whoever sits in front of the computer.
 
+### Let the controller shake
+
+```rust
+pub fn feel(world: &mut World) {
+    if world.keys.pressed("jump") {
+        // Half as strong as it can, for a fifth of a second.
+        world.rumble(fx!(0.5), fx!(0.2));
+    }
+}
+```
+
+This does nothing for a player who uses the keyboard. If several shakes come together, the strongest one counts. Most controllers have two motors: `world.keys.rumble(strong, weak, seconds)` turns them separately, the strong one for a thud, and the weak one for a buzz.
+
+Not everybody likes it, so let players turn it off: a [slider](objects.md#slider) that **Sets** `Rumble` does that without a rule. In a browser, not every controller shakes.
+
 ## Letters and the wheel
 
 For a name that the player writes, use an [entry](interface.md#write-a-name). It also works with a controller. The wheel scrolls [lists](interface.md#put-things-in-their-place) by itself. For anything else, such as a zoom, `world.keys.wheel()` says how many steps it turned in this tick. Up is positive.

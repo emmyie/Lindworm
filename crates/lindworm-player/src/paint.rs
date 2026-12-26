@@ -1,5 +1,8 @@
-use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Dot, Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, Swarm, TileChunks};
+use lindworm_draw::{Bend, Canvas, Color, Shape};
+use lindworm_link::{
+    BendInfo, Dot, Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, SwapInfo, Swarm,
+    TileChunks,
+};
 use lindworm_world::{Cells, Pad, Tile};
 
 use crate::{Media, Pictures, TileLook};
@@ -68,39 +71,110 @@ impl Fit {
 pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: Media) {
     let first = canvas.shapes.len();
     for item in &scenery.items {
-        let start = canvas.shapes.len();
-        match &item.look {
-            DrawnLook::Shape { round, corners, corner, border, border_color } => {
-                let corner = if *round { item.half[0].min(item.half[1]) } else { *corner };
-                let shape = Shape::rect(item.center, item.half, Color(item.color))
-                    .rounded(corner)
-                    .bordered(*border, Color(*border_color))
-                    .turned(item.angle);
-                if corners.is_empty() {
-                    canvas.shapes.push(shape);
-                } else {
-                    canvas.form(shape, corners);
-                }
+        for way in copies(canvas, item) {
+            match way {
+                [0.0, 0.0] => paint_item(canvas, item, Media { pictures, fonts }),
+                _ => paint_item(canvas, &moved(item, way), Media { pictures, fonts }),
             }
-            DrawnLook::Sprite(frame) => match pictures.stretched(item, frame) {
-                Some(parts) => canvas.shapes.extend(parts),
-                None => canvas.shapes.push(pictures.shape(item, frame)),
-            },
-            DrawnLook::Tiles(frame, chunks) => tiles(canvas, item, (frame, chunks), pictures),
-            DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),
-            DrawnLook::Particles(swarm) => particles(canvas, item, swarm, pictures),
-        }
-        if item.glow > 0.0 && !matches!(item.look, DrawnLook::Text(_)) {
-            canvas.shapes[start..].iter_mut().for_each(|shape| shape.glow = item.glow.min(1.0));
-        }
-        if let Some(area) = item.area {
-            canvas.shapes[start..].iter_mut().for_each(|shape| shape.clip = area);
         }
     }
     if scenery.hard_edges {
         for shape in &mut canvas.shapes[first..] {
             *shape = shape.with_hard_edges();
         }
+    }
+}
+
+/// How far each copy of an item is from its place, for one that repeats. All those are there that
+/// could be seen.
+fn copies(canvas: &Canvas, item: &Drawn) -> Vec<[f32; 2]> {
+    let reach = reach(item);
+    let [across, up] = [0, 1].map(|axis| {
+        let repeat = item.repeat[axis];
+        if repeat <= 0.0 {
+            return vec![0.0];
+        }
+        let far = canvas.view_half[axis] + reach + repeat / 2.0;
+        let way = canvas.camera[axis] - item.center[axis];
+        let (first, last) = ((way - far) / repeat, (way + far) / repeat);
+        (first.ceil() as i32..=last.floor() as i32).map(|place| place as f32 * repeat).collect()
+    });
+    up.iter().flat_map(|up| across.iter().map(|across| [*across, *up])).collect()
+}
+
+/// How far from its center something of an item can be, about.
+fn reach(item: &Drawn) -> f32 {
+    let size = item.half[0].hypot(item.half[1]);
+    let far = |at: [f32; 2]| (at[0] - item.center[0]).hypot(at[1] - item.center[1]);
+    match &item.look {
+        DrawnLook::Shape { .. } | DrawnLook::Sprite(_) => size,
+        DrawnLook::Tiles(_, chunks, _) => {
+            let side = Cells::CHUNK_SIDE;
+            let corners = chunks.iter().flat_map(|([x, y], _)| [[x, y], [x + side, y + side]]);
+            let cells = corners.map(|[x, y]| x.unsigned_abs().max(y.unsigned_abs())).max();
+            size * 2.0 * cells.unwrap_or(0) as f32
+        }
+        // Nobody knows how many letters fit on a line before they are painted.
+        DrawnLook::Text(words) => size.max(item.half[1] * 3.0 * words.text.len() as f32),
+        DrawnLook::Particles(swarm) => {
+            let dots =
+                swarm.dots.iter().map(|dot| far(dot.center) + dot.half[0].hypot(dot.half[1]));
+            dots.fold(0.0, f32::max)
+        }
+        DrawnLook::Ribbon { bends, .. } => {
+            bends.iter().map(|bend| far(bend.at) + bend.half).fold(0.0, f32::max)
+        }
+    }
+}
+
+/// The same item somewhere else.
+fn moved(item: &Drawn, way: [f32; 2]) -> Drawn {
+    let mut item = item.clone();
+    let go = |at: &mut [f32; 2]| (0..2).for_each(|axis| at[axis] += way[axis]);
+    go(&mut item.center);
+    match &mut item.look {
+        DrawnLook::Particles(swarm) => swarm.dots.iter_mut().for_each(|dot| go(&mut dot.center)),
+        DrawnLook::Ribbon { bends, .. } => bends.iter_mut().for_each(|bend| go(&mut bend.at)),
+        _ => {}
+    }
+    item
+}
+
+fn paint_item(canvas: &mut Canvas, item: &Drawn, Media { pictures, fonts }: Media) {
+    let start = canvas.shapes.len();
+    match &item.look {
+        DrawnLook::Shape { round, corners, corner, border, border_color } => {
+            let corner = if *round { item.half[0].min(item.half[1]) } else { *corner };
+            let shape = Shape::rect(item.center, item.half, Color(item.color))
+                .rounded(corner)
+                .bordered(*border, Color(*border_color))
+                .turned(item.angle);
+            if corners.is_empty() {
+                canvas.shapes.push(shape);
+            } else {
+                canvas.form(shape, corners);
+            }
+        }
+        DrawnLook::Sprite(frame) => match pictures.stretched(item, frame) {
+            Some(parts) => canvas.shapes.extend(parts),
+            None => canvas.shapes.push(pictures.shape(item, frame)),
+        },
+        DrawnLook::Tiles(frame, chunks, swaps) => {
+            tiles(canvas, item, (frame, chunks, swaps), pictures);
+        }
+        DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),
+        DrawnLook::Particles(swarm) => particles(canvas, item, swarm, pictures),
+        DrawnLook::Ribbon { bends, end_color, .. } => {
+            let bend = |&BendInfo { at, half, part, .. }: &BendInfo| Bend { at, half, part };
+            let bends: Vec<Bend> = bends.iter().map(bend).collect();
+            canvas.ribbon(&bends, Color(item.color), Color(*end_color));
+        }
+    }
+    if item.glow > 0.0 && !matches!(item.look, DrawnLook::Text(_)) {
+        canvas.shapes[start..].iter_mut().for_each(|shape| shape.glow = item.glow.min(1.0));
+    }
+    if let Some(area) = item.area {
+        canvas.shapes[start..].iter_mut().for_each(|shape| shape.clip = area);
     }
 }
 
@@ -139,7 +213,7 @@ fn particles(canvas: &mut Canvas, item: &Drawn, swarm: &Swarm, pictures: &Pictur
 fn tiles(
     canvas: &mut Canvas,
     item: &Drawn,
-    (frame, chunks): (&FrameInfo, &TileChunks),
+    (frame, chunks, swaps): (&FrameInfo, &TileChunks, &[SwapInfo]),
     pictures: &Pictures,
 ) {
     let side = Cells::CHUNK_SIDE;
@@ -164,7 +238,9 @@ fn tiles(
             continue;
         }
         for (bits, at) in tiles.iter().zip(0..) {
-            let Some(tile) = Tile::from_bits(*bits) else { continue };
+            let Some(mut tile) = Tile::from_bits(*bits) else { continue };
+            let swap = swaps.iter().find(|swap| (swap.first..=swap.last).contains(&tile.number));
+            tile.number += swap.map_or(0, |swap| swap.by);
             let center =
                 place([left + at % side, bottom + at / side].map(|cell| cell as f32 + 0.5));
             if is_seen(center, radius(1.0)) {
@@ -218,9 +294,10 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
     let mut earlier = Earlier::new(&before.items);
     let mut items = now.items.clone();
     for item in &mut items {
-        let found = earlier.find(item.object);
-        if let Some(from) = found.filter(|from| !jumped(from.center, item.center)) {
-            item.center = point(from.center, item.center);
+        let found = earlier.find(item).map(|from| (from, round_of(from, item)));
+        let near = found.filter(|(from, round)| !jumped(add(from.center, *round), item.center));
+        if let Some((from, round)) = near {
+            item.center = point(add(from.center, round), item.center);
             // The short way around.
             let turn = (item.angle - from.angle + std::f32::consts::PI)
                 .rem_euclid(std::f32::consts::TAU)
@@ -230,7 +307,12 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
             if let (DrawnLook::Particles(from), DrawnLook::Particles(to)) =
                 (&from.look, &mut item.look)
             {
-                blend_dots(&from.dots, &mut to.dots, part);
+                blend_dots(&from.dots, &mut to.dots, (round, part));
+            }
+            if let (DrawnLook::Ribbon { bends: from, .. }, DrawnLook::Ribbon { bends: to, .. }) =
+                (&from.look, &mut item.look)
+            {
+                blend_bends(from, to, (round, part));
             }
             if let (Some(from), Some(area)) = (from.area, &mut item.area) {
                 area.iter_mut().zip(from).for_each(|(to, from)| *to = mix(from, *to));
@@ -249,15 +331,44 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
     }
 }
 
+fn add(at: [f32; 2], way: [f32; 2]) -> [f32; 2] {
+    [at[0] + way[0], at[1] + way[1]]
+}
+
+/// Something that repeats can be a whole round further in one tick than in the one before, and
+/// looks the same. This is how far to move the earlier one, so that both are in the same round.
+fn round_of(from: &Drawn, to: &Drawn) -> [f32; 2] {
+    [0, 1].map(|axis| match to.repeat[axis] {
+        repeat if repeat > 0.0 => ((to.center[axis] - from.center[axis]) / repeat).round() * repeat,
+        _ => 0.0,
+    })
+}
+
+/// Both lists have the oldest bends first. What is new grows out of the last one before.
+fn blend_bends(before: &[BendInfo], now: &mut [BendInfo], (round, part): ([f32; 2], f32)) {
+    let Some(last) = before.last() else { return };
+    let mix = |from: f32, to: f32| from + (to - from) * part;
+    let mut before = before.iter().peekable();
+    for bend in now {
+        while before.next_if(|old| old.number < bend.number).is_some() {}
+        let from = before.peek().filter(|old| old.number == bend.number).copied();
+        let from = from.unwrap_or(last);
+        for axis in 0..2 {
+            bend.at[axis] = mix(from.at[axis] + round[axis], bend.at[axis]);
+        }
+        (bend.half, bend.part) = (mix(from.half, bend.half), mix(from.part, bend.part));
+    }
+}
+
 /// Both lists have the oldest particles first, and nothing comes in between.
-fn blend_dots(before: &[Dot], now: &mut [Dot], part: f32) {
+fn blend_dots(before: &[Dot], now: &mut [Dot], (round, part): ([f32; 2], f32)) {
     let mut before = before.iter().peekable();
     let mix = |from: f32, to: f32| from + (to - from) * part;
     for dot in now {
         while before.next_if(|old| old.number < dot.number).is_some() {}
         let Some(from) = before.peek().filter(|old| old.number == dot.number) else { continue };
         for axis in 0..2 {
-            dot.center[axis] = mix(from.center[axis], dot.center[axis]);
+            dot.center[axis] = mix(from.center[axis] + round[axis], dot.center[axis]);
             dot.half[axis] = mix(from.half[axis], dot.half[axis]);
         }
     }
@@ -275,8 +386,8 @@ struct Earlier<'a> {
     next: usize,
     /// How many items the walks have passed over.
     passed: usize,
-    /// The object and place of every item, sorted.
-    index: Option<Vec<(u64, usize)>>,
+    /// The key and place of every item, sorted.
+    index: Option<Vec<(Key, usize)>>,
 }
 
 impl<'a> Earlier<'a> {
@@ -284,20 +395,20 @@ impl<'a> Earlier<'a> {
         Earlier { items, next: 0, passed: 0, index: None }
     }
 
-    /// The first item of this object after the one that was found last, or else the
+    /// The first item with the same key after the one that was found last, or else the
     /// first one at all.
-    fn find(&mut self, object: u64) -> Option<&'a Drawn> {
-        let items = self.items;
-        if let Some(at) = self.place_from(self.next, object) {
+    fn find(&mut self, item: &Drawn) -> Option<&'a Drawn> {
+        let (items, key) = (self.items, key(item));
+        if let Some(at) = self.place_from(self.next, key) {
             self.next = at + 1;
             return Some(&items[at]);
         }
-        self.place_from(0, object).map(|at| &items[at])
+        self.place_from(0, key).map(|at| &items[at])
     }
 
-    /// The place of the first item of this object from `start` on.
-    fn place_from(&mut self, start: usize, object: u64) -> Option<usize> {
-        let is_it = |item: &Drawn| item.object == object;
+    /// The place of the first item with this key from `start` on.
+    fn place_from(&mut self, start: usize, wanted: Key) -> Option<usize> {
+        let is_it = |item: &Drawn| key(item) == wanted;
         // Mostly it is the very next one.
         if self.items.get(start).is_some_and(is_it) {
             return Some(start);
@@ -308,13 +419,30 @@ impl<'a> Earlier<'a> {
             return found.map(|skipped| start + skipped);
         }
         let index = self.index.get_or_insert_with(|| sorted_places(self.items));
-        let first = index.partition_point(|&entry| entry < (object, start));
-        index.get(first).filter(|entry| entry.0 == object).map(|entry| entry.1)
+        let first = index.partition_point(|&entry| entry < (wanted, start));
+        index.get(first).filter(|entry| entry.0 == wanted).map(|entry| entry.1)
     }
 }
 
-fn sorted_places(items: &[Drawn]) -> Vec<(u64, usize)> {
-    let mut places: Vec<(u64, usize)> = items.iter().map(|item| item.object).zip(0..).collect();
+/// An object, and which of its looks it is. A trail that has faded must not be taken for the
+/// sprite of the same object, which is somewhere else.
+type Key = (u64, u8);
+
+fn key(item: &Drawn) -> Key {
+    let look = match item.look {
+        DrawnLook::Shape { .. } => 0,
+        DrawnLook::Sprite(_) => 1,
+        DrawnLook::Tiles(..) => 2,
+        DrawnLook::Text(_) => 3,
+        DrawnLook::Particles(_) => 4,
+        DrawnLook::Ribbon { is_trail: true, .. } => 5,
+        DrawnLook::Ribbon { is_trail: false, .. } => 6,
+    };
+    (item.object, look)
+}
+
+fn sorted_places(items: &[Drawn]) -> Vec<(Key, usize)> {
+    let mut places: Vec<(Key, usize)> = items.iter().map(key).zip(0..).collect();
     places.sort_unstable();
     places
 }
@@ -335,6 +463,7 @@ mod tests {
             color: [0; 4],
             look,
             area: None,
+            repeat: [0.0; 2],
         };
         Scenery { center: [x, 0.0], height: 10.0, items: vec![item], ..Scenery::default() }
     }
@@ -388,6 +517,37 @@ mod tests {
         let DrawnLook::Particles(swarm) = &half.items[0].look else { panic!() };
         let places: Vec<f32> = swarm.dots.iter().map(|dot| dot.center[0]).collect();
         assert_eq!(places, [11.0, 21.0, 40.0]);
+    }
+
+    fn ribbon(object: u64, numbers: std::ops::Range<u32>, x: f32) -> Drawn {
+        let bend = |number| BendInfo { number, at: [x + number as f32, 0.0], half: 1.0, part: 0.0 };
+        let bends = numbers.map(bend).collect();
+        let look = DrawnLook::Ribbon { bends, end_color: [0; 4], is_trail: true };
+        Drawn { look, ..scenery(object, x, 0.0).items.remove(0) }
+    }
+
+    fn all_of(items: Vec<Drawn>) -> Scenery {
+        Scenery { items, ..scenery(0, 0.0, 0.0) }
+    }
+
+    /// The end stays where it is, and the front grows out of the last place.
+    #[test]
+    fn a_trail_grows_between_two_ticks() {
+        let half =
+            between(&all_of(vec![ribbon(1, 0..4, 0.0)]), &all_of(vec![ribbon(1, 1..5, 0.0)]), 0.5);
+        let DrawnLook::Ribbon { bends, .. } = &half.items[0].look else { panic!() };
+        let places: Vec<f32> = bends.iter().map(|bend| bend.at[0]).collect();
+        assert_eq!(places, [1.0, 2.0, 3.0, 3.5]);
+    }
+
+    /// An object with a trail and a text has two things to draw. The trail is gone, and must not
+    /// lend its place to the text.
+    #[test]
+    fn what_is_left_of_an_object_is_not_taken_for_its_trail() {
+        let text = |x: f32| scenery(1, x, 0.0).items.remove(0);
+        let before = all_of(vec![ribbon(1, 0..4, -4.0), text(0.0)]);
+        let half = between(&before, &all_of(vec![text(1.0)]), 0.5);
+        assert_eq!(half.items[0].center[0], 0.5);
     }
 
     #[test]
@@ -444,6 +604,10 @@ mod tests {
         }
     }
 
+    fn item_of(object: u64) -> Drawn {
+        scenery(object, 0.0, 0.0).items.remove(0)
+    }
+
     #[test]
     fn the_index_finds_what_a_walk_through_the_list_finds() {
         let mut state = 23_u64;
@@ -451,12 +615,11 @@ mod tests {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (state >> 33) % limit
         };
-        let item = |object: u64| scenery(object, 0.0, 0.0).items.remove(0);
         let mut indexed = 0;
         for round in 0..2000 {
             // Few different objects make many items of the same one.
             let objects = 1 + random(1 + round % 90);
-            let items: Vec<Drawn> = (0..random(80)).map(|_| item(random(objects))).collect();
+            let items: Vec<Drawn> = (0..random(80)).map(|_| item_of(random(objects))).collect();
             let mut earlier = Earlier::new(&items);
             let mut next = 0;
             let mut object = 0;
@@ -466,7 +629,7 @@ mod tests {
                     0 => random(objects + 3),
                     _ => items.get(earlier.next).map_or(object, |item| item.object),
                 };
-                let found = earlier.find(object).map(std::ptr::from_ref);
+                let found = earlier.find(&item_of(object)).map(std::ptr::from_ref);
                 let expected = plain(&items, &mut next, object).map(|at| &raw const items[at]);
                 assert_eq!((found, earlier.next), (expected, next), "round {round}");
             }

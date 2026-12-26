@@ -24,6 +24,7 @@ mod layout;
 mod lock;
 mod marks;
 mod mcp;
+mod motions;
 mod names;
 mod outline;
 mod own;

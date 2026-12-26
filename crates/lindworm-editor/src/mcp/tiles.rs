@@ -5,13 +5,14 @@ use std::fmt::Write;
 
 use lindworm_document::{Change, Document};
 use lindworm_world::{
-    Cell, Cells, Joints, Paint, Part, Sheet, Tile, TileForm, TileKind, is_clip_name, paint,
+    Cell, Cells, Fx, Joints, Paint, Part, Sheet, Tile, TileForm, TileKind, is_clip_name, paint,
 };
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::edits::given;
 use crate::layout::{self, Layout};
+use crate::motions::{Motion, missing_frame, set_motion};
 
 /// How many cells one change may reach.
 const MOST_PAINTED: i64 = 250_000;
@@ -288,11 +289,49 @@ pub fn change_kind(sheet: &mut Sheet, name: &str, edit: Option<KindEdit>) -> Res
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MotionEdit {
+    frames: i32,
+    step: Option<i32>,
+    speed: Option<f32>,
+}
+
+/// `None` lets the tiles stand still.
+pub fn change_motion(
+    sheet: &mut Sheet,
+    tiles: &str,
+    edit: Option<&MotionEdit>,
+) -> Result<(), String> {
+    let Some(MotionEdit { frames, step, speed }) = edit else {
+        // Also those that a new cut no longer has.
+        set_motion(sheet, numbers(MOST_TILES, tiles)?, None);
+        return Ok(());
+    };
+    let in_range = |number: &i32| (1..=MOST_TILES).contains(number);
+    let frames = Some(*frames).filter(in_range).ok_or("`frames` is a number from 1")?;
+    let step = Some(step.unwrap_or(1)).filter(in_range).ok_or("`step` is a number from 1")?;
+    let speed = Fx::parse(&speed.unwrap_or(8.0).to_string()).filter(|speed| *speed >= Fx::ZERO);
+    let speed = speed.ok_or("`speed` is a number from 0")?;
+    set_motion(sheet, numbers(sheet.count(), tiles)?, Some(Motion { frames, step, speed }));
+    match missing_frame(sheet) {
+        Some(last) => Err(format!(
+            "tiles {tiles} would show frame {last}, and the last one is {}",
+            sheet.count() - 1
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Such as `, solid full 0-55, kind wall 0-55`.
 pub fn about_tiles(sheet: &Sheet) -> String {
     let mut about = String::new();
     // The file has the shortest way to write this.
-    for line in sheet.write().lines().filter(|line| line.starts_with("solid ")) {
+    for line in sheet
+        .write()
+        .lines()
+        .filter(|line| ["solid ", "moving "].iter().any(|start| line.starts_with(start)))
+    {
         let _ = write!(about, ", {line}");
     }
     for kind in &sheet.kinds {

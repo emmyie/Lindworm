@@ -19,10 +19,10 @@ mod serve;
 pub use describe::{describe, number, picture, point, radians, settings, soundscape, swarm, wish};
 pub use hashes::{Hashes, TableHashes};
 pub use message::{
-    BrokenCheck, ComponentInfo, CrashInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind, FieldTrace,
-    FrameInfo, FromGame, Going, Heard, IssueInfo, KeyInfo, Mark, MarkForm, Moment, Named,
-    ObjectInfo, PointerInfo, Rows, Scenery, SettingsInfo, Soundscape, Swarm, TileChunk, TileChunks,
-    ToGame, Traces, Value, ValueName, Watched, Whose, WishInfo, Words,
+    BendInfo, BrokenCheck, ComponentInfo, CrashInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind,
+    FieldTrace, FrameInfo, FromGame, Going, Heard, IssueInfo, KeyInfo, Mark, MarkForm, Moment,
+    Named, ObjectInfo, PointerInfo, Rows, Scenery, SettingsInfo, Soundscape, SwapInfo, Swarm,
+    TileChunk, TileChunks, ToGame, Traces, Value, ValueName, Watched, Whose, WishInfo, Words,
 };
 pub use process::{GameProcess, Received, hide_console};
 pub use serve::serve;

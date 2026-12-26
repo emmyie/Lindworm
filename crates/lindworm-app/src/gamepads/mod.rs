@@ -6,7 +6,38 @@
 #[cfg_attr(target_family = "wasm", path = "web.rs")]
 mod system;
 
+use web_time::{Duration, Instant};
+
 pub(crate) use system::Gamepads;
+
+/// How long a controller shakes at most without being told again. It would never stop if the
+/// program does.
+const LONGEST_RUMBLE: Duration = Duration::from_millis(1000);
+
+/// Knows what the controllers were told last about shaking.
+#[derive(Default)]
+struct Rumble {
+    last: [f32; 2],
+    told: Option<Instant>,
+}
+
+impl Rumble {
+    /// Whether they have to be told now that they shake this strongly. `now` is the time.
+    fn has_to_tell(&mut self, strength: [f32; 2], now: Instant) -> bool {
+        let is_old = self.told.is_none_or(|told| now - told > LONGEST_RUMBLE / 2);
+        if strength == self.last && (strength == [0.0; 2] || !is_old) {
+            return false;
+        }
+        (self.last, self.told) = (strength, Some(now));
+        true
+    }
+}
+
+/// From 0 to 1, as controllers want to have it.
+#[cfg(not(target_family = "wasm"))]
+fn whole(strength: f32) -> u16 {
+    (strength.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16
+}
 
 /// How far a trigger has to be pulled to count as pressed.
 #[cfg(not(target_family = "wasm"))]
@@ -59,5 +90,24 @@ impl Gamepad {
     #[cfg(not(target_family = "wasm"))]
     fn set(&mut self, button: PadButton, is_held: bool) {
         self.buttons |= u32::from(is_held) << button as u32;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controllers_are_told_again_before_they_stop() {
+        let mut rumble = Rumble::default();
+        let start = Instant::now();
+        let mut told = Vec::new();
+        for frame in 0..180 {
+            let strength = if frame < 100 { [0.5, 0.2] } else { [0.0; 2] };
+            if rumble.has_to_tell(strength, start + Duration::from_millis(frame * 10)) {
+                told.push(frame);
+            }
+        }
+        assert_eq!(told, [0, 51, 100]);
     }
 }

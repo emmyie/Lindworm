@@ -523,7 +523,9 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Color => "color such as ffdf9a, or with opacity ffdf9a80".to_owned(),
             FieldKind::Text => "text".to_owned(),
             FieldKind::Picture => "PNG file in the folder pictures, such as player.png".to_owned(),
-            FieldKind::Sound => "WAV or OGG file in the folder sounds, such as jump.wav".to_owned(),
+            FieldKind::Sound => "WAV or OGG file in the folder sounds, such as jump.wav. With \
+                                 commas between several, one of them by chance"
+                .to_owned(),
             FieldKind::Font => "pixel, smooth, or a TTF or OTF file in the folder fonts, such as \
                                 title.ttf. Without a name, small capitals"
                 .to_owned(),
@@ -532,6 +534,9 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Tiles => "a map. Change it with `paint` of `edit_scene`".to_owned(),
             FieldKind::Points => "points in units, seen from the place of the object, such as \
                                   `0 0, 4 0, 4 2.5` or [[0, 0], [4, 0], [4, 2.5]]"
+                .to_owned(),
+            FieldKind::Path => "points in units that it goes through, seen from the place of the \
+                                object, such as `0 0, 4 0, 4 2.5` or [[0, 0], [4, 0], [4, 2.5]]"
                 .to_owned(),
             FieldKind::Layers => "names of layers, such as `enemy, flying`".to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),

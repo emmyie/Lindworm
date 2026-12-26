@@ -228,6 +228,8 @@ pub struct SettingsInfo {
     pub pointer: PointerInfo,
     /// Whether the player writes, so that the game needs letters.
     pub is_writing: bool,
+    /// How strongly the two motors of the controller shake now, from 0 to 1.
+    pub rumble: [f32; 2],
 }
 
 /// See [`lindworm_world::Pointer`].
@@ -249,6 +251,7 @@ impl Default for SettingsInfo {
             mouse_speed: 1.0,
             pointer: PointerInfo::Arrow,
             is_writing: false,
+            rumble: [0.0; 2],
         }
     }
 }
@@ -402,6 +405,9 @@ pub struct Drawn {
     pub look: DrawnLook,
     /// Left, bottom, right and top of the area outside of which nothing of it shows.
     pub area: Option<[f32; 4]>,
+    /// After how many units it is there again, to the sides and up or down. With 0 it is only
+    /// there once.
+    pub repeat: [f32; 2],
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -419,12 +425,38 @@ pub enum DrawnLook {
     Sprite(FrameInfo),
     /// The center is where the cells begin, and `half` is half of a tile. The number of
     /// the frame means nothing.
-    Tiles(FrameInfo, TileChunks),
+    Tiles(FrameInfo, TileChunks, Vec<SwapInfo>),
     /// `half` is half of how wide a line can be, or 0, and half the height of a capital
     /// letter.
     Text(Words),
     /// The center, the angle and `half` of the item mean nothing.
     Particles(Swarm),
+    /// The angle and `half` of the item mean nothing.
+    Ribbon {
+        bends: Vec<BendInfo>,
+        end_color: [u8; 4],
+        /// And not a line, which the same object can have as well.
+        is_trail: bool,
+    },
+}
+
+/// Tiles from `first` to `last` show the frame that is `by` higher. See
+/// [`lindworm_world::Swap`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SwapInfo {
+    pub first: i32,
+    pub last: i32,
+    pub by: i32,
+}
+
+/// A point that a ribbon goes through. See [`lindworm_world::Bend`].
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct BendInfo {
+    /// The same in every tick, and higher for those that came later.
+    pub number: u32,
+    pub at: [f32; 2],
+    pub half: f32,
+    pub part: f32,
 }
 
 /// See [`lindworm_world::Swarm`].
@@ -625,6 +657,8 @@ pub enum FieldKind {
     Tiles,
     /// The outline of a free form, such as `0 0, 4 0, 4 2`.
     Points,
+    /// Points that something goes through, in the same form.
+    Path,
     /// Names with commas between them, such as `enemy, flying`.
     Layers,
     Object,

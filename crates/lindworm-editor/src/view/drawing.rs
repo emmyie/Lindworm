@@ -1,5 +1,6 @@
 //! Forms: which ones can be drawn, and the tool that draws a free one, corner by corner
-//! or by hand. The corners of a selected free form are moved here as well.
+//! or by hand. Lines are drawn in the same way. The corners of a selected free form and the
+//! points of a line are moved here as well.
 
 use lindworm_app::CursorIcon;
 use lindworm_document::Change;
@@ -39,6 +40,8 @@ pub struct Drawing {
     line: Vec<At>,
     /// The component of an object that gets the form. Without it, a new object does.
     target: Option<(u32, String)>,
+    /// A line is drawn, and not a form.
+    is_line: bool,
     /// The component whose corners are moved, if both the shape and the collider of an
     /// object are free forms.
     edited: Option<(u32, String)>,
@@ -93,8 +96,25 @@ pub fn start(workspace: &mut Workspace, component: Option<&str>) {
     let object = workspace.selection.first().copied();
     let target = object.zip(component.map(str::to_owned));
     let edited = workspace.view.drawing.edited.take();
-    workspace.view.drawing = Drawing { target, edited, ..Drawing::default() };
+    let is_line = component == Some("line");
+    workspace.view.drawing = Drawing { target, is_line, edited, ..Drawing::default() };
     workspace.tool = Tool::Free;
+}
+
+/// Draws a new object with a line.
+pub fn start_line(workspace: &mut Workspace) {
+    start(workspace, None);
+    workspace.view.drawing.is_line = true;
+}
+
+/// Whether what is drawn, or was drawn last, is a line.
+pub fn is_line(workspace: &Workspace) -> bool {
+    workspace.view.drawing.is_line
+}
+
+/// How many points it needs at least.
+fn least(is_line: bool) -> usize {
+    if is_line { 2 } else { 3 }
 }
 
 /// Goes back to selecting. What was drawn so far is gone.
@@ -126,7 +146,7 @@ pub fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: At) {
     ui.drags(Id::new("scene"), area);
     let has_keys = !ui.is_typing() && workspace.view.dialogs.are_closed();
     if has_keys && ui.input.key(Key::Enter) {
-        return finish(workspace, ui);
+        return finish(workspace, ui, false);
     }
     let takes_back =
         ui.hovers(area) && ui.input.right_clicked || has_keys && ui.input.key(Key::Backspace);
@@ -135,9 +155,10 @@ pub fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: At) {
         return;
     }
     if is_pressed {
-        let closes = is_at_start(workspace, ui, at) || ui.input.double_clicked;
-        if closes && workspace.view.drawing.corners.len() >= 3 {
-            return finish(workspace, ui);
+        let closes = is_at_start(workspace, ui, at);
+        let count = workspace.view.drawing.corners.len();
+        if (closes || ui.input.double_clicked) && count >= least(is_line(workspace)) {
+            return finish(workspace, ui, closes);
         }
         workspace.view.drawing.line = vec![at];
         return;
@@ -170,25 +191,29 @@ fn is_at_start(workspace: &Workspace, ui: &Ui, at: At) -> bool {
 }
 
 fn add_corner(workspace: &mut Workspace, at: At) {
-    let corners = &mut workspace.view.drawing.corners;
+    let Drawing { corners, is_line, .. } = &mut workspace.view.drawing;
     if corners.last() == Some(&at) {
         return;
     }
     corners.push(at);
     let most = Points::MOST as usize;
-    if corners.len() > most {
+    if corners.len() > most && !*is_line {
         corners.pop();
         workspace.complain(format!("A form has no more than {most} corners."));
     }
 }
 
-/// A line drawn by hand is a whole form if nothing was there before. Otherwise it goes on
-/// from the last corner.
+/// What is drawn by hand is a whole form or line if nothing was there before. Otherwise it goes
+/// on from the last corner.
 fn add_line(workspace: &mut Workspace, ui: &Ui, line: &[At]) {
     let closeness = HAND / workspace.view.scene.zoom();
-    if !workspace.view.drawing.corners.is_empty() {
+    let (is_first, is_line) = (workspace.view.drawing.corners.is_empty(), is_line(workspace));
+    if !is_first || is_line {
         for at in outline::open_simplified(line, closeness) {
             add_corner(workspace, at);
+        }
+        if is_first {
+            finish(workspace, ui, false);
         }
         return;
     }
@@ -196,15 +221,19 @@ fn add_line(workspace: &mut Workspace, ui: &Ui, line: &[At]) {
     match found {
         Some(corners) => {
             workspace.view.drawing.corners = corners;
-            finish(workspace, ui);
+            finish(workspace, ui, true);
         }
         None => workspace.complain("Draw around something, or click corner by corner."),
     }
 }
 
-/// Gives the form to the object that it was drawn for, or makes one.
-fn finish(workspace: &mut Workspace, ui: &Ui) {
+/// Gives the form or the line to the object that it was drawn for, or makes one. Only lines can
+/// stay open.
+fn finish(workspace: &mut Workspace, ui: &Ui, closes: bool) {
     let corners = workspace.view.drawing.corners.clone();
+    if is_line(workspace) {
+        return finish_line(workspace, &corners, closes);
+    }
     if corners.len() < 3 {
         return workspace.complain("A form needs at least three corners.");
     }
@@ -229,6 +258,27 @@ fn finish(workspace: &mut Workspace, ui: &Ui) {
     }
     let shape = part("shape", &[("form", "Free"), ("points", &points_text(&points))]);
     workspace.add_object(name_of(Form::Free), None, middle, vec![shape]);
+    stop(workspace);
+}
+
+/// The object of a new line is where it starts.
+fn finish_line(workspace: &mut Workspace, points: &[At], closes: bool) {
+    let &[start, _, ..] = points else {
+        return workspace.complain("A line needs at least two points.");
+    };
+    let target = workspace.view.drawing.target.clone();
+    let target = target.filter(|(id, _)| workspace.document.scene().get(*id).is_some());
+    let closed = if closes { "true" } else { "false" };
+    if let Some((id, component)) = target {
+        let mut changes = workspace.stage.go_through(id, points);
+        changes.push(set(id, &component, "closed", closed.to_owned()));
+        workspace.document.apply("Draw line", changes);
+    } else {
+        let inner: Vec<At> = points.iter().map(|at| [at[0] - start[0], at[1] - start[1]]).collect();
+        let points = points_text(&inner);
+        let line = part("line", &[("points", points.as_str()), ("closed", closed)]);
+        workspace.add_object("Line", None, start, vec![line]);
+    }
     stop(workspace);
 }
 
@@ -274,7 +324,7 @@ pub fn edited(workspace: &Workspace, id: u32) -> Option<(&'static str, Vec<At>)>
         let edited = workspace.view.drawing.edited.as_ref();
         edited.is_some_and(|(object, chosen)| *object == id && chosen == component)
     };
-    let mut components = ["shape", "collider"];
+    let mut components = ["shape", "collider", "line"];
     // The shape goes first, unless the collider was chosen.
     components.sort_by_key(|component| !is_chosen(component));
     components.into_iter().find_map(|component| {
@@ -301,13 +351,16 @@ pub fn between(corners: &[At], zoom: f32) -> Vec<(usize, At)> {
 /// Puts the corners of a component where they were dragged to, if that makes a form.
 /// Otherwise they are only drawn.
 pub fn move_corners(workspace: &mut Workspace, id: u32, component: &str, corners: &[At]) {
-    if !workspace.stage.accepts(id, corners) {
+    if component != "line" && !workspace.stage.accepts(id, corners) {
         workspace.view.drawing.refused = corners.to_vec();
         return;
     }
     workspace.view.drawing.refused.clear();
-    let changes = workspace.stage.go_around(id, component, corners);
-    let name = format!("Move corner of {}", workspace.selection_name());
+    let (changes, what) = match component {
+        "line" => (workspace.stage.move_points(id, corners), "point"),
+        _ => (workspace.stage.go_around(id, component, corners), "corner"),
+    };
+    let name = format!("Move {what} of {}", workspace.selection_name());
     workspace.document.apply_during(workspace.view.gesture, &name, changes);
 }
 
@@ -329,6 +382,9 @@ pub fn draw_refused(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, point: 
 /// Takes one corner away.
 pub fn remove_corner(workspace: &mut Workspace, id: u32, place: usize) {
     let Some((component, mut corners)) = edited(workspace, id) else { return };
+    if component == "line" {
+        return remove_point(workspace, id, place);
+    }
     if corners.len() <= 3 {
         return workspace.complain("A form needs at least three corners.");
     }
@@ -338,6 +394,16 @@ pub fn remove_corner(workspace: &mut Workspace, id: u32, place: usize) {
     }
     let changes = workspace.stage.go_around(id, component, &corners);
     workspace.document.apply(&format!("Remove corner of {}", workspace.selection_name()), changes);
+}
+
+fn remove_point(workspace: &mut Workspace, id: u32, place: usize) {
+    let Some(mut points) = workspace.stage.points_of_line(id) else { return };
+    if points.len() <= 2 {
+        return workspace.complain("A line needs at least two points.");
+    }
+    points.remove(place);
+    let changes = workspace.stage.go_through(id, &points);
+    workspace.document.apply(&format!("Remove point of {}", workspace.selection_name()), changes);
 }
 
 /// Gives the selected objects another form. What is on the screen stays where it is.
@@ -428,7 +494,8 @@ fn without_points(workspace: &Workspace, id: u32, component: &str) -> Option<Cha
 fn can_move(workspace: &Workspace, id: u32, changed: &str) -> bool {
     let Some(object) = workspace.object(id) else { return false };
     let is_outer = workspace.document.scene().objects.iter().any(|other| other.parent == Some(id));
-    let seen = ["sprite", "text", "camera", "tiles", "hinge", "particles"];
+    let seen =
+        ["sprite", "text", "camera", "tiles", "hinge", "particles", "line", "trail", "drawing"];
     let is_seen = seen.iter().any(|name| object.part(name).is_some());
     // A free form can be moved back with its points. Other forms are around the object.
     let is_left = ["shape", "collider"].iter().any(|name| {
@@ -512,7 +579,7 @@ mod tests {
             add_corner(workspace, at);
         }
         assert!(has_begun(workspace) && is_at_start(workspace, &ui, [10.1, 0.0]));
-        finish(workspace, &ui);
+        finish(workspace, &ui, false);
         assert_eq!(workspace.tool, Tool::Select);
         assert_eq!(field(workspace, "place", "position"), "12 1.5", "its middle");
         assert_eq!(field(workspace, "shape", "points"), "-2 -1.5, 2 -1.5, 2 1.5, -2 1.5");
@@ -532,6 +599,50 @@ mod tests {
     }
 
     #[test]
+    fn a_line_starts_at_its_object_and_can_be_drawn_anew() {
+        let mut bench = Bench::empty("drawn-line", "Drawn line");
+        let (workspace, ui) = (&mut bench.workspace, Ui::new(Theme::default()));
+        let click = |workspace: &mut Workspace, points: &[At]| {
+            points.iter().for_each(|at| add_corner(workspace, *at));
+        };
+        start_line(workspace);
+        click(workspace, &[[3.0, 1.0]]);
+        finish(workspace, &ui, false);
+        assert!(workspace.document.scene().objects.is_empty(), "one point is no line");
+        // It may cross itself.
+        click(workspace, &[[5.0, 1.0], [3.0, 3.0], [5.0, 3.0]]);
+        finish(workspace, &ui, false);
+        assert_eq!(field(workspace, "place", "position"), "3 1");
+        assert_eq!(field(workspace, "line", "points"), "0 0, 2 0, 0 2, 2 2");
+        assert_eq!(field(workspace, "line", "closed"), "false");
+
+        workspace.update_stage();
+        start(workspace, Some("line"));
+        click(workspace, &[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0]]);
+        assert!(is_at_start(workspace, &ui, [0.0, 0.0]));
+        finish(workspace, &ui, true);
+        assert_eq!(field(workspace, "place", "position"), "3 1", "the object stays");
+        assert_eq!(field(workspace, "line", "points"), "-3 -1, 1 -1, 1 3");
+        assert_eq!(field(workspace, "line", "closed"), "true");
+        assert_eq!(workspace.document.scene().objects.len(), 1);
+    }
+
+    #[test]
+    fn a_form_and_a_line_take_different_numbers_of_points() {
+        let mut bench = Bench::empty("many-points", "Many points");
+        let workspace = &mut bench.workspace;
+        let most = Points::MOST as usize;
+        for (starts, expected) in [(false, most), (true, most + 9)] {
+            start(workspace, None);
+            workspace.view.drawing.is_line = starts;
+            for x in 0..most + 9 {
+                add_corner(workspace, [x as f32, 0.0]);
+            }
+            assert_eq!(workspace.view.drawing.corners.len(), expected);
+        }
+    }
+
+    #[test]
     fn lines_that_cross_change_nothing() {
         let mut bench = Bench::empty("crossed", "Crossed");
         let (workspace, ui) = (&mut bench.workspace, Ui::new(Theme::default()));
@@ -539,11 +650,11 @@ mod tests {
         for at in [[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 3.0]] {
             add_corner(workspace, at);
         }
-        finish(workspace, &ui);
+        finish(workspace, &ui, false);
         assert_eq!(workspace.tool, Tool::Free, "it can still be repaired");
         assert!(workspace.document.scene().objects.is_empty());
         workspace.view.drawing.corners.pop();
-        finish(workspace, &ui);
+        finish(workspace, &ui, false);
         workspace.update_stage();
         let id = workspace.selection[0];
         let before = field(workspace, "shape", "points");

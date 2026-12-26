@@ -110,8 +110,10 @@ fn order(interface: &mut Interface, id: EntityId, inside: &[EntityId]) {
 /// Puts everything in a stack in its place, scrolls it, and makes the stack as large as it.
 fn fill(interface: &mut Interface, id: EntityId) {
     let stack = &interface.stack[id];
-    let sizes = stack.items.iter().map(|item| space_for(interface, *item));
-    let sizes: Vec<Vec2> = sizes.collect();
+    // What is hidden takes no room, and keeps its turn for when it shows again.
+    let is_shown = |item: &EntityId| !interface.drawing.get(*item).is_some_and(|it| it.hidden);
+    let items: Vec<EntityId> = stack.items.iter().copied().filter(is_shown).collect();
+    let sizes: Vec<Vec2> = items.iter().map(|item| space_for(interface, *item)).collect();
     let arranged = arrange(&sizes, stack.columns, stack.gap);
     let own = interface.own_size(id);
     let stack = &mut interface.stack[id];
@@ -136,7 +138,7 @@ fn fill(interface: &mut Interface, id: EntityId) {
         None => held_by(stack.holds, stack.seen),
     };
     let (middle, shift) = (stack.middle, stack.shift());
-    let (items, seen, fits) = (stack.items.clone(), stack.seen, stack.fits);
+    let (seen, fits) = (stack.seen, stack.fits);
     for (item, place) in items.into_iter().zip(arranged.places) {
         let aside = aside(interface.text.get(item).filter(|_| interface.own_size(item).is_none()));
         let at = Vec2::new(

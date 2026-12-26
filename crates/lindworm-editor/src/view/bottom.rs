@@ -475,6 +475,14 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
                  map. Esc ends painting."
             }
             Tool::Form(_) => "Drag to draw. Shift keeps the sides equal.",
+            Tool::Free if drawing::is_line(workspace) => {
+                if drawing::has_begun(workspace) {
+                    "Enter or a double click ends the line, and a click on its start closes it. \
+                     The right button takes a point back."
+                } else {
+                    "Click point by point, or hold the button and draw."
+                }
+            }
             Tool::Free if drawing::has_begun(workspace) => {
                 "Click the first corner or press Enter to close it. The right button takes a \
                  corner back. Esc starts over."

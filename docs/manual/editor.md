@@ -74,6 +74,14 @@ In the inspector, **Form** turns any shape or collider into a free one that look
 
 If the shape and the collider of an object have the same corners, both change together. If they differ, click the number of corners in the inspector to see the dots of that one.
 
+### Lines
+
+**Draw a line** (**L**) works the same way: click point by point, or hold the button and draw by hand. Enter or a double click ends the line, and a click on its first point closes it. The right button takes the last point back.
+
+While a line is selected, it has a dot at every point. Drag one to move it, or one of the small dots between them for a new point. The right button removes one. Unlike a form, a line can cross itself.
+
+The [line](objects.md#line) can also end at another object. Choose that in the inspector under **To**.
+
 ## Components
 
 The buttons at the top of the inspector are the components of the object. Click one to jump to it, or press **Add** for another. The search also makes new components: type a name that does not exist yet. Enter adds the marked component, and Shift Enter keeps the search open for the next one.
@@ -131,7 +139,7 @@ Click a picture to see how it is cut into frames, in place of the inspector:
 - **Edge** is for panels and buttons. So many pixels at each side keep their form when a sprite gets larger, and only what is between them is stretched. Then **Edge size** says how wide these sides are in the world.
 - **Add** gives some of the frames a name, such as `walk`. Drag over the frames to choose them, and set how many are shown in a second, and whether they start over at the end.
 
-The buttons **Solid** and **Kinds** above the frames are for pictures with [tiles](#maps).
+The buttons **Solid**, **Kinds** and **Moving** above the frames are for pictures with [tiles](#maps).
 
 All objects with the picture share this. Choose one of the names in their **Animation**, or [start it from a rule](code.md#change-the-animation).
 
@@ -191,6 +199,16 @@ Click the picture in **Files**, and then **Kinds**. **Add** makes a kind. Then t
 - **By hand.** Click the middle of a tile to add it, and then its edges and corners where the kind goes on. They are blue. The right end of a wall, for example, only goes on to the left.
 
 If no tile fits exactly, the closest one is used, so a few are enough to begin with. If several fit, they are mixed, which makes a long wall less even. Rules also know the kinds [by their names](code.md#maps).
+
+### Moving tiles
+
+Water, lava and torches are tiles that show several frames in turn. All frames of a tile are in the same picture, each as far from the one before: next to each other, or below each other.
+
+1. Click the picture in **Files**, and then **Moving**.
+2. Say how many **frames** a tile has, how many tiles further the next one is (the **step**), and how many are shown in a second. If the frames of a tile are below each other, the step is as large as the number of **Columns**.
+3. Drag over the first frame of all tiles that move this way. They are marked strongly, and their other frames weakly. A second click takes the mark away again.
+
+Paint with the first frame. In the game, all tiles that are the same move at the same time, in every map with the picture. In a pause, they stand still.
 
 ## Sounds
 
@@ -398,6 +416,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Draw a diamond** | | |
 | **Draw a hexagon** | | |
 | **Draw a free form** | D | [Corner by corner or by hand](#free-forms) |
+| **Draw a line** | L | [Point by point or by hand](#lines) |
 | **Write text** | T | |
 | **Paint tiles** | P | Paints the selected [map](#maps), or the first one of the scene |
 | **Erase tiles** | E | While you paint |

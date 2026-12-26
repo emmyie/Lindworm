@@ -1,12 +1,12 @@
-//! What can be seen of an object: a page that is not shown hides everything inside of it, and
-//! a stack that scrolls cuts off what is outside of it.
+//! What can be seen of an object: something hidden and a page that is not shown hide everything
+//! inside of them, and a stack that scrolls cuts off what is outside of it.
 
 use lindworm_sim::{EntityId, Fx, Table, Vec2};
 
 use super::{Interface, Pages, Pin, Stack};
 use crate::blocks::{distance, moved};
 use crate::picture::length;
-use crate::{Blocks, Objects, Place};
+use crate::{AnyTable, Blocks, Drawing, Objects, Place};
 
 /// The lower left and the upper right corner of a part of the world.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -39,6 +39,7 @@ impl Area {
 pub struct Showing<'a> {
     pub objects: &'a Objects,
     pub place: &'a Table<Place>,
+    pub drawing: &'a Table<Drawing>,
     pub pin: &'a Table<Pin>,
     pub stack: &'a Table<Stack>,
     pub pages: &'a Table<Pages>,
@@ -46,12 +47,12 @@ pub struct Showing<'a> {
 
 impl<'a> Showing<'a> {
     pub fn of(blocks: &Blocks<'a>) -> Showing<'a> {
-        let Blocks { objects, place, pin, stack, pages, .. } = *blocks;
-        Showing { objects, place, pin, stack, pages }
+        let Blocks { objects, place, drawing, pin, stack, pages, .. } = *blocks;
+        Showing { objects, place, drawing, pin, stack, pages }
     }
 
     pub fn is_needed(&self) -> bool {
-        self.stack.iter().next().is_some() || self.pages.iter().next().is_some()
+        !(self.stack.is_empty() && self.pages.is_empty() && self.drawing.is_empty())
     }
 
     /// Each object around this one, together with the one inside of it that leads here.
@@ -60,11 +61,14 @@ impl<'a> Showing<'a> {
         inner.zip(self.objects.parents(id))
     }
 
-    /// Whether it is on a page that is not shown.
+    /// Whether it is on a page that is not shown, or inside of something hidden.
     pub fn is_hidden(&self, id: EntityId) -> bool {
-        self.around(id).any(|(inner, outer)| {
-            self.pages.get(outer).is_some_and(|pages| pages.shown != Some(inner))
-        })
+        let is_off = |id| self.drawing.get(id).is_some_and(|drawing| drawing.hidden);
+        is_off(id)
+            || self.around(id).any(|(inner, outer)| {
+                is_off(outer)
+                    || self.pages.get(outer).is_some_and(|pages| pages.shown != Some(inner))
+            })
     }
 
     /// The part of the world outside of which nothing of it can be seen.
@@ -100,6 +104,7 @@ impl Interface<'_> {
         Showing {
             objects: self.objects,
             place: self.place,
+            drawing: self.drawing,
             pin: self.pin,
             stack: self.stack,
             pages: self.pages,

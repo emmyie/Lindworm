@@ -16,12 +16,14 @@ pub fn has_controls(workspace: &Workspace, ui: &Ui) -> bool {
     workspace.focus == Focus::Game && workspace.view.dialogs.are_closed() && !ui.is_typing()
 }
 
-/// Gives the mouse to a game that wants it, for as long as it also gets the keys.
+/// Gives the mouse to a game that wants it, and shakes the controller, for as long as it also
+/// gets the keys.
 pub fn hold_mouse(workspace: &Workspace, ui: &Ui, controls: &mut Controls) {
     let is_played = has_controls(workspace, ui) && workspace.run.phase() == Phase::Running;
     let area = workspace.view.game_area.filter(|_| is_played);
     if let (Some(area), Some(moment)) = (area, workspace.run.moment()) {
         lindworm_player::hold_mouse(controls, area, &moment.settings);
+        controls.rumble = moment.settings.rumble;
     }
 }
 

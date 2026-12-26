@@ -20,15 +20,18 @@ mod color;
 mod component;
 mod debug;
 mod difference;
+mod drawing;
 mod field;
 mod form;
 mod game_settings;
 mod interface;
 mod keys;
 mod layers;
+mod line;
 mod load;
 mod objects;
 mod particles;
+mod path;
 mod physics;
 mod picture;
 mod project;
@@ -44,6 +47,7 @@ mod sprite;
 mod text;
 mod tiles;
 mod timer;
+mod trail;
 mod transition;
 mod tween;
 mod writing;
@@ -54,6 +58,7 @@ pub use camera::Camera;
 pub use color::Color;
 pub use component::{AnyTable, Component};
 pub use debug::{DebugDrawing, Mark, MarkForm};
+pub use drawing::{Backdrop, Drawing};
 pub use field::{Field, FieldValue, Kind};
 pub use form::{Form, Outline, Points};
 pub use game_settings::GameSettings;
@@ -68,24 +73,27 @@ pub use lindworm_sim::{
     Angle, EntityId, Fx, Game, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2, fx,
     vec2,
 };
+pub use line::Line;
 pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
 pub use particles::{AreaForm, Dot, Particles};
+pub use path::Path;
 pub use physics::{Hit, Moving, Touch, Touches, physics};
-pub use picture::{Frame, Item, Look, Picture, Swarm, Writing};
+pub use picture::{Frame, Item, Look, Picture, Swap, Swarm, Writing};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
 pub use run_file::{ENGINE_VERSION, RunFile};
 pub use saved::Saved;
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
 pub use settings::{Chosen, Settings};
-pub use sheet::{Clip, Sheet, is_clip_name};
+pub use sheet::{Clip, Sheet, TileMotion, is_clip_name};
 pub use sound::{Going, Heard, Play, Sound, SoundFile, Sounds, Soundscape};
 pub use sprite::{Animation, Frames, PictureFile, Sprite};
 pub use tiles::{
     Cell, Cells, Edge, Joints, Mapped, Paint, Tile, TileForm, TileKind, Tiles, edges, paint,
 };
 pub use timer::{Lifetime, Timer};
+pub use trail::{Bend, Ribbon, Trail};
 pub use transition::Transition;
 pub use tween::{Ease, Plays, Tween};
 pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
@@ -95,6 +103,7 @@ pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
 pub mod __private {
     pub use crate::camera::Filming;
     pub use crate::difference::describe_difference;
+    pub use crate::drawing::drift;
     pub use crate::field::{unknown_field, write_field};
     pub use crate::interface::{
         Arranged, Interface, TABLES as INTERFACE_TABLES, arrange, finish_interface, held_by,

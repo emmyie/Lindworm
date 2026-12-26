@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
-use lindworm_world::{Cells, FontFile, Fx, Layers, MAIN, Points, SceneObject, is_clip_name};
+use lindworm_world::{
+    Cells, FontFile, Fx, Layers, MAIN, Path, Points, SceneObject, SoundFile, is_clip_name,
+};
 
 use super::tree::{object_icon, went_far};
 use super::{
@@ -32,6 +34,8 @@ pub struct InspectorState {
     /// Shows what the scene starts with while a game is on the screen.
     pub shows_start: bool,
     search: String,
+    /// Which of several files of a sound is heard next.
+    heard: usize,
     /// The component that Delete and Copy are about.
     pub marked: Option<String>,
     /// Opens the list of components as soon as the inspector is drawn.
@@ -909,6 +913,10 @@ fn show_field(
             show_points(workspace, ui, row, component, value.as_deref());
             None
         }
+        FieldKind::Path => {
+            show_path(workspace, ui, row, component, value.as_deref());
+            None
+        }
         FieldKind::Layers => show_layers(workspace, ui, id, row, value.as_deref()),
         FieldKind::Text if has_lines(workspace, component, field) => {
             let hint = if value.is_none() { MIXED } else { "" };
@@ -1002,6 +1010,34 @@ fn show_points(
     }
     let left = Rect { left: row.left + 7.0, width: row.width - 7.0, ..row };
     ui.text(left, &text, Style::Body, ui.theme.muted);
+}
+
+/// How many points a line has. They are moved in the scene.
+fn show_path(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    mut row: Rect,
+    component: &str,
+    value: Option<&str>,
+) {
+    let count = value.map(|text| Path::parse(text).map_or(0, |path| path.iter().count()));
+    let text = match count {
+        None => MIXED.to_owned(),
+        Some(0) => "None yet".to_owned(),
+        Some(1) => "1 point".to_owned(),
+        Some(count) => format!("{count} points"),
+    };
+    // Only the line of the engine is drawn in the scene.
+    if component == "line" {
+        let is_single = workspace.selection.len() == 1;
+        if is_single && ui.icon_button(row.cut_right(24.0), Icon::Line, "Draw it anew", false) {
+            drawing::start(workspace, Some(component));
+        }
+        if ui.clicks(row) {
+            drawing::choose(workspace, component);
+        }
+    }
+    ui.text(row.inset(7.0, 0.0), &text, Style::Body, ui.theme.muted);
 }
 
 /// How many tiles a map has. They are painted in the scene.
@@ -1220,16 +1256,47 @@ fn show_sound(
     mut row: Rect,
     value: Option<&str>,
 ) -> Option<String> {
-    let name = value.unwrap_or_default();
-    if workspace.sounds.player.get(name).is_some() {
+    let names: Vec<&str> = SoundFile::names_in(value.unwrap_or_default()).collect();
+    let mut found = None;
+    if !names.is_empty() {
+        found = show_more_sounds(workspace, ui, id, row.cut_right(26.0).middle(24.0, 24.0), &names);
+    }
+    let there: Vec<&str> =
+        names.iter().copied().filter(|name| workspace.sounds.player.get(name).is_some()).collect();
+    if !there.is_empty() {
         let button = row.cut_right(26.0).middle(24.0, 24.0);
-        let is_playing = workspace.sounds.player.is_trying_out(name);
-        let icon = if is_playing { Icon::Stop } else { Icon::Play };
+        let playing = there.iter().position(|name| workspace.sounds.player.is_trying_out(name));
+        let icon = if playing.is_some() { Icon::Stop } else { Icon::Play };
         if ui.icon_button(button, icon, "Hear the sound", false) {
-            workspace.sounds.try_out(name);
+            // Of several, each click plays the next one.
+            let place = playing.unwrap_or(workspace.view.inspector.heard % there.len());
+            workspace.view.inspector.heard = place + 1;
+            workspace.sounds.try_out(there[place]);
         }
     }
-    choose_file(workspace, ui, id, row, Asset::Sound, value)
+    found.or(choose_file(workspace, ui, id, row, Asset::Sound, value))
+}
+
+/// Adds other files to a sound, or takes them away again. One of them is played by chance.
+fn show_more_sounds(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    id: Id,
+    button: Rect,
+    names: &[&str],
+) -> Option<String> {
+    let menu = id.with("more sounds");
+    if ui.icon_button(button, Icon::Plus, "More files, one of them by chance", false) {
+        ui.open(menu);
+    }
+    let files = workspace.assets(Asset::Sound);
+    let entries: Vec<Entry> =
+        files.iter().map(|file| checked(names.contains(&file.as_str()), file.as_str())).collect();
+    let file = files.get(ui.menu(menu, button, &entries)?)?;
+    let is_new = !names.contains(&file.as_str());
+    let kept = names.iter().copied().filter(|name| name != file);
+    let all: Vec<&str> = kept.chain(is_new.then_some(file.as_str())).collect();
+    Some(all.join(", "))
 }
 
 /// A field for the name of a font. Every game has some, which are no files.

@@ -272,6 +272,9 @@ impl<W: Project> Program for Player<W> {
             self.save_chosen();
         }
         self.follow_settings(controls);
+        if self.crash.is_none() {
+            controls.rumble = self.settings.rumble;
+        }
 
         let part = self.clock.part();
         look(&mut self.seen, [&self.before, &self.now], self.window);

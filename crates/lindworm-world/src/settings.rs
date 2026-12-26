@@ -48,6 +48,8 @@ pub struct Settings {
     pub mouse_speed: Fx,
     /// How large every [`Overlay`](crate::Overlay) is that follows it. 1 is as it was made.
     pub interface_size: Fx,
+    /// How strongly controllers shake, from 0 to 1.
+    pub rumble: Fx,
     own: Vec<Own>,
 }
 
@@ -61,6 +63,7 @@ impl Rebuild for Settings {
             smooth_edges,
             mouse_speed,
             interface_size,
+            rumble,
             own,
         } = self;
         Settings {
@@ -71,6 +74,7 @@ impl Rebuild for Settings {
             smooth_edges: *smooth_edges,
             mouse_speed: *mouse_speed,
             interface_size: *interface_size,
+            rumble: *rumble,
             own: own.clone(),
         }
     }
@@ -86,6 +90,7 @@ impl StateHash for Settings {
             smooth_edges,
             mouse_speed,
             interface_size,
+            rumble,
             own,
         } = self;
         full_screen.hash_into(hasher);
@@ -105,6 +110,11 @@ impl StateHash for Settings {
         if *interface_size != Fx::ONE {
             "interface_size".as_bytes().hash_into(hasher);
             interface_size.hash_into(hasher);
+        }
+        // This came with 0.2.0.
+        if *rumble != Fx::ONE {
+            "rumble".as_bytes().hash_into(hasher);
+            rumble.hash_into(hasher);
         }
     }
 }
@@ -126,6 +136,7 @@ impl Default for Settings {
             smooth_edges: true,
             mouse_speed: Fx::ONE,
             interface_size: Fx::ONE,
+            rumble: Fx::ONE,
             own: Vec::new(),
         }
     }
@@ -154,7 +165,7 @@ impl Settings {
     }
 
     /// Those that every game has, as numbers.
-    fn numbers(&self) -> [(&'static str, Fx); 7] {
+    fn numbers(&self) -> [(&'static str, Fx); 8] {
         let switch = |is_on: bool| Fx::int(is_on.into());
         [
             ("full_screen", switch(self.full_screen)),
@@ -164,6 +175,7 @@ impl Settings {
             ("smooth_edges", switch(self.smooth_edges)),
             ("mouse_speed", self.mouse_speed),
             ("interface_size", self.interface_size),
+            ("rumble", self.rumble),
         ]
     }
 
@@ -176,6 +188,7 @@ impl Settings {
             "smooth_edges" => self.smooth_edges = value != Fx::ZERO,
             "mouse_speed" => self.mouse_speed = value,
             "interface_size" => self.interface_size = value,
+            "rumble" => self.rumble = value,
             _ => return None,
         }
         Some(())

@@ -137,6 +137,7 @@ fn letters_and_pictures_appear_one_after_the_other() {
         color: [255; 4],
         look: lindworm_link::DrawnLook::Text(words.clone()),
         area: None,
+        repeat: [0.0; 2],
     };
     let count = |shown| {
         let mut canvas = Canvas::new([10.0; 2]);
@@ -162,6 +163,7 @@ fn a_full_atlas_does_not_take_letters_from_the_frame_that_is_made() {
             color: [255; 4],
             look: lindworm_link::DrawnLook::Text(words("pixel", text)),
             area: None,
+            repeat: [0.0; 2],
         };
         let mut canvas = Canvas::new([10.0; 2]);
         fonts.paint(&mut canvas, &item, &words("pixel", text), &Pictures::default());

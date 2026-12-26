@@ -127,6 +127,7 @@ A map: a grid that you paint with small pictures, for floors, walls and whole le
 - The lower left corner of the first cell is at the place of the object.
 - A map is never mirrored: with a **Scale** below zero, its own or that of an object around it, it is as large as with the same number above zero.
 - Which tiles are solid belongs to the picture, so that it is the same in all maps. A map needs no **Collider**. With one that has **Solid** off, nothing stops at its tiles.
+- Tiles can [move](editor.md#moving-tiles), such as water.
 - One object is one layer. For something that hangs over the player, add a second map with a higher **Order**.
 - [Rules can read and change maps](code.md#maps) while the game runs.
 
@@ -171,6 +172,34 @@ They have the letters of all languages that use the Latin alphabet, Greek and Cy
 | `{jump}` | [The key](input.md#show-the-key-in-a-text) for the action `jump` |
 
 So `Pay {#ffcc33}20{#} {coin.png} with {buy}` shows a yellow 20, a coin and a key.
+
+### Drawing
+
+Changes how an object is drawn, together with everything inside of it.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Hidden | off | Shows nothing of it. It still moves, touches things and runs its rules. In a menu it cannot be chosen, and a **Stack** closes the gap. |
+| Order | 0 | Added to the **Order** of the object and of everything inside of it, so that all of it goes to the front or the back at once |
+| By height | off | Whoever stands further down is in front, as in games that are seen from above at an angle |
+| Foot | 0 | How far below its middle it stands on the ground. A line shows it in the scene while the object is selected. |
+
+With **By height** on the player, the enemies and the trees, somebody can walk behind a tree and in front of it. It sorts all things that have it and the same **Order**. An object with several parts, such as a tree with a trunk and a crown, needs it only on the outermost one, and then stays together.
+
+A rule hides something with `world.drawing.set(id, Drawing { hidden: true, ..Drawing::default() })`.
+
+### Backdrop
+
+Makes a layer out of the object and everything inside of it, which goes by slower or faster than the world. [Layers with depth](effects.md#layers-with-depth) shows how.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Scroll | 0.5, 0.5 | How fast it goes by when the camera moves, to the sides and up or down. 1 is as fast as the world. Less looks further away, more looks closer, and 0 stays on the screen. |
+| Repeat | 0, 0 | After how many units it begins again, to the sides and up or down. With 0, it is only there once. |
+| Drift | 0, 0 | How far it moves by itself in a second, such as clouds |
+| Age | | Only in a running game: for how many ticks it has been drifting |
+
+A layer is only there to be seen. What it moves on the screen does not change where things are for the rules.
 
 ### Body
 
@@ -240,7 +269,7 @@ Plays a WAV or OGG file. [Sound and music](sound.md) explains the details.
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| File | nothing | A file in the folder `sounds` |
+| File | nothing | A file in the folder `sounds`. With several, [one of them by chance](sound.md#sounds-that-do-not-get-boring). |
 | Play | Once | **Once** when the object appears, **Loop** for as long as it is there, or **Music**, which goes on until other music starts |
 | Volume | 1 | From 0 to 1, where 1 is as loud as the file |
 | Pitch | 1 | From 0.5 to 2, where 2 is an octave higher and twice as fast |
@@ -285,6 +314,40 @@ Throws many small things, such as sparks, smoke, fire or rain. [Effects](effects
 | End color | c0302000 | At the end of it. The last two digits say how see-through it is, so this one fades out. |
 | Glow | 0 | At 1, their colors are added to what is behind them, and they [shine](effects.md#light) |
 | Order | 0 | Like that of a shape |
+
+### Trail
+
+Draws a ribbon along the way that the object came, such as the streak of a bullet or of a sword.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| On | on | Whether it gets longer. If a rule turns it off, what is there still fades. |
+| Life | 0.3 | For how many seconds the way stays there, so a fast object has a long trail |
+| Width | 0.3 | How wide it is at the object |
+| End width | 0 | How wide it is at its end |
+| Color | ffe08a | At the object |
+| End color | ff8a3c00 | At its end. The last two digits say how see-through it is, so this one fades out. |
+| Glow | 0 | At 1, its color is added to what is behind it, and it [shines](effects.md#light) |
+| Order | 0 | Like that of a shape |
+| Way | | Only in a running game: how many points it has |
+
+If the object is removed, its trail stays until it has faded. When a rule puts the object somewhere else, `world.trail[id].clear()` keeps the trail from going there in a straight line.
+
+### Line
+
+Draws a line through points, or from one object to another, such as a rope, a laser or a path on a map. [Draw it](editor.md#lines) in the scene.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Points | 0 0, 2 0 | Where it goes, seen from the place of the object. It can have as many as you like. |
+| Closed | off | Goes back from the last point to the first |
+| To | nothing | The last point is at this object instead, wherever it goes. If that object is removed, there is no line. |
+| Width | 0.1 | |
+| Color | ffffff | |
+| Glow | 0 | At 1, its color is added to what is behind it, and it [shines](effects.md#light) |
+| Order | 0 | Like that of a shape |
+
+Nothing touches a line. [`world.on_line`](physics.md) tells a rule what is in its way. A rule gives it other points with `world.line[id].points = Path::new([vec2!(0, 0), vec2!(3, 1)])`.
 
 ### Tween
 
@@ -459,6 +522,7 @@ A number that the player changes with the mouse, or with left and right.
 | FpsCap | The most pictures in a second. 0 is no limit. |
 | SmoothEdges | Whether edges are smooth |
 | MouseSpeed | How fast the crosshair is |
+| Rumble | How strongly controllers shake, from 0 to 1 |
 | InterfaceSize | How large every overlay is that **resizes**. 1 is as you made it. |
 | Own | A setting that only your game has, by its name |
 

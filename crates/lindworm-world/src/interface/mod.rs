@@ -28,8 +28,8 @@ use crate::load::add_scene;
 use crate::project::{Beginning, Pause, remove_gone};
 use crate::transition::begin_transition;
 use crate::{
-    Blocks, Camera, Keys, Objects, Pad, Place, Project, SceneFile, Settings, Shape, Sounds, Sprite,
-    Text, Tween,
+    Blocks, Camera, Drawing, Keys, Objects, Pad, Place, Project, SceneFile, Settings, Shape,
+    Sounds, Sprite, Text, Tween,
 };
 
 /// The components of an interface. A game without any of them keeps the hashes that it had
@@ -50,6 +50,7 @@ pub struct Interface<'a> {
     pub text: &'a mut Table<Text>,
     pub tween: &'a mut Table<Tween>,
     pub camera: &'a Table<Camera>,
+    pub drawing: &'a mut Table<Drawing>,
     pub overlay: &'a mut Table<Overlay>,
     pub pin: &'a Table<Pin>,
     pub stack: &'a mut Table<Stack>,
@@ -299,6 +300,11 @@ pub fn show_at_rest(world: &mut impl Project, window: u16, wanted: &[EntityId]) 
                 pages.shown = Some(page);
             }
         }
+        for id in core::iter::once(*id).chain(around) {
+            if let Some(drawing) = interface.drawing.get_mut(id) {
+                drawing.hidden = false;
+            }
+        }
     }
     layout::put_in_place(&mut interface);
     for id in wanted {
@@ -308,7 +314,8 @@ pub fn show_at_rest(world: &mut impl Project, window: u16, wanted: &[EntityId]) 
     layout::put_in_place(&mut interface);
 }
 
-/// Whether an object is neither on a page that is not shown nor scrolled out of sight.
+/// Whether an object is neither hidden, nor on a page that is not shown, nor scrolled out of
+/// sight.
 pub fn is_in_sight(world: &impl Project, id: EntityId) -> bool {
     let blocks = world.blocks();
     let showing = Showing::of(&blocks);

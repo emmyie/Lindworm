@@ -240,6 +240,20 @@ The editor lists a name that no picture has under **Problems**.
 
 An animation that does not repeat stays at its last frame. `is_over()` tells when that was shown, and `start_over()` shows it again. Without a name, `play(0..=3)` shows these frames again and again.
 
+`reaches` tells when a frame appears. It is true for one tick, so this plays a sound each time a foot touches the ground:
+
+```rust
+pub fn steps(world: &mut World) {
+    for id in world.basket.ids() {
+        // The third frame of the animation, counted from 0.
+        let has_landed = world.animation.get(id).is_some_and(|animation| animation.reaches(2));
+        if has_landed {
+            world.sounds.play("step.wav");
+        }
+    }
+}
+```
+
 A rule can also make an object with an animation:
 
 ```rust
@@ -479,6 +493,7 @@ The systems under `always` run in every tick, also without a pause, and before a
 | `world.settings.fps_cap` | 0 | How many pictures are shown in a second at most, up to 1000. With 0 there is no cap. With vsync, there are never more than the screen shows. Browsers always use vsync. |
 | `world.settings.smooth_edges` | `true` | Blends the edges of shapes and turned pictures with what is behind them (anti-aliasing). Without it they have steps, as in old games. |
 | `world.settings.mouse_speed` | 1 | How fast the mouse is while the game has a [crosshair](input.md#a-crosshair-instead-of-the-arrow) |
+| `world.settings.rumble` | 1 | How strongly [controllers shake](input.md#let-the-controller-shake), from 0 for not at all to 1 |
 | `world.settings.interface_size` | 1 | How large menus and everything else in an [overlay](objects.md#overlay) is, for players who need larger letters |
 
 The full screen, vsync, the cap and the smooth edges can start with other values. Choose them in the [settings of the project](editor.md#settings).

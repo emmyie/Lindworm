@@ -94,6 +94,8 @@ pub enum Sized {
     Collider,
     Text,
     Camera,
+    /// Its points are moved one by one.
+    Line,
     /// Painted, and not resized. It can be moved and turned.
     Tiles,
     /// A copy with nothing to show itself, but with things inside of it that have.
@@ -118,6 +120,11 @@ impl Stage {
             own.filter_map(|(id, object)| Some((object.scene_id?, id))).collect();
         let entities: Vec<EntityId> = wanted.iter().filter_map(|id| ids.get(id).copied()).collect();
         show_at_rest(&mut world, window.shape(), &entities);
+        // They are edited where they belong, wherever the camera is.
+        world
+            .backdrop
+            .iter_mut()
+            .for_each(|(_, backdrop)| backdrop.scroll = Vec2::new(Fx::ONE, Fx::ONE));
         let is_unseen = |(_, entity): &(&u32, &EntityId)| !is_in_sight(&world, **entity);
         let unseen = ids.iter().filter(is_unseen).map(|(id, _)| *id).collect();
         let places = scene.objects.iter().zip(0..).map(|(object, place)| (object.id, place));
@@ -269,6 +276,8 @@ impl Stage {
             Sized::Tiles
         } else if world.collider.has(entity) {
             Sized::Collider
+        } else if self.sides_of(entity).is_some() {
+            Sized::Line
         } else if world.camera.has(entity) {
             Sized::Camera
         } else if world.stack.has(entity) {
@@ -300,6 +309,11 @@ impl Stage {
             && let Some(stack) = self.world.stack.get(entity)
         {
             return self.around_stack(entity, stack);
+        }
+        if self.sized_entity(entity) == Sized::Line
+            && let Some(sides) = self.sides_of(entity)
+        {
+            return around_points(sides.as_flattened());
         }
         let place = self.world.objects.place(&self.world.place, entity);
         let angle = radians(place.angle);
@@ -358,6 +372,12 @@ impl Stage {
     /// Nothing if the component has another form, or no points.
     pub fn corners(&self, id: u32, component: &str) -> Option<Vec<At>> {
         let entity = self.entity(id)?;
+        if component == "line" {
+            let mut points = self.points_of_line(id)?;
+            // The last one is wherever the other object is.
+            points.truncate(points.len() - usize::from(self.world.line[entity].to.is_some()));
+            return Some(points);
+        }
         let (form, _, points) = self.form_of(entity, component)?;
         let place = self.place(id);
         let corners: Vec<At> = points.iter().map(|at| point(place.point(at))).collect();
@@ -404,6 +424,59 @@ impl Stage {
             changes.push(set(id, part, "points", text.clone()));
         }
         changes
+    }
+
+    /// All points of a line in the world, in the order in which they are written.
+    pub fn points_of_line(&self, id: u32) -> Option<Vec<At>> {
+        let line = self.world.line.get(self.entity(id)?)?;
+        let place = self.place(id);
+        let points: Vec<At> = line.points.iter().map(|at| point(place.point(at))).collect();
+        (!points.is_empty()).then_some(points)
+    }
+
+    pub fn is_closed_line(&self, id: u32) -> bool {
+        self.entity(id).and_then(|id| self.world.line.get(id)).is_some_and(|line| line.closed)
+    }
+
+    /// Every straight part of the line of an object, as it is drawn.
+    pub fn line_sides(&self, id: u32) -> Vec<[At; 2]> {
+        self.entity(id).and_then(|entity| self.sides_of(entity)).unwrap_or_default()
+    }
+
+    fn sides_of(&self, entity: EntityId) -> Option<Vec<[At; 2]>> {
+        let line = self.world.line.get(entity)?;
+        let bends = line.bends(entity, &self.world.blocks())?;
+        let ends: Vec<At> = bends.iter().map(|bend| point(bend.at)).collect();
+        Some(ends.windows(2).map(|ends| [ends[0], ends[1]]).collect())
+    }
+
+    /// Makes a line go through these points in the world.
+    pub fn go_through(&self, id: u32, points: &[At]) -> Vec<Change> {
+        let place = self.place(id);
+        let inner = points.iter().map(|at| point(place.inner_point(to_vec(*at))));
+        vec![set(id, "line", "points", points_text(&inner.collect::<Vec<At>>()))]
+    }
+
+    /// Like [`Stage::go_through`], with the points that [`Stage::corners`] told.
+    pub fn move_points(&self, id: u32, points: &[At]) -> Vec<Change> {
+        let mut points = points.to_vec();
+        let has_end = self
+            .entity(id)
+            .and_then(|id| self.world.line.get(id))
+            .is_some_and(|it| it.to.is_some());
+        let last = self.points_of_line(id).and_then(|all| all.last().copied());
+        points.extend(last.filter(|_| has_end));
+        self.go_through(id, &points)
+    }
+
+    /// Where something stands that is sorted by height, as a line as wide as it is.
+    pub fn ground_of(&self, id: u32) -> Option<[At; 2]> {
+        let drawing = self.world.drawing.get(self.entity(id)?)?;
+        let place = self.place(id);
+        let height = point(place.position)[1] - number(drawing.foot) * point(place.scale)[1].abs();
+        let Bounds { center, half, .. } = self.bounds(id);
+        let across = half[0].max(half[1]);
+        drawing.by_height.then_some([[center[0] - across, height], [center[0] + across, height]])
     }
 
     /// Whether an object can go around these points in the world.
@@ -534,7 +607,7 @@ impl Stage {
                 let height = number(world.camera.get(entity)?.height);
                 Some([height * lindworm_player::NORMAL_RATIO, height])
             }
-            Sized::Collider | Sized::Tiles | Sized::Contents | Sized::Nothing => None,
+            Sized::Collider | Sized::Line | Sized::Tiles | Sized::Contents | Sized::Nothing => None,
         }
     }
 
@@ -716,7 +789,7 @@ impl Stage {
             Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
             Sized::Text => changes.extend(self.resize_text(id, bounds, size[0])),
             Sized::Camera => changes.push(set(id, "camera", "height", decimal(size[1], 2))),
-            Sized::Tiles | Sized::Contents | Sized::Nothing => {}
+            Sized::Line | Sized::Tiles | Sized::Contents | Sized::Nothing => {}
         }
         changes
     }
@@ -830,6 +903,16 @@ fn placed(objects: &Objects, entity: EntityId) -> Option<u32> {
 /// Whether a side points up that goes along here, counterclockwise around what is solid.
 fn points_up([x, y]: At) -> bool {
     -x > UPWARD * x.hypot(y)
+}
+
+/// An upright box around some points.
+fn around_points(points: &[At]) -> Bounds {
+    let ends = [0, 1].map(|axis| {
+        let along = || points.iter().map(|at| at[axis]);
+        (along().fold(f32::MAX, f32::min), along().fold(f32::MIN, f32::max))
+    });
+    let center = ends.map(|(low, high)| (low + high) / 2.0);
+    Bounds { center, angle: 0.0, half: ends.map(|(low, high)| (high - low) / 2.0) }
 }
 
 impl Figure {

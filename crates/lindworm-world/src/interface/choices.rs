@@ -95,6 +95,8 @@ pub enum Sets {
     MouseSpeed,
     /// How large overlays are, if they follow it. 1 is as they were made.
     InterfaceSize,
+    /// How strongly controllers shake, from 0 to 1.
+    Rumble,
     /// One of the settings that only this game has. The name is that of the setting.
     Own,
 }

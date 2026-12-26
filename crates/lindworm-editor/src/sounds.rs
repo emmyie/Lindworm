@@ -206,6 +206,27 @@ pub mod tests {
         assert!(bench.workspace.rename_file("sounds", "noise").is_err());
     }
 
+    /// An object can name several sounds, and one of them is played by chance.
+    #[test]
+    fn each_sound_of_a_list_is_a_sound_of_its_own() {
+        let mut bench = bell("sound-list");
+        let workspace = &mut bench.workspace;
+        fs::write(workspace.folder.path("sounds/ding.wav"), silence()).unwrap();
+        workspace.look_at_files();
+        let object = workspace.document.scene().objects[0].id;
+        let list = vec![(object, "ding.wav, big/bell.wav".to_owned())];
+        workspace.set_fields("sound", "file", list, None);
+        assert_eq!(workspace.findings().len(), 0);
+        workspace.save();
+        workspace.rename_file("sounds/big/bell.wav", "gong").unwrap();
+        assert_eq!(file_of(workspace), "ding.wav, big/gong.wav");
+        assert_eq!(workspace.deletion("sounds/ding.wav").unwrap().without_sound, ["Bell"]);
+        fs::remove_file(workspace.folder.path("sounds/ding.wav")).unwrap();
+        workspace.look_at_files();
+        let found: Vec<String> = workspace.findings().into_iter().map(|it| it.text).collect();
+        assert_eq!(found, ["There is no sound ding.wav"]);
+    }
+
     #[test]
     fn missing_and_damaged_sounds_are_found() {
         let mut bench = bell("missing-sound");

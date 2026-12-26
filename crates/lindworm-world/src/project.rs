@@ -12,15 +12,16 @@ use crate::physics::{Index, Indexed, is_solid, near, on_line};
 use crate::rebuild::Rebuild;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
+use crate::tiles::move_tiles;
 use crate::timer::{Aging, end_lifetimes};
 use crate::transition::advance_transitions;
 use crate::tween::{TweenPart, Tweening, tween_all};
 use crate::writing::write_on;
 use crate::{
-    AnyTable, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing, Entry, GameSettings, Hit,
-    Keys, Log, Mapped, Moving, Objects, Overlay, Pad, Pages, Particles, Picker, Picture, Pin,
-    Place, PushButton, Saved, Scene, Settings, Shape, Sheet, Slider, Sound, Sounds, Soundscape,
-    Sprite, Stack, Text, Tiles, Touch, Touches, Transition, Tween,
+    AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing, Drawing, Entry,
+    GameSettings, Hit, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad, Pages, Particles,
+    Picker, Picture, Pin, Place, PushButton, Saved, Scene, Settings, Shape, Sheet, Slider, Sound,
+    Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail, Transition, Tween,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -35,6 +36,8 @@ pub struct Blocks<'a> {
     pub place: &'a Table<Place>,
     pub shape: &'a Table<Shape>,
     pub sprite: &'a Table<Sprite>,
+    pub drawing: &'a Table<Drawing>,
+    pub backdrop: &'a Table<Backdrop>,
     pub sheets: &'a [Sheet],
     pub tiles: &'a Table<Tiles>,
     pub collider: &'a Table<Collider>,
@@ -45,6 +48,8 @@ pub struct Blocks<'a> {
     pub text: &'a Table<Text>,
     pub camera: &'a Table<Camera>,
     pub particles: &'a Table<Particles>,
+    pub trail: &'a Table<Trail>,
+    pub line: &'a Table<Line>,
     #[doc(hidden)]
     pub loose: &'a Loose,
     pub tween: &'a Table<Tween>,
@@ -118,6 +123,9 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn texts(&mut self) -> &mut Table<Text>;
 
     fn emitting(&mut self) -> Emitting<'_>;
+
+    /// Moves every backdrop that moves by itself.
+    fn drift(&mut self);
 
     fn tweening(&mut self, part: TweenPart) -> Tweening<'_>;
 
@@ -453,8 +461,10 @@ pub fn begin_tick(
     settings.full_screen ^= tick.inputs[0].has_switched_window();
 }
 
-/// The components of effects, which are only a part of the hash while something uses them.
-pub const EFFECT_TABLES: [&str; 3] = ["particles", "tween", "transition"];
+/// The components that came after 0.1.7 and are not for menus. They are only a part of the hash
+/// while something uses them.
+pub const EFFECT_TABLES: [&str; 7] =
+    ["particles", "tween", "transition", "drawing", "backdrop", "trail", "line"];
 
 /// The objects of the scene have the same IDs in every round, and those that
 /// rules add never get an old one.
@@ -503,12 +513,14 @@ pub fn end_tick(world: &mut impl Project) {
         end_lifetimes(world.aging());
         remove_gone(world);
         animate(world.animated());
+        move_tiles(world.mapped());
         move_cameras(world.filming());
     }
     advance_transitions(world);
     tween_all(world.tweening(TweenPart::Screen));
     remove_gone(world);
     emit(world.emitting());
+    world.drift();
     finish_interface(world);
     write_on(world.texts());
     let (objects, tables) = world.tables_mut();
@@ -542,8 +554,8 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 ///
 /// `World` is a plain struct with one public table per component. Next to the
 /// components of the game it has `place`, `shape`, `sprite`, `animation`, `tiles`,
-/// `text`, `body`, `collider`, `hinge`, `camera`, `sound`, `lifetime`, `particles`, `tween`
-/// and `transition`, those of an interface, which are `overlay`, `pin`, `stack`, `pages`,
+/// `text`, `body`, `collider`, `hinge`, `camera`, `sound`, `lifetime`, `particles`, `tween`,
+/// `transition`, `drawing`, `backdrop`, `trail` and `line`, those of an interface, which are `overlay`, `pin`, `stack`, `pages`,
 /// `button`, `slider`, `picker`, `entry` and `bar`, and these fields:
 ///
 /// - `tick`: the number of this tick, from 1. The editor shows the same number.
@@ -630,6 +642,10 @@ macro_rules! project {
             particles: $crate::Particles,
             tween: $crate::Tween,
             transition: $crate::Transition,
+            drawing: $crate::Drawing,
+            backdrop: $crate::Backdrop,
+            trail: $crate::Trail,
+            line: $crate::Line,
             overlay: $crate::Overlay,
             pin: $crate::Pin,
             stack: $crate::Stack,
@@ -923,6 +939,15 @@ macro_rules! __world {
             pub fn shake_camera(&mut self, strength: $crate::Fx) {
                 self.camera.iter_mut().for_each(|(_, camera)| camera.shake(strength));
             }
+
+            /// Shakes the controller of the player, from 0 to 1, for example when something
+            /// explodes. Nothing happens if they use the keyboard. If several shakes come
+            /// together, the strongest one counts. They can make it weaker with
+            /// `world.settings.rumble`.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn rumble(&mut self, strength: $crate::Fx, seconds: $crate::Fx) {
+                self.keys.rumble(strength, strength, seconds);
+            }
         }
 
         impl $crate::Game for World {
@@ -1100,6 +1125,8 @@ macro_rules! __world {
                     place: &self.place,
                     shape: &self.shape,
                     sprite: &self.sprite,
+                    drawing: &self.drawing,
+                    backdrop: &self.backdrop,
                     sheets: self.__beginning.sheets(),
                     tiles: &self.tiles,
                     collider: &self.collider,
@@ -1109,6 +1136,8 @@ macro_rules! __world {
                     text: &self.text,
                     camera: &self.camera,
                     particles: &self.particles,
+                    trail: &self.trail,
+                    line: &self.line,
                     loose: &self.__loose,
                     tween: &self.tween,
                     transition: &self.transition,
@@ -1173,10 +1202,20 @@ macro_rules! __world {
                     overlay: &self.overlay,
                     tween: &self.tween,
                     particles: &mut self.particles,
+                    trail: &mut self.trail,
                     loose: &mut self.__loose,
                     tick: self.tick,
                     is_paused: self.__pause.is_on,
                 }
+            }
+
+            fn drift(&mut self) {
+                $crate::__private::drift(
+                    &mut self.backdrop,
+                    &self.objects,
+                    &self.overlay,
+                    self.__pause.is_on,
+                );
             }
 
             fn tweening(
@@ -1245,6 +1284,7 @@ macro_rules! __world {
                     text: &mut self.text,
                     tween: &mut self.tween,
                     camera: &self.camera,
+                    drawing: &mut self.drawing,
                     overlay: &mut self.overlay,
                     pin: &self.pin,
                     stack: &mut self.stack,

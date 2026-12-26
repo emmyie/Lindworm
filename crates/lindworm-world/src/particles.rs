@@ -12,10 +12,11 @@ use crate::blocks::{distance, moved, turned};
 use crate::interface::Area;
 use crate::picture::length;
 use crate::rebuild::Rebuild;
+use crate::trail::{follow_all, let_trails_loose};
 use crate::tween::tint;
 use crate::{
     Choice, Color, Component, Form, Objects, Overlay, PictureFile, Place, STEP, TICKS_PER_SECOND,
-    Tween,
+    Trail, Tween,
 };
 
 /// Where new particles appear.
@@ -617,6 +618,14 @@ impl Spot {
     pub(crate) fn nowhere() -> Spot {
         Spot { place: Place::default(), is_in_overlay: false }
     }
+
+    pub(crate) fn place(&self) -> &Place {
+        &self.place
+    }
+
+    pub(crate) fn is_in_overlay(&self) -> bool {
+        self.is_in_overlay
+    }
 }
 
 /// What it takes to go on with all particles.
@@ -626,6 +635,7 @@ pub struct Emitting<'a> {
     pub overlay: &'a Table<Overlay>,
     pub tween: &'a Table<Tween>,
     pub particles: &'a mut Table<Particles>,
+    pub trail: &'a mut Table<Trail>,
     pub loose: &'a mut Loose,
     pub tick: u32,
     pub is_paused: bool,
@@ -641,7 +651,8 @@ pub fn begin_all(world: Emitting) {
 }
 
 /// Runs at the end of every tick. In a pause, only those of menus go on.
-pub fn emit(world: Emitting) {
+pub fn emit(mut world: Emitting) {
+    follow_all(&mut world);
     for (id, particles) in world.particles.iter_mut() {
         let (spot, _) = Spot::of(id, world.objects, world.place, world.overlay);
         if !world.is_paused || spot.is_in_overlay {
@@ -649,11 +660,11 @@ pub fn emit(world: Emitting) {
         }
     }
     if !world.is_paused {
-        for particles in &mut world.loose.0 {
+        for particles in &mut world.loose.particles {
             particles.cloud.time += 1;
             particles.cloud.forget_old();
         }
-        world.loose.0.retain(|particles| particles.count() > 0);
+        world.loose.particles.retain(|particles| particles.count() > 0);
     }
 }
 
@@ -691,28 +702,32 @@ pub fn keep_for_editor(before: Emitting, now: Emitting) {
     }
 }
 
-/// Particles whose object is gone. They fly on, or a trail of smoke would vanish together
-/// with its rocket.
+/// Particles and trails whose object is gone. They stay, or smoke would vanish together with
+/// its rocket.
 #[derive(Clone, Default)]
-pub struct Loose(Vec<Particles>);
+pub struct Loose {
+    particles: Vec<Particles>,
+    pub(crate) trails: Vec<Trail>,
+}
 
 impl Loose {
     /// The object of each, which is gone, and the particles.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (EntityId, &Particles)> {
-        self.0.iter().filter_map(|particles| Some((particles.cloud.owner?, particles)))
+        self.particles.iter().filter_map(|particles| Some((particles.cloud.owner?, particles)))
     }
 
     pub(crate) fn clear(&mut self) {
-        self.0.clear();
+        *self = Loose::default();
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.particles.is_empty() && self.trails.is_empty()
     }
 }
 
 /// Runs right before objects are removed.
-pub fn let_loose(world: Emitting) {
+pub fn let_loose(mut world: Emitting) {
+    let_trails_loose(&mut world);
     let is_leaving = world.objects.leaving();
     for (id, particles) in world.particles.iter_mut().filter(|(id, _)| is_leaving(*id)) {
         let (spot, _) = Spot::of(id, world.objects, world.place, world.overlay);
@@ -731,13 +746,18 @@ pub fn let_loose(world: Emitting) {
         for color in [&mut loose.color, &mut loose.middle_color, &mut loose.end_color] {
             tint(world.tween, world.objects, id, color);
         }
-        world.loose.0.push(loose);
+        world.loose.particles.push(loose);
     }
 }
 
 impl StateHash for Loose {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        self.0.hash_into(hasher);
+        let Loose { particles, trails } = self;
+        particles.hash_into(hasher);
+        // These came with 0.2.0. The hashes that games have stored before stay the same.
+        if !trails.is_empty() {
+            trails.hash_into(hasher);
+        }
     }
 }
 

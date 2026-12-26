@@ -10,13 +10,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use lindworm_document::{Change, Damaged};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind};
 use lindworm_world::{
-    FontFile, Frames, Layers, MAIN, Piece, Scene, SceneObject, Sheet, TileKind, pieces,
+    FontFile, Frames, Layers, MAIN, Piece, Scene, SceneObject, Sheet, SoundFile, TileKind, pieces,
 };
 
 use crate::assets::Asset;
 use crate::code::mentions::{CodeMentions, Named};
 use crate::findings::{Finding, Goal, Repair, in_scene, names_of, warning};
 use crate::fonts::FontFiles;
+use crate::motions::missing_frame;
 use crate::names::title;
 use crate::pictures::PictureFiles;
 use crate::project::{ACTIONS, ANIMATIONS, GAME_SETTINGS, SCENES};
@@ -67,6 +68,8 @@ pub struct AssetUse<'a> {
     pub component: &'a str,
     pub field: &'a str,
     pub name: &'a str,
+    /// All that is in the field. For a sound, that can be several names.
+    pub value: &'a str,
     /// The field is a text that has the name in a mark, such as `{coin.png}`.
     pub is_mark: bool,
 }
@@ -136,9 +139,20 @@ pub fn uses_of_assets<'a>(
         component,
         field,
         name,
+        value: name,
         is_mark: false,
     });
     let is_built_in = move |name: &str| asset == Asset::Font && FontFile::BUILT_IN.contains(&name);
+    // A sound can be one of several files.
+    let named = named.flat_map(move |found| -> Vec<AssetUse> {
+        match asset {
+            Asset::Sound => {
+                let names = SoundFile::names_in(found.name);
+                names.map(|name| AssetUse { name, ..found }).collect()
+            }
+            _ => vec![found],
+        }
+    });
     let named = named.filter(move |found| {
         !found.name.is_empty()
             && !is_built_in(found.name)
@@ -148,7 +162,14 @@ pub fn uses_of_assets<'a>(
     let texts = texts_with_pictures(scene, components).filter(move |_| asset == Asset::Picture);
     let marks = texts.flat_map(|TextUse { object, component, field, pictures, .. }| {
         let pictures = pictures.into_iter();
-        pictures.map(move |name| AssetUse { object, component, field, name, is_mark: true })
+        pictures.map(move |name| AssetUse {
+            object,
+            component,
+            field,
+            name,
+            value: name,
+            is_mark: true,
+        })
     });
     named.chain(marks)
 }
@@ -769,6 +790,9 @@ fn cut_off_tiles(sheet: &Sheet) -> Vec<Finding> {
     let mut texts = Vec::new();
     if missing_solid_tile(sheet).is_some() {
         texts.push(format!("{picture} has solid tiles that do not exist"));
+    }
+    if missing_frame(sheet).is_some() {
+        texts.push(format!("Moving tiles of {picture} have frames that do not exist"));
     }
     for kind in cut_kinds(sheet) {
         texts.push(format!("{kind} of {picture} has tiles that do not exist"));

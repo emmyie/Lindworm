@@ -64,6 +64,18 @@ If you select an object with a **Reach**, the scene shows it as a circle.
 
 A shot that sounds the same a hundred times is tiring. **Vary** makes each one a little higher or lower. 0.05 to 0.1 is enough for most.
 
+A step or a hit is even better with several recordings. Click the **+** next to **File** and choose more of them, or write their names with commas between them in a rule. Each time, one of them is played, and never the same one twice in a row:
+
+```rust
+pub fn step(world: &mut World) {
+    if world.keys.pressed("right") {
+        world.sounds.play("step1.wav, step2.wav, step3.wav");
+    }
+}
+```
+
+Music with several files plays one of them until other music starts.
+
 This chance has nothing to do with `world.random`, so it never changes what happens in the game.
 
 ## Let the player set the volume

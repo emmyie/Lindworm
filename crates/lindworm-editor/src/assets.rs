@@ -10,7 +10,7 @@ use lindworm_app::sound;
 use lindworm_document::Change;
 use lindworm_link::FieldKind;
 use lindworm_player::{Fonts, Pictures};
-use lindworm_world::{GameSettings, Sheet};
+use lindworm_world::{GameSettings, Sheet, SoundFile};
 
 use crate::browse::Browse;
 use crate::checks::{texts_with_pictures, uses_of_assets};
@@ -174,7 +174,7 @@ impl Workspace {
     pub fn problem_of(&self, asset: Asset, name: &str) -> Option<&str> {
         match asset {
             Asset::Picture => self.pictures.problem(name),
-            Asset::Sound => self.sounds.problem(name),
+            Asset::Sound => SoundFile::names_in(name).find_map(|name| self.sounds.problem(name)),
             Asset::Font => self.fonts.problem(name),
         }
     }
@@ -305,10 +305,19 @@ impl Workspace {
     /// Lets objects and sheets follow files to their new names.
     pub fn renaming_assets(&self, asset: Asset, renamed: &[(String, String)]) -> Vec<Change> {
         let new_name = |old: &str| renamed.iter().find(|(name, _)| name == old).map(|(_, new)| new);
+        // A sound can be one of several files.
+        let new_list = |old: &str| {
+            let names = SoundFile::names_in(old);
+            let names = names.map(|name| new_name(name).map_or(name, String::as_str));
+            names.collect::<Vec<_>>().join(", ")
+        };
         let mut changes = self.in_every_scene(|scene| {
             let found = uses_of_assets(asset, scene, self.components());
             let set = found.filter(|found| !found.is_mark).filter_map(|found| {
-                let new = new_name(found.name)?.clone();
+                let new = match asset {
+                    Asset::Sound => new_name(found.name).map(|_| new_list(found.value))?,
+                    _ => new_name(found.name)?.clone(),
+                };
                 Some(stage::set(found.object.id, found.component, found.field, new))
             });
             set.collect()

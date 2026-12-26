@@ -4,7 +4,7 @@ use alloc::string::{String, ToString};
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::{Color, Objects, Points};
+use crate::{Color, Objects, Path, Points};
 
 /// Describes one field of a component to the editor.
 #[derive(Clone, PartialEq, Debug)]
@@ -42,6 +42,8 @@ pub enum Kind {
     Tiles,
     /// The outline of a free form.
     Points,
+    /// Points that something goes through.
+    Path,
     /// Names of layers with commas between them.
     Layers,
     /// Another object, or none.
@@ -100,6 +102,11 @@ pub fn write_field<T: FieldValue>(
                 let reason = Points::parse(text).err().unwrap_or_default();
                 format!("these points make no form: {reason}")
             })?;
+            return Ok(());
+        }
+        Kind::Path => {
+            let path = T::from_text(text, objects);
+            *field = path.ok_or_else(|| Path::parse(text).err().unwrap_or_default())?;
             return Ok(());
         }
         Kind::Layers => "names with commas between them",

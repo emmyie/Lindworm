@@ -8,7 +8,7 @@ use lindworm_sim::Fx;
 
 use crate::field::short;
 use crate::rebuild::Rebuild;
-use crate::{Joints, SceneError, TileForm, TileKind};
+use crate::{Joints, SceneError, Swap, TICKS_PER_SECOND, TileForm, TileKind};
 
 const HEADER: &str = "lindworm-frames 1";
 
@@ -58,8 +58,26 @@ pub struct Sheet {
     pub clips: Vec<Clip>,
     /// The solid part of each tile that has one, by its number.
     pub forms: BTreeMap<i32, TileForm>,
+    /// Tiles that move, such as water.
+    pub motions: Vec<TileMotion>,
     /// Tiles that choose their own edges.
     pub kinds: Vec<TileKind>,
+}
+
+/// Tiles of which each shows several frames, one after the other. All that are the same do it
+/// at the same time.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct TileMotion {
+    /// The first and the last of these tiles.
+    pub first: i32,
+    pub last: i32,
+    /// How many frames each of them has, together with its own.
+    pub frames: i32,
+    /// How much higher the number of the next frame is. If the frames of a tile are next to
+    /// each other, this is 1.
+    pub step: i32,
+    /// Frames per second.
+    pub speed: Fx,
 }
 
 /// An animation of a picture.
@@ -86,7 +104,8 @@ impl Clip {
 
 impl Rebuild for Sheet {
     fn rebuilt(&self) -> Sheet {
-        let Sheet { picture, columns, rows, smooth, edge, edge_size, clips, forms, kinds } = self;
+        let Sheet { picture, columns, rows, smooth, edge, edge_size, clips, .. } = self;
+        let Sheet { forms, motions, kinds, .. } = self;
         Sheet {
             picture: picture.clone(),
             columns: *columns,
@@ -96,6 +115,7 @@ impl Rebuild for Sheet {
             edge_size: *edge_size,
             clips: clips.clone(),
             forms: forms.clone(),
+            motions: motions.clone(),
             kinds: kinds.clone(),
         }
     }
@@ -120,6 +140,7 @@ impl Sheet {
             edge_size: Sheet::EDGE_SIZE,
             clips: Vec::new(),
             forms: BTreeMap::new(),
+            motions: Vec::new(),
             kinds: Vec::new(),
         }
     }
@@ -151,6 +172,18 @@ impl Sheet {
     /// Which part of a tile is solid, if any.
     pub fn form(&self, number: i32) -> Option<TileForm> {
         self.forms.get(&number).copied()
+    }
+
+    /// What the tiles that move show instead of themselves after this many ticks.
+    pub(crate) fn swaps(&self, ticks: u32) -> Vec<Swap> {
+        let swap = |motion: &TileMotion| {
+            let TileMotion { first, last, frames, step, speed } = *motion;
+            let passed = i64::from(speed.max(Fx::ZERO).raw()) * i64::from(ticks);
+            let passed = passed / i64::from(Fx::ONE.raw()) / i64::from(TICKS_PER_SECOND);
+            let by = (passed % i64::from(frames.max(1))) as i32 * step;
+            Swap { first, last, by }
+        };
+        self.motions.iter().map(swap).filter(|swap| swap.by != 0).collect()
     }
 
     /// # Errors
@@ -207,6 +240,12 @@ impl Sheet {
                 lines.push(format!("solid {}{tiles}", form.name()));
             }
         }
+        for motion in &self.motions {
+            let TileMotion { first, last, frames, step, speed } = motion;
+            let tiles = ranges(*first..=*last);
+            let speed = short(speed, Fx::parse);
+            lines.push(format!("moving{tiles} frames {frames} step {step} speed {speed}"));
+        }
         for clip in &self.clips {
             lines.push(format!("animation {}", clip.name));
             lines.push(format!("  frames {} {}", clip.first, clip.last));
@@ -254,6 +293,7 @@ impl Sheet {
             }
             (0, "animation") => self.clips.push(Clip::new(rest, 0, 0)),
             (0, "solid") => self.read_solid(rest)?,
+            (0, "moving") => self.motions.push(motion(rest)?),
             (0, "kind") if self.kind(rest).is_some() => {
                 return Err("the picture already has a kind of tiles with this name");
             }
@@ -267,7 +307,7 @@ impl Sheet {
             }
             (0, _) => {
                 return Err("expected `columns`, `rows`, `smooth`, `edge`, `edge_size`, \
-                            `animation`, `solid` or `kind`");
+                            `animation`, `solid`, `moving` or `kind`");
             }
             (2, "tile") => {
                 let kind = self.kinds.last_mut().ok_or("expected a `kind` first")?;
@@ -336,6 +376,21 @@ fn ranges(numbers: impl Iterator<Item = i32>) -> String {
 pub fn is_clip_name(name: &str) -> bool {
     let is_plain = !name.contains(['\n', '\r', '"', '\\']) && name.trim() == name;
     is_plain && !name.is_empty() && !name.starts_with(|first: char| first.is_ascii_digit())
+}
+
+/// Such as `64-67 frames 4 step 4 speed 6`.
+fn motion(text: &str) -> Result<TileMotion, &'static str> {
+    const EXPECTED: &str =
+        "expected tiles and how they move, such as `64-67 frames 4 step 4 speed 6`";
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let [tiles, "frames", frames, "step", step, "speed", speed] = words[..] else {
+        return Err(EXPECTED);
+    };
+    let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
+    let (first, last, step) = (frame(first)?, frame(last)?, frame(step)?);
+    let frames = frames.parse().ok().filter(|frames| (1..=4096).contains(frames));
+    let speed = Fx::parse(speed).filter(|speed| *speed >= Fx::ZERO).ok_or(EXPECTED)?;
+    Ok(TileMotion { first, last, frames: frames.ok_or(EXPECTED)?, step, speed })
 }
 
 fn side(text: &str) -> Result<i32, &'static str> {

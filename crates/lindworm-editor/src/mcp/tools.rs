@@ -161,6 +161,20 @@ fn changes(values: &Value) -> Value {
             "description": format!("Only for picture: which tiles things cannot go through, by the solid part of the tile, such as {{\"full\": \"0-3 7\"}}. `none` takes it away. The names say where the solid part is. Two directions are a slope, and low and high are the halves of a gentle slope that is two tiles long. The platforms only stop what comes from above, and right and left say where a sloped one is high: {}.", TileForm::all().map(TileForm::name).collect::<Vec<_>>().join(", ")),
             "additionalProperties": { "type": "string" }
         },
+        "moving": {
+            "type": "object",
+            "description": "Only for picture: tiles that show several frames in turn, such as water, by their numbers, as in {\"64-67\": {\"frames\": 4, \"step\": 4, \"speed\": 6}}. In a map, use the first frame. All that are the same move at the same time. null lets them stand still.",
+            "additionalProperties": {
+                "type": ["object", "null"],
+                "properties": {
+                    "frames": { "type": "integer", "minimum": 1, "description": "How many each tile has, together with itself." },
+                    "step": { "type": "integer", "minimum": 1, "description": "How many tiles further the next frame is, 1 if nothing else is said." },
+                    "speed": { "type": "number", "minimum": 0, "description": "Frames per second, 8 if nothing else is said." }
+                },
+                "required": ["frames"],
+                "additionalProperties": false
+            }
+        },
         "kinds": {
             "type": "object",
             "description": "Only for picture: tiles that belong together by the name of their kind, such as wall. Whoever paints with the kind gets the right edges and corners. null removes one.",
