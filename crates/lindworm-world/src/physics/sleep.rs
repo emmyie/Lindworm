@@ -351,7 +351,7 @@ pub fn fall_asleep(
         }
     }
     let holds = core::mem::take(&mut touches.holds);
-    for (hold, pin) in holds.into_iter().zip(&solver.pins) {
+    for (hold, pin) in holds.into_iter().zip(solver.pins.iter()) {
         match pin.movers.iter().find_map(|mover| numbers[*mover]) {
             Some(number) => groups[number].holds.push(hold),
             None => touches.holds.push(hold),

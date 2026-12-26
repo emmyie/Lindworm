@@ -6,6 +6,7 @@ mod bloom;
 #[cfg(target_family = "wasm")]
 mod browser;
 mod controls;
+mod cores;
 #[cfg(target_os = "linux")]
 mod drops;
 mod fitting;

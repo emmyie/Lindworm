@@ -118,6 +118,13 @@ impl Convex {
 
     /// Where it is in the world.
     pub fn placed(&self, solid: &Solid) -> Convex {
+        let mut placed = Convex { corners: Vec::new(), ..*self };
+        self.place(solid, &mut placed);
+        placed
+    }
+
+    /// Puts it into `placed`, which then needs no new memory.
+    pub fn place(&self, solid: &Solid, placed: &mut Convex) {
         let turned = |way: Fine2| way.turned(solid.along);
         let corners = self.corners.iter().map(|corner| Corner {
             at: solid.center + turned(corner.at),
@@ -125,7 +132,9 @@ impl Convex {
             leaves: corner.leaves.map(|ways| ways.map(turned)),
             ..*corner
         });
-        Convex { corners: corners.collect(), ..*self }
+        placed.corners.clear();
+        placed.corners.extend(corners);
+        (placed.radius, placed.deep) = (self.radius, self.deep);
     }
 
     /// Every point where they are at most `near` apart, as with [`Solid::meet`]. `other` is

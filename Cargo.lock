@@ -940,6 +940,7 @@ version = "0.2.0"
 dependencies = [
  "bytemuck",
  "libc",
+ "lindworm-crew",
  "lindworm-draw",
  "lindworm-sound",
  "wasm-bindgen",
@@ -950,6 +951,10 @@ dependencies = [
  "windows",
  "winit",
 ]
+
+[[package]]
+name = "lindworm-crew"
+version = "0.2.0"
 
 [[package]]
 name = "lindworm-derive"
@@ -1058,6 +1063,7 @@ dependencies = [
 name = "lindworm-world"
 version = "0.2.0"
 dependencies = [
+ "lindworm-crew",
  "lindworm-derive",
  "lindworm-run",
  "lindworm-sim",

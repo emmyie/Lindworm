@@ -305,8 +305,9 @@ fn nothing_leaves_a_closed_room() {
             step(&mut world);
             for id in &all {
                 let inner = world.place[room].inner_point(world.place[*id].position);
-                let is_inside =
-                    (fx!(1)..fx!(15)).contains(&inner.x) && (fx!(1)..fx!(9)).contains(&inner.y);
+                // The middle of a ramp is on its slope, and what lies there sinks in a little.
+                let is_inside = (fx!(0.99)..fx!(15.01)).contains(&inner.x)
+                    && (fx!(0.99)..fx!(9.01)).contains(&inner.y);
                 let kind = &world.collider[*id];
                 assert!(is_inside, "turned {turn}, tick {tick}: {inner:?} of {kind:?}");
             }

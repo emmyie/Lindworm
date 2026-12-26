@@ -119,6 +119,7 @@ pub struct Layer {
 /// If the window or graphics card cannot be used. In a browser this returns at
 /// once, and later problems are thrown as exceptions.
 pub fn open_window<P: Program>(program: P) -> Result<(), String> {
+    crate::cores::use_real_cores();
     let event_loop = EventLoop::with_user_event()
         .build()
         .map_err(|error| format!("cannot open a window: {error}"))?;

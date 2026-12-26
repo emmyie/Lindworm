@@ -27,6 +27,7 @@ The price is that rules need their own math and random numbers. The [determinism
 | Crate | Job |
 |---|---|
 | **The rules** | |
+| `lindworm-crew` | Shares work between the cores of the computer |
 | `lindworm-sim` | Math, random numbers, storage for entities, and state hashes |
 | `lindworm-world` | Objects, components, scenes, physics, and the `project!` macro |
 | `lindworm-derive` | `#[derive(Component)]` and `#[derive(Choice)]` |
@@ -116,6 +117,10 @@ Rules can ask for a new key, but this only leaves the game as a `Wish`, like the
 ### Physics
 
 Physics is a system like any other, and calculates with whole numbers too. In each tick it finds pairs of colliders that are close, and then works out the pushes between them in four small steps. The pushes are a little soft, which keeps piles calm. This is the "soft step" method of [Box2D](https://box2d.org/posts/2024/02/solver2d/). The pushes of the last tick are part of the state, because the next one starts from them.
+
+Several threads work out one tick together (`steps.rs`), and the result is the same with any number of them. For this, no two of them may ever push the same body at the same time. So each pair of colliders gets a color that no other pair with one of its bodies has (`colors.rs`), as in [Box2D](https://box2d.org/posts/2024/08/simd-matters/). A tick is then a list of stages, and each stage is a list of blocks which do not depend on each other: all pairs of one color, or all bodies. Whoever is free takes the next block, and a stage begins when the one before is done. All of this is planned before the threads begin, and nothing in the plan asks how many there are.
+
+The numbers of a body that change during a tick are atomic (`live.rs`), because Rust does not know about colors. That costs almost nothing, and works without `unsafe`. The threads belong to `lindworm-crew`. They are made once, and there are as many as the processor has real cores. In a browser there is only one, which goes through the same stages. If two worlds go on at the same time, one of them has all threads, and the other one works alone.
 
 What has no body and still moves, such as a lift with a tween, gets its speed from the physics: `Touches` remembers where every solid thing without a body was, and what is somewhere else now moves there during the four steps. Only what moved is hashed, because all other places are those of the objects.
 

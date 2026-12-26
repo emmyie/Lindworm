@@ -27,7 +27,8 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 ## Order
 
-- Systems run on one thread, in one explicit list.
+- Systems run one after the other, in one explicit list.
+- A system may share its work between several threads, through `lindworm-crew` and in no other way. How the work is split up must not depend on the number of threads, and no two blocks of a stage may change or read what the other one changes. Results are put together in the order of the blocks, never in the order in which they are done.
 - Entities live in arrays and are visited by index. An ID is an index plus a generation number, and the list of free slots is part of the state.
 - New objects are there at once. Removed ones are gone after the system that removed them: the last removed one first, then everything inside of it, then the one removed before. The order decides which slot is used again first.
 - Collision pairs are handled in ID order. Any sort must have a tie-breaker.
@@ -55,7 +56,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 | Rule | Check |
 |---|---|
-| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, and Clippy denies the rest, apart from the [gaps](#what-clippy-misses). Three modules with lists may use `usize` for indexing. In a new game, `cargo clippy` denies floats, hash maps and clocks. |
+| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, apart from `lindworm-crew`, which only knows threads and nothing of the state. Clippy denies the rest, apart from the [gaps](#what-clippy-misses). Three modules with lists may use `usize` for indexing. In a new game, `cargo clippy` denies floats, hash maps and clocks. |
 | No statics, no addresses as numbers, and nothing that asks for the platform | A search through the rules crates of the engine, in the checks of every pull request. |
 | Math and random numbers | Exact expected values, including edge cases, plus published PCG32 reference output. |
 | Same result everywhere | A bot plays the arena on Linux, on Windows and as WebAssembly. Every tick is compared with stored hashes, and a failure names the first tick and the part of the state. On Linux and Windows, it also plays a release build. |
@@ -65,6 +66,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 | Shortcuts can be worked out anew at any time | Go on, every so many ticks, from a copy without any shortcut, and compare every hash. The arena and the random storms do this. |
 | Going back after wrong guesses changes nothing | Go ahead with inputs of other ticks, go back, repeat the right ones and compare hashes, on the arena and the storms. |
 | Players who only share inputs end the same | A small test game for 2 to 4 players over a simulated bad connection. The hashes of ticks without guesses are compared between the players, and with a run that knew all inputs. |
+| The number of threads changes nothing | The same heap of bodies, tiles and ropes with 1, 3 and 24 threads, where the hashes of every tick are compared. |
 | No hidden global state | Two games stepped alternately in one process match two games run alone. |
 | Hash covers every field | `hash_fields!` does not compile if a field is left out. |
 | Rules hold under odd input | Random play that goes on from states with something new, with checks on the state after every tick. A failed run is made shorter. |

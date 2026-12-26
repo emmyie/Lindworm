@@ -11,6 +11,7 @@ rust-version = "1.101"
 
 [workspace.dependencies]
 lindworm-sim = { path = "crates/lindworm-sim" }
+lindworm-crew = { path = "crates/lindworm-crew" }
 lindworm-derive = { path = "crates/lindworm-derive" }
 lindworm-document = { path = "crates/lindworm-document" }
 lindworm-link = { path = "crates/lindworm-link" }

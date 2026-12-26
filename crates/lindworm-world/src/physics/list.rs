@@ -19,6 +19,10 @@ impl<T> List<T> {
         (self.0.len() - 1) as u32
     }
 
+    pub fn count(&self) -> u32 {
+        self.0.len() as u32
+    }
+
     /// Takes out the last item.
     pub fn pop(&mut self) -> Option<T> {
         self.0.pop()

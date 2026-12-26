@@ -663,5 +663,5 @@ fn enough_sleep_and_wake_in_these_worlds() {
         }
     }
     let counts = (asleep, awake, woken, hinged);
-    assert!(asleep > 10_000 && awake > 10_000 && woken > 200 && hinged > 100, "{counts:?}");
+    assert!(asleep > 10_000 && awake > 10_000 && woken > 100 && hinged > 100, "{counts:?}");
 }

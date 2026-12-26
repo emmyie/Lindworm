@@ -1,5 +1,6 @@
 mod area;
 mod block;
+mod colors;
 mod convex;
 mod driven;
 pub(crate) mod fine;
@@ -9,6 +10,7 @@ mod inside;
 mod line;
 mod list;
 mod lists;
+mod live;
 mod near;
 mod one_way;
 mod shapes;
@@ -16,6 +18,7 @@ mod sleep;
 mod solid;
 mod solver;
 mod squares;
+mod steps;
 mod still;
 mod sweep;
 mod touches;
@@ -140,9 +143,11 @@ fn advance(mut moving: Moving) {
             drive.go_back(&mut solver.movers[*mover]);
         }
     }
-    touches.grips = solver.run(&touches.grips);
+    let grips = core::mem::take(&mut touches.grips);
+    let (mut solver, grips) = steps::advance(solver, grips);
+    touches.grips = grips;
     touches.holds = holds;
-    for (hold, pin) in touches.holds.iter_mut().zip(&solver.pins) {
+    for (hold, pin) in touches.holds.iter_mut().zip(solver.pins.iter()) {
         hold.push = pin.push;
     }
     let is_calm = sleep::count_calm(&mut solver, &bodies, &around);
@@ -569,7 +574,7 @@ impl<'a> Group<'a> {
     fn empty(objects: &'a Objects) -> Group<'a> {
         let mut movers = List::new();
         movers.push(Mover::still());
-        let solver = Solver { movers, parts: List::new(), pairs: List::new(), pins: Vec::new() };
+        let solver = Solver { movers, parts: List::new(), pairs: List::new(), pins: List::new() };
         let (areas, bodies, movers) = (List::new(), Vec::new(), Table::new());
         Group { objects, solver, areas, bodies, movers, asleep: None }
     }
