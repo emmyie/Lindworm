@@ -12,6 +12,7 @@ use lindworm_sim::{Changes, EntityId, Table, Watch};
 
 use super::areas::{Area, Areas};
 use super::near::reach_at_most;
+use super::still::Still;
 use crate::rebuild::Rebuild;
 use crate::{Blocks, Collider, Objects, Place};
 
@@ -31,6 +32,8 @@ pub struct Index {
     /// so this is the one thing that it can change there. An atomic number keeps it possible
     /// to share a world between threads. No answer depends on it.
     asked: AtomicU32,
+    /// What physics knows about colliders that stand still.
+    pub(super) still: Still,
 }
 
 impl Clone for Index {

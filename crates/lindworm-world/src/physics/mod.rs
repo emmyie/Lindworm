@@ -5,6 +5,7 @@ mod driven;
 pub(crate) mod fine;
 mod hung;
 mod index;
+mod inside;
 mod line;
 mod list;
 mod near;
@@ -12,13 +13,15 @@ mod one_way;
 mod shapes;
 mod solid;
 mod solver;
+mod squares;
+mod still;
 mod sweep;
 
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx, hash_fields};
+use lindworm_sim::{Angle, Changes, EntityId, Fx, Table, Vec2, Watch, fx, hash_fields};
 
 use crate::blocks::{distance, moved};
 use crate::layers::Meets;
@@ -28,6 +31,7 @@ use crate::{
     Body, Cell, Collider, Form, Grid, Hinge, Log, Objects, Place, Project, Sheet, Tile, TileForm,
     Tiles,
 };
+use areas::Area;
 use block::Block;
 use convex::{Convex, Weight, split};
 use driven::{Drive, Driven};
@@ -40,7 +44,9 @@ use list::List;
 pub use near::near;
 use one_way::lies_on;
 use shapes::Shapes;
+use solid::Solid;
 use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
+use still::{Known, Looked};
 use sweep::overlaps;
 
 /// Bodies stop this far from the middle of the world. Up to here, two of their
@@ -55,14 +61,15 @@ const SAME_WAY: Fine = Fine::ratio(97, 100);
 
 /// What [`physics`] reads and changes.
 pub struct Moving<'a> {
-    pub objects: &'a Objects,
+    pub objects: &'a mut Objects,
     pub place: &'a mut Table<Place>,
     pub body: &'a mut Table<Body>,
-    pub collider: &'a Table<Collider>,
+    pub collider: &'a mut Table<Collider>,
     pub hinge: &'a Table<Hinge>,
     pub tiles: &'a Table<Tiles>,
     pub sheets: &'a [Sheet],
     pub touches: &'a mut Touches,
+    pub index: &'a mut Index,
     pub log: &'a mut Log,
 }
 
@@ -82,6 +89,13 @@ pub struct Touch {
     pub cell: Option<Cell>,
 }
 hash_fields!(Touch { object, other, away, is_new, cell });
+
+impl Touch {
+    /// In which order all of them are. With a map there can be several for the same two.
+    fn order(&self) -> (EntityId, EntityId, Option<(Fx, Fx)>) {
+        (self.object, self.other, self.cell.map(|_| (self.away.x, self.away.y)))
+    }
+}
 
 /// Which objects touched during the last [`physics`]. Both need a collider, or solid
 /// tiles.
@@ -155,6 +169,25 @@ impl Touches {
         self.all.get(place).filter(|touch| pair(touch) == (object, other))
     }
 
+    /// Notes from now on whether somebody puts other touches in the place of these.
+    fn watch(&mut self, watch: &Watch) {
+        self.driven.watch(watch);
+    }
+
+    fn changes(&self, watch: &Watch) -> Option<&Changes> {
+        self.driven.changes(watch)
+    }
+
+    /// The same as [`Table::follow`].
+    pub fn follow(&mut self, now: &mut Touches, watch: &Watch) {
+        let Touches { all, grips, holds, exact, driven } = now;
+        self.all.clone_from(all);
+        self.grips.clone_from(grips);
+        self.holds.clone_from(holds);
+        self.exact.clone_from(exact);
+        self.driven.follow(driven, watch);
+    }
+
     /// How far something without a body came in the last [`physics`].
     pub(crate) fn drive(&self, object: EntityId) -> Option<&Drive> {
         self.driven.of(object)
@@ -171,27 +204,35 @@ pub fn physics(world: &mut impl Project) {
     advance(world.moving());
 }
 
-fn advance(moving: Moving) {
-    let Moving { objects, place, body, collider, hinge, tiles, sheets, touches, log } = moving;
+/// The maps that bodies can meet. Without solid tiles, a map only is something to look at.
+fn maps<'a>(moving: &Moving<'a>) -> Vec<Map<'a>> {
+    let Moving { objects, place, collider, tiles, sheets, .. } = moving;
     let maps = tiles.iter().map(|(id, tiles)| {
         let map = Map::new(id, tiles, sheet_of(sheets, &tiles.picture), &objects.place(place, id));
         Map { is_solid: is_solid(collider, id), ..map }
     });
-    // Without solid tiles, a map only is something to look at.
-    let maps: Vec<Map> =
-        maps.filter(|map| map.sheet.is_some_and(|sheet| !sheet.forms.is_empty())).collect();
-    let mut group = Group::new(objects, place, body, collider, &maps, touches);
+    maps.filter(|map| map.sheet.is_some_and(|sheet| !sheet.forms.is_empty())).collect()
+}
+
+fn advance(mut moving: Moving) {
+    let maps = maps(&moving);
+    let mut still = core::mem::take(&mut moving.index.still);
+    let solid_maps = maps.iter().map(|map| map.object).collect();
+    let (known, looked) = still.begin(&mut moving, solid_maps);
+    let Moving { objects, place, body, collider, hinge, touches, index, log, .. } = moving;
+    let mut group = Group::new(objects, place, body, &touches.exact);
+    group.gather(known, &looked, (place, collider), &maps, &mut touches.driven);
+    group.spread(body, &maps);
     let holds = group.hang(hinge, place, &touches.holds);
-    group.find_pairs(&holds, &maps, &touches.grips);
-    let Group { objects, mut solver, bodies, movers, driven } = group;
+    group.find_pairs(&holds, &maps, &touches.grips, known);
+    let Group { objects, mut solver, bodies, movers, .. } = group;
 
     solver.notice_still();
-    for drive in driven.iter() {
+    for drive in touches.driven.iter() {
         if let Some(mover) = movers.get(drive.object) {
             drive.go_back(&mut solver.movers[*mover]);
         }
     }
-    touches.driven = driven;
     touches.grips = solver.run(&touches.grips);
     for (id, mover) in &bodies {
         if write_back(&solver.movers[*mover], *id, objects, place, body) {
@@ -211,11 +252,13 @@ fn advance(moving: Moving) {
     for (hold, pin) in touches.holds.iter_mut().zip(&solver.pins) {
         hold.push = pin.push;
     }
-    let mut found: Vec<Touch> = Vec::new();
+    let (mut found, mut found_still): (Vec<Touch>, Vec<Touch>) = (Vec::new(), Vec::new());
     for pair in solver.pairs.iter() {
         let Some(away) = pair.touch else { continue };
+        let is_still = pair.parts.iter().all(|part| solver.parts[*part].mover == 0);
+        let found = if is_still { &mut found_still } else { &mut found };
         let [object, other] = pair.parts.map(|part| solver.parts[part].object);
-        if pair.is_convex && is_known(&found, [object, other], away, pair.is_solid) {
+        if pair.is_convex && is_known(found, [object, other], away, pair.is_solid) {
             continue;
         }
         let is_new = touches.between(object, other).is_none();
@@ -224,16 +267,18 @@ fn advance(moving: Moving) {
         found.push(Touch { object, other, away, is_new, cell });
         found.push(Touch { object: other, other: object, away: -away, is_new, cell });
     }
-    found.sort_by_key(|touch| {
-        (touch.object, touch.other, touch.cell.map(|_| (touch.away.x, touch.away.y)))
-    });
+    found.sort_by_key(Touch::order);
     // Several tiles that hold something in the same way are one touch.
     found.dedup_by(|next, touch| {
         let is_same =
             (next.object, next.other, next.away) == (touch.object, touch.other, touch.away);
         is_same && next.cell.is_some() && touch.cell.is_some()
     });
-    touches.all = found;
+    known.take_over(found_still);
+    touches.all.clone_from(&known.touches);
+    touches.all.extend(found);
+    touches.all.sort_by_key(Touch::order);
+    index.still = still;
 }
 
 /// Whether a collider or a map stops bodies. A map needs no collider, but one that is not solid
@@ -310,6 +355,26 @@ impl<'a> Map<'a> {
         tiles.into_iter().flatten().filter(move |(cell, _)| is_near(*cell))
     }
 
+    /// Around all of its tiles, with room for how far its mover can get in a tick.
+    fn area(&self, mover: &Mover) -> Option<Area> {
+        let [low, high] = self.tiles.cells.bounds()?;
+        // In some grids, the first cell is not the one that is furthest to the left or down.
+        let ends = [low, high, Cell::new(low.x, high.y), Cell::new(high.x, low.y)];
+        let middles = ends.map(|cell| self.middle(cell)).map(|at| Area::between(at, at));
+        let Area { low, high } = middles.into_iter().reduce(Area::with)?;
+        // Tiles can reach further than their cell, but never as far as two of them.
+        let room = self.size() + self.size();
+        let half = (high - low) * Fine::ratio(1, 2) + room;
+        let along = self.along();
+        let middle = (low + high) * Fine::ratio(1, 2);
+        let center = Fine2::from(self.place.position) + middle.turned(along);
+        let solid = Solid { center, along, half, is_round: false };
+        let reach = (center - mover.position).length() + half.length();
+        let haste = haste_of(mover, reach);
+        let reach = solid.reach() + Fine2::new(haste, haste);
+        Some(Area::between(center - reach, center + reach))
+    }
+
     /// Where the middle of a cell is, seen from the place of the map, but not turned.
     fn middle(&self, cell: Cell) -> Fine2 {
         let (size, [x, y]) = (self.size(), self.grid().middle(cell));
@@ -321,23 +386,22 @@ impl<'a> Map<'a> {
 struct Group<'a> {
     objects: &'a Objects,
     solver: Solver,
+    /// Around each of the parts of the solver, before those of tiles.
+    areas: List<Area>,
     /// Each body and its mover, outer objects first.
     bodies: Vec<(EntityId, u32)>,
     /// The movers of bodies, and of everything else that moves.
     movers: Table<u32>,
-    driven: Driven,
 }
 
 impl<'a> Group<'a> {
+    /// All bodies, without their colliders.
     fn new(
         objects: &'a Objects,
         place: &Table<Place>,
         body: &Table<Body>,
-        collider: &Table<Collider>,
-        maps: &[Map],
-        before: &Touches,
+        exact: &[Exact],
     ) -> Group<'a> {
-        let exact = &before.exact;
         let mut group = Group::empty(objects);
         for (id, body) in body.iter().filter(|(id, _)| place.has(*id)) {
             let place = objects.place(place, id);
@@ -354,63 +418,129 @@ impl<'a> Group<'a> {
             group.movers.set(id, index);
         }
         group.bodies.sort_by_key(|(id, _)| (depth(objects, *id), *id));
+        group
+    }
 
-        let colliders = collider.iter().map(|(id, own)| (id, own, objects.place(place, id)));
-        let colliders: Vec<(EntityId, &Collider, Place)> = colliders.collect();
-        group.drive(&colliders, maps, &before.driven);
+    /// Finds out which colliders move, and makes the parts of those and of what stands still
+    /// close to them. All parts are in the order of their objects.
+    fn gather(
+        &mut self,
+        known: &mut Known,
+        looked: &Looked,
+        (place, collider): (&Table<Place>, &Table<Collider>),
+        maps: &[Map],
+        driven: &mut Driven,
+    ) {
+        let mut colliders = Vec::new();
+        for index in looked.marks.iter() {
+            let now = collider.at_index(index);
+            let old = known.at_index(index);
+            if let Some(gone) = old.filter(|old| now.is_none_or(|(id, _)| id != *old)) {
+                known.forget(gone);
+            }
+            let now = now.map(|(id, own)| (id, own, self.objects.place(place, id)));
+            colliders.extend(now);
+        }
+        self.drive(&colliders, maps, looked, driven);
         for (id, collider, place) in &colliders {
-            for part in group.parts(*id, collider, place) {
-                group.solver.parts.push(part);
+            let parts = self.parts(*id, collider, place);
+            let moves = parts.iter().any(|part| part.mover != 0);
+            if moves || self.is_in_ring(*id) {
+                known.look_again_at(*id);
+            }
+            if moves {
+                known.forget(*id);
+                for part in parts {
+                    self.add((part.area(&self.solver.movers[part.mover]), part));
+                }
+            } else {
+                known.keep(*id, parts);
             }
         }
+        let of_maps = maps.iter().map(|map| (map, self.mover_of(map.object)));
+        let of_maps = of_maps.filter(|(_, mover)| *mover != 0);
+        let of_maps = of_maps.filter_map(|(map, mover)| map.area(&self.solver.movers[mover]));
+        let areas: Vec<Area> = self.areas.iter().copied().chain(of_maps).collect();
+        let mut still = known.parts_near(&areas).peekable();
+        if still.peek().is_none() {
+            return;
+        }
+        let mut moving = self.areas.take().zip(self.solver.parts.take()).peekable();
+        for (area, part) in still {
+            while let Some(own) = moving.next_if(|(_, own)| own.object < part.object) {
+                self.add(own);
+            }
+            self.add((*area, part.clone()));
+        }
+        moving.for_each(|part| self.add(part));
+    }
+
+    fn add(&mut self, (area, part): (Area, Part)) {
+        self.areas.push(area);
+        self.solver.parts.push(part);
+    }
+
+    /// Whether an object is inside of itself or of something that is gone. It can then be
+    /// somewhere else without a change of any object around it.
+    fn is_in_ring(&self, id: EntityId) -> bool {
+        let outermost = self.objects.parents(id).last().unwrap_or(id);
+        self.objects.get(outermost).is_none_or(|object| object.parent.is_some())
+    }
+
+    /// Works out how easily each body turns, from all that belongs to it.
+    fn spread(&mut self, body: &Table<Body>, maps: &[Map]) {
         // All bodies at once, so that the parts are only gone through once.
         let mut spreads = List::new();
-        for _ in group.solver.movers.iter() {
+        for _ in self.solver.movers.iter() {
             spreads.push(Spread::default());
         }
         // What has no body is never turned.
-        for part in group.solver.parts.iter().filter(|part| part.is_solid && part.mover != 0) {
+        for part in self.solver.parts.iter().filter(|part| part.is_solid && part.mover != 0) {
             spreads[part.mover].add(part);
         }
-        let is_loose = |map: &&Map| group.solver.movers[group.mover_of(map.object)].is_loose();
+        let is_loose = |map: &&Map| self.solver.movers[self.mover_of(map.object)].is_loose();
         for map in maps.iter().filter(is_loose) {
             for (cell, tile) in map.tiles.cells.iter() {
                 let form = map.sheet.and_then(|sheet| sheet.form(tile.number));
                 if form.is_some() {
                     // As if all of it were solid, which is close enough for turning.
-                    let part = group.tile(map, cell, form, None);
+                    let part = self.tile(map, cell, form, None);
                     spreads[part.mover].add(&part);
                 }
             }
         }
-        for (id, index) in &group.bodies {
+        for (id, index) in &self.bodies {
             if !body[*id].upright {
-                let mover = &mut group.solver.movers[*index];
+                let mover = &mut self.solver.movers[*index];
                 mover.turn_lightness = mover.lightness.over(spreads[*index].value());
             }
         }
-        group
     }
 
     /// Without anything but the mover that stands still.
     fn empty(objects: &'a Objects) -> Group<'a> {
         let mut movers = List::new();
-        movers.push(Mover { along: Fine2::RIGHT, ..Mover::default() });
+        movers.push(Mover::still());
         let solver = Solver { movers, parts: List::new(), pairs: List::new(), pins: Vec::new() };
-        let driven = Driven::default();
-        Group { objects, solver, bodies: Vec::new(), movers: Table::new(), driven }
+        Group { objects, solver, areas: List::new(), bodies: Vec::new(), movers: Table::new() }
     }
 
     /// Makes movers for everything solid without a body that a tween or a rule moved.
-    fn drive(&mut self, colliders: &[(EntityId, &Collider, Place)], maps: &[Map], before: &Driven) {
+    fn drive(
+        &mut self,
+        colliders: &[(EntityId, &Collider, Place)],
+        maps: &[Map],
+        looked: &Looked,
+        driven: &mut Driven,
+    ) {
         let solid = colliders.iter().filter(|(_, collider, _)| collider.solid);
         let solid = solid.map(|(id, _, place)| (*id, place));
         let maps = maps.iter().filter(|map| map.is_solid);
         let all = solid.chain(maps.map(|map| (map.object, &map.place)));
         let all: BTreeMap<EntityId, &Place> =
             all.filter(|(id, _)| self.mover_of(*id) == 0).collect();
-        self.driven = before.next(all.iter().map(|(id, place)| (*id, *place)));
-        for drive in self.driven.iter() {
+        driven.go_on(&all, (!looked.is_all).then_some(&looked.marks));
+        for drive in driven.iter() {
             let Some(place) = all.get(&drive.object) else { continue };
             let mover = drive.mover(place.position.into(), turn(place.angle));
             self.movers.set(drive.object, self.solver.movers.push(mover));
@@ -556,20 +686,15 @@ impl<'a> Group<'a> {
     }
 
     /// Collects everything that could touch during this tick.
-    fn find_pairs(&mut self, holds: &[Hold], maps: &[Map], grips: &[Grip]) {
-        let Solver { movers, parts, .. } = &self.solver;
-        let mut boxes = Vec::new();
-        for (index, part) in (0..).zip(parts.iter()) {
-            let solid = part.solid(movers);
-            let haste = haste_of(&movers[part.mover], part.reach);
-            let reach = solid.reach() + Fine2::new(haste, haste);
-            boxes.push((solid.center - reach, solid.center + reach, (index, part)));
-        }
+    fn find_pairs(&mut self, holds: &[Hold], maps: &[Map], grips: &[Grip], known: &Known) {
+        let parts = &self.solver.parts;
+        let parts = (0..).zip(parts.iter());
+        let boxes = self.areas.iter().copied().zip(parts).collect();
         let mut found: Vec<[u32; 2]> = Vec::new();
         overlaps(boxes, |(index, part): (u32, &Part), (other_index, other)| {
             let is_same =
                 part.object == other.object || part.mover == other.mover && part.mover != 0;
-            if !is_same && part.meets.agree(&other.meets) {
+            if !is_same && !known.is_known([part, other]) && part.meets.agree(&other.meets) {
                 found.push([index.min(other_index), index.max(other_index)]);
             }
         });
@@ -702,6 +827,16 @@ impl<'a> Group<'a> {
 /// stands still at first.
 fn haste_of(mover: &Mover, reach: Fine) -> Fine {
     mover.haste(reach) * Fine::ratio(i64::from(STEPS) + 1, 1) + Fine::ratio(1, 10)
+}
+
+impl Part {
+    /// Around all places where it can be in this tick, if it belongs to this mover.
+    fn area(&self, mover: &Mover) -> Area {
+        let solid = self.solid_of(mover);
+        let haste = haste_of(mover, self.reach);
+        let reach = solid.reach() + Fine2::new(haste, haste);
+        Area::between(solid.center - reach, solid.center + reach)
+    }
 }
 
 fn depth(objects: &Objects, id: EntityId) -> u32 {

@@ -270,6 +270,12 @@ impl<T> Pool<T> {
         })
     }
 
+    /// The same as [`Table::at_index`].
+    pub fn at_index(&self, index: u32) -> Option<(EntityId, &T)> {
+        let Slot { generation, value, .. } = self.slots.get(index as usize)?;
+        Some((EntityId { index, generation: *generation }, value.as_ref()?))
+    }
+
     /// The same as [`Table::watch`].
     pub fn watch(&mut self, watch: &Watch) {
         self.watched.start(watch);
@@ -814,6 +820,9 @@ mod tests {
         table.set(new, 1);
         assert_eq!((new.index(), table.at_index(0)), (0, Some((new, &1))));
         assert_eq!(table.at_index(1), None);
+        assert_eq!((pool.at_index(0), pool.at_index(1)), (Some((new, &'b')), None));
+        pool.remove(new);
+        assert_eq!(pool.at_index(0), None);
     }
 
     #[test]

@@ -104,6 +104,7 @@ pub struct Mover {
 }
 
 /// A collider that belongs to a mover.
+#[derive(Clone, PartialEq)]
 pub struct Part {
     pub object: EntityId,
     pub mover: u32,
@@ -198,6 +199,11 @@ pub struct Solver {
 }
 
 impl Mover {
+    /// What everything belongs to that does not move.
+    pub fn still() -> Mover {
+        Mover { along: Fine2::RIGHT, ..Mover::default() }
+    }
+
     pub fn point(&self, inner: Fine2) -> Fine2 {
         self.position + inner.turned(self.along)
     }
@@ -254,7 +260,11 @@ impl Mover {
 
 impl Part {
     pub fn solid(&self, movers: &List<Mover>) -> Solid {
-        let mover = &movers[self.mover];
+        self.solid_of(&movers[self.mover])
+    }
+
+    /// The same, if it belongs to this mover.
+    pub fn solid_of(&self, mover: &Mover) -> Solid {
         let (half, is_round) = (self.half, self.is_round);
         let along = Fine2::from_turn(mover.turn.wrapping_add(self.turn));
         Solid { center: mover.point(self.offset), along, half, is_round }
@@ -290,6 +300,7 @@ impl Solver {
     /// this returns the ones for the next.
     pub fn run(&mut self, grips: &[Grip]) -> Vec<Grip> {
         let mut grips = grips.to_vec();
+        let mut placed = Placed::new(self, true);
         for _ in 0..STEPS {
             for mover in self.movers.iter_mut() {
                 mover.speed_up();
@@ -297,7 +308,7 @@ impl Solver {
             for pin in &self.pins {
                 pin.swing_back(&mut self.movers);
             }
-            let mut contacts = self.find_contacts(&grips, true);
+            let mut contacts = self.find_contacts(&grips, &mut placed);
             let Solver { movers, pairs, pins, .. } = self;
 
             for contact in &contacts {
@@ -339,45 +350,23 @@ impl Solver {
     /// Notices the touches of what no push can move. Call it when everything is where it ends
     /// up, before [`Drive::go_back`](super::driven::Drive::go_back).
     pub fn notice_still(&mut self) {
-        self.find_contacts(&[], false);
-    }
-
-    /// Which parts are in one of the wanted pairs.
-    fn parts_in(&self, is_wanted: impl Fn(&Pair) -> bool) -> List<bool> {
-        let mut found = List::new();
-        for _ in self.parts.iter() {
-            found.push(false);
-        }
-        for pair in self.pairs.iter().filter(|pair| is_wanted(pair)) {
-            for part in pair.parts {
-                found[part] = true;
-            }
-        }
-        found
+        let mut placed = Placed::new(self, false);
+        self.find_contacts(&[], &mut placed);
     }
 
     /// Finds out where solid parts meet, and notices the other touches. It looks at the pairs
-    /// that can move or at all others.
-    fn find_contacts(&mut self, grips: &[Grip], can_move: bool) -> Vec<Contact> {
-        // Most of the scenery of a level is in no pair, and placing it in every step would
-        // be for nothing.
-        let is_needed = self.parts_in(|pair| pair.can_move == can_move);
+    /// that can move or at all others, and `placed` has the parts of those.
+    fn find_contacts(&mut self, grips: &[Grip], placed: &mut Placed) -> Vec<Contact> {
+        placed.update(&self.movers, &self.parts);
+        let Placed { solids, forms, can_move, .. } = placed;
         let Solver { movers, parts, pairs, .. } = self;
-        let mut solids = List::new();
-        let mut forms = List::new();
-        for (part, is_needed) in parts.iter().zip(is_needed.iter()) {
-            let solid = if *is_needed { part.solid(movers) } else { NOWHERE };
-            solids.push(solid);
-            let convex = part.convex.as_ref().filter(|_| *is_needed);
-            forms.push(convex.map(|convex| convex.placed(&solid)));
-        }
         let mut contacts = Vec::new();
         let mut meetings = Vec::new();
         let mut last = None;
         // Where the first of the contacts of these two objects is.
         let mut first = 0;
         for (index, pair) in (0..).zip(pairs.iter_mut()) {
-            if pair.can_move != can_move {
+            if pair.can_move != *can_move {
                 continue;
             }
             let [a, b] = pair.parts;
@@ -421,6 +410,46 @@ impl Solver {
             }
         }
         contacts
+    }
+}
+
+/// Where the parts are that could meet another one.
+struct Placed {
+    /// Whether this is about the pairs that can move, or about all others.
+    can_move: bool,
+    /// Most of the scenery of a level is in no pair, and placing it in every step would be for
+    /// nothing.
+    needed: Vec<u32>,
+    solids: List<Solid>,
+    forms: List<Option<Convex>>,
+}
+
+impl Placed {
+    fn new(solver: &Solver, can_move: bool) -> Placed {
+        let mut is_needed = List::new();
+        let (mut solids, mut forms) = (List::new(), List::new());
+        for _ in solver.parts.iter() {
+            is_needed.push(false);
+            solids.push(NOWHERE);
+            forms.push(None);
+        }
+        for pair in solver.pairs.iter().filter(|pair| pair.can_move == can_move) {
+            for part in pair.parts {
+                is_needed[part] = true;
+            }
+        }
+        let needed = (0..).zip(is_needed.iter()).filter(|(_, is)| **is).map(|(part, _)| part);
+        Placed { can_move, needed: needed.collect(), solids, forms }
+    }
+
+    /// Follows the movers.
+    fn update(&mut self, movers: &List<Mover>, parts: &List<Part>) {
+        for index in self.needed.iter().copied() {
+            let part = &parts[index];
+            let solid = part.solid(movers);
+            self.solids[index] = solid;
+            self.forms[index] = part.convex.as_ref().map(|convex| convex.placed(&solid));
+        }
     }
 }
 

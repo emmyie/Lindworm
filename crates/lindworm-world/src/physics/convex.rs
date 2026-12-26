@@ -17,7 +17,7 @@ const NEARLY: Fine = Fine::ratio(1, 1000);
 /// Further than anything can be inside of something else.
 const FAR_INSIDE: Fine = Fine::ratio(-1 << 30, 1);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Convex {
     /// Counterclockwise.
     pub corners: Vec<Corner>,
@@ -28,7 +28,7 @@ pub struct Convex {
 }
 
 /// A corner, and the side from there to the next one.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Corner {
     pub at: Fine2,
     pub outward: Fine2,

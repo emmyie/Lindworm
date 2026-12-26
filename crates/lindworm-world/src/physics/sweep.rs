@@ -3,7 +3,8 @@
 
 use alloc::vec::Vec;
 
-use super::fine::{Fine, Fine2};
+use super::areas::Area;
+use super::fine::Fine;
 
 /// From this many comparisons for each box along x on, it is worth counting along y.
 /// Below, there is not much to save.
@@ -13,22 +14,21 @@ const CROWDED: u64 = 64;
 /// worlds where x stays.
 const SAMPLE: u32 = 16;
 
-/// Calls `found` once for every two boxes that overlap or touch. Each box goes from
-/// its lower to its upper corner. In which order the pairs come depends on the axis,
+/// Calls `found` once for every two boxes that overlap or touch. In which order the pairs come depends on the axis,
 /// so the caller has to sort them.
-pub fn overlaps<T: Copy>(mut boxes: Vec<(Fine2, Fine2, T)>, mut found: impl FnMut(T, T)) {
-    boxes.sort_by_key(|(low, ..)| low.x);
+pub fn overlaps<T: Copy>(mut boxes: Vec<(Area, T)>, mut found: impl FnMut(T, T)) {
+    boxes.sort_by_key(|(area, _)| area.low.x);
     if is_better_along_y(&boxes) {
-        for (low, high, _) in &mut boxes {
+        for (Area { low, high }, _) in &mut boxes {
             (low.x, low.y) = (low.y, low.x);
             (high.x, high.y) = (high.y, high.x);
         }
-        boxes.sort_by_key(|(low, ..)| low.x);
+        boxes.sort_by_key(|(area, _)| area.low.x);
     }
     let mut rest = boxes.as_slice();
-    while let Some(((low, high, own), after)) = rest.split_first() {
+    while let Some(((Area { low, high }, own), after)) = rest.split_first() {
         rest = after;
-        for (other_low, other_high, other) in after {
+        for (Area { low: other_low, high: other_high }, other) in after {
             if other_low.x > high.x {
                 break;
             }
@@ -42,16 +42,16 @@ pub fn overlaps<T: Copy>(mut boxes: Vec<(Fine2, Fine2, T)>, mut found: impl FnMu
 /// Whether sorting along y leaves much less to compare. It counts the comparisons
 /// among some of the boxes, because a single box far away misleads every guess from
 /// how far the boxes are spread.
-fn is_better_along_y<T>(by_x: &[(Fine2, Fine2, T)]) -> bool {
+fn is_better_along_y<T>(by_x: &[(Area, T)]) -> bool {
     let some = || by_x.iter().step_by(SAMPLE as _);
-    let lows = some().map(|(low, ..)| low.x).collect();
-    let along_x = comparisons(lows, some().map(|(_, high, _)| high.x));
+    let lows = some().map(|(area, _)| area.low.x).collect();
+    let along_x = comparisons(lows, some().map(|(area, _)| area.high.x));
     // Each of them has this many times fewer of them to meet than of all boxes.
     if along_x * u64::from(SAMPLE) <= CROWDED * some().count() as u64 {
         return false;
     }
-    let lows = some().map(|(low, ..)| low.y).collect();
-    comparisons(lows, some().map(|(_, high, _)| high.y)) < along_x / 2
+    let lows = some().map(|(area, _)| area.low.y).collect();
+    comparisons(lows, some().map(|(area, _)| area.high.y)) < along_x / 2
 }
 
 /// How many pairs a sweep compares along an axis on which boxes start at `lows` and
@@ -67,14 +67,15 @@ fn comparisons(mut lows: Vec<Fine>, highs: impl Iterator<Item = Fine>) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::fine::Fine2;
     use super::*;
     use lindworm_sim::Rng;
 
-    type Boxes = Vec<(Fine2, Fine2, u32)>;
+    type Boxes = Vec<(Area, u32)>;
 
-    fn boxed(number: u32, x: i64, y: i64, half: i64) -> (Fine2, Fine2, u32) {
+    fn boxed(number: u32, x: i64, y: i64, half: i64) -> (Area, u32) {
         let at = |x: i64, y: i64| Fine2::new(Fine::ratio(x, 4), Fine::ratio(y, 4));
-        (at(x - half, y - half), at(x + half, y + half), number)
+        (Area { low: at(x - half, y - half), high: at(x + half, y + half) }, number)
     }
 
     /// Boxes of different sizes in an area of this size, on a grid coarse enough
@@ -94,10 +95,9 @@ mod tests {
     /// What comparing everything with everything finds.
     fn all(boxes: &Boxes) -> Vec<[u32; 2]> {
         let mut all = Vec::new();
-        for (low, high, a) in boxes {
-            for (other_low, other_high, b) in boxes.iter().filter(|other| other.2 > *a) {
-                let x = low.x <= other_high.x && other_low.x <= high.x;
-                if x && low.y <= other_high.y && other_low.y <= high.y {
+        for (area, a) in boxes {
+            for (other, b) in boxes.iter().filter(|other| other.1 > *a) {
+                if area.meets(other) {
                     all.push([*a, *b]);
                 }
             }
@@ -108,7 +108,7 @@ mod tests {
 
     fn is_swapped(boxes: &Boxes) -> bool {
         let mut by_x = boxes.clone();
-        by_x.sort_by_key(|(low, ..)| low.x);
+        by_x.sort_by_key(|(area, _)| area.low.x);
         is_better_along_y(&by_x)
     }
 

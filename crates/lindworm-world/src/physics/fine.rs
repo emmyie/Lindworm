@@ -21,6 +21,11 @@ impl Fine {
         Fine((numerator << 32) / denominator)
     }
 
+    /// In steps of 1/2^32.
+    pub const fn raw(self) -> i64 {
+        self.0
+    }
+
     /// The closest `Fx`.
     pub fn to_fx(self) -> Fx {
         // It always fits, because both cover the same numbers.

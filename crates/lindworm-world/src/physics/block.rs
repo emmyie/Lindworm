@@ -9,7 +9,8 @@ use super::solid::{CLEARLY_CLOSER, Meeting, Ruler, Solid, is_over, leads_out, un
 use crate::{Cell, Edge, Grid};
 
 /// The solid part of a tile. Only what the tiles around it leave open can be touched.
-#[cfg_attr(test, derive(PartialEq, Eq, Debug))]
+#[derive(Clone, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Block {
     pub cell: Cell,
     /// Shared by all tiles that look the same.
@@ -20,7 +21,8 @@ pub struct Block {
 }
 
 /// A side, seen from the middle of the tile.
-#[cfg_attr(test, derive(PartialEq, Eq, Debug))]
+#[derive(PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 struct BlockSide {
     start: Fine2,
     end: Fine2,

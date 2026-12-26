@@ -1139,7 +1139,7 @@ macro_rules! __world {
                 self.settings.clone_from(settings);
                 self.saved.clone_from(saved);
                 self.random.clone_from(random);
-                self.touches.clone_from(touches);
+                self.touches.follow(touches, watch);
                 self.sounds.clone_from(sounds);
                 self.log.clone_from(log);
                 self.debug.clone_from(debug);
@@ -1264,14 +1264,15 @@ macro_rules! __world {
 
             fn moving(&mut self) -> $crate::Moving<'_> {
                 $crate::Moving {
-                    objects: &self.objects,
+                    objects: &mut self.objects,
                     place: &mut self.place,
                     body: &mut self.body,
-                    collider: &self.collider,
+                    collider: &mut self.collider,
                     hinge: &self.hinge,
                     tiles: &self.tiles,
                     sheets: self.__beginning.sheets(),
                     touches: &mut self.touches,
+                    index: &mut self.__index,
                     log: &mut self.log,
                 }
             }

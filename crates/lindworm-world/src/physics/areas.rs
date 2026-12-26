@@ -7,10 +7,10 @@ use lindworm_sim::{EntityId, Vec2};
 use super::fine::{Fine, Fine2};
 
 /// An upright box, from its lower left corner to its upper right one.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Area {
-    low: Fine2,
-    high: Fine2,
+    pub low: Fine2,
+    pub high: Fine2,
 }
 
 /// Two numbers up to here can always be added.
@@ -33,8 +33,13 @@ impl Area {
         Area { low: one, high: one }.with(Area { low: other, high: other })
     }
 
+    /// Its lower left and its upper right corner, in the smallest steps there are.
+    pub fn corners(&self) -> [[i64; 2]; 2] {
+        [self.low, self.high].map(|corner| [corner.x.raw(), corner.y.raw()])
+    }
+
     /// Whether they have at least a point in common, be it on their edges.
-    fn meets(&self, other: &Area) -> bool {
+    pub fn meets(&self, other: &Area) -> bool {
         self.low.x <= other.high.x
             && other.low.x <= self.high.x
             && self.low.y <= other.high.y
@@ -42,7 +47,7 @@ impl Area {
     }
 
     /// An area with both inside.
-    fn with(self, other: Area) -> Area {
+    pub fn with(self, other: Area) -> Area {
         let (low, high) = (self.low, self.high);
         Area {
             low: Fine2::new(low.x.min(other.low.x), low.y.min(other.low.y)),

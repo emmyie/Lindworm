@@ -214,6 +214,11 @@ impl Objects {
         self.pool.watch(watch);
     }
 
+    /// The same as [`Table::at_index`].
+    pub(crate) fn at_index(&self, index: u32) -> Option<(EntityId, &Object)> {
+        self.pool.at_index(index)
+    }
+
     /// The same as [`Table::changes`].
     pub(crate) fn changes(&self, watch: &Watch) -> Option<&Changes> {
         self.pool.changes(watch)

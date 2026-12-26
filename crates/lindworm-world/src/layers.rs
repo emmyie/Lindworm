@@ -75,7 +75,7 @@ impl FieldValue for Layers {
 }
 
 /// What a collider is, and what it meets.
-#[derive(Clone, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct Meets {
     pub layers: Layers,
     pub meets: Layers,
