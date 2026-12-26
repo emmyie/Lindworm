@@ -38,6 +38,29 @@ The [arena](../../games/arena) is put together like this.
 - Speeds are in units per second.
 - Positions reach about two billion units in every direction. Bodies stop at one billion, which the log of the game tells you, and a map has room for tiles up to 500 million cells from its object.
 
+## Far from the players
+
+In a large world, most things are nowhere near anybody. So that they cost no time, they **rest** there: they stand still until a player comes near.
+
+**Near** is everything that a camera shows, and two screens beyond its edges. What is farther away is still in the world, and is drawn if it comes into view, but
+
+- your rules do not see it: `for id in world.zombie.ids()` goes through the zombies that are awake,
+- time stands still for it: tweens, animations, particles and [Lifetime](#lifetime) stop,
+- physics leaves it alone. A body keeps its speed, and goes on when somebody comes. It is still a wall for others, and moves when something hits it, until it lies still again.
+
+A new game starts like this. A game that was made with an older version of Lindworm goes on as before, and nothing in it rests until you choose it on the page **Project** of the [settings](editor.md#settings).
+
+**Some things rest and others must not.** Give an object the component [**Far**](#far) to say what it does, whatever the settings of the game say. A train that drives across the whole map gets **Does** `Runs`. A field of carrots that grows far away gets **Counts time**: it rests, and when you come back, its rules hear how long you were gone. [Rules and things that rest](code.md#rules-and-things-that-rest) shows how.
+
+**A rule that has to count all of them** asks for all of them, or it would think that all are gone as soon as none is awake.
+
+**Good to know:**
+
+- Only what can be seen or touched rests: something with a shape, sprite, text, line, drawing, trail, particles, collider or body. An object with none of those, such as one that spawns waves, is always awake. Maps, cameras and what is on the screen, such as menus, never rest.
+- Objects inside of one that can rest are awake together with it, and if any of them is near, all are.
+- A thing wakes and rests within an eighth of a second, not in the very tick in which a camera comes near. That is screens away from where anybody looks.
+- `world.is_resting(id)` tells whether an object rests.
+
 ## Built-in components
 
 These come with the engine. The names are those you see in the editor, and in code they are written in small letters with `_`, such as `world.shape[id].border_color`.
@@ -410,6 +433,17 @@ Removes the object by itself, together with everything inside of it. This is for
 | Seconds | 1 | How long the object is there. With 0, it goes when its **Animation** is over and the last [particle](#particles) is gone, also of what is inside of it. Something that repeats is never over. |
 
 While the game runs, **Seconds** shows how much is left.
+
+### Far
+
+What an object does [far from the players](#far-from-the-players). An object without it does what the settings of the game say.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Does | `AsGame` | `Rests`: stands still. `Runs`: goes on as if somebody were there. `RunsSlower`: its rules run every few ticks, and physics leaves it alone. `AsGame`: what the game says. |
+| Every | 10 | For `RunsSlower`: rules see it every so many ticks. There are 60 in a second. |
+| Counts time | off | Time goes on while it rests. `world.passed(id)` tells the rules how many ticks went by. |
+| Keeps awake | 0 | How far around it the world stays awake, as around a camera. A base that you watch over gets one. |
 
 ### Overlay
 

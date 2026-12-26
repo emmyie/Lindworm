@@ -13,6 +13,8 @@ const CARGO: &str = include_str!("../../template/Cargo.toml");
 const LINTS: &str = include_str!("../../template/clippy.toml");
 const MAIN: &str = include_str!("../../template/main.rs");
 const EMPTY_SCENE: &str = include_str!("../../template/main.scene");
+/// Far things rest in a new game. Older games have no such line, and go on as before.
+const NEW_SETTINGS: &str = "lindworm-game 1\n\nfar Rests\n";
 const IGNORED: &str = include_str!("../../template/gitignore");
 
 /// The scene that every game starts with.
@@ -70,6 +72,7 @@ impl Folder {
             ("clippy.toml", LINTS),
             (MAIN_FILE, MAIN),
             (SCENE_FILE, EMPTY_SCENE),
+            (GAME_SETTINGS, NEW_SETTINGS),
             (".gitignore", IGNORED),
         ];
         for (path, content) in files {

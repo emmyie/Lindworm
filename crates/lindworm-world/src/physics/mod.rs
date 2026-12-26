@@ -33,7 +33,8 @@ use alloc::sync::Arc;
 
 use lindworm_sim::{Angle, EntityId, Table};
 
-use crate::{Body, Collider, Hinge, Log, Objects, Place, Project, Scene, Tiles};
+use crate::project::hide;
+use crate::{Body, Collider, Hinge, Log, Objects, Place, Project, Resting, Scene, Tiles};
 use fine::Fine;
 pub use index::{Index, Indexed};
 pub use line::{Hit, on_line};
@@ -51,6 +52,7 @@ pub struct Moving<'a> {
     pub tiles: &'a mut Table<Tiles>,
     pub scenes: &'a Arc<Scene>,
     pub touches: &'a mut Touches,
+    pub resting: &'a mut Resting,
     pub index: &'a mut Index,
     pub log: &'a mut Log,
 }
@@ -62,7 +64,11 @@ pub fn physics(world: &mut impl Project) {
     // This function is generic, so it is compiled as a part of the game. `advance`
     // is not, so it is compiled with the engine, which is optimized even while the
     // game is worked on.
+    // Physics looks at everything, and leaves alone what is far by itself.
+    let unseen = world.blocks().resting.unseen();
+    hide(world, None);
     tick::advance(world.moving());
+    hide(world, unseen);
 }
 
 /// Whether a collider or a map stops bodies. A map needs no collider, but one that is not solid

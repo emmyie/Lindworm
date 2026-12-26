@@ -1231,7 +1231,8 @@ mod tests {
     fn an_id_that_means_another_object_is_no_longer_watched() {
         let moment = |name: &str| {
             let (id, scene_id, name) = (7, Some(1), name.to_owned());
-            let object = ObjectInfo { id, scene_id, name, part_of: None, parent: None };
+            let (part_of, parent, far_away) = (None, None, false);
+            let object = ObjectInfo { id, scene_id, name, part_of, parent, far_away };
             Moment { objects: vec![object], ..Moment::default() }
         };
         let mut run = Run::new(Path::new("."));

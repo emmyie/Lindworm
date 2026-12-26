@@ -499,6 +499,7 @@ fn component_icon(name: &str) -> Icon {
         "backdrop" => Icon::Backdrop,
         "trail" => Icon::Slow,
         "line" => Icon::Line,
+        "far" => Icon::Pause,
         "transition" => Icon::Transition,
         "overlay" => Icon::Computer,
         "pin" => Icon::Pin,

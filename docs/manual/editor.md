@@ -307,7 +307,7 @@ Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. 
 
 ![The page Project of the settings](../images/settings.png)
 
-- **Project** is about the game that is open: its title, version and icon, the [language](translations.md) that you write it in, the window that it starts with, FPS caps, how many pixels are drawn, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
+- **Project** is about the game that is open: its title, version and icon, the [language](translations.md) that you write it in, the window that it starts with, FPS caps, how many pixels are drawn, smooth or hard edges, smooth or sharp pictures, the background and gravity of everything that has none of its own, and what things do [far from the players](objects.md#far-from-the-players). These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
 - **Editor** has the theme and the volume of the editor.
 - **Keys** lists every action with its key. Click a key, and then press the one that you want instead. If something else has it already, the window tells you what, and **Take it** moves the key over. The cross leaves an action without a key, and the arrow gives it its first key back.
 - **Plugins** switches [plugins](#plugins) on and off, has the settings of each, and builds your own.

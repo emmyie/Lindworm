@@ -10,7 +10,7 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2, hash_fields};
+use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2};
 
 use super::fine::Fine;
 use super::list::List;
@@ -20,8 +20,8 @@ use super::still::{Known, Looked};
 use super::tick::Tick;
 use super::touches::{Exact, Hold, Met, Touches};
 use super::world::World;
-use crate::Hinge;
 use crate::layers::Meets;
+use crate::{Hinge, Resting};
 
 /// For how many ticks everything has to be calm before it falls asleep, which is half of a
 /// second. This and the next number are what Box2D has.
@@ -44,8 +44,25 @@ pub struct Asleep {
     pub holds: Vec<Hold>,
     /// Sums up all that keeps them where they are.
     seal: u64,
+    /// Whether they sleep because they are far from all players. They keep their speed, and
+    /// wake as soon as they are near again.
+    rested: bool,
 }
-hash_fields!(Asleep { exact, colliders, grips, holds, seal });
+
+impl StateHash for Asleep {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        let Asleep { exact, colliders, grips, holds, seal, rested } = self;
+        exact.hash_into(hasher);
+        colliders.hash_into(hasher);
+        grips.hash_into(hasher);
+        holds.hash_into(hasher);
+        seal.hash_into(hasher);
+        // So that games in which nothing rests keep their hashes.
+        if *rested {
+            rested.hash_into(hasher);
+        }
+    }
+}
 
 impl Asleep {
     fn has_collider(&self, id: EntityId) -> bool {
@@ -59,7 +76,7 @@ impl Asleep {
 
 /// Wakes everything that something was done to since the last tick, and returns the colliders
 /// of all that.
-pub fn wake_changed(tick: &mut Tick, looked: &Looked) -> Vec<EntityId> {
+pub fn wake_changed(tick: &mut Tick, looked: &Looked, resting: &Resting) -> Vec<EntityId> {
     let Tick { world, touches, known, moving, .. } = tick;
     if touches.asleep.places() == 0 {
         return Vec::new();
@@ -91,6 +108,10 @@ pub fn wake_changed(tick: &mut Tick, looked: &Looked) -> Vec<EntityId> {
             woken.insert(group);
         }
     }
+    for index in resting.woken() {
+        let group = touches.asleep_in.at_index(index).map(|(_, group)| *group);
+        woken.extend(group.filter(|group| touches.asleep[*group].rested));
+    }
     for area in &known.disturbed {
         known.sleepers_near(area, |body| doubtful.extend(touches.group_of(body)));
     }
@@ -100,6 +121,16 @@ pub fn wake_changed(tick: &mut Tick, looked: &Looked) -> Vec<EntityId> {
     };
     woken.extend(doubtful.into_iter().filter(is_broken));
     wake(touches, known, &woken)
+}
+
+/// Something hit these groups. Those that rest far away go on until they lie still.
+pub fn rouse(touches: &Touches, resting: &mut Resting, groups: &BTreeSet<EntityId>) {
+    let rested = groups.iter().filter_map(|group| touches.asleep.get(*group));
+    for asleep in rested.filter(|asleep| asleep.rested) {
+        let far = asleep.exact.iter().map(|exact| exact.object).filter(|id| resting.is_far(*id));
+        let far: Vec<EntityId> = far.collect();
+        resting.rouse(&far);
+    }
 }
 
 /// Wakes these groups, and returns their colliders.
@@ -220,7 +251,8 @@ impl Unions {
 }
 
 /// Counts for how long each body has been calm. Returns whether one has been for long enough.
-pub fn count_calm(tick: &mut Tick) -> bool {
+/// A body that is far from all players counts as calm at once.
+pub fn count_calm(tick: &mut Tick, resting: &Resting) -> bool {
     let Tick { world, solver, bodies, .. } = tick;
     let Solver { movers, parts, pairs, pins, .. } = solver;
     let (mut reach, mut is_held) = (List::new(), List::new());
@@ -241,8 +273,13 @@ pub fn count_calm(tick: &mut Tick) -> bool {
     for (id, index) in bodies {
         let mover = &mut movers[*index];
         let slow = if is_held[*index] { CALM } else { CALM_ALONE };
-        let is_calm = world.body[*id].sleeps && mover.is_slower(slow, reach[*index]);
+        // What something hit while it was far has to be able to rest again.
+        let may_sleep = world.body[*id].sleeps || resting.is_roused(*id);
+        let is_calm = may_sleep && mover.is_slower(slow, reach[*index]);
         mover.calm = if is_calm { (mover.calm + 1).min(PATIENCE) } else { 0 };
+        if resting.is_far(*id) {
+            mover.calm = PATIENCE;
+        }
         is_any |= mover.calm == PATIENCE;
     }
     is_any
@@ -297,10 +334,21 @@ pub fn groups(tick: &Tick) -> (List<Option<u32>>, u32) {
 }
 
 /// Puts everything to sleep that has a number in [`groups`].
-pub fn fall_asleep(tick: &mut Tick, (numbers, count): (List<Option<u32>>, u32)) {
+pub fn fall_asleep(
+    tick: &mut Tick,
+    (numbers, count): (List<Option<u32>>, u32),
+    resting: &mut Resting,
+) {
     let Tick { world, touches, known, moving, solver, bodies, movers, .. } = tick;
-    for (id, _) in bodies.iter().filter(|(_, mover)| numbers[*mover].is_some()) {
-        (world.body[*id].velocity, world.body[*id].spin) = (Vec2::ZERO, Fx::ZERO);
+    let mut rested: List<bool> = (0..count).map(|_| false).collect();
+    for (id, mover) in bodies.iter() {
+        let Some(number) = numbers[*mover] else { continue };
+        resting.calm_down(*id);
+        if resting.is_far(*id) {
+            rested[number] = true;
+        } else {
+            (world.body[*id].velocity, world.body[*id].spin) = (Vec2::ZERO, Fx::ZERO);
+        }
     }
     let new = || Asleep {
         exact: Vec::new(),
@@ -308,6 +356,7 @@ pub fn fall_asleep(tick: &mut Tick, (numbers, count): (List<Option<u32>>, u32)) 
         grips: Vec::new(),
         holds: Vec::new(),
         seal: 0,
+        rested: false,
     };
     let mut groups: List<Asleep> = (0..count).map(|_| new()).collect();
     // The number of the group for each collider in one.
@@ -346,8 +395,9 @@ pub fn fall_asleep(tick: &mut Tick, (numbers, count): (List<Option<u32>>, u32)) 
     let new = held.iter().filter(|met| met.touch.is_new);
     known.first_touched.extend(new.map(|met| met.touch.object));
     touches.put_in(held);
-    for mut asleep in groups.take() {
+    for (number, mut asleep) in (0..).zip(groups.take()) {
         asleep.seal = world.seal(&asleep, known);
+        asleep.rested = rested[number];
         if let Some(group) = asleep.exact.first().map(|exact| exact.object) {
             known.tie(group, &asleep);
             touches.lay_down(group, asleep);

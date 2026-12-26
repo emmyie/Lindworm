@@ -780,7 +780,7 @@ pub fn let_loose(mut world: Emitting) {
     let_trails_loose(&mut world);
     let is_leaving = world.objects.leaving();
     let leaving: Vec<EntityId> =
-        world.particles.ids().into_iter().filter(|id| is_leaving(*id)).collect();
+        world.particles.ids_all().into_iter().filter(|id| is_leaving(*id)).collect();
     for id in leaving {
         let (spot, _) = Spot::of(id, world.objects, world.place, world.overlay);
         let (order, layer) = (world.order_around(id), world.layer_around(id));

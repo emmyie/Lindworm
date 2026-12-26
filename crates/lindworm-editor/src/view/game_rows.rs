@@ -1,8 +1,8 @@
 //! The settings of the game, as they are on the page Project of the window with all
 //! settings.
 
-use lindworm_ui::{Button, Icon, Id, NumberEdit, NumberField, Rect, Style, Ui};
-use lindworm_world::{Color, Fx, GameSettings, Language, Settings, Sheet};
+use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, Rect, Style, Ui};
+use lindworm_world::{Color, Fx, GameSettings, Language, Settings, Sheet, WhenFar};
 
 use super::languages::choose_language;
 use super::picture::{frame_of, whole_number};
@@ -32,6 +32,9 @@ pub enum GameRow {
     SmoothEdges,
     SmoothPictures,
     Gravity,
+    Far,
+    FarEvery,
+    FarScreens,
 }
 
 /// What the page reads, and what it changes.
@@ -52,7 +55,7 @@ pub struct GamePage<'a> {
 type Pictures<'a> = (&'a PictureFiles, &'a [Sheet]);
 
 impl GameRow {
-    pub const ALL: [(&'static str, GameRow); 17] = [
+    pub const ALL: [(&'static str, GameRow); 20] = [
         ("Game", GameRow::Title),
         ("Game", GameRow::Version),
         ("Game", GameRow::Icon),
@@ -70,6 +73,9 @@ impl GameRow {
         ("Pictures", GameRow::SmoothEdges),
         ("Pictures", GameRow::SmoothPictures),
         ("Physics", GameRow::Gravity),
+        ("Far from the players", GameRow::Far),
+        ("Far from the players", GameRow::FarEvery),
+        ("Far from the players", GameRow::FarScreens),
     ];
 
     /// The name of the setting in the file.
@@ -92,6 +98,9 @@ impl GameRow {
             GameRow::SmoothEdges => "smooth_edges",
             GameRow::SmoothPictures => "smooth_pictures",
             GameRow::Gravity => "gravity",
+            GameRow::Far => "far",
+            GameRow::FarEvery => "far_every",
+            GameRow::FarScreens => "far_screens",
         }
     }
 
@@ -114,6 +123,9 @@ impl GameRow {
             GameRow::SmoothEdges => "Smooth edges (anti-aliasing)",
             GameRow::SmoothPictures => "Smooth pictures",
             GameRow::Gravity => "Gravity",
+            GameRow::Far => "What far things do",
+            GameRow::FarEvery => "When run slower, every",
+            GameRow::FarScreens => "Far begins after",
         }
     }
 
@@ -136,6 +148,9 @@ impl GameRow {
             GameRow::SmoothEdges => "Without steps. Rules can change it for the player",
             GameRow::SmoothPictures => "Not for pixel art. A picture can differ",
             GameRow::Gravity => "For bodies without a gravity of their own",
+            GameRow::Far => "Resting saves time. An object can differ",
+            GameRow::FarEvery => "Ticks. There are 60 of them in a second",
+            GameRow::FarScreens => "Screens beyond what a player sees",
         }
     }
 
@@ -186,6 +201,9 @@ pub fn show(ui: &mut Ui, rest: &mut Rect, row: GameRow, page: &mut GamePage, typ
         GameRow::SmoothEdges => switch(ui, id, area, &mut game.smooth_edges),
         GameRow::SmoothPictures => switch(ui, id, area, &mut game.smooth_pictures),
         GameRow::Gravity => show_gravity(ui, id, area, &mut game.gravity),
+        GameRow::Far => show_far(ui, id, field, &mut game.far),
+        GameRow::FarEvery => show_number(ui, id, field, &mut game.far_every, i32::MAX),
+        GameRow::FarScreens => show_screens(ui, id, area, &mut game.far_screens),
     }
     let usual = row.value(&GameSettings::default());
     if row.value(&before) != usual && reset_button(ui, arrow, &tip(&usual)) {
@@ -252,6 +270,41 @@ fn show_gravity(ui: &mut Ui, id: Id, area: Rect, gravity: &mut Fx) {
         _ => None,
     };
     *gravity = new.unwrap_or(*gravity);
+}
+
+const WHEN_FAR: [(WhenFar, &str); 3] =
+    [(WhenFar::Rests, "Rest"), (WhenFar::RunsSlower, "Run slower"), (WhenFar::Runs, "Run")];
+
+fn show_far(ui: &mut Ui, id: Id, field: Rect, far: &mut WhenFar) {
+    // `AsGame` means nothing for the game itself, and so it runs.
+    let now = if *far == WhenFar::AsGame { WhenFar::Runs } else { *far };
+    let name = WHEN_FAR.iter().find(|(does, _)| *does == now).map_or("", |(_, name)| name);
+    if ui.button(field, Button::Raised, None, name) {
+        ui.open(id);
+        return;
+    }
+    let entry = |(does, name): &(WhenFar, &str)| Entry {
+        icon: (*does == now).then_some(Icon::Check),
+        text: (*name).to_owned(),
+        ..Entry::default()
+    };
+    let entries: Vec<Entry> = WHEN_FAR.iter().map(entry).collect();
+    if let Some(chosen) = ui.menu(id, field, &entries) {
+        *far = WHEN_FAR[chosen].0;
+    }
+}
+
+fn show_screens(ui: &mut Ui, id: Id, area: Rect, screens: &mut Fx) {
+    let text = crate::stage::decimal(lindworm_link::number(*screens), 3);
+    let field = NumberField { text: &text, ..NumberField::default() };
+    let new = match ui.number_field(id, area.inset(0.0, 2.0), field) {
+        Some(NumberEdit::Typed(typed)) => Fx::parse(&typed.trim().replace(',', ".")),
+        Some(NumberEdit::Steps(steps)) => {
+            Some(screens.saturating_add(Fx::ratio(1, 2).saturating_mul(Fx::int(steps))))
+        }
+        _ => None,
+    };
+    *screens = new.unwrap_or(*screens).max(Fx::ZERO);
 }
 
 fn show_color(ui: &mut Ui, id: Id, area: Rect, color: &mut Color) {

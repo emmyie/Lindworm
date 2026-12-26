@@ -3,7 +3,7 @@
 use std::time::SystemTime;
 
 /// Fields that every world already has.
-const TAKEN: [&str; 38] = [
+const TAKEN: [&str; 39] = [
     "place",
     "shape",
     "sprite",
@@ -23,6 +23,7 @@ const TAKEN: [&str; 38] = [
     "backdrop",
     "trail",
     "line",
+    "far",
     "overlay",
     "pin",
     "stack",

@@ -579,8 +579,13 @@ enum Remedy {
 fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static str)> {
     let object = workspace.first_whole()?;
     let has = |name| object.part(name).is_some();
-    // A sound that is everywhere the same does not need to be anywhere.
-    let needs_place = component != "sound" || workspace.reach_of(object.id).is_some();
+    let needs_place = match component {
+        // A sound that is everywhere the same does not need to be anywhere.
+        "sound" => workspace.reach_of(object.id).is_some(),
+        // Only what keeps the world around it awake has to be somewhere.
+        "far" => keeps_awake(&object),
+        _ => true,
+    };
     if component != "place" && needs_place && workspace.is_block(component) && !has("place") {
         return Some((Remedy::Add("place"), "It is nowhere without a Place."));
     }
@@ -604,6 +609,11 @@ fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static s
         return Some((Remedy::Add("collider"), "It falls through everything."));
     }
     None
+}
+
+fn keeps_awake(object: &SceneObject) -> bool {
+    let value = object.part("far").and_then(|part| part.field("keeps_awake"));
+    value.and_then(Fx::parse).is_some_and(|radius| radius > Fx::ZERO)
 }
 
 /// Says why a component has no effect, with a button that helps.
@@ -1807,6 +1817,7 @@ mod tests {
 
     use super::*;
     use crate::project::{Builder, Folder};
+    use crate::trial::Bench;
 
     fn field(kind: FieldKind, range: Option<[f32; 2]>) -> FieldInfo {
         let (name, doc, default) = Default::default();
@@ -1980,6 +1991,19 @@ object 00000001 Pane
         assert_eq!(drag_at(100.0), 0.0, "away from the edges");
         assert_eq!(drag_at(199.0), 800.0);
         assert_eq!(drag_at(1.0), 0.0);
+    }
+
+    #[test]
+    fn far_asks_for_a_place_only_to_keep_the_world_around_it_awake() {
+        let mut bench = Bench::empty("far-hint", "Far hint");
+        let workspace = &mut bench.workspace;
+        let id = workspace.add_object("Rules", None, [0.0; 2], Vec::new());
+        workspace.remove_component("place");
+        workspace.add_component("far");
+        assert!(missing(workspace, "far").is_none());
+        workspace.set_fields("far", "keeps_awake", vec![(id, "8".to_owned())], None);
+        let hint = missing(workspace, "far").map(|(_, hint)| hint);
+        assert_eq!(hint, Some("It is nowhere without a Place."));
     }
 
     #[test]

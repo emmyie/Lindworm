@@ -76,7 +76,7 @@ pub fn advance(mut moving: Moving) {
     let mut tick = Tick::new(world, touches, known);
     tick.settle(colliders, &looked);
     tick.known.follow_maps(&tick.world);
-    let woken = sleep::wake_changed(&mut tick, &looked);
+    let woken = sleep::wake_changed(&mut tick, &looked, moving.resting);
     tick.join(woken);
     tick.lay_down();
 
@@ -91,6 +91,7 @@ pub fn advance(mut moving: Moving) {
         // Once more, as if these had been awake from the start. What just woke has no speed, so
         // it wakes nothing else.
         let hit = hit.into_iter().filter_map(|body| tick.touches.group_of(body)).collect();
+        sleep::rouse(&tick.touches, moving.resting, &hit);
         let woken = sleep::wake(&mut tick.touches, &mut tick.known, &hit);
         tick.join(woken);
         tick.lay_down();
@@ -99,14 +100,14 @@ pub fn advance(mut moving: Moving) {
     let mut tick = tick.find_pairs(&holds, found);
     tick.solve(holds);
 
-    let is_calm = sleep::count_calm(&mut tick);
+    let is_calm = sleep::count_calm(&mut tick, moving.resting);
     let groups = is_calm.then(|| sleep::groups(&tick)).filter(|(_, count)| *count > 0);
     tick.take_exact();
     tick.take_touches();
     tick.write_back(moving.log);
     tick.wake_touched();
     if let Some(groups) = groups {
-        sleep::fall_asleep(&mut tick, groups);
+        sleep::fall_asleep(&mut tick, groups, moving.resting);
     }
     tick.forget_movers();
     let Tick { world, touches, mut known, .. } = tick;

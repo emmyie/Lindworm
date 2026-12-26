@@ -485,7 +485,8 @@ mod tests {
     use super::*;
 
     fn object(id: u64, name: &str, scene_id: Option<u32>, part_of: Option<u64>) -> ObjectInfo {
-        ObjectInfo { id, name: name.to_owned(), scene_id, part_of, parent: part_of }
+        let (name, parent) = (name.to_owned(), part_of);
+        ObjectInfo { id, name, scene_id, part_of, parent, far_away: false }
     }
 
     #[test]

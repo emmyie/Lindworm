@@ -26,7 +26,7 @@ struct Gone {
 }
 
 /// Names that the engine did not use itself at first.
-const NEW_NAMES: [&str; 23] = [
+const NEW_NAMES: [&str; 24] = [
     "sound",
     "sounds",
     "lifetime",
@@ -50,11 +50,14 @@ const NEW_NAMES: [&str; 23] = [
     "backdrop",
     "trail",
     "line",
+    "far",
 ];
 const NAME_IS_TAKEN: &str = "In newer versions of Lindworm, every world has something with this name. Give \
                              your component another one, in main.rs and in the scenes.";
 /// Methods that every world did not have at first. A game may have its own.
-const NEW_METHODS: [&str; 16] = [
+const NEW_METHODS: [&str; 18] = [
+    "is_resting",
+    "passed",
     "think_together",
     "cell_at",
     "cell_center",

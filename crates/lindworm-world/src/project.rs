@@ -10,6 +10,7 @@ use crate::load::find;
 use crate::particles::{Emitting, Loose, begin_all, emit, let_loose};
 use crate::physics::{Index, Indexed, is_solid, near, on_line};
 use crate::rebuild::Rebuild;
+use crate::resting::{Far, Resting, look};
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
 use crate::tiles::move_tiles;
@@ -52,6 +53,8 @@ pub struct Blocks<'a> {
     pub particles: &'a Table<Particles>,
     pub trail: &'a Table<Trail>,
     pub line: &'a Table<Line>,
+    pub far: &'a Table<Far>,
+    pub resting: &'a Resting,
     #[doc(hidden)]
     pub loose: &'a Loose,
     pub tween: &'a Table<Tween>,
@@ -137,6 +140,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn tweening(&mut self, part: TweenPart) -> Tweening<'_>;
 
     fn transitions(&mut self) -> &mut Table<Transition>;
+
+    fn resting_mut(&mut self) -> &mut Resting;
 
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
@@ -495,8 +500,8 @@ pub fn begin_tick(
 
 /// The components that came after 0.1.7 and are not for menus. They are only a part of the hash
 /// while something uses them.
-pub const EFFECT_TABLES: [&str; 7] =
-    ["particles", "tween", "transition", "drawing", "backdrop", "trail", "line"];
+pub const EFFECT_TABLES: [&str; 8] =
+    ["particles", "tween", "transition", "drawing", "backdrop", "trail", "line", "far"];
 
 /// The objects of the scene have the same IDs in every round, and those that
 /// rules add never get an old one.
@@ -507,10 +512,57 @@ pub fn restart(new: &mut Objects, old: &Objects) {
 /// Gets ready for the questions that the system will most likely ask.
 pub fn begin_system(world: &mut impl Project) {
     world.indexed().begin_system();
+    forget_new(world);
+    let unseen = world.blocks().resting.unseen();
+    hide(world, unseen);
+}
+
+/// What was added in this tick does not rest yet, wherever it is.
+fn forget_new(world: &mut impl Project) {
+    if world.blocks().objects.new_ones().is_empty() {
+        return;
+    }
+    let new = world.blocks().objects.new_ones().to_vec();
+    world.resting_mut().forget(&new);
 }
 
 pub fn end_system(world: &mut impl Project) {
+    hide(world, None);
     remove_gone(world);
+}
+
+/// Leaves these places out of all loops over tables, or nothing any more.
+pub(crate) fn hide(world: &mut impl Project, places: Option<Arc<Vec<u64>>>) {
+    for (_, table) in world.tables_mut().1 {
+        table.hide(places.clone());
+    }
+}
+
+/// The tables of what can be seen or touched, and so can rest far away.
+const RESTABLE: [&str; 9] =
+    ["shape", "sprite", "text", "drawing", "particles", "collider", "body", "trail", "line"];
+/// Maps, cameras and what stays on the screen never rest.
+const NEVER_REST: [&str; 4] = ["tiles", "camera", "overlay", "backdrop"];
+
+/// Finds out who rests in the tick that begins.
+pub fn find_resting(world: &mut impl Project) {
+    let mut restable = Vec::new();
+    let mut never = Vec::new();
+    for (name, table) in world.tables() {
+        let into = if RESTABLE.contains(&name) {
+            &mut restable
+        } else if NEVER_REST.contains(&name) {
+            &mut never
+        } else {
+            continue;
+        };
+        let filled = table.filled();
+        into.resize(into.len().max(filled.len()), 0_u64);
+        into.iter_mut().zip(filled).for_each(|(word, filled)| *word |= filled);
+    }
+    restable.iter_mut().zip(&never).for_each(|(word, never)| *word &= !never);
+    let found = look(&world.blocks(), &restable);
+    *world.resting_mut() = found;
 }
 
 /// Removed objects must not reach the next system.
@@ -533,12 +585,19 @@ pub fn remove_gone(world: &mut impl Project) {
 /// and the physics see where it is in this tick.
 pub fn move_world(world: &mut impl Project) {
     if !world.blocks().is_paused {
+        find_resting(world);
+        let stopped = world.blocks().resting.stopped();
+        hide(world, stopped);
         tween_all(world.tweening(TweenPart::World));
+        hide(world, None);
         remove_gone(world);
     }
 }
 
 pub fn end_tick(world: &mut impl Project) {
+    forget_new(world);
+    let stopped = world.blocks().resting.stopped();
+    hide(world, stopped);
     play_objects(world.sounding());
     if !world.blocks().is_paused {
         end_lifetimes(world.aging());
@@ -554,6 +613,7 @@ pub fn end_tick(world: &mut impl Project) {
     world.drift();
     finish_interface(world);
     write_on(world.texts());
+    hide(world, None);
     let (objects, tables) = world.tables_mut();
     drop_leftovers(objects, tables);
     begin_effects(world);
@@ -681,6 +741,7 @@ macro_rules! project {
             backdrop: $crate::Backdrop,
             trail: $crate::Trail,
             line: $crate::Line,
+            far: $crate::Far,
             overlay: $crate::Overlay,
             pin: $crate::Pin,
             stack: $crate::Stack,
@@ -736,6 +797,8 @@ macro_rules! __world {
             pub __index: $crate::__private::Index,
             #[doc(hidden)]
             pub __loose: $crate::__private::Loose,
+            #[doc(hidden)]
+            pub __resting: $crate::Resting,
         }
 
         $(impl $crate::InTable for $row {
@@ -768,6 +831,7 @@ macro_rules! __world {
                     __beginning: ::core::default::Default::default(),
                     __index: ::core::default::Default::default(),
                     __loose: ::core::default::Default::default(),
+                    __resting: ::core::default::Default::default(),
                 }
             }
 
@@ -790,6 +854,21 @@ macro_rules! __world {
                 world.__beginning = $crate::__private::Beginning::new(scenes.clone());
                 let issues = $crate::__private::load(&mut world, &scenes);
                 (world, issues)
+            }
+
+            /// Whether it is far from all players and rests, so that rules do not see it in this
+            /// tick. Loops over tables leave such objects out, and `ids_all` has them as well.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn is_resting(&self, id: $crate::EntityId) -> bool {
+                self.__resting.is_unseen(id)
+            }
+
+            /// How many ticks went by since rules last saw this object, itself included. It is 1
+            /// for all that they see all the time, and more for an object that
+            /// [runs slower](crate::WhenFar::RunsSlower) or counts time while it rests.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn passed(&self, id: $crate::EntityId) -> u32 {
+                self.__resting.passed(id, self.tick)
             }
 
             /// Lets every one of these objects look at the world and decide something, on
@@ -1163,6 +1242,7 @@ macro_rules! __world {
                     __beginning: scenes,
                     __index: self.__index.rebuilt(),
                     __loose: self.__loose.rebuilt(),
+                    __resting: self.__resting.clone(),
                 }
             }
 
@@ -1176,6 +1256,7 @@ macro_rules! __world {
                     __beginning,
                     __index,
                     __loose,
+                    __resting,
                 } = now;
                 self.tick = *tick;
                 self.objects.follow(objects, watch);
@@ -1193,6 +1274,7 @@ macro_rules! __world {
                 self.__beginning.clone_from(__beginning);
                 self.__index.clone_from(__index);
                 self.__loose.clone_from(__loose);
+                self.__resting.clone_from(__resting);
             }
 
             fn bytes(&self) -> u64 {
@@ -1215,6 +1297,7 @@ macro_rules! __world {
                     // It only makes `near` faster.
                     __index: _,
                     __loose: loose,
+                    __resting: resting,
                 } = self;
                 part("tick", tick);
                 part("objects", objects);
@@ -1243,6 +1326,9 @@ macro_rules! __world {
                 })*
                 if !loose.is_empty() {
                     part("loose particles", loose);
+                }
+                if !resting.is_idle() {
+                    part("resting", resting);
                 }
             }
 
@@ -1281,6 +1367,8 @@ macro_rules! __world {
                     particles: &self.particles,
                     trail: &self.trail,
                     line: &self.line,
+                    far: &self.far,
+                    resting: &self.__resting,
                     loose: &self.__loose,
                     tween: &self.tween,
                     transition: &self.transition,
@@ -1313,6 +1401,7 @@ macro_rules! __world {
                     body: &mut self.body,
                     collider: &mut self.collider,
                     hinge: &mut self.hinge,
+                    resting: &mut self.__resting,
                     tiles: &mut self.tiles,
                     scenes: self.__beginning.shared(),
                     touches: &mut self.touches,
@@ -1453,6 +1542,10 @@ macro_rules! __world {
                 $crate::__private::Vec::from([
                     $((stringify!($table), &self.$table as &dyn $crate::AnyTable)),*
                 ])
+            }
+
+            fn resting_mut(&mut self) -> &mut $crate::Resting {
+                &mut self.__resting
             }
 
             fn tables_mut(

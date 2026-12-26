@@ -435,6 +435,8 @@ pub struct Table<T> {
     /// them all.
     length: usize,
     watched: Watched,
+    /// Places that loops leave out for now, one bit for each. See [`Table::hide`].
+    hidden: Option<Arc<Vec<u64>>>,
 }
 
 struct Row<T> {
@@ -456,7 +458,8 @@ impl<T: Clone> Clone for Row<T> {
 
 impl<T> Table<T> {
     pub const fn new() -> Table<T> {
-        Table { rows: Vec::new(), filled: Vec::new(), length: 0, watched: Watched(Vec::new()) }
+        let watched = Watched(Vec::new());
+        Table { rows: Vec::new(), filled: Vec::new(), length: 0, watched, hidden: None }
     }
 
     /// Gives a value to an entity, in place of the one it had. Nothing happens if the
@@ -483,9 +486,9 @@ impl<T> Table<T> {
     where
         T: Clone,
     {
-        let Table { rows, filled, length, watched: _ } = self;
+        let Table { rows, filled, length, watched: _, hidden: _ } = self;
         let (rows, filled, length) = (rows.clone(), filled.clone(), *length);
-        Table { rows, filled, length, watched: Watched(Vec::new()) }
+        Table { rows, filled, length, watched: Watched(Vec::new()), hidden: None }
     }
 
     pub fn remove(&mut self, id: EntityId) -> Option<T> {
@@ -540,10 +543,33 @@ impl<T> Table<T> {
         Some((EntityId { index, generation: *generation }, value))
     }
 
+    /// Leaves these places out of [`Table::iter`], [`Table::iter_mut`] and [`Table::ids`],
+    /// until it is called with nothing. One bit for each place. All else still finds them.
+    /// The engine does this with objects that rest, while the rules of a game run.
+    pub fn hide(&mut self, places: Option<Arc<Vec<u64>>>) {
+        self.hidden = places;
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (EntityId, &T)> {
+        self.iter_but(self.hidden.as_deref())
+    }
+
+    /// Like [`Table::iter`], with what rests as well.
+    pub fn iter_all(&self) -> impl Iterator<Item = (EntityId, &T)> {
+        self.iter_but(None)
+    }
+
+    fn iter_but<'a>(
+        &'a self,
+        hidden: Option<&'a Vec<u64>>,
+    ) -> impl Iterator<Item = (EntityId, &'a T)> {
         let blocks = self.rows.chunks(64).zip(&self.filled).zip((0..).step_by(64));
-        let some = blocks.filter(|((_, filled), _)| **filled != 0);
-        let rows = some.flat_map(|((rows, _), first)| rows.iter().zip(first..));
+        let some =
+            blocks.map(move |((rows, filled), first)| (rows, shown(*filled, hidden, first), first));
+        let some = some.filter(|(_, shown, _)| *shown != 0);
+        let rows = some.flat_map(|(rows, shown, first)| {
+            rows.iter().zip(first..).filter(move |(_, index)| shown & (1 << (index % 64)) != 0)
+        });
         rows.filter_map(|(row, index)| {
             let Row { generation, value } = row.as_ref()?;
             Some((EntityId { index, generation: *generation }, value))
@@ -552,18 +578,29 @@ impl<T> Table<T> {
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (EntityId, &mut T)> {
         self.watched.note_all();
-        let blocks = self.rows.chunks_mut(64).zip(&self.filled).zip((0..).step_by(64));
-        let some = blocks.filter(|((_, filled), _)| **filled != 0);
-        let rows = some.flat_map(|((rows, _), first)| rows.iter_mut().zip(first..));
-        rows.filter_map(|(row, index)| {
-            let Row { generation, value } = row.as_mut()?;
-            Some((EntityId { index, generation: *generation }, value))
-        })
+        rows_mut(&mut self.rows, &self.filled, self.hidden.as_deref())
     }
 
-    /// A copy of the current IDs, for loops that need to change the table.
+    /// Like [`Table::iter_mut`], with what rests as well.
+    pub fn iter_all_mut(&mut self) -> impl Iterator<Item = (EntityId, &mut T)> {
+        self.watched.note_all();
+        rows_mut(&mut self.rows, &self.filled, None)
+    }
+
+    /// A copy of the current IDs, for loops that need to change the table. Like
+    /// [`Table::iter`], it leaves out what rests.
     pub fn ids(&self) -> Vec<EntityId> {
         self.iter().map(|(id, _)| id).collect()
+    }
+
+    /// Like [`Table::ids`], with what rests as well, for a rule that has to count all.
+    pub fn ids_all(&self) -> Vec<EntityId> {
+        self.iter_all().map(|(id, _)| id).collect()
+    }
+
+    /// One bit for each place that has a value, 64 to a word.
+    pub fn filled(&self) -> &[u64] {
+        &self.filled
     }
 
     /// How many places there are, also without a value. The index of every entity that has one
@@ -599,9 +636,34 @@ impl<T> Table<T> {
         follow(&mut self.rows, &now.rows, now.changes(watch));
         self.filled.clone_from(&now.filled);
         self.length = now.length;
+        self.hidden = None;
         self.watched.note_all();
         now.watch(watch);
     }
+}
+
+/// Which of the 64 places from `first` on a loop goes through.
+fn shown(filled: u64, hidden: Option<&Vec<u64>>, first: u32) -> u64 {
+    let hidden = hidden.and_then(|hidden| hidden.get(first as usize / 64));
+    filled & !hidden.copied().unwrap_or(0)
+}
+
+fn rows_mut<'a, T>(
+    rows: &'a mut [Option<Row<T>>],
+    filled: &'a [u64],
+    hidden: Option<&'a Vec<u64>>,
+) -> impl Iterator<Item = (EntityId, &'a mut T)> {
+    let blocks = rows.chunks_mut(64).zip(filled).zip((0..).step_by(64));
+    let some =
+        blocks.map(move |((rows, filled), first)| (rows, shown(*filled, hidden, first), first));
+    let some = some.filter(|(_, shown, _)| *shown != 0);
+    let rows = some.flat_map(|(rows, shown, first)| {
+        rows.iter_mut().zip(first..).filter(move |(_, index)| shown & (1 << (index % 64)) != 0)
+    });
+    rows.filter_map(|(row, index)| {
+        let Row { generation, value } = row.as_mut()?;
+        Some((EntityId { index, generation: *generation }, value))
+    })
 }
 
 impl<T> Default for Table<T> {
@@ -654,7 +716,7 @@ impl<T: StateHash> StateHash for Row<T> {
 impl<T: StateHash> StateHash for Table<T> {
     fn hash_into(&self, hasher: &mut StateHasher) {
         // Who watches is not a part of the state.
-        let Table { rows, filled: _, length, watched: _ } = self;
+        let Table { rows, filled: _, length, watched: _, hidden: _ } = self;
         let empty = (rows.len()..*length).map(|_| &None);
         hash_list(*length, rows.iter().chain(empty), hasher);
     }
@@ -880,6 +942,35 @@ mod tests {
     }
 
     /// Long empty stretches are passed over, but nothing with a value.
+    #[test]
+    fn loops_leave_out_hidden_places_and_all_else_finds_them() {
+        let mut pool = Pool::new();
+        let ids: Vec<EntityId> = (0..200).map(|number| pool.add(number)).collect();
+        let mut table = Table::new();
+        for place in [0, 1, 63, 64, 130, 199] {
+            table.set(ids[place], place);
+        }
+        // 1, 64 and the whole block of 130.
+        let hidden = alloc::sync::Arc::new(alloc::vec![1 << 1, 1, u64::MAX]);
+        table.hide(Some(hidden));
+        let seen = |table: &Table<usize>| table.iter().map(|(_, value)| *value).collect::<Vec<_>>();
+        assert_eq!(seen(&table), [0, 63, 199]);
+        assert_eq!(table.ids(), [ids[0], ids[63], ids[199]]);
+        for (_, value) in table.iter_mut() {
+            *value += 1000;
+        }
+        assert_eq!(
+            table.iter_all().map(|(_, value)| *value).collect::<Vec<_>>(),
+            [1000, 1, 1063, 64, 130, 1199]
+        );
+        assert_eq!((table.ids_all().len(), table.get(ids[64])), (6, Some(&64)));
+        table.iter_all_mut().for_each(|(_, value)| *value += 1);
+        assert_eq!(table[ids[130]], 131);
+        assert_eq!(seen(&table.without_shortcuts()).len(), 6, "a copy without shortcuts");
+        table.hide(None);
+        assert_eq!(seen(&table).len(), 6);
+    }
+
     #[test]
     fn a_table_with_few_values_far_apart_finds_them_all() {
         let mut pool = Pool::new();

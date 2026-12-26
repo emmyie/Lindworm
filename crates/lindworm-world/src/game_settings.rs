@@ -9,7 +9,7 @@ use lindworm_sim::Fx;
 
 use crate::field::short;
 use crate::text::{escape, unescape};
-use crate::{Color, SceneError, Settings};
+use crate::{Color, FieldValue, Objects, SceneError, Settings, WhenFar};
 
 const HEADER: &str = "lindworm-game 1";
 
@@ -69,6 +69,13 @@ pub struct GameSettings {
     pub gravity: Fx,
     /// The code of the language that the texts of the scenes are written in, such as `en`.
     pub language: String,
+    /// What objects do far from all players, unless their component `far` says something else.
+    /// `AsGame` is the same as `Runs` here.
+    pub far: WhenFar,
+    /// For `RunsSlower`: rules see far objects every so many ticks.
+    pub far_every: i32,
+    /// How many screens around what a player sees still count as near.
+    pub far_screens: Fx,
 }
 
 impl Default for GameSettings {
@@ -91,6 +98,9 @@ impl Default for GameSettings {
             background: Color::hex(0x14_16_1B),
             gravity: Fx::int(20),
             language: "en".to_owned(),
+            far: WhenFar::Runs,
+            far_every: 10,
+            far_screens: Fx::int(2),
         }
     }
 }
@@ -147,7 +157,7 @@ impl GameSettings {
     }
 
     /// The name of every setting, and its value as it is in the file.
-    pub fn values(&self) -> [(&'static str, String); 17] {
+    pub fn values(&self) -> [(&'static str, String); 20] {
         let GameSettings {
             title,
             version,
@@ -166,6 +176,9 @@ impl GameSettings {
             background,
             gravity,
             language,
+            far,
+            far_every,
+            far_screens,
         } = self;
         [
             ("title", escape(title)),
@@ -185,6 +198,9 @@ impl GameSettings {
             ("background", background.to_string()),
             ("gravity", short(gravity, Fx::parse)),
             ("language", language.clone()),
+            ("far", far.to_text(&Objects::new())),
+            ("far_every", far_every.to_string()),
+            ("far_screens", short(far_screens, Fx::parse)),
         ]
     }
 
@@ -220,6 +236,18 @@ impl GameSettings {
             "gravity" => self.gravity = Fx::parse(value).ok_or("expected a number")?,
             "language" if is_code(value) => self.language = value.to_owned(),
             "language" => return Err("expected the code of a language such as `en`"),
+            "far" => {
+                let does = WhenFar::from_text(value, &Objects::new());
+                self.far = does.ok_or("expected Rests, Runs or RunsSlower")?;
+            }
+            "far_every" => {
+                let every = value.parse().ok().filter(|every| *every >= 1);
+                self.far_every = every.ok_or("expected a whole number from 1 on")?;
+            }
+            "far_screens" => {
+                let screens = Fx::parse(value).filter(|screens| *screens >= Fx::ZERO);
+                self.far_screens = screens.ok_or("expected a number from 0 on")?;
+            }
             _ => return Err("there is no such setting"),
         }
         Ok(())
@@ -291,6 +319,9 @@ mod tests {
             background: Color([1, 2, 3, 4]),
             gravity: fx!(-9.8),
             language: "pt-BR".to_owned(),
+            far: WhenFar::RunsSlower,
+            far_every: 30,
+            far_screens: fx!(1.5),
         }
     }
 
@@ -315,6 +346,9 @@ mod tests {
             "gravity",
             "fps_cap 1001",
             "fps_cap -1",
+            "far Sleeps",
+            "far_every 0",
+            "far_screens -1",
             "resolution -1",
             "background_fps_cap none",
             "language",

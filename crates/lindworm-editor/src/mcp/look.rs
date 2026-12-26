@@ -240,7 +240,8 @@ fn list(text: &mut String, objects: &[ObjectInfo], values: &[Watched]) {
         let values = values.iter().find(|values| values.object == object.id);
         let parts = values.map(|values| values.parts.iter().map(|(name, _)| name.as_str()));
         let parts: Vec<&str> = parts.into_iter().flatten().collect();
-        let _ = writeln!(text, "  {}: {}", label(object, objects), parts.join(", "));
+        let far = if object.far_away { " (far away)" } else { "" };
+        let _ = writeln!(text, "  {}{far}: {}", label(object, objects), parts.join(", "));
     }
     if objects.len() > MOST_OBJECTS {
         let rest = names_of(&objects[MOST_OBJECTS..], objects);
@@ -581,7 +582,8 @@ mod tests {
 
     /// An object that rules added.
     fn added(id: u64, name: &str) -> ObjectInfo {
-        ObjectInfo { id, name: name.to_owned(), scene_id: None, part_of: None, parent: None }
+        let (name, scene_id, part_of, parent) = (name.to_owned(), None, None, None);
+        ObjectInfo { id, name, scene_id, part_of, parent, far_away: false }
     }
 
     #[test]

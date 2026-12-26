@@ -161,6 +161,9 @@ gravity 0
 | `smooth_pictures` | `false` | Whether pictures are [smooth](editor.md#pictures) that do not say anything else |
 | `background` | 14161b | The background of every [camera](objects.md#camera) that has no color of its own |
 | `gravity` | 20 | The gravity of every [body](objects.md#body) that has none of its own |
+| `far` | `Runs` | What things do [far from the players](objects.md#far-from-the-players): `Rests`, `RunsSlower` or `Runs`. A new game has `Rests`. |
+| `far_every` | 10 | For `RunsSlower`: every so many ticks |
+| `far_screens` | 2 | How many screens beyond what a camera shows still count as near |
 
 The background and the gravity are for the objects in your scenes. A rule that adds a body itself chooses its gravity itself, and can ask for this one with `world.game_settings().gravity`.
 

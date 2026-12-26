@@ -310,6 +310,8 @@ pub struct ObjectInfo {
     pub part_of: Option<u64>,
     pub name: String,
     pub parent: Option<u64>,
+    /// Whether it is far from all players, and rests or runs slower.
+    pub far_away: bool,
 }
 
 /// The values of one object after a tick.

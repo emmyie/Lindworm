@@ -172,7 +172,7 @@ pub(crate) fn follow_all(world: &mut Emitting) {
 /// Runs right before objects are removed. Their trails stay until they have faded.
 pub(crate) fn let_trails_loose(world: &mut Emitting) {
     let is_leaving = world.objects.leaving();
-    for (id, trail) in world.trail.iter().filter(|(id, _)| is_leaving(*id)) {
+    for (id, trail) in world.trail.iter_all().filter(|(id, _)| is_leaving(*id)) {
         let (spot, _) = Spot::of(id, world.objects, world.place, world.overlay);
         let is_seen = !trail.is_gone() && !spot.is_in_overlay();
         let Some(order) = world.order_around(id).filter(|_| is_seen) else { continue };

@@ -76,6 +76,11 @@ impl Objects {
         id
     }
 
+    /// Those that [`Objects::take_new`] would return.
+    pub(crate) fn new_ones(&self) -> &[EntityId] {
+        &self.new
+    }
+
     /// The objects that were added since the last call, in their order.
     pub(crate) fn take_new(&mut self) -> Vec<EntityId> {
         core::mem::take(&mut self.new)

@@ -1,4 +1,6 @@
 use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, StateHash, StateHasher, Table};
 
@@ -28,6 +30,10 @@ pub trait AnyTable {
     fn has(&self, id: EntityId) -> bool;
     /// Whether no object has this component.
     fn is_empty(&self) -> bool;
+    /// See [`Table::hide`].
+    fn hide(&mut self, places: Option<Arc<Vec<u64>>>);
+    /// See [`Table::filled`].
+    fn filled(&self) -> &[u64];
     /// Gives the object a component with default values, if it has none yet.
     fn add(&mut self, id: EntityId);
     fn read(&self, id: EntityId, field: &str, objects: &Objects) -> Option<String>;
@@ -64,7 +70,15 @@ impl<T: Component> AnyTable for Table<T> {
     }
 
     fn is_empty(&self) -> bool {
-        self.iter().next().is_none()
+        self.iter_all().next().is_none()
+    }
+
+    fn hide(&mut self, places: Option<Arc<Vec<u64>>>) {
+        Table::hide(self, places);
+    }
+
+    fn filled(&self) -> &[u64] {
+        Table::filled(self)
     }
 
     fn add(&mut self, id: EntityId) {

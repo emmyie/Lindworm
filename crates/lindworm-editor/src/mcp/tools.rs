@@ -762,7 +762,8 @@ mod tests {
         a_name_is_followed_through_levels(&root, &ask);
 
         // What the player had chosen before a run is a part of its start.
-        saved.scene = saved.scene.replacen('\n', "\n\nown_setting 3 gold\n", 1);
+        // After the settings of the game, because what a player chose differs from those.
+        saved.scene = saved.scene.replacen("\n\nobject", "\n\nown_setting 3 gold\n\nobject", 1);
         runs.write("you-1", &saved).unwrap();
         let kept = json!({ "run": "you-1", "note": "with gold", "keep": "rich" });
         let played = ask("play", kept.clone()).unwrap();

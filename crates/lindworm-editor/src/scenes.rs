@@ -565,6 +565,7 @@ object 00000002 Glow
             part_of,
             name: name.to_owned(),
             parent: part_of,
+            far_away: false,
         };
         let objects = vec![
             object(1, Some(1), None, "Camera"),

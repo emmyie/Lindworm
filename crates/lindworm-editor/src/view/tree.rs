@@ -838,6 +838,7 @@ mod tests {
             part_of: None,
             name: String::new(),
             parent,
+            far_away: false,
         };
         let objects = vec![
             object(100, Some(a), None),
@@ -881,6 +882,7 @@ mod tests {
             part_of: None,
             name: String::new(),
             parent: None,
+            far_away: false,
         };
         let objects = vec![object(100, a), object(101, b)];
         let moment = Moment { objects, ..Moment::default() };

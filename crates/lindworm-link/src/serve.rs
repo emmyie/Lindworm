@@ -527,6 +527,7 @@ impl<W: Project> Host<W> {
             part_of: object.part_of.map(EntityId::to_bits),
             name: object.name.clone(),
             parent: object.parent.map(EntityId::to_bits),
+            far_away: blocks.resting.is_far(id),
         });
         let values = blocks.debug.values().iter();
         let moment = FromGame::Moment(Box::new(Moment {

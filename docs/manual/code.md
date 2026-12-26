@@ -86,6 +86,8 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.keys.of(2)` | What only [player 2](players.md) does |
 | `world.touches` | What [touched what](physics.md#touches) in the last physics |
 | `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
+| `world.is_resting(id)` | Whether an object [rests, far from the players](objects.md#far-from-the-players) |
+| `world.passed(id)` | How many ticks went by since rules last saw it: 1, or more after a rest |
 | `world.think_together(ids, …)` | Lets many objects [decide at once](#think-about-many-things-at-once), on all cores |
 | `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
 | `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
@@ -117,6 +119,7 @@ A table works like a map from objects to values:
 | `world.rain.remove(id)` | Takes it away |
 | `world.rain.iter()`, `iter_mut()` | All objects with the component, and their values |
 | `world.rain.ids()` | A list of those objects |
+| `world.rain.iter_all()`, `iter_all_mut()`, `ids_all()` | The same, with those that [rest](objects.md#far-from-the-players) |
 
 **Rust complains that `world` is borrowed?** Loop over `ids()`. That list is a copy, so you can change everything inside of the loop.
 
@@ -382,6 +385,31 @@ pub fn give_it_a_hat(world: &mut World) {
 ```
 
 `world.place` is relative to the outer object. `world.objects.place(&world.place, hat)` gives the place in the world.
+
+### Rules and things that rest
+
+Things [far from the players](objects.md#far-from-the-players) rest. Loops over `ids()` and `iter()` leave them out. When a rule has to count all of them, it asks for all, or it would think that every star was caught as soon as none is awake:
+
+```rust
+pub fn praise(world: &mut World) {
+    // With those that rest far away.
+    if world.tick % 600 == 0 && world.star.ids_all().is_empty() {
+        world.log.write("All stars are caught");
+    }
+}
+```
+
+Something with **Counts time** rests too, and hears how long it was left alone. This star glows a little more for every second that went by, seen or not:
+
+```rust
+pub fn ripen(world: &mut World) {
+    for id in world.star.ids() {
+        // 1 while somebody is near, and all the missed ticks after a rest.
+        let seconds = Fx::int(world.passed(id) as i32) * STEP;
+        world.shape[id].glow = (world.shape[id].glow + seconds).min(Fx::ONE);
+    }
+}
+```
 
 ### Remove things that are out of sight
 
