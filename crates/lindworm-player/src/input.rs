@@ -37,6 +37,18 @@ pub struct KeyReader {
     wheel: f32,
 }
 
+fn keys_of(binding: &Binding) -> &[Key] {
+    match binding {
+        Binding::Key(key) => std::slice::from_ref(key),
+        Binding::Keys(keys) => keys,
+        Binding::Stick(_) => &[],
+    }
+}
+
+fn has(bindings: &[Binding], key: Key) -> bool {
+    bindings.iter().any(|binding| keys_of(binding).contains(&key))
+}
+
 /// The player is asked for another key.
 struct Asked {
     action: String,
@@ -157,13 +169,6 @@ impl KeyReader {
 
     /// Every device on which something was pressed in this frame.
     fn newly_used(&self) -> Vec<Used> {
-        let has = |bindings: &[Binding], key: Key| {
-            bindings.iter().any(|binding| match binding {
-                Binding::Key(other) => *other == key,
-                Binding::Keys(keys) => keys.contains(&key),
-                Binding::Stick(_) => false,
-            })
-        };
         let actions = &self.now.0;
         let on_keyboard = |key: &Key| {
             if actions.iter().any(|action| has(&action.second, *key)) {
@@ -336,7 +341,7 @@ impl KeyReader {
         let controllers = self.hands.iter().filter_map(|hands| hands.controller);
         let strength = controllers.filter_map(|id| {
             let player = match self.seats.is_alone() {
-                true => 0,
+                true => 1,
                 false => self.seats.player_with(Device::Controller(id))?,
             };
             Some((id, *settings.rumble.get(player as usize)?))
@@ -384,15 +389,39 @@ impl KeyReader {
                 action.bindings.retain(|old| old.is_on_controller() != is_controller);
                 action.bindings.push(binding);
             }
+            self.take_from_second();
         }
         self.asked = Some(asked);
+    }
+
+    /// Nobody can choose the keys for a second person, so those are as the game has them. But
+    /// a key that was chosen for something else no longer is for that person.
+    fn take_from_second(&mut self) {
+        let is_first = |action: &Action, key: Key| {
+            self.first.get(&action.name).is_some_and(|first| has(&first.bindings, key))
+        };
+        let chosen = self.now.0.iter().flat_map(|action| {
+            let keys = action.bindings.iter().flat_map(keys_of);
+            keys.copied().filter(|key| !is_first(action, *key))
+        });
+        let chosen: Vec<Key> = chosen.collect();
+        for action in &mut self.now.0 {
+            let Some(first) = self.first.get(&action.name) else { continue };
+            action.second.clone_from(&first.second);
+            action
+                .second
+                .retain(|binding| !keys_of(binding).iter().any(|key| chosen.contains(key)));
+        }
     }
 
     /// What the player chose, to be saved. Actions with the keys that the game came
     /// with are left out, so that a later version of it can still change them.
     pub fn chosen(&self) -> Actions {
-        let is_new = |action: &&Action| self.first.get(&action.name) != Some(*action);
-        Actions(self.now.0.iter().filter(is_new).cloned().collect())
+        let is_new = |action: &&Action| {
+            self.first.get(&action.name).is_none_or(|first| first.bindings != action.bindings)
+        };
+        let new = self.now.0.iter().filter(is_new);
+        Actions(new.map(|action| Action { second: Vec::new(), ..action.clone() }).collect())
     }
 
     /// Brings back what was saved. Actions that the game no longer has are left out.
@@ -401,9 +430,9 @@ impl KeyReader {
             let saved = chosen.get(&action.name).filter(|saved| saved.kind == action.kind);
             if let Some(saved) = saved {
                 action.bindings.clone_from(&saved.bindings);
-                action.second.clone_from(&saved.second);
             }
         }
+        self.take_from_second();
     }
 
     // The keys in texts
@@ -922,7 +951,45 @@ button shoot
         assert_eq!(reader.rumble(&shaking), [(3, [0.5, 0.25])], "as player 2 feels it");
         reader.follow(&SettingsInfo { sent_away: vec![2], ..shaking.clone() });
         assert_eq!(use_all(&mut reader, NONE, [Some(NONE), None]).len(), 1);
-        assert_eq!(reader.rumble(&shaking), [(3, [0.9; 2])], "as whoever is alone feels it");
+        assert_eq!(reader.rumble(&shaking), [(3, [0.8; 2])], "as player 1 feels it");
+    }
+
+    #[test]
+    fn a_key_that_a_player_chose_is_not_for_a_second_person() {
+        let mut reader = for_many(2);
+        let first = reader.now.clone();
+        use_all(&mut reader, &[Key::D], [None; 2]);
+        reader.grant(&WishInfo::NewKey("shoot".to_owned()));
+        for keys in [&[Key::Up], NONE] {
+            use_all(&mut reader, keys, [None; 2]);
+        }
+        assert_eq!(use_all(&mut reader, &[Key::Up], [None; 2]).len(), 1, "nobody else joined");
+        // The same after the next start, also if the game has got the second keys since then.
+        let saved = Actions::parse(&reader.chosen().write()).unwrap();
+        assert_eq!(saved.0.len(), 1, "nothing else was chosen");
+        let mut next = for_many(2);
+        next.take_over(&saved);
+        assert!(next.now == reader.now);
+        next.grant(&WishInfo::FirstKeys);
+        assert!(next.now == first);
+    }
+
+    #[test]
+    fn keys_for_a_second_person_are_those_of_the_newest_version() {
+        let mut old = reader();
+        old.grant(&WishInfo::NewKey("move".to_owned()));
+        for key in [Key::I, Key::J, Key::K, Key::L] {
+            hold(&mut old, &[key]);
+            hold(&mut old, &[]);
+        }
+        let mut new = for_many(2);
+        let second = new.now.0.iter().map(|action| action.second.clone()).collect::<Vec<_>>();
+        new.take_over(&Actions::parse(&old.chosen().write()).unwrap());
+        assert!(text(&new).starts_with("I J K L,"), "{}", text(&new));
+        assert_eq!(
+            new.now.0.iter().map(|action| action.second.clone()).collect::<Vec<_>>(),
+            second
+        );
     }
 
     #[test]

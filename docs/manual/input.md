@@ -61,7 +61,7 @@ pub fn change_keys(world: &mut World) {
 }
 ```
 
-The next key or button that the player presses is the new one for `jump`. Until then, a text with `{jump}` says `(press a key)`, and the game gets no other keys. Escape leaves everything as it was. A new key replaces those on the keyboard and the mouse, and a new button of a controller replaces the ones there. Keys for a second person stay.
+The next key or button that the player presses is the new one for `jump`. Until then, a text with `{jump}` says `(press a key)`, and the game gets no other keys. Escape leaves everything as it was. A new key replaces those on the keyboard and the mouse, and a new button of a controller replaces the ones there. Keys for a second person stay, except for one that the player now uses: it belongs to them until `use_first_keys`.
 
 A [button in a menu](interface.md#settings-without-code) can do this without a rule.
 

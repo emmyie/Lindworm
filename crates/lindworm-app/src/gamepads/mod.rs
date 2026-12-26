@@ -18,8 +18,10 @@ const LONGEST_RUMBLE: Duration = Duration::from_millis(1000);
 /// are not in it stand still. The number is that of [`Gamepad::id`].
 pub(crate) type Rumbles = [(u32, [f32; 2])];
 
+/// From 0 to 1, whatever the game asks for. A browser does nothing at all with more.
 fn strength_for(id: u32, all: &Rumbles) -> [f32; 2] {
-    all.iter().find(|(other, _)| *other == id).map_or([0.0; 2], |(_, strength)| *strength)
+    let found = all.iter().find(|(other, _)| *other == id);
+    found.map_or([0.0; 2], |(_, strength)| strength.map(|part| part.clamp(0.0, 1.0)))
 }
 
 /// Knows what a controller was told last about shaking.
@@ -41,10 +43,10 @@ impl Rumble {
     }
 }
 
-/// From 0 to 1, as controllers want to have it.
+/// What is from 0 to 1, as controllers want to have it.
 #[cfg(not(target_family = "wasm"))]
 fn whole(strength: f32) -> u16 {
-    (strength.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16
+    (strength * f32::from(u16::MAX)) as u16
 }
 
 /// How far a trigger has to be pulled to count as pressed.
@@ -106,6 +108,12 @@ impl Gamepad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_controller_never_shakes_more_than_it_can() {
+        let all = [(3, [1.2, -0.1]), (4, [0.5, 0.25])];
+        assert_eq!([3, 4, 5].map(|id| strength_for(id, &all)), [[1.0, 0.0], [0.5, 0.25], [0.0; 2]]);
+    }
 
     #[test]
     fn controllers_are_told_again_before_they_stop() {
