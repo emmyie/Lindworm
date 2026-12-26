@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::{World, wall, words};
+use crate::{World, player, wall, words};
 
 const COLOR: Color = Color::hex(0xFF5D5D);
 const KNOCKBACK: Fx = fx!(9);
@@ -17,7 +17,7 @@ pub struct Hit {
     pub is_lucky: bool,
 }
 
-/// Runs after the player, and around walls and rocks. The waves add these while the game
+/// Runs after the closest player, and around walls and rocks. The waves add these while the game
 /// runs.
 #[derive(Component)]
 pub struct Chaser {
@@ -43,7 +43,6 @@ pub struct Chaser {
 
 pub fn update(world: &mut World) {
     let shows_ways = world.game.iter().any(|(_, game)| game.shows_ways);
-    let target = world.player.ids().first().map(|id| world.objects.place(&world.place, *id));
     for id in world.chaser.ids() {
         let chaser = &mut world.chaser[id];
         chaser.stunned.run();
@@ -62,14 +61,12 @@ pub fn update(world: &mut World) {
             world.sprite[id].flip = across < Fx::ZERO;
         }
 
-        let way = match &target {
-            Some(target) if !is_stunned => target.position - world.place[id].position,
-            _ => Vec2::ZERO,
-        };
+        let position = world.place[id].position;
+        let target = player::closest(world, position).filter(|_| !is_stunned);
+        let way = target.map_or(Vec2::ZERO, |target| target - position);
         let way = way.normalized_or(Vec2::ZERO);
         let way = go_around(world, id, way);
         if shows_ways {
-            let position = world.place[id].position;
             world.debug.line(position, position + way * fx!(2), COLOR);
         }
         let wanted = way * speed;

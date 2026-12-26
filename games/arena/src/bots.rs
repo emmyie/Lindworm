@@ -3,19 +3,37 @@ use lindworm::prelude::*;
 use crate::{World, wall, waves};
 
 /// Plays well enough to win most games. Stops when the game is over.
-pub fn careful(world: &World) -> Option<Pad> {
+pub fn careful(world: &World) -> Option<Pads> {
     world.ending.ids().is_empty().then(|| steer(world))
 }
 
+/// The same for two players.
+pub fn together(world: &World) -> Option<Pads> {
+    world.ending.ids().is_empty().then(|| steer_both(world))
+}
+
 /// Leaves the title screen, fights the waves, and then walks into the portal.
-pub fn steer(world: &World) -> Pad {
+pub fn steer(world: &World) -> Pads {
     if !world.title.ids().is_empty() {
-        return world.act(&["menu_press"], &[], Vec2::ZERO);
+        return world.act(&["menu_press"], &[], Vec2::ZERO).into();
     }
-    let Some(&player) = world.player.ids().first() else {
-        return Pad::default();
-    };
-    if waves::are_survived(world) { leave(world, player) } else { fight(world, player) }
+    play(world, 1).into()
+}
+
+pub fn steer_both(world: &World) -> Pads {
+    if !world.title.ids().is_empty() {
+        return world.click("Two players").unwrap_or_default().into();
+    }
+    Pads::of_players([1, 2].map(|number| play(world, number)))
+}
+
+fn play(world: &World, number: i32) -> Pad {
+    let own = world.player.iter().find(|(_, player)| player.number == number);
+    match own {
+        None => Pad::default(),
+        Some((player, _)) if waves::are_survived(world) => leave(world, player),
+        Some((player, _)) => fight(world, player),
+    }
 }
 
 /// Keeps away from the chasers, stays near the middle, and shoots at the closest one if no

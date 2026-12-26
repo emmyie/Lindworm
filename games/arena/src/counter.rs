@@ -13,6 +13,8 @@ pub enum Count {
     Result,
     /// The best results of all games.
     Best,
+    /// What a second player has to do.
+    Join,
 }
 
 /// Writes numbers into its text.
@@ -26,6 +28,8 @@ pub fn update(world: &mut World) {
     let kills = format!("{{chaser.png}} {}", game::kills(world));
     let wave = world.waves.iter().next().map(|(_, waves)| (waves.number, waves.count));
     let (number, count) = wave.unwrap_or_default();
+    let is_missing = game::places(world) > 1 && world.keys.players().len() < 2;
+    let join = if is_missing { "Player 2: press a button on a controller or a key" } else { "" };
     for (id, counter) in world.counter.iter() {
         world.text[id].text = match counter.shows {
             Count::Wave => format!("Wave {number}/{count}"),
@@ -33,6 +37,7 @@ pub fn update(world: &mut World) {
             Count::Time => time.clone(),
             Count::Result => format!("{time}    {kills}"),
             Count::Best => best::words(world),
+            Count::Join => join.to_owned(),
         };
     }
 }

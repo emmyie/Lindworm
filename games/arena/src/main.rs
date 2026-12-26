@@ -53,12 +53,15 @@ lindworm::project! {
     always {
         menu::update,
         menu::show_pointer,
+        game::let_others_join,
     }
     // They run one after the other, 60 times per second.
     systems {
         game::open_first_level,
+        title::count_players,
         game::count_time,
         hud::update,
+        player::come_and_go,
         player::walk,
         player::aim,
         player::shoot,
@@ -76,6 +79,7 @@ lindworm::project! {
     }
     bots {
         bots::careful,
+        bots::together,
     }
     checks {
         checks::everyone_is_on_the_floor,

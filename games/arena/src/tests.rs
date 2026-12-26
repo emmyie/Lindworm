@@ -10,12 +10,14 @@ use lindworm::testing::{
 };
 use lindworm::{Scene, Sim, Wish};
 
-use crate::bots::steer;
+use crate::bots::{steer, steer_both};
 use crate::{World, game};
 
-/// One run that is won and one that is lost, with the hashes that every computer must get.
-const RUNS: [(&str, Player, &str); 2] = [
+/// Runs that are won, alone and by two, and one that is lost, with the hashes that every
+/// computer must get.
+const RUNS: [(&str, Player, &str); 3] = [
     ("won", steer, include_str!("runs/won.txt")),
+    ("together", steer_both, include_str!("runs/together.txt")),
     ("lost", stand_still, include_str!("runs/lost.txt")),
 ];
 const ARENAS: [&str; 3] = ["arena1", "arena2", "arena3"];
@@ -29,11 +31,11 @@ const AFTER_THE_END: u32 = 2 * SECOND;
 const ESCAPE: [&str; 2] = ["pause", "menu_back"];
 
 /// Decides what to press.
-type Player = fn(&World) -> Pad;
+type Player = fn(&World) -> Pads;
 
 /// Leaves the title screen, and then does nothing.
-fn stand_still(world: &World) -> Pad {
-    if world.title.ids().is_empty() { Pad::default() } else { steer(world) }
+fn stand_still(world: &World) -> Pads {
+    if world.title.ids().is_empty() { Pads::default() } else { steer(world) }
 }
 
 fn scenes() -> Scene {
@@ -70,9 +72,9 @@ fn play(seed: u64, player: Player) -> Played {
     let mut left = AFTER_THE_END;
     while left > 0 {
         assert!(sim.tick() < 10 * 60 * SECOND, "seed {seed} never ends");
-        let pad = player(sim.game());
-        recording.push(&[pad]);
-        sim.step(&[pad]);
+        let pads = player(sim.game());
+        recording.push(&pads);
+        sim.step(&pads);
         if let Some(level) = sim.game().level()
             && levels.last().is_none_or(|last| last != level)
         {
@@ -103,7 +105,7 @@ fn the_scenes_fit_the_game() {
 fn runs_are_the_same_on_every_computer() {
     for (name, player, expected) in RUNS {
         let played = play(SEED, player);
-        assert_eq!(game::health(played.end.game()) > 0, name == "won");
+        assert_eq!(game::health(played.end.game()) > 0, name != "lost", "{name}");
         if let Err(error) = check_stored_hashes(&played.recording, expected) {
             panic!("the run `{name}`: {error}");
         }
@@ -158,7 +160,7 @@ fn a_new_round_starts_with_everything() {
     let mut sim = start(SEED);
     // Long enough to shoot some chasers.
     while sim.tick() < 10 * SECOND {
-        sim.step(&[steer(sim.game())]);
+        sim.step(&steer(sim.game()));
     }
     assert!(game::kills(sim.game()) > 0);
     while !is_over(sim.game()) {
@@ -352,9 +354,9 @@ fn a_player_outside_of_the_arena_is_noticed() {
 fn everything_can_be_heard() {
     let mut menus = start(SEED);
     let mut in_menus = Vec::new();
-    for (held, way) in
-        [(None, vec2!(0, 0)), (None, vec2!(0, -1)), (Some("menu_press"), vec2!(0, 0))]
-    {
+    // Down to the settings.
+    let (nothing, down) = ((None, vec2!(0, 0)), (None, vec2!(0, -1)));
+    for (held, way) in [nothing, down, nothing, down, (Some("menu_press"), vec2!(0, 0))] {
         let pad = menus.game().act(held.as_slice(), &[("menu_move", way)], Vec2::ZERO);
         menus.step(&[pad]);
         in_menus.extend(menus.game().soundscape().played.into_iter().map(|sound| sound.file));
@@ -535,10 +537,87 @@ fn going_back_after_wrong_guesses_changes_nothing() {
             }
         } else {
             let player = if rounds == 0 { stand_still } else { steer };
-            let pad = player(world);
+            let pad = player(world).first();
             step(&mut sim, pad);
             fighting += u32::from(rounds > 0);
         }
     }
     check_wrong_guesses(&recording, 1..=30).unwrap();
+}
+
+/// A fight for two in the first arena, and nobody has joined yet.
+fn duo() -> Trial<World> {
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena1"));
+    trial.world.game.iter_mut().for_each(|(_, game)| game.players = 2);
+    trial.wait(2);
+    trial
+}
+
+fn two(one: Pad, other: Pad) -> Pads {
+    Pads::of_players([one, other])
+}
+
+/// The numbers of the players who are in the arena.
+fn in_arena(trial: &Trial<World>) -> Vec<i32> {
+    trial.world.player.iter().map(|(_, player)| player.number).collect()
+}
+
+#[test]
+fn two_can_play_together() {
+    let played = play(SEED, steer_both);
+    assert_eq!(played.levels, ["title", "arena1", "arena2", "arena3", "ending"]);
+    // 141 for one, and half as many more, except in the wave that begins before both are there.
+    assert_eq!(game::kills(played.end.game()), 208);
+}
+
+#[test]
+fn a_second_player_comes_and_goes() {
+    let mut trial = duo();
+    let hint = |trial: &Trial<World>| {
+        let mut texts = trial.world.text.iter();
+        texts.any(|(_, text)| text.text.starts_with("Player 2: press"))
+    };
+    assert_eq!((in_arena(&trial), hint(&trial)), (vec![1], true));
+    trial.step(two(Pad::default(), Pad::default()));
+    trial.step(two(Pad::default(), Pad::default()));
+    assert_eq!((in_arena(&trial), hint(&trial)), (vec![1, 2], false));
+    let place = |trial: &Trial<World>, player: usize| {
+        trial.world.place[trial.world.player.ids()[player]].position
+    };
+    let before = [place(&trial, 0), place(&trial, 1)];
+    let right = trial.world.act(&[], &[("move", vec2!(1, 0))], Vec2::ZERO);
+    for _ in 0..20 {
+        trial.step(two(Pad::default(), right));
+    }
+    assert!(place(&trial, 1).x > before[1].x + fx!(1), "player 2 walks");
+    assert!(place(&trial, 0).x < before[1].x + fx!(1), "player 1 does not");
+
+    // The controller is gone. The game waits, and goes on without that player.
+    trial.step(two(Pad::default(), Pad::lost()));
+    trial.step(two(Pad::default(), Pad::lost()));
+    assert!(trial.world.is_paused());
+    let go_on = trial.world.act(&["menu_back"], &[], Vec2::ZERO);
+    trial.step(two(go_on, Pad::lost()));
+    for _ in 0..3 {
+        trial.step(two(Pad::default(), Pad::lost()));
+    }
+    assert!(!trial.world.is_paused());
+    assert_eq!(trial.world.keys.sent_away(), [2]);
+    trial.wait(2);
+    assert_eq!(in_arena(&trial), [1]);
+}
+
+#[test]
+fn chasers_run_after_whoever_is_closest() {
+    let mut trial = duo();
+    trial.step(two(Pad::default(), Pad::default()));
+    trial.step(two(Pad::default(), Pad::default()));
+    let players = trial.world.player.ids();
+    trial.world.place[players[0]].position = vec2!(-10, 0);
+    trial.world.place[players[1]].position = vec2!(10, 0);
+    let chaser = trial.world.add_scene("parts/chaser", vec2!(5, 0));
+    for _ in 0..30 {
+        trial.step(two(Pad::default(), Pad::default()));
+    }
+    assert!(trial.world.place[chaser].position.x > fx!(6), "to player 2 on the right");
 }
