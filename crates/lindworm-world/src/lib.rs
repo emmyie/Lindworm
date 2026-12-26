@@ -49,6 +49,7 @@ mod sheet;
 mod sound;
 mod sprite;
 mod text;
+mod think;
 mod tiles;
 mod timer;
 mod trail;
@@ -130,6 +131,7 @@ pub mod __private {
     pub use crate::rebuild::Rebuild;
     pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;
+    pub use crate::think::think_together;
     pub use crate::tiles::{
         cell_at, cell_center, cell_distance, cells_beside, cells_of_kind, set_tile, tile_kind,
     };

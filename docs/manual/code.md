@@ -86,6 +86,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.keys.of(2)` | What only [player 2](players.md) does |
 | `world.touches` | What [touched what](physics.md#touches) in the last physics |
 | `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
+| `world.think_together(ids, …)` | Lets many objects [decide at once](#think-about-many-things-at-once), on all cores |
 | `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
 | `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
 | `world.game_settings()` | The [settings of the game](files.md#gamesettings), such as its title and version. They never change while it runs. |
@@ -583,6 +584,31 @@ pub fn twinkle(world: &mut World) {
     }
 }
 ```
+
+### Think about many things at once
+
+A rule does one object after the other, on one core of the processor. If each of many objects has to work something out, such as who is near or what is in the way, `world.think_together` lets them all do it at once, on all cores:
+
+```rust
+pub fn spread_out(world: &mut World) {
+    let stars = world.star.ids();
+    // All of them look at the world as it is now.
+    let ways = world.think_together(stars, |world, id| {
+        let place = world.place[id].position;
+        let near = world.near(place, fx!(1)).into_iter().filter(|other| world.star.has(*other));
+        near.fold(Vec2::ZERO, |way, other| way + place - world.place[other].position)
+    });
+    // Then each of them moves, one after the other.
+    for (id, way) in ways {
+        world.place[id].position += way.normalized_or(Vec2::ZERO) * STEP;
+    }
+}
+```
+
+- The function gets the world only to look at it. It cannot change anything or draw random numbers. Do that when you go through the answers.
+- The answers come in the order of the list, and are the same on every computer, however many cores it has.
+- It pays for thousands of objects, or for a few that each search for long. With 20,000 that each look around, eight cores take about a sixth of the time. For a handful, a loop is as quick.
+- Whatever the function takes from the rule around it has to be moved into it, as in `move |world, id| …`.
 
 ## Find mistakes
 

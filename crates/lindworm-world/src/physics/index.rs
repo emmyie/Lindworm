@@ -11,7 +11,7 @@
 
 use alloc::vec::Vec;
 use core::hint::spin_loop;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use lindworm_sim::{EntityId, Table, Watch};
 
@@ -32,6 +32,12 @@ const MORE: u32 = 4096;
 /// After this many ticks without any question, the memory is given back. It is ten seconds.
 const PATIENCE: u32 = 600;
 
+/// Nobody has taken over the changes since the world is shared.
+const NOT_YET: u8 = 0;
+const CURRENT: u8 = 1;
+/// It is quicker to look at all colliders, or there is no other way.
+const UNUSABLE: u8 = 2;
+
 /// Finds the colliders around a place.
 #[derive(Default)]
 pub struct Index {
@@ -40,6 +46,9 @@ pub struct Index {
     /// the same rules.
     quiet: u32,
     is_asked: AtomicBool,
+    /// Set while the world is only read, by many threads at once. Then the first question takes
+    /// over what changed, and all later ones search without the lock. It says how far that is.
+    shared: Option<AtomicU8>,
     /// What physics knows about colliders that stand still.
     pub(super) still: Still,
 }
@@ -104,6 +113,30 @@ impl Index {
         self.quiet = if is_asked { 0 } else { self.quiet.saturating_add(1) };
     }
 
+    /// Says that from now on the world is only read, or that this is over.
+    pub fn share(&mut self, is_shared: bool) {
+        self.shared = is_shared.then(AtomicU8::default);
+    }
+
+    /// Brings the index up to date. Returns a lock if other threads could change it while it is
+    /// searched, and nothing at all if it cannot be used.
+    fn current<'a>(&self, nearby: &'a Nearby, blocks: &Blocks) -> Option<Option<Lock<'a>>> {
+        let Some(shared) = &self.shared else {
+            let lock = Lock::wait_for(&nearby.lock);
+            nearby.take_over(blocks)?;
+            return Some(Some(lock));
+        };
+        if shared.load(Ordering::Acquire) == NOT_YET {
+            let _lock = Lock::wait_for(&nearby.lock);
+            if shared.load(Ordering::Relaxed) == NOT_YET {
+                let is_usable = nearby.take_over(blocks).is_some();
+                let now = if is_usable { CURRENT } else { UNUSABLE };
+                shared.store(now, Ordering::Release);
+            }
+        }
+        (shared.load(Ordering::Relaxed) == CURRENT).then_some(None)
+    }
+
     #[cfg(test)]
     pub(super) fn has_room(&self) -> bool {
         self.nearby.is_some()
@@ -123,8 +156,7 @@ impl Index {
         let nearby = self.nearby.as_ref()?;
         let mut found = Vec::new();
         {
-            let _lock = Lock::wait_for(&nearby.lock);
-            nearby.take_over(blocks)?;
+            let _lock = self.current(nearby, blocks)?;
             for area in areas {
                 nearby.lists.meeting(&area, |index| found.push(index)).then_some(())?;
             }

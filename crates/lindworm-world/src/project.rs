@@ -792,6 +792,47 @@ macro_rules! __world {
                 (world, issues)
             }
 
+            /// Lets every one of these objects look at the world and decide something, on
+            /// all cores of the computer. Nothing changes while they do. The answers come in
+            /// the order of the list, so that the rule can then act on them one by one. The
+            /// result is the same with any number of cores.
+            ///
+            /// It pays when a decision takes long, such as a search around walls, or when
+            /// there are thousands of them.
+            ///
+            /// ```
+            /// # use lindworm_world::{Fx, Place, Project, Table, Vec2, fx, vec2};
+            /// # extern crate lindworm_world as lindworm;
+            /// # lindworm::project! { components {} systems {} }
+            /// # let mut world = World::empty(0);
+            /// # let crowd = world.objects.add("Enemy");
+            /// # world.place.set(crowd, Place::at(vec2!(5, 0)));
+            /// let enemies = world.place.ids();
+            /// let ways = world.think_together(enemies, |world, id| {
+            ///     let others = world.near(world.place[id].position, fx!(2));
+            ///     (Vec2::ZERO - world.place[id].position).normalized_or(Vec2::ZERO) * fx!(3)
+            ///         + Vec2::new(Fx::int(others.len() as i32), Fx::ZERO)
+            /// });
+            /// for (id, way) in ways {
+            ///     world.place[id].position += way * lindworm::STEP;
+            /// }
+            /// ```
+            ///
+            /// The function only gets a shared world, so it cannot draw random numbers or
+            /// change anything. Do that when you go through the answers.
+            ///
+            /// # Panics
+            ///
+            /// If `decide` does.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn think_together<T: Send + 'static>(
+                &mut self,
+                objects: $crate::__private::Vec<$crate::EntityId>,
+                decide: impl Fn(&World, $crate::EntityId) -> T + Send + Sync + 'static,
+            ) -> $crate::__private::Vec<($crate::EntityId, T)> {
+                $crate::__private::think_together(self, World::empty(0), objects, decide)
+            }
+
             /// Adds a copy of a scene, such as a bullet, and returns the object at
             /// its top. Change its values right away: nothing has seen it yet.
             ///

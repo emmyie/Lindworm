@@ -136,6 +136,8 @@ Who wakes has to follow from the state alone, because a copy of a world knows no
 
 `world.near` and `world.on_line` find colliders without physics. They use an index: a box around each collider, in lists that say which boxes are in which part of the world. The tables of places and colliders and the list of objects note what changes, and each question first takes over what changed since the one before. This works although a question only has a shared world, because the index is made of atomic numbers. A call then looks at what the index finds, the way it is now. So the index only saves time, and never decides an answer. It is not a part of the state either.
 
+With `world.think_together`, a rule lets many threads ask at the same time (`think.rs`). The world only is read while they do, so the first question takes over the changes and all later ones search without the lock.
+
 ### Maps
 
 A map is one object with one component, `Tiles`, and not an object for each tile. Its cells are kept in chunks of 16 x 16, which copies share until one of them changes. A snapshot of a large map therefore costs almost nothing, and a rule that changes a tile copies one chunk. What is drawn shares the chunks too, so no frame copies them.
