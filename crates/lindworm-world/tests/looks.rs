@@ -529,3 +529,22 @@ fn a_picture_for_a_window_holds_only_the_chunks_that_it_can_see() {
     assert_eq!(chunks(vec![run.world.picture()]), 3);
     assert_eq!(chunks(run.world.pictures_in(0)), 1);
 }
+
+#[test]
+fn a_map_in_a_layer_is_cut_where_the_layer_is_looked_at() {
+    let camera = "\nobject 00000002 Camera\n  place\n    position 1000 0\n  camera\n";
+    let layer = "\nobject 00000003 Layer\n  place\n  backdrop\n    scroll 0.5 0.5\n";
+    let map = WATER.split_once("\npicture").unwrap().0;
+    let lake = map.split_once('\n').unwrap().1.replace("Lake\n", "Lake\n  in 00000003\n");
+    let mut run = Run::of(&[camera, layer, &lake].concat());
+    let id = run.find("Lake");
+    // Half of the way to the camera, where half the speed puts it on the screen.
+    run.world.tiles[id].cells.set(lindworm::Cell::new(500, 0), Some(lindworm::Tile::new(1)));
+    run.world.tiles[id].cells.set(lindworm::Cell::new(1000, 0), Some(lindworm::Tile::new(1)));
+    let items = run.world.pictures_in(0).remove(0).items;
+    let Some(Look::Tiles(map)) = items.into_iter().map(|item| item.look).next() else {
+        panic!("the map is seen")
+    };
+    let tiles = map.cells.iter().map(|(cell, _)| cell.x).collect::<Vec<_>>();
+    assert_eq!(tiles, [500]);
+}

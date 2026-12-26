@@ -290,14 +290,16 @@ impl Painted {
     /// Without the chunks that are not in `sight`, so that whoever draws it, also through a
     /// pipe, only gets what can be seen.
     fn seen(mut self, sight: Option<&Area>) -> Painted {
-        let Some(Area { from, to }) = sight else { return self };
-        let [mut low, mut high] = box_of(self.grid, &self.place, self.size, [*from, *to]);
-        if self.ground.is_some() {
-            // Tall tiles stick into the view from further away.
-            let tallest = i32::try_from(TALLEST).unwrap_or(i32::MAX);
-            low = low.beside(-tallest, -tallest);
-            high = high.beside(tallest, tallest);
-        }
+        let Some(area) = sight else { return self };
+        // Tiles stick into the view from further away, the tall ones over a ground most of all.
+        // One can be turned or lie on its side, so its long side counts both ways.
+        let scaled = |size: Fx, scale: Fx| size.saturating_mul(scale);
+        let across = scaled(self.size.x, self.place.scale.x);
+        let longest = across.max(scaled(self.size.y, self.place.scale.y));
+        let cells = if self.ground.is_some() { TALLEST } else { 1 };
+        let far = longest.saturating_mul(Fx::int(i32::try_from(cells).unwrap_or(i32::MAX)));
+        let Area { from, to } = area.wider(far);
+        let [low, high] = box_of(self.grid, &self.place, self.size, [from, to]);
         self.cells = self.cells.only(low, high);
         self
     }
@@ -582,7 +584,12 @@ impl Picture {
             if painted.area().is_none_or(|area| !sight.has(id, &area)) {
                 continue;
             }
-            let painted = painted.seen(sight.area.as_ref());
+            // Where the map itself is looked at. A backdrop that repeats shows all of itself.
+            let looked_at = match backdrop_around(blocks, id, center) {
+                Some(moved) => sight.area.and_then(|area| moved.sight(area)),
+                None => sight.area,
+            };
+            let painted = painted.seen(looked_at.as_ref());
             let (place, size) = tiles.grid(&place_of(id));
             let item = |look| (tiles.order, item(id, &place, size, tiles.color, look));
             let rows = painted.rows(sight.area.as_ref());
