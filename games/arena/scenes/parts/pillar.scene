@@ -10,4 +10,4 @@ object 00000001 Pillar
     form Free
     points -0.9375 0.25, -0.4375 1, 0.4375 1, 0.9375 0.25, 0.9375 -0.25, 0.4375 -1, -0.4375 -1, -0.9375 -0.25
     friction 0
-  rock
+    layers wall

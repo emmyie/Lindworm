@@ -11,6 +11,8 @@ object 00000001 Bullet
     frames shine
   collider
     form Round
+    layers shot
+    meets chaser, wall
     size 0.3 0.3
     solid false
   body

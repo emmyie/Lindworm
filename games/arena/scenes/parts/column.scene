@@ -10,4 +10,4 @@ object 00000001 Column
     form Capsule
     size 4 1.2
     friction 0
-  rock
+    layers wall

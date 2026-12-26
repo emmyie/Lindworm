@@ -10,4 +10,4 @@ object 00000001 Crystal
     form Diamond
     size 1.4 2.5
     friction 0
-  rock
+    layers wall

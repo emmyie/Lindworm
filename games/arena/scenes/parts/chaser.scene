@@ -11,6 +11,7 @@ object 00000001 Chaser
   collider
     form Round
     friction 0
+    layers chaser
     size 0.9 0.9
   body
     gravity 0

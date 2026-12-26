@@ -22,12 +22,12 @@ mod hud;
 mod menu;
 mod player;
 mod portal;
-mod rock;
 mod room;
 mod settings;
 #[cfg(test)]
 mod tests;
 mod title;
+mod wall;
 mod waves;
 mod words;
 
@@ -41,7 +41,6 @@ lindworm::project! {
         waves: waves::Waves,
         gate: gate::Gate,
         portal: portal::Portal,
-        rock: rock::Rock,
         guide: guide::Guide,
         speech: guide::Speech,
         room: room::Room,

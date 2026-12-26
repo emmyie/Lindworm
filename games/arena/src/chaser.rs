@@ -1,6 +1,6 @@
 use lindworm::prelude::*;
 
-use crate::{World, rock, words};
+use crate::{World, wall, words};
 
 const COLOR: Color = Color::hex(0xFF5D5D);
 const KNOCKBACK: Fx = fx!(9);
@@ -75,14 +75,14 @@ pub fn update(world: &mut World) {
 /// The way to the player, or along what is in between.
 fn go_around(world: &mut World, id: EntityId, way: Vec2) -> Vec2 {
     let turns = most_turns(world, id);
-    let Some(along) = rock::way_around(world, id, way, turns % 2 != 0) else { return way };
+    let Some(along) = wall::way_around(world, id, way, turns % 2 != 0) else { return way };
     world.chaser[id].turns = turns;
     if along.dot(way) >= fx!(-0.5) {
         return along;
     }
     // It would go back, as in a corner between a rock and a wall. The other side is better.
     world.chaser[id].turns += 1;
-    rock::way_around(world, id, way, turns % 2 == 0).unwrap_or(way)
+    wall::way_around(world, id, way, turns % 2 == 0).unwrap_or(way)
 }
 
 /// Those that touch at a wall go the same way, or they would block each other. The one that
