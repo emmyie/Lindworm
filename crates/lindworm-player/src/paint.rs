@@ -767,7 +767,8 @@ mod tests {
         let frame =
             FrameInfo { picture: "a.png".into(), columns: 8, rows: 8, ..Default::default() };
         let swaps = Vec::new();
-        let look = MapInfo { frame, cells, swaps, grid, ground, by_row: false, start: [0; 2] };
+        let look =
+            MapInfo { frame, cells, gone: None, swaps, grid, ground, by_row: false, start: [0; 2] };
         let look = DrawnLook::Tiles(look);
         Drawn { look, half: [0.5, 0.3], angle, ..scenery(1, 0.7, 0.0).items.remove(0) }
     }

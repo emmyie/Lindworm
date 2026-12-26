@@ -350,6 +350,32 @@ impl Cells {
         })
     }
 
+    /// What is different from `old`: the chunks that changed or are new, shared with these, and
+    /// the lower left cells of those that are gone. What both share takes no time. With
+    /// [`Cells::apply`], `old` can be made into these.
+    pub fn changed_since(&self, old: &Cells) -> (Cells, Vec<Cell>) {
+        let (mut changed, mut gone) = (Chunks::default(), Vec::new());
+        for key in self.chunks.differing(&old.chunks) {
+            match self.chunks.shared(key) {
+                Some(chunk) => changed.put(key, chunk.clone()),
+                None => gone.push(corner(key)),
+            }
+        }
+        (Cells { chunks: changed }, gone)
+    }
+
+    /// Takes over what [`Cells::changed_since`] found.
+    pub fn apply(&mut self, changed: &Cells, gone: &[Cell]) {
+        for cell in gone {
+            self.chunks.remove(locate(*cell).0);
+        }
+        for key in changed.chunks.keys() {
+            if let Some(chunk) = changed.chunks.shared(key) {
+                self.chunks.put(key, chunk.clone());
+            }
+        }
+    }
+
     /// How many [`Cells::chunks`] there are.
     pub fn count_chunks(&self) -> u32 {
         self.chunks.len()

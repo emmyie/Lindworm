@@ -14,6 +14,7 @@ mod describe;
 mod framing;
 mod hashes;
 mod land;
+mod maps;
 mod message;
 mod process;
 mod serve;

@@ -520,6 +520,9 @@ pub struct MapInfo {
     /// Copying them costs next to nothing, however large the map is.
     #[serde(with = "cells")]
     pub cells: Cells,
+    /// Only between a game and the editor: if this is there, `cells` has only what changed
+    /// since the last picture, and these chunks, by their lower left cells, are gone.
+    pub gone: Option<Vec<[i32; 2]>>,
     pub swaps: Vec<SwapInfo>,
     #[serde(with = "grid")]
     pub grid: Grid,

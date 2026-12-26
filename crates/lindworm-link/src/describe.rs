@@ -282,6 +282,7 @@ fn painted(map: &Painted) -> MapInfo {
     MapInfo {
         frame: frame(&map.frame),
         cells: map.cells.clone(),
+        gone: None,
         swaps: map.swaps.iter().map(swap).collect(),
         grid: map.grid,
         ground: map.ground.map(|it| [it.left, it.bottom, it.width, it.height]),

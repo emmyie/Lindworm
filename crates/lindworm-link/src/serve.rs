@@ -15,6 +15,7 @@ use lindworm_world::{
 use crate::clock::{RuleClock, nanos};
 use crate::describe::{exact_point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
+use crate::maps::Maps;
 use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
@@ -204,6 +205,8 @@ struct Host<W: Project> {
     crash: Option<CrashInfo>,
     broken: Option<BrokenCheck>,
     watched: Option<EntityId>,
+    /// What the editor has of the maps, so that only what changes is sent.
+    maps: Maps,
     /// The shape of what shows the game, if somebody said it. It can be another one than that
     /// in the inputs, which come from an earlier day when a run is repeated.
     window: Option<u16>,
@@ -251,6 +254,7 @@ impl<W: Project> Host<W> {
             crash: None,
             broken: None,
             watched: None,
+            maps: Maps::default(),
             window: None,
             tracing: None,
             took: None,
@@ -508,6 +512,8 @@ impl<W: Project> Host<W> {
         let tick = tick.min(end);
         let (watched, crash, broken) = (self.watched, self.crash.clone(), self.broken.clone());
         let (window, took, (sending, bytes)) = (self.window, self.took.take(), self.sent);
+        // Taken out, because the state that is shown is borrowed from here.
+        let mut maps = mem::take(&mut self.maps);
         let (now, before) = self.find(tick, watched.is_some())?;
         let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
         let watched = watched.filter(is_there);
@@ -519,8 +525,9 @@ impl<W: Project> Host<W> {
             Some(window) => world.pictures_in(window),
             None => vec![world.picture()],
         };
-        let views =
+        let mut views =
             with_signs_of_life(|| true, || seen().iter().map(picture).collect::<Vec<Scenery>>());
+        maps.pack(&mut views);
         let picture = nanos(start.elapsed());
         let blocks = world.blocks();
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
@@ -549,6 +556,7 @@ impl<W: Project> Host<W> {
             values: values.map(|named| (named.name.clone(), named.value.clone())).collect(),
             work: took.map(|took| Work { picture, sending, bytes, ..took }),
         }));
+        self.maps = maps;
         let start = Instant::now();
         let bytes = framing::write(&mut io::stdout().lock(), &moment)?;
         self.sent = (nanos(start.elapsed()), bytes);

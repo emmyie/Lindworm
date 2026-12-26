@@ -195,12 +195,28 @@ impl Chunks {
         block.slot(key, || Arc::new([0; (SIDE * SIDE) as usize]))
     }
 
+    /// The chunk with this key, to share it.
+    pub fn shared(&self, key: Key) -> Option<&Arc<Chunk>> {
+        let (_, field) = &self.fields[self.find(key).ok()?];
+        field.get(shifted(key, BLOCK))?.get(key)
+    }
+
+    /// Takes a chunk that may be shared with others.
+    pub fn put(&mut self, key: Key, chunk: Arc<Chunk>) {
+        *self.slot(key) = chunk;
+    }
+
+    /// The keys of all chunks, in their order.
+    pub fn keys(&self) -> impl Iterator<Item = Key> {
+        self.iter().map(|(key, _)| key)
+    }
+
     /// The chunks from the row and column `low` to `high`, both included. They are shared with
     /// these, not copied.
     pub fn only(&self, low: Key, high: Key) -> Chunks {
         let mut found = Chunks::default();
         for (key, chunk) in self.shared_within(low, high) {
-            *found.slot(key) = chunk.clone();
+            found.put(key, chunk.clone());
         }
         found
     }

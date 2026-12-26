@@ -6,6 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::framing::{self, Piece, Splitter};
+use crate::maps::Maps;
 use crate::{FromGame, ToGame};
 
 /// The version of the engine that this program was built with.
@@ -133,6 +134,7 @@ fn read(mut from: impl Read, to: &SyncSender<Received>) {
     let mut splitter = Splitter::default();
     let mut buffer = vec![0; READ_AT_ONCE];
     let mut is_past = false;
+    let mut maps = Maps::default();
     while let Ok(length @ 1..) = from.read(&mut buffer) {
         for piece in splitter.push(&buffer[..length]) {
             let received = match piece {
@@ -146,7 +148,12 @@ fn read(mut from: impl Read, to: &SyncSender<Received>) {
                 Piece::Message(FromGame::Ready { engine, .. }) if engine != VERSION => {
                     Received::OtherVersion
                 }
-                Piece::Message(message) => Received::Message(message),
+                Piece::Message(mut message) => {
+                    if let FromGame::Moment(moment) = &mut message {
+                        maps.unpack(&mut moment.views);
+                    }
+                    Received::Message(message)
+                }
                 Piece::Text(text) => Received::Output(text),
                 Piece::Unreadable => Received::OtherVersion,
             };
