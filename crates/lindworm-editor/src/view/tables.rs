@@ -19,10 +19,10 @@ const LIST: f32 = 168.0;
 const NAMES: f32 = 196.0;
 const LINE: f32 = 29.0;
 /// The room behind a value for the button that takes it back.
-const BESIDE: f32 = 20.0;
+pub const BESIDE: f32 = 20.0;
 const HANDLE: f32 = 9.0;
 /// The room for the bar on the right.
-const SCROLL_BAR: f32 = 8.0;
+pub const SCROLL_BAR: f32 = 8.0;
 
 /// What is shown of the tables.
 #[derive(Default)]
@@ -33,13 +33,28 @@ pub struct TablesState {
     marked: String,
     must_show: bool,
     search: String,
-    /// How far the columns are moved to the left.
-    sideways: f32,
+    columns: Sideways,
+    /// The translations are shown, and no table.
+    is_translating: bool,
+}
+
+/// How far the columns of a grid are moved to the left.
+#[derive(Default)]
+pub struct Sideways {
+    pub by: f32,
     /// The same when the bar below them was taken.
     grabbed: f32,
 }
 
 impl TablesState {
+    pub fn shows_languages(&self) -> bool {
+        self.is_translating
+    }
+
+    pub fn show_languages(&mut self) {
+        self.is_translating = true;
+    }
+
     /// The name of the table that is shown.
     pub fn shown(&self) -> &str {
         &self.open
@@ -52,8 +67,9 @@ pub fn show_row(workspace: &mut Workspace, table: &str, row: &str) {
     workspace.focus = Focus::Panels;
     let state = &mut workspace.view.tables;
     if state.open != table {
-        state.sideways = 0.0;
+        state.columns.by = 0.0;
     }
+    state.is_translating = false;
     (state.open, state.marked) = (table.to_owned(), row.to_owned());
     state.search.clear();
     state.must_show = !row.is_empty();
@@ -76,19 +92,24 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     ui.fill(area, ui.theme.panel);
     let header = area.cut_top(HEADER);
     let names = workspace.table_names();
-    let is_changed = names.iter().any(|name| !workspace.is_table_saved(name));
+    let mut codes = workspace.document.all().languages.iter().map(|language| &language.code);
+    let is_changed = names.iter().any(|name| !workspace.is_table_saved(name))
+        || codes.any(|code| !workspace.is_language_saved(code));
     let tab = Tab { icon: Some(Icon::Table), is_changed, ..Tab::new("Data") };
     ui.tabs(header, &[tab], 0);
     focus_on_click(workspace, ui, area, Focus::Panels);
-    if names.is_empty() {
-        return show_first(workspace, ui, area);
-    }
     if !names.contains(&workspace.view.tables.open) {
-        names[0].clone_into(&mut workspace.view.tables.open);
+        workspace.view.tables.open = names.first().cloned().unwrap_or_default();
     }
     let list = area.cut_left(LIST);
     ui.fill(area.cut_left(1.0), ui.theme.line);
     show_list(workspace, ui, list, &names);
+    if workspace.view.tables.is_translating {
+        return super::languages::show(workspace, ui, area.inset(12.0, 10.0));
+    }
+    if names.is_empty() {
+        return show_first(workspace, ui, area);
+    }
     let name = workspace.view.tables.open.clone();
     show_table(workspace, ui, area.inset(12.0, 10.0), &name);
 }
@@ -120,10 +141,13 @@ fn show_list(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect, names: &[St
     ui.scroll(Id::new("tables of data"), area, |ui, content| {
         let mut rest = content;
         rest.cut_top(6.0);
+        show_translations(workspace, ui, rest.cut_top(ROW));
+        rest.cut_top(6.0);
         for name in names {
             let line = rest.cut_top(ROW);
             let back = line.inset(6.0, 0.0);
-            if workspace.view.tables.open == *name {
+            let tables = &workspace.view.tables;
+            if tables.open == *name && !tables.is_translating {
                 ui.round(back, ui.accent.opacity(0.2));
             } else if ui.hovers(line) {
                 ui.round(back, ui.theme.raised);
@@ -144,6 +168,23 @@ fn show_list(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect, names: &[St
         }
         rest.top - content.top
     });
+}
+
+/// The first line of the list, which is no table.
+fn show_translations(workspace: &mut Workspace, ui: &mut Ui, line: Rect) {
+    let back = line.inset(6.0, 0.0);
+    if workspace.view.tables.is_translating {
+        ui.round(back, ui.accent.opacity(0.2));
+    } else if ui.hovers(line) {
+        ui.round(back, ui.theme.raised);
+    }
+    let mut inside = back.inset(8.0, 0.0);
+    ui.icon(inside.cut_left(16.0), Icon::Languages, 15.0, ui.theme.muted);
+    inside.cut_left(7.0);
+    ui.text(inside, "Translations", Style::Body, ui.theme.text);
+    if ui.clicks(line) {
+        super::show_text(workspace, "");
+    }
 }
 
 fn show_table(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect, name: &str) {
@@ -264,7 +305,7 @@ fn columns(ui: &mut Ui, info: &ComponentInfo) -> Vec<(FieldInfo, f32)> {
         FieldKind::Color => 104.0,
         FieldKind::Choice(_) => 124.0,
         FieldKind::Vector => 148.0,
-        FieldKind::Text | FieldKind::List(_) | FieldKind::Layers => 210.0,
+        FieldKind::Text | FieldKind::Name | FieldKind::List(_) | FieldKind::Layers => 210.0,
         _ => 158.0,
     };
     let widths = fields.map(|field| {
@@ -281,8 +322,8 @@ fn show_grid(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect, info: &Comp
     let base = if has_bases { 140.0 } else { 0.0 };
     let width = base + columns.iter().map(|(_, width)| width).sum::<f32>();
     let hidden = (NAMES + width - (area.width - SCROLL_BAR)).max(0.0);
-    move_sideways(workspace, ui, &mut area, width, hidden);
-    let sideways = workspace.view.tables.sideways;
+    workspace.view.tables.columns.move_below(ui, &mut area, NAMES, width, hidden);
+    let sideways = workspace.view.tables.columns.by;
 
     let mut header = area.cut_top(24.0);
     let names = header.cut_left(NAMES);
@@ -351,32 +392,41 @@ fn visible(area: Rect, top: f32, count: usize) -> Range<usize> {
     first.min(count)..last.min(count)
 }
 
-/// Moves the columns with the bar below them, or with the wheel while Shift is down.
-fn move_sideways(workspace: &mut Workspace, ui: &mut Ui, area: &mut Rect, width: f32, hidden: f32) {
-    let TablesState { sideways, grabbed, .. } = &mut workspace.view.tables;
-    if hidden > 0.0 {
-        let mut bar = area.cut_bottom(HANDLE);
-        bar.cut_left(NAMES);
-        let part = (bar.width / width).min(1.0);
-        let length = (bar.width * part).max(30.0);
-        let id = Id::new("columns of a table");
-        let place = *sideways / hidden * (bar.width - length);
-        let handle = Rect { left: bar.left + place, width: length, ..bar };
-        if ui.clicks(handle) {
-            *grabbed = *sideways;
+impl Sideways {
+    /// Moves the columns with the bar below them, or with the wheel while Shift is down.
+    /// Those on the left stay. `hidden` is how much of the others does not fit.
+    pub fn move_below(
+        &mut self,
+        ui: &mut Ui,
+        area: &mut Rect,
+        fixed: f32,
+        width: f32,
+        hidden: f32,
+    ) {
+        if hidden > 0.0 {
+            let mut bar = area.cut_bottom(HANDLE);
+            bar.cut_left(fixed);
+            let part = (bar.width / width).min(1.0);
+            let length = (bar.width * part).max(30.0);
+            let id = Id::new("columns of a table");
+            let place = self.by / hidden * (bar.width - length);
+            let handle = Rect { left: bar.left + place, width: length, ..bar };
+            if ui.clicks(handle) {
+                self.grabbed = self.by;
+            }
+            if ui.drags(id, handle) {
+                let part = ui.drag_distance()[0] / (bar.width - length).max(1.0);
+                self.by = self.grabbed + part * hidden;
+            }
+            let glow = ui.fade(id, ui.hovers(handle) || ui.is_dragging(id));
+            let color = ui.theme.raised_hover.opacity(0.35 + 0.65 * glow);
+            ui.push(ui.shape(handle.inset(1.0, 2.0), color).rounded(2.5));
         }
-        if ui.drags(id, handle) {
-            let part = ui.drag_distance()[0] / (bar.width - length).max(1.0);
-            *sideways = *grabbed + part * hidden;
+        if ui.input.shift && ui.hovers(*area) {
+            self.by -= std::mem::take(&mut ui.input.scrolled) * 60.0;
         }
-        let glow = ui.fade(id, ui.hovers(handle) || ui.is_dragging(id));
-        let color = ui.theme.raised_hover.opacity(0.35 + 0.65 * glow);
-        ui.push(ui.shape(handle.inset(1.0, 2.0), color).rounded(2.5));
+        self.by = self.by.clamp(0.0, hidden).round();
     }
-    if ui.input.shift && ui.hovers(*area) {
-        *sideways -= std::mem::take(&mut ui.input.scrolled) * 60.0;
-    }
-    *sideways = sideways.clamp(0.0, hidden).round();
 }
 
 /// What a line of the grid is about.

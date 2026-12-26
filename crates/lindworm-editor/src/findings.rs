@@ -68,6 +68,8 @@ pub enum Goal {
     GameSettings,
     /// A table of data and a row in it, which can be empty.
     Row(String, String),
+    /// The translations, and one text of them, which can be empty.
+    Text(String),
 }
 
 #[derive(Clone, PartialEq, Debug)]

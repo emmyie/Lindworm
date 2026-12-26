@@ -157,7 +157,8 @@ impl Fonts {
         if face.is_smooth() {
             others.reverse();
         }
-        let others = others.into_iter().filter(|other| !Rc::ptr_eq(face, other));
+        let others = others.into_iter().chain(self.files.values());
+        let others = others.filter(|other| !Rc::ptr_eq(face, other));
         [face].into_iter().chain(others).cloned().collect()
     }
 

@@ -11,6 +11,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `fonts/` | TTF and OTF files for [texts](editor.md#fonts). They become part of exported games too. |
 | `animations/` | How each picture is cut into frames, the names of its animations, and which of its frames are [solid tiles](editor.md#solid-tiles) or belong to a [kind](editor.md#kinds-of-tiles). The editor writes these files, one for each picture that needs it. |
 | `tables/*.table` | The rows of your [tables of data](tables.md), one file for each table |
+| `languages/*.language` | What the game says in [other languages](translations.md), one file for each |
 | `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |
 | `game.settings` | The [settings of the game](#gamesettings), such as its title. There is none if everything is as usual. |
 | `runs/*.run` | [Runs that tests repeat](#runs-that-tests-repeat). Click one to watch it. |
@@ -101,6 +102,21 @@ tables {
 }
 ```
 
+## Languages
+
+```
+lindworm-language 1
+
+text Play
+  as Speel
+
+text {points} {points|one=star|other=stars}
+  as {points} {points|one=ster|other=sterren}
+  check
+```
+
+`text` is what the game says in its own language, and `as` is the [translation](translations.md). `check` marks one whose text was changed since. The name of the file is the code of the language, such as `nl` or `pt-BR`.
+
 ## input.actions
 
 ```
@@ -136,6 +152,7 @@ gravity 0
 | `title` | | The name in the title of the window, on the web page and in the details of a Windows program. Without one, it is made from the name in `Cargo.toml`. |
 | `version` | | The version of your game, in any form |
 | `icon` | | A file in `pictures`. If it has frames, the first one is the icon. |
+| `language` | `en` | The code of the language that you write your game in, for its [translations](translations.md) |
 | `window` | 1280 720 | Width and height of the window when the game starts |
 | `resizable` | `true` | Whether players can change the size of the window with the mouse |
 | `full_screen`, `whole_pixels`, `low_latency` | `false` | Where the [settings of the player](code.md#let-the-player-choose-settings) start |

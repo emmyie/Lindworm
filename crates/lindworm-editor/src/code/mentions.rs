@@ -44,10 +44,21 @@ pub struct RowMention {
     pub column: u32,
 }
 
+/// Something that code says to the player, as in `text.say("Well done")`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Words {
+    pub words: String,
+    /// Both are counted from 1.
+    pub line: u32,
+    pub column: u32,
+}
+
 /// What all code files name. A file is only searched again when it changes.
 #[derive(Default)]
 pub struct CodeMentions {
     files: BTreeMap<String, Searched>,
+    /// Goes up with every change.
+    version: u64,
 }
 
 /// The text of a file, and what is in it.
@@ -55,6 +66,7 @@ struct Searched {
     text: String,
     mentions: Vec<Mention>,
     rows: Vec<RowMention>,
+    said: Vec<Words>,
 }
 
 impl CodeMentions {
@@ -64,11 +76,24 @@ impl CodeMentions {
         for (file, text) in files {
             let known = old.remove(&file).filter(|known| known.text == text);
             let found = known.unwrap_or_else(|| {
-                let (mentions, rows) = (mentions(&text), rows(&text));
-                Searched { text, mentions, rows }
+                self.version += 1;
+                let (mentions, rows, said) = (mentions(&text), rows(&text), said(&text));
+                Searched { text, mentions, rows, said }
             });
             self.files.insert(file, found);
         }
+        self.version += old.len() as u64;
+    }
+
+    /// Changes together with the code.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// What it says to the player, together with the file.
+    pub fn said(&self) -> impl Iterator<Item = (&str, &Words)> {
+        let files = self.files.iter();
+        files.flat_map(|(name, file)| file.said.iter().map(move |said| (name.as_str(), said)))
     }
 
     /// Whether this is anywhere in the code, whatever it means there.
@@ -102,6 +127,75 @@ pub fn rows(code: &str) -> Vec<RowMention> {
         Some(RowMention { table: table.to_owned(), name, range, line, column })
     };
     found.into_iter().filter_map(row).collect()
+}
+
+/// What takes something to say, up to that.
+const SAY_STARTS: [&str; 3] = ["say(", "say_with(", "with_values("];
+/// The fields that say something, also where a component is made.
+const SAYING: [&str; 2] = ["text", "label"];
+
+/// Every text that is said, or that a field for it is set to. Others may be said as well, but
+/// could just as well be names.
+fn said(code: &str) -> Vec<Words> {
+    let Texts { found, code_only } = Texts::of(code);
+    let starts = SAY_STARTS.iter().flat_map(|start| code_only.match_indices(start));
+    let calls: Vec<Range<usize>> =
+        starts.map(|(place, start)| inside(&code_only, place + start.len())).collect();
+    // What is said can have a name first, as in `let words = "Well done";`.
+    let named = calls.iter().filter_map(|call| {
+        let first = *arguments(&code_only[call.clone()]).first()?;
+        let bound = binding(&code_only[..call.start], first.trim().trim_start_matches('&'))?;
+        let equals = code_only[bound.clone()].find('=')?;
+        Some(bound.start + equals + 1..bound.end)
+    });
+    let ways: Vec<Range<usize>> = calls.iter().cloned().chain(named).collect();
+    let is_said = |range: &Range<usize>| {
+        let is_given = ways.iter().any(|way| {
+            way.contains(&range.start) && is_value(&code_only[way.clone()], range, way.start)
+        });
+        let before = code_only[..range.start].trim_end();
+        let field = before.strip_suffix(['=', ':']).unwrap_or_default().trim_end();
+        let is_field = |name: &&str| {
+            let before = field.strip_suffix(*name);
+            before.is_some_and(|before| before.ends_with(['.', ' ', '{', ',', '(']))
+        };
+        is_given || SAYING.iter().any(is_field)
+    };
+    let words = found.into_iter().filter(is_said).map(|range| {
+        let (line, column) = line_and_column(code, range.start);
+        // As in `r"` and `r#"`.
+        let is_raw = code[..range.start].trim_end_matches(['#', '"']).ends_with('r');
+        let text = &code[range];
+        let words = if is_raw { text.to_owned() } else { without_signs(text) };
+        Words { words, line, column }
+    });
+    words.filter(|said| !said.words.is_empty()).collect()
+}
+
+/// What Rust makes of the text between two quotation marks, such as a new line of `\\n`.
+fn without_signs(text: &str) -> String {
+    let mut words = String::new();
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        if letter != '\\' {
+            words.push(letter);
+            continue;
+        }
+        match letters.next() {
+            Some('n') => words.push('\n'),
+            Some('t') => words.push('\t'),
+            Some('u') => {
+                let code: String = letters.by_ref().take_while(|letter| *letter != '}').collect();
+                let code = u32::from_str_radix(code.trim_start_matches('{'), 16).ok();
+                words.extend(code.and_then(char::from_u32));
+            }
+            // The text goes on at the next letter.
+            Some('\n') => while letters.next_if(|letter| letter.is_whitespace()).is_some() {},
+            Some(other) => words.push(other),
+            None => {}
+        }
+    }
+    words
 }
 
 /// Returns the new code if it asks the table for the row.
@@ -159,7 +253,8 @@ pub fn mentions(code: &str) -> Vec<Mention> {
     let has_animations = code_only.to_lowercase().contains("animation");
     let animations = if has_animations { calls_of(&STARTS) } else { Vec::new() };
     let mut mentions = Vec::new();
-    for range in found {
+    // No name has several lines.
+    for range in found.into_iter().filter(|range| !code[range.clone()].contains('\n')) {
         let name = &code[range.clone()];
         let is_given = |call: &Range<usize>| {
             call.contains(&range.start) && is_value(&code_only[call.clone()], &range, call.start)
@@ -270,9 +365,9 @@ impl Texts {
         let mut found = Vec::new();
         let mut code_only = code.as_bytes().to_vec();
         let mut start = 0;
+        // Where a text starts, where it goes on, and what closes it. It can have several lines.
+        let mut open: Option<(usize, usize, String)> = None;
         for (line, tokens) in code.split('\n').zip(highlight(code)) {
-            // The end of an opening quotation mark. What follows is its text.
-            let mut open: Option<(usize, String)> = None;
             for (range, kind) in tokens {
                 if !matches!(kind, TokenKind::Text | TokenKind::Comment) {
                     continue;
@@ -282,17 +377,32 @@ impl Texts {
                 // `r#"` opens a text that `"#` closes.
                 let signs = text.strip_prefix('r').and_then(|text| text.strip_suffix('"'));
                 match open.take() {
-                    Some((end, closing)) if end == range.start && kind == TokenKind::Text => {
+                    Some((first, next, closing))
+                        if next == start + range.start && kind == TokenKind::Text =>
+                    {
                         if text.ends_with(closing.as_str()) {
-                            let end = start + range.end - closing.len();
-                            found.push(start + range.start..end);
+                            found.push(first..start + range.end - closing.len());
+                        } else {
+                            open = Some((first, start + range.end, closing));
                         }
                     }
-                    _ if text == "\"" => open = Some((range.end, text.to_owned())),
-                    _ => open = signs.map(|signs| (range.end, format!("\"{signs}"))),
+                    _ => {
+                        let first = start + range.end;
+                        let closing = if text == "\"" {
+                            Some("\"".to_owned())
+                        } else {
+                            signs.map(|signs| format!("\"{signs}"))
+                        };
+                        open = closing.map(|closing| (first, first, closing));
+                    }
                 }
             }
-            start += line.len() + 1;
+            let end = start + line.len();
+            start = end + 1;
+            // Only what was not closed in this line goes on in the next one.
+            open = open
+                .filter(|(_, next, _)| *next == end)
+                .map(|(first, _, closing)| (first, start, closing));
         }
         // Only whole letters were replaced.
         Texts { found, code_only: String::from_utf8(code_only).unwrap_or_default() }
@@ -450,6 +560,30 @@ pub fn update(world: &mut World) {
     fn names(what: Named) -> Vec<String> {
         let found = mentions(CODE).into_iter().filter(|mention| mention.what == what);
         found.map(|mention| mention.name).collect()
+    }
+
+    #[test]
+    fn what_code_says_is_found() {
+        let code = r##"
+            text.say("Well done");
+            text.say(if is_night { "Good \"night\"" } else { "Two\nlines" });
+            text.say_with("Wave {wave}", &[("wave", &wave)]);
+            let label = with_values(r"C:\dir", &[]);
+            world.text[id].text = "Set".into();
+            Text { text: "Made \u{e9}".into(), ..Text::default() };
+            Button { label: "Go
+                on".into(), action: "go".into() };
+            if world.text[id].text == "Compared" { world.log.write("logged"); }
+            text.say(&format!("{points} points"));
+            let words = if is_late { "Good evening" } else { "Good day" };
+            let other = "Not said";
+            text.say(words);
+        "##;
+        let said: Vec<String> = said(code).into_iter().map(|said| said.words).collect();
+        let lines = "Go\n                on";
+        let known = ["Well done", "Good \"night\"", "Two\nlines", "Wave {wave}", "C:\\dir", "Set"];
+        let more = ["Made é", lines, "Good evening", "Good day"];
+        assert_eq!(said, [&known[..], &more].concat());
     }
 
     #[test]

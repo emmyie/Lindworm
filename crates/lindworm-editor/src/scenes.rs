@@ -235,7 +235,10 @@ impl Workspace {
     pub fn scene_to_play(&self, chosen: &[String]) -> String {
         let level = self.played_level.clone().filter(|level| self.document.get(level).is_some());
         let all = self.document.all().clone();
-        let chosen = Chosen::from_lines(chosen, &all.game);
+        let mut chosen = Chosen::from_lines(chosen, &all.game);
+        if !self.view.language.is_empty() {
+            chosen.settings.language.clone_from(&self.view.language);
+        }
         Scene { level, chosen, ..all }.write()
     }
 

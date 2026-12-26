@@ -196,6 +196,9 @@ fn only_font_files_can_be_added() {
     }
     fonts.add("a.ttf", PIXEL).unwrap();
     assert_eq!(fonts.faces("a.ttf")[0].id, 3);
+    // It may be the only one with the letters of a translation.
+    let ids: Vec<u32> = fonts.faces("smooth").iter().map(|face| face.id).collect();
+    assert_eq!(ids, [2, 1, 3]);
     fonts.remove("a.ttf");
     assert_eq!(fonts.faces("a.ttf")[0].id, 1);
 }

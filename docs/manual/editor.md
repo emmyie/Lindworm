@@ -9,7 +9,7 @@ Only one editor at a time can have a project open, so that two never write over 
 ## The window
 
 - **Objects** on the left lists what is in the scene. **Files** below it holds the code.
-- The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, your [tables](tables.md) under **Data**, or the running game under **Play**. Switch at the top, or with F1, F3, F8, F10 and F4.
+- The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, your [tables](tables.md) and [translations](translations.md) under **Data**, or the running game under **Play**. Switch at the top, or with F1, F3, F8, F10 and F4.
 - The **Inspector** on the right shows what the selected object is made of.
 - The panel at the bottom has the **Problems**, the **Output** of the game, the **Log** of your rules, the **Timeline**, the [**Speed**](playing.md#see-how-fast-it-runs) of your rules, your last **Runs**, and what you **Find** in the code.
 - The line at the very bottom tells what the keys do where you are now.
@@ -40,7 +40,7 @@ The highlights show what you are looking at. They have the color of your theme w
 | Alt | Moves a copy |
 | Ctrl | Does not snap to the grid, or snaps if **Snap to grid** is off |
 
-**Menus.** What is inside of an object with the component [Overlay](objects.md#overlay) stays on the screen of the player, which has a white frame. The button that says `16 : 9` shows it in windows of other shapes. In a [stack](objects.md#stack), dragging changes the order.
+**Menus.** What is inside of an object with the component [Overlay](objects.md#overlay) stays on the screen of the player, which has a white frame. The button that says `16 : 9` shows it in windows of other shapes, and the one next to it in [other languages](translations.md), if the game has some. In a [stack](objects.md#stack), dragging changes the order.
 
 **Effects.** [Particles](effects.md) fly in the scene all the time, also without starting the game. While you change one of their values, you see at once what it does.
 
@@ -250,7 +250,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, a [layer](physics.md#who-meets-whom) that nothing is in, and a scene file that is damaged. The rows of [tables](tables.md) are checked in the same way. Wrong names of pictures, sounds, animations, scenes, rows and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, a [layer](physics.md#who-meets-whom) that nothing is in, and a scene file that is damaged. The rows of [tables](tables.md) are checked in the same way, and so is what stands in braces in a [translation](translations.md). Wrong names of pictures, sounds, animations, scenes, rows and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 
@@ -278,7 +278,7 @@ Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. 
 
 ![The page Project of the settings](../images/settings.png)
 
-- **Project** is about the game that is open: its title, version and icon, the window that it starts with, FPS caps, how many pixels are drawn, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
+- **Project** is about the game that is open: its title, version and icon, the [language](translations.md) that you write it in, the window that it starts with, FPS caps, how many pixels are drawn, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
 - **Editor** has the theme and the volume of the editor.
 - **Keys** lists every action with its key. Click a key, and then press the one that you want instead. If something else has it already, the window tells you what, and **Take it** moves the key over. The cross leaves an action without a key, and the arrow gives it its first key back.
 - **Plugins** switches [plugins](#plugins) on and off, has the settings of each, and builds your own.
@@ -376,7 +376,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Show scene** | F1 | |
 | **Show code** | F3 | |
 | **Show input** | F8 | What the player can do, and [the keys for it](input.md) |
-| **Show data** | F10 | Your [tables of data](tables.md) |
+| **Show data** | F10 | Your [tables of data](tables.md) and [translations](translations.md) |
 | **Show game** | F4 | |
 | **Search for anything** | Ctrl P | Every action, scene, object, component and file |
 | **Snap to grid** | N | |

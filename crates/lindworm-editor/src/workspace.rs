@@ -363,7 +363,9 @@ impl Workspace {
         let hidden = self.marks.with_contents(Mark::Hidden, scene);
         let wanted = self.stage.wanted_with(&self.selection);
         let sight = Sight { hidden, window: self.view.window, wanted };
-        let stage = Stage::seen(&self.document.alone(), sight);
+        let mut alone = self.document.alone();
+        alone.chosen.settings.language.clone_from(&self.view.language);
+        let stage = Stage::seen(&alone, sight);
         let mut before = std::mem::replace(&mut self.stage, stage);
         self.stage.keep_particles(&mut before);
         // Loading the main scene too is only needed to judge the cameras of a level.
@@ -391,6 +393,12 @@ impl Workspace {
         let is_on = ids.iter().all(|id| self.marks.is_marked(mark, *id));
         self.marks.set(mark, ids, !is_on);
         self.look_at_marks();
+    }
+
+    /// Whether the program comes from the code as it is now.
+    #[cfg(test)]
+    pub fn is_built(&self) -> bool {
+        self.built_code == code_stamp(&self.folder)
     }
 
     /// Call it every frame. `input` says what the player does in the next tick.
@@ -666,6 +674,12 @@ impl Workspace {
         }
     }
 
+    /// Shows everything in the language that was chosen, also in a run.
+    pub fn look_again(&mut self) {
+        self.look_at_marks();
+        self.show_changes_in_game();
+    }
+
     /// Shows interfaces in a window of another shape.
     pub fn change_window(&mut self) {
         self.view.window = self.view.window.next();
@@ -782,6 +796,10 @@ impl Workspace {
 
     pub fn is_table_saved(&self, name: &str) -> bool {
         self.file.is_table_saved(&self.document, name)
+    }
+
+    pub fn is_language_saved(&self, code: &str) -> bool {
+        self.file.is_language_saved(&self.document, code)
     }
 
     pub fn are_actions_saved(&self) -> bool {

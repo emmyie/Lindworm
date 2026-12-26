@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs;
 
-use lindworm_document::{Change, Damaged, Document, sheet_file};
+use lindworm_document::{Change, Damaged, Document, Files, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
 use lindworm_player::Pictures;
 use lindworm_world::{
@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::game::Game;
+use super::languages;
 use super::overview::{
     components_of, find_component, find_in_scene, find_table, no_such_object, no_such_scene,
     shown_fields,
@@ -99,6 +100,16 @@ pub enum Edit {
     RemoveRow {
         table: String,
         row: String,
+    },
+    /// Says texts in another language.
+    Translate {
+        language: String,
+        #[serde(default)]
+        words: BTreeMap<String, Option<String>>,
+    },
+    #[serde(rename = "remove_language")]
+    RemoveLanguage {
+        language: String,
     },
     #[serde(rename = "new_scene")]
     NewScene {
@@ -215,7 +226,7 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     let Arguments { scene, changes } = read(arguments)?;
     let game = Game::build(folder);
     let mut game = game.map_err(|problem| format!("{}\nNothing was saved.", problem.trim_end()))?;
-    let (mut file, mut document) = folder.open_files()?;
+    let (mut file, mut document) = open(folder)?;
     let done = make(folder, &mut game, file.damaged(), &mut document, scene, changes)?;
     if document.revision() == 0 {
         return Ok("The scenes already were like this.".to_owned());
@@ -224,9 +235,17 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     Ok(format!("Saved.\n{}", tell(&done).join("\n")))
 }
 
+/// The files, and a document that knows what the code says.
+fn open(folder: &Folder) -> Result<(Files, Document), String> {
+    let (files, mut document) = folder.open_files()?;
+    let code = languages::code_of(folder);
+    document.know_words_of_code(code.said().map(|(_, said)| said.words.clone()).collect());
+    Ok((files, document))
+}
+
 /// All scenes as they would be with these changes. No file is touched.
 pub fn try_out(folder: &Folder, game: &mut Game, changes: Vec<Edit>) -> Result<Scene, String> {
-    let (file, mut document) = folder.open_files()?;
+    let (file, mut document) = open(folder)?;
     make(folder, game, file.damaged(), &mut document, None, changes)?;
     Ok(document.all().clone())
 }
@@ -282,6 +301,18 @@ fn make(
                 )),
                 None => change_rows(document, (&game.components, &game.tables), edit),
             },
+            Edit::Translate { ref language, .. } | Edit::RemoveLanguage { ref language } => {
+                match (damaged.languages.get(language), &edit) {
+                    (Some(problem), _) => Err(format!(
+                        "the file languages/{language}.language is damaged ({problem}). Repair or \
+                         delete it first"
+                    )),
+                    (None, Edit::Translate { words, .. }) => {
+                        languages::translate(document, language, words)
+                    }
+                    (None, _) => languages::remove(document, language),
+                }
+            }
             Edit::Settings { .. } => match &damaged.game {
                 Some(problem) => Err(format!(
                     "the file {GAME_SETTINGS} is damaged ({problem}). Repair or delete it first"
@@ -645,10 +676,12 @@ fn apply(
         Edit::Trace(edit) => trace(folder, document, &edit),
         Edit::Action { action, kind, keys } => set_action(document, action, kind, &keys),
         Edit::RemoveAction { action } => remove_action(document, &action),
-        // They are about whole scenes and tables, and done before.
+        // They are about whole scenes, tables and languages, and done before.
         Edit::Row { .. }
         | Edit::RenameRow { .. }
         | Edit::RemoveRow { .. }
+        | Edit::Translate { .. }
+        | Edit::RemoveLanguage { .. }
         | Edit::NewScene { .. }
         | Edit::RenameScene { .. }
         | Edit::RemoveScene { .. } => unreachable!(),
@@ -1033,7 +1066,7 @@ fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<Stri
     }
     Ok(Some(match kind {
         // Its spaces and lines matter.
-        FieldKind::Text | FieldKind::Tiles => text,
+        FieldKind::Text | FieldKind::Name | FieldKind::Tiles => text,
         // It may be written as `1, 2`. A comma in a name is part of the name.
         FieldKind::Vector => text.trim().replace(", ", " "),
         _ => text.trim().to_owned(),

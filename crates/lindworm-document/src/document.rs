@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use lindworm_world::{MAIN, Scene, SceneObject};
 
-use crate::Change;
+use crate::{Change, words};
 
 /// All scenes of a game, and every step that led to them. One of them is open, and
 /// most of the functions are about that one.
@@ -15,6 +15,8 @@ pub struct Document {
     redo: Vec<Step>,
     revision: u64,
     last_revision: u64,
+    /// What the code says. See [`Document::know_words_of_code`].
+    words_of_code: HashSet<String>,
 }
 
 /// What each object is in. It answers for many objects at once without a search for
@@ -75,6 +77,7 @@ impl Document {
             redo: Vec::new(),
             revision: 0,
             last_revision: 0,
+            words_of_code: HashSet::new(),
         }
     }
 
@@ -86,9 +89,11 @@ impl Document {
 
     /// The open scene as if it were the main one, to show what is in it.
     pub fn alone(&self) -> Scene {
-        let Scene { game, chosen, actions, sheets, tables, others, .. } = self.all.clone();
+        let Scene { game, chosen, actions, sheets, tables, languages, others, .. } =
+            self.all.clone();
         let objects = self.scene().objects.clone();
-        Scene { game, chosen, actions, sheets, tables, objects, others, ..Scene::default() }
+        let level = None;
+        Scene { game, chosen, actions, sheets, tables, languages, objects, others, level }
     }
 
     /// The main scene, with the settings of the game, the actions, the sheets and the other
@@ -127,6 +132,12 @@ impl Document {
         self.revision
     }
 
+    /// Tells what the code says to the player. A translation of that stays when an object
+    /// says something else.
+    pub fn know_words_of_code(&mut self, words: HashSet<String>) {
+        self.words_of_code = words;
+    }
+
     /// Makes changes that are undone together. `name` says what they do, such as
     /// "Move 3 objects". Returns whether anything changed.
     pub fn apply(&mut self, name: &str, changes: impl IntoIterator<Item = Change>) -> bool {
@@ -151,6 +162,12 @@ impl Document {
         }
         for table in &all.tables {
             changes.push(Change::SetTable { name: table.name.clone(), table: Some(table.clone()) });
+        }
+        let gone = old.languages.iter().filter(|old| all.language(&old.code).is_none());
+        let gone = gone.map(|old| (old.code.clone(), None));
+        let new = all.languages.iter().map(|new| (new.code.clone(), Some(new.clone())));
+        for (code, language) in gone.chain(new) {
+            changes.push(Change::SetLanguage { code, language });
         }
         for (gone, _) in old.others.iter().filter(|(name, _)| all.other(name).is_none()) {
             changes.push(Change::RemoveScene { name: gone.clone() });
@@ -207,8 +224,14 @@ impl Document {
         gesture: Option<u64>,
     ) -> bool {
         let mut inverse = Vec::new();
+        let mut changed = Vec::new();
         for change in changes {
             let change = self.fit_to_copy(change);
+            let scene = self.open.clone();
+            words::changed_by(&self.all, &scene, &change, &mut changed);
+            inverse.extend(self.make(&scene, change).map(|change| (scene, change)));
+        }
+        for change in words::carry(&self.all, &changed, &self.words_of_code) {
             let scene = self.open.clone();
             inverse.extend(self.make(&scene, change).map(|change| (scene, change)));
         }
@@ -293,7 +316,10 @@ impl Document {
     /// Opens a scene that was just changed, unless the open one is among them.
     fn show_changed(&mut self, undone: &[(String, Change)]) {
         let changed = undone.iter().filter_map(|(scene, change)| match change {
-            Change::SetSheet { .. } | Change::SetTable { .. } | Change::SetGame(_) => None,
+            Change::SetSheet { .. }
+            | Change::SetTable { .. }
+            | Change::SetLanguage { .. }
+            | Change::SetGame(_) => None,
             Change::In { scene, .. } => Some(scene),
             Change::AddScene { name, .. }
             | Change::RemoveScene { name }
@@ -413,7 +439,7 @@ pub(crate) fn numbered(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lindworm_world::{Clip, DataTable, Part, Sheet};
+    use lindworm_world::{Clip, DataTable, Language, Part, Sheet};
 
     fn object(id: u32, parent: Option<u32>) -> SceneObject {
         let part = Part { component: "place".to_owned(), fields: Vec::new() };
@@ -473,6 +499,7 @@ mod tests {
             set(1, "position", "1 2"),
             Change::SetSheet { picture: "moth.png".to_owned(), sheet: Some(sheet(4)) },
             Change::SetTable { name: "moths".to_owned(), table: Some(DataTable::new("")) },
+            Change::SetLanguage { code: "nl".to_owned(), language: Some(Language::new("")) },
         ];
         for change in changes {
             let mut document = document();

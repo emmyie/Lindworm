@@ -12,7 +12,7 @@ use lindworm_app::{Controls, Screen as Window};
 use lindworm_link::{DrawnLook, FieldKind, Inputs, Moment};
 use lindworm_plugin::Plugin;
 use lindworm_ui::{Id, Shortcut, Theme, Ui};
-use lindworm_world::{Button, DataRow, ENGINE_VERSION, Pad, Pads, Part};
+use lindworm_world::{Button, DataRow, ENGINE_VERSION, Pad, Pads, Part, Piece, pieces};
 use serde_json::{Value, json};
 use theme_editor::ThemeEditor;
 
@@ -43,6 +43,7 @@ const PLAYERS: &str = include_str!("../../../docs/manual/players.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 const SOUND: &str = include_str!("../../../docs/manual/sound.md");
 const TABLES: &str = include_str!("../../../docs/manual/tables.md");
+const TRANSLATIONS: &str = include_str!("../../../docs/manual/translations.md");
 /// A little more than a tick of the game.
 const ONE_TICK: Duration = Duration::from_millis(17);
 
@@ -609,7 +610,9 @@ fn the_first_game_of_the_manual_works() {
         fs::write(bench.workspace.folder.code_path(file), code).unwrap();
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
-    let pages = [CODE, INPUT, INTERFACE, SOUND, EFFECTS, PLAYERS].join("\n");
+    // What comes before this in the page is a file of its own.
+    let (_, texts) = TRANSLATIONS.split_once("## Texts in code").expect("the examples");
+    let pages = [CODE, INPUT, INTERFACE, SOUND, EFFECTS, PLAYERS, texts].join("\n");
     fs::write(recipes, examples_in(&pages)).unwrap();
     // Four of the examples have a component of their own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
@@ -645,6 +648,7 @@ fn the_first_game_of_the_manual_works() {
     });
     assert_eq!(points(bench.workspace.run.moment().expect("a run")), 0);
     add_the_table_of_the_manual(&mut bench);
+    translate_the_game_of_the_manual(&mut bench);
     bench.close();
 }
 
@@ -677,6 +681,43 @@ fn add_the_table_of_the_manual(bench: &mut Bench) {
     bench.wait_for("the first tick", |workspace| workspace.run.ticks().1 >= 1);
     bench.steer_until("a caught comet", catch, |moment| points(moment) > 0);
     assert_eq!(points(bench.workspace.run.moment().expect("a run")), 3);
+}
+
+fn in_letters(piece: &Piece) -> String {
+    match piece {
+        Piece::Letters(letters) => letters.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Follows the first steps of the page about other languages.
+fn translate_the_game_of_the_manual(bench: &mut Bench) {
+    bench.perform(Action::PlayOrStop);
+    for (file, code) in files_in(TRANSLATIONS) {
+        fs::write(bench.workspace.folder.code_path(file), code).unwrap();
+    }
+    let points = "{points} {points|one=star|other=stars}";
+    bench.wait_for("the text in the code", |workspace| {
+        let is_built = workspace.is_built() && workspace.run.is_settled();
+        is_built && workspace.texts().iter().any(|said| said.text == points)
+    });
+    bench.workspace.add_language("nl");
+    let sterren = "{points} {points|one=ster|other=sterren}";
+    assert!(TRANSLATIONS.contains(sterren));
+    bench.workspace.translate("nl", points, sterren);
+    bench.workspace.show_language("nl");
+    bench.workspace.screen = Screen::Data;
+    bench.draw();
+    bench.perform(Action::PlayOrStop);
+    bench.wait_for("the first tick", |workspace| workspace.run.ticks().1 >= 1);
+    let letters = |look: &DrawnLook| match look {
+        DrawnLook::Text(words) => pieces(&words.text).iter().map(in_letters).collect(),
+        _ => String::new(),
+    };
+    let is_dutch = |moment: &Moment| {
+        moment.views[0].items.iter().any(|item| letters(&item.look) == "0 sterren")
+    };
+    bench.steer_until("the Dutch words", |_| Inputs::default(), is_dutch);
 }
 
 /// `cargo build` leaves tests out, so the one that the manual shows needs this.

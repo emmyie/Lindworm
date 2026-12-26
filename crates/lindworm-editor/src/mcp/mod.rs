@@ -6,6 +6,7 @@
 mod edits;
 mod game;
 mod kept;
+mod languages;
 mod look;
 mod overview;
 mod play;

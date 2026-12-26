@@ -1,3 +1,4 @@
+use alloc::borrow::{Cow, ToOwned};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -11,8 +12,9 @@ use crate::particles::{Left, Spot};
 use crate::sprite::sheet_of;
 use crate::tween::tint;
 use crate::view::{Cameras, View, own_view};
+use crate::writing::letters;
 use crate::{
-    Align, Blocks, Cells, Color, Dot, Form, Mark, Outline, Overlay, Particles, Piece, Place,
+    Align, Blocks, Cells, Color, Dot, Entry, Form, Mark, Outline, Overlay, Particles, Piece, Place,
     Points, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
 };
 
@@ -257,14 +259,20 @@ fn is_among(number: u32, part: Fx) -> bool {
 }
 
 impl Writing {
-    fn new(text: &Text, place: &Place, blocks: &Blocks) -> Writing {
+    fn new(id: EntityId, text: &Text, place: &Place, blocks: &Blocks) -> Writing {
+        // What a player types is not a word of the game, even if it says the same.
+        let is_typed = |entry: &Entry| entry.value_text == Some(id) && !entry.text.is_empty();
+        let words = match blocks.entry.iter().any(|(_, entry)| is_typed(entry)) {
+            true => Cow::Borrowed(text.text.as_str()),
+            false => blocks.scenes.in_language(&text.text, &blocks.settings.language),
+        };
         let picture = |piece: &Piece| match piece {
             Piece::Picture(name, number) => Some(Frame::of_mark(name, *number, blocks)),
             _ => None,
         };
         let scale = line_scale(place);
         Writing {
-            text: text.text.clone(),
+            text: words.as_ref().to_owned(),
             font: text.font.0.clone(),
             align: text.align,
             vertical: text.vertical,
@@ -275,10 +283,17 @@ impl Writing {
                 text.shadow.y.saturating_mul(scale),
             ),
             shadow_color: text.shadow_color,
-            shown: (!text.is_over()).then(|| text.letters_shown()),
-            pictures: pieces(&text.text).iter().filter_map(picture).collect(),
+            shown: (!text.is_over()).then(|| same_part(text, &words)),
+            pictures: pieces(&words).iter().filter_map(picture).collect(),
         }
     }
+}
+
+/// How many letters of the translated words are there when a text appears letter by letter.
+/// It takes as long as in the language of the game, which is the one that rules wait for.
+fn same_part(text: &Text, words: &str) -> u32 {
+    let [all, new] = [text.text.as_str(), words].map(|words| letters(words).floor().max(1) as u64);
+    (u64::from(text.letters_shown()) * new / all) as u32
 }
 
 /// How much wider lines get. They follow the smaller side, so that they have the same
@@ -384,7 +399,7 @@ impl Picture {
         for (id, text) in blocks.text.iter().filter(|(id, _)| is_shown(*id)) {
             let place = place_of(id);
             let size = Vec2::new(text.width, text.size);
-            let look = Look::Text(Writing::new(text, &place, blocks));
+            let look = Look::Text(Writing::new(id, text, &place, blocks));
             let item = item(id, &place, size, text.color, look);
             items.push((text.order, Item { glow: text.glow, ..item }));
         }

@@ -5,6 +5,7 @@ use lindworm_player::KeyReader;
 use lindworm_world::{Action, ActionKind, Actions, Binding, is_action_name};
 
 use crate::code::mentions::{self, Named};
+use crate::languages::renaming_in_braces;
 use crate::workspace::Workspace;
 
 impl Workspace {
@@ -122,6 +123,8 @@ impl Workspace {
             });
             set.collect()
         });
+        let renamed = |text: &str| text.replace(&before, &after);
+        changes.extend(renaming_in_braces(self.document.all(), self.tables(), renamed));
         changes.push(Change::SetActions(actions));
         let step = format!("Rename {old} to {new}");
         let renamed = [(old.to_owned(), new.to_owned())];

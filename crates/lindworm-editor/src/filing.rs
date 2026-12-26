@@ -15,11 +15,12 @@ use crate::assets::Asset;
 use crate::checks::uses_of_scenes;
 use crate::code::mentions::Named;
 use crate::code::uses;
+use crate::languages::language_code;
 use crate::names::{self, ComponentNames};
 use crate::project::files::{self, Kept};
 use crate::project::{
-    ACTIONS, ANIMATIONS, FileChange, GAME_SETTINGS, Listing, MAIN_FILE, OwnCode, SCENE_FILE,
-    SCENES, TABLES,
+    ACTIONS, ANIMATIONS, FileChange, GAME_SETTINGS, LANGUAGES, Listing, MAIN_FILE, OwnCode,
+    SCENE_FILE, SCENES, TABLES,
 };
 use crate::scenes::{scene_name, scene_path};
 use crate::stage;
@@ -91,6 +92,7 @@ pub fn is_needed(path: &str) -> bool {
 pub fn is_of_editor(path: &str) -> bool {
     files::is_within(path, ANIMATIONS)
         || files::is_within(path, TABLES)
+        || files::is_within(path, LANGUAGES)
         || [ACTIONS, GAME_SETTINGS].contains(&path)
 }
 
@@ -110,6 +112,9 @@ pub fn keep_as_it_is(path: &str) -> String {
         None if table_name(path).is_some() => {
             let code = "Rename or delete its code in src, and the rows follow.";
             format!("{name} is what you fill on the page Data. {code}")
+        }
+        None if language_code(path).is_some() => {
+            format!("{name} is what you fill on the page Data, under Translations.")
         }
         None if path == ACTIONS => format!("{name} is what you make on the page Input."),
         None if path == GAME_SETTINGS => {
@@ -268,6 +273,8 @@ impl Workspace {
         let texts: Vec<(String, String)> =
             self.code_files.iter().map(|file| (file.clone(), self.code_text(file))).collect();
         self.code_mentions.refresh(texts.into_iter());
+        let said = self.code_mentions.said().map(|(_, said)| said.words.clone());
+        self.document.know_words_of_code(said.collect());
     }
 
     // Making
@@ -521,7 +528,7 @@ impl Workspace {
             return Err(keep_as_it_is(path));
         }
         if is_of_editor(folder) {
-            return Err(format!("The editor keeps {ANIMATIONS} for itself."));
+            return Err(format!("The editor keeps {folder} for itself."));
         }
         if self.is_of_scenes(path) {
             return self.move_scenes(path, files::join(folder, name), "Move");

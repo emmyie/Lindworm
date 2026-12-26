@@ -1,14 +1,18 @@
 //! Connects sliders and pickers with what the player can choose.
 
+use alloc::borrow::ToOwned;
+use alloc::vec::Vec;
+
 use lindworm_sim::{Fx, fx};
 
-use super::{Interface, Sets};
-use crate::{Settings, Sounds};
+use super::{Interface, Picker, Sets};
+use crate::{Language, Scene, Settings, Sounds};
 
 fn read(settings: &Settings, sounds: &Sounds, sets: Sets, name: &str) -> Option<Fx> {
     let switch = |is_on: bool| Some(Fx::int(is_on.into()));
     match sets {
-        Sets::Nothing => None,
+        // A picker shows its name.
+        Sets::Nothing | Sets::Language => None,
         Sets::Volume => Some(sounds.volume(if name.is_empty() { "all" } else { name })),
         Sets::FullScreen => switch(settings.full_screen),
         Sets::Resolution => Some(Fx::int(settings.resolution.clamp(0, i16::MAX.into()))),
@@ -34,7 +38,7 @@ fn read(settings: &Settings, sounds: &Sounds, sets: Sets, name: &str) -> Option<
 fn write(settings: &mut Settings, sounds: &mut Sounds, (sets, name): (Sets, &str), value: Fx) {
     let is_on = value > fx!(0.5);
     match sets {
-        Sets::Nothing => {}
+        Sets::Nothing | Sets::Language => {}
         Sets::Volume => sounds.set_volume(if name.is_empty() { "all" } else { name }, value),
         Sets::FullScreen => settings.full_screen = is_on,
         Sets::Resolution => settings.resolution = value.floor().max(0),
@@ -59,25 +63,44 @@ fn write(settings: &mut Settings, sounds: &mut Sounds, (sets, name): (Sets, &str
 
 /// Everything shows what is set, also if something else changed it.
 pub fn read_all(interface: &mut Interface) {
-    let Interface { slider, picker, settings, sounds, .. } = interface;
+    let Interface { slider, picker, settings, sounds, beginning, .. } = interface;
     for (_, slider) in slider.iter_mut() {
         if let Some(value) = read(settings, sounds, slider.sets, &slider.name) {
             slider.value = value;
         }
     }
     for (_, picker) in picker.iter_mut() {
+        if picker.sets == Sets::Language {
+            offer_languages(picker, settings, beginning.all());
+            continue;
+        }
         if let Some(number) = read(settings, sounds, picker.sets, &picker.name) {
             picker.pick(number);
         }
     }
 }
 
+fn offer_languages(picker: &mut Picker, settings: &Settings, scenes: &Scene) {
+    let names: Vec<&str> = scenes.languages().map(Language::name).collect();
+    let choices = names.join(", ");
+    if picker.choices != choices {
+        picker.choices = choices;
+    }
+    let found = (0..).zip(scenes.languages()).find(|(_, code)| *code == settings.language);
+    picker.picked = found.map_or(0, |(place, _)| place);
+}
+
 pub fn write_changed(interface: &mut Interface) {
-    let Interface { slider, picker, settings, sounds, .. } = interface;
+    let Interface { slider, picker, settings, sounds, beginning, .. } = interface;
     for (_, slider) in slider.iter().filter(|(_, slider)| slider.is_changed) {
         write(settings, sounds, (slider.sets, &slider.name), slider.value);
     }
     for (_, picker) in picker.iter().filter(|(_, picker)| picker.is_changed) {
+        if picker.sets == Sets::Language {
+            let code = beginning.all().languages().nth(picker.picked.max(0) as _);
+            settings.language = code.unwrap_or_default().to_owned();
+            continue;
+        }
         write(settings, sounds, (picker.sets, &picker.name), picker.number());
     }
 }

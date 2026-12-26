@@ -13,8 +13,9 @@ use lindworm_player::{Fonts, Pictures};
 use lindworm_world::{GameSettings, Sheet, SoundFile};
 
 use crate::browse::Browse;
-use crate::checks::{texts_with_pictures, uses_of_assets};
+use crate::checks::{texts_with_pictures, uses_of_assets, with_new_pictures};
 use crate::code::mentions::Named;
+use crate::languages::renaming_in_braces;
 use crate::project::files::{is_within, join, moved, name, parent};
 use crate::project::{FileChange, FileEntry, Folder};
 use crate::stage;
@@ -328,6 +329,8 @@ impl Workspace {
                 texts.retain(|text| renamed.iter().any(|(old, _)| text.shows(old)));
                 texts.iter().map(|text| text.renamed(renamed)).collect()
             }));
+            let renamed_in = |text: &str| with_new_pictures(text, renamed);
+            changes.extend(renaming_in_braces(self.document.all(), self.tables(), renamed_in));
             let game = &self.document.all().game;
             if let Some(icon) = new_name(&game.icon) {
                 let game = GameSettings { icon: icon.clone(), ..game.clone() };

@@ -1,13 +1,14 @@
 use lindworm_world::{MAIN, Scene};
 
-/// What has a file of its own: a scene, the sheet of a picture, a table of data, the
-/// actions, or the settings of the game.
+/// What has a file of its own: a scene, the sheet of a picture, a table of data, a language,
+/// the actions, or the settings of the game.
 /// Each one is compared and taken over by itself.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Piece {
     Scene(String),
     Sheet(String),
     Table(String),
+    Language(String),
     Actions,
     Game,
 }
@@ -21,6 +22,7 @@ impl Piece {
             Piece::Scene(name) => one.other(name) == other.other(name),
             Piece::Sheet(picture) => one.sheet(picture) == other.sheet(picture),
             Piece::Table(name) => one.table(name) == other.table(name),
+            Piece::Language(code) => one.language(code) == other.language(code),
             Piece::Actions => one.actions == other.actions,
             Piece::Game => one.game == other.game,
         }
@@ -46,6 +48,11 @@ impl Piece {
                 into.tables.retain(|table| table.name != *name);
                 into.tables.extend(from.table(name).cloned());
                 into.tables.sort_by(|one, other| one.name.cmp(&other.name));
+            }
+            Piece::Language(code) => {
+                into.languages.retain(|language| language.code != *code);
+                into.languages.extend(from.language(code).cloned());
+                into.languages.sort_by(|one, other| one.code.cmp(&other.code));
             }
             Piece::Actions => into.actions.clone_from(&from.actions),
             Piece::Game => into.set_game(from.game.clone()),

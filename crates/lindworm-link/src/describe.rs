@@ -37,6 +37,7 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Angle => FieldKind::Angle,
         Kind::Color => FieldKind::Color,
         Kind::Text => FieldKind::Text,
+        Kind::Name => FieldKind::Name,
         Kind::Picture => FieldKind::Picture,
         Kind::Sound => FieldKind::Sound,
         Kind::Font => FieldKind::Font,

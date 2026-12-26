@@ -144,16 +144,30 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
             }
         }
         Goal::Show(scene) => workspace.show_scene(&scene),
-        Goal::Select(scene, object) => {
-            // Going to another scene forgets the selection.
-            workspace.document.open(&scene);
-            workspace.update_stage();
-            workspace.select(Some(object));
-            workspace.view.zoom_to = Some(vec![object]);
-            show_scene_view(workspace);
-        }
+        Goal::Select(scene, object) => select(workspace, &scene, object),
     }
     None
+}
+
+/// Shows where something is.
+pub fn go_to(workspace: &mut Workspace, place: &Place) {
+    match place {
+        Place::Object(scene, object) => {
+            select(workspace, scene, *object);
+            workspace.screen = Screen::Scene;
+        }
+        Place::Row(table, row) => super::show_row(workspace, table, row),
+        Place::Code(file, line, column) => workspace.show_code(file, Some((*line, *column))),
+    }
+}
+
+fn select(workspace: &mut Workspace, scene: &str, object: u32) {
+    // Going to another scene forgets the selection.
+    workspace.document.open(scene);
+    workspace.update_stage();
+    workspace.select(Some(object));
+    workspace.view.zoom_to = Some(vec![object]);
+    show_scene_view(workspace);
 }
 
 fn show_scene_view(workspace: &mut Workspace) {

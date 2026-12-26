@@ -25,6 +25,7 @@ pub const SCENES: &str = "scenes";
 pub const ANIMATIONS: &str = "animations";
 /// The folder with a file for each table of data.
 pub const TABLES: &str = "tables";
+pub const LANGUAGES: &str = "languages";
 /// The file with the actions of the player, and the keys for them.
 pub const ACTIONS: &str = "input.actions";
 /// The file with what the maker of the game chose for all of it.
@@ -132,6 +133,7 @@ impl Folder {
             scenes: self.path(SCENES),
             animations: self.path(ANIMATIONS),
             tables: self.path(TABLES),
+            languages: self.path(LANGUAGES),
             actions: self.path(ACTIONS),
             game: self.path(GAME_SETTINGS),
         })

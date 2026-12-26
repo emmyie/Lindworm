@@ -51,7 +51,7 @@ fn shown_text(workspace: &Workspace) -> String {
     let DrawnLook::Text(words) = &scenery.items[0].look else { panic!("it is a text") };
     let key = |action| words.keys.iter().find(|key| key.action == action);
     let shown = pieces(&words.text).into_iter().map(|piece| match piece {
-        Piece::Letters(letters) => letters.to_owned(),
+        Piece::Letters(letters) => letters.into_owned(),
         Piece::Action(action) => key(action).map_or(action.to_owned(), |key| key.label.clone()),
         _ => panic!("nothing else is in it"),
     });

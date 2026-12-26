@@ -16,6 +16,7 @@ mod game_rows;
 mod hand;
 mod input;
 mod inspector;
+mod languages;
 pub mod paint;
 pub mod painting;
 pub mod parts;
@@ -60,6 +61,7 @@ pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
 pub use game::{has_controls, hold_mouse, input, nothing_held};
 pub use game_rows::GamePage;
+pub use languages::show_text;
 pub use search::Search;
 pub use settings::{Outcome, Reach, SettingsWindow};
 pub use sound::length;
@@ -84,6 +86,9 @@ pub struct ViewState {
     pub colliders: bool,
     /// The shape of the window in which the scene shows interfaces.
     pub window: Window,
+    /// The code of the language that the scene and new runs are shown in. If it is empty, it
+    /// is that of the game, or what the player chose.
+    pub language: String,
     pub paths: bool,
     scene: scene::SceneView,
     painting: painting::PaintState,
@@ -106,6 +111,7 @@ pub struct ViewState {
     parts_at: Rect,
     pub shown_file: shown::ShownFile,
     pub tables: tables::TablesState,
+    pub languages: languages::LanguagesState,
     bottom_tab: bottom::BottomTab,
     /// How many lines of output were there, to notice new ones.
     output_lines: usize,
@@ -140,6 +146,7 @@ impl Default for ViewState {
             grid: true,
             colliders: false,
             window: Window::default(),
+            language: String::new(),
             paths: true,
             scene: scene::SceneView::default(),
             painting: painting::PaintState::default(),
@@ -156,6 +163,7 @@ impl Default for ViewState {
             parts_at: Rect::default(),
             shown_file: shown::ShownFile::default(),
             tables: tables::TablesState::default(),
+            languages: languages::LanguagesState::default(),
             bottom_tab: bottom::BottomTab::Problems,
             output_lines: 0,
             output_filter: String::new(),

@@ -54,6 +54,7 @@ pub struct PushButton {
     /// looks chosen.
     pub page: Option<EntityId>,
     /// The action that gets another key.
+    #[name]
     pub action: String,
     /// The text that shows which key it is now.
     pub value_text: Option<EntityId>,
@@ -116,6 +117,9 @@ pub enum Sets {
     LowLatency,
     /// The FPS cap while another window is in front.
     BackgroundFpsCap,
+    /// The language of all texts. A picker offers every language that the game has, without
+    /// choices of its own.
+    Language,
 }
 
 /// A number that the player can change with the mouse, with left and right.
@@ -134,6 +138,7 @@ pub struct Slider {
     pub step: Fx,
     pub sets: Sets,
     /// Which volume or setting of the game it is.
+    #[name]
     pub name: String,
     /// The object with the bar. The mouse drags along it.
     pub bar: Option<EntityId>,
@@ -172,9 +177,11 @@ pub struct Picker {
     pub picked: i32,
     pub sets: Sets,
     /// Which volume or setting of the game it is.
+    #[name]
     pub name: String,
     /// The number that each choice stands for in a setting, with commas between them.
     /// Without any, they are 0, 1, 2 and so on.
+    #[name]
     pub numbers: String,
     /// The text that shows the choice.
     pub value_text: Option<EntityId>,
@@ -304,6 +311,7 @@ fn to_thousandths(value: Fx) -> Fx {
 /// and Escape gives it up. Meanwhile, rules notice no keys.
 #[derive(Component, Debug)]
 pub struct Entry {
+    #[name]
     pub text: String,
     /// What it shows as long as nothing is written.
     pub empty: String,

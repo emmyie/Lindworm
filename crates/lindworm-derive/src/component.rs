@@ -18,6 +18,7 @@ struct Parsed<'a> {
     range: TokenStream,
     is_hidden: bool,
     is_later: bool,
+    is_name: bool,
 }
 
 /// A row is like a component that no object has.
@@ -106,7 +107,7 @@ fn parse(field: &Field) -> Result<Parsed<'_>> {
         field.ident.as_ref().ok_or_else(|| Error::new_spanned(field, "a field needs a name"))?;
     let mut default = quote!(::core::default::Default::default());
     let mut range = quote!(::core::option::Option::None);
-    let (mut is_hidden, mut is_later) = (false, false);
+    let (mut is_hidden, mut is_later, mut is_name) = (false, false, false);
     for attribute in &field.attrs {
         if attribute.path().is_ident("default") {
             default = parse_default(attribute, &field.ty)?;
@@ -118,12 +119,15 @@ fn parse(field: &Field) -> Result<Parsed<'_>> {
         } else if attribute.path().is_ident("later") {
             attribute.meta.require_path_only()?;
             is_later = true;
+        } else if attribute.path().is_ident("name") {
+            attribute.meta.require_path_only()?;
+            is_name = true;
         }
     }
     let label = name.to_string();
     let label = label.strip_prefix("r#").unwrap_or(&label).to_owned();
     let (kind, doc) = (&field.ty, doc(&field.attrs));
-    Ok(Parsed { name, label, kind, doc, default, range, is_hidden, is_later })
+    Ok(Parsed { name, label, kind, doc, default, range, is_hidden, is_later, is_name })
 }
 
 /// Plain numbers and texts are turned into the type of the field.
@@ -201,9 +205,11 @@ fn hash(field: &Parsed) -> TokenStream {
 }
 
 fn info(field: &Parsed) -> TokenStream {
-    let Parsed { label, kind, doc, range, is_hidden, .. } = field;
+    let Parsed { label, kind, doc, range, is_hidden, is_name, .. } = field;
     let kind = if *is_hidden {
         quote!(::lindworm::Kind::Hidden)
+    } else if *is_name {
+        quote!(<#kind as ::lindworm::FieldValue>::KIND.as_name())
     } else {
         quote!(<#kind as ::lindworm::FieldValue>::KIND)
     };

@@ -70,6 +70,9 @@ pub struct Blocks<'a> {
     pub keys: &'a Keys,
     pub settings: &'a Settings,
     pub game: &'a GameSettings,
+    /// All scenes, with what they say in other languages.
+    #[doc(hidden)]
+    pub scenes: &'a Scene,
     pub saved: &'a Saved,
     pub log: &'a Log,
     pub debug: &'a DebugDrawing,
@@ -332,6 +335,10 @@ impl Beginning {
 
     pub fn game(&self) -> &GameSettings {
         &self.scenes.game
+    }
+
+    pub fn all(&self) -> &Scene {
+        &self.scenes
     }
 
     pub fn sheets(&self) -> &[Sheet] {
@@ -777,8 +784,8 @@ macro_rules! __world {
                 let mut world = World::empty(seed);
                 let World { keys, sounds, settings, saved, .. } = &mut world;
                 $crate::__private::prepare(keys, sounds, (settings, saved), &scenes);
+                world.__beginning = $crate::__private::Beginning::new(scenes.clone());
                 let issues = $crate::__private::load(&mut world, &scenes);
-                world.__beginning = $crate::__private::Beginning::new(scenes);
                 (world, issues)
             }
 
@@ -1193,6 +1200,7 @@ macro_rules! __world {
                     keys: &self.keys,
                     settings: &self.settings,
                     game: self.__beginning.game(),
+                    scenes: self.__beginning.all(),
                     saved: &self.saved,
                     log: &self.log,
                     debug: &self.debug,

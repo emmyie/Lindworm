@@ -171,6 +171,7 @@ fn show_finding(
             Goal::Tick(tick) => workspace.run.show(*tick),
             Goal::GameSettings => workspace.view.wants_game_settings = true,
             Goal::Row(table, row) => super::show_row(workspace, table, row),
+            Goal::Text(text) => super::show_text(workspace, text),
         }
     }
 
@@ -452,6 +453,9 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
         }
         (Screen::Input, _) => {
             "Hold a key or a button to see what it does. Play the game to try it out here."
+        }
+        (Screen::Data, _) if workspace.view.tables.shows_languages() => {
+            "Enter goes on to the next text, and Shift Enter starts a new line."
         }
         (Screen::Data, _) => {
             "A dot marks a value that the row has itself. Shift and the wheel move the columns."

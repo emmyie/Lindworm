@@ -1,4 +1,6 @@
-use lindworm_world::{Actions, DataTable, GameSettings, MAIN, Part, Scene, SceneObject, Sheet};
+use lindworm_world::{
+    Actions, DataTable, GameSettings, Language, MAIN, Part, Scene, SceneObject, Sheet,
+};
 
 /// One edit of the scene that is open. Objects are named by their lasting ids.
 ///
@@ -52,6 +54,11 @@ pub enum Change {
         name: String,
         table: Option<DataTable>,
     },
+    /// Puts other words into a language. Without a language, it goes away.
+    SetLanguage {
+        code: String,
+        language: Option<Language>,
+    },
     /// Puts other actions in place of all there are.
     SetActions(Actions),
     /// Puts other settings in place of those of the whole game.
@@ -84,12 +91,19 @@ impl Change {
         match self {
             Change::SetSheet { picture, sheet } => {
                 let sheet = sheet.filter(|sheet| !sheet.is_plain());
-                let sheet = set_sheet(&mut all.sheets, &picture, sheet)?;
+                let sheet = sheet.map(|sheet| Sheet { picture: picture.clone(), ..sheet });
+                let sheet = put(&mut all.sheets, &picture, |sheet| &sheet.picture, sheet)?;
                 Some(Change::SetSheet { picture, sheet })
             }
             Change::SetTable { name, table } => {
-                let table = set_table(&mut all.tables, &name, table)?;
+                let table = table.map(|table| DataTable { name: name.clone(), ..table });
+                let table = put(&mut all.tables, &name, |table| &table.name, table)?;
                 Some(Change::SetTable { name, table })
+            }
+            Change::SetLanguage { code, language } => {
+                let language = language.map(|it| Language { code: code.clone(), ..it });
+                let language = put(&mut all.languages, &code, |it| &it.code, language)?;
+                Some(Change::SetLanguage { code, language })
             }
             Change::SetActions(actions) => {
                 let old = std::mem::replace(&mut all.actions, actions);
@@ -180,6 +194,7 @@ impl Change {
             // They are about more than one scene.
             Change::SetSheet { .. }
             | Change::SetTable { .. }
+            | Change::SetLanguage { .. }
             | Change::SetActions(_)
             | Change::SetGame(_)
             | Change::In { .. }
@@ -200,6 +215,7 @@ impl Change {
             ) => (a, c, f) == (b, d, g),
             (Change::SetSheet { picture: a, .. }, Change::SetSheet { picture: b, .. }) => a == b,
             (Change::SetTable { name: a, .. }, Change::SetTable { name: b, .. }) => a == b,
+            (Change::SetLanguage { code: a, .. }, Change::SetLanguage { code: b, .. }) => a == b,
             (Change::SetActions(_), Change::SetActions(_))
             | (Change::SetGame(_), Change::SetGame(_)) => true,
             _ => false,
@@ -223,35 +239,19 @@ fn find(scene: &mut Scene, id: u32) -> Option<&mut SceneObject> {
     scene.objects.iter_mut().find(|object| object.id == id)
 }
 
-/// Returns the old one, or nothing if the new one is the same.
-fn set_sheet(
-    sheets: &mut Vec<Sheet>,
-    picture: &str,
-    sheet: Option<Sheet>,
-) -> Option<Option<Sheet>> {
-    let place = sheets.iter().position(|sheet| sheet.picture == picture);
-    let old = place.map(|place| sheets.remove(place));
-    let is_same = old == sheet;
-    if let Some(sheet) = sheet {
-        sheets.push(Sheet { picture: picture.to_owned(), ..sheet });
-    }
-    sheets.sort_by(|one, other| one.picture.cmp(&other.picture));
-    (!is_same).then_some(old)
-}
-
-/// The same for a table.
-fn set_table(
-    tables: &mut Vec<DataTable>,
+/// Puts another one of these in place of the one with this name, and keeps them in the order
+/// of their names. Returns the old one, or nothing if the new one is the same.
+fn put<T: PartialEq>(
+    all: &mut Vec<T>,
     name: &str,
-    table: Option<DataTable>,
-) -> Option<Option<DataTable>> {
-    let place = tables.iter().position(|table| table.name == name);
-    let old = place.map(|place| tables.remove(place));
-    let is_same = old == table;
-    if let Some(table) = table {
-        tables.push(DataTable { name: name.to_owned(), ..table });
-    }
-    tables.sort_by(|one, other| one.name.cmp(&other.name));
+    name_of: fn(&T) -> &String,
+    new: Option<T>,
+) -> Option<Option<T>> {
+    let place = all.iter().position(|one| name_of(one) == name);
+    let old = place.map(|place| all.remove(place));
+    let is_same = old == new;
+    all.extend(new);
+    all.sort_by(|one, other| name_of(one).cmp(name_of(other)));
     (!is_same).then_some(old)
 }
 

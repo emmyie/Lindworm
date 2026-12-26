@@ -19,7 +19,8 @@ use toolchain::Toolchain;
 use super::builder::{Problem, read_output};
 use super::folder::engine_root;
 use super::{
-    ACTIONS, ANIMATIONS, FileEntry, Folder, GAME_SETTINGS, MAIN_FILE, SCENES, files, manifest,
+    ACTIONS, ANIMATIONS, FileEntry, Folder, GAME_SETTINGS, LANGUAGES, MAIN_FILE, SCENES, TABLES,
+    files, manifest,
 };
 use crate::assets::Asset;
 use crate::job::{self, Job, Message, Remote};
@@ -296,7 +297,9 @@ fn write_files(
 fn file_stamp(files: &[FileEntry]) -> String {
     let is_built_in = |file: &&FileEntry| {
         [ACTIONS, GAME_SETTINGS].contains(&file.path.as_str())
-            || [ANIMATIONS, SCENES].iter().any(|folder| files::is_inside(&file.path, folder))
+            || [ANIMATIONS, SCENES, TABLES, LANGUAGES]
+                .iter()
+                .any(|folder| files::is_inside(&file.path, folder))
     };
     let others = files.iter().filter(is_built_in).map(|file| file.path.as_str());
     let assets = files.iter().filter_map(|file| {
@@ -331,7 +334,8 @@ mod tests {
         let before = file_stamp(&files);
         files.push(file("src/wave.rs"));
         assert_eq!(file_stamp(&files), before, "cargo notices code by itself");
-        for new in ["scenes/levels/cave.scene", ACTIONS, GAME_SETTINGS] {
+        let tables = ["tables/moths.table", "languages/nl.language"];
+        for new in ["scenes/levels/cave.scene", ACTIONS, GAME_SETTINGS].into_iter().chain(tables) {
             let before = file_stamp(&files);
             files.push(file(new));
             assert_ne!(file_stamp(&files), before, "{new}");

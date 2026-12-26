@@ -380,7 +380,7 @@ pub fn to_sheet(table: &DataTable, info: &ComponentInfo) -> String {
 }
 
 /// A cell that a sheet would tear apart is in quotes.
-fn cell(text: &str) -> String {
+pub fn cell(text: &str) -> String {
     if text.contains(['\t', '\n', '"']) {
         format!("\"{}\"", text.replace('"', "\"\""))
     } else {
@@ -461,7 +461,7 @@ pub fn from_sheet(
 
 /// The lines and cells of text from a spreadsheet, with tabs, semicolons or commas between
 /// them.
-fn cells(text: &str) -> Vec<Vec<String>> {
+pub fn cells(text: &str) -> Vec<Vec<String>> {
     let first = text.lines().next().unwrap_or_default();
     let between = ['\t', ';'].into_iter().find(|sign| first.contains(*sign)).unwrap_or(',');
     let mut lines = vec![vec![String::new()]];

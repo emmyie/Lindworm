@@ -20,6 +20,7 @@ mod fonts;
 mod game_settings;
 mod job;
 mod keys;
+mod languages;
 mod layout;
 mod lock;
 mod marks;

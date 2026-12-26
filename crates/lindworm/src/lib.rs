@@ -6,7 +6,7 @@
 
 #[doc(hidden)]
 pub use lindworm_derive::{
-    actions, animations, fonts, game_settings, pictures, scenes, sounds, tables,
+    actions, animations, fonts, game_settings, languages, pictures, scenes, sounds, tables,
 };
 pub use lindworm_link::serve;
 #[cfg(feature = "window")]
@@ -15,12 +15,14 @@ pub use lindworm_world::*;
 
 /// Everything a game starts from, as a `Result<Scene, String>`: the main scene, all
 /// others in the folder `scenes`, the animations of the pictures, the tables of data, the
-/// actions of the player, and the settings of the game. Give it the path from this file to the main scene.
+/// other languages, the actions of the player, and the settings of the game. Give it the path
+/// from this file to the main scene.
 #[macro_export]
 macro_rules! start_scene {
     ($scene:literal) => {
         $crate::Scene::gather(include_str!($scene), $crate::scenes!(), $crate::animations!())
             .and_then(|scene| scene.with_tables($crate::tables!()))
+            .and_then(|scene| scene.with_languages($crate::languages!()))
             .and_then(|scene| scene.with_actions($crate::actions!()))
             .and_then(|scene| scene.with_game_settings($crate::game_settings!()))
     };
@@ -65,6 +67,6 @@ pub mod prelude {
         Layers, Lifetime, Line, Overlay, Pad, Pads, Pages, Particles, Path, Picker, Pin, Place,
         Play, Plays, Pointer, Points, Project, PushButton, Row, RowOf, Rows, STEP, SceneFile,
         Shape, Slider, Sound, SoundFile, Sprite, Stack, Text, Tile, Tiles, Timer, Touch, Trail,
-        Transition, Tween, Vec2, Vertical, fx, vec2,
+        Transition, Tween, Vec2, Vertical, fx, vec2, with_values,
     };
 }

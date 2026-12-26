@@ -67,6 +67,8 @@ pub struct GameSettings {
     pub background: Color,
     /// Of a body in a scene that has no gravity of its own.
     pub gravity: Fx,
+    /// The code of the language that the texts of the scenes are written in, such as `en`.
+    pub language: String,
 }
 
 impl Default for GameSettings {
@@ -88,6 +90,7 @@ impl Default for GameSettings {
             smooth_pictures: false,
             background: Color::hex(0x14_16_1B),
             gravity: Fx::int(20),
+            language: "en".to_owned(),
         }
     }
 }
@@ -144,7 +147,7 @@ impl GameSettings {
     }
 
     /// The name of every setting, and its value as it is in the file.
-    pub fn values(&self) -> [(&'static str, String); 16] {
+    pub fn values(&self) -> [(&'static str, String); 17] {
         let GameSettings {
             title,
             version,
@@ -162,6 +165,7 @@ impl GameSettings {
             smooth_pictures,
             background,
             gravity,
+            language,
         } = self;
         [
             ("title", escape(title)),
@@ -180,6 +184,7 @@ impl GameSettings {
             ("smooth_pictures", smooth_pictures.to_string()),
             ("background", background.to_string()),
             ("gravity", short(gravity, Fx::parse)),
+            ("language", language.clone()),
         ]
     }
 
@@ -213,10 +218,20 @@ impl GameSettings {
                 self.background = Color::parse(value).ok_or("expected a color such as `ffdf9a`")?;
             }
             "gravity" => self.gravity = Fx::parse(value).ok_or("expected a number")?,
+            "language" if is_code(value) => self.language = value.to_owned(),
+            "language" => return Err("expected the code of a language such as `en`"),
             _ => return Err("there is no such setting"),
         }
         Ok(())
     }
+}
+
+/// Whether a text can be the code of a language, such as `pt-BR`. It is also the name of a
+/// file.
+pub fn is_code(text: &str) -> bool {
+    let is_part =
+        |part: &str| !part.is_empty() && part.bytes().all(|letter| letter.is_ascii_alphanumeric());
+    text.split('-').all(is_part)
 }
 
 fn read_switch(text: &str) -> Result<bool, &'static str> {
@@ -275,6 +290,7 @@ mod tests {
             smooth_pictures: true,
             background: Color([1, 2, 3, 4]),
             gravity: fx!(-9.8),
+            language: "pt-BR".to_owned(),
         }
     }
 
@@ -301,6 +317,8 @@ mod tests {
             "fps_cap -1",
             "resolution -1",
             "background_fps_cap none",
+            "language",
+            "language ../en",
         ] {
             let problem = GameSettings::parse(&format!("{HEADER}\n\n{line}\n")).unwrap_err();
             assert_eq!(problem.line, 3, "{line}");

@@ -27,7 +27,10 @@ pub enum Kind {
     /// In degrees.
     Angle,
     Color,
+    /// Words that the player sees, and that can be translated.
     Text,
+    /// A text for the rules, which nobody sees.
+    Name,
     /// The name of a file in the folder `pictures`.
     Picture,
     /// The name of a file in the folder `sounds`.
@@ -56,6 +59,18 @@ pub enum Kind {
     List(&'static Kind),
     /// Only for rules. It can be read, but not written.
     Hidden,
+}
+
+impl Kind {
+    /// What the kind of a text is with `#[name]`.
+    #[doc(hidden)]
+    pub const fn as_name(self) -> Kind {
+        match self {
+            Kind::Text => Kind::Name,
+            Kind::List(Kind::Text) => Kind::List(&Kind::Name),
+            other => other,
+        }
+    }
 }
 
 /// A type that a component can use for its fields.
@@ -90,7 +105,7 @@ pub fn write_field<T: FieldValue>(
         Kind::Vector => "two numbers from -32768 to 32767",
         Kind::Angle => "an angle in degrees",
         Kind::Color => "a color such as `ffdf9a`",
-        Kind::Text => "a text",
+        Kind::Text | Kind::Name => "a text",
         Kind::Picture => "the name of a picture",
         Kind::Sound => "the name of a sound",
         Kind::Font => "the name of a font",

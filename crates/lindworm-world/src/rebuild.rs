@@ -52,6 +52,7 @@ fn is_read_again(kind: Kind) -> bool {
         | Kind::Angle
         | Kind::Color
         | Kind::Text
+        | Kind::Name
         | Kind::Picture
         | Kind::Sound
         | Kind::Font

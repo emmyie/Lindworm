@@ -249,7 +249,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
 
 fn ask_about_rescue(workspace: &mut Workspace, ui: &mut Ui, rescue: Rescue) -> Option<Dialog> {
     let mut names = Vec::new();
-    names.extend(rescue.unsaved.scene.as_ref().map(|_| "the scene".to_owned()));
+    names.extend(rescue.unsaved.scene.as_ref().map(|_| "scenes and data".to_owned()));
     names.extend(rescue.unsaved.code.iter().map(|(name, _)| name.clone()));
     let since = rescue.since.map_or(String::new(), |time| format!(" {}", time_since(time)));
     let text = format!(

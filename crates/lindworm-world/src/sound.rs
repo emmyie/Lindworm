@@ -92,6 +92,7 @@ pub struct Sound {
     pub reach: Fx,
     /// All sounds of a group get louder and quieter together. Without a name, it is
     /// `effects`, or `music` for music.
+    #[name]
     pub group: String,
     /// How many ticks ago it started.
     #[hidden]

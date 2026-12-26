@@ -1,11 +1,15 @@
 //! Texts, and the marks inside of them.
 
-use alloc::borrow::ToOwned;
-use alloc::string::String;
+use alloc::borrow::{Cow, ToOwned};
+use alloc::format;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt::Display;
+use core::ops::Range;
 
 use lindworm_sim::{Fx, StateHash, StateHasher, Table, Vec2};
 
+use crate::languages::Rule;
 use crate::{
     Choice, Color, Component, FieldValue, Kind, Objects, TICKS_PER_SECOND, is_action_name,
 };
@@ -57,6 +61,9 @@ impl FieldValue for FontFile {
 /// - `{jump}` shows the key for the action `jump`.
 /// - `{#ff5555}` writes on in this color, and `{#}` in the color of the text again.
 /// - `{coin.png}` shows a picture, and `{coin.png 3}` one frame of it.
+/// - `{score}` is the place for a value, which [`Text::say_with`] puts in, and
+///   `{score|one=point|other=points}` the word that fits its number.
+/// - `{note: on a door}` is never shown. It helps whoever translates the text.
 #[derive(Component, Debug)]
 pub struct Text {
     #[default("Text")]
@@ -131,6 +138,15 @@ impl Text {
         }
     }
 
+    /// The same with values for the names in braces, as in
+    /// `text.say_with("Wave {wave}", &[("wave", &wave)])`.
+    ///
+    /// Always write a text with values in this way, and do not put it together from pieces.
+    /// Then it can be translated as a whole, because other languages have another order.
+    pub fn say_with(&mut self, words: &str, values: &[(&str, &dyn Display)]) {
+        self.say(&with_values(words, values));
+    }
+
     /// Lets the letters appear again, from the first one.
     pub fn start_over(&mut self) {
         self.shown = Fx::ZERO;
@@ -173,7 +189,8 @@ pub fn write_on(texts: &mut Table<Text>) {
 /// A part of a text.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Piece<'a> {
-    Letters(&'a str),
+    /// Also a value that a rule has put in.
+    Letters(Cow<'a, str>),
     /// What follows has this color, or without one that of the text.
     Color(Option<Color>),
     /// A frame of a picture.
@@ -189,18 +206,20 @@ pub fn pieces(text: &str) -> Vec<Piece<'_>> {
     let (mut start, mut from) = (0, 0);
     while let Some(open) = text[from..].find('{').map(|at| from + at) {
         let Some(close) = text[open..].find('}').map(|at| open + at) else { break };
-        let Some(mark) = mark(&text[open + 1..close]) else {
+        let inside = &text[open + 1..close];
+        let mark = mark(inside);
+        if mark.is_none() && !is_note(inside) {
             from = open + 1;
             continue;
-        };
-        if start < open {
-            pieces.push(Piece::Letters(&text[start..open]));
         }
-        pieces.push(mark);
+        if start < open {
+            pieces.push(Piece::Letters(text[start..open].into()));
+        }
+        pieces.extend(mark);
         (start, from) = (close + 1, close + 1);
     }
     if start < text.len() {
-        pieces.push(Piece::Letters(&text[start..]));
+        pieces.push(Piece::Letters(text[start..].into()));
     }
     pieces
 }
@@ -220,12 +239,146 @@ fn mark(text: &str) -> Option<Piece<'_>> {
     if let Some((name, number)) = frame {
         return number.parse().ok().map(|number| Piece::Picture(name, number));
     }
-    is_action_name(text).then_some(Piece::Action(text))
+    if is_action_name(text) {
+        return Some(Piece::Action(text));
+    }
+    let gap = Gap::parse(text)?;
+    // The rule of most languages. Whoever draws the text has put in the right form before.
+    Some(Piece::Letters(if gap.forms.is_some() { gap.form(Rule::One) } else { gap.letters() }))
+}
+
+/// Something for whoever translates the text, such as `note: on a door`.
+fn is_note(text: &str) -> bool {
+    text.starts_with("note:")
+}
+
+/// Puts values into a text, in place of their names in braces. See [`Text::say_with`].
+///
+/// ```
+/// # use lindworm_world::with_values;
+/// let text = with_values("{coins} {coins|one=coin|other=coins}", &[("coins", &3)]);
+/// # assert_eq!(text, "{coins=3} {coins=3|one=coin|other=coins}");
+/// ```
+///
+/// The text keeps the names, so that it can still be translated.
+pub fn with_values(text: &str, values: &[(&str, &dyn Display)]) -> String {
+    let values: Vec<(&str, String)> =
+        values.iter().map(|(name, value)| (*name, hidden(&value.to_string()))).collect();
+    replaced(text, |gap| {
+        let (_, value) = values.iter().find(|(name, _)| *name == gap.name)?;
+        Some(Gap { value: Some(value), ..*gap }.write())
+    })
+}
+
+/// Writes the signs of a value that would end it in another way.
+fn hidden(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('}', "\\)").replace('|', "\\/")
+}
+
+/// The place for a value in a text: `name`, `name=value` or `name=value|one=word|other=words`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Gap<'a> {
+    pub name: &'a str,
+    /// As in [`hidden`].
+    pub value: Option<&'a str>,
+    /// Everything after the first line between them.
+    pub forms: Option<&'a str>,
+}
+
+impl<'a> Gap<'a> {
+    /// `text` is what stands between two braces.
+    fn parse(text: &'a str) -> Option<Gap<'a>> {
+        let (start, forms) = match text.split_once('|') {
+            Some((start, forms)) => (start, Some(forms)),
+            None => (text, None),
+        };
+        let (name, value) = match start.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (start, None),
+        };
+        let name = name.trim();
+        is_action_name(name).then_some(Gap { name, value, forms })
+    }
+
+    /// With its braces.
+    pub fn write(&self) -> String {
+        let value = self.value.map(|value| format!("={value}")).unwrap_or_default();
+        let forms = self.forms.map(|forms| format!("|{forms}")).unwrap_or_default();
+        format!("{{{}{value}{forms}}}", self.name)
+    }
+
+    fn letters(&self) -> Cow<'a, str> {
+        let value = self.value.unwrap_or_default();
+        if !value.contains('\\') {
+            return value.into();
+        }
+        let mut letters = value.chars();
+        let mut shown = String::new();
+        while let Some(letter) = letters.next() {
+            shown.push(match letter {
+                '\\' => match letters.next() {
+                    Some(')') => '}',
+                    Some('/') => '|',
+                    _ => '\\',
+                },
+                letter => letter,
+            });
+        }
+        shown.into()
+    }
+
+    /// The word for its value: one for exactly this value, or the one that the language has
+    /// for such a number, or `other`, or the last one.
+    pub fn form(&self, rule: Rule) -> Cow<'a, str> {
+        let forms = self.forms.unwrap_or_default().split('|');
+        let forms: Vec<(&str, &str)> = forms
+            .map(|form| form.split_once('=').unwrap_or(("other", form)))
+            .map(|(name, words)| (name.trim(), words.trim()))
+            .collect();
+        let of = |wanted: &str| forms.iter().find(|(name, _)| *name == wanted);
+        let value = self.letters();
+        let number = value.parse::<i64>().ok().map(|number| rule.form(number.unsigned_abs()));
+        let exact = self.value.and_then(|_| of(&value));
+        let form = exact.or_else(|| of(number?)).or_else(|| of("other")).or(forms.last());
+        form.map_or("", |(_, words)| words).into()
+    }
+}
+
+/// Every [`Gap`] of a text, and where it is with its braces.
+#[expect(clippy::disallowed_types, reason = "places in a text, which rules never see")]
+pub fn gaps(text: &str) -> impl Iterator<Item = (Range<usize>, Gap<'_>)> {
+    let mut from = 0;
+    core::iter::from_fn(move || {
+        loop {
+            let open = from + text[from..].find('{')?;
+            let close = open + text[open..].find('}')?;
+            if let Some(gap) = Gap::parse(&text[open + 1..close]) {
+                from = close + 1;
+                return Some((open..from, gap));
+            }
+            from = open + 1;
+        }
+    })
+}
+
+/// The text with something else in place of each gap for which there is something.
+pub fn replaced(text: &str, new: impl Fn(&Gap) -> Option<String>) -> String {
+    let mut result = String::new();
+    let mut end = 0;
+    for (place, gap) in gaps(text) {
+        if let Some(new) = new(&gap) {
+            result.push_str(&text[end..place.start]);
+            result.push_str(&new);
+            end = place.end;
+        }
+    }
+    result.push_str(&text[end..]);
+    result
 }
 
 /// How many letters have to appear until everything is there. A picture and a key count
 /// as one.
-fn letters(text: &str) -> Fx {
+pub(crate) fn letters(text: &str) -> Fx {
     // More than anyone writes, and less than a number can hold.
     let one_more = |count: i32| (count + 1).min(30_000);
     let count = pieces(text).into_iter().fold(0, |count, piece| match piece {
@@ -246,7 +399,9 @@ mod tests {
 
     #[test]
     fn marks_are_found_between_the_letters() {
-        use Piece::{Action, Letters, Picture};
+        use Piece::{Action, Picture};
+        #[expect(non_snake_case, reason = "it stands for the piece")]
+        let Letters = |letters: &'static str| Piece::Letters(letters.into());
         let red = Piece::Color(Some(Color::hex(0xFF5555)));
         let text = "Press {jump}: {#ff5555}10{#} {my coin.png 3}{Ö.PNG}";
         let found = [
@@ -262,10 +417,29 @@ mod tests {
         ];
         assert_eq!(pieces(text), found);
         for text in ["{", "a{b", "}{", "{}", "{ }", "{#12}", "{a b}", "{coin.png x}", "{.png}"] {
-            assert_eq!(pieces(text), [Letters(text)], "{text}");
+            assert_eq!(pieces(text), [Piece::Letters(text.into())], "{text}");
         }
         assert_eq!(pieces("{{jump}}"), [Letters("{"), Action("jump"), Letters("}")]);
         assert_eq!(pieces(""), []);
+    }
+
+    #[test]
+    fn values_stay_letters_and_notes_are_not_shown() {
+        let shown = |text: &str| {
+            let letters = pieces(text).into_iter().map(|piece| match piece {
+                Piece::Letters(letters) => letters.into_owned(),
+                other => format!("[{other:?}]"),
+            });
+            letters.collect::<String>()
+        };
+        let text = with_values("{a}{b}{c}", &[("a", &"{jump}"), ("b", &"a|b\\}\\)"), ("d", &1)]);
+        assert_eq!(shown(&text), "{jump}a|b\\}\\)[Action(\"c\")]");
+        // The next value takes the place of the last one.
+        assert_eq!(with_values("{a=1} {a=1|one=x}", &[("a", &2)]), "{a=2} {a=2|one=x}");
+        assert_eq!(shown("Open{note: a door}!"), "Open!");
+        assert_eq!(letters("Open{note: a door}!"), fx!(5));
+        assert_eq!(letters("{a=12} {a=12|one=x|other=xyz}"), fx!(6));
+        assert_eq!(shown("{a b=1}{=1}{|x}"), "{a b=1}{=1}{|x}");
     }
 
     #[test]

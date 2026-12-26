@@ -2,7 +2,8 @@ use std::time::Duration;
 use std::{io, mem};
 
 use lindworm_app::{
-    Controls, Icon, KeyCode, Layer, Program, Quality, Screen, WindowSize, open_window, storage,
+    Controls, Icon, KeyCode, Layer, Program, Quality, Screen, WindowSize, languages, open_window,
+    storage,
 };
 use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::{PointerInfo, Scenery, SettingsInfo, WishInfo, soundscape};
@@ -53,7 +54,11 @@ pub fn play<W: Project>(
     #[cfg(target_family = "wasm")]
     lindworm_app::show_panics();
     let scene = scene.map_err(io::Error::other)?;
-    let saved = load_chosen(name, &scene.game);
+    let mut saved = load_chosen(name, &scene.game);
+    let language = scene.best_language(languages()).to_owned();
+    if saved.settings.language.is_empty() {
+        saved.settings.language.clone_from(&language);
+    }
     let icon = read_icon(&scene, pictures);
     let scene = Scene { chosen: saved.clone(), ..scene };
     let start = Sim::<W>::new(new_seed(), &scene);
@@ -74,6 +79,7 @@ pub fn play<W: Project>(
         game: scene.game.clone(),
         saved_keys: keys.chosen(),
         saved,
+        language,
         since_saving: SAVE_EVERY,
         settings: lindworm_link::settings(&start.game().blocks()),
         keys,
@@ -186,6 +192,8 @@ struct Player<W: Project> {
     keys: KeyReader,
     saved_keys: Actions,
     saved: Chosen,
+    /// The one that the game has for this computer.
+    language: String,
     since_saving: Duration,
     /// What the window and the mouse follow.
     settings: SettingsInfo,
@@ -205,7 +213,8 @@ struct Player<W: Project> {
 
 impl<W: Project> Program for Player<W> {
     fn title(&self) -> String {
-        self.title.clone()
+        let blocks = self.now.game().blocks();
+        blocks.scenes.in_language(&self.title, &blocks.settings.language).into_owned()
     }
 
     fn window_size(&self) -> WindowSize {
@@ -333,9 +342,13 @@ impl<W: Project> Player<W> {
         if chosen == self.saved {
             return;
         }
-        if let Err(problem) =
-            storage::save(&self.package, CHOSEN, &chosen.lines(&self.game).join("\n"))
-        {
+        let mut written = chosen.clone();
+        // Whoever did not choose a language gets a better one as soon as the game has it.
+        if written.settings.language == self.language {
+            written.settings.language.clear();
+        }
+        let lines = written.lines(&self.game).join("\n");
+        if let Err(problem) = storage::save(&self.package, CHOSEN, &lines) {
             eprintln!("Cannot save the settings and the progress: {problem}");
         }
         self.saved = chosen;

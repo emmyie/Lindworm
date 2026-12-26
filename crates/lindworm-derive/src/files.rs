@@ -50,6 +50,16 @@ pub fn scenes() -> Result<TokenStream> {
     Ok(list(files))
 }
 
+pub fn languages() -> Result<TokenStream> {
+    const ENDING: &str = ".language";
+    let files = files("languages", |name| name.ends_with(ENDING))?;
+    let files = files.into_iter().map(|(name, path)| {
+        let code = &name[..name.len() - ENDING.len()];
+        quote!((#code, ::core::include_str!(#path)))
+    });
+    Ok(list(files))
+}
+
 pub fn tables() -> Result<TokenStream> {
     const ENDING: &str = ".table";
     let files = files("tables", |name| name.ends_with(ENDING))?;

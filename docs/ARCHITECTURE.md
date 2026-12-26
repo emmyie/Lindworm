@@ -87,6 +87,12 @@ A table is a struct with `#[derive(Row)]` and a file in `tables`. Its rows are k
 
 A row can build on another one. It only has what it says itself, and `DataTable::inherited` looks up the rest, for the game as well as for the editor.
 
+### Other languages
+
+A game says everything in the language that it is written in, and its rules never see another one. Each translation is a file in `languages` with the words of the game and their translation, and is part of the main `Scene`, like the tables. Only when a picture of a tick is made, `Scene::in_language` looks up what stands in a `Text`. A run is therefore the same in every language, and the choice of the player is one of the settings.
+
+A text with a value keeps its name next to it, as in `{points=12}`. So the picture can find the translation, which may have the values in another order, and choose the form that fits the number in that language. `languages.rs` in the editor collects what can be read: fields that are texts, and what the code gives to `say` and the like. It leaves out what no player sees, such as the label of a ready-made button that every copy changes.
+
 ### Actions of the player
 
 `input.actions` lists what the player can do, and the keys for it. In memory it is a part of the main `Scene`, like the sheets, so every run contains the list that it was played with. The outside turns keys, mouse and controllers into actions, and an input only says which of them were done. A run therefore stays the same with other keys. If the list itself changed since a run, `Actions::since` says which action is which, and the inputs are translated before they are repeated.

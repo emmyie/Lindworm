@@ -161,7 +161,7 @@ Writes text, in one or more lines.
 | Pixel | Pixel art. It has small letters too. |
 | Smooth | Everything that is not pixel art. It stays smooth in every size. |
 
-They have the letters of all languages that use the Latin alphabet, Greek and Cyrillic, and many signs, such as `€ → ♥ ★ ✓`. If a font does not have a letter, another one steps in. Languages that are written from right to left do not work yet.
+They have the letters of all languages that use the Latin alphabet, Greek and Cyrillic, and many signs, such as `€ → ♥ ★ ✓`. If a font does not have a letter, another one steps in: first those of the engine, and then the files in the folder `fonts` in the order of their names. For Chinese or Japanese, put a font there that has the letters. Languages that are written from right to left do not work yet.
 
 **Marks** in braces change a part of a text, or put something else into it:
 
@@ -536,6 +536,7 @@ A number that the player changes with the mouse, or with left and right.
 | MouseSpeed | How fast the crosshair is |
 | Rumble | How strongly controllers shake, from 0 to 1 |
 | InterfaceSize | How large every overlay is that **resizes**. 1 is as you made it. |
+| Language | The [language](translations.md) of the game. Only for a picker, which lists all of them by itself. |
 | Own | A setting that only your game has, by its name |
 
 All of them are [settings](code.md#let-the-player-choose-settings), which an exported game remembers.

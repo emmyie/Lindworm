@@ -26,6 +26,7 @@ mod form;
 mod game_settings;
 mod interface;
 mod keys;
+mod languages;
 mod layers;
 mod line;
 mod list;
@@ -65,12 +66,13 @@ pub use debug::{DebugDrawing, DebugValue, Mark, MarkForm};
 pub use drawing::{Backdrop, Drawing};
 pub use field::{Field, FieldValue, Kind};
 pub use form::{Form, Outline, Points};
-pub use game_settings::GameSettings;
+pub use game_settings::{GameSettings, is_code as is_language_code};
 pub use interface::{
     Area, Bar, Does, Entry, Liveliness, Overlay, Pages, Picker, Pin, PushButton, Sets, Side,
     Slider, Stack,
 };
 pub use keys::{Asked, Button, Keys, Pad, PadBits, Pointer, Ways, Wish, way_of_keys};
+pub use languages::{Language, Translated, without_values};
 pub use layers::Layers;
 pub use lindworm_derive::{Choice, Component, Row};
 pub use lindworm_sim::{
@@ -103,7 +105,7 @@ pub use timer::{Lifetime, Timer};
 pub use trail::{Bend, Ribbon, Trail};
 pub use transition::Transition;
 pub use tween::{Ease, Plays, Tween};
-pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces};
+pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces, with_values};
 
 /// What the macros need.
 #[doc(hidden)]

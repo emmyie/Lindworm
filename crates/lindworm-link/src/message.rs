@@ -707,6 +707,8 @@ pub enum FieldKind {
     Angle,
     Color,
     Text,
+    /// A text for the rules, which nobody sees.
+    Name,
     Picture,
     Sound,
     Font,

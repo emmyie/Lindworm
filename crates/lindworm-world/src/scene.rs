@@ -9,7 +9,8 @@ use lindworm_sim::{StateHash, StateHasher};
 use crate::rebuild::Rebuild;
 use crate::text::{escape, unescape};
 use crate::{
-    Actions, Chosen, DataTable, FieldValue, GameSettings, Kind, Objects, Sheet, game_settings,
+    Actions, Chosen, DataTable, FieldValue, GameSettings, Kind, Language, Objects, Sheet,
+    game_settings,
 };
 
 const HEADER: &str = "lindworm-scene 1";
@@ -17,6 +18,9 @@ const HEADER: &str = "lindworm-scene 1";
 const GAME: &str = "game";
 /// In front of the name of a table of data.
 const TABLE: &str = "table";
+/// In front of the code of a language that the player can choose. The language that was
+/// chosen starts in another way.
+const LANGUAGE: &str = "in_language";
 /// The scene that every game starts with.
 pub const MAIN: &str = "main";
 
@@ -64,6 +68,9 @@ pub struct Scene {
     pub sheets: Vec<Sheet>,
     /// The tables of data, in the order of their names, which only the main scene has.
     pub tables: Vec<DataTable>,
+    /// What the game says in other languages, in the order of their codes, which only the
+    /// main scene has.
+    pub languages: Vec<Language>,
     /// Objects that are inside of others can come before or after them.
     pub objects: Vec<SceneObject>,
     /// The other scenes of the game with their names, which only the main scene
@@ -153,13 +160,15 @@ impl Part {
 
 impl Rebuild for Scene {
     fn rebuilt(&self) -> Scene {
-        let Scene { game, actions, chosen, sheets, tables, objects, others, level } = self;
+        let Scene { game, actions, chosen, sheets, tables, languages, objects, others, level } =
+            self;
         Scene {
             game: game.clone(),
             actions: actions.clone(),
             chosen: chosen.clone(),
             sheets: sheets.iter().map(Sheet::rebuilt).collect(),
             tables: tables.clone(),
+            languages: languages.clone(),
             objects: objects.clone(),
             others: others.iter().map(|(name, scene)| (name.clone(), scene.rebuilt())).collect(),
             level: level.clone(),
@@ -244,6 +253,19 @@ impl Scene {
         Ok(Scene { tables, ..self })
     }
 
+    /// The same with what a game says in other languages.
+    ///
+    /// # Errors
+    ///
+    /// If a file is damaged.
+    pub fn with_languages(self, files: &[(&str, &str)]) -> Result<Scene, String> {
+        let read = |(code, text): &(&str, &str)| {
+            Language::parse(code, text).map_err(|error| format!("{code}.language: {error}"))
+        };
+        let languages = files.iter().map(read).collect::<Result<_, _>>()?;
+        Ok(Scene { languages, ..self })
+    }
+
     /// The same with the settings of a game, if it has a file for them.
     ///
     /// # Errors
@@ -272,6 +294,8 @@ impl Scene {
         }
         let mut all = Scene::default();
         let mut section = Section::Objects;
+        // What the last lines of a language were about.
+        let mut text_of_language = None;
         for (line, number) in lines.zip(2..) {
             let error = |problem| SceneError { line: number, problem };
             let content = line.trim_start_matches(' ');
@@ -301,6 +325,11 @@ impl Scene {
                 }
                 all.tables.push(DataTable::new(&name));
                 section = Section::Table;
+                continue;
+            }
+            if indent.is_empty() && word == LANGUAGE && all.language(rest).is_none() {
+                all.languages.push(Language::new(rest));
+                (section, text_of_language) = (Section::Language, None);
                 continue;
             }
             if indent.is_empty() && word == GAME {
@@ -335,6 +364,12 @@ impl Scene {
             let is_table = section == Section::Table && !indent.is_empty();
             if let Some(table) = all.tables.last_mut().filter(|_| is_table) {
                 table.read_line(line.strip_prefix("  ").unwrap_or(line)).map_err(error)?;
+                continue;
+            }
+            let is_language = section == Section::Language && !indent.is_empty();
+            if let Some(language) = all.languages.last_mut().filter(|_| is_language) {
+                let line = line.strip_prefix("  ").unwrap_or(line);
+                language.read_line(line, &mut text_of_language).map_err(error)?;
                 continue;
             }
             // All objects after the name of a scene belong to it.
@@ -426,6 +461,10 @@ impl Scene {
             text.push_str(&format!("\n{TABLE} {}\n", escape(&table.name)));
             table.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
         }
+        for language in &self.languages {
+            text.push_str(&format!("\n{LANGUAGE} {}\n", language.code));
+            language.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
+        }
         text.push_str(&self.write_objects()[HEADER.len() + 1..]);
         for (name, scene) in &self.others {
             text.push_str(&format!("\nscene {}\n", escape(name)));
@@ -453,6 +492,8 @@ enum Section {
     Sheet,
     /// The last table of data.
     Table,
+    /// The last language.
+    Language,
     Actions,
 }
 

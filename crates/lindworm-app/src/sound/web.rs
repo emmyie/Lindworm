@@ -8,8 +8,10 @@ use std::rc::Rc;
 use lindworm_sound::{Start, Tone};
 use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::{Closure, wasm_bindgen};
-use wasm_bindgen_futures::js_sys::{Promise, Reflect, Uint8Array};
+use wasm_bindgen_futures::js_sys::{Promise, Uint8Array};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
+
+use crate::browser::look_up;
 
 /// A compressor makes everything louder to make up for what it presses together. How
 /// much follows from its values, in the same way in every browser. This was measured.
@@ -287,12 +289,4 @@ fn is_page_hidden() -> bool {
 fn was_page_used() -> bool {
     let answer = look_up(&["navigator", "userActivation", "hasBeenActive"]);
     answer.is_undefined() || answer.is_truthy()
-}
-
-/// Follows names from the global object of the page.
-fn look_up(names: &[&str]) -> JsValue {
-    let global = wasm_bindgen_futures::js_sys::global().into();
-    names.iter().fold(global, |object, name| {
-        Reflect::get(&object, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED)
-    })
 }

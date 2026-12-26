@@ -9,8 +9,11 @@ use super::{HEADER, Search, focus_on_click, show_file};
 use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::filing::{has_fixed_name, is_needed, is_of_editor};
+use crate::languages::language_code;
 use crate::project::files::{is_inside, name, parent};
-use crate::project::{ACTIONS, ANIMATIONS, FileEntry, GAME_SETTINGS, RUNS, SCENES, TABLES};
+use crate::project::{
+    ACTIONS, ANIMATIONS, FileEntry, GAME_SETTINGS, LANGUAGES, RUNS, SCENES, TABLES,
+};
 use crate::scenes::scene_name;
 use crate::stage::snap;
 use crate::tables::table_name;
@@ -39,7 +42,7 @@ impl Default for FilesState {
             renaming: None,
             // The editor writes the animations and tables itself. Pictures and sounds are many,
             // and would push the scenes out of sight.
-            closed: [ANIMATIONS, TABLES]
+            closed: [ANIMATIONS, TABLES, LANGUAGES]
                 .into_iter()
                 .chain(Asset::ALL.map(Asset::folder))
                 .map(str::to_owned)
@@ -217,6 +220,8 @@ fn open(workspace: &mut Workspace, entry: &FileEntry) {
         workspace.screen = Screen::Input;
     } else if let Some(table) = table_name(&entry.path) {
         super::show_row(workspace, table, "");
+    } else if language_code(&entry.path).is_some() {
+        super::show_text(workspace, "");
     } else if entry.path == GAME_SETTINGS && workspace.damaged_files().game.is_none() {
         workspace.view.wants_game_settings = true;
     } else if let Some(code) = code_name(&entry.path) {
@@ -261,6 +266,7 @@ fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
         Some("run") => Icon::Rewind,
         Some("actions") => Icon::Keyboard,
         Some("table") => Icon::Table,
+        Some("language") => Icon::Languages,
         _ => Icon::File,
     }
 }
@@ -276,6 +282,9 @@ fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntr
             workspace.code.current().is_some_and(|file| Some(file.name.as_str()) == code)
         }
         Screen::Input => entry.path == ACTIONS,
+        Screen::Data if workspace.view.tables.shows_languages() => {
+            language_code(&entry.path).is_some()
+        }
         Screen::Data => table_name(&entry.path) == Some(workspace.view.tables.shown()),
         Screen::Play => false,
     };
@@ -284,6 +293,7 @@ fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntr
         && scene.is_none_or(|scene| workspace.is_scene_saved(scene))
         && (entry.path != ACTIONS || workspace.are_actions_saved())
         && table_name(&entry.path).is_none_or(|table| workspace.is_table_saved(table))
+        && language_code(&entry.path).is_none_or(|code| workspace.is_language_saved(code))
         && (entry.path != GAME_SETTINGS || workspace.is_game_saved());
 
     let back = line.inset(5.0, 0.0);

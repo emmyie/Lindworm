@@ -236,8 +236,12 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let has_screen = workspace.stage.has_overlay();
     let width = if has_screen { 74.0 } else { 0.0 };
     let window = Rect::new(zoom.left - width - 8.0, zoom.top, width, 36.0);
+    let has_languages = !workspace.document.all().languages.is_empty();
+    let width = if has_languages { 44.0 } else { 0.0 };
+    let next = if has_screen { window } else { zoom };
+    let language = Rect::new(next.left - width - 8.0, zoom.top, width, 36.0);
     let mouse = ui.input.mouse;
-    let is_free = ![tools, zoom, window].iter().any(|area| area.contains(mouse));
+    let is_free = ![tools, zoom, window, language].iter().any(|area| area.contains(mouse));
     if is_free {
         focus_on_click(workspace, ui, area, Focus::Panels);
     }
@@ -276,6 +280,9 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     show_zoom(workspace, ui, zoom);
     if has_screen {
         show_window(workspace, ui, window);
+    }
+    if has_languages {
+        show_language(workspace, ui, language);
     }
     let has_own_use = matches!(workspace.tool, Tool::Paint | Tool::Free) || was_drawing;
     if is_over && ui.input.right_clicked && !has_own_use {
@@ -1114,6 +1121,21 @@ fn show_more_forms(workspace: &mut Workspace, ui: &mut Ui, button: Rect) {
         .collect();
     if let Some(chosen) = ui.menu(menu, button, &entries) {
         actions::perform(workspace, ui, forms[chosen].0);
+    }
+}
+
+/// The language of all texts, which is only shown if there is more than one.
+fn show_language(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
+    ui.floating_box(area);
+    let button = area.inset(4.0, 4.0);
+    let code = workspace.shown_language().to_uppercase();
+    let menu = Id::new("language of the scene view");
+    if ui.button(button, lindworm_ui::Button::Plain, None, &code) {
+        ui.open(menu);
+    }
+    ui.tip(button, "The language of the texts here, and of games that you start");
+    if let Some(code) = super::languages::language_menu(workspace, ui, menu, button) {
+        workspace.show_language(&code);
     }
 }
 

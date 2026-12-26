@@ -40,7 +40,7 @@ These types can be fields:
 | `Vec2` | `x` and `y` |
 | `Angle` | Degrees |
 | `Color` | A color |
-| `String` | Text |
+| `String` | Text that a player can read, and that can be [translated](translations.md). With `#[name]` before the field, only for your rules, such as the name of a door. |
 | `Option<EntityId>` | Another object, picked from a list |
 | `Timer` | A number of seconds, for something that [takes a while](#wait-for-a-while) |
 | `SceneFile` | A [scene](objects.md#scenes), picked from a list |
@@ -307,6 +307,8 @@ pub fn talk(world: &mut World) {
 
 In the [arena](../../games/arena), a little robot talks like this. `guide.rs` and the scene `parts/speech` show how its mouth and its voice go with the letters.
 
+If a text has a number in it, write it with `say_with`, as in `text.say_with("Wave {wave}", &[("wave", &wave)])`. Then it can be [translated](translations.md#texts-in-code) as a whole.
+
 A font has a name like a picture: `text.font = "title.ttf".into()`, or `"pixel"` and `"smooth"` for those of the engine.
 
 ### Wait for a while
@@ -505,6 +507,7 @@ The systems under `always` run in every tick, also without a pause, and before a
 | `world.settings.particles` | 1 | How many of all [particles](effects.md) are drawn, from 0 for none to 1 for all. Rules never notice. |
 | `world.settings.mouse_speed` | 1 | How fast the mouse is while the game has a [crosshair](input.md#a-crosshair-instead-of-the-arrow) |
 | `world.settings.rumble` | 1 | How strongly [controllers shake](input.md#let-the-controller-shake), from 0 for not at all to 1 |
+| `world.settings.language` | empty | The [language](translations.md) that the player chose, such as `nl`. If it is empty, the game speaks that of the computer if it can. |
 | `world.settings.interface_size` | 1 | How large menus and everything else in an [overlay](objects.md#overlay) is, for players who need larger letters |
 
 The first eight can start with other values. Choose them in the [settings of the project](editor.md#settings).

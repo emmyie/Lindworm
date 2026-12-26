@@ -2,8 +2,9 @@
 //! settings.
 
 use lindworm_ui::{Button, Icon, Id, NumberEdit, NumberField, Rect, Style, Ui};
-use lindworm_world::{Color, Fx, GameSettings, Settings, Sheet};
+use lindworm_world::{Color, Fx, GameSettings, Language, Settings, Sheet};
 
+use super::languages::choose_language;
 use super::picture::{frame_of, whole_number};
 use super::settings::{line, reset_button};
 use crate::pictures::PictureFiles;
@@ -17,6 +18,7 @@ pub enum GameRow {
     Title,
     Version,
     Icon,
+    Language,
     Window,
     Resizable,
     FullScreen,
@@ -50,10 +52,11 @@ pub struct GamePage<'a> {
 type Pictures<'a> = (&'a PictureFiles, &'a [Sheet]);
 
 impl GameRow {
-    pub const ALL: [(&'static str, GameRow); 16] = [
+    pub const ALL: [(&'static str, GameRow); 17] = [
         ("Game", GameRow::Title),
         ("Game", GameRow::Version),
         ("Game", GameRow::Icon),
+        ("Game", GameRow::Language),
         ("Window", GameRow::Window),
         ("Window", GameRow::Resizable),
         ("Window", GameRow::FullScreen),
@@ -75,6 +78,7 @@ impl GameRow {
             GameRow::Title => "title",
             GameRow::Version => "version",
             GameRow::Icon => "icon",
+            GameRow::Language => "language",
             GameRow::Window => "window",
             GameRow::Resizable => "resizable",
             GameRow::FullScreen => "full_screen",
@@ -96,6 +100,7 @@ impl GameRow {
             GameRow::Title => "Title",
             GameRow::Version => "Version",
             GameRow::Icon => "Icon",
+            GameRow::Language => "Language",
             GameRow::Window => "Size of the window",
             GameRow::Resizable => "Resizable window",
             GameRow::FullScreen => "Full screen",
@@ -117,6 +122,7 @@ impl GameRow {
             GameRow::Title => "At the top of the window",
             GameRow::Version => "Of your game, such as 1.2",
             GameRow::Icon => "The first frame of a picture",
+            GameRow::Language => "What you write your texts in",
             GameRow::Window => "When the game starts",
             GameRow::Resizable => "Players can drag its edges",
             GameRow::FullScreen => "Until the player chooses something else",
@@ -145,7 +151,8 @@ impl GameRow {
     }
 }
 
-pub fn show(ui: &mut Ui, rest: &mut Rect, row: GameRow, page: &mut GamePage) {
+/// `typed` is what is typed into a list to find something there.
+pub fn show(ui: &mut Ui, rest: &mut Rect, row: GameRow, page: &mut GamePage, typed: &mut String) {
     let before = page.game.clone();
     let (area, arrow) = line(ui, rest, row.name(), row.about());
     let id = Id::new(("game setting", row.key()));
@@ -161,6 +168,7 @@ pub fn show(ui: &mut Ui, rest: &mut Rect, row: GameRow, page: &mut GamePage) {
             game.version = new.map_or_else(|| game.version.clone(), |new| new.trim().to_owned());
         }
         GameRow::Icon => choose_icon(ui, id, area, game, (page.pictures, page.sheets)),
+        GameRow::Language => show_language(ui, id, field, game, typed),
         GameRow::Window => show_size(ui, id, area, &mut game.window),
         GameRow::Resizable => switch(ui, id, area, &mut game.resizable),
         GameRow::FullScreen => switch(ui, id, area, &mut game.full_screen),
@@ -186,6 +194,19 @@ pub fn show(ui: &mut Ui, rest: &mut Rect, row: GameRow, page: &mut GamePage) {
     }
     if page.game != before {
         page.step = Some(row.step());
+    }
+}
+
+fn show_language(ui: &mut Ui, id: Id, field: Rect, game: &mut GameSettings, typed: &mut String) {
+    let name = Language::name(&game.language).to_owned();
+    if ui.button(field, Button::Raised, None, &name) {
+        typed.clear();
+        ui.open(id);
+        // The click is not for what the list has at the same place.
+        return ui.type_in(id.with("search"), "");
+    }
+    if let Some(code) = choose_language(ui, id, field, typed, |_| true) {
+        game.language = code;
     }
 }
 

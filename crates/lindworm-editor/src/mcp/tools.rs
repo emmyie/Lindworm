@@ -98,7 +98,7 @@ fn texts(about: &str) -> Value {
 fn changes(values: &Value) -> Value {
     let mut changes = json!({
         "op": {
-            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action", "row", "rename_row", "remove_row", "settings"],
+            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action", "row", "rename_row", "remove_row", "translate", "remove_language", "settings"],
             "description": "add: a new object with `name`, or with `from` a copy of that \
         scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
         new_scene: makes the empty `scene`; only one with a single object at the top can be placed. The names \
@@ -113,7 +113,8 @@ fn changes(values: &Value) -> Value {
         what its picture shows, with at most so many `corners`, and tells its points. action: adds `action`, or \
         changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
         world.keys.direction_of(\"move\"). remove_action: removes `action`. row: adds `row` to a `table` of data, or changes its `values`. \
-        rename_row: gives `row` the new `name`, also where objects and other rows name it. remove_row: removes `row`. settings: changes the `settings` of the whole game."
+        rename_row: gives `row` the new `name`, also where objects and other rows name it. remove_row: removes `row`. \
+        translate: says texts in another `language`, by the `words` of the game's own language, and adds the language if there is none yet. remove_language: removes `language`. settings: changes the `settings` of the whole game."
         },
         "object": { "type": "string", "description": "Name or id. For set, remove, paint and trace." },
         "from": { "type": "string", "description": "Only for add: the scene to place a copy of. parts/button, parts/choice, \
@@ -141,6 +142,8 @@ fn changes(values: &Value) -> Value {
         "base": { "type": ["string", "null"], "description": "Only for row: another row that it has all values from that it does not say itself, or null for none." },
         "values": { "type": "object", "description": "Only for row: the values by the name of their column. Those that are left out stay, and null brings back the default." },
         "place": { "type": "integer", "minimum": 0, "description": "Only for row: where it goes, counted from 0. Without it, a new row goes to the end." },
+        "language": { "type": "string", "description": "For translate and remove_language: the code of the language, such as nl or pt-BR." },
+        "words": { "type": "object", "description": "Only for translate: what each text of the game is in the language, such as {\"Play\": \"Speel\", \"Wave {wave}\": \"Golf {wave}\"}. What is in braces stays, and {stars|one=star|other=stars} has a form for each kind of number. `project` lists all texts with its `languages`. null takes a translation away.", "additionalProperties": { "type": ["string", "null"] } },
         "settings": { "type": "object", "description": "Only for settings: the new values by name, such as {\"title\": \"Night garden\", \"window\": [1280, 720], \"gravity\": 0}. `project` lists all of them. null brings back the usual value. The background and the gravity are those of cameras and bodies that have none of their own, and smooth_pictures is for pictures that do not say anything else.", "minProperties": 1 },
         "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
         "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
@@ -256,10 +259,11 @@ hero. With `games`, also the smallest, middle and largest one, or how often each
             "Look at the project",
             "Builds the game and lists what it is made of: components with their fields, the \
 objects of all scenes, tables of data, code files, pictures with their animations, sounds, saved runs, and what is wrong. \
-Name components, objects, scenes or tables to get only those, with every field, its meaning and its value.",
+Name components, objects, scenes, tables or languages to get only those, with every field, its meaning and its value.",
             json!({
                 "components": texts("Components to describe in full, such as body."),
                 "tables": texts("Tables of data to show with every column and row, such as weapons."),
+                "languages": texts("Codes of languages to show with every text of the game and its translation, such as nl."),
                 "objects": texts("Objects of any scene to show with all values, by name or id. The name of a scene lists what is in it.")
             }),
             &[],
@@ -268,7 +272,7 @@ Name components, objects, scenes or tables to get only those, with every field, 
             "edit_scene",
             "Change the scenes",
             "Adds, changes or removes objects of a scene, their components and values, whole \
-scenes, the rows of tables of data, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit. \
+scenes, the rows of tables of data, translations, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit. \
 One call can make and fill many scenes: give each change its own `scene`.",
             json!({
                 "scene": { "type": "string", "description": "The scene that add, set, remove, paint and trace are about if they do not name their own, such as levels/cave. Without it, main." },
@@ -615,6 +619,43 @@ mod tests {
         assert!(!listed.contains("Problem"), "{listed}");
     }
 
+    fn texts_are_translated(ask: &dyn Fn(&str, Value) -> Result<String, String>) {
+        let edit = |changes: Value| ask("edit_scene", json!({ "changes": changes }));
+        let sign = json!({ "place": {}, "text": { "text": "Way {way}" } });
+        let hello = json!({ "place": {}, "text": { "text": "Hello" } });
+        edit(json!([
+            { "op": "add", "name": "Post", "components": sign },
+            { "op": "add", "name": "Greeting", "components": hello },
+            { "op": "translate", "language": "nl",
+              "words": { "Way {way}": "Weg {wayy}", "Gone": "Weg" } }
+        ]))
+        .unwrap();
+        let listed = ask("project", json!({})).unwrap();
+        assert!(listed.contains("translated into: nl (1 missing, 0 to check)"), "{listed}");
+        assert!(listed.contains("translation of “Way {way}” does not fit"), "{listed}");
+        edit(json!([
+            { "op": "translate", "language": "nl",
+              "words": { "Way {way}": "Weg {way}", "Gone": null } },
+            { "op": "set", "object": "Post", "components": { "text": { "text": "Path {way}" } } }
+        ]))
+        .unwrap();
+        let shown = ask("project", json!({ "languages": ["nl"] })).unwrap();
+        let expected = "nl, Nederlands. Forms after a number: one, other.
+  missing: \"Hello\": \"\"
+  to check, the text was changed since: \"Path {way}\": \"Weg {way}\"";
+        assert_eq!(shown, expected);
+        for (wrong, problem) in [
+            (json!({ "op": "translate", "language": "en" }), "written in `en`"),
+            (json!({ "op": "translate", "language": "low dutch" }), "not the code"),
+            (json!({ "op": "remove_language", "language": "de" }), "It has: nl"),
+        ] {
+            let found = edit(json!([wrong])).unwrap_err();
+            assert!(found.contains(problem), "{found}");
+        }
+        edit(json!([{ "op": "remove_language", "language": "nl" }])).unwrap();
+        assert!(!ask("project", json!({})).unwrap().contains("translated into"));
+    }
+
     #[test]
     fn scenes_are_placed_played_and_looked_at() {
         let root = std::env::temp_dir().join(format!("lindworm-scenes-ai-{}", process::id()));
@@ -681,6 +722,7 @@ mod tests {
         assert!(root.join("scenes/doors/gate.scene").exists());
         pictures_keep_their_animations(&root, &ask);
         tables_are_filled_and_read(&root, &ask);
+        texts_are_translated(&ask);
         assert!(!root.join("scenes/portal.scene").exists());
 
         let start = ask("look", json!({ "scene": "levels/cave" })).unwrap();

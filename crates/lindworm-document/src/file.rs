@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
-use lindworm_world::{Actions, DataTable, GameSettings, MAIN, Scene, SceneError, Sheet};
+use lindworm_world::{Actions, DataTable, GameSettings, Language, MAIN, Scene, SceneError, Sheet};
 
 use crate::Document;
 use crate::piece::Piece;
@@ -12,22 +12,24 @@ use crate::piece::Piece;
 const SHEET: &str = ".frames";
 const SCENE: &str = ".scene";
 const TABLE: &str = ".table";
+const LANGUAGE: &str = ".language";
 
 /// Where the files of a document are.
 #[derive(Clone, Debug)]
 pub struct Paths {
-    /// Three folders.
+    /// Four folders.
     pub scenes: PathBuf,
     pub animations: PathBuf,
     pub tables: PathBuf,
+    pub languages: PathBuf,
     /// Two files.
     pub actions: PathBuf,
     pub game: PathBuf,
 }
 
 /// The files that a document comes from: one for each scene, one for each picture
-/// that is cut into frames, one for each table of data, one for the actions of the player, and
-/// one for the settings of the game.
+/// that is cut into frames, one for each table of data and each language, one for the actions of
+/// the player, and one for the settings of the game.
 pub struct Files {
     paths: Paths,
     /// What the files are known to contain.
@@ -41,12 +43,13 @@ pub struct Files {
     damaged: Damaged,
 }
 
-/// Problems by the names of the scenes, pictures and tables.
+/// Problems by the names of the scenes, pictures and tables, and the codes of the languages.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Damaged {
     pub scenes: BTreeMap<String, String>,
     pub sheets: BTreeMap<String, String>,
     pub tables: BTreeMap<String, String>,
+    pub languages: BTreeMap<String, String>,
     /// About the file with the actions.
     pub actions: Option<String>,
     /// About the file with the settings of the game.
@@ -56,12 +59,13 @@ pub struct Damaged {
 /// What is in a file, or what is wrong with it if it is no text.
 type Content = Result<String, String>;
 
-/// What is in the files, by the names of the scenes, pictures and tables.
+/// What is in the files, by the same names.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 struct Texts {
     scenes: BTreeMap<String, Content>,
     sheets: BTreeMap<String, Content>,
     tables: BTreeMap<String, Content>,
+    languages: BTreeMap<String, Content>,
     /// Nothing if there is no such file.
     actions: Option<Content>,
     game: Option<Content>,
@@ -100,8 +104,13 @@ pub fn table_file(name: &str) -> String {
     format!("{name}{TABLE}")
 }
 
+/// The file for a language in the folder `languages`.
+pub fn language_file(code: &str) -> String {
+    format!("{code}{LANGUAGE}")
+}
+
 impl Files {
-    /// Opens the scenes, sheets and tables in their folders, and the single files. Only
+    /// Opens the scenes, sheets, tables and languages in their folders, and the single files. Only
     /// the main scene has to be there. Another scene or a table that is damaged is missing in
     /// the document, a picture whose file is damaged is not cut into frames, and without a
     /// good file for them there are no actions.
@@ -153,6 +162,10 @@ impl Files {
         document.all().table(name) == self.saved.table(name)
     }
 
+    pub fn is_language_saved(&self, document: &Document, code: &str) -> bool {
+        document.all().language(code) == self.saved.language(code)
+    }
+
     pub fn are_actions_saved(&self, document: &Document) -> bool {
         document.all().actions == self.saved.actions
     }
@@ -166,6 +179,7 @@ impl Files {
         read_folder(&self.paths.scenes, SCENE, &mut texts.scenes)?;
         read_folder(&self.paths.animations, SHEET, &mut texts.sheets)?;
         read_folder(&self.paths.tables, TABLE, &mut texts.tables)?;
+        read_folder(&self.paths.languages, LANGUAGE, &mut texts.languages)?;
         texts.actions = read_single(&self.paths.actions)?;
         texts.game = read_single(&self.paths.game)?;
         Ok(texts)
@@ -198,6 +212,12 @@ impl Files {
                 Err(problem) => _ = damaged.tables.insert(name.clone(), problem),
             }
         }
+        for (code, text) in &texts.languages {
+            match read_language(code, text) {
+                Ok(language) => all.languages.push(language),
+                Err(problem) => _ = damaged.languages.insert(code.clone(), problem),
+            }
+        }
         match texts.actions.as_ref().map(read_actions) {
             Some(Ok(actions)) => all.actions = actions,
             Some(Err(problem)) => damaged.actions = Some(problem),
@@ -216,6 +236,7 @@ impl Files {
             Piece::Scene(name) => self.paths.scenes.join(scene_file(name)),
             Piece::Sheet(picture) => self.paths.animations.join(sheet_file(picture)),
             Piece::Table(name) => self.paths.tables.join(table_file(name)),
+            Piece::Language(code) => self.paths.languages.join(language_file(code)),
             Piece::Actions => self.paths.actions.clone(),
             Piece::Game => self.paths.game.clone(),
         }
@@ -227,6 +248,7 @@ impl Files {
             Piece::Scene(name) => scene_file(name),
             Piece::Sheet(picture) => sheet_file(picture),
             Piece::Table(name) => table_file(name),
+            Piece::Language(code) => language_file(code),
             Piece::Actions | Piece::Game => {
                 self.path(piece).file_name().unwrap_or_default().to_string_lossy().into_owned()
             }
@@ -390,6 +412,15 @@ impl Files {
             normal: &|name, content| Some(read_table(name, content).ok()?.write()),
             is_kept: &|_, _| false,
         };
+        let languages = all.languages.iter().map(|it| (it.code.as_str(), it.write()));
+        let mut language_files = Folder {
+            path: &self.paths.languages,
+            ending: LANGUAGE,
+            known: &mut self.known.languages,
+            damaged: &mut self.damaged.languages,
+            normal: &|code, content| Some(read_language(code, content).ok()?.write()),
+            is_kept: &|_, _| false,
+        };
         let scenes = document.scenes().map(|(name, scene)| (name, scene.write_objects()));
         let mut scene_files = Folder {
             path: &self.paths.scenes,
@@ -402,9 +433,11 @@ impl Files {
         // If one of them cannot be written, no file changes.
         let sheets = sheet_files.prepare(sheets.collect())?;
         let tables = table_files.prepare(tables.collect())?;
+        let languages = language_files.prepare(languages.collect())?;
         let scenes = scene_files.prepare(scenes.collect())?;
         sheet_files.put(sheets.wanted)?;
         table_files.put(tables.wanted)?;
+        language_files.put(languages.wanted)?;
         scene_files.put(scenes.wanted)?;
         let (actions, new_actions) = actions;
         if let Some(file) = new_actions {
@@ -420,6 +453,7 @@ impl Files {
         self.known.game = game;
         sheet_files.remove(sheets.unneeded)?;
         table_files.remove(tables.unneeded)?;
+        language_files.remove(languages.unneeded)?;
         scene_files.remove(scenes.unneeded)?;
         self.remember(document);
         Ok(())
@@ -446,6 +480,7 @@ impl Texts {
             Piece::Scene(name) => self.scenes.get(name),
             Piece::Sheet(picture) => self.sheets.get(picture),
             Piece::Table(name) => self.tables.get(name),
+            Piece::Language(code) => self.languages.get(code),
             Piece::Actions => self.actions.as_ref(),
             Piece::Game => self.game.as_ref(),
         }
@@ -458,6 +493,7 @@ impl Texts {
             pieces.extend(texts.scenes.keys().cloned().map(Piece::Scene));
             pieces.extend(texts.sheets.keys().cloned().map(Piece::Sheet));
             pieces.extend(texts.tables.keys().cloned().map(Piece::Table));
+            pieces.extend(texts.languages.keys().cloned().map(Piece::Language));
         }
         // Without the main scene, something like a whole folder was removed. That is
         // not taken over, and writing it all again loses nothing.
@@ -475,6 +511,7 @@ impl Texts {
             Piece::Scene(name) => put(&mut self.scenes, name, content),
             Piece::Sheet(picture) => put(&mut self.sheets, picture, content),
             Piece::Table(name) => put(&mut self.tables, name, content),
+            Piece::Language(code) => put(&mut self.languages, code, content),
             Piece::Actions => self.actions = content,
             Piece::Game => self.game = content,
         }
@@ -487,6 +524,7 @@ impl Damaged {
             Piece::Scene(name) => self.scenes.get(name),
             Piece::Sheet(picture) => self.sheets.get(picture),
             Piece::Table(name) => self.tables.get(name),
+            Piece::Language(code) => self.languages.get(code),
             Piece::Actions => self.actions.as_ref(),
             Piece::Game => self.game.as_ref(),
         }
@@ -498,6 +536,7 @@ impl Damaged {
             Piece::Scene(name) => put(&mut self.scenes, name, problem),
             Piece::Sheet(picture) => put(&mut self.sheets, picture, problem),
             Piece::Table(name) => put(&mut self.tables, name, problem),
+            Piece::Language(code) => put(&mut self.languages, code, problem),
             Piece::Actions => self.actions = problem,
             Piece::Game => self.game = problem,
         }
@@ -521,6 +560,10 @@ fn read_sheet(picture: &str, content: &Content) -> Result<Sheet, String> {
 
 fn read_table(name: &str, content: &Content) -> Result<DataTable, String> {
     DataTable::parse(name, content.as_ref()?).map_err(|error| problem(&error))
+}
+
+fn read_language(code: &str, content: &Content) -> Result<Language, String> {
+    Language::parse(code, content.as_ref()?).map_err(|error| problem(&error))
 }
 
 fn read_actions(content: &Content) -> Result<Actions, String> {
@@ -797,7 +840,7 @@ fn write_new(path: &Path, content: &[u8], permissions: Option<fs::Permissions>) 
 mod tests {
     use super::*;
     use crate::Change;
-    use lindworm_world::{Clip, DataRow};
+    use lindworm_world::{Clip, DataRow, Translated};
 
     /// Where everything is if the scenes are right in this folder.
     fn paths(folder: &Path) -> Paths {
@@ -805,13 +848,14 @@ mod tests {
             scenes: folder.to_owned(),
             animations: folder.join("animations"),
             tables: folder.join("tables"),
+            languages: folder.join("languages"),
             actions: folder.join("input.actions"),
             game: folder.join("game.settings"),
         }
     }
 
     #[test]
-    fn every_table_has_its_own_file() {
+    fn every_table_and_language_has_its_own_file() {
         let folder = std::env::temp_dir().join(format!("lindworm-tables-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("main.scene"), "lindworm-scene 1\n").unwrap();
@@ -822,7 +866,13 @@ mod tests {
             Change::SetTable { name: "moths".to_owned(), table: Some(table) }
         };
         document.apply("Add a table", [moths(&["luna"])]);
+        let mut dutch = Language::new("");
+        dutch.texts.insert("moth".to_owned(), Translated::default());
+        let dutch = Change::SetLanguage { code: "nl".to_owned(), language: Some(dutch) };
+        document.apply("Add a language", [dutch]);
         files.save(&mut document).unwrap();
+        let dutch = fs::read_to_string(folder.join("languages/nl.language")).unwrap();
+        assert_eq!(dutch, "lindworm-language 1\n\ntext moth\n  as \n");
         let path = folder.join("tables/moths.table");
         assert_eq!(fs::read_to_string(&path).unwrap(), "lindworm-table 1\n\nrow luna\n");
         assert_eq!(Files::open(paths(&folder)).unwrap().1.all(), document.all());

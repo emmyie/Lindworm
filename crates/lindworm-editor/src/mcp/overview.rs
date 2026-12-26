@@ -8,13 +8,14 @@ use serde_json::Value;
 
 use super::edits::describe_issue;
 use super::game::Game;
+use super::languages;
 use super::tiles;
 use super::tools::{count, read};
 use crate::checks::{Checked, is_checked_here, kind_of, names_of_layers};
-use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
 use crate::fonts::FontFiles;
 use crate::game_settings::use_defaults_of;
+use crate::languages::texts;
 use crate::names::time_since;
 use crate::pictures::PictureFiles;
 use crate::project::{ACTIONS, Folder, GAME_SETTINGS, RUNS};
@@ -41,17 +42,20 @@ struct Arguments {
     objects: Vec<String>,
     #[serde(default)]
     tables: Vec<String>,
+    /// The codes of those to list with all texts.
+    #[serde(default)]
+    languages: Vec<String>,
 }
 
 pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { components, objects, tables } = read(arguments)?;
+    let Arguments { components, objects, tables, languages } = read(arguments)?;
     let (file, document) = folder.open_files()?;
     let scene = document.all().clone();
     let mut game = Game::build(folder);
     if let Ok(game) = &mut game {
         use_defaults_of(&scene.game, &mut game.components);
     }
-    if components.is_empty() && objects.is_empty() && tables.is_empty() {
+    if [&components, &objects, &tables, &languages].iter().all(|asked| asked.is_empty()) {
         let issues = game.as_mut().ok().map(|game| game.run(0, &scene.write(), Vec::new()));
         let issues = issues.transpose()?.map(|run| run.issues).unwrap_or_default();
         return Ok(overview(folder, &scene, file.damaged(), &game, &issues));
@@ -68,6 +72,12 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
         let game = game.as_ref().map_err(Clone::clone)?;
         text.push_str(&describe(find_table(&game.tables, name)?));
         text.push_str(&rows_of(&scene, name));
+        text.push('\n');
+    }
+    for code in &languages {
+        let game = game.as_ref().map_err(Clone::clone)?;
+        let known = [&game.components[..], &game.tables];
+        text.push_str(&languages::describe(folder, &scene, known, code)?);
         text.push('\n');
     }
     for wanted in &objects {
@@ -224,6 +234,8 @@ fn overview(
     }
     if let Ok(game) = game {
         list_tables(&mut text, scene, &game.tables);
+        let said = texts(scene, &game.components, &game.tables, &languages::code_of(folder));
+        languages::list(&mut text, scene, &said);
     }
     list_settings(&mut text, scene);
     list_scenes(&mut text, scene);
@@ -402,9 +414,7 @@ fn list_problems(
     (known, tables): (&[ComponentInfo], &[ComponentInfo]),
     issues: &[IssueInfo],
 ) {
-    let mut code = CodeMentions::default();
-    let read = |file: String| Some((file.clone(), folder.read(&format!("src/{file}")).ok()?));
-    code.refresh(folder.code_files().into_iter().filter_map(read));
+    let code = languages::code_of(folder);
     let checked = Checked {
         pictures,
         sounds,
@@ -581,6 +591,7 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Angle => "degrees".to_owned(),
             FieldKind::Color => "color such as ffdf9a, or with opacity ffdf9a80".to_owned(),
             FieldKind::Text => "text".to_owned(),
+            FieldKind::Name => "text for the rules, which nobody sees".to_owned(),
             FieldKind::Picture => "PNG file in the folder pictures, such as player.png".to_owned(),
             FieldKind::Sound => "WAV or OGG file in the folder sounds, such as jump.wav. With \
                                  commas between several, one of them by chance"
@@ -622,7 +633,7 @@ fn several(kind: &FieldKind) -> String {
             let one = match &**inner {
                 FieldKind::Number => "numbers".to_owned(),
                 FieldKind::Whole => "whole numbers".to_owned(),
-                FieldKind::Text => "texts".to_owned(),
+                FieldKind::Text | FieldKind::Name => "texts".to_owned(),
                 FieldKind::Choice(names) => format!("any of {}", names.join(", ")),
                 FieldKind::Row(table) => format!("names of rows of the table {table}"),
                 other => format!("{other:?} values").to_lowercase(),

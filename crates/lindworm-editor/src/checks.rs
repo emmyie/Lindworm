@@ -2,6 +2,7 @@
 //! names, but that do not exist, and the other way round.
 
 mod interface;
+mod languages;
 mod tables;
 
 pub use interface::beyond_the_screen;
@@ -93,13 +94,18 @@ impl TextUse<'_> {
 
     /// The same text with other names for its pictures.
     pub fn renamed(&self, renamed: &[(String, String)]) -> Change {
-        let text = renamed.iter().fold(self.text.to_owned(), |text, (old, new)| {
-            // Behind the name can be the number of a frame.
-            text.replace(&format!("{{{old}}}"), &format!("{{{new}}}"))
-                .replace(&format!("{{{old} "), &format!("{{{new} "))
-        });
+        let text = with_new_pictures(self.text, renamed);
         crate::stage::set(self.object.id, self.component, self.field, text)
     }
+}
+
+/// A text with other names for the pictures between its letters.
+pub fn with_new_pictures(text: &str, renamed: &[(String, String)]) -> String {
+    renamed.iter().fold(text.to_owned(), |text, (old, new)| {
+        // Behind the name can be the number of a frame.
+        text.replace(&format!("{{{old}}}"), &format!("{{{new}}}"))
+            .replace(&format!("{{{old} "), &format!("{{{new} "))
+    })
 }
 
 /// A field that says which frames of a picture are shown.
@@ -316,6 +322,7 @@ impl Checked<'_> {
         findings.extend(self.values_out_of_range());
         findings.extend(self.wrong_names_in_code());
         findings.extend(self.mistakes_in_tables());
+        findings.extend(self.mistakes_in_languages());
         findings.extend(self.interface_mistakes());
         findings.extend(self.sheets_that_do_not_fit());
         findings
