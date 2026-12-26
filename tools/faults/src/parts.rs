@@ -85,7 +85,6 @@ pub fn share(faults: Vec<Fault>, parts: usize) -> Vec<Vec<Fault>> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
     use std::path::Path;
 
     use super::*;
@@ -109,25 +108,24 @@ mod tests {
         }
     }
 
+    /// How long each part takes, with everything that it has to build.
+    fn seconds(shared: &[Vec<Fault>]) -> Vec<u32> {
+        let of = |faults: &Vec<Fault>| {
+            let first: BTreeMap<String, u32> =
+                faults.iter().map(program).map(|(name, cost)| (name, cost.first)).collect();
+            let each = faults.iter().map(|fault| program(fault).1.each).sum::<u32>();
+            each + first.values().sum::<u32>()
+        };
+        shared.iter().map(of).collect()
+    }
+
     #[test]
     fn no_part_takes_much_longer_and_few_build_the_same() {
-        let shared = share(all(), 8);
-        let programs = |faults: &Vec<Fault>| -> BTreeSet<String> {
-            faults.iter().map(|fault| program(fault).0).collect()
-        };
-        let seconds = shared.iter().map(|faults| {
-            let first = |name: &String| {
-                let fault = faults.iter().find(|fault| program(fault).0 == *name).unwrap();
-                program(fault).1.first
-            };
-            let each = faults.iter().map(|fault| program(fault).1.each).sum::<u32>();
-            each + programs(faults).iter().map(first).sum::<u32>()
-        });
-        let seconds: Vec<u32> = seconds.collect();
-        let average = seconds.iter().sum::<u32>() / 8;
-        assert!(seconds.iter().all(|part| *part < average * 5 / 4), "{seconds:?}");
-        let with = |name: &str| shared.iter().filter(|it| programs(it).contains(name)).count();
-        assert!(with("--manifest-path games/arena/Cargo.toml") <= 2);
-        assert!(with("-p lindworm-editor --lib") <= 2);
+        let shared = seconds(&share(all(), 8));
+        let total = shared.iter().sum::<u32>();
+        assert!(shared.iter().all(|part| *part < total / 8 * 5 / 4), "{shared:?}");
+        // On one computer, nothing is built twice.
+        let [alone] = seconds(&share(all(), 1))[..] else { panic!("one part") };
+        assert!(total < alone * 5 / 4, "{total} seconds instead of {alone}");
     }
 }
