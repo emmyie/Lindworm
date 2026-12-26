@@ -53,7 +53,12 @@ impl<T: Clone> Square<T> {
 
     /// The part there. If there is none yet, `new` makes one.
     fn edit(&mut self, key: Key, new: impl FnOnce() -> Arc<T>) -> &mut T {
-        Arc::make_mut(self.0[Self::place(key)].get_or_insert_with(new))
+        Arc::make_mut(self.slot(key, new))
+    }
+
+    /// The same for the place of the part.
+    fn slot(&mut self, key: Key, new: impl FnOnce() -> Arc<T>) -> &mut Arc<T> {
+        self.0[Self::place(key)].get_or_insert_with(new)
     }
 
     fn remove(&mut self, key: Key) {
@@ -167,6 +172,11 @@ impl Chunks {
     /// A chunk to change, which is new and empty if there was none. Whoever leaves it empty has to
     /// [`remove`](Chunks::remove) it.
     pub fn edit(&mut self, key: Key) -> &mut Chunk {
+        Arc::make_mut(self.slot(key))
+    }
+
+    /// The same for the place of the chunk, which it can be shared from.
+    fn slot(&mut self, key: Key) -> &mut Arc<Chunk> {
         let place = self.find(key);
         let fields = Arc::make_mut(&mut self.fields);
         let place = place.unwrap_or_else(|place| {
@@ -174,19 +184,25 @@ impl Chunks {
             place
         });
         let field = Arc::make_mut(&mut fields[place].1);
-        let mut is_new = false;
-        let chunk = field.edit(shifted(key, BLOCK), Square::new).edit(key, || {
-            is_new = true;
-            Arc::new([0; (SIDE * SIDE) as usize])
-        });
-        if is_new {
+        let block = field.edit(shifted(key, BLOCK), Square::new);
+        if block.get(key).is_none() {
             self.count += 1;
             let [low, high] = self.edges.unwrap_or([key; 2]);
             let low = [0, 1].map(|axis| low[axis].min(key[axis]));
             let high = [0, 1].map(|axis| high[axis].max(key[axis]));
             self.edges = Some([low, high]);
         }
-        chunk
+        block.slot(key, || Arc::new([0; (SIDE * SIDE) as usize]))
+    }
+
+    /// The chunks from the row and column `low` to `high`, both included. They are shared with
+    /// these, not copied.
+    pub fn only(&self, low: Key, high: Key) -> Chunks {
+        let mut found = Chunks::default();
+        for (key, chunk) in self.shared_within(low, high) {
+            *found.slot(key) = chunk.clone();
+        }
+        found
     }
 
     pub fn remove(&mut self, key: Key) {
@@ -235,6 +251,10 @@ impl Chunks {
 
     /// The chunks from the row and column `low` to `high`, both included, in the same order.
     pub fn within(&self, low: Key, high: Key) -> impl Iterator<Item = (Key, &Chunk)> {
+        self.shared_within(low, high).map(|(key, chunk)| (key, &**chunk))
+    }
+
+    fn shared_within(&self, low: Key, high: Key) -> impl Iterator<Item = (Key, &Arc<Chunk>)> {
         // Nothing is beyond the edges, and an empty map has no rows at all.
         let [least, most] = self.edges.unwrap_or([[0; 2], [-1; 2]]);
         let [rows, columns] =
@@ -271,14 +291,14 @@ fn within_row(
     fields: &[(Key, Arc<Field>)],
     row: i32,
     columns: [i32; 2],
-) -> impl Iterator<Item = (Key, &Chunk)> {
+) -> impl Iterator<Item = (Key, &Arc<Chunk>)> {
     let blocks = fields.iter().flat_map(move |([_, own], field)| {
         let columns = part(own << BLOCK, WIDE, shifted(columns, BLOCK));
         columns.filter_map(move |column| Some((column, field.get([row >> BLOCK, column])?)))
     });
     blocks.flat_map(move |(own, block)| {
         let columns = part(own << BLOCK, WIDE, columns);
-        columns.filter_map(move |column| Some(([row, column], &**block.get([row, column])?)))
+        columns.filter_map(move |column| Some(([row, column], block.get([row, column])?)))
     })
 }
 

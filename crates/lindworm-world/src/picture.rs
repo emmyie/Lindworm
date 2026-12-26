@@ -11,6 +11,7 @@ use crate::interface::{Area, Showing, is_dim, overlay_around, player_of_overlay}
 use crate::particles::{Left, Spot};
 use crate::physics::fine::{Fine, Fine2};
 use crate::sprite::sheet_of;
+use crate::tiles::box_of;
 use crate::tween::tint;
 use crate::view::{Cameras, View, own_view};
 use crate::writing::letters;
@@ -284,6 +285,21 @@ impl Painted {
         let [x, y] = cells.map(|cells| Fine::ratio(cells, 1));
         let inner = Fine2::new(x * self.size.x.into(), y * self.size.y.into());
         (cells.map(|cells| cells * 4), self.place.point(inner.to_vec()))
+    }
+
+    /// Without the chunks that are not in `sight`, so that whoever draws it, also through a
+    /// pipe, only gets what can be seen.
+    fn seen(mut self, sight: Option<&Area>) -> Painted {
+        let Some(Area { from, to }) = sight else { return self };
+        let [mut low, mut high] = box_of(self.grid, &self.place, self.size, [*from, *to]);
+        if self.ground.is_some() {
+            // Tall tiles stick into the view from further away.
+            let tallest = i32::try_from(TALLEST).unwrap_or(i32::MAX);
+            low = low.beside(-tallest, -tallest);
+            high = high.beside(tallest, tallest);
+        }
+        self.cells = self.cells.only(low, high);
+        self
     }
 
     /// The part of the world that it can fill, or nothing without tiles.
@@ -566,6 +582,7 @@ impl Picture {
             if painted.area().is_none_or(|area| !sight.has(id, &area)) {
                 continue;
             }
+            let painted = painted.seen(sight.area.as_ref());
             let (place, size) = tiles.grid(&place_of(id));
             let item = |look| (tiles.order, item(id, &place, size, tiles.color, look));
             let rows = painted.rows(sight.area.as_ref());

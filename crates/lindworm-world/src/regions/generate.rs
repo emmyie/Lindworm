@@ -18,7 +18,7 @@ use core::fmt::Display;
 use lindworm_sim::{Fx, Rng, Vec2};
 
 use super::{Region, RegionKey};
-use crate::tiles::{Grid, Paint, Tile, cell_in, center_in};
+use crate::tiles::{Grid, Paint, Tile, box_of, center_in};
 use crate::{Cell, Cells, Part, PictureFile, Place, SceneObject, Sheet};
 
 /// Fills one region of a level. It must make the same from the same region and seed.
@@ -231,14 +231,10 @@ pub(crate) struct NewMap<'a> {
 impl MapShape {
     /// The cells whose middles are from `low` up to but not including `high`, row by row.
     fn cells(&self, low: Vec2, high: Vec2) -> Vec<(Cell, Vec2)> {
-        let corners = [low, high, Vec2::new(low.x, high.y), Vec2::new(high.x, low.y)];
-        let found = corners.map(|corner| cell_in(self.grid, &self.place, self.size, corner));
-        let [first, others @ ..] = found;
-        let lowest = others.iter().fold(first, |a, b| Cell::new(a.x.min(b.x), a.y.min(b.y)));
-        let highest = others.iter().fold(first, |a, b| Cell::new(a.x.max(b.x), a.y.max(b.y)));
+        let [lowest, highest] = box_of(self.grid, &self.place, self.size, [low, high]);
         let mut cells = Vec::new();
-        for y in lowest.y.saturating_sub(2)..=highest.y.saturating_add(2) {
-            for x in lowest.x.saturating_sub(2)..=highest.x.saturating_add(2) {
+        for y in lowest.y..=highest.y {
+            for x in lowest.x..=highest.x {
                 let cell = Cell::new(x, y);
                 let middle = center_in(self.grid, &self.place, self.size, cell);
                 let is_inside = middle.x >= low.x && middle.x < high.x;

@@ -509,3 +509,23 @@ fn players_choose_how_much_shines_and_shakes() {
     assert_eq!(far(&mut run, fx!(0)), Vec2::ZERO);
     assert_eq!((still.bloom, run.world.picture().bloom), (fx!(0.6), fx!(0.3)));
 }
+
+#[test]
+fn a_picture_for_a_window_holds_only_the_chunks_that_it_can_see() {
+    let mut run = Run::of(WATER);
+    let lake = run.find("Lake");
+    for x in [-5_000, 7, 5_000] {
+        run.world.tiles[lake].cells.set(lindworm::Cell::new(x, 0), Some(lindworm::Tile::new(1)));
+    }
+    let chunks = |pictures: Vec<lindworm::Picture>| {
+        let maps = pictures.into_iter().flat_map(|picture| picture.items);
+        let found = maps.filter_map(|item| match item.look {
+            Look::Tiles(map) => Some(map.cells.count_chunks()),
+            _ => None,
+        });
+        found.sum::<u32>()
+    };
+    // All of it, such as for the view of the editor, and then only what a window shows.
+    assert_eq!(chunks(vec![run.world.picture()]), 3);
+    assert_eq!(chunks(run.world.pictures_in(0)), 1);
+}

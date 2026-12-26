@@ -322,6 +322,12 @@ impl Cells {
         Some([low, high.beside(SIDE - 1, SIDE - 1)])
     }
 
+    /// The tiles of the chunks that have a part from the lower left cell `low` to the upper
+    /// right cell `high`, shared with these, so that it costs next to nothing.
+    pub(crate) fn only(&self, low: Cell, high: Cell) -> Cells {
+        Cells { chunks: self.chunks.only(locate(low).0, locate(high).0) }
+    }
+
     /// Every chunk for drawing that has a part from the lower left cell `low` to the upper right
     /// cell `high`: its lower left cell, and [`Tile::to_bits`] for each cell, row by row from the
     /// bottom.
