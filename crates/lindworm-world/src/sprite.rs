@@ -1,6 +1,7 @@
 use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
+use core::fmt;
 use core::ops::RangeInclusive;
 
 use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2};
@@ -151,7 +152,7 @@ pub struct Animation {
 }
 
 /// Which frames have just appeared.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Shown {
     /// Whether the first one was there since the animation started.
     has_begun: bool,
@@ -162,6 +163,17 @@ pub struct Shown {
     of: i32,
     /// How many come in the next tick.
     next: i32,
+}
+
+/// What the editor shows.
+impl fmt::Debug for Shown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.has_begun {
+            write!(f, "{} of {}", self.last + 1, self.of)
+        } else {
+            f.write_str("none")
+        }
+    }
 }
 
 /// Nothing. It follows from how the time and the speed were in the ticks before, which are in
@@ -361,6 +373,14 @@ mod tests {
             let is_right = |count: &u32| count.abs_diff(rounds) <= 1;
             assert!(reached.iter().all(is_right), "{reached:?} at {speed} per second");
         }
+    }
+
+    #[test]
+    fn the_editor_says_which_frame_is_there() {
+        let mut animation = Animation { time: Fx::int(2), ..Animation::default() };
+        assert_eq!(format!("{:?}", animation.shown), "none");
+        animation.advance(&Clip::new("", 5, 9));
+        assert_eq!(format!("{:?}", animation.shown), "3 of 5");
     }
 
     #[test]
