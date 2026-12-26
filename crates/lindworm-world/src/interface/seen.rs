@@ -26,6 +26,13 @@ impl Area {
         Area { from: distance(by, self.from), to: moved(self.to, by) }
     }
 
+    /// The place inside of it that is the closest to this one.
+    pub fn nearest(&self, at: Vec2) -> Vec2 {
+        // Two lists in each other can leave nothing to see, and then the ends are swapped.
+        let inside = |at: Fx, from: Fx, to: Fx| at.max(from).min(to);
+        Vec2::new(inside(at.x, self.from.x, self.to.x), inside(at.y, self.from.y, self.to.y))
+    }
+
     /// What is in both of them.
     fn and(&self, other: &Area) -> Area {
         let from = Vec2::new(self.from.x.max(other.from.x), self.from.y.max(other.from.y));

@@ -452,6 +452,27 @@ fn a_long_list_scrolls_to_what_is_chosen() {
     assert!((top - fx!(2.1)).abs() < fx!(0.01), "at the upper end of the track: {top}");
 }
 
+/// What was scrolled out lies behind the button below the list, which once followed instead of
+/// it. So the last lines could not be reached without a mouse.
+#[test]
+fn a_long_list_goes_on_to_its_end_before_what_is_below_it() {
+    let back = "\nobject 00000030 Back\n  in 00000001\n  place\n    position 0 -7\n  shape\n    \
+                size 6 1\n  button\n";
+    let mut player = Player::at(&(long_list() + back));
+    let numbers = (0..10).map(|number| format!("Button {number}"));
+    let mut all: Vec<String> = numbers.chain(["Back".to_owned()]).collect();
+    for key in [Button::Down, Button::Up] {
+        // Twice, so that it also gets from the end to the start.
+        for name in all.iter().chain(&all) {
+            assert_eq!(player.chosen(), name, "{key:?}");
+            // Sometimes before the list has scrolled all the way.
+            player.press(key);
+        }
+        player.press(if key == Button::Down { Button::Up } else { Button::Down });
+        all.reverse();
+    }
+}
+
 const NAME: &str = "lindworm-scene 1
 
 object 00000001 Menu

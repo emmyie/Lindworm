@@ -210,6 +210,11 @@ impl Stack {
         self.columns <= 0
     }
 
+    /// Whether it can scroll, and to the side or up and down.
+    pub(super) fn scrolls_along(&self, is_across: bool) -> bool {
+        self.shows > Fx::ZERO && self.is_line() == is_across
+    }
+
     /// How far it can scroll.
     fn hidden_part(&self) -> Fx {
         let (mut all, mut seen) = (self.all, self.seen);

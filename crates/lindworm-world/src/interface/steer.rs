@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use lindworm_sim::{EntityId, Fx, fx};
+use lindworm_sim::{EntityId, Fx, Vec2, fx};
 
 use super::Interface;
 use super::layout::plus;
@@ -100,14 +100,60 @@ fn neighbor(
     interface: &Interface,
     overlay: EntityId,
     (from, choices): (EntityId, &[EntityId]),
-    [across, down]: [i32; 2],
+    way: [i32; 2],
 ) -> EntityId {
     // As measured in the overlay. In the world, all of it is tiny if the camera is close.
     let around = interface.place_of(overlay);
     let position = |id: EntityId| around.inner_point(interface.place_of(id).position);
-    let start = position(from);
-    let others = choices.iter().copied().filter(|id| *id != from).map(|id| {
-        let to = position(id);
+    let others = || choices.iter().copied().filter(|id| *id != from);
+
+    // A list goes on to its end before something outside of it can follow. What was scrolled
+    // out of it lies behind that.
+    let scrolls = |id: &EntityId| {
+        interface.stack.get(*id).is_some_and(|stack| stack.scrolls_along(way[0] != 0))
+    };
+    for list in interface.objects.parents(from).filter(scrolls) {
+        let inside = others().filter(|id| interface.objects.parents(*id).any(|id| id == list));
+        let far = inside.map(|id| (id, Far::new(position(from), position(id), way)));
+        if let Some((next, _)) = closest(far) {
+            return next;
+        }
+    }
+
+    // From outside, all that was scrolled out of a list is at its edge.
+    let edge = |id: EntityId| {
+        let position = interface.place_of(id).position;
+        let area = interface.showing().area(id);
+        around.inner_point(area.map_or(position, |area| area.nearest(position)))
+    };
+    let far = others().map(|id| {
+        let real = Far::new(position(from), position(id), way).along;
+        (id, Far { real, ..Far::new(edge(from), edge(id), way) })
+    });
+    let behind = || {
+        // Only in a line, or the way back would be somewhere else.
+        let behind = far.clone().filter(|(_, far)| far.all < Fx::ZERO);
+        behind.min_by_key(|(_, far)| (far.all, far.real))
+    };
+    closest(far.clone()).or_else(behind).map_or(from, |(id, _)| id)
+}
+
+fn closest(all: impl Iterator<Item = (EntityId, Far)>) -> Option<(EntityId, Far)> {
+    all.filter(|(_, far)| far.along > fx!(0.1)).min_by_key(|(_, far)| (far.all, far.real))
+}
+
+/// How far something is away in a direction.
+#[derive(Clone, Copy)]
+struct Far {
+    along: Fx,
+    /// Together with what it lies to the side.
+    all: Fx,
+    /// Like `along`, also for what was scrolled out of a list.
+    real: Fx,
+}
+
+impl Far {
+    fn new(start: Vec2, to: Vec2, [across, down]: [i32; 2]) -> Far {
         let (x, y) = (to.x.saturating_sub(start.x), start.y.saturating_sub(to.y));
         let (along, aside) = match across {
             0 => (y.saturating_mul(Fx::int(down)), x),
@@ -115,16 +161,8 @@ fn neighbor(
         };
         // What lies to the side counts as further away.
         let aside = aside.max(-Fx::MAX).abs().saturating_mul(fx!(2));
-        (id, along, along.saturating_add(aside))
-    });
-    let ahead = others.clone().filter(|(_, along, _)| *along > fx!(0.1));
-    let next = ahead.min_by_key(|(.., far)| *far);
-    let around = || {
-        // Only in a line, or the way back would be somewhere else.
-        let behind = others.clone().filter(|(_, _, far)| *far < Fx::ZERO);
-        behind.min_by_key(|(.., far)| *far)
-    };
-    next.or_else(around).map_or(from, |(id, ..)| id)
+        Far { along, all: along.saturating_add(aside), real: along }
+    }
 }
 
 /// Does what Enter does.
