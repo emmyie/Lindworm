@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use core::fmt::Display;
 use core::ops::Range;
 
-use lindworm_sim::{Fx, StateHash, StateHasher, Table, Vec2};
+use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2};
 
 use crate::languages::Rule;
 use crate::{
@@ -181,8 +181,10 @@ impl Text {
 /// Runs at the end of every tick, also of those in which the game is paused: what a text
 /// says is often the reason for the pause.
 pub fn write_on(texts: &mut Table<Text>) {
-    for (_, text) in texts.iter_mut() {
-        text.advance();
+    let writing: Vec<EntityId> =
+        texts.iter().filter(|(_, text)| !text.is_over()).map(|(id, _)| id).collect();
+    for id in writing {
+        texts[id].advance();
     }
 }
 

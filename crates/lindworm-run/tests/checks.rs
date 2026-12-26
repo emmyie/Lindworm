@@ -6,7 +6,7 @@ use lindworm_run::{
     History, Recording, RunError, check_independent, check_rebuild, check_rollback,
     check_stored_hashes, compare, hashes_to_store, play,
 };
-use lindworm_sim::{Game, Sim, StateHash, StateHasher, System};
+use lindworm_sim::{Game, Sim, StateHash, StateHasher, System, Watch};
 
 #[derive(Clone, Copy)]
 struct Add(u8);
@@ -780,6 +780,8 @@ struct Kept<const FAULT: u8> {
 const STALE: u8 = 1;
 /// The rebuilt state loses a part of it.
 const LOSES: u8 = 2;
+/// A copy of what changed misses a part of it.
+const MISSES: u8 = 3;
 
 impl<const FAULT: u8> StateHash for Kept<FAULT> {
     fn hash_into(&self, hasher: &mut StateHasher) {
@@ -819,6 +821,14 @@ impl<const FAULT: u8> Game for Kept<FAULT> {
         let total = if FAULT == LOSES { 0 } else { self.total };
         Kept { list: self.list.clone(), sum: self.list.iter().sum(), total }
     }
+
+    fn follow(&mut self, now: &mut Self, _: &Watch) {
+        let total = self.total;
+        self.clone_from(now);
+        if FAULT == MISSES {
+            self.total = total;
+        }
+    }
 }
 
 fn kept<const FAULT: u8>() -> Recording<Kept<FAULT>> {
@@ -847,4 +857,11 @@ fn a_shortcut_that_became_wrong_is_caught_only_by_rebuilding() {
 fn a_rebuild_that_loses_state_is_caught() {
     let told = told(check_rebuild(&kept::<LOSES>(), 5));
     assert!(told.starts_with("rebuilding: the state first differs after 5 ticks"), "{told}");
+}
+
+#[test]
+fn a_copy_that_misses_a_change_is_caught() {
+    let told = told(check_rebuild(&kept::<MISSES>(), 5));
+    let expected = "copying only what changed: the state first differs after 1 ticks";
+    assert!(told.starts_with(expected), "{told}");
 }

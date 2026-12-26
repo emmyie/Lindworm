@@ -7,7 +7,7 @@
 //! | What | Kept in | In the copy |
 //! |---|---|---|
 //! | The index of `near`, and who asks it | the world | empty |
-//! | What changed since the index was made | tables and the list of objects | nobody watches |
+//! | What changed since somebody asked | tables and the list of objects | nobody watches |
 //! | Corners, parts and reach of a free form | `Points` | read again from the points |
 //! | Chunks of a map, which copies share | `Cells` | read again into new chunks |
 //! | A copy of the actions of the game | `Keys` | taken from the scenes |

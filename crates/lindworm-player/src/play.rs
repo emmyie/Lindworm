@@ -8,7 +8,9 @@ use lindworm_app::{
 use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::{PointerInfo, Scenery, SettingsInfo, WishInfo, soundscape};
 use lindworm_run::{Crash, step_or_crash};
-use lindworm_world::{Actions, Chosen, GameSettings, Pad, Project, Scene, Sim, TICKS_PER_SECOND};
+use lindworm_world::{
+    Actions, Before, Chosen, GameSettings, Pad, Project, Scene, Sim, TICKS_PER_SECOND,
+};
 use web_time::{Instant, SystemTime};
 
 use crate::{
@@ -61,7 +63,7 @@ pub fn play<W: Project>(
     }
     let icon = read_icon(&scene, pictures);
     let scene = Scene { chosen: saved.clone(), ..scene };
-    let start = Sim::<W>::new(new_seed(), &scene);
+    let mut start = Sim::<W>::new(new_seed(), &scene);
     let pictures = read_pictures(pictures);
     let sounds = read_sounds(sounds);
     let fonts = read_fonts(fonts);
@@ -83,7 +85,7 @@ pub fn play<W: Project>(
         since_saving: SAVE_EVERY,
         settings: lindworm_link::settings(&start.game().blocks()),
         keys,
-        before: start.clone(),
+        before: Before::new(&mut start),
         now: start,
         seen: Vec::new(),
         clock: Clock::default(),
@@ -197,7 +199,7 @@ struct Player<W: Project> {
     since_saving: Duration,
     /// What the window and the mouse follow.
     settings: SettingsInfo,
-    before: Sim<W>,
+    before: Before<W>,
     now: Sim<W>,
     /// What the last frame showed of these two.
     seen: Vec<Seen>,
@@ -250,7 +252,7 @@ impl<W: Project> Program for Player<W> {
         let mut has_switched = controls.full_screen != self.settings.full_screen;
         while self.crash.is_none() && self.clock.take_tick() {
             let began = Instant::now();
-            self.before.clone_from(&self.now);
+            self.before.follow(&mut self.now);
             let pads = self.keys.pads(self.mouse);
             let mut first = pads.first().with_window(self.window);
             if mem::take(&mut has_switched) {
@@ -260,7 +262,7 @@ impl<W: Project> Program for Player<W> {
             if let Err(crash) = step(&mut self.now, &pads.with_first(first)) {
                 eprintln!("{crash}");
                 // The last good state stays on the screen.
-                self.now.clone_from(&self.before);
+                self.now = self.before.sim().clone();
                 self.crash = Some(crash);
                 self.sounds.hush();
                 break;
@@ -288,7 +290,7 @@ impl<W: Project> Program for Player<W> {
         }
 
         let part = self.clock.part();
-        look(&mut self.seen, [&self.before, &self.now], self.window);
+        look(&mut self.seen, [self.before.sim(), &self.now], self.window);
         let mut views = between(&self.seen[0].views, &self.seen[1].views, part);
         views.iter_mut().for_each(|view| self.keys.fill_in(view));
         let fit = Fit::new(&views[0], screen.size);

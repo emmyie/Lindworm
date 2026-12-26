@@ -58,6 +58,16 @@ impl Objects {
         Objects::default()
     }
 
+    /// The same as [`Table::follow`].
+    pub fn follow(&mut self, now: &mut Objects, watch: &Watch) {
+        let Objects { pool, removed, level, known, new } = now;
+        self.pool.follow(pool, watch);
+        self.removed.clone_from(removed);
+        self.level = *level;
+        self.known.clone_from(known);
+        self.new.clone_from(new);
+    }
+
     /// Adds an object. Give it components by setting them in their tables.
     pub fn add(&mut self, name: &str) -> EntityId {
         let object = Object { name: name.to_owned(), parent: None, scene_id: None, part_of: None };

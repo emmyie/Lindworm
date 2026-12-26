@@ -728,7 +728,7 @@ mod tests {
 | `shorten::<World>(&run)` | Makes a failing `RunFile` as short as it can |
 | `RandomPlayer::new(seed, &scenes().actions)` | Presses anything. `player.press()` gives the pad for the next tick. |
 | `check_rollback(&recording, 8)` | Goes back 8 ticks on every tick, and fails if a value is missing from the state |
-| `check_rebuild(&recording, 1)` | Every so many ticks, here on every one, goes on from a copy of the world in which everything that is only kept to save time is worked out anew. It fails if that changes what happens, which is a fault in the engine. |
+| `check_rebuild(&recording, 1)` | Every so many ticks, here on every one, goes on from a copy of the world in which everything that is only kept to save time is worked out anew. It also checks the copies of the world that only take over what changed. It fails if any of that changes what happens, which is a fault in the engine. |
 | `check_independent(&recording)` | Runs two games in turn, and fails if they share a value outside of the world |
 | `check_wrong_guesses(&recording, 1..=12)` | Goes ahead with inputs from other ticks, goes back up to 12 ticks, and repeats the right ones, as rollback netcode does |
 | `kept_run::<World>(text, &scenes().actions)` | A recording from [a file](#repeat-a-run-in-a-test) |

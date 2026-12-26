@@ -76,8 +76,8 @@ pub use languages::{Language, Translated, without_values};
 pub use layers::Layers;
 pub use lindworm_derive::{Choice, Component, Row};
 pub use lindworm_sim::{
-    Angle, EntityId, Fx, Game, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2, fx,
-    vec2,
+    Angle, Before, EntityId, Fx, Game, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2,
+    Watch, fx, vec2,
 };
 pub use line::Line;
 pub use list::{quoted as list_item, split as split_list};

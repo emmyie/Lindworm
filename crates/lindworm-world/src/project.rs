@@ -1122,6 +1122,35 @@ macro_rules! __world {
                 }
             }
 
+            /// Every field is named here as well. One that is left out would stay behind.
+            fn follow(&mut self, now: &mut World, watch: &$crate::Watch) {
+                let World {
+                    tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
+                    $($table,)*
+                    $($rows,)*
+                    __pause,
+                    __beginning,
+                    __index,
+                    __loose,
+                } = now;
+                self.tick = *tick;
+                self.objects.follow(objects, watch);
+                self.keys.clone_from(keys);
+                self.settings.clone_from(settings);
+                self.saved.clone_from(saved);
+                self.random.clone_from(random);
+                self.touches.clone_from(touches);
+                self.sounds.clone_from(sounds);
+                self.log.clone_from(log);
+                self.debug.clone_from(debug);
+                $(self.$table.follow($table, watch);)*
+                $(self.$rows.clone_from($rows);)*
+                self.__pause = *__pause;
+                self.__beginning.clone_from(__beginning);
+                self.__index.clone_from(__index);
+                self.__loose.clone_from(__loose);
+            }
+
             fn bytes(&self) -> u64 {
                 $crate::__private::bytes(&$crate::Project::blocks(self))
             }

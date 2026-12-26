@@ -1,8 +1,7 @@
 #![expect(clippy::disallowed_types, reason = "turns u32 indices into usize")]
 
-use alloc::boxed::Box;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::fmt;
 use core::ops::{Index, IndexMut};
@@ -48,19 +47,15 @@ impl EntityId {
 crate::hash_fields!(EntityId { index, generation });
 
 /// Tells the changes that somebody asked for from those that others asked for, with
-/// [`Table::watch`]. Two of them are only the same if one is a clone of the other.
+/// [`Table::watch`]. Two of them are only the same if one is a clone of the other. Once it is
+/// dropped, nobody notes anything for it any more.
 #[derive(Clone, Default)]
 pub struct Watch(Arc<()>);
 
-impl Watch {
-    fn is(&self, other: &Watch) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 /// Which places in a pool may have another value than when somebody began to watch.
 pub struct Changes {
-    watch: Watch,
+    /// Does not keep the watch alive.
+    watch: Weak<()>,
     /// Whether everything may have changed. Then `words` says nothing.
     is_all: bool,
     /// One bit for each place, 64 in a word. What is missing at the end did not change.
@@ -68,6 +63,10 @@ pub struct Changes {
 }
 
 impl Changes {
+    fn is_for(&self, watch: &Watch) -> bool {
+        core::ptr::eq(self.watch.as_ptr(), Arc::as_ptr(&watch.0))
+    }
+
     fn note(&mut self, index: u32) {
         let word = (index / 64) as usize;
         if word >= self.words.len() {
@@ -90,49 +89,96 @@ impl Changes {
     pub fn words(&self) -> u32 {
         self.words.len() as u32
     }
+
+    /// The places that [`Changes::has`], in their order.
+    fn places(&self) -> impl Iterator<Item = usize> {
+        self.words.iter().enumerate().flat_map(|(number, word)| {
+            let mut left = *word;
+            core::iter::from_fn(move || {
+                let bit = (left != 0).then_some(left.trailing_zeros())?;
+                left &= left - 1;
+                Some(number * 64 + bit as usize)
+            })
+        })
+    }
 }
 
-/// The [`Changes`] of a table or a pool, if somebody watches it. They are not a part of
+/// The [`Changes`] of a table or a pool, for each who watches it. They are not a part of
 /// the state: no hash has them, and a clone begins without them.
 #[derive(Default)]
-struct Watched(Option<Box<Changes>>);
+struct Watched(Vec<Changes>);
 
 impl Clone for Watched {
     fn clone(&self) -> Watched {
-        Watched(None)
+        Watched(Vec::new())
     }
 }
 
 impl Watched {
     fn start(&mut self, watch: &Watch) {
-        let changes = Changes { watch: watch.clone(), is_all: false, words: Vec::new() };
-        self.0 = Some(Box::new(changes));
+        self.0.retain(|changes| changes.watch.strong_count() > 0);
+        if let Some(changes) = self.0.iter_mut().find(|changes| changes.is_for(watch)) {
+            changes.is_all = false;
+            changes.words.fill(0);
+            return;
+        }
+        let watch = Arc::downgrade(&watch.0);
+        self.0.push(Changes { watch, is_all: false, words: Vec::new() });
     }
 
     #[inline]
     fn note(&mut self, index: u32) {
-        if let Some(changes) = &mut self.0 {
+        for changes in &mut self.0 {
             changes.note(index);
         }
     }
 
     fn note_all(&mut self) {
-        if let Some(changes) = &mut self.0 {
+        for changes in &mut self.0 {
             changes.is_all = true;
         }
     }
 
     fn since(&self, watch: &Watch) -> Option<&Changes> {
-        self.0.as_deref().filter(|changes| changes.watch.is(watch) && !changes.is_all)
+        self.0.iter().find(|changes| changes.is_for(watch)).filter(|changes| !changes.is_all)
     }
 }
 
-#[derive(Clone)]
+/// Copies the places that changed, and all of them if nobody knows which ones. What did not
+/// change is not even looked at.
+fn follow<T: Clone>(rows: &mut Vec<T>, now: &[T], changes: Option<&Changes>) {
+    rows.truncate(now.len());
+    let (known, new) = now.split_at(rows.len());
+    match changes {
+        Some(changes) => {
+            for place in changes.places().take_while(|place| *place < known.len()) {
+                rows[place].clone_from(&known[place]);
+            }
+        }
+        None => rows.clone_from_slice(known),
+    }
+    rows.extend_from_slice(new);
+}
+
 struct Slot<T> {
     generation: u32,
     /// The generation of the next entity here.
     next: u32,
     value: Option<T>,
+}
+
+impl<T: Clone> Clone for Slot<T> {
+    fn clone(&self) -> Slot<T> {
+        let Slot { generation, next, value } = self;
+        Slot { generation: *generation, next: *next, value: value.clone() }
+    }
+
+    /// Keeps the memory of the value, such as that of a name.
+    fn clone_from(&mut self, source: &Slot<T>) {
+        let Slot { generation, next, value } = source;
+        (self.generation, self.next) = (*generation, *next);
+        self.value.clone_from(value);
+    }
 }
 
 /// Entities of one kind, always visited in the same order.
@@ -145,7 +191,7 @@ pub struct Pool<T> {
 
 impl<T> Pool<T> {
     pub const fn new() -> Pool<T> {
-        Pool { slots: Vec::new(), free: Vec::new(), watched: Watched(None) }
+        Pool { slots: Vec::new(), free: Vec::new(), watched: Watched(Vec::new()) }
     }
 
     pub fn add(&mut self, value: T) -> EntityId {
@@ -196,7 +242,7 @@ impl<T> Pool<T> {
     {
         // All fields by name, so that a new one cannot be copied along without a thought.
         let Pool { slots, free, watched: _ } = self;
-        Pool { slots: slots.clone(), free: free.clone(), watched: Watched(None) }
+        Pool { slots: slots.clone(), free: free.clone(), watched: Watched(Vec::new()) }
     }
 
     /// How many entities there are. Unlike counting them one by one, it takes the
@@ -232,6 +278,20 @@ impl<T> Pool<T> {
     /// The same as [`Table::changes`]. Added and removed entities are among them.
     pub fn changes(&self, watch: &Watch) -> Option<&Changes> {
         self.watched.since(watch)
+    }
+
+    /// The same as [`Table::follow`].
+    pub fn follow(&mut self, now: &mut Pool<T>, watch: &Watch)
+    where
+        T: Clone,
+    {
+        let changes = now.changes(watch);
+        if changes.is_none_or(|changes| changes.places().next().is_some()) {
+            self.free.clone_from(&now.free);
+        }
+        follow(&mut self.slots, &now.slots, changes);
+        self.watched.note_all();
+        now.watch(watch);
     }
 }
 
@@ -319,15 +379,26 @@ pub struct Table<T> {
     watched: Watched,
 }
 
-#[derive(Clone)]
 struct Row<T> {
     generation: u32,
     value: T,
 }
 
+impl<T: Clone> Clone for Row<T> {
+    fn clone(&self) -> Row<T> {
+        Row { generation: self.generation, value: self.value.clone() }
+    }
+
+    /// Keeps the memory of the value, if it has any.
+    fn clone_from(&mut self, source: &Row<T>) {
+        self.generation = source.generation;
+        self.value.clone_from(&source.value);
+    }
+}
+
 impl<T> Table<T> {
     pub const fn new() -> Table<T> {
-        Table { rows: Vec::new(), length: 0, watched: Watched(None) }
+        Table { rows: Vec::new(), length: 0, watched: Watched(Vec::new()) }
     }
 
     /// Gives a value to an entity, in place of the one it had. Nothing happens if the
@@ -353,7 +424,7 @@ impl<T> Table<T> {
         T: Clone,
     {
         let Table { rows, length, watched: _ } = self;
-        Table { rows: rows.clone(), length: *length, watched: Watched(None) }
+        Table { rows: rows.clone(), length: *length, watched: Watched(Vec::new()) }
     }
 
     pub fn remove(&mut self, id: EntityId) -> Option<T> {
@@ -424,7 +495,7 @@ impl<T> Table<T> {
     }
 
     /// Notes from now on which values may have changed, for something that is worked out
-    /// from them. It forgets what was noted for another watch.
+    /// from them. Any number of others can watch as well.
     pub fn watch(&mut self, watch: &Watch) {
         self.watched.start(watch);
     }
@@ -433,6 +504,19 @@ impl<T> Table<T> {
     /// if everything may have, for example because this is another table than then.
     pub fn changes(&self, watch: &Watch) -> Option<&Changes> {
         self.watched.since(watch)
+    }
+
+    /// Makes this the same as `now`, and watches that from now on. If this is what the last call
+    /// with this watch made, and nobody changed it since, only what changed in `now` is copied.
+    /// [`Before`](crate::Before) makes sure of that.
+    pub fn follow(&mut self, now: &mut Table<T>, watch: &Watch)
+    where
+        T: Clone,
+    {
+        follow(&mut self.rows, &now.rows, now.changes(watch));
+        self.length = now.length;
+        self.watched.note_all();
+        now.watch(watch);
     }
 }
 
@@ -500,6 +584,8 @@ impl StateHash for String {
 
 #[cfg(test)]
 mod tests {
+    use alloc::string::ToString;
+
     use super::*;
 
     #[test]
@@ -653,6 +739,69 @@ mod tests {
         pool.add('h');
         assert_eq!(changed(pool.changes(&watch)), Some([0, 1, 3, 4].to_vec()));
         assert_eq!(changed(pool.clone().changes(&watch)), None);
+    }
+
+    #[test]
+    fn what_follows_is_always_the_same_as_a_copy() {
+        let hash = |pool: &Pool<u32>, table: &Table<String>| {
+            let mut hasher = StateHasher::default();
+            pool.hash_into(&mut hasher);
+            table.hash_into(&mut hasher);
+            hasher.finish()
+        };
+        let mut random = crate::Rng::new(1, 0);
+        let (mut pool, mut table) = (Pool::new(), Table::new());
+        let (mut old_pool, mut old_table) = (Pool::new(), Table::new());
+        let watch = Watch::default();
+        let mut ids: Vec<EntityId> = Vec::new();
+        for round in 0..2000_u32 {
+            for _ in 0..random.below(4) {
+                let id = ids.get(random.below(ids.len().max(1) as u32) as usize).copied();
+                match (random.below(9), id) {
+                    // Grows for a while, and then shrinks.
+                    (0..5, _) if round % 400 < 200 => ids.push(pool.add(round)),
+                    (0 | 1, Some(id)) => _ = pool.remove(id),
+                    (2, Some(id)) => pool.get_mut(id).into_iter().for_each(|value| *value += 1),
+                    (3 | 4, Some(id)) => _ = table.remove(id),
+                    (5 | 6, Some(id)) => table.set(id, round.to_string()),
+                    (7, Some(id)) => table.get_mut(id).into_iter().for_each(|text| text.push('a')),
+                    (_, Some(_)) if round % 50 == 0 => table.retain(|id| pool.get(id).is_some()),
+                    (_, Some(_)) if round % 70 == 0 => {
+                        table.iter_mut().for_each(|(_, text)| text.push('b'));
+                    }
+                    // As a rule that puts another table in place of the old one.
+                    (_, Some(_)) if round % 90 == 0 => table = table.clone(),
+                    _ => {}
+                }
+            }
+            old_pool.follow(&mut pool, &watch);
+            old_table.follow(&mut table, &watch);
+            assert_eq!(hash(&old_pool, &old_table), hash(&pool, &table), "round {round}");
+            assert_eq!(old_table.rows.len(), table.rows.len());
+        }
+        assert!(ids.len() > 200);
+    }
+
+    #[test]
+    fn several_can_watch_and_only_as_long_as_they_want_to() {
+        let mut pool = Pool::new();
+        let ids = ['a', 'b', 'c'].map(|name| pool.add(name));
+        let mut table = Table::new();
+        ids.iter().for_each(|id| table.set(*id, 0));
+        let (first, second) = (Watch::default(), Watch::default());
+        table.watch(&first);
+        table[ids[0]] = 1;
+        table.watch(&second);
+        table[ids[1]] = 1;
+        assert_eq!(changed(table.changes(&first)), Some([0, 1].to_vec()));
+        assert_eq!(changed(table.changes(&second)), Some([1].to_vec()));
+        table.watch(&first);
+        assert_eq!(changed(table.changes(&first)), Some(Vec::new()));
+        assert_eq!(changed(table.changes(&second)), Some([1].to_vec()));
+
+        drop(first);
+        table.watch(&second);
+        assert_eq!(table.watched.0.len(), 1);
     }
 
     #[test]

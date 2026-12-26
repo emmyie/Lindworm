@@ -64,7 +64,7 @@ mod vec2;
 
 pub use angle::Angle;
 pub use fx::Fx;
-pub use game::{Game, Sim, System, Tick};
+pub use game::{Before, Game, Sim, System, Tick};
 pub use hash::{StateHash, StateHasher};
 pub use rng::Rng;
 pub use storage::{Changes, EntityId, Pool, Table, Watch};
