@@ -139,6 +139,7 @@ Click a picture to see how it is cut into frames, in place of the inspector:
 
 - **Columns** and **Rows** say how many frames there are. A row of three or more squares is cut by itself when you use it the first time.
 - **Smooth** blends the pixels of drawn or painted pictures. Leave it off for pixel art. If all of your pictures should be smooth, turn it on in the [settings of the project](#settings) instead.
+- **Sharp small** is for a picture that is often drawn smaller than it is, such as in a view that is zoomed far out. Usually the game then shows the mean of the pixels that fall on each pixel of the screen, so that nothing flickers. With this switched on it shows single pixels of the picture instead, which looks crisp in a still image but flickers as things move.
 - **Edge** is for panels and buttons. So many pixels at each side keep their form when a sprite gets larger, and only what is between them is stretched. Then **Edge size** says how wide these sides are in the world.
 - **Add** gives some of the frames a name, such as `walk`. Drag over the frames to choose them, and set how many are shown in a second, and whether they start over at the end.
 

@@ -6,7 +6,7 @@ mod color;
 pub mod pixel_font;
 mod shape;
 
-pub use atlas::{Atlas, Spot};
+pub use atlas::{Atlas, Spot, halved};
 pub use canvas::{Bend, Canvas};
 pub use color::Color;
 pub use shape::{SIGN_REACH, Shape};

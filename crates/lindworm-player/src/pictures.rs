@@ -8,6 +8,9 @@ use lindworm_world::{Grid, Tile};
 /// Red, green, blue and opacity.
 const DEPTH: u32 = 4;
 const FIRST_SIZE: u32 = 512;
+/// Pictures start at multiples of this in the atlas, so that the frames of most sheets fit the
+/// pixels of its smaller copies.
+const ALIGNED: u32 = 16;
 /// Nearly every graphics card can hold this much.
 const LARGEST_SIZE: u32 = 4096;
 /// What is wrong with a picture that [`Pictures::is_left_out`].
@@ -80,7 +83,7 @@ impl Seen {
 
 impl Default for Pictures {
     fn default() -> Pictures {
-        let atlas = Atlas::new(FIRST_SIZE, DEPTH);
+        let atlas = Atlas::new(FIRST_SIZE, DEPTH).aligned(ALIGNED);
         Pictures { atlas, loaded: BTreeMap::new(), must_arrange: false }
     }
 }
@@ -159,7 +162,7 @@ impl Pictures {
         names.sort_by_key(|name| std::cmp::Reverse(self.loaded[name].image.height));
         let mut size = FIRST_SIZE;
         loop {
-            self.atlas = Atlas::new(size, DEPTH);
+            self.atlas = Atlas::new(size, DEPTH).aligned(ALIGNED);
             let placed = names.iter().filter(|name| self.place(name)).count();
             if placed == names.len() || size >= LARGEST_SIZE {
                 return;
@@ -200,7 +203,8 @@ impl Pictures {
         let (sine, cosine) = angle.sin_cos();
         let center = [center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine];
         let half = [if tile.flip { -half[0] } else { half[0] }, half[1]];
-        Shape::tile(center, half, spot, frame.smooth, color).turned(angle)
+        let shape = Shape::tile(center, half, spot, frame.smooth, color);
+        shape.sharp_when_small(frame.sharp_when_small).turned(angle)
     }
 
     /// How far the picture of a tile can reach from the middle of its cell, however it is turned,
@@ -244,7 +248,8 @@ impl Pictures {
             let half = [if frame.flip { -half_width } else { half_width }, half_height];
             let (top, height) = rows[row];
             let spot = Spot { left, top, width, height };
-            Shape::tile(center, half, spot, frame.smooth, Color(item.color)).turned(item.angle)
+            let shape = Shape::tile(center, half, spot, frame.smooth, Color(item.color));
+            shape.sharp_when_small(frame.sharp_when_small).turned(item.angle)
         }))
     }
 
@@ -258,7 +263,8 @@ impl Pictures {
         };
         // A picture with a negative width is mirrored.
         let half = [if frame.flip { -item.half[0] } else { item.half[0] }, item.half[1]];
-        Shape::picture(item.center, half, spot, frame.smooth, Color(item.color)).turned(item.angle)
+        let shape = Shape::picture(item.center, half, spot, frame.smooth, Color(item.color));
+        shape.sharp_when_small(frame.sharp_when_small).turned(item.angle)
     }
 }
 

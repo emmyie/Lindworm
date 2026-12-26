@@ -683,6 +683,7 @@ pub struct FrameInfo {
     pub number: i32,
     pub flip: bool,
     pub smooth: bool,
+    pub sharp_when_small: bool,
     /// How many pixels at each side are not stretched, and how wide they are in the world.
     pub edge: i32,
     pub edge_size: f32,

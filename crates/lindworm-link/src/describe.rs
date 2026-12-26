@@ -299,6 +299,7 @@ fn frame(frame: &Frame) -> FrameInfo {
         number: frame.number,
         flip: frame.flip,
         smooth: frame.smooth,
+        sharp_when_small: frame.sharp_when_small,
         edge: frame.edge,
         edge_size: number(frame.edge_size),
     }

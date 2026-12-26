@@ -625,3 +625,11 @@ fn a_circle_that_rules_make_of_parents_ends() {
     // As many steps as there are objects.
     assert_eq!(world.objects.parents(c).collect::<Vec<_>>(), [a, b, a]);
 }
+
+#[test]
+fn a_picture_can_say_that_it_is_sharp_when_small() {
+    let text = "lindworm-scene 1\n\npicture far.png\n  sharp_when_small true\n";
+    let scene = Scene::parse(text).unwrap();
+    assert!(scene.sheets[0].sharp_when_small);
+    assert_eq!(scene.write(), text);
+}

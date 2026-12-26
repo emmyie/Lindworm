@@ -29,6 +29,10 @@ const PIXEL_SIGN = 9u;
 const RIBBON = 10u;
 // Added to one of the numbers above if the edges are not blended.
 const HARD = 256u;
+// And this one if a picture that is drawn small stays made of sharp pixels.
+const SHARP_SMALL = 512u;
+// How many smaller copies the pictures have. The same number as in `renderer.rs`.
+const SMALLER_PICTURES = 6u;
 
 // How far the picture of a smooth sign reaches out from its edge, in its own pixels.
 const SIGN_REACH = 12.0;
@@ -47,6 +51,7 @@ struct Corner {
     @location(8) @interpolate(flat) source: u32,
     @location(9) @interpolate(flat) is_hard: u32,
     @location(10) @interpolate(flat) glow: f32,
+    @location(11) @interpolate(flat) is_sharp_small: u32,
 }
 
 @group(0) @binding(0) var<uniform> target_size: vec4f;
@@ -92,7 +97,8 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     corner.fill = shape.fill;
     corner.border_color = shape.border_color;
     corner.source = source;
-    corner.is_hard = shape.source / HARD;
+    corner.is_hard = (shape.source / HARD) % 2u;
+    corner.is_sharp_small = shape.source / SHARP_SMALL;
     corner.glow = shape.glow;
     return corner;
 }
@@ -197,15 +203,50 @@ fn picture_pixel(corner: Corner, place: vec2f) -> vec4f {
     return textureLoad(pictures, at, 0);
 }
 
+// The first and the last pixel of a smaller copy whose whole square of the picture is in the
+// frame. Every other one would show a bit of what is next to it. The copy number 0 is the
+// picture itself.
+fn first_in(spot: vec4f, copy: u32) -> vec2f {
+    return ceil(spot.xy / f32(1u << copy));
+}
+
+fn last_in(spot: vec4f, copy: u32) -> vec2f {
+    return floor((spot.xy + spot.zw) / f32(1u << copy)) - 1.0;
+}
+
+// The smaller copy to read: one in which a pixel of the screen covers about two of its pixels.
+fn copy_for(corner: Corner, width: vec2f) -> u32 {
+    if corner.source == PIXEL_SIGN {
+        return 0u;
+    }
+    let halvings = ceil(log2(max(min(width.x, width.y) / 2.0, 1.0)));
+    var copy = u32(min(halvings, f32(SMALLER_PICTURES)));
+    // A small frame has no whole pixel in the smallest ones.
+    while copy > 0u && any(last_in(corner.spot, copy) < first_in(corner.spot, copy)) {
+        copy -= 1u;
+    }
+    return copy;
+}
+
 // The mean of all the pixels of a picture that are within one pixel of the screen.
 // Without it, large pictures would flicker when they are drawn small.
 fn shrunk_color(corner: Corner, place: vec2f, width: vec2f) -> vec4f {
-    let count = clamp(ceil(width * 2.0), vec2f(1.0), vec2f(8.0));
+    let copy = copy_for(corner, width);
+    let size = f32(1u << copy);
+    let count = clamp(ceil(width / size * 2.0), vec2f(1.0), vec2f(8.0));
+    let first = first_in(corner.spot, copy);
+    let last = last_in(corner.spot, copy);
     var sum = vec4f(0.0);
     for (var y = 0.5; y < count.y; y += 1.0) {
         for (var x = 0.5; x < count.x; x += 1.0) {
             let shift = (vec2f(x, y) / count - 0.5) * width;
-            sum += picture_pixel(corner, floor(place + 0.5 + shift));
+            let found = floor((corner.spot.xy + place + 0.5 + shift) / size);
+            let at = vec2i(clamp(found, first, last));
+            if corner.source == PIXEL_SIGN {
+                sum += vec4f(textureLoad(signs, at, 0).r);
+            } else {
+                sum += textureLoad(pictures, at, i32(copy));
+            }
         }
     }
     return sum / (count.x * count.y);
@@ -219,6 +260,9 @@ fn picture_color(corner: Corner) -> vec4f {
     // How many of its pixels are within one of the screen.
     let width = max(spot.zw / (abs(corner.half) * 2.0), vec2f(0.0001));
     if width.x > 1.0 || width.y > 1.0 {
+        if corner.is_sharp_small != 0u {
+            return picture_pixel(corner, floor(place + 0.5));
+        }
         return shrunk_color(corner, place, width);
     }
     let first = floor(place);

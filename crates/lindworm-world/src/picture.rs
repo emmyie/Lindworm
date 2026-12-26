@@ -167,6 +167,8 @@ pub struct Frame {
     /// Shown as in a mirror.
     pub flip: bool,
     pub smooth: bool,
+    /// See [`Sheet::sharp_when_small`](crate::Sheet::sharp_when_small).
+    pub sharp_when_small: bool,
     /// How many pixels at each side are not stretched, and how wide they are in the world. See
     /// [`Sheet::edge`](crate::Sheet::edge).
     pub edge: i32,
@@ -238,6 +240,7 @@ impl Frame {
             number: sprite.frame,
             flip: sprite.flip != is_mirrored,
             smooth: smooth.unwrap_or(blocks.game.smooth_pictures),
+            sharp_when_small: sheet.is_some_and(|sheet| sheet.sharp_when_small),
             edge: sheet.map_or(0, |sheet| sheet.edge),
             edge_size: sheet.map_or(Fx::ZERO, |sheet| sheet.edge_size),
         }

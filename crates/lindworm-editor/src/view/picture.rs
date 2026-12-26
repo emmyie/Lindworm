@@ -270,6 +270,15 @@ fn show_cuts(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mu
         workspace.make_smooth(sheet, !is_smooth);
         step = Some("Change smooth");
     }
+    let about = "When it is drawn smaller than it is, show single pixels of it and not the mean \
+                 of those next to each other. It flickers as things move, so most pictures are \
+                 better without it";
+    let row = labeled(ui, rest, "Sharp small", about);
+    let id = Id::new(("sheet", &sheet.picture, "sharp_when_small"));
+    if ui.switch(id, row, sheet.sharp_when_small) {
+        sheet.sharp_when_small = !sheet.sharp_when_small;
+        step = Some("Change sharp when small");
+    }
     step = show_edge(ui, rest, sheet, size).or(step);
     rest.cut_top(8.0);
     step

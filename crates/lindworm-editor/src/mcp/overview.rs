@@ -477,6 +477,9 @@ fn about_picture(pictures: &PictureFiles, scene: &Scene, name: &str) -> String {
         Some(false) => about.push_str(", not smooth"),
         None => {}
     }
+    if sheet.sharp_when_small {
+        about.push_str(", sharp when small");
+    }
     if sheet.edge > 0 {
         let size = decimal(number(sheet.edge_size), 2);
         let _ = write!(about, ", edge of {} pixels, {size} wide in the world", sheet.edge);

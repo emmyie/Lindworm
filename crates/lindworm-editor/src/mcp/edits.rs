@@ -175,6 +175,7 @@ pub struct PictureEdit {
     columns: Option<i32>,
     rows: Option<i32>,
     smooth: Option<bool>,
+    sharp_when_small: Option<bool>,
     edge: Option<i32>,
     edge_size: Option<f32>,
     grid: Option<String>,
@@ -645,6 +646,7 @@ fn change_picture(
     if let Some(is_smooth) = edit.smooth {
         make_smooth(&mut sheet, is_smooth, &document.all().game);
     }
+    sheet.sharp_when_small = edit.sharp_when_small.unwrap_or(sheet.sharp_when_small);
     if [sheet.columns, sheet.rows].iter().any(|side| !(1..=Sheet::MOST).contains(side)) {
         return Err(format!("columns and rows go from 1 to {}", Sheet::MOST));
     }

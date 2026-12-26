@@ -49,6 +49,8 @@ const PIXEL_SIGN: u32 = 9;
 const RIBBON: u32 = 10;
 /// Added to one of the numbers above if the edges are not blended.
 const HARD: u32 = 256;
+/// Added as well if a picture that is drawn small stays made of sharp pixels.
+const SHARP_SMALL: u32 = 512;
 
 /// How far the picture of a [smooth sign](Shape::smooth_sign) reaches out from its edge,
 /// in pixels of the atlas. The shader knows this number too.
@@ -112,6 +114,14 @@ impl Shape {
     /// because other methods choose anew what is drawn.
     pub const fn with_hard_edges(self) -> Shape {
         Shape { source: self.source | HARD, ..self }
+    }
+
+    /// Whether a picture or tile that is drawn smaller than it is shows single pixels of it
+    /// then, and not the mean of those next to each other. Call this after what chooses what is
+    /// drawn.
+    pub const fn sharp_when_small(self, is_sharp: bool) -> Shape {
+        let source = if is_sharp { self.source | SHARP_SMALL } else { self.source };
+        Shape { source, ..self }
     }
 
     /// Only what `growth` adds to a [smooth sign](Shape::smooth_sign).

@@ -401,7 +401,8 @@ pub fn draw(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, at: Option<At>)
     }
     let plain = Sheet::new(&tiles.picture.0);
     let sheet = sheet.unwrap_or(&plain);
-    let frame = FrameInfo { smooth: workspace.is_smooth(sheet), ..frame_of(sheet, 0) };
+    let (smooth, sharp_when_small) = (workspace.is_smooth(sheet), sheet.sharp_when_small);
+    let frame = FrameInfo { smooth, sharp_when_small, ..frame_of(sheet, 0) };
     // What sticks out of a cell covers those behind it.
     let mut cells: Vec<Cell> = cells.into_iter().collect();
     cells.sort_by_key(|cell| Reverse(grid.middle(*cell)[1]));

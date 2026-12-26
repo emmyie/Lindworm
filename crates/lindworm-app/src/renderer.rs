@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -5,7 +6,7 @@ use std::time::Duration;
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
-use lindworm_draw::{Atlas, Shape};
+use lindworm_draw::{Atlas, Shape, halved};
 use web_time::Instant;
 
 use crate::bloom::{Bloom, LIGHT, attachment, step_format};
@@ -91,7 +92,8 @@ impl ShapePainter {
             mapped_at_creation: false,
         });
         let letters = atlas_texture(device, 1, LETTERS);
-        let pictures = atlas_texture(device, 1, PICTURES);
+        // With room for all its smaller copies, which the shader may ask for.
+        let pictures = atlas_texture(device, 1 << SMALLER_PICTURES, PICTURES);
         let corners = corner_texture(device, 1);
         let signs = atlas_texture(device, 1, LETTERS);
         let textures = [&letters, &pictures, &corners, &signs];
@@ -235,7 +237,7 @@ impl ShapePainter {
             self.pictures = atlas_texture(device, atlas.size(), PICTURES);
             self.bind_again(device);
         }
-        upload(queue, &self.pictures, atlas);
+        upload_pictures(queue, &self.pictures, atlas);
     }
 
     /// The same for the letters of a game.
@@ -383,11 +385,38 @@ fn is_glowing(layer: &Layer) -> bool {
 
 fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, atlas: &mut Atlas) {
     let size = atlas.size();
-    let Some((first_row, pixels)) = atlas.take_changes() else { return };
-    let bytes_per_row = size * texture.format().block_copy_size(None).unwrap_or(1);
+    if let Some((first_row, pixels)) = atlas.take_changes() {
+        write_rows(queue, texture, [0, first_row, size], pixels);
+    }
+}
+
+/// The same for the pictures and their smaller copies, which pictures that are drawn small are
+/// read from.
+fn upload_pictures(queue: &wgpu::Queue, texture: &wgpu::Texture, atlas: &mut Atlas) {
+    let size = atlas.size();
+    let Some((mut row, rows)) = atlas.take_changes_in(1 << SMALLER_PICTURES) else { return };
+    let mut pixels = Cow::Borrowed(rows);
+    for copy in 0..=SMALLER_PICTURES {
+        if copy > 0 {
+            pixels = Cow::Owned(halved(&pixels, size >> (copy - 1)));
+            row /= 2;
+        }
+        write_rows(queue, texture, [copy, row, size >> copy], &pixels);
+    }
+}
+
+/// Writes whole rows of one copy of a texture, from `row` on. It is `width` pixels wide.
+fn write_rows(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    [copy, row, width]: [u32; 3],
+    pixels: &[u8],
+) {
+    let bytes_per_row = width * texture.format().block_copy_size(None).unwrap_or(1);
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
-            origin: wgpu::Origin3d { x: 0, y: first_row, z: 0 },
+            mip_level: copy,
+            origin: wgpu::Origin3d { x: 0, y: row, z: 0 },
             ..texture.as_image_copy()
         },
         pixels,
@@ -397,7 +426,7 @@ fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, atlas: &mut Atlas) {
             rows_per_image: None,
         },
         wgpu::Extent3d {
-            width: size,
+            width,
             height: pixels.len() as u32 / bytes_per_row,
             depth_or_array_layers: 1,
         },
@@ -455,27 +484,32 @@ fn shape_buffer(device: &wgpu::Device, shapes: usize) -> wgpu::Buffer {
 const LETTERS: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
 /// Not as sRGB, because the shader blends colors the way drawing programs do.
 const PICTURES: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// How many smaller copies the pictures have, each half as wide and high as the one before. The
+/// shader knows this number too.
+const SMALLER_PICTURES: u32 = 6;
 
 /// How many corners are next to each other in their texture.
 const CORNERS_IN_ROW: u32 = 1024;
 
 fn corner_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
-    texture(device, [CORNERS_IN_ROW, rows], wgpu::TextureFormat::Rg32Float)
+    texture(device, [CORNERS_IN_ROW, rows], wgpu::TextureFormat::Rg32Float, 0)
 }
 
 fn atlas_texture(device: &wgpu::Device, size: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
-    texture(device, [size; 2], format)
+    let copies = if format == PICTURES { SMALLER_PICTURES } else { 0 };
+    texture(device, [size; 2], format, copies)
 }
 
 fn texture(
     device: &wgpu::Device,
     [width, height]: [u32; 2],
     format: wgpu::TextureFormat,
+    smaller_copies: u32,
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shapes"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-        mip_level_count: 1,
+        mip_level_count: smaller_copies + 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
@@ -767,7 +801,7 @@ impl WindowRenderer {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_draw::{Canvas, Color};
+    use lindworm_draw::{Canvas, Color, Spot};
 
     use super::*;
     use crate::waiting::wait_for as now;
@@ -854,6 +888,58 @@ mod tests {
             };
             let reds = reds(&device, &queue, &target);
             assert!(reds.into_iter().eq((0..SIDE * SIDE).map(expected)), "{count}");
+        }
+    }
+
+    #[test]
+    fn pictures_drawn_small_show_the_mean_of_their_own_pixels() {
+        let Some((device, queue)) = open() else { return };
+        let target = target(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut painter =
+            ShapePainter::new(&device, target.format(), wgpu::TextureFormat::Rgba16Float);
+        let mut atlas = Atlas::new(512, 4).aligned(16);
+        let pixels = |width: u32, red: fn(u32, u32) -> u8| {
+            let pixels = (0..width * 256).flat_map(|at| [red(at % width, at / width), 0, 0, 255]);
+            pixels.collect::<Vec<u8>>()
+        };
+        // Every other pixel is red, which only shows as one color if all of them count.
+        let checks = pixels(256, |x, y| if (x + y) % 2 == 0 { 200 } else { 0 });
+        let checks = atlas.add(256, 256, &checks).unwrap();
+        // Two frames of one picture next to each other, only the first of them red.
+        let frames = pixels(64, |x, _| if x < 32 { 200 } else { 0 });
+        let both = atlas.add(64, 256, &frames).unwrap();
+        let first = Spot { width: 32, height: 32, ..both };
+        painter.load_pictures(&device, &queue, &mut atlas);
+        let half = SIDE as f32 / 2.0;
+        let mut draw = |shape: fn([f32; 2], Spot) -> Shape, spot, side: f32| {
+            let mut canvas = Canvas::new([half; 2]);
+            canvas.background = Color::hex(0x000000);
+            canvas.shapes.push(shape([side / 2.0; 2], spot));
+            let viewport = [0.0, 0.0, SIDE as f32, SIDE as f32];
+            painter.paint(&device, &queue, &target, &[Layer { viewport, canvas }]);
+            let reds = reds(&device, &queue, &target);
+            // Only what is well inside of the shape, which reaches right and up from the middle.
+            let inside =
+                (1..side as u32 - 1).flat_map(|y| (1..side as u32 - 1).map(move |x| [x, y]));
+            let at = |[x, y]: [u32; 2]| reds[((SIDE / 2 - 1 - y) * SIDE + SIDE / 2 + x) as usize];
+            inside.map(at).collect::<Vec<u8>>()
+        };
+        let smooth = |center: [f32; 2], spot| {
+            Shape::picture(center, center, spot, false, Color::hex(0xffffff))
+        };
+        let sharp = |center: [f32; 2], spot| {
+            Shape::picture(center, center, spot, false, Color::hex(0xffffff)).sharp_when_small(true)
+        };
+        for side in [8.0, 24.0] {
+            let found = draw(smooth, checks, side);
+            assert!(found.iter().all(|red| (95..=105).contains(red)), "{side}: {found:?}");
+            let found = draw(sharp, checks, side);
+            assert!(found.iter().all(|red| [0, 200].contains(red)), "{side}: {found:?}");
+        }
+        // Eight times smaller than it is, and even smaller than one of its smallest copies.
+        for side in [4.0, 3.0] {
+            let found = draw(smooth, first, side);
+            assert!(found.iter().all(|red| *red == 200), "{side}: {found:?}");
         }
     }
 

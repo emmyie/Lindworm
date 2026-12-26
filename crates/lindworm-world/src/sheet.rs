@@ -49,6 +49,9 @@ pub struct Sheet {
     /// Blends the pixels of drawn or painted pictures. Without a word about it, the
     /// picture is as the [settings of the game](crate::GameSettings) say.
     pub smooth: Option<bool>,
+    /// A picture that is drawn smaller than it is shows single pixels of it then, and not the
+    /// mean of those next to each other.
+    pub sharp_when_small: bool,
     /// How many pixels at each side of a frame keep their shape when a sprite with it gets
     /// larger, such as the corners of a panel. Only what is between them is stretched. With 0,
     /// all of it is.
@@ -134,12 +137,13 @@ impl Ground {
 impl Rebuild for Sheet {
     fn rebuilt(&self) -> Sheet {
         let Sheet { picture, columns, rows, smooth, edge, edge_size, clips, .. } = self;
-        let Sheet { grid, ground, forms, motions, kinds, .. } = self;
+        let Sheet { grid, ground, forms, motions, kinds, sharp_when_small, .. } = self;
         Sheet {
             picture: picture.clone(),
             columns: *columns,
             rows: *rows,
             smooth: *smooth,
+            sharp_when_small: *sharp_when_small,
             edge: *edge,
             edge_size: *edge_size,
             grid: *grid,
@@ -167,6 +171,7 @@ impl Sheet {
             columns: 1,
             rows: 1,
             smooth: None,
+            sharp_when_small: false,
             edge: 0,
             edge_size: Sheet::EDGE_SIZE,
             grid: Grid::Square,
@@ -260,6 +265,9 @@ impl Sheet {
         if let Some(smooth) = self.smooth {
             lines.push(format!("smooth {smooth}"));
         }
+        if self.sharp_when_small {
+            lines.push("sharp_when_small true".to_owned());
+        }
         if self.edge != 0 {
             lines.push(format!("edge {}", self.edge));
         }
@@ -314,6 +322,7 @@ impl Sheet {
             (0, "columns") => self.columns = side(rest)?,
             (0, "rows") => self.rows = side(rest)?,
             (0, "smooth") => self.smooth = Some(switch(rest)?),
+            (0, "sharp_when_small") => self.sharp_when_small = switch(rest)?,
             (0, "edge") => {
                 let edge = rest.parse().ok().filter(|edge| (0..=1024).contains(edge));
                 self.edge = edge.ok_or("expected a number of pixels up to 1024")?;
