@@ -234,6 +234,35 @@ fn a_floor_and_a_wall_of_the_same_form_are_two_touches() {
     assert_eq!(world.touches.of(corner).count(), 2);
 }
 
+/// Also a capsule that is as wide as it is high, which is a circle with another name.
+#[test]
+fn every_form_holds_every_other_one() {
+    let kinds = [
+        form(Form::Box, vec2!(1, 1)),
+        form(Form::Round, vec2!(1, 1)),
+        form(Form::Capsule, vec2!(1, 1)),
+        form(Form::Capsule, vec2!(1, 0.6)),
+        form(Form::Triangle, vec2!(1, 1)),
+        form(Form::Ramp, vec2!(1, 1)),
+        form(Form::Diamond, vec2!(1, 1)),
+        form(Form::Hexagon, vec2!(1, 1)),
+        free("-0.5 -0.5, 0.5 -0.5, 0.5 0.5, -0.5 0.5"),
+    ];
+    for lower in &kinds {
+        for upper in &kinds {
+            let mut world = World::empty(0);
+            let below = fixed(&mut world, vec2!(0, 0), lower.clone());
+            let id = loose(&mut world, vec2!(0, 1.5), upper.clone());
+            let touched = (0..60).any(|_| {
+                step(&mut world);
+                world.touches.between(id, below).is_some()
+            });
+            assert!(touched, "{:?} fell through {:?}", upper.form, lower.form);
+            assert!(world.place[id].position.y > fx!(0.3));
+        }
+    }
+}
+
 /// Thin and pointed things too, wherever they are hit.
 #[test]
 fn nothing_leaves_a_closed_room() {

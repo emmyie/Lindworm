@@ -145,7 +145,9 @@ impl Convex {
         // Two lines along each other are apart, though neither of them has a side that
         // would tell. So they only count as crossed if they clearly are.
         let are_lines = self.corners.len() <= 2 && other.corners.len() <= 2;
-        let is_inside = largest <= if are_lines { -NEARLY } else { Fine::ZERO };
+        // Two circles have no sides at all, so none of them can say that they are apart.
+        let are_circles = self.is_circle() && other.is_circle();
+        let is_inside = !are_circles && largest <= if are_lines { -NEARLY } else { Fine::ZERO };
         if radius > Fine::ZERO && !is_inside {
             return self.meet_rounded(other, near, is_whole, found);
         }
@@ -603,7 +605,8 @@ mod tests {
             return (found, false);
         }
         let are_lines = a.corners.len() <= 2 && b.corners.len() <= 2;
-        let is_inside = largest <= if are_lines { -NEARLY } else { Fine::ZERO };
+        let are_circles = a.is_circle() && b.is_circle();
+        let is_inside = !are_circles && largest <= if are_lines { -NEARLY } else { Fine::ZERO };
         if radius > Fine::ZERO && !is_inside {
             a.meet_rounded(b, near, is_whole, &mut found);
             return (found, false);
