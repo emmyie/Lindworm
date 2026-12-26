@@ -60,7 +60,13 @@ pub use lindworm_run::{
     check_rollback, check_stored_hashes, compare, explore, hashes_to_store, play, shorten,
 };
 pub use lindworm_world::RandomPlayer;
-use lindworm_world::{Actions, Issue, MAIN, Pad, Pads, Project, RunFile, Scene, Sim, Tick};
+use lindworm_world::{Actions, Issue, MAIN, Pad, Pads, Project, RunFile, Scene, Sim, Tick, split};
+
+/// Whether a level that is loaded in regions has what belongs into them in its scene.
+fn is_in_one_piece(all: &Scene) -> bool {
+    let in_regions = all.others.iter().filter(|(_, level)| level.regions > 0);
+    in_regions.map(|(_, level)| split(all, level)).any(|(_, regions)| !regions.is_empty())
+}
 
 /// Reads a run from a [`RunFile`]. `actions` are those that the game has now, because its
 /// rules ask for these.
@@ -75,7 +81,13 @@ pub fn kept_run<W: Project>(text: &str, actions: &Actions) -> Result<Recording<W
         let problem = describe(issue, &run.scenes);
         return Err(format!("the scenes of the run do not fit the code. {problem}"));
     }
-    let mut recording = Recording::new(run.seed, &run.scenes);
+    // The editor keeps each level in one piece. A run that was written by hand may not.
+    let scenes = if is_in_one_piece(&run.scenes) {
+        run.scenes.clone().in_regions()
+    } else {
+        crate::with_land(run.scenes.clone())?
+    };
+    let mut recording = Recording::new(run.seed, &scenes);
     run.pads.iter().for_each(|pads| recording.push(pads));
     Ok(recording)
 }

@@ -123,7 +123,7 @@ pub fn cell_center(world: &impl Project, map: EntityId, cell: Cell) -> Vec2 {
 }
 
 /// The same for a map with this grid, at this place, with tiles of this size.
-fn center_in(grid: Grid, place: &Place, size: Vec2, cell: Cell) -> Vec2 {
+pub(crate) fn center_in(grid: Grid, place: &Place, size: Vec2, cell: Cell) -> Vec2 {
     if grid != Grid::Square {
         let [x, y] = grid.middle(cell).map(|quarters| Fine::ratio(quarters, 4));
         return place.point(Fine2::new(x * size.x.into(), y * size.y.into()).to_vec());

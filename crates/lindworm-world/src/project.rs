@@ -887,14 +887,6 @@ macro_rules! __world {
                 $crate::__private::is_loaded(&$crate::Project::blocks(self), position)
             }
 
-            /// Whether a region that the next tick needs is not there yet. The window waits
-            /// with the tick then, where it must not wait for a file.
-            #[doc(hidden)]
-            #[allow(dead_code, reason = "not every game needs it")]
-            pub fn is_waiting_for_land(&self) -> bool {
-                $crate::__private::is_waiting(&$crate::Project::blocks(self))
-            }
-
             /// Lets every one of these objects look at the world and decide something, on
             /// all cores of the computer. Nothing changes while they do. The answers come in
             /// the order of the list, so that the rule can then act on them one by one. The

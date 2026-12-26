@@ -9,8 +9,9 @@ pub const TARGET: &str = "wasm32-unknown-unknown";
 
 const PAGE: &str = include_str!("../../../template/page.html");
 
-/// Puts a game into a single page, which also works without a web server.
-pub fn page(program: &Path, about: &About) -> Result<String, String> {
+/// Puts a game into a single page, which also works without a web server. `land` has the
+/// regions of its levels, or nothing.
+pub fn page(program: &Path, about: &About, land: &[u8]) -> Result<String, String> {
     let mut bindgen = Bindgen::new();
     bindgen.input_path(program).typescript(false);
     // Names of functions, which only make it larger.
@@ -28,6 +29,7 @@ pub fn page(program: &Path, about: &About) -> Result<String, String> {
         .replace("{title}", &escape(&about.title))
         .replace("{icon}", &icon(about)?)
         .replace("{program}", &program)
+        .replace("{land}", &base64(land))
         .replace("{script}", &script))
 }
 

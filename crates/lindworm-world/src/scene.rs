@@ -553,7 +553,7 @@ fn rows(value: &str) -> Option<core::str::Split<'_, char>> {
     rows.clone().all(is_readable).then_some(rows)
 }
 
-fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
+pub(crate) fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
     let SceneObject { id, name, from, parent, parts } = object;
     writeln!(text, "\nobject {id:08x} {}", escape(name))?;
     if let Some(from) = from {

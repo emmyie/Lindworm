@@ -1,6 +1,6 @@
-use wasm_bindgen::JsValue;
 use wasm_bindgen::prelude::wasm_bindgen;
-use wasm_bindgen_futures::js_sys::Reflect;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::js_sys::{Reflect, Uint8Array};
 
 #[wasm_bindgen]
 extern "C" {
@@ -12,6 +12,11 @@ extern "C" {
 /// something unreachable was reached.
 pub fn show_panics() {
     std::panic::set_hook(Box::new(|panic| error(&panic.to_string())));
+}
+
+/// The bytes that the page of an export has under this name, if it has any.
+pub fn page_bytes(name: &str) -> Option<Vec<u8>> {
+    look_up(&[name]).dyn_into::<Uint8Array>().ok().map(|bytes| bytes.to_vec())
 }
 
 /// Follows names from the global object of the page.

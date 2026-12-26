@@ -25,6 +25,7 @@ use super::{
 use crate::assets::Asset;
 use crate::job::{self, Job, Message, Remote};
 use crate::programs;
+use lindworm_world::Scene;
 
 /// How `main` starts a game that also runs without the editor.
 const START: &str = "lindworm::run!(World, \"../scenes/main.scene\")";
@@ -284,12 +285,34 @@ fn write_files(
     fs::write(exports.join(".gitignore"), "*\n").map_err(cannot_write)?;
     let licenses = licenses::of_game(folder, target, job)?;
     fs::write(place.join("Licenses.txt"), licenses).map_err(cannot_write)?;
+    let land = land(folder)?;
     if platform == Platform::Web {
-        let page = web::page(program, about)?;
-        replace(&goal, |new| fs::write(new, &page)).map_err(cannot_write)
-    } else {
-        replace(&goal, |new| fs::copy(program, new).map(drop)).map_err(cannot_write)
+        let page = web::page(program, about, &land.unwrap_or_default())?;
+        return replace(&goal, |new| fs::write(new, &page)).map_err(cannot_write);
     }
+    let beside = place.join(format!("{}.land", folder.package()));
+    match land {
+        Some(land) => replace(&beside, |new| fs::write(new, &land)).map_err(cannot_write)?,
+        // One of an earlier export must not stay.
+        None if beside.is_file() => fs::remove_file(&beside).map_err(cannot_write)?,
+        None => {}
+    }
+    replace(&goal, |new| fs::copy(program, new).map(drop)).map_err(cannot_write)
+}
+
+/// The regions of all levels in one, if the game has any level that is loaded in them.
+fn land(folder: &Folder) -> Result<Option<Vec<u8>>, String> {
+    let scenes = folder.path("scenes");
+    let cannot_read = |error: io::Error| format!("Cannot read the regions: {error}");
+    let mut is_wanted = !lindworm_link::region_files(&scenes).map_err(cannot_read)?.is_empty();
+    for file in folder.files() {
+        if file.path.starts_with("scenes/") && file.path.ends_with(".scene") {
+            let text = folder.read(&file.path).map_err(cannot_read)?;
+            is_wanted |= Scene::parse(&text).is_ok_and(|scene| scene.regions > 0);
+        }
+    }
+    let pack = || lindworm_link::pack(&scenes).map_err(cannot_read);
+    is_wanted.then(pack).transpose()
 }
 
 /// Makes cargo notice a new file. See `list` in `lindworm-derive`. The names

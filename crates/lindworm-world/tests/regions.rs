@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use lindworm::{
     Cell, Cells, EntityId, Far, FarObjects, Fx, Game, GameSettings, LandRef, MemoryLand, Pad,
-    Place, Region, RegionKey, Scene, StateHash, StateHasher, Tick, Tile, Vec2, fx, vec2,
+    Place, Region, RegionKey, Scene, StateHash, StateHasher, Tick, Tile, Vec2, fx, join, split,
+    vec2,
 };
 use lindworm_run::{Recording, check_rebuild, check_rollback};
 
@@ -306,4 +307,126 @@ fn a_run_with_regions_can_be_rewound_and_rebuilt() {
         check_rollback(&recording, 8).expect("the same after going back");
         check_rebuild(&recording, 37).expect("the same after a rebuild");
     }
+}
+
+/// A level in one piece, as the editor has it: a map over two regions, something in each of
+/// them, a group that is in one and reaches into the other, and what is always there.
+const WHOLE: &str = "lindworm-scene 1
+
+regions 32
+
+object 00000010 Ground
+  place
+    position 30 0
+    scale 2 1
+  tiles
+    cells
+      0 0 1*4
+
+object 00000020 Near
+  place
+    position 3 4
+
+object 00000021 Group
+  place
+    position 31 4
+
+object 00000022 Inside
+  in 00000021
+  place
+    position 5 0
+
+object 00000030 Far
+  place
+    position 70 4
+  chest
+    coins 3
+
+object 00000040 Marked
+  place
+    position 90 4
+  far
+    always_loaded true
+
+object 00000050 Unplaced
+  chest
+
+object 00000060 Sky
+  camera
+  place
+";
+
+fn names(objects: &[lindworm::SceneObject]) -> Vec<&str> {
+    objects.iter().map(|object| object.name.as_str()).collect()
+}
+
+fn whole() -> Scene {
+    Scene::gather(MAIN_SCENE, &[("island", WHOLE)], &[]).expect("scenes")
+}
+
+#[test]
+fn a_level_is_divided_into_what_is_always_there_and_its_regions() {
+    let all = whole();
+    let level = all.other("island").expect("the level");
+    let (own, regions) = split(&all, level);
+    assert_eq!(names(&own), ["Ground", "Marked", "Unplaced", "Sky"]);
+    let keys: Vec<RegionKey> = regions.keys().copied().collect();
+    assert_eq!(keys, [RegionKey::new(0, 0), RegionKey::new(1, 0), RegionKey::new(2, 0)]);
+    let of = |x: i32| &regions[&RegionKey::new(x, 0)];
+    assert_eq!(names(&of(0).objects), ["Near", "Group", "Inside"]);
+    assert_eq!(names(&of(2).objects), ["Far"]);
+    // The map starts at 30 and each cell is 2 wide, so only the first is left of 32.
+    let cells = |x: i32| of(x).cells(0x10).map(|cells| cells.write().trim().to_owned());
+    assert_eq!([cells(0), cells(1)], [Some("0 0 1".to_owned()), Some("1 0 1*3".to_owned())]);
+    let tiles = own[0].part("tiles").expect("the map");
+    assert_eq!(tiles.field("cells"), None);
+
+    let (joined, lost) = join(own, regions.values().cloned());
+    assert!(lost.is_empty());
+    let mut ids: Vec<u32> = joined.iter().map(|object| object.id).collect();
+    ids.sort();
+    assert_eq!(ids, [0x10, 0x20, 0x21, 0x22, 0x30, 0x40, 0x50, 0x60]);
+    let ground = joined.iter().find(|object| object.id == 0x10).expect("the map");
+    let cells = Cells::parse(ground.part("tiles").and_then(|it| it.field("cells")).unwrap_or(""));
+    assert_eq!(cells, Cells::parse("0 0 1*4"));
+    // And what is divided again is the same.
+    let again = Scene { objects: joined, regions: 32, ..Scene::default() };
+    assert_eq!(split(&all, &again).1, regions);
+}
+
+#[test]
+fn a_region_comes_back_from_its_text() {
+    let all = whole();
+    let (_, regions) = split(&all, all.other("island").expect("the level"));
+    for region in regions.values() {
+        assert_eq!(Region::parse(&region.write()).as_ref(), Ok(region), "{}", region.write());
+    }
+    let line = |text: &str| Region::parse(text).expect_err("broken").line;
+    assert_eq!(line("lindworm-scene 1\n"), 1);
+    assert_eq!(line("lindworm-region 1\nnonsense\n"), 2);
+    assert_eq!(line("lindworm-region 1\nmap x\n"), 2);
+    assert_eq!(line("lindworm-region 1\n\nmap 01\n  zero\n"), 3);
+    assert_eq!(line("lindworm-region 1\n\nobject 00000001 A\n\nobject zz B\n"), 5);
+}
+
+#[test]
+fn a_game_plays_a_level_in_one_piece_as_it_plays_its_files() {
+    let mut all = whole().in_regions();
+    assert!(all.land.is_some());
+    all.level = Some("island".to_owned());
+    let mut world = Recording::<World>::new(0, &all).first_state().game().clone();
+    assert!(world.objects.find("Near").is_some() && world.objects.find("Far").is_none());
+    // What is in the level itself is there from the start, the rest only where players look.
+    assert!(world.objects.find("Marked").is_some() && world.objects.find("Unplaced").is_some());
+    look_at(&mut world, vec2!(70, 0));
+    run(&mut world, 40);
+    let far = world.objects.find("Far").expect("its region arrived");
+    assert_eq!(world.chest[far].coins, 3);
+    look_at(&mut world, vec2!(500, 0));
+    run(&mut world, 40);
+    let ground = ground(&world);
+    assert_eq!(world.tiles[ground].cells, Cells::default());
+    look_at(&mut world, vec2!(30, 0));
+    run(&mut world, 40);
+    assert_eq!(world.tiles[ground].cells, Cells::parse("0 0 1*4").expect("cells"));
 }

@@ -24,7 +24,7 @@ mod waiting;
 mod window;
 
 #[cfg(target_family = "wasm")]
-pub use browser::show_panics;
+pub use browser::{page_bytes, show_panics};
 pub use controls::Controls;
 pub use gamepads::{Gamepad, PadButton};
 pub use language::languages;

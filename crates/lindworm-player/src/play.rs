@@ -6,7 +6,7 @@ use lindworm_app::{
     storage,
 };
 use lindworm_draw::{Atlas, Canvas, Color};
-use lindworm_link::{PointerInfo, Scenery, SettingsInfo, WishInfo, soundscape};
+use lindworm_link::{PointerInfo, RegionFiles, Scenery, SettingsInfo, WishInfo, soundscape};
 use lindworm_run::{Crash, step_or_crash};
 use lindworm_world::{
     Actions, Before, Chosen, GameSettings, Pad, Project, Scene, Sim, TICKS_PER_SECOND,
@@ -37,6 +37,32 @@ const CHOSEN: &str = "settings";
 /// often. A page in a browser can be gone at any moment, and does not write to it itself.
 const SAVE_EVERY: Duration = Duration::from_secs(if cfg!(target_family = "wasm") { 0 } else { 1 });
 
+/// Gives the levels that are loaded in regions what an export has for them: a file beside
+/// the program, or what is in the page. Without either, they keep what the scenes came with.
+fn give_land(scene: &mut Scene, name: &str) -> io::Result<()> {
+    if !scene.has_regions() {
+        return Ok(());
+    }
+    #[cfg(target_family = "wasm")]
+    let land = lindworm_app::page_bytes("lindwormLand").map(RegionFiles::from_bytes);
+    #[cfg(not(target_family = "wasm"))]
+    let land = {
+        let file = std::env::current_exe()?.with_file_name(format!("{name}.land"));
+        file.is_file().then(|| RegionFiles::open(&file))
+    };
+    match land {
+        Some(land) => {
+            scene.land = None;
+            land?.give_to(scene);
+        }
+        None if scene.land.is_none() => {
+            return Err(io::Error::other(format!("The file {name}.land is missing.")));
+        }
+        None => {}
+    }
+    Ok(())
+}
+
 /// Plays a game in a window of its own, or in the whole page of a browser.
 /// `name` is the name of its package. The pictures, sounds and fonts are files with
 /// their names.
@@ -55,7 +81,8 @@ pub fn play<W: Project>(
 ) -> io::Result<()> {
     #[cfg(target_family = "wasm")]
     lindworm_app::show_panics();
-    let scene = scene.map_err(io::Error::other)?;
+    let mut scene = scene.map_err(io::Error::other)?;
+    give_land(&mut scene, name)?;
     let mut saved = load_chosen(name, &scene.game);
     let language = scene.best_language(languages()).to_owned();
     if saved.settings.language.is_empty() {

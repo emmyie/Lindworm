@@ -5,6 +5,10 @@
 //! fixed number of ticks later, so that runs repeat on every computer, however fast its disk
 //! is.
 
+mod files;
+
+pub use files::{join, split};
+
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -77,6 +81,10 @@ impl Region {
     pub fn cells(&self, map: u32) -> Option<&Cells> {
         self.maps.iter().find(|(id, _)| *id == map).map(|(_, cells)| cells)
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.objects.is_empty() && self.maps.iter().all(|(_, cells)| cells.is_empty())
+    }
 }
 
 /// Where the regions of levels come from: files, a pack or a generator.
@@ -94,11 +102,6 @@ pub trait Land: Send + Sync {
 
     /// This region will be wanted soon.
     fn ask(&self, _level: &str, _key: RegionKey) {}
-
-    /// Whether [`Land::region`] would not have to wait.
-    fn is_ready(&self, _level: &str, _key: RegionKey) -> bool {
-        true
-    }
 }
 
 /// Regions that are kept in memory.
@@ -511,14 +514,4 @@ pub fn is_loaded(blocks: &Blocks, position: Vec2) -> bool {
     let has_more =
         blocks.regions.visited.contains_key(&key) || !land.keys(&level.name, key, key).is_empty();
     blocks.regions.is_active(key) || !has_more
-}
-
-/// Whether a region that arrives in the next tick is not there yet. A game that must not
-/// wait, as in a browser, runs no tick until this is false.
-pub fn is_waiting(blocks: &Blocks) -> bool {
-    let Some(level) = &blocks.regions.level else { return false };
-    let Some(LandRef(land)) = &blocks.scenes.land else { return false };
-    let next = blocks.tick.saturating_add(1);
-    let due = blocks.regions.asked.iter().filter(|(_, due)| *due <= next);
-    due.into_iter().any(|(key, _)| !land.is_ready(&level.name, *key))
 }
