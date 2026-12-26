@@ -37,12 +37,8 @@ impl Timer {
     /// One that is running, for as many ticks as come closest to this. It is at least
     /// one if there is any time at all.
     pub fn of(seconds: Fx) -> Timer {
-        // More than nine hours, and `left` can still say how much it is.
-        const MOST: Fx = Fx::int(32_767);
-        let raw = i64::from(seconds.clamp(Fx::ZERO, MOST).raw()) * i64::from(TICKS_PER_SECOND);
-        let one = i64::from(Fx::ONE.raw());
-        let ticks = ((raw + one / 2) / one) as u32;
-        Timer { ticks: ticks.max(u32::from(raw > 0)) }
+        let ticks = nearest_ticks_of(seconds);
+        Timer { ticks: ticks.max(u32::from(seconds > Fx::ZERO)) }
     }
 
     /// Runs for this many seconds from now on, whether it was running or not.
@@ -175,6 +171,22 @@ pub fn end_lifetimes(world: Aging) {
     }
 }
 
+/// How many whole ticks fit into this time. The most there are still fit in an `i32`, so that
+/// they can be turned back into seconds. That is more than a year.
+pub(crate) fn ticks_of(seconds: Fx) -> u32 {
+    ticks_with(seconds, 0)
+}
+
+/// How many ticks come closest to this time.
+pub(crate) fn nearest_ticks_of(seconds: Fx) -> u32 {
+    ticks_with(seconds, Fx::ONE.raw() / 2)
+}
+
+fn ticks_with(seconds: Fx, more: i64) -> u32 {
+    let ticks = (seconds.max(Fx::ZERO).raw() * i64::from(TICKS_PER_SECOND) + more) / Fx::ONE.raw();
+    ticks.min(i32::MAX.into()) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use lindworm_sim::fx;
@@ -202,7 +214,9 @@ mod tests {
         assert_eq!(ticks, [0, 0]);
         assert_eq!(Timer::of(Fx::from_raw(1)).ticks, 1);
         assert_eq!(Timer::of(fx!(2)).ticks, 120);
-        assert_eq!(Timer::of(Fx::MAX).left(), Fx::int(32_767));
+        // More than a year.
+        assert_eq!(Timer::of(Fx::MAX).ticks, i32::MAX as u32);
+        assert!(Timer::of(Fx::MAX).left() > Fx::int(35_000_000));
     }
 
     #[test]

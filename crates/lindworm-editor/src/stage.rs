@@ -1163,7 +1163,7 @@ fn divide(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
 /// The closest value that rules can use. Only for editing: rules never see a
 /// float.
 fn from_f32(value: f32) -> Fx {
-    Fx::from_raw((value * 65_536.0).round() as i32)
+    Fx::saturating_from_raw((f64::from(value) * 65_536.0).round() as i64)
 }
 
 fn to_vec(point: [f32; 2]) -> Vec2 {
@@ -1229,8 +1229,8 @@ object 00000003 Moon
     fn a_number_with_too_many_digits_does_not_end_the_editor() {
         for values in [
             "burst 2000000000",
-            "rate 32767\n    life 32767\n    ahead true",
-            "burst 2147483647\n    rate 32767\n    life 32767\n    ahead true",
+            "rate 2147483647\n    life 2147483647\n    ahead true",
+            "burst 2147483647\n    rate 2147483647\n    life 2147483647\n    ahead true",
         ] {
             let scene = format!(
                 "lindworm-scene 1\n\nobject 00000001 Sparks\n  place\n  particles\n    {values}\n"
@@ -1552,41 +1552,41 @@ object 00000003 Right
 
 object 00000001 Giant
   place
-    position 32767 -32768
+    position 2147483647 -2147483648
     angle 45
-    scale 100 -32768
+    scale 100 -2147483648
   shape
-    size 1000 -32768
-    corner 32767
-    border -32768
+    size 1000 -2147483648
+    corner 2147483647
+    border -2147483648
 
 object 00000002 Child
   in 00000001
   place
-    position -32768 32767
-    scale 32767 32767
+    position -2147483648 2147483647
+    scale 2147483647 2147483647
   sprite
-    size 32767 -32768
+    size 2147483647 -2147483648
   hinge
-    at 32767 32767
+    at 2147483647 2147483647
 
 object 00000003 Grandchild
   in 00000002
   place
     position 30000 30000
-    scale 0 -32768
+    scale 0 -2147483648
   text
-    size -32768
+    size -2147483648
   collider
-    size 32767 32767
+    size 2147483647 2147483647
 
 object 00000004 Flat
   place
-    scale -32768 -32768
+    scale -2147483648 -2147483648
   shape
-    size -32768 -32768
+    size -2147483648 -2147483648
   camera
-    height 32767
+    height 2147483647
 ";
 
     /// Any scene that can be read can be shown and edited, whatever its numbers.

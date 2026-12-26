@@ -151,10 +151,13 @@ fn components_describe_themselves() {
     let mut write = |field, text| world.moth[moth].write(field, text, &world.objects);
     assert_eq!(write("mood", "Curious"), Ok(()));
     assert!(write("mood", "Angry").is_err());
-    assert_eq!(write("speed", "fast"), Err("`fast` is not a number from -32768 to 32767".into()));
+    assert_eq!(
+        write("speed", "fast"),
+        Err("`fast` is not a number from -2147483648 to 2147483647".into())
+    );
     assert!(write("seen", "[]").is_err(), "hidden fields belong to the rules");
-    let far = world.place[moth].write("position", "40000 0", &world.objects);
-    assert_eq!(far, Err("`40000 0` is not two numbers from -32768 to 32767".into()));
+    let far = world.place[moth].write("position", "3000000000 0", &world.objects);
+    assert_eq!(far, Err("`3000000000 0` is not two numbers from -2147483648 to 2147483647".into()));
 }
 
 #[test]

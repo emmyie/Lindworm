@@ -243,7 +243,7 @@ fn straight(grid: Grid, from: Cell, to: Cell) -> Vec<Cell> {
         // Middles are counted in quarters.
         let [x, y] = [0, 1].map(|axis| {
             let way = start[axis] * (steps - step) + end[axis] * step;
-            Fx::from_raw((way * i64::from(Fx::ONE.raw()) / (steps * 4)) as i32)
+            Fx::from_raw(way * Fx::ONE.raw() / (steps * 4))
         });
         grid.cell_at(Vec2::new(x, y))
     };

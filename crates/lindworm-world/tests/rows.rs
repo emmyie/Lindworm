@@ -114,7 +114,7 @@ fn what_does_not_fit_is_reported_with_its_row() {
             "prices/ : the game has no such table",
             "scene weapon: the table `weapons` has no row called `spear`",
             "waves/first weapons: the table `weapons` has no row called `sword`",
-            "weapons/bow damage: `much` is not a number from -32768 to 32767",
+            "weapons/bow damage: `much` is not a number from -2147483648 to 2147483647",
             "weapons/bow evolves: the table `weapons` has no row called `axe`",
             "weapons/bow shot: there is no scene called `arrow`",
             "weapons/bow weight: there is no field called `weight`",

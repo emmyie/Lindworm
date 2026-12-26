@@ -242,9 +242,9 @@ impl Animation {
     fn advance(&mut self, clip: &Clip) {
         // How many of the smallest steps of `rest` are one of the smallest steps of
         // `time`.
-        const WHOLE: i64 = Fx::ONE.raw() as i64 * TICKS_PER_SECOND as i64;
+        const WHOLE: i64 = Fx::ONE.raw() * TICKS_PER_SECOND as i64;
         // Even nonsense from the rules must not stop the game. A speed below zero
-        // counts as none, and the two highest numbers still have a product that fits.
+        // counts as none, and a product that does not fit stops at the largest number.
         let count = frames_of(clip);
         self.shown = Shown {
             has_begun: true,
@@ -256,17 +256,17 @@ impl Animation {
         let speed = clip.speed.max(Fx::ZERO);
         let times = self.speed.max(Fx::ZERO);
         let count = Fx::int(frames_of(clip));
-        let new = i64::from(speed.raw()) * i64::from(times.raw())
-            + i64::from(self.rest).clamp(0, WHOLE - 1);
-        let time = i64::from(self.time.clamp(Fx::ZERO, count).raw()) + new / WHOLE;
-        let end = i64::from(count.raw());
+        let rest = i64::from(self.rest).clamp(0, WHOLE - 1);
+        let new = speed.raw().saturating_mul(times.raw()).saturating_add(rest);
+        let time = self.time.clamp(Fx::ZERO, count).raw() + new / WHOLE;
+        let end = count.raw();
         self.over = !clip.repeat && time >= end;
-        let now = (time / i64::from(Fx::ONE.raw())).min(i64::from(i32::MAX)) as i32;
+        let now = (time / Fx::ONE.raw()).min(i64::from(i32::MAX)) as i32;
         let now = if clip.repeat { now } else { now.min(frames_of(clip) - 1) };
         self.shown.next = now - self.shown.last;
         self.rest = if self.over { 0 } else { (new % WHOLE) as i32 };
         let time = if clip.repeat { time % end } else { time.min(end) };
-        self.time = Fx::from_raw(time as i32);
+        self.time = Fx::from_raw(time);
     }
 
     /// What to show. The first frame stands for a name that the picture does not

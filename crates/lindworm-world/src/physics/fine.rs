@@ -13,6 +13,7 @@ pub struct Fine(i64);
 impl Fine {
     pub const ZERO: Fine = Fine(0);
     pub const ONE: Fine = Fine(1 << 32);
+    pub const MAX: Fine = Fine(i64::MAX);
     /// How many radians a full turn has.
     pub const TURN: Fine = Fine(26_986_075_409);
 
@@ -22,8 +23,8 @@ impl Fine {
 
     /// The closest `Fx`.
     pub fn to_fx(self) -> Fx {
-        let raw = self.0.saturating_add(1 << 15) >> 16;
-        Fx::from_raw(raw.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
+        // It always fits, because both cover the same numbers.
+        Fx::from_raw(self.0.saturating_add(1 << 15) >> 16)
     }
 
     /// The next whole number below, or the closest one that fits.
@@ -81,7 +82,7 @@ const fn narrow(raw: i128) -> Fine {
 
 impl From<Fx> for Fine {
     fn from(value: Fx) -> Fine {
-        Fine(i64::from(value.raw()) << 16)
+        Fine(value.raw() << 16)
     }
 }
 

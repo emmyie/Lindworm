@@ -4,7 +4,8 @@ use lindworm_sim::{EntityId, Fx, Vec2};
 
 use crate::load::{add_scene, find};
 use crate::project::Project;
-use crate::{Component, Scene, SceneFile, TICKS_PER_SECOND};
+use crate::timer::nearest_ticks_of;
+use crate::{Component, Scene, SceneFile};
 
 /// Covers the screen while the level changes. Every tween inside of it covers something
 /// first, and goes back when the new level is there. Put it next to an overlay, and open a
@@ -44,33 +45,32 @@ impl Transition {
     /// by themselves.
     pub fn covered(&self) -> Fx {
         let (closes, _, _) = self.ticks();
+        // Neither is larger than an `i32`.
         Fx::ratio(self.ticks_for_tweens() as i32, closes.max(1) as i32).min(Fx::ONE)
     }
 
-    fn ticks(&self) -> (u32, u32, u32) {
-        let ticks = |seconds: Fx| {
-            let ticks = seconds.max(Fx::ZERO).saturating_mul(Fx::int(TICKS_PER_SECOND as i32));
-            ticks.saturating_add(Fx::ratio(1, 2)).floor() as u32
-        };
+    /// With more bits than each of them needs, so that they can be added and multiplied.
+    fn ticks(&self) -> (u64, u64, u64) {
+        let ticks = |seconds: Fx| u64::from(nearest_ticks_of(seconds));
         (ticks(self.closes), ticks(self.stays), ticks(self.opens))
     }
 
     /// How far the tweens inside of it are. They all go back in the time that it opens.
     pub(crate) fn ticks_for_tweens(&self) -> u32 {
-        let (closes, stays, opens) = self.ticks();
-        if self.time <= closes + stays {
-            return self.time.min(closes);
+        let (time, (closes, stays, opens)) = (u64::from(self.time), self.ticks());
+        if time <= closes + stays {
+            return time.min(closes) as u32;
         }
-        let opened = self.time - closes - stays;
-        if opened >= opens { 0 } else { closes - closes * opened / opens }
+        let opened = time - closes - stays;
+        if opened >= opens { 0 } else { (closes - closes * opened / opens) as u32 }
     }
 
     fn advance(&mut self) -> Next {
         self.time = self.time.saturating_add(1);
-        let (closes, stays, opens) = self.ticks();
-        if self.time == (closes + stays).max(1) {
+        let (time, (closes, stays, opens)) = (u64::from(self.time), self.ticks());
+        if time == (closes + stays).max(1) {
             Next::OpenLevel
-        } else if self.time >= closes + stays + opens {
+        } else if time >= closes + stays + opens {
             Next::Remove
         } else {
             Next::Nothing

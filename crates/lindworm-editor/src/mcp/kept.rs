@@ -100,7 +100,7 @@ pub(super) mod tests {
     /// they use something outside of the game.
     const RULES: &str = r#"
 fn walk(world: &mut World) {
-    static OUTSIDE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    static OUTSIDE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     if world.tick == 1 {
         // For the test to end or to stop the process of the game.
         let _ = std::fs::write("pid", std::process::id().to_string());

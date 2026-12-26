@@ -303,7 +303,7 @@ impl Swarm {
 fn is_among(number: u32, part: Fx) -> bool {
     // The golden ratio puts every number as far as possible from those before it.
     let place = number.wrapping_mul(0x9E37_79B9) >> 16;
-    i64::from(place) < i64::from(part.raw())
+    i64::from(place) < part.raw()
 }
 
 impl Writing {

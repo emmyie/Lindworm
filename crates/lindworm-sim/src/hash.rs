@@ -82,8 +82,18 @@ impl StateHash for bool {
 }
 
 impl StateHash for Fx {
+    /// What fits into 32 bits is written with 32, as all numbers were in the first versions.
+    /// So the runs that were recorded then still match, and most games have less to sum up.
     fn hash_into(&self, hasher: &mut StateHasher) {
-        self.raw().hash_into(hasher);
+        let raw = self.raw();
+        match i32::try_from(raw) {
+            Ok(short) => short.hash_into(hasher),
+            // One byte more than a number has, so that it does not look like two short ones.
+            Err(_) => {
+                raw.hash_into(hasher);
+                true.hash_into(hasher);
+            }
+        }
     }
 }
 
@@ -126,6 +136,19 @@ mod tests {
         assert_eq!(of(""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(of("a"), 0xaf63_dc4c_8601_ec8c);
         assert_eq!(of("foobar"), 0x8594_4171_f739_67e8);
+    }
+
+    #[test]
+    fn numbers_beyond_32_bits_count_with_all_of_them() {
+        let of = |raw: i64| hash(&Fx::from_raw(raw));
+        assert_eq!(of(i32::MAX.into()), hash(&i32::MAX));
+        assert_eq!(of(i32::MIN.into()), hash(&i32::MIN));
+        let far = [1 << 31, 1 << 32, 3 << 32, (1 << 32) + 1, -(1 << 31) - 1, -1 << 32];
+        for (place, raw) in far.iter().enumerate() {
+            // Not the same as the number that is left if the upper bits are cut off.
+            assert_ne!(of(*raw), of(i64::from(*raw as i32)));
+            assert!(far.iter().take(place).all(|other| of(*other) != of(*raw)));
+        }
     }
 
     #[test]

@@ -59,7 +59,9 @@ fn add_junk(world: &mut World, others: &[EntityId]) {
         }
         13 => {
             let velocity = Vec2::new(fx!(300), fx!(-300));
-            world.body.set(id, Body { velocity, spin: Fx::MAX, ..Body::default() });
+            // The largest number there was when these runs were stored.
+            let spin = Fx::from_raw(i32::MAX.into());
+            world.body.set(id, Body { velocity, spin, ..Body::default() });
         }
         _ => {}
     }

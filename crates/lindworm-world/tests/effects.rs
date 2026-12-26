@@ -440,8 +440,9 @@ fn no_value_is_too_large() {
         let low = Fx::MIN;
         let particles = Particles {
             on: flip(),
-            rate: any(low),
-            burst: any(low).floor(),
+            // As many as fit into memory can come at the same time.
+            rate: any(low).min(fx!(32767)),
+            burst: any(low).floor().min(32_767),
             seconds: any(low),
             life: any(low),
             vary: any(low),

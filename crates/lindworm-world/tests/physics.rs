@@ -360,7 +360,7 @@ fn wild_numbers_do_not_end_the_game() {
     // Two places can always be subtracted.
     let positions = wild.iter().map(|id| world.place[*id].position);
     let furthest = positions.map(|at| at.x.abs().max(at.y.abs())).max().unwrap();
-    assert!(furthest <= fx!(16000));
+    assert!(furthest <= fx!(1000000000));
 }
 
 #[test]

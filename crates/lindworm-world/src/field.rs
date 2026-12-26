@@ -99,10 +99,10 @@ pub fn write_field<T: FieldValue>(
     let expected = match T::KIND {
         Kind::List(_) => "a list with commas between its values",
         Kind::Row(_) => "the name of a row",
-        Kind::Number => "a number from -32768 to 32767",
+        Kind::Number => "a number from -2147483648 to 2147483647",
         Kind::Whole => "a whole number that fits",
         Kind::Switch => "`true` or `false`",
-        Kind::Vector => "two numbers from -32768 to 32767",
+        Kind::Vector => "two numbers from -2147483648 to 2147483647",
         Kind::Angle => "an angle in degrees",
         Kind::Color => "a color such as `ffdf9a`",
         Kind::Text | Kind::Name => "a text",
@@ -274,7 +274,9 @@ mod tests {
     #[test]
     fn numbers_are_as_short_as_someone_would_write_them() {
         let objects = Objects::new();
-        for text in ["0", "0.2", "0.35", "-1.05", "10", "120.7", "32767.5", "0.00001"] {
+        for text in
+            ["0", "0.2", "0.35", "-1.05", "10", "120.7", "32767.5", "0.00001", "2000000000.3"]
+        {
             let number = Fx::from_text(text, &objects).unwrap();
             assert_eq!(number.to_text(&objects), text);
         }
@@ -287,7 +289,7 @@ mod tests {
     #[test]
     fn no_number_is_lost_as_text() {
         let objects = Objects::new();
-        for raw in (-70_000..70_000).chain([i32::MIN, i32::MAX]) {
+        for raw in (-70_000..70_000).chain([Fx::MIN.raw(), Fx::MAX.raw()]) {
             let number = Fx::from_raw(raw);
             assert_eq!(Fx::from_text(&number.to_text(&objects), &objects), Some(number));
         }

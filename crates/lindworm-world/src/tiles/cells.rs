@@ -12,8 +12,9 @@ use crate::{FieldValue, Kind, Objects, Sheet};
 
 /// Width and height of a chunk.
 const SIDE: i32 = 16;
-/// Cells further away than this do not exist.
-const FURTHEST: i32 = 32_000;
+/// Cells further away than this do not exist. Four times as much still fits into the numbers of
+/// the physics, which count hexagons and diamonds in quarters.
+const FURTHEST: i32 = 500_000_000;
 
 /// One square of the grid of a map. `x` goes right and `y` goes up, and the lower
 /// left corner of the cell 0, 0 is where the object is. How it is with hexagons and diamonds
@@ -215,11 +216,10 @@ fn parse_row(chunks: &mut BTreeMap<[i32; 2], Arc<Chunk>>, line: &str) -> Option<
     let mut last: Option<([i32; 2], &mut Chunk)> = None;
     for word in words {
         let (name, count) = match word.split_once('*') {
-            Some((name, count)) => (name, count.parse::<u16>().ok()?),
+            Some((name, count)) => (name, count.parse().ok().filter(|count| *count >= 0)?),
             None => (word, 1),
         };
         let tile = if name == "." { None } else { Some(Tile::parse(name)?) };
-        let count = i32::from(count);
         let end = cell.beside(count, 0);
         if let Some(tile) = tile
             && count > 0
@@ -529,17 +529,19 @@ mod tests {
             let mut cell = Cell::new(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
             for word in words {
                 let (name, count) = match word.split_once('*') {
-                    Some((name, count)) => (name, count.parse::<u16>().ok()?),
+                    Some((name, count)) => (name, count.parse().ok().filter(|count| *count >= 0)?),
                     None => (word, 1),
                 };
                 let tile = if name == "." { None } else { Some(Tile::parse(name)?) };
+                if tile.is_none() {
+                    cell = cell.beside(count, 0);
+                    continue;
+                }
                 for _ in 0..count {
-                    if tile.is_some() && !Cells::is_possible(cell) {
+                    if !Cells::is_possible(cell) {
                         return None;
                     }
-                    if tile.is_some() {
-                        cells.set(cell, tile);
-                    }
+                    cells.set(cell, tile);
                     cell = cell.beside(1, 0);
                 }
             }
@@ -554,12 +556,24 @@ mod tests {
         let mut random = Rng::new(11, 0);
         let mut pick = |all: &[&'static str]| all[random.below(all.len() as u32) as usize];
         let starts = ["-40", "-17", "-16", "-1", "0", "15", "31"];
-        let far = ["-32001", "-32000", "31980", "31999", "-2147483648", "2147483647"];
+        let far =
+            ["-500000001", "-500000000", "499999980", "499999999", "-2147483648", "2147483647"];
         let rows = ["-17", "-16", "-1", "0", "1", "15", "16"];
         let tiles = [".", "0", "1", "7f", "7ft2", "4095", "3t1"];
         let counts = ["", "", "", "*0", "*2", "*15", "*16", "*17", "*40"];
         // Broken ones, and runs that go past the limits.
-        let odd = ["x", "4096", "3t4", "3*", "*3", "1*65536", "-1", "1*65535", ".*65535"];
+        let odd = [
+            "x",
+            "4096",
+            "3t4",
+            "3*",
+            "*3",
+            "1*2147483648",
+            "-1",
+            "1*-1",
+            "1*65535",
+            ".*999999999",
+        ];
         let rarely = |pick: &mut dyn FnMut(&[&'static str]) -> &'static str, of: u32| {
             (0..of).all(|_| pick(&["yes", "no", "no", "no"]) == "yes")
         };
@@ -604,7 +618,7 @@ mod tests {
         assert_eq!(cells.write(), text);
         assert_eq!(Cells::parse(text), Some(cells));
         assert_eq!(Cells::parse(""), Some(Cells::default()));
-        for wrong in ["1", "a 1 2", "0 0 x", "0 0 3*", "0 0 -1", "99999 0 1"] {
+        for wrong in ["1", "a 1 2", "0 0 x", "0 0 3*", "0 0 -1", "500000000 0 1"] {
             assert_eq!(Cells::parse(wrong), None, "{wrong}");
         }
     }

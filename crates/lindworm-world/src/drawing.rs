@@ -185,9 +185,9 @@ pub(crate) fn backdrop_around(blocks: &Blocks, id: EntityId, center: Vec2) -> Op
 
 /// How far something came in this many ticks. If it repeats, whole rounds are left out.
 fn drifted(drift: Fx, ticks: u32, repeat: Fx) -> Fx {
-    let way = i64::from(drift.raw()) * i64::from(ticks) / i64::from(TICKS_PER_SECOND);
-    let way = if repeat > Fx::ZERO { way % i64::from(repeat.raw()) } else { way };
-    Fx::from_raw(way.clamp(Fx::MIN.raw().into(), Fx::MAX.raw().into()) as i32)
+    let way = i128::from(drift.raw()) * i128::from(ticks) / i128::from(TICKS_PER_SECOND);
+    let way = if repeat > Fx::ZERO { way % i128::from(repeat.raw()) } else { way };
+    Fx::saturating_from_raw(way.clamp(i64::MIN.into(), i64::MAX.into()) as i64)
 }
 
 /// Runs at the end of every tick. In a pause, only those in menus go on.

@@ -193,7 +193,7 @@ mod tests {
             let far = random.between(Fx::int(1), Fx::int(100));
             let angle = lindworm_sim::Angle::degrees(360 * place / count);
             let point = angle.direction() * far;
-            points.push([i64::from(point.x.raw()), i64::from(point.y.raw())]);
+            points.push([point.x.raw(), point.y.raw()]);
         }
         points
     }

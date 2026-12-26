@@ -227,7 +227,7 @@ fn a_line_ends_at_the_first_cell_in_its_way() {
                 continue;
             };
             let hit = found.first().unwrap_or_else(|| panic!("{grid:?} {round} {cell:?}"));
-            let own = f64::from(hit.distance.raw()) / 65536.0;
+            let own = hit.distance.raw() as f64 / 65536.0;
             assert!((own - distance).abs() < 0.01, "{grid:?} {round}: {own} and {distance}");
             hits += 1;
         }
@@ -237,7 +237,7 @@ fn a_line_ends_at_the_first_cell_in_its_way() {
 
 #[expect(clippy::float_arithmetic, clippy::disallowed_types, reason = "to compare with")]
 fn float(at: Vec2) -> [f64; 2] {
-    [at.x, at.y].map(|at| f64::from(at.raw()) / 65536.0)
+    [at.x, at.y].map(|at| at.raw() as f64 / 65536.0)
 }
 
 /// How far it is to where a line gets into a form that goes around counterclockwise.

@@ -8,12 +8,12 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 ## Numbers
 
-- Positions, speeds and all other fractions use `Fx`: a 32-bit integer with 16 fractional bits. The range is about ±32,768 units, in steps of 1/65,536. One unit is one square of the grid in the editor.
-- Multiplication goes through 64 bits and rounds to nearest, with ties toward positive infinity. Division rounds toward zero.
-- Squared distances stay in unsigned 64-bit integers. Square roots are integer square roots, rounded down.
+- Positions, speeds and all other fractions use `Fx`: a 64-bit integer with 16 fractional bits. The range is about ±2,147,483,648 units, in steps of 1/65,536. The highest 16 bits stay free, so that a number can be moved by 16 bits without a check. One unit is one square of the grid in the editor.
+- Multiplication rounds to nearest, with ties toward positive infinity. It goes through 64 bits if the product fits, and through 128 otherwise. Division rounds toward zero.
+- Squared distances stay in unsigned 128-bit integers. Square roots are integer square roots, rounded down.
 - Angles are 16-bit, where 65,536 is a full turn. Sine and cosine come from an integer table stored in the source, never generated at build time.
 - Overflow and division by zero are bugs. They stop the run with the tick and system, in release builds too.
-- `saturating_add` and the like round as the operators do, and stop at about ±32,768 instead. They are for drawing and for the editor, which work outside of the systems, where nothing could report a panic. `Place` uses them, also inside the rules: what would be further away than numbers can say stays at the edge.
+- `saturating_add` and the like round as the operators do, and stop at the ends of the range instead. They are for drawing and for the editor, which work outside of the systems, where nothing could report a panic. `Place` uses them, also inside the rules: what would be further away than numbers can say stays at the edge.
 - No floats. Basic float math is mostly reproducible in Rust, but `sin`, `cos` and similar functions are not guaranteed to match across platforms.
 - No `usize` in state. It is 32 bits on web and 64 bits on desktop.
 - Physics works with numbers of its own, `Fine`: 64-bit integers with 32 fractional bits, part of which is in the state. They are the exception to the rules above. A result that does not fit becomes the closest one that does, so that a wild collision does not end the game, and dividing by zero gives zero.
@@ -48,6 +48,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 ## State hash
 
 - 64-bit FNV-1a over every field in declared order, little-endian, with lengths written before lists. Never over raw memory.
+- A number that fits into 32 bits counts with 32. All of them did in the first versions, so their recordings still match.
 - It detects accidental differences. It is not protection against cheating.
 
 ## How each rule is tested

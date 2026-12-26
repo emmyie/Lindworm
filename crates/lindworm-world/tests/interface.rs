@@ -742,8 +742,10 @@ fn a_game_without_an_interface_keeps_its_hashes() {
 /// Everything at once, with numbers that nobody would choose.
 #[test]
 fn any_keys_and_any_values_give_the_same_run_again() {
-    let wild =
-        MENU.replace("gap 1", "columns 32767\n    gap -32768\n    room 32767\n    shows 0.1");
+    let wild = MENU.replace(
+        "gap 1",
+        "columns 2147483647\n    gap -2147483648\n    room 2147483647\n    shows 0.1",
+    );
     let menus = [&long_list(), NAME, TABS, MORE, &wild, &grid("columns -5\n    fits true")];
     for (seed, menu) in (1..).zip(menus) {
         let main = format!("{GAME}\nobject 00000009 Copy\n  from menu\n");

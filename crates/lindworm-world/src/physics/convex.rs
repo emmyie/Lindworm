@@ -628,7 +628,7 @@ mod tests {
     fn number(rng: &mut Rng, most: i32) -> Fx {
         let quarters = rng.below(8 * most as u32 + 1) as i32 - 4 * most;
         let fine = if rng.below(2) == 0 { rng.below(16384) as i32 } else { 0 };
-        Fx::from_raw(quarters * (1 << 14) + fine)
+        Fx::from_raw(i64::from(quarters * (1 << 14) + fine))
     }
 
     fn polygon(rng: &mut Rng, dents: bool) -> Points {

@@ -57,9 +57,10 @@ impl Rng {
     #[track_caller]
     pub fn between(&mut self, low: Fx, high: Fx) -> Fx {
         assert!(low < high, "Rng::between needs low < high, but got {low} and {high}");
-        // Both casts are exact: the span of two i32 values fits in a u32.
-        let span = (i64::from(high.raw()) - i64::from(low.raw())) as u32;
-        Fx::from_raw((i64::from(low.raw()) + i64::from(self.below(span))) as i32)
+        // One draw has 32 bits, so a range of more than 65,536 has gaps between its numbers.
+        let span = u128::from((high.raw() - low.raw()).unsigned_abs());
+        let further = (u128::from(self.next_u32()) * span) >> 32;
+        Fx::from_raw(low.raw() + further as i64)
     }
 }
 
@@ -104,10 +105,12 @@ mod tests {
             [3, 2, 4, 514, 748, 3_421_331_565]
         );
         let range = |low, high| (Fx::int(low), Fx::int(high));
-        let between = [range(0, 1), range(-2, 3), (Fx::MIN, Fx::MAX)];
+        let raw = |raw: i32| Fx::from_raw(raw.into());
+        let between =
+            [range(0, 1), range(-2, 3), (raw(i32::MIN), raw(i32::MAX)), (Fx::MIN, Fx::MAX)];
         assert_eq!(
             between.map(|(low, high)| rng.between(low, high).raw()),
-            [49_094, 34_287, 1_713_320_025]
+            [49_094, 34_287, 1_713_320_025, 133_282_692_857_855]
         );
     }
 }

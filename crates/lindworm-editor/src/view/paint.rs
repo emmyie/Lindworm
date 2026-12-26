@@ -90,9 +90,9 @@ pub fn is_at(item: &Drawn, at: [f32; 2], margin: f32) -> bool {
     let corner = Bounds { center: item.center, angle: item.angle, half: item.half };
     let inner = corner.inner(at);
     let [x, y] = [0, 1].map(|axis| {
-        let cells = f64::from(inner[axis] / (item.half[axis] * 2.0)) * f64::from(Fx::ONE.raw());
+        let cells = f64::from(inner[axis] / (item.half[axis] * 2.0)) * 65_536.0;
         // Also what is no number at all becomes one.
-        Fx::from_raw(cells as i32)
+        Fx::saturating_from_raw(cells as i64)
     });
     let cell = map.grid.cell_at(Vec2::new(x, y));
     map.chunks.bits([cell.x, cell.y]) != 0

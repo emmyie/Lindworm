@@ -6,8 +6,9 @@ use core::fmt;
 use lindworm_sim::{EntityId, Fx, Vec2, hash_fields};
 
 use crate::particles::{Emitting, Left, Spot};
+use crate::timer::ticks_of;
 use crate::tween::tint;
-use crate::{Color, Component, Place, TICKS_PER_SECOND, fx};
+use crate::{Color, Component, Place, fx};
 
 /// Draws a ribbon along the way that the object came. It gets narrower and fades towards its
 /// end, and stays for as long as it would have if the object is removed.
@@ -95,8 +96,7 @@ impl Trail {
     }
 
     fn life(&self) -> u32 {
-        let ticks = i64::from(self.life.max(Fx::ZERO).raw()) * i64::from(TICKS_PER_SECOND);
-        (ticks / i64::from(Fx::ONE.raw())) as u32
+        ticks_of(self.life)
     }
 
     /// Goes on by one tick. Nothing if the object is gone.
@@ -123,9 +123,7 @@ impl Trail {
     pub(crate) fn ribbon(&self, around: &Place) -> Ribbon {
         let life = i64::from(self.life().max(1));
         let bends = self.way.knots.iter().map(|knot| {
-            let part = Fx::from_raw(
-                (i64::from(self.way.time - knot.born) * i64::from(Fx::ONE.raw()) / life) as i32,
-            );
+            let part = Fx::from_raw(i64::from(self.way.time - knot.born) * Fx::ONE.raw() / life);
             let end = self.end_width.saturating_sub(self.width).saturating_mul(part);
             let width = self.width.saturating_add(end).max(Fx::ZERO).saturating_mul(knot.scale);
             let (number, starts, half) = (knot.born, knot.starts, width * fx!(0.5));

@@ -211,9 +211,9 @@ impl Sheet {
     pub(crate) fn swaps(&self, ticks: u32) -> Vec<Swap> {
         let swap = |motion: &TileMotion| {
             let TileMotion { first, last, frames, step, speed } = *motion;
-            let passed = i64::from(speed.max(Fx::ZERO).raw()) * i64::from(ticks);
-            let passed = passed / i64::from(Fx::ONE.raw()) / i64::from(TICKS_PER_SECOND);
-            let by = (passed % i64::from(frames.max(1))) as i32 * step;
+            let passed = i128::from(speed.max(Fx::ZERO).raw()) * i128::from(ticks);
+            let passed = passed / i128::from(Fx::ONE.raw()) / i128::from(TICKS_PER_SECOND);
+            let by = (passed % i128::from(frames.max(1))) as i32 * step;
             Swap { first, last, by }
         };
         self.motions.iter().map(swap).filter(|swap| swap.by != 0).collect()

@@ -44,7 +44,7 @@ use sweep::overlaps;
 /// Bodies stop this far from the middle of the world. Up to here, two of their
 /// positions can always be subtracted. The length of the difference can still be
 /// too large for an `Fx`.
-const EDGE: Fx = fx!(16000);
+const EDGE: Fx = fx!(1000000000);
 
 const LIGHTEST: Fx = fx!(0.01);
 

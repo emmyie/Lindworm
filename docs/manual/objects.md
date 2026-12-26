@@ -36,7 +36,7 @@ The [arena](../../games/arena) is put together like this.
 - `x` points right and `y` points up.
 - Angles are in degrees, counterclockwise. 0 points right.
 - Speeds are in units per second.
-- Positions reach about 32,000 units in every direction. Bodies stop at 16,000.
+- Positions reach about two billion units in every direction. Bodies stop at one billion, and a map has room for tiles up to 500 million cells from its object.
 
 ## Built-in components
 

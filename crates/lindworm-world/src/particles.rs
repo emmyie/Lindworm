@@ -13,6 +13,7 @@ use crate::drawing::Layer;
 use crate::interface::Area;
 use crate::picture::length;
 use crate::rebuild::Rebuild;
+use crate::timer::ticks_of;
 use crate::trail::{follow_all, let_trails_loose};
 use crate::tween::tint;
 use crate::{
@@ -186,8 +187,10 @@ pub struct Dot {
 /// the way.
 const JUMP: Fx = Fx::int(5);
 
-/// In ticks. It is as many seconds as fit into a number, which are more than nine hours.
-const LONGEST: u32 = 32_767 * TICKS_PER_SECOND;
+/// No particle lives longer, which is more than nine hours. An object with `ahead` goes through
+/// all of its ticks when it is made.
+const LONGEST_LIFE: Fx = Fx::int(32_767);
+const LONGEST: u32 = LONGEST_LIFE.floor() as u32 * TICKS_PER_SECOND;
 
 /// What a number is drawn for, so that a fast particle is not always a large one too.
 #[derive(Clone, Copy)]
@@ -280,7 +283,7 @@ impl Particles {
             let number = self.cloud.count;
             self.cloud.count = number.wrapping_add(1);
             // Along the way of this tick, or something fast would leave a trail with gaps.
-            let part = Fx::from_raw(((u64::from(one) << 16) / u64::from(count)) as i32);
+            let part = Fx::from_raw((i64::from(one) << 16) / i64::from(count));
             let position = moved(start, times(way, part));
             let life = less(self.life, self.vary, self.cloud.chance(number, Chance::Life));
             let (born, life) = (self.cloud.time, ticks_of(life).clamp(1, LONGEST));
@@ -291,12 +294,14 @@ impl Particles {
 
     /// Lets fewer come, so that there are never many more than `most` at the same time.
     fn thin_out(&mut self, most: i64) {
-        let of_rate =
-            i64::from(self.rate.max(Fx::ZERO).raw()) * i64::from(self.life.max(Fx::ZERO).raw());
-        let all = (of_rate >> 32) + i64::from(self.burst.max(0));
+        let life = self.life.min(LONGEST_LIFE);
+        let [rate, life] = [self.rate, life].map(|it| i128::from(it.max(Fx::ZERO).raw()));
+        let all = ((rate * life) >> 32) + i128::from(self.burst.max(0));
+        let most = i128::from(most);
         if all > most {
-            self.rate = Fx::from_raw((i64::from(self.rate.raw()) * most / all) as i32);
-            self.burst = (i64::from(self.burst) * most / all) as i32;
+            // Less than before, so both still fit.
+            self.rate = Fx::from_raw((i128::from(self.rate.raw()) * most / all) as i64);
+            self.burst = (i128::from(self.burst) * most / all) as i32;
         }
     }
 
@@ -505,7 +510,7 @@ impl Cloud {
     /// the rules.
     fn chance(&self, number: u32, what: Chance) -> Fx {
         let number = mixed(self.seed ^ number).wrapping_add((what as u32) << 24 | what as u32);
-        Fx::from_raw((mixed(number) >> 16) as i32)
+        Fx::from_raw(i64::from(mixed(number) >> 16))
     }
 }
 
@@ -557,11 +562,6 @@ fn mixed(number: u32) -> u32 {
     number ^ number >> 16
 }
 
-fn ticks_of(seconds: Fx) -> u32 {
-    let ticks = i64::from(seconds.max(Fx::ZERO).raw()) * i64::from(TICKS_PER_SECOND);
-    (ticks / i64::from(Fx::ONE.raw())) as u32
-}
-
 fn seconds(ticks: u32) -> Fx {
     Fx::ratio(ticks as i32, TICKS_PER_SECOND as i32)
 }
@@ -584,7 +584,7 @@ fn times(vector: Vec2, factor: Fx) -> Vec2 {
 
 /// The square root of a number from 0 to 1.
 fn root(value: Fx) -> Fx {
-    Fx::from_raw(((value.max(Fx::ZERO).raw() as u64) << 16).isqrt() as i32)
+    Fx::from_raw((value.max(Fx::ZERO).raw() << 16).isqrt())
 }
 
 /// Where an object with particles is: in the world, or as seen from the menu that it belongs

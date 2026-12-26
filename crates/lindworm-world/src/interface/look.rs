@@ -227,8 +227,8 @@ fn show_hints(interface: &mut Interface) {
 /// Such as `40 %`, or `2.5`.
 fn words(value: Fx, is_percent: bool) -> String {
     // Ten times a large number is too large for `Fx`.
-    let one = i64::from(Fx::ONE.raw());
-    let times = |factor: i64| (i64::from(value.raw()) * factor + one / 2).div_euclid(one);
+    let one = Fx::ONE.raw();
+    let times = |factor: i64| (value.raw() * factor + one / 2).div_euclid(one);
     if is_percent {
         return format!("{} %", times(100));
     }

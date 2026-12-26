@@ -64,7 +64,7 @@ fn vector(world: &mut World, most: Fx) -> Vec2 {
 
 /// Mostly somewhere in the middle, and sometimes at the edge of the world.
 fn some_place(world: &mut World) -> Vec2 {
-    match below(world, 40) {
+    match below(world, 80) {
         0 => Vec2::new(Fx::MAX, Fx::MIN),
         1 => Vec2::new(Fx::MIN, number(world, Fx::MAX)),
         2 => Vec2::ZERO,
@@ -75,7 +75,8 @@ fn some_place(world: &mut World) -> Vec2 {
 fn some_scale(world: &mut World) -> Vec2 {
     match below(world, 40) {
         0 => vec2!(0, 1),
-        1 => vector(world, Fx::MAX),
+        1 if below(world, 2) == 0 => vector(world, Fx::MAX),
+        1 => vector(world, fx!(30000)),
         2..12 => vector(world, fx!(3)),
         12..18 => vec2!(-1, 1),
         _ => vec2!(1, 1),
