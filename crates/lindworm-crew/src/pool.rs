@@ -71,10 +71,19 @@ fn share<W: Work>(crew: &mut Vec<Hand>, others: u32, shared: &Arc<Shared<W>>) {
 }
 
 /// Nothing if the system has no thread left. Then there are fewer of them.
+/// How the names of the helpers begin.
+const NAME: &str = "lindworm-crew";
+
+/// Whether this is one of the threads that the work is shared with. What a panic hook keeps for
+/// each thread does not reach whoever asked for the work from there.
+pub fn is_helper() -> bool {
+    thread::current().name().is_some_and(|name| name.starts_with(NAME))
+}
+
 fn hire(number: usize) -> Option<Hand> {
     let order = Order::default();
     let own = order.clone();
-    let builder = thread::Builder::new().name(format!("lindworm-crew-{number}"));
+    let builder = thread::Builder::new().name(format!("{NAME}-{number}"));
     let handle = builder.spawn(move || wait_for_work(&own)).ok()?;
     Some(Hand { thread: handle.thread().clone(), order })
 }

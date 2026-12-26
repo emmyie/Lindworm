@@ -1037,6 +1037,7 @@ dependencies = [
 name = "lindworm-run"
 version = "0.2.0"
 dependencies = [
+ "lindworm-crew",
  "lindworm-sim",
  "lindworm-world",
 ]

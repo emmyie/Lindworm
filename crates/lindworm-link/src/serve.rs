@@ -1,9 +1,8 @@
-use std::cell::RefCell;
 use std::io::{self, Read};
-use std::panic::{self, AssertUnwindSafe};
-use std::sync::Arc;
+use std::panic::{self, AssertUnwindSafe, PanicHookInfo};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{mem, process, thread};
 
@@ -29,9 +28,8 @@ const SIGN_OF_LIFE: Duration = Duration::from_secs(1);
 /// For a game whose ticks are slow, so that nobody waits long for a shorter run.
 const LONGEST_SHORTENING: Duration = Duration::from_secs(20);
 
-thread_local! {
-    static PANIC_PLACE: RefCell<Option<(String, u32)>> = const { RefCell::new(None) };
-}
+/// Where the last panic happened. Rules can panic on any thread.
+static PANIC_PLACE: Mutex<Option<(String, u32)>> = Mutex::new(None);
 
 /// A table that misses an object only knows its number. This puts the name in front
 /// of it, so that `#4.0 has no Coin` becomes `Star (#4.0) has no Coin`.
@@ -54,11 +52,7 @@ pub fn serve<W: Project>() -> io::Result<()> {
         eprintln!("This game runs inside the Lindworm editor. Open its folder there.");
         return Ok(());
     }
-    // Panics are reported together with the tick they happened in.
-    panic::set_hook(Box::new(|info| {
-        let place = info.location().map(|place| (place.file().to_owned(), place.line()));
-        PANIC_PLACE.set(place);
-    }));
+    panic::set_hook(Box::new(note_place));
     // Rules and bots are caught where they run. A panic anywhere else, such as while
     // a past tick is repeated, ends the game, which then has to say why.
     panic::catch_unwind(answer_the_editor::<W>).unwrap_or_else(|panic| {
@@ -123,9 +117,19 @@ fn stop_at_unreadable() -> ! {
     process::exit(1)
 }
 
+/// Keeps the place of a panic, to report it together with the tick it happened in.
+fn note_place(info: &PanicHookInfo<'_>) {
+    let place = info.location().map(|place| (place.file().to_owned(), place.line()));
+    *panic_place() = place;
+}
+
+fn panic_place() -> MutexGuard<'static, Option<(String, u32)>> {
+    PANIC_PLACE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Where the last panic happened, to follow what it said.
 fn place_of_panic() -> String {
-    let place = PANIC_PLACE.take();
+    let place = panic_place().take();
     place.map(|(file, line)| format!(" ({file}:{line})")).unwrap_or_default()
 }
 
@@ -404,7 +408,7 @@ impl<W: Project> Host<W> {
             tick: crash.tick + 1,
             system: crash.system.to_owned(),
             message: crash.message,
-            place: PANIC_PLACE.take(),
+            place: panic_place().take(),
         });
         look_back(self.history.repeated(), || self.history.repair())?;
         // Only now is the world whole again, to ask it for names.
@@ -808,5 +812,17 @@ mod tests {
         };
         assert_eq!(named(star), "Star (#0.0) has no Coin.");
         assert_eq!(named(nameless), "#1.0 has no Coin.");
+    }
+
+    /// Rules also run on helper threads, and whoever reports the panic is not on those.
+    #[test]
+    fn a_panic_on_another_thread_still_says_where_it_was() {
+        let before = panic::take_hook();
+        panic::set_hook(Box::new(note_place));
+        let other = thread::spawn(|| panic!("on a thread of its own")).join();
+        let place = place_of_panic();
+        panic::set_hook(before);
+        assert!(other.is_err());
+        assert!(place.contains("serve.rs:"), "{place:?}");
     }
 }
