@@ -6,7 +6,7 @@ use lindworm_world::{
 use crate::{
     BendInfo, ComponentInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard,
     MapInfo, Mark, MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape, SwapInfo, Swarm,
-    TileChunks, WishInfo, Words,
+    WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -281,7 +281,7 @@ fn painted(map: &Painted) -> MapInfo {
     let swap = |&Swap { first, last, by }: &Swap| SwapInfo { first, last, by };
     MapInfo {
         frame: frame(&map.frame),
-        chunks: TileChunks::Shared(map.cells.clone()),
+        cells: map.cells.clone(),
         swaps: map.swaps.iter().map(swap).collect(),
         grid: map.grid,
         ground: map.ground.map(|it| [it.left, it.bottom, it.width, it.height]),

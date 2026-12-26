@@ -2,7 +2,7 @@
 
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_link::{BendInfo, Drawn, DrawnLook, MapInfo, Scenery};
-use lindworm_world::{Cell, Cells, Fx, Vec2};
+use lindworm_world::{Fx, Vec2};
 
 use crate::outline::At;
 use crate::stage::{Bounds, Figure};
@@ -127,15 +127,12 @@ fn is_on_ribbon(bends: &[BendInfo], at: [f32; 2], margin: f32) -> bool {
 
 /// A box around all tiles of a map.
 fn around_tiles(scenery: &Scenery, item: &Drawn, map: &MapInfo) -> Bounds {
-    let side = Cells::CHUNK_SIDE;
     // In quarters of a cell.
     let (mut low, mut high) = ([i64::MAX; 2], [i64::MIN; 2]);
-    for (first, tiles) in map.chunks.iter() {
-        for (_, at) in tiles.iter().zip(0..).filter(|(bits, _)| **bits != 0) {
-            let middle = map.grid.middle(Cell::new(first[0] + at % side, first[1] + at / side));
-            low = [0, 1].map(|axis| low[axis].min(middle[axis] - 2));
-            high = [0, 1].map(|axis| high[axis].max(middle[axis] + 2));
-        }
+    for (cell, _) in map.cells.iter() {
+        let middle = map.grid.middle(cell);
+        low = [0, 1].map(|axis| low[axis].min(middle[axis] - 2));
+        high = [0, 1].map(|axis| high[axis].max(middle[axis] + 2));
     }
     let corner = place_of(scenery, item, item.center);
     if low[0] > high[0] {
@@ -173,7 +170,7 @@ pub fn is_at(scenery: &Scenery, item: &Drawn, at: At, margin: f64) -> bool {
         Fx::saturating_from_raw(cells as i64)
     });
     let cell = map.grid.cell_at(Vec2::new(x, y));
-    map.chunks.bits([cell.x, cell.y]) != 0
+    map.cells.get(cell).is_some()
 }
 
 /// The outline of something in a scenery.

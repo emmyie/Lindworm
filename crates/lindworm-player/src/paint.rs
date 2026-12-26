@@ -161,10 +161,10 @@ fn reach(item: &Drawn) -> [f32; 2] {
         }
         DrawnLook::TileRow(_) => 0.0,
         DrawnLook::Tiles(map) => {
-            let side = Cells::CHUNK_SIDE;
-            let corners = map.chunks.iter().flat_map(|([x, y], _)| [[x, y], [x + side, y + side]]);
+            let corners = map.cells.room().into_iter();
+            let corners = corners.flat_map(|[low, high]| [low, high.beside(1, 1)]);
             let start = map.start.map(|quarters| quarters / 4);
-            let far = |[x, y]: [i32; 2]| {
+            let far = |Cell { x, y }: Cell| {
                 (i64::from(x) - start[0]).abs().max((i64::from(y) - start[1]).abs())
             };
             size * 2.0 * corners.map(far).max().unwrap_or(0) as f32
@@ -274,8 +274,8 @@ fn particles(canvas: &mut Canvas, item: &Drawn, swarm: &Swarm, pictures: &Pictur
 fn tiles(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures) {
     let Some(mut painter) = TilePainter::new(canvas, item, map, pictures) else { return };
     let ([low, high], grid, side) = (painter.seen, map.grid, Cells::CHUNK_SIDE);
-    for ([left, bottom], tiles) in map.chunks.iter() {
-        let first = Cell::new(left, bottom);
+    let [least, most] = grid.around(low, high);
+    for (first, tiles) in map.cells.chunks_within(least, most) {
         let [start, end] = grid.room([first, first.beside(side - 1, side - 1)]);
         if (0..2).any(|axis| start[axis] > high[axis] || end[axis] < low[axis]) {
             continue;
@@ -284,7 +284,7 @@ fn tiles(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures) 
         for (bits, at) in tiles.iter().zip(0..) {
             let cell = first.beside(at % side, at / side);
             if *bits != 0 && (is_inside || grid.reaches(cell, low, high)) {
-                painter.show(cell, *bits);
+                painter.show(cell, Tile::from_bits(*bits));
             }
         }
     }
@@ -308,7 +308,7 @@ fn rows(
     let heights = wanted.rev().filter(|height| (bottom..=top).contains(height));
     for row in heights.filter_map(|height| map.grid.row(height)) {
         for cell in row.between(left, right) {
-            painter.show(cell, map.chunks.bits([cell.x, cell.y]));
+            painter.show(cell, map.cells.get(cell));
         }
     }
     canvas.shapes.extend(painter.shapes);
@@ -316,15 +316,7 @@ fn rows(
 
 /// A box around all tiles of a map.
 fn room_of(map: &MapInfo) -> [Quarters; 2] {
-    let side = Cells::CHUNK_SIDE - 1;
-    let rooms = map.chunks.iter().map(|([left, bottom], _)| {
-        let first = Cell::new(left, bottom);
-        map.grid.room([first, first.beside(side, side)])
-    });
-    let both = |[low, high]: [Quarters; 2], [start, end]: [Quarters; 2]| {
-        [[low[0].min(start[0]), low[1].min(start[1])], [high[0].max(end[0]), high[1].max(end[1])]]
-    };
-    rooms.reduce(both).unwrap_or([[0; 2]; 2])
+    map.cells.room().map_or([[0; 2]; 2], |room| map.grid.room(room))
 }
 
 /// Turns the tiles of a map into shapes.
@@ -365,8 +357,8 @@ impl<'a> TilePainter<'a> {
         Some(TilePainter { item, map, pictures, seen, view, turn, shapes: Vec::new() })
     }
 
-    fn show(&mut self, cell: Cell, bits: u16) {
-        let Some(mut tile) = Tile::from_bits(bits) else { return };
+    fn show(&mut self, cell: Cell, tile: Option<Tile>) {
+        let Some(mut tile) = tile else { return };
         let MapInfo { frame, swaps, grid, ground, start, .. } = self.map;
         let swap = swaps.iter().find(|swap| (swap.first..=swap.last).contains(&tile.number));
         tile.number += swap.map_or(0, |swap| swap.by);
@@ -643,7 +635,6 @@ fn sorted_places(items: &[Drawn]) -> Vec<(Key, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_link::TileChunks;
     use lindworm_world::Grid;
 
     use super::*;
@@ -769,8 +760,8 @@ mod tests {
         }
         let frame =
             FrameInfo { picture: "a.png".into(), columns: 8, rows: 8, ..Default::default() };
-        let (chunks, swaps) = (TileChunks::Shared(cells), Vec::new());
-        let look = MapInfo { frame, chunks, swaps, grid, ground, by_row: false, start: [0; 2] };
+        let swaps = Vec::new();
+        let look = MapInfo { frame, cells, swaps, grid, ground, by_row: false, start: [0; 2] };
         let look = DrawnLook::Tiles(look);
         Drawn { look, half: [0.5, 0.3], angle, ..scenery(1, 0.7, 0.0).items.remove(0) }
     }
@@ -792,15 +783,10 @@ mod tests {
             let DrawnLook::Tiles(info) = &mut far.look else { unreachable!() };
             let way = [400_000_000, -16_000];
             let mut cells = Cells::default();
-            for (chunk, tiles) in info.chunks.iter() {
-                for (bits, at) in tiles.iter().zip(0..).filter(|(bits, _)| **bits != 0) {
-                    let side = Cells::CHUNK_SIDE;
-                    let cell =
-                        Cell::new(chunk[0] + way[0] + at % side, chunk[1] + way[1] + at / side);
-                    cells.set(cell, Tile::from_bits(*bits));
-                }
-            }
-            info.chunks = TileChunks::Shared(cells);
+            info.cells.iter().for_each(|(cell, tile)| {
+                cells.set(cell.beside(way[0], way[1]), Some(tile));
+            });
+            info.cells = cells;
             // The middles of two cells differ by the same way in every grid.
             let middle = |x: i32, y: i32| grid.middle(Cell::new(x, y));
             let ([x, y], [left, low]) = (middle(way[0], way[1]), middle(0, 0));

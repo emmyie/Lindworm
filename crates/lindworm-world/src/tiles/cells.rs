@@ -1,17 +1,14 @@
 #![expect(clippy::disallowed_types, reason = "turns places in a chunk into usize")]
 
-use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
 use lindworm_sim::{StateHash, StateHasher, hash_fields};
 
+use super::chunks::{Chunk, Chunks, Key, SIDE};
 use crate::{FieldValue, Kind, Objects, Sheet};
 
-/// Width and height of a chunk.
-const SIDE: i32 = 16;
 /// Cells further away than this do not exist. Four times as much still fits into the numbers of
 /// the physics, which count hexagons and diamonds in quarters.
 const FURTHEST: i32 = 500_000_000;
@@ -126,10 +123,8 @@ impl Tile {
     }
 }
 
-type Chunk = [u16; (SIDE * SIDE) as usize];
-
 /// A chunk with its row and column.
-type Keyed<'a> = (&'a [i32; 2], &'a Arc<Chunk>);
+type Keyed<'a> = (Key, &'a Chunk);
 
 /// Writes the line of one row of cells, which goes through all chunks of one row of
 /// chunks, from left to right. Nothing is written if the row has no tiles.
@@ -189,19 +184,18 @@ fn write_run(text: &mut String, (bits, count): (u16, i32)) {
 /// them changes, so that a snapshot of a large map costs almost nothing.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Cells {
-    /// By row and column of the chunk. None of them is empty, so that equal maps are
-    /// always stored in the same way.
-    chunks: Arc<BTreeMap<[i32; 2], Arc<Chunk>>>,
+    /// None of them is empty, so that equal maps are always stored in the same way.
+    chunks: Chunks,
 }
 
 /// The chunk of a cell, and its place there.
-fn locate(cell: Cell) -> ([i32; 2], usize) {
+fn locate(cell: Cell) -> (Key, usize) {
     let place = cell.y.rem_euclid(SIDE) * SIDE + cell.x.rem_euclid(SIDE);
     ([cell.y.div_euclid(SIDE), cell.x.div_euclid(SIDE)], place as usize)
 }
 
 /// All cells of a chunk, in the order in which they are stored.
-fn cells_of([row, column]: [i32; 2]) -> impl Iterator<Item = Cell> {
+fn cells_of([row, column]: Key) -> impl Iterator<Item = Cell> {
     (0..SIDE * SIDE)
         .map(move |place| Cell::new(column * SIDE + place % SIDE, row * SIDE + place / SIDE))
 }
@@ -209,11 +203,11 @@ fn cells_of([row, column]: [i32; 2]) -> impl Iterator<Item = Cell> {
 /// Puts the tiles of one line into the chunks. The same as [`Cells::set`] for one cell
 /// after the other, but a chunk is looked up only once while the line goes through it,
 /// because a map is parsed again at every restart.
-fn parse_row(chunks: &mut BTreeMap<[i32; 2], Arc<Chunk>>, line: &str) -> Option<()> {
+fn parse_row(chunks: &mut Chunks, line: &str) -> Option<()> {
     let mut words = line.split_whitespace();
     let mut cell = Cell::new(words.next()?.parse().ok()?, words.next()?.parse().ok()?);
     // The chunk that was written last, and where it is.
-    let mut last: Option<([i32; 2], &mut Chunk)> = None;
+    let mut last: Option<(Key, &mut Chunk)> = None;
     for word in words {
         let (name, count) = match word.split_once('*') {
             Some((name, count)) => (name, count.parse().ok().filter(|count| *count >= 0)?),
@@ -232,10 +226,7 @@ fn parse_row(chunks: &mut BTreeMap<[i32; 2], Arc<Chunk>>, line: &str) -> Option<
                 let (key, place) = locate(cell);
                 let chunk = match last.take() {
                     Some((at, chunk)) if at == key => chunk,
-                    _ => {
-                        let empty = || Arc::new([0; (SIDE * SIDE) as usize]);
-                        Arc::make_mut(chunks.entry(key).or_insert_with(empty))
-                    }
+                    _ => chunks.edit(key),
                 };
                 let here = (end.x - cell.x).min(SIDE - cell.x.rem_euclid(SIDE));
                 chunk[place..place + here as usize].fill(tile.to_bits());
@@ -261,8 +252,8 @@ impl Cells {
 
     /// How many cells have a tile.
     pub fn len(&self) -> usize {
-        let filled = |chunk: &Arc<Chunk>| chunk.iter().filter(|bits| **bits != 0).count();
-        self.chunks.values().map(filled).sum()
+        let filled = |(_, chunk): Keyed| chunk.iter().filter(|bits| **bits != 0).count();
+        self.chunks.iter().map(filled).sum()
     }
 
     pub fn get(&self, cell: Cell) -> Option<Tile> {
@@ -272,7 +263,7 @@ impl Cells {
     /// The [`Tile::to_bits`] in a cell, or 0.
     pub(crate) fn bits(&self, cell: Cell) -> u16 {
         let (chunk, place) = locate(cell);
-        self.chunks.get(&chunk).map_or(0, |chunk| chunk[place])
+        self.chunks.get(chunk).map_or(0, |chunk| chunk[place])
     }
 
     /// Places a tile, or takes it away. Nothing happens in cells that are too far
@@ -284,44 +275,38 @@ impl Cells {
             return;
         }
         let (key, place) = locate(cell);
-        let chunks = Arc::make_mut(&mut self.chunks);
-        let chunk = Arc::make_mut(
-            chunks.entry(key).or_insert_with(|| Arc::new([0; (SIDE * SIDE) as usize])),
-        );
+        let chunk = self.chunks.edit(key);
         chunk[place] = bits;
         if bits == 0 && chunk.iter().all(|bits| *bits == 0) {
-            chunks.remove(&key);
+            self.chunks.remove(key);
         }
     }
 
     /// Every cell with a tile.
     pub fn iter(&self) -> impl Iterator<Item = (Cell, Tile)> {
-        self.chunks.iter().flat_map(|(key, chunk)| filled(*key, chunk))
+        self.chunks.iter().flat_map(|(key, chunk)| filled(key, chunk))
     }
 
     /// Every cell with a tile from the lower left cell `low` to the upper right cell
     /// `high`, both included.
     pub fn within(&self, low: Cell, high: Cell) -> impl Iterator<Item = (Cell, Tile)> {
-        let ([first, left], _) = locate(low);
-        let ([last, right], _) = locate(high);
-        // A range that ends before it starts would panic. Its cells are left out below.
-        let (last, right) = (last.max(first), right.max(left));
-        let chunks = self.chunks.range([first, left]..=[last, right]);
-        let chunks = chunks.filter(move |([_, column], _)| (left..=right).contains(column));
-        chunks.flat_map(move |(key, chunk)| filled_within(*key, chunk, low, high))
+        let chunks = self.chunks.within(locate(low).0, locate(high).0);
+        chunks.flat_map(move |(key, chunk)| filled_within(key, chunk, low, high))
     }
 
     /// The lower left and the upper right cell of a box around all tiles.
     pub fn bounds(&self) -> Option<[Cell; 2]> {
         // Every chunk has a tile, so only those at an edge can have the outermost ones.
         // The editor asks several times in a frame, also about large maps.
-        let (bottom, top) = (self.chunks.keys().next()?[0], self.chunks.keys().next_back()?[0]);
-        let columns = || self.chunks.keys().map(|key| key[1]);
-        let (left, right) = (columns().min()?, columns().max()?);
-        let at_edge = self.chunks.iter().filter(|([row, column], _)| {
-            *row == bottom || *row == top || *column == left || *column == right
-        });
-        let mut cells = at_edge.flat_map(|(key, chunk)| filled(*key, chunk)).map(|(cell, _)| cell);
+        let [[bottom, left], [top, right]] = self.chunks.edges()?;
+        let edges = [
+            [[bottom, left], [bottom, right]],
+            [[top, left], [top, right]],
+            [[bottom, left], [top, left]],
+            [[bottom, right], [top, right]],
+        ];
+        let at_edge = edges.into_iter().flat_map(|[low, high]| self.chunks.within(low, high));
+        let mut cells = at_edge.flat_map(|(key, chunk)| filled(key, chunk)).map(|(cell, _)| cell);
         let first = cells.next()?;
         Some(cells.fold([first; 2], |[low, high], cell| {
             [
@@ -331,12 +316,43 @@ impl Cells {
         }))
     }
 
-    /// Every chunk for drawing: its lower left cell, and [`Tile::to_bits`] for each
-    /// cell, row by row from the bottom.
+    /// Like [`Cells::bounds`], but of whole chunks. It takes no time at all.
+    pub fn room(&self) -> Option<[Cell; 2]> {
+        let [low, high] = self.chunks.edges()?.map(corner);
+        Some([low, high.beside(SIDE - 1, SIDE - 1)])
+    }
+
+    /// Every chunk for drawing that has a part from the lower left cell `low` to the upper right
+    /// cell `high`: its lower left cell, and [`Tile::to_bits`] for each cell, row by row from the
+    /// bottom.
+    pub fn chunks_within(&self, low: Cell, high: Cell) -> impl Iterator<Item = (Cell, &[u16])> {
+        let chunks = self.chunks.within(locate(low).0, locate(high).0);
+        chunks.map(|(key, chunk)| (corner(key), &chunk[..]))
+    }
+
+    /// [`Cells::chunks_within`] for all chunks.
     pub fn chunks(&self) -> impl Iterator<Item = (Cell, &[u16])> {
-        self.chunks
-            .iter()
-            .map(|([row, column], chunk)| (Cell::new(column * SIDE, row * SIDE), &chunk[..]))
+        self.chunks.iter().map(|(key, chunk)| (corner(key), &chunk[..]))
+    }
+
+    /// How many [`Cells::chunks`] there are.
+    pub fn count_chunks(&self) -> u32 {
+        self.chunks.len()
+    }
+
+    /// The reverse of [`Cells::chunks`], or nothing if they make no sense.
+    pub fn from_chunks(chunks: impl IntoIterator<Item = (Cell, Vec<u16>)>) -> Option<Cells> {
+        let mut cells = Cells::default();
+        for (first, tiles) in chunks {
+            let (key, place) = locate(first);
+            let tiles: Chunk = tiles.try_into().ok()?;
+            let is_empty = tiles.iter().all(|bits| *bits == 0);
+            if place != 0 || is_empty || !Cells::is_possible(first) {
+                return None;
+            }
+            *cells.chunks.edit(key) = tiles;
+        }
+        Some(cells)
     }
 
     /// How many cells are next to each other in a chunk.
@@ -361,15 +377,21 @@ impl Cells {
 
     /// The reverse of [`Cells::write`], or nothing if the text makes no sense.
     pub fn parse(text: &str) -> Option<Cells> {
-        let mut chunks = BTreeMap::new();
+        let mut chunks = Chunks::default();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             parse_row(&mut chunks, line)?;
         }
-        Some(Cells { chunks: Arc::new(chunks) })
+        chunks.share_plain();
+        Some(Cells { chunks })
     }
 }
 
-fn filled(key: [i32; 2], chunk: &Chunk) -> impl Iterator<Item = (Cell, Tile)> {
+/// The lower left cell of a chunk.
+fn corner([row, column]: Key) -> Cell {
+    Cell::new(column * SIDE, row * SIDE)
+}
+
+fn filled(key: Key, chunk: &Chunk) -> impl Iterator<Item = (Cell, Tile)> {
     let tiles = chunk.iter().map(|bits| Tile::from_bits(*bits));
     cells_of(key).zip(tiles).filter_map(|(cell, tile)| Some((cell, tile?)))
 }
@@ -377,7 +399,7 @@ fn filled(key: [i32; 2], chunk: &Chunk) -> impl Iterator<Item = (Cell, Tile)> {
 /// Like [`filled`], but only for the cells from `low` to `high`. It does not look at
 /// the others, because what something is close to are a few cells of a chunk.
 fn filled_within(
-    [row, column]: [i32; 2],
+    [row, column]: Key,
     chunk: &Chunk,
     low: Cell,
     high: Cell,
@@ -395,7 +417,7 @@ fn filled_within(
 
 impl StateHash for Cells {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        (self.chunks.len() as u32).hash_into(hasher);
+        self.chunks.len().hash_into(hasher);
         for (key, chunk) in self.chunks.iter() {
             key.iter().for_each(|part| part.hash_into(hasher));
             chunk.iter().for_each(|bits| bits.hash_into(hasher));
@@ -417,6 +439,7 @@ impl FieldValue for Cells {
 
 #[cfg(test)]
 mod tests {
+    use alloc::collections::BTreeMap;
     use alloc::format;
 
     use lindworm_sim::Rng;
@@ -498,6 +521,14 @@ mod tests {
             let start = cells.iter().next();
             let bounds = start.map(|(first, _)| cells.iter().fold([first; 2], around));
             assert_eq!(cells.bounds(), bounds, "round {round}");
+            let side = |at: i32, more: i32| at.div_euclid(SIDE) * SIDE + more;
+            let room = bounds.map(|[low, high]| {
+                let high = Cell::new(side(high.x, SIDE - 1), side(high.y, SIDE - 1));
+                [Cell::new(side(low.x, 0), side(low.y, 0)), high]
+            });
+            assert_eq!(cells.room(), room, "round {round}");
+            let chunks = cells.chunks().map(|(first, tiles)| (first, tiles.to_vec()));
+            assert_eq!(Cells::from_chunks(chunks).as_ref(), Some(&cells), "round {round}");
         }
     }
 

@@ -291,7 +291,7 @@ impl Painted {
 
     /// The heights of its rows, if each of them stands by itself.
     fn rows(&self) -> impl Iterator<Item = i64> {
-        let bounds = self.cells.bounds().filter(|_| self.by_row);
+        let bounds = if self.by_row { self.cells.bounds() } else { None };
         let [low, high] = bounds.map_or([[0, 0], [0, -1]], |bounds| self.grid.room(bounds));
         // From the middle of the lowest cells to that of the highest.
         (low[1] + 2..=high[1] - 2).filter(|height| self.grid.row(*height).is_some())

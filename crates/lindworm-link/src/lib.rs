@@ -26,8 +26,8 @@ pub use message::{
     BendInfo, BrokenCheck, ComponentInfo, CrashInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind,
     FieldTrace, FrameInfo, FromGame, Going, Heard, Inputs, IssueInfo, KeyInfo, MapInfo, Mark,
     MarkForm, Moment, Named, ObjectInfo, PointerInfo, Rows, RuleTimes, Scenery, SettingsInfo,
-    Soundscape, SwapInfo, Swarm, TileChunk, TileChunks, ToGame, Traces, Value, ValueName, Watched,
-    Whose, WishInfo, Words, Work,
+    Soundscape, SwapInfo, Swarm, TileChunk, ToGame, Traces, Value, ValueName, Watched, Whose,
+    WishInfo, Words, Work,
 };
 pub use process::{GameProcess, Received, hide_console};
 pub use serve::serve;

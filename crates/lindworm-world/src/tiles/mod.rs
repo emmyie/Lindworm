@@ -1,6 +1,7 @@
 //! Maps that are painted with tiles.
 
 mod cells;
+mod chunks;
 mod form;
 mod grid;
 mod kind;
