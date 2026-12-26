@@ -5,6 +5,7 @@
 //! numbers, it does not matter who does which one, or when.
 
 use alloc::vec::Vec;
+use core::mem::take;
 use core::ops::Range;
 
 use lindworm_crew::{Slot, Work, run};
@@ -94,6 +95,19 @@ struct Placed {
     form: Option<Slot<Convex>>,
 }
 
+/// What a tick leaves for the next one, so that it does not have to get memory for it.
+#[derive(Default)]
+pub struct Room {
+    live: List<Live>,
+    placed: List<Placed>,
+}
+
+impl Room {
+    pub fn trimmed(self) -> Room {
+        Room { live: self.live.trimmed(), placed: self.placed.trimmed() }
+    }
+}
+
 /// A tick on its way.
 struct Steps {
     solver: Solver,
@@ -125,7 +139,7 @@ pub fn advance(solver: Solver, grips: Vec<Grip>) -> (Solver, Vec<Grip>) {
 }
 
 impl Steps {
-    fn new(solver: Solver, grips: Vec<Grip>) -> Steps {
+    fn new(mut solver: Solver, grips: Vec<Grip>) -> Steps {
         let pins = colored(pushed_pins(&solver), solver.movers.count(), PINS);
         // What stands still pushes last, so that a heap does not sink into the ground.
         let free = colored(pushed_pairs(&solver, false), solver.movers.count(), PAIRS);
@@ -139,13 +153,16 @@ impl Steps {
         let pins = own.map(|block| Slot::new(block.collect())).collect();
         let blocks = free.blocks.into_iter().chain(against.blocks);
         let blocks = blocks.map(|groups| Slot::new(Block::new(groups))).collect();
-        let live = solver.movers.iter().map(Live::new).collect();
-        let placed = solver.parts.iter().map(Placed::new).collect();
+        let Room { mut live, mut placed } = take(&mut solver.room);
+        live.clear();
+        live.extend(solver.movers.iter().map(Live::new));
+        placed.clear();
+        placed.extend(solver.parts.iter().map(Placed::new));
         Steps { solver, live, needed, placed, pins, blocks, grips, plan }
     }
 
     fn end(self) -> (Solver, Vec<Grip>) {
-        let Steps { mut solver, live, mut pins, mut blocks, .. } = self;
+        let Steps { mut solver, live, placed, mut pins, mut blocks, .. } = self;
         for (mover, live) in solver.movers.iter_mut().zip(live.iter()) {
             live.write_back(mover);
         }
@@ -160,6 +177,7 @@ impl Steps {
             }
             grips.extend(block.grips);
         }
+        solver.room = Room { live, placed };
         // All of the same two objects are in one block, and stay in their order.
         grips.sort_by_key(Grip::objects);
         (solver, grips)
@@ -214,7 +232,8 @@ impl Steps {
                     }
                     _ => {
                         let solids = pair.parts.map(|part| self.solid(part));
-                        meet(pair, parts[1].block.as_ref(), solids, near, meetings);
+                        let block = parts[1].tile.map(|tile| self.solver.shapes.block(tile));
+                        meet(pair, block, solids, near, meetings);
                     }
                 }
                 if !pair.is_solid {
@@ -302,7 +321,7 @@ impl Placed {
     fn new(part: &Part) -> Placed {
         let form = part.convex.as_ref().map(|form| Slot::new(form.clone()));
         // Tiles can stick out of their cells, though never as far as twice their size.
-        let half = if part.block.is_some() { part.half + part.half } else { part.half };
+        let half = if part.tile.is_some() { part.half + part.half } else { part.half };
         let far = if part.is_round { half.x } else { half.length() };
         Placed { form, far, ..Placed::default() }
     }

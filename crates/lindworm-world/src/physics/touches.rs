@@ -9,7 +9,7 @@ use lindworm_sim::{
 
 use super::driven::{Drive, Driven};
 use super::fine::Fine2;
-use super::list::Marks;
+use super::list::{Marks, sorted_by_number};
 use super::sleep::Asleep;
 use super::solver::Grip;
 use crate::Cell;
@@ -44,7 +44,7 @@ impl Touch {
 }
 
 /// A touch, and what physics has to know about it.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(super) struct Met {
     pub touch: Touch,
     /// Whether they stopped each other. If both lie still, nobody could find this out again.
@@ -187,9 +187,32 @@ impl Touches {
         self.asleep_in.get(body).copied()
     }
 
-    /// Puts what a tick found in the place of what moved in the last one.
+    /// Puts what a tick found into its order, and finds out what of it is new. Nobody may have
+    /// changed anything else since the last tick.
+    pub(super) fn compared(&self, found: &[Met]) -> Vec<Met> {
+        let end = found.iter().map(|met| met.touch.object.index() + 1).max().unwrap_or(0);
+        let mut found = if u64::from(end) > 16 * found.len() as u64 {
+            // It takes longer to go through all numbers than to compare a few touches.
+            let mut found = found.to_vec();
+            found.sort_by_key(|met| met.touch.order());
+            found
+        } else {
+            sorted_by_number(found, end, |met| met.touch.object.index(), |met| met.touch.order())
+        };
+        let mut before = self.moving.iter().map(|met| met.touch.objects()).peekable();
+        for met in &mut found {
+            let objects = met.touch.objects();
+            while before.next_if(|before| *before < objects).is_some() {}
+            let (object, other) = objects;
+            let is_known = before.peek() == Some(&objects);
+            met.touch.is_new = !is_known && self.between(object, other).is_none();
+        }
+        found
+    }
+
+    /// Puts what a tick found in the place of what moved in the last one. It comes from
+    /// [`Touches::compared`].
     pub(super) fn set_moving(&mut self, mut found: Vec<Met>) {
-        found.sort_by_key(|met| met.touch.order());
         // Several tiles that hold something in the same way are one touch.
         found.dedup_by(|next, met| {
             let (next, touch) = (&next.touch, &met.touch);
@@ -305,7 +328,7 @@ impl Touches {
             let ends = [met.touch.object, met.touch.other].map(EntityId::index);
             let is_kept = !met.is_held || !ends.iter().any(|index| colliders.has(*index));
             if !is_kept {
-                moving.push(met.clone());
+                moving.push(*met);
             }
             is_kept
         });

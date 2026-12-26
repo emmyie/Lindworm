@@ -18,9 +18,10 @@ use super::fine::{Fine, Fine2};
 use super::list::List;
 use super::live::Live;
 use super::one_way::UPWARD;
+use super::shapes::{InCell, Shapes};
 use super::solid::{Meeting, Solid};
+use super::steps::Room;
 use crate::TICKS_PER_SECOND;
-use crate::layers::Meets;
 
 /// Small steps per tick.
 pub const STEPS: u32 = 4;
@@ -117,11 +118,12 @@ pub struct Part {
     pub is_solid: bool,
     /// Whether it only stops what comes from above.
     pub is_platform: bool,
-    pub meets: Meets,
+    /// Whether its collider or map says nothing about layers.
+    pub is_plain: bool,
     /// The root of its friction. Two of them make the friction of a contact.
     pub grip: Fine,
-    /// For a tile, which part of its box is solid. It is always the second of a pair.
-    pub block: Option<Block>,
+    /// For a tile, which one it is. It is always the second of a pair.
+    pub tile: Option<InCell>,
     /// For everything that is neither a box nor a circle nor a tile: its form inside of
     /// that box. Whatever meets one of these also has it.
     pub convex: Option<Convex>,
@@ -207,11 +209,16 @@ pub struct Contact {
     rub: Fine,
 }
 
+#[derive(Default)]
 pub struct Solver {
     pub movers: List<Mover>,
     pub parts: List<Part>,
     pub pairs: List<Pair>,
     pub pins: List<Pin>,
+    /// Which parts of tiles are solid.
+    pub shapes: Shapes,
+    /// Only memory for the next tick.
+    pub room: Room,
 }
 
 impl Mover {
@@ -271,17 +278,17 @@ impl Part {
     }
 
     /// The same box, circle or tile as a list of corners.
-    pub fn as_convex(&self) -> Convex {
-        match &self.block {
-            Some(block) => block.convex(),
+    pub fn as_convex(&self, shapes: &Shapes) -> Convex {
+        match self.tile {
+            Some(tile) => shapes.block(tile).convex(),
             None if self.is_round => Convex::circle(self.half.x),
             None => Convex::rect(self.half),
         }
     }
 
     /// Its corners, whatever form it has.
-    pub fn outline(&self) -> Convex {
-        self.convex.clone().unwrap_or_else(|| self.as_convex())
+    pub fn outline(&self, shapes: &Shapes) -> Convex {
+        self.convex.clone().unwrap_or_else(|| self.as_convex(shapes))
     }
 }
 
@@ -296,6 +303,29 @@ fn push_apart(live: &List<Live>, [a, b]: [u32; 2], arms: [Fine2; 2], push: Fine2
 }
 
 impl Solver {
+    /// Gives back memory that was only needed for an earlier tick.
+    pub fn trimmed(self) -> Solver {
+        let Solver { movers, parts, pairs, pins, shapes, room } = self;
+        Solver {
+            movers: movers.trimmed(),
+            parts: parts.trimmed(),
+            pairs: pairs.trimmed(),
+            pins: pins.trimmed(),
+            shapes,
+            room: room.trimmed(),
+        }
+    }
+
+    /// Begins with only the mover that stands still.
+    pub fn clear(&mut self) {
+        let Solver { movers, parts, pairs, pins, shapes: _, room: _ } = self;
+        movers.clear();
+        parts.clear();
+        pairs.clear();
+        pins.clear();
+        movers.push(Mover::still());
+    }
+
     /// The sleeping body in a pair, if something that is awake touched it.
     pub fn wakes(&self, pair: &Pair) -> Option<EntityId> {
         let parts = pair.parts.map(|part| &self.parts[part]);
@@ -306,17 +336,18 @@ impl Solver {
     /// Notices the touches of what no push can move. Call it when everything is where it ends
     /// up, before [`Drive::go_back`](super::driven::Drive::go_back).
     pub fn notice_still(&mut self) {
-        let Solver { movers, parts, pairs, .. } = self;
+        let Solver { movers, parts, pairs, shapes, .. } = self;
         let mut meetings = Vec::new();
         for pair in pairs.iter_mut().filter(|pair| !pair.can_move && !pair.is_solid) {
             let own = pair.parts.map(|part| &parts[part]);
             let solids = own.map(|part| part.solid(movers));
             if pair.is_convex {
                 let [a, b] = [(own[0], solids[0]), (own[1], solids[1])]
-                    .map(|(part, solid)| part.outline().placed(&solid));
+                    .map(|(part, solid)| part.outline(shapes).placed(&solid));
                 meet_forms(pair, [&a, &b], Fine::ZERO, &mut meetings);
             } else {
-                meet(pair, own[1].block.as_ref(), solids, Fine::ZERO, &mut meetings);
+                let block = own[1].tile.map(|tile| shapes.block(tile));
+                meet(pair, block, solids, Fine::ZERO, &mut meetings);
             }
             pair.touch = overlap(&meetings);
         }
@@ -327,7 +358,7 @@ impl Solver {
 /// one, if it is a tile.
 pub fn meet(
     pair: &Pair,
-    block: Option<&Block>,
+    block: Option<Block>,
     [a, b]: [Solid; 2],
     near: Fine,
     meetings: &mut Vec<Meeting>,

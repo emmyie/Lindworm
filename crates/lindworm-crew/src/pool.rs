@@ -1,11 +1,18 @@
 //! The threads that wait for work.
 
+use std::hint::spin_loop;
+use std::ops::Range;
 use std::panic::resume_unwind;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, Thread};
 
 use crate::cores;
 use crate::work::{Shared, Work, wait};
+
+/// So often, a thread that is done looks for more work before it goes to sleep. This takes a few
+/// hundredths of a millisecond. Who asks once often asks again right away, and waking all threads
+/// takes about as long.
+const LOOKS: u32 = 2000;
 
 /// Work of any kind.
 trait Help: Send + Sync {
@@ -73,11 +80,17 @@ fn hire(number: usize) -> Option<Hand> {
 }
 
 fn wait_for_work(order: &Order) {
+    let mut looks = 0;
     loop {
         let work = locked(order).take();
-        match work {
-            Some(work) => work.help(),
-            None => thread::park(),
+        if let Some(work) = work {
+            work.help();
+            looks = 0;
+        } else if looks < LOOKS {
+            looks += 1;
+            spin_loop();
+        } else {
+            thread::park();
         }
     }
 }
@@ -139,4 +152,27 @@ where
     let Each { data, results, .. } = run(Each { data, make, results, stages: [blocks] }, threads);
     let result = |slot: Mutex<Option<T>>| slot.into_inner().unwrap_or_else(PoisonError::into_inner);
     (data, results.into_iter().filter_map(result).collect())
+}
+
+/// Makes something out of `count` items in blocks of this `size`, on all cores if there are enough
+/// of them. `make` gets the numbers of the items in a block, and the results are in the order of
+/// the blocks. `data` is what all of them read, and comes back as well.
+///
+/// A block should take at least a hundredth of a millisecond, or waking a thread for it takes
+/// longer than the block itself.
+///
+/// # Panics
+///
+/// If `make` panics, with what it said.
+pub fn each_block<D, T, F>(data: D, count: u32, size: u32, make: F) -> (D, Vec<T>)
+where
+    D: Send + Sync + 'static,
+    T: Send + 'static,
+    F: Fn(&D, Range<u32>) -> T + Send + Sync + 'static,
+{
+    let blocks = count.div_ceil(size);
+    each(data, blocks, blocks, move |data, block| {
+        let start = block * size;
+        make(data, start..count.min(start.saturating_add(size)))
+    })
 }

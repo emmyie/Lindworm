@@ -1,6 +1,5 @@
 //! How boxes and circles meet the solid part of a tile.
 
-use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::convex::{Convex, Corner, is_between};
@@ -8,16 +7,22 @@ use super::fine::{Fine, Fine2};
 use super::solid::{CLEARLY_CLOSER, Meeting, Ruler, Solid, is_over, leads_out, unit};
 use crate::{Cell, Edge, Grid};
 
-/// The solid part of a tile. Only what the tiles around it leave open can be touched.
-#[derive(Clone, PartialEq)]
+/// The solid part of all tiles that look the same and have the same tiles around them. Only what
+/// those leave open can be touched.
+#[derive(PartialEq)]
 #[cfg_attr(test, derive(Debug))]
-pub struct Block {
-    pub cell: Cell,
-    /// Shared by all tiles that look the same.
-    sides: Arc<[BlockSide]>,
+pub struct Shape {
+    sides: Vec<BlockSide>,
     /// What is further inside than this is stuck in the tile, and did not get there
     /// from one next to it.
     deep: Fine,
+}
+
+/// The solid part of one tile.
+#[derive(Clone, Copy)]
+pub struct Block<'a> {
+    pub cell: Cell,
+    pub shape: &'a Shape,
 }
 
 /// A side, seen from the middle of the tile.
@@ -45,9 +50,9 @@ const AT_CORNER: u32 = 128;
 /// The box sticks out over the end of the side.
 const IS_CUT: u32 = 4;
 
-impl Block {
+impl Shape {
     /// `size` is the width and height of the tile.
-    pub fn new(cell: Cell, edges: &[Edge], size: Fine2, grid: Grid) -> Block {
+    pub fn new(edges: &[Edge], size: Fine2, grid: Grid) -> Shape {
         let halves = size * Fine::ratio(1, 2);
         // From quarters of the tile.
         let scaled = |[x, y]: [i8; 2]| {
@@ -84,14 +89,11 @@ impl Block {
         });
         let far = if grid == Grid::Square { Some(halves.x.min(halves.y)) } else { far.min() };
         let deep = far.unwrap_or(Fine::ZERO) * Fine::ratio(1, 2);
-        Block { cell, sides: sides.collect(), deep }
+        Shape { sides: sides.collect(), deep }
     }
+}
 
-    /// The same solid part in another cell.
-    pub fn at(&self, cell: Cell) -> Block {
-        Block { cell, sides: self.sides.clone(), deep: self.deep }
-    }
-
+impl Block<'_> {
     /// Like [`Solid::meet`], where `own` is the box around the tile, and `other` is
     /// what comes close to it. `away` points toward `other`.
     pub fn meet(&self, own: &Solid, other: &Solid, near: Fine, found: &mut Vec<Meeting>) {
@@ -116,9 +118,9 @@ impl Block {
     fn meet_circle(&self, circle: &Solid) -> Option<Meeting> {
         let (center, radius) = (circle.center, circle.half.x);
         let height = |side: &&BlockSide| (center - side.start).dot(side.outward);
-        if self.sides.iter().all(|side| height(&side) <= Fine::ZERO) {
+        if self.shape.sides.iter().all(|side| height(&side) <= Fine::ZERO) {
             // The middle of the circle is inside. It leaves by the nearest open side.
-            let open = self.sides.iter().filter(|side| side.is_open);
+            let open = self.shape.sides.iter().filter(|side| side.is_open);
             let side = open.max_by_key(height)?;
             let depth = height(&side);
             let point = center - side.outward * depth;
@@ -129,14 +131,15 @@ impl Block {
                 key: side.way << 3,
             });
         }
-        let nearest = self.sides.iter().filter(|side| height(side) > Fine::ZERO).map(|side| {
-            let along = side.outward.left();
-            let way = (center - side.start).dot(along);
-            let is_beside = !is_over(way, side.half, side.goes_on);
-            let way = way.clamp(Fine::ZERO, side.half + side.half);
-            let point = side.start + along * way;
-            ((center - point).length(), is_beside, way, point, side)
-        });
+        let nearest =
+            self.shape.sides.iter().filter(|side| height(side) > Fine::ZERO).map(|side| {
+                let along = side.outward.left();
+                let way = (center - side.start).dot(along);
+                let is_beside = !is_over(way, side.half, side.goes_on);
+                let way = way.clamp(Fine::ZERO, side.half + side.half);
+                let point = side.start + along * way;
+                ((center - point).length(), is_beside, way, point, side)
+            });
         // Two sides can be equally far away at the corner between them.
         let (distance, is_beside, way, point, side) =
             nearest.min_by_key(|(distance, is_beside, ..)| (*distance, *is_beside))?;
@@ -158,7 +161,7 @@ impl Block {
 
     /// The same tile for what is neither a box nor a circle.
     pub fn convex(&self) -> Convex {
-        let corners = self.sides.iter().zip(0..).map(|(side, place)| Corner {
+        let corners = self.shape.sides.iter().zip(0..).map(|(side, place)| Corner {
             at: side.start,
             outward: side.outward,
             half: side.half,
@@ -168,12 +171,12 @@ impl Block {
             key: self.place() << 3 | place,
             side_key: side.way,
         });
-        Convex { corners: corners.collect(), radius: Fine::ZERO, deep: self.deep }
+        Convex { corners: corners.collect(), radius: Fine::ZERO, deep: self.shape.deep }
     }
 
     /// Whether something can be pushed away from a corner in this direction.
     fn sticks_out(&self, corner: Fine2, away: Fine2) -> bool {
-        let side = self.sides.iter().find(|side| side.start == corner);
+        let side = self.shape.sides.iter().find(|side| side.start == corner);
         side.and_then(|side| side.corner).is_some_and(|ways| is_between(ways, away))
     }
 
@@ -184,7 +187,7 @@ impl Block {
             (other.center - side.start).dot(side.outward) - other.reach_along(side.outward)
         };
         let mut own: Option<(Fine, &BlockSide)> = None;
-        for side in self.sides.iter() {
+        for side in self.shape.sides.iter() {
             let gap = gap_to(side);
             if gap > near {
                 return;
@@ -196,7 +199,7 @@ impl Block {
         }
         let own_side = own.map(|(_, side)| side);
         // The largest gap along a side that cannot hold it, because something is there.
-        let covered = self.sides.iter().filter(|side| !side.is_open);
+        let covered = self.shape.sides.iter().filter(|side| !side.is_open);
         let covered = covered.filter(|side| own_side.is_none_or(|own| !own.goes_on_over(side)));
         let mut covered = covered.map(gap_to).max();
         let mut theirs: Option<(Fine, Fine2, u32)> = None;
@@ -208,7 +211,7 @@ impl Block {
             (-up, other.half.y, other.half.x, 3),
         ] {
             let height = |corner: Fine2| (corner - other.center).dot(outward) - half;
-            let corners = self.sides.iter().map(|side| (height(side.start), side.start));
+            let corners = self.shape.sides.iter().map(|side| (height(side.start), side.start));
             let Some((gap, corner)) = corners.min_by_key(|(height, _)| *height) else { return };
             if gap > near {
                 return;
@@ -224,7 +227,7 @@ impl Block {
         }
         let most = own.map(|(gap, _)| gap).max(theirs.map(|(gap, ..)| gap));
         let is_covered = |covered: Fine| {
-            covered > -self.deep && most.is_none_or(|most| covered > most + CLEARLY_CLOSER)
+            covered > -self.shape.deep && most.is_none_or(|most| covered > most + CLEARLY_CLOSER)
         };
         if covered.is_some_and(is_covered) {
             // It only touches where another tile covers this one, and that one holds it.

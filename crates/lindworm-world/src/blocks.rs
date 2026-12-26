@@ -1,5 +1,6 @@
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
+use crate::layers::Meets;
 use crate::{Color, Component, Form, Layers, Points};
 
 /// Where the object is. If the object is inside another one, this is relative
@@ -173,6 +174,12 @@ pub struct Collider {
     /// touches everything that does not leave it out.
     #[later]
     pub meets: Layers,
+}
+
+impl Collider {
+    pub(crate) fn meets(&self) -> Meets<'_> {
+        Meets { layers: &self.layers, meets: &self.meets }
+    }
 }
 
 /// Holds the object at one point, so that it can only turn around it, such as a

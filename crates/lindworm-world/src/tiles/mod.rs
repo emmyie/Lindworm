@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Table, Vec2};
 
+pub(crate) use cells::Reader;
 pub use cells::{Cell, Cells, Tile};
 pub use form::{Edge, TileForm, edges};
 pub use grid::{CellRow, CellSide, Grid, Quarters};

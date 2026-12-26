@@ -7,10 +7,10 @@ use lindworm_sim::{EntityId, Fx, Vec2};
 
 use super::area::Area;
 use super::fine::{Fine, Fine2};
-use super::list::List;
+use super::parts::{half_of, still_parts};
 use super::solid::Solid;
 use super::solver::{Mover, Part};
-use super::{Group, half_of, turn};
+use super::turn;
 use crate::{Blocks, Collider, Form, Place};
 
 /// Everything with a collider that is at most `radius` away from `point`, the closest
@@ -48,7 +48,7 @@ fn look_at<'a>(
         }
         let distance = match simple(collider, &place) {
             Some(solid) => Some(solid.distance_to(point)),
-            None => distance_to_parts(id, collider, &place, point, blocks),
+            None => distance_to_parts(id, collider, &place, point),
         };
         found
             .extend(distance.filter(|distance| *distance <= radius).map(|distance| (distance, id)));
@@ -75,12 +75,8 @@ fn distance_to_parts(
     collider: &Collider,
     place: &Place,
     point: Fine2,
-    blocks: &Blocks,
 ) -> Option<Fine> {
-    // Everything belongs to the mover that stands still, as if nothing had a body.
-    let group = Group::empty(blocks.objects);
-    let parts = group.parts(id, collider, place);
-    parts.iter().map(|part| distance(part, &group.solver.movers, point)).min()
+    still_parts(id, collider, place).iter().map(|part| distance(part, point)).min()
 }
 
 /// At least as much as [`reach`], and quicker for a free form with many corners.
@@ -109,8 +105,9 @@ fn far(at: Vec2, scale: Vec2) -> Fine {
     side(at.x, scale.x) + side(at.y, scale.y)
 }
 
-fn distance(part: &Part, movers: &List<Mover>, point: Fine2) -> Fine {
-    let solid = part.solid(movers);
+/// For a part that belongs to nothing that moves.
+fn distance(part: &Part, point: Fine2) -> Fine {
+    let solid = part.solid_of(&Mover::still());
     match &part.convex {
         Some(form) => form.placed(&solid).distance_to(point),
         None => solid.distance_to(point),

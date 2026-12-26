@@ -333,6 +333,10 @@ impl Beginning {
         self.scenes.clone()
     }
 
+    pub fn shared(&self) -> &Arc<Scene> {
+        &self.scenes
+    }
+
     pub fn game(&self) -> &GameSettings {
         &self.scenes.game
     }
@@ -1268,8 +1272,8 @@ macro_rules! __world {
                     body: &mut self.body,
                     collider: &mut self.collider,
                     hinge: &mut self.hinge,
-                    tiles: &self.tiles,
-                    sheets: self.__beginning.sheets(),
+                    tiles: &mut self.tiles,
+                    scenes: self.__beginning.shared(),
                     touches: &mut self.touches,
                     index: &mut self.__index,
                     log: &mut self.log,

@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
-use lindworm_crew::{Work, each, run, use_cores};
+use lindworm_crew::{Work, each, each_block, run, use_cores};
 
 /// More than most computers have, so that threads also have to share cores.
 const THREADS: [u32; 5] = [1, 2, 3, 8, 24];
@@ -67,6 +67,17 @@ fn results_are_in_their_order() {
             each(vec![3u64; 500], 500, threads, |data, at| data[at as usize] * u64::from(at));
         assert_eq!(results, (0..500).map(|at| at * 3).collect::<Vec<u64>>());
         assert_eq!(data.len(), 500);
+    }
+}
+
+#[test]
+fn every_item_is_in_one_block() {
+    use_cores(24);
+    for count in [0, 1, 9, 10, 11, 1000] {
+        let ((), blocks) = each_block((), count, 10, |(), items| items);
+        assert_eq!(blocks.len() as u32, count.div_ceil(10));
+        assert!(blocks.iter().all(|items| !items.is_empty() && items.len() <= 10));
+        assert!(blocks.into_iter().flatten().eq(0..count), "{count} items");
     }
 }
 

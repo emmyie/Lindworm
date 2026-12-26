@@ -15,8 +15,11 @@ use super::list::Marks;
 use super::sleep::Asleep;
 use super::solver::{Mover, Part};
 use super::squares::Squares;
-use super::{Map, Moving};
-use crate::{Cells, Objects};
+use super::tick::Memory;
+use super::touches::Touches;
+use super::world::World;
+use crate::layers::Meets;
+use crate::{Cells, Layers, Objects};
 
 #[derive(Default)]
 pub struct Still {
@@ -51,6 +54,8 @@ pub struct Known {
     /// is not here any more or was replaced.
     pub fresh: Marks,
     pub gone: Marks,
+    /// Not about what stands still, but it stays for as long.
+    pub memory: Memory,
 }
 
 /// A map, the way it was in the last tick.
@@ -67,6 +72,15 @@ struct Kept {
     area: Area,
     /// Each with the area around it alone.
     parts: Vec<(Area, Part)>,
+    /// Those of the collider.
+    layers: Layers,
+    meets: Layers,
+}
+
+impl Kept {
+    fn meets(&self) -> Meets<'_> {
+        Meets { layers: &self.layers, meets: &self.meets }
+    }
 }
 
 /// The places in the pool that a tick has to look at.
@@ -77,23 +91,25 @@ pub struct Looked {
 }
 
 impl Still {
-    /// What has to be looked at in this tick. Whatever changes from now on counts for the next
-    /// one.
-    pub fn begin(&mut self, world: &mut Moving, maps: &[EntityId]) -> (&mut Known, Looked) {
-        let looked = self.known.as_mut().and_then(|known| known.looked(world, maps));
-        if looked.is_none() {
-            self.known = None;
-        }
-        if let Some(known) = &mut self.known {
-            known.is_first = false;
-        }
-        let known = self.known.get_or_insert_with(|| Known::new(world.objects));
-        let looked = looked.unwrap_or_else(|| known.all(world));
+    /// Everything that is known, and what has to be looked at in this tick. Whatever changes from
+    /// now on counts for the next one. A tick ends with [`Still::end`].
+    pub fn begin(&mut self, world: &mut World, touches: &mut Touches) -> (Known, Looked) {
+        let mut before = self.known.take();
+        let looked = before.as_mut().and_then(|known| known.looked(world, touches));
+        let mut known = match before.filter(|_| looked.is_some()) {
+            Some(known) => Known { is_first: false, ..known },
+            None => Known::new(&world.objects),
+        };
+        let looked = looked.unwrap_or_else(|| known.all(world, touches));
         known.restless.clear();
         known.disturbed.clear();
         (known.fresh, known.gone) = (Marks::default(), Marks::default());
-        known.watch(world);
+        known.watch(world, touches);
         (known, looked)
+    }
+
+    pub fn end(&mut self, known: Known) {
+        self.known = Some(known);
     }
 }
 
@@ -114,23 +130,24 @@ impl Known {
             inner: Table::new(),
             fresh: Marks::default(),
             gone: Marks::default(),
+            memory: Memory::default(),
         }
     }
 
-    fn watch(&self, world: &mut Moving) {
+    fn watch(&self, world: &mut World, touches: &mut Touches) {
         world.objects.watch(&self.watch);
         world.place.watch(&self.watch);
         world.body.watch(&self.watch);
         world.collider.watch(&self.watch);
         world.hinge.watch(&self.watch);
-        world.touches.watch(&self.watch);
+        touches.watch(&self.watch);
     }
 
-    fn all(&self, world: &Moving) -> Looked {
+    fn all(&self, world: &World, touches: &Touches) -> Looked {
         let mut marks = Marks::default();
         world.collider.iter().for_each(|(id, _)| _ = marks.add(id.index()));
         world.hinge.iter().for_each(|(id, _)| _ = marks.add(id.index()));
-        world.touches.asleep_in.iter().for_each(|(id, _)| _ = marks.add(id.index()));
+        touches.asleep_in.iter().for_each(|(id, _)| _ = marks.add(id.index()));
         self.kept.iter().for_each(|(id, _)| _ = marks.add(id.index()));
         self.tied.iter().for_each(|(id, _)| _ = marks.add(id.index()));
         self.inner.iter().for_each(|(id, _)| _ = marks.add(id.index()));
@@ -138,12 +155,12 @@ impl Known {
     }
 
     /// Nothing, if what is known here may have nothing to do with this world.
-    fn looked(&mut self, world: &Moving, maps: &[EntityId]) -> Option<Looked> {
-        world.touches.changes(&self.watch)?;
+    fn looked(&mut self, world: &World, touches: &Touches) -> Option<Looked> {
+        touches.changes(&self.watch)?;
         let mut marks = Marks::default();
         // A map can also lose its solid tiles, which is no change of anything asked for below.
         let of_maps = self.maps.iter().map(|map| &map.object);
-        let lost_maps = of_maps.filter(|map| !maps.contains(map));
+        let lost_maps = of_maps.filter(|map| !world.with_maps().any(|id| id == **map));
         for id in self.restless.iter().chain(lost_maps) {
             marks.add(id.index());
         }
@@ -154,10 +171,10 @@ impl Known {
             world.hinge.changes(&self.watch),
         ];
         changes.iter().flatten().for_each(|changes| marks.add_all(changes));
-        let marks = self.inside.follow(world.objects, &self.watch, marks)?;
+        let marks = self.inside.follow(&world.objects, &self.watch, marks)?;
         // A rule that goes through a whole table can change everything in it.
         let is_all = changes.iter().any(Option::is_none);
-        Some(if is_all { self.all(world) } else { Looked { marks, is_all } })
+        Some(if is_all { self.all(world, touches) } else { Looked { marks, is_all } })
     }
 
     /// The collider that was known at a place in the pool.
@@ -166,8 +183,10 @@ impl Known {
     }
 
     /// Remembers a collider that stands still. Nothing happens if it is known the same way.
-    pub fn keep(&mut self, id: EntityId, parts: Vec<Part>) {
-        let is_same = |kept: &Kept| kept.parts.iter().map(|(_, part)| part).eq(&parts);
+    pub fn keep(&mut self, id: EntityId, parts: Vec<Part>, meets: Meets) {
+        let is_same = |kept: &Kept| {
+            kept.meets() == meets && kept.parts.iter().map(|(_, part)| part).eq(&parts)
+        };
         if self.kept.get(id).is_some_and(is_same) {
             return;
         }
@@ -177,13 +196,14 @@ impl Known {
         let Some(area) = parts.iter().map(|(area, _)| *area).reduce(Area::with) else { return };
         self.squares.add(id, area);
         self.disturb(area, &parts);
-        self.kept.set(id, Kept { area, parts });
+        let (layers, meets) = (meets.layers.clone(), meets.meets.clone());
+        self.kept.set(id, Kept { area, parts, layers, meets });
         self.count += 1;
         self.fresh.add(id.index());
     }
 
     pub fn forget(&mut self, id: EntityId) {
-        if let Some(Kept { area, parts }) = self.kept.remove(id) {
+        if let Some(Kept { area, parts, .. }) = self.kept.remove(id) {
             self.disturb(area, &parts);
             self.squares.remove(id, &area);
             self.count -= 1;
@@ -207,13 +227,13 @@ impl Known {
     }
 
     /// Finds out where maps are not what they were in the last tick.
-    pub fn follow_maps(&mut self, maps: &[&Map]) {
+    pub fn follow_maps(&mut self, world: &World) {
         let mut old = core::mem::take(&mut self.maps);
-        for map in maps {
+        for map in world.walls() {
             let (object, look) = (map.object, map.look());
             let known = old.iter().position(|land| land.object == object && land.look == look);
             let known = known.map(|place| old.swap_remove(place));
-            let cells = &map.tiles.cells;
+            let cells = map.cells();
             match &known {
                 Some(land) => {
                     let changed = cells.differing(&land.cells);
@@ -238,14 +258,13 @@ impl Known {
     }
 
     /// Calls `found` for everything without a body that could hold this part.
-    pub fn walls_near(&self, part: &Part, mut found: impl FnMut(EntityId)) {
+    /// `meets` is that of its collider.
+    pub fn walls_near(&self, part: &Part, meets: Meets, mut found: impl FnMut(EntityId)) {
         let area = part.area(&Mover::still());
         self.squares.meeting(&area, |id| {
-            let mut parts = self.kept.get(id).into_iter().flat_map(|kept| &kept.parts);
-            let is_near = |(its, wall): &(Area, Part)| {
-                wall.is_wall() && its.meets(&area) && wall.meets.agree(&part.meets)
-            };
-            if parts.any(is_near) {
+            let Some(kept) = self.kept.get(id) else { return };
+            let is_near = |(its, wall): &(Area, Part)| wall.is_wall() && its.meets(&area);
+            if kept.parts.iter().any(is_near) && kept.meets().agree(meets) {
                 found(id);
             }
         });
@@ -283,24 +302,34 @@ impl Known {
         self.restless.push(id);
     }
 
-    /// The parts of what stands still in one of these areas or close to what is fresh, in the
-    /// order of the objects.
-    pub fn parts_near(&self, areas: &[Area]) -> impl Iterator<Item = &(Area, Part)> {
-        let mut near = Marks::default();
-        let fresh = self.fresh.iter().filter_map(|index| self.kept.at_index(index));
-        let fresh: Vec<&Area> = fresh.map(|(_, kept)| &kept.area).collect();
+    /// Whether it is quicker to take everything than to ask so many times what is near.
+    pub fn is_quicker_to_take_all(&self, times: u32) -> bool {
         // A question takes about as long as one more part to compare with.
-        let is_quicker = (fresh.len() + areas.len()) as u32 > self.count;
-        if is_quicker {
+        self.fresh.iter().count() as u32 + times > self.count
+    }
+
+    /// Calls `found` for the places in the pool of all that stands still in an area, some of them
+    /// several times.
+    pub fn places_near(&self, area: &Area, mut found: impl FnMut(u32)) {
+        self.squares.meeting(area, |id| found(id.index()));
+    }
+
+    /// The places of all that stands still close to what is fresh, or of all there is.
+    pub fn fresh_places(&self, is_all: bool) -> Marks {
+        let mut near = Marks::default();
+        if is_all {
             self.kept.iter().for_each(|(id, _)| _ = near.add(id.index()));
         } else {
             // What is fresh is found in its own area.
-            for area in fresh.into_iter().chain(areas) {
-                self.squares.meeting(area, |id| _ = near.add(id.index()));
-            }
+            let fresh = self.fresh.iter().filter_map(|index| self.kept.at_index(index));
+            fresh.for_each(|(_, kept)| self.places_near(&kept.area, |place| _ = near.add(place)));
         }
-        let near: Vec<u32> = near.iter().collect();
-        near.into_iter().filter_map(|index| self.kept.at_index(index)).flat_map(|(_, it)| &it.parts)
+        near
+    }
+
+    /// The parts of what stands still at these places, in the order of the objects.
+    pub fn parts_at(&self, places: &Marks) -> impl Iterator<Item = &(Area, Part)> {
+        places.iter().filter_map(|index| self.kept.at_index(index)).flat_map(|(_, it)| &it.parts)
     }
 
     /// Whether somebody worked out before whether these two parts touch.

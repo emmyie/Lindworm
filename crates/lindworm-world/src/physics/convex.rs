@@ -584,7 +584,7 @@ mod tests {
     use lindworm_sim::{Angle, Fx, Rng, Vec2, fx};
 
     use super::*;
-    use crate::physics::block::Block;
+    use crate::physics::block::{Block, Shape};
     use crate::tiles::{Grid, Tile, TileForm, edges};
     use crate::{Cell, Points};
 
@@ -680,7 +680,8 @@ mod tests {
             found.map(|(_, form)| (*form, Tile::new(0)))
         });
         let size = Fine2::new(Fine::ONE, Fine::ONE);
-        (!sides.is_empty()).then(|| Block::new(middle, &sides, size, Grid::Square).convex())
+        let shape = Shape::new(&sides, size, Grid::Square);
+        (!sides.is_empty()).then(|| Block { cell: middle, shape: &shape }.convex())
     }
 
     /// The parts of a random form, around the middle.

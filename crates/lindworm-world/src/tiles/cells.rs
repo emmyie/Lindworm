@@ -405,6 +405,30 @@ fn filled(key: Key, chunk: &Chunk) -> impl Iterator<Item = (Cell, Tile)> {
     cells_of(key).zip(tiles).filter_map(|(cell, tile)| Some((cell, tile?)))
 }
 
+/// Looks up cells that are close to each other, which mostly are in the same chunk.
+pub(crate) struct Reader<'a> {
+    cells: &'a Cells,
+    /// The last chunk, and where it is.
+    key: Key,
+    chunk: Option<&'a Chunk>,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(cells: &'a Cells) -> Reader<'a> {
+        let key = [0; 2];
+        Reader { cells, key, chunk: cells.chunks.get(key) }
+    }
+
+    /// The same as [`Cells::bits`].
+    pub fn bits(&mut self, cell: Cell) -> u16 {
+        let (key, place) = locate(cell);
+        if key != self.key {
+            (self.key, self.chunk) = (key, self.cells.chunks.get(key));
+        }
+        self.chunk.map_or(0, |chunk| chunk[place])
+    }
+}
+
 /// Like [`filled`], but only for the cells from `low` to `high`. It does not look at
 /// the others, because what something is close to are a few cells of a chunk.
 fn filled_within(
@@ -709,5 +733,21 @@ mod tests {
             cells.set(Cell::new(cell[1], cell[0]), None);
         }
         assert_eq!(cells, Cells::default());
+    }
+
+    #[test]
+    fn a_reader_finds_what_the_map_has() {
+        let mut random = Rng::new(9, 0);
+        // Around the corner between four chunks, so that it changes the chunk again and again.
+        let mut near = || Cell::new(random.below(40) as i32 - 20, random.below(40) as i32 - 20);
+        let mut cells = Cells::default();
+        for number in 0..300 {
+            cells.set(near(), Some(Tile::new(number % 9)));
+        }
+        let mut reader = Reader::new(&cells);
+        for _ in 0..2000 {
+            let cell = near();
+            assert_eq!(reader.bits(cell), cells.bits(cell), "{cell:?}");
+        }
     }
 }

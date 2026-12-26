@@ -23,9 +23,29 @@ impl<T> List<T> {
         self.0.len() as u32
     }
 
+    pub fn get(&self, index: u32) -> Option<&T> {
+        self.0.get(index as usize)
+    }
+
     /// Takes out the last item.
     pub fn pop(&mut self) -> Option<T> {
         self.0.pop()
+    }
+
+    /// Leaves it empty, but keeps its memory.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Gives memory back if it has much more than it needs now.
+    pub fn trimmed(mut self) -> List<T> {
+        self.0.shrink_to(4 * self.0.len());
+        self
+    }
+
+    /// Adds all of these at the end.
+    pub fn extend(&mut self, items: impl IntoIterator<Item = T>) {
+        self.0.extend(items);
     }
 
     /// Everything in it, which leaves it empty.
@@ -39,6 +59,12 @@ impl<T> List<T> {
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.0.iter_mut()
+    }
+}
+
+impl<T> Default for List<T> {
+    fn default() -> List<T> {
+        List::new()
     }
 }
 
@@ -59,6 +85,43 @@ impl<T> IndexMut<u32> for List<T> {
     fn index_mut(&mut self, index: u32) -> &mut T {
         &mut self.0[index as usize]
     }
+}
+
+/// The item at a place in a list that is no [`List`].
+pub fn at<T>(items: &[T], index: u32) -> Option<&T> {
+    items.get(index as usize)
+}
+
+/// Sorts by a number that is below `end`, and those with the same number by a key. Where only a few
+/// have the same number, this takes much less time than comparing them all, because it counts
+/// them first. The result is the same as that of a stable sort by both.
+pub fn sorted_by_number<T: Copy, K: Ord>(
+    items: &[T],
+    end: u32,
+    number: impl Fn(&T) -> u32,
+    mut key: impl FnMut(&T) -> K,
+) -> Vec<T> {
+    let mut sorted = items.to_vec();
+    let mut places: Vec<usize> = (0..end).map(|_| 0).collect();
+    items.iter().for_each(|item| places[number(item) as usize] += 1);
+    let mut count = 0;
+    for place in &mut places {
+        // Where those with this number start, for now.
+        count += core::mem::replace(place, count);
+    }
+    for item in items {
+        let place = &mut places[number(item) as usize];
+        sorted[*place] = *item;
+        *place += 1;
+    }
+    let mut start = 0;
+    for end in places {
+        if end > start + 1 {
+            sorted[start..end].sort_by_key(&mut key);
+        }
+        start = end;
+    }
+    sorted
 }
 
 /// Places in a pool, each of which is marked or not. They come in their order.
@@ -107,4 +170,27 @@ impl Marks {
 #[cfg(test)]
 pub fn one_of<T: Copy>(random: &mut lindworm_sim::Rng, all: &[T]) -> Option<T> {
     all.get(random.below(all.len().max(1) as u32) as usize).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_sim::Rng;
+
+    use super::*;
+
+    #[test]
+    fn counting_sorts_like_comparing() {
+        let mut rng = Rng::new(5, 1);
+        for count in [0, 1, 2, 50, 3000] {
+            for end in [1, 7, 4000] {
+                // The last number tells equal ones apart, to see that they keep their order.
+                let items: Vec<[u32; 3]> =
+                    (0..count).map(|at| [rng.below(end), rng.below(3), at]).collect();
+                let mut expected = items.clone();
+                expected.sort_by_key(|[number, key, _]| (*number, *key));
+                let sorted = sorted_by_number(&items, end, |item| item[0], |item| item[1]);
+                assert_eq!(sorted, expected, "{count} items with numbers below {end}");
+            }
+        }
+    }
 }

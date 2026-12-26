@@ -12,8 +12,6 @@ use crate::{Body, Pad, Points, Project, Scene, StateHash};
 
 /// `near` as simply as it can be written, which is also how it once was.
 fn plain(blocks: &Blocks, point: Vec2, radius: Fx) -> Vec<EntityId> {
-    let group = Group::empty(blocks.objects);
-
     let (point, radius) = (Fine2::from(point), Fine::from(radius));
     let mut found: Vec<(Fine, EntityId)> = Vec::new();
     for (id, collider) in blocks.collider.iter() {
@@ -22,8 +20,8 @@ fn plain(blocks: &Blocks, point: Vec2, radius: Fx) -> Vec<EntityId> {
         if way.x.abs().max(way.y.abs()) > radius + reach(collider, &place) {
             continue;
         }
-        let parts = group.parts(id, collider, &place);
-        let distances = parts.iter().map(|part| distance(part, &group.solver.movers, point));
+        let parts = still_parts(id, collider, &place);
+        let distances = parts.iter().map(|part| distance(part, point));
         if let Some(distance) = distances.min().filter(|distance| *distance <= radius) {
             found.push((distance, id));
         }

@@ -7,9 +7,13 @@ use lindworm_sim::{EntityId, Fx, Vec2, hash_fields};
 use super::area::Area;
 use super::convex::Convex;
 use super::fine::{Fine, Fine2};
+use super::is_solid;
+use super::map::Map;
 use super::near::reach_at_most;
 use super::one_way::UPWARD;
-use super::{Group, Map, is_solid};
+use super::parts::still_parts;
+use super::shapes::Shapes;
+use super::solver::Mover;
 use crate::sprite::sheet_of;
 use crate::{Blocks, Cell, Collider, Grid, Tile};
 
@@ -75,7 +79,8 @@ fn colliders_on<'a>(
     colliders: impl Iterator<Item = (EntityId, &'a Collider)>,
     blocks: &Blocks,
 ) -> Vec<Hit> {
-    let group = Group::empty(blocks.objects);
+    // No collider is a tile.
+    let (shapes, still) = (Shapes::default(), Mover::still());
     let mut found = Vec::new();
     for (id, collider) in colliders {
         let place = blocks.objects.place(blocks.place, id);
@@ -84,9 +89,9 @@ fn colliders_on<'a>(
             continue;
         }
         let up = Fine2::from(place.angle.direction()).left();
-        let parts = group.parts(id, collider, &place);
+        let parts = still_parts(id, collider, &place);
         let hits = parts.iter().filter_map(|part| {
-            let form = part.outline().placed(&part.solid(&group.solver.movers));
+            let form = part.outline(&shapes).placed(&part.solid_of(&still));
             form.first_on(line.start, line.way, line.length)
         });
         // Parts of the same form cover each other, so only the first one is its surface.
@@ -139,7 +144,7 @@ impl Line {
     /// The first solid tile of a map.
     fn first_tile(&self, map: &Map) -> Option<Hit> {
         let sheet = map.sheet.filter(|sheet| !sheet.forms.is_empty())?;
-        let (size, along) = (map.size(), map.along());
+        let (size, along) = (map.tile_size(), map.along());
         // As the map sees it, where all tiles are upright.
         let start = (self.start - map.place.position.into()).turned_back(along);
         let line = Line { start, way: self.way.turned_back(along), ..*self };
@@ -191,7 +196,7 @@ impl Line {
 
 /// The tiles in a box around two points of a map, and those around them.
 fn tiles_between(map: &Map, ends: [Fine2; 2]) -> impl Iterator<Item = (Cell, Tile)> {
-    let (size, grid) = (map.size(), map.grid());
+    let (size, grid) = (map.tile_size(), map.grid());
     let [one, other] = ends.map(|at| [at.x.over(size.x), at.y.over(size.y)]);
     let low = [one[0].min(other[0]), one[1].min(other[1])];
     let high = [one[0].max(other[0]), one[1].max(other[1])];
@@ -209,7 +214,7 @@ fn tiles_between(map: &Map, ends: [Fine2; 2]) -> impl Iterator<Item = (Cell, Til
 /// The solid part of a tile, seen from its middle, whatever is around it.
 pub fn tile_outline(map: &Map, tile: Tile) -> Option<Convex> {
     let form = map.sheet?.form(tile.number)?;
-    let half = map.size() * Fine::ratio(1, 2);
+    let half = map.tile_size() * Fine::ratio(1, 2);
     let corners = form.outline(tile, map.grid()).into_iter().map(|[x, y]| {
         Fine2::new(half.x * Fine::ratio(x.into(), 2), half.y * Fine::ratio(y.into(), 2))
     });

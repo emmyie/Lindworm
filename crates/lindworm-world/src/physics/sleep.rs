@@ -10,15 +10,18 @@
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
-use lindworm_sim::{EntityId, StateHash, StateHasher, Table, hash_fields};
+use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2, hash_fields};
 
 use super::fine::Fine;
 use super::list::List;
+use super::parts::still_parts;
 use super::solver::{Grip, Mover, Part, Solver};
 use super::still::{Known, Looked};
+use super::tick::Tick;
 use super::touches::{Exact, Hold, Met, Touches};
-use super::{Around, Group, Own};
+use super::world::World;
 use crate::Hinge;
+use crate::layers::Meets;
 
 /// For how many ticks everything has to be calm before it falls asleep, which is half of a
 /// second. This and the next number are what Box2D has.
@@ -55,21 +58,16 @@ impl Asleep {
 }
 
 /// Wakes everything that something was done to since the last tick, and returns the colliders
-/// of all that. `colliders` are those that a tick has to look at.
-pub fn wake_changed(
-    around: &Around,
-    touches: &mut Touches,
-    known: &mut Known,
-    looked: &Looked,
-    colliders: &[Own],
-) -> Vec<EntityId> {
+/// of all that.
+pub fn wake_changed(tick: &mut Tick, looked: &Looked) -> Vec<EntityId> {
+    let Tick { world, touches, known, moving, .. } = tick;
     if touches.asleep.places() == 0 {
         return Vec::new();
     }
     if known.is_first {
         touches.asleep.iter().for_each(|(group, asleep)| known.tie(group, asleep));
     }
-    let sleeping = |id: EntityId| touches.group_of(around.body_of(id)?);
+    let sleeping = |id: EntityId| touches.group_of(world.body_of(id)?);
     // Those to have a closer look at, and those that wake for sure.
     let (mut doubtful, mut woken) = (BTreeSet::new(), BTreeSet::new());
     if known.is_first {
@@ -78,15 +76,14 @@ pub fn wake_changed(
     for index in looked.marks.iter() {
         doubtful.extend(touches.asleep_in.at_index(index).map(|(_, group)| *group));
         doubtful.extend(known.groups_at(index));
-        let Some((object, hinge)) = around.hinge.at_index(index) else { continue };
-        for group in around.ends(object, hinge).into_iter().flatten().filter_map(sleeping) {
+        let Some((object, hinge)) = world.hinge.at_index(index) else { continue };
+        for group in world.ends(object, hinge).into_iter().flatten().filter_map(sleeping) {
             if !touches.asleep[group].has_hinge(object) {
                 woken.insert(group);
             }
         }
     }
-    let of_maps = around.maps.iter().map(|map| map.object);
-    for id in colliders.iter().map(|own| own.id).chain(of_maps) {
+    for id in moving.iter().map(|own| own.id).chain(world.with_maps()) {
         let Some(group) = sleeping(id) else { continue };
         if touches.asleep[group].has_collider(id) {
             doubtful.insert(group);
@@ -99,7 +96,7 @@ pub fn wake_changed(
     }
     let is_broken = |group: &EntityId| {
         let asleep = &touches.asleep[*group];
-        around.seal(asleep, known) != asleep.seal
+        world.seal(asleep, known) != asleep.seal
     };
     woken.extend(doubtful.into_iter().filter(is_broken));
     wake(touches, known, &woken)
@@ -125,7 +122,7 @@ fn seal_one(value: Option<&impl StateHash>, hasher: &mut StateHasher) {
     value.into_iter().for_each(|value| value.hash_into(hasher));
 }
 
-impl Around<'_> {
+impl World {
     /// What a hinge holds together, if it holds anything.
     fn ends(&self, object: EntityId, hinge: &Hinge) -> Option<[EntityId; 2]> {
         let to = hinge.to.filter(|to| self.objects.get(*to).is_some());
@@ -143,30 +140,29 @@ impl Around<'_> {
             seal_one(self.body.get(*object), &mut hasher);
             let outer = self.objects.parents(*object).find_map(|id| self.body_of(id));
             outer.hash_into(&mut hasher);
-            self.objects.place(self.place, *object).hash_into(&mut hasher);
+            self.objects.place(&self.place, *object).hash_into(&mut hasher);
         }
         for Hold { object, to, .. } in &asleep.holds {
             seal_one(self.hinge.get(*object), &mut hasher);
             for end in core::iter::once(*object).chain(*to) {
                 self.objects.get(end).is_some().hash_into(&mut hasher);
                 self.body_of(end).hash_into(&mut hasher);
-                self.objects.place(self.place, end).hash_into(&mut hasher);
+                self.objects.place(&self.place, end).hash_into(&mut hasher);
             }
         }
-        let group = Group::empty(self.objects);
         let mut near = Vec::new();
         for id in &asleep.colliders {
             self.body_of(*id).hash_into(&mut hasher);
             self.seal_collider(*id, &mut hasher);
             if let Some(collider) = self.collider.get(*id) {
-                let place = self.objects.place(self.place, *id);
-                let parts = group.parts(*id, collider, &place);
+                let place = self.objects.place(&self.place, *id);
+                let parts = still_parts(*id, collider, &place);
                 for part in parts.iter().filter(|part| part.is_solid) {
-                    known.walls_near(part, |wall| near.push(wall));
-                    self.seal_tiles_near(part, &mut hasher);
+                    known.walls_near(part, collider.meets(), |wall| near.push(wall));
+                    self.seal_tiles_near(part, collider.meets(), &mut hasher);
                 }
             }
-            let map = self.maps.iter().find(|map| map.object == *id);
+            let map = self.maps().find(|map| map.object == *id);
             seal_one(map.map(|map| map.tiles), &mut hasher);
         }
         near.sort();
@@ -180,24 +176,20 @@ impl Around<'_> {
 
     fn seal_collider(&self, id: EntityId, hasher: &mut StateHasher) {
         seal_one(self.collider.get(id), hasher);
-        self.objects.place(self.place, id).hash_into(hasher);
+        self.objects.place(&self.place, id).hash_into(hasher);
     }
 
-    fn seal_tiles_near(&self, part: &Part, hasher: &mut StateHasher) {
+    fn seal_tiles_near(&self, part: &Part, meets: Meets, hasher: &mut StateHasher) {
         let area = part.area(&Mover::still());
         let half = Fine::ratio(1, 2);
         let (center, reach) = ((area.low + area.high) * half, (area.high - area.low) * half);
-        for map in self.maps {
-            let is_wall = map.is_solid && self.body_of(map.object).is_none();
-            if !is_wall || !part.meets.agree(&map.meets) {
-                continue;
-            }
+        for map in self.walls().filter(|map| meets.agree(map.meets())) {
             for (number, (cell, _)) in (0_u32..).zip(map.cells_near(center, reach)) {
                 if number == 0 {
                     map.look().hash_into(hasher);
                 }
                 cell.hash_into(hasher);
-                map.tiles.cells.bits(cell).hash_into(hasher);
+                map.cells().bits(cell).hash_into(hasher);
             }
         }
     }
@@ -228,8 +220,9 @@ impl Unions {
 }
 
 /// Counts for how long each body has been calm. Returns whether one has been for long enough.
-pub fn count_calm(solver: &mut Solver, bodies: &[(EntityId, u32)], around: &Around) -> bool {
-    let Solver { movers, parts, pairs, pins } = solver;
+pub fn count_calm(tick: &mut Tick) -> bool {
+    let Tick { world, solver, bodies, .. } = tick;
+    let Solver { movers, parts, pairs, pins, .. } = solver;
     let (mut reach, mut is_held) = (List::new(), List::new());
     for _ in movers.iter() {
         reach.push(Fine::ZERO);
@@ -248,7 +241,7 @@ pub fn count_calm(solver: &mut Solver, bodies: &[(EntityId, u32)], around: &Arou
     for (id, index) in bodies {
         let mover = &mut movers[*index];
         let slow = if is_held[*index] { CALM } else { CALM_ALONE };
-        let is_calm = around.body[*id].sleeps && mover.is_slower(slow, reach[*index]);
+        let is_calm = world.body[*id].sleeps && mover.is_slower(slow, reach[*index]);
         mover.calm = if is_calm { (mover.calm + 1).min(PATIENCE) } else { 0 };
         is_any |= mover.calm == PATIENCE;
     }
@@ -256,12 +249,8 @@ pub fn count_calm(solver: &mut Solver, bodies: &[(EntityId, u32)], around: &Arou
 }
 
 /// The number of a group for each mover that can fall asleep now, and how many groups there are.
-pub fn groups(
-    solver: &Solver,
-    bodies: &[(EntityId, u32)],
-    movers: &Table<u32>,
-    around: &Around,
-) -> (List<Option<u32>>, u32) {
+pub fn groups(tick: &Tick) -> (List<Option<u32>>, u32) {
+    let Tick { world, solver, bodies, movers, .. } = tick;
     let mut unions = Unions::new(&solver.movers);
     let mut restless = Vec::new();
     let mut join = |[one, other]: [u32; 2]| {
@@ -282,7 +271,7 @@ pub fn groups(
     solver.pins.iter().for_each(|pin| join(pin.movers));
     for (id, index) in bodies {
         // A body inside of another one is moved with it.
-        let outer = around.objects.parents(*id).find_map(|id| movers.get(id));
+        let outer = world.objects.parents(*id).find_map(|id| movers.get(id));
         outer.into_iter().for_each(|outer| join([*index, *outer]));
     }
     let mut is_awake: List<bool> = solver.movers.iter().map(|_| false).collect();
@@ -307,16 +296,12 @@ pub fn groups(
     (numbers, count)
 }
 
-/// Puts everything to sleep that has a number in [`groups`]. `colliders` are all that move.
-/// Their bodies have no speed any more.
-pub fn fall_asleep(
-    around: &Around,
-    touches: &mut Touches,
-    known: &mut Known,
-    (solver, movers): (&Solver, &Table<u32>),
-    colliders: &[EntityId],
-    (numbers, count): (List<Option<u32>>, u32),
-) {
+/// Puts everything to sleep that has a number in [`groups`].
+pub fn fall_asleep(tick: &mut Tick, (numbers, count): (List<Option<u32>>, u32)) {
+    let Tick { world, touches, known, moving, solver, bodies, movers, .. } = tick;
+    for (id, _) in bodies.iter().filter(|(_, mover)| numbers[*mover].is_some()) {
+        (world.body[*id].velocity, world.body[*id].spin) = (Vec2::ZERO, Fx::ZERO);
+    }
     let new = || Asleep {
         exact: Vec::new(),
         colliders: Vec::new(),
@@ -327,9 +312,8 @@ pub fn fall_asleep(
     let mut groups: List<Asleep> = (0..count).map(|_| new()).collect();
     // The number of the group for each collider in one.
     let mut inside: Table<u32> = Table::new();
-    let of_maps = around.maps.iter().map(|map| map.object);
-    for id in colliders.iter().copied().chain(of_maps) {
-        let mover = around.body_of(id).and_then(|body| movers.get(body));
+    for id in moving.iter().map(|own| own.id).chain(world.with_maps()) {
+        let mover = world.body_of(id).and_then(|body| movers.get(body));
         if let Some(number) = mover.and_then(|mover| numbers[*mover]) {
             inside.set(id, number);
         }
@@ -363,7 +347,7 @@ pub fn fall_asleep(
     known.first_touched.extend(new.map(|met| met.touch.object));
     touches.put_in(held);
     for mut asleep in groups.take() {
-        asleep.seal = around.seal(&asleep, known);
+        asleep.seal = world.seal(&asleep, known);
         if let Some(group) = asleep.exact.first().map(|exact| exact.object) {
             known.tie(group, &asleep);
             touches.lay_down(group, asleep);
