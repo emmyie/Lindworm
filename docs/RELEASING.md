@@ -28,7 +28,7 @@ Do not push changes to `.github/workflows` until the release is out. GitHub woul
 | `0.2.0-beta.1` | A preview. `stable` does not move. |
 | `0.2.0-dev` | Nothing. Use it for work that is not ready. |
 
-Before 1.0, raise the middle number when games have to change their code, and the last number otherwise.
+Before 1.0, raise the middle number when games have to change their code, or when a release brings so many new things that it is a large step. Raise the last number otherwise.
 
 ## Rehearse
 
