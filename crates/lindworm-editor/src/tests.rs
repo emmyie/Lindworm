@@ -12,7 +12,7 @@ use lindworm_app::{Controls, Screen as Window};
 use lindworm_link::{DrawnLook, FieldKind, Inputs, Moment};
 use lindworm_plugin::Plugin;
 use lindworm_ui::{Id, Shortcut, Theme, Ui};
-use lindworm_world::{Button, ENGINE_VERSION, Pad, Pads, Part};
+use lindworm_world::{Button, DataRow, ENGINE_VERSION, Pad, Pads, Part};
 use serde_json::{Value, json};
 use theme_editor::ThemeEditor;
 
@@ -42,6 +42,7 @@ const EFFECTS: &str = include_str!("../../../docs/manual/effects.md");
 const PLAYERS: &str = include_str!("../../../docs/manual/players.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 const SOUND: &str = include_str!("../../../docs/manual/sound.md");
+const TABLES: &str = include_str!("../../../docs/manual/tables.md");
 /// A little more than a tick of the game.
 const ONE_TICK: Duration = Duration::from_millis(17);
 
@@ -643,7 +644,39 @@ fn the_first_game_of_the_manual_works() {
         end > 0 && tick == end
     });
     assert_eq!(points(bench.workspace.run.moment().expect("a run")), 0);
+    add_the_table_of_the_manual(&mut bench);
     bench.close();
+}
+
+/// Follows the first steps of the page about tables, which change the first game.
+fn add_the_table_of_the_manual(bench: &mut Bench) {
+    bench.perform(Action::PlayOrStop);
+    bench.workspace.new_table("Prizes", "src").unwrap();
+    let folder = &bench.workspace.folder;
+    for (file, code) in files_in(TABLES) {
+        fs::write(folder.code_path(file), code).unwrap();
+    }
+    let changed = TABLES.split("```rust\n").find(|part| part.starts_with("fn drop_a_star"));
+    let changed = changed.and_then(|part| part.split_once("```")).expect("the changed rule").0;
+    let rain = folder.read("src/rain.rs").unwrap();
+    let (before, _) = rain.split_once("fn drop_a_star").expect("the rule of the first game");
+    fs::write(folder.code_path("rain.rs"), format!("{before}{changed}")).unwrap();
+    let rows = [("comet", "3"), ("golden comet", "3")];
+    for (name, points) in rows {
+        let fields = vec![("points".to_owned(), points.to_owned())];
+        let row = DataRow { name: name.to_owned(), fields, ..DataRow::default() };
+        bench.workspace.add_row("prizes", None, row);
+    }
+    bench.wait_for("the table of the manual", |workspace| {
+        let info = workspace.table_info("prizes");
+        workspace.run.is_ready() && info.is_some_and(|info| info.fields.len() == 3)
+    });
+    bench.workspace.screen = Screen::Data;
+    bench.draw();
+    bench.perform(Action::PlayOrStop);
+    bench.wait_for("the first tick", |workspace| workspace.run.ticks().1 >= 1);
+    bench.steer_until("a caught comet", catch, |moment| points(moment) > 0);
+    assert_eq!(points(bench.workspace.run.moment().expect("a run")), 3);
 }
 
 /// `cargo build` leaves tests out, so the one that the manual shows needs this.

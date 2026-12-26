@@ -50,6 +50,10 @@ pub enum Kind {
     Object,
     /// One of these.
     Choice(&'static [&'static str]),
+    /// The name of a row in this table, or empty.
+    Row(&'static str),
+    /// Several of these, with commas between them.
+    List(&'static Kind),
     /// Only for rules. It can be read, but not written.
     Hidden,
 }
@@ -78,6 +82,8 @@ pub fn write_field<T: FieldValue>(
     objects: &Objects,
 ) -> Result<(), String> {
     let expected = match T::KIND {
+        Kind::List(_) => "a list with commas between its values",
+        Kind::Row(_) => "the name of a row",
         Kind::Number => "a number from -32768 to 32767",
         Kind::Whole => "a whole number that fits",
         Kind::Switch => "`true` or `false`",

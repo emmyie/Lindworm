@@ -21,7 +21,7 @@ use crate::process::VERSION;
 use crate::{
     BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, Inputs, IssueInfo, Moment, Named,
     ObjectInfo, Rows, Scenery, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work,
-    describe, picture,
+    describe, describe_tables, picture,
 };
 
 /// How often the editor hears that the game still works on a long answer.
@@ -75,7 +75,8 @@ fn answer_the_editor<W: Project>() -> io::Result<()> {
     let bots = W::BOTS.iter().map(|(name, _)| (*name).to_owned()).collect();
     let checks = W::CHECKS.iter().map(|(name, _)| (*name).to_owned()).collect();
     let rules = W::SYSTEMS.iter().map(|system| system.name.to_owned()).collect();
-    send(&FromGame::Ready { engine, components: describe::<W>(), bots, checks, rules })?;
+    let (components, tables) = (describe::<W>(), describe_tables::<W>());
+    send(&FromGame::Ready { engine, components, tables, bots, checks, rules })?;
     let mut host = Host::<W>::new();
     let mut next = messages.recv().ok();
     while let Some(message) = next {
@@ -359,6 +360,7 @@ impl<W: Project> Host<W> {
         self.crash = None;
         self.broken = None;
         let issues = issues.into_iter().map(|issue| IssueInfo {
+            row: issue.row,
             scene: issue.scene,
             object: issue.object,
             component: issue.component,

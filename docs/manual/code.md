@@ -45,8 +45,10 @@ These types can be fields:
 | `Timer` | A number of seconds, for something that [takes a while](#wait-for-a-while) |
 | `SceneFile` | A [scene](objects.md#scenes), picked from a list |
 | An enum with `#[derive(Choice, Default)]` | A list to choose from |
+| `RowOf<Weapon>` | A row of a [table of data](tables.md), picked from a list |
+| `Vec<…>` of numbers, texts, enums or rows | [Several of them](tables.md#what-a-column-can-be), with commas between them |
 
-A `#[hidden]` field can also be a list of these, such as `Vec<EntityId>`. Without `#[default(…)]`, numbers start at 0 and switches are off.
+A `#[hidden]` field can also be a list of anything else here, such as `Vec<EntityId>`. Without `#[default(…)]`, numbers start at 0 and switches are off.
 
 If you rename a field, the scenes still have their values under the old name. **Problems** lists it once for all of them. Click **Move the values** and choose the new field, and every object in every scene keeps its value. Fields where none of the values fit are not offered.
 
@@ -75,6 +77,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | In the world | What it is |
 |---|---|
 | `world.place`, `world.shape`, `world.rain`, … | A table for each component, built-in ones and yours |
+| `world.weapons["bow"]` | A row of a [table of data](tables.md#read-a-table-in-a-rule) of yours. It never changes while the game runs. |
 | `world.objects` | All objects, with their names |
 | `world.keys` | What the [player does](input.md) |
 | `world.pressed_button()` | The name of the [button](interface.md#react-to-a-button) that is pressed in this tick, or `None` |
@@ -87,7 +90,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
 | `world.game_settings()` | The [settings of the game](files.md#gamesettings), such as its title and version. They never change while it runs. |
 | `world.saved` | [Progress](#save-progress) that stays when the game is closed |
-| `world.random` | Random numbers |
+| `world.random` | [Random numbers](#do-something-at-random) |
 | `world.log` | Notes for the timeline |
 | `world.debug` | [Lines, circles and values](#see-what-a-rule-is-doing) that only the editor shows |
 | `world.tick` | The number of this tick, starting at 1 |

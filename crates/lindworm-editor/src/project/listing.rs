@@ -15,10 +15,11 @@ pub struct Module {
     pub file: Option<String>,
 }
 
-/// A line in `components`, such as `moth: moth::Moth,`.
+/// A line in `components` or `tables`, such as `moth: moth::Moth,`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Listed {
-    pub component: String,
+    /// What it is called in the world.
+    pub name: String,
     pub module: String,
 }
 
@@ -41,11 +42,20 @@ impl Listing {
     }
 
     pub fn components(&self) -> Vec<Listed> {
-        let Some((start, end)) = self.block("components") else { return Vec::new() };
+        self.listed("components")
+    }
+
+    /// The tables of data.
+    pub fn tables(&self) -> Vec<Listed> {
+        self.listed("tables")
+    }
+
+    fn listed(&self, block: &str) -> Vec<Listed> {
+        let Some((start, end)) = self.block(block) else { return Vec::new() };
         let listed = self.lines[start..end].iter().filter_map(|line| {
-            let (component, path) = line.trim().split_once(':')?;
+            let (name, path) = line.trim().split_once(':')?;
             let (module, _) = path.trim().split_once("::")?;
-            Some(Listed { component: component.trim().to_owned(), module: module.to_owned() })
+            Some(Listed { name: name.trim().to_owned(), module: module.to_owned() })
         });
         listed.collect()
     }
@@ -102,10 +112,26 @@ impl Listing {
         Some(())
     }
 
-    /// Removes a module, and the components and systems that come from it.
+    /// Adds a table of data, but not its module. Returns nothing if the list does not look
+    /// like one that the editor made.
+    pub fn add_table(&mut self, names: &ComponentNames) -> Option<()> {
+        let ComponentNames { table, type_name } = names;
+        let line = format!("        {table}: {table}::{type_name},");
+        if let Some((_, end)) = self.block("tables") {
+            self.lines.insert(end, line);
+            return Some(());
+        }
+        let (_, end) = self.block("components")?;
+        // Below the closing brace of the components.
+        let new = ["    tables {".to_owned(), line, "    }".to_owned()];
+        self.lines.splice(end + 1..end + 1, new);
+        Some(())
+    }
+
+    /// Removes a module, and the components, tables and systems that come from it.
     pub fn remove_module(&mut self, name: &str) {
         let path = format!("{name}::");
-        for block in ["checks", "bots", "systems", "always", "components"] {
+        for block in ["checks", "bots", "systems", "always", "tables", "components"] {
             let Some((start, end)) = self.block(block) else { continue };
             let is_from_it = |line: &str| {
                 let line = line.trim();
@@ -196,6 +222,33 @@ lindworm::project! {
         assert!(text.contains(expected), "{text}");
         let names = ComponentNames::new("moth").unwrap();
         assert_eq!(Listing::new("fn main() {}").add_component(&names), None);
+    }
+
+    #[test]
+    fn tables_get_a_list_of_their_own_with_the_first_one() {
+        let mut listing = with(&["Moth"]);
+        for name in ["weapons", "enemies"] {
+            let names = ComponentNames::of_table(name).unwrap();
+            listing.add_module(&names.table, &format!("{name}.rs"));
+            listing.add_table(&names).unwrap();
+        }
+        let expected = "        moth: moth::Moth,
+    }
+    tables {
+        weapons: weapons::Weapon,
+        enemies: enemies::Enemy,
+    }
+    // They run";
+        assert!(listing.text().contains(expected), "{}", listing.text());
+        assert_eq!(listing.tables().len(), 2);
+        listing.remove_module("weapons");
+        listing.remove_module("enemies");
+        assert_eq!(
+            listing.text(),
+            with(&["Moth"])
+                .text()
+                .replace("    }\n    // They", "    }\n    tables {\n    }\n    // They")
+        );
     }
 
     #[test]

@@ -206,6 +206,7 @@ mod tests {
             scene,
             sheets: &[],
             components: &[],
+            tables: &[],
             code: &CodeMentions::default(),
             damaged: &Damaged::default(),
         };

@@ -25,6 +25,8 @@ enum Goal {
     Open(String),
     /// A picture or a sound.
     ShowFile(Asset, String),
+    /// A table of data and a row in it, which can be empty.
+    ShowRow(String, String),
     /// Gives a component to the selected objects.
     Add(String),
     /// Selects everything in a scene that has a component.
@@ -119,6 +121,7 @@ fn reach(workspace: &mut Workspace, ui: &mut Ui, goal: Goal) -> Option<Request> 
         Goal::Open(file) => workspace.show_code(&file, None),
         Goal::OpenAt(file, line, column) => workspace.show_code(&file, Some((line, column))),
         Goal::ShowFile(asset, name) => show_file(workspace, asset, &name),
+        Goal::ShowRow(table, row) => super::show_row(workspace, &table, &row),
         Goal::Add(component) => {
             workspace.add_component(&component);
             workspace.view.inspector.marked = Some(component.clone());
@@ -168,6 +171,11 @@ fn find_among(workspace: &Workspace, places: &[Place], text: &str) -> Vec<Found>
             let icon = Some(object_icon(workspace, Some(object)).0);
             let entry = Entry { icon, text: object.name.clone(), ..Entry::default() };
             Some((Entry { hint: scene.clone(), ..entry }, Goal::Select(scene.clone(), *id)))
+        }
+        Place::Row(table, row) => {
+            let (text, hint) = (row.clone(), title(table));
+            let entry = Entry { icon: Some(Icon::Table), text, hint, ..Entry::default() };
+            Some((entry, Goal::ShowRow(table.clone(), row.clone())))
         }
         Place::Code(file, line, column) => {
             let (icon, hint) = (Some(Icon::FileCode), format!("Line {line}"));
@@ -224,6 +232,13 @@ fn find(workspace: &Workspace, text: &str) -> Vec<Found> {
         for name in workspace.assets(asset) {
             let goal = Goal::ShowFile(asset, name.clone());
             add(&name, Some(icon), title(asset.word()), goal);
+        }
+    }
+    for table in &workspace.document.all().tables {
+        let goal = |row: &str| Goal::ShowRow(table.name.clone(), row.to_owned());
+        add(&title(&table.name), Some(Icon::Table), "Data".to_owned(), goal(""));
+        for row in table.rows.iter().filter(|_| !is_empty) {
+            add(&row.name, Some(Icon::Table), title(&table.name), goal(&row.name));
         }
     }
     let components = if is_empty { &[] } else { workspace.components() };

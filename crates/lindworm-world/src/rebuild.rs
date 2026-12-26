@@ -44,6 +44,7 @@ pub trait Rebuild {
 fn is_read_again(kind: Kind) -> bool {
     match kind {
         Kind::Points | Kind::Tiles => true,
+        Kind::List(inner) => is_read_again(*inner),
         Kind::Number
         | Kind::Whole
         | Kind::Switch
@@ -60,6 +61,7 @@ fn is_read_again(kind: Kind) -> bool {
         | Kind::Layers
         | Kind::Object
         | Kind::Choice(_)
+        | Kind::Row(_)
         | Kind::Hidden => false,
     }
 }

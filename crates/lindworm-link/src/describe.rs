@@ -1,6 +1,6 @@
 use lindworm_world::{
-    Align, Angle, Area, Bend, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture,
-    Pointer, Project, Scene, Settings, Swap, Vec2, Vertical, Wish, Writing,
+    Align, Angle, AnyRows, Area, Bend, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look,
+    Picture, Pointer, Project, Scene, Settings, Swap, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
@@ -17,17 +17,12 @@ pub fn describe<W: Project>() -> Vec<ComponentInfo> {
     let mut components = Vec::new();
     for (name, table) in tables {
         table.add(example);
-        let info = |field: &Field| FieldInfo {
-            name: field.name.to_owned(),
-            doc: field.doc.to_owned(),
-            kind: kind(field.kind),
-            range: field.range.map(|ends| ends.map(number)),
-            default: table.read(example, field.name, objects).unwrap_or_default(),
-        };
+        let fields = table.fields().iter();
+        let fields = fields.map(|field| info(field, table.read(example, field.name, objects)));
         components.push(ComponentInfo {
             name: name.to_owned(),
             doc: table.doc().to_owned(),
-            fields: table.fields().iter().map(info).collect(),
+            fields: fields.collect(),
         });
     }
     components
@@ -53,7 +48,31 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),
+        Kind::Row(table) => FieldKind::Row(table.to_owned()),
+        Kind::List(inner) => FieldKind::List(Box::new(self::kind(*inner))),
         Kind::Hidden => FieldKind::Hidden,
+    }
+}
+
+/// The tables of data of a game. They are described as components are, with the values that
+/// a new row has.
+pub fn describe_tables<W: Project>() -> Vec<ComponentInfo> {
+    let world = W::new(0, &Scene::default());
+    let describe = |(name, rows): (&str, &dyn AnyRows)| {
+        let fields = rows.fields().iter();
+        let fields = fields.map(|field| info(field, rows.default_of(field.name)));
+        ComponentInfo { name: name.into(), doc: rows.doc().into(), fields: fields.collect() }
+    };
+    world.rows().into_iter().map(describe).collect()
+}
+
+fn info(field: &Field, default: Option<String>) -> FieldInfo {
+    FieldInfo {
+        name: field.name.to_owned(),
+        doc: field.doc.to_owned(),
+        kind: kind(field.kind),
+        range: field.range.map(|ends| ends.map(number)),
+        default: default.unwrap_or_default(),
     }
 }
 

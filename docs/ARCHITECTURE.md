@@ -81,6 +81,12 @@ The main scene stays for the whole game, and a level is an object in it with eve
 
 How a picture is cut into frames, and what its animations are called, belongs to the picture and not to a scene. In a project, each picture has a file of its own for this. In memory it is a `Sheet` in the main `Scene`, because the rules need it: they choose the frames. The main scene also holds the others, so a running game and a saved run contain everything in one text.
 
+### Tables of data
+
+A table is a struct with `#[derive(Row)]` and a file in `tables`. Its rows are kept as text like the values of a scene, and are part of the main `Scene` for the same reason as the sheets: a run has to contain everything that it was played with. `World::load` turns them into `Rows`, which rules can only read. They are therefore not part of the state or its hash, and a copy of the world shares them.
+
+A row can build on another one. It only has what it says itself, and `DataTable::inherited` looks up the rest, for the game as well as for the editor.
+
 ### Actions of the player
 
 `input.actions` lists what the player can do, and the keys for it. In memory it is a part of the main `Scene`, like the sheets, so every run contains the list that it was played with. The outside turns keys, mouse and controllers into actions, and an input only says which of them were done. A run therefore stays the same with other keys. If the list itself changed since a run, `Actions::since` says which action is which, and the inputs are translated before they are repeated.

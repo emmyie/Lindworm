@@ -78,17 +78,17 @@ impl Document {
         }
     }
 
-    /// The scene that is open. The settings of the game, the actions and the sheets are only
-    /// in [`Document::all`].
+    /// The scene that is open. The settings of the game, the actions, the sheets and the tables
+    /// are only in [`Document::all`].
     pub fn scene(&self) -> &Scene {
         self.get(&self.open).unwrap_or(&self.all)
     }
 
     /// The open scene as if it were the main one, to show what is in it.
     pub fn alone(&self) -> Scene {
-        let Scene { game, chosen, actions, sheets, others, .. } = self.all.clone();
+        let Scene { game, chosen, actions, sheets, tables, others, .. } = self.all.clone();
         let objects = self.scene().objects.clone();
-        Scene { game, chosen, actions, sheets, objects, others, ..Scene::default() }
+        Scene { game, chosen, actions, sheets, tables, objects, others, ..Scene::default() }
     }
 
     /// The main scene, with the settings of the game, the actions, the sheets and the other
@@ -133,8 +133,8 @@ impl Document {
         self.apply_step(name, changes, None)
     }
 
-    /// Puts other scenes, sheets, actions and settings of the game in place of all these, as
-    /// one step.
+    /// Puts other scenes, sheets, tables, actions and settings of the game in place of all
+    /// these, as one step.
     pub fn replace(&mut self, name: &str, all: Scene) -> bool {
         let old = &self.all;
         let mut changes =
@@ -145,6 +145,12 @@ impl Document {
         for sheet in &all.sheets {
             let picture = sheet.picture.clone();
             changes.push(Change::SetSheet { picture, sheet: Some(sheet.clone()) });
+        }
+        for table in old.tables.iter().filter(|table| all.table(&table.name).is_none()) {
+            changes.push(Change::SetTable { name: table.name.clone(), table: None });
+        }
+        for table in &all.tables {
+            changes.push(Change::SetTable { name: table.name.clone(), table: Some(table.clone()) });
         }
         for (gone, _) in old.others.iter().filter(|(name, _)| all.other(name).is_none()) {
             changes.push(Change::RemoveScene { name: gone.clone() });
@@ -287,7 +293,7 @@ impl Document {
     /// Opens a scene that was just changed, unless the open one is among them.
     fn show_changed(&mut self, undone: &[(String, Change)]) {
         let changed = undone.iter().filter_map(|(scene, change)| match change {
-            Change::SetSheet { .. } | Change::SetGame(_) => None,
+            Change::SetSheet { .. } | Change::SetTable { .. } | Change::SetGame(_) => None,
             Change::In { scene, .. } => Some(scene),
             Change::AddScene { name, .. }
             | Change::RemoveScene { name }
@@ -407,7 +413,7 @@ pub(crate) fn numbered(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lindworm_world::{Clip, Part, Sheet};
+    use lindworm_world::{Clip, DataTable, Part, Sheet};
 
     fn object(id: u32, parent: Option<u32>) -> SceneObject {
         let part = Part { component: "place".to_owned(), fields: Vec::new() };
@@ -466,6 +472,7 @@ mod tests {
             Change::RemovePart { object: 1, component: "place".to_owned() },
             set(1, "position", "1 2"),
             Change::SetSheet { picture: "moth.png".to_owned(), sheet: Some(sheet(4)) },
+            Change::SetTable { name: "moths".to_owned(), table: Some(DataTable::new("")) },
         ];
         for change in changes {
             let mut document = document();

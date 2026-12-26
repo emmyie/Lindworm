@@ -23,15 +23,20 @@ const LINE: f32 = 19.0;
 pub enum NewKind {
     Scene,
     Component,
+    Table,
     Code,
     Folder,
 }
 
 impl NewKind {
+    pub const ALL: [NewKind; 5] =
+        [NewKind::Scene, NewKind::Component, NewKind::Table, NewKind::Code, NewKind::Folder];
+
     pub fn title(self) -> &'static str {
         match self {
             NewKind::Scene => "New scene",
             NewKind::Component => "New component in Rust",
+            NewKind::Table => "New table of data",
             NewKind::Code => "New Rust file",
             NewKind::Folder => "New folder",
         }
@@ -41,6 +46,7 @@ impl NewKind {
         match self {
             NewKind::Scene => Icon::Layers,
             NewKind::Component => Icon::Braces,
+            NewKind::Table => Icon::Table,
             NewKind::Code => Icon::FileCode,
             NewKind::Folder => Icon::NewFolder,
         }
@@ -118,7 +124,7 @@ impl NewFile {
         // The game only finds each kind in its own folder.
         let home = match kind {
             NewKind::Scene => SCENES,
-            NewKind::Component | NewKind::Code => "src",
+            NewKind::Component | NewKind::Table | NewKind::Code => "src",
             NewKind::Folder => "",
         };
         let is_home = folder == home || is_inside(&folder, home);
@@ -371,6 +377,7 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
         let hint = match kind {
             NewKind::Scene => "Name, such as cave",
             NewKind::Component => "Name, such as Lantern Light",
+            NewKind::Table => "Name of many things, such as Weapons",
             NewKind::Code => "Name, such as Helpers",
             NewKind::Folder => "Name, such as pictures",
         };
@@ -397,12 +404,18 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
                 .to_owned(),
             (_, Ok(names)) if !is_empty(&new.name) => {
                 let path = join(&new.folder, &format!("{}.rs", names.table));
-                let content =
-                    if kind == NewKind::Component { " with your own data and rules" } else { "" };
+                let content = match kind {
+                    NewKind::Component => " with your own data and rules",
+                    NewKind::Table => ", where each field of the struct is a column",
+                    _ => "",
+                };
                 format!("Writes {path}{content}.")
             }
             (NewKind::Component, _) => {
                 "A component is data that objects can have, with rules that change it.".to_owned()
+            }
+            (NewKind::Table, _) => {
+                "Rows of the same kind that rules read, such as items with their prices.".to_owned()
             }
             (NewKind::Code, _) => {
                 "For code that several components share. It is not a component itself.".to_owned()
@@ -435,6 +448,9 @@ fn ask_for_name(workspace: &mut Workspace, ui: &mut Ui, mut new: NewFile) -> Opt
     let made = match kind {
         NewKind::Scene => workspace.new_scene(&new.name, &new.folder).map(drop),
         NewKind::Component => workspace.new_component(&new.name, &new.folder),
+        NewKind::Table => workspace
+            .new_table(&new.name, &new.folder)
+            .map(|table| super::show_row(workspace, &table, "")),
         NewKind::Code => workspace.new_code_file(&new.name, &new.folder),
         NewKind::Folder => workspace.new_folder(&new.name, &new.folder).map(|path| {
             files::reveal(&mut workspace.view.files, &path);
@@ -490,7 +506,7 @@ fn ask_about_deleting(
     let count = |number: usize, one: &str| {
         if number == 1 { format!("1 {one}") } else { format!("{number} {one}s") }
     };
-    let Deletion { path, files, components, objects, uses, .. } = &deletion;
+    let Deletion { path, files, components, tables, objects, uses, .. } = &deletion;
     let Deletion { is_of_scenes, with_copies, leading_there, can_undo, .. } = &deletion;
     let mut effects = Vec::new();
     if !components.is_empty() {
@@ -500,6 +516,10 @@ fn ask_about_deleting(
             1..4 => format!("removes it from {}", objects.join(", ")),
             many => format!("removes it from {many} objects"),
         });
+    }
+    for (table, rows) in tables {
+        let rows = count(*rows, "row");
+        effects.push(format!("takes the table {} away, with {rows}", title(table)));
     }
     let left = [
         (&deletion.without_picture, "picture"),

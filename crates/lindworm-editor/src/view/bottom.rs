@@ -170,6 +170,7 @@ fn show_finding(
             Goal::File(asset, name) => show_file(workspace, *asset, name),
             Goal::Tick(tick) => workspace.run.show(*tick),
             Goal::GameSettings => workspace.view.wants_game_settings = true,
+            Goal::Row(table, row) => super::show_row(workspace, table, row),
         }
     }
 
@@ -422,7 +423,7 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
                 .map(|action| workspace.commands.key(action));
             return format!("The game gets your keys. {freeze} freezes it, {stop} stops it.");
         }
-        (Screen::Scene | Screen::Code | Screen::Input, Focus::Tree)
+        (Screen::Scene | Screen::Code | Screen::Input | Screen::Data, Focus::Tree)
             if !workspace.selection.is_empty() =>
         {
             "Shift selects up to a row, Ctrl one more. Drag to put objects into others."
@@ -451,6 +452,9 @@ fn hint(workspace: &Workspace, ui: &Ui) -> String {
         }
         (Screen::Input, _) => {
             "Hold a key or a button to see what it does. Play the game to try it out here."
+        }
+        (Screen::Data, _) => {
+            "A dot marks a value that the row has itself. Shift and the wheel move the columns."
         }
         (Screen::Play, _) => return play_hint(workspace),
         (Screen::Scene, _) => match workspace.tool {

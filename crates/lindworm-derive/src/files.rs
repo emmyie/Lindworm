@@ -50,6 +50,16 @@ pub fn scenes() -> Result<TokenStream> {
     Ok(list(files))
 }
 
+pub fn tables() -> Result<TokenStream> {
+    const ENDING: &str = ".table";
+    let files = files("tables", |name| name.ends_with(ENDING))?;
+    let files = files.into_iter().map(|(name, path)| {
+        let table = &name[..name.len() - ENDING.len()];
+        quote!((#table, ::core::include_str!(#path)))
+    });
+    Ok(list(files))
+}
+
 /// A file right in the project, if it has one with this name.
 pub fn single(name: &str) -> Result<TokenStream> {
     let path = project()?.join(name);

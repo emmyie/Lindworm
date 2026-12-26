@@ -45,6 +45,7 @@ mod sounds;
 mod speed;
 mod stage;
 mod stats;
+mod tables;
 #[cfg(test)]
 mod tests;
 mod themes;
@@ -52,6 +53,7 @@ mod themes;
 mod trial;
 mod upgrade;
 mod used;
+mod values;
 mod view;
 mod workspace;
 

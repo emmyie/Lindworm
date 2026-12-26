@@ -347,12 +347,17 @@ impl Workspace {
     /// The names of the objects that use what is in a file or folder.
     pub fn users_of(&self, asset: Asset, path: &str) -> Vec<String> {
         let names = self.assets_in(asset, path);
-        self.named_in_every_scene(|scene| {
+        let mut users = self.named_in_every_scene(|scene| {
             let found = uses_of_assets(asset, scene, self.components());
             let found = found.filter(|found| names.iter().any(|name| name == found.name));
             let mut objects: Vec<u32> = found.map(|found| found.object.id).collect();
             objects.dedup();
             objects
-        })
+        });
+        for name in &names {
+            let rows = self.rows_that_use(&asset.field(), name).into_iter();
+            users.extend(rows.map(|(table, row)| format!("{row} in {table}")));
+        }
+        users
     }
 }

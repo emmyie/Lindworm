@@ -33,6 +33,7 @@ pub struct Game {
     /// It did not answer once, so its answers may no longer fit the questions.
     has_failed: bool,
     pub components: Vec<ComponentInfo>,
+    pub tables: Vec<ComponentInfo>,
     /// Their paths in the code, such as `bots::careful`.
     pub bots: Vec<String>,
     /// The same for what is checked after every tick.
@@ -165,6 +166,7 @@ impl Game {
             built: build.program,
             has_failed: false,
             components: Vec::new(),
+            tables: Vec::new(),
             bots: Vec::new(),
             checks: Vec::new(),
             warnings: build.warnings,
@@ -173,7 +175,8 @@ impl Game {
             strays_from: None,
         };
         match game.next(LONGEST_TICK)? {
-            FromGame::Ready { components, bots, checks, rules, .. } => {
+            FromGame::Ready { components, tables, bots, checks, rules, .. } => {
+                game.tables = tables;
                 game.speed = Speed::new(rules);
                 game.components = components;
                 game.bots = bots;

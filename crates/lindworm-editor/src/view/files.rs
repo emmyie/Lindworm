@@ -10,9 +10,10 @@ use crate::actions::{self, Action, ActionInfo};
 use crate::assets::Asset;
 use crate::filing::{has_fixed_name, is_needed, is_of_editor};
 use crate::project::files::{is_inside, name, parent};
-use crate::project::{ACTIONS, ANIMATIONS, FileEntry, GAME_SETTINGS, RUNS, SCENES};
+use crate::project::{ACTIONS, ANIMATIONS, FileEntry, GAME_SETTINGS, RUNS, SCENES, TABLES};
 use crate::scenes::scene_name;
 use crate::stage::snap;
+use crate::tables::table_name;
 use crate::used::Used;
 use crate::workspace::{Focus, Screen, Workspace};
 
@@ -36,9 +37,9 @@ impl Default for FilesState {
         FilesState {
             marked: None,
             renaming: None,
-            // The editor writes the animations itself. Pictures and sounds are many,
+            // The editor writes the animations and tables itself. Pictures and sounds are many,
             // and would push the scenes out of sight.
-            closed: [ANIMATIONS]
+            closed: [ANIMATIONS, TABLES]
                 .into_iter()
                 .chain(Asset::ALL.map(Asset::folder))
                 .map(str::to_owned)
@@ -74,7 +75,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     if ui.icon_button(button, Icon::Plus, "New file or folder", ui.is_open(menu)) {
         ui.open(menu);
     }
-    let kinds = [NewKind::Scene, NewKind::Component, NewKind::Code, NewKind::Folder];
+    let kinds = NewKind::ALL;
     let mut entries = kinds.map(|kind| entry(kind.icon(), kind.title())).to_vec();
     let add = ActionInfo::of(Action::AddFiles);
     entries.push(Entry { icon: add.icon, separate: true, ..entry(Icon::Image, add.name) });
@@ -214,6 +215,8 @@ fn open(workspace: &mut Workspace, entry: &FileEntry) {
         workspace.show_scene(&scene);
     } else if entry.path == ACTIONS && workspace.damaged_files().actions.is_none() {
         workspace.screen = Screen::Input;
+    } else if let Some(table) = table_name(&entry.path) {
+        super::show_row(workspace, table, "");
     } else if entry.path == GAME_SETTINGS && workspace.damaged_files().game.is_none() {
         workspace.view.wants_game_settings = true;
     } else if let Some(code) = code_name(&entry.path) {
@@ -257,6 +260,7 @@ fn icon_of(workspace: &Workspace, entry: &FileEntry) -> Icon {
         Some("frames") => Icon::Play,
         Some("run") => Icon::Rewind,
         Some("actions") => Icon::Keyboard,
+        Some("table") => Icon::Table,
         _ => Icon::File,
     }
 }
@@ -272,12 +276,14 @@ fn show_row(workspace: &mut Workspace, ui: &mut Ui, line: Rect, entry: &FileEntr
             workspace.code.current().is_some_and(|file| Some(file.name.as_str()) == code)
         }
         Screen::Input => entry.path == ACTIONS,
+        Screen::Data => table_name(&entry.path) == Some(workspace.view.tables.shown()),
         Screen::Play => false,
     };
     let open_file = workspace.code.open.iter().find(|file| Some(file.name.as_str()) == code);
     let is_saved = open_file.is_none_or(|file| file.is_saved())
         && scene.is_none_or(|scene| workspace.is_scene_saved(scene))
         && (entry.path != ACTIONS || workspace.are_actions_saved())
+        && table_name(&entry.path).is_none_or(|table| workspace.is_table_saved(table))
         && (entry.path != GAME_SETTINGS || workspace.is_game_saved());
 
     let back = line.inset(5.0, 0.0);
@@ -396,7 +402,7 @@ fn drop_into_scene(workspace: &mut Workspace, mouse: [f32; 2], path: &str) {
     let is_scene_shown = match workspace.screen {
         Screen::Scene => true,
         Screen::Code | Screen::Input => workspace.run.moment().is_none(),
-        Screen::Play => false,
+        Screen::Data | Screen::Play => false,
     };
     if !is_scene_shown || !area.contains(mouse) {
         return;
@@ -494,7 +500,7 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
             choices.push((Choice::Play, Entry { disabled: !workspace.run.is_ready(), ..play }));
         }
     } else {
-        for kind in [NewKind::Scene, NewKind::Component, NewKind::Code, NewKind::Folder] {
+        for kind in NewKind::ALL {
             choices.push((Choice::New(kind), entry(kind.icon(), kind.title())));
         }
     }

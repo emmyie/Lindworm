@@ -12,6 +12,6 @@ pub use export::{Exporter, Platform, first_error, licenses_of_editor, use_tested
 pub use files::{FileChange, FileEntry};
 pub use folder::{
     ACTIONS, ANIMATIONS, Folder, GAME_SETTINGS, MAIN_FILE, OwnCode, RUNS, SCENE_FILE, SCENES,
-    engine_crate, manual, package_of, with_engine_crate, written,
+    TABLES, engine_crate, manual, package_of, with_engine_crate, written,
 };
 pub use listing::Listing;

@@ -167,9 +167,10 @@ fn show_screens(workspace: &mut Workspace, ui: &mut Ui, bar: Rect) {
         (Icon::Shapes, "Scene", Screen::Scene, Action::ShowScene),
         (Icon::Code, "Code", Screen::Code, Action::ShowCode),
         (Icon::Keyboard, "Input", Screen::Input, Action::ShowInput),
+        (Icon::Table, "Data", Screen::Data, Action::ShowData),
         (Icon::Rewind, "Play", Screen::Play, Action::ShowPlay),
     ];
-    let mut group = bar.middle(352.0, 30.0);
+    let mut group = bar.middle(440.0, 30.0);
     ui.round(group, ui.theme.field);
     for (icon, name, screen, action) in screens {
         let button = group.cut_left(88.0).inset(2.0, 2.0);

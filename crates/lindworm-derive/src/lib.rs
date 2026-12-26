@@ -27,6 +27,17 @@ pub fn component(input: TokenStream) -> TokenStream {
     component::derive(&input).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
+/// Makes a struct usable as a row of a table of data, such as an item with its price. Name
+/// the table in `project!`.
+///
+/// As for a component, it implements `Default`, `Clone` and `StateHash`, the comments are
+/// shown in the editor, and `#[default(4.5)]` is for the value of a new row.
+#[proc_macro_derive(Row, attributes(default, range))]
+pub fn row(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    component::derive_row(&input).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
 /// Makes an enum without values usable as a field of a component.
 ///
 /// It also implements `Clone`, `Copy`, `PartialEq`, `Eq` and `StateHash`. The
@@ -61,6 +72,13 @@ pub fn fonts(_: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn animations(_: TokenStream) -> TokenStream {
     files::animations().unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// All files in the folder `tables` of the package that uses this, with the names of the
+/// tables, as `&[(&str, &str)]`.
+#[proc_macro]
+pub fn tables(_: TokenStream) -> TokenStream {
+    files::tables().unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 /// The file `input.actions` of the package that uses this, as `Option<&str>`.

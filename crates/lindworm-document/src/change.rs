@@ -1,4 +1,4 @@
-use lindworm_world::{Actions, GameSettings, MAIN, Part, Scene, SceneObject, Sheet};
+use lindworm_world::{Actions, DataTable, GameSettings, MAIN, Part, Scene, SceneObject, Sheet};
 
 /// One edit of the scene that is open. Objects are named by their lasting ids.
 ///
@@ -47,6 +47,11 @@ pub enum Change {
         picture: String,
         sheet: Option<Sheet>,
     },
+    /// Puts other rows into a table of data. Without a table, it goes away.
+    SetTable {
+        name: String,
+        table: Option<DataTable>,
+    },
     /// Puts other actions in place of all there are.
     SetActions(Actions),
     /// Puts other settings in place of those of the whole game.
@@ -81,6 +86,10 @@ impl Change {
                 let sheet = sheet.filter(|sheet| !sheet.is_plain());
                 let sheet = set_sheet(&mut all.sheets, &picture, sheet)?;
                 Some(Change::SetSheet { picture, sheet })
+            }
+            Change::SetTable { name, table } => {
+                let table = set_table(&mut all.tables, &name, table)?;
+                Some(Change::SetTable { name, table })
             }
             Change::SetActions(actions) => {
                 let old = std::mem::replace(&mut all.actions, actions);
@@ -170,6 +179,7 @@ impl Change {
             }
             // They are about more than one scene.
             Change::SetSheet { .. }
+            | Change::SetTable { .. }
             | Change::SetActions(_)
             | Change::SetGame(_)
             | Change::In { .. }
@@ -189,6 +199,7 @@ impl Change {
                 Change::SetField { object: b, component: d, field: g, .. },
             ) => (a, c, f) == (b, d, g),
             (Change::SetSheet { picture: a, .. }, Change::SetSheet { picture: b, .. }) => a == b,
+            (Change::SetTable { name: a, .. }, Change::SetTable { name: b, .. }) => a == b,
             (Change::SetActions(_), Change::SetActions(_))
             | (Change::SetGame(_), Change::SetGame(_)) => true,
             _ => false,
@@ -225,6 +236,22 @@ fn set_sheet(
         sheets.push(Sheet { picture: picture.to_owned(), ..sheet });
     }
     sheets.sort_by(|one, other| one.picture.cmp(&other.picture));
+    (!is_same).then_some(old)
+}
+
+/// The same for a table.
+fn set_table(
+    tables: &mut Vec<DataTable>,
+    name: &str,
+    table: Option<DataTable>,
+) -> Option<Option<DataTable>> {
+    let place = tables.iter().position(|table| table.name == name);
+    let old = place.map(|place| tables.remove(place));
+    let is_same = old == table;
+    if let Some(table) = table {
+        tables.push(DataTable { name: name.to_owned(), ..table });
+    }
+    tables.sort_by(|one, other| one.name.cmp(&other.name));
     (!is_same).then_some(old)
 }
 

@@ -4,22 +4,32 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
-use lindworm_world::{Actions, GameSettings, MAIN, Scene, SceneError, Sheet};
+use lindworm_world::{Actions, DataTable, GameSettings, MAIN, Scene, SceneError, Sheet};
 
 use crate::Document;
 use crate::piece::Piece;
 
 const SHEET: &str = ".frames";
 const SCENE: &str = ".scene";
+const TABLE: &str = ".table";
+
+/// Where the files of a document are.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    /// Three folders.
+    pub scenes: PathBuf,
+    pub animations: PathBuf,
+    pub tables: PathBuf,
+    /// Two files.
+    pub actions: PathBuf,
+    pub game: PathBuf,
+}
 
 /// The files that a document comes from: one for each scene, one for each picture
-/// that is cut into frames, one for the actions of the player, and one for the settings of
-/// the game.
+/// that is cut into frames, one for each table of data, one for the actions of the player, and
+/// one for the settings of the game.
 pub struct Files {
-    scenes: PathBuf,
-    animations: PathBuf,
-    actions: PathBuf,
-    game: PathBuf,
+    paths: Paths,
     /// What the files are known to contain.
     known: Texts,
     saved: Scene,
@@ -31,11 +41,12 @@ pub struct Files {
     damaged: Damaged,
 }
 
-/// Problems by the names of the scenes and pictures.
+/// Problems by the names of the scenes, pictures and tables.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Damaged {
     pub scenes: BTreeMap<String, String>,
     pub sheets: BTreeMap<String, String>,
+    pub tables: BTreeMap<String, String>,
     /// About the file with the actions.
     pub actions: Option<String>,
     /// About the file with the settings of the game.
@@ -45,11 +56,12 @@ pub struct Damaged {
 /// What is in a file, or what is wrong with it if it is no text.
 type Content = Result<String, String>;
 
-/// What is in the files, by the names of the scenes and pictures.
+/// What is in the files, by the names of the scenes, pictures and tables.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 struct Texts {
     scenes: BTreeMap<String, Content>,
     sheets: BTreeMap<String, Content>,
+    tables: BTreeMap<String, Content>,
     /// Nothing if there is no such file.
     actions: Option<Content>,
     game: Option<Content>,
@@ -83,26 +95,23 @@ pub fn scene_file(name: &str) -> String {
     format!("{name}{SCENE}")
 }
 
+/// The file for a table in the folder `tables`.
+pub fn table_file(name: &str) -> String {
+    format!("{name}{TABLE}")
+}
+
 impl Files {
-    /// Opens the scenes and sheets in two folders, and the file with the actions. Only
-    /// the main scene has to be there. Another scene that is damaged is missing in the
-    /// document, a picture whose file is damaged is not cut into frames, and without a
+    /// Opens the scenes, sheets and tables in their folders, and the single files. Only
+    /// the main scene has to be there. Another scene or a table that is damaged is missing in
+    /// the document, a picture whose file is damaged is not cut into frames, and without a
     /// good file for them there are no actions.
     ///
     /// # Errors
     ///
     /// If a file cannot be read, or if the main scene is missing or damaged.
-    pub fn open(
-        scenes: &Path,
-        animations: &Path,
-        actions: &Path,
-        game: &Path,
-    ) -> Result<(Files, Document), String> {
+    pub fn open(paths: Paths) -> Result<(Files, Document), String> {
         let mut files = Files {
-            scenes: scenes.to_owned(),
-            animations: animations.to_owned(),
-            actions: actions.to_owned(),
-            game: game.to_owned(),
+            paths,
             known: Texts::default(),
             saved: Scene::default(),
             saved_revision: Some(0),
@@ -140,6 +149,10 @@ impl Files {
             }
     }
 
+    pub fn is_table_saved(&self, document: &Document, name: &str) -> bool {
+        document.all().table(name) == self.saved.table(name)
+    }
+
     pub fn are_actions_saved(&self, document: &Document) -> bool {
         document.all().actions == self.saved.actions
     }
@@ -150,10 +163,11 @@ impl Files {
 
     fn read(&self) -> io::Result<Texts> {
         let mut texts = Texts::default();
-        read_folder(&self.scenes, SCENE, &mut texts.scenes)?;
-        read_folder(&self.animations, SHEET, &mut texts.sheets)?;
-        texts.actions = read_single(&self.actions)?;
-        texts.game = read_single(&self.game)?;
+        read_folder(&self.paths.scenes, SCENE, &mut texts.scenes)?;
+        read_folder(&self.paths.animations, SHEET, &mut texts.sheets)?;
+        read_folder(&self.paths.tables, TABLE, &mut texts.tables)?;
+        texts.actions = read_single(&self.paths.actions)?;
+        texts.game = read_single(&self.paths.game)?;
         Ok(texts)
     }
 
@@ -178,6 +192,12 @@ impl Files {
                 Err(problem) => _ = damaged.sheets.insert(picture.clone(), problem),
             }
         }
+        for (name, text) in &texts.tables {
+            match read_table(name, text) {
+                Ok(table) => all.tables.push(table),
+                Err(problem) => _ = damaged.tables.insert(name.clone(), problem),
+            }
+        }
         match texts.actions.as_ref().map(read_actions) {
             Some(Ok(actions)) => all.actions = actions,
             Some(Err(problem)) => damaged.actions = Some(problem),
@@ -193,10 +213,11 @@ impl Files {
 
     fn path(&self, piece: &Piece) -> PathBuf {
         match piece {
-            Piece::Scene(name) => self.scenes.join(scene_file(name)),
-            Piece::Sheet(picture) => self.animations.join(sheet_file(picture)),
-            Piece::Actions => self.actions.clone(),
-            Piece::Game => self.game.clone(),
+            Piece::Scene(name) => self.paths.scenes.join(scene_file(name)),
+            Piece::Sheet(picture) => self.paths.animations.join(sheet_file(picture)),
+            Piece::Table(name) => self.paths.tables.join(table_file(name)),
+            Piece::Actions => self.paths.actions.clone(),
+            Piece::Game => self.paths.game.clone(),
         }
     }
 
@@ -205,6 +226,7 @@ impl Files {
         match piece {
             Piece::Scene(name) => scene_file(name),
             Piece::Sheet(picture) => sheet_file(picture),
+            Piece::Table(name) => table_file(name),
             Piece::Actions | Piece::Game => {
                 self.path(piece).file_name().unwrap_or_default().to_string_lossy().into_owned()
             }
@@ -288,7 +310,10 @@ impl Files {
     pub fn take_theirs(&mut self, document: &mut Document) -> Result<(), String> {
         let texts = self.read().map_err(|error| error.to_string())?;
         if !texts.scenes.contains_key(MAIN) {
-            return Err(format!("{} is missing", self.scenes.join(scene_file(MAIN)).display()));
+            return Err(format!(
+                "{} is missing",
+                self.paths.scenes.join(scene_file(MAIN)).display()
+            ));
         }
         self.refused = None;
         let news = self.news(texts);
@@ -342,12 +367,13 @@ impl Files {
         let is_plain = |picture: &str, content: &Content| {
             read_sheet(picture, content).is_ok_and(|sheet| sheet.is_plain())
         };
-        let actions = Single { path: &self.actions, read: read_actions, write: Actions::write };
+        let actions =
+            Single { path: &self.paths.actions, read: read_actions, write: Actions::write };
         let actions = actions.prepare(&all.actions)?;
-        let game = Single { path: &self.game, read: read_game, write: GameSettings::write };
+        let game = Single { path: &self.paths.game, read: read_game, write: GameSettings::write };
         let game = game.prepare(&all.game)?;
         let mut sheet_files = Folder {
-            path: &self.animations,
+            path: &self.paths.animations,
             ending: SHEET,
             known: &mut self.known.sheets,
             damaged: &mut self.damaged.sheets,
@@ -355,9 +381,18 @@ impl Files {
             // Somebody may want to fill an empty one.
             is_kept: &is_plain,
         };
+        let tables = all.tables.iter().map(|table| (table.name.as_str(), table.write()));
+        let mut table_files = Folder {
+            path: &self.paths.tables,
+            ending: TABLE,
+            known: &mut self.known.tables,
+            damaged: &mut self.damaged.tables,
+            normal: &|name, content| Some(read_table(name, content).ok()?.write()),
+            is_kept: &|_, _| false,
+        };
         let scenes = document.scenes().map(|(name, scene)| (name, scene.write_objects()));
         let mut scene_files = Folder {
-            path: &self.scenes,
+            path: &self.paths.scenes,
             ending: SCENE,
             known: &mut self.known.scenes,
             damaged: &mut self.damaged.scenes,
@@ -366,8 +401,10 @@ impl Files {
         };
         // If one of them cannot be written, no file changes.
         let sheets = sheet_files.prepare(sheets.collect())?;
+        let tables = table_files.prepare(tables.collect())?;
         let scenes = scene_files.prepare(scenes.collect())?;
         sheet_files.put(sheets.wanted)?;
+        table_files.put(tables.wanted)?;
         scene_files.put(scenes.wanted)?;
         let (actions, new_actions) = actions;
         if let Some(file) = new_actions {
@@ -382,6 +419,7 @@ impl Files {
         }
         self.known.game = game;
         sheet_files.remove(sheets.unneeded)?;
+        table_files.remove(tables.unneeded)?;
         scene_files.remove(scenes.unneeded)?;
         self.remember(document);
         Ok(())
@@ -407,6 +445,7 @@ impl Texts {
         match piece {
             Piece::Scene(name) => self.scenes.get(name),
             Piece::Sheet(picture) => self.sheets.get(picture),
+            Piece::Table(name) => self.tables.get(name),
             Piece::Actions => self.actions.as_ref(),
             Piece::Game => self.game.as_ref(),
         }
@@ -418,6 +457,7 @@ impl Texts {
         for texts in [self, before] {
             pieces.extend(texts.scenes.keys().cloned().map(Piece::Scene));
             pieces.extend(texts.sheets.keys().cloned().map(Piece::Sheet));
+            pieces.extend(texts.tables.keys().cloned().map(Piece::Table));
         }
         // Without the main scene, something like a whole folder was removed. That is
         // not taken over, and writing it all again loses nothing.
@@ -434,6 +474,7 @@ impl Texts {
         match piece {
             Piece::Scene(name) => put(&mut self.scenes, name, content),
             Piece::Sheet(picture) => put(&mut self.sheets, picture, content),
+            Piece::Table(name) => put(&mut self.tables, name, content),
             Piece::Actions => self.actions = content,
             Piece::Game => self.game = content,
         }
@@ -445,6 +486,7 @@ impl Damaged {
         match piece {
             Piece::Scene(name) => self.scenes.get(name),
             Piece::Sheet(picture) => self.sheets.get(picture),
+            Piece::Table(name) => self.tables.get(name),
             Piece::Actions => self.actions.as_ref(),
             Piece::Game => self.game.as_ref(),
         }
@@ -455,6 +497,7 @@ impl Damaged {
         match piece {
             Piece::Scene(name) => put(&mut self.scenes, name, problem),
             Piece::Sheet(picture) => put(&mut self.sheets, picture, problem),
+            Piece::Table(name) => put(&mut self.tables, name, problem),
             Piece::Actions => self.actions = problem,
             Piece::Game => self.game = problem,
         }
@@ -474,6 +517,10 @@ fn read_scene(content: &Content) -> Result<Scene, String> {
 
 fn read_sheet(picture: &str, content: &Content) -> Result<Sheet, String> {
     Sheet::parse(picture, content.as_ref()?).map_err(|error| problem(&error))
+}
+
+fn read_table(name: &str, content: &Content) -> Result<DataTable, String> {
+    DataTable::parse(name, content.as_ref()?).map_err(|error| problem(&error))
 }
 
 fn read_actions(content: &Content) -> Result<Actions, String> {
@@ -750,7 +797,53 @@ fn write_new(path: &Path, content: &[u8], permissions: Option<fs::Permissions>) 
 mod tests {
     use super::*;
     use crate::Change;
-    use lindworm_world::Clip;
+    use lindworm_world::{Clip, DataRow};
+
+    /// Where everything is if the scenes are right in this folder.
+    fn paths(folder: &Path) -> Paths {
+        Paths {
+            scenes: folder.to_owned(),
+            animations: folder.join("animations"),
+            tables: folder.join("tables"),
+            actions: folder.join("input.actions"),
+            game: folder.join("game.settings"),
+        }
+    }
+
+    #[test]
+    fn every_table_has_its_own_file() {
+        let folder = std::env::temp_dir().join(format!("lindworm-tables-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("main.scene"), "lindworm-scene 1\n").unwrap();
+        let (mut files, mut document) = Files::open(paths(&folder)).unwrap();
+        let moths = |rows: &[&str]| {
+            let row = |name: &&str| DataRow { name: (*name).to_owned(), ..DataRow::default() };
+            let table = DataTable { rows: rows.iter().map(row).collect(), ..DataTable::new("") };
+            Change::SetTable { name: "moths".to_owned(), table: Some(table) }
+        };
+        document.apply("Add a table", [moths(&["luna"])]);
+        files.save(&mut document).unwrap();
+        let path = folder.join("tables/moths.table");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "lindworm-table 1\n\nrow luna\n");
+        assert_eq!(Files::open(paths(&folder)).unwrap().1.all(), document.all());
+
+        // Another program changes it, first alone and then at the same time.
+        fs::write(&path, "lindworm-table 1\n\nrow atlas\n").unwrap();
+        assert_eq!(files.take_from_disk(&mut document), Ok(true));
+        assert!(document.all().table("moths").unwrap().row("atlas").is_some());
+        document.apply("Add a row", [moths(&["atlas", "luna"])]);
+        fs::write(&path, "lindworm-table 1\n").unwrap();
+        let Err(SaveError::Changed(names)) = files.save(&mut document) else { panic!("saved") };
+        assert_eq!(names, ["moths.table"]);
+
+        // One that is damaged is missing, and stays on the disk.
+        fs::write(&path, "half a table").unwrap();
+        let (mut files, mut document) = Files::open(paths(&folder)).unwrap();
+        assert!(document.all().tables.is_empty() && files.damaged().tables.contains_key("moths"));
+        files.save(&mut document).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "half a table");
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn saving_notices_changes_by_others() {
@@ -759,13 +852,7 @@ mod tests {
         let path = folder.join("main.scene");
         fs::write(&path, "lindworm-scene 1\n\nobject 00000001 Moth\n").unwrap();
 
-        let (mut file, mut document) = Files::open(
-            &folder,
-            &folder.join("animations"),
-            &folder.join("input.actions"),
-            &folder.join("game.settings"),
-        )
-        .unwrap();
+        let (mut file, mut document) = Files::open(paths(&folder)).unwrap();
         assert!(file.is_saved(&document));
         document.apply("Rename", [Change::Rename { object: 1, name: "Moon".to_owned() }]);
         assert!(!file.is_saved(&document));
@@ -774,18 +861,7 @@ mod tests {
         document.redo();
         file.save(&mut document).unwrap();
         assert!(file.is_saved(&document));
-        assert_eq!(
-            Files::open(
-                &folder,
-                &folder.join("animations"),
-                &folder.join("input.actions"),
-                &folder.join("game.settings")
-            )
-            .unwrap()
-            .1
-            .scene(),
-            document.scene()
-        );
+        assert_eq!(Files::open(paths(&folder)).unwrap().1.scene(), document.scene());
 
         document.apply("Rename", [Change::Rename { object: 1, name: "Sun".to_owned() }]);
         fs::write(&path, "lindworm-scene 1\n").unwrap();
@@ -805,13 +881,7 @@ mod tests {
         let path = folder.join("main.scene");
         let written = |name: &str| format!("lindworm-scene 1\n\nobject 00000001 {name}\n");
         fs::write(&path, written("Moth")).unwrap();
-        let (mut file, mut document) = Files::open(
-            &folder,
-            &folder.join("animations"),
-            &folder.join("input.actions"),
-            &folder.join("game.settings"),
-        )
-        .unwrap();
+        let (mut file, mut document) = Files::open(paths(&folder)).unwrap();
         assert_eq!(file.take_from_disk(&mut document), Ok(false));
 
         fs::write(&path, written("Moon")).unwrap();
@@ -841,14 +911,7 @@ mod tests {
         let (path, animations) = (folder.join("main.scene"), folder.join("animations"));
         fs::create_dir_all(&folder).unwrap();
         fs::write(&path, "lindworm-scene 1\n").unwrap();
-        let open = || {
-            Files::open(
-                &folder,
-                &animations,
-                &folder.join("input.actions"),
-                &folder.join("game.settings"),
-            )
-        };
+        let open = || Files::open(paths(&folder));
         let (mut file, mut document) = open().unwrap();
         let cut = |picture: &str, columns| {
             let clips = vec![Clip::new("walk", 0, columns - 1)];
@@ -897,10 +960,7 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("main.scene"), "lindworm-scene 1\n").unwrap();
         let path = folder.join("game.settings");
-        let open = || {
-            Files::open(&folder, &folder.join("animations"), &folder.join("input.actions"), &path)
-                .unwrap()
-        };
+        let open = || Files::open(paths(&folder)).unwrap();
         let (mut files, mut document) = open();
         files.save(&mut document).unwrap();
         assert!(!path.exists(), "a game with the usual settings has no such file");
@@ -946,8 +1006,7 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("main.scene"), "lindworm-scene 1\n").unwrap();
         let path = folder.join("input.actions");
-        let game = folder.join("game.settings");
-        let open = || Files::open(&folder, &folder.join("animations"), &path, &game).unwrap();
+        let open = || Files::open(paths(&folder)).unwrap();
         let (mut files, mut document) = open();
         files.save(&mut document).unwrap();
         assert!(!path.exists(), "a game without actions has no such file");
@@ -988,13 +1047,7 @@ mod tests {
         let (path, animations) = (folder.join("main.scene"), folder.join("animations"));
         fs::create_dir_all(&folder).unwrap();
         fs::write(&path, "lindworm-scene 1\n").unwrap();
-        let (mut file, mut document) = Files::open(
-            &folder,
-            &animations,
-            &folder.join("input.actions"),
-            &folder.join("game.settings"),
-        )
-        .unwrap();
+        let (mut file, mut document) = Files::open(paths(&folder)).unwrap();
         let sheet = Some(Sheet { columns: 4, ..Sheet::new("moth.png") });
         let cut = Change::SetSheet { picture: "moth.png".to_owned(), sheet };
         let moth = Scene::parse("lindworm-scene 1\n\nobject 00000001 Moth\n").unwrap();
@@ -1035,12 +1088,7 @@ mod tests {
             symlink(to, scenes.join(link)).unwrap();
         }
         symlink(&scenes, other.join("back")).unwrap();
-        let open = Files::open(
-            &scenes,
-            &root.join("animations"),
-            &root.join("input.actions"),
-            &root.join("game.settings"),
-        );
+        let open = Files::open(paths(&scenes));
         let (mut files, mut document) = open.unwrap();
         let names: Vec<&str> = document.scenes().map(|(name, _)| name).collect();
         assert_eq!(names, ["main", "c/gate", "rooms/cave"]);
@@ -1130,13 +1178,7 @@ mod tests {
         let plain = animations.join("plain.png.frames");
         fs::write(&plain, "lindworm-frames 1\ncolumns 1\n").unwrap();
 
-        let (mut file, mut document) = Files::open(
-            &folder,
-            &animations,
-            &folder.join("input.actions"),
-            &folder.join("game.settings"),
-        )
-        .unwrap();
+        let (mut file, mut document) = Files::open(paths(&folder)).unwrap();
         assert_eq!(file.damaged().sheets.keys().collect::<Vec<_>>(), ["moth.png"]);
         assert!(file.damaged().sheets["moth.png"].starts_with("line 5: "), "{:?}", file.damaged());
         assert_eq!(document.all().sheets.len(), 1);
@@ -1152,13 +1194,7 @@ mod tests {
         // A letter in another encoding could be read, but not be written back.
         let latin = b"lindworm-scene 1\n\nobject 00000001 Caf\xe9\n";
         fs::write(folder.join("cafe.scene"), latin).unwrap();
-        let (mut other, all) = Files::open(
-            &folder,
-            &animations,
-            &folder.join("input.actions"),
-            &folder.join("game.settings"),
-        )
-        .unwrap();
+        let (mut other, all) = Files::open(paths(&folder)).unwrap();
         assert_eq!(other.damaged().scenes["cafe"], "line 3: this is no text in UTF-8");
         let mut all = all;
         other.save(&mut all).unwrap();
@@ -1191,15 +1227,8 @@ mod tests {
         write("rooms/cave", &named("Cave"));
         let marks = "lindworm-scene 1\n<<<<<<< HEAD\n";
         write("torn", marks);
-        let open = || {
-            Files::open(
-                &scenes,
-                &animations,
-                &scenes.join("input.actions"),
-                &scenes.join("game.settings"),
-            )
-            .unwrap()
-        };
+        let open =
+            || Files::open(Paths { animations: animations.clone(), ..paths(&scenes) }).unwrap();
         let (mut files, mut document) = open();
         assert_eq!(
             document.scenes().map(|(name, _)| name).collect::<Vec<_>>(),

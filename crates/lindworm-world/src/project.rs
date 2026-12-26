@@ -19,10 +19,10 @@ use crate::tween::{TweenPart, Tweening, tween_all};
 use crate::view::{Cameras, view_with_mouse};
 use crate::writing::write_on;
 use crate::{
-    AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing, Drawing, Entry,
-    GameSettings, Hit, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad, Pads, Pages,
-    Particles, Picker, Picture, Pin, Place, PushButton, Saved, Scene, Settings, Shape, Sheet,
-    Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
+    AnyRows, AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing,
+    Drawing, Entry, GameSettings, Hit, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad,
+    Pads, Pages, Particles, Picker, Picture, Pin, Place, PushButton, Saved, Scene, Settings, Shape,
+    Sheet, Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
     Transition, Tween,
 };
 
@@ -139,6 +139,11 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
 
     fn tables_mut(&mut self) -> (&mut Objects, Vec<(&'static str, &mut dyn AnyTable)>);
+
+    /// Every table of data with its name, in the order of the list in the code.
+    fn rows(&self) -> Vec<(&'static str, &dyn AnyRows)>;
+
+    fn rows_mut(&mut self) -> Vec<(&'static str, &mut dyn AnyRows)>;
 
     /// Where the mouse points to in the world. If the window is shared, it is what the player
     /// sees in whose part the mouse is.
@@ -591,6 +596,9 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// `world.restart()` starts from the beginning, for example after the player lost.
 /// `world.pause()` stops the game until `world.resume()`.
 ///
+/// After the components, there can be a list of tables of data, such as
+/// `tables { weapons: Weapon }`. Each is a field with [`Rows`](crate::Rows).
+///
 /// Systems run one after the other, in the order of the list, 60 times per
 /// second. The name of the game is the name of its package.
 ///
@@ -637,6 +645,7 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 macro_rules! project {
     (
         components { $($table:ident: $component:ty),* $(,)? }
+        $(tables { $($rows:ident: $row:ty),* $(,)? })?
         $(always { $($always:path),* $(,)? })?
         systems { $($system:path),* $(,)? }
         $(bots { $($bot:path),* $(,)? })?
@@ -673,6 +682,8 @@ macro_rules! project {
             bar: $crate::Bar,
             $($table: $component,)*
             ;
+            $($($rows: $row,)*)?
+            ;
             $($($always),*)?
             ;
             $($system),*
@@ -688,7 +699,7 @@ macro_rules! project {
 #[macro_export]
 macro_rules! __world {
     (
-        $($table:ident: $component:ty,)* ;
+        $($table:ident: $component:ty,)* ; $($rows:ident: $row:ty,)* ;
         $($always:path),* ; $($system:path),* ; $($bot:path),* ; $($check:path),*
     ) => {
         /// The state of the game: every object, one table for each component,
@@ -706,6 +717,7 @@ macro_rules! __world {
             pub log: $crate::Log,
             pub debug: $crate::DebugDrawing,
             $(pub $table: $crate::Table<$component>,)*
+            $(pub $rows: $crate::Rows<$row>,)*
             #[doc(hidden)]
             pub __pause: $crate::__private::Pause,
             #[doc(hidden)]
@@ -715,6 +727,10 @@ macro_rules! __world {
             #[doc(hidden)]
             pub __loose: $crate::__private::Loose,
         }
+
+        $(impl $crate::InTable for $row {
+            const TABLE: &'static str = stringify!($rows);
+        })*
 
         impl $crate::StateHash for World {
             fn hash_into(&self, hasher: &mut $crate::StateHasher) {
@@ -737,6 +753,7 @@ macro_rules! __world {
                     log: ::core::default::Default::default(),
                     debug: ::core::default::Default::default(),
                     $($table: $crate::Table::new(),)*
+                    $($rows: ::core::default::Default::default(),)*
                     __pause: ::core::default::Default::default(),
                     __beginning: ::core::default::Default::default(),
                     __index: ::core::default::Default::default(),
@@ -1033,6 +1050,7 @@ macro_rules! __world {
                             sounds: world.sounds.clone(),
                             log: world.log.clone(),
                             debug: world.debug.clone(),
+                            $($rows: world.$rows.clone(),)*
                             ..start
                         };
                         $crate::__private::begin_effects(world);
@@ -1063,6 +1081,8 @@ macro_rules! __world {
                     log: self.log.rebuilt(),
                     debug: self.debug.rebuilt(),
                     $($table: self.$table.rebuilt(),)*
+                    // They never change, and nothing in them is a shortcut.
+                    $($rows: self.$rows.clone(),)*
                     __pause: self.__pause.rebuilt(),
                     __beginning: scenes,
                     __index: self.__index.rebuilt(),
@@ -1082,6 +1102,8 @@ macro_rules! __world {
                 let World {
                     tick, objects, keys, settings, saved, random, touches, sounds, log, debug,
                     $($table,)*
+                    // The same as those of the scenes, which every run contains.
+                    $($rows: _,)*
                     __pause,
                     // It is the same after every tick of a run.
                     __beginning: beginning,
@@ -1335,6 +1357,22 @@ macro_rules! __world {
                     $((stringify!($table), &mut self.$table as &mut dyn $crate::AnyTable)),*
                 ]);
                 (&mut self.objects, tables)
+            }
+
+            fn rows(
+                &self,
+            ) -> $crate::__private::Vec<(&'static str, &dyn $crate::AnyRows)> {
+                $crate::__private::Vec::from([
+                    $((stringify!($rows), &self.$rows as &dyn $crate::AnyRows)),*
+                ])
+            }
+
+            fn rows_mut(
+                &mut self,
+            ) -> $crate::__private::Vec<(&'static str, &mut dyn $crate::AnyRows)> {
+                $crate::__private::Vec::from([
+                    $((stringify!($rows), &mut self.$rows as &mut dyn $crate::AnyRows)),*
+                ])
             }
         }
     };

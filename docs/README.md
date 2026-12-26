@@ -9,6 +9,7 @@
 | [The editor](manual/editor.md) | A tour of the window, and all keys |
 | [Objects and components](manual/objects.md) | What games are made of, and everything that is built in |
 | [Writing code](manual/code.md) | Components, rules, and short answers to common questions |
+| [Tables of data](manual/tables.md) | Weapons, prices, waves, and everything else that comes in rows |
 | [Keys and controllers](manual/input.md) | What the player can do, and with which keys |
 | [Several players](manual/players.md) | Two or more at one computer, with a controller, a part of the window and a menu for each |
 | [Menus and other interfaces](manual/interface.md) | Buttons, sliders, health bars, and everything else that stays on the screen |

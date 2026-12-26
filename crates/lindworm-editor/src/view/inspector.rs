@@ -6,6 +6,7 @@ use lindworm_link::{FieldInfo, FieldKind, Value};
 use lindworm_ui::{Button, Entry, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, Tab, Ui};
 use lindworm_world::{
     Cells, FontFile, Fx, Layers, MAIN, Path, Points, SceneObject, SoundFile, is_clip_name,
+    list_item, split_list,
 };
 
 use super::tree::{object_icon, went_far};
@@ -869,6 +870,58 @@ fn show_field(
     let text = value.as_deref().unwrap_or("");
     let step = step(ui, field);
     let edit = match &field.kind {
+        FieldKind::Picture => {
+            if let Some(new) = choose_file(workspace, ui, id, row, Asset::Picture, value.as_deref())
+            {
+                workspace.choose_picture(component, &field.name, &new);
+            }
+            None
+        }
+        FieldKind::Frames => show_frames(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
+        FieldKind::Object => {
+            let name = &field.name;
+            show_link(workspace, ui, id, row, component, name, value.as_deref()).map(Edit::Text)
+        }
+        FieldKind::Tiles => {
+            show_tiles(&mut workspace.view.inspector.counted, ui, row, value.as_deref());
+            None
+        }
+        FieldKind::Points => {
+            show_points(workspace, ui, row, component, value.as_deref());
+            None
+        }
+        FieldKind::Path => {
+            show_path(workspace, ui, row, component, value.as_deref());
+            None
+        }
+        FieldKind::Text if has_lines(workspace, component, field) => {
+            let hint = if value.is_none() { MIXED } else { "" };
+            ui.tip(row, "Enter keeps it. Shift Enter starts a new line.");
+            ui.lines_field(id, row, text, hint).map(Edit::Text)
+        }
+        _ => value_field(workspace, ui, id, row, field, value.as_deref()),
+    };
+    match edit {
+        Some(Edit::Text(form)) if is_form(component, field) => {
+            drawing::change_form(workspace, component, &form);
+        }
+        Some(edit) => change(workspace, component, field, &edit, step),
+        None => {}
+    }
+}
+
+/// A field for a value that means the same without an object. `value` is nothing if the
+/// selected objects differ.
+pub fn value_field(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    field: &FieldInfo,
+    value: Option<&str>,
+) -> Option<Edit> {
+    let text = value.unwrap_or("");
+    match &field.kind {
         FieldKind::Number | FieldKind::Whole | FieldKind::Angle => {
             show_number(ui, id, row, text, field, None).map(Edit::Number)
         }
@@ -883,57 +936,25 @@ fn show_field(
         }
         // What does not fit is kept as it was typed, so that it can be said.
         FieldKind::Color => {
-            let color = value.as_deref().map(read_color);
-            ui.color_field(id, row, color, MIXED).map(|new| match new {
+            ui.color_field(id, row, value.map(read_color), MIXED).map(|new| match new {
                 Ok(new) => Edit::Color(new),
                 Err(typed) => Edit::Text(typed),
             })
         }
         FieldKind::Choice(names) => show_choice(ui, id, row, text, names).map(Edit::Text),
         FieldKind::Picture => {
-            if let Some(new) = choose_file(workspace, ui, id, row, Asset::Picture, value.as_deref())
-            {
-                workspace.choose_picture(component, &field.name, &new);
-            }
-            None
+            choose_file(workspace, ui, id, row, Asset::Picture, value).map(Edit::Text)
         }
-        FieldKind::Font => choose_font(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
-        FieldKind::Sound => show_sound(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
-        FieldKind::Frames => show_frames(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
-        FieldKind::Object => {
-            let name = &field.name;
-            show_link(workspace, ui, id, row, component, name, value.as_deref()).map(Edit::Text)
-        }
-        FieldKind::Scene => choose_scene(workspace, ui, id, row, value.as_deref()).map(Edit::Text),
-        FieldKind::Tiles => {
-            show_tiles(&mut workspace.view.inspector.counted, ui, row, value.as_deref());
-            None
-        }
-        FieldKind::Points => {
-            show_points(workspace, ui, row, component, value.as_deref());
-            None
-        }
-        FieldKind::Path => {
-            show_path(workspace, ui, row, component, value.as_deref());
-            None
-        }
-        FieldKind::Layers => show_layers(workspace, ui, id, row, value.as_deref()),
-        FieldKind::Text if has_lines(workspace, component, field) => {
-            let hint = if value.is_none() { MIXED } else { "" };
-            ui.tip(row, "Enter keeps it. Shift Enter starts a new line.");
-            ui.lines_field(id, row, text, hint).map(Edit::Text)
-        }
-        FieldKind::Text | FieldKind::Hidden => {
+        FieldKind::Font => choose_font(workspace, ui, id, row, value).map(Edit::Text),
+        FieldKind::Sound => show_sound(workspace, ui, id, row, value).map(Edit::Text),
+        FieldKind::Scene => choose_scene(workspace, ui, id, row, value).map(Edit::Text),
+        FieldKind::Row(table) => choose_row(workspace, ui, id, row, table, value).map(Edit::Text),
+        FieldKind::List(inner) => show_list(workspace, ui, id, row, inner, value),
+        FieldKind::Layers => show_layers(workspace, ui, id, row, value),
+        _ => {
             let hint = if value.is_none() { MIXED } else { "" };
             ui.text_field(id, row, text, hint).map(Edit::Text)
         }
-    };
-    match edit {
-        Some(Edit::Text(form)) if is_form(component, field) => {
-            drawing::change_form(workspace, component, &form);
-        }
-        Some(edit) => change(workspace, component, field, &edit, step),
-        None => {}
     }
 }
 
@@ -969,6 +990,52 @@ fn show_layers(
     }
     let name = known.iter().nth(ui.menu(list, row, &entries)?)?;
     Some(Edit::Layer(name.clone(), !own.has(name)))
+}
+
+/// Values with commas between them, which can be typed. If they are names of something that is
+/// known, they can also be chosen.
+fn show_list(
+    workspace: &Workspace,
+    ui: &mut Ui,
+    id: Id,
+    mut row: Rect,
+    inner: &FieldKind,
+    value: Option<&str>,
+) -> Option<Edit> {
+    let known = names_to_choose(workspace, inner);
+    let list = id.with("list");
+    if let Some((_, tip)) = &known
+        && ui.icon_button(row.cut_right(24.0), Icon::ChevronDown, tip, false)
+    {
+        ui.open(list);
+    }
+    let hint = if value.is_none() { MIXED } else { "" };
+    ui.tip(row, "Several, with commas between them. Text with a comma goes into \"quotes\".");
+    let typed = ui.text_field(id, row, value.unwrap_or_default(), hint).map(Edit::Text);
+    let Some((names, _)) = known.filter(|_| ui.is_open(list)) else { return typed };
+    let own = split_list(value.unwrap_or_default()).unwrap_or_default();
+    let entries: Vec<Entry> =
+        names.iter().map(|name| checked(own.contains(name), name.as_str())).collect();
+    let name = names.get(ui.menu(list, row, &entries)?)?;
+    Some(Edit::Item(name.clone(), !own.contains(name)))
+}
+
+/// The names that there are for fields of this kind, and what the button for them says.
+fn names_to_choose(workspace: &Workspace, kind: &FieldKind) -> Option<(Vec<String>, String)> {
+    let asset = Asset::ALL.into_iter().find(|asset| asset.field() == *kind);
+    match kind {
+        FieldKind::Choice(names) => Some((names.clone(), "What there is to choose".to_owned())),
+        FieldKind::Scene => {
+            let others = workspace.document.all().others.iter();
+            Some((others.map(|(name, _)| name.clone()).collect(), "Scenes of this game".to_owned()))
+        }
+        FieldKind::Row(table) => {
+            let rows = workspace.table(table).map_or(&[][..], |table| &table.rows);
+            let names = rows.iter().map(|row| row.name.clone()).collect();
+            Some((names, format!("Rows of {}", title(table))))
+        }
+        _ => asset.map(|asset| (workspace.assets(asset), format!("{}s", title(asset.word())))),
+    }
 }
 
 /// How many corners a free form has, and what can be done with them. They are moved in
@@ -1068,10 +1135,7 @@ fn change(workspace: &mut Workspace, component: &str, field: &FieldInfo, edit: &
         values.push((id, new));
     }
     // Everything up to the next click is undone at once.
-    let gesture = match edit {
-        Edit::Text(_) | Edit::Layer(..) => None,
-        _ => Some(workspace.view.gesture),
-    };
+    let gesture = edit.is_a_drag().then_some(workspace.view.gesture);
     workspace.set_fields(component, &field.name, values, gesture);
 }
 
@@ -1079,20 +1143,27 @@ fn change(workspace: &mut Workspace, component: &str, field: &FieldInfo, edit: &
 const MIXED: &str = "\u{2013}";
 
 /// How the user changed a field.
-enum Edit {
+pub enum Edit {
     Text(String),
     /// What was picked, which has no opacity of its own.
     Color(Color),
     /// Whether this layer is one of those that are named.
     Layer(String, bool),
+    /// The same for a list.
+    Item(String, bool),
     Number(NumberEdit),
     /// Only `x` or only `y` of a vector.
     Axis(usize, NumberEdit),
 }
 
 impl Edit {
+    /// Whether it may be one of many until the mouse button is let go.
+    pub fn is_a_drag(&self) -> bool {
+        !matches!(self, Edit::Text(_) | Edit::Layer(..) | Edit::Item(..))
+    }
+
     /// The new value for an object that has the value `old`.
-    fn apply(&self, old: &str, field: &FieldInfo, step: f32) -> String {
+    pub fn apply(&self, old: &str, field: &FieldInfo, step: f32) -> String {
         match self {
             Edit::Text(new) => new.clone(),
             Edit::Color(new) => write_color(*new, read_color(old)),
@@ -1101,6 +1172,12 @@ impl Edit {
                 let old = Layers::from(old);
                 let others: Vec<&str> = old.iter().filter(|other| other != name).collect();
                 others.join(", ")
+            }
+            Edit::Item(name, is_added) => {
+                let mut items = split_list(old).unwrap_or_default();
+                items.retain(|other| other != name);
+                items.extend(is_added.then(|| name.clone()));
+                items.iter().map(|item| list_item(item)).collect::<Vec<_>>().join(", ")
             }
             Edit::Number(edit) => new_number(edit, old, field, step),
             Edit::Axis(axis, edit) => {
@@ -1136,7 +1213,7 @@ pub fn field_id(object: u32, component: &str, field: &str) -> Id {
 }
 
 /// How much one step of a drag changes a number.
-fn step(ui: &Ui, field: &FieldInfo) -> f32 {
+pub fn step(ui: &Ui, field: &FieldInfo) -> f32 {
     let step = match (&field.kind, field.range) {
         (FieldKind::Whole | FieldKind::Angle, _) => 1.0,
         (_, Some([low, high])) => ((high - low) / 100.0).max(0.001),
@@ -1427,13 +1504,57 @@ fn choose_scene(
     None
 }
 
+/// A field for the name of a row of a table. `text` is nothing if the selected objects differ.
+fn choose_row(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    id: Id,
+    row: Rect,
+    table: &str,
+    text: Option<&str>,
+) -> Option<String> {
+    let shown = match text {
+        None => MIXED,
+        Some("") => "None",
+        Some(name) => name,
+    };
+    drop_down(ui, id, row, shown, Some(Icon::Table));
+    let chosen_row = text.filter(|text| !text.is_empty());
+    let is_there = |name: &str| workspace.table(table).is_some_and(|it| it.row(name).is_some());
+    if let Some(missing) = chosen_row.filter(|name| !is_there(name)) {
+        ui.tip(row, &format!("{} has no row called {missing}", title(table)));
+    }
+    if !ui.is_open(id) {
+        return None;
+    }
+    let rows = workspace.table(table).map_or(&[][..], |table| &table.rows);
+    let names = std::iter::once("").chain(rows.iter().map(|row| row.name.as_str()));
+    let names: Vec<String> = names.map(str::to_owned).collect();
+    let entry = |name: &String| {
+        checked(Some(name.as_str()) == text, if name.is_empty() { "None" } else { name })
+    };
+    let mut entries: Vec<Entry> = names.iter().map(entry).collect();
+    entries.push(Entry {
+        icon: Some(Icon::Table),
+        text: format!("Show it in {}", title(table)),
+        separate: true,
+        ..Entry::default()
+    });
+    let chosen = ui.menu(id, row, &entries)?;
+    if chosen < names.len() {
+        return Some(names[chosen].clone());
+    }
+    super::show_row(workspace, table, chosen_row.unwrap_or_default());
+    None
+}
+
 /// An entry of a menu to choose from, with a mark if it is the current one.
 fn checked(is_current: bool, text: impl Into<String>) -> Entry {
     Entry { icon: is_current.then_some(Icon::Check), text: text.into(), ..Entry::default() }
 }
 
 /// A field that opens a menu.
-fn drop_down(ui: &mut Ui, id: Id, row: Rect, text: &str, icon: Option<Icon>) {
+pub fn drop_down(ui: &mut Ui, id: Id, row: Rect, text: &str, icon: Option<Icon>) {
     let hovered = ui.hovers(row);
     ui.round(row, if hovered { ui.theme.raised } else { ui.theme.field });
     let mut inside = row.inset(8.0, 0.0);

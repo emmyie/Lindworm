@@ -167,6 +167,7 @@ mod tests {
             let engine = engine.to_owned();
             let ready = FromGame::Ready {
                 engine,
+                tables: Vec::new(),
                 components: Vec::new(),
                 bots: Vec::new(),
                 checks: Vec::new(),

@@ -8,11 +8,15 @@ use lindworm_sim::{StateHash, StateHasher};
 
 use crate::rebuild::Rebuild;
 use crate::text::{escape, unescape};
-use crate::{Actions, Chosen, FieldValue, GameSettings, Kind, Objects, Sheet, game_settings};
+use crate::{
+    Actions, Chosen, DataTable, FieldValue, GameSettings, Kind, Objects, Sheet, game_settings,
+};
 
 const HEADER: &str = "lindworm-scene 1";
 /// In front of each of the settings of the game.
 const GAME: &str = "game";
+/// In front of the name of a table of data.
+const TABLE: &str = "table";
 /// The scene that every game starts with.
 pub const MAIN: &str = "main";
 
@@ -58,6 +62,8 @@ pub struct Scene {
     pub chosen: Chosen,
     /// The pictures that are cut into frames, in the order of their names.
     pub sheets: Vec<Sheet>,
+    /// The tables of data, in the order of their names, which only the main scene has.
+    pub tables: Vec<DataTable>,
     /// Objects that are inside of others can come before or after them.
     pub objects: Vec<SceneObject>,
     /// The other scenes of the game with their names, which only the main scene
@@ -147,12 +153,13 @@ impl Part {
 
 impl Rebuild for Scene {
     fn rebuilt(&self) -> Scene {
-        let Scene { game, actions, chosen, sheets, objects, others, level } = self;
+        let Scene { game, actions, chosen, sheets, tables, objects, others, level } = self;
         Scene {
             game: game.clone(),
             actions: actions.clone(),
             chosen: chosen.clone(),
             sheets: sheets.iter().map(Sheet::rebuilt).collect(),
+            tables: tables.clone(),
             objects: objects.clone(),
             others: others.iter().map(|(name, scene)| (name.clone(), scene.rebuilt())).collect(),
             level: level.clone(),
@@ -224,6 +231,19 @@ impl Scene {
         Ok(Scene { actions, ..self })
     }
 
+    /// The same with the tables of data of a game.
+    ///
+    /// # Errors
+    ///
+    /// If a file is damaged.
+    pub fn with_tables(self, files: &[(&str, &str)]) -> Result<Scene, String> {
+        let read = |(name, text): &(&str, &str)| {
+            DataTable::parse(name, text).map_err(|error| format!("{name}.table: {error}"))
+        };
+        let tables = files.iter().map(read).collect::<Result<_, _>>()?;
+        Ok(Scene { tables, ..self })
+    }
+
     /// The same with the settings of a game, if it has a file for them.
     ///
     /// # Errors
@@ -274,6 +294,15 @@ impl Scene {
                 section = Section::Sheet;
                 continue;
             }
+            if indent.is_empty() && word == TABLE {
+                let name = unescape(rest);
+                if name.is_empty() || all.table(&name).is_some() {
+                    return Err(error("expected the name of another table"));
+                }
+                all.tables.push(DataTable::new(&name));
+                section = Section::Table;
+                continue;
+            }
             if indent.is_empty() && word == GAME {
                 all.game.read_line(rest).map_err(error)?;
                 // What the player chose comes after this, and only says what differs.
@@ -301,6 +330,11 @@ impl Scene {
             let is_sheet = section == Section::Sheet && !indent.is_empty();
             if let Some(sheet) = all.sheets.last_mut().filter(|_| is_sheet) {
                 sheet.read_line(line.strip_prefix("  ").unwrap_or(line)).map_err(error)?;
+                continue;
+            }
+            let is_table = section == Section::Table && !indent.is_empty();
+            if let Some(table) = all.tables.last_mut().filter(|_| is_table) {
+                table.read_line(line.strip_prefix("  ").unwrap_or(line)).map_err(error)?;
                 continue;
             }
             // All objects after the name of a scene belong to it.
@@ -367,6 +401,10 @@ impl Scene {
         self.sheets.iter().find(|sheet| sheet.picture == picture)
     }
 
+    pub fn table(&self, name: &str) -> Option<&DataTable> {
+        self.tables.iter().find(|table| table.name == name)
+    }
+
     /// Everything, so that a world can start from it.
     pub fn write(&self) -> String {
         let mut text = format!("{HEADER}\n");
@@ -383,6 +421,10 @@ impl Scene {
         for sheet in &self.sheets {
             text.push_str(&format!("\npicture {}\n", escape(&sheet.picture)));
             sheet.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
+        }
+        for table in &self.tables {
+            text.push_str(&format!("\n{TABLE} {}\n", escape(&table.name)));
+            table.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
         }
         text.push_str(&self.write_objects()[HEADER.len() + 1..]);
         for (name, scene) in &self.others {
@@ -409,6 +451,8 @@ enum Section {
     Objects,
     /// The last picture.
     Sheet,
+    /// The last table of data.
+    Table,
     Actions,
 }
 

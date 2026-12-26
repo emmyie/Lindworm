@@ -10,7 +10,7 @@ use super::edits::describe_issue;
 use super::game::Game;
 use super::tiles;
 use super::tools::{count, read};
-use crate::checks::{Checked, names_of_layers};
+use crate::checks::{Checked, is_checked_here, kind_of, names_of_layers};
 use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
 use crate::fonts::FontFiles;
@@ -26,6 +26,8 @@ use crate::view::length;
 
 /// Of all scenes together. The others are only counted.
 const MOST_OBJECTS: usize = 150;
+/// Of one table.
+const MOST_ROWS: usize = 40;
 /// Of a single scene that was asked for.
 const MOST_OF_ONE: usize = 500;
 
@@ -37,17 +39,19 @@ struct Arguments {
     /// A scene can be named too.
     #[serde(default)]
     objects: Vec<String>,
+    #[serde(default)]
+    tables: Vec<String>,
 }
 
 pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { components, objects } = read(arguments)?;
+    let Arguments { components, objects, tables } = read(arguments)?;
     let (file, document) = folder.open_files()?;
     let scene = document.all().clone();
     let mut game = Game::build(folder);
     if let Ok(game) = &mut game {
         use_defaults_of(&scene.game, &mut game.components);
     }
-    if components.is_empty() && objects.is_empty() {
+    if components.is_empty() && objects.is_empty() && tables.is_empty() {
         let issues = game.as_mut().ok().map(|game| game.run(0, &scene.write(), Vec::new()));
         let issues = issues.transpose()?.map(|run| run.issues).unwrap_or_default();
         return Ok(overview(folder, &scene, file.damaged(), &game, &issues));
@@ -59,6 +63,12 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
             text.push_str(&describe(find_component(&game.components, name)?));
             text.push('\n');
         }
+    }
+    for name in &tables {
+        let game = game.as_ref().map_err(Clone::clone)?;
+        text.push_str(&describe(find_table(&game.tables, name)?));
+        text.push_str(&rows_of(&scene, name));
+        text.push('\n');
     }
     for wanted in &objects {
         let mut found = Vec::new();
@@ -212,13 +222,16 @@ fn overview(
         }
         Err(problem) => line(&mut text, 0, problem),
     }
+    if let Ok(game) = game {
+        list_tables(&mut text, scene, &game.tables);
+    }
     list_settings(&mut text, scene);
     list_scenes(&mut text, scene);
     list_actions(&mut text, &scene.actions);
     list_layers(&mut text, scene, game.as_ref().map_or(&[], |game| &game.components));
     let _ = writeln!(text, "\nCode in src: {}", folder.code_files().join(", "));
     text.push('\n');
-    let components = game.as_ref().map(|game| game.components.clone()).unwrap_or_default();
+    let known = game.as_ref().map_or((&[][..], &[][..]), |game| (&game.components, &game.tables));
     let mut pictures = PictureFiles::default();
     let mut sounds = SoundFiles::default();
     pictures.refresh(folder, &folder.files());
@@ -229,9 +242,52 @@ fn overview(
     list_sounds(&mut text, &sounds);
     list_fonts(&mut text, &fonts);
     let files = (&pictures, &sounds, &fonts);
-    list_problems(&mut text, folder, files, scene, damaged, &components, issues);
+    list_problems(&mut text, folder, files, scene, damaged, known, issues);
     list_runs(&mut text, &Runs::of(folder));
     text.trim_end().to_owned()
+}
+
+/// The tables of data with the names of their rows, as far as they fit.
+fn list_tables(text: &mut String, scene: &Scene, tables: &[ComponentInfo]) {
+    if tables.is_empty() {
+        return;
+    }
+    text.push_str("\nTables of data, which rules read as `world.NAME`. Name one in `tables` to see all values:\n");
+    for info in tables {
+        let rows = scene.table(&info.name).map_or(&[][..], |table| &table.rows);
+        let names: Vec<&str> = rows.iter().take(MOST_ROWS).map(|row| row.name.as_str()).collect();
+        let more = rows.len() - names.len();
+        let more = if more == 0 { String::new() } else { format!(" and {more} more") };
+        let names = if names.is_empty() { "no rows yet".to_owned() } else { names.join(", ") };
+        line(text, 1, &format!("{}: {names}{more}", info.name));
+    }
+}
+
+/// Every row with what it says itself.
+fn rows_of(scene: &Scene, table: &str) -> String {
+    let rows = scene.table(table).map_or(&[][..], |table| &table.rows);
+    let mut text = String::from("Rows, with the values that are not the default:\n");
+    for row in rows {
+        let base = row.base.as_ref().map(|base| format!(" builds on {base}")).unwrap_or_default();
+        let values = row.fields.iter().map(|(field, value)| format!("{field} {value}"));
+        line(
+            &mut text,
+            1,
+            &format!("{}{base}: {}", row.name, values.collect::<Vec<_>>().join("; ")),
+        );
+    }
+    text
+}
+
+pub fn find_table<'a>(
+    tables: &'a [ComponentInfo],
+    name: &str,
+) -> Result<&'a ComponentInfo, String> {
+    tables.iter().find(|table| table.name == name).ok_or_else(|| {
+        let names: Vec<&str> = tables.iter().map(|known| known.name.as_str()).collect();
+        let names = if names.is_empty() { "none".to_owned() } else { names.join(", ") };
+        format!("The game has no table called `{name}`. It has: {names}.")
+    })
 }
 
 /// Such as `move (direction): W A S D, Left stick`.
@@ -343,7 +399,7 @@ fn list_problems(
     (pictures, sounds, fonts): (&PictureFiles, &SoundFiles, &FontFiles),
     all: &Scene,
     damaged: &Damaged,
-    known: &[ComponentInfo],
+    (known, tables): (&[ComponentInfo], &[ComponentInfo]),
     issues: &[IssueInfo],
 ) {
     let mut code = CodeMentions::default();
@@ -356,6 +412,7 @@ fn list_problems(
         scene: all,
         sheets: &all.sheets,
         components: known,
+        tables,
         code: &code,
         damaged,
     };
@@ -368,7 +425,7 @@ fn list_problems(
         let details = finding.details.join(" ");
         line(text, 1, &format!("Problem: {place}{}. {details}", finding.text));
     }
-    for issue in issues.iter().filter(|issue| !is_checked(issue, known)) {
+    for issue in issues.iter().filter(|issue| !is_checked(issue, known, tables)) {
         line(text, 1, &format!("Problem: {}", describe_issue(issue, all)));
     }
     text.push('\n');
@@ -376,13 +433,16 @@ fn list_problems(
 
 /// Whether [`Checked`] finds what the game reports: animations, copies of scenes that
 /// cannot be placed, and fields that lead to a scene.
-fn is_checked(issue: &IssueInfo, known: &[ComponentInfo]) -> bool {
+fn is_checked(issue: &IssueInfo, known: &[ComponentInfo], tables: &[ComponentInfo]) -> bool {
+    if let Some([table, _]) = &issue.row {
+        let kind = kind_of(tables, table, &issue.field);
+        // Without a kind, the code has no such field any more.
+        return !issue.field.is_empty() && kind.is_none_or(is_checked_here);
+    }
     if issue.component.is_empty() || (&*issue.component, &*issue.field) == ("animation", "frames") {
         return true;
     }
-    let component = known.iter().find(|component| component.name == issue.component);
-    let mut fields = component.into_iter().flat_map(|component| &component.fields);
-    fields.any(|field| field.name == issue.field && matches!(field.kind, FieldKind::Scene))
+    kind_of(known, &issue.component, &issue.field).is_some_and(is_checked_here)
 }
 
 /// Such as `moth.png: 80 x 16 pixels, 5 frames, hop 0-3 (10 per second)`.
@@ -540,6 +600,7 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Layers => "names of layers, such as `enemy, flying`".to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),
             FieldKind::Choice(names) => names.join(" or "),
+            FieldKind::Row(_) | FieldKind::List(_) => several(&field.kind),
             FieldKind::Hidden => String::new(),
         };
         let _ = write!(text, "  {} ({kind}", field.name);
@@ -552,6 +613,24 @@ fn describe(component: &ComponentInfo) -> String {
         let _ = writeln!(text, ", default {default}): {doc}");
     }
     text
+}
+
+fn several(kind: &FieldKind) -> String {
+    match kind {
+        FieldKind::Row(table) => format!("the name of a row of the table {table}"),
+        FieldKind::List(inner) => {
+            let one = match &**inner {
+                FieldKind::Number => "numbers".to_owned(),
+                FieldKind::Whole => "whole numbers".to_owned(),
+                FieldKind::Text => "texts".to_owned(),
+                FieldKind::Choice(names) => format!("any of {}", names.join(", ")),
+                FieldKind::Row(table) => format!("names of rows of the table {table}"),
+                other => format!("{other:?} values").to_lowercase(),
+            };
+            format!("several with commas between them, or a list: {one}")
+        }
+        _ => String::new(),
+    }
 }
 
 /// An object of a scene with every value that is written there.

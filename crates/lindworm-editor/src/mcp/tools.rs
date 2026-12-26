@@ -98,7 +98,7 @@ fn texts(about: &str) -> Value {
 fn changes(values: &Value) -> Value {
     let mut changes = json!({
         "op": {
-            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action", "settings"],
+            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action", "row", "rename_row", "remove_row", "settings"],
             "description": "add: a new object with `name`, or with `from` a copy of that \
         scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
         new_scene: makes the empty `scene`; only one with a single object at the top can be placed. The names \
@@ -112,7 +112,8 @@ fn changes(values: &Value) -> Value {
         `cells` with a `legend`. Look at the object with `project` to see the map in the same signs. trace: makes the collider of `object` a free form that goes around \
         what its picture shows, with at most so many `corners`, and tells its points. action: adds `action`, or \
         changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
-        world.keys.direction_of(\"move\"). remove_action: removes `action`. settings: changes the `settings` of the whole game."
+        world.keys.direction_of(\"move\"). remove_action: removes `action`. row: adds `row` to a `table` of data, or changes its `values`. \
+        rename_row: gives `row` the new `name`, also where objects and other rows name it. remove_row: removes `row`. settings: changes the `settings` of the whole game."
         },
         "object": { "type": "string", "description": "Name or id. For set, remove, paint and trace." },
         "from": { "type": "string", "description": "Only for add: the scene to place a copy of. parts/button, parts/choice, \
@@ -135,6 +136,11 @@ fn changes(values: &Value) -> Value {
             "items": { "type": "string" },
             "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D. With `second ` before it, such as `second Up Left Down Right`, it is for a second person at the same keyboard.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
         },
+        "table": { "type": "string", "description": "For row, rename_row and remove_row: the table of data, such as weapons." },
+        "row": { "type": "string", "description": "For row, rename_row and remove_row: the name of the row. `row` adds it if there is none yet." },
+        "base": { "type": ["string", "null"], "description": "Only for row: another row that it has all values from that it does not say itself, or null for none." },
+        "values": { "type": "object", "description": "Only for row: the values by the name of their column. Those that are left out stay, and null brings back the default." },
+        "place": { "type": "integer", "minimum": 0, "description": "Only for row: where it goes, counted from 0. Without it, a new row goes to the end." },
         "settings": { "type": "object", "description": "Only for settings: the new values by name, such as {\"title\": \"Night garden\", \"window\": [1280, 720], \"gravity\": 0}. `project` lists all of them. null brings back the usual value. The background and the gravity are those of cameras and bodies that have none of their own, and smooth_pictures is for pictures that do not say anything else.", "minProperties": 1 },
         "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
         "rows": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many rows of frames there are." },
@@ -249,10 +255,11 @@ hero. With `games`, also the smallest, middle and largest one, or how often each
             "project",
             "Look at the project",
             "Builds the game and lists what it is made of: components with their fields, the \
-objects of all scenes, code files, pictures with their animations, sounds, saved runs, and what is wrong. \
-Name components, objects or scenes to get only those, with every field, its meaning and its value.",
+objects of all scenes, tables of data, code files, pictures with their animations, sounds, saved runs, and what is wrong. \
+Name components, objects, scenes or tables to get only those, with every field, its meaning and its value.",
             json!({
                 "components": texts("Components to describe in full, such as body."),
+                "tables": texts("Tables of data to show with every column and row, such as weapons."),
                 "objects": texts("Objects of any scene to show with all values, by name or id. The name of a scene lists what is in it.")
             }),
             &[],
@@ -261,7 +268,7 @@ Name components, objects or scenes to get only those, with every field, its mean
             "edit_scene",
             "Change the scenes",
             "Adds, changes or removes objects of a scene, their components and values, whole \
-scenes, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit. \
+scenes, the rows of tables of data, the animations of pictures, and the actions of the player. The changes are made in order and saved together, or not at all if one of them does not fit. \
 One call can make and fill many scenes: give each change its own `scene`.",
             json!({
                 "scene": { "type": "string", "description": "The scene that add, set, remove, paint and trace are about if they do not name their own, such as levels/cave. Without it, main." },
@@ -564,6 +571,50 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    fn tables_are_filled_and_read(
+        root: &Path,
+        ask: &dyn Fn(&str, Value) -> Result<String, String>,
+    ) {
+        let code = "use lindworm::prelude::*;\n\n/// What the shop has.\n#[derive(Row)]\npub struct \
+                    Item {\n    pub price: i32,\n    pub goes_with: Vec<RowOf<Item>>,\n}\n";
+        fs::write(root.join("src/items.rs"), code).unwrap();
+        let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+        let tables = "    }\n    tables {\n        items: items::Item,\n    }\n    // They";
+        let main = main.replacen("    }\n    // They", tables, 1);
+        fs::write(root.join("src/main.rs"), format!("{main}\nmod items;\n")).unwrap();
+        let edit = |changes: Value| ask("edit_scene", json!({ "changes": changes }));
+        let rows = json!([
+            { "op": "row", "table": "items", "row": "bow", "values": { "price": 30 } },
+            { "op": "row", "table": "items", "row": "long bow", "base": "bow", "place": 0,
+              "values": { "goes_with": ["bow", "long bow"] } },
+            { "op": "rename_row", "table": "items", "row": "bow", "name": "harp" }
+        ]);
+        edit(rows).unwrap();
+        let shown = ask("project", json!({ "tables": ["items"] })).unwrap();
+        assert!(shown.contains("items: What the shop has."), "{shown}");
+        assert!(shown.contains("long bow builds on harp: goes_with harp, long bow\n"), "{shown}");
+        assert!(shown.contains("  harp: price 30"), "{shown}");
+        for (wrong, problem) in [
+            (json!({ "op": "row", "table": "shop", "row": "x" }), "no table called `shop`"),
+            (
+                json!({ "op": "row", "table": "items", "row": "x", "values": { "cost": 1 } }),
+                "price, goes_with",
+            ),
+            (
+                json!({ "op": "row", "table": "items", "row": "x", "values": { "price": "much" } }),
+                "items, x, price",
+            ),
+            (json!({ "op": "row", "table": "items", "row": "x", "base": "y" }), "no row `y`"),
+            (json!({ "op": "remove_row", "table": "items", "row": "harp" }), "no row `harp`"),
+        ] {
+            let found = edit(json!([wrong])).unwrap_err();
+            assert!(found.contains(problem), "{found}");
+        }
+        let listed = ask("project", json!({})).unwrap();
+        assert!(listed.contains("  items: long bow, harp\n"), "{listed}");
+        assert!(!listed.contains("Problem"), "{listed}");
+    }
+
     #[test]
     fn scenes_are_placed_played_and_looked_at() {
         let root = std::env::temp_dir().join(format!("lindworm-scenes-ai-{}", process::id()));
@@ -629,6 +680,7 @@ mod tests {
         assert!(shown.contains("leads_to: doors/gate"), "{shown}");
         assert!(root.join("scenes/doors/gate.scene").exists());
         pictures_keep_their_animations(&root, &ask);
+        tables_are_filled_and_read(&root, &ask);
         assert!(!root.join("scenes/portal.scene").exists());
 
         let start = ask("look", json!({ "scene": "levels/cave" })).unwrap();

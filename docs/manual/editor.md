@@ -9,14 +9,14 @@ Only one editor at a time can have a project open, so that two never write over 
 ## The window
 
 - **Objects** on the left lists what is in the scene. **Files** below it holds the code.
-- The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, or the running game under **Play**. Switch at the top, or with F1, F3, F8 and F4.
+- The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, your [tables](tables.md) under **Data**, or the running game under **Play**. Switch at the top, or with F1, F3, F8, F10 and F4.
 - The **Inspector** on the right shows what the selected object is made of.
 - The panel at the bottom has the **Problems**, the **Output** of the game, the **Log** of your rules, the **Timeline**, the [**Speed**](playing.md#see-how-fast-it-runs) of your rules, your last **Runs**, and what you **Find** in the code.
 - The line at the very bottom tells what the keys do where you are now.
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
 
-**Ctrl P** finds everything: actions, scenes, the objects in all of them, components and files. For a component, it lists every scene that has it, and selects all objects with it there.
+**Ctrl P** finds everything: actions, scenes, the objects in all of them, the rows of tables, components and files. For a component, it lists every scene that has it, and selects all objects with it there.
 
 ## Objects
 
@@ -112,9 +112,9 @@ A scene is a file with objects, and every scene can have copies of others in it:
 
 The folders of animations, pictures, sounds and fonts start closed, so that the scenes stay in sight. Click a folder to open or close it.
 
-**Where is it used**, in the menu of a right click, lists the objects of all scenes that use a picture, a sound, a font, a scene or the components of a code file, and the places in your code that name it. Look there before you delete something.
+**Where is it used**, in the menu of a right click, lists the objects of all scenes that use a picture, a sound, a font, a scene or the components of a code file, the rows of tables that do, and the places in your code that name it. Look there before you delete something.
 
-**+** above the list makes a scene, a component, a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
+**+** above the list makes a scene, a component, a [table](tables.md), a file for other code, or a folder. Right-click a file to rename, copy or delete it, and drag it into another folder. **F2** renames the marked one, and **Delete** deletes it.
 
 If you rename a component, it changes `main.rs`, all your code and all scenes. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.
 
@@ -250,7 +250,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, a [layer](physics.md#who-meets-whom) that nothing is in, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, a [layer](physics.md#who-meets-whom) that nothing is in, and a scene file that is damaged. The rows of [tables](tables.md) are checked in the same way. Wrong names of pictures, sounds, animations, scenes, rows and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 
@@ -376,6 +376,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Show scene** | F1 | |
 | **Show code** | F3 | |
 | **Show input** | F8 | What the player can do, and [the keys for it](input.md) |
+| **Show data** | F10 | Your [tables of data](tables.md) |
 | **Show game** | F4 | |
 | **Search for anything** | Ctrl P | Every action, scene, object, component and file |
 | **Snap to grid** | N | |

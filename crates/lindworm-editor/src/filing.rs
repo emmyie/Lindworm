@@ -8,8 +8,8 @@ use std::fs;
 use std::io::ErrorKind;
 
 use lindworm_document::{Change, Document};
-use lindworm_link::ComponentInfo;
-use lindworm_world::{MAIN, Part, Scene};
+use lindworm_link::{ComponentInfo, FieldKind};
+use lindworm_world::{DataRow, DataTable, MAIN, Part, Scene};
 
 use crate::assets::Asset;
 use crate::checks::uses_of_scenes;
@@ -18,13 +18,25 @@ use crate::code::uses;
 use crate::names::{self, ComponentNames};
 use crate::project::files::{self, Kept};
 use crate::project::{
-    ACTIONS, ANIMATIONS, FileChange, GAME_SETTINGS, Listing, MAIN_FILE, OwnCode, SCENE_FILE, SCENES,
+    ACTIONS, ANIMATIONS, FileChange, GAME_SETTINGS, Listing, MAIN_FILE, OwnCode, SCENE_FILE,
+    SCENES, TABLES,
 };
 use crate::scenes::{scene_name, scene_path};
 use crate::stage;
+use crate::tables::{renaming_values, table_name};
 use crate::workspace::Workspace;
 
 const COMPONENT: &str = include_str!("../template/component.rs");
+const TABLE: &str = include_str!("../template/table.rs");
+
+/// What a new file of code is for.
+enum Makes {
+    Component,
+    /// A table with these rows.
+    Table(Vec<DataRow>),
+    /// Something that the list in `main.rs` does not name.
+    Nothing,
+}
 
 /// The changes to files that undo and redo can go through, by the tag that their
 /// step has in the document.
@@ -46,6 +58,8 @@ pub struct Deletion {
     /// How many files are inside, if it is a folder.
     pub files: Option<usize>,
     pub components: Vec<String>,
+    /// The tables that go away, and how many rows they have.
+    pub tables: Vec<(String, usize)>,
     /// The objects that have one of these components.
     pub objects: Vec<String>,
     /// Other code files that use it, and in how many lines.
@@ -75,7 +89,9 @@ pub fn is_needed(path: &str) -> bool {
 
 /// Whether the editor writes this file or folder together with the scene.
 pub fn is_of_editor(path: &str) -> bool {
-    files::is_within(path, ANIMATIONS) || [ACTIONS, GAME_SETTINGS].contains(&path)
+    files::is_within(path, ANIMATIONS)
+        || files::is_within(path, TABLES)
+        || [ACTIONS, GAME_SETTINGS].contains(&path)
 }
 
 /// Whether a file or folder is only found under its name.
@@ -90,6 +106,10 @@ pub fn keep_as_it_is(path: &str) -> String {
         Some(sheet) => {
             let picture = sheet.trim_end_matches(".frames");
             format!("{name} belongs to {picture}. Change or rename that picture instead.")
+        }
+        None if table_name(path).is_some() => {
+            let code = "Rename or delete its code in src, and the rows follow.";
+            format!("{name} is what you fill on the page Data. {code}")
         }
         None if path == ACTIONS => format!("{name} is what you make on the page Input."),
         None if path == GAME_SETTINGS => {
@@ -256,7 +276,7 @@ impl Workspace {
     pub fn new_component(&mut self, typed: &str, folder: &str) -> Result<(), String> {
         let names = ComponentNames::new(typed)?;
         let code = COMPONENT.replace("{Type}", &names.type_name).replace("{table}", &names.table);
-        let file = self.new_module(&names, folder, code, true)?;
+        let file = self.new_module(&names, folder, code, Makes::Component)?;
         self.show_code(&file, None);
         Ok(())
     }
@@ -265,9 +285,18 @@ impl Workspace {
     pub fn new_code_file(&mut self, typed: &str, folder: &str) -> Result<(), String> {
         let names = ComponentNames::new(typed)?;
         let code = format!("//! Say here what `{}` is for.\n", names.table);
-        let file = self.new_module(&names, folder, code, false)?;
+        let file = self.new_module(&names, folder, code, Makes::Nothing)?;
         self.show_code(&file, None);
         Ok(())
+    }
+
+    /// Makes a table of data without any rows, and the code that says what a row has. Returns
+    /// its name.
+    pub fn new_table(&mut self, typed: &str, folder: &str) -> Result<String, String> {
+        let names = ComponentNames::of_table(typed)?;
+        let code = TABLE.replace("{Type}", &names.type_name);
+        self.new_module(&names, folder, code, Makes::Table(Vec::new()))?;
+        Ok(names.table)
     }
 
     /// Returns the new file, relative to `src`.
@@ -276,7 +305,7 @@ impl Workspace {
         names: &ComponentNames,
         folder: &str,
         code: String,
-        is_component: bool,
+        makes: Makes,
     ) -> Result<String, String> {
         self.code.save_all()?;
         let table = &names.table;
@@ -290,11 +319,13 @@ impl Workspace {
         let before = self.read_main()?;
         let mut listing = Listing::new(&before);
         listing.add_module(table, &file);
-        if is_component {
-            listing.add_component(names).ok_or(
-                "src/main.rs has no `lindworm::project!` list to add it to. Add it by hand.",
-            )?;
-        }
+        let is_added = match makes {
+            Makes::Component => listing.add_component(names),
+            Makes::Table(_) => listing.add_table(names),
+            Makes::Nothing => Some(()),
+        };
+        is_added
+            .ok_or("src/main.rs has no `lindworm::project!` list to add it to. Add it by hand.")?;
         let changes = vec![
             FileChange::Write { path, before: None, after: code },
             FileChange::Write {
@@ -303,7 +334,15 @@ impl Workspace {
                 after: listing.text(),
             },
         ];
-        let scene = if is_component { self.adding(table) } else { Vec::new() };
+        let scene = match makes {
+            Makes::Component => self.adding(table),
+            // Rows that were there before the code are taken over.
+            Makes::Table(rows) if self.table(table).is_none() => {
+                let (name, new) = (table.clone(), DataTable { rows, ..DataTable::new(table) });
+                vec![Change::SetTable { name, table: Some(new) }]
+            }
+            Makes::Table(_) | Makes::Nothing => Vec::new(),
+        };
         self.change_files(&format!("Make {table}.rs"), changes, scene)?;
         Ok(file)
     }
@@ -336,12 +375,22 @@ impl Workspace {
         let folder = files::parent(path);
         if let Some(own) = self.module_of(path).cloned() {
             let content = self.folder.read(path).map_err(|error| format!("{path}: {error}"))?;
-            let old = ComponentNames::of_existing(&own.module)?;
-            let new = self.free_module(&own.module)?;
+            let mut old = ComponentNames::of_existing(&own.module)?;
+            let mut new = self.free_module(&own.module)?;
+            let is_table = own.tables.contains(&own.module);
+            if is_table {
+                (old, new) = (old.for_rows(), new.for_rows());
+            }
             let code = uses::rename(&content, &old, &new).unwrap_or(content);
-            let is_component = own.components.contains(&own.module);
+            let makes = if own.components.contains(&own.module) {
+                Makes::Component
+            } else if is_table {
+                Makes::Table(self.table(&own.module).map_or(Vec::new(), |table| table.rows.clone()))
+            } else {
+                Makes::Nothing
+            };
             let selection = std::mem::take(&mut self.selection);
-            let made = self.new_module(&new, folder, code, is_component);
+            let made = self.new_module(&new, folder, code, makes);
             self.selection = selection;
             return made.map(|file| format!("src/{file}"));
         }
@@ -404,8 +453,12 @@ impl Workspace {
             return self.move_to(path, files::join(&folder, &name), "Rename");
         };
         self.code.save_all()?;
-        let old = ComponentNames::of_existing(&own.module)?;
-        let new = ComponentNames::new(typed.trim().trim_end_matches(".rs"))?;
+        let mut old = ComponentNames::of_existing(&own.module)?;
+        let mut new = ComponentNames::new(typed.trim().trim_end_matches(".rs"))?;
+        let is_table = own.tables.contains(&old.table);
+        if is_table {
+            (old, new) = (old.for_rows(), new.for_rows());
+        }
         if new == old {
             return Ok(path.to_owned());
         }
@@ -430,6 +483,8 @@ impl Workspace {
         changes.push(FileChange::Move { from: path.to_owned(), to: to.clone() });
         let scene = if own.components.contains(&old.table) {
             self.renaming_component(&old.table, &new.table)
+        } else if is_table {
+            renaming_table(self.document.all(), &old.table, &new.table)
         } else {
             Vec::new()
         };
@@ -513,6 +568,10 @@ impl Workspace {
         // A path is in one folder only, so no code file changes for both kinds.
         for (asset, renamed) in &renamed {
             scene.extend(self.renaming_assets(*asset, renamed));
+            // The same names in lists and in tables.
+            let all = self.document.all();
+            let (components, tables) = (self.components(), self.tables());
+            scene.extend(renaming_values(all, components, tables, &asset.field(), renamed));
             changes.extend(self.renaming_in_code(asset.named(), renamed)?);
         }
         self.change_files(&format!("{verb} {}", files::name(path)), changes, scene)?;
@@ -594,7 +653,8 @@ impl Workspace {
                 (old, scene_name(&new).unwrap_or_default().to_owned())
             })
             .collect();
-        let changes = renaming_scenes(&self.document, self.components(), &renamed);
+        let known = (self.components(), self.tables());
+        let changes = renaming_scenes(&self.document, known, &renamed);
         let code = self.renaming_in_code(Named::Scene, &renamed)?;
         self.change_files(&format!("{verb} {}", files::name(path)), code, changes)?;
         for (old, new) in &renamed {
@@ -726,9 +786,12 @@ impl Workspace {
         let is_folder = self.folder.path(path).is_dir();
         let inside =
             |entry: &&files::FileEntry| !entry.is_folder && files::is_inside(&entry.path, path);
+        let tables = own_code.iter().flat_map(|own| &own.tables);
+        let count = |name: &String| self.table(name).map_or(0, |table| table.rows.len());
         Ok(Deletion {
             path: path.to_owned(),
             files: is_folder.then(|| self.files.iter().filter(inside).count()),
+            tables: tables.map(|name| (name.clone(), count(name))).collect(),
             components,
             objects,
             uses: uses_of_it,
@@ -811,6 +874,8 @@ impl Workspace {
         changes.extend(removal);
         let components: Vec<&String> = own_code.iter().flat_map(|own| &own.components).collect();
         let mut scene = self.removing_everywhere(&components);
+        let tables = own_code.iter().flat_map(|own| &own.tables);
+        scene.extend(tables.map(|name| Change::SetTable { name: name.clone(), table: None }));
         scene.extend(more);
         self.change_files(name, changes, scene)
     }
@@ -834,7 +899,7 @@ impl Workspace {
 /// `renamed` has the old and the new names.
 pub fn renaming_scenes(
     document: &Document,
-    components: &[ComponentInfo],
+    (components, tables): (&[ComponentInfo], &[ComponentInfo]),
     renamed: &[(String, String)],
 ) -> Vec<Change> {
     let rename = |(name, new): &(String, String)| Change::RenameScene {
@@ -860,7 +925,24 @@ pub fn renaming_scenes(
             all.push(Change::In { scene, changes });
         }
     }
+    // The same names in lists and in tables.
+    let more = renaming_values(document.all(), components, tables, &FieldKind::Scene, renamed);
+    all.extend(more.into_iter().map(|change| match change {
+        Change::In { scene, changes } => {
+            Change::In { scene: new_name(renamed, &scene).unwrap_or(scene), changes }
+        }
+        change => change,
+    }));
     all
+}
+
+/// Lets the rows of a table be those of another name.
+fn renaming_table(all: &Scene, old: &str, new: &str) -> Vec<Change> {
+    let Some(table) = all.table(old) else { return Vec::new() };
+    vec![
+        Change::SetTable { name: old.to_owned(), table: None },
+        Change::SetTable { name: new.to_owned(), table: Some(table.clone()) },
+    ]
 }
 
 fn new_name(renamed: &[(String, String)], old: &str) -> Option<String> {
@@ -1053,6 +1135,7 @@ mod tests {
                     let scene_of_it = bench.workspace.document.get(&scene).unwrap();
                     format!("{scene}: {}", scene_of_it.get(id).unwrap().name)
                 }
+                Place::Row(table, row) => format!("{row} in {table}"),
                 Place::Code(file, line, _) => {
                     let code = bench.workspace.code_text(&file);
                     format!("{file}: {}", code.lines().nth(line as usize - 1).unwrap().trim())
@@ -1192,6 +1275,7 @@ mod tests {
         workspace.show_scene("main");
         // The game reports it once for the portal, and once for the scene with a copy.
         let issue = IssueInfo {
+            row: None,
             scene: "portal".to_owned(),
             object: top,
             component: "hinge".to_owned(),
@@ -1200,6 +1284,7 @@ mod tests {
         };
         let door = workspace.document.all().objects.last().unwrap().id;
         let of_a_scene = IssueInfo {
+            row: None,
             scene: String::new(),
             object: door,
             component: "door".to_owned(),

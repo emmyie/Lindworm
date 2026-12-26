@@ -95,6 +95,8 @@ pub struct Run {
     process: Option<GameProcess>,
     is_ready: bool,
     components: Vec<ComponentInfo>,
+    /// The tables of data, with the fields of their rows.
+    tables: Vec<ComponentInfo>,
     phase: Phase,
 
     /// Counts the runs, so that a new one is not saved over the last.
@@ -180,6 +182,7 @@ impl Run {
             process: None,
             is_ready: false,
             components: Vec::new(),
+            tables: Vec::new(),
             phase: Phase::Stopped,
             number: 0,
             name: None,
@@ -279,6 +282,10 @@ impl Run {
         &self.components
     }
 
+    pub fn tables(&self) -> &[ComponentInfo] {
+        &self.tables
+    }
+
     pub fn components_mut(&mut self) -> &mut [ComponentInfo] {
         &mut self.components
     }
@@ -309,6 +316,13 @@ impl Run {
     #[cfg(test)]
     pub fn know_components(&mut self, components: Vec<ComponentInfo>) {
         self.components = components;
+        self.is_ready = true;
+    }
+
+    /// The same for its tables of data.
+    #[cfg(test)]
+    pub fn know_tables(&mut self, tables: Vec<ComponentInfo>) {
+        self.tables = tables;
         self.is_ready = true;
     }
 
@@ -860,8 +874,9 @@ impl Run {
 
     fn receive_message(&mut self, message: FromGame) {
         match message {
-            FromGame::Ready { components, rules, .. } => {
+            FromGame::Ready { components, tables, rules, .. } => {
                 self.components = components;
+                self.tables = tables;
                 self.speed = Speed::new(rules);
                 self.is_ready = true;
             }

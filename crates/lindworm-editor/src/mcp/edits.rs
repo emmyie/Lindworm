@@ -6,15 +6,17 @@ use lindworm_document::{Change, Damaged, Document, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
 use lindworm_player::Pictures;
 use lindworm_world::{
-    Action, ActionKind, Actions, Cells, Clip, FieldValue, Fx, GameSettings, MAIN, Objects, Part,
-    Path, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
+    Action, ActionKind, Actions, Cells, Clip, DataRow, DataTable, FieldValue, Fx, GameSettings,
+    MAIN, Objects, Part, Path, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
+    list_item,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use super::game::Game;
 use super::overview::{
-    components_of, find_component, find_in_scene, no_such_object, no_such_scene, shown_fields,
+    components_of, find_component, find_in_scene, find_table, no_such_object, no_such_scene,
+    shown_fields,
 };
 use super::tiles::{self, KindEdit, MotionEdit, Painting};
 use super::tools::read;
@@ -30,6 +32,7 @@ use crate::project::{ACTIONS, Folder, GAME_SETTINGS};
 use crate::ready;
 use crate::sheets::make_smooth;
 use crate::stage::{Stage, collider_like};
+use crate::tables::{checked_row_name, renaming_row, set_value};
 
 type Values = BTreeMap<String, BTreeMap<String, Value>>;
 
@@ -73,6 +76,29 @@ pub enum Edit {
         /// The object itself if this is empty.
         #[serde(default)]
         components: Vec<String>,
+    },
+    /// Adds a row to a table of data, or changes one.
+    Row {
+        table: String,
+        row: String,
+        /// `None` leaves it as it is, and `Some(None)` lets it build on nothing.
+        #[serde(default, deserialize_with = "given")]
+        base: Option<Option<String>>,
+        #[serde(default)]
+        values: BTreeMap<String, Value>,
+        /// The place of the row, counted from 0.
+        place: Option<usize>,
+    },
+    #[serde(rename = "rename_row")]
+    RenameRow {
+        table: String,
+        row: String,
+        name: String,
+    },
+    #[serde(rename = "remove_row")]
+    RemoveRow {
+        table: String,
+        row: String,
     },
     #[serde(rename = "new_scene")]
     NewScene {
@@ -231,7 +257,7 @@ fn make(
                 for issue in known.iter_mut().filter(|issue| issue.scene == scene) {
                     issue.scene.clone_from(&name);
                 }
-                rename_scene(document, damaged, &game.components, scene, name)
+                rename_scene(document, damaged, (&game.components, &game.tables), scene, name)
             }
             Edit::RemoveScene { scene } => remove_scene(document, scene),
             Edit::Picture(ref picture) => match damaged.sheets.get(&picture.picture) {
@@ -247,6 +273,14 @@ fn make(
                     "the file {ACTIONS} is damaged ({problem}). Repair or delete it first"
                 )),
                 None => apply(folder, document, &game.components, edit),
+            },
+            Edit::Row { ref table, .. }
+            | Edit::RenameRow { ref table, .. }
+            | Edit::RemoveRow { ref table, .. } => match damaged.tables.get(table) {
+                Some(problem) => Err(format!(
+                    "the file tables/{table}.table is damaged ({problem}). Repair or delete it first"
+                )),
+                None => change_rows(document, (&game.components, &game.tables), edit),
             },
             Edit::Settings { .. } => match &damaged.game {
                 Some(problem) => Err(format!(
@@ -300,6 +334,11 @@ fn issues(game: &mut Game, scene: &Scene) -> Result<Vec<IssueInfo>, String> {
 
 /// Such as `cave: Lamp.place.position: ...`, without the name for the main scene.
 pub fn describe_issue(issue: &IssueInfo, all: &Scene) -> String {
+    if let Some([table, row]) = &issue.row {
+        let field =
+            if issue.field.is_empty() { String::new() } else { format!(", {}", issue.field) };
+        return format!("{table}, {row}{field}: {}", issue.problem);
+    }
     let scene = if issue.scene.is_empty() { Some(all) } else { all.other(&issue.scene) };
     let object = scene.and_then(|scene| scene.get(issue.object));
     let name = object.map_or("", |object| &object.name);
@@ -344,6 +383,67 @@ fn set_action(
     }
     document.apply("Change action", [Change::SetActions(actions)]);
     Ok(done)
+}
+
+fn change_rows(
+    document: &mut Document,
+    (components, tables): (&[ComponentInfo], &[ComponentInfo]),
+    edit: Edit,
+) -> Result<String, String> {
+    let named = |name: &str| find_table(tables, name);
+    let known = |document: &Document, name: &str| {
+        document.all().table(name).cloned().unwrap_or_else(|| DataTable::new(name))
+    };
+    let missing = |table: &DataTable, row: &str| {
+        let names: Vec<&str> = table.rows.iter().map(|row| row.name.as_str()).collect();
+        format!("{} has no row `{row}`. It has: {}", table.name, names.join(", "))
+    };
+    match edit {
+        Edit::Row { table: name, row, base, values, place } => {
+            let info = named(&name)?;
+            let mut table = known(document, &name);
+            let old = table.rows.iter().position(|other| other.name == row);
+            let mut new = match old {
+                Some(place) => table.rows.remove(place),
+                None => DataRow { name: checked_row_name(&table, &row)?, ..DataRow::default() },
+            };
+            if let Some(base) = base {
+                new.base = base;
+            }
+            for (field, value) in &values {
+                let known = info.fields.iter().find(|known| known.name == *field);
+                let known = known.ok_or_else(|| {
+                    no_such_field(&name, field, shown_fields(info).map(|field| &*field.name))
+                })?;
+                let text = to_text(value, &known.kind, document.all())
+                    .map_err(|problem| format!("{row}, {field}: {problem}"))?;
+                set_value(&mut new, field, text);
+            }
+            let place = place.or(old).unwrap_or(table.rows.len()).min(table.rows.len());
+            table.rows.insert(place, new);
+            let done = if old.is_some() { "Changed" } else { "Added" };
+            document.apply("Row", [Change::SetTable { name: name.clone(), table: Some(table) }]);
+            Ok(format!("{done} {row} in {name}"))
+        }
+        Edit::RenameRow { table, row, name } => {
+            named(&table)?;
+            let rows = known(document, &table);
+            rows.row(&row).ok_or_else(|| missing(&rows, &row))?;
+            let new = checked_row_name(&rows, &name)?;
+            let names = [row.as_str(), new.as_str()];
+            let changes = renaming_row(document.all(), components, tables, &table, names);
+            document.apply("Rename row", changes);
+            Ok(format!("Renamed {row} to {new} in {table}. Names in the code stay as they are"))
+        }
+        Edit::RemoveRow { table: name, row } => {
+            let mut table = known(document, &name);
+            table.row(&row).ok_or_else(|| missing(&table, &row))?;
+            table.rows.retain(|other| other.name != row);
+            document.apply("Row", [Change::SetTable { name: name.clone(), table: Some(table) }]);
+            Ok(format!("Removed {row} from {name}"))
+        }
+        _ => Err("this is no change of a row".to_owned()),
+    }
 }
 
 /// Makes the scene of a ready-made part, such as `parts/button`, if there is none yet.
@@ -451,7 +551,7 @@ fn other_scene(document: &Document, name: &str) -> Result<(), String> {
 fn rename_scene(
     document: &mut Document,
     damaged: &Damaged,
-    known: &[ComponentInfo],
+    known: (&[ComponentInfo], &[ComponentInfo]),
     scene: String,
     name: String,
 ) -> Result<String, String> {
@@ -543,12 +643,15 @@ fn apply(
             tiles::paint_map(document, id, &edit)
         }
         Edit::Trace(edit) => trace(folder, document, &edit),
-        // They are about whole scenes, and done before.
         Edit::Action { action, kind, keys } => set_action(document, action, kind, &keys),
         Edit::RemoveAction { action } => remove_action(document, &action),
-        Edit::NewScene { .. } | Edit::RenameScene { .. } | Edit::RemoveScene { .. } => {
-            unreachable!()
-        }
+        // They are about whole scenes and tables, and done before.
+        Edit::Row { .. }
+        | Edit::RenameRow { .. }
+        | Edit::RemoveRow { .. }
+        | Edit::NewScene { .. }
+        | Edit::RenameScene { .. }
+        | Edit::RemoveScene { .. } => unreachable!(),
         Edit::Add { name, from, parent, components, .. } => {
             let made = from.as_deref().map(|from| make_ready(document, from)).unwrap_or_default();
             let name = match (name, &from) {
@@ -905,6 +1008,13 @@ fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<Stri
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
         Value::Bool(switch) => switch.to_string(),
+        Value::Array(items) if let FieldKind::List(inner) = kind => {
+            let items: Result<Vec<_>, String> = items
+                .iter()
+                .map(|item| Ok(list_item(&to_text(item, inner, scene)?.unwrap_or_default())))
+                .collect();
+            items?.join(", ")
+        }
         Value::Array(names) if *kind == FieldKind::Layers => {
             let names: Option<Vec<&str>> = names.iter().map(Value::as_str).collect();
             names.ok_or("a list of layers may only contain names")?.join(", ")

@@ -28,6 +28,7 @@ mod interface;
 mod keys;
 mod layers;
 mod line;
+mod list;
 mod load;
 mod objects;
 mod pads;
@@ -38,6 +39,7 @@ mod picture;
 mod project;
 mod random_player;
 mod rebuild;
+mod rows;
 mod run_file;
 mod saved;
 mod scene;
@@ -70,12 +72,13 @@ pub use interface::{
 };
 pub use keys::{Asked, Button, Keys, Pad, PadBits, Pointer, Ways, Wish, way_of_keys};
 pub use layers::Layers;
-pub use lindworm_derive::{Choice, Component};
+pub use lindworm_derive::{Choice, Component, Row};
 pub use lindworm_sim::{
     Angle, EntityId, Fx, Game, Rng, Sim, StateHash, StateHasher, System, Table, Tick, Vec2, fx,
     vec2,
 };
 pub use line::Line;
+pub use list::{quoted as list_item, split as split_list};
 pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
 pub use pads::Pads;
@@ -85,6 +88,7 @@ pub use physics::{Hit, Moving, Touch, Touches, physics};
 pub use picture::{Frame, Item, Look, Picture, Swap, Swarm, Writing};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
+pub use rows::{AnyRows, DataRow, DataTable, InTable, Row, RowOf, Rows};
 pub use run_file::{ENGINE_VERSION, RunFile};
 pub use saved::Saved;
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};

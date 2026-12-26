@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use lindworm_document::{Document, Files};
+use lindworm_document::{Document, Files, Paths};
 
 use super::FileEntry;
 use super::export::correct_versions;
 use super::files;
-use super::listing::Listing;
+use super::listing::{Listed, Listing};
 use crate::names;
 
 const CARGO: &str = include_str!("../../template/Cargo.toml");
@@ -23,6 +23,8 @@ pub const RUNS: &str = "runs";
 pub const SCENES: &str = "scenes";
 /// The folder with a file for each picture that has frames.
 pub const ANIMATIONS: &str = "animations";
+/// The folder with a file for each table of data.
+pub const TABLES: &str = "tables";
 /// The file with the actions of the player, and the keys for them.
 pub const ACTIONS: &str = "input.actions";
 /// The file with what the maker of the game chose for all of it.
@@ -38,6 +40,8 @@ pub struct OwnCode {
     pub file: String,
     pub exists: bool,
     pub components: Vec<String>,
+    /// The tables of data whose rows it describes.
+    pub tables: Vec<String>,
 }
 
 /// The folder of a game.
@@ -124,12 +128,13 @@ impl Folder {
     ///
     /// Like [`Files::open`].
     pub fn open_files(&self) -> Result<(Files, Document), String> {
-        Files::open(
-            &self.path(SCENES),
-            &self.path(ANIMATIONS),
-            &self.path(ACTIONS),
-            &self.path(GAME_SETTINGS),
-        )
+        Files::open(Paths {
+            scenes: self.path(SCENES),
+            animations: self.path(ANIMATIONS),
+            tables: self.path(TABLES),
+            actions: self.path(ACTIONS),
+            game: self.path(GAME_SETTINGS),
+        })
     }
 
     /// What the editor makes and keeps for itself: built programs, saved runs, marks,
@@ -210,16 +215,20 @@ impl Folder {
     /// The code that `main.rs` uses.
     pub fn own_code(&self) -> Vec<OwnCode> {
         let listing = Listing::new(&self.read(MAIN_FILE).unwrap_or_default());
-        let components = listing.components();
+        let (components, tables) = (listing.components(), listing.tables());
         let own_code = listing.modules().into_iter().map(|module| {
             let file = module.file.unwrap_or_else(|| {
                 let in_folder = format!("{}/mod.rs", module.name);
                 let is_there = self.code_path(&in_folder).exists();
                 if is_there { in_folder } else { format!("{}.rs", module.name) }
             });
-            let from_it = components.iter().filter(|listed| listed.module == module.name);
+            let from_it = |all: &[Listed]| {
+                let listed = all.iter().filter(|listed| listed.module == module.name);
+                listed.map(|listed| listed.name.clone()).collect()
+            };
             OwnCode {
-                components: from_it.map(|listed| listed.component.clone()).collect(),
+                components: from_it(&components),
+                tables: from_it(&tables),
                 exists: self.code_path(&file).exists(),
                 file,
                 module: module.name,

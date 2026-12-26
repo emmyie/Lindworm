@@ -10,6 +10,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `sounds/` | WAV and OGG files for [sounds and music](sound.md). They become part of exported games too. |
 | `fonts/` | TTF and OTF files for [texts](editor.md#fonts). They become part of exported games too. |
 | `animations/` | How each picture is cut into frames, the names of its animations, and which of its frames are [solid tiles](editor.md#solid-tiles) or belong to a [kind](editor.md#kinds-of-tiles). The editor writes these files, one for each picture that needs it. |
+| `tables/*.table` | The rows of your [tables of data](tables.md), one file for each table |
 | `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |
 | `game.settings` | The [settings of the game](#gamesettings), such as its title. There is none if everything is as usual. |
 | `runs/*.run` | [Runs that tests repeat](#runs-that-tests-repeat). Click one to watch it. |
@@ -77,6 +78,28 @@ object 9b1e0c44 Way out
 - A [map](objects.md#tiles) has one line for each row of cells, from top to bottom. It begins with the column and the row of its first cell, and then come the numbers of the tiles. `7*4` stands for four times the same, `.` for an empty cell, `7f` for a mirrored tile, and `7t1` for one that is turned by a quarter.
 
 Only one person at a time should change a scene, but if two did, Git can often merge it. If another program changes, adds or removes a scene file while the editor has the project open, the editor shows that at once, and **Undo** takes it back. Only for a scene that you also changed and did not save, it asks which version to keep when you save.
+
+## Tables
+
+```
+lindworm-table 1
+
+row bow
+  damage 12
+  price 30
+
+row long bow
+  as bow
+  damage 16
+```
+
+Each `row` has a name, and below it are the values that differ from the default. `as` names the row that it [builds on](tables.md#rows-that-build-on-others). The name of the file is that of the table in `main.rs`, which lists all of them between the components and the systems:
+
+```
+tables {
+    weapons: weapons::Weapon,
+}
+```
 
 ## input.actions
 

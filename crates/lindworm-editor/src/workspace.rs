@@ -58,6 +58,8 @@ pub enum Screen {
     Code,
     /// The actions of the player, and the keys for them.
     Input,
+    /// The tables of data.
+    Data,
     Play,
 }
 
@@ -778,6 +780,10 @@ impl Workspace {
         self.file.is_game_saved(&self.document)
     }
 
+    pub fn is_table_saved(&self, name: &str) -> bool {
+        self.file.is_table_saved(&self.document, name)
+    }
+
     pub fn are_actions_saved(&self) -> bool {
         self.file.are_actions_saved(&self.document)
     }
@@ -1284,7 +1290,9 @@ impl Workspace {
 
 /// Reads what was typed into a field. Returns nothing if it does not fit.
 pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
-    use lindworm_world::{Angle, Cells, Color, Fx, Layers, Path, Points, Vec2};
+    use lindworm_world::{
+        Angle, Cells, Color, Fx, Layers, Path, Points, Vec2, list_item, split_list,
+    };
     match kind {
         FieldKind::Number => stage::check::<Fx>(text),
         FieldKind::Whole => stage::check::<i64>(text),
@@ -1296,6 +1304,11 @@ pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
         FieldKind::Points => stage::check::<Points>(text),
         FieldKind::Path => stage::check::<Path>(text),
         FieldKind::Layers => stage::check::<Layers>(text),
+        FieldKind::List(inner) => {
+            let items = split_list(text)?;
+            let items: Option<Vec<String>> = items.iter().map(|item| check(inner, item)).collect();
+            Some(items?.iter().map(|item| list_item(item)).collect::<Vec<_>>().join(", "))
+        }
         _ => Some(text.to_owned()),
     }
 }

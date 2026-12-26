@@ -6,7 +6,7 @@ use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
 use lindworm_world::{MAIN, Scene, SceneObject};
 
 use crate::assets::Asset;
-use crate::checks::{Checked, beyond_the_screen};
+use crate::checks::{Checked, beyond_the_screen, is_checked_here};
 use crate::filing::removing;
 use crate::names::title;
 use crate::project::MAIN_FILE;
@@ -66,6 +66,8 @@ pub enum Goal {
     Tick(u32),
     /// The page Project of the settings.
     GameSettings,
+    /// A table of data and a row in it, which can be empty.
+    Row(String, String),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -73,19 +75,58 @@ pub enum Repair {
     /// Takes a module without a file out of `main.rs` and the scene.
     ForgetCode(String),
     /// Removes a component from all objects of a scene.
-    RemoveComponent { scene: String, component: String },
+    RemoveComponent {
+        scene: String,
+        component: String,
+    },
     /// Forgets the value of a field that does not fit any more.
-    ForgetValue { scene: String, object: u32, component: String, field: String },
+    ForgetValue {
+        scene: String,
+        object: u32,
+        component: String,
+        field: String,
+    },
     /// For hinges that hold nothing.
-    HangOnBackground { scene: String, objects: Vec<u32> },
+    HangOnBackground {
+        scene: String,
+        objects: Vec<u32>,
+    },
     /// Forgets the frames of a picture that is gone.
     ForgetSheet(String),
     /// Asks for a new name for a file.
     RenameFile(String),
     /// Moves the values of a field that is gone to another one, wherever they fit.
-    MoveValues { component: String, field: String, to: String },
+    MoveValues {
+        component: String,
+        field: String,
+        to: String,
+    },
     /// Forgets the values of a field that is gone, in all scenes.
-    ForgetValues { component: String, field: String },
+    ForgetValues {
+        component: String,
+        field: String,
+    },
+    /// Deletes the rows of a table that the code does not have any more.
+    RemoveTable(String),
+    /// These are about rows of a table, as those above are about objects.
+    ForgetCell {
+        table: String,
+        row: String,
+        field: String,
+    },
+    ForgetBase {
+        table: String,
+        row: String,
+    },
+    MoveColumn {
+        table: String,
+        field: String,
+        to: String,
+    },
+    ForgetColumn {
+        table: String,
+        field: String,
+    },
     /// Lets the user choose one of these.
     Choose(Vec<(String, Repair)>),
 }
@@ -150,12 +191,15 @@ impl Workspace {
         findings.extend(self.unknown_components());
         findings.extend(self.values_without_a_field());
         findings.extend(self.values_that_do_not_fit());
+        findings.extend(self.findings_of_tables());
         findings.extend(self.loose_hinges());
         let (pictures, sounds, fonts) = (&self.pictures, &self.sounds, &self.fonts);
         let scene = self.document.all();
         let (components, damaged) = (self.components(), self.damaged_files());
         let (sheets, code) = (&scene.sheets, &self.code_mentions);
-        let checked = Checked { pictures, sounds, fonts, scene, sheets, components, code, damaged };
+        let tables = self.tables();
+        let checked =
+            Checked { pictures, sounds, fonts, scene, sheets, components, tables, code, damaged };
         findings.extend(checked.findings());
         findings.extend(beyond_the_screen(scene, self.document.name(), &self.stage));
         findings.extend(self.sounds_not_there(&findings));
@@ -278,7 +322,7 @@ impl Workspace {
             .component(&issue.component)
             .and_then(|component| component.fields.iter().find(|field| field.name == issue.field));
         (&*issue.component, &*issue.field) == ("animation", "frames")
-            || field.is_some_and(|field| field.kind == FieldKind::Scene)
+            || field.is_some_and(|field| is_checked_here(&field.kind))
     }
 
     fn values_that_do_not_fit(&self) -> Vec<Finding> {
@@ -286,7 +330,8 @@ impl Workspace {
         let issues = &self.run.issues;
         for (place, issue) in issues.iter().enumerate() {
             // A scene that others have a copy of is checked once with each of them.
-            if issues[..place].contains(issue)
+            if issue.row.is_some()
+                || issues[..place].contains(issue)
                 || self.is_checked_already(issue)
                 || self.is_field_gone(issue)
             {
@@ -519,6 +564,11 @@ impl Workspace {
             }
             // The panel shows them.
             Repair::Choose(_) => None,
+            Repair::RemoveTable(_)
+            | Repair::ForgetCell { .. }
+            | Repair::ForgetBase { .. }
+            | Repair::MoveColumn { .. }
+            | Repair::ForgetColumn { .. } => self.repair_table(repair),
             Repair::RenameFile(path) => {
                 view::rename_file(self, path);
                 None
@@ -563,6 +613,7 @@ mod tests {
 
     fn about_speed(scene: &str, object: u32) -> IssueInfo {
         IssueInfo {
+            row: None,
             scene: scene.to_owned(),
             object,
             component: "mob".to_owned(),

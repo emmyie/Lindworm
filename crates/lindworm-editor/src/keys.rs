@@ -137,7 +137,7 @@ impl Workspace {
 
     /// A text that may be meant as the action stays in the code, because it could as
     /// well be the name of something else.
-    fn tell_where_code_still_says(&mut self, name: &str) {
+    pub fn tell_where_code_still_says(&mut self, name: &str) {
         /// More do not fit into a message.
         const MOST: usize = 6;
         let mut places = Vec::new();

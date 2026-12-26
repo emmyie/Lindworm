@@ -17,7 +17,9 @@ mod message;
 mod process;
 mod serve;
 
-pub use describe::{describe, number, picture, point, radians, settings, soundscape, swarm, wish};
+pub use describe::{
+    describe, describe_tables, number, picture, point, radians, settings, soundscape, swarm, wish,
+};
 pub use hashes::{Hashes, TableHashes};
 pub use message::{
     BendInfo, BrokenCheck, ComponentInfo, CrashInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind,

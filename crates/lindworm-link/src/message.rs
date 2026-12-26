@@ -111,6 +111,8 @@ pub enum FromGame {
     Ready {
         engine: String,
         components: Vec<ComponentInfo>,
+        /// The tables of data, each with the fields of its rows.
+        tables: Vec<ComponentInfo>,
         bots: Vec<String>,
         /// What is checked after every tick.
         checks: Vec<String>,
@@ -343,6 +345,8 @@ pub struct CrashInfo {
 /// Something in a scene that the game could not use.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct IssueInfo {
+    /// The table and the row, if it is about a table of data.
+    pub row: Option<[String; 2]>,
     /// Empty for the main scene.
     pub scene: String,
     pub object: u32,
@@ -717,6 +721,10 @@ pub enum FieldKind {
     Layers,
     Object,
     Choice(Vec<String>),
+    /// The name of a row in this table.
+    Row(String),
+    /// Several of these with commas between them.
+    List(Box<FieldKind>),
     Hidden,
 }
 

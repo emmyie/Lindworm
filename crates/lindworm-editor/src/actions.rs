@@ -81,6 +81,7 @@ pub enum Action {
     ShowScene,
     ShowCode,
     ShowInput,
+    ShowData,
     ShowPlay,
     Search,
     Snap,
@@ -224,6 +225,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::ShowScene, "Show scene", Some(Icon::Shapes), Menu::View, key(KeyCode::F1)),
     info(Action::ShowCode, "Show code", Some(Icon::Code), Menu::View, key(KeyCode::F3)),
     info(Action::ShowInput, "Show input", Some(Icon::Keyboard), Menu::View, key(KeyCode::F8)),
+    info(Action::ShowData, "Show data", Some(Icon::Table), Menu::View, key(KeyCode::F10)),
     info(Action::ShowPlay, "Show game", Some(Icon::Rewind), Menu::View, key(KeyCode::F4)),
     info(Action::Search, "Search for anything", Some(Icon::Search), Menu::View, command('p')),
     info(Action::Snap, "Snap to grid", Some(Icon::Snap), Menu::View, letter('n')),
@@ -702,6 +704,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
             }
         }
         Action::ShowInput => show(workspace, Screen::Input),
+        Action::ShowData => show(workspace, Screen::Data),
         Action::ShowPlay => show(workspace, Screen::Play),
         Action::Search => workspace.view.dialogs.open(Dialog::Search(Search::default())),
         Action::Snap => workspace.snap = !workspace.snap,
@@ -776,7 +779,7 @@ pub fn stop(workspace: &mut Workspace) {
     workspace.run.stop();
     // Whoever tries out keys goes on with those.
     let next = match workspace.screen {
-        Screen::Input => Screen::Input,
+        Screen::Input | Screen::Data => workspace.screen,
         _ => Screen::Scene,
     };
     show(workspace, next);

@@ -31,11 +31,30 @@ pub struct Mention {
     pub column: u32,
 }
 
+/// A row of a table that code asks for, as in `world.weapons["bow"]`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RowMention {
+    /// Whatever is asked. That can also be something else than a table.
+    pub table: String,
+    pub name: String,
+    /// Without the quotation marks, in bytes.
+    pub range: Range<usize>,
+    /// Both are counted from 1.
+    pub line: u32,
+    pub column: u32,
+}
+
 /// What all code files name. A file is only searched again when it changes.
 #[derive(Default)]
 pub struct CodeMentions {
-    /// The text of each file, and what is in it.
-    files: BTreeMap<String, (String, Vec<Mention>)>,
+    files: BTreeMap<String, Searched>,
+}
+
+/// The text of a file, and what is in it.
+struct Searched {
+    text: String,
+    mentions: Vec<Mention>,
+    rows: Vec<RowMention>,
 }
 
 impl CodeMentions {
@@ -43,10 +62,10 @@ impl CodeMentions {
     pub fn refresh(&mut self, files: impl Iterator<Item = (String, String)>) {
         let mut old = std::mem::take(&mut self.files);
         for (file, text) in files {
-            let known = old.remove(&file).filter(|(known, _)| *known == text);
+            let known = old.remove(&file).filter(|known| known.text == text);
             let found = known.unwrap_or_else(|| {
-                let found = mentions(&text);
-                (text, found)
+                let (mentions, rows) = (mentions(&text), rows(&text));
+                Searched { text, mentions, rows }
             });
             self.files.insert(file, found);
         }
@@ -54,14 +73,45 @@ impl CodeMentions {
 
     /// Whether this is anywhere in the code, whatever it means there.
     pub fn has_text(&self, text: &str) -> bool {
-        self.files.values().any(|(code, _)| code.contains(text))
+        self.files.values().any(|file| file.text.contains(text))
     }
 
     /// The names together with the file that they are in.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Mention)> {
         let files = self.files.iter();
-        files.flat_map(|(file, (_, found))| found.iter().map(move |found| (file.as_str(), found)))
+        files.flat_map(|(name, file)| file.mentions.iter().map(move |found| (name.as_str(), found)))
     }
+
+    /// The rows of tables together with the file that they are in.
+    pub fn rows(&self) -> impl Iterator<Item = (&str, &RowMention)> {
+        let files = self.files.iter();
+        files.flat_map(|(name, file)| file.rows.iter().map(move |found| (name.as_str(), found)))
+    }
+}
+
+/// Every text in square brackets behind a name, and every one that `get` is asked for.
+pub fn rows(code: &str) -> Vec<RowMention> {
+    let Texts { found, code_only } = Texts::of(code);
+    let is_part = |letter: char| letter.is_alphanumeric() || letter == '_';
+    let row = |range: Range<usize>| {
+        let before = code_only[..range.start].trim_end();
+        let before = before.strip_suffix('[').or_else(|| before.strip_suffix(".get("))?.trim_end();
+        let table = before.rsplit(|letter| !is_part(letter)).next().filter(|it| !it.is_empty())?;
+        let (line, column) = line_and_column(code, range.start);
+        let name = code[range.clone()].to_owned();
+        Some(RowMention { table: table.to_owned(), name, range, line, column })
+    };
+    found.into_iter().filter_map(row).collect()
+}
+
+/// Returns the new code if it asks the table for the row.
+pub fn rename_row(code: &str, table: &str, [old, new]: [&str; 2]) -> Option<String> {
+    let mut renamed = code.to_owned();
+    let found = rows(code).into_iter().rev();
+    for row in found.filter(|row| row.table == table && row.name == old) {
+        renamed.replace_range(row.range, new);
+    }
+    (renamed != code).then_some(renamed)
 }
 
 /// What starts an animation, up to its name.

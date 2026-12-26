@@ -8,16 +8,20 @@ use alloc::vec::Vec;
 use lindworm_sim::{EntityId, Vec2};
 
 use crate::interface::settle;
+use crate::list::split;
 use crate::project::remove_gone;
 use crate::scene::top_of;
 use crate::sprite::{Animated, begin_animations, sheet_of};
 use crate::{
-    AnyTable, Frames, Kind, Objects, Place, Project, Scene, SceneFile, SceneObject, Sheet, Touches,
+    AnyTable, DataTable, Frames, Kind, Objects, Place, Project, Scene, SceneFile, SceneObject,
+    Sheet, Touches,
 };
 
 /// Something in a scene that the game cannot use. It is left out.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Issue {
+    /// The table and the row, if it is about a table of data and not about an object.
+    pub row: Option<[String; 2]>,
     /// Empty for the main scene.
     pub scene: String,
     pub object: u32,
@@ -31,8 +35,9 @@ pub struct Issue {
 /// Fills an empty world with the main scene, and with the first level if there is
 /// one. Everything that fits is used.
 pub fn load(world: &mut impl Project, all: &Scene) -> Vec<Issue> {
-    let (_, mut issues) =
-        adding(world, all, |loader| loader.add_all("", &all.objects, Within::World));
+    let mut issues = fill_rows(world, all);
+    let (_, new) = adding(world, all, |loader| loader.add_all("", &all.objects, Within::World));
+    issues.extend(new);
     match &all.level {
         Some(level) => issues.extend(open_level(world, all, level)),
         None => settle(world),
@@ -43,7 +48,7 @@ pub fn load(world: &mut impl Project, all: &Scene) -> Vec<Issue> {
 /// What the game cannot use in any of its scenes, including those that only rules
 /// add.
 pub fn check<W: Project>(all: &Scene) -> Vec<Issue> {
-    let mut issues = Vec::new();
+    let mut issues = fill_rows(&mut W::new(0, &Scene::default()), all);
     let others = all.others.iter().map(|(name, scene)| (name.as_str(), scene));
     for (name, scene) in core::iter::once(("", all)).chain(others) {
         let mut world = W::new(0, &Scene::default());
@@ -52,6 +57,53 @@ pub fn check<W: Project>(all: &Scene) -> Vec<Issue> {
         issues.extend(new);
     }
     issues
+}
+
+/// Fills the tables of data. A row that names something that is not there is reported, but
+/// keeps what it says.
+fn fill_rows(world: &mut impl Project, all: &Scene) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let mut tables = world.rows_mut();
+    for DataTable { name, rows } in &all.tables {
+        let mut report = |row: &str, field: &str, problem: String| {
+            let row = Some([name.clone(), row.to_owned()]);
+            issues.push(Issue { row, field: field.to_owned(), problem, ..Issue::default() });
+        };
+        let Some((_, table)) = tables.iter_mut().find(|(known, _)| known == name) else {
+            report("", "", "the game has no such table".to_owned());
+            continue;
+        };
+        for (row, field, problem) in table.fill(rows) {
+            report(&row, &field, problem);
+        }
+        for row in rows {
+            for (field, text) in &row.fields {
+                let kind = table.fields().iter().find(|known| known.name == field);
+                if let Some(Err(problem)) = kind.map(|field| find_named(all, field.kind, text)) {
+                    report(&row.name, field, problem);
+                }
+            }
+        }
+    }
+    issues
+}
+
+/// Whether the scenes and rows that a text names are there, for a field of this kind.
+fn find_named(all: &Scene, kind: Kind, text: &str) -> Result<(), String> {
+    match kind {
+        Kind::Scene if !text.is_empty() => find(all, text).map(|_| ()),
+        Kind::Row(table) if !text.is_empty() => {
+            let is_there = all.table(table).is_some_and(|table| table.row(text).is_some());
+            let problem = || format!("the table `{table}` has no row called `{text}`");
+            is_there.then_some(()).ok_or_else(problem)
+        }
+        // If it is no list, that is reported anyway.
+        Kind::List(inner) => {
+            let items = split(text).unwrap_or_default();
+            items.iter().try_for_each(|item| find_named(all, *inner, item))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Adds a copy of a scene, and returns the object at its top.
@@ -302,10 +354,8 @@ impl<'scene> Loader<'_, 'scene> {
         text: &str,
     ) -> Result<(), String> {
         let Some(table) = find_table(&mut self.tables, component) else { return Ok(()) };
-        let mut fields = table.fields().iter();
-        let is_scene = fields.any(|known| known.name == field && known.kind == Kind::Scene);
-        if is_scene && !text.is_empty() {
-            find(self.all, text)?;
+        if let Some(known) = table.fields().iter().find(|known| known.name == field) {
+            find_named(self.all, known.kind, text)?;
         }
         table.write(id, field, text, self.objects)
     }
@@ -324,7 +374,7 @@ impl<'scene> Loader<'_, 'scene> {
 
     fn report(&mut self, scene: &str, object: u32, component: &str, field: &str, problem: String) {
         let [scene, component, field] = [scene, component, field].map(str::to_owned);
-        let issue = Issue { scene, object, component, field, problem };
+        let issue = Issue { row: None, scene, object, component, field, problem };
         // A scene that is placed many times has the same mistake in every copy.
         if !self.issues.contains(&issue) {
             self.issues.push(issue);
@@ -356,6 +406,7 @@ fn unknown_animations(
         let sheet = sheet_of(sheets, &sprite.picture);
         if sheet.and_then(|sheet| sheet.clip(name)).is_none() {
             issues.push(Issue {
+                row: None,
                 scene: (*scene).to_owned(),
                 object: *object,
                 component: "animation".to_owned(),

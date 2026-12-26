@@ -125,6 +125,17 @@ impl ComponentNames {
         Ok(names)
     }
 
+    /// The same for a table of data, such as `weapons` with the struct `Weapon` for a row.
+    pub fn of_table(typed: &str) -> Result<ComponentNames, String> {
+        ComponentNames::new(typed).map(ComponentNames::for_rows)
+    }
+
+    /// Calls the struct what a single row is.
+    pub fn for_rows(self) -> ComponentNames {
+        let type_name = type_name(&single(&self.table));
+        ComponentNames { type_name, ..self }
+    }
+
     /// Also accepts names that a new component could not have.
     pub fn of_existing(typed: &str) -> Result<ComponentNames, String> {
         let mut table = String::new();
@@ -149,6 +160,19 @@ impl ComponentNames {
         }
         let type_name = type_name(&table);
         Ok(ComponentNames { table, type_name })
+    }
+}
+
+/// What one of many is called. A name that does not look like many gets `row` at its end.
+fn single(many: &str) -> String {
+    let short = |end: &str| many.strip_suffix(end).filter(|short| !short.is_empty());
+    if let Some(short) = short("ies").filter(|short| short.len() > 1) {
+        return format!("{short}y");
+    }
+    let has_long_end = ["ches", "shes", "sses", "xes"].iter().any(|end| many.ends_with(end));
+    match short(if has_long_end { "es" } else { "s" }) {
+        Some(short) if !many.ends_with("ss") => short.to_owned(),
+        _ => format!("{many}_row"),
     }
 }
 
@@ -197,6 +221,22 @@ mod tests {
             ["", "2d", "body", "loop", "While", "World", "Fx", "Con", "Com1", "lpt9", "Räv", "a/b"]
         {
             assert!(ComponentNames::new(typed).is_err(), "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_row_is_called_what_one_of_its_kind_is() {
+        for (table, row) in [
+            ("weapons", "Weapon"),
+            ("Enemies", "Enemy"),
+            ("boxes", "Box"),
+            ("glasses", "Glass"),
+            ("fire flies", "FireFly"),
+            ("ties", "Tie"),
+            ("armor", "ArmorRow"),
+            ("glass", "GlassRow"),
+        ] {
+            assert_eq!(ComponentNames::of_table(table).unwrap().type_name, row);
         }
     }
 

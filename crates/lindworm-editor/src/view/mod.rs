@@ -33,6 +33,7 @@ mod sound;
 mod speed;
 mod start;
 mod stats;
+mod tables;
 mod tile_marks;
 mod timeline;
 mod toast;
@@ -63,6 +64,7 @@ pub use search::Search;
 pub use settings::{Outcome, Reach, SettingsWindow};
 pub use sound::length;
 pub use start::{StartRequest, StartScreen};
+pub use tables::show_row;
 pub use tree::find as find_object;
 
 const TOP_BAR: f32 = 42.0;
@@ -103,6 +105,7 @@ pub struct ViewState {
     /// Where the menu with parts of an interface opens.
     parts_at: Rect,
     pub shown_file: shown::ShownFile,
+    pub tables: tables::TablesState,
     bottom_tab: bottom::BottomTab,
     /// How many lines of output were there, to notice new ones.
     output_lines: usize,
@@ -152,6 +155,7 @@ impl Default for ViewState {
             picker: picker::Picker::default(),
             parts_at: Rect::default(),
             shown_file: shown::ShownFile::default(),
+            tables: tables::TablesState::default(),
             bottom_tab: bottom::BottomTab::Problems,
             output_lines: 0,
             output_filter: String::new(),
@@ -329,6 +333,8 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, around: &mut Around, mut
         let border = window.cut_right(gap);
         ui.splitter(Id::new("right"), border, true, -1.0, size, [220.0, half]);
         show_plugin(workspace, ui, around, name, right);
+    } else if workspace.screen == Screen::Data && workspace.run.moment().is_none() {
+        // A table needs all the space there is.
     } else if !workspace.screen.has_inspector() {
         let size = &mut workspace.view.beside_code;
         let right = window.cut_right(*size);
@@ -362,6 +368,7 @@ fn show_columns(workspace: &mut Workspace, ui: &mut Ui, around: &mut Around, mut
         Screen::Scene => scene::show(workspace, ui, window),
         Screen::Code => code::show(workspace, ui, window),
         Screen::Input => input::show(workspace, ui, window),
+        Screen::Data => tables::show(workspace, ui, window),
         Screen::Play => game::show(workspace, ui, window),
     }
     bottom::show(workspace, ui, below);

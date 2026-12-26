@@ -2,8 +2,10 @@
 //! names, but that do not exist, and the other way round.
 
 mod interface;
+mod tables;
 
 pub use interface::beyond_the_screen;
+pub use tables::{forget_cell, is_checked_here};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,6 +59,7 @@ pub struct Checked<'a> {
     pub scene: &'a Scene,
     pub sheets: &'a [Sheet],
     pub components: &'a [ComponentInfo],
+    pub tables: &'a [ComponentInfo],
     pub code: &'a CodeMentions,
     /// Files that cannot be read.
     pub damaged: &'a Damaged,
@@ -312,6 +315,7 @@ impl Checked<'_> {
         findings.extend(self.unknown_layers());
         findings.extend(self.values_out_of_range());
         findings.extend(self.wrong_names_in_code());
+        findings.extend(self.mistakes_in_tables());
         findings.extend(self.interface_mistakes());
         findings.extend(self.sheets_that_do_not_fit());
         findings
@@ -928,8 +932,17 @@ mod tests {
             let (sheets, components) = (&scene.sheets, &[][..]);
             let (pictures, scene, code) = (&pictures, &scene, &code);
             let (sounds, fonts) = (&SoundFiles::default(), &FontFiles::default());
-            let checked =
-                Checked { pictures, sounds, fonts, scene, sheets, components, code, damaged };
+            let checked = Checked {
+                pictures,
+                sounds,
+                fonts,
+                scene,
+                sheets,
+                components,
+                tables: &[],
+                code,
+                damaged,
+            };
             let found = checked.findings().into_iter();
             found.map(|found| (found.text, found.details.join(" "))).collect::<Vec<_>>()
         };
@@ -957,6 +970,7 @@ mod tests {
             scene: &scene.unwrap(),
             sheets: &[],
             components: &[],
+            tables: &[],
             code: &CodeMentions::default(),
             damaged: &Damaged::default(),
         };
@@ -987,6 +1001,7 @@ mod tests {
             scene: &scene,
             sheets: &[],
             components: &known,
+            tables: &[],
             code: &code,
             damaged: &Damaged::default(),
         };
@@ -1009,6 +1024,7 @@ mod tests {
             scene: &scene.unwrap(),
             sheets: &[],
             components: &known,
+            tables: &[],
             code: &CodeMentions::default(),
             damaged: &Damaged::default(),
         };
