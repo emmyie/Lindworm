@@ -428,6 +428,9 @@ pub struct Table<T> {
     /// By the index of the entity. The last one has a value, because every snapshot of a
     /// game copies all of them, and most tables have few values.
     rows: Vec<Option<Row<T>>>,
+    /// One bit for each row, set if it has a value. A table with few values can reach far,
+    /// and rules go through such tables in loops over many objects.
+    filled: Vec<u64>,
     /// How many rows there would be if empty ones were kept at the end. The hash has
     /// them all.
     length: usize,
@@ -453,7 +456,7 @@ impl<T: Clone> Clone for Row<T> {
 
 impl<T> Table<T> {
     pub const fn new() -> Table<T> {
-        Table { rows: Vec::new(), length: 0, watched: Watched(Vec::new()) }
+        Table { rows: Vec::new(), filled: Vec::new(), length: 0, watched: Watched(Vec::new()) }
     }
 
     /// Gives a value to an entity, in place of the one it had. Nothing happens if the
@@ -463,6 +466,7 @@ impl<T> Table<T> {
         let index = id.index as usize;
         if index >= self.rows.len() {
             self.rows.resize_with(index + 1, || None);
+            self.filled.resize(self.rows.len().div_ceil(64), 0);
             self.length = self.length.max(index + 1);
         }
         let row = &mut self.rows[index];
@@ -470,6 +474,7 @@ impl<T> Table<T> {
             return;
         }
         *row = Some(Row { generation: id.generation, value });
+        self.filled[index / 64] |= 1 << (index % 64);
     }
 
     /// The same table with nothing in it that only saves time, like
@@ -478,14 +483,18 @@ impl<T> Table<T> {
     where
         T: Clone,
     {
-        let Table { rows, length, watched: _ } = self;
-        Table { rows: rows.clone(), length: *length, watched: Watched(Vec::new()) }
+        let Table { rows, filled, length, watched: _ } = self;
+        let (rows, filled, length) = (rows.clone(), filled.clone(), *length);
+        Table { rows, filled, length, watched: Watched(Vec::new()) }
     }
 
     pub fn remove(&mut self, id: EntityId) -> Option<T> {
         let row = self.rows.get_mut(id.index as usize)?;
         self.watched.note(id.index);
         let removed = row.take_if(|row| row.generation == id.generation);
+        if removed.is_some() {
+            self.filled[id.index as usize / 64] &= !(1 << (id.index % 64));
+        }
         self.drop_empty_end();
         removed.map(|row| row.value)
     }
@@ -496,6 +505,7 @@ impl<T> Table<T> {
             let Some(Row { generation, .. }) = row else { continue };
             if !keep(EntityId { index, generation: *generation }) {
                 *row = None;
+                self.filled[index as usize / 64] &= !(1 << (index % 64));
                 self.watched.note(index);
             }
         }
@@ -506,6 +516,7 @@ impl<T> Table<T> {
         while self.rows.last().is_some_and(Option::is_none) {
             self.rows.pop();
         }
+        self.filled.truncate(self.rows.len().div_ceil(64));
     }
 
     pub fn has(&self, id: EntityId) -> bool {
@@ -530,7 +541,10 @@ impl<T> Table<T> {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (EntityId, &T)> {
-        self.rows.iter().zip(0..).filter_map(|(row, index)| {
+        let blocks = self.rows.chunks(64).zip(&self.filled).zip((0..).step_by(64));
+        let some = blocks.filter(|((_, filled), _)| **filled != 0);
+        let rows = some.flat_map(|((rows, _), first)| rows.iter().zip(first..));
+        rows.filter_map(|(row, index)| {
             let Row { generation, value } = row.as_ref()?;
             Some((EntityId { index, generation: *generation }, value))
         })
@@ -538,7 +552,10 @@ impl<T> Table<T> {
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (EntityId, &mut T)> {
         self.watched.note_all();
-        self.rows.iter_mut().zip(0..).filter_map(|(row, index)| {
+        let blocks = self.rows.chunks_mut(64).zip(&self.filled).zip((0..).step_by(64));
+        let some = blocks.filter(|((_, filled), _)| **filled != 0);
+        let rows = some.flat_map(|((rows, _), first)| rows.iter_mut().zip(first..));
+        rows.filter_map(|(row, index)| {
             let Row { generation, value } = row.as_mut()?;
             Some((EntityId { index, generation: *generation }, value))
         })
@@ -580,6 +597,7 @@ impl<T> Table<T> {
         T: Clone,
     {
         follow(&mut self.rows, &now.rows, now.changes(watch));
+        self.filled.clone_from(&now.filled);
         self.length = now.length;
         self.watched.note_all();
         now.watch(watch);
@@ -636,7 +654,7 @@ impl<T: StateHash> StateHash for Row<T> {
 impl<T: StateHash> StateHash for Table<T> {
     fn hash_into(&self, hasher: &mut StateHasher) {
         // Who watches is not a part of the state.
-        let Table { rows, length, watched: _ } = self;
+        let Table { rows, filled: _, length, watched: _ } = self;
         let empty = (rows.len()..*length).map(|_| &None);
         hash_list(*length, rows.iter().chain(empty), hasher);
     }
@@ -844,8 +862,46 @@ mod tests {
             old_table.follow(&mut table, &watch);
             assert_eq!(hash(&old_pool, &old_table), hash(&pool, &table), "round {round}");
             assert_eq!(old_table.rows.len(), table.rows.len());
+            assert_eq!(listed(&table), looked_up(&table), "round {round}");
+            assert_eq!(listed(&old_table), looked_up(&old_table), "round {round}");
         }
         assert!(ids.len() > 200);
+    }
+
+    /// What going through a table finds.
+    fn listed<T: Clone>(table: &Table<T>) -> Vec<(EntityId, T)> {
+        table.iter().map(|(id, value)| (id, value.clone())).collect()
+    }
+
+    /// What asking for each place finds.
+    fn looked_up<T: Clone>(table: &Table<T>) -> Vec<(EntityId, T)> {
+        let found = (0..table.places()).filter_map(|place| table.at_index(place));
+        found.map(|(id, value)| (id, value.clone())).collect()
+    }
+
+    /// Long empty stretches are passed over, but nothing with a value.
+    #[test]
+    fn a_table_with_few_values_far_apart_finds_them_all() {
+        let mut pool = Pool::new();
+        let ids: Vec<EntityId> = (0..1000).map(|number| pool.add(number)).collect();
+        let mut table = Table::new();
+        for at in [999, 0, 64, 63, 127, 128, 500] {
+            table.set(ids[at], at);
+        }
+        let values = |table: &Table<usize>| table.iter().map(|(_, at)| *at).collect::<Vec<_>>();
+        assert_eq!(values(&table), [0, 63, 64, 127, 128, 500, 999]);
+        for (_, value) in table.iter_mut() {
+            *value += 1;
+        }
+        assert_eq!(values(&table), [1, 64, 65, 128, 129, 501, 1000]);
+        table.remove(ids[63]);
+        table.remove(ids[999]);
+        table.retain(|id| id != ids[128]);
+        assert_eq!(values(&table), [1, 65, 128, 501]);
+        assert_eq!((table.places(), table.filled.len()), (501, 8));
+        table.set(ids[999], 7);
+        assert_eq!(values(&table), [1, 65, 128, 501, 7]);
+        assert_eq!(listed(&table), looked_up(&table));
     }
 
     #[test]
