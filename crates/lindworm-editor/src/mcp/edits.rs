@@ -434,7 +434,7 @@ fn new_scene(document: &mut Document, damaged: &Damaged, name: &str) -> Result<S
         document.apply("Add effect", changes);
         return Ok(format!("Made the scene {name}, which is ready-made"));
     }
-    let change = Change::AddScene { name: name.to_owned(), scene: Scene::default() };
+    let change = Change::AddScene { name: name.to_owned(), scene: Box::default() };
     document.apply("New scene", [change]);
     Ok(format!("Made the scene {name}"))
 }

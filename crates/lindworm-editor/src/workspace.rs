@@ -388,8 +388,8 @@ impl Workspace {
         self.look_at_marks();
     }
 
-    /// Call it every frame. `input` is what the player does now.
-    pub fn update(&mut self, elapsed: Duration, input: PadBits) {
+    /// Call it every frame. `input` says what the player does in the next tick.
+    pub fn update(&mut self, elapsed: Duration, input: impl Fn(&KeyReader) -> PadBits) {
         self.holds_complaint = false;
         self.update_stage();
         self.let_particles_flow(elapsed);
@@ -419,9 +419,13 @@ impl Workspace {
             }
         }
         self.look_at_browse();
-        if self.run.update(elapsed, input) {
-            self.keys.next_tick();
-        } else if self.run.phase() != Phase::Running || !self.run.is_ready() {
+        let keys = &mut self.keys;
+        self.run.update(elapsed, self.view.game_window, || {
+            let input = input(keys);
+            keys.next_tick();
+            input
+        });
+        if self.run.phase() != Phase::Running || !self.run.is_ready() {
             // It would otherwise be the first thing that the next game notices.
             self.keys.forget_taps();
         }
@@ -1517,7 +1521,7 @@ mod tests {
         workspace.say("Sway added");
         let notice = workspace.notice.as_ref().unwrap();
         assert!(notice.is_error && notice.text.starts_with("Cannot save the scene"));
-        workspace.update(Duration::ZERO, lindworm_world::PadBits::default());
+        workspace.update(Duration::ZERO, |_| PadBits::default());
         workspace.say("Sway added");
         assert_eq!(workspace.notice.as_ref().unwrap().text, "Sway added");
     }

@@ -55,7 +55,7 @@ use crate::workspace::{Focus, Screen, Workspace};
 pub use dialogs::{Dialog, Dialogs, NewFile, NewKind};
 pub use files::folder_for_new;
 pub use find::{FindBox, open as open_find};
-pub use game::{has_controls, hold_mouse, nothing_held, pad};
+pub use game::{has_controls, hold_mouse, input, nothing_held};
 pub use game_rows::GamePage;
 pub use search::Search;
 pub use settings::{Outcome, Reach, SettingsWindow};

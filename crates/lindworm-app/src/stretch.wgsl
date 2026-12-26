@@ -1,7 +1,9 @@
-// Stretches a picture over the whole window.
+// Stretches a picture over the window, or over a part of it.
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
-@group(0) @binding(1) var smooth_edges: sampler;
+@group(0) @binding(1) var pixels: sampler;
+// The first number is what all colors are raised to. 1 leaves them as they are.
+@group(0) @binding(2) var<uniform> look: vec4<f32>;
 
 // Whether the window turns linear colors into sRGB by itself.
 override wants_linear: bool = false;
@@ -20,8 +22,10 @@ fn vertex(@builtin(vertex_index) index: u32) -> Corner {
 
 @fragment
 fn fragment(corner: Corner) -> @location(0) vec4<f32> {
-    let color = textureSample(picture, smooth_edges, corner.at);
-    return vec4<f32>(select(color.rgb, to_linear(color.rgb), wants_linear), color.a);
+    let color = textureSample(picture, pixels, corner.at);
+    // Black and white stay what they are.
+    let bright = pow(max(color.rgb, vec3<f32>(0.0)), vec3<f32>(look.x));
+    return vec4<f32>(select(bright, to_linear(bright), wants_linear), color.a);
 }
 
 fn to_linear(color: vec3<f32>) -> vec3<f32> {

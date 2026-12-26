@@ -225,9 +225,20 @@ impl Swarm {
         let corners = particles.form.outline(one, &Points::default(), one).corners;
         let soft = particles.soft.clamp(Fx::ZERO, Fx::ONE);
         let is_seen = sight.is_none_or(|sight| particles.can_reach(at.0, sight));
-        let dots = if is_seen { particles.dots(at.0, at.1) } else { Vec::new() };
+        let mut dots = if is_seen { particles.dots(at.0, at.1) } else { Vec::new() };
+        if blocks.settings.particles < Fx::ONE {
+            dots.retain(|dot| is_among(dot.number, blocks.settings.particles));
+        }
         Swarm { frame, form: particles.form, corners, soft, dots }
     }
+}
+
+/// Whether the particle with this number is still drawn if only a `part` of all is. It is the
+/// same one in every tick, and the ones that are left are spread evenly.
+fn is_among(number: u32, part: Fx) -> bool {
+    // The golden ratio puts every number as far as possible from those before it.
+    let place = number.wrapping_mul(0x9E37_79B9) >> 16;
+    i64::from(place) < i64::from(part.raw())
 }
 
 impl Writing {
@@ -398,7 +409,7 @@ impl Picture {
             center: moved(center, shaken),
             height: camera.height,
             background: camera.background,
-            bloom: camera.bloom,
+            bloom: camera.bloom.saturating_mul(blocks.settings.bloom.max(Fx::ZERO)),
             hard_edges: !blocks.settings.smooth_edges,
             items,
             marks: blocks.debug.marks().to_vec(),

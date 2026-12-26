@@ -67,11 +67,12 @@ pub fn wish(wish: &Wish) -> WishInfo {
 
 pub fn settings(blocks: &Blocks) -> SettingsInfo {
     let settings = blocks.settings;
+    let cap = |cap: i32| cap.clamp(0, Settings::MOST_FPS) as u32;
     SettingsInfo {
         full_screen: settings.full_screen,
         resolution: settings.resolution.max(0),
         vsync: settings.vsync,
-        fps_cap: settings.fps_cap.clamp(0, Settings::MOST_FPS) as u32,
+        fps_cap: cap(settings.fps_cap),
         mouse_speed: number(settings.mouse_speed).max(0.0),
         pointer: match blocks.keys.pointer() {
             Pointer::Arrow => PointerInfo::Arrow,
@@ -80,6 +81,10 @@ pub fn settings(blocks: &Blocks) -> SettingsInfo {
         },
         is_writing: blocks.keys.is_writing(),
         rumble: blocks.keys.rumbling().map(|part| number(part.saturating_mul(settings.rumble))),
+        brightness: number(settings.brightness),
+        whole_pixels: settings.whole_pixels,
+        low_latency: settings.low_latency,
+        background_fps_cap: cap(settings.background_fps_cap),
     }
 }
 

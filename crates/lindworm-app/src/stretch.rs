@@ -3,9 +3,22 @@
 
 pub(crate) struct Stretcher {
     pipeline: wgpu::RenderPipeline,
-    sampler: wgpu::Sampler,
+    /// Blends the pixels.
+    smooth: wgpu::Sampler,
+    /// Leaves them as squares.
+    sharp: wgpu::Sampler,
+    /// The brightness.
+    look: wgpu::Buffer,
     picture: wgpu::Texture,
-    bindings: wgpu::BindGroup,
+    bindings: [wgpu::BindGroup; 2],
+}
+
+/// How the picture gets into the window.
+pub(crate) struct Stretch {
+    /// Left, top, width and height in pixels.
+    pub area: [u32; 4],
+    pub is_sharp: bool,
+    pub brightness: f32,
 }
 
 impl Stretcher {
@@ -38,27 +51,45 @@ impl Stretcher {
             multiview_mask: None,
             cache: None,
         });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
+        let sampler = |filter| {
+            let (mag_filter, min_filter) = (filter, filter);
+            let wanted = wgpu::SamplerDescriptor { mag_filter, min_filter, ..Default::default() };
+            device.create_sampler(&wanted)
+        };
+        let [smooth, sharp] = [wgpu::FilterMode::Linear, wgpu::FilterMode::Nearest].map(sampler);
+        let look = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("brightness"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
         let picture = picture_of(device, plain, size);
-        let bindings = bind_picture(device, &pipeline, &sampler, &picture);
-        Stretcher { pipeline, sampler, picture, bindings }
+        let bindings =
+            [&smooth, &sharp].map(|sampler| bind(device, &pipeline, sampler, &picture, &look));
+        Stretcher { pipeline, smooth, sharp, look, picture, bindings }
     }
 
     /// The picture to draw on, with this width and height.
     pub fn picture(&mut self, device: &wgpu::Device, size: [u32; 2]) -> &wgpu::Texture {
         if [self.picture.width(), self.picture.height()] != size {
             self.picture = picture_of(device, self.picture.format(), size);
-            self.bindings = bind_picture(device, &self.pipeline, &self.sampler, &self.picture);
+            self.bindings = [&self.smooth, &self.sharp]
+                .map(|sampler| bind(device, &self.pipeline, sampler, &self.picture, &self.look));
         }
         &self.picture
     }
 
-    /// Fills the target with the picture.
-    pub fn stretch(&self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture) {
+    /// Puts the picture into its part of the target, and leaves the rest black.
+    pub fn stretch(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::Texture,
+        how: &Stretch,
+    ) {
+        // The darkest that still shows something.
+        let power = 1.0 / how.brightness.max(0.05);
+        queue.write_buffer(&self.look, 0, bytemuck::cast_slice(&[power, 0.0, 0.0, 0.0]));
         let view = target.create_view(&Default::default());
         let mut encoder = device.create_command_encoder(&Default::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -78,11 +109,36 @@ impl Stretcher {
             multiview_mask: None,
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bindings, &[]);
+        let [left, top, width, height] = how.area.map(|side| side as f32);
+        pass.set_viewport(left, top, width, height, 0.0, 1.0);
+        pass.set_bind_group(0, &self.bindings[usize::from(how.is_sharp)], &[]);
         pass.draw(0..3, 0..1);
         drop(pass);
         queue.submit([encoder.finish()]);
     }
+}
+
+/// Like [`bind_picture`], and with the brightness.
+fn bind(
+    device: &wgpu::Device,
+    pipeline: &wgpu::RenderPipeline,
+    sampler: &wgpu::Sampler,
+    picture: &wgpu::Texture,
+    look: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    let view = picture.create_view(&Default::default());
+    let resources = [
+        wgpu::BindingResource::TextureView(&view),
+        wgpu::BindingResource::Sampler(sampler),
+        look.as_entire_binding(),
+    ];
+    let entries = (0..).zip(resources);
+    let entries = entries.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("stretch"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &entries.collect::<Vec<_>>(),
+    })
 }
 
 /// One that can be drawn on and then read.

@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::gamepads::Gamepads;
-use crate::{Gamepad, PadButton};
+use crate::quality::Fill;
+use crate::{FrameTimes, Gamepad, PadButton, Quality};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, KeyCode, PhysicalKey};
 use winit::window::CursorIcon;
@@ -58,13 +59,16 @@ pub struct Controls {
     pub full_screen: bool,
     /// Set it for one frame to give the window this width and height in pixels.
     pub wanted_size: Option<[u32; 2]>,
-    /// Set it to draw only this many rows of pixels, and stretch them over the window.
-    /// With 0, there are as many as the window has.
-    pub rows: u32,
-    /// Set it to show a new picture without waiting for the screen to be ready.
-    pub is_unsynced: bool,
+    /// Set it to have the next pictures drawn and shown in another way.
+    pub quality: Quality,
     /// Set it to show no more pictures than this in a second. With 0, there is no cap.
     pub fps_cap: u32,
+    /// The same while another window is in front, if that is lower.
+    pub background_fps_cap: u32,
+    /// How long the last frame took.
+    pub times: FrameTimes,
+    /// Set it to also learn what the graphics card does. That costs a little.
+    pub wants_times: bool,
     /// Set it for one frame to shake the controllers, with their strong and their weak motor
     /// from 0 to 1.
     pub rumble: [f32; 2],
@@ -129,10 +133,10 @@ impl Controls {
 
     /// Reads the controllers. Systems also tell about them while another window has
     /// the focus, which is not meant for this one then.
-    pub(crate) fn begin_frame(&mut self, shrink: f32) {
-        self.mouse_pixels = self.pointer.map(|place| place * shrink);
-        self.click_pixels = self.click.map(|place| place * shrink);
-        self.mouse_way = self.mouse_way.map(|way| way * shrink);
+    pub(crate) fn begin_frame(&mut self, fill: Fill) {
+        self.mouse_pixels = fill.inner(self.pointer);
+        self.click_pixels = fill.inner(self.click);
+        self.mouse_way = self.mouse_way.map(|way| way * fill.shrink());
         self.gamepads = self.readable.read();
         if self.is_away {
             self.gamepads.iter_mut().for_each(Gamepad::let_go);
@@ -223,6 +227,15 @@ impl Controls {
         self.takes_mouse && !self.is_away
     }
 
+    /// The cap that counts now, or 0.
+    pub fn current_cap(&self) -> u32 {
+        match (self.fps_cap, self.background_fps_cap) {
+            (cap, behind) if behind == 0 || !self.is_away => cap,
+            (0, behind) => behind,
+            (cap, behind) => cap.min(behind),
+        }
+    }
+
     /// Whether the program has the mouse for itself now. If not, [`Controls::mouse_way`]
     /// stays 0.
     pub fn has_mouse(&self) -> bool {
@@ -235,9 +248,9 @@ impl Controls {
     }
 
     /// Forgets what only counts for one frame.
-    pub(crate) fn end_frame(&mut self, shrink: f32) {
+    pub(crate) fn end_frame(&mut self, fill: Fill) {
         if self.has_mouse {
-            self.pointer = self.mouse_pixels.map(|place| place / shrink);
+            self.pointer = fill.outer(self.mouse_pixels);
         }
         let strength = std::mem::take(&mut self.rumble);
         self.readable.rumble(if self.is_away { [0.0; 2] } else { strength });
@@ -264,10 +277,15 @@ fn set<T: Eq + std::hash::Hash>(held: &mut HashSet<T>, item: T, state: ElementSt
 mod tests {
     use super::*;
 
+    /// A picture that is as large as the window.
+    fn same() -> Fill {
+        Fill::new(&Quality::default(), [1280, 720])
+    }
+
     #[test]
     fn movements_that_are_told_twice_count_once() {
         let mut controls = Controls { has_mouse: true, hears_twice: true, ..Controls::default() };
-        controls.begin_frame(1.0);
+        controls.begin_frame(same());
         // The first two are the same movement, made twice.
         for way in [3.0, 3.0, -1.0] {
             controls.move_mouse([way, 0.0], 1.0);
@@ -275,7 +293,7 @@ mod tests {
         }
         assert_eq!(controls.mouse_way, [5.0, 0.0]);
 
-        controls.end_frame(1.0);
+        controls.end_frame(same());
         controls.hears_twice = false;
         controls.move_mouse([3.0, 0.0], 2.0);
         controls.move_mouse([3.0, 0.0], 2.0);
@@ -291,7 +309,7 @@ mod tests {
             controls.click = controls.pointer;
             controls.has_mouse = has_mouse;
             controls.resize([1280, 720], [2560, 1440], is_place_lost);
-            controls.begin_frame(1.0);
+            controls.begin_frame(same());
             assert_eq!(controls.click_pixels, controls.mouse_pixels);
             controls.mouse_pixels
         };
@@ -303,15 +321,25 @@ mod tests {
     /// The picture is drawn with half of the pixels, so that places in it are half as far.
     #[test]
     fn places_fit_a_smaller_picture() {
+        let half = Fill::new(&Quality { rows: 360, ..Quality::default() }, [1280, 720]);
         let mut controls = Controls { pointer: [800.0, 600.0], ..Controls::default() };
-        controls.begin_frame(0.5);
+        controls.begin_frame(half);
         assert_eq!(controls.mouse_pixels, [400.0, 300.0]);
         controls.has_mouse = true;
         controls.move_mouse([20.0, 0.0], 1.0);
-        controls.begin_frame(0.5);
+        controls.begin_frame(half);
         assert_eq!(controls.mouse_way, [10.0, 0.0]);
         controls.mouse_pixels[0] += controls.mouse_way[0];
-        controls.end_frame(0.5);
+        controls.end_frame(half);
         assert_eq!(controls.pointer(), [820.0, 600.0]);
+    }
+
+    #[test]
+    fn a_window_behind_another_one_can_have_a_lower_cap() {
+        let cap = |fps_cap, background_fps_cap, is_away| {
+            Controls { fps_cap, background_fps_cap, is_away, ..Controls::default() }.current_cap()
+        };
+        assert_eq!([cap(0, 0, true), cap(60, 0, true), cap(60, 10, false)], [0, 60, 60]);
+        assert_eq!([cap(0, 10, true), cap(60, 10, true), cap(5, 10, true)], [10, 10, 5]);
     }
 }

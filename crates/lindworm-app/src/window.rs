@@ -14,17 +14,19 @@ use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
 use lindworm_draw::{Atlas, Canvas};
 
-use crate::Controls;
 #[cfg(target_os = "linux")]
 use crate::drops::Drops;
 use crate::fitting::Fitting;
-use crate::pace::Pace;
+use crate::pace::{Pace, Steady};
 use crate::renderer::WindowRenderer;
 #[cfg(not(target_family = "wasm"))]
 use crate::waiting::wait_for;
+use crate::{Controls, FrameTimes};
 
 /// How many frames a usual screen shows in a second.
 const USUAL_SCREEN: u32 = 60;
+/// How often to ask which screen the window is on, and how fast that is.
+const LOOK_AT_SCREEN_EVERY: Duration = Duration::from_secs(2);
 
 /// Something that fills a window, such as a game or a tool.
 pub trait Program: 'static {
@@ -51,8 +53,8 @@ pub trait Program: 'static {
         false
     }
 
-    /// Called once per screen refresh. `elapsed` is the time since the last
-    /// call. Returns what to draw, from back to front.
+    /// Called once per screen refresh. `elapsed` is the time since the last call, in even
+    /// steps if those of the screen are. Returns what to draw, from back to front.
     fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer>;
 
     /// The letters of the program itself that the layers use, if any.
@@ -135,6 +137,10 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         gives_back: None,
         is_covered: false,
         last_frame: Instant::now(),
+        has_shown: false,
+        steady: Steady::default(),
+        refresh: None,
+        looked_at_screen: None,
         pace: Pace::new(Instant::now()),
         #[cfg(target_os = "linux")]
         drops: Drops::watch(event_loop.owned_display_handle()),
@@ -171,6 +177,12 @@ struct App<P> {
     /// Nothing of the window can be seen. Only some systems tell.
     is_covered: bool,
     last_frame: Instant,
+    /// The first picture takes long, because everything is made ready for it.
+    has_shown: bool,
+    steady: Steady,
+    /// How long the screen shows a picture, if it says so.
+    refresh: Option<Duration>,
+    looked_at_screen: Option<Instant>,
     pace: Pace,
     #[cfg(target_os = "linux")]
     drops: Option<Drops>,
@@ -186,18 +198,25 @@ impl<P: Program> App<P> {
         if cfg!(target_family = "wasm") && self.pace.is_too_early(now) {
             return renderer.window.request_redraw();
         }
-        let elapsed = now.duration_since(self.last_frame);
+        let frame = now.duration_since(self.last_frame);
         self.last_frame = now;
+        if self.looked_at_screen.is_none_or(|at| now.duration_since(at) > LOOK_AT_SCREEN_EVERY) {
+            self.looked_at_screen = Some(now);
+            self.refresh = refresh_of(&renderer.window);
+        }
+        // Pictures that wait for nothing come at any time.
+        let refresh = self.refresh.filter(|_| !self.controls.quality.is_unsynced);
+        let elapsed = self.steady.smooth(frame, refresh);
         #[cfg(target_os = "linux")]
         if let Some(drops) = &mut self.drops {
             self.controls.dropped_files.extend(drops.take());
         }
         self.fitting.notice_escape(&mut self.controls, &*renderer.window);
-        let shrink = renderer.shrink();
-        self.controls.begin_frame(shrink);
+        let fill = renderer.fill();
+        self.controls.begin_frame(fill);
         let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed);
         renderer.window.set_cursor(self.controls.cursor);
-        self.controls.end_frame(shrink);
+        self.controls.end_frame(fill);
         self.give_mouse();
         let Some(renderer) = &mut self.renderer else { return };
         let title = self.program.title();
@@ -214,24 +233,42 @@ impl<P: Program> App<P> {
         if let Some(signs) = self.program.signs() {
             renderer.load_signs(signs);
         }
-        let has_drawn = renderer.draw(&layers);
+        let program = now.elapsed();
+        let drawn = renderer.draw(&layers, self.controls.wants_times);
+        self.controls.times = FrameTimes {
+            frame,
+            program,
+            drawing: drawn.unwrap_or_default(),
+            graphics: renderer.graphics_time(),
+        };
         // The layers were still made for what was there before.
-        renderer.set_quality(self.controls.rows, self.controls.is_unsynced);
+        renderer.set_quality(self.controls.quality);
         if let Some(size) = self.fitting.fit(&mut self.controls, &*renderer.window) {
             resize(renderer, &mut self.controls, size);
         }
         // The screen sets the pace of frames that it shows. Without one, they would
         // follow each other as fast as they can, and keep a processor core busy.
         let is_seen = !self.is_covered && renderer.window.is_minimized() != Some(true);
-        let cap = match self.controls.fps_cap {
-            cap if has_drawn && is_seen => cap,
+        let cap = match self.controls.current_cap() {
+            cap if drawn.is_some() && is_seen => cap,
             0 => USUAL_SCREEN,
             cap => cap.min(USUAL_SCREEN),
         };
         self.pace.plan(now, cap);
         // Rules run as often as time has passed, so they go on as before.
         #[cfg(not(target_family = "wasm"))]
-        std::thread::sleep(self.pace.rest(Instant::now()));
+        {
+            std::thread::sleep(self.pace.rest(Instant::now()));
+            // What the player does while this waits for the screen still gets into the next
+            // picture, and the time is measured after it.
+            if drawn.is_some() && is_seen {
+                renderer.wait();
+            }
+        }
+        // Nobody could see or do anything before the first picture.
+        if drawn.is_some() && !std::mem::replace(&mut self.has_shown, true) {
+            self.last_frame = Instant::now();
+        }
         renderer.window.request_redraw();
     }
 
@@ -349,6 +386,12 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
             self.controls.move_mouse([x, y], renderer.window.scale_factor());
         }
     }
+}
+
+/// How long the screen of this window shows a picture. Browsers do not say it.
+fn refresh_of(window: &Window) -> Option<Duration> {
+    let rate = window.current_monitor()?.refresh_rate_millihertz()?;
+    Duration::from_secs(1000).checked_div(rate)
 }
 
 /// The window has this width and height now. The picture and the mouse must follow

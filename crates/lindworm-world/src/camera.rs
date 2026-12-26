@@ -89,7 +89,8 @@ pub(crate) fn shaken(blocks: &Blocks, camera: &Camera) -> Vec2 {
     // Uneven steps, so that it does not look like a circle.
     let turn = (blocks.tick % 360 * 137) as i32;
     let way = Angle::degrees(turn).direction();
-    Vec2::new(way.x.saturating_mul(camera.shaking), way.y.saturating_mul(camera.shaking))
+    let far = camera.shaking.saturating_mul(blocks.settings.shake.max(Fx::ZERO));
+    Vec2::new(way.x.saturating_mul(far), way.y.saturating_mul(far))
 }
 
 /// What it takes to move cameras.

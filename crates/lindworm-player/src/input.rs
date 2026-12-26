@@ -29,6 +29,8 @@ pub struct KeyReader {
     /// What went down since the last tick, also if it is up again. Otherwise the game would
     /// miss a quick tap between two frames.
     tapped: Vec<Key>,
+    /// What was down in the last tick.
+    told: Vec<Key>,
     /// Where the left and the right stick point.
     sticks: [[f32; 2]; 2],
     /// A stick that is pushed far, and whether it was not in the frame before.
@@ -122,7 +124,13 @@ impl KeyReader {
 
     /// Whether the next tick finds this key down.
     fn is_down(&self, key: Key) -> bool {
-        self.held.contains(&key) || self.tapped.contains(&key)
+        (self.held.contains(&key) || self.tapped.contains(&key)) && !self.is_again(key)
+    }
+
+    /// Whether the key was let go and pressed again since the last tick. A tick has to find it
+    /// up in between, or the rules would think that it was held all the time.
+    fn is_again(&self, key: Key) -> bool {
+        self.told.contains(&key) && self.tapped.contains(&key)
     }
 
     /// Notices what is down. Call it once per frame, before anything else.
@@ -172,7 +180,12 @@ impl KeyReader {
 
     /// A tick has got the last [`pad`](KeyReader::pad), so the next letter can follow.
     pub fn next_tick(&mut self) {
-        self.tapped.clear();
+        let (told, again) = Key::ALL
+            .iter()
+            .filter(|key| self.is_down(**key) || self.is_again(**key))
+            .partition(|key| !self.is_again(**key));
+        // These follow in the next one.
+        (self.told, self.tapped) = (told, again);
         self.letters.pop_front();
         self.wheel -= self.wheel.trunc();
     }
@@ -584,13 +597,19 @@ button shoot
             pads.collect::<Vec<Pad>>()
         };
         assert_eq!(frame(&[], &mouse, 3), [shoots, nothing, nothing], "slow pictures");
-        assert_eq!(frame(&[], &mouse, 1), [shoots], "again in the next one");
+        assert_eq!(frame(&[], &mouse, 1), [shoots]);
+        assert_eq!(frame(&[], &mouse, 2), [nothing, shoots], "two taps, and not a long one");
         assert_eq!(frame(&[], &[], 1), [nothing]);
         // Quick pictures, most of which have no tick.
         frame(&mouse, &mouse, 0);
         frame(&[], &[], 0);
         assert_eq!(frame(&[], &[], 2), [shoots, nothing]);
         assert_eq!(frame(&mouse, &mouse, 2), [shoots, shoots], "it is held");
+        // Let go and pressed again between two pictures, also with a tick only in later ones.
+        assert_eq!(frame(&mouse, &mouse, 3), [nothing, shoots, shoots]);
+        assert_eq!(frame(&mouse, &mouse, 1), [nothing]);
+        assert_eq!(frame(&mouse, &[], 0), []);
+        assert_eq!(frame(&mouse, &[], 1), [shoots]);
         assert_eq!(frame(&[], &[], 1), [nothing]);
     }
 

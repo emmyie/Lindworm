@@ -2,7 +2,7 @@ use std::time::Duration;
 use std::{io, mem};
 
 use lindworm_app::{
-    Controls, Icon, KeyCode, Layer, Program, Screen, WindowSize, open_window, storage,
+    Controls, Icon, KeyCode, Layer, Program, Quality, Screen, WindowSize, open_window, storage,
 };
 use lindworm_draw::{Atlas, Canvas, Color};
 use lindworm_link::{PointerInfo, Scenery, SettingsInfo, WishInfo, soundscape};
@@ -210,8 +210,8 @@ impl<W: Project> Program for Player<W> {
 
     fn window_size(&self) -> WindowSize {
         match self.settings.resolution {
-            0 => WindowSize::Normal(self.game.window.map(|side| side.max(1) as u32)),
-            rows => WindowSize::Pixels(size_of(rows)),
+            rows if rows > 0 && !self.settings.whole_pixels => WindowSize::Pixels(size_of(rows)),
+            _ => WindowSize::Normal(self.game.window.map(|side| side.max(1) as u32)),
         }
     }
 
@@ -236,7 +236,8 @@ impl<W: Project> Program for Player<W> {
 
         self.keys.read(controls);
         self.save_keys();
-        self.clock.pass(elapsed, self.settings.fps_cap);
+        let fps_cap = controls.current_cap();
+        self.clock.pass(elapsed, fps_cap);
         let mut has_switched = controls.full_screen != self.settings.full_screen;
         while self.crash.is_none() && self.clock.take_tick() {
             let began = Instant::now();
@@ -262,7 +263,7 @@ impl<W: Project> Program for Player<W> {
                 controls.quit |= wish == WishInfo::Quit && !cfg!(target_family = "wasm");
                 self.keys.grant(&wish);
             }
-            if self.clock.gives_up(began.elapsed(), self.settings.fps_cap) {
+            if self.clock.gives_up(began.elapsed(), fps_cap) {
                 break;
             }
         }
@@ -353,15 +354,23 @@ impl<W: Project> Player<W> {
         }
         let is_window = !controls.full_screen;
         let has_changed = settings.resolution != last.resolution
+            || settings.whole_pixels != last.whole_pixels
             || is_window && settings.full_screen != last.full_screen;
-        if settings.resolution > 0 && is_window && has_changed {
+        if settings.resolution > 0 && !settings.whole_pixels && is_window && has_changed {
             controls.wanted_size = Some(size_of(settings.resolution));
         }
         // A window has the size that was chosen, but a screen and a page do not.
-        let is_stretched = controls.full_screen || cfg!(target_family = "wasm");
-        controls.rows = if is_stretched { settings.resolution as u32 } else { 0 };
-        controls.is_unsynced = !settings.vsync;
+        let is_stretched =
+            controls.full_screen || settings.whole_pixels || cfg!(target_family = "wasm");
+        controls.quality = Quality {
+            rows: if is_stretched { settings.resolution as u32 } else { 0 },
+            whole_pixels: settings.whole_pixels,
+            is_unsynced: !settings.vsync,
+            low_latency: settings.low_latency,
+            brightness: settings.brightness,
+        };
         controls.fps_cap = settings.fps_cap;
+        controls.background_fps_cap = settings.background_fps_cap;
     }
 }
 

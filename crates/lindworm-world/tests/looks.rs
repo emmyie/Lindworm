@@ -327,3 +327,47 @@ fn particles_and_a_trail_both_go_on_without_their_object() {
     assert_eq!(count(|look| matches!(look, Look::Ribbon(_))), 1);
     assert_eq!(count(|look| matches!(look, Look::Particles(_))), 1);
 }
+
+/// What players choose only changes what they see.
+#[test]
+fn a_part_of_all_particles_is_spread_evenly_and_stays() {
+    let (mut run, id) = comet(Trail::default());
+    let particles = Particles { burst: 200, life: fx!(5), ..Particles::default() };
+    run.world.particles.set(id, particles);
+    run.step(2);
+    let numbers = |run: &mut Run, part: Fx| -> Vec<u32> {
+        run.world.settings.particles = part;
+        let looks = run.items().into_iter().map(|item| item.look);
+        let swarm = looks.filter_map(|look| match look {
+            Look::Particles(swarm) => Some(swarm),
+            _ => None,
+        });
+        swarm.flat_map(|swarm| swarm.dots).map(|dot| dot.number).collect()
+    };
+    let (all, half) = (numbers(&mut run, fx!(1)), numbers(&mut run, fx!(0.5)));
+    assert_eq!(all.len(), 200);
+    assert!((98..=102).contains(&half.len()), "{}", half.len());
+    let first = half.iter().filter(|number| **number < all[100]).count();
+    assert!((48..=52).contains(&first), "{first} of the first hundred");
+    assert_eq!(numbers(&mut run, fx!(0)), []);
+    run.step(1);
+    assert_eq!(numbers(&mut run, fx!(0.5)), half, "none of them blinks");
+}
+
+#[test]
+fn players_choose_how_much_shines_and_shakes() {
+    let mut run = Run::of("object 00000001 Camera\n  place\n  camera\n    bloom 0.6\n");
+    let still = run.world.picture();
+    let camera = run.find("Camera");
+    run.world.camera[camera].shake(fx!(2));
+    run.world.settings.bloom = fx!(0.5);
+    let far = |run: &mut Run, shake: Fx| {
+        run.world.settings.shake = shake;
+        run.world.picture().center - still.center
+    };
+    let (whole, half) = (far(&mut run, fx!(1)), far(&mut run, fx!(0.5)));
+    assert_ne!(whole, Vec2::ZERO);
+    assert!((half * fx!(2) - whole).is_within(fx!(0.001), Vec2::ZERO), "{half:?} of {whole:?}");
+    assert_eq!(far(&mut run, fx!(0)), Vec2::ZERO);
+    assert_eq!((still.bloom, run.world.picture().bloom), (fx!(0.6), fx!(0.3)));
+}

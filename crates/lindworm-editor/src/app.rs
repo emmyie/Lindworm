@@ -431,7 +431,8 @@ impl Program for Editor {
                 // Once for all the places of the window that show the game's letters.
                 workspace.fonts.loaded.begin_frame();
                 workspace.is_mouse_held = self.ui.input.held;
-                workspace.update(elapsed, view::pad(workspace, &self.ui));
+                let input = view::input(workspace, &self.ui);
+                workspace.update(elapsed, input);
                 workspace.view.dialogs.are_covered = is_covered;
                 let mut around = Around {
                     themes: &mut self.themes,

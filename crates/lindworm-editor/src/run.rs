@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use lindworm_link::{
     BrokenCheck, ComponentInfo, CrashInfo, FieldKind, FromGame, GameProcess, IssueInfo, Moment,
-    Received, Scenery, Soundscape, ToGame, Traces, WishInfo,
+    Received, Scenery, SettingsInfo, Soundscape, ToGame, Traces, WishInfo,
 };
 use lindworm_player::{LONGEST_CATCH_UP, between};
 use lindworm_world::{Actions, Pad, PadBits, Scene, TICKS_PER_SECOND};
@@ -16,6 +16,9 @@ use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, Player, SavedRun, lost_message};
 /// Ticks that were asked for but did not come yet. With more, the game is too
 /// slow, and waits instead of falling behind.
 const MOST_OPEN_QUESTIONS: u32 = 6;
+/// The same while ticks come late. Every tick that waits in line shows later what the player
+/// does, so there is only the one that is worked on and the next.
+const MOST_WHILE_LATE: u32 = 2;
 /// How long one tick takes.
 const TICK: Duration = Duration::from_nanos(1_000_000_000 / TICKS_PER_SECOND as u64);
 /// How many times longer a tick takes in slow motion.
@@ -46,8 +49,22 @@ pub enum Phase {
     Frozen,
 }
 
-/// Full screen, rows of the picture, vsync and the FPS cap.
-type WindowWish = (bool, i32, bool, u32);
+/// Those of its settings that change the window of a game, with nothing in what moves by itself.
+fn window_wish(settings: &SettingsInfo) -> SettingsInfo {
+    let SettingsInfo { full_screen, resolution, vsync, fps_cap, .. } = *settings;
+    let SettingsInfo { brightness, whole_pixels, low_latency, background_fps_cap, .. } = *settings;
+    SettingsInfo {
+        full_screen,
+        resolution,
+        vsync,
+        fps_cap,
+        brightness,
+        whole_pixels,
+        low_latency,
+        background_fps_cap,
+        ..SettingsInfo::default()
+    }
+}
 
 /// A run that should be saved.
 pub struct Kept {
@@ -104,7 +121,7 @@ pub struct Run {
     /// Somebody played it here, and did not only open it to watch.
     is_played: bool,
     /// What the game wanted from the window last. Nothing before its first moment.
-    window: Option<WindowWish>,
+    window: Option<SettingsInfo>,
     is_slow: bool,
 
     /// The run must be repeated, because its scene or its program changed.
@@ -210,10 +227,10 @@ impl Run {
     /// asked last. What a run starts with is no change.
     pub fn has_changed_window(&mut self) -> bool {
         let Some(moment) = &self.moment else { return false };
-        let settings = &moment.settings;
-        let now = (settings.full_screen, settings.resolution, settings.vsync, settings.fps_cap);
-        let last = self.window.replace(now);
-        self.phase == Phase::Running && last.is_some_and(|last| last != now)
+        let now = window_wish(&moment.settings);
+        let is_new = self.window.as_ref().is_some_and(|last| *last != now);
+        self.window = Some(now);
+        self.phase == Phase::Running && is_new
     }
 
     pub fn is_slow(&self) -> bool {
@@ -644,16 +661,20 @@ impl Run {
         self.ask(ToGame::Step { input });
     }
 
-    /// Call it every frame. `input` is what the player does now.
-    /// Returns whether a tick got the input.
-    pub fn update(&mut self, elapsed: Duration, mut input: PadBits) -> bool {
-        let ticks = self.inputs.len();
+    /// Call it every frame. `window` is the shape of what shows the game, and `next_input` is
+    /// asked once for each tick what the player does in it.
+    pub fn update(
+        &mut self,
+        elapsed: Duration,
+        window: u16,
+        mut next_input: impl FnMut() -> PadBits,
+    ) {
         self.read(|run| run.process.as_ref()?.receive());
         self.look_for_trouble();
         if !self.is_ready || self.phase == Phase::Stopped {
-            return false;
+            return;
         }
-        self.tell_window(Pad::from_bits(input).window());
+        self.tell_window(window);
         if self.must_repeat {
             // One at a time, because every step of a drag changes the scene.
             if self.open_questions == 0 {
@@ -661,14 +682,12 @@ impl Run {
             }
         } else if self.phase == Phase::Running {
             self.clock = (self.clock + elapsed).min(LONGEST_CATCH_UP);
-            while self.clock >= self.pace() && self.open_questions < MOST_OPEN_QUESTIONS {
+            let most = self.most_open_questions();
+            while self.clock >= self.pace() && self.open_questions < most {
                 self.clock -= self.pace();
-                self.push(input);
-                // A letter is typed once, also if this frame takes more than one tick.
-                input = Pad::from_bits(input).held_on().to_bits();
+                self.push(next_input());
             }
             self.wait_for_ticks();
-            return self.inputs.len() > ticks;
         } else if self.is_watching && !self.must_show && !self.must_new_trace() {
             self.watch_on(elapsed);
         } else if self.open_questions == 0 {
@@ -680,7 +699,12 @@ impl Run {
                 self.ask_for_traces();
             }
         }
-        false
+    }
+
+    /// How many ticks may be asked for in this frame. After a pause, all that were missed can
+    /// be asked for at once.
+    fn most_open_questions(&self) -> u32 {
+        if self.open_questions > 0 { MOST_WHILE_LATE } else { MOST_OPEN_QUESTIONS }
     }
 
     /// Graphs should be asked for now. While others are still made, watching goes on.
@@ -700,7 +724,8 @@ impl Run {
 
     fn watch_on(&mut self, elapsed: Duration) {
         self.clock = (self.clock + elapsed).min(LONGEST_CATCH_UP);
-        while self.clock >= self.pace() && self.open_questions < MOST_OPEN_QUESTIONS {
+        let most = self.most_open_questions();
+        while self.clock >= self.pace() && self.open_questions < most {
             if self.tick >= self.ticks().1 {
                 self.is_watching = self.open_questions > 0;
                 return;
@@ -1087,7 +1112,7 @@ mod tests {
         let mut run = Run::new(Path::new("."));
         (run.is_ready, run.phase, run.moment) = (true, Phase::Frozen, Some(Moment::default()));
         let mut asks = |window: u16| {
-            run.update(Duration::ZERO, Pad::default().with_window(window).to_bits());
+            run.update(Duration::ZERO, window, PadBits::default);
             std::mem::take(&mut run.open_questions)
         };
         assert_eq!([asks(0), asks(0), asks(300), asks(300)], [1, 0, 1, 0]);
@@ -1244,7 +1269,7 @@ mod tests {
         (run.is_ready, run.phase, run.is_watching) = (true, Phase::Frozen, true);
         run.moment = Some(Moment { tick: 1, end: 5, ..Moment::default() });
         (run.tick, run.open_traces, run.must_trace) = (1, 1, true);
-        run.update(TICK, PadBits::default());
+        run.update(TICK, 0, PadBits::default);
         assert_eq!((run.tick, run.open_questions), (2, 1));
     }
 
@@ -1257,5 +1282,22 @@ mod tests {
         run.step(PadBits::default());
         assert_eq!((run.phase(), run.failure()), (Phase::Frozen, Some("The game did not answer.")));
         assert_eq!(run.open_questions, 0);
+    }
+
+    #[test]
+    fn a_game_that_is_too_slow_gets_new_keys_and_not_old_ones() {
+        let mut run = Run::new(Path::new("."));
+        (run.is_ready, run.phase) = (true, Phase::Running);
+        let asked = |run: &mut Run, elapsed: Duration| {
+            let before = run.inputs.len();
+            run.update(elapsed, 0, PadBits::default);
+            run.inputs.len() - before
+        };
+        assert_eq!(asked(&mut run, 3 * TICK), 3, "a slow picture");
+        assert_eq!(asked(&mut run, 3 * TICK), 0, "none of them came yet");
+        run.open_questions = 1;
+        assert_eq!(asked(&mut run, TICK), 1, "the next one, so that the game never waits");
+        run.open_questions = 0;
+        assert_eq!(asked(&mut run, TICK), 4, "all that were missed");
     }
 }

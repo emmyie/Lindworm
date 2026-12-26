@@ -230,6 +230,10 @@ pub struct SettingsInfo {
     pub is_writing: bool,
     /// How strongly the two motors of the controller shake now, from 0 to 1.
     pub rumble: [f32; 2],
+    pub brightness: f32,
+    pub whole_pixels: bool,
+    pub low_latency: bool,
+    pub background_fps_cap: u32,
 }
 
 /// See [`lindworm_world::Pointer`].
@@ -252,6 +256,10 @@ impl Default for SettingsInfo {
             pointer: PointerInfo::Arrow,
             is_writing: false,
             rumble: [0.0; 2],
+            brightness: 1.0,
+            whole_pixels: false,
+            low_latency: false,
+            background_fps_cap: 0,
         }
     }
 }

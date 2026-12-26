@@ -133,7 +133,7 @@ Sliders, switches and choices can change a [setting](code.md#let-the-player-choo
 - For music, add a slider with **Sets** on **Volume** and the **Name** `music`.
 - For the full screen, add a switch with **Sets** on **FullScreen**.
 - For a cap, add a choice with **Sets** on **FpsCap**, the **Choices** `Off, 30, 60, 120`, and the **Numbers** `0, 30, 60, 120`.
-- For something that only your game has, choose **Own** and a name. Your rules read it with `world.settings.get("shaking")`.
+- For something that only your game has, choose **Own** and a name. Your rules read it with `world.settings.get("aim_help")`.
 
 They show what is chosen now, and an exported game remembers it.
 

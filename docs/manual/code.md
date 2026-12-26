@@ -491,29 +491,35 @@ The systems under `always` run in every tick, also without a pause, and before a
 | `world.settings.resolution` | 0 | How many rows of pixels are drawn, such as 1080 for 1920 x 1080. A window gets this size. On a full screen, fewer rows look softer and are less work for a slow graphics card. With 0, the window keeps its size, and the picture is as sharp as the screen. |
 | `world.settings.vsync` | `true` | Shows a new picture only when the screen is ready for it, so that it never tears |
 | `world.settings.fps_cap` | 0 | How many pictures are shown in a second at most, up to 1000. With 0 there is no cap. With vsync, there are never more than the screen shows. Browsers always use vsync. |
+| `world.settings.background_fps_cap` | 0 | The same while another window is in front, which saves power. With 0 there is only the other cap. The rules go on at their speed. |
+| `world.settings.low_latency` | `false` | Prepares only one picture ahead, and not two. The screen shows a little sooner what the player does, but a slow computer shows fewer pictures. |
+| `world.settings.whole_pixels` | `false` | For [pixel art](editor.md#pixel-art). With a `resolution`, every pixel of the picture becomes a sharp square of 2 x 2, 3 x 3 or more pixels on the screen, and all are the same size. What is left over at the edges stays black. A window keeps its size. |
 | `world.settings.smooth_edges` | `true` | Blends the edges of shapes and turned pictures with what is behind them (anti-aliasing). Without it they have steps, as in old games. |
+| `world.settings.brightness` | 1 | How bright everything is. More is for screens that are too dark, and black stays black. 0.5 to 1.5 is a good range. |
+| `world.settings.bloom` | 1 | How strongly things shine, as a part of the **Bloom** of the [camera](objects.md#camera). With 0, a slow graphics card has less to do. |
+| `world.settings.shake` | 1 | How far `world.shake_camera` shakes the picture. Some players get sick from it, so let them choose 0. |
+| `world.settings.particles` | 1 | How many of all [particles](effects.md) are drawn, from 0 for none to 1 for all. Rules never notice. |
 | `world.settings.mouse_speed` | 1 | How fast the mouse is while the game has a [crosshair](input.md#a-crosshair-instead-of-the-arrow) |
 | `world.settings.rumble` | 1 | How strongly [controllers shake](input.md#let-the-controller-shake), from 0 for not at all to 1 |
 | `world.settings.interface_size` | 1 | How large menus and everything else in an [overlay](objects.md#overlay) is, for players who need larger letters |
 
-The full screen, vsync, the cap and the smooth edges can start with other values. Choose them in the [settings of the project](editor.md#settings).
+The first eight can start with other values. Choose them in the [settings of the project](editor.md#settings).
 
 For everything else, choose a name of your own. Such a setting is a number:
 
 ```rust
-pub fn choose_shaking(world: &mut World) {
-    if world.keys.pressed("less_shaking") {
-        world.settings.set("shaking", fx!(0.3));
+pub fn choose_help(world: &mut World) {
+    if world.keys.pressed("more_help") {
+        world.settings.set("aim_help", fx!(0.5));
     }
     if world.keys.pressed("full_screen") {
         world.settings.full_screen = !world.settings.full_screen;
     }
 }
 
-pub fn shake_as_chosen(world: &mut World) {
-    // 1, if the player never chose anything.
-    let shaking = world.settings.get("shaking").unwrap_or(fx!(1));
-    world.shake_camera(fx!(0.5) * shaking);
+pub fn aim_help(world: &World) -> Fx {
+    // 0, if the player never chose anything.
+    world.settings.get("aim_help").unwrap_or(fx!(0))
 }
 ```
 

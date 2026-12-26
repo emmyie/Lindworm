@@ -55,7 +55,7 @@ mod tests {
     }
 
     fn update(workspace: &mut Workspace) {
-        workspace.update(std::time::Duration::ZERO, lindworm_world::PadBits::default());
+        workspace.update(std::time::Duration::ZERO, |_| lindworm_world::PadBits::default());
     }
 
     /// The labels of the cameras of the open scene.

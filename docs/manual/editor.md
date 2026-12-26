@@ -145,6 +145,18 @@ All objects with the picture share this. Choose one of the names in their **Anim
 
 You can rename pictures and animations at any time. All scenes and your code follow.
 
+### Pixel art
+
+A picture with large pixels only looks right if all of them are squares of the same size on the screen. For tiles of 16 x 16 pixels that are one square of the grid each:
+
+1. Choose how many rows of pixels your game has, such as 180, in the [settings of the project](#settings) under **Rows of pixels**.
+2. Switch on **Whole pixels** below it, and switch off **Smooth edges**.
+3. Give the [camera](objects.md#camera) the **Height** 11.25, which is 180 divided by 16.
+
+On a screen with 1080 rows, every pixel is then a sharp square of 6 x 6. Where the screen has rows left over, they stay black, and a wider screen shows more of the world at its sides.
+
+This counts in the game that you [export](export.md). The panel **Game** in the editor always draws as many pixels as it has.
+
 ## Maps
 
 A map is a grid that you paint with tiles. One large map is easier to make, and faster, than hundreds of small objects.
@@ -265,7 +277,7 @@ Whatever opens a project makes its `Cargo.lock` fit the engine, without asking. 
 
 ![The page Project of the settings](../images/settings.png)
 
-- **Project** is about the game that is open: its title, version and icon, the window that it starts with, an FPS cap, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
+- **Project** is about the game that is open: its title, version and icon, the window that it starts with, FPS caps, how many pixels are drawn, smooth or hard edges, smooth or sharp pictures, and the background and gravity of everything that has none of its own. These are in [`game.settings`](files.md#gamesettings). They are saved together with the scenes, and **Undo** takes them back.
 - **Editor** has the theme and the volume of the editor.
 - **Keys** lists every action with its key. Click a key, and then press the one that you want instead. If something else has it already, the window tells you what, and **Take it** moves the key over. The cross leaves an action without a key, and the arrow gives it its first key back.
 - **Plugins** switches [plugins](#plugins) on and off, has the settings of each, and builds your own.

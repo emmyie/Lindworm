@@ -50,6 +50,25 @@ pub struct Settings {
     pub interface_size: Fx,
     /// How strongly controllers shake, from 0 to 1.
     pub rumble: Fx,
+    /// How bright everything is, for a screen that is too dark. 1 is as it was made, and black
+    /// stays black. The editor does not show this.
+    pub brightness: Fx,
+    /// How much light shines around what glows, as a part of the
+    /// [`bloom`](crate::Camera::bloom) of the camera.
+    pub bloom: Fx,
+    /// How far the picture shakes, as a part of what the rules ask for.
+    pub shake: Fx,
+    /// How many of all particles are drawn, from 0 to 1. For the rules, all of them are there.
+    pub particles: Fx,
+    /// With a [`resolution`](Settings::resolution), makes every pixel of the picture as large
+    /// as a whole number of pixels on the screen, with sharp edges, as pixel art needs it.
+    /// What is left over at the edges stays black. A window keeps its size then.
+    pub whole_pixels: bool,
+    /// Prepares only one picture ahead instead of two. Then the screen shows a little sooner
+    /// what the player does, and a slow computer shows fewer pictures.
+    pub low_latency: bool,
+    /// Like [`fps_cap`](Settings::fps_cap), but only while another window is in front.
+    pub background_fps_cap: i32,
     own: Vec<Own>,
 }
 
@@ -64,6 +83,13 @@ impl Rebuild for Settings {
             mouse_speed,
             interface_size,
             rumble,
+            brightness,
+            bloom,
+            shake,
+            particles,
+            whole_pixels,
+            low_latency,
+            background_fps_cap,
             own,
         } = self;
         Settings {
@@ -75,6 +101,13 @@ impl Rebuild for Settings {
             mouse_speed: *mouse_speed,
             interface_size: *interface_size,
             rumble: *rumble,
+            brightness: *brightness,
+            bloom: *bloom,
+            shake: *shake,
+            particles: *particles,
+            whole_pixels: *whole_pixels,
+            low_latency: *low_latency,
+            background_fps_cap: *background_fps_cap,
             own: own.clone(),
         }
     }
@@ -91,6 +124,13 @@ impl StateHash for Settings {
             mouse_speed,
             interface_size,
             rumble,
+            brightness,
+            bloom,
+            shake,
+            particles,
+            whole_pixels,
+            low_latency,
+            background_fps_cap,
             own,
         } = self;
         full_screen.hash_into(hasher);
@@ -111,11 +151,21 @@ impl StateHash for Settings {
             "interface_size".as_bytes().hash_into(hasher);
             interface_size.hash_into(hasher);
         }
-        // This came with 0.2.0.
-        if *rumble != Fx::ONE {
-            "rumble".as_bytes().hash_into(hasher);
-            rumble.hash_into(hasher);
-        }
+        // These came with 0.2.0.
+        let mut later = |name: &str, value: Fx, usual: Fx| {
+            if value != usual {
+                name.as_bytes().hash_into(hasher);
+                value.hash_into(hasher);
+            }
+        };
+        later("rumble", *rumble, Fx::ONE);
+        later("brightness", *brightness, Fx::ONE);
+        later("bloom", *bloom, Fx::ONE);
+        later("shake", *shake, Fx::ONE);
+        later("particles", *particles, Fx::ONE);
+        later("whole_pixels", Fx::int((*whole_pixels).into()), Fx::ZERO);
+        later("low_latency", Fx::int((*low_latency).into()), Fx::ZERO);
+        later("background_fps_cap", Fx::int(*background_fps_cap), Fx::ZERO);
     }
 }
 
@@ -137,6 +187,13 @@ impl Default for Settings {
             mouse_speed: Fx::ONE,
             interface_size: Fx::ONE,
             rumble: Fx::ONE,
+            brightness: Fx::ONE,
+            bloom: Fx::ONE,
+            shake: Fx::ONE,
+            particles: Fx::ONE,
+            whole_pixels: false,
+            low_latency: false,
+            background_fps_cap: 0,
             own: Vec::new(),
         }
     }
@@ -149,7 +206,18 @@ impl Settings {
     /// See [`GameSettings::first_settings`].
     pub(crate) fn first(game: &GameSettings) -> Settings {
         let GameSettings { full_screen, vsync, fps_cap, smooth_edges, .. } = *game;
-        Settings { full_screen, vsync, fps_cap, smooth_edges, ..Settings::default() }
+        let GameSettings { resolution, whole_pixels, low_latency, background_fps_cap, .. } = *game;
+        Settings {
+            full_screen,
+            resolution,
+            vsync,
+            fps_cap,
+            smooth_edges,
+            whole_pixels,
+            low_latency,
+            background_fps_cap,
+            ..Settings::default()
+        }
     }
 
     /// A setting that only this game has, if it was ever set.
@@ -165,7 +233,7 @@ impl Settings {
     }
 
     /// Those that every game has, as numbers.
-    fn numbers(&self) -> [(&'static str, Fx); 8] {
+    fn numbers(&self) -> [(&'static str, Fx); 15] {
         let switch = |is_on: bool| Fx::int(is_on.into());
         [
             ("full_screen", switch(self.full_screen)),
@@ -176,6 +244,13 @@ impl Settings {
             ("mouse_speed", self.mouse_speed),
             ("interface_size", self.interface_size),
             ("rumble", self.rumble),
+            ("brightness", self.brightness),
+            ("bloom", self.bloom),
+            ("shake", self.shake),
+            ("particles", self.particles),
+            ("whole_pixels", switch(self.whole_pixels)),
+            ("low_latency", switch(self.low_latency)),
+            ("background_fps_cap", Fx::int(self.background_fps_cap.clamp(0, Settings::MOST_FPS))),
         ]
     }
 
@@ -189,6 +264,15 @@ impl Settings {
             "mouse_speed" => self.mouse_speed = value,
             "interface_size" => self.interface_size = value,
             "rumble" => self.rumble = value,
+            "brightness" => self.brightness = value,
+            "bloom" => self.bloom = value,
+            "shake" => self.shake = value,
+            "particles" => self.particles = value,
+            "whole_pixels" => self.whole_pixels = value != Fx::ZERO,
+            "low_latency" => self.low_latency = value != Fx::ZERO,
+            "background_fps_cap" => {
+                self.background_fps_cap = value.floor().clamp(0, Settings::MOST_FPS);
+            }
             _ => return None,
         }
         Some(())
@@ -278,6 +362,15 @@ mod tests {
             fps_cap: 144,
             smooth_edges: false,
             mouse_speed: fx!(1.5),
+            interface_size: fx!(1.2),
+            rumble: fx!(0.1),
+            brightness: fx!(1.3),
+            bloom: fx!(0.2),
+            shake: fx!(0.3),
+            particles: fx!(0.4),
+            whole_pixels: true,
+            low_latency: true,
+            background_fps_cap: 10,
             ..Settings::default()
         };
         settings.set("shake", fx!(0.2));
@@ -292,6 +385,10 @@ mod tests {
             read.read(&line).unwrap();
         }
         assert_eq!(read, chosen);
+        let usual = Settings::default().numbers();
+        let changed =
+            chosen.settings.numbers().into_iter().zip(usual).all(|(one, other)| one != other);
+        assert!(changed, "this has to try all of them");
         assert_eq!(chosen.lines(&game)[..2], ["volume 0.5 music", "setting 1 full_screen"]);
         assert_eq!(Chosen::default().lines(&game), Vec::<String>::new());
     }
@@ -342,8 +439,17 @@ mod tests {
             assert!(!seen.contains(&now), "{smooth_edges} {fps_cap}");
             seen.push(now);
         }
-        settings.interface_size = fx!(1.5);
-        assert!(!seen.contains(&hash(&|hasher| settings.hash_into(hasher))));
+        // Each of the others counts as well, and none is taken for another.
+        for (name, value) in Settings::default().numbers() {
+            let mut settings = Settings::default();
+            let other = if value == Fx::ZERO { Fx::ONE } else { Fx::ZERO };
+            settings.set_number(name, other).unwrap();
+            let now = hash(&|hasher| settings.hash_into(hasher));
+            // The two that are tried above.
+            let is_known = ["fps_cap", "smooth_edges"].contains(&name);
+            assert_eq!(seen.contains(&now), is_known, "{name}");
+            seen.push(now);
+        }
     }
 
     #[test]

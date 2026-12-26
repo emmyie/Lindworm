@@ -1211,7 +1211,7 @@ mod tests {
         let gate = Scene::parse(&named("Gate")).unwrap();
         let (cave, moved) = ("rooms/cave".to_owned(), "caves/cave".to_owned());
         let changes = [
-            Change::AddScene { name: "gate".to_owned(), scene: gate },
+            Change::AddScene { name: "gate".to_owned(), scene: Box::new(gate) },
             Change::RenameScene { name: cave, new: moved },
         ];
         document.apply("Change", changes);

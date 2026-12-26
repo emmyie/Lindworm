@@ -157,7 +157,7 @@ mod tests {
         controls.tap(KeyCode::Space);
         workspace.keys.read(&controls);
         assert!(workspace.keys.pad([0, 0]) != Pad::default());
-        workspace.update(Duration::ZERO, Pad::default().to_bits());
+        workspace.update(Duration::ZERO, |_| Pad::default().to_bits());
         assert_eq!(workspace.keys.pad([0, 0]), Pad::default());
     }
 

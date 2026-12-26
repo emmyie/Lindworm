@@ -521,6 +521,13 @@ A number that the player changes with the mouse, or with left and right.
 | Vsync | Whether the game waits for the screen |
 | FpsCap | The most pictures in a second. 0 is no limit. |
 | SmoothEdges | Whether edges are smooth |
+| WholePixels | Whether pixel art has sharp pixels that are all alike. It needs a resolution. |
+| LowLatency | Whether the screen shows sooner what the player does |
+| BackgroundFpsCap | The most pictures in a second while another window is in front |
+| Brightness | How bright everything is. 1 is as you made it. |
+| Bloom | How strongly things shine. 1 is as strongly as the camera says. |
+| Shake | How far the picture shakes. 1 is as far as your rules say. |
+| Particles | How many of all particles are drawn, from 0 to 1 |
 | MouseSpeed | How fast the crosshair is |
 | Rumble | How strongly controllers shake, from 0 to 1 |
 | InterfaceSize | How large every overlay is that **resizes**. 1 is as you made it. |

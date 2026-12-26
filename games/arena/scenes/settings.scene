@@ -110,23 +110,57 @@ object 0000001e Smooth edges
     label Smooth edges
     sets SmoothEdges
 
-object 00000013 Camera shake
+object 00000031 Brightness
   from parts/slider
   in 00000021
   place
     position 0 -6
   slider
-    label Camera shake
-    name shake
+    label Brightness
+    least 0.5
+    most 1.5
     percent true
-    sets Own
+    sets Brightness
+    value 1
+
+object 00000032 Glow
+  from parts/slider
+  in 00000021
+  place
+    position 0 -7
+  slider
+    label Glow
+    percent true
+    sets Bloom
+    value 1
+
+object 00000033 Particles
+  from parts/slider
+  in 00000021
+  place
+    position 0 -8
+  slider
+    label Particles
+    percent true
+    sets Particles
+    value 1
+
+object 00000013 Camera shake
+  from parts/slider
+  in 00000021
+  place
+    position 0 -9
+  slider
+    label Camera shake
+    percent true
+    sets Shake
     value 1
 
 object 00000030 Rumble
   from parts/slider
   in 00000021
   place
-    position 0 -7
+    position 0 -10
   slider
     label Controller rumble
     percent true
@@ -137,7 +171,7 @@ object 00000020 Interface size
   from parts/slider
   in 00000021
   place
-    position 0 -7
+    position 0 -11
   slider
     label Interface size
     least 0.7
@@ -149,7 +183,7 @@ object 00000020 Interface size
 object 00000006 Sound
   in 00000021
   place
-    position 0 -8
+    position 0 -12
   text
     align Left
     color 5ad1ff
@@ -161,7 +195,7 @@ object 00000014 Volume
   from parts/slider
   in 00000021
   place
-    position 0 -9
+    position 0 -13
   slider
     label Volume
     name all
@@ -173,7 +207,7 @@ object 00000015 Music
   from parts/slider
   in 00000021
   place
-    position 0 -10
+    position 0 -14
   slider
     label Music
     name music
@@ -185,7 +219,7 @@ object 00000016 Effects
   from parts/slider
   in 00000021
   place
-    position 0 -11
+    position 0 -15
   slider
     label Effects
     name effects
@@ -196,7 +230,7 @@ object 00000016 Effects
 object 00000007 Aim
   in 00000021
   place
-    position 0 -12
+    position 0 -16
   text
     align Left
     color 5ad1ff
@@ -208,7 +242,7 @@ object 00000017 Mouse speed
   from parts/slider
   in 00000021
   place
-    position 0 -13
+    position 0 -17
   slider
     label Mouse speed
     least 0.2
@@ -221,7 +255,7 @@ object 00000018 Stick speed
   from parts/slider
   in 00000021
   place
-    position 0 -14
+    position 0 -18
   slider
     label Stick speed
     least 0.1
@@ -233,7 +267,7 @@ object 00000018 Stick speed
 object 00000008 Keys
   in 00000021
   place
-    position 0 -15
+    position 0 -19
   text
     align Left
     color 5ad1ff
@@ -245,7 +279,7 @@ object 00000019 Walk
   from parts/key
   in 00000021
   place
-    position 0 -16
+    position 0 -20
   button
     action move
     label Walk
@@ -254,7 +288,7 @@ object 0000001a Shoot
   from parts/key
   in 00000021
   place
-    position 0 -17
+    position 0 -21
   button
     action shoot
     label Shoot
@@ -263,7 +297,7 @@ object 0000001b Pause
   from parts/key
   in 00000021
   place
-    position 0 -18
+    position 0 -22
   button
     action pause
     label Pause
@@ -272,7 +306,7 @@ object 0000001c First keys again
   from parts/line
   in 00000021
   place
-    position 0 -19
+    position 0 -23
   button
     does FirstKeys
     label First keys again

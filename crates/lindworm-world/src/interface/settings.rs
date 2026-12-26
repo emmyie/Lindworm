@@ -18,6 +18,15 @@ fn read(settings: &Settings, sounds: &Sounds, sets: Sets, name: &str) -> Option<
         Sets::MouseSpeed => Some(settings.mouse_speed),
         Sets::InterfaceSize => Some(settings.interface_size),
         Sets::Rumble => Some(settings.rumble),
+        Sets::Brightness => Some(settings.brightness),
+        Sets::Bloom => Some(settings.bloom),
+        Sets::Shake => Some(settings.shake),
+        Sets::Particles => Some(settings.particles),
+        Sets::WholePixels => switch(settings.whole_pixels),
+        Sets::LowLatency => switch(settings.low_latency),
+        Sets::BackgroundFpsCap => {
+            Some(Fx::int(settings.background_fps_cap.clamp(0, Settings::MOST_FPS)))
+        }
         Sets::Own => settings.get(name),
     }
 }
@@ -35,6 +44,15 @@ fn write(settings: &mut Settings, sounds: &mut Sounds, (sets, name): (Sets, &str
         Sets::MouseSpeed => settings.mouse_speed = value,
         Sets::InterfaceSize => settings.interface_size = value,
         Sets::Rumble => settings.rumble = value,
+        Sets::Brightness => settings.brightness = value,
+        Sets::Bloom => settings.bloom = value,
+        Sets::Shake => settings.shake = value,
+        Sets::Particles => settings.particles = value,
+        Sets::WholePixels => settings.whole_pixels = is_on,
+        Sets::LowLatency => settings.low_latency = is_on,
+        Sets::BackgroundFpsCap => {
+            settings.background_fps_cap = value.floor().clamp(0, Settings::MOST_FPS);
+        }
         Sets::Own => settings.set(name, value),
     }
 }

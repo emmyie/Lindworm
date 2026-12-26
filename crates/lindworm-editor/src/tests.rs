@@ -143,7 +143,8 @@ impl Bench {
     }
 
     fn frame(&mut self, elapsed: Duration) {
-        self.workspace.update(elapsed, self.input);
+        let input = self.input;
+        self.workspace.update(elapsed, |_| input);
         self.draw();
     }
 

@@ -1,7 +1,7 @@
 use lindworm_app::Controls;
 use lindworm_draw::{Canvas, Color, Shape};
 use lindworm_link::PointerInfo;
-use lindworm_player::{Fit, paint_crosshair};
+use lindworm_player::{Fit, KeyReader, paint_crosshair};
 use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
 use lindworm_world::{Pad, PadBits};
 
@@ -32,15 +32,22 @@ pub fn nothing_held(workspace: &Workspace) -> PadBits {
     Pad::default().with_window(workspace.view.game_window).to_bits()
 }
 
-/// What the player holds down, for the next ticks.
-pub fn pad(workspace: &Workspace, ui: &Ui) -> PadBits {
-    if !has_controls(workspace, ui) {
-        return nothing_held(workspace);
+/// What the player does in each of the next ticks.
+pub fn input(workspace: &Workspace, ui: &Ui) -> impl Fn(&KeyReader) -> PadBits + use<> {
+    let has_controls = has_controls(workspace, ui);
+    let nothing = nothing_held(workspace);
+    let view = &workspace.view;
+    let (mouse, window, is_mouse_on_game) =
+        (view.game_mouse, view.game_window, view.is_mouse_on_game);
+    move |keys| {
+        if !has_controls {
+            return nothing;
+        }
+        let pad = keys.pad(mouse);
+        // Elsewhere, the wheel scrolls another panel and not a list in the game.
+        let pad = if is_mouse_on_game { pad } else { pad.with_wheel(0) };
+        pad.with_window(window).to_bits()
     }
-    let pad = workspace.keys.pad(workspace.view.game_mouse);
-    // Elsewhere, the wheel scrolls another panel and not a list in the game.
-    let pad = if workspace.view.is_mouse_on_game { pad } else { pad.with_wheel(0) };
-    pad.with_window(workspace.view.game_window).to_bits()
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
