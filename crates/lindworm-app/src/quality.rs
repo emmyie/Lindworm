@@ -75,6 +75,8 @@ impl Fill {
 pub struct FrameTimes {
     /// From the start of the frame before it to its own start, as the clock said it.
     pub frame: Duration,
+    /// How long the screen shows a picture, if that is known.
+    pub refresh: Option<Duration>,
     /// What the program did, without what comes after it.
     pub program: Duration,
     /// Handing the picture to the graphics card. Waiting for the screen is in neither of them.

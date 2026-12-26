@@ -33,6 +33,7 @@ use crate::safety::{SafetyCopy, Unsaved};
 use crate::scenes::Origins;
 use crate::sounds::SoundFiles;
 use crate::stage::{self, Sight, Stage};
+use crate::stats::Stats;
 use crate::upgrade::{self, Age, Upgrade};
 use crate::view::{Dialog, ViewState};
 
@@ -162,6 +163,7 @@ pub struct Workspace {
     pub unreadable_scenes: Vec<(String, String)>,
     pub pictures: PictureFiles,
     pub sounds: SoundFiles,
+    pub stats: Stats,
     pub fonts: FontFiles,
     /// The code files relative to `src`.
     pub code_files: Vec<String>,
@@ -240,6 +242,7 @@ impl Workspace {
             unreadable_scenes: Vec::new(),
             pictures: PictureFiles::default(),
             sounds: SoundFiles::default(),
+            stats: Stats::default(),
             fonts: FontFiles::default(),
             code_files: Vec::new(),
             own_code: Vec::new(),

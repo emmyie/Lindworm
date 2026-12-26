@@ -42,7 +42,9 @@ mod scenes;
 mod settings;
 mod sheets;
 mod sounds;
+mod speed;
 mod stage;
+mod stats;
 #[cfg(test)]
 mod tests;
 mod themes;

@@ -57,7 +57,7 @@ pub use blocks::{Body, Collider, Hinge, Place, Shape};
 pub use camera::Camera;
 pub use color::Color;
 pub use component::{AnyTable, Component};
-pub use debug::{DebugDrawing, Mark, MarkForm};
+pub use debug::{DebugDrawing, DebugValue, Mark, MarkForm};
 pub use drawing::{Backdrop, Drawing};
 pub use field::{Field, FieldValue, Kind};
 pub use form::{Form, Outline, Points};

@@ -202,6 +202,8 @@ The game answers in the order of the questions, with one exception. The graphs o
 
 The game keeps the `History`. The editor keeps the seed, the scenes and the inputs. That is enough to start a new process with new code, repeat the run, and show the same tick again. That is how a game changes while it runs. No code is swapped in a running program, so nothing of the old one is left over.
 
+The game also measures how long each rule takes, and sends that along with the tick. The clock is in `lindworm-link`, so no rule can read it, and the times are part of neither the state nor a saved run. Exported games measure nothing.
+
 ### One list of actions
 
 Everything the user can do is an `Action` in `actions.rs`. The menus, the shortcuts, the search and the page with all keys come from this one list. A test checks that [the manual](manual/editor.md#all-actions) explains each of them.

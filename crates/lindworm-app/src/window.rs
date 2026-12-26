@@ -237,6 +237,7 @@ impl<P: Program> App<P> {
         let drawn = renderer.draw(&layers, self.controls.wants_times);
         self.controls.times = FrameTimes {
             frame,
+            refresh: self.refresh,
             program,
             drawing: drawn.unwrap_or_default(),
             graphics: renderer.graphics_time(),

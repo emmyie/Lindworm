@@ -11,7 +11,7 @@ Only one editor at a time can have a project open, so that two never write over 
 - **Objects** on the left lists what is in the scene. **Files** below it holds the code.
 - The middle shows the **Scene**, your **Code**, the [keys of the player](input.md) under **Input**, or the running game under **Play**. Switch at the top, or with F1, F3, F8 and F4.
 - The **Inspector** on the right shows what the selected object is made of.
-- The panel at the bottom has the **Problems**, the **Output** of the game, the **Log** of your rules, the **Timeline**, your last **Runs**, and what you **Find** in the code.
+- The panel at the bottom has the **Problems**, the **Output** of the game, the **Log** of your rules, the **Timeline**, the [**Speed**](playing.md#see-how-fast-it-runs) of your rules, your last **Runs**, and what you **Find** in the code.
 - The line at the very bottom tells what the keys do where you are now.
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
@@ -403,6 +403,7 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Next event** | | |
 | **Saved runs** | | Lists the last runs, [yours and those of an AI](playing.md#runs-you-played-before) |
 | **Mute the game** | | Turns its [sound](sound.md#in-the-editor) off and on, only in the editor |
+| **Statistics** | F9 | Shows [how fast the game runs](playing.md#see-how-fast-it-runs): a little, then all, then nothing |
 | **Keep progress between runs** | | Each run starts with what the last one [saved](code.md#save-progress), and with its settings and volumes, as in an exported game |
 | **Forget the kept progress** | | The next run starts as if it was the first |
 | **Build again** | Ctrl B | The editor also builds by itself after every change to the code |

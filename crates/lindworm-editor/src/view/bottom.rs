@@ -1,7 +1,9 @@
 use lindworm_ui::{Button, Entry, Icon, Id, ROW, Rect, Style, Tab, Ui};
 
 use super::toast::is_toast;
-use super::{HEADER, drawing, find, focus_on_click, has_controls, pick, runs, show_file, timeline};
+use super::{
+    HEADER, drawing, find, focus_on_click, has_controls, pick, runs, show_file, speed, timeline,
+};
 use crate::actions::Action;
 use crate::assets::Asset;
 use crate::findings::{Finding, Goal, Repair};
@@ -20,6 +22,8 @@ pub enum BottomTab {
     /// What the rules wrote, with the tick.
     Log,
     Timeline,
+    /// How long the rules took.
+    Speed,
     /// What was found in all code.
     Find,
     Runs,
@@ -34,6 +38,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         Tab { icon: Some(Icon::Terminal), ..Tab::new("Output") },
         Tab { icon: Some(Icon::Text), ..Tab::new("Log") },
         Tab { icon: Some(Icon::Clock), ..Tab::new("Timeline") },
+        Tab { icon: Some(Icon::Gauge), ..Tab::new("Speed") },
         Tab { icon: Some(Icon::Rewind), ..Tab::new("Runs") },
         Tab { icon: Some(Icon::Search), ..Tab::new("Find") },
     ];
@@ -42,6 +47,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         BottomTab::Output,
         BottomTab::Log,
         BottomTab::Timeline,
+        BottomTab::Speed,
         BottomTab::Runs,
         BottomTab::Find,
     ];
@@ -59,6 +65,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         BottomTab::Output => show_output(workspace, ui, rest, area),
         BottomTab::Log => show_log(workspace, ui, rest, area),
         BottomTab::Timeline => timeline::show(workspace, ui, rest, area),
+        BottomTab::Speed => speed::show(workspace, ui, rest, area),
         BottomTab::Runs => runs::show(workspace, ui, area),
         BottomTab::Find => find::show_everywhere(workspace, ui, rest, area),
     }

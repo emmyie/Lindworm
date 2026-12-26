@@ -9,19 +9,19 @@ use crate::run::Phase;
 use crate::stage::decimal;
 use crate::workspace::{Focus, Workspace};
 
-const LABELS: f32 = 190.0;
+pub const LABELS: f32 = 190.0;
 const RULER: f32 = 34.0;
 const GRAPH: f32 = 30.0;
 /// The width of one piece of a graph.
-const PIECE: f32 = 2.0;
+pub const PIECE: f32 = 2.0;
 /// A short run does not fill the whole width.
 const SHORTEST: u32 = 10 * TICKS_PER_SECOND;
 
 /// Where ticks are in the window.
 #[derive(Clone, Copy)]
-struct Axis {
-    left: f32,
-    width: f32,
+pub struct Axis {
+    pub left: f32,
+    pub width: f32,
     ticks: f32,
 }
 
@@ -30,19 +30,38 @@ impl Axis {
         self.left + tick as f32 / self.ticks * self.width
     }
 
-    fn tick(self, x: f32) -> u32 {
+    pub fn tick(self, x: f32) -> u32 {
         ((x - self.left) / self.width * self.ticks).round().max(0.0) as u32
     }
 }
 
-pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, mut area: Rect) {
+/// What stands below the ruler with all moments.
+pub struct Rows {
+    /// What there is to see after playing.
+    pub promise: &'static str,
+    /// How much room it needs to the right of the ticks.
+    pub right: f32,
+    pub show: fn(&mut Workspace, &mut Ui, Rect, Axis, u32),
+}
+
+pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
+    let promise = "Afterwards you can go back to every moment of the run, and change the code or \
+                   the scene while you look at it.";
+    let rows = Rows { promise, right: 18.0, show: show_graphs };
+    show_over_time(workspace, ui, header, area, &rows);
+}
+
+pub fn show_over_time(
+    workspace: &mut Workspace,
+    ui: &mut Ui,
+    header: Rect,
+    mut area: Rect,
+    rows: &Rows,
+) {
     show_controls(workspace, ui, header);
     if workspace.run.moment().is_none() {
         let play = workspace.commands.key(Action::PlayOrStop);
-        let text = format!(
-            "Press {play} to play. Afterwards you can go back to every moment of the run, and \
-             change the code or the scene while you look at it."
-        );
+        let text = format!("Press {play} to play. {}", rows.promise);
         let mut lines = area.inset(16.0, 10.0);
         lines.width = lines.width.min(620.0);
         ui.paragraph(&mut lines, &text, Style::Body, ui.theme.faint);
@@ -51,12 +70,12 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, mut area: Rect
     let (tick, end) = workspace.run.ticks();
     let axis = Axis {
         left: area.left + LABELS,
-        width: (area.width - LABELS - 18.0).max(1.0),
+        width: (area.width - LABELS - rows.right).max(1.0),
         ticks: end.max(SHORTEST) as f32,
     };
     let whole = area;
     show_ruler(workspace, ui, area.cut_top(RULER), axis);
-    show_graphs(workspace, ui, area, axis, tick);
+    (rows.show)(workspace, ui, area, axis, tick);
 
     // The playhead goes over everything.
     let x = axis.place(tick);

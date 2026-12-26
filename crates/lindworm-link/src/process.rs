@@ -170,6 +170,7 @@ mod tests {
                 components: Vec::new(),
                 bots: Vec::new(),
                 checks: Vec::new(),
+                rules: Vec::new(),
             };
             let mut bytes = Vec::new();
             framing::write(&mut bytes, &ready).expect("memory takes all");

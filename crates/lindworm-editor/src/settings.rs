@@ -8,6 +8,7 @@ use lindworm_ui::THEMES;
 
 use crate::commands::ChosenKeys;
 use crate::sounds::Loudness;
+use crate::stats::Level;
 
 const MOST_RECENT: usize = 8;
 
@@ -22,6 +23,8 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     pub theme: String,
     pub loudness: Loudness,
+    /// How much of the statistics is over a game.
+    pub stats: Level,
     pub keys: ChosenKeys,
     /// The names of the plugins that are switched off, also of those that are not here.
     pub plugins_off: Vec<String>,
@@ -38,6 +41,7 @@ impl Default for Settings {
             recent: Vec::new(),
             theme: THEMES[0].0.to_owned(),
             loudness: Loudness::default(),
+            stats: Level::Off,
             keys: ChosenKeys::default(),
             plugins_off: Vec::new(),
             plugin_values: Vec::new(),
@@ -81,6 +85,9 @@ impl Settings {
                     let volume = volume.unwrap_or(Loudness::default().volume);
                     settings.loudness.volume = volume.clamp(0.0, 1.0);
                 }
+                Some(("statistics", level)) => {
+                    settings.stats = Level::named(level).unwrap_or_default();
+                }
                 Some(("recent", path)) => settings.recent.push(path.into()),
                 Some(("plugin_off", name)) => settings.plugins_off.push(name.to_owned()),
                 Some((name, key)) => {
@@ -112,6 +119,9 @@ impl Settings {
         text.push_str(&format!("volume = {:.2}\n", self.loudness.volume));
         if self.loudness.is_muted {
             text.push_str("sound = off\n");
+        }
+        if self.stats != Level::Off {
+            text.push_str(&format!("statistics = {}\n", self.stats.name()));
         }
         for name in &self.plugins_off {
             text.push_str(&format!("plugin_off = {name}\n"));
@@ -220,6 +230,10 @@ mod tests {
             assert_eq!(Settings::read(text).loudness, Loudness::default(), "{text}");
         }
         assert_eq!(Settings::read("volume = 7\n").loudness.volume, 1.0);
+
+        let settings = Settings { stats: Level::Full, ..Settings::default() };
+        assert_eq!(Settings::read(&settings.write()).stats, Level::Full);
+        assert_eq!(Settings::read("statistics = much\n").stats, Level::Off);
     }
 
     /// Also for a plugin that is not in this build of the editor.

@@ -41,6 +41,7 @@ pub struct Waves {
 }
 
 pub fn update(world: &mut World) {
+    world.debug.value("Chasers", world.chaser.iter().count());
     for id in world.waves.ids() {
         let waves = &mut world.waves[id];
         waves.countdown.run();

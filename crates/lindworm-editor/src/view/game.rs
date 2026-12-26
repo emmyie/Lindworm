@@ -6,7 +6,7 @@ use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
 use lindworm_world::{Pad, PadBits};
 
 use super::sound::show_volume;
-use super::{HEADER, action_button, focus_on_click, paint};
+use super::{HEADER, action_button, focus_on_click, paint, stats};
 use crate::actions::{self, Action};
 use crate::run::Phase;
 use crate::workspace::{Focus, Workspace};
@@ -58,6 +58,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let is_on = workspace.view.paths;
     if ui.icon_button(button, Icon::Body, "Show the path of the selected object", is_on) {
         workspace.view.paths = !is_on;
+    }
+    let button = rest.cut_right(28.0).middle(26.0, 26.0);
+    if action_button(workspace, ui, button, Action::Statistics) {
+        actions::perform(workspace, ui, Action::Statistics);
     }
     rest.cut_right(8.0);
     show_volume(workspace, ui, rest.cut_right(84.0));
@@ -114,6 +118,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let ink = Theme::text_on(canvas.background).opacity(0.6);
     ui.embed(area, canvas);
 
+    stats::show(&workspace.stats, ui, area);
     if has_controls(workspace, ui) {
         // The keys go to the game now, which must be easy to see.
         let border = ui.shape(area, Color::CLEAR).bordered(2.0, ui.accent);

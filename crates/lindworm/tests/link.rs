@@ -166,6 +166,7 @@ fn main() {
     game.forgets_what_was_before_a_cut_end();
     game.leaves_out_only_what_the_window_cannot_show();
     game.says_that_it_works_on_a_slow_answer();
+    game.tells_how_long_its_rules_took();
     game.sends_scenes_and_levels();
     game.follows_a_name();
     game.remembers_a_broken_check();
@@ -204,6 +205,7 @@ fn a_message_that_cannot_be_read_ends_it() {
 
 struct Game {
     process: GameProcess,
+    rules: Vec<String>,
     printed: String,
     /// The last tick that was done again.
     repeated: u32,
@@ -214,10 +216,17 @@ impl Game {
     fn start() -> Game {
         let program = std::env::current_exe().expect("this program has a path");
         let process = GameProcess::start(&program, Path::new(".")).expect("the game starts");
-        let mut game = Game { process, printed: String::new(), repeated: 0, signs_of_life: 0 };
-        let FromGame::Ready { components, bots, checks, .. } = game.next() else {
+        let mut game = Game {
+            process,
+            rules: Vec::new(),
+            printed: String::new(),
+            repeated: 0,
+            signs_of_life: 0,
+        };
+        let FromGame::Ready { components, bots, checks, rules, .. } = game.next() else {
             panic!("not ready")
         };
+        game.rules = rules;
         assert_eq!((bots.as_slice(), checks.len()), (["pilot".to_owned()].as_slice(), 2));
         let walker = components.iter().find(|component| component.name == "walker").unwrap();
         assert_eq!(walker.doc, "Walks where the arrow keys point.");
@@ -358,7 +367,7 @@ impl Game {
             show: 30,
         });
         assert!(matches!(self.next(), FromGame::Started { .. }));
-        let FromGame::Repeated { log } = self.next() else { panic!("not repeated") };
+        let FromGame::Repeated { log, .. } = self.next() else { panic!("not repeated") };
         assert_eq!(log, [(5, "five".to_owned())]);
         assert_eq!(self.repeated, 30);
         let x = self.moment().scenery.items[0].center[0];
@@ -476,6 +485,32 @@ impl Game {
 
     /// Going back always starts from a snapshot, and going forward from the last tick
     /// that was shown.
+    /// Of every tick that is played, one time for each rule. A tick that is only looked at
+    /// again has none.
+    fn tells_how_long_its_rules_took(&mut self) {
+        let rule = self.rules.iter().position(|rule| rule.ends_with("walk")).expect("a rule");
+        let least = 50_000_000;
+        let is_slow = |times: &[u32]| {
+            let slowest = times.iter().max().expect("there are rules");
+            times[rule] >= least && *slowest == times[rule]
+        };
+        let nothing = Pad::default().to_bits();
+        let slow = Pad::new([Button::T].into_iter(), [0, 0]).to_bits();
+        let (scene, inputs) = (SCENE.to_owned(), vec![nothing, slow, nothing]);
+        self.process.send(ToGame::Run { seed: 1, scene, inputs, show: 3 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        let FromGame::Repeated { times, .. } = self.next() else { panic!("not repeated") };
+        assert_eq!([times.len(), times[0].len()], [3, self.rules.len()]);
+        assert!(is_slow(&times[1]) && !is_slow(&times[2]), "{times:?}");
+        assert_eq!(self.moment().work, None, "all were told already");
+
+        self.process.send(ToGame::Step { input: slow });
+        let work = self.moment().work.expect("it was played");
+        assert!(is_slow(&work.rules) && work.picture > 0 && work.bytes > 0, "{work:?}");
+        self.process.send(ToGame::Show { tick: 2 });
+        assert_eq!(self.moment().work, None);
+    }
+
     fn shows_the_same_in_any_order(&mut self) {
         let mut show = |tick: u32| {
             self.process.send(ToGame::Show { tick });

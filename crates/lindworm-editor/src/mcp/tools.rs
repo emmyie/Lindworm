@@ -350,7 +350,8 @@ made as short as it can be before it is saved.",
                 "values": at_the_end,
                 "note": { "type": "string", "description": "What this run is for, in a few words. The user sees it." },
                 "keep": { "type": "string", "description": "Also write the run to the folder `runs` of the project under this name, such as falls-through-bridge. \
-            A test can repeat it from there, so that a mistake that was corrected does not come back. Not together with `games`." }
+            A test can repeat it from there, so that a mistake that was corrected does not come back. Not together with `games`." },
+                "times": { "type": "boolean", "description": "Also tell how long the rules took, and which are the slowest. It differs a little each time. Not together with `games`." }
             }),
             &[],
         ),

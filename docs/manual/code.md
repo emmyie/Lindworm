@@ -88,7 +88,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.saved` | [Progress](#save-progress) that stays when the game is closed |
 | `world.random` | Random numbers |
 | `world.log` | Notes for the timeline |
-| `world.debug` | [Lines and circles](#see-what-a-rule-is-doing) that only the editor shows |
+| `world.debug` | [Lines, circles and values](#see-what-a-rule-is-doing) that only the editor shows |
 | `world.tick` | The number of this tick, starting at 1 |
 | `world.tile_kind(map, cell)` | What is in a cell of a [map](#maps) |
 | `world.add_scene("bullet", position)` | Adds a copy of a [scene](objects.md#scenes), and returns its outermost object |
@@ -597,6 +597,16 @@ pub fn show_ways(world: &mut World) {
 ```
 
 There is also `rect(center, size, color)` for the outline of a box. Everything stays for one tick, so draw it again in every tick. The lines are thin at any zoom, and the texts are always small.
+
+A value that belongs to no place goes to the [statistics](playing.md#see-how-fast-it-runs), which **F9** shows:
+
+```rust
+pub fn count_stars(world: &mut World) {
+    world.debug.value("Stars", world.star.iter().count());
+}
+```
+
+It also stays for one tick. With the same name again, it takes the place of the one before.
 
 ## Bots
 

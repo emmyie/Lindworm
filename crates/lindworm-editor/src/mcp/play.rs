@@ -49,6 +49,9 @@ struct Arguments {
     note: String,
     /// The name of a file for a test.
     keep: Option<String>,
+    /// Whether to tell how long the rules took.
+    #[serde(default)]
+    times: bool,
 }
 
 #[derive(Deserialize)]
@@ -169,8 +172,9 @@ fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
 }
 
 pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { inputs: rows, run, until, seed, games, level, changes, values, note, keep } =
-        read(arguments)?;
+    let arguments: Arguments = read(arguments)?;
+    let Arguments { inputs: rows, run, until, seed, games, level, .. } = arguments;
+    let Arguments { changes, values, note, keep, times, .. } = arguments;
     let edits: Vec<Edit> = read(Value::Array(changes.clone()))?;
     if run.is_some() && seed.is_some() {
         return Err("A repeated run keeps its seed. Leave out `seed` or `run`.".to_owned());
@@ -186,6 +190,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     if keep.is_some() && games.is_some() {
         return Err("Only a single game can be kept. Leave out `games` or `keep`.".to_owned());
+    }
+    if times && games.is_some() {
+        return Err("Only a single game is measured. Leave out `games` or `times`.".to_owned());
     }
     let runs = Runs::of(folder);
     // Before a long game is played for nothing.
@@ -271,6 +278,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         played.hints.push(shortened);
     }
     let end = played.read_end(&mut game, &asked);
+    let took = times.then(|| game.speed.tell());
     let (name, saved) = save(&mut game, &mut played, seed, note);
     // The game was played. What came out of it is told even if it cannot be kept.
     let saved_as = match name {
@@ -307,6 +315,9 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     }
     if let Some(end) = end.filter(|end| !end.is_empty()) {
         let _ = writeln!(text, "At the end: {}", asked.tell(&end));
+    }
+    if let Some(took) = took {
+        let _ = writeln!(text, "{took}");
     }
     describe_log(&mut text, &saved.log);
     let printed = game.printed.trim();

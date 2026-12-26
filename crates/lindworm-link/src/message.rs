@@ -111,6 +111,8 @@ pub enum FromGame {
         bots: Vec<String>,
         /// What is checked after every tick.
         checks: Vec<String>,
+        /// The rules in the order in which they run, also those of the engine.
+        rules: Vec<String>,
     },
     /// The run starts anew. This comes before the first tick.
     Started {
@@ -125,9 +127,10 @@ pub enum FromGame {
     /// The game still works on an answer about the past. It comes about once a second.
     Working,
     /// All inputs of [`ToGame::Run`] were repeated. `log` holds all lines so far
-    /// with their ticks.
+    /// with their ticks, and `times` one for each tick that was done.
     Repeated {
         log: Vec<(u32, String)>,
+        times: Vec<RuleTimes>,
     },
     /// A bot chose this input for the next tick. If nothing follows, the rules
     /// hang in that tick.
@@ -138,6 +141,7 @@ pub enum FromGame {
     /// follows, the bot hangs.
     Played {
         log: Vec<String>,
+        times: RuleTimes,
     },
     /// [`ToGame::Play`] is over. If the code of the bot failed, this says why.
     BotDone {
@@ -197,6 +201,29 @@ pub struct Moment {
     pub crash: Option<CrashInfo>,
     /// The first check that did not hold in this run, also if that was at another tick.
     pub broken: Option<BrokenCheck>,
+    /// What the rules gave to [`DebugDrawing::value`](lindworm_world::DebugDrawing::value),
+    /// with its names.
+    pub values: Vec<(String, String)>,
+    /// Of this tick, if it was played just now and not only looked at again.
+    pub work: Option<Work>,
+}
+
+/// How long each of the rules in [`FromGame::Ready`] took in one tick, in nanoseconds. More
+/// than about four seconds are only shown as that.
+pub type RuleTimes = Vec<u32>;
+
+/// What a tick took, with all that the game does for the editor. The times are in nanoseconds.
+#[derive(Clone, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+pub struct Work {
+    pub rules: RuleTimes,
+    /// Making the picture.
+    pub picture: u32,
+    /// Writing the moment before this one for the editor, and how many bytes it had.
+    pub sending: u32,
+    pub bytes: u32,
+    /// Keeping what is needed to go back to this tick, and how many bytes all of that has.
+    pub keeping: u32,
+    pub kept: u64,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

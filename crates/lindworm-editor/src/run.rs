@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 
 use lindworm_link::{
     BrokenCheck, ComponentInfo, CrashInfo, FieldKind, FromGame, GameProcess, IssueInfo, Moment,
-    Received, Scenery, SettingsInfo, Soundscape, ToGame, Traces, WishInfo,
+    Received, Scenery, SettingsInfo, Soundscape, ToGame, Traces, WishInfo, Work,
 };
 use lindworm_player::{LONGEST_CATCH_UP, between};
 use lindworm_world::{Actions, Pad, PadBits, Scene, TICKS_PER_SECOND};
 
 use crate::runs::{ENDED_BY_ITSELF, NO_ANSWER, Player, SavedRun, lost_message};
+use crate::speed::Speed;
+use crate::stats::Trouble;
 
 /// Ticks that were asked for but did not come yet. With more, the game is too
 /// slow, and waits instead of falling behind.
@@ -64,6 +66,16 @@ fn window_wish(settings: &SettingsInfo) -> SettingsInfo {
         background_fps_cap,
         ..SettingsInfo::default()
     }
+}
+
+/// What the statistics show about the time since they asked last.
+#[derive(Default)]
+pub struct News {
+    /// Of the ticks that were played.
+    pub works: Vec<Work>,
+    pub trouble: Trouble,
+    /// How long a frame waited for the game.
+    pub waited: Duration,
 }
 
 /// A run that should be saved.
@@ -148,6 +160,8 @@ pub struct Run {
     pub issues: Vec<IssueInfo>,
     strays_from: Option<u32>,
     log: Vec<(u32, String)>,
+    speed: Speed,
+    news: News,
     output: Vec<String>,
     /// The game was started again after it was lost, and repeats the run. What it
     /// prints doing that was printed before.
@@ -201,6 +215,8 @@ impl Run {
             issues: Vec::new(),
             strays_from: None,
             log: Vec::new(),
+            speed: Speed::default(),
+            news: News::default(),
             output: Vec::new(),
             is_after_loss: false,
             failure: None,
@@ -271,6 +287,13 @@ impl Run {
         self.phase = Phase::Frozen;
         self.moment = Some(moment);
         self.log = log.iter().map(|(tick, line)| (*tick, (*line).to_owned())).collect();
+    }
+
+    /// As if its rules had taken this long.
+    #[cfg(test)]
+    pub fn pretend_speed(&mut self, rules: &[&str], ticks: Vec<lindworm_link::RuleTimes>) {
+        self.speed = Speed::new(rules.iter().map(|rule| (*rule).to_owned()).collect());
+        self.speed.replace(ticks);
     }
 
     /// The tick that the game was asked for, which it may not have shown yet.
@@ -362,6 +385,20 @@ impl Run {
         if self.is_slow { TICK * SLOWDOWN } else { TICK }
     }
 
+    /// Another number for each run, also for one that goes on in another way.
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// How long its rules took.
+    pub fn speed(&self) -> &Speed {
+        &self.speed
+    }
+
+    pub fn take_news(&mut self) -> News {
+        std::mem::take(&mut self.news)
+    }
+
     // What the user does
 
     pub fn play(&mut self, seed: u64, scene: String) {
@@ -390,6 +427,7 @@ impl Run {
         self.older_inputs.clear();
         self.wish = None;
         self.log.clear();
+        self.speed.replace(Vec::new());
         self.output.clear();
         self.is_after_loss = false;
         self.tick = 0;
@@ -507,6 +545,7 @@ impl Run {
             inputs.truncate(tick as usize);
         }
         self.log.retain(|(logged, _)| *logged <= tick);
+        self.speed.cut(tick);
         self.tick = tick;
         self.traces = None;
         self.distrust_traces();
@@ -681,7 +720,11 @@ impl Run {
                 self.repeat();
             }
         } else if self.phase == Phase::Running {
-            self.clock = (self.clock + elapsed).min(LONGEST_CATCH_UP);
+            let due = self.clock + elapsed;
+            self.clock = due.min(LONGEST_CATCH_UP);
+            self.news.trouble.skipped += due - self.clock;
+            let is_late = self.open_questions > 0 && self.clock >= self.pace();
+            self.news.trouble.late += u32::from(is_late);
             let most = self.most_open_questions();
             while self.clock >= self.pace() && self.open_questions < most {
                 self.clock -= self.pace();
@@ -746,6 +789,7 @@ impl Run {
         {
             self.receive(received);
         }
+        self.news.waited += start.elapsed();
     }
 
     fn repeat(&mut self) {
@@ -804,8 +848,9 @@ impl Run {
 
     fn receive_message(&mut self, message: FromGame) {
         match message {
-            FromGame::Ready { components, .. } => {
+            FromGame::Ready { components, rules, .. } => {
                 self.components = components;
+                self.speed = Speed::new(rules);
                 self.is_ready = true;
             }
             FromGame::DoesNotRepeat { tick } => self.strays_from = Some(tick),
@@ -819,7 +864,10 @@ impl Run {
             FromGame::Repeating { tick } => self.repeated = Some(tick),
             // It is enough that something came. See `look_for_trouble`.
             FromGame::Working => {}
-            FromGame::Repeated { log } => self.log = log,
+            FromGame::Repeated { log, times } => {
+                self.log = log;
+                self.speed.replace(times);
+            }
             FromGame::Traces(traces) => {
                 self.can_extend = self.has_new_traces();
                 self.traces = Some(traces);
@@ -859,7 +907,7 @@ impl Run {
         is_new
     }
 
-    fn receive_moment(&mut self, moment: Moment) {
+    fn receive_moment(&mut self, mut moment: Moment) {
         self.open_questions = self.open_questions.saturating_sub(1);
         let is_repetition = self.repeated.take().is_some();
         // A new run has not reached the game yet, so this is of the one before.
@@ -874,6 +922,10 @@ impl Run {
         // a later one without any had none.
         if self.log.last().is_none_or(|(logged, _)| moment.tick > *logged) {
             self.log.extend(moment.log.iter().map(|line| (moment.tick, line.clone())));
+        }
+        if let Some(work) = moment.work.take() {
+            self.speed.add(moment.tick, work.rules.clone());
+            self.news.works.push(work);
         }
         if self.is_moving() {
             // After a jump, there is nothing to blend with, and only what goes on for
@@ -1299,5 +1351,11 @@ mod tests {
         assert_eq!(asked(&mut run, TICK), 1, "the next one, so that the game never waits");
         run.open_questions = 0;
         assert_eq!(asked(&mut run, TICK), 4, "all that were missed");
+        let trouble = run.take_news().trouble;
+        assert_eq!((trouble.late, trouble.skipped), (2, Duration::ZERO));
+        run.open_questions = 0;
+        asked(&mut run, LONGEST_CATCH_UP + 5 * TICK);
+        let skipped = run.take_news().trouble.skipped;
+        assert!(skipped >= 5 * TICK && skipped < 6 * TICK, "{skipped:?} are not made up for");
     }
 }

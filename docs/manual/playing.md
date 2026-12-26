@@ -21,6 +21,24 @@ Freeze the game, and look at the **Timeline**:
 - The inspector shows all values under **Now**. Those that changed in this tick are marked, together with what they were before. If the object comes from another scene, its name is next to it. Click it to go to the values that the object starts with. This also works for objects that rules added, as long as they still have the name from their scene.
 - **Play on from here**, or F6, goes on from the moment you see, as a new run.
 
+## See how fast it runs
+
+Press **F9** while you play, or click the gauge above the game. The first press shows the statistics in a small box, the second one shows all of them, and the third one hides them again. The editor remembers your choice.
+
+Each time has two numbers: the average of the last second, and the worst of the last two. They are in milliseconds. A second has 60 ticks, so all your rules together have 16.7 of them for each tick.
+
+- **Frame** is how long one picture stays on the screen, with the number of pictures in a second. The graph shows the last 240 of them, and its line is at 16.7.
+- **Rules** is what the rules of the game took for a tick.
+- **Too slow** only appears if the game could not keep up during the last ten seconds. It tells how many ticks were late, and how much time was lost. The game then runs slower, but no tick is left out.
+- **Slowest rules** lists the five that take the most time. Those that begin with `lindworm::` are the engine.
+- **Around the rules** is what the game does for the editor: it makes the picture, sends it, and keeps what it needs to go back in time. An exported game does not send or keep anything.
+- **Editor** is the work of the editor itself. Some graphics cards do not say how long they take, and then there is only a line.
+- **In this tick** counts what there is, and **From your rules** has the [values that your rules show](code.md#see-what-a-rule-is-doing).
+
+Yellow means that there is little time left, and red that there is none. Your own code is built quickly for the editor, and an exported game runs faster.
+
+To find out when it was slow, open the tab **Speed** at the bottom. It has a line for each rule over the whole run, with the slowest rules first. The highest bar of a line is its worst tick. Move the mouse over a bar to read its time, and click it to go to that tick. A click on a number under **Worst** does the same for the worst one. Then look at what is different there, such as many more objects.
+
 ## Runs you played before
 
 The editor keeps your last 20 runs in the project. Click one under **Runs** to watch it again. Freeze it to look at any moment, just like after playing it. If you play on from there, you get a new run, and the old one stays. A run that cannot be read stays in the list, with the reason.

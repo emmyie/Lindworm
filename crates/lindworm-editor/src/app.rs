@@ -16,6 +16,7 @@ use crate::own::OwnPlugins;
 use crate::plugins::{Named, Plugins};
 use crate::project::Folder;
 use crate::settings::{self, Settings};
+use crate::stats::Level;
 use crate::themes::ThemeFiles;
 use crate::view::{
     self, Around, GamePage, Outcome, Reach, SettingsWindow, StartRequest, StartScreen,
@@ -111,6 +112,7 @@ impl Editor {
         }
         let mut workspace = Workspace::open(root)?;
         workspace.sounds.loudness = self.settings.loudness;
+        workspace.stats.level = self.settings.stats;
         workspace.commands = self.commands.clone();
         self.settings.remember(workspace.folder.root());
         self.tell_about_closing();
@@ -431,6 +433,7 @@ impl Program for Editor {
                 // Once for all the places of the window that show the game's letters.
                 workspace.fonts.loaded.begin_frame();
                 workspace.is_mouse_held = self.ui.input.held;
+                workspace.stats.note(controls.times, &mut workspace.run);
                 let input = view::input(workspace, &self.ui);
                 workspace.update(elapsed, input);
                 workspace.view.dialogs.are_covered = is_covered;
@@ -441,6 +444,8 @@ impl Program for Editor {
                 };
                 let request = view::show(workspace, &mut self.ui, controls, &mut around, window);
                 self.settings.loudness = workspace.sounds.loudness;
+                self.settings.stats = workspace.stats.level;
+                controls.wants_times = workspace.stats.level != Level::Off;
                 let is_wanted = std::mem::take(&mut workspace.view.wants_game_settings);
                 if let Some(request) = request {
                     self.answer(request);

@@ -16,6 +16,7 @@ use crate::marks::Mark;
 use crate::names::title;
 use crate::project::files::name;
 use crate::run::Phase;
+use crate::stats::Level;
 use crate::upgrade;
 use crate::view::{
     self, Dialog, FindBox, NewFile, NewKind, Search, drawing, effects, painting, parts,
@@ -105,6 +106,7 @@ pub enum Action {
     WatchAgain,
     SlowMotion,
     Mute,
+    Statistics,
     KeepProgress,
     ForgetProgress,
     StepBack,
@@ -238,6 +240,7 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::WatchAgain, "Watch again", Some(Icon::Again), Menu::Game, key(KeyCode::Space)),
     info(Action::SlowMotion, "Slow motion", Some(Icon::Slow), Menu::Game, letter('m')),
     info(Action::Mute, "Mute the game", Some(Icon::VolumeOff), Menu::Game, NO_KEY),
+    info(Action::Statistics, "Statistics", Some(Icon::Gauge), Menu::Game, key(KeyCode::F9)),
     info(Action::KeepProgress, "Keep progress between runs", None, Menu::Game, NO_KEY),
     info(Action::ForgetProgress, "Forget the kept progress", None, Menu::Game, NO_KEY),
     info(Action::StepBack, "One tick back", Some(Icon::StepBack), Menu::Game, letter(',')),
@@ -448,6 +451,7 @@ pub fn is_on(workspace: &Workspace, action: Action) -> bool {
         Action::Grid => workspace.view.grid,
         Action::Colliders => workspace.view.colliders,
         Action::Mute => workspace.sounds.loudness.is_muted,
+        Action::Statistics => workspace.stats.level != Level::Off,
         Action::KeepProgress => workspace.progress.is_on(),
         Action::WatchAgain => workspace.run.is_watching(),
         Action::SlowMotion => workspace.run.is_slow(),
@@ -731,6 +735,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::SlowMotion => workspace.run.toggle_slow_motion(),
         // Remembered by the window, for all projects.
         Action::Mute => workspace.sounds.loudness.is_muted ^= true,
+        Action::Statistics => workspace.stats.level = workspace.stats.level.next(),
         Action::KeepProgress => workspace.progress.toggle(),
         Action::ForgetProgress => {
             workspace.progress.forget();

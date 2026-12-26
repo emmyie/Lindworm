@@ -13,13 +13,14 @@ use lindworm_world::{
     Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, RandomPlayer, RunFile, Scene, Sim,
 };
 
+use crate::clock::{RuleClock, nanos};
 use crate::describe::{point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
 use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
     BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, Named, ObjectInfo,
-    Rows, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, describe, picture,
+    Rows, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work, describe, picture,
 };
 
 /// How often the editor hears that the game still works on a long answer.
@@ -72,7 +73,8 @@ fn answer_the_editor<W: Project>() -> io::Result<()> {
     let engine = VERSION.to_owned();
     let bots = W::BOTS.iter().map(|(name, _)| (*name).to_owned()).collect();
     let checks = W::CHECKS.iter().map(|(name, _)| (*name).to_owned()).collect();
-    send(&FromGame::Ready { engine, components: describe::<W>(), bots, checks })?;
+    let rules = W::SYSTEMS.iter().map(|system| system.name.to_owned()).collect();
+    send(&FromGame::Ready { engine, components: describe::<W>(), bots, checks, rules })?;
     let mut host = Host::<W>::new();
     let mut next = messages.recv().ok();
     while let Some(message) = next {
@@ -126,7 +128,7 @@ fn place_of_panic() -> String {
 }
 
 fn send(message: &FromGame) -> io::Result<()> {
-    framing::write(&mut io::stdout().lock(), message)
+    framing::write(&mut io::stdout().lock(), message).map(drop)
 }
 
 /// Shows whoever waits for a long answer that the game does not hang.
@@ -179,7 +181,7 @@ fn with_signs_of_life<T>(mut goes_on: impl FnMut() -> bool + Send, work: impl Fn
 fn send_past(starts: bool) -> io::Result<()> {
     let message = FromGame::Past(starts);
     send(&message)?;
-    framing::write(&mut io::stderr().lock(), &message)
+    framing::write(&mut io::stderr().lock(), &message).map(drop)
 }
 
 struct Host<W: Project> {
@@ -201,6 +203,10 @@ struct Host<W: Project> {
     window: Option<u16>,
     /// Graphs that were asked for and are not done yet.
     tracing: Option<Tracing<W>>,
+    /// What the last tick took, until the editor was told.
+    took: Option<Work>,
+    /// How long it took to write the last moment for the editor, and how many bytes it had.
+    sent: (u32, u32),
 }
 
 /// The graphs of one object, as far as they are made. They end at the tick that was
@@ -241,6 +247,8 @@ impl<W: Project> Host<W> {
             watched: None,
             window: None,
             tracing: None,
+            took: None,
+            sent: (0, 0),
         }
     }
 
@@ -357,17 +365,18 @@ impl<W: Project> Host<W> {
             problem: issue.problem,
         });
         send(&FromGame::Started { issues: issues.collect() })?;
-        let mut log = Vec::new();
+        let (mut log, mut times) = (Vec::new(), Vec::new());
         for input in inputs {
             if !self.step(*input)? {
                 break;
             }
             let tick = self.history.last_tick();
             send(&FromGame::Repeating { tick })?;
+            times.extend(self.took.take().map(|took| took.rules));
             let lines = self.history.end().game().blocks().log.lines();
             log.extend(lines.iter().map(|line| (tick, line.clone())));
         }
-        send(&FromGame::Repeated { log })
+        send(&FromGame::Repeated { log, times })
     }
 
     /// Returns whether the rules could go on.
@@ -375,7 +384,13 @@ impl<W: Project> Host<W> {
         if self.crash.is_some() {
             return Ok(false);
         }
-        let Err(crash) = self.history.push_or_break(&[Pad::from_bits(input)]) else {
+        let mut clock = RuleClock::default();
+        let inputs = [Pad::from_bits(input)];
+        let result = self.history.push_or_break(&inputs, &mut |rule| clock.next(rule));
+        let (rules, keeping) = clock.stop();
+        let kept = self.history.bytes();
+        self.took = result.is_ok().then(|| Work { rules, keeping, kept, ..Work::default() });
+        let Err(crash) = result else {
             self.before_end = None;
             if self.broken.is_none() {
                 self.broken = broken_check(self.history.end());
@@ -434,7 +449,8 @@ impl<W: Project> Host<W> {
                 break;
             }
             let log = self.history.end().game().blocks().log.lines().to_vec();
-            send(&FromGame::Played { log })?;
+            let times = self.took.take().unwrap_or_default().rules;
+            send(&FromGame::Played { log, times })?;
         }
         Ok(None)
     }
@@ -481,17 +497,19 @@ impl<W: Project> Host<W> {
         let end = self.history.last_tick();
         let tick = tick.min(end);
         let (watched, crash, broken) = (self.watched, self.crash.clone(), self.broken.clone());
-        let window = self.window;
+        let (window, took, (sending, bytes)) = (self.window, self.took.take(), self.sent);
         let (now, before) = self.find(tick, watched.is_some())?;
         let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
         let watched = watched.filter(is_there);
         let watched = watched.map(|id| values(now.game(), before.map(Sim::game), id));
         let world = now.game();
         // This can take seconds with millions of particles.
+        let start = Instant::now();
         let scenery = with_signs_of_life(
             || true,
             || picture(&window.map_or_else(|| world.picture(), |window| world.picture_in(window))),
         );
+        let picture = nanos(start.elapsed());
         let blocks = world.blocks();
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
             id: id.to_bits(),
@@ -500,7 +518,8 @@ impl<W: Project> Host<W> {
             name: object.name.clone(),
             parent: object.parent.map(EntityId::to_bits),
         });
-        send(&FromGame::Moment(Box::new(Moment {
+        let values = blocks.debug.values().iter();
+        let moment = FromGame::Moment(Box::new(Moment {
             tick,
             end,
             objects: objects.collect(),
@@ -514,7 +533,13 @@ impl<W: Project> Host<W> {
             chosen: blocks.chosen().lines(blocks.game),
             crash,
             broken,
-        })))
+            values: values.map(|named| (named.name.clone(), named.value.clone())).collect(),
+            work: took.map(|took| Work { picture, sending, bytes, ..took }),
+        }));
+        let start = Instant::now();
+        let bytes = framing::write(&mut io::stdout().lock(), &moment)?;
+        self.sent = (nanos(start.elapsed()), bytes);
+        Ok(())
     }
 
     /// The values of all objects after `tick` ticks.
