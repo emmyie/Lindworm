@@ -5,6 +5,7 @@ use core::fmt;
 
 use lindworm_sim::{EntityId, Fx, Vec2, hash_fields};
 
+use crate::interface::Area;
 use crate::particles::{Emitting, Left, Spot};
 use crate::timer::ticks_of;
 use crate::tween::tint;
@@ -130,6 +131,14 @@ impl Trail {
             Bend { number, at: around.point(knot.at), half, part, starts }
         });
         Ribbon { bends: bends.collect(), end_color: self.end_color, is_trail: true }
+    }
+
+    /// A box around all of it. `around` is as in [`Trail::ribbon`].
+    pub(crate) fn area(&self, around: &Place) -> Option<Area> {
+        let knots = self.way.knots.iter();
+        let scale = knots.clone().map(|knot| knot.scale).max()?;
+        let width = self.width.max(self.end_width).max(Fx::ZERO).saturating_mul(scale);
+        Some(Area::around(knots.map(|knot| around.point(knot.at)))?.wider(width))
     }
 
     pub(crate) fn owner(&self) -> Option<EntityId> {

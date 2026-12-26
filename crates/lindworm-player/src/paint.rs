@@ -3,7 +3,7 @@ use lindworm_draw::{Bend, Canvas, Color, Shape};
 use lindworm_link::{
     BendInfo, Dot, Drawn, DrawnLook, FrameInfo, MapInfo, Mark, MarkForm, Scenery, Swarm,
 };
-use lindworm_world::{Cell, Cells, Pad, Quarters, Tile};
+use lindworm_world::{Cell, Cells, Pad, Quarters, Tile, longest};
 
 use crate::{Media, Pictures, TileLook};
 
@@ -108,7 +108,7 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
             }
             continue;
         }
-        for way in copies(canvas, item) {
+        for way in copies(canvas, item, pictures) {
             match way {
                 [0.0, 0.0] => paint_item(canvas, item, Media { pictures, fonts }),
                 _ => paint_item(canvas, &moved(item, way), Media { pictures, fonts }),
@@ -122,28 +122,29 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
     }
 }
 
-/// How far each copy of an item is from its place, for one that repeats. Only where they lie on
-/// top of each other in heaps, some are left out: while somebody drags the number up from 0, there
-/// would be millions of clouds.
-fn copies(canvas: &Canvas, item: &Drawn) -> Vec<[f32; 2]> {
+/// How far each copy of an item is from its place that can be seen on the canvas. If it does not
+/// repeat, that is the item itself or nothing. Only where copies lie on top of each other in heaps,
+/// some are left out: while somebody drags the number up from 0, there would be millions of clouds.
+fn copies(canvas: &Canvas, item: &Drawn, pictures: &Pictures) -> Vec<[f32; 2]> {
     // How many can lie on top of each other to one side, and how close they can be, as a part
     // of half the window. That is one pixel, or four. To both sides, there are many more.
     let is_both = item.repeat.iter().all(|repeat| *repeat > 0.0);
     let (heap, closest) = if is_both { (32.0, 1.0 / 125.0) } else { (1024.0, 1.0 / 500.0) };
-    let reach = reach(item);
+    let reach = reach(item, pictures);
     let size = match &item.look {
         // Its reach is much too large.
         DrawnLook::Text(_) => [item.half[1] * 2.0; 2],
         _ => reach.map(|reach| reach * 2.0),
     };
     let [across, up] = [0, 1].map(|axis| {
+        let way = canvas.camera[axis] - item.center[axis];
         if item.repeat[axis] <= 0.0 {
-            return vec![0.0];
+            let is_far = way.abs() > canvas.view_half[axis] + reach[axis];
+            return if is_far { Vec::new() } else { vec![0.0] };
         }
         let least = (size[axis] / heap).max(canvas.view_half[axis] * closest);
         let repeat = item.repeat[axis] * (least / item.repeat[axis]).ceil().max(1.0);
         let far = canvas.view_half[axis] + reach[axis] + repeat / 2.0;
-        let way = canvas.camera[axis] - item.center[axis];
         let (first, last) = ((way - far) / repeat, (way + far) / repeat);
         (first.ceil() as i32..=last.floor() as i32).map(|place| place as f32 * repeat).collect()
     });
@@ -151,7 +152,7 @@ fn copies(canvas: &Canvas, item: &Drawn) -> Vec<[f32; 2]> {
 }
 
 /// How far from its center something of an item can be to the sides and up or down, about.
-fn reach(item: &Drawn) -> [f32; 2] {
+fn reach(item: &Drawn, pictures: &Pictures) -> [f32; 2] {
     let ([x, y], (sin, cos)) = (item.half, item.angle.sin_cos());
     let size = x.hypot(y);
     let far = |at: [f32; 2]| (at[0] - item.center[0]).hypot(at[1] - item.center[1]);
@@ -167,10 +168,15 @@ fn reach(item: &Drawn) -> [f32; 2] {
             let far = |Cell { x, y }: Cell| {
                 (i64::from(x) - start[0]).abs().max((i64::from(y) - start[1]).abs())
             };
-            size * 2.0 * corners.map(far).max().unwrap_or(0) as f32
+            let far = size * 2.0 * corners.map(far).max().unwrap_or(0) as f32;
+            // Some tiles are higher than their cells.
+            far + pictures.tile_reach(&map.frame, map.ground, item.half)
         }
         // Nobody knows how many letters fit on a line before they are painted.
-        DrawnLook::Text(words) => size.max(y * 3.0 * words.text.len() as f32),
+        DrawnLook::Text(words) => {
+            let shadow = words.shadow[0].hypot(words.shadow[1]);
+            longest(&words.text) as f32 * y * 2.0 + words.outline + shadow
+        }
         DrawnLook::Particles(swarm) => {
             let dots =
                 swarm.dots.iter().map(|dot| far(dot.center) + dot.half[0].hypot(dot.half[1]));
@@ -701,7 +707,7 @@ mod tests {
             let mut item = scenery(1, 0.0, 0.0).items.remove(0);
             (item.half, item.repeat, item.look) = (half, repeat, look.clone());
             item.angle = angle;
-            copies(&canvas, &item).len()
+            copies(&canvas, &item, &Pictures::default()).len()
         };
         let count = |half, repeat| turned(half, repeat, 0.0);
         // Stars, and lines like those of an old screen.

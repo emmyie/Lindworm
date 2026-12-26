@@ -297,8 +297,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     /// Everything that a window of this shape shows, as in [`Pad::with_window`], from the bottom
     /// to the top. There is more than one picture if several players share the window, or if a
-    /// small camera lies over it. Particles that are far outside of it are left out, which makes
-    /// it much quicker on a large map.
+    /// small camera lies over it. Whatever is far outside of it is left out, so that the time
+    /// follows what there is to see, and not how large the world is.
     fn pictures_in(&self, window: u16) -> Vec<Picture> {
         Picture::in_window(&self.blocks(), window)
     }

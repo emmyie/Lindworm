@@ -19,6 +19,10 @@ use crate::{
     Piece, Place, Points, Quarters, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
 };
 
+/// How many cells a tile can stick out of its own cell. Only the program that draws it knows how
+/// large its picture is.
+const TALLEST: i64 = 128;
+
 /// Everything there is to draw, from the bottom to the top. It holds no more
 /// than the world does, so any program can draw it.
 #[derive(Clone, PartialEq, Debug)]
@@ -273,14 +277,7 @@ impl Painted {
     pub fn start_near(&self, middle: Vec2) -> (Quarters, Vec2) {
         /// This many cells to a side can still be drawn exactly.
         const CLOSE: i64 = 1024;
-        let along = Fine2::from(self.place.angle.direction());
-        let way = Fine2::from(distance(self.place.position, middle)).turned_back(along);
-        let size = Vec2::new(
-            self.size.x.saturating_mul(self.place.scale.x),
-            self.size.y.saturating_mul(self.place.scale.y),
-        );
-        let cells = [way.x.over(size.x.into()), way.y.over(size.y.into())];
-        let cells = cells.map(|at| i64::from(at.floor()) / CLOSE * CLOSE);
+        let cells = self.cell_at(middle).map(|at| at / CLOSE * CLOSE);
         if cells == [0; 2] {
             return ([0; 2], self.place.position);
         }
@@ -289,12 +286,46 @@ impl Painted {
         (cells.map(|cells| cells * 4), self.place.point(inner.to_vec()))
     }
 
-    /// The heights of its rows, if each of them stands by itself.
-    fn rows(&self) -> impl Iterator<Item = i64> {
+    /// The part of the world that it can fill, or nothing without tiles.
+    fn area(&self) -> Option<Area> {
+        let [[left, bottom], [right, top]] = self.grid.room(self.cells.room()?);
+        let more = if self.ground.is_some() { TALLEST * 4 } else { 0 };
+        let (across, up) = ([left - more, right + more], [bottom - more, top + more]);
+        let corners = across.into_iter().flat_map(|x| up.map(|y| [x, y]));
+        Area::around(corners.map(|corner| {
+            let [x, y] = corner.map(|at| Fine::ratio(at, 4));
+            let inner = Fine2::new(x * self.size.x.into(), y * self.size.y.into());
+            self.place.point(inner.to_vec())
+        }))
+    }
+
+    /// The heights of its rows, if each of them stands by itself. Those that nobody can see in
+    /// `sight` are left out.
+    fn rows(&self, sight: Option<&Area>) -> impl Iterator<Item = i64> {
         let bounds = if self.by_row { self.cells.bounds() } else { None };
         let [low, high] = bounds.map_or([[0, 0], [0, -1]], |bounds| self.grid.room(bounds));
         // From the middle of the lowest cells to that of the highest.
-        (low[1] + 2..=high[1] - 2).filter(|height| self.grid.row(*height).is_some())
+        let (mut low, mut high) = (low[1] + 2, high[1] - 2);
+        if let Some(Area { from, to }) = sight.filter(|_| self.by_row) {
+            let corners = [*from, *to, Vec2::new(from.x, to.y), Vec2::new(to.x, from.y)];
+            let seen = corners.map(|corner| self.cell_at(corner)[1]);
+            let [least, most] = [seen.iter().min(), seen.iter().max()].map(|it| *it.unwrap_or(&0));
+            low = low.max((least - TALLEST).saturating_mul(4));
+            high = high.min((most + TALLEST).saturating_mul(4));
+        }
+        (low..=high).filter(|height| self.grid.row(*height).is_some())
+    }
+
+    /// How many cells a place in the world is to the right of the corner of the map, and how many
+    /// it is up.
+    fn cell_at(&self, at: Vec2) -> [i64; 2] {
+        let along = Fine2::from(self.place.angle.direction());
+        let way = Fine2::from(distance(self.place.position, at)).turned_back(along);
+        let size = Vec2::new(
+            self.size.x.saturating_mul(self.place.scale.x),
+            self.size.y.saturating_mul(self.place.scale.y),
+        );
+        [way.x.over(size.x.into()), way.y.over(size.y.into())].map(|at| i64::from(at.floor()))
     }
 }
 
@@ -337,21 +368,46 @@ fn is_among(number: u32, part: Fx) -> bool {
     i64::from(place) < part.raw()
 }
 
+/// What a text says in the language of the player.
+fn words_of<'a>(id: EntityId, text: &'a Text, blocks: &'a Blocks) -> Cow<'a, str> {
+    // What a player types is not a word of the game, even if it says the same.
+    let is_typed = |entry: &Entry| entry.value_text == Some(id) && !entry.text.is_empty();
+    match blocks.entry.iter().any(|(_, entry)| is_typed(entry)) {
+        true => Cow::Borrowed(text.text.as_str()),
+        false => blocks.scenes.in_language(&text.text, &blocks.settings.language),
+    }
+}
+
+/// No letter of these words is further away from the place of the text than this, in heights of a
+/// capital letter. Only the program that draws it knows its font, so this takes the widest letters
+/// and the highest lines that there are.
+pub fn longest(words: &str) -> i32 {
+    /// What one byte of a text can add, and what a picture or the name of a key can.
+    const LETTER: u32 = 3;
+    const MARK: u32 = 100;
+    let marks = (words.matches('{').count() as u32).saturating_mul(MARK);
+    let letters = (words.len() as u32).saturating_add(1).saturating_mul(LETTER);
+    i32::try_from(letters.saturating_add(marks)).unwrap_or(i32::MAX)
+}
+
+/// How far from its place a text can be seen.
+fn reach_of(text: &Text, words: &str) -> Vec2 {
+    // The height of the letters goes along with the scale of the place, and so does their width.
+    let far = length(text.size).saturating_mul(Fx::int(longest(words)));
+    let [x, y] =
+        [text.shadow.x, text.shadow.y].map(|at| length(at).saturating_add(length(text.outline)));
+    Vec2::new(x, far.saturating_add(y))
+}
+
 impl Writing {
-    fn new(id: EntityId, text: &Text, place: &Place, blocks: &Blocks) -> Writing {
-        // What a player types is not a word of the game, even if it says the same.
-        let is_typed = |entry: &Entry| entry.value_text == Some(id) && !entry.text.is_empty();
-        let words = match blocks.entry.iter().any(|(_, entry)| is_typed(entry)) {
-            true => Cow::Borrowed(text.text.as_str()),
-            false => blocks.scenes.in_language(&text.text, &blocks.settings.language),
-        };
+    fn new(text: &Text, words: &str, place: &Place, blocks: &Blocks) -> Writing {
         let picture = |piece: &Piece| match piece {
             Piece::Picture(name, number) => Some(Frame::of_mark(name, *number, blocks)),
             _ => None,
         };
         let scale = line_scale(place);
         Writing {
-            text: words.as_ref().to_owned(),
+            text: words.to_owned(),
             font: text.font.0.clone(),
             align: text.align,
             vertical: text.vertical,
@@ -362,8 +418,8 @@ impl Writing {
                 text.shadow.y.saturating_mul(scale),
             ),
             shadow_color: text.shadow_color,
-            shown: (!text.is_over()).then(|| same_part(text, &words)),
-            pictures: pieces(&words).iter().filter_map(picture).collect(),
+            shown: (!text.is_over()).then(|| same_part(text, words)),
+            pictures: pieces(words).iter().filter_map(picture).collect(),
         }
     }
 }
@@ -415,6 +471,34 @@ impl Shown<'_> {
     }
 }
 
+/// What can be seen of the world. Everything can if `area` is nothing.
+struct Sight<'a> {
+    blocks: &'a Blocks<'a>,
+    area: Option<Area>,
+    /// The middle of the view, which backdrops follow.
+    center: Vec2,
+}
+
+impl Sight<'_> {
+    /// Whether an object can be seen that fills this part of the world. It is sometimes wrong if
+    /// it says yes, but never if it says no. Most objects of a large world are far away, so this
+    /// has to be much less work than to find out what they look like.
+    fn has(&self, id: EntityId, own: &Area) -> bool {
+        let Some(area) = self.area.filter(|area| !area.meets(own)) else { return true };
+        // A backdrop is drawn somewhere else than where its object is.
+        let moved = backdrop_around(self.blocks, id, self.center);
+        moved.is_some_and(|moved| moved.sight(area).is_none_or(|area| area.meets(own)))
+    }
+
+    /// The same for what is at most this far away from the place of the object, before the scale
+    /// of the place.
+    fn has_around(&self, id: EntityId, place: &Place, far: Vec2) -> bool {
+        let along = |far: Fx, scale: Fx| length(far).saturating_mul(length(scale));
+        let far = along(far.x, place.scale.x).saturating_add(along(far.y, place.scale.y));
+        self.has(id, &Area { from: place.position, to: place.position }.wider(far))
+    }
+}
+
 impl Picture {
     pub fn new(blocks: &Blocks) -> Picture {
         Picture::of(blocks, &Cameras::of(blocks).views()[0].all_over(), Shown::All, None)
@@ -435,16 +519,22 @@ impl Picture {
         all.map(|(view, shown)| Picture::of(blocks, &view, shown, Some(window))).collect()
     }
 
-    /// Particles that the window cannot show are left out if it is known.
+    /// What the window cannot show is left out if it is known.
     fn of(blocks: &Blocks, view: &View, shown: Shown, window: Option<u16>) -> Picture {
         let (center, camera) = (view.center, camera_of(blocks, view));
         let sight = window.map(|window| view.sight(window, camera.shaking));
+        let sight = Sight { blocks, area: sight, center };
         let place_of = |id| blocks.objects.place(blocks.place, id);
         let ranking = Ranking::of(blocks);
         let is_shown = |id: EntityId| shown.has(blocks, view, id);
         let mut items: Vec<(i32, Item)> = Vec::new();
-        for (id, shape) in blocks.shape.iter().filter(|(id, _)| is_shown(*id)) {
+        for (id, shape) in blocks.shape.iter() {
             let place = place_of(id);
+            let is_free = shape.form == Form::Free;
+            let far = if is_free { shape.points.furthest() } else { shape.size };
+            if !sight.has_around(id, &place, far) || !is_shown(id) {
+                continue;
+            }
             let scale = line_scale(&place);
             let Outline { middle, size, corners } =
                 shape.form.outline(shape.size, &shape.points, place.scale);
@@ -459,8 +549,11 @@ impl Picture {
             let item = Item { glow: shape.glow, ..item(id, &place, size, shape.color, look) };
             items.push((shape.order, Item { center, ..item }));
         }
-        for (id, sprite) in blocks.sprite.iter().filter(|(id, _)| is_shown(*id)) {
+        for (id, sprite) in blocks.sprite.iter() {
             let place = place_of(id);
+            if !sight.has_around(id, &place, sprite.size) || !is_shown(id) {
+                continue;
+            }
             let mut frame = Frame::new(sprite, blocks, place.scale.x < Fx::ZERO);
             frame.edge_size = frame.edge_size.saturating_mul(line_scale(&place));
             let look = Look::Sprite(frame);
@@ -470,22 +563,30 @@ impl Picture {
         let maps = blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty());
         for (id, tiles) in maps.filter(|(id, _)| is_shown(*id)) {
             let painted = Painted::new(id, tiles, blocks);
+            if painted.area().is_none_or(|area| !sight.has(id, &area)) {
+                continue;
+            }
             let (place, size) = tiles.grid(&place_of(id));
             let item = |look| (tiles.order, item(id, &place, size, tiles.color, look));
-            items.extend(painted.rows().map(|row| item(Look::TileRow(row))));
+            let rows = painted.rows(sight.area.as_ref());
+            items.extend(rows.map(|row| item(Look::TileRow(row))));
             items.push(item(Look::Tiles(painted)));
         }
-        for (id, text) in blocks.text.iter().filter(|(id, _)| is_shown(*id)) {
+        for (id, text) in blocks.text.iter() {
             let place = place_of(id);
+            let words = words_of(id, text, blocks);
+            if !sight.has_around(id, &place, reach_of(text, &words)) || !is_shown(id) {
+                continue;
+            }
             let size = Vec2::new(text.width, text.size);
-            let look = Look::Text(Writing::new(id, text, &place, blocks));
+            let look = Look::Text(Writing::new(text, &words, &place, blocks));
             let item = item(id, &place, size, text.color, look);
             items.push((text.order, Item { glow: text.glow, ..item }));
         }
         let swarm_of = |id, particles: &Particles, at: (Spot, Place), moved: Option<Moved>| {
             let sight = match moved {
-                Some(moved) => sight.and_then(|sight| moved.sight(sight)),
-                None => sight,
+                Some(moved) => sight.area.and_then(|sight| moved.sight(sight)),
+                None => sight.area,
             };
             let swarm = Swarm::new(particles, (&at.0, &at.1), sight.as_ref(), blocks);
             let item = item(id, &place_of(id), Vec2::ZERO, Color::WHITE, Look::Particles(swarm));
@@ -497,6 +598,10 @@ impl Picture {
         }
         for (id, line) in blocks.line.iter().filter(|(id, _)| is_shown(*id)) {
             let Some(bends) = line.bends(id, blocks) else { continue };
+            let area = Area::around(bends.iter().map(|bend| bend.at));
+            if area.is_none_or(|area| !sight.has(id, &area.wider(bends[0].half))) {
+                continue;
+            }
             let ribbon = Ribbon { bends, end_color: line.color, is_trail: false };
             let item = item(id, &place_of(id), Vec2::ZERO, line.color, Look::Ribbon(ribbon));
             items.push((line.order, Item { glow: line.glow, ..item }));
@@ -509,7 +614,9 @@ impl Picture {
         let trails = blocks.trail.iter().filter(|(_, trail)| !trail.is_gone());
         for (id, trail) in trails.filter(|(id, _)| is_shown(*id)) {
             let (_, around) = Spot::of(id, blocks.objects, blocks.place, blocks.overlay);
-            items.push(trail_of(id, trail, around));
+            if trail.area(&around).is_some_and(|area| sight.has(id, &area)) {
+                items.push(trail_of(id, trail, around));
+            }
         }
         for (_, item) in &mut items {
             item.go_with(backdrop_around(blocks, item.object, center));
@@ -522,6 +629,11 @@ impl Picture {
             items.push((order, item));
         }
         for (id, Left { it, layer }) in blocks.loose.trails().filter(|(id, _)| is_shown(*id)) {
+            let area = it.area(&Place::default());
+            // In a backdrop it is somewhere else, and there are never many of these.
+            if layer.is_none() && area.is_none_or(|area| !sight.has(id, &area)) {
+                continue;
+            }
             let (order, mut item) = trail_of(id, it, Place::default());
             item.go_with(layer.as_ref().map(|layer| layer.moved(center)));
             items.push((order, item));

@@ -87,7 +87,7 @@ pub use pads::Pads;
 pub use particles::{AreaForm, Dot, Particles};
 pub use path::Path;
 pub use physics::{Hit, Moving, Touch, Touches, physics};
-pub use picture::{Frame, Item, Look, Painted, Picture, Swap, Swarm, Writing};
+pub use picture::{Frame, Item, Look, Painted, Picture, Swap, Swarm, Writing, longest};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
 pub use rows::{AnyRows, DataRow, DataTable, InTable, Row, RowOf, Rows};
