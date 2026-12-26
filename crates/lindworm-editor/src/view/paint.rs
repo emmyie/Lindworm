@@ -124,7 +124,18 @@ pub fn outline_figure(canvas: &mut Canvas, figure: &Figure, width: f32, color: C
     canvas.form(shape, corners);
 }
 
-/// The topmost thing at a point in the world.
+/// The topmost thing at a point in the world. What repeats without end, such as fog, is
+/// everywhere, and leaves the mouse to all else.
 pub fn item_at(scenery: &Scenery, at: [f32; 2], margin: f32) -> Option<&Drawn> {
-    scenery.items.iter().rev().find(|item| is_at(item, at, margin))
+    let mut found = scenery.items.iter().rev().filter(|item| is_at(item, at, margin));
+    let first = found.next()?;
+    if !is_everywhere(first) {
+        return Some(first);
+    }
+    found.find(|item| !is_everywhere(item)).or(Some(first))
+}
+
+/// Whether it repeats to a side without end.
+pub fn is_everywhere(item: &Drawn) -> bool {
+    item.repeat != [0.0; 2]
 }

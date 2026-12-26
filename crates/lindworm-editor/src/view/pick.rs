@@ -134,7 +134,7 @@ fn reach_of_marks(workspace: &Workspace) -> f32 {
 }
 
 /// Small things that are drawn, then marks, then frames of cameras, then
-/// backgrounds, which maps always are. Locked objects are left out. `items` come from the
+/// backgrounds, which maps always are, and last what repeats without end. Locked objects are left out. `items` come from the
 /// front to the back.
 fn hits<'a>(
     workspace: &Workspace,
@@ -151,6 +151,7 @@ fn hits<'a>(
     let by_mark = marks.iter().any(|mark| is_near(&mark));
     let mut drawn = Vec::new();
     let mut backgrounds = Vec::new();
+    let mut everywhere = Vec::new();
     for (item, bounds) in items {
         let is_map = matches!(item.look, DrawnLook::Tiles(..));
         let is_form = matches!(&item.look, DrawnLook::Shape { corners, .. } if !corners.is_empty());
@@ -168,7 +169,9 @@ fn hits<'a>(
         // What is behind a background cannot be seen there.
         let is_ribbon = matches!(item.look, DrawnLook::Ribbon { .. });
         let is_large = !is_ribbon && is_background(workspace, bounds.half);
-        if backgrounds.is_empty() && !is_map && !is_large {
+        if paint::is_everywhere(item) {
+            everywhere.push(id);
+        } else if backgrounds.is_empty() && !is_map && !is_large {
             drawn.push(id);
         } else {
             backgrounds.push(id);
@@ -177,7 +180,8 @@ fn hits<'a>(
     let marked = marks.iter().filter(is_near).map(|(id, _)| *id);
     let pointed = drawn.into_iter().chain(marked).chain(frames.iter().copied());
     let front = pointed.map(|object| Hit { object, is_background: false });
-    let back = backgrounds.into_iter().map(|object| Hit { object, is_background: true });
+    let back = backgrounds.into_iter().chain(everywhere);
+    let back = back.map(|object| Hit { object, is_background: true });
     let mut found: Vec<Hit> = Vec::new();
     for hit in front.chain(back) {
         let is_known = found.iter().any(|other| other.object == hit.object);
@@ -563,6 +567,27 @@ mod tests {
         assert_eq!(grabbed_at(workspace, [0.5, 1.5]), Some(map));
         assert_eq!(grabbed_at(workspace, [0.5, 0.5]), Some(spawn), "it lies on the map");
         assert_eq!(grabbed_at(workspace, [1.5, 0.5]), None);
+    }
+
+    #[test]
+    fn fog_in_front_leaves_the_mouse_to_what_is_behind() {
+        let mut bench = Bench::empty("fog", "Fog");
+        let workspace = &mut bench.workspace;
+        let floor = add_box(workspace, None, [0.0; 2], "10 10");
+        let player = add_box(workspace, None, [0.0; 2], "1 1");
+        let fog = vec![
+            part("shape", &[("size", "20 20"), ("order", "5")]),
+            part("backdrop", &[("repeat", "20 20")]),
+        ];
+        let fog = workspace.add_object("Fog", None, [0.0; 2], fog);
+        update(workspace);
+
+        for (at, expected) in [([0.0; 2], player), ([4.0, 4.0], floor), ([8.0, 8.0], fog)] {
+            assert_eq!(object_at(workspace, at), Some(expected), "in the scene at {at:?}");
+            let item = paint::item_at(&workspace.stage.scenery, at, 0.0);
+            let object = item.and_then(|item| workspace.stage.object(item.object));
+            assert_eq!(object, Some(expected), "in the game at {at:?}");
+        }
     }
 
     #[test]

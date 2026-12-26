@@ -27,6 +27,7 @@ The highlights show what you are looking at. They have the color of your theme w
 - Drag to draw a box, and it selects everything inside. Start on an empty place, or on something large such as a floor.
 - A large object is only dragged once it is selected. Click it first.
 - If objects cover each other, press the right mouse button. The menu starts with the names of everything under the mouse. A selected object can be dragged even if something covers it.
+- Fog, stars and all else that repeats without end is only clicked where there is nothing else.
 - Objects that are tiny on the screen can be clicked a little next to them.
 
 **Cameras.** Click a camera at the line of its frame or at its name. Once it is selected, you can also drag it from inside the frame. The game looks through the first camera of the main scene, or through the first of the level if the main scene has none. The others are fainter and say **not used**.
