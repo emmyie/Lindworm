@@ -129,7 +129,7 @@ A key that goes down and up between two pictures does nothing
 test: -p lindworm-player input::tests::a_key_that_is_up_again_before_the_next_picture_is_not_missed
 @ crates/lindworm-player/src/input.rs
 <<<
-        self.held.contains(&key) || self.tapped.contains(&key)
+        (self.held.contains(&key) || self.tapped.contains(&key)) && !self.is_again(key)
 ---
-        self.held.contains(&key)
+        self.held.contains(&key) && !self.is_again(key)
 >>>
