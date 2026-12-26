@@ -60,7 +60,7 @@ test: -p lindworm-player --lib input::tests::keys_and_sticks_do_the_same
             return way;
         }
 ---
-        if way != [0, 0] && self.sticks == [[0.0; 2]; 2] {
+        if way != [0, 0] && self.hands.iter().all(|hands| hands.sticks == [[0.0; 2]; 2]) {
             return way;
         }
 >>>
