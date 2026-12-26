@@ -1,5 +1,6 @@
 //! The page with the actions of the player, and the keys for them.
 
+use lindworm_app::Gamepad;
 use lindworm_player::Choosing;
 use lindworm_ui::{Button, Entry, Icon, Id, Rect, Style, Tab, Ui};
 use lindworm_world::{Action, ActionKind, Actions, Binding, Key, Stick};
@@ -79,16 +80,24 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
 
 /// Which controllers there are, so that nobody has to guess why one does nothing.
 fn show_controllers(workspace: &Workspace, ui: &mut Ui, mut area: Rect) {
-    let names = workspace.keys.controllers();
-    let (text, color) = match names {
-        [] => ("No controller connected".to_owned(), ui.theme.faint),
-        [one] => (one.clone(), ui.theme.good),
-        many => (format!("{} controllers", many.len()), ui.theme.good),
-    };
+    let all = workspace.keys.controllers();
+    let text = about_controllers(all);
+    let color = if all.is_empty() { ui.theme.faint } else { ui.theme.good };
     let width = ui.text_width(&text, Style::Small).min(area.width - 24.0);
     ui.text(area.cut_right(width), &text, Style::Small, color);
     area.cut_right(7.0);
     ui.icon(area.cut_right(16.0), Icon::Gamepad, 15.0, color);
+}
+
+fn about_controllers(all: &[Gamepad]) -> String {
+    let still = all.iter().filter(|one| !one.can_shake).count();
+    match (all, still) {
+        ([], _) => "No controller connected".to_owned(),
+        ([one], 0) => one.name.clone(),
+        ([one], _) => format!("{}, cannot shake", one.name),
+        (many, 0) => format!("{} controllers", many.len()),
+        (many, _) => format!("{} controllers, {still} cannot shake", many.len()),
+    }
 }
 
 /// Returns the name of an action that was added.
@@ -370,4 +379,23 @@ pub fn ask_for_key(workspace: &mut Workspace, ui: &mut Ui, mut new: NewKey) -> O
         workspace.add_second_key(&new.action, binding);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_controller_that_cannot_shake_is_named() {
+        let one = |can_shake| {
+            let mut one = Gamepad::default();
+            (one.name, one.can_shake) = ("Pad".to_owned(), can_shake);
+            one
+        };
+        assert_eq!(about_controllers(&[]), "No controller connected");
+        assert_eq!(about_controllers(&[one(true)]), "Pad");
+        assert_eq!(about_controllers(&[one(false)]), "Pad, cannot shake");
+        assert_eq!(about_controllers(&[one(true), one(true)]), "2 controllers");
+        assert_eq!(about_controllers(&[one(true), one(false)]), "2 controllers, 1 cannot shake");
+    }
 }

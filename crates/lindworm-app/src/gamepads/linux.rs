@@ -141,9 +141,11 @@ impl Gamepads {
             // Right after it was plugged in, it may not be allowed yet.
             // Without the right to write, it cannot shake.
             let path = format!("{FOLDER}/{name}");
-            let file = File::options().read(true).write(true).open(&path);
-            let Ok(file) = file.or_else(|_| File::open(&path)) else { continue };
-            if let Some(device) = Device::new(file, &name, self.count) {
+            let writable = File::options().read(true).write(true).open(&path);
+            let can_write = writable.is_ok();
+            let Ok(file) = writable.or_else(|_| File::open(&path)) else { continue };
+            if let Some(mut device) = Device::new(file, &name, self.count) {
+                device.force = device.force.filter(|_| can_write);
                 self.open.push(device);
                 self.count += 1;
             }
@@ -210,7 +212,8 @@ impl Device {
     fn read(&self) -> io::Result<Gamepad> {
         let mut held = [0; 96];
         ask(&self.file, GET_HELD_KEYS, &mut held)?;
-        let mut gamepad = Gamepad { id: self.id, name: self.name.clone(), ..Gamepad::default() };
+        let (name, can_shake) = (self.name.clone(), self.force.is_some());
+        let mut gamepad = Gamepad { id: self.id, name, can_shake, ..Gamepad::default() };
         for (key, button) in BUTTONS {
             gamepad.set(button, has(&held, key));
         }

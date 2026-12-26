@@ -25,8 +25,7 @@ pub struct KeyReader {
     taken: Vec<Key>,
     /// Those on the keyboard, and then those on each controller.
     hands: Vec<Hands>,
-    /// The names of all controllers.
-    controllers: Vec<String>,
+    controllers: Vec<Gamepad>,
     asked: Option<Asked>,
     /// What was used last. Texts name its keys.
     last: Device,
@@ -119,7 +118,7 @@ impl KeyReader {
         &self.first
     }
 
-    pub fn controllers(&self) -> &[String] {
+    pub fn controllers(&self) -> &[Gamepad] {
         &self.controllers
     }
 
@@ -143,7 +142,7 @@ impl KeyReader {
             self.letters.extend(controls.text.chars());
             self.letters.extend(controls.typed(KeyCode::Backspace).then_some(Entry::DELETE));
         }
-        self.controllers = controls.gamepads.iter().map(|gamepad| gamepad.name.clone()).collect();
+        self.controllers.clone_from(&controls.gamepads);
     }
 
     /// The first one is the keyboard.

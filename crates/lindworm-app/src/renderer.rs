@@ -713,7 +713,8 @@ impl WindowRenderer {
     }
 
     /// Waits until the screen can take another picture. Without this, [`WindowRenderer::draw`]
-    /// waits, and what the player did before it is older by that time.
+    /// waits, and what the player did before it is older by that time. Browsers do not wait.
+    #[cfg(not(target_family = "wasm"))]
     pub fn wait(&mut self) {
         if self.next.is_none() {
             self.next = self.take_next();

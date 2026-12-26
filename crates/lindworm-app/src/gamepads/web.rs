@@ -104,5 +104,6 @@ fn gamepad(found: &Found) -> Gamepad {
     let axes = found.axes();
     let axis = |place: usize| axes.get(place).map_or(0.0, |value| *value as f32);
     let sticks = [[axis(0), -axis(1)], [axis(2), -axis(3)]];
-    Gamepad { id: found.index(), name: found.id(), buttons, sticks }
+    let can_shake = found.motors().is_some();
+    Gamepad { id: found.index(), name: found.id(), buttons, sticks, can_shake }
 }

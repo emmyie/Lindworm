@@ -112,7 +112,9 @@ pub fn feel(world: &mut World) {
 
 This does nothing for a player who uses the keyboard. If several shakes come together, the strongest one counts. Most controllers have two motors: `world.keys.rumble(strong, weak, seconds)` turns them separately, the strong one for a thud, and the weak one for a buzz. With [several players](players.md), `world.keys.rumble_for(2, [strong, weak], seconds)` shakes only the controller of player 2.
 
-Not everybody likes it, so let players turn it off: a [slider](objects.md#slider) that **Sets** `Rumble` does that without a rule. In a browser, not every controller shakes.
+Not everybody likes it, so let players turn it off: a [slider](objects.md#slider) that **Sets** `Rumble` does that without a rule.
+
+If yours stays still, open the page **Input**. At the top, it says **cannot shake** after the name of a controller for which the system does not offer it. Many controllers have several modes, and only shake in the one for Xbox, often called XInput. Their instructions say which buttons change the mode. In a browser, not every controller shakes.
 
 ## Letters and the wheel
 

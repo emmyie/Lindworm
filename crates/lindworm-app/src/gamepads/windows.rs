@@ -99,7 +99,9 @@ fn state(place: u32) -> Option<State> {
 }
 
 fn gamepad(id: u32, state: &State) -> Gamepad {
-    let mut gamepad = Gamepad { id, name: "Xbox controller".to_owned(), ..Gamepad::default() };
+    // Windows tells nothing about those that cannot shake.
+    let name = "Xbox controller".to_owned();
+    let mut gamepad = Gamepad { id, name, can_shake: true, ..Gamepad::default() };
     for (bit, button) in BUTTONS {
         gamepad.set(button, state.buttons & bit != 0);
     }

@@ -86,6 +86,8 @@ pub struct Gamepad {
     buttons: u32,
     /// The left and the right one, each from -1 to 1. Positive `y` is up.
     pub sticks: [[f32; 2]; 2],
+    /// Whether the system says so. Many controllers only do in one of their modes.
+    pub can_shake: bool,
 }
 
 impl Gamepad {
