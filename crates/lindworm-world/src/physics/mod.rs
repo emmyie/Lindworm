@@ -12,6 +12,7 @@ mod lists;
 mod near;
 mod one_way;
 mod shapes;
+mod sleep;
 mod solid;
 mod solver;
 mod squares;
@@ -19,11 +20,11 @@ mod still;
 mod sweep;
 mod touches;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx};
+use lindworm_sim::{Angle, EntityId, Fx, StateHash, StateHasher, Table, Vec2, fx};
 
 use crate::blocks::{distance, moved};
 use crate::layers::Meets;
@@ -35,7 +36,6 @@ use crate::{
 use area::Area;
 use block::Block;
 use convex::{Convex, Weight, split};
-use driven::Driven;
 use fine::{Fine, Fine2};
 use hung::Hung;
 pub use index::{Index, Indexed};
@@ -47,9 +47,9 @@ use one_way::lies_on;
 use shapes::Shapes;
 use solid::Solid;
 use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
-use still::{Known, Looked};
+use still::Known;
 use sweep::overlaps;
-use touches::{Exact, Hold};
+use touches::{Exact, Hold, Met};
 pub use touches::{Touch, Touches};
 
 /// Bodies stop this far from the middle of the world. Up to here, two of their
@@ -68,7 +68,7 @@ pub struct Moving<'a> {
     pub place: &'a mut Table<Place>,
     pub body: &'a mut Table<Body>,
     pub collider: &'a mut Table<Collider>,
-    pub hinge: &'a Table<Hinge>,
+    pub hinge: &'a mut Table<Hinge>,
     pub tiles: &'a Table<Tiles>,
     pub sheets: &'a [Sheet],
     pub touches: &'a mut Touches,
@@ -99,15 +99,40 @@ fn maps<'a>(moving: &Moving<'a>) -> Vec<Map<'a>> {
 fn advance(mut moving: Moving) {
     let maps = maps(&moving);
     let mut still = core::mem::take(&mut moving.index.still);
-    let solid_maps = maps.iter().map(|map| map.object).collect();
-    let (known, looked) = still.begin(&mut moving, solid_maps);
+    let solid_maps: Vec<EntityId> = maps.iter().map(|map| map.object).collect();
+    let (known, looked) = still.begin(&mut moving, &solid_maps);
     let Moving { objects, place, body, collider, hinge, touches, index, log, .. } = moving;
-    let mut group = Group::new(objects, place, body, &touches.exact);
-    group.gather(known, &looked, (place, collider), &maps, &mut touches.driven);
-    group.spread(body, &maps);
-    let holds = group.hang(hinge, place, &touches.holds);
-    group.find_pairs(&holds, &maps, &touches.grips, known);
-    let Group { objects, mut solver, bodies, movers, .. } = group;
+    let around = Around { objects, place, body, collider, hinge, maps: &maps };
+
+    for index in looked.marks.iter() {
+        let now = collider.at_index(index).map(|(id, _)| id);
+        if let Some(gone) = known.at_index(index).filter(|old| now != Some(*old)) {
+            known.forget(gone);
+        }
+    }
+    let (mut moving, drives) = around.settle(known, touches, &looked);
+    known.follow_maps(&around.walls());
+    let woken = sleep::wake_changed(&around, touches, known, &looked, &moving);
+    around.join(&mut moving, woken);
+    around.lay_down(&mut moving, known, touches);
+
+    let (mut solver, bodies, movers, holds) = loop {
+        let mut group = Group::new(&around, touches, &drives);
+        group.gather(known, &moving, &maps);
+        group.spread(body, &maps);
+        let holds = group.hang(hinge, place, &touches.holds);
+        let hit = group.find_pairs(&holds, &maps, &touches.grips, known);
+        if hit.is_empty() {
+            let Group { solver, bodies, movers, .. } = group;
+            break (solver, bodies, movers, holds);
+        }
+        // Once more, as if these had been awake from the start. What just woke has no speed, so
+        // it wakes nothing else.
+        let hit = hit.into_iter().filter_map(|body| touches.group_of(body)).collect();
+        let woken = sleep::wake(touches, known, &hit);
+        around.join(&mut moving, woken);
+        around.lay_down(&mut moving, known, touches);
+    };
 
     solver.notice_still();
     for drive in touches.driven.iter() {
@@ -116,6 +141,20 @@ fn advance(mut moving: Moving) {
         }
     }
     touches.grips = solver.run(&touches.grips);
+    touches.holds = holds;
+    for (hold, pin) in touches.holds.iter_mut().zip(&solver.pins) {
+        hold.push = pin.push;
+    }
+    let is_calm = sleep::count_calm(&mut solver, &bodies, &around);
+    let numbers = is_calm.then(|| sleep::groups(&solver, &bodies, &movers, &around));
+    let exact = bodies.iter().map(|(id, mover)| {
+        let Mover { position, turn, calm, .. } = solver.movers[*mover];
+        Exact { object: *id, position, turn, calm }
+    });
+    touches.exact = exact.collect();
+    touches.exact.sort_by_key(|exact| exact.object);
+    take_touches(&solver, touches, known);
+    let moving: Vec<EntityId> = moving.iter().map(|own| own.id).collect();
     for (id, mover) in &bodies {
         if write_back(&solver.movers[*mover], *id, objects, place, body) {
             log.write(format!(
@@ -124,17 +163,24 @@ fn advance(mut moving: Moving) {
             ));
         }
     }
-    let exact = bodies.iter().map(|(id, mover)| {
-        let Mover { position, turn, .. } = solver.movers[*mover];
-        Exact { object: *id, position, turn }
-    });
-    touches.exact = exact.collect();
-    touches.exact.sort_by_key(|exact| exact.object);
-    touches.holds = holds;
-    for (hold, pin) in touches.holds.iter_mut().zip(&solver.pins) {
-        hold.push = pin.push;
+    let hit = solver.pairs.iter().filter_map(|pair| solver.wakes(pair));
+    let hit = hit.filter_map(|body| touches.group_of(body)).collect();
+    for id in sleep::wake(touches, known, &hit) {
+        known.look_again_at(id);
     }
-    let (mut found, mut found_still): (Vec<Touch>, Vec<Touch>) = (Vec::new(), Vec::new());
+    if let Some((numbers, count)) = numbers.filter(|(_, count)| *count > 0) {
+        for (id, _) in bodies.iter().filter(|(_, mover)| numbers[*mover].is_some()) {
+            (body[*id].velocity, body[*id].spin) = (Vec2::ZERO, Fx::ZERO);
+        }
+        let around = Around { objects, place, body, collider, hinge, maps: &maps };
+        sleep::fall_asleep(&around, touches, known, (&solver, &movers), &moving, (numbers, count));
+    }
+    index.still = still;
+}
+
+/// Notes everything that touched in this tick.
+fn take_touches(solver: &Solver, touches: &mut Touches, known: &mut Known) {
+    let (mut found, mut found_still): (Vec<Met>, Vec<Met>) = (Vec::new(), Vec::new());
     for pair in solver.pairs.iter() {
         let Some(away) = pair.touch else { continue };
         let is_still = pair.parts.iter().all(|part| solver.parts[*part].mover == 0);
@@ -146,8 +192,10 @@ fn advance(mut moving: Moving) {
         let is_new = touches.between(object, other).is_none();
         let away = away.to_vec();
         let cell = solver.parts[pair.parts[1]].block.as_ref().map(|block| block.cell);
-        found.push(Touch { object, other, away, is_new, cell });
-        found.push(Touch { object: other, other: object, away: -away, is_new, cell });
+        let is_held = pair.is_solid;
+        found.push(Met { touch: Touch { object, other, away, is_new, cell }, is_held });
+        let (object, other, away) = (other, object, -away);
+        found.push(Met { touch: Touch { object, other, away, is_new, cell }, is_held });
     }
     if known.is_first {
         touches.forget_still();
@@ -155,10 +203,132 @@ fn advance(mut moving: Moving) {
         touches.age(&known.first_touched);
         touches.take_out(&known.gone);
     }
-    known.first_touched = found_still.iter().filter(|it| it.is_new).map(|it| it.object).collect();
+    let new = found_still.iter().filter(|met| met.touch.is_new);
+    known.first_touched = new.map(|met| met.touch.object).collect();
     touches.put_in(found_still);
     touches.set_moving(found);
-    index.still = still;
+}
+
+/// What physics reads about the world.
+struct Around<'a> {
+    objects: &'a Objects,
+    place: &'a Table<Place>,
+    body: &'a Table<Body>,
+    collider: &'a Table<Collider>,
+    hinge: &'a Table<Hinge>,
+    maps: &'a [Map<'a>],
+}
+
+/// A collider that a tick looks at.
+struct Own<'a> {
+    id: EntityId,
+    collider: &'a Collider,
+    place: Place,
+    /// The object whose body it belongs to.
+    body: Option<EntityId>,
+}
+
+impl<'a> Around<'a> {
+    /// The object with the body that something belongs to: itself, or the closest one around it.
+    fn body_of(&self, id: EntityId) -> Option<EntityId> {
+        let mut around = core::iter::once(id).chain(self.objects.parents(id));
+        around.find(|id| self.body.has(*id) && self.place.has(*id))
+    }
+
+    /// The maps that have no body.
+    fn walls(&self) -> Vec<&'a Map<'a>> {
+        let is_wall = |map: &&Map| map.is_solid && self.body_of(map.object).is_none();
+        self.maps.iter().filter(is_wall).collect()
+    }
+
+    fn own(&self, id: EntityId) -> Option<Own<'a>> {
+        let collider = self.collider.get(id)?;
+        let place = self.objects.place(self.place, id);
+        Some(Own { id, collider, place, body: self.body_of(id) })
+    }
+
+    /// Remembers what stands still, and forgets what does not any more, before anybody asks what
+    /// sleeps on it. Returns all other colliders that a tick has to look at, and
+    /// the movers of everything without a body that a tween or a rule moved.
+    fn settle(
+        &self,
+        known: &mut Known,
+        touches: &mut Touches,
+        looked: &still::Looked,
+    ) -> (Vec<Own<'a>>, Vec<(EntityId, Mover)>) {
+        let ids = looked.marks.iter().filter_map(|index| self.collider.at_index(index));
+        let colliders: Vec<Own> = ids.filter_map(|(id, _)| self.own(id)).collect();
+        let is_free = |own: &&Own| own.collider.solid && own.body.is_none();
+        let free = colliders.iter().filter(is_free).map(|own| (own.id, &own.place));
+        let free = free.chain(self.walls().into_iter().map(|map| (map.object, &map.place)));
+        let free: BTreeMap<EntityId, &Place> = free.collect();
+        touches.driven.go_on(&free, (!looked.is_all).then_some(&looked.marks));
+        let drives = touches.driven.iter().filter_map(|drive| {
+            let place = free.get(&drive.object)?;
+            Some((drive.object, drive.mover(place.position.into(), turn(place.angle))))
+        });
+        let drives: Vec<(EntityId, Mover)> = drives.collect();
+        let mut group = Group::empty(self.objects);
+        group.drive(&drives);
+        let mut moving = Vec::new();
+        for own in colliders {
+            if own.body.is_some() {
+                known.forget_wall(own.id);
+                moving.push(own);
+                continue;
+            }
+            let parts = group.parts(own.id, own.collider, &own.place);
+            let is_driven = parts.iter().any(|part| part.mover != 0);
+            if is_driven || self.is_in_ring(own.id) {
+                known.look_again_at(own.id);
+            }
+            if is_driven {
+                known.forget_wall(own.id);
+                moving.push(own);
+            } else {
+                known.keep(own.id, parts);
+            }
+        }
+        (moving, drives)
+    }
+
+    /// Adds the colliders of what just woke. One whose body is gone stands still, and has been
+    /// looked at because of that.
+    fn join(&self, moving: &mut Vec<Own<'a>>, woken: Vec<EntityId>) {
+        let is_new = |id: &EntityId| moving.binary_search_by_key(id, |own| own.id).is_err();
+        let new = woken.into_iter().filter(is_new).filter_map(|id| self.own(id));
+        let new: Vec<Own> = new.filter(|own| own.body.is_some()).collect();
+        if !new.is_empty() {
+            moving.extend(new);
+            moving.sort_by_key(|own| own.id);
+        }
+    }
+
+    /// Keeps only what moves in `moving`. All that belongs to a sleeping body stands still.
+    fn lay_down(&self, moving: &mut Vec<Own<'a>>, known: &mut Known, touches: &Touches) {
+        let group = Group::empty(self.objects);
+        moving.retain(|own| {
+            let sleeper = own.body.filter(|body| touches.is_asleep(*body));
+            if sleeper.is_none() || self.is_in_ring(own.id) {
+                known.look_again_at(own.id);
+            }
+            if sleeper.is_some() {
+                let mut parts = group.parts(own.id, own.collider, &own.place);
+                parts.iter_mut().for_each(|part| part.sleeper = sleeper);
+                known.keep(own.id, parts);
+            } else {
+                known.forget(own.id);
+            }
+            sleeper.is_none()
+        });
+    }
+
+    /// Whether an object is inside of itself or of something that is gone. It can then be
+    /// somewhere else without a change of any object around it.
+    fn is_in_ring(&self, id: EntityId) -> bool {
+        let outermost = self.objects.parents(id).last().unwrap_or(id);
+        self.objects.get(outermost).is_none_or(|object| object.parent.is_some())
+    }
 }
 
 /// Whether a collider or a map stops bodies. A map needs no collider, but one that is not solid
@@ -169,12 +339,13 @@ pub fn is_solid(collider: &Table<Collider>, id: EntityId) -> bool {
 
 /// Whether another part of the same two objects touched already, in about the same
 /// direction. If they do not stop each other, the direction does not matter.
-fn is_known(found: &[Touch], objects: [EntityId; 2], away: Fine2, is_solid: bool) -> bool {
+fn is_known(found: &[Met], objects: [EntityId; 2], away: Fine2, is_solid: bool) -> bool {
     let same = |touch: &&Touch| {
         [touch.object, touch.other] == objects || [touch.other, touch.object] == objects
     };
     // Each touch is there in both directions, the later one with the other sign.
-    let mut before = found.iter().rev().take_while(same).filter(|touch| touch.object == objects[0]);
+    let found = found.iter().rev().map(|met| &met.touch);
+    let mut before = found.take_while(same).filter(|touch| touch.object == objects[0]);
     before.any(|touch| !is_solid || away.dot(touch.away.into()) > SAME_WAY)
 }
 
@@ -205,6 +376,21 @@ impl<'a> Map<'a> {
 
     fn along(&self) -> Fine2 {
         Fine2::from_turn(turn(self.place.angle))
+    }
+
+    /// Sums up all about it except of its cells.
+    fn look(&self) -> u64 {
+        let Tiles { picture, friction, layers, meets, .. } = self.tiles;
+        let mut hasher = StateHasher::new();
+        self.object.hash_into(&mut hasher);
+        picture.hash_into(&mut hasher);
+        friction.hash_into(&mut hasher);
+        layers.hash_into(&mut hasher);
+        meets.hash_into(&mut hasher);
+        self.place.hash_into(&mut hasher);
+        self.size.hash_into(&mut hasher);
+        self.is_solid.hash_into(&mut hasher);
+        hasher.finish()
     }
 
     fn grid(&self) -> Grid {
@@ -238,10 +424,16 @@ impl<'a> Map<'a> {
     /// Around all of its tiles, with room for how far its mover can get in a tick.
     fn area(&self, mover: &Mover) -> Option<Area> {
         let [low, high] = self.tiles.cells.bounds()?;
+        Some(self.area_of(low, high, mover))
+    }
+
+    /// The same for the tiles from one cell to another one.
+    fn area_of(&self, low: Cell, high: Cell, mover: &Mover) -> Area {
         // In some grids, the first cell is not the one that is furthest to the left or down.
         let ends = [low, high, Cell::new(low.x, high.y), Cell::new(high.x, low.y)];
-        let middles = ends.map(|cell| self.middle(cell)).map(|at| Area::between(at, at));
-        let Area { low, high } = middles.into_iter().reduce(Area::with)?;
+        let [first, others @ ..] =
+            ends.map(|cell| self.middle(cell)).map(|at| Area::between(at, at));
+        let Area { low, high } = others.into_iter().fold(first, Area::with);
         // Tiles can reach further than their cell, but never as far as two of them.
         let room = self.size() + self.size();
         let half = (high - low) * Fine::ratio(1, 2) + room;
@@ -252,7 +444,7 @@ impl<'a> Map<'a> {
         let reach = (center - mover.position).length() + half.length();
         let haste = haste_of(mover, reach);
         let reach = solid.reach() + Fine2::new(haste, haste);
-        Some(Area::between(center - reach, center + reach))
+        Area::between(center - reach, center + reach)
     }
 
     /// Where the middle of a cell is, seen from the place of the map, but not turned.
@@ -272,69 +464,52 @@ struct Group<'a> {
     bodies: Vec<(EntityId, u32)>,
     /// The movers of bodies, and of everything else that moves.
     movers: Table<u32>,
+    /// All bodies that sleep. They belong to what never moves.
+    asleep: Option<&'a Touches>,
 }
 
 impl<'a> Group<'a> {
-    /// All bodies, without their colliders.
-    fn new(
-        objects: &'a Objects,
-        place: &Table<Place>,
-        body: &Table<Body>,
-        exact: &[Exact],
-    ) -> Group<'a> {
-        let mut group = Group::empty(objects);
-        for (id, body) in body.iter().filter(|(id, _)| place.has(*id)) {
+    /// All bodies that are awake and what else moves, without their colliders.
+    fn new(around: &Around<'a>, touches: &'a Touches, drives: &[(EntityId, Mover)]) -> Group<'a> {
+        let Around { objects, place, body, .. } = *around;
+        let mut group = Group { asleep: Some(touches), ..Group::empty(objects) };
+        let is_awake = |id: EntityId| place.has(id) && !touches.is_asleep(id);
+        for (id, body) in body.iter().filter(|(id, _)| is_awake(*id)) {
             let place = objects.place(place, id);
+            let exact = &touches.exact;
             let known = exact.binary_search_by_key(&id, |exact| exact.object).ok();
             let known = known.and_then(|known| exact.get(known));
             // Rules may have moved it since.
             let known = known.filter(|exact| {
                 exact.position.to_vec() == place.position && angle(exact.turn) == place.angle
             });
-            let (position, turn) = known
-                .map_or((place.position.into(), turn(place.angle)), |it| (it.position, it.turn));
-            let index = group.solver.movers.push(mover(body, position, turn));
+            let (position, turn, calm) = known
+                .map_or((place.position.into(), turn(place.angle), 0), |it| {
+                    (it.position, it.turn, it.calm)
+                });
+            let mover = Mover { calm, ..mover(body, position, turn) };
+            let index = group.solver.movers.push(mover);
             group.bodies.push((id, index));
             group.movers.set(id, index);
         }
         group.bodies.sort_by_key(|(id, _)| (depth(objects, *id), *id));
+        group.drive(drives);
         group
     }
 
-    /// Finds out which colliders move, and makes the parts of those and of what stands still
-    /// close to them. All parts are in the order of their objects.
-    fn gather(
-        &mut self,
-        known: &mut Known,
-        looked: &Looked,
-        (place, collider): (&Table<Place>, &Table<Collider>),
-        maps: &[Map],
-        driven: &mut Driven,
-    ) {
-        let mut colliders = Vec::new();
-        for index in looked.marks.iter() {
-            let now = collider.at_index(index);
-            let old = known.at_index(index);
-            if let Some(gone) = old.filter(|old| now.is_none_or(|(id, _)| id != *old)) {
-                known.forget(gone);
-            }
-            let now = now.map(|(id, own)| (id, own, self.objects.place(place, id)));
-            colliders.extend(now);
+    /// Adds what moves without a body.
+    fn drive(&mut self, drives: &[(EntityId, Mover)]) {
+        for (id, mover) in drives {
+            self.movers.set(*id, self.solver.movers.push(mover.clone()));
         }
-        self.drive(&colliders, maps, looked, driven);
-        for (id, collider, place) in &colliders {
-            let parts = self.parts(*id, collider, place);
-            let moves = parts.iter().any(|part| part.mover != 0);
-            if moves || self.is_in_ring(*id) {
-                known.look_again_at(*id);
-            }
-            if moves {
-                known.forget(*id);
-                for part in parts {
-                    self.add((part.area(&self.solver.movers[part.mover]), part));
-                }
-            } else {
-                known.keep(*id, parts);
+    }
+
+    /// Makes the parts of everything that moves, and of what stands still close to it. All parts
+    /// are in the order of their objects.
+    fn gather(&mut self, known: &Known, moving: &[Own], maps: &[Map]) {
+        for own in moving {
+            for part in self.parts(own.id, own.collider, &own.place) {
+                self.add((part.area(&self.solver.movers[part.mover]), part));
             }
         }
         let of_maps = maps.iter().map(|map| (map, self.mover_of(map.object)));
@@ -358,13 +533,6 @@ impl<'a> Group<'a> {
     fn add(&mut self, (area, part): (Area, Part)) {
         self.areas.push(area);
         self.solver.parts.push(part);
-    }
-
-    /// Whether an object is inside of itself or of something that is gone. It can then be
-    /// somewhere else without a change of any object around it.
-    fn is_in_ring(&self, id: EntityId) -> bool {
-        let outermost = self.objects.parents(id).last().unwrap_or(id);
-        self.objects.get(outermost).is_none_or(|object| object.parent.is_some())
     }
 
     /// Works out how easily each body turns, from all that belongs to it.
@@ -402,36 +570,25 @@ impl<'a> Group<'a> {
         let mut movers = List::new();
         movers.push(Mover::still());
         let solver = Solver { movers, parts: List::new(), pairs: List::new(), pins: Vec::new() };
-        Group { objects, solver, areas: List::new(), bodies: Vec::new(), movers: Table::new() }
-    }
-
-    /// Makes movers for everything solid without a body that a tween or a rule moved.
-    fn drive(
-        &mut self,
-        colliders: &[(EntityId, &Collider, Place)],
-        maps: &[Map],
-        looked: &Looked,
-        driven: &mut Driven,
-    ) {
-        let solid = colliders.iter().filter(|(_, collider, _)| collider.solid);
-        let solid = solid.map(|(id, _, place)| (*id, place));
-        let maps = maps.iter().filter(|map| map.is_solid);
-        let all = solid.chain(maps.map(|map| (map.object, &map.place)));
-        let all: BTreeMap<EntityId, &Place> =
-            all.filter(|(id, _)| self.mover_of(*id) == 0).collect();
-        driven.go_on(&all, (!looked.is_all).then_some(&looked.marks));
-        for drive in driven.iter() {
-            let Some(place) = all.get(&drive.object) else { continue };
-            let mover = drive.mover(place.position.into(), turn(place.angle));
-            self.movers.set(drive.object, self.solver.movers.push(mover));
-        }
+        let (areas, bodies, movers) = (List::new(), Vec::new(), Table::new());
+        Group { objects, solver, areas, bodies, movers, asleep: None }
     }
 
     /// The mover that an object is a part of: its own, or that of the closest
     /// object around it. 0 if there is none.
     fn mover_of(&self, id: EntityId) -> u32 {
         let mut around = core::iter::once(id).chain(self.objects.parents(id));
-        around.find_map(|id| self.movers.get(id)).copied().unwrap_or(0)
+        let mover = around.find_map(|id| {
+            let sleeps = self.asleep.is_some_and(|touches| touches.is_asleep(id));
+            if sleeps { Some(0) } else { self.movers.get(id).copied() }
+        });
+        mover.unwrap_or(0)
+    }
+
+    /// The sleeping body that an object belongs to.
+    fn sleeper_of(&self, id: EntityId) -> Option<EntityId> {
+        let touches = self.asleep.filter(|touches| touches.asleep_in.places() > 0)?;
+        core::iter::once(id).chain(self.objects.parents(id)).find(|id| touches.is_asleep(*id))
     }
 
     /// What a collider is made of: usually one part, and nothing if it has no size.
@@ -502,6 +659,7 @@ impl<'a> Group<'a> {
             grip: Fine::from(collider.friction).root(),
             block: None,
             convex,
+            sleeper: None,
         })
     }
 
@@ -526,6 +684,7 @@ impl<'a> Group<'a> {
             grip: Fine::from(map.tiles.friction).root(),
             block,
             convex: None,
+            sleeper: self.sleeper_of(map.object),
         }
     }
 
@@ -562,8 +721,16 @@ impl<'a> Group<'a> {
         holds
     }
 
-    /// Collects everything that could touch during this tick.
-    fn find_pairs(&mut self, holds: &[Hold], maps: &[Map], grips: &[Grip], known: &Known) {
+    /// Collects everything that could touch during this tick. Returns the sleeping bodies that
+    /// something gets to.
+    fn find_pairs(
+        &mut self,
+        holds: &[Hold],
+        maps: &[Map],
+        grips: &[Grip],
+        known: &Known,
+    ) -> BTreeSet<EntityId> {
+        let mut hit = BTreeSet::new();
         let parts = &self.solver.parts;
         let parts = (0..).zip(parts.iter());
         let boxes = self.areas.iter().copied().zip(parts).collect();
@@ -602,10 +769,37 @@ impl<'a> Group<'a> {
             if is_solid && !self.is_stopped(a, b, grips) {
                 continue;
             }
+            hit.extend(self.gets_to_sleeper(a, b).filter(|_| is_solid));
             let up = is_solid.then(|| self.up_of(a, b)).flatten();
             let parts = parts_of_pair;
-            self.solver.pairs.push(Pair { parts, is_solid, is_convex, can_move, up, touch: None });
+            let (touch, is_held) = (None, false);
+            let pair = Pair { parts, is_solid, is_convex, can_move, up, touch, is_held };
+            self.solver.pairs.push(pair);
         }
+        hit
+    }
+
+    /// The sleeping body in a pair, if the other one is quick enough to get there in this tick.
+    /// What is calm wakes nothing before it touches it, or two neighbors would keep each other
+    /// awake forever.
+    fn gets_to_sleeper(&self, a: &Part, b: &Part) -> Option<EntityId> {
+        let (sleeper, own, other) = match (a.sleeper, b.sleeper) {
+            (Some(sleeper), None) => (sleeper, b, a),
+            (None, Some(sleeper)) => (sleeper, a, b),
+            _ => return None,
+        };
+        let movers = &self.solver.movers;
+        let mover = &movers[own.mover];
+        if own.mover == 0 || mover.is_slower(sleep::CALM, own.reach) {
+            return None;
+        }
+        let area = |part: &Part, room: Fine| {
+            let solid = part.solid(movers);
+            let reach = solid.reach() + Fine2::new(room, room);
+            Area::between(solid.center - reach, solid.center + reach)
+        };
+        let way = mover.haste(own.reach) * Fine::ratio(i64::from(STEPS) + 1, 1);
+        area(own, way + solver::NEAR).meets(&area(other, Fine::ZERO)).then_some(sleeper)
     }
 
     /// Where the first of two parts has to be pushed if they meet, or nothing if that can be
@@ -755,6 +949,7 @@ fn mover(body: &Body, position: Fine2, turn: u32) -> Mover {
         along: Fine2::from_turn(turn),
         is_driven: false,
         falls_through: body.falls_through,
+        calm: 0,
     }
 }
 

@@ -1267,7 +1267,7 @@ macro_rules! __world {
                     place: &mut self.place,
                     body: &mut self.body,
                     collider: &mut self.collider,
-                    hinge: &self.hinge,
+                    hinge: &mut self.hinge,
                     tiles: &self.tiles,
                     sheets: self.__beginning.sheets(),
                     touches: &mut self.touches,

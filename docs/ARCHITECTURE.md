@@ -123,6 +123,10 @@ A platform that only stops what comes from above is decided once in a tick, when
 
 Most of a level never moves, so physics remembers the colliders that stand still (`still.rs`). In each tick it only looks at those that changed, and at those close to something that moves. The tables note what changes for this. What it remembers is not a part of the state, and a snapshot does not contain it. A tick without it has the same result, which the tests compare.
 
+Bodies that lie still sleep (`sleep.rs`). All that touch each other or hang on each other fall asleep together, after 30 ticks in which none of them moved faster than 1/20 of a unit per second. A sleeping group is one value in the state, with everything that the solver needs to go on: the exact places, the pushes and the hinges. While it sleeps, its colliders stand still like those of a wall, so that they cost nothing either.
+
+Who wakes has to follow from the state alone, because a copy of a world knows nothing about what changed before. So each group has a seal, a hash of everything that keeps it where it is: its bodies and colliders, its hinges with both ends, and the walls and tiles around it. A group wakes when the seal is not right any more. A tick that knows what changed only looks at the seals close to that, and one that does not looks at all of them. Both wake the same groups. A group also wakes when something quick gets to it, in the same tick, which then starts once more with that group awake. Otherwise a bullet would hit a wall first.
+
 `world.near` and `world.on_line` find colliders without physics. They use an index: a box around each collider, in lists that say which boxes are in which part of the world. The tables of places and colliders and the list of objects note what changes, and each question first takes over what changed since the one before. This works although a question only has a shared world, because the index is made of atomic numbers. A call then looks at what the index finds, the way it is now. So the index only saves time, and never decides an answer. It is not a part of the state either.
 
 ### Maps

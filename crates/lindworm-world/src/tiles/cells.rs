@@ -335,6 +335,15 @@ impl Cells {
         self.chunks.iter().map(|(key, chunk)| (corner(key), &chunk[..]))
     }
 
+    /// Where these cells are not the same as `old`: the lowest and the highest cell of each
+    /// chunk with a difference. What both share takes no time.
+    pub(crate) fn differing(&self, old: &Cells) -> impl Iterator<Item = [Cell; 2]> + use<> {
+        self.chunks.differing(&old.chunks).into_iter().map(|[row, column]| {
+            let low = Cell::new(column * SIDE, row * SIDE);
+            [low, Cell::new(low.x + (SIDE - 1), low.y + (SIDE - 1))]
+        })
+    }
+
     /// How many [`Cells::chunks`] there are.
     pub fn count_chunks(&self) -> u32 {
         self.chunks.len()

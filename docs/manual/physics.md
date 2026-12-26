@@ -25,6 +25,20 @@ Nothing can push an object without a body. It only moves if a tween or a rule mo
 - **Friction** decides whether things slide or grip. Between two objects, both count, and if one has 0 they slide.
 - **Bounce** at 1 keeps all speed, and at 0 the object stays where it lands.
 
+## What lies still sleeps
+
+A body that has been lying still for half a second falls asleep. It stays where it is, still touches what it touched, and costs hardly any time. So a level can be full of boxes: 100,000 of them that lie in stacks take about 1 ms in each tick on a fast computer, and most of that is for the few that move.
+
+You do not have to do anything for it. Bodies that lie on each other sleep together, and all of them wake in the same tick in which
+
+- something solid moves against one of them,
+- a rule changes something about one of them, such as its speed, its place or its weight,
+- what they lie on or hang on moves, changes or goes away, also if it is a single tile of a map.
+
+Try it: put a box with a **Body** on another one, and wait a second. Then take the lower one away in the running game. The upper one falls at once.
+
+`world.touches.is_asleep(id)` tells whether a body sleeps. Turn **Sleeps** off for one that must never stop, however slowly it moves. A body that touches nothing and drifts goes on by itself, so clouds and planets do not need this. What stands on a moving lift never sleeps either.
+
 ## Forms
 
 A collider can have any of the [forms of a shape](objects.md#shape). **Capsule** suits people, **Ramp** a slope, and **Free** goes around corners that [you draw](editor.md#free-forms).

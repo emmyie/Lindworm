@@ -1,0 +1,372 @@
+//! Bodies that lie still sleep, and cost no time until something happens to them.
+//!
+//! All that hold each other up sleep and wake together. While they sleep, they are like walls.
+//! What wakes them follows from the state alone, so that it is the same on every computer:
+//!
+//! - Something about them, or about what they lie on, is not the same as when they fell asleep.
+//!   That is what the seal is for.
+//! - Something that moves reaches them in this tick, or touched them in the last one.
+
+use alloc::collections::BTreeSet;
+use alloc::vec::Vec;
+
+use lindworm_sim::{EntityId, StateHash, StateHasher, Table, hash_fields};
+
+use super::fine::Fine;
+use super::list::List;
+use super::solver::{Grip, Mover, Part, Solver};
+use super::still::{Known, Looked};
+use super::touches::{Exact, Hold, Met, Touches};
+use super::{Around, Group, Own};
+use crate::Hinge;
+
+/// For how many ticks everything has to be calm before it falls asleep, which is half of a
+/// second. This and the next number are what Box2D has.
+pub const PATIENCE: u8 = 30;
+
+/// Slower than this is calm, in units per second.
+pub const CALM: Fine = Fine::ratio(1, 20);
+
+/// The same for what touches nothing. It may be meant to drift slowly, and nothing stops it.
+const CALM_ALONE: Fine = Fine::ratio(1, 1000);
+
+/// Bodies that sleep together, with all that is needed to go on when they wake.
+#[derive(Clone)]
+pub struct Asleep {
+    /// The bodies, in the order of the objects.
+    pub exact: Vec<Exact>,
+    /// The colliders and maps that belong to them, in the same order.
+    pub colliders: Vec<EntityId>,
+    pub grips: Vec<Grip>,
+    pub holds: Vec<Hold>,
+    /// Sums up all that keeps them where they are.
+    seal: u64,
+}
+hash_fields!(Asleep { exact, colliders, grips, holds, seal });
+
+impl Asleep {
+    fn has_collider(&self, id: EntityId) -> bool {
+        self.colliders.binary_search(&id).is_ok()
+    }
+
+    fn has_hinge(&self, id: EntityId) -> bool {
+        self.holds.binary_search_by_key(&id, |hold| hold.object).is_ok()
+    }
+}
+
+/// Wakes everything that something was done to since the last tick, and returns the colliders
+/// of all that. `colliders` are those that a tick has to look at.
+pub fn wake_changed(
+    around: &Around,
+    touches: &mut Touches,
+    known: &mut Known,
+    looked: &Looked,
+    colliders: &[Own],
+) -> Vec<EntityId> {
+    if touches.asleep.places() == 0 {
+        return Vec::new();
+    }
+    if known.is_first {
+        touches.asleep.iter().for_each(|(group, asleep)| known.tie(group, asleep));
+    }
+    let sleeping = |id: EntityId| touches.group_of(around.body_of(id)?);
+    // Those to have a closer look at, and those that wake for sure.
+    let (mut doubtful, mut woken) = (BTreeSet::new(), BTreeSet::new());
+    if known.is_first {
+        doubtful.extend(touches.asleep.iter().map(|(group, _)| group));
+    }
+    for index in looked.marks.iter() {
+        doubtful.extend(touches.asleep_in.at_index(index).map(|(_, group)| *group));
+        doubtful.extend(known.groups_at(index));
+        let Some((object, hinge)) = around.hinge.at_index(index) else { continue };
+        for group in around.ends(object, hinge).into_iter().flatten().filter_map(sleeping) {
+            if !touches.asleep[group].has_hinge(object) {
+                woken.insert(group);
+            }
+        }
+    }
+    let of_maps = around.maps.iter().map(|map| map.object);
+    for id in colliders.iter().map(|own| own.id).chain(of_maps) {
+        let Some(group) = sleeping(id) else { continue };
+        if touches.asleep[group].has_collider(id) {
+            doubtful.insert(group);
+        } else {
+            woken.insert(group);
+        }
+    }
+    for area in &known.disturbed {
+        known.sleepers_near(area, |body| doubtful.extend(touches.group_of(body)));
+    }
+    let is_broken = |group: &EntityId| {
+        let asleep = &touches.asleep[*group];
+        around.seal(asleep, known) != asleep.seal
+    };
+    woken.extend(doubtful.into_iter().filter(is_broken));
+    wake(touches, known, &woken)
+}
+
+/// Wakes these groups, and returns their colliders.
+pub fn wake(
+    touches: &mut Touches,
+    known: &mut Known,
+    groups: &BTreeSet<EntityId>,
+) -> Vec<EntityId> {
+    let mut colliders = Vec::new();
+    for (group, asleep) in touches.wake(groups) {
+        known.untie(group, &asleep);
+        colliders.extend(asleep.colliders);
+    }
+    colliders
+}
+
+/// The hash of something that may not be there.
+fn seal_one(value: Option<&impl StateHash>, hasher: &mut StateHasher) {
+    value.is_some().hash_into(hasher);
+    value.into_iter().for_each(|value| value.hash_into(hasher));
+}
+
+impl Around<'_> {
+    /// What a hinge holds together, if it holds anything.
+    fn ends(&self, object: EntityId, hinge: &Hinge) -> Option<[EntityId; 2]> {
+        let to = hinge.to.filter(|to| self.objects.get(*to).is_some());
+        let is_held = hinge.to.is_none() || to.is_some();
+        let to = to.unwrap_or(object);
+        let is_loose = hinge.to.is_none() || self.body_of(object) != self.body_of(to);
+        (is_held && is_loose).then_some([object, to])
+    }
+
+    /// Sums up all that has to stay the same for these bodies to go on sleeping.
+    fn seal(&self, asleep: &Asleep, known: &Known) -> u64 {
+        let mut hasher = StateHasher::new();
+        for Exact { object, .. } in &asleep.exact {
+            object.hash_into(&mut hasher);
+            seal_one(self.body.get(*object), &mut hasher);
+            let outer = self.objects.parents(*object).find_map(|id| self.body_of(id));
+            outer.hash_into(&mut hasher);
+            self.objects.place(self.place, *object).hash_into(&mut hasher);
+        }
+        for Hold { object, to, .. } in &asleep.holds {
+            seal_one(self.hinge.get(*object), &mut hasher);
+            for end in core::iter::once(*object).chain(*to) {
+                self.objects.get(end).is_some().hash_into(&mut hasher);
+                self.body_of(end).hash_into(&mut hasher);
+                self.objects.place(self.place, end).hash_into(&mut hasher);
+            }
+        }
+        let group = Group::empty(self.objects);
+        let mut near = Vec::new();
+        for id in &asleep.colliders {
+            self.body_of(*id).hash_into(&mut hasher);
+            self.seal_collider(*id, &mut hasher);
+            if let Some(collider) = self.collider.get(*id) {
+                let place = self.objects.place(self.place, *id);
+                let parts = group.parts(*id, collider, &place);
+                for part in parts.iter().filter(|part| part.is_solid) {
+                    known.walls_near(part, |wall| near.push(wall));
+                    self.seal_tiles_near(part, &mut hasher);
+                }
+            }
+            let map = self.maps.iter().find(|map| map.object == *id);
+            seal_one(map.map(|map| map.tiles), &mut hasher);
+        }
+        near.sort();
+        near.dedup();
+        for wall in near {
+            wall.hash_into(&mut hasher);
+            self.seal_collider(wall, &mut hasher);
+        }
+        hasher.finish()
+    }
+
+    fn seal_collider(&self, id: EntityId, hasher: &mut StateHasher) {
+        seal_one(self.collider.get(id), hasher);
+        self.objects.place(self.place, id).hash_into(hasher);
+    }
+
+    fn seal_tiles_near(&self, part: &Part, hasher: &mut StateHasher) {
+        let area = part.area(&Mover::still());
+        let half = Fine::ratio(1, 2);
+        let (center, reach) = ((area.low + area.high) * half, (area.high - area.low) * half);
+        for map in self.maps {
+            let is_wall = map.is_solid && self.body_of(map.object).is_none();
+            if !is_wall || !part.meets.agree(&map.meets) {
+                continue;
+            }
+            for (number, (cell, _)) in (0_u32..).zip(map.cells_near(center, reach)) {
+                if number == 0 {
+                    map.look().hash_into(hasher);
+                }
+                cell.hash_into(hasher);
+                map.tiles.cells.bits(cell).hash_into(hasher);
+            }
+        }
+    }
+}
+
+/// Which movers belong together, each with another one of its group. The one that leads to
+/// itself stands for all of them.
+struct Unions(List<u32>);
+
+impl Unions {
+    fn new<T>(movers: &List<T>) -> Unions {
+        Unions((0..).zip(movers.iter()).map(|(index, _)| index).collect())
+    }
+
+    fn find(&mut self, mut index: u32) -> u32 {
+        while self.0[index] != index {
+            // Each search makes the way shorter for the next one.
+            self.0[index] = self.0[self.0[index]];
+            index = self.0[index];
+        }
+        index
+    }
+
+    fn join(&mut self, one: u32, other: u32) {
+        let (one, other) = (self.find(one), self.find(other));
+        self.0[one.max(other)] = one.min(other);
+    }
+}
+
+/// Counts for how long each body has been calm. Returns whether one has been for long enough.
+pub fn count_calm(solver: &mut Solver, bodies: &[(EntityId, u32)], around: &Around) -> bool {
+    let Solver { movers, parts, pairs, pins } = solver;
+    let (mut reach, mut is_held) = (List::new(), List::new());
+    for _ in movers.iter() {
+        reach.push(Fine::ZERO);
+        is_held.push(false);
+    }
+    for part in parts.iter() {
+        reach[part.mover] = reach[part.mover].max(part.reach);
+    }
+    for pair in pairs.iter().filter(|pair| pair.is_held) {
+        pair.parts.iter().for_each(|part| is_held[parts[*part].mover] = true);
+    }
+    for pin in pins.iter() {
+        pin.movers.iter().for_each(|mover| is_held[*mover] = true);
+    }
+    let mut is_any = false;
+    for (id, index) in bodies {
+        let mover = &mut movers[*index];
+        let slow = if is_held[*index] { CALM } else { CALM_ALONE };
+        let is_calm = around.body[*id].sleeps && mover.is_slower(slow, reach[*index]);
+        mover.calm = if is_calm { (mover.calm + 1).min(PATIENCE) } else { 0 };
+        is_any |= mover.calm == PATIENCE;
+    }
+    is_any
+}
+
+/// The number of a group for each mover that can fall asleep now, and how many groups there are.
+pub fn groups(
+    solver: &Solver,
+    bodies: &[(EntityId, u32)],
+    movers: &Table<u32>,
+    around: &Around,
+) -> (List<Option<u32>>, u32) {
+    let mut unions = Unions::new(&solver.movers);
+    let mut restless = Vec::new();
+    let mut join = |[one, other]: [u32; 2]| {
+        match [one, other].map(|mover| &solver.movers[mover]) {
+            [a, b] if a.is_loose() && b.is_loose() => unions.join(one, other),
+            // Whatever a lift carries stays awake.
+            [a, b] if a.is_driven || b.is_driven => restless.extend([one, other]),
+            _ => {}
+        }
+    };
+    for pair in solver.pairs.iter().filter(|pair| pair.is_held) {
+        join(pair.parts.map(|part| solver.parts[part].mover));
+    }
+    // What touches something that wakes now goes to sleep together with it.
+    let waking = solver.pairs.iter().filter_map(|pair| Some((pair, solver.wakes(pair)?)));
+    let waking: Vec<u32> =
+        waking.flat_map(|(pair, _)| pair.parts.map(|part| solver.parts[part].mover)).collect();
+    solver.pins.iter().for_each(|pin| join(pin.movers));
+    for (id, index) in bodies {
+        // A body inside of another one is moved with it.
+        let outer = around.objects.parents(*id).find_map(|id| movers.get(id));
+        outer.into_iter().for_each(|outer| join([*index, *outer]));
+    }
+    let mut is_awake: List<bool> = solver.movers.iter().map(|_| false).collect();
+    let still_moving = bodies.iter().map(|(_, index)| *index);
+    let still_moving = still_moving.filter(|index| solver.movers[*index].calm < PATIENCE);
+    for index in still_moving.chain(restless).chain(waking) {
+        is_awake[unions.find(index)] = true;
+    }
+    let mut numbers: List<Option<u32>> = solver.movers.iter().map(|_| None).collect();
+    let mut count = 0;
+    for (_, index) in bodies {
+        let first = unions.find(*index);
+        if is_awake[first] {
+            continue;
+        }
+        if numbers[first].is_none() {
+            numbers[first] = Some(count);
+            count += 1;
+        }
+        numbers[*index] = numbers[first];
+    }
+    (numbers, count)
+}
+
+/// Puts everything to sleep that has a number in [`groups`]. `colliders` are all that move.
+/// Their bodies have no speed any more.
+pub fn fall_asleep(
+    around: &Around,
+    touches: &mut Touches,
+    known: &mut Known,
+    (solver, movers): (&Solver, &Table<u32>),
+    colliders: &[EntityId],
+    (numbers, count): (List<Option<u32>>, u32),
+) {
+    let new = || Asleep {
+        exact: Vec::new(),
+        colliders: Vec::new(),
+        grips: Vec::new(),
+        holds: Vec::new(),
+        seal: 0,
+    };
+    let mut groups: List<Asleep> = (0..count).map(|_| new()).collect();
+    // The number of the group for each collider in one.
+    let mut inside: Table<u32> = Table::new();
+    let of_maps = around.maps.iter().map(|map| map.object);
+    for id in colliders.iter().copied().chain(of_maps) {
+        let mover = around.body_of(id).and_then(|body| movers.get(body));
+        if let Some(number) = mover.and_then(|mover| numbers[*mover]) {
+            inside.set(id, number);
+        }
+    }
+    for (id, number) in inside.iter() {
+        groups[*number].colliders.push(id);
+    }
+    let of_pair = |[one, other]: [EntityId; 2]| inside.get(one).or(inside.get(other)).copied();
+    for exact in core::mem::take(&mut touches.exact) {
+        match movers.get(exact.object).and_then(|mover| numbers[*mover]) {
+            Some(number) => groups[number].exact.push(exact),
+            None => touches.exact.push(exact),
+        }
+    }
+    for grip in core::mem::take(&mut touches.grips) {
+        match of_pair(grip.objects()) {
+            Some(number) => groups[number].grips.push(grip),
+            None => touches.grips.push(grip),
+        }
+    }
+    let holds = core::mem::take(&mut touches.holds);
+    for (hold, pin) in holds.into_iter().zip(&solver.pins) {
+        match pin.movers.iter().find_map(|mover| numbers[*mover]) {
+            Some(number) => groups[number].holds.push(hold),
+            None => touches.holds.push(hold),
+        }
+    }
+    let is_inside = |met: &Met| of_pair([met.touch.object, met.touch.other]).is_some();
+    let held = touches.take_held(is_inside);
+    let new = held.iter().filter(|met| met.touch.is_new);
+    known.first_touched.extend(new.map(|met| met.touch.object));
+    touches.put_in(held);
+    for mut asleep in groups.take() {
+        asleep.seal = around.seal(&asleep, known);
+        if let Some(group) = asleep.exact.first().map(|exact| exact.object) {
+            known.tie(group, &asleep);
+            touches.lay_down(group, asleep);
+        }
+    }
+}

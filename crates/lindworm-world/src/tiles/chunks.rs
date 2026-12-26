@@ -77,6 +77,23 @@ impl<T: Clone> Square<T> {
     }
 }
 
+/// The parts of two squares with the same key that they do not share. Either square can be missing.
+fn unshared<T: Clone>(
+    own: Key,
+    squares: [Option<&Square<T>>; 2],
+) -> impl Iterator<Item = (Key, [Option<&T>; 2])> {
+    let [row, column] = own.map(|at| at * WIDE);
+    (0..WIDE * WIDE).filter_map(move |place| {
+        let key = [row + place / WIDE, column + place % WIDE];
+        let [one, other] = squares.map(|square| square?.get(key));
+        let is_shared = match (one, other) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            (one, other) => one.is_none() && other.is_none(),
+        };
+        (!is_shared).then_some((key, [one, other].map(|part| part.map(|part| &**part))))
+    })
+}
+
 fn shifted(key: Key, bits: u32) -> Key {
     key.map(|at| at >> bits)
 }
@@ -106,6 +123,35 @@ impl Chunks {
     /// The lowest row and column with a chunk, and the highest ones.
     pub fn edges(&self) -> Option<[Key; 2]> {
         self.edges
+    }
+
+    /// The chunks that are not the same in both of them, or only in one.
+    pub fn differing(&self, other: &Chunks) -> Vec<Key> {
+        if Arc::ptr_eq(&self.fields, &other.fields) {
+            return Vec::new();
+        }
+        let mut keys: Vec<Key> =
+            self.fields.iter().chain(other.fields.iter()).map(|(key, _)| *key).collect();
+        keys.sort();
+        keys.dedup();
+        let field = |chunks: &'_ Chunks, key: Key| {
+            let place = chunks.fields.binary_search_by_key(&key, |(key, _)| *key).ok()?;
+            Some(Arc::clone(&chunks.fields[place].1))
+        };
+        let mut found = Vec::new();
+        for key in keys {
+            let fields = [self, other].map(|chunks| field(chunks, key));
+            if let [Some(one), Some(other)] = &fields
+                && Arc::ptr_eq(one, other)
+            {
+                continue;
+            }
+            for (key, blocks) in unshared(key, fields.each_ref().map(Option::as_deref)) {
+                let chunks = unshared(key, blocks);
+                found.extend(chunks.filter(|(_, [one, other])| one != other).map(|(key, _)| key));
+            }
+        }
+        found
     }
 
     /// The place of the field around a chunk, or where in the list it would have to be.
@@ -297,6 +343,40 @@ mod tests {
             let mut again = Chunks::default();
             plain.iter().rev().for_each(|(key, chunk)| *again.edit(*key) = *chunk);
             assert!(chunks == again, "round {round}");
+        }
+    }
+
+    #[test]
+    fn it_finds_the_chunks_that_are_not_the_same() {
+        let mut random = Rng::new(5, 0);
+        let mut now = Chunks::default();
+        for _ in 0..200 {
+            let mut old = now.clone();
+            if random.below(4) == 0 {
+                // The same chunks, but in no memory that both share.
+                old = Chunks::default();
+                now.iter().for_each(|(key, chunk)| *old.edit(key) = *chunk);
+            }
+            let mut touched = Vec::new();
+            for _ in 0..random.below(5) {
+                // Close together or in another field.
+                let far = if random.below(3) == 0 { 600 } else { 3 };
+                let key = [(); 2].map(|()| random.below(far) as i32 - far as i32 / 2);
+                touched.push(key);
+                if random.below(3) == 0 && now.get(key).is_some() {
+                    now.remove(key);
+                } else {
+                    now.edit(key)[7] = 1 + random.below(3) as u16;
+                }
+            }
+            touched.sort();
+            touched.dedup();
+            touched.retain(|key| now.get(*key) != old.get(*key));
+            for (one, other) in [(&now, &old), (&old, &now)] {
+                let mut found = one.differing(other);
+                found.sort();
+                assert_eq!(found, touched);
+            }
         }
     }
 

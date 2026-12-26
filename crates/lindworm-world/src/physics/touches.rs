@@ -1,5 +1,6 @@
 //! What touched what in the last tick, and what the next one goes on from.
 
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 use lindworm_sim::{
@@ -9,6 +10,7 @@ use lindworm_sim::{
 use super::driven::{Drive, Driven};
 use super::fine::Fine2;
 use super::list::Marks;
+use super::sleep::Asleep;
 use super::solver::Grip;
 use crate::Cell;
 use crate::rebuild::Rebuild;
@@ -41,6 +43,14 @@ impl Touch {
     }
 }
 
+/// A touch, and what physics has to know about it.
+#[derive(Clone)]
+pub(super) struct Met {
+    pub touch: Touch,
+    /// Whether they stopped each other. If both lie still, nobody could find this out again.
+    pub is_held: bool,
+}
+
 /// Which objects touched during the last [`physics`](super::physics). Both need a collider, or
 /// solid tiles.
 ///
@@ -50,33 +60,43 @@ impl Touch {
 #[derive(Clone, Default)]
 pub struct Touches {
     /// Those in which something moves, in the order of [`Touch::order`].
-    moving: Vec<Touch>,
+    moving: Vec<Met>,
     /// All others, for each object in the same order. There can be a lot of them, and hardly any
     /// of them change in a tick.
-    still: Table<Vec<Touch>>,
+    still: Table<Vec<Met>>,
     // What the next tick goes on from.
     pub(super) grips: Vec<Grip>,
     pub(super) holds: Vec<Hold>,
     pub(super) exact: Vec<Exact>,
     pub(super) driven: Driven,
+    /// What sleeps together, at the first of its bodies.
+    pub(super) asleep: Table<Asleep>,
+    /// That first body for each one that sleeps.
+    pub(super) asleep_in: Table<EntityId>,
 }
 
 impl StateHash for Touches {
-    /// Where a touch is kept makes no difference.
+    /// Where a touch is kept makes no difference. Nothing is added while nobody sleeps, so that
+    /// a game in which nobody ever does keeps its hashes.
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Touches { moving: _, still: _, grips, holds, exact, driven } = self;
+        let Touches { moving: _, still: _, grips, holds, exact, driven, asleep, asleep_in: _ } =
+            self;
         self.iter().fold(0_u32, |count, _| count + 1).hash_into(hasher);
         self.iter().for_each(|touch| touch.hash_into(hasher));
         grips.hash_into(hasher);
         holds.hash_into(hasher);
         exact.hash_into(hasher);
         driven.hash_into(hasher);
+        for (group, asleep) in asleep.iter() {
+            group.hash_into(hasher);
+            asleep.hash_into(hasher);
+        }
     }
 }
 
 impl Rebuild for Touches {
     fn rebuilt(&self) -> Touches {
-        let Touches { moving, still, grips, holds, exact, driven } = self;
+        let Touches { moving, still, grips, holds, exact, driven, asleep, asleep_in } = self;
         Touches {
             moving: moving.clone(),
             still: still.without_shortcuts(),
@@ -84,6 +104,8 @@ impl Rebuild for Touches {
             holds: holds.clone(),
             exact: exact.clone(),
             driven: driven.rebuilt(),
+            asleep: asleep.without_shortcuts(),
+            asleep_in: asleep_in.without_shortcuts(),
         }
     }
 }
@@ -95,8 +117,22 @@ pub(super) struct Exact {
     pub object: EntityId,
     pub position: Fine2,
     pub turn: u32,
+    /// For how many ticks it has hardly moved.
+    pub calm: u8,
 }
-hash_fields!(Exact { object, position, turn });
+
+impl StateHash for Exact {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        let Exact { object, position, turn, calm } = self;
+        object.hash_into(hasher);
+        position.hash_into(hasher);
+        turn.hash_into(hasher);
+        // So that a game in which nothing ever sleeps keeps its hashes.
+        if *calm > 0 {
+            calm.hash_into(hasher);
+        }
+    }
+}
 
 /// Where a hinge got hold of the other object.
 #[derive(Clone)]
@@ -114,8 +150,8 @@ hash_fields!(Hold { object, to, at, point, angle, push });
 
 impl Touches {
     pub fn of(&self, id: EntityId) -> impl Iterator<Item = &Touch> {
-        let start = self.moving.partition_point(|touch| touch.object < id);
-        let moving = self.moving.iter().skip(start).take_while(move |touch| touch.object == id);
+        let start = self.moving.partition_point(|met| met.touch.object < id);
+        let moving = self.moving.iter().skip(start).take_while(move |met| met.touch.object == id);
         merged(moving, self.still.get(id).into_iter().flatten())
     }
 
@@ -125,23 +161,38 @@ impl Touches {
     }
 
     pub fn between(&self, object: EntityId, other: EntityId) -> Option<&Touch> {
-        let find = |touches: &'_ [Touch]| {
-            let place = touches.partition_point(|touch| touch.objects() < (object, other));
-            let is_there = |touch: &&Touch| touch.objects() == (object, other);
+        let find = |touches: &[Met]| {
+            let place = touches.partition_point(|met| met.touch.objects() < (object, other));
+            let is_there = |met: &&Met| met.touch.objects() == (object, other);
             touches.get(place).filter(is_there).map(|_| place)
         };
-        if let Some(place) = find(&self.moving) {
-            return self.moving.get(place);
-        }
-        let still = self.still.get(object)?;
-        still.get(find(still)?)
+        let met = match find(&self.moving) {
+            Some(place) => self.moving.get(place),
+            None => {
+                let still = self.still.get(object)?;
+                still.get(find(still)?)
+            }
+        };
+        met.map(|met| &met.touch)
+    }
+
+    /// Whether physics rests a body, because it lies still and nothing happens to it. It wakes
+    /// by itself.
+    pub fn is_asleep(&self, id: EntityId) -> bool {
+        self.asleep_in.has(id)
+    }
+
+    /// The first body of all that sleep together with this one.
+    pub(super) fn group_of(&self, body: EntityId) -> Option<EntityId> {
+        self.asleep_in.get(body).copied()
     }
 
     /// Puts what a tick found in the place of what moved in the last one.
-    pub(super) fn set_moving(&mut self, mut found: Vec<Touch>) {
-        found.sort_by_key(Touch::order);
+    pub(super) fn set_moving(&mut self, mut found: Vec<Met>) {
+        found.sort_by_key(|met| met.touch.order());
         // Several tiles that hold something in the same way are one touch.
-        found.dedup_by(|next, touch| {
+        found.dedup_by(|next, met| {
+            let (next, touch) = (&next.touch, &met.touch);
             let is_same = next.objects() == touch.objects() && next.away == touch.away;
             is_same && next.cell.is_some() && touch.cell.is_some()
         });
@@ -152,13 +203,23 @@ impl Touches {
     pub(super) fn age(&mut self, objects: &[EntityId]) {
         for id in objects {
             let touches = self.still.get_mut(*id).into_iter().flatten();
-            touches.for_each(|touch| touch.is_new = false);
+            touches.for_each(|met| met.touch.is_new = false);
         }
     }
 
-    /// Forgets all touches between things that stand still.
+    /// Forgets all touches between things that stand still, if a tick finds them again.
     pub(super) fn forget_still(&mut self) {
-        self.still.retain(|_| false);
+        for (_, touches) in self.still.iter_mut() {
+            touches.retain(|met| met.is_held);
+            touches.iter_mut().for_each(|met| met.touch.is_new = false);
+        }
+        self.drop_empty();
+    }
+
+    fn drop_empty(&mut self) {
+        let is_empty = |id: &EntityId| self.still[*id].is_empty();
+        let empty: Vec<EntityId> = self.still.ids().into_iter().filter(is_empty).collect();
+        empty.into_iter().for_each(|id| _ = self.still.remove(id));
     }
 
     /// Forgets those of everything at these places in the pool.
@@ -166,14 +227,19 @@ impl Touches {
         let mut others = Marks::default();
         for index in gone.iter() {
             let Some((id, _)) = self.still.at_index(index) else { continue };
-            for touch in self.still.remove(id).into_iter().flatten() {
-                others.add(touch.other.index());
+            for met in self.still.remove(id).into_iter().flatten() {
+                others.add(met.touch.other.index());
             }
         }
-        for index in others.iter() {
+        self.keep_only(&others, |met| !gone.has(met.touch.other.index()));
+    }
+
+    /// Keeps only some of the touches of everything at these places in the pool.
+    fn keep_only(&mut self, places: &Marks, mut is_kept: impl FnMut(&Met) -> bool) {
+        for index in places.iter() {
             let Some((id, _)) = self.still.at_index(index) else { continue };
             let Some(touches) = self.still.get_mut(id) else { continue };
-            touches.retain(|touch| !gone.has(touch.other.index()));
+            touches.retain(&mut is_kept);
             if touches.is_empty() {
                 self.still.remove(id);
             }
@@ -181,18 +247,74 @@ impl Touches {
     }
 
     /// Adds new touches between things that stand still.
-    pub(super) fn put_in(&mut self, mut new: Vec<Touch>) {
-        new.sort_by_key(Touch::order);
-        for touches in new.chunk_by(|touch, next| touch.object == next.object) {
-            let Some(id) = touches.first().map(|touch| touch.object) else { continue };
-            if !self.still.has(id) {
-                self.still.set(id, Vec::new());
+    pub(super) fn put_in(&mut self, mut new: Vec<Met>) {
+        new.sort_by_key(|met| met.touch.order());
+        let mut new = new.into_iter().peekable();
+        while let Some(first) = new.next() {
+            let id = first.touch.object;
+            let mut touches = self.still.remove(id).unwrap_or_default();
+            touches.push(first);
+            touches.extend(core::iter::from_fn(|| new.next_if(|met| met.touch.object == id)));
+            touches.sort_by_key(|met| met.touch.order());
+            self.still.set(id, touches);
+        }
+    }
+
+    /// Takes out some of the touches in which something moves, if they stopped each other.
+    pub(super) fn take_held(&mut self, is_wanted: impl Fn(&Met) -> bool) -> Vec<Met> {
+        let all = core::mem::take(&mut self.moving).into_iter();
+        let (held, others) = all.partition(|met| met.is_held && is_wanted(met));
+        self.moving = others;
+        held
+    }
+
+    /// Keeps bodies that sleep together from now on. Their touches are taken care of.
+    pub(super) fn lay_down(&mut self, group: EntityId, asleep: Asleep) {
+        for exact in &asleep.exact {
+            self.asleep_in.set(exact.object, group);
+        }
+        self.asleep.set(group, asleep);
+    }
+
+    /// Wakes groups of bodies, as if they had never slept.
+    pub(super) fn wake(&mut self, groups: &BTreeSet<EntityId>) -> Vec<(EntityId, Asleep)> {
+        let mut woken = Vec::new();
+        for group in groups {
+            woken.extend(self.asleep.remove(*group).map(|asleep| (*group, asleep)));
+        }
+        if woken.is_empty() {
+            return woken;
+        }
+        let (mut colliders, mut others) = (Marks::default(), Marks::default());
+        for (_, asleep) in &woken {
+            for exact in &asleep.exact {
+                self.asleep_in.remove(exact.object);
+                self.exact.push(Exact { calm: 0, ..exact.clone() });
             }
-            if let Some(known) = self.still.get_mut(id) {
-                known.extend(touches);
-                known.sort_by_key(Touch::order);
+            self.grips.extend(asleep.grips.iter().cloned());
+            self.holds.extend(asleep.holds.iter().cloned());
+            for id in &asleep.colliders {
+                colliders.add(id.index());
+                others.add(id.index());
+                let touches = self.still.get(*id).into_iter().flatten().filter(|met| met.is_held);
+                touches.for_each(|met| _ = others.add(met.touch.other.index()));
             }
         }
+        let mut moving = core::mem::take(&mut self.moving);
+        self.keep_only(&others, |met| {
+            let ends = [met.touch.object, met.touch.other].map(EntityId::index);
+            let is_kept = !met.is_held || !ends.iter().any(|index| colliders.has(*index));
+            if !is_kept {
+                moving.push(met.clone());
+            }
+            is_kept
+        });
+        moving.sort_by_key(|met| met.touch.order());
+        self.moving = moving;
+        self.exact.sort_by_key(|exact| exact.object);
+        self.grips.sort_by_key(Grip::objects);
+        self.holds.sort_by_key(|hold| hold.object);
+        woken
     }
 
     /// Notes from now on whether somebody puts other touches in the place of these.
@@ -206,13 +328,15 @@ impl Touches {
 
     /// The same as [`Table::follow`].
     pub fn follow(&mut self, now: &mut Touches, watch: &Watch) {
-        let Touches { moving, still, grips, holds, exact, driven } = now;
+        let Touches { moving, still, grips, holds, exact, driven, asleep, asleep_in } = now;
         self.moving.clone_from(moving);
         self.still.follow(still, watch);
         self.grips.clone_from(grips);
         self.holds.clone_from(holds);
         self.exact.clone_from(exact);
         self.driven.follow(driven, watch);
+        self.asleep.follow(asleep, watch);
+        self.asleep_in.follow(asleep_in, watch);
     }
 
     /// How far something without a body came in the last [`physics`](super::physics).
@@ -223,10 +347,11 @@ impl Touches {
 
 /// Both in one order, if each of them already is.
 fn merged<'a>(
-    one: impl Iterator<Item = &'a Touch>,
-    other: impl Iterator<Item = &'a Touch>,
+    one: impl Iterator<Item = &'a Met>,
+    other: impl Iterator<Item = &'a Met>,
 ) -> impl Iterator<Item = &'a Touch> {
-    let (mut one, mut other) = (one.peekable(), other.peekable());
+    let mut one = one.map(|met| &met.touch).peekable();
+    let mut other = other.map(|met| &met.touch).peekable();
     core::iter::from_fn(move || match (one.peek(), other.peek()) {
         (Some(next), Some(later)) if next.order() > later.order() => other.next(),
         (Some(_), _) => one.next(),

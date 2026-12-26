@@ -217,6 +217,7 @@ Lets the object move by itself, fall and be pushed. [Physics](physics.md) explai
 | Bounce | 0 | How much speed it keeps when it hits something, from 0 to 1 |
 | Upright | off | Never falls over. Good for people. |
 | Falls through | off | Gets down through [platforms](physics.md#platforms-to-jump-through) that only stop what comes from above. For rules. |
+| Sleeps | on | Costs hardly any time once it [lies still](physics.md#what-lies-still-sleeps), until something happens to it |
 
 ### Collider
 

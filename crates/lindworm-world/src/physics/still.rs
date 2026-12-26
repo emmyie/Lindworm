@@ -9,13 +9,14 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Table, Watch};
 
-use super::Moving;
 use super::area::Area;
 use super::inside::Inside;
 use super::list::Marks;
+use super::sleep::Asleep;
 use super::solver::{Mover, Part};
 use super::squares::Squares;
-use crate::Objects;
+use super::{Map, Moving};
+use crate::{Cells, Objects};
 
 #[derive(Default)]
 pub struct Still {
@@ -38,14 +39,29 @@ pub struct Known {
     /// What has to be looked at in the next tick even if nothing about it changes.
     restless: Vec<EntityId>,
     /// The maps with solid tiles.
-    maps: Vec<EntityId>,
+    maps: Vec<Land>,
+    /// Where something solid came, went or changed in this tick.
+    pub disturbed: Vec<Area>,
+    /// The groups of sleeping bodies that hang on something, for all that a hinge of theirs
+    /// belongs to or leads to.
+    tied: Table<Vec<EntityId>>,
+    /// The group of each collider and map that belongs to a sleeping body.
+    inner: Table<EntityId>,
     /// What this tick changed: the places in the pool of all that is new here, and of all that
     /// is not here any more or was replaced.
     pub fresh: Marks,
     pub gone: Marks,
 }
 
-/// A collider that stands still.
+/// A map, the way it was in the last tick.
+struct Land {
+    object: EntityId,
+    look: u64,
+    cells: Cells,
+    area: Option<Area>,
+}
+
+/// A collider that stands still, or belongs to a body that sleeps.
 struct Kept {
     /// Around all of its parts, with some room.
     area: Area,
@@ -56,15 +72,15 @@ struct Kept {
 /// The places in the pool that a tick has to look at.
 pub struct Looked {
     pub marks: Marks,
-    /// Whether these are all that have a collider.
+    /// Whether these are all that physics has to do with.
     pub is_all: bool,
 }
 
 impl Still {
     /// What has to be looked at in this tick. Whatever changes from now on counts for the next
     /// one.
-    pub fn begin(&mut self, world: &mut Moving, maps: Vec<EntityId>) -> (&mut Known, Looked) {
-        let looked = self.known.as_mut().and_then(|known| known.looked(world, &maps));
+    pub fn begin(&mut self, world: &mut Moving, maps: &[EntityId]) -> (&mut Known, Looked) {
+        let looked = self.known.as_mut().and_then(|known| known.looked(world, maps));
         if looked.is_none() {
             self.known = None;
         }
@@ -73,8 +89,8 @@ impl Still {
         }
         let known = self.known.get_or_insert_with(|| Known::new(world.objects));
         let looked = looked.unwrap_or_else(|| known.all(world));
-        known.maps = maps;
         known.restless.clear();
+        known.disturbed.clear();
         (known.fresh, known.gone) = (Marks::default(), Marks::default());
         known.watch(world);
         (known, looked)
@@ -93,6 +109,9 @@ impl Known {
             first_touched: Vec::new(),
             restless: Vec::new(),
             maps: Vec::new(),
+            disturbed: Vec::new(),
+            tied: Table::new(),
+            inner: Table::new(),
             fresh: Marks::default(),
             gone: Marks::default(),
         }
@@ -103,15 +122,18 @@ impl Known {
         world.place.watch(&self.watch);
         world.body.watch(&self.watch);
         world.collider.watch(&self.watch);
+        world.hinge.watch(&self.watch);
         world.touches.watch(&self.watch);
     }
 
     fn all(&self, world: &Moving) -> Looked {
-        let colliders = world.collider.iter().map(|(id, _)| id);
         let mut marks = Marks::default();
-        for id in colliders.chain(self.kept.iter().map(|(id, _)| id)) {
-            marks.add(id.index());
-        }
+        world.collider.iter().for_each(|(id, _)| _ = marks.add(id.index()));
+        world.hinge.iter().for_each(|(id, _)| _ = marks.add(id.index()));
+        world.touches.asleep_in.iter().for_each(|(id, _)| _ = marks.add(id.index()));
+        self.kept.iter().for_each(|(id, _)| _ = marks.add(id.index()));
+        self.tied.iter().for_each(|(id, _)| _ = marks.add(id.index()));
+        self.inner.iter().for_each(|(id, _)| _ = marks.add(id.index()));
         Looked { marks, is_all: true }
     }
 
@@ -120,7 +142,8 @@ impl Known {
         world.touches.changes(&self.watch)?;
         let mut marks = Marks::default();
         // A map can also lose its solid tiles, which is no change of anything asked for below.
-        let lost_maps = self.maps.iter().filter(|map| !maps.contains(map));
+        let of_maps = self.maps.iter().map(|map| &map.object);
+        let lost_maps = of_maps.filter(|map| !maps.contains(map));
         for id in self.restless.iter().chain(lost_maps) {
             marks.add(id.index());
         }
@@ -128,6 +151,7 @@ impl Known {
             world.place.changes(&self.watch),
             world.collider.changes(&self.watch),
             world.body.changes(&self.watch),
+            world.hinge.changes(&self.watch),
         ];
         changes.iter().flatten().for_each(|changes| marks.add_all(changes));
         let marks = self.inside.follow(world.objects, &self.watch, marks)?;
@@ -152,17 +176,106 @@ impl Known {
         let parts: Vec<_> = parts.into_iter().map(|part| (part.area(&mover), part)).collect();
         let Some(area) = parts.iter().map(|(area, _)| *area).reduce(Area::with) else { return };
         self.squares.add(id, area);
+        self.disturb(area, &parts);
         self.kept.set(id, Kept { area, parts });
         self.count += 1;
         self.fresh.add(id.index());
     }
 
     pub fn forget(&mut self, id: EntityId) {
-        if let Some(Kept { area, .. }) = self.kept.remove(id) {
+        if let Some(Kept { area, parts }) = self.kept.remove(id) {
+            self.disturb(area, &parts);
             self.squares.remove(id, &area);
             self.count -= 1;
             self.gone.add(id.index());
         }
+    }
+
+    /// Forgets something that is no wall any more. What belongs to a sleeping body stays.
+    pub fn forget_wall(&mut self, id: EntityId) {
+        let mut parts = self.kept.get(id).into_iter().flat_map(|kept| &kept.parts);
+        if parts.any(|(_, part)| part.sleeper.is_none()) {
+            self.forget(id);
+        }
+    }
+
+    /// Only walls can keep something asleep.
+    fn disturb(&mut self, area: Area, parts: &[(Area, Part)]) {
+        if parts.iter().any(|(_, part)| part.is_wall()) {
+            self.disturbed.push(area);
+        }
+    }
+
+    /// Finds out where maps are not what they were in the last tick.
+    pub fn follow_maps(&mut self, maps: &[&Map]) {
+        let mut old = core::mem::take(&mut self.maps);
+        for map in maps {
+            let (object, look) = (map.object, map.look());
+            let known = old.iter().position(|land| land.object == object && land.look == look);
+            let known = known.map(|place| old.swap_remove(place));
+            let cells = &map.tiles.cells;
+            match &known {
+                Some(land) => {
+                    let changed = cells.differing(&land.cells);
+                    let areas = changed.map(|[low, high]| map.area_of(low, high, &Mover::still()));
+                    self.disturbed.extend(areas);
+                }
+                None => self.disturbed.extend(map.area(&Mover::still())),
+            }
+            let area = map.area(&Mover::still());
+            self.maps.push(Land { object, look, cells: cells.clone(), area });
+        }
+        self.disturbed.extend(old.iter().filter_map(|land| land.area));
+    }
+
+    /// Calls `found` for the body of each sleeping collider in this area, some of them several
+    /// times.
+    pub fn sleepers_near(&self, area: &Area, mut found: impl FnMut(EntityId)) {
+        self.squares.meeting(area, |id| {
+            let parts = self.kept.get(id).into_iter().flat_map(|kept| &kept.parts);
+            parts.filter_map(|(_, part)| part.sleeper).take(1).for_each(&mut found);
+        });
+    }
+
+    /// Calls `found` for everything without a body that could hold this part.
+    pub fn walls_near(&self, part: &Part, mut found: impl FnMut(EntityId)) {
+        let area = part.area(&Mover::still());
+        self.squares.meeting(&area, |id| {
+            let mut parts = self.kept.get(id).into_iter().flat_map(|kept| &kept.parts);
+            let is_near = |(its, wall): &(Area, Part)| {
+                wall.is_wall() && its.meets(&area) && wall.meets.agree(&part.meets)
+            };
+            if parts.any(is_near) {
+                found(id);
+            }
+        });
+    }
+
+    /// Notes what a group of sleeping bodies hangs on, and what belongs to it.
+    pub fn tie(&mut self, group: EntityId, asleep: &Asleep) {
+        for id in ends(asleep) {
+            let mut groups = self.tied.remove(id).unwrap_or_default();
+            groups.push(group);
+            self.tied.set(id, groups);
+        }
+        asleep.colliders.iter().for_each(|id| self.inner.set(*id, group));
+    }
+
+    pub fn untie(&mut self, group: EntityId, asleep: &Asleep) {
+        for id in ends(asleep) {
+            let Some(mut groups) = self.tied.remove(id) else { continue };
+            groups.retain(|other| *other != group);
+            if !groups.is_empty() {
+                self.tied.set(id, groups);
+            }
+        }
+        asleep.colliders.iter().for_each(|id| _ = self.inner.remove(*id));
+    }
+
+    /// The groups to have a look at if something about this place in the pool changed.
+    pub fn groups_at(&self, index: u32) -> impl Iterator<Item = EntityId> {
+        let tied = self.tied.at_index(index).into_iter().flat_map(|(_, groups)| groups);
+        tied.chain(self.inner.at_index(index).map(|(_, group)| group)).copied()
     }
 
     /// Looks at a collider in the next tick too, whatever happens to it.
@@ -192,6 +305,58 @@ impl Known {
 
     /// Whether somebody worked out before whether these two parts touch.
     pub fn is_known(&self, parts: [&Part; 2]) -> bool {
-        parts.iter().all(|part| part.mover == 0 && !self.fresh.has(part.object.index()))
+        // What holds a sleeping body is a part of its sleep. If it is something new, it wakes.
+        let is_held = parts.iter().all(|part| part.is_solid)
+            && parts.iter().any(|part| part.sleeper.is_some());
+        let is_old = |part: &Part| is_held || !self.fresh.has(part.object.index());
+        parts.iter().all(|part| part.mover == 0 && is_old(part))
+    }
+}
+
+/// What the hinges of a group belong to and lead to.
+fn ends(asleep: &Asleep) -> impl Iterator<Item = EntityId> {
+    asleep.holds.iter().flat_map(|hold| core::iter::once(hold.object).chain(hold.to))
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate self as lindworm;
+
+    use lindworm_sim::{Fx, Game, Tick, Vec2, fx, vec2};
+
+    use super::*;
+    use crate::{Body, Collider, Pad, Place};
+
+    lindworm::project! {
+        components {}
+        systems { lindworm::physics }
+    }
+
+    fn add(world: &mut World, place: Vec2, size: Vec2) -> EntityId {
+        let id = world.objects.add("it");
+        world.place.set(id, Place::at(place));
+        world.collider.set(id, Collider { size, ..Collider::default() });
+        id
+    }
+
+    /// Runs a tick. Returns whether the next one looks at something even if nothing changes.
+    fn is_restless(world: &mut World) -> bool {
+        let tick = Tick { number: world.tick, inputs: &[Pad::default()] };
+        World::SYSTEMS.iter().for_each(|system| (system.run)(world, &tick));
+        !world.__index.still.known.as_ref().unwrap().restless.is_empty()
+    }
+
+    /// Nobody would notice otherwise, because looking at too much only takes time.
+    #[test]
+    fn nobody_looks_at_what_sleeps() {
+        let mut world = World::empty(0);
+        add(&mut world, vec2!(0, -1), vec2!(900, 2));
+        for number in 0..50 {
+            let id = add(&mut world, Vec2::new(Fx::int(2 * number), fx!(0.5)), vec2!(1, 1));
+            world.body.set(id, Body::default());
+        }
+        assert!(is_restless(&mut world));
+        (0..60).for_each(|_| _ = is_restless(&mut world));
+        assert!(!is_restless(&mut world));
     }
 }

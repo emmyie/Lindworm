@@ -32,7 +32,7 @@ const TOUCHING: Fine = Fine::ratio(1, 200);
 
 /// Things that are further apart than they can move in a step, and than this,
 /// are not looked at.
-const NEAR: Fine = Fine::ratio(1, 50);
+pub const NEAR: Fine = Fine::ratio(1, 50);
 
 /// The fastest way out of something, in units per second.
 const FASTEST_WAY_OUT: Fine = Fine::ratio(4, 1);
@@ -101,6 +101,8 @@ pub struct Mover {
     pub is_driven: bool,
     /// Whether it gets down through platforms.
     pub falls_through: bool,
+    /// For how many ticks it has hardly moved.
+    pub calm: u8,
 }
 
 /// A collider that belongs to a mover.
@@ -126,6 +128,8 @@ pub struct Part {
     /// For everything that is neither a box nor a circle nor a tile: its form inside of
     /// that box. Whatever meets one of these also has it.
     pub convex: Option<Convex>,
+    /// The body that it belongs to, if that sleeps.
+    pub sleeper: Option<EntityId>,
 }
 
 /// Two parts that could meet during the tick.
@@ -141,6 +145,8 @@ pub struct Pair {
     pub up: Option<Fine2>,
     /// Set once they touched: from the second toward the first.
     pub touch: Option<Fine2>,
+    /// Whether they stopped each other or were about to.
+    pub is_held: bool,
 }
 
 /// Keeps a point of one mover at a point of another.
@@ -167,6 +173,10 @@ pub struct Grip {
 hash_fields!(Grip { objects, key, push, rub });
 
 impl Grip {
+    pub fn objects(&self) -> [EntityId; 2] {
+        self.objects
+    }
+
     /// Whether these two objects held each other in the last tick. The grips are sorted.
     pub fn is_any(grips: &[Grip], objects: [EntityId; 2]) -> bool {
         grips.binary_search_by_key(&objects, |grip| grip.objects).is_ok()
@@ -223,6 +233,12 @@ impl Mover {
         self.lightness > Fine::ZERO
     }
 
+    /// Whether nothing that belongs to it moves as fast as this. `reach` is how far out that is.
+    pub fn is_slower(&self, slow: Fine, reach: Fine) -> bool {
+        let fastest = self.velocity.x.abs().max(self.velocity.y.abs());
+        fastest < slow && self.spin.abs() * reach < slow
+    }
+
     /// How far it can get in one step, for a part that reaches this far out.
     pub fn haste(&self, reach: Fine) -> Fine {
         (self.velocity.x.abs() + self.velocity.y.abs() + self.spin.abs() * reach) * STEP
@@ -259,6 +275,11 @@ impl Mover {
 }
 
 impl Part {
+    /// Whether it stops bodies and has none of its own.
+    pub fn is_wall(&self) -> bool {
+        self.is_solid && self.sleeper.is_none()
+    }
+
     pub fn solid(&self, movers: &List<Mover>) -> Solid {
         self.solid_of(&movers[self.mover])
     }
@@ -336,6 +357,7 @@ impl Solver {
             grips.clear();
             for contact in &contacts {
                 let pair = &mut pairs[contact.pair];
+                pair.is_held = true;
                 if contact.push > Fine::ZERO || contact.gap <= TOUCHING {
                     pair.touch.get_or_insert(contact.away);
                 }
@@ -345,6 +367,13 @@ impl Solver {
             }
         }
         grips
+    }
+
+    /// The sleeping body in a pair, if something that is awake touched it.
+    pub fn wakes(&self, pair: &Pair) -> Option<EntityId> {
+        let parts = pair.parts.map(|part| &self.parts[part]);
+        let is_hit = pair.is_solid && pair.touch.is_some() && parts.iter().any(|it| it.mover != 0);
+        parts.iter().find_map(|part| part.sleeper).filter(|_| is_hit)
     }
 
     /// Notices the touches of what no push can move. Call it when everything is where it ends

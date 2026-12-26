@@ -137,6 +137,11 @@ pub struct Body {
     /// turns it on for as long as the player wants to get down.
     #[later]
     pub falls_through: bool,
+    /// Whether physics may rest it once it lies still, which saves a lot of time. It wakes by
+    /// itself when something happens to it.
+    #[default(true)]
+    #[later]
+    pub sleeps: bool,
 }
 
 /// Notices when the object touches others that have a collider.
