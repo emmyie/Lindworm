@@ -58,8 +58,8 @@ pub mod testing;
 pub mod prelude {
     pub use lindworm_world::{
         Align, Angle, Animation, Bar, Body, Button, Camera, Cell, Choice, Collider, Color,
-        Component, Ease, EntityId, Entry, FontFile, Form, Frames, Fx, Hinge, Lifetime, Overlay,
-        Pad, Pages, Particles, Picker, Pin, Place, Play, Plays, Pointer, Points, Project,
+        Component, Ease, EntityId, Entry, FontFile, Form, Frames, Fx, Hinge, Hit, Layers, Lifetime,
+        Overlay, Pad, Pages, Particles, Picker, Pin, Place, Play, Plays, Pointer, Points, Project,
         PushButton, STEP, SceneFile, Shape, Slider, Sound, SoundFile, Sprite, Stack, Text, Tile,
         Tiles, Timer, Touch, Transition, Tween, Vec2, Vertical, fx, vec2,
     };
