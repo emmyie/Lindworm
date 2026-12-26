@@ -66,9 +66,10 @@ A trail is gone at once with its object
 test: -p lindworm-world --test looks a_trail_fades_where_something_stands_still_and_after_it_is_gone
 @ crates/lindworm-world/src/trail.rs
 <<<
-        world.loose.trails.push(loose);
+        world.loose.trails.push(Left { it: loose, layer: world.layer_around(id) });
 ---
-        world.loose.trails.push(Trail { way: Way::default(), ..loose });
+        loose.way = Way::default();
+        world.loose.trails.push(Left { it: loose, layer: world.layer_around(id) });
 >>>
 
 === a-trail-never-gets-shorter-where-something-stands
@@ -142,4 +143,54 @@ test: -p lindworm-player --lib paint::tests::what_is_left_of_an_object_is_not_ta
     (item.object, look)
 ---
     (item.object, look.min(0))
+>>>
+
+=== something-hidden-appears-when-it-is-removed
+The trail and the smoke of something hidden appear when it is removed
+test: -p lindworm-world --test looks nothing_appears_when_something_hidden_is_removed
+@ crates/lindworm-world/src/particles.rs
+<<<
+            (!drawing.hidden).then(|| order.saturating_add(drawing.order))
+---
+            Some(order.saturating_add(drawing.order))
+>>>
+
+=== a-trail-leaves-its-layer
+A trail jumps out of its backdrop when its object is gone
+test: -p lindworm-world --test looks what_is_left_of_something_stays_in_its_layer
+@ crates/lindworm-world/src/trail.rs
+<<<
+        world.loose.trails.push(Left { it: loose, layer: world.layer_around(id) });
+---
+        world.loose.trails.push(Left { it: loose, layer: None });
+>>>
+
+=== snow-stays-behind-the-camera
+Snow in a backdrop is gone once the camera is far away
+test: -p lindworm-world --test looks particles_in_a_layer_are_seen_wherever_the_camera_is
+@ crates/lindworm-world/src/picture.rs
+<<<
+                Some(moved) => sight.and_then(|sight| moved.sight(sight)),
+---
+                Some(_) => sight,
+>>>
+
+=== a-tree-on-a-cart-falls-apart
+The parts of a tree on a cart are drawn in the order that they were made
+test: -p lindworm-world --test looks what_is_sorted_by_height_inside_of_something_else_keeps_its_own_order
+@ crates/lindworm-world/src/drawing.rs
+<<<
+                rank.inner.insert(0, (rank.order, rank.height));
+---
+                rank.inner = Vec::from([(rank.order, None)]);
+>>>
+
+=== fog-catches-every-click
+A click on something in the fog takes the fog
+test: -p lindworm-editor --lib view::pick::tests::fog_in_front_leaves_the_mouse_to_what_is_behind
+@ crates/lindworm-editor/src/view/pick.rs
+<<<
+        if paint::is_everywhere(item) {
+---
+        if false {
 >>>

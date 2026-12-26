@@ -120,3 +120,13 @@ test: -p lindworm-editor --lib mcp::play::tests::a_row_says_what_every_player_do
     let all = pads.iter().map(|pad| pad.with_mouse(mouse)).collect::<Vec<_>>();
     let all = Pads::from(&all[..]);
 >>>
+
+=== debug-lines-show-twice
+With a shared window, debug lines also show where nothing is
+test: -p lindworm-world --test players the_window_is_shared_by_those_who_are_there
+@ crates/lindworm-world/src/picture.rs
+<<<
+            marks: if is_clear { Vec::new() } else { blocks.debug.marks().to_vec() },
+---
+            marks: blocks.debug.marks().to_vec(),
+>>>

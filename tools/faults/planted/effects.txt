@@ -45,9 +45,9 @@ The particles of a removed object are gone at once
 test: -p lindworm-world --test effects smoke_goes_on_without_its_rocket_but_not_in_the_next_level
 @ crates/lindworm-world/src/particles.rs
 <<<
-        if particles.follows || spot.is_in_overlay {
+        let Some(order) = order.filter(|_| !particles.follows && !spot.is_in_overlay) else {
 ---
-        if !particles.follows || spot.is_in_overlay {
+        let Some(order) = order.filter(|_| particles.follows && !spot.is_in_overlay) else {
 >>>
 
 === a-pause-does-not-stop-particles
