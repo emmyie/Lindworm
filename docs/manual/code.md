@@ -160,13 +160,12 @@ To try something out, a rule can also ask for a key itself, as in `world.keys.he
 
 ### Jump
 
-An object stands on something if a touch points up, away from the ground.
+Nobody jumps out of thin air, so the rule asks whether there is ground under the object.
 
 ```rust
 pub fn jump(world: &mut World) {
     for id in world.basket.ids() {
-        let is_on_ground = world.touches.of(id).any(|touch| touch.away.y > fx!(0.5));
-        if is_on_ground && world.keys.pressed("jump") {
+        if world.keys.pressed("jump") && world.ground_under(id).is_some() {
             world.body[id].velocity.y = fx!(10);
         }
     }

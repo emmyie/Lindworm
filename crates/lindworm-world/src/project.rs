@@ -8,7 +8,7 @@ use crate::camera::{Filming, move_cameras, view};
 use crate::interface::{Interface, TABLES, click, finish_interface, pressed_button};
 use crate::load::find;
 use crate::particles::{Emitting, Loose, begin_all, emit, let_loose};
-use crate::physics::{Index, Indexed, near, on_line};
+use crate::physics::{Index, Indexed, is_solid, near, on_line};
 use crate::rebuild::Rebuild;
 use crate::sound::{Sounding, play_objects};
 use crate::sprite::{Animated, animate};
@@ -20,7 +20,7 @@ use crate::{
     AnyTable, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing, Entry, GameSettings, Hit,
     Keys, Log, Mapped, Moving, Objects, Overlay, Pad, Pages, Particles, Picker, Picture, Pin,
     Place, PushButton, Saved, Scene, Settings, Shape, Sheet, Slider, Sound, Sounds, Soundscape,
-    Sprite, Stack, Text, Tiles, Touches, Transition, Tween,
+    Sprite, Stack, Text, Tiles, Touch, Touches, Transition, Tween,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -167,6 +167,29 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         let Blocks { collider, tiles, .. } = self.blocks();
         let collider = collider.get(id).is_some_and(|collider| collider.layers.has(layer));
         collider || tiles.get(id).is_some_and(|tiles| tiles.layers.has(layer))
+    }
+
+    /// What an object stands on, if it is solid: the touch of the last physics that points up the
+    /// most. There is none for something steeper than 60 degrees, nor for a coin or a goal.
+    ///
+    /// ```
+    /// # use lindworm_world::{EntityId, Project, fx};
+    /// # extern crate lindworm_world as lindworm;
+    /// # lindworm::project! { components {} systems {} }
+    /// # fn jump(world: &mut World, player: EntityId) {
+    /// if world.keys.pressed("jump") && world.ground_under(player).is_some() {
+    ///     world.body[player].velocity.y = fx!(10);
+    /// }
+    /// # }
+    /// ```
+    fn ground_under(&self, id: EntityId) -> Option<Touch> {
+        const STEEPEST: Fx = Fx::ratio(1, 2);
+
+        let Blocks { collider, touches, .. } = self.blocks();
+        let floors = touches.of(id).filter(|touch| touch.away.y > STEEPEST);
+        let floor =
+            floors.filter(|touch| is_solid(collider, touch.other)).max_by_key(|touch| touch.away.y);
+        floor.filter(|_| is_solid(collider, id)).copied()
     }
 
     /// How fast something is, in units per second. This also goes for what has no body, if it

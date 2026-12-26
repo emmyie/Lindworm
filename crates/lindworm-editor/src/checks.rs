@@ -5,11 +5,13 @@ mod interface;
 
 pub use interface::beyond_the_screen;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lindworm_document::{Change, Damaged};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind};
-use lindworm_world::{FontFile, Frames, MAIN, Piece, Scene, SceneObject, Sheet, TileKind, pieces};
+use lindworm_world::{
+    FontFile, Frames, Layers, MAIN, Piece, Scene, SceneObject, Sheet, TileKind, pieces,
+};
 
 use crate::assets::Asset;
 use crate::code::mentions::{CodeMentions, Named};
@@ -205,6 +207,19 @@ fn scenes_of(all: &Scene) -> impl Iterator<Item = (&str, &Scene)> {
     std::iter::once((MAIN, all)).chain(others)
 }
 
+/// Every layer that a field of any scene names.
+pub fn names_of_layers(all: &Scene, components: &[ComponentInfo]) -> BTreeSet<String> {
+    let fields = scenes_of(all).flat_map(|(_, scene)| fields(scene));
+    let named = fields.filter(|(_, component, field, _)| {
+        kind_of(components, component, field) == Some(&FieldKind::Layers)
+    });
+    named.flat_map(|(_, _, _, value)| names_in(value)).collect()
+}
+
+fn names_in(layers: &str) -> Vec<String> {
+    Layers::from(layers).iter().map(str::to_owned).collect()
+}
+
 /// The picture that an object shows, which a copy may have from its scene.
 fn picture_of<'a>(all: &'a Scene, object: &'a SceneObject) -> Option<&'a str> {
     let source = |object: &&SceneObject| all.other(object.from.as_deref()?)?.top();
@@ -273,6 +288,7 @@ impl Checked<'_> {
         findings.extend(self.missing_files(Asset::Sound));
         findings.extend(self.missing_files(Asset::Font));
         findings.extend(self.unknown_animations());
+        findings.extend(self.unknown_layers());
         findings.extend(self.values_out_of_range());
         findings.extend(self.wrong_names_in_code());
         findings.extend(self.interface_mistakes());
@@ -395,6 +411,42 @@ impl Checked<'_> {
                 goal: Goal::Objects(name.to_owned(), wrong),
                 ..warning(text, details.to_owned())
             });
+        }
+        findings
+    }
+
+    /// Layers that a collider or a map wants to meet, although nothing is in them.
+    fn unknown_layers(&self) -> Vec<Finding> {
+        let values = |wanted: &'static str| {
+            let all = scenes_of(self.scene);
+            let all = all.flat_map(|(name, scene)| fields(scene).map(move |found| (name, found)));
+            all.filter(move |(_, (_, component, field, _))| {
+                matches!(*component, "collider" | "tiles") && *field == wanted
+            })
+        };
+        let known: BTreeSet<String> =
+            values("layers").flat_map(|(_, (.., value))| names_in(value)).collect();
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
+        let mut findings = Vec::new();
+        for (scene, (object, component, _, value)) in values("meets") {
+            for name in names_in(value) {
+                // Rules can put something into a layer, too.
+                if known.contains(&name.as_str()) || self.code.has_text(&name) {
+                    continue;
+                }
+                let text = format!(
+                    "{}, {}, meets: nothing is in the layer {name}{}",
+                    object.name,
+                    title(component),
+                    in_scene(self.scene, scene)
+                );
+                let details = match known.as_slice() {
+                    [] => "Write it into Layers of what this should meet.".to_owned(),
+                    known => what_there_is(&name, known),
+                };
+                let goal = Goal::Objects(scene.to_owned(), vec![object.id]);
+                findings.push(Finding { goal, ..warning(text, details) });
+            }
         }
         findings
     }
@@ -887,6 +939,37 @@ mod tests {
         let goals: Vec<Goal> =
             checked.wrong_parents().into_iter().map(|finding| finding.goal).collect();
         assert_eq!(goals, [Goal::Objects("main".to_owned(), vec![3, 4, 5])]);
+    }
+
+    #[test]
+    fn layers_that_nothing_is_in_are_found() {
+        let scene = Scene::parse(
+            "lindworm-scene 1\n\nobject 1 Shot\n  collider\n    layers shot\n    \
+             meets enmy, ghost, wall\n\nobject 2 Moth\n  collider\n    layers enemy\n\n\
+             object 3 Land\n  tiles\n    layers wall\n",
+        );
+        let scene = scene.unwrap();
+        let known = lindworm_link::describe::<crate::stage::World>();
+        let names: Vec<String> = names_of_layers(&scene, &known).into_iter().collect();
+        assert_eq!(names, ["enemy", "enmy", "ghost", "shot", "wall"]);
+        // A rule puts something into this one.
+        let mut code = CodeMentions::default();
+        let rule = "world.collider[id].layers = \"ghost, flying\".into();";
+        code.refresh([("haunt.rs".to_owned(), rule.to_owned())].into_iter());
+        let checked = Checked {
+            pictures: &PictureFiles::default(),
+            sounds: &SoundFiles::default(),
+            fonts: &FontFiles::default(),
+            scene: &scene,
+            sheets: &[],
+            components: &known,
+            code: &code,
+            damaged: &Damaged::default(),
+        };
+        let found =
+            checked.findings().into_iter().map(|found| (found.text, found.details.join("")));
+        let text = "Shot, Collider, meets: nothing is in the layer enmy".to_owned();
+        assert_eq!(found.collect::<Vec<_>>(), [(text, "Do you mean enemy?".to_owned())]);
     }
 
     #[test]

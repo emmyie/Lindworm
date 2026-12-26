@@ -42,6 +42,8 @@ pub enum Kind {
     Tiles,
     /// The outline of a free form.
     Points,
+    /// Names of layers with commas between them.
+    Layers,
     /// Another object, or none.
     Object,
     /// One of these.
@@ -100,6 +102,7 @@ pub fn write_field<T: FieldValue>(
             })?;
             return Ok(());
         }
+        Kind::Layers => "names with commas between them",
         Kind::Object => "an object in this scene",
         Kind::Choice(_) => "one of its choices",
         Kind::Hidden => "nothing",

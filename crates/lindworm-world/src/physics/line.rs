@@ -9,7 +9,7 @@ use super::convex::Convex;
 use super::fine::{Fine, Fine2};
 use super::near::reach_at_most;
 use super::one_way::UPWARD;
-use super::{Group, Map, is_map_solid};
+use super::{Group, Map, is_solid};
 use crate::sprite::sheet_of;
 use crate::{Blocks, Cell, Collider, Tile};
 
@@ -58,7 +58,7 @@ pub fn on_line(blocks: &Blocks, from: Vec2, to: Vec2) -> Vec<Hit> {
     for (id, tiles) in blocks.tiles.iter() {
         let place = blocks.objects.place(blocks.place, id);
         let map = Map::new(id, tiles, sheet_of(blocks.sheets, &tiles.picture), &place);
-        let is_solid = is_map_solid(colliders, id);
+        let is_solid = is_solid(colliders, id);
         found.extend(line.first_tile(&map).map(|hit| Hit { is_solid, ..hit }));
     }
     found.sort_by_key(|hit| (hit.distance, hit.object, hit.cell));

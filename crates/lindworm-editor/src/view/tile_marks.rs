@@ -149,7 +149,8 @@ fn show_forms(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) -> Step {
         match form {
             Some(form) => {
                 fill_form(ui, inside, form, ui.theme.good);
-                ui.tip(button, &format!("Solid: {}", form.name()));
+                let solid = if form.is_platform() { "Only from above" } else { "Solid" };
+                ui.tip(button, &format!("{solid}: {}", form.name()));
             }
             None => {
                 ui.icon(inside, Icon::Eraser, 15.0, ui.theme.muted);
@@ -171,9 +172,11 @@ fn show_forms(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) -> Step {
     None
 }
 
-/// Fills the solid part of a tile, line by line.
+/// Fills the solid part of a tile, line by line. Of a platform, only the top is strong.
 fn fill_form(ui: &mut Ui, area: Rect, form: TileForm, color: Color) {
     let corners = form.corners();
+    let strong = color;
+    let color = if form.is_platform() { color.opacity(0.4) } else { color };
     let lines = area.height.round().max(1.0);
     for line in 0..lines as i32 {
         // From the bottom, in halves of a tile.
@@ -196,6 +199,24 @@ fn fill_form(ui: &mut Ui, area: Rect, form: TileForm, color: Color) {
                 height,
             };
             ui.fill(part, color);
+        }
+    }
+    if form.is_platform() {
+        draw_top(ui, area, form, strong);
+    }
+}
+
+/// The side of a platform that holds things.
+fn draw_top(ui: &mut Ui, area: Rect, form: TileForm, color: Color) {
+    let place = |[x, y]: [i8; 2]| {
+        let [x, y] = [x, y].map(|half| f32::from(half) / 2.0);
+        [area.left + x * area.width, area.bottom() - y * area.height]
+    };
+    let corners = form.corners();
+    for (start, end) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+        // They go around counterclockwise, so the top goes to the left.
+        if end[0] < start[0] {
+            ui.line(place(*start), place(*end), (area.height / 6.0).max(2.0), color);
         }
     }
 }

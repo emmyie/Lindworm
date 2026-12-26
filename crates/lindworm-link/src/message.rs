@@ -625,6 +625,8 @@ pub enum FieldKind {
     Tiles,
     /// The outline of a free form, such as `0 0, 4 0, 4 2`.
     Points,
+    /// Names with commas between them, such as `enemy, flying`.
+    Layers,
     Object,
     Choice(Vec<String>),
     Hidden,

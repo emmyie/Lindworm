@@ -52,6 +52,11 @@ impl CodeMentions {
         }
     }
 
+    /// Whether this is anywhere in the code, whatever it means there.
+    pub fn has_text(&self, text: &str) -> bool {
+        self.files.values().any(|(code, _)| code.contains(text))
+    }
+
     /// The names together with the file that they are in.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Mention)> {
         let files = self.files.iter();

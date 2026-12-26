@@ -881,6 +881,10 @@ fn to_text(value: &Value, kind: &FieldKind, scene: &Scene) -> Result<Option<Stri
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
         Value::Bool(switch) => switch.to_string(),
+        Value::Array(names) if *kind == FieldKind::Layers => {
+            let names: Option<Vec<&str>> = names.iter().map(Value::as_str).collect();
+            names.ok_or("a list of layers may only contain names")?.join(", ")
+        }
         Value::Array(parts) => {
             let parts: Option<Vec<String>> =
                 parts.iter().map(|part| part.is_number().then(|| part.to_string())).collect();

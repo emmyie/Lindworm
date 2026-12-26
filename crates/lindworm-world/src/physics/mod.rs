@@ -172,7 +172,7 @@ fn advance(moving: Moving) {
     let Moving { objects, place, body, collider, hinge, tiles, sheets, touches } = moving;
     let maps = tiles.iter().map(|(id, tiles)| {
         let map = Map::new(id, tiles, sheet_of(sheets, &tiles.picture), &objects.place(place, id));
-        Map { is_solid: is_map_solid(collider, id), ..map }
+        Map { is_solid: is_solid(collider, id), ..map }
     });
     // Without solid tiles, a map only is something to look at.
     let maps: Vec<Map> =
@@ -228,8 +228,9 @@ fn advance(moving: Moving) {
     touches.all = found;
 }
 
-/// A map needs no collider, but one that is not solid also counts for its tiles.
-fn is_map_solid(collider: &Table<Collider>, id: EntityId) -> bool {
+/// Whether a collider or a map stops bodies. A map needs no collider, but one that is not solid
+/// also counts for its tiles.
+pub fn is_solid(collider: &Table<Collider>, id: EntityId) -> bool {
     collider.get(id).is_none_or(|collider| collider.solid)
 }
 

@@ -38,6 +38,10 @@ kind such as wall, belongs to the picture.\n\
 Hexagon, or are Free and go around their own `points`, with dents if you like. Use one free form for \
 a hill, a rock or a bowl, and not many boxes. For the collider of a sprite, let the change `trace` of \
 `edit_scene` find the points.\n\
+- For everything that falls, stands or is in the way, read {manual}/physics.md. A lift is a collider \
+with a tween and without a body, and carries what stands on it. `one_way` makes a platform to jump \
+through, `layers` and `meets` say who touches whom, and rules ask with world.ground_under(id), \
+world.near(place, radius) and world.on_line(from, to).\n\
 - Sounds are WAV or OGG files in the folder sounds. Rules play them with \
 world.sounds.play(\"jump.wav\"), and the component `sound` plays one for an object.\n\
 - A text can have the font pixel or smooth, or a TTF or OTF file in the folder fonts. Its `width` \
@@ -154,7 +158,7 @@ fn changes(values: &Value) -> Value {
     let more = json!({
         "solid": {
             "type": "object",
-            "description": format!("Only for picture: which tiles things cannot go through, by the solid part of the tile, such as {{\"full\": \"0-3 7\"}}. `none` takes it away. The names say where the solid part is. Two directions are a slope, and low and high are the halves of a gentle slope that is two tiles long: {}.", TileForm::all().map(TileForm::name).collect::<Vec<_>>().join(", ")),
+            "description": format!("Only for picture: which tiles things cannot go through, by the solid part of the tile, such as {{\"full\": \"0-3 7\"}}. `none` takes it away. The names say where the solid part is. Two directions are a slope, and low and high are the halves of a gentle slope that is two tiles long. The platforms only stop what comes from above, and right and left say where a sloped one is high: {}.", TileForm::all().map(TileForm::name).collect::<Vec<_>>().join(", ")),
             "additionalProperties": { "type": "string" }
         },
         "kinds": {

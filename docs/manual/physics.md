@@ -83,6 +83,8 @@ Every collider can say what it is, with **Layers**, and what it touches, with **
 - **Both have to want it.** The shot passes through the player, although the player touches everything.
 - Things that do not meet pass through each other, and there is no touch.
 - [Tiles](objects.md#tiles) have the same two lists.
+- The arrow next to a field lists all layers of the game. A click puts one in, or takes it out.
+- **Problems** tells about a name in **Meets** that nothing has as a layer, which often is a typing mistake.
 - `world.is_in_layer(id, "enemy")` asks in a rule. It saves a component that is only there to tell things apart.
 
 ## Hinges
@@ -103,6 +105,7 @@ A seesaw is a long box with Body, Collider and Hinge, and nothing in **To**. Put
 | `touch.other` | The other object |
 | `touch.away` | The direction away from the other one, with length 1. It points up if this object stands on the other. |
 | `touch.is_new` | Whether they did not touch in the tick before |
+| `world.ground_under(id)` | The touch with what this object stands on, or `None` in the air. Only solid things count, and nothing that is steeper than 60 degrees. |
 
 ## What is near
 

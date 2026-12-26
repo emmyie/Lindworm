@@ -170,9 +170,9 @@ Each stroke is one step for **Undo**. **Esc** while you paint puts back what the
 
 Click the picture in **Files**, and then **Solid**. Choose a form, and drag over the tiles that have it: whole tiles, halves, and slopes, also gentle ones that are two tiles long. A second click takes it away again. This counts for every map with the picture.
 
-The forms at the end, whose names begin with `platform`, only stop what comes from above. [Physics](physics.md#platforms-to-jump-through) says more about them.
+The forms at the end, which have a strong line at the top, only stop what comes from above. [Physics](physics.md#platforms-to-jump-through) says more about them.
 
-**Outlines of colliders** (**C**) draws a green line around everything that is solid.
+**Outlines of colliders** (**C**) draws a green line around everything that is solid. Of a platform, only the side where something can stand is strong.
 
 ### Kinds of tiles
 
@@ -219,7 +219,7 @@ F12, or Ctrl and a click, jumps to where a name in your code is made. If you pre
 
 ## Problems
 
-**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
+**Problems** lists what the compiler reports, and mistakes in all your scenes: components and [fields](code.md#components) that no longer exist, values that no longer fit, a hinge that hangs on itself, a picture, a sound, a font, an animation or a scene that does not exist, a copy of a scene that cannot be placed, a [layer](physics.md#who-meets-whom) that nothing is in, and a scene file that is damaged. Wrong names of pictures, sounds, animations, scenes and [actions of the player](input.md) are also found in your code. Many of these come with a button that repairs them.
 
 If you have more than one scene, a problem says which one it is in. Click it to go there.
 

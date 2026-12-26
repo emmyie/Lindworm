@@ -63,7 +63,7 @@ impl StateHash for Layers {
 }
 
 impl FieldValue for Layers {
-    const KIND: Kind = Kind::Text;
+    const KIND: Kind = Kind::Layers;
 
     fn to_text(&self, _: &Objects) -> String {
         self.iter().collect::<Vec<_>>().join(", ")

@@ -80,6 +80,9 @@ pub fn figure(item: &Drawn) -> Figure {
     Figure { bounds: bounds(item), is_round, corners }
 }
 
+/// How strong the sides of a platform are that things go through.
+pub const OPEN: f32 = 0.3;
+
 /// Like [`outline`], for any form.
 pub fn outline_figure(canvas: &mut Canvas, figure: &Figure, width: f32, color: Color) {
     let Figure { bounds, is_round, corners } = figure;

@@ -111,6 +111,26 @@ fn everything_inside_of_a_lift_carries_too() {
 }
 
 #[test]
+fn the_ground_is_what_is_solid_and_points_up_the_most() {
+    let mut world = World::empty(0);
+    let floor = fixed(&mut world, "Floor", Vec2::ZERO, vec2!(8, 1));
+    let wall = fixed(&mut world, "Wall", vec2!(1, 1), vec2!(1, 3));
+    let coin = fixed(&mut world, "Coin", vec2!(0, 0.9), vec2!(1, 1));
+    world.collider[coin].solid = false;
+    let id = loose(&mut world, "Box", vec2!(0, 1));
+    world.body[id].velocity.x = fx!(2);
+    run(&mut world, 5);
+    let touched: Vec<EntityId> = world.touches.of(id).map(|touch| touch.other).collect();
+    assert!([floor, wall, coin].iter().all(|other| touched.contains(other)), "{touched:?}");
+    assert_eq!(world.ground_under(id).map(|touch| touch.other), Some(floor));
+    // A ghost stands on nothing, and nothing stands on the ceiling.
+    assert_eq!((world.ground_under(coin), world.ground_under(floor)), (None, None));
+    world.collider[floor].solid = false;
+    step(&mut world);
+    assert_eq!(world.ground_under(id), None);
+}
+
+#[test]
 fn a_wheel_that_a_tween_turns_moves_what_lies_on_it() {
     let mut world = World::empty(0);
     let wheel = fixed(&mut world, "Wheel", Vec2::ZERO, vec2!(4, 4));

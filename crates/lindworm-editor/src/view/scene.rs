@@ -828,8 +828,12 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
 
     let stage = &workspace.stage;
     if workspace.view.colliders {
-        for figure in stage.colliders() {
-            paint::outline_figure(&mut canvas, &figure, 1.5 * point, ui.theme.good);
+        for (figure, is_platform) in stage.colliders() {
+            let color = ui.theme.good.opacity(if is_platform { paint::OPEN } else { 1.0 });
+            paint::outline_figure(&mut canvas, &figure, 1.5 * point, color);
+            for [start, end] in figure.tops().into_iter().filter(|_| is_platform) {
+                canvas.shapes.push(Shape::line(start, end, 2.5 * point, ui.theme.good));
+            }
         }
         painting::draw_solid(&mut canvas, workspace, 1.5 * point, ui.theme.good);
     }

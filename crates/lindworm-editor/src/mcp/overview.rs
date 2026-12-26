@@ -12,7 +12,7 @@ use super::edits::describe_issue;
 use super::game::Game;
 use super::tiles;
 use super::tools::{count, read};
-use crate::checks::Checked;
+use crate::checks::{Checked, names_of_layers};
 use crate::code::mentions::CodeMentions;
 use crate::findings::Goal;
 use crate::fonts::FontFiles;
@@ -217,6 +217,7 @@ fn overview(
     list_settings(&mut text, scene);
     list_scenes(&mut text, scene);
     list_actions(&mut text, &scene.actions);
+    list_layers(&mut text, scene, game.as_ref().map_or(&[], |game| &game.components));
     let _ = writeln!(text, "\nCode in src: {}", folder.code_files().join(", "));
     text.push('\n');
     let components = game.as_ref().map(|game| game.components.clone()).unwrap_or_default();
@@ -246,6 +247,14 @@ fn list_actions(text: &mut String, actions: &Actions) {
         let keys: Vec<String> = bindings.iter().map(|binding| binding.write()).collect();
         let keys = if keys.is_empty() { "no keys".to_owned() } else { keys.join(", ") };
         line(text, 1, &format!("{name} ({kind}): {keys}"));
+    }
+}
+
+/// The layers that colliders and maps are in, or look for.
+fn list_layers(text: &mut String, all: &Scene, known: &[ComponentInfo]) {
+    let names: Vec<String> = names_of_layers(all, known).into_iter().collect();
+    if !names.is_empty() {
+        let _ = writeln!(text, "\nLayers of colliders and maps: {}", names.join(", "));
     }
 }
 
@@ -524,6 +533,7 @@ fn describe(component: &ComponentInfo) -> String {
             FieldKind::Points => "points in units, seen from the place of the object, such as \
                                   `0 0, 4 0, 4 2.5` or [[0, 0], [4, 0], [4, 2.5]]"
                 .to_owned(),
+            FieldKind::Layers => "names of layers, such as `enemy, flying`".to_owned(),
             FieldKind::Object => "name or id of an object".to_owned(),
             FieldKind::Choice(names) => names.join(" or "),
             FieldKind::Hidden => String::new(),

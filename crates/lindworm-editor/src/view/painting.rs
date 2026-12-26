@@ -13,7 +13,7 @@ use crate::assets::Asset;
 use crate::brush::{
     Brush, MOST_AT_ONCE, Stamp, Way, alike, all_between, corners, count_between, line,
 };
-use crate::stage;
+use crate::stage::{self, Side};
 use crate::workspace::{Tool, Workspace};
 
 #[derive(Default)]
@@ -374,7 +374,8 @@ pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<[f32
 /// The sides of solid tiles, next to the outlines of colliders.
 pub fn draw_solid(canvas: &mut Canvas, workspace: &Workspace, width: f32, color: Color) {
     let view = stage::Bounds { center: canvas.camera, angle: 0.0, half: canvas.view_half };
-    for [start, end] in workspace.stage.solid_sides(view) {
+    for Side { ends: [start, end], is_open } in workspace.stage.solid_sides(view) {
+        let color = color.opacity(if is_open { paint::OPEN } else { 1.0 });
         canvas.shapes.push(Shape::line(start, end, width, color));
     }
 }

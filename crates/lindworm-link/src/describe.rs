@@ -47,6 +47,7 @@ fn kind(kind: Kind) -> FieldKind {
         Kind::Scene => FieldKind::Scene,
         Kind::Tiles => FieldKind::Tiles,
         Kind::Points => FieldKind::Points,
+        Kind::Layers => FieldKind::Layers,
         Kind::Frames => FieldKind::Frames,
         Kind::Object => FieldKind::Object,
         Kind::Choice(names) => FieldKind::Choice(names.iter().map(|&name| name.into()).collect()),
