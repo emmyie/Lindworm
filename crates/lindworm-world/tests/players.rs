@@ -2,7 +2,9 @@
 
 extern crate lindworm_world as lindworm;
 
-use lindworm::{Button, Component, Pad, Pads, Picture, Project, Scene, Sim, Sound, Vec2, fx, vec2};
+use lindworm::{
+    Button, Color, Component, Pad, Pads, Picture, Project, Scene, Sim, Sound, Vec2, fx, vec2,
+};
 use lindworm_run::{Recording, check_independent, check_rebuild, check_rollback};
 
 /// Belongs to a player.
@@ -19,6 +21,9 @@ fn begin(world: &mut World) {
     }
     if world.keys.pressed(Button::X) {
         world.keys.send_away(2);
+    }
+    if world.keys.pressed(Button::Digit1) {
+        world.debug.line(vec2!(0, 0), vec2!(1, 1), Color::WHITE);
     }
     for player in world.keys.joined() {
         world.log.write(format!("{player} joined"));
@@ -244,17 +249,19 @@ fn the_window_is_shared_by_those_who_are_there() {
     assert_eq!(alone[1], ["One", "Two"], "the mark is only for the camera around it");
     assert_eq!(alone[2], ["Points", "Ready", "Wait"], "nobody has the other menu");
 
-    let table = Table::for_two();
-    let both = table.shown();
+    let mut table = Table::for_two();
+    let shown = table.shown();
     assert_eq!(
-        both[..3],
+        shown[..3],
         [vec!["Mark", "One", "Two"], vec!["One", "Other mark", "Two"], vec!["One", "Two"]]
     );
-    assert_eq!(both[3..], [vec!["Ready", "Wait"], vec!["Go", "Stay"], vec!["Points"]]);
+    assert_eq!(shown[3..], [vec!["Ready", "Wait"], vec!["Go", "Stay"], vec!["Points"]]);
 
+    table.step(both(Some(Button::Digit1), None));
     let pictures = table.world().pictures_in(0);
     let of = |picture: &Picture| {
-        let Picture { part, player, center, height, is_clear, .. } = picture;
+        let Picture { part, player, center, height, is_clear, marks, .. } = picture;
+        assert_eq!(marks.is_empty(), *is_clear, "only the world has debug lines");
         ((part.from, part.to), *player, center.x.floor(), height.floor(), *is_clear)
     };
     let seen: Vec<_> = pictures.iter().map(of).collect();

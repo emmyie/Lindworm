@@ -5,15 +5,15 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
 use crate::blocks::moved;
 use crate::camera::{camera_of, shaken};
-use crate::drawing::{Ranking, backdrop_around};
+use crate::drawing::{Moved, Ranking, backdrop_around};
 use crate::interface::{Area, Showing, is_dim, overlay_around, player_of_overlay};
-use crate::particles::Spot;
+use crate::particles::{Left, Spot};
 use crate::sprite::sheet_of;
 use crate::tween::tint;
 use crate::view::{Cameras, View, own_view};
 use crate::{
     Align, Blocks, Cells, Color, Dot, Form, Mark, Outline, Overlay, Particles, Piece, Place,
-    Points, Ribbon, Sprite, Text, Tiles, Vertical, pieces,
+    Points, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
 };
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
@@ -158,6 +158,14 @@ impl Item {
                 ribbon.bends.iter_mut().for_each(|bend| bend.at = moved(bend.at, way));
             }
             Look::Shape { .. } | Look::Sprite(_) | Look::Tiles(..) | Look::Text(_) => {}
+        }
+    }
+
+    /// Goes to where the backdrop around it is.
+    fn go_with(&mut self, moved: Option<Moved>) {
+        if let Some(Moved { way, repeat }) = moved {
+            self.go(way);
+            self.repeat = repeat;
         }
     }
 
@@ -380,17 +388,18 @@ impl Picture {
             let item = item(id, &place, size, text.color, look);
             items.push((text.order, Item { glow: text.glow, ..item }));
         }
-        let own = blocks.particles.iter().filter(|(id, _)| is_shown(*id)).map(|(id, particles)| {
-            (id, particles, Spot::of(id, blocks.objects, blocks.place, blocks.overlay))
-        });
-        let nowhere = || (Spot::nowhere(), Place::default());
-        let loose = blocks.loose.iter().filter(|(id, _)| is_shown(*id));
-        let loose = loose.map(|(id, particles)| (id, particles, nowhere()));
-        for (id, particles, (spot, around)) in own.chain(loose) {
-            let swarm = Swarm::new(particles, (&spot, &around), sight.as_ref(), blocks);
-            let place = place_of(id);
-            let item = item(id, &place, Vec2::ZERO, Color::WHITE, Look::Particles(swarm));
-            items.push((particles.order, Item { glow: particles.glow, ..item }));
+        let swarm_of = |id, particles: &Particles, at: (Spot, Place), moved: Option<Moved>| {
+            let sight = match moved {
+                Some(moved) => sight.and_then(|sight| moved.sight(sight)),
+                None => sight,
+            };
+            let swarm = Swarm::new(particles, (&at.0, &at.1), sight.as_ref(), blocks);
+            let item = item(id, &place_of(id), Vec2::ZERO, Color::WHITE, Look::Particles(swarm));
+            (particles.order, Item { glow: particles.glow, ..item })
+        };
+        for (id, particles) in blocks.particles.iter().filter(|(id, _)| is_shown(*id)) {
+            let at = Spot::of(id, blocks.objects, blocks.place, blocks.overlay);
+            items.push(swarm_of(id, particles, at, backdrop_around(blocks, id, center)));
         }
         for (id, line) in blocks.line.iter().filter(|(id, _)| is_shown(*id)) {
             let Some(bends) = line.bends(id, blocks) else { continue };
@@ -398,22 +407,30 @@ impl Picture {
             let item = item(id, &place_of(id), Vec2::ZERO, line.color, Look::Ribbon(ribbon));
             items.push((line.order, Item { glow: line.glow, ..item }));
         }
-        let own = blocks.trail.iter().filter(|(id, _)| is_shown(*id)).map(|(id, trail)| {
-            (id, trail, Spot::of(id, blocks.objects, blocks.place, blocks.overlay).1)
-        });
-        let loose = blocks.loose.trails.iter();
-        let loose = loose.filter_map(|trail| Some((trail.owner()?, trail, Place::default())));
-        let loose = loose.filter(|(id, ..)| is_shown(*id));
-        for (id, trail, around) in own.chain(loose).filter(|(_, trail, _)| !trail.is_gone()) {
+        let trail_of = |id, trail: &Trail, around: Place| {
             let look = Look::Ribbon(trail.ribbon(&around));
             let item = item(id, &Place::default(), Vec2::ZERO, trail.color, look);
-            items.push((trail.order, Item { glow: trail.glow, ..item }));
+            (trail.order, Item { glow: trail.glow, ..item })
+        };
+        let trails = blocks.trail.iter().filter(|(_, trail)| !trail.is_gone());
+        for (id, trail) in trails.filter(|(id, _)| is_shown(*id)) {
+            let (_, around) = Spot::of(id, blocks.objects, blocks.place, blocks.overlay);
+            items.push(trail_of(id, trail, around));
         }
         for (_, item) in &mut items {
-            if let Some(moved) = backdrop_around(blocks, item.object, center) {
-                item.go(moved.way);
-                item.repeat = moved.repeat;
-            }
+            item.go_with(backdrop_around(blocks, item.object, center));
+        }
+        // What is left of objects that are gone knows its backdrop itself.
+        for (id, Left { it, layer }) in blocks.loose.particles().filter(|(id, _)| is_shown(*id)) {
+            let moved = layer.as_ref().map(|layer| layer.moved(center));
+            let (order, mut item) = swarm_of(id, it, (Spot::nowhere(), Place::default()), moved);
+            item.go_with(moved);
+            items.push((order, item));
+        }
+        for (id, Left { it, layer }) in blocks.loose.trails().filter(|(id, _)| is_shown(*id)) {
+            let (order, mut item) = trail_of(id, it, Place::default());
+            item.go_with(layer.as_ref().map(|layer| layer.moved(center)));
+            items.push((order, item));
         }
         if blocks.tween.iter().next().is_some() {
             for (_, item) in &mut items {
@@ -472,7 +489,7 @@ impl Picture {
             bloom: camera.bloom.saturating_mul(blocks.settings.bloom.max(Fx::ZERO)),
             hard_edges: !blocks.settings.smooth_edges,
             items,
-            marks: blocks.debug.marks().to_vec(),
+            marks: if is_clear { Vec::new() } else { blocks.debug.marks().to_vec() },
         }
     }
 }

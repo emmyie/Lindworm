@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Bend, Button, EntityId, Fx, Game, Item, Look, Pad, Particles, Project, Scene, Swap, Tick,
-    Trail, Vec2, fx, vec2,
+    Bend, Button, Camera, Dot, EntityId, Fx, Game, Item, Look, Pad, Particles, Picture, Place,
+    Project, Scene, Shape, Swap, Tick, Trail, Vec2, fx, vec2,
 };
 use lindworm_run::{Recording, check_independent, check_rollback};
 use lindworm_world::RandomPlayer;
@@ -136,6 +136,21 @@ fn whoever_stands_further_down_is_in_front() {
     let hero = run.find("Hero");
     run.world.place[hero].position.y = fx!(-1);
     assert_eq!(run.drawn(), ["Floor", "Rock", "Tree", "Crown", "Hero"]);
+}
+
+#[test]
+fn what_is_sorted_by_height_inside_of_something_else_keeps_its_own_order() {
+    let run = Run::of(
+        &[
+            block(1, "Cart", None, "0 0", BY_HEIGHT),
+            block(2, "Crown", Some(4), "0 1", "    order 1\n"),
+            block(3, "Tree", Some(1), "0 1", BY_HEIGHT),
+            block(4, "Bush", Some(1), "0 0", BY_HEIGHT),
+            block(5, "Leaf", Some(4), "0 9", ""),
+        ]
+        .concat(),
+    );
+    assert_eq!(run.drawn(), ["Cart", "Tree", "Bush", "Leaf", "Crown"]);
 }
 
 /// A camera, and a hill in a layer.
@@ -326,6 +341,77 @@ fn particles_and_a_trail_both_go_on_without_their_object() {
     let count = |is_it: fn(&Look) -> bool| looks.iter().filter(|item| is_it(&item.look)).count();
     assert_eq!(count(|look| matches!(look, Look::Ribbon(_))), 1);
     assert_eq!(count(|look| matches!(look, Look::Particles(_))), 1);
+}
+
+/// A comet with a trail and smoke that is inside of something with these lines.
+fn comet_in(around: &str) -> (Run, EntityId) {
+    let around = format!("\nobject 00000001 Around\n  place\n{around}");
+    let mut run = Run::of(&(around + &block(2, "Comet", Some(1), "0 0", "")));
+    let id = run.find("Comet");
+    run.world.trail.set(id, Trail { life: fx!(1), ..Trail::default() });
+    let smoke = Particles { burst: 3, life: fx!(1), ..Particles::default() };
+    run.world.particles.set(id, smoke);
+    fly_on(&mut run, id, 10);
+    (run, id)
+}
+
+#[test]
+fn nothing_appears_when_something_hidden_is_removed() {
+    let (mut run, id) = comet_in("  drawing\n    hidden true\n");
+    assert_eq!(run.items().len(), 0);
+    run.world.objects.remove(id);
+    run.step(2);
+    assert_eq!(run.items().len(), 0);
+}
+
+#[test]
+fn what_is_left_of_something_stays_in_its_layer() {
+    let around = "  drawing\n    order 5\n  backdrop\n    scroll 0 0\n    drift 6 0\n";
+    for is_whole in [false, true] {
+        let (mut run, id) = comet_in(around);
+        let camera = run.world.objects.add("Camera");
+        run.world.place.set(camera, Place::default());
+        run.world.camera.set(camera, Camera::default());
+        let wall = run.world.objects.add("Wall");
+        run.world.place.set(wall, Place::default());
+        run.world.shape.set(wall, Shape { order: 3, ..Shape::default() });
+        run.world.place[camera].position = vec2!(50, 0);
+        // The oldest place that both know.
+        let end = |run: &Run| run.ribbons()[0][0].at;
+        let mut before = Run { world: run.world.clone(), tick: run.tick };
+        before.step(3);
+        run.world.objects.remove(if is_whole { run.find("Around") } else { id });
+        run.step(3);
+        assert_eq!(end(&run), end(&before), "it is where it would be anyway");
+        let is_wall = |item: &Item| item.object == wall;
+        assert_eq!(run.items().iter().position(is_wall), Some(0), "and still in front");
+        run.step(90);
+        assert!(run.world.picture().items.iter().all(is_wall), "it fades");
+    }
+}
+
+/// The window leaves out particles that nobody can see.
+#[test]
+fn particles_in_a_layer_are_seen_wherever_the_camera_is() {
+    for layer in ["    scroll 0 0\n", "    repeat 20 0\n"] {
+        let (mut run, _) = comet_in(&format!("  backdrop\n{layer}"));
+        let camera = run.world.objects.add("Camera");
+        run.world.place.set(camera, Place::default());
+        run.world.camera.set(camera, Camera::default());
+        run.world.place[camera].position = vec2!(500, 0);
+        run.step(1);
+        let dots = |picture: Picture| -> Vec<Dot> {
+            let looks = picture.items.into_iter().map(|item| item.look);
+            let dots = looks.flat_map(|look| match look {
+                Look::Particles(swarm) => swarm.dots,
+                _ => Vec::new(),
+            });
+            dots.collect()
+        };
+        let all = dots(run.world.picture());
+        assert!(!all.is_empty());
+        assert_eq!(dots(run.world.pictures_in(0).remove(0)), all, "{layer}");
+    }
 }
 
 /// What players choose only changes what they see.

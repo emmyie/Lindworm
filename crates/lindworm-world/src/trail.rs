@@ -5,7 +5,7 @@ use core::fmt;
 
 use lindworm_sim::{EntityId, Fx, Vec2, hash_fields};
 
-use crate::particles::{Emitting, Spot};
+use crate::particles::{Emitting, Left, Spot};
 use crate::tween::tint;
 use crate::{Color, Component, Place, TICKS_PER_SECOND, fx};
 
@@ -147,8 +147,11 @@ pub(crate) fn follow_all(world: &mut Emitting) {
         }
     }
     if !world.is_paused {
-        world.loose.trails.iter_mut().for_each(|trail| trail.advance(None));
-        world.loose.trails.retain(|trail| !trail.is_gone());
+        for left in &mut world.loose.trails {
+            left.it.advance(None);
+            left.drift();
+        }
+        world.loose.trails.retain(|left| !left.it.is_gone());
     }
 }
 
@@ -157,15 +160,15 @@ pub(crate) fn let_trails_loose(world: &mut Emitting) {
     let is_leaving = world.objects.leaving();
     for (id, trail) in world.trail.iter().filter(|(id, _)| is_leaving(*id)) {
         let (spot, _) = Spot::of(id, world.objects, world.place, world.overlay);
-        if trail.is_gone() || spot.is_in_overlay() {
-            continue;
-        }
+        let is_seen = !trail.is_gone() && !spot.is_in_overlay();
+        let Some(order) = world.order_around(id).filter(|_| is_seen) else { continue };
         let mut loose = trail.clone();
+        loose.order = loose.order.saturating_add(order);
         // Nothing else knows any more how far it had faded.
         for color in [&mut loose.color, &mut loose.end_color] {
             tint(world.tween, world.objects, id, color);
         }
-        world.loose.trails.push(loose);
+        world.loose.trails.push(Left { it: loose, layer: world.layer_around(id) });
     }
 }
 

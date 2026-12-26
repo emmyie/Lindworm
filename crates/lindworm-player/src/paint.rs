@@ -111,15 +111,21 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
 }
 
 /// How far each copy of an item is from its place, for one that repeats. All those are there that
-/// could be seen.
+/// could be seen and told apart: while somebody drags the number up from 0, there would be
+/// millions of clouds on top of each other.
 fn copies(canvas: &Canvas, item: &Drawn) -> Vec<[f32; 2]> {
-    let reach = reach(item);
+    /// How many copies can lie on top of each other, to one side.
+    const LAYERS: f32 = 8.0;
+    /// About a pixel, as a part of half the window.
+    const PIXEL: f32 = 1.0 / 500.0;
+    let (reach, extent) = (reach(item), extent(item));
     let [across, up] = [0, 1].map(|axis| {
-        let repeat = item.repeat[axis];
-        if repeat <= 0.0 {
+        if item.repeat[axis] <= 0.0 {
             return vec![0.0];
         }
-        let far = canvas.view_half[axis] + reach + repeat / 2.0;
+        let least = (extent[axis] * 2.0 / LAYERS).max(canvas.view_half[axis] * PIXEL);
+        let repeat = item.repeat[axis] * (least / item.repeat[axis]).ceil().max(1.0);
+        let far = canvas.view_half[axis] + reach[axis] + repeat / 2.0;
         let way = canvas.camera[axis] - item.center[axis];
         let (first, last) = ((way - far) / repeat, (way + far) / repeat);
         (first.ceil() as i32..=last.floor() as i32).map(|place| place as f32 * repeat).collect()
@@ -127,12 +133,25 @@ fn copies(canvas: &Canvas, item: &Drawn) -> Vec<[f32; 2]> {
     up.iter().flat_map(|up| across.iter().map(|across| [*across, *up])).collect()
 }
 
-/// How far from its center something of an item can be, about.
-fn reach(item: &Drawn) -> f32 {
-    let size = item.half[0].hypot(item.half[1]);
-    let far = |at: [f32; 2]| (at[0] - item.center[0]).hypot(at[1] - item.center[1]);
+/// Half of the width and height that an item surely covers. It is too small where nobody knows.
+fn extent(item: &Drawn) -> [f32; 2] {
     match &item.look {
-        DrawnLook::Shape { .. } | DrawnLook::Sprite(_) => size,
+        DrawnLook::Shape { .. } | DrawnLook::Sprite(_) => reach(item),
+        DrawnLook::Text(_) => [item.half[1]; 2],
+        DrawnLook::Tiles(..) => item.half,
+        DrawnLook::Particles(_) | DrawnLook::Ribbon { .. } => [0.0; 2],
+    }
+}
+
+/// How far from its center something of an item can be to the sides and up or down, about.
+fn reach(item: &Drawn) -> [f32; 2] {
+    let ([x, y], (sin, cos)) = (item.half, item.angle.sin_cos());
+    let size = x.hypot(y);
+    let far = |at: [f32; 2]| (at[0] - item.center[0]).hypot(at[1] - item.center[1]);
+    let far = match &item.look {
+        DrawnLook::Shape { .. } | DrawnLook::Sprite(_) => {
+            return [(x * cos).abs() + (y * sin).abs(), (x * sin).abs() + (y * cos).abs()];
+        }
         DrawnLook::Tiles(_, chunks, _) => {
             let side = Cells::CHUNK_SIDE;
             let corners = chunks.iter().flat_map(|([x, y], _)| [[x, y], [x + side, y + side]]);
@@ -140,7 +159,7 @@ fn reach(item: &Drawn) -> f32 {
             size * 2.0 * cells.unwrap_or(0) as f32
         }
         // Nobody knows how many letters fit on a line before they are painted.
-        DrawnLook::Text(words) => size.max(item.half[1] * 3.0 * words.text.len() as f32),
+        DrawnLook::Text(words) => size.max(y * 3.0 * words.text.len() as f32),
         DrawnLook::Particles(swarm) => {
             let dots =
                 swarm.dots.iter().map(|dot| far(dot.center) + dot.half[0].hypot(dot.half[1]));
@@ -149,7 +168,8 @@ fn reach(item: &Drawn) -> f32 {
         DrawnLook::Ribbon { bends, .. } => {
             bends.iter().map(|bend| far(bend.at) + bend.half).fold(0.0, f32::max)
         }
-    }
+    };
+    [far; 2]
 }
 
 /// The same item somewhere else.
@@ -514,6 +534,31 @@ mod tests {
         assert!(half.items[0].angle.abs() < 0.1, "it turns the short way");
         let new = view_between(&scenery(1, 0.0, 0.0), &scenery(2, 4.0, 1.0), 0.5);
         assert_eq!(new.items[0].center[0], 4.0, "a new object does not fly in");
+    }
+
+    #[test]
+    fn copies_that_nobody_could_tell_apart_are_left_out() {
+        let canvas = Canvas::new([16.0, 9.0]);
+        let look = DrawnLook::Shape {
+            round: false,
+            corners: Vec::new(),
+            corner: 0.0,
+            border: 0.0,
+            border_color: [0; 4],
+        };
+        let count = |half: [f32; 2], repeat: [f32; 2]| {
+            let mut item = scenery(1, 0.0, 0.0).items.remove(0);
+            (item.half, item.repeat, item.look) = (half, repeat, look.clone());
+            copies(&canvas, &item).len()
+        };
+        // Stars, and lines like those of an old screen.
+        assert_eq!(count([0.1, 0.1], [1.0, 1.0]), 33 * 19);
+        assert!((181..=183).contains(&count([40.0, 0.05], [0.0, 0.1])));
+        // Somebody drags the number up from 0.
+        for repeat in [1.0 / 65536.0, 0.001, 0.01, 0.1] {
+            assert!(count([8.0, 8.0], [repeat; 2]) < 2_000, "clouds every {repeat}");
+            assert!(count([0.0, 0.0], [repeat; 2]) < 2_000_000, "dots every {repeat}");
+        }
     }
 
     #[test]

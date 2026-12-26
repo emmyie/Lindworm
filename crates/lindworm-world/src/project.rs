@@ -549,7 +549,7 @@ pub fn end_tick(world: &mut impl Project) {
 pub fn bytes(blocks: &Blocks) -> u64 {
     const OF_AN_OBJECT: u64 = 500;
     let own = blocks.particles.iter().map(|(_, particles)| particles.bytes());
-    let loose = blocks.loose.iter().map(|(_, particles)| particles.bytes());
+    let loose = blocks.loose.particles().map(|(_, left)| left.it.bytes());
     u64::from(blocks.objects.count()) * OF_AN_OBJECT + own.chain(loose).sum::<u64>()
 }
 
@@ -1216,6 +1216,8 @@ macro_rules! __world {
                     objects: &self.objects,
                     place: &self.place,
                     overlay: &self.overlay,
+                    drawing: &self.drawing,
+                    backdrop: &self.backdrop,
                     tween: &self.tween,
                     particles: &mut self.particles,
                     trail: &mut self.trail,

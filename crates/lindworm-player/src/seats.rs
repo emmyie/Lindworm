@@ -21,14 +21,18 @@ pub enum Seat {
 /// The place of each player.
 #[derive(Default, Debug)]
 pub struct Seats {
-    /// From player 1 on. It is empty while only one person can play.
+    /// From player 1 on, up to the last one who ever sat down. It is empty while only one person
+    /// can play.
     all: Vec<Option<Seat>>,
+    /// How many can play. Rules may say any number.
+    places: usize,
 }
 
 impl Seats {
     /// Follows how many can play. Player 1 keeps what was used last, and whoever has no place
     /// any more leaves.
     pub fn set_places(&mut self, places: usize, last: Device) {
+        self.places = places;
         if places < 2 {
             self.all.clear();
             return;
@@ -37,7 +41,7 @@ impl Seats {
             let first = if last == Device::SecondKeys { Device::Keyboard } else { last };
             self.all.push(Some(Seat::Device(first)));
         }
-        self.all.resize(places, None);
+        self.all.truncate(places);
     }
 
     /// Somebody pressed something on this. If nobody has it, they get the place of somebody
@@ -50,6 +54,8 @@ impl Seats {
         let place = lost.or_else(|| self.all.iter().position(Option::is_none));
         if let Some(place) = place {
             self.all[place] = Some(Seat::Device(device));
+        } else if !self.all.is_empty() && self.all.len() < self.places {
+            self.all.push(Some(Seat::Device(device)));
         }
     }
 
@@ -120,6 +126,16 @@ mod tests {
         assert_eq!(players(&seats).len(), 2, "player 3 has to go");
         seats.set_places(1, OTHER);
         assert!(players(&seats).is_empty(), "everything is for player 1");
+    }
+
+    /// Rules can let in as many as they like.
+    #[test]
+    fn places_that_nobody_has_cost_nothing() {
+        let mut seats = Seats::default();
+        seats.set_places(usize::MAX, PAD);
+        seats.sit(OTHER);
+        assert_eq!(seats.player_with(OTHER), Some(2));
+        assert!(seats.all.capacity() < 100);
     }
 
     #[test]

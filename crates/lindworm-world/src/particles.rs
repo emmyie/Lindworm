@@ -9,14 +9,15 @@ use core::fmt;
 use lindworm_sim::{Angle, EntityId, Fx, StateHash, StateHasher, Table, Vec2, fx};
 
 use crate::blocks::{distance, moved, turned};
+use crate::drawing::Layer;
 use crate::interface::Area;
 use crate::picture::length;
 use crate::rebuild::Rebuild;
 use crate::trail::{follow_all, let_trails_loose};
 use crate::tween::tint;
 use crate::{
-    Choice, Color, Component, Form, Objects, Overlay, PictureFile, Place, STEP, TICKS_PER_SECOND,
-    Trail, Tween,
+    Backdrop, Choice, Color, Component, Drawing, Form, Objects, Overlay, PictureFile, Place, STEP,
+    TICKS_PER_SECOND, Trail, Tween,
 };
 
 /// Where new particles appear.
@@ -633,6 +634,8 @@ pub struct Emitting<'a> {
     pub objects: &'a Objects,
     pub place: &'a Table<Place>,
     pub overlay: &'a Table<Overlay>,
+    pub drawing: &'a Table<Drawing>,
+    pub backdrop: &'a Table<Backdrop>,
     pub tween: &'a Table<Tween>,
     pub particles: &'a mut Table<Particles>,
     pub trail: &'a mut Table<Trail>,
@@ -660,11 +663,12 @@ pub fn emit(mut world: Emitting) {
         }
     }
     if !world.is_paused {
-        for particles in &mut world.loose.particles {
-            particles.cloud.time += 1;
-            particles.cloud.forget_old();
+        for left in &mut world.loose.particles {
+            left.it.cloud.time += 1;
+            left.it.cloud.forget_old();
+            left.drift();
         }
-        world.loose.particles.retain(|particles| particles.count() > 0);
+        world.loose.particles.retain(|left| left.it.count() > 0);
     }
 }
 
@@ -706,14 +710,45 @@ pub fn keep_for_editor(before: Emitting, now: Emitting) {
 /// its rocket.
 #[derive(Clone, Default)]
 pub struct Loose {
-    particles: Vec<Particles>,
-    pub(crate) trails: Vec<Trail>,
+    particles: Vec<Left<Particles>>,
+    pub(crate) trails: Vec<Left<Trail>>,
+}
+
+/// What an object leaves behind.
+#[derive(Clone)]
+pub(crate) struct Left<T> {
+    pub it: T,
+    /// The backdrop that it was in.
+    pub layer: Option<Layer>,
+}
+
+impl<T> Left<T> {
+    /// Goes on by one tick, as the backdrop does or would do.
+    pub(crate) fn drift(&mut self) {
+        if let Some(layer) = &mut self.layer {
+            layer.backdrop.age = layer.backdrop.age.saturating_add(1);
+        }
+    }
+}
+
+impl<T: StateHash> StateHash for Left<T> {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        self.it.hash_into(hasher);
+        if let Some(layer) = &self.layer {
+            layer.hash_into(hasher);
+        }
+    }
 }
 
 impl Loose {
     /// The object of each, which is gone, and the particles.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (EntityId, &Particles)> {
-        self.particles.iter().filter_map(|particles| Some((particles.cloud.owner?, particles)))
+    pub(crate) fn particles(&self) -> impl Iterator<Item = (EntityId, &Left<Particles>)> {
+        self.particles.iter().filter_map(|left| Some((left.it.cloud.owner?, left)))
+    }
+
+    /// The same for the trails.
+    pub(crate) fn trails(&self) -> impl Iterator<Item = (EntityId, &Left<Trail>)> {
+        self.trails.iter().filter_map(|left| Some((left.it.owner()?, left)))
     }
 
     pub(crate) fn clear(&mut self) {
@@ -725,15 +760,34 @@ impl Loose {
     }
 }
 
+impl Emitting<'_> {
+    /// By how much an object is in front because of what it is in. Nothing if it is hidden.
+    pub(crate) fn order_around(&self, id: EntityId) -> Option<i32> {
+        let around = core::iter::once(id).chain(self.objects.parents(id));
+        let mut drawings = around.filter_map(|id| self.drawing.get(id));
+        drawings.try_fold(0i32, |order, drawing| {
+            (!drawing.hidden).then(|| order.saturating_add(drawing.order))
+        })
+    }
+
+    pub(crate) fn layer_around(&self, id: EntityId) -> Option<Layer> {
+        Layer::around(id, self.objects, self.place, self.backdrop)
+    }
+}
+
 /// Runs right before objects are removed.
 pub fn let_loose(mut world: Emitting) {
     let_trails_loose(&mut world);
     let is_leaving = world.objects.leaving();
-    for (id, particles) in world.particles.iter_mut().filter(|(id, _)| is_leaving(*id)) {
+    let leaving: Vec<EntityId> =
+        world.particles.ids().into_iter().filter(|id| is_leaving(*id)).collect();
+    for id in leaving {
         let (spot, _) = Spot::of(id, world.objects, world.place, world.overlay);
-        if particles.follows || spot.is_in_overlay {
+        let (order, layer) = (world.order_around(id), world.layer_around(id));
+        let Some(particles) = world.particles.get_mut(id) else { continue };
+        let Some(order) = order.filter(|_| !particles.follows && !spot.is_in_overlay) else {
             continue;
-        }
+        };
         particles.cloud.begin(id, &spot, world.tick);
         // A rule may have thrown some in this very tick.
         let wanted = core::mem::take(&mut particles.cloud.wanted);
@@ -742,11 +796,12 @@ pub fn let_loose(mut world: Emitting) {
             continue;
         }
         let mut loose = Particles { on: false, ..particles.clone() };
+        loose.order = loose.order.saturating_add(order);
         // Nothing else knows any more how far they had faded.
         for color in [&mut loose.color, &mut loose.middle_color, &mut loose.end_color] {
             tint(world.tween, world.objects, id, color);
         }
-        world.loose.particles.push(loose);
+        world.loose.particles.push(Left { it: loose, layer });
     }
 }
 
