@@ -272,6 +272,66 @@ fn what_is_hit_goes_away_as_if_it_had_been_awake() {
     }
 }
 
+/// A map with these cells, filled with the first tile.
+fn map_of(world: &mut World, position: Vec2, cells: &[[i32; 2]]) -> EntityId {
+    let map = world.objects.add("Map");
+    world.place.set(map, Place::at(position));
+    let mut tiles = Tiles { picture: "land.png".into(), ..Tiles::default() };
+    for [x, y] in cells {
+        tiles.cells.set(Cell::new(*x, *y), Some(Tile::new(0)));
+    }
+    world.tiles.set(map, tiles);
+    map
+}
+
+/// A block of tiles with a body, which something fast hits. It goes on as if it had been awake.
+#[test]
+fn a_map_that_sleeps_wakes_in_the_tick_in_which_it_is_hit() {
+    let after_a_hit = |sleeps: bool| {
+        let mut world = empty();
+        fixed(&mut world, "Floor", vec2!(0, -1), vec2!(60, 2));
+        let block = map_of(&mut world, vec2!(-0.5, 0), &[[0, 0]]);
+        world.body.set(block, Body { sleeps, ..Body::default() });
+        run(&mut world, 90);
+        assert_eq!(world.touches.is_asleep(block), sleeps);
+        let ball = loose(&mut world, "Ball", vec2!(-6, 0.5));
+        world.collider[ball].form = Form::Round;
+        let velocity = vec2!(60, 0);
+        world.body.set(ball, Body { velocity, gravity: Fx::ZERO, ..Body::default() });
+        run(&mut world, 8);
+        (world.place[block].position, world.body[block].velocity)
+    };
+    let ((place, velocity), (own_place, own_velocity)) = (after_a_hit(true), after_a_hit(false));
+    assert!(own_velocity.x > fx!(1), "it was hit: {own_velocity:?}");
+    let difference = [place.x - own_place.x, place.y - own_place.y];
+    assert!(difference.iter().all(|by| by.abs() < fx!(0.01)), "{difference:?}");
+    let difference = [velocity.x - own_velocity.x, velocity.y - own_velocity.y];
+    assert!(difference.iter().all(|by| by.abs() < fx!(0.1)), "{difference:?}");
+}
+
+/// Waking up is not touching again, and neither is starting to move. Rules that play a sound for
+/// a new touch stay quiet.
+#[test]
+fn what_wakes_or_starts_to_move_has_no_new_touches() {
+    let mut pile = Pile::new();
+    pile.world.body[pile.boxes[2]].velocity.x = fx!(0.2);
+    run(&mut pile.world, 1);
+    assert_eq!(pile.asleep(), [false; 3]);
+    let old: Vec<_> = pile.world.touches.iter().filter(|touch| touch.is_new).collect();
+    assert!(old.is_empty(), "{old:?}");
+    assert!(pile.world.touches.between(pile.floor, pile.boxes[0]).is_some());
+
+    // Two walls that overlap, and then a rule moves one of them.
+    let mut world = empty();
+    let one = fixed(&mut world, "One", vec2!(0, 0), SMALL);
+    let other = fixed(&mut world, "Other", vec2!(0.5, 0), SMALL);
+    run(&mut world, 3);
+    world.place[other].position.y += fx!(0.1);
+    run(&mut world, 1);
+    let touch = world.touches.between(one, other).expect("they still overlap");
+    assert!(!touch.is_new);
+}
+
 #[test]
 fn what_drifts_or_turns_slowly_goes_on() {
     let mut world = empty();

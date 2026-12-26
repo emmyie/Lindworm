@@ -74,6 +74,50 @@ fn assert_close(value: Fx, expected: Fx, by: Fx) {
     assert!((value - expected).abs() <= by, "{value} should be close to {expected}");
 }
 
+/// A wall one tile wide. The ball gets four units further in each tick.
+#[test]
+fn what_is_very_fast_does_not_fly_through_a_wall_of_tiles() {
+    let rows = ["..........#", "..........#", "..........#"];
+    let (mut world, _) = world(&rows);
+    let ball = loose(&mut world, vec2!(0.5, 1.5), Form::Round, vec2!(0.5, 0.5));
+    let velocity = vec2!(250, 0);
+    world.body.set(ball, Body { velocity, gravity: Fx::ZERO, ..Body::default() });
+    for _ in 0..20 {
+        step(&mut world);
+        assert!(world.place[ball].position.x < fx!(10), "{:?}", world.place[ball].position);
+    }
+}
+
+/// A rule moves a wall of tiles almost its own width in each tick, and the wall takes the box along.
+#[test]
+fn a_map_that_moves_fast_pushes_what_is_in_its_way() {
+    let (mut world, map) = world(&["#"]);
+    world.place[map].position = vec2!(-6, 0);
+    let ball = loose(&mut world, vec2!(0, 0.5), Form::Box, vec2!(1, 1));
+    world.body.set(ball, Body { gravity: Fx::ZERO, ..Body::default() });
+    run(&mut world, 1);
+    for _ in 0..12 {
+        world.place[map].position.x += fx!(0.9);
+        step(&mut world);
+        // The wall ends a unit to the right of where its object is, the box half a unit
+        // to the left of its middle.
+        let gap = world.place[ball].position.x - world.place[map].position.x - fx!(1.5);
+        assert!(gap > fx!(-0.1), "the wall is {} inside of the box", -gap);
+    }
+    assert!(world.place[ball].position.x > fx!(4));
+}
+
+/// The tiles deep inside of a block have no surface that could push anything out.
+#[test]
+fn what_is_deep_inside_of_a_wall_is_left_alone() {
+    let (mut world, _) = world(&["#########"; 9]);
+    let inside = loose(&mut world, vec2!(4.5, 4.5), Form::Box, vec2!(0.2, 0.2));
+    world.body.set(inside, Body { gravity: Fx::ZERO, ..Body::default() });
+    run(&mut world, 3);
+    assert_eq!(world.place[inside].position, vec2!(4.5, 4.5));
+    assert_eq!(world.touches.iter().count(), 0);
+}
+
 /// Whatever slides over a floor of tiles moves as if it were a single large box.
 #[test]
 fn nothing_gets_caught_where_tiles_meet() {
