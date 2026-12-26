@@ -591,7 +591,8 @@ impl Keys {
 
     /// Some players are there, and not only the first one.
     fn update_players<'a>(&mut self, window: u16, pads: impl Iterator<Item = &'a Pad>) {
-        if self.players.is_empty() {
+        let were_alone = self.players.is_empty();
+        if were_alone {
             // Until now, everything was theirs. What they already hold is not pressed again.
             let (now, ways, mouse) = (self.now, self.ways, self.mouse);
             let actions = self.actions.clone();
@@ -608,6 +609,8 @@ impl Keys {
             (player.is_here, player.is_lost) = (pad.is_here, pad.is_lost);
             // They all look at the same window.
             player.follow(if pad.is_here { *pad } else { Pad::default() }.with_window(window));
+            // Whoever does not have the mouse any more did not move it to the middle.
+            player.has_mouse_moved &= !were_alone && !player.has_joined;
             count = place + 1;
         }
         self.players.truncate(count);
@@ -1104,7 +1107,9 @@ mod tests {
         assert!(!keys.is_here(2) && !keys.of(2).held("jump") && keys.of(1).held("jump"));
 
         keys.join_up_to(2);
+        keys.update(&[jumps.with_mouse([900, 0])]);
         keys.update(&both(jumps, jumps));
+        assert!(!keys.of(1).has_mouse_moved(), "it is only somebody else's now");
         assert_eq!((keys.players(), keys.joined()), ([1, 2].into(), [2].into()));
         assert!(keys.of(2).pressed("jump"), "with what they joined with");
         assert!(!keys.of(1).pressed("jump"), "it was down before");
