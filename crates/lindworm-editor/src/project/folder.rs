@@ -53,6 +53,12 @@ pub struct Folder {
     root: PathBuf,
 }
 
+/// Whether this folder, in the folder `folder`, has the region files of a level.
+fn is_regions(folder: &str, name: &str) -> bool {
+    let is_in_scenes = folder == "scenes" || folder.starts_with("scenes/");
+    is_in_scenes && name.ends_with(".regions")
+}
+
 impl Folder {
     /// Makes a new project without any objects or components.
     pub fn create(root: &Path, name: &str) -> Result<Folder, String> {
@@ -185,6 +191,8 @@ impl Folder {
             .map(|entry| (entry.path().is_dir(), entry.file_name().to_string_lossy().into_owned()))
             .filter(|(_, name)| !name.starts_with('.'))
             .filter(|(_, name)| !(folder.is_empty() && HIDDEN.contains(&name.as_str())))
+            // The regions of a level are a part of it, and can be thousands of files.
+            .filter(|(is_folder, name)| !(*is_folder && is_regions(folder, name)))
             .collect();
         // Folders come first.
         found.sort_by_key(|(is_folder, name)| (!is_folder, name.to_lowercase()));

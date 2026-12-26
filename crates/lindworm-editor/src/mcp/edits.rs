@@ -31,6 +31,7 @@ use crate::motions::missing_frame;
 use crate::outline::MOST_TRACED;
 use crate::project::{ACTIONS, Folder, GAME_SETTINGS};
 use crate::ready;
+use crate::scenes::USUAL_REGION;
 use crate::sheets::make_smooth;
 use crate::stage::{Stage, collider_like};
 use crate::tables::{checked_row_name, renaming_row, set_value};
@@ -123,6 +124,11 @@ pub enum Edit {
     #[serde(rename = "remove_scene")]
     RemoveScene {
         scene: String,
+    },
+    /// Makes a level one that is loaded in regions with this side, or with 0 a whole one.
+    Regions {
+        scene: String,
+        side: Option<i32>,
     },
     Picture(PictureEdit),
     Paint(Painting),
@@ -283,6 +289,7 @@ fn make(
                 rename_scene(document, damaged, (&game.components, &game.tables), scene, name)
             }
             Edit::RemoveScene { scene } => remove_scene(document, scene),
+            Edit::Regions { scene, side } => set_regions(document, scene, side),
             Edit::Picture(ref picture) => match damaged.sheets.get(&picture.picture) {
                 // Saving would replace a file that somebody may want to repair.
                 Some(problem) => Err(format!(
@@ -605,6 +612,21 @@ fn remove_scene(document: &mut Document, name: String) -> Result<String, String>
     Ok(done)
 }
 
+fn set_regions(document: &mut Document, name: String, side: Option<i32>) -> Result<String, String> {
+    other_scene(document, &name)?;
+    let side = side.unwrap_or(USUAL_REGION);
+    if side < 0 {
+        return Err("the side of a region is a number of units, or 0 for a whole level".to_owned());
+    }
+    let done = match side {
+        0 => format!("{name} is loaded as a whole"),
+        side => format!("{name} is loaded in regions with a side of {side}"),
+    };
+    let changes = vec![Change::SetRegions(side)];
+    document.apply("Load in regions", [Change::In { scene: name, changes }]);
+    Ok(done)
+}
+
 fn change_picture(
     folder: &Folder,
     document: &mut Document,
@@ -697,7 +719,8 @@ fn apply(
         | Edit::RemoveLanguage { .. }
         | Edit::NewScene { .. }
         | Edit::RenameScene { .. }
-        | Edit::RemoveScene { .. } => unreachable!(),
+        | Edit::RemoveScene { .. }
+        | Edit::Regions { .. } => unreachable!(),
         Edit::Add { name, from, parent, components, .. } => {
             let made = from.as_deref().map(|from| make_ready(document, from)).unwrap_or_default();
             let name = match (name, &from) {

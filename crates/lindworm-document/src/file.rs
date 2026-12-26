@@ -8,6 +8,7 @@ use lindworm_world::{Actions, DataTable, GameSettings, Language, MAIN, Scene, Sc
 
 use crate::Document;
 use crate::piece::Piece;
+use crate::regions::{self, RegionTexts};
 
 const SHEET: &str = ".frames";
 const SCENE: &str = ".scene";
@@ -41,6 +42,8 @@ pub struct Files {
     refused: Option<Texts>,
     /// What is wrong with some of the files. They stay as they are.
     damaged: Damaged,
+    /// The region files as they were read last, so that only changed ones are read again.
+    read_regions: regions::Cache,
 }
 
 /// Problems by the names of the scenes, pictures and tables, and the codes of the languages.
@@ -57,12 +60,14 @@ pub struct Damaged {
 }
 
 /// What is in a file, or what is wrong with it if it is no text.
-type Content = Result<String, String>;
+pub(crate) type Content = Result<String, String>;
 
 /// What is in the files, by the same names.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
-struct Texts {
+pub(crate) struct Texts {
     scenes: BTreeMap<String, Content>,
+    /// The region files of levels, by names such as `island.regions/3_-2`.
+    regions: RegionTexts,
     sheets: BTreeMap<String, Content>,
     tables: BTreeMap<String, Content>,
     languages: BTreeMap<String, Content>,
@@ -126,6 +131,7 @@ impl Files {
             saved_revision: Some(0),
             refused: None,
             damaged: Damaged::default(),
+            read_regions: regions::Cache::default(),
         };
         files.known = files.read().map_err(|error| error.to_string())?;
         let (all, damaged) = files.parse(&files.known);
@@ -174,9 +180,10 @@ impl Files {
         document.all().game == self.saved.game
     }
 
-    fn read(&self) -> io::Result<Texts> {
+    fn read(&mut self) -> io::Result<Texts> {
         let mut texts = Texts::default();
         read_folder(&self.paths.scenes, SCENE, &mut texts.scenes)?;
+        texts.regions = self.read_regions.read(&self.paths.scenes)?;
         read_folder(&self.paths.animations, SHEET, &mut texts.sheets)?;
         read_folder(&self.paths.tables, TABLE, &mut texts.tables)?;
         read_folder(&self.paths.languages, LANGUAGE, &mut texts.languages)?;
@@ -199,6 +206,11 @@ impl Files {
                 }
                 Err(problem) => _ = damaged.scenes.insert(name.clone(), problem),
             }
+        }
+        // A level with a region file that cannot be read is missing, as a damaged scene is.
+        for (name, problem) in regions::join_into(&mut all, &texts.regions) {
+            all.others.retain(|(other, _)| *other != name);
+            damaged.scenes.insert(name, problem);
         }
         for (picture, text) in &texts.sheets {
             match read_sheet(picture, text) {
@@ -368,7 +380,8 @@ impl Files {
         document: &mut Document,
         names: &[String],
     ) -> Result<(), SaveError> {
-        let news = self.news(self.read().map_err(SaveError::File)?);
+        let texts = self.read().map_err(SaveError::File)?;
+        let news = self.news(texts);
         let (free, both): (Vec<&Piece>, Vec<&Piece>) =
             news.changed.iter().partition(|piece| self.is_free(document, &news, piece));
         self.take(document, &news, &free);
@@ -386,6 +399,11 @@ impl Files {
 
     fn write(&mut self, document: &Document) -> io::Result<()> {
         let all = document.all();
+        let (scenes, region_files) = regions::divide(document);
+        // Before the scene files change, which say which levels there were.
+        let mut region_files =
+            regions::prepare(&self.paths.scenes, region_files, &self.known, &self.damaged)?;
+
         let sheets = all.sheets.iter().map(|sheet| (sheet.picture.as_str(), sheet.write()));
         let is_plain = |picture: &str, content: &Content| {
             read_sheet(picture, content).is_ok_and(|sheet| sheet.is_plain())
@@ -422,24 +440,27 @@ impl Files {
             normal: &|code, content| Some(read_language(code, content).ok()?.write()),
             is_kept: &|_, _| false,
         };
-        let scenes = document.scenes().map(|(name, scene)| (name, scene.write_objects()));
+        // A level can be damaged because of one of its region files, and its own file is fine.
+        let broken: BTreeSet<String> = self.damaged.scenes.keys().cloned().collect();
         let mut scene_files = Folder {
             path: &self.paths.scenes,
             ending: SCENE,
             known: &mut self.known.scenes,
             damaged: &mut self.damaged.scenes,
             normal: &|_, content| Some(read_scene(content).ok()?.write_objects()),
-            is_kept: &|_, _| false,
+            is_kept: &|name, _| broken.contains(name),
         };
         // If one of them cannot be written, no file changes.
         let sheets = sheet_files.prepare(sheets.collect())?;
         let tables = table_files.prepare(tables.collect())?;
         let languages = language_files.prepare(languages.collect())?;
+        let scenes = scenes.iter().map(|(name, text)| (name.as_str(), text.clone()));
         let scenes = scene_files.prepare(scenes.collect())?;
         sheet_files.put(sheets.wanted)?;
         table_files.put(tables.wanted)?;
         language_files.put(languages.wanted)?;
         scene_files.put(scenes.wanted)?;
+        region_files.put(&mut self.known.regions)?;
         let (actions, new_actions) = actions;
         if let Some(file) = new_actions {
             file.put()?;
@@ -456,6 +477,7 @@ impl Files {
         table_files.remove(tables.unneeded)?;
         language_files.remove(languages.unneeded)?;
         scene_files.remove(scenes.unneeded)?;
+        region_files.remove(&self.paths.scenes, &mut self.known.regions)?;
         self.remember(document);
         Ok(())
     }
@@ -476,6 +498,14 @@ struct News {
 }
 
 impl Texts {
+    pub(crate) fn scene_names(&self) -> impl Iterator<Item = &String> {
+        self.scenes.keys()
+    }
+
+    pub(crate) fn regions(&self) -> &RegionTexts {
+        &self.regions
+    }
+
     fn content(&self, piece: &Piece) -> Option<&Content> {
         match piece {
             Piece::Scene(name) => self.scenes.get(name),
@@ -487,11 +517,23 @@ impl Texts {
         }
     }
 
+    fn is_same(&self, piece: &Piece, other: &Texts) -> bool {
+        let regions = match piece {
+            Piece::Scene(name) => {
+                regions::of(&self.regions, name).eq(regions::of(&other.regions, name))
+            }
+            _ => true,
+        };
+        regions && self.content(piece) == other.content(piece)
+    }
+
     /// The pieces whose files are not as they were.
     fn changed_since(&self, before: &Texts) -> Vec<Piece> {
         let mut pieces: BTreeSet<Piece> = BTreeSet::from([Piece::Actions, Piece::Game]);
         for texts in [self, before] {
             pieces.extend(texts.scenes.keys().cloned().map(Piece::Scene));
+            let levels = texts.regions.keys().filter_map(|name| regions::level_of(name));
+            pieces.extend(levels.map(|level| Piece::Scene(level.to_owned())));
             pieces.extend(texts.sheets.keys().cloned().map(Piece::Sheet));
             pieces.extend(texts.tables.keys().cloned().map(Piece::Table));
             pieces.extend(texts.languages.keys().cloned().map(Piece::Language));
@@ -500,8 +542,7 @@ impl Texts {
         // not taken over, and writing it all again loses nothing.
         let is_gone = !self.scenes.contains_key(MAIN);
         pieces.retain(|piece| {
-            let now = self.content(piece);
-            now != before.content(piece) && (now.is_some() || !is_gone)
+            !self.is_same(piece, before) && (self.content(piece).is_some() || !is_gone)
         });
         pieces.into_iter().collect()
     }
@@ -509,7 +550,12 @@ impl Texts {
     fn copy(&mut self, piece: &Piece, from: &Texts) {
         let content = from.content(piece).cloned();
         match piece {
-            Piece::Scene(name) => put(&mut self.scenes, name, content),
+            Piece::Scene(name) => {
+                put(&mut self.scenes, name, content);
+                self.regions.retain(|file, _| regions::level_of(file) != Some(name));
+                let theirs = regions::of(&from.regions, name);
+                self.regions.extend(theirs.map(|(file, text)| (file.clone(), text.clone())));
+            }
             Piece::Sheet(picture) => put(&mut self.sheets, picture, content),
             Piece::Table(name) => put(&mut self.tables, name, content),
             Piece::Language(code) => put(&mut self.languages, code, content),
@@ -703,20 +749,33 @@ fn read_folder(
     ending: &str,
     found: &mut BTreeMap<String, Content>,
 ) -> io::Result<()> {
-    if !folder.exists() {
-        return Ok(());
+    for (name, path) in find_files(folder, ending)? {
+        let content = match path.exists() {
+            true => read_text(&path)?,
+            false => Err("it is a link to a file that is not there".to_owned()),
+        };
+        found.insert(name, content);
     }
-    read_inside(folder, ending, "", &mut Vec::new(), found)
+    Ok(())
+}
+
+/// The names without their ending, and the paths, of all files with this ending in a folder.
+pub(crate) fn find_files(folder: &Path, ending: &str) -> io::Result<Vec<(String, PathBuf)>> {
+    let mut found = Vec::new();
+    if folder.exists() {
+        find_inside(folder, ending, "", &mut Vec::new(), &mut found)?;
+    }
+    Ok(found)
 }
 
 /// `before` is what the names in this folder start with, and `around` are the folders
 /// that it is in.
-fn read_inside(
+fn find_inside(
     folder: &Path,
     ending: &str,
     before: &str,
     around: &mut Vec<PathBuf>,
-    found: &mut BTreeMap<String, Content>,
+    found: &mut Vec<(String, PathBuf)>,
 ) -> io::Result<()> {
     let real = folder.canonicalize()?;
     if around.contains(&real) {
@@ -732,25 +791,21 @@ fn read_inside(
             continue;
         }
         if path.is_dir() {
-            read_inside(&path, ending, &format!("{before}{name}/"), around, found)?;
+            find_inside(&path, ending, &format!("{before}{name}/"), around, found)?;
         } else if let Some(stem) = name.strip_suffix(ending) {
-            let content = match path.exists() {
-                true => read_text(&path)?,
-                false => Err("it is a link to a file that is not there".to_owned()),
-            };
-            found.insert(format!("{before}{stem}"), content);
+            found.push((format!("{before}{stem}"), path.clone()));
         }
     }
     around.pop();
     Ok(())
 }
 
-fn naming(path: &Path, error: &io::Error) -> io::Error {
+pub(crate) fn naming(path: &Path, error: &io::Error) -> io::Error {
     io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 /// Errors name the file.
-fn read_text(path: &Path) -> io::Result<Content> {
+pub(crate) fn read_text(path: &Path) -> io::Result<Content> {
     let bytes = fs::read(path).map_err(|error| naming(path, &error))?;
     Ok(String::from_utf8(bytes).map_err(|error| {
         let good = &error.as_bytes()[..error.utf8_error().valid_up_to()];
@@ -772,13 +827,13 @@ pub fn write_file(path: &Path, content: &[u8]) -> io::Result<()> {
 
 /// A new content that waits beside the file that it is for. Without
 /// [`NewFile::put`], it goes away again.
-struct NewFile {
+pub(crate) struct NewFile {
     waits: PathBuf,
     path: PathBuf,
 }
 
 impl NewFile {
-    fn write(path: &Path, content: &[u8]) -> io::Result<NewFile> {
+    pub(crate) fn write(path: &Path, content: &[u8]) -> io::Result<NewFile> {
         // Renaming over a link would replace the link itself.
         let path = followed(path);
         if let Some(folder) = path.parent() {
@@ -802,7 +857,7 @@ impl NewFile {
         Ok(new)
     }
 
-    fn put(self) -> io::Result<()> {
+    pub(crate) fn put(self) -> io::Result<()> {
         fs::rename(&self.waits, &self.path)
     }
 }
@@ -1314,5 +1369,133 @@ mod tests {
         files.save(&mut document).unwrap();
         assert!(scenes.join("hut.scene").exists() && document.get("gate").is_some());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A project with a level of two regions, in a folder of its own.
+    fn in_regions(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("lindworm-{name}-{}", std::process::id()));
+        _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(folder.join("island.regions")).unwrap();
+        fs::write(folder.join("main.scene"), "lindworm-scene 1\n").unwrap();
+        let level = "lindworm-scene 1\n\nregions 32\n\nobject 00000001 Ground\n  place\n  tiles\n";
+        fs::write(folder.join("island.scene"), level).unwrap();
+        fs::write(folder.join("island.regions/0_0.region"), LEFT).unwrap();
+        fs::write(folder.join("island.regions/1_0.region"), RIGHT).unwrap();
+        folder
+    }
+
+    const LEFT: &str = "lindworm-region 1\n\nmap 00000001\n  0 0 1\n\nobject 00000002 Near\n  \
+                        place\n    position 2 0\n";
+    const RIGHT: &str = "lindworm-region 1\n\nobject 00000003 Far\n  place\n    position 40 0\n";
+
+    fn names_in(document: &Document) -> Vec<String> {
+        let level = document.all().other("island").map(|level| level.objects.as_slice());
+        level.unwrap_or_default().iter().map(|object| object.name.clone()).collect()
+    }
+
+    fn move_to(id: u32, position: &str) -> Change {
+        let (component, field) = ("place".to_owned(), "position".to_owned());
+        let value = Some(position.to_owned());
+        let change = Change::SetField { object: id, component, field, value };
+        Change::In { scene: "island".to_owned(), changes: vec![change] }
+    }
+
+    #[test]
+    fn a_level_in_regions_is_one_piece_in_the_document_and_saves_what_changed() {
+        let folder = in_regions("regions");
+        let read = |file: &str| fs::read_to_string(folder.join(file)).ok();
+        let (mut files, mut document) = Files::open(paths(&folder)).unwrap();
+        assert_eq!(names_in(&document), ["Ground", "Near", "Far"]);
+        let level = document.all().other("island").unwrap();
+        assert_eq!((level.regions, level.objects[0].part("tiles").unwrap().fields.len()), (32, 1));
+
+        // Nothing changed, so no file is written again.
+        let stamp = |file: &str| fs::metadata(folder.join(file)).unwrap().modified().unwrap();
+        let before = [stamp("island.scene"), stamp("island.regions/0_0.region")];
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        document.apply("Move", [move_to(3, "41 0")]);
+        files.save(&mut document).unwrap();
+        assert_eq!([stamp("island.scene"), stamp("island.regions/0_0.region")], before);
+        assert!(read("island.regions/1_0.region").unwrap().contains("position 41 0"));
+
+        // What moves to another region changes its file, and an empty one goes away.
+        document.apply("Move", [move_to(3, "70 0")]);
+        files.save(&mut document).unwrap();
+        assert_eq!(read("island.regions/1_0.region"), None);
+        assert!(read("island.regions/2_0.region").unwrap().contains("Far"));
+        assert_eq!(read("island.regions/0_0.region").as_deref(), Some(LEFT));
+        assert!(!read("island.scene").unwrap().contains("cells"));
+        assert_eq!(Files::open(paths(&folder)).unwrap().1.all(), document.all());
+
+        // Turned off, all of it is in the file of the level again.
+        let off = vec![Change::SetRegions(0)];
+        document.apply("Whole", [Change::In { scene: "island".to_owned(), changes: off }]);
+        files.save(&mut document).unwrap();
+        let level = read("island.scene").unwrap();
+        assert!(
+            level.contains("Near") && level.contains("Far") && level.contains("cells"),
+            "{level}"
+        );
+        assert!(!folder.join("island.regions").exists());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn another_program_can_change_a_region() {
+        let folder = in_regions("region-news");
+        let (mut files, mut document) = Files::open(paths(&folder)).unwrap();
+        assert_eq!(files.take_from_disk(&mut document), Ok(false));
+        let file = folder.join("island.regions/1_0.region");
+        fs::write(&file, RIGHT.replace("Far", "Farther")).unwrap();
+        assert_eq!(files.take_from_disk(&mut document), Ok(true));
+        assert_eq!(names_in(&document), ["Ground", "Near", "Farther"]);
+        assert!(files.is_saved(&document));
+
+        // Changed by both, so saving asks.
+        document.apply("Move", [move_to(3, "42 0")]);
+        fs::write(&file, RIGHT.replace("Far", "Farthest")).unwrap();
+        let Err(SaveError::Changed(names)) = files.save(&mut document) else { panic!("saved") };
+        assert_eq!(names, ["island.scene"]);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn regions_that_cannot_be_read_stay_as_they_are() {
+        for (name, file, text, problem) in [
+            ("broken", "island.regions/1_0.region", "half a region", "1_0.region, line 1"),
+            ("lost", "island.scene", "lindworm-scene 1\n\nregions 32\n", "tiles of a map"),
+            ("unmarked", "island.scene", "lindworm-scene 1\n", "no line `regions`"),
+        ] {
+            let folder = in_regions(name);
+            fs::write(folder.join(file), text).unwrap();
+            let (mut files, mut document) = Files::open(paths(&folder)).unwrap();
+            let found = files.damaged().scenes.get("island").cloned().unwrap_or_default();
+            assert!(found.contains(problem), "{name}: {found}");
+            assert!(document.all().other("island").is_none());
+            files.save(&mut document).unwrap();
+            for kept in ["island.scene", "island.regions/0_0.region", "island.regions/1_0.region"] {
+                assert!(folder.join(kept).exists(), "{name}: {kept}");
+            }
+            fs::remove_dir_all(&folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn regions_go_along_with_a_level_that_is_renamed_or_removed() {
+        let folder = in_regions("region-names");
+        fs::create_dir_all(folder.join("stray.regions")).unwrap();
+        fs::write(folder.join("stray.regions/0_0.region"), LEFT).unwrap();
+        let (mut files, mut document) = Files::open(paths(&folder)).unwrap();
+        let rename = Change::RenameScene { name: "island".to_owned(), new: "isle".to_owned() };
+        document.apply("Rename", [rename]);
+        files.save(&mut document).unwrap();
+        assert!(!folder.join("island.regions").exists());
+        assert!(folder.join("isle.regions/1_0.region").exists());
+        document.apply("Remove", [Change::RemoveScene { name: "isle".to_owned() }]);
+        files.save(&mut document).unwrap();
+        assert!(!folder.join("isle.regions").exists());
+        // Without a level of its name, a folder is nobody's to remove.
+        assert!(folder.join("stray.regions/0_0.region").exists());
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

@@ -18,6 +18,9 @@ use crate::project::{FileEntry, SCENES};
 use crate::stage::vector;
 use crate::workspace::{Screen, Workspace};
 
+/// The side of the regions of a level that was just made one that is loaded in them.
+pub const USUAL_REGION: i32 = 128;
+
 /// The name of the scene in this file of the project.
 pub fn scene_name(path: &str) -> Option<&str> {
     path.strip_prefix(SCENES)?.strip_prefix('/')?.strip_suffix(".scene")

@@ -147,6 +147,8 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     fn regions_mut(&mut self) -> &mut Regions;
 
+    fn log_mut(&mut self) -> &mut Log;
+
     /// Every table with its name, in the order they are shown in.
     fn tables(&self) -> Vec<(&'static str, &dyn AnyTable)>;
 
@@ -1574,6 +1576,10 @@ macro_rules! __world {
 
             fn regions_mut(&mut self) -> &mut $crate::Regions {
                 &mut self.__regions
+            }
+
+            fn log_mut(&mut self) -> &mut $crate::Log {
+                &mut self.log
             }
 
             fn tables_mut(

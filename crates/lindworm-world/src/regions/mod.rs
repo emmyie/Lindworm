@@ -11,6 +11,7 @@ pub use files::{join, split};
 
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -20,7 +21,7 @@ use core::fmt;
 use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Vec2};
 
 use crate::project::Blocks;
-use crate::{Cells, Choice, Project, SceneObject};
+use crate::{Cells, Choice, Project, Scene, SceneObject};
 
 /// What becomes of the objects of a region that is not needed any more.
 #[derive(Choice, Default, Debug)]
@@ -49,6 +50,18 @@ impl RegionKey {
     pub fn at(position: Vec2, side: i32) -> RegionKey {
         let count = |at: Fx| at.floor().div_euclid(side.max(1));
         RegionKey::new(count(position.x), count(position.y))
+    }
+
+    /// What its file is called, without the ending, such as `3_-2`.
+    pub fn name(self) -> String {
+        format!("{}_{}", self.x, self.y)
+    }
+
+    /// The reverse of [`RegionKey::name`].
+    pub fn from_name(name: &str) -> Option<RegionKey> {
+        let (x, y) = name.split_once('_')?;
+        let key = RegionKey::new(x.parse().ok()?, y.parse().ok()?);
+        (key.name() == name).then_some(key)
     }
 
     /// Its lower left and its upper right corner.
@@ -456,7 +469,7 @@ fn arrive(world: &mut impl Project, land: &dyn Land, level: &InRegions, key: Reg
     match &left {
         None => {
             put_tiles(world, level, &base.maps);
-            crate::load::add_region(world, &scenes, level.top, &level.own, &base.objects);
+            add_objects(world, &scenes, level, key, &base.objects);
         }
         Some(left) => {
             let is_kept = |map: u32| left.maps.iter().any(|(kept, _)| *kept == map);
@@ -474,6 +487,24 @@ fn arrive(world: &mut impl Project, land: &dyn Land, level: &InRegions, key: Reg
         regions.active.insert(at, key);
     }
     regions.asked.retain(|(asked, _)| *asked != key);
+}
+
+/// Adds the objects of a region that was not there yet, and says in the log what does not fit.
+fn add_objects(
+    world: &mut impl Project,
+    scenes: &Scene,
+    level: &InRegions,
+    key: RegionKey,
+    objects: &[SceneObject],
+) {
+    // Such as a reference to an object of another region, which may not be there.
+    for issue in crate::load::add_region(world, scenes, level.top, &level.own, objects) {
+        let (x, y, object) = (key.x, key.y, issue.object);
+        let (component, field, problem) = (issue.component, issue.field, issue.problem);
+        world
+            .log_mut()
+            .write(format!("Region {x} {y}, object {object:08x}, {component} {field}: {problem}"));
+    }
 }
 
 /// Sets tiles, but not where there is one already: rules put it there while the region was

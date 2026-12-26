@@ -199,13 +199,7 @@ impl Land for RegionFiles {
 
 /// The file of a region of a level, in the folder `scenes`.
 pub fn file_of(scenes: &Path, level: &str, key: RegionKey) -> PathBuf {
-    scenes.join(format!("{level}{FOLDER}")).join(format!("{}_{}{FILE}", key.x, key.y))
-}
-
-/// Which region a file with this name is, such as `3_-2.region`.
-pub fn key_of(name: &str) -> Option<RegionKey> {
-    let (x, y) = name.strip_suffix(FILE)?.split_once('_')?;
-    Some(RegionKey::new(x.parse().ok()?, y.parse().ok()?))
+    scenes.join(format!("{level}{FOLDER}")).join(format!("{}{FILE}", key.name()))
 }
 
 /// All region files in the folder `scenes`, with their level and which region they are.
@@ -226,7 +220,8 @@ pub fn region_files(scenes: &Path) -> io::Result<Vec<(String, RegionKey, PathBuf
             };
             if !entry.file_type()?.is_dir() {
                 let level = folder.strip_suffix(FOLDER);
-                if let Some((level, key)) = level.zip(key_of(&name)) {
+                let key = name.strip_suffix(FILE).and_then(RegionKey::from_name);
+                if let Some((level, key)) = level.zip(key) {
                     found.push((level.to_owned(), key, entry.path()));
                 }
             } else {

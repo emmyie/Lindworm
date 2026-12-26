@@ -118,6 +118,8 @@ The folders of animations, pictures, sounds and fonts start closed, so that the 
 
 If you rename a component, it changes `main.rs`, all your code and all scenes. If you delete one, it first tells you what will change. Deleted files go to your trash, and **Ctrl Z** brings them back.
 
+The menu of a level also has **Load in regions**, for [levels too large to be in memory all at once](objects.md#large-levels-in-regions).
+
 Scenes are renamed, copied, moved and deleted in the same way, also a whole folder of them. A new name reaches their copies, the fields that lead to them, and `add_scene`, `open_level` and `open_level_with` in your code. Before a scene is deleted, the editor says who still needs it. A scene does not go to your trash, but **Ctrl Z** brings it back while the project is open. The menu of a scene also starts the game with it, as **Play this scene** does.
 
 - The main scene keeps its name and place.

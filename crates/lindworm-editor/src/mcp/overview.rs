@@ -351,7 +351,11 @@ fn list_scene(text: &mut String, all: &Scene, name: &str, scene: &Scene, left: &
     let count = scene.objects.len();
     let is_cut = count > *left;
     let cut = if is_cut { format!(" ({count} objects, not all listed)") } else { String::new() };
-    let _ = writeln!(text, "{name}{cut}:");
+    let in_regions = match scene.regions {
+        0 => String::new(),
+        side => format!(" (loaded in regions of {side})"),
+    };
+    let _ = writeln!(text, "{name}{in_regions}{cut}:");
     add_objects(text, all, scene, None, 1, left);
     is_cut
 }

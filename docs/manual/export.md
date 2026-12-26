@@ -14,6 +14,8 @@ Press **Ctrl E** and choose what to export for. You can go on working meanwhile.
 
 The game contains every scene in the folder `scenes`, all pictures with their animations, all sounds and all fonts. It starts with the main scene.
 
+A game with [levels in regions](objects.md#large-levels-in-regions) also gets `NAME.land` beside the Linux or Windows program, which has to stay with it. A web export has it inside of the page.
+
 Next to each game is a `Licenses.txt`. It names the libraries and the two fonts of the engine that are part of the game. Most of their licenses ask you to include it when you share the game. If you use pictures, sounds or fonts of other people, look into their licenses before you share the game. Save the license as a text file next to them, such as `fonts/title-license.txt`, and it becomes a part of `Licenses.txt` too.
 
 An export uses the versions of these libraries that the engine was tested with, and writes them into the `Cargo.lock` of your project. Libraries that you added yourself keep their versions. A project that was made before exports worked like this also gets the line `exported = ["lindworm/window"]` in its `Cargo.toml`.

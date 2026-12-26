@@ -61,6 +61,31 @@ A new game starts like this. A game that was made with an older version of Lindw
 - A thing wakes and rests within an eighth of a second, not in the very tick in which a camera comes near. That is screens away from where anybody looks.
 - `world.is_resting(id)` tells whether an object rests.
 
+## Large levels in regions
+
+A level can be so large that it should not be in memory all at once. Then it is loaded **in regions**: squares of it, only those near the players.
+
+**Turn it on:** right-click the level's file and choose **Load in regions**. In the editor the level stays in one piece, and you work on it as before. Its file keeps what is always there, and a folder beside it, such as `scenes/island.regions`, gets one file for each square. An AI can do the same with the change `regions` of `edit_scene`.
+
+**When not to:** a level of a few screens is quicker as a whole, and resting is enough for it.
+
+**Always there** are maps (but not their tiles), cameras, menus, backdrops, objects without a place, and objects with **Always loaded** of the component [Far](#far), each with everything inside of it.
+
+**What happens to the rest:**
+
+- The tiles of a region are in their maps only while it is near. A map of such a level stays where it is.
+- Objects come when their region does, and then they stay, and [rest](#far-from-the-players). With the setting **Objects of far regions** on `Leave with it`, they are put away to save memory, and come back as they were.
+- What players and rules changed is kept, also of what was put away.
+
+**Good to know:**
+
+- A region comes half a second after it is needed, which is long before anybody sees it. It leaves only once it is well away, so nothing comes and goes at an edge.
+- Objects that refer to each other, such as a door and its switch, should both be **Always loaded**, or be in the same square. Otherwise the reference is empty, and the log says so.
+- An object that was put away keeps its ID, so a reference to it stays. It has no components meanwhile: ask `world.objects.is_away(id)` before you use one.
+- `world.is_loaded(place)` tells whether what is at a place is there yet.
+- A square is 128 units wide. A line `regions 64` in the scene file, or the change `regions` with a `side`, gives another size.
+- An exported game has all regions packed in one file beside the program, which has to stay there, or in its page on the web.
+
 ## Built-in components
 
 These come with the engine. The names are those you see in the editor, and in code they are written in small letters with `_`, such as `world.shape[id].border_color`.

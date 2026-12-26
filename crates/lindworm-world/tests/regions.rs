@@ -430,3 +430,34 @@ fn a_game_plays_a_level_in_one_piece_as_it_plays_its_files() {
     run(&mut world, 40);
     assert_eq!(world.tiles[ground].cells, Cells::parse("0 0 1*4").expect("cells"));
 }
+
+#[test]
+fn a_reference_to_another_region_is_named_in_the_log() {
+    let level = "lindworm-scene 1
+
+regions 32
+
+object 00000010 Ground
+  place
+  tiles
+
+object 00000020 Near
+  place
+    position 3 4
+  line
+    to 00000030
+
+object 00000030 Far
+  place
+    position 70 4
+";
+    let mut all = Scene::gather(MAIN_SCENE, &[("island", level)], &[]).expect("scenes");
+    all = all.in_regions();
+    all.level = Some("island".to_owned());
+    let world = Recording::<World>::new(0, &all).first_state().game().clone();
+    let lines = world.log.lines();
+    assert!(
+        lines.len() == 1 && lines[0].starts_with("Region 0 0, object 00000020, line to:"),
+        "{lines:?}"
+    );
+}

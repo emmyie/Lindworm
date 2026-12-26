@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use lindworm_document::Change;
 use lindworm_ui::{Entry, Icon, Id, Key, ROW, Rect, Style, Tab, Ui};
 use lindworm_world::MAIN;
 
@@ -14,7 +15,7 @@ use crate::project::files::{is_inside, name, parent};
 use crate::project::{
     ACTIONS, ANIMATIONS, FileEntry, GAME_SETTINGS, LANGUAGES, RUNS, SCENES, TABLES,
 };
-use crate::scenes::scene_name;
+use crate::scenes::{USUAL_REGION, scene_name};
 use crate::stage::snap;
 use crate::tables::table_name;
 use crate::used::Used;
@@ -67,6 +68,8 @@ enum Choice {
     /// Lists everything that uses the file.
     ShowUsers,
     ShowElsewhere,
+    /// Turns it on or off that a level is loaded in regions.
+    Regions,
 }
 
 pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
@@ -508,6 +511,9 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
                 ..entry(Icon::Play, info.name)
             };
             choices.push((Choice::Play, Entry { disabled: !workspace.run.is_ready(), ..play }));
+            let is_on = scene.is_some_and(|scene| is_in_regions(workspace, scene));
+            let icon = if is_on { Icon::Check } else { Icon::Grid };
+            choices.push((Choice::Regions, entry(icon, "Load in regions")));
         }
     } else {
         for kind in NewKind::ALL {
@@ -554,6 +560,11 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
             open(workspace, entry);
             _ = actions::perform(workspace, ui, Action::PlayScene);
         }
+        (Choice::Regions, Some(entry)) => {
+            if let Some(scene) = scene_name(&entry.path) {
+                switch_regions(workspace, scene);
+            }
+        }
         (Choice::New(kind), _) => {
             let folder = match (&found, kind) {
                 (None, NewKind::Folder) => String::new(),
@@ -568,8 +579,22 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui) {
             let folder = workspace.folder.path(&path);
             actions::open_elsewhere(workspace, &folder);
         }
-        (Choice::Open | Choice::Show | Choice::Play | Choice::ShowUsers, None) => {}
+        (Choice::Open | Choice::Show | Choice::Play | Choice::ShowUsers, None)
+        | (Choice::Regions, None) => {}
     }
+}
+
+fn is_in_regions(workspace: &Workspace, scene: &str) -> bool {
+    workspace.document.get(scene).is_some_and(|scene| scene.regions > 0)
+}
+
+/// Makes a level one that is loaded in regions of the usual size, or a whole one again.
+fn switch_regions(workspace: &mut Workspace, scene: &str) {
+    let side = if is_in_regions(workspace, scene) { 0 } else { USUAL_REGION };
+    let changes = vec![Change::SetRegions(side)];
+    let change = Change::In { scene: scene.to_owned(), changes };
+    let step = if side > 0 { "Load in regions" } else { "Load as a whole" };
+    workspace.apply(step, vec![change], None);
 }
 
 fn used_as(entry: &FileEntry) -> Option<Used<'_>> {

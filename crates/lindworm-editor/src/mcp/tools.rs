@@ -98,12 +98,14 @@ fn texts(about: &str) -> Value {
 fn changes(values: &Value) -> Value {
     let mut changes = json!({
         "op": {
-            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "action", "remove_action", "row", "rename_row", "remove_row", "translate", "remove_language", "settings"],
+            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "regions", "action", "remove_action", "row", "rename_row", "remove_row", "translate", "remove_language", "settings"],
             "description": "add: a new object with `name`, or with `from` a copy of that \
         scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
         new_scene: makes the empty `scene`; only one with a single object at the top can be placed. The names \
         parts/fade, parts/circle and parts/wipe make a finished transition for world.open_level_with. \
-        rename_scene: gives `scene` the new `name`. remove_scene: deletes `scene`. set: changes \
+        rename_scene: gives `scene` the new `name`. remove_scene: deletes `scene`. regions: makes the \
+        level `scene` one that is loaded in squares of `side` units, so that only what is near the players is \
+        in memory, or with side 0 a whole one again. Only worth it for large worlds. set: changes \
         `object`, and adds components that it does not have yet. remove: removes `object` with everything \
         inside of it, or only its `components`. picture: says how `picture` is cut into frames, and which \
         of them are its `animations`. If the frames are tiles, it also says which ones are `solid` and which \
@@ -130,6 +132,7 @@ fn changes(values: &Value) -> Value {
             "anyOf": [values, texts("Only for remove: the names of components.")]
         },
         "picture": { "type": "string", "description": "Only for picture: the name of the file, such as player.png." },
+        "side": { "type": "integer", "minimum": 0, "description": "Only for regions: the side of a region in units, 128 without it, or 0 for a whole level." },
         "action": { "type": "string", "description": "Only for action and remove_action: its name, such as jump." },
         "kind": { "enum": ["button", "direction"], "description": "Only for action. A new one that leaves it out is a button." },
         "keys": {

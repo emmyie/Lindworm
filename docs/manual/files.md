@@ -169,6 +169,23 @@ gravity 0
 
 The background and the gravity are for the objects in your scenes. A rule that adds a body itself chooses its gravity itself, and can ask for this one with `world.game_settings().gravity`.
 
+## Regions of a level
+
+A level with a line `regions 128` under its first line is [loaded in regions](objects.md#large-levels-in-regions) of 128 units. What is always there is in its scene file, and each region with something in it has a file of its own, named after its place counted in regions from the origin, such as `scenes/island.regions/3_-2.region`:
+
+```
+lindworm-region 1
+
+map 00000010
+  384 -5 0*128
+
+object 00000100 Chest
+  place
+    position 400 2
+```
+
+After `map` comes the [ID](#scenes) of a map of the level, and then the rows of its tiles in this region. The objects are written as in a scene.
+
 ## Runs that tests repeat
 
 A [test](code.md#repeat-a-run-in-a-test) can play a run from a file. It has its own copy of the scenes, so it stays the same when you change a level.
