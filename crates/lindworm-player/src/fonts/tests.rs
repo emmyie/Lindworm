@@ -7,6 +7,20 @@ fn words(font: &str, text: &str) -> Words {
     Words { text: text.to_owned(), font: font.to_owned(), ..Words::default() }
 }
 
+fn item(words: &Words) -> Drawn {
+    Drawn {
+        object: 1,
+        center: [0.0; 2],
+        angle: 0.0,
+        half: [0.0, 0.5],
+        color: [255; 4],
+        glow: 0.0,
+        look: DrawnLook::Text(words.clone()),
+        area: None,
+        repeat: [0.0; 2],
+    }
+}
+
 fn layout(fonts: &Fonts, words: &Words, width: Option<f32>) -> Layout {
     let pictures = Pictures::default();
     let sources = Sources { faces: fonts.faces(&words.font), pictures: &pictures };
@@ -128,17 +142,7 @@ fn letters_and_pictures_appear_one_after_the_other() {
         red.iter().filter(|sign| sign.color.is_some()).map(|sign| sign.number).collect();
     assert_eq!(red, [1, 2]);
 
-    let item = Drawn {
-        glow: 0.0,
-        object: 1,
-        center: [0.0; 2],
-        angle: 0.0,
-        half: [0.0, 0.5],
-        color: [255; 4],
-        look: lindworm_link::DrawnLook::Text(words.clone()),
-        area: None,
-        repeat: [0.0; 2],
-    };
+    let item = item(&words);
     let count = |shown| {
         let mut canvas = Canvas::new([10.0; 2]);
         let words = Words { shown, ..words.clone() };
@@ -154,17 +158,7 @@ fn letters_and_pictures_appear_one_after_the_other() {
 fn a_full_atlas_does_not_take_letters_from_the_frame_that_is_made() {
     let mut fonts = Fonts::default();
     let count = |fonts: &Fonts, text: &str| {
-        let item = Drawn {
-            glow: 0.0,
-            object: 1,
-            center: [0.0; 2],
-            angle: 0.0,
-            half: [0.0, 0.5],
-            color: [255; 4],
-            look: lindworm_link::DrawnLook::Text(words("pixel", text)),
-            area: None,
-            repeat: [0.0; 2],
-        };
+        let item = item(&words("pixel", text));
         let mut canvas = Canvas::new([10.0; 2]);
         fonts.paint(&mut canvas, &item, &words("pixel", text), &Pictures::default());
         canvas.shapes.len()
@@ -201,4 +195,74 @@ fn only_font_files_can_be_added() {
     assert_eq!(ids, [2, 1, 3]);
     fonts.remove("a.ttf");
     assert_eq!(fonts.faces("a.ttf")[0].id, 1);
+}
+
+#[test]
+fn a_text_is_only_laid_out_again_if_it_would_look_different() {
+    let mut fonts = Fonts::default();
+    let frame = |number| FrameInfo {
+        picture: "a.png".into(),
+        columns: 2,
+        rows: 1,
+        number,
+        ..FrameInfo::default()
+    };
+    let old = Words {
+        pictures: vec![frame(1)],
+        keys: vec![key("jump", "Space")],
+        ..words("pixel", "Press {jump} for {a.png}")
+    };
+    let picture = |width: u32| {
+        let mut file = Vec::new();
+        let mut writer = png::Encoder::new(&mut file, width, 8).write_header().unwrap();
+        writer.write_image_data(&vec![9; (width * 8) as usize]).unwrap();
+        writer.finish().unwrap();
+        file
+    };
+    let mut pictures = Pictures::default();
+    pictures.add("a.png", &picture(8)).unwrap();
+    pictures.arrange();
+    let signs = |fonts: &Fonts, words: &Words, half: [f32; 2], pictures: &Pictures| {
+        let item = Drawn { half, ..item(words) };
+        let layout = fonts.layout(&item, words, pictures, true);
+        let written = layout.signs.iter().map(|sign| match &sign.sign {
+            Sign::Letter(face, letter) => format!("{} {letter} {:?}", face.id, sign.at),
+            Sign::Picture(frame, half) => format!("{frame:?} {half:?} {:?}", sign.at),
+            Sign::Unknown => format!("{:?}", sign.at),
+        });
+        (Rc::as_ptr(&layout), written.collect::<Vec<_>>())
+    };
+    let first = signs(&fonts, &old, [0.0, 0.5], &pictures);
+    let size = signs(&fonts, &old, [0.0, 3.0], &pictures);
+    let color = Words { outline: 1.0, shown: Some(2), ..old.clone() };
+    let color = signs(&fonts, &color, [0.0, 0.5], &pictures);
+    assert!(first == size && first == color, "all of these have the same letters");
+
+    let mut other_pictures = Pictures::default();
+    other_pictures.add("a.png", &picture(16)).unwrap();
+    other_pictures.arrange();
+    let wide = [0.0, 0.5];
+    for (what, words, half, pictures) in [
+        ("text", Words { text: "Press {a.png}".into(), ..old.clone() }, wide, &pictures),
+        ("font", Words { font: "smooth".into(), ..old.clone() }, wide, &pictures),
+        ("anchor", Words { anchor: [1.0, 0.0], ..old.clone() }, wide, &pictures),
+        ("width", old.clone(), [2.0, 0.5], &pictures),
+        ("frame", Words { pictures: vec![frame(2)], ..old.clone() }, wide, &pictures),
+        ("key", Words { keys: vec![key("jump", "A")], ..old.clone() }, wide, &pictures),
+        ("size of a picture", old.clone(), wide, &other_pictures),
+    ] {
+        let new = signs(&fonts, &words, half, pictures);
+        assert_ne!(new.1, first.1, "{what}");
+        assert_eq!(signs(&Fonts::default(), &words, half, pictures).1, new.1, "{what}");
+    }
+
+    // The next frame still has it, and the one after that only if this one drew it.
+    fonts.begin_frame();
+    assert_eq!(signs(&fonts, &old, wide, &pictures), first);
+    fonts.begin_frame();
+    fonts.begin_frame();
+    assert_eq!(fonts.layouts.count(), 0);
+    signs(&fonts, &old, wide, &pictures);
+    fonts.add("b.ttf", SMOOTH).unwrap();
+    assert_eq!(fonts.layouts.count(), 0, "a letter may come from the new font");
 }

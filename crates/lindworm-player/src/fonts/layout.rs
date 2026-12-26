@@ -183,11 +183,15 @@ impl Sources<'_> {
 
     /// The picture of a key, if the game has one.
     fn key(&self, key: &KeyInfo) -> Option<What> {
-        let picture = format!("keys/{}.png", key.name);
-        let is_there = self.pictures.size(&picture).is_some();
-        let frame = FrameInfo { picture, columns: 1, rows: 1, ..FrameInfo::default() };
-        is_there.then(|| self.picture(&frame))
+        let frame = picture_of(key);
+        self.pictures.size(&frame.picture).map(|_| self.picture(&frame))
     }
+}
+
+/// The picture that stands for a key, if there is one of this name.
+pub fn picture_of(key: &KeyInfo) -> FrameInfo {
+    let picture = format!("keys/{}.png", key.name);
+    FrameInfo { picture, columns: 1, rows: 1, ..FrameInfo::default() }
 }
 
 fn clusters(parts: &[Part], shaping: &mut ShapeContext) -> Vec<Cluster> {
