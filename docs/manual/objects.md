@@ -243,7 +243,7 @@ Holds an object at one point, so that it can only turn: a door, a wheel, a seesa
 
 ### Camera
 
-What the player sees. The view is centered on the object. If there are several, only the first one counts.
+What the player sees. The view is centered on the object. If there are several, only the first one counts, unless they are for [several players](players.md#3-share-the-window) or have a small **Part** of the window.
 
 | Field | Starts at | Meaning |
 |---|---|---|
@@ -254,6 +254,10 @@ What the player sees. The view is centered on the object. If there are several, 
 | Delay | 0.2 | How many seconds it is behind that object, from 0 to 2. At 0 it is always right there. |
 | Area | 0, 0 | Width and height of the part of the world that can be seen while the camera follows something. The view stops at its edges. With 0, there is no edge. |
 | Area center | 0, 0 | The middle of that part |
+| Player | 0 | Whose view it is. The cameras of all players who are there [share the window](players.md#3-share-the-window). With 0, it is for everybody. |
+| Part | 1, 1 | How much of the window it has, to the sides and up. With less than all of it, it is a small view over the others, such as [a map in a corner](players.md#a-map-in-a-corner). |
+| Side | Middle | Where a small view is |
+| Away | 0, 0 | How far a small view is away from that side, as a part of the window |
 | Shaking | | Only in a running game: how far the picture shakes right now |
 | Followed | | Only in a running game: what it followed in the last tick |
 
@@ -261,7 +265,7 @@ What the player sees. The view is centered on the object. If there are several, 
 
 While the camera is selected, the scene shows its **Area** as a box.
 
-What is inside of the camera stays where it is on the screen. This is the place for points and hearts.
+What is inside of the camera stays where it is on the screen. This is the place for points and hearts. What is inside of a camera for one player, or of a small one, is only seen in its own part of the window.
 
 ### Sound
 
@@ -414,6 +418,7 @@ It belongs on the outermost object of its scene. Overlays lie over the world, wh
 |---|---|---|
 | Height | 20 | How many units of it fit on the screen from top to bottom, in a window of 16 : 9. A narrower window shows more above and below, so that nothing is cut off. |
 | Layer | 0 | Overlays with a higher number lie over the others. With the same number, the one that was opened last is on top. |
+| Player | 0 | Who can use it. It lies in the [part of the window](players.md#4-give-everybody-a-menu) of this player. With 0, it lies over all of the window, and is for everybody. |
 | Pauses | off | The game is paused as long as it is there. A pause that a rule began before goes on after it. |
 | Closes | on | The action `menu_back` closes it |
 | Move sound | none | When something else is chosen, or a slider moves |

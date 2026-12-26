@@ -158,7 +158,7 @@ While the player writes, `world.keys` says that nothing is pressed, so that no l
 
 ## More than one
 
-A button with **Does** on **Open** adds another scene on top, such as the settings over the pause. What was opened last lies on top, unless another overlay has a higher **Layer**. Only the highest one with something to choose reacts to the player. The others wait until it is closed.
+A button with **Does** on **Open** adds another scene on top, such as the settings over the pause. What was opened last lies on top, unless another overlay has a higher **Layer**. Only the highest one with something to choose reacts to the player. The others wait until it is closed. With [several players](players.md#4-give-everybody-a-menu), each can have a menu of their own.
 
 What is always there, such as hearts, is an overlay as well. Put it into the main scene or a level. Without a button in it, it never takes the keys.
 

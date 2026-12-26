@@ -3,14 +3,14 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
-use crate::blocks::{distance, moved};
-use crate::camera::{shaken, view};
+use crate::blocks::moved;
+use crate::camera::{camera_of, shaken};
 use crate::drawing::{Ranking, backdrop_around};
-use crate::interface::{Area, Showing, is_dim, overlay_around};
-use crate::keys::window_half;
+use crate::interface::{Area, Showing, is_dim, overlay_around, player_of_overlay};
 use crate::particles::Spot;
 use crate::sprite::sheet_of;
 use crate::tween::tint;
+use crate::view::{Cameras, View, own_view};
 use crate::{
     Align, Blocks, Cells, Color, Dot, Form, Mark, Outline, Overlay, Particles, Piece, Place,
     Points, Ribbon, Sprite, Text, Tiles, Vertical, pieces,
@@ -20,6 +20,13 @@ use crate::{
 /// than the world does, so any program can draw it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Picture {
+    /// The part of the window that it fills. The left and the lower edge of the window are at 0,
+    /// and the others at 1.
+    pub part: Area,
+    /// Whether it lies over all others without a background of its own.
+    pub is_clear: bool,
+    /// The player who has this part of the window, or 0 if it is for everybody.
+    pub player: i32,
     /// The middle of the view.
     pub center: Vec2,
     /// How much of the world fits on the screen from top to bottom.
@@ -272,23 +279,69 @@ pub(crate) fn line_scale(place: &Place) -> Fx {
     length(place.scale.x).min(length(place.scale.y))
 }
 
+/// Which part of everything a picture shows.
+#[derive(Clone, Copy)]
+enum Shown<'a> {
+    /// Also what belongs to players who are not there, to make the game.
+    All,
+    /// Everything there is to see for somebody who has the whole window.
+    Whole,
+    /// The world as one of these views has it.
+    World(&'a [View]),
+    /// The overlays that lie in the same part of the window.
+    Overlays(&'a [View]),
+}
+
+impl Shown<'_> {
+    fn has(self, blocks: &Blocks, view: &View, object: EntityId) -> bool {
+        if matches!(self, Shown::All) {
+            return true;
+        }
+        let overlay = player_of_overlay(blocks, object);
+        if overlay.is_some_and(|player| Cameras::of(blocks).is_for_nobody(player)) {
+            return false;
+        }
+        match (self, overlay) {
+            (Shown::All, _) | (Shown::Whole, Some(_)) => true,
+            (Shown::Whole, None) => !is_for_another(blocks, view, &[], object),
+            (Shown::World(views), None) => !is_for_another(blocks, view, views, object),
+            (Shown::Overlays(views), Some(player)) => {
+                own_view(views, player).map_or(0, |view| view.player) == view.player
+            }
+            (Shown::World(_), Some(_)) | (Shown::Overlays(_), None) => false,
+        }
+    }
+}
+
 impl Picture {
     pub fn new(blocks: &Blocks) -> Picture {
-        Picture::with_sight(blocks, None)
+        Picture::of(blocks, &Cameras::of(blocks).views()[0].all_over(), Shown::All, None)
     }
 
-    /// What a window of this shape can show. See [`Project::picture_in`](crate::Project::picture_in).
-    pub fn in_window(blocks: &Blocks, window: u16) -> Picture {
-        Picture::with_sight(blocks, Some(sight(blocks, window)))
+    /// What a window of this shape can show. See
+    /// [`Project::pictures_in`](crate::Project::pictures_in).
+    pub fn in_window(blocks: &Blocks, window: u16) -> Vec<Picture> {
+        let views = Cameras::of(blocks).views();
+        if let [view] = &views[..] {
+            return Vec::from([Picture::of(blocks, view, Shown::Whole, Some(window))]);
+        }
+        let world = views.iter().map(|view| (*view, Shown::World(&views)));
+        // They lie over all that is seen of the world, also over a small map.
+        let own = views.iter().filter(|view| view.player != 0 && !view.is_small).copied();
+        let overlays = own.chain([views[0].all_over()]).map(|view| (view, Shown::Overlays(&views)));
+        let all = world.chain(overlays);
+        all.map(|(view, shown)| Picture::of(blocks, &view, shown, Some(window))).collect()
     }
 
-    /// Particles that cannot be in `sight` are left out.
-    fn with_sight(blocks: &Blocks, sight: Option<Area>) -> Picture {
-        let (center, camera) = view(blocks);
+    /// Particles that the window cannot show are left out if it is known.
+    fn of(blocks: &Blocks, view: &View, shown: Shown, window: Option<u16>) -> Picture {
+        let (center, camera) = (view.center, camera_of(blocks, view));
+        let sight = window.map(|window| view.sight(window, camera.shaking));
         let place_of = |id| blocks.objects.place(blocks.place, id);
         let ranking = Ranking::of(blocks);
+        let is_shown = |id: EntityId| shown.has(blocks, view, id);
         let mut items: Vec<(i32, Item)> = Vec::new();
-        for (id, shape) in blocks.shape.iter() {
+        for (id, shape) in blocks.shape.iter().filter(|(id, _)| is_shown(*id)) {
             let place = place_of(id);
             let scale = line_scale(&place);
             let Outline { middle, size, corners } =
@@ -304,7 +357,7 @@ impl Picture {
             let item = Item { glow: shape.glow, ..item(id, &place, size, shape.color, look) };
             items.push((shape.order, Item { center, ..item }));
         }
-        for (id, sprite) in blocks.sprite.iter() {
+        for (id, sprite) in blocks.sprite.iter().filter(|(id, _)| is_shown(*id)) {
             let place = place_of(id);
             let mut frame = Frame::new(sprite, blocks, place.scale.x < Fx::ZERO);
             frame.edge_size = frame.edge_size.saturating_mul(line_scale(&place));
@@ -312,42 +365,45 @@ impl Picture {
             let item = item(id, &place, sprite.size, sprite.color, look);
             items.push((sprite.order, Item { glow: sprite.glow, ..item }));
         }
-        for (id, tiles) in blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty()) {
+        let maps = blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty());
+        for (id, tiles) in maps.filter(|(id, _)| is_shown(*id)) {
             let sheet = sheet_of(blocks.sheets, &tiles.picture);
             let swaps = sheet.map_or_else(Vec::new, |sheet| sheet.swaps(tiles.age));
             let look = Look::Tiles(Frame::of_tiles(tiles, blocks), tiles.cells.clone(), swaps);
             let (place, size) = tiles.grid(&place_of(id));
             items.push((tiles.order, item(id, &place, size, tiles.color, look)));
         }
-        for (id, text) in blocks.text.iter() {
+        for (id, text) in blocks.text.iter().filter(|(id, _)| is_shown(*id)) {
             let place = place_of(id);
             let size = Vec2::new(text.width, text.size);
             let look = Look::Text(Writing::new(text, &place, blocks));
             let item = item(id, &place, size, text.color, look);
             items.push((text.order, Item { glow: text.glow, ..item }));
         }
-        let own = blocks.particles.iter().map(|(id, particles)| {
+        let own = blocks.particles.iter().filter(|(id, _)| is_shown(*id)).map(|(id, particles)| {
             (id, particles, Spot::of(id, blocks.objects, blocks.place, blocks.overlay))
         });
         let nowhere = || (Spot::nowhere(), Place::default());
-        let loose = blocks.loose.iter().map(|(id, particles)| (id, particles, nowhere()));
+        let loose = blocks.loose.iter().filter(|(id, _)| is_shown(*id));
+        let loose = loose.map(|(id, particles)| (id, particles, nowhere()));
         for (id, particles, (spot, around)) in own.chain(loose) {
             let swarm = Swarm::new(particles, (&spot, &around), sight.as_ref(), blocks);
             let place = place_of(id);
             let item = item(id, &place, Vec2::ZERO, Color::WHITE, Look::Particles(swarm));
             items.push((particles.order, Item { glow: particles.glow, ..item }));
         }
-        for (id, line) in blocks.line.iter() {
+        for (id, line) in blocks.line.iter().filter(|(id, _)| is_shown(*id)) {
             let Some(bends) = line.bends(id, blocks) else { continue };
             let ribbon = Ribbon { bends, end_color: line.color, is_trail: false };
             let item = item(id, &place_of(id), Vec2::ZERO, line.color, Look::Ribbon(ribbon));
             items.push((line.order, Item { glow: line.glow, ..item }));
         }
-        let own = blocks.trail.iter().map(|(id, trail)| {
+        let own = blocks.trail.iter().filter(|(id, _)| is_shown(*id)).map(|(id, trail)| {
             (id, trail, Spot::of(id, blocks.objects, blocks.place, blocks.overlay).1)
         });
         let loose = blocks.loose.trails.iter();
         let loose = loose.filter_map(|trail| Some((trail.owner()?, trail, Place::default())));
+        let loose = loose.filter(|(id, ..)| is_shown(*id));
         for (id, trail, around) in own.chain(loose).filter(|(_, trail, _)| !trail.is_gone()) {
             let look = Look::Ribbon(trail.ribbon(&around));
             let item = item(id, &Place::default(), Vec2::ZERO, trail.color, look);
@@ -385,10 +441,11 @@ impl Picture {
             items.sort_by_key(|(order, item)| (*order, item.object));
         }
         let mut items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
-        let shaken = shaken(blocks, &camera);
+        let is_clear = matches!(shown, Shown::Overlays(_));
+        let shaken = if is_clear { Vec2::ZERO } else { shaken(blocks, &camera) };
         if shaken != Vec2::ZERO {
             // What the camera takes along has a fixed place on the screen.
-            for item in items.iter_mut().filter(|item| is_in_camera(blocks, item.object)) {
+            for item in items.iter_mut().filter(|item| is_in_camera(blocks, view, item.object)) {
                 let is_left = match item.look {
                     Look::Particles(_) => stays_in_world(blocks, item.object),
                     Look::Ribbon(Ribbon { is_trail: true, .. }) => {
@@ -406,6 +463,9 @@ impl Picture {
             }
         }
         Picture {
+            part: view.part(),
+            is_clear,
+            player: view.player,
             center: moved(center, shaken),
             height: camera.height,
             background: camera.background,
@@ -417,16 +477,6 @@ impl Picture {
     }
 }
 
-/// The part of the world that a window of this shape can show. It is twice as wide and high as
-/// the view, because the window can change before the next picture.
-fn sight(blocks: &Blocks, window: u16) -> Area {
-    let (center, camera) = view(blocks);
-    let half = |part: Fx| part.saturating_mul(camera.height).saturating_add(camera.shaking);
-    let window = window_half(window);
-    let half = Vec2::new(half(window.x), half(window.y));
-    Area { from: distance(half, center), to: moved(center, half) }
-}
-
 /// Whether the particles of an object that goes along with the camera stay behind in the
 /// world, such as rain.
 fn stays_in_world(blocks: &Blocks, object: EntityId) -> bool {
@@ -434,11 +484,24 @@ fn stays_in_world(blocks: &Blocks, object: EntityId) -> bool {
     is_left && overlay_around(blocks, object).is_none()
 }
 
-fn is_in_camera(blocks: &Blocks, object: EntityId) -> bool {
-    let camera = blocks.camera.iter().next().map(|(id, _)| id);
+fn is_in_camera(blocks: &Blocks, view: &View, object: EntityId) -> bool {
     overlay_around(blocks, object).is_some()
-        || Some(object) == camera
-        || blocks.objects.parents(object).any(|outer| Some(outer) == camera)
+        || view.camera.is_some_and(|camera| is_inside(blocks, object, camera))
+}
+
+/// Whether an object is inside of a camera that is not the one of this view, but has a view of
+/// its own or would have one if its player was there.
+fn is_for_another(blocks: &Blocks, view: &View, views: &[View], object: EntityId) -> bool {
+    blocks.camera.iter().any(|(id, camera)| {
+        let has_view = || views.iter().any(|view| view.camera == Some(id));
+        let is_own = camera.player != 0 || camera.is_small() || has_view();
+        is_own && view.camera != Some(id) && is_inside(blocks, object, id)
+    })
+}
+
+/// Whether an object is this camera, or inside of it.
+fn is_inside(blocks: &Blocks, object: EntityId, camera: EntityId) -> bool {
+    object == camera || blocks.objects.parents(object).any(|outer| outer == camera)
 }
 
 /// An item that is `size` large before the scale of its place.

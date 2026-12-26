@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use std::{fs, io};
 
-use lindworm_link::{CrashInfo, TableHashes};
-use lindworm_world::{Actions, ENGINE_VERSION, Pad, PadBits, RunFile, Scene, TICKS_PER_SECOND};
+use lindworm_link::{CrashInfo, Inputs, TableHashes};
+use lindworm_world::{Actions, ENGINE_VERSION, Pads, RunFile, Scene, TICKS_PER_SECOND};
 use serde::de::{Deserializer, Error};
 use serde::{Deserialize, Serialize};
 
@@ -57,12 +57,12 @@ impl Player {
 }
 
 /// Equal inputs in a row. In a file, this is a list with the number of ticks and the
-/// numbers of the input. Older versions only wrote the first one of those.
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+/// numbers of the input: three for each pad. Older versions only wrote the first one of those.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(try_from = "Vec<u128>", into = "Vec<u128>")]
 struct Row {
     ticks: u32,
-    input: PadBits,
+    input: Inputs,
 }
 
 fn read_rows<'a, D: Deserializer<'a>>(file: D) -> Result<Vec<Row>, D::Error> {
@@ -76,8 +76,8 @@ fn read_rows<'a, D: Deserializer<'a>>(file: D) -> Result<Vec<Row>, D::Error> {
 
 impl From<Row> for Vec<u128> {
     fn from(row: Row) -> Vec<u128> {
-        let [start, more, others] = row.input;
-        vec![row.ticks.into(), start, more, others]
+        let pads = row.input.into_iter().flatten();
+        std::iter::once(row.ticks.into()).chain(pads).collect()
     }
 }
 
@@ -85,10 +85,12 @@ impl TryFrom<Vec<u128>> for Row {
     type Error = &'static str;
 
     fn try_from(numbers: Vec<u128>) -> Result<Row, &'static str> {
-        let (ticks, input) = match numbers[..] {
-            [ticks, start] => (ticks, [start, 0, 0]),
-            [ticks, start, more, others] => (ticks, [start, more, others]),
-            _ => return Err("an input has 2 or 4 numbers"),
+        let (ticks, input) = match &numbers[..] {
+            [ticks, start] => (*ticks, vec![[*start, 0, 0]]),
+            [ticks, pads @ ..] if pads.len().is_multiple_of(3) => {
+                (*ticks, pads.as_chunks::<3>().0.to_vec())
+            }
+            _ => return Err("an input has 2 or 4 numbers, and 3 more for each player"),
         };
         let ticks = ticks.try_into().map_err(|_| "an input is held for too long")?;
         Ok(Row { ticks, input })
@@ -128,12 +130,12 @@ pub struct SavedRun {
 }
 
 impl SavedRun {
-    pub fn new(player: Player, seed: u64, scene: &str, inputs: &[PadBits]) -> SavedRun {
+    pub fn new(player: Player, seed: u64, scene: &str, inputs: &[Inputs]) -> SavedRun {
         let mut rows: Vec<Row> = Vec::new();
         for input in inputs {
             match rows.last_mut() {
                 Some(row) if row.input == *input => row.ticks += 1,
-                _ => rows.push(Row { ticks: 1, input: *input }),
+                _ => rows.push(Row { ticks: 1, input: input.clone() }),
             }
         }
         SavedRun {
@@ -162,16 +164,16 @@ impl SavedRun {
         }
         let translation = actions.since(&scene.actions);
         for row in &mut self.inputs {
-            row.input = Pad::from_bits(row.input).translated(&translation).to_bits();
+            row.input = Pads::from_bits(&row.input).translated(&translation).to_bits();
         }
         self.scene = Scene { actions: actions.clone(), ..scene }.write();
         self
     }
 
     /// One input for each tick.
-    pub fn inputs(&self) -> Vec<PadBits> {
+    pub fn inputs(&self) -> Vec<Inputs> {
         let rows = self.inputs.iter();
-        rows.flat_map(|row| std::iter::repeat_n(row.input, row.ticks as usize)).collect()
+        rows.flat_map(|row| std::iter::repeat_n(row.input.clone(), row.ticks as usize)).collect()
     }
 
     pub fn ticks(&self) -> u32 {
@@ -185,7 +187,7 @@ impl SavedRun {
 
     /// The inputs to show the run with. The one that lost the game is left out,
     /// because it would do so again.
-    pub fn inputs_to_show(&self) -> Vec<PadBits> {
+    pub fn inputs_to_show(&self) -> Vec<Inputs> {
         let mut inputs = self.inputs();
         if let Some(crash) = self.lost() {
             inputs.truncate(crash.tick.saturating_sub(1) as usize);
@@ -207,14 +209,14 @@ impl SavedRun {
 
     fn from_file(text: &str) -> Result<SavedRun, String> {
         let RunFile { seed, scenes, pads, engine } = RunFile::parse(text)?;
-        let inputs: Vec<PadBits> = pads.into_iter().map(Pad::to_bits).collect();
+        let inputs: Vec<Inputs> = pads.iter().map(Pads::to_bits).collect();
         let run = SavedRun::new(Player::User, seed, &scenes.write(), &inputs);
         Ok(SavedRun { engine, ..run })
     }
 
     fn to_file(&self) -> Result<String, String> {
         let scenes = Scene::parse(&self.scene).map_err(|error| error.to_string())?;
-        let pads = self.inputs().into_iter().map(Pad::from_bits).collect();
+        let pads = self.inputs().iter().map(|input| Pads::from_bits(input)).collect();
         let engine = self.engine.clone();
         Ok(RunFile { seed: self.seed, scenes, pads, engine }.write())
     }
@@ -427,12 +429,15 @@ mod tests {
     #[test]
     fn a_saved_run_has_the_same_inputs() {
         let runs = runs("same");
-        let inputs = [0, 0, 7, 7, 7, 0].map(|number| [number, u128::MAX, number]);
+        // In the end, two players are there, and then nobody does anything.
+        let mut inputs = [0, 0, 7, 7, 7, 0, 0].map(|number| vec![[number, u128::MAX, number]]);
+        inputs[5] = vec![[0; 3], [1, 2, 3], [4, 5, 6]];
+        inputs[6] = Vec::new();
         let mut run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
         run.hashes = vec![7, u32::MAX];
         run.tables = vec![TableHashes::new("place", &[], &[7, 7, 9])];
         run.parts = vec![TableHashes::new("log", &[], &[7, 9, 9])];
-        assert_eq!((run.inputs(), run.ticks()), (inputs.to_vec(), 6));
+        assert_eq!((run.inputs(), run.ticks()), (inputs.to_vec(), 7));
         let name = runs.add(&run).unwrap();
         assert_eq!((name.as_str(), runs.load(&name)), ("you-1", Ok(run)));
         let problem = runs.load("ai-1").unwrap_err();
@@ -444,7 +449,8 @@ mod tests {
     #[test]
     fn a_run_for_a_test_can_be_opened_like_the_others() {
         let runs = runs("kept");
-        let inputs = [0, 0, 7, 7].map(|number| [number, 0, number]);
+        let mut inputs = [0, 0, 7, 7].map(|number| vec![[number, 0, number]]).to_vec();
+        inputs.push(vec![[7, 0, 0], [0, 0, 1], [2, 0, 0]]);
         let mut run = SavedRun::new(Player::User, 3, "lindworm-scene 1\n", &inputs);
         run.code = 5;
         run.engine = "0.0.1".to_owned();
@@ -463,7 +469,7 @@ mod tests {
     /// The user keeps runs for a long time.
     #[test]
     fn runs_of_older_versions_can_be_read() {
-        let run = SavedRun::new(Player::User, 3, "", &[[7, 0, 0], [u128::MAX, 0, 0]]);
+        let run = SavedRun::new(Player::User, 3, "", &[vec![[7, 0, 0]], vec![[u128::MAX, 0, 0]]]);
         let text = serde_json::to_string(&run).unwrap();
         assert!(
             ["hashes", "tables", "parts", "engine"].iter().all(|field| !text.contains(field)),
@@ -498,14 +504,15 @@ mod tests {
     #[test]
     fn a_run_that_cannot_be_read_is_listed_with_the_reason() {
         let runs = runs("damaged");
-        runs.add(&SavedRun::new(Player::User, 0, "", &[[1, 0, 0]])).unwrap();
+        runs.add(&SavedRun::new(Player::User, 0, "", &[vec![[1, 0, 0]]])).unwrap();
         fs::write(runs.file("ai-1"), "{}").unwrap();
         let list = runs.summaries(&[]);
         let damaged = list.iter().find(|run| run.listed.name == "ai-1").expect("in the list");
         assert_eq!((list.len(), damaged.player), (2, Player::Ai));
         assert!(damaged.note.contains("`ai-1`: it is damaged"), "{}", damaged.note);
 
-        let run = serde_json::to_string(&SavedRun::new(Player::Ai, 0, "", &[[1, 0, 0]])).unwrap();
+        let run =
+            serde_json::to_string(&SavedRun::new(Player::Ai, 0, "", &[vec![[1, 0, 0]]])).unwrap();
         let endless = run.replace("[[1,1,0,0]]", "[[4000000000,1,0,0],[4000000000,2,0,0]]");
         assert_ne!(run, endless);
         fs::write(runs.file("ai-1"), endless).unwrap();
@@ -520,7 +527,7 @@ mod tests {
         let runs = runs("stuck");
         // A folder cannot be deleted like a file.
         fs::create_dir_all(runs.file("you-1")).unwrap();
-        let run = SavedRun::new(Player::User, 0, "", &[[1, 0, 0]]);
+        let run = SavedRun::new(Player::User, 0, "", &[vec![[1, 0, 0]]]);
         for _ in 0..MOST_RUNS {
             runs.add(&run).unwrap();
         }
@@ -531,8 +538,8 @@ mod tests {
     #[test]
     fn only_the_newest_runs_of_each_player_stay() {
         let runs = runs("newest");
-        let user = SavedRun::new(Player::User, 0, "", &[[1, 0, 0]]);
-        let ai = SavedRun::new(Player::Ai, 0, "", &[[1, 0, 0]]);
+        let user = SavedRun::new(Player::User, 0, "", &[vec![[1, 0, 0]]]);
+        let ai = SavedRun::new(Player::Ai, 0, "", &[vec![[1, 0, 0]]]);
         runs.add(&user).unwrap();
         for _ in 0..MOST_RUNS + 2 {
             runs.add(&ai).unwrap();

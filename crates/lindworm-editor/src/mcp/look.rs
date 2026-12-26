@@ -74,7 +74,7 @@ pub fn look(folder: &Folder, arguments: Value, kept: &mut Kept) -> Result<String
         describe_log(&mut text, &log);
     }
     describe_sounds(&mut text, &moment.sounds);
-    describe_marks(&mut text, &moment.scenery.marks);
+    describe_marks(&mut text, &moment.views[0].marks);
     describe_progress(&mut text, &moment.chosen);
     let is_wanted =
         |name: &str| components.is_empty() || components.iter().any(|known| known == name);

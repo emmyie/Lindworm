@@ -27,6 +27,7 @@ pub use seen::{Area, Showing};
 use crate::load::add_scene;
 use crate::project::{Beginning, Pause, remove_gone};
 use crate::transition::begin_transition;
+use crate::view::Cameras;
 use crate::{
     Blocks, Camera, Drawing, Keys, Objects, Pad, Place, Project, SceneFile, Settings, Shape,
     Sounds, Sprite, Text, Tween,
@@ -123,12 +124,27 @@ impl Interface<'_> {
         Some(layout::minus(place.position, self.moved(id)))
     }
 
-    /// The overlay that has the keys, with all of its choices.
-    fn top(&self) -> Option<(EntityId, Vec<EntityId>)> {
+    /// The overlay that has the keys of a player, with all of its choices. The highest one gets
+    /// them: one for everybody takes them from all players, and one for a player takes them from
+    /// those for everybody. With 0, it is the one for everybody.
+    fn top(&self, player: i32) -> Option<(EntityId, Vec<EntityId>)> {
+        let cameras = self.cameras();
+        let counts = |id: &EntityId| {
+            let own = self.overlay[*id].player;
+            (player == 0 || [0, player].contains(&own)) && !cameras.is_for_nobody(own)
+        };
         let mut all = self.overlay.ids();
+        all.retain(counts);
         all.sort_by_key(|id| (self.overlay[*id].height_on_screen(), *id));
         let with_choices = all.into_iter().rev().map(|id| (id, self.choices_in(id)));
-        with_choices.into_iter().find(|(_, choices)| !choices.is_empty())
+        let top = with_choices.into_iter().find(|(_, choices)| !choices.is_empty());
+        top.filter(|(id, _)| self.overlay[*id].player == player)
+    }
+
+    /// Whether an overlay has the keys.
+    fn is_on_top(&self, overlay: Option<EntityId>) -> bool {
+        let top = |player| self.top(player).map(|(top, _)| top);
+        overlay.is_some_and(|id| top(self.overlay[id].player) == Some(id))
     }
 
     /// Width and height of a shape or a sprite, before any scale.
@@ -186,29 +202,39 @@ impl Interface<'_> {
     fn is_mouse_over(&self, id: EntityId, around: Fx) -> bool {
         let place = self.place_of(id);
         let Some(size) = self.size_of(id) else { return false };
-        let at = place.inner_point(self.mouse());
+        let mouse = self.mouse_for(id);
+        let at = place.inner_point(mouse);
         let is_near = |at: Fx, size: Fx| {
             let half = size.saturating_mul(Fx::ratio(1, 2));
             at.max(-Fx::MAX).abs() < half.saturating_add(around)
         };
         let area = self.showing().area(id);
-        is_near(at.x, size.x)
-            && is_near(at.y, size.y)
-            && area.is_none_or(|area| area.has(self.mouse()))
+        is_near(at.x, size.x) && is_near(at.y, size.y) && area.is_none_or(|area| area.has(mouse))
     }
 
-    /// Where the mouse is in the world.
-    fn mouse(&self) -> Vec2 {
-        let (center, height) = self.view();
-        center + self.keys.mouse_in_view() * (height * Fx::ratio(1, 2))
+    /// Where the mouse of whoever can use an object is in the world.
+    fn mouse_for(&self, id: EntityId) -> Vec2 {
+        let overlay = self.overlay_of(id);
+        let player = overlay.map_or(0, |overlay| self.overlay[overlay].player);
+        let mouse = self.keys.of(player).mouse_in_view();
+        self.cameras().view_for_overlay(player).under_mouse(mouse, self.keys.window())
     }
 
-    /// The middle of the view and its height.
-    fn view(&self) -> (Vec2, Fx) {
-        match self.camera.iter().next() {
-            Some((id, camera)) => (self.place_of(id).position, camera.height),
-            None => (Vec2::ZERO, Camera::default().height),
-        }
+    /// What whoever can use an overlay does.
+    fn keys_for(&self, overlay: EntityId) -> &Keys {
+        self.keys.of(self.overlay[overlay].player)
+    }
+
+    fn cameras(&self) -> Cameras<'_> {
+        let Interface { objects, place, keys, .. } = self;
+        Cameras { objects, place, camera: self.camera, keys }
+    }
+
+    /// Everybody whose keys count for some overlay. With 0, it is anybody.
+    fn players(&self) -> Vec<i32> {
+        let has_own = self.overlay.iter().any(|(_, overlay)| overlay.player != 0);
+        let players = if has_own { self.keys.players() } else { Vec::new() };
+        core::iter::once(0).chain(players).collect()
     }
 }
 
@@ -222,8 +248,10 @@ pub fn use_interface(world: &mut impl Project) {
     steer::forget_presses(&mut interface);
     let was_writing = typing::written(&interface).is_some();
     let is_only_writing = typing::write(&mut interface);
-    if let Some((overlay, choices)) = interface.top().filter(|_| !is_only_writing) {
-        steer::steer(&mut interface, overlay, &choices);
+    for player in interface.players().into_iter().filter(|_| !is_only_writing) {
+        if let Some((overlay, choices)) = interface.top(player) {
+            steer::steer(&mut interface, overlay, &choices);
+        }
     }
     settings::write_changed(&mut interface);
     let is_writing = was_writing || typing::written(&interface).is_some();
@@ -324,9 +352,10 @@ pub fn is_in_sight(world: &impl Project, id: EntityId) -> bool {
 }
 
 /// The name of the button that is pressed in this tick.
-pub fn pressed_button<'a>(blocks: &Blocks<'a>) -> Option<&'a str> {
-    let pressed = blocks.button.iter().find(|(_, button)| button.is_pressed);
-    pressed.map(|(id, _)| blocks.objects.name(id))
+pub fn pressed_button<'a>(blocks: &Blocks<'a>, player: Option<i32>) -> Option<&'a str> {
+    let is_theirs = |id| player.is_none_or(|player| player_of_overlay(blocks, id) == Some(player));
+    let pressed = blocks.button.iter().filter(|(_, button)| button.is_pressed);
+    pressed.map(|(id, _)| id).find(|id| is_theirs(*id)).map(|id| blocks.objects.name(id))
 }
 
 /// What a player does to click on something that can be chosen: the mouse goes down on it in
@@ -341,7 +370,13 @@ pub fn click(world: &impl Project, name: &str) -> Option<Pad> {
     let id = shown.max_by_key(layer)?;
     let held = [crate::Button::MouseLeft];
     let held = if blocks.keys.is_down(held[0]) { &[] } else { &held[..] };
-    Some(world.press(held, blocks.objects.place(blocks.place, id).position))
+    let cameras = Cameras::of(&blocks);
+    let view = match player_of_overlay(&blocks, id) {
+        Some(player) => cameras.view_for_overlay(player),
+        None => cameras.views()[0],
+    };
+    let place = blocks.objects.place(blocks.place, id).position;
+    Some(Pad::new(held.iter().copied(), view.mouse_at(place, blocks.keys.window())))
 }
 
 /// Whether something that could be chosen is off. Nothing if it never can be.
@@ -437,8 +472,15 @@ impl Interface<'_> {
     }
 }
 
+/// The player whose overlay an object is in. With 0, it is for everybody.
+pub fn player_of_overlay(blocks: &Blocks, id: EntityId) -> Option<i32> {
+    overlay_around(blocks, id).map(|overlay| overlay.player)
+}
+
 /// The overlay that an object is in.
 pub fn overlay_around<'a>(blocks: &Blocks<'a>, id: EntityId) -> Option<&'a Overlay> {
+    // Most of what is drawn in a game without any is asked this.
+    blocks.overlay.iter().next()?;
     let all = core::iter::once(id).chain(blocks.objects.parents(id));
     all.filter_map(|id| blocks.overlay.get(id)).last()
 }

@@ -80,6 +80,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.pressed_button()` | The name of the [button](interface.md#react-to-a-button) that is pressed in this tick, or `None` |
 | `world.click("Play")` | What a player does to [click on a button](interface.md#let-a-bot-press-buttons), for bots and tests |
 | `world.mouse()` | Where the mouse points in the world |
+| `world.keys.of(2)` | What only [player 2](players.md) does |
 | `world.touches` | What [touched what](physics.md#touches) in the last physics |
 | `world.near(position, fx!(3))` | The objects [around a place](physics.md#what-is-near), the closest first |
 | `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
@@ -708,7 +709,7 @@ mod tests {
 | Code | What it does |
 |---|---|
 | `Sim::<World>::new(seed, &scenes)` | A game before its first tick. The same seed gives the same random numbers. |
-| `sim.step(&[pad])` | Plays one tick with what is pressed |
+| `sim.step(&[pad])` | Plays one tick with what is pressed. With [several players](players.md#bots-tests-and-ais), it is `sim.step(&pads)`. |
 | `sim.game()` | The [world](#the-world), to look at |
 | `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
 | `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. |

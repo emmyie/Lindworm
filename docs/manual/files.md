@@ -90,9 +90,10 @@ direction move
 button jump
   Space
   PadA
+  second Enter
 ```
 
-`button` and `direction` start an action. Below it is one line for each key. A direction has a stick, or four keys for up, left, down and right. Keys have the names of their places on a US keyboard, and the names of everything on a controller start with `Pad`.
+`button` and `direction` start an action. Below it is one line for each key. A direction has a stick, or four keys for up, left, down and right. Keys have the names of their places on a US keyboard, and the names of everything on a controller start with `Pad`. A line that begins with `second` has keys for a [second person](players.md#two-at-the-same-keyboard) at the same keyboard.
 
 ## game.settings
 

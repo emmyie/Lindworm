@@ -12,6 +12,8 @@ Open the page **Input** at the top, or press **F8**.
 
 **Add direction** makes a way to go or to look, such as walking. It starts with W, A, S and D, the arrow keys and the left stick. For other keys, press the four for up, left, down and right one after the other, or push a stick.
 
+**Add key** also has keys for a second person at the same keyboard, for games with [several players](players.md#two-at-the-same-keyboard).
+
 A game can have 128 buttons and 8 directions.
 
 While you hold a key, the page shows what it does. If you play the game from this page, it runs next to it.
@@ -59,7 +61,7 @@ pub fn change_keys(world: &mut World) {
 }
 ```
 
-The next key or button that the player presses is the new one for `jump`. Until then, a text with `{jump}` says `(press a key)`, and the game gets no other keys. Escape leaves everything as it was. A new key replaces those on the keyboard and the mouse, and a new button of a controller replaces the ones there.
+The next key or button that the player presses is the new one for `jump`. Until then, a text with `{jump}` says `(press a key)`, and the game gets no other keys. Escape leaves everything as it was. A new key replaces those on the keyboard and the mouse, and a new button of a controller replaces the ones there. Keys for a second person stay.
 
 A [button in a menu](interface.md#settings-without-code) can do this without a rule.
 
@@ -91,7 +93,7 @@ In the editor, **F6** freezes the game and gives you the arrow back at any time.
 
 ## Controllers
 
-On Linux and in browsers, most controllers work. On Windows, those for Xbox do, and others that pretend to be one. The buttons have the names of those for Xbox. If more than one is connected, all of them do the same.
+On Linux and in browsers, most controllers work. On Windows, those for Xbox do, and others that pretend to be one. The buttons have the names of those for Xbox. If more than one is connected, all of them do the same, until your game lets [several players](players.md) join.
 
 A browser only finds a controller after a button on it was pressed.
 
@@ -108,7 +110,7 @@ pub fn feel(world: &mut World) {
 }
 ```
 
-This does nothing for a player who uses the keyboard. If several shakes come together, the strongest one counts. Most controllers have two motors: `world.keys.rumble(strong, weak, seconds)` turns them separately, the strong one for a thud, and the weak one for a buzz.
+This does nothing for a player who uses the keyboard. If several shakes come together, the strongest one counts. Most controllers have two motors: `world.keys.rumble(strong, weak, seconds)` turns them separately, the strong one for a thud, and the weak one for a buzz. With [several players](players.md), `world.keys.rumble_for(2, [strong, weak], seconds)` shakes only the controller of player 2.
 
 Not everybody likes it, so let players turn it off: a [slider](objects.md#slider) that **Sets** `Rumble` does that without a rule. In a browser, not every controller shakes.
 

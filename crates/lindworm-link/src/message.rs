@@ -6,6 +6,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{Hashes, block};
 
+/// What everybody does in one tick, as in [`Pads::to_bits`](lindworm_world::Pads::to_bits).
+pub type Inputs = Vec<PadBits>;
+
 /// What the editor asks for. The game answers every message except [`ToGame::Watch`] and
 /// [`ToGame::Window`], most of them with a [`Moment`]. It answers in the order of the
 /// questions, except for [`ToGame::Trace`].
@@ -16,12 +19,12 @@ pub enum ToGame {
     Run {
         seed: u64,
         scene: String,
-        inputs: Vec<PadBits>,
+        inputs: Vec<Inputs>,
         show: u32,
     },
     /// Adds one tick at the end and shows it.
     Step {
-        input: PadBits,
+        input: Inputs,
     },
     /// Lets a bot go on from the end for at most this many ticks, and shows the
     /// new end.
@@ -135,7 +138,7 @@ pub enum FromGame {
     /// A bot chose this input for the next tick. If nothing follows, the rules
     /// hang in that tick.
     Pressed {
-        input: PadBits,
+        input: Inputs,
     },
     /// The rules did the tick of a bot, and wrote these lines. If nothing
     /// follows, the bot hangs.
@@ -174,7 +177,7 @@ pub enum FromGame {
     /// check fails or the same rule panics. Nothing if neither happens in the run, or if
     /// it does not happen again when the run is repeated.
     Shortened {
-        inputs: Option<Vec<PadBits>>,
+        inputs: Option<Vec<Inputs>>,
     },
 }
 
@@ -187,7 +190,9 @@ pub struct Moment {
     pub objects: Vec<ObjectInfo>,
     /// The object that has the whole level inside of it.
     pub level: Option<u64>,
-    pub scenery: Scenery,
+    /// What the window shows, from the bottom to the top. There is always one, and more if several
+    /// cameras are used.
+    pub views: Vec<Scenery>,
     pub sounds: Soundscape,
     pub watched: Option<Watched>,
     /// What the rules wrote during this tick.
@@ -255,8 +260,13 @@ pub struct SettingsInfo {
     pub pointer: PointerInfo,
     /// Whether the player writes, so that the game needs letters.
     pub is_writing: bool,
-    /// How strongly the two motors of the controller shake now, from 0 to 1.
-    pub rumble: [f32; 2],
+    /// How many can play.
+    pub places: u32,
+    /// Those who were just told to leave.
+    pub sent_away: Vec<i32>,
+    /// How strongly the two motors of controllers shake now, from 0 to 1: at first of all of
+    /// them if somebody plays alone, and then of that of each player.
+    pub rumble: Vec<[f32; 2]>,
     pub brightness: f32,
     pub whole_pixels: bool,
     pub low_latency: bool,
@@ -282,7 +292,9 @@ impl Default for SettingsInfo {
             mouse_speed: 1.0,
             pointer: PointerInfo::Arrow,
             is_writing: false,
-            rumble: [0.0; 2],
+            places: 1,
+            sent_away: Vec::new(),
+            rumble: Vec::new(),
             brightness: 1.0,
             whole_pixels: false,
             low_latency: false,
@@ -396,9 +408,15 @@ pub struct FieldTrace {
     pub values: Vec<Option<f32>>,
 }
 
-/// What there is to draw, from the bottom to the top.
+/// What there is to draw in one part of the window, from the bottom to the top.
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Scenery {
+    /// Left, bottom, right and top of its part of the window, from 0 to 1.
+    pub part: [f32; 4],
+    /// Whether what is behind it still shows, because it has no background.
+    pub is_clear: bool,
+    /// Who sees it, or 0 for everybody.
+    pub player: i32,
     pub center: [f32; 2],
     /// How much of the world fits on the screen from top to bottom.
     pub height: f32,

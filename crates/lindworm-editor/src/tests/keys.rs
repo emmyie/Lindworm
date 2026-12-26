@@ -1,7 +1,7 @@
 //! Actions of the player in a real game, whose names and keys change while it runs.
 
 use lindworm_world::{
-    Action as KeyAction, ActionKind, Actions, Binding, Key, PadBits, Piece, Ways, pieces,
+    Action as KeyAction, ActionKind, Actions, Binding, Key, Pads, Piece, Ways, pieces,
 };
 
 use super::*;
@@ -35,18 +35,18 @@ fn walking() -> Bench {
     fs::write(root.join("input.actions"), KEYS).unwrap();
     fs::write(root.join("scenes/main.scene"), SCENE).unwrap();
     let workspace = Workspace::open(folder.root()).unwrap();
-    let mut bench = Bench { workspace, ui: Ui::new(Theme::default()), input: PadBits::default() };
+    let mut bench = Bench { workspace, ui: Ui::new(Theme::default()), input: Inputs::default() };
     bench.wait_for("the build", |workspace| workspace.run.is_ready());
     bench
 }
 
 /// The action at this place of the list is held.
-fn doing(place: u32) -> PadBits {
-    Pad::default().with_actions([place].into_iter(), Ways::default()).to_bits()
+fn doing(place: u32) -> Inputs {
+    Pads::from(Pad::default().with_actions([place].into_iter(), Ways::default())).to_bits()
 }
 
 fn shown_text(workspace: &Workspace) -> String {
-    let mut scenery = workspace.run.scenery().expect("a run");
+    let mut scenery = workspace.run.views().expect("a run").remove(0);
     workspace.keys.fill_in(&mut scenery);
     let DrawnLook::Text(words) = &scenery.items[0].look else { panic!("it is a text") };
     let key = |action| words.keys.iter().find(|key| key.action == action);
@@ -82,7 +82,7 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
     // The rules ask for another key.
     bench.input = doing(1);
     bench.wait_for("the question", |workspace| shown_text(workspace) == "Press (press a key)");
-    bench.input = PadBits::default();
+    bench.input = Inputs::default();
     bench.perform(Action::FreezeOrPlayOn);
     bench.wait_for("the last tick", |workspace| workspace.run.is_settled());
     // One more tick has the shape of the window that the game is seen in, or what is
@@ -102,6 +102,7 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
         name: "jump".to_owned(),
         kind: ActionKind::Button,
         bindings: vec![Binding::Key(Key::J)],
+        second: Vec::new(),
     };
     let mut actions = Actions(vec![jump]);
     actions.0.extend(bench.workspace.actions().0.clone());
@@ -111,7 +112,7 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
     let saved = Runs::of(&bench.workspace.folder).load(&name).unwrap();
     assert_eq!(saved.ticks(), ticks);
     let inputs = saved.inputs();
-    assert_eq!(inputs.last().map(|pad| Pad::from_bits(*pad).window()), Some(1000));
+    assert_eq!(inputs.last().map(|input| Pads::from_bits(input).first().window()), Some(1000));
     bench.workspace.open_run(&name);
     bench.wait_for("its end", |workspace| {
         workspace.run.is_settled() && workspace.run.ticks().1 == ticks
@@ -131,16 +132,16 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
     let unknown = ask("play", json!({ "inputs": [{ "ticks": 1, "held": ["go"] }] })).unwrap_err();
     assert!(unknown.contains("`go`") && unknown.contains("jump, walk, swap"), "{unknown}");
     let keys = json!({ "changes": [
-        { "op": "action", "action": "walk", "keys": ["D", "PadA"] },
+        { "op": "action", "action": "walk", "keys": ["D", "PadA", "second Right"] },
         { "op": "action", "action": "aim", "kind": "direction", "keys": ["RightStick"] },
         { "op": "remove_action", "action": "jump" },
     ] });
     ask("edit_scene", keys).unwrap();
     let written = fs::read_to_string(bench.workspace.folder.root().join("input.actions")).unwrap();
-    let expected = "lindworm-actions 1\n\nbutton walk\n  D\n  PadA\n\nbutton swap\n  K\n\n\
+    let expected = "lindworm-actions 1\n\nbutton walk\n  D\n  PadA\n  second Right\n\nbutton swap\n  K\n\n\
                     direction aim\n  RightStick\n";
     assert_eq!(written, expected);
-    assert!(ask("project", json!({})).unwrap().contains("walk (button): D, PadA"));
+    assert!(ask("project", json!({})).unwrap().contains("walk (button): D, PadA, second Right"));
     repeat_with_an_added_action(&ask);
 
     // The user can watch such a run too. A change of the project while it is open would

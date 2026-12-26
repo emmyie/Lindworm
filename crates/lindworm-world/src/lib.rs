@@ -30,6 +30,7 @@ mod layers;
 mod line;
 mod load;
 mod objects;
+mod pads;
 mod particles;
 mod path;
 mod physics;
@@ -50,6 +51,7 @@ mod timer;
 mod trail;
 mod transition;
 mod tween;
+mod view;
 mod writing;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
@@ -76,6 +78,7 @@ pub use lindworm_sim::{
 pub use line::Line;
 pub use load::{Issue, check};
 pub use objects::{Log, Object, Objects};
+pub use pads::Pads;
 pub use particles::{AreaForm, Dot, Particles};
 pub use path::Path;
 pub use physics::{Hit, Moving, Touch, Touches, physics};

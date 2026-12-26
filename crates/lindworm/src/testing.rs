@@ -60,7 +60,7 @@ pub use lindworm_run::{
     check_rollback, check_stored_hashes, compare, explore, hashes_to_store, play, shorten,
 };
 pub use lindworm_world::RandomPlayer;
-use lindworm_world::{Actions, Issue, MAIN, Pad, Project, RunFile, Scene, Sim, Tick};
+use lindworm_world::{Actions, Issue, MAIN, Pad, Pads, Project, RunFile, Scene, Sim, Tick};
 
 /// Reads a run from a [`RunFile`]. `actions` are those that the game has now, because its
 /// rules ask for these.
@@ -76,7 +76,7 @@ pub fn kept_run<W: Project>(text: &str, actions: &Actions) -> Result<Recording<W
         return Err(format!("the scenes of the run do not fit the code. {problem}"));
     }
     let mut recording = Recording::new(run.seed, &run.scenes);
-    run.pads.iter().for_each(|pad| recording.push(&[*pad]));
+    run.pads.iter().for_each(|pads| recording.push(pads));
     Ok(recording)
 }
 
@@ -148,14 +148,15 @@ impl<W: Project> Trial<W> {
         self.tick
     }
 
-    /// Does one tick with what the player presses, in the way the game does it.
+    /// Does one tick with what the player presses, in the way the game does it. For several
+    /// players, give it [`Pads`].
     ///
     /// # Panics
     ///
     /// If a [check](crate::Check) of the game does not hold afterwards.
     #[track_caller]
-    pub fn step(&mut self, pad: Pad) {
-        let tick = Tick { number: self.tick, inputs: &[pad] };
+    pub fn step(&mut self, pads: impl Into<Pads>) {
+        let tick = Tick { number: self.tick, inputs: &pads.into() };
         for system in W::SYSTEMS {
             (system.run)(&mut self.world, &tick);
         }

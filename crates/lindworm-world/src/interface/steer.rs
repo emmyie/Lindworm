@@ -29,7 +29,12 @@ pub fn forget_presses(interface: &mut Interface) {
 pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId]) {
     let before = chosen_or_first(interface, overlay, choices);
     let mut chosen = before;
-    if is_pressed(interface.keys, BACK, &[Button::Escape]) && interface.overlay[overlay].closes {
+    let keys = interface.keys_for(overlay);
+    let (goes_back, presses) = (
+        is_pressed(keys, BACK, &[Button::Escape]),
+        is_pressed(keys, PRESS, &[Button::Enter, Button::Space]),
+    );
+    if goes_back && interface.overlay[overlay].closes {
         interface.overlay[overlay].is_closing = true;
         play(interface, overlay, None);
         return;
@@ -41,7 +46,7 @@ pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId])
     } else if [across, down] != [0, 0] {
         chosen = neighbor(interface, overlay, (chosen, choices), [across, down]);
     }
-    if is_pressed(interface.keys, PRESS, &[Button::Enter, Button::Space]) {
+    if presses {
         press(interface, overlay, chosen);
     }
     if chosen != before {
@@ -75,7 +80,7 @@ pub fn is_pressed(keys: &Keys, action: &str, others: &[Button]) -> bool {
 
 /// How many steps to go to the right and down.
 fn steps(interface: &mut Interface, overlay: EntityId) -> [i32; 2] {
-    let keys = &interface.keys;
+    let keys = interface.keys_for(overlay);
     let has_action = keys.actions().place(MOVE, ActionKind::Direction).is_some();
     let way = if has_action { keys.direction_of(MOVE) } else { keys.direction() };
     let step = |part: Fx| i32::from(part > fx!(0.5)) - i32::from(part < fx!(-0.5));
@@ -213,14 +218,14 @@ pub fn follow(interface: &mut Interface, id: EntityId) {
 
 /// Scrolls with the wheel: what is under the mouse, or else what is around what is chosen.
 fn scroll(interface: &mut Interface, overlay: EntityId, chosen: EntityId) {
-    let wheel = interface.keys.wheel();
+    let wheel = interface.keys_for(overlay).wheel();
     if wheel == 0 {
         return;
     }
     let scrolls = |id: &EntityId| interface.stack.get(*id).is_some_and(|it| it.shows > Fx::ZERO);
     let is_under = |id: &EntityId| {
         let area = interface.showing().area_of(*id);
-        area.is_some_and(|area| area.has(interface.mouse()))
+        area.is_some_and(|area| area.has(interface.mouse_for(*id)))
     };
     let in_overlay = |id: &EntityId| interface.overlay_of(*id) == Some(overlay);
     let ids = interface.stack.ids().into_iter().filter(scrolls).filter(in_overlay);
@@ -258,7 +263,7 @@ fn drag_thumb(interface: &mut Interface, thumb: EntityId, id: EntityId) {
     let (Some(space), Some(size)) = (interface.size_of(track), interface.size_of(thumb)) else {
         return;
     };
-    let at = interface.place_of(track).inner_point(interface.mouse());
+    let at = interface.place_of(track).inner_point(interface.mouse_for(track));
     let part = |at: Fx, space: Fx, size: Fx| {
         let way = space.saturating_sub(size);
         if way <= Fx::ZERO { Fx::ZERO } else { at.saturating_div(way).saturating_add(fx!(0.5)) }
@@ -277,7 +282,7 @@ fn use_mouse(
     overlay: EntityId,
     choices: &[EntityId],
 ) -> Option<EntityId> {
-    let is_down = interface.keys.held(Button::MouseLeft);
+    let is_down = interface.keys_for(overlay).held(Button::MouseLeft);
     let grabbed = interface.overlay[overlay].grabbed;
     if let Some((thumb, id)) = grabbed.and_then(|id| Some((id, scrolled_by(interface, id)?))) {
         match is_down {
@@ -298,8 +303,9 @@ fn use_mouse(
         return Some(grabbed);
     }
     interface.overlay[overlay].grabbed = None;
-    let is_new = interface.keys.pressed(Button::MouseLeft);
-    if !is_new && !interface.keys.has_mouse_moved() {
+    let keys = interface.keys_for(overlay);
+    let is_new = keys.pressed(Button::MouseLeft);
+    if !is_new && !keys.has_mouse_moved() {
         return None;
     }
     if is_new && let Some(thumb) = thumb_under_mouse(interface, overlay) {
@@ -328,7 +334,7 @@ fn drag(interface: &mut Interface, overlay: EntityId, id: EntityId) {
     let Some(slider) = interface.slider.get(id) else { return };
     let bar = slider.bar.unwrap_or(id);
     let Some(size) = interface.size_of(bar).filter(|size| size.x > Fx::ZERO) else { return };
-    let at = interface.place_of(bar).inner_point(interface.mouse()).x;
+    let at = interface.place_of(bar).inner_point(interface.mouse_for(bar)).x;
     let part = at.saturating_div(size.x).saturating_add(fx!(0.5)).clamp(Fx::ZERO, Fx::ONE);
     let slider = &mut interface.slider[id];
     let before = slider.value;

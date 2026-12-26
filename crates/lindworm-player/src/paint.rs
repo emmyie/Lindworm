@@ -1,3 +1,4 @@
+use lindworm_app::Layer;
 use lindworm_draw::{Bend, Canvas, Color, Shape};
 use lindworm_link::{
     BendInfo, Dot, Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, SwapInfo, Swarm,
@@ -9,6 +10,27 @@ use crate::{Media, Pictures, TileLook};
 
 /// Width by height of most screens.
 pub const NORMAL_RATIO: f32 = 16.0 / 9.0;
+
+/// Draws all views into their parts of an area of the screen, which is given by its left and
+/// upper edge, its width and its height. The last layer always covers the whole area.
+pub fn layers(views: &[Scenery], area: [f32; 4], media: Media) -> Vec<Layer> {
+    let layer = |view: &Scenery| {
+        let viewport = part_of(area, view.part);
+        let canvas = Fit::new(view, [viewport[2], viewport[3]]).canvas(view, media);
+        Layer { viewport, canvas }
+    };
+    views.iter().map(layer).collect()
+}
+
+/// The edges are between two pixels, so that nothing shows through between two views.
+fn part_of([x, y, width, height]: [f32; 4], [left, bottom, right, top]: [f32; 4]) -> [f32; 4] {
+    if [left, bottom, right, top] == [0.0, 0.0, 1.0, 1.0] {
+        return [x, y, width, height];
+    }
+    let [left, right] = [left, right].map(|part| (x + part * width).round());
+    let [top, bottom] = [top, bottom].map(|part| (y + (1.0 - part) * height).round());
+    [left, top, (right - left).max(1.0), (bottom - top).max(1.0)]
+}
 
 /// How a scenery fits into an area of the screen.
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +59,9 @@ impl Fit {
         let mut canvas = Canvas::new(self.half);
         canvas.camera = self.center;
         canvas.background = Color(scenery.background);
+        if scenery.is_clear {
+            canvas.background = canvas.background.opacity(0.0);
+        }
         canvas.bloom = scenery.bloom;
         paint(&mut canvas, scenery, media);
         paint_marks(&mut canvas, &scenery.marks, self.point);
@@ -284,9 +309,20 @@ fn paint_marks(canvas: &mut Canvas, marks: &[Mark], point: f32) {
 /// put there. In heights of the view.
 const JUMP: f32 = 0.5;
 
-/// A scenery `part` of the way from one tick to the next, so that movement is
+/// Everything in a window `part` of the way from one tick to the next, so that movement is
 /// smooth on every screen.
-pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
+pub fn between(before: &[Scenery], now: &[Scenery], part: f32) -> Vec<Scenery> {
+    let is_same = |(before, now): (&Scenery, &Scenery)| {
+        (before.part, before.player) == (now.part, now.player)
+    };
+    // When somebody comes or goes, the window is shared in another way from now on.
+    if before.len() != now.len() || !before.iter().zip(now).all(is_same) {
+        return now.to_vec();
+    }
+    before.iter().zip(now).map(|(before, now)| view_between(before, now, part)).collect()
+}
+
+fn view_between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
     let mix = |from: f32, to: f32| from + (to - from) * part;
     let point = |from: [f32; 2], to: [f32; 2]| [mix(from[0], to[0]), mix(from[1], to[1])];
     let jumped =
@@ -321,6 +357,9 @@ pub fn between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
     }
     let has_cut = jumped(before.center, now.center);
     Scenery {
+        part: now.part,
+        is_clear: now.is_clear,
+        player: now.player,
         center: if has_cut { now.center } else { point(before.center, now.center) },
         height: mix(before.height, now.height),
         background: now.background,
@@ -470,10 +509,10 @@ mod tests {
 
     #[test]
     fn movement_between_ticks_is_smooth() {
-        let half = between(&scenery(1, 0.0, 0.1), &scenery(1, 4.0, 6.2), 0.5);
+        let half = view_between(&scenery(1, 0.0, 0.1), &scenery(1, 4.0, 6.2), 0.5);
         assert_eq!((half.center[0], half.items[0].center[0]), (2.0, 2.0));
         assert!(half.items[0].angle.abs() < 0.1, "it turns the short way");
-        let new = between(&scenery(1, 0.0, 0.0), &scenery(2, 4.0, 1.0), 0.5);
+        let new = view_between(&scenery(1, 0.0, 0.0), &scenery(2, 4.0, 1.0), 0.5);
         assert_eq!(new.items[0].center[0], 4.0, "a new object does not fly in");
     }
 
@@ -513,7 +552,7 @@ mod tests {
         // The first one is gone, and the last one is new.
         let before = swarm(0.0, vec![dot(4, 0.0), dot(5, 10.0), dot(7, 20.0)]);
         let now = swarm(0.0, vec![dot(5, 12.0), dot(7, 22.0), dot(8, 40.0)]);
-        let half = between(&before, &now, 0.5);
+        let half = view_between(&before, &now, 0.5);
         let DrawnLook::Particles(swarm) = &half.items[0].look else { panic!() };
         let places: Vec<f32> = swarm.dots.iter().map(|dot| dot.center[0]).collect();
         assert_eq!(places, [11.0, 21.0, 40.0]);
@@ -533,8 +572,11 @@ mod tests {
     /// The end stays where it is, and the front grows out of the last place.
     #[test]
     fn a_trail_grows_between_two_ticks() {
-        let half =
-            between(&all_of(vec![ribbon(1, 0..4, 0.0)]), &all_of(vec![ribbon(1, 1..5, 0.0)]), 0.5);
+        let half = view_between(
+            &all_of(vec![ribbon(1, 0..4, 0.0)]),
+            &all_of(vec![ribbon(1, 1..5, 0.0)]),
+            0.5,
+        );
         let DrawnLook::Ribbon { bends, .. } = &half.items[0].look else { panic!() };
         let places: Vec<f32> = bends.iter().map(|bend| bend.at[0]).collect();
         assert_eq!(places, [1.0, 2.0, 3.0, 3.5]);
@@ -546,7 +588,7 @@ mod tests {
     fn what_is_left_of_an_object_is_not_taken_for_its_trail() {
         let text = |x: f32| scenery(1, x, 0.0).items.remove(0);
         let before = all_of(vec![ribbon(1, 0..4, -4.0), text(0.0)]);
-        let half = between(&before, &all_of(vec![text(1.0)]), 0.5);
+        let half = view_between(&before, &all_of(vec![text(1.0)]), 0.5);
         assert_eq!(half.items[0].center[0], 0.5);
     }
 
@@ -569,7 +611,7 @@ mod tests {
     fn a_jump_across_the_screen_is_not_smooth() {
         // The view is 10 units high.
         let place = |x: f32| {
-            let half = between(&scenery(1, 0.0, 0.0), &scenery(1, x, 1.0), 0.5);
+            let half = view_between(&scenery(1, 0.0, 0.0), &scenery(1, x, 1.0), 0.5);
             (half.center[0], half.items[0].center[0], half.items[0].angle > 0.9)
         };
         assert_eq!(place(4.9), (2.45, 2.45, false));
@@ -586,7 +628,7 @@ mod tests {
         // Object 2 has two things to draw, such as a shape and a text.
         let before = all(&[(1, 0.0), (2, 10.0), (2, 20.0), (3, 30.0)]);
         let now = all(&[(2, 12.0), (2, 22.0), (3, 32.0), (4, 40.0)]);
-        let half = between(&before, &now, 0.5);
+        let half = view_between(&before, &now, 0.5);
         let places: Vec<f32> = half.items.iter().map(|item| item.center[0]).collect();
         assert_eq!(places, [11.0, 21.0, 31.0, 40.0]);
     }
@@ -646,5 +688,34 @@ mod tests {
         assert_eq!(fit.mouse([0.0, 450.0]), [0, Pad::MOUSE_UNIT]);
         let narrow = Fit::new(&scenery, [800.0, 900.0]);
         assert_eq!(narrow.world([400.0, 0.0])[0], fit.world([800.0, 0.0])[0]);
+    }
+
+    #[test]
+    fn a_window_is_shared_without_gaps() {
+        let view = |player: i32, part: [f32; 4], x: f32| Scenery {
+            part,
+            player,
+            background: [1, 2, 3, 255],
+            ..scenery(1, x, 0.0)
+        };
+        let left = |x| view(1, [0.0, 0.0, 0.5, 1.0], x);
+        let right = |x| view(2, [0.5, 0.0, 1.0, 1.0], x);
+        let all = Scenery { is_clear: true, ..view(0, [0.0, 0.0, 1.0, 1.0], 0.0) };
+        let (pictures, fonts) = (Pictures::default(), Fonts::default());
+        let media = Media { pictures: &pictures, fonts: &fonts };
+        let drawn = layers(&[left(0.0), right(1.0), all], [10.0, 20.0, 801.0, 600.0], media);
+        let places: Vec<[f32; 4]> = drawn.iter().map(|layer| layer.viewport).collect();
+        let [half, other] = [[10.0, 20.0, 401.0, 600.0], [411.0, 20.0, 400.0, 600.0]];
+        assert_eq!(places, [half, other, [10.0, 20.0, 801.0, 600.0]]);
+        let covers: Vec<bool> =
+            drawn.iter().map(|layer| layer.canvas.background.0[3] > 0).collect();
+        assert_eq!(covers, [true, true, false], "what is behind the last one shows");
+
+        let x_of = |views: &[Scenery]| views.iter().map(|view| view.center[0]).collect::<Vec<_>>();
+        let two = between(&[left(0.0), right(1.0)], &[left(2.0), right(2.0)], 0.5);
+        assert_eq!(x_of(&two), [1.0, 1.5]);
+        let fewer = between(&[left(0.0), right(1.0)], &[left(2.0)], 0.5);
+        assert_eq!(x_of(&fewer), [2.0], "it is shared in another way now");
+        assert_eq!(x_of(&between(&[left(0.0)], &[right(2.0)], 0.5)), [2.0]);
     }
 }

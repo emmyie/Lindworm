@@ -250,14 +250,16 @@ impl Stats {
 }
 
 fn write_counts(moment: &Moment, lines: &mut Vec<Line>) {
-    let particles = moment.scenery.items.iter().map(|item| match &item.look {
+    // What two players see is drawn twice.
+    let drawn = || moment.views.iter().flat_map(|view| &view.items);
+    let particles = drawn().map(|item| match &item.look {
         DrawnLook::Particles(swarm) => swarm.dots.len(),
         _ => 0,
     });
     lines.push(Line::Heading("In this tick"));
     for (name, count) in [
         ("Objects", moment.objects.len()),
-        ("Drawn", moment.scenery.items.len()),
+        ("Drawn", drawn().count()),
         ("Particles", particles.sum()),
         ("Sounds", moment.sounds.played.len() + moment.sounds.going.len()),
     ] {

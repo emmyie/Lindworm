@@ -69,9 +69,9 @@ pub struct Controls {
     pub times: FrameTimes,
     /// Set it to also learn what the graphics card does. That costs a little.
     pub wants_times: bool,
-    /// Set it for one frame to shake the controllers, with their strong and their weak motor
-    /// from 0 to 1.
-    pub rumble: [f32; 2],
+    /// Set it for one frame to shake controllers: the number of each one, and how strongly its
+    /// strong and its weak motor shake, from 0 to 1.
+    pub rumble: Vec<(u32, [f32; 2])>,
     /// Set it to close the window after this frame.
     pub quit: bool,
 }
@@ -253,7 +253,7 @@ impl Controls {
             self.pointer = fill.outer(self.mouse_pixels);
         }
         let strength = std::mem::take(&mut self.rumble);
-        self.readable.rumble(if self.is_away { [0.0; 2] } else { strength });
+        self.readable.rumble(if self.is_away { &[] } else { &strength });
         self.mouse_way = [0.0; 2];
         self.pressed.clear();
         self.typed.clear();

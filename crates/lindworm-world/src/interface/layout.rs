@@ -7,6 +7,7 @@ use lindworm_sim::{EntityId, Fx, Vec2, fx};
 
 use super::arrange::{arrange, held_by, order_by_place, pinned};
 use super::{Interface, Side, Stack};
+use crate::view::View;
 use crate::{Align, Place, Text, Vertical};
 
 const HALF: Fx = Fx::ratio(1, 2);
@@ -29,8 +30,9 @@ pub fn put_in_place(interface: &mut Interface) {
         fill(interface, id);
     }
 
-    let (center, height) = interface.view();
-    for (id, overlay) in interface.overlay.iter() {
+    for id in interface.overlay.ids() {
+        let overlay = &interface.overlay[id];
+        let View { center, height, .. } = interface.cameras().view_for_overlay(overlay.player);
         let scale = height.saturating_div(overlay.height.max(Fx::ONE));
         let scale = scale.saturating_mul(interface.size_of_overlay(overlay.resizes));
         let mut place = Place { scale: Vec2::new(scale, scale), ..Place::at(center) };
@@ -317,7 +319,8 @@ fn pinned_at(interface: &Interface, id: EntityId) -> Option<Vec2> {
         Some(overlay) => {
             let size = interface.size_of_overlay(overlay.resizes);
             let half = overlay.height.saturating_div(size);
-            let window = interface.keys.window_half();
+            let view = interface.cameras().view_for_overlay(overlay.player);
+            let window = view.window_half(interface.keys.window());
             let window = Vec2::new(window.x.saturating_mul(half), window.y.saturating_mul(half));
             (window, Vec2::ZERO)
         }

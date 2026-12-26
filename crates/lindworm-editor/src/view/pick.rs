@@ -351,7 +351,7 @@ mod tests {
 
     fn update(workspace: &mut Workspace) {
         workspace.select(None);
-        workspace.update(std::time::Duration::ZERO, |_| lindworm_world::PadBits::default());
+        workspace.update(std::time::Duration::ZERO, |_| lindworm_link::Inputs::default());
     }
 
     /// A box with its middle at a place. It is a background from 4 units on.

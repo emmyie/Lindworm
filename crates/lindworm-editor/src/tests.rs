@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 use std::{env, fs, process, thread};
 
 use lindworm_app::{Controls, Screen as Window};
-use lindworm_link::{DrawnLook, FieldKind, Moment};
+use lindworm_link::{DrawnLook, FieldKind, Inputs, Moment};
 use lindworm_plugin::Plugin;
 use lindworm_ui::{Id, Shortcut, Theme, Ui};
-use lindworm_world::{Button, ENGINE_VERSION, Pad, PadBits, Part};
+use lindworm_world::{Button, ENGINE_VERSION, Pad, Pads, Part};
 use serde_json::{Value, json};
 use theme_editor::ThemeEditor;
 
@@ -39,6 +39,7 @@ const FILES: &str = include_str!("../../../docs/manual/files.md");
 const INPUT: &str = include_str!("../../../docs/manual/input.md");
 const INTERFACE: &str = include_str!("../../../docs/manual/interface.md");
 const EFFECTS: &str = include_str!("../../../docs/manual/effects.md");
+const PLAYERS: &str = include_str!("../../../docs/manual/players.md");
 const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 const SOUND: &str = include_str!("../../../docs/manual/sound.md");
 /// A little more than a tick of the game.
@@ -47,7 +48,7 @@ const ONE_TICK: Duration = Duration::from_millis(17);
 struct Bench {
     workspace: Workspace,
     ui: Ui,
-    input: PadBits,
+    input: Inputs,
 }
 
 impl Bench {
@@ -72,7 +73,7 @@ impl Bench {
     fn open(folder: &Folder) -> Bench {
         let workspace = Workspace::open(folder.root()).unwrap();
         let mut bench =
-            Bench { workspace, ui: Ui::new(Theme::default()), input: PadBits::default() };
+            Bench { workspace, ui: Ui::new(Theme::default()), input: Inputs::default() };
         bench.wait_for("the first build", |workspace| workspace.run.is_ready());
         bench
     }
@@ -114,7 +115,7 @@ impl Bench {
         let mut before = f32::MIN;
         while !is_done(&self.workspace) {
             self.wait_a_frame(what, start, elapsed);
-            let shown = self.workspace.run.scenery().expect("a run").items[0].center[0];
+            let shown = self.workspace.run.views().expect("a run")[0].items[0].center[0];
             assert!(shown >= before, "it jumps back from {before} to {shown}");
             before = shown;
         }
@@ -124,7 +125,7 @@ impl Bench {
     fn steer_until(
         &mut self,
         what: &str,
-        keys: impl Fn(&Moment) -> PadBits,
+        keys: impl Fn(&Moment) -> Inputs,
         is_done: impl Fn(&Moment) -> bool,
     ) {
         let start = Instant::now();
@@ -143,8 +144,8 @@ impl Bench {
     }
 
     fn frame(&mut self, elapsed: Duration) {
-        let input = self.input;
-        self.workspace.update(elapsed, |_| input);
+        let input = self.input.clone();
+        self.workspace.update(elapsed, |_| input.clone());
         self.draw();
     }
 
@@ -165,7 +166,7 @@ impl Bench {
 
     /// Where the only object is now.
     fn position(&self) -> f32 {
-        self.workspace.run.moment().expect("a run").scenery.items[0].center[0]
+        self.workspace.run.moment().expect("a run").views[0].items[0].center[0]
     }
 }
 
@@ -182,7 +183,7 @@ fn a_project_from_an_empty_folder_to_a_game_shared_with_an_ai() {
     });
     assert!(bench.workspace.save());
 
-    bench.input = Pad::new([Button::Right].into_iter(), [0, 0]).to_bits();
+    bench.input = hold(Button::Right);
     bench.perform(Action::PlayOrStop);
     bench.wait_for("the first ticks", |workspace| workspace.run.ticks().1 >= 2);
     assert!(view::has_controls(&bench.workspace, &bench.ui));
@@ -205,7 +206,7 @@ fn a_project_from_an_empty_folder_to_a_game_shared_with_an_ai() {
     fs::write(&path, code.replace("* STEP", "* STEP * fx!(2)")).unwrap();
     bench.wait_for("the new rule", |workspace| {
         let moment = workspace.run.moment();
-        moment.is_some_and(|moment| moment.scenery.items[0].center[0] > slow + 1.0)
+        moment.is_some_and(|moment| moment.views[0].items[0].center[0] > slow + 1.0)
     });
     assert_eq!(bench.workspace.run.ticks().0, 60, "it is still the same moment");
     assert_eq!(bench.workspace.run.phase(), Phase::Frozen);
@@ -562,31 +563,31 @@ fn points(moment: &Moment) -> i32 {
         DrawnLook::Text(words) => words.text.parse().ok(),
         _ => None,
     };
-    moment.scenery.items.iter().find_map(|item| text(&item.look)).expect("the score")
+    moment.views[0].items.iter().find_map(|item| text(&item.look)).expect("the score")
 }
 
 /// The keys that bring the basket under the lowest star.
-fn catch(moment: &Moment) -> PadBits {
+fn catch(moment: &Moment) -> Inputs {
     let places = |name: &'static str| {
         let named = moment.objects.iter().filter(move |object| object.name == name);
         named.filter_map(|object| {
-            let drawn = moment.scenery.items.iter().find(|item| item.object == object.id);
+            let drawn = moment.views[0].items.iter().find(|item| item.object == object.id);
             drawn.map(|item| item.center)
         })
     };
-    let Some(basket) = places("Basket").next() else { return PadBits::default() };
+    let Some(basket) = places("Basket").next() else { return Inputs::default() };
     let Some(star) = places("Star").min_by(|a, b| a[1].total_cmp(&b[1])) else {
-        return PadBits::default();
+        return Inputs::default();
     };
     match star[0] - basket[0] {
         way if way > 0.5 => hold(Button::Right),
         way if way < -0.5 => hold(Button::Left),
-        _ => PadBits::default(),
+        _ => Inputs::default(),
     }
 }
 
-fn hold(button: Button) -> PadBits {
-    Pad::new([button].into_iter(), [0, 0]).to_bits()
+fn hold(button: Button) -> Inputs {
+    Pads::from(Pad::new([button].into_iter(), [0, 0])).to_bits()
 }
 
 #[test]
@@ -607,12 +608,12 @@ fn the_first_game_of_the_manual_works() {
         fs::write(bench.workspace.folder.code_path(file), code).unwrap();
     }
     let recipes = bench.workspace.folder.code_path("recipes.rs");
-    fs::write(recipes, examples_in(&format!("{CODE}\n{INPUT}\n{INTERFACE}\n{SOUND}\n{EFFECTS}")))
-        .unwrap();
-    // Three of the examples have a component of their own.
+    let pages = [CODE, INPUT, INTERFACE, SOUND, EFFECTS, PLAYERS].join("\n");
+    fs::write(recipes, examples_in(&pages)).unwrap();
+    // Four of the examples have a component of their own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();
     let own = "components {\n        portal: recipes::Portal,\n        talk: recipes::Talk,\n        \
-               wand: recipes::Wand,";
+               wand: recipes::Wand,\n        hero: recipes::Hero,";
     let main = main.replacen("components {", own, 1);
     bench.workspace.folder.write(MAIN_FILE, &main).unwrap();
     bench.wait_for("the rules of the manual", |workspace| {

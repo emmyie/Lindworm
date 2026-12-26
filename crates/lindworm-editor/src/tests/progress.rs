@@ -52,7 +52,7 @@ fn a_run_starts_with_what_the_last_one_set_if_that_is_wanted() {
     bench.perform(Action::FreezeOrPlayOn);
     bench.perform(Action::AddBox);
     bench.wait_for("the box", |workspace| {
-        workspace.run.moment().is_some_and(|moment| !moment.scenery.items.is_empty())
+        workspace.run.moment().is_some_and(|moment| !moment.views[0].items.is_empty())
     });
     assert_eq!(visit(&bench), ["saved visits = 2"]);
     stop(&mut bench);

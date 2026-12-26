@@ -38,7 +38,7 @@ impl Workspace {
         let mut names = std::iter::once(first.to_owned()).chain(numbered);
         let name = names.find(|name| self.actions().get(name).is_none()).unwrap_or_default();
         let mut actions = self.actions().clone();
-        actions.0.push(Action { name: name.clone(), kind, bindings });
+        actions.0.push(Action { name: name.clone(), kind, bindings, second: Vec::new() });
         self.set_actions("Add action", actions);
         name
     }
@@ -51,21 +51,40 @@ impl Workspace {
 
     /// Lets this key do the action as well.
     pub fn add_key(&mut self, name: &str, binding: Binding) {
+        self.add_key_for(name, binding, false);
+    }
+
+    /// The same for a second person at the same keyboard.
+    pub fn add_second_key(&mut self, name: &str, binding: Binding) {
+        self.add_key_for(name, binding, true);
+    }
+
+    fn add_key_for(&mut self, name: &str, binding: Binding, is_second: bool) {
         let mut actions = self.actions().clone();
         let action = actions.0.iter_mut().find(|action| action.name == name);
-        let Some(action) = action.filter(|action| !action.bindings.contains(&binding)) else {
+        let Some(Action { bindings, second, .. }) = action else { return };
+        let (keys, others) = if is_second { (second, bindings) } else { (bindings, second) };
+        if keys.contains(&binding) {
             return;
-        };
-        action.bindings.push(binding);
+        }
+        // One that was for the other person changes hands.
+        others.retain(|other| *other != binding);
+        keys.push(binding);
         self.set_actions(&format!("Add {} to {name}", binding.label()), actions);
     }
 
+    /// Those for a second person count on after the others.
     pub fn remove_key(&mut self, name: &str, place: usize) {
         let mut actions = self.actions().clone();
         let action = actions.0.iter_mut().find(|action| action.name == name);
-        let Some(action) = action.filter(|action| place < action.bindings.len()) else { return };
-        let label = action.bindings.remove(place).label();
-        self.set_actions(&format!("Take {label} from {name}"), actions);
+        let Some(action) = action.filter(|action| place < action.everything().count()) else {
+            return;
+        };
+        let removed = match place.checked_sub(action.bindings.len()) {
+            None => action.bindings.remove(place),
+            Some(place) => action.second.remove(place),
+        };
+        self.set_actions(&format!("Take {} from {name}", removed.label()), actions);
     }
 
     /// Renames an action, also in the code and in texts such as `Press {jump}`.
@@ -144,7 +163,7 @@ mod tests {
     use std::time::Duration;
 
     use lindworm_app::{Controls, KeyCode};
-    use lindworm_world::{Key, Pad, Part};
+    use lindworm_world::{Key, Pads, Part};
 
     use super::*;
     use crate::trial::Bench;
@@ -156,9 +175,24 @@ mod tests {
         let mut controls = Controls::default();
         controls.tap(KeyCode::Space);
         workspace.keys.read(&controls);
-        assert!(workspace.keys.pad([0, 0]) != Pad::default());
-        workspace.update(Duration::ZERO, |_| Pad::default().to_bits());
-        assert_eq!(workspace.keys.pad([0, 0]), Pad::default());
+        assert!(workspace.keys.pads([0, 0]) != Pads::default());
+        workspace.update(Duration::ZERO, |_| Pads::default().to_bits());
+        assert_eq!(workspace.keys.pads([0, 0]), Pads::default());
+    }
+
+    /// It is for the first person, or for a second one, but never for both.
+    fn a_key_changes_hands(workspace: &mut Workspace, action: &str) {
+        let keys = |workspace: &Workspace| workspace.actions().0[0].keys().collect::<Vec<_>>();
+        workspace.add_key(action, Binding::Key(Key::K));
+        workspace.add_second_key(action, Binding::Key(Key::Enter));
+        workspace.add_second_key(action, Binding::Key(Key::Space));
+        assert_eq!(keys(workspace), ["K", "second Enter", "second Space"]);
+        workspace.remove_key(action, 1);
+        workspace.add_key(action, Binding::Key(Key::Space));
+        assert_eq!(keys(workspace), ["K", "Space"]);
+        workspace.remove_key(action, 0);
+        workspace.remove_key(action, 7);
+        assert_eq!(keys(workspace), ["Space"]);
     }
 
     #[test]
@@ -174,6 +208,7 @@ mod tests {
         workspace.add_key(&name, Binding::Key(Key::Space));
         workspace.add_key(&name, Binding::Key(Key::Space));
         assert_eq!(workspace.actions().0[0].bindings, [Binding::Key(Key::Space)]);
+        a_key_changes_hands(workspace, &name);
         let text = Part {
             component: "text".to_owned(),
             fields: vec![("text".to_owned(), "Press {action}".to_owned())],

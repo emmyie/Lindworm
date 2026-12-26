@@ -31,6 +31,16 @@ const ROUND: u32 = 90;
 /// The smallest size that dragging can make.
 const SMALLEST: f32 = 0.05;
 
+/// Who looks through a camera.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum SeenBy {
+    Nobody,
+    Everybody,
+    Player(i32),
+    /// It has a part of the window, over the others.
+    Small,
+}
+
 pub struct Stage {
     world: World,
     ids: HashMap<u32, EntityId>,
@@ -219,11 +229,26 @@ impl Stage {
         self.world.camera.iter().next().is_some()
     }
 
-    /// Whether the game looks through this camera. It takes the first one, and
-    /// those of the main scene are there before those of a level.
+    /// Who sees what this camera shows. The game takes the first one for everybody, and the
+    /// first one of each player. Those of the main scene are there before those of a level.
+    pub fn seen_by(&self, id: u32) -> SeenBy {
+        let camera = self.entity(id).and_then(|entity| self.world.camera.get(entity));
+        let Some(camera) = camera else { return SeenBy::Nobody };
+        if camera.is_small() {
+            return SeenBy::Small;
+        }
+        let large = || self.world.camera.iter().filter(|(_, camera)| !camera.is_small());
+        let first = |player: i32| large().find(|(_, camera)| camera.player == player);
+        let is_first = first(camera.player).map(|(entity, _)| entity) == self.entity(id);
+        match camera.player {
+            0 if is_first && !self.has_outer_camera && first(1).is_none() => SeenBy::Everybody,
+            1.. if is_first => SeenBy::Player(camera.player),
+            _ => SeenBy::Nobody,
+        }
+    }
+
     pub fn is_looked_through(&self, id: u32) -> bool {
-        let first = self.world.camera.iter().next().map(|(entity, _)| entity);
-        !self.has_outer_camera && first.is_some() && first == self.entity(id)
+        self.seen_by(id) != SeenBy::Nobody
     }
 
     pub fn is_hidden(&self, id: u32) -> bool {

@@ -6,8 +6,8 @@ use lindworm_document::{Change, Damaged, Document, sheet_file};
 use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
 use lindworm_player::Pictures;
 use lindworm_world::{
-    Action, ActionKind, Actions, Binding, Cells, Clip, FieldValue, Fx, GameSettings, MAIN, Objects,
-    Part, Path, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
+    Action, ActionKind, Actions, Cells, Clip, FieldValue, Fx, GameSettings, MAIN, Objects, Part,
+    Path, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -326,14 +326,14 @@ fn set_action(
         (None, Some(old)) => actions.0[old].kind,
         (None, None) => ActionKind::Button,
     };
-    let bindings = keys.iter().map(|text| {
-        let binding = Binding::parse(text).filter(|binding| binding.fits(kind));
-        binding.ok_or_else(|| format!("`{text}` does not fit {name}. See `keys` of this tool"))
-    });
-    let bindings = bindings.collect::<Result<Vec<_>, String>>()?;
-    let labels: Vec<String> = bindings.iter().map(|binding| binding.label()).collect();
-    let done = format!("{name} is on {}", labels.join(", "));
-    let action = Action { name, kind, bindings };
+    let mut action = Action { name, kind, bindings: Vec::new(), second: Vec::new() };
+    for text in keys {
+        action.add_key(text).map_err(|problem| {
+            format!("`{text}` does not fit {}: {problem}. See `keys` of this tool", action.name)
+        })?;
+    }
+    let labels: Vec<String> = action.everything().map(|binding| binding.label()).collect();
+    let done = format!("{} is on {}", action.name, labels.join(", "));
     let is_new_kind = old.is_none_or(|old| actions.0[old].kind != kind);
     if is_new_kind && !actions.has_space(kind) {
         return Err(format!("there can be no more than {} of this kind", Actions::most(kind)));

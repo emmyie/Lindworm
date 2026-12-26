@@ -4,7 +4,7 @@
 use lindworm_draw::Color;
 use lindworm_ui::{Rect, Style, Ui};
 
-use crate::stage::Sized;
+use crate::stage::{SeenBy, Sized};
 use crate::workspace::Workspace;
 
 /// The color of a camera's frame. One that is not used is fainter.
@@ -16,8 +16,12 @@ pub fn frame_color(workspace: &Workspace, ui: &Ui, id: u32) -> Color {
 /// What stands next to the mark of a camera.
 fn label(workspace: &Workspace, id: u32) -> Option<String> {
     let name = &workspace.document.scene().get(id)?.name;
-    let is_used = workspace.stage.is_looked_through(id);
-    let state = if is_used { "what the player sees" } else { "not used" };
+    let state = match workspace.stage.seen_by(id) {
+        SeenBy::Nobody => "not used",
+        SeenBy::Everybody => "what the player sees",
+        SeenBy::Player(number) => &format!("what player {number} sees"),
+        SeenBy::Small => "a part of the window",
+    };
     Some(format!("{name}, {state}"))
 }
 
@@ -55,7 +59,7 @@ mod tests {
     }
 
     fn update(workspace: &mut Workspace) {
-        workspace.update(std::time::Duration::ZERO, |_| lindworm_world::PadBits::default());
+        workspace.update(std::time::Duration::ZERO, |_| lindworm_link::Inputs::default());
     }
 
     /// The labels of the cameras of the open scene.
@@ -83,5 +87,22 @@ mod tests {
         workspace.show_scene("cave");
         update(workspace);
         assert_eq!(labels(workspace, &[near]), ["Near, not used"]);
+
+        // Two players and a map.
+        let set = |workspace: &mut Workspace, id: u32, field: &str, value: &str| {
+            workspace.set_fields("camera", field, vec![(id, value.to_owned())], None);
+        };
+        workspace.show_scene("main");
+        let map = add_camera(workspace, "Map");
+        set(workspace, first, "player", "1");
+        set(workspace, second, "player", "2");
+        set(workspace, map, "part", "0.25 0.25");
+        update(workspace);
+        let expected = [
+            "First, what player 1 sees",
+            "Second, what player 2 sees",
+            "Map, a part of the window",
+        ];
+        assert_eq!(labels(workspace, &[first, second, map]), expected);
     }
 }

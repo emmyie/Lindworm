@@ -7,10 +7,10 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged, Document, Files, SaveError};
-use lindworm_link::{ComponentInfo, FieldKind, WishInfo};
+use lindworm_link::{ComponentInfo, FieldKind, Inputs, WishInfo};
 use lindworm_player::{KeyReader, Media};
 use lindworm_plugin::{Event, Message};
-use lindworm_world::{ENGINE_VERSION, Form, PadBits, Part, Scene, SceneObject, TICKS_PER_SECOND};
+use lindworm_world::{ENGINE_VERSION, Form, Part, Scene, SceneObject, TICKS_PER_SECOND};
 
 use crate::actions::{self, Request};
 use crate::browse::Browse;
@@ -392,7 +392,7 @@ impl Workspace {
     }
 
     /// Call it every frame. `input` says what the player does in the next tick.
-    pub fn update(&mut self, elapsed: Duration, input: impl Fn(&KeyReader) -> PadBits) {
+    pub fn update(&mut self, elapsed: Duration, input: impl Fn(&KeyReader) -> Inputs) {
         self.holds_complaint = false;
         self.update_stage();
         self.let_particles_flow(elapsed);
@@ -432,7 +432,9 @@ impl Workspace {
             // It would otherwise be the first thing that the next game notices.
             self.keys.forget_taps();
         }
-        self.keys.set_writing(self.run.moment().is_some_and(|moment| moment.settings.is_writing));
+        if let Some(settings) = self.run.take_settings() {
+            self.keys.follow(&settings);
+        }
         self.look_at_defaults();
         self.sounds.hear(self.run.take_sounds(), self.run.is_moving());
         if let Some(wish) = self.run.take_wish() {
@@ -1524,7 +1526,7 @@ mod tests {
         workspace.say("Sway added");
         let notice = workspace.notice.as_ref().unwrap();
         assert!(notice.is_error && notice.text.starts_with("Cannot save the scene"));
-        workspace.update(Duration::ZERO, |_| PadBits::default());
+        workspace.update(Duration::ZERO, |_| Inputs::default());
         workspace.say("Sway added");
         assert_eq!(workspace.notice.as_ref().unwrap().text, "Sway added");
     }

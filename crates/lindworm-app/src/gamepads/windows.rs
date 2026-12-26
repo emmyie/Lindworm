@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{Gamepad, PadButton, Rumble, TRIGGER, whole};
+use super::{Gamepad, PadButton, Rumble, Rumbles, TRIGGER, strength_for, whole};
 
 /// `XInput` has places for this many.
 const PLACES: usize = 4;
@@ -48,24 +48,24 @@ unsafe extern "system" {
 pub struct Gamepads {
     looked: Option<Instant>,
     is_there: [bool; PLACES],
-    rumble: Rumble,
+    rumble: [Rumble; PLACES],
 }
 
 impl Drop for Gamepads {
     /// They would shake on without the program.
     fn drop(&mut self) {
-        self.rumble([0.0; 2]);
+        self.rumble(&[]);
     }
 }
 
 impl Gamepads {
-    /// Shakes all controllers, with their strong and their weak motor from 0 to 1. Call it once
-    /// per frame.
-    pub fn rumble(&mut self, strength: [f32; 2]) {
-        if !self.rumble.has_to_tell(strength, Instant::now()) {
-            return;
-        }
-        for (place, _) in self.is_there.iter().enumerate().filter(|(_, is_there)| **is_there) {
+    /// Call it once per frame.
+    pub fn rumble(&mut self, all: &Rumbles) {
+        for (place, rumble) in self.rumble.iter_mut().enumerate() {
+            let strength = strength_for(place as u32, all);
+            if !self.is_there[place] || !rumble.has_to_tell(strength, Instant::now()) {
+                continue;
+            }
             let mut motors = strength.map(whole);
             // SAFETY: `motors` has the layout that the function reads, and lives longer than the
             // call. If it fails, the controller is gone.
@@ -83,7 +83,7 @@ impl Gamepads {
             if *is_there || must_look {
                 let state = state(place as u32);
                 *is_there = state.is_some();
-                all.extend(state.map(|state| gamepad(&state)));
+                all.extend(state.map(|state| gamepad(place as u32, &state)));
             }
         }
         all
@@ -98,8 +98,8 @@ fn state(place: u32) -> Option<State> {
     (error == 0).then_some(state)
 }
 
-fn gamepad(state: &State) -> Gamepad {
-    let mut gamepad = Gamepad { name: "Xbox controller".to_owned(), ..Gamepad::default() };
+fn gamepad(id: u32, state: &State) -> Gamepad {
+    let mut gamepad = Gamepad { id, name: "Xbox controller".to_owned(), ..Gamepad::default() };
     for (bit, button) in BUTTONS {
         gamepad.set(button, state.buttons & bit != 0);
     }

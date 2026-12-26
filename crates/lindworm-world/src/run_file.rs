@@ -1,11 +1,11 @@
 //! A run as a text, so that a test can repeat it for as long as the game exists.
 
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::project::TICKS_PER_SECOND;
-use crate::{Actions, Pad, PadBits, Scene};
+use crate::{Actions, PadBits, Pads, Scene};
 
 /// The version of Lindworm that this is, from its `Cargo.toml`. Between two releases it
 /// stays the same, so it only tells releases apart.
@@ -14,6 +14,8 @@ pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const HEADER: &str = "lindworm-run 1";
 /// How the scenes start, which are the rest of the file.
 const SCENES: &str = "lindworm-scene ";
+/// Stands before what each player does.
+const PLAYER: &str = "/";
 /// In ticks, which is a whole day. Nobody played a file that says more.
 const LONGEST: u64 = 24 * 60 * 60 * TICKS_PER_SECOND as u64;
 
@@ -41,8 +43,8 @@ pub struct RunFile {
     pub seed: u64,
     /// What it started from.
     pub scenes: Scene,
-    /// What was pressed in each tick.
-    pub pads: Vec<Pad>,
+    /// What everybody pressed in each tick.
+    pub pads: Vec<Pads>,
     /// The [version of Lindworm](ENGINE_VERSION) that it was played with, or nothing if
     /// that is not known.
     pub engine: String,
@@ -58,13 +60,13 @@ impl RunFile {
             text.push_str(&format!("pressed 0 {major:x} {minor:x} {patch:x}\n"));
         }
         for same in self.pads.chunk_by(|a, b| a == b) {
-            let mut numbers = same[0].to_bits().to_vec();
-            while numbers.last() == Some(&0) {
-                numbers.pop();
-            }
             text.push_str(&format!("pressed {}", same.len()));
-            for number in numbers {
-                text.push_str(&format!(" {number:x}"));
+            for (player, pad) in same[0].to_bits().iter().enumerate() {
+                if player > 0 {
+                    text.push_str(&format!(" {PLAYER}"));
+                }
+                let count = pad.iter().rposition(|number| *number != 0).map_or(0, |last| last + 1);
+                pad.iter().take(count).for_each(|number| text.push_str(&format!(" {number:x}")));
             }
             text.push('\n');
         }
@@ -102,24 +104,17 @@ impl RunFile {
         let mut words = rest.split(' ');
         let ticks = words.next().and_then(|ticks| ticks.parse::<u32>().ok());
         let ticks = ticks.ok_or("expected a number of ticks")?;
-        let mut numbers = PadBits::default();
-        let mut given = 0;
-        for number in &mut numbers {
-            let Some(word) = words.next() else { break };
-            *number =
-                u128::from_str_radix(word, 16).map_err(|_| "expected numbers for the keys")?;
-            given += 1;
+        let words: Vec<&str> = words.collect();
+        if let ([major, minor, patch], 0) = (&words[..], ticks) {
+            let [major, minor, patch] = [read(major)?, read(minor)?, read(patch)?];
+            self.engine = format!("{major}.{minor}.{patch}");
         }
-        if words.next().is_some() {
-            return Err("expected at most 3 numbers for the keys");
-        }
-        if ticks == 0 && given == numbers.len() {
-            self.engine = numbers.map(|number| number.to_string()).join(".");
-        }
+        let pads: Result<Vec<PadBits>, _> = words.split(|word| *word == PLAYER).map(pad).collect();
+        let pads = Pads::from_bits(&pads?);
         if self.pads.len() as u64 + u64::from(ticks) > LONGEST {
             return Err("nobody played for that long");
         }
-        self.pads.extend((0..ticks).map(|_| Pad::from_bits(numbers)));
+        self.pads.extend((0..ticks).map(|_| pads.clone()));
         Ok(())
     }
 
@@ -127,12 +122,28 @@ impl RunFile {
     /// there are today, and not for those of the time when it was played.
     pub fn with_actions(mut self, actions: &Actions) -> RunFile {
         let translation = actions.since(&self.scenes.actions);
-        for pad in &mut self.pads {
-            *pad = pad.translated(&translation);
+        for pads in &mut self.pads {
+            *pads = pads.translated(&translation);
         }
         self.scenes.actions.clone_from(actions);
         self
     }
+}
+
+fn read(number: &str) -> Result<u128, &'static str> {
+    u128::from_str_radix(number, 16).map_err(|_| "expected numbers for the keys")
+}
+
+/// What one of them pressed. Zeros at the end are left out.
+fn pad(words: &[&str]) -> Result<PadBits, &'static str> {
+    let mut pad = PadBits::default();
+    if words.len() > pad.len() {
+        return Err("expected at most 3 numbers for the keys");
+    }
+    for (number, word) in pad.iter_mut().zip(words) {
+        *number = read(word)?;
+    }
+    Ok(pad)
 }
 
 /// The three numbers of a version such as `0.1.9`.
@@ -147,6 +158,11 @@ mod tests {
     use lindworm_sim::Rng;
 
     use super::*;
+    use crate::{Button, Pad};
+
+    fn space() -> impl Iterator<Item = Button> {
+        [Button::Space].into_iter()
+    }
 
     #[test]
     fn any_run_is_the_same_after_it_was_written() {
@@ -159,9 +175,12 @@ mod tests {
             let mut run = RunFile { seed: u64::MAX, scenes: scenes.clone(), pads, engine };
             for _ in 0..random.below(20) {
                 let mut number = || u128::from(random.next_u32()) << random.below(97);
-                let numbers = [number(), number(), number()].map(|number| number * (number & 1));
-                let pad = Pad::from_bits(numbers);
-                run.pads.extend((0..random.below(4)).map(|_| pad));
+                let mut pad = || [number(), number(), number()].map(|number| number * (number & 1));
+                let all = [pad(), pad(), pad()];
+                let count = 1 + random.below(3);
+                let some: Vec<PadBits> = (0..count).zip(all).map(|(_, bits)| bits).collect();
+                let pads = Pads::from_bits(&some);
+                run.pads.extend((0..random.below(4)).map(|_| pads.clone()));
             }
             assert_eq!(RunFile::parse(&run.write()), Ok(run.clone()));
             // Git can change the ends of the lines on Windows.
@@ -185,6 +204,12 @@ mod tests {
         assert_eq!(file("pressed 0 0 1 a\n").engine, "0.1.10");
         // Without all three numbers, a line for no tick says nothing, as it always did.
         assert_eq!(file("pressed 0\npressed 0 1\n"), file(""));
+        // From 0.2.0 on, with several players. Here, the second one does something.
+        let here = Pad::default().of_player();
+        let both = Pads::default().with_player(1, here).with_player(2, Pad::new(space(), [0, 0]));
+        let here = "20000000000000000000000000000000";
+        let several = file(&format!("pressed 2 / 0 0 {here} / 40000 0 {here}\n"));
+        assert_eq!(several.pads, [both.clone(), both]);
     }
 
     #[test]

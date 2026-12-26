@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Game, StateHash, StateHasher, Table, Tick, Vec2};
 
-use crate::camera::{Filming, move_cameras, view};
+use crate::camera::{Filming, move_cameras};
 use crate::interface::{Interface, TABLES, click, finish_interface, pressed_button};
 use crate::load::find;
 use crate::particles::{Emitting, Loose, begin_all, emit, let_loose};
@@ -16,12 +16,14 @@ use crate::tiles::move_tiles;
 use crate::timer::{Aging, end_lifetimes};
 use crate::transition::advance_transitions;
 use crate::tween::{TweenPart, Tweening, tween_all};
+use crate::view::{Cameras, view_with_mouse};
 use crate::writing::write_on;
 use crate::{
     AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing, Drawing, Entry,
-    GameSettings, Hit, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad, Pages, Particles,
-    Picker, Picture, Pin, Place, PushButton, Saved, Scene, Settings, Shape, Sheet, Slider, Sound,
-    Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail, Transition, Tween,
+    GameSettings, Hit, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad, Pads, Pages,
+    Particles, Picker, Picture, Pin, Place, PushButton, Saved, Scene, Settings, Shape, Sheet,
+    Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
+    Transition, Tween,
 };
 
 pub const TICKS_PER_SECOND: u32 = 60;
@@ -88,7 +90,9 @@ impl Blocks<'_> {
 /// Plays a game in place of a person. It looks at the world and decides what to
 /// press in the next tick, for example with [`Project::press`]. The run ends if it
 /// returns nothing.
-pub type Bot<W> = fn(&W) -> Option<Pad>;
+///
+/// In the code of a game, it can return a [`Pad`] if one person plays, or [`Pads`] for several.
+pub type Bot<W> = fn(&W) -> Option<Pads>;
 
 /// Says what is wrong with the world, or nothing if all is well. The editor and the tests
 /// ask it after every tick, but exported games do not.
@@ -136,11 +140,21 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     fn tables_mut(&mut self) -> (&mut Objects, Vec<(&'static str, &mut dyn AnyTable)>);
 
-    /// Where the mouse points to in the world.
+    /// Where the mouse points to in the world. If the window is shared, it is what the player
+    /// sees in whose part the mouse is.
     fn mouse(&self) -> Vec2 {
+        self.mouse_of(0)
+    }
+
+    /// Where the mouse points to in what this player sees, also if it left that part of the
+    /// window. There is only one mouse, and it belongs to whoever has the keyboard. For all
+    /// others it stays in the middle of the window, and
+    /// `world.keys.of(player).uses_controller()` tells who aims with a stick.
+    fn mouse_of(&self, player: i32) -> Vec2 {
         let blocks = self.blocks();
-        let (center, camera) = view(&blocks);
-        center + blocks.keys.mouse_in_view() * (camera.height * Fx::ratio(1, 2))
+        let (mouse, window) = (blocks.keys.of(player).mouse_in_view(), blocks.keys.window());
+        let view = view_with_mouse(&Cameras::of(&blocks), player, mouse, window);
+        view.under_mouse(mouse, window)
     }
 
     /// Every object with a [`Collider`] that is not further away from a place than `radius`,
@@ -213,7 +227,7 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     }
 
     /// What a [`Bot`] presses: it holds these buttons down, and points the mouse
-    /// to this place in the world.
+    /// to this place in the world, as the first camera shows it.
     fn press(&self, held: &[Button], mouse: Vec2) -> Pad {
         Pad::new(held.iter().copied(), self.in_view(mouse))
     }
@@ -243,7 +257,12 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     /// The name of the button that the player pressed in this tick, for rules such as
     /// `if world.pressed_button() == Some("Buy")`.
     fn pressed_button(&self) -> Option<&str> {
-        pressed_button(&self.blocks())
+        pressed_button(&self.blocks(), None)
+    }
+
+    /// The same in the overlays of one player.
+    fn pressed_button_of(&self, player: i32) -> Option<&str> {
+        pressed_button(&self.blocks(), Some(player))
     }
 
     /// What a [`Bot`] does to press the button with this name, or to click on something else
@@ -259,23 +278,20 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
 
     /// Where a place in the world is for the mouse of a [`Pad`].
     fn in_view(&self, mouse: Vec2) -> [i16; 2] {
-        let (center, camera) = view(&self.blocks());
-        // A camera without any height must not stop the game.
-        let half = (camera.height * Fx::ratio(1, 2)).max(Fx::ratio(1, 4));
-        let unit = Fx::int(Pad::MOUSE_UNIT.into()) / half;
-        // As far as a pad can point.
-        let most = half * Fx::ratio(799, 100);
-        let way = mouse - center;
-        [way.x, way.y].map(|part| (part.clamp(-most, most) * unit).floor() as i16)
+        let blocks = self.blocks();
+        Cameras::of(&blocks).views()[0].mouse_at(mouse, blocks.keys.window())
     }
 
+    /// What the first camera sees.
     fn picture(&self) -> Picture {
         Picture::new(&self.blocks())
     }
 
-    /// The same for a window of this shape, as in [`Pad::with_window`]. Particles that are far
-    /// outside of it are left out, which makes it much quicker on a large map.
-    fn picture_in(&self, window: u16) -> Picture {
+    /// Everything that a window of this shape shows, as in [`Pad::with_window`], from the bottom
+    /// to the top. There is more than one picture if several players share the window, or if a
+    /// small camera lies over it. Particles that are far outside of it are left out, which makes
+    /// it much quicker on a large map.
+    fn pictures_in(&self, window: u16) -> Vec<Picture> {
         Picture::in_window(&self.blocks(), window)
     }
 
@@ -457,8 +473,8 @@ pub fn begin_tick(
     debug.begin_tick();
     sounds.begin_tick();
     index.begin_tick();
-    keys.update(tick.inputs[0]);
-    settings.full_screen ^= tick.inputs[0].has_switched_window();
+    keys.update(tick.inputs);
+    settings.full_screen ^= tick.inputs.iter().any(|pad| pad.has_switched_window());
 }
 
 /// The components that came after 0.1.7 and are not for menus. They are only a part of the hash
@@ -1114,7 +1130,7 @@ macro_rules! __world {
 
         impl $crate::Project for World {
             const BOTS: &'static [(&'static str, $crate::Bot<World>)] =
-                &[$((stringify!($bot), $bot)),*];
+                &[$((stringify!($bot), |world| $bot(world).map(::core::convert::Into::into))),*];
             const CHECKS: &'static [(&'static str, $crate::Check<World>)] =
                 &[$((stringify!($check), $check)),*];
 

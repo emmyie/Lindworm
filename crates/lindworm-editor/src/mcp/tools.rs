@@ -133,7 +133,7 @@ fn changes(values: &Value) -> Value {
         "keys": {
             "type": "array",
             "items": { "type": "string" },
-            "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
+            "description": format!("Only for action: every way to do it. For a button, each is one of: {}. For a direction, each is LeftStick, RightStick, or four keys for up, left, down and right, such as W A S D. With `second ` before it, such as `second Up Left Down Right`, it is for a second person at the same keyboard.", Key::ALL.iter().map(|key| key.name()).collect::<Vec<_>>().join(", "))
         },
         "settings": { "type": "object", "description": "Only for settings: the new values by name, such as {\"title\": \"Night garden\", \"window\": [1280, 720], \"gravity\": 0}. `project` lists all of them. null brings back the usual value. The background and the gravity are those of cameras and bodies that have none of their own, and smooth_pictures is for pictures that do not say anything else.", "minProperties": 1 },
         "columns": { "type": "integer", "minimum": 1, "maximum": Sheet::MOST, "description": "Only for picture: how many frames are next to each other." },
@@ -320,6 +320,22 @@ made as short as it can be before it is saved.",
                                 ]
                             },
                             "write": { "type": "string", "description": "Type this, one letter in every tick. Click on an entry first, and press Enter in a step after it." },
+                            "others": {
+                                "type": "array",
+                                "description": "What player 2 does meanwhile, player 3, and so on, if the \
+            rules let them join with `world.keys.join_up_to`. Everybody in this list is there, also with {}. The step itself is for player 1.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "held": { "type": "array", "items": { "type": "string" } },
+                                        "ways": {
+                                            "type": "object",
+                                            "additionalProperties": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+                                        }
+                                    },
+                                    "additionalProperties": false
+                                }
+                            },
                             "bot": {
                                 "type": "string",
                                 "description": "A bot from the code of the game, which `project` lists. \

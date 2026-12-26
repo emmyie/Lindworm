@@ -21,10 +21,10 @@ pub use describe::{describe, number, picture, point, radians, settings, soundsca
 pub use hashes::{Hashes, TableHashes};
 pub use message::{
     BendInfo, BrokenCheck, ComponentInfo, CrashInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind,
-    FieldTrace, FrameInfo, FromGame, Going, Heard, IssueInfo, KeyInfo, Mark, MarkForm, Moment,
-    Named, ObjectInfo, PointerInfo, Rows, RuleTimes, Scenery, SettingsInfo, Soundscape, SwapInfo,
-    Swarm, TileChunk, TileChunks, ToGame, Traces, Value, ValueName, Watched, Whose, WishInfo,
-    Words, Work,
+    FieldTrace, FrameInfo, FromGame, Going, Heard, Inputs, IssueInfo, KeyInfo, Mark, MarkForm,
+    Moment, Named, ObjectInfo, PointerInfo, Rows, RuleTimes, Scenery, SettingsInfo, Soundscape,
+    SwapInfo, Swarm, TileChunk, TileChunks, ToGame, Traces, Value, ValueName, Watched, Whose,
+    WishInfo, Words, Work,
 };
 pub use process::{GameProcess, Received, hide_console};
 pub use serve::serve;

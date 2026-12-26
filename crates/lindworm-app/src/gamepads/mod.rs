@@ -14,7 +14,15 @@ pub(crate) use system::Gamepads;
 /// program does.
 const LONGEST_RUMBLE: Duration = Duration::from_millis(1000);
 
-/// Knows what the controllers were told last about shaking.
+/// How strongly the strong and the weak motor of each controller shake, from 0 to 1. Those that
+/// are not in it stand still. The number is that of [`Gamepad::id`].
+pub(crate) type Rumbles = [(u32, [f32; 2])];
+
+fn strength_for(id: u32, all: &Rumbles) -> [f32; 2] {
+    all.iter().find(|(other, _)| *other == id).map_or([0.0; 2], |(_, strength)| *strength)
+}
+
+/// Knows what a controller was told last about shaking.
 #[derive(Default)]
 struct Rumble {
     last: [f32; 2],
@@ -22,7 +30,7 @@ struct Rumble {
 }
 
 impl Rumble {
-    /// Whether they have to be told now that they shake this strongly. `now` is the time.
+    /// Whether it has to be told now that it shakes this strongly. `now` is the time.
     fn has_to_tell(&mut self, strength: [f32; 2], now: Instant) -> bool {
         let is_old = self.told.is_none_or(|told| now - told > LONGEST_RUMBLE / 2);
         if strength == self.last && (strength == [0.0; 2] || !is_old) {
@@ -69,6 +77,8 @@ pub enum PadButton {
 /// What a controller does right now.
 #[derive(Clone, PartialEq, Default, Debug)]
 pub struct Gamepad {
+    /// No other one has this number for as long as it is plugged in.
+    pub id: u32,
     pub name: String,
     /// One bit for each [`PadButton`].
     buttons: u32,

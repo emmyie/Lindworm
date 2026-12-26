@@ -59,8 +59,8 @@ pub mod prelude {
     pub use lindworm_world::{
         Align, Angle, Animation, Backdrop, Bar, Body, Button, Camera, Cell, Choice, Collider,
         Color, Component, Drawing, Ease, EntityId, Entry, FontFile, Form, Frames, Fx, Hinge, Hit,
-        Layers, Lifetime, Line, Overlay, Pad, Pages, Particles, Path, Picker, Pin, Place, Play,
-        Plays, Pointer, Points, Project, PushButton, STEP, SceneFile, Shape, Slider, Sound,
+        Layers, Lifetime, Line, Overlay, Pad, Pads, Pages, Particles, Path, Picker, Pin, Place,
+        Play, Plays, Pointer, Points, Project, PushButton, STEP, SceneFile, Shape, Slider, Sound,
         SoundFile, Sprite, Stack, Text, Tile, Tiles, Timer, Touch, Trail, Transition, Tween, Vec2,
         Vertical, fx, vec2,
     };

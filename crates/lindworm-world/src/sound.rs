@@ -7,8 +7,9 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Rng, StateHash, StateHasher, Table, Vec2, hash_fields};
 
-use crate::camera::view;
+use crate::blocks::distance;
 use crate::rebuild::Rebuild;
+use crate::view::{Cameras, View};
 use crate::{Blocks, Choice, Component, FieldValue, Kind, Objects, Place};
 
 /// The name of a file in the folder `sounds` of the project, such as `jump.wav`.
@@ -343,8 +344,12 @@ pub struct Heard {
 impl Soundscape {
     pub fn new(blocks: &Blocks) -> Soundscape {
         let sounds = blocks.sounds;
+        let mut views = Cameras::of(blocks).views();
+        // Nobody stands where a map in the corner looks.
+        views.retain(|view| !view.is_small);
         let played = (0..).zip(&sounds.played).map(|(number, played)| {
-            heard(blocks, &played.sound, played.place, Rng::new(blocks.tick.into(), number))
+            let chance = Rng::new(blocks.tick.into(), number);
+            heard(blocks, &views, &played.sound, played.place, chance)
         });
         let mut going = Vec::new();
         for (id, sound) in blocks.sound.iter() {
@@ -352,12 +357,12 @@ impl Soundscape {
             if matches!(sound.play, Play::Loop) && sound.age > 0 && !blocks.is_paused {
                 let place = blocks.objects.place(blocks.place, id).position;
                 let place = (sound.reach > Fx::ZERO).then_some(place);
-                let heard = heard(blocks, sound, place, Rng::new(id.to_bits(), 0));
+                let heard = heard(blocks, &views, sound, place, Rng::new(id.to_bits(), 0));
                 going.push(Going { object: Some(id), age: sound.age - 1, heard });
             }
         }
         if let Some(music) = &sounds.music {
-            let heard = heard(blocks, music, None, Rng::new(0, 0));
+            let heard = heard(blocks, &views, music, None, Rng::new(0, 0));
             going.push(Going { object: None, age: music.age, heard });
         }
         Soundscape { played: played.collect(), going }
@@ -365,18 +370,30 @@ impl Soundscape {
 }
 
 /// The chance is not that of the rules, so that a sound never changes what happens.
-fn heard(blocks: &Blocks, sound: &Sound, place: Option<Vec2>, mut chance: Rng) -> Heard {
+///
+/// If several players share the window, each sound is heard as by the one who is closest to it.
+fn heard(
+    blocks: &Blocks,
+    views: &[View],
+    sound: &Sound,
+    place: Option<Vec2>,
+    mut chance: Rng,
+) -> Heard {
     let group = blocks.sounds.volume(sound.group()).saturating_mul(blocks.sounds.volume("all"));
     let vary = sound.vary.clamp(Fx::ZERO, Fx::ONE);
     let varied = if vary > Fx::ZERO { chance.between(-vary, vary) } else { Fx::ZERO };
-    let (center, camera) = view(blocks);
-    let reach = if sound.reach > Fx::ZERO {
-        sound.reach
-    } else {
-        camera.height.saturating_mul(Fx::ratio(3, 2))
+    let from_view = |place: Vec2| {
+        let ways = views.iter().map(|view| {
+            let way = distance(view.center, place);
+            let reach = if sound.reach > Fx::ZERO {
+                sound.reach
+            } else {
+                view.height.saturating_mul(Fx::ratio(3, 2))
+            };
+            (way, reach)
+        });
+        ways.min_by_key(|(way, _)| way.length_squared()).unwrap_or_default()
     };
-    let from_center =
-        |place: Vec2| Vec2::new(place.x.saturating_sub(center.x), place.y.saturating_sub(center.y));
     // What goes on was not picked when it started, so it has to be the same one every time.
     let names: Vec<&str> = sound.file.names().collect();
     let file = if names.len() < 2 {
@@ -390,6 +407,6 @@ fn heard(blocks: &Blocks, sound: &Sound, place: Option<Vec2>, mut chance: Rng) -
         file,
         volume: sound.volume.saturating_mul(group),
         pitch: sound.pitch.saturating_mul(Fx::ONE + varied),
-        place: place.map(|place| (from_center(place), reach)),
+        place: place.map(from_view),
     }
 }

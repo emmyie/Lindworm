@@ -1390,7 +1390,7 @@ fn no_particle_is_left_out_that_could_be_seen() {
         step(&mut run, random.below(150) + 1);
         let all = Swarm::of(&run.world.blocks(), id).unwrap().dots;
         assert_eq!(dots(&run.world), all, "without a window there is everything");
-        let there = dots_of(run.world.picture_in(window));
+        let there = dots_of(run.world.pictures_in(window).remove(0));
         if !there.is_empty() {
             assert_eq!(there, all);
             shown += 1;

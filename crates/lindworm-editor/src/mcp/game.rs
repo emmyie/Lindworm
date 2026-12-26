@@ -5,10 +5,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use lindworm_link::{
-    ComponentInfo, FromGame, GameProcess, Hashes, IssueInfo, Moment, Named, ObjectInfo, Received,
-    Rows, ToGame, ValueName, Watched,
+    ComponentInfo, FromGame, GameProcess, Hashes, Inputs, IssueInfo, Moment, Named, ObjectInfo,
+    Received, Rows, ToGame, ValueName, Watched,
 };
-use lindworm_world::{EntityId, PadBits, TICKS_PER_SECOND};
+use lindworm_world::{EntityId, TICKS_PER_SECOND};
 
 use crate::findings::why_it_strays;
 use crate::project::{Folder, Problem, build_now};
@@ -108,7 +108,7 @@ pub struct Repeated {
 #[derive(Default)]
 pub struct BotRun {
     /// Also the one of a tick that could not be finished.
-    pub inputs: Vec<PadBits>,
+    pub inputs: Vec<Inputs>,
     /// What the rules wrote in each finished tick.
     pub logs: Vec<Vec<String>>,
     /// What is wrong with the code of the bot. The rules are not to blame.
@@ -262,7 +262,7 @@ impl Game {
     }
 
     /// Starts anew, and repeats these inputs up to the end or to a crash.
-    pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<PadBits>) -> Result<Repeated, Lost> {
+    pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<Inputs>) -> Result<Repeated, Lost> {
         self.printed.clear();
         self.strays_from = None;
         self.speed.replace(Vec::new());
@@ -288,7 +288,7 @@ impl Game {
     }
 
     /// Goes one tick further.
-    pub fn step(&mut self, input: PadBits) -> Result<Moment, String> {
+    pub fn step(&mut self, input: Inputs) -> Result<Moment, String> {
         self.process.send(ToGame::Step { input });
         let mut moment = self.moment(LONGEST_TICK)?;
         if let Some(work) = moment.work.take() {
@@ -357,7 +357,7 @@ impl Game {
 
     /// The inputs of the run, made as short as they can be while the same goes wrong.
     /// Nothing if nothing does.
-    pub fn shorten(&mut self) -> Result<Option<Vec<PadBits>>, String> {
+    pub fn shorten(&mut self) -> Result<Option<Vec<Inputs>>, String> {
         self.process.send(ToGame::Shorten);
         match self.answer(LONGEST_ANSWER)? {
             FromGame::Shortened { inputs } => Ok(inputs),

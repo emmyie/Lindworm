@@ -10,7 +10,7 @@ use std::{mem, process, thread};
 use lindworm_run::{History, PartLists, message_of, shorten_while};
 use lindworm_world::__private::EFFECT_TABLES;
 use lindworm_world::{
-    Cells, EntityId, Field, Kind, Objects, Pad, PadBits, Project, RandomPlayer, RunFile, Scene, Sim,
+    Cells, EntityId, Field, Kind, Objects, Pads, Project, RandomPlayer, RunFile, Scene, Sim,
 };
 
 use crate::clock::{RuleClock, nanos};
@@ -19,8 +19,9 @@ use crate::framing::{self, Piece, Splitter};
 use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
-    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, IssueInfo, Moment, Named, ObjectInfo,
-    Rows, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work, describe, picture,
+    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, Inputs, IssueInfo, Moment, Named,
+    ObjectInfo, Rows, Scenery, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work,
+    describe, picture,
 };
 
 /// How often the editor hears that the game still works on a long answer.
@@ -226,7 +227,7 @@ struct Tracing<W: Project> {
 }
 
 /// Decides what to press, as a [`Bot`](lindworm_world::Bot) does.
-type Choose<W> = Box<dyn FnMut(&W) -> Option<Pad>>;
+type Choose<W> = Box<dyn FnMut(&W) -> Option<Pads>>;
 
 struct Past<W: Project> {
     now: Sim<W>,
@@ -261,7 +262,7 @@ impl<W: Project> Host<W> {
             }
             ToGame::Step { input } => {
                 let before = self.watched.map(|_| self.history.end().clone());
-                if self.step(input)? {
+                if self.step(&input)? {
                     self.before_end = before;
                 }
                 self.show(self.history.last_tick())
@@ -320,9 +321,9 @@ impl<W: Project> Host<W> {
         }
     }
 
-    fn shortened(&self) -> Option<Vec<PadBits>> {
+    fn shortened(&self) -> Option<Vec<Inputs>> {
         let recording = self.history.recording();
-        let pads = recording.ticks().map(|pads| pads[0]).collect();
+        let pads = recording.ticks().map(Pads::from).collect();
         let run = RunFile {
             seed: recording.seed,
             scenes: self.scene.clone(),
@@ -335,7 +336,7 @@ impl<W: Project> Host<W> {
             start.elapsed() < LONGEST_SHORTENING
         })?;
         // One that does not fail again must not take the place of the run.
-        failure.repeats().then(|| failure.run.pads.into_iter().map(Pad::to_bits).collect())
+        failure.repeats().then(|| failure.run.pads.iter().map(Pads::to_bits).collect())
     }
 
     fn tell_strays(&mut self) -> io::Result<()> {
@@ -347,7 +348,7 @@ impl<W: Project> Host<W> {
         Ok(())
     }
 
-    fn run(&mut self, seed: u64, scene: &str, inputs: &[PadBits]) -> io::Result<()> {
+    fn run(&mut self, seed: u64, scene: &str, inputs: &[Inputs]) -> io::Result<()> {
         let scene = Scene::parse(scene).map_err(io::Error::other)?;
         let issues = lindworm_world::check::<W>(&scene);
         self.history = History::new(seed, &scene);
@@ -367,7 +368,7 @@ impl<W: Project> Host<W> {
         send(&FromGame::Started { issues: issues.collect() })?;
         let (mut log, mut times) = (Vec::new(), Vec::new());
         for input in inputs {
-            if !self.step(*input)? {
+            if !self.step(input)? {
                 break;
             }
             let tick = self.history.last_tick();
@@ -380,12 +381,12 @@ impl<W: Project> Host<W> {
     }
 
     /// Returns whether the rules could go on.
-    fn step(&mut self, input: PadBits) -> io::Result<bool> {
+    fn step(&mut self, input: &Inputs) -> io::Result<bool> {
         if self.crash.is_some() {
             return Ok(false);
         }
         let mut clock = RuleClock::default();
-        let inputs = [Pad::from_bits(input)];
+        let inputs = Pads::from_bits(input);
         let result = self.history.push_or_break(&inputs, &mut |rule| clock.next(rule));
         let (rules, keeping) = clock.stop();
         let kept = self.history.bytes();
@@ -421,10 +422,11 @@ impl<W: Project> Host<W> {
             None if bot == RandomPlayer::NAME => {
                 let mut player = self.random_player();
                 Box::new(move |world| {
-                    let is_writing = world.blocks().keys.is_writing();
-                    let pad = player.press();
+                    let keys = world.blocks().keys;
+                    let pads = player.press_for(keys.places());
                     // Otherwise nothing reads it, and the inputs would only get longer.
-                    Some(if is_writing { pad } else { pad.with_letter(None) })
+                    let first = pads.first().with_letter(None);
+                    Some(if keys.is_writing() { pads } else { pads.with_first(first) })
                 })
             }
             None => return Ok(Some(format!("The game has no bot called `{bot}`."))),
@@ -434,8 +436,8 @@ impl<W: Project> Host<W> {
         }
         for _ in 0..ticks {
             let world = self.history.end().game();
-            let pad = match panic::catch_unwind(AssertUnwindSafe(|| choose(world))) {
-                Ok(Some(pad)) => pad,
+            let pads = match panic::catch_unwind(AssertUnwindSafe(|| choose(world))) {
+                Ok(Some(pads)) => pads,
                 Ok(None) => break,
                 Err(panic) => {
                     let mut message = message_of(&*panic);
@@ -443,9 +445,9 @@ impl<W: Project> Host<W> {
                     return Ok(Some(format!("{message}{}", place_of_panic())));
                 }
             };
-            let input = pad.to_bits();
-            send(&FromGame::Pressed { input })?;
-            if !self.step(input)? {
+            let input = pads.to_bits();
+            send(&FromGame::Pressed { input: input.clone() })?;
+            if !self.step(&input)? {
                 break;
             }
             let log = self.history.end().game().blocks().log.lines().to_vec();
@@ -505,10 +507,12 @@ impl<W: Project> Host<W> {
         let world = now.game();
         // This can take seconds with millions of particles.
         let start = Instant::now();
-        let scenery = with_signs_of_life(
-            || true,
-            || picture(&window.map_or_else(|| world.picture(), |window| world.picture_in(window))),
-        );
+        let seen = || match window {
+            Some(window) => world.pictures_in(window),
+            None => vec![world.picture()],
+        };
+        let views =
+            with_signs_of_life(|| true, || seen().iter().map(picture).collect::<Vec<Scenery>>());
         let picture = nanos(start.elapsed());
         let blocks = world.blocks();
         let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
@@ -524,7 +528,7 @@ impl<W: Project> Host<W> {
             end,
             objects: objects.collect(),
             level: blocks.objects.level().map(EntityId::to_bits),
-            scenery,
+            views,
             sounds: soundscape(&world.soundscape()),
             watched,
             log: blocks.log.lines().to_vec(),

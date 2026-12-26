@@ -1,7 +1,7 @@
 //! The game that `look` or `history` asked last is kept. An AI mostly asks several times
 //! about the same run, and repeating it takes far longer than any answer.
 
-use lindworm_world::PadBits;
+use lindworm_link::Inputs;
 
 use super::game::{Build, Game, Repeated};
 use crate::project::Folder;
@@ -12,7 +12,7 @@ pub struct Repeat {
     pub repeated: Repeated,
     seed: u64,
     scene: String,
-    inputs: Vec<PadBits>,
+    inputs: Vec<Inputs>,
 }
 
 impl Repeat {
@@ -21,7 +21,7 @@ impl Repeat {
         build: Build,
         seed: u64,
         scene: &str,
-        inputs: Vec<PadBits>,
+        inputs: Vec<Inputs>,
     ) -> Result<Repeat, String> {
         let mut game = Game::start(folder, build)?;
         let repeated = game.run(seed, scene, inputs.clone())?;
@@ -31,7 +31,7 @@ impl Repeat {
     /// Whether a new game would come out as this one did: the program, which also tells
     /// the project, and everything that is sent to it are the same, and it still does
     /// what it did.
-    fn still_holds(&mut self, build: &Build, seed: u64, scene: &str, inputs: &[PadBits]) -> bool {
+    fn still_holds(&mut self, build: &Build, seed: u64, scene: &str, inputs: &[Inputs]) -> bool {
         self.game.is_of(build)
             && self.seed == seed
             && self.scene == scene
@@ -61,7 +61,7 @@ impl Kept {
         folder: &Folder,
         seed: u64,
         scene: &str,
-        inputs: Vec<PadBits>,
+        inputs: Vec<Inputs>,
     ) -> Result<&mut Repeat, String> {
         // Cargo is always asked, so that changed code is noticed.
         let build = Build::now(folder)?;
@@ -231,7 +231,7 @@ fn walk(world: &mut World) {
 
         let runs = Runs::of(&Folder::open(root).unwrap());
         let old = runs.load("ai-2").unwrap();
-        let longer = SavedRun::new(Player::Ai, old.seed, &old.scene, &[[0; 3]; 150]);
+        let longer = SavedRun::new(Player::Ai, old.seed, &old.scene, &vec![vec![[0; 3]]; 150]);
         runs.write("ai-2", &longer).unwrap();
         let (seen, started) = same(home, "look", json!({ "run": "ai-2" }));
         assert!(seen.unwrap().starts_with("ai-2 at tick 150 of 150."));

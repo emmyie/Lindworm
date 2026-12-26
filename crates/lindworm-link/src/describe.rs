@@ -1,6 +1,6 @@
 use lindworm_world::{
-    Align, Angle, Bend, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture, Pointer,
-    Project, Scene, Settings, Swap, Vec2, Vertical, Wish, Writing,
+    Align, Angle, Area, Bend, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look, Picture,
+    Pointer, Project, Scene, Settings, Swap, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
@@ -65,6 +65,12 @@ pub fn wish(wish: &Wish) -> WishInfo {
     }
 }
 
+fn rumble(blocks: &Blocks) -> Vec<[f32; 2]> {
+    let last = blocks.keys.players().last().copied().unwrap_or(1);
+    let part = |part: Fx| number(part.saturating_mul(blocks.settings.rumble));
+    (0..=last).map(|player| blocks.keys.rumbling(player).map(part)).collect()
+}
+
 pub fn settings(blocks: &Blocks) -> SettingsInfo {
     let settings = blocks.settings;
     let cap = |cap: i32| cap.clamp(0, Settings::MOST_FPS) as u32;
@@ -80,7 +86,9 @@ pub fn settings(blocks: &Blocks) -> SettingsInfo {
             Pointer::Hidden => PointerInfo::Hidden,
         },
         is_writing: blocks.keys.is_writing(),
-        rumble: blocks.keys.rumbling().map(|part| number(part.saturating_mul(settings.rumble))),
+        places: blocks.keys.places().cast_unsigned(),
+        sent_away: blocks.keys.sent_away().to_vec(),
+        rumble: rumble(blocks),
         brightness: number(settings.brightness),
         whole_pixels: settings.whole_pixels,
         low_latency: settings.low_latency,
@@ -119,13 +127,13 @@ pub fn picture(picture: &Picture) -> Scenery {
                 is_trail: ribbon.is_trail,
             },
         },
-        area: item.area.map(|area| {
-            let ([left, bottom], [right, top]) = (point(area.from), point(area.to));
-            [left, bottom, right, top]
-        }),
+        area: item.area.as_ref().map(edges),
         repeat: point(item.repeat),
     });
     Scenery {
+        part: edges(&picture.part),
+        is_clear: picture.is_clear,
+        player: picture.player,
         center: point(picture.center),
         height: number(picture.height),
         background: picture.background.0,
@@ -134,6 +142,12 @@ pub fn picture(picture: &Picture) -> Scenery {
         items: items.collect(),
         marks: picture.marks.iter().map(mark).collect(),
     }
+}
+
+/// Left, bottom, right and top.
+fn edges(area: &Area) -> [f32; 4] {
+    let ([left, bottom], [right, top]) = (point(area.from), point(area.to));
+    [left, bottom, right, top]
 }
 
 fn bend(bend: &Bend) -> BendInfo {

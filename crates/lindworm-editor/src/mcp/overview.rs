@@ -2,9 +2,7 @@ use std::fmt::Write;
 
 use lindworm_document::{Damaged, sheet_file};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo, number};
-use lindworm_world::{
-    Action, ActionKind, Actions, Clip, MAIN, RandomPlayer, Scene, SceneObject, Sheet,
-};
+use lindworm_world::{ActionKind, Actions, Clip, MAIN, RandomPlayer, Scene, SceneObject, Sheet};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -242,9 +240,10 @@ fn list_actions(text: &mut String, actions: &Actions) {
         return;
     }
     text.push_str("\nActions of the player, which rules ask world.keys for:\n");
-    for Action { name, kind, bindings } in &actions.0 {
-        let kind = if *kind == ActionKind::Button { "button" } else { "direction" };
-        let keys: Vec<String> = bindings.iter().map(|binding| binding.write()).collect();
+    for action in &actions.0 {
+        let (name, kind) = (&action.name, action.kind);
+        let kind = if kind == ActionKind::Button { "button" } else { "direction" };
+        let keys: Vec<String> = action.keys().collect();
         let keys = if keys.is_empty() { "no keys".to_owned() } else { keys.join(", ") };
         line(text, 1, &format!("{name} ({kind}): {keys}"));
     }

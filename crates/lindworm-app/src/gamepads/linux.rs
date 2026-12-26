@@ -8,7 +8,7 @@ use std::mem::{size_of, size_of_val, zeroed};
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
-use super::{Gamepad, LONGEST_RUMBLE, PadButton, Rumble, TRIGGER, whole};
+use super::{Gamepad, LONGEST_RUMBLE, PadButton, Rumble, Rumbles, TRIGGER, strength_for, whole};
 
 const FOLDER: &str = "/dev/input";
 /// How often to look for new controllers.
@@ -69,10 +69,12 @@ pub struct Gamepads {
     /// The files that were looked into, so that each one is only opened once.
     known: HashSet<String>,
     open: Vec<Device>,
-    rumble: Rumble,
+    /// How many there have been so far.
+    count: u32,
 }
 
 struct Device {
+    id: u32,
     file: File,
     /// Such as `event20`.
     file_name: String,
@@ -83,6 +85,7 @@ struct Device {
     axes: [u8; 8],
     /// The number of its force, once it has one. Nothing if it cannot shake.
     force: Option<i16>,
+    rumble: Rumble,
 }
 
 impl Gamepads {
@@ -106,12 +109,14 @@ impl Gamepads {
         all
     }
 
-    /// Shakes all controllers, with their strong and their weak motor from 0 to 1. Call it once
-    /// per frame.
-    pub fn rumble(&mut self, strength: [f32; 2]) {
-        if self.rumble.has_to_tell(strength, Instant::now()) {
-            // One that cannot shake is no reason to stop anything.
-            self.open.iter_mut().for_each(|device| drop(device.rumble(strength)));
+    /// Call it once per frame.
+    pub fn rumble(&mut self, all: &Rumbles) {
+        for device in &mut self.open {
+            let strength = strength_for(device.id, all);
+            if device.rumble.has_to_tell(strength, Instant::now()) {
+                // One that cannot shake is no reason to stop anything.
+                drop(device.shake(strength));
+            }
         }
     }
 
@@ -120,6 +125,9 @@ impl Gamepads {
         let names = files.map(|file| file.file_name().to_string_lossy().into_owned());
         let names: HashSet<String> = names.filter(|name| name.starts_with("event")).collect();
         self.known.retain(|name| names.contains(name));
+        // The one that was plugged in first is the first one, and not any of them.
+        let mut names: Vec<String> = names.into_iter().collect();
+        names.sort_by_key(|name| number_of(name));
         for name in names {
             if self.known.contains(&name) {
                 continue;
@@ -135,7 +143,10 @@ impl Gamepads {
             let path = format!("{FOLDER}/{name}");
             let file = File::options().read(true).write(true).open(&path);
             let Ok(file) = file.or_else(|_| File::open(&path)) else { continue };
-            self.open.extend(Device::new(file, &name));
+            if let Some(device) = Device::new(file, &name, self.count) {
+                self.open.push(device);
+                self.count += 1;
+            }
             self.known.insert(name);
         }
     }
@@ -143,7 +154,7 @@ impl Gamepads {
 
 impl Device {
     /// Nothing if this is no controller.
-    fn new(file: File, file_name: &str) -> Option<Device> {
+    fn new(file: File, file_name: &str, id: u32) -> Option<Device> {
         let mut keys = [0; 96];
         ask(&file, GET_KEYS, &mut keys).ok()?;
         if !has(&keys, SOUTH) {
@@ -155,24 +166,26 @@ impl Device {
         ask(&file, GET_NAME, &mut name).ok()?;
         let end = name.iter().position(|byte| *byte == 0).unwrap_or(name.len());
         // The bus, the maker, the product and the version.
-        let mut id = [0_u16; 4];
-        ask(&file, GET_ID, &mut id).ok()?;
+        let mut kind = [0_u16; 4];
+        ask(&file, GET_ID, &mut kind).ok()?;
         let mut forces = [0; 16];
         let can_shake = ask(&file, GET_FORCES, &mut forces).is_ok() && has(&forces, RUMBLE.into());
         Some(Device {
+            id,
             file,
             file_name: file_name.to_owned(),
             name: String::from_utf8_lossy(&name[..end]).into_owned(),
-            has_north_on_top: [SONY, NINTENDO].contains(&id[1]),
+            has_north_on_top: [SONY, NINTENDO].contains(&kind[1]),
             axes,
             // With -1, the system chooses a number.
             force: can_shake.then_some(-1),
+            rumble: Rumble::default(),
         })
     }
 
     /// Tells the motors how strongly they turn from now on, but not for longer than
     /// [`LONGEST_RUMBLE`].
-    fn rumble(&mut self, strength: [f32; 2]) -> io::Result<()> {
+    fn shake(&mut self, strength: [f32; 2]) -> io::Result<()> {
         let Some(number) = self.force else { return Ok(()) };
         // SAFETY: all of its parts are numbers, for which 0 is fine.
         let mut force: libc::ff_effect = unsafe { zeroed() };
@@ -197,7 +210,7 @@ impl Device {
     fn read(&self) -> io::Result<Gamepad> {
         let mut held = [0; 96];
         ask(&self.file, GET_HELD_KEYS, &mut held)?;
-        let mut gamepad = Gamepad { name: self.name.clone(), ..Gamepad::default() };
+        let mut gamepad = Gamepad { id: self.id, name: self.name.clone(), ..Gamepad::default() };
         for (key, button) in BUTTONS {
             gamepad.set(button, has(&held, key));
         }
@@ -245,6 +258,11 @@ impl Device {
         let part = (value - least) / (most - least).max(1.0);
         Ok((part * 2.0 - 1.0).clamp(-1.0, 1.0))
     }
+}
+
+/// The number of a file such as `event20`. The system counts them up as they are plugged in.
+fn number_of(file_name: &str) -> Option<u32> {
+    file_name.strip_prefix("event")?.parse().ok()
 }
 
 /// Asks `/sys` whether a device has the button that every controller has, which

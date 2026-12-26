@@ -1,13 +1,15 @@
 //! Reads controllers from the browser. It only shows one to the page after a button
 //! on it was pressed.
 
+use std::collections::BTreeMap;
+
 use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::js_sys::{Object, Reflect};
 
 use web_time::Instant;
 
-use super::{Gamepad, LONGEST_RUMBLE, Rumble};
+use super::{Gamepad, LONGEST_RUMBLE, Rumble, Rumbles, strength_for};
 
 #[wasm_bindgen]
 extern "C" {
@@ -17,6 +19,8 @@ extern "C" {
 
     #[wasm_bindgen(js_name = Object)]
     type Found;
+    #[wasm_bindgen(method, getter)]
+    fn index(this: &Found) -> u32;
     #[wasm_bindgen(method, getter)]
     fn id(this: &Found) -> String;
     #[wasm_bindgen(method, getter)]
@@ -43,7 +47,8 @@ extern "C" {
 
 #[derive(Default)]
 pub struct Gamepads {
-    rumble: Rumble,
+    /// By their place in the browser.
+    rumble: BTreeMap<u32, Rumble>,
 }
 
 impl Gamepads {
@@ -52,26 +57,35 @@ impl Gamepads {
         found().map(|found| gamepad(&found)).collect()
     }
 
-    /// Shakes all controllers, with their strong and their weak motor from 0 to 1. Call it once
-    /// per frame.
-    pub fn rumble(&mut self, strength: [f32; 2]) {
-        if !self.rumble.has_to_tell(strength, Instant::now()) {
+    /// Call it once per frame.
+    pub fn rumble(&mut self, all: &Rumbles) {
+        if all.is_empty() && self.rumble.is_empty() {
+            // Asking for the controllers takes a while.
             return;
         }
-        let effect = Object::new();
-        let milliseconds = LONGEST_RUMBLE.as_millis() as f64;
-        let [strong, weak] = strength.map(f64::from);
-        for (name, value) in
-            [("duration", milliseconds), ("strongMagnitude", strong), ("weakMagnitude", weak)]
-        {
-            // This only fails for an object that is locked.
-            drop(Reflect::set(&effect, &name.into(), &value.into()));
-        }
-        for motors in found().filter_map(|found| found.motors()) {
-            // One that cannot shake is no reason to stop anything.
-            drop(motors.play("dual-rumble", &effect));
+        for found in found() {
+            let strength = strength_for(found.index(), all);
+            let rumble = self.rumble.entry(found.index()).or_default();
+            if rumble.has_to_tell(strength, Instant::now()) {
+                shake(&found, strength);
+            }
         }
     }
+}
+
+fn shake(found: &Found, strength: [f32; 2]) {
+    let Some(motors) = found.motors() else { return };
+    let effect = Object::new();
+    let milliseconds = LONGEST_RUMBLE.as_millis() as f64;
+    let [strong, weak] = strength.map(f64::from);
+    for (name, value) in
+        [("duration", milliseconds), ("strongMagnitude", strong), ("weakMagnitude", weak)]
+    {
+        // This only fails for an object that is locked.
+        drop(Reflect::set(&effect, &name.into(), &value.into()));
+    }
+    // One that cannot shake is no reason to stop anything.
+    drop(motors.play("dual-rumble", &effect));
 }
 
 /// Every controller that the page can see.
@@ -90,5 +104,5 @@ fn gamepad(found: &Found) -> Gamepad {
     let axes = found.axes();
     let axis = |place: usize| axes.get(place).map_or(0.0, |value| *value as f32);
     let sticks = [[axis(0), -axis(1)], [axis(2), -axis(3)]];
-    Gamepad { name: found.id(), buttons, sticks }
+    Gamepad { id: found.index(), name: found.id(), buttons, sticks }
 }
