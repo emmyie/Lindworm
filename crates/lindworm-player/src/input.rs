@@ -21,6 +21,8 @@ pub struct KeyReader {
     /// What the game came with.
     first: Actions,
     now: Actions,
+    /// The keys that a player chose. They no longer are for a second person.
+    taken: Vec<Key>,
     /// Those on the keyboard, and then those on each controller.
     hands: Vec<Hands>,
     /// The names of all controllers.
@@ -100,6 +102,7 @@ impl KeyReader {
         KeyReader {
             first: actions.clone(),
             now: actions.clone(),
+            taken: Vec::new(),
             hands: vec![Hands::default()],
             controllers: Vec::new(),
             asked: None,
@@ -171,7 +174,8 @@ impl KeyReader {
     fn newly_used(&self) -> Vec<Used> {
         let actions = &self.now.0;
         let on_keyboard = |key: &Key| {
-            if actions.iter().any(|action| has(&action.second, *key)) {
+            let is_second = !self.taken.contains(key);
+            if is_second && actions.iter().any(|action| has(&action.second, *key)) {
                 return Used { device: Device::SecondKeys, is_joining: true };
             }
             // Nobody joins by accident, with a key that does nothing.
@@ -286,7 +290,10 @@ impl KeyReader {
             has_keyboard && self.hands.iter().any(|hands| hands.is_down(Key::from(*button)))
         });
         let does = |action: &Action| {
-            self.ways_to(action, devices).any(|(hands, binding)| hands.is_used(binding))
+            self.ways_to(action, devices).any(|(grip, binding)| match binding {
+                Binding::Stick(_) => grip.hands.is_used(binding),
+                _ => keys_of(&binding).iter().any(|key| grip.is_down(*key)),
+            })
         };
         let actions = (0..).zip(self.now.of_kind(ActionKind::Button));
         let actions = actions.filter(|(_, action)| does(action)).map(|(place, _)| place);
@@ -302,17 +309,18 @@ impl KeyReader {
         &'a self,
         action: &'a Action,
         devices: &'a [Device],
-    ) -> impl Iterator<Item = (&'a Hands, Binding)> {
+    ) -> impl Iterator<Item = (Grip<'a>, Binding)> {
         devices.iter().flat_map(|device| {
-            let (controller, bindings) = match device {
-                Device::Keyboard => (None, &action.bindings),
-                Device::SecondKeys => (None, &action.second),
-                Device::Controller(id) => (Some(*id), &action.bindings),
+            let (controller, bindings, taken) = match device {
+                Device::Keyboard => (None, &action.bindings, &[][..]),
+                Device::SecondKeys => (None, &action.second, &self.taken[..]),
+                Device::Controller(id) => (Some(*id), &action.bindings, &[][..]),
             };
             let hands = self.hands.iter().filter(move |hands| hands.controller == controller);
             let fits = move |binding: &&Binding| binding.is_on_controller() == controller.is_some();
             hands.flat_map(move |hands| {
-                bindings.iter().filter(fits).map(move |binding| (hands, *binding))
+                let grip = Grip { hands, taken };
+                bindings.iter().filter(fits).map(move |binding| (grip, *binding))
             })
         })
     }
@@ -320,16 +328,16 @@ impl KeyReader {
     /// Keys are stronger than sticks, and the stick that is pushed further is
     /// stronger than the other one.
     fn way(&self, action: &Action, devices: &[Device]) -> [i8; 2] {
-        let keys = self.ways_to(action, devices).filter_map(|(hands, binding)| match binding {
-            Binding::Keys(keys) => Some(keys.map(|key| hands.is_down(key))),
+        let keys = self.ways_to(action, devices).filter_map(|(grip, binding)| match binding {
+            Binding::Keys(keys) => Some(keys.map(|key| grip.is_down(key))),
             _ => None,
         });
         let way = way_of_keys(keys);
         if way != [0, 0] {
             return way;
         }
-        let sticks = self.ways_to(action, devices).filter_map(|(hands, binding)| match binding {
-            Binding::Stick(stick) => Some(hands.sticks[stick as usize]),
+        let sticks = self.ways_to(action, devices).filter_map(|(grip, binding)| match binding {
+            Binding::Stick(stick) => Some(grip.hands.sticks[stick as usize]),
             _ => None,
         });
         let furthest = sticks.max_by(|one, other| length(*one).total_cmp(&length(*other)));
@@ -361,7 +369,10 @@ impl KeyReader {
                     is_done: false,
                 });
             }
-            WishInfo::FirstKeys => self.now = self.first.clone(),
+            WishInfo::FirstKeys => {
+                self.now = self.first.clone();
+                self.taken.clear();
+            }
             // This is for whoever shows the game.
             WishInfo::Quit => {}
         }
@@ -389,14 +400,13 @@ impl KeyReader {
                 action.bindings.retain(|old| old.is_on_controller() != is_controller);
                 action.bindings.push(binding);
             }
-            self.take_from_second();
+            self.find_taken();
         }
         self.asked = Some(asked);
     }
 
-    /// Nobody can choose the keys for a second person, so those are as the game has them. But
-    /// a key that was chosen for something else no longer is for that person.
-    fn take_from_second(&mut self) {
+    /// Looks for all keys that are not those of the game.
+    fn find_taken(&mut self) {
         let is_first = |action: &Action, key: Key| {
             self.first.get(&action.name).is_some_and(|first| has(&first.bindings, key))
         };
@@ -404,14 +414,7 @@ impl KeyReader {
             let keys = action.bindings.iter().flat_map(keys_of);
             keys.copied().filter(|key| !is_first(action, *key))
         });
-        let chosen: Vec<Key> = chosen.collect();
-        for action in &mut self.now.0 {
-            let Some(first) = self.first.get(&action.name) else { continue };
-            action.second.clone_from(&first.second);
-            action
-                .second
-                .retain(|binding| !keys_of(binding).iter().any(|key| chosen.contains(key)));
-        }
+        self.taken = chosen.collect();
     }
 
     /// What the player chose, to be saved. Actions with the keys that the game came
@@ -432,7 +435,7 @@ impl KeyReader {
                 action.bindings.clone_from(&saved.bindings);
             }
         }
-        self.take_from_second();
+        self.find_taken();
     }
 
     // The keys in texts
@@ -472,7 +475,12 @@ impl KeyReader {
             return (String::new(), label);
         }
         let is_controller = matches!(device, Device::Controller(_));
-        let mut on_device: Vec<Binding> = action.everything().collect();
+        let is_taken = |binding: &&Binding| {
+            let keys = keys_of(binding);
+            !keys.is_empty() && keys.iter().all(|key| self.taken.contains(key))
+        };
+        let second = action.second.iter().filter(|binding| !is_taken(binding));
+        let mut on_device: Vec<Binding> = action.bindings.iter().chain(second).copied().collect();
         if device == Device::SecondKeys {
             on_device.rotate_left(action.bindings.len());
         }
@@ -480,6 +488,19 @@ impl KeyReader {
         let binding = on_device.iter().find(fits).or(on_device.first());
         let of = |binding: &Binding| (binding.write(), binding.label());
         binding.map_or_else(|| (String::new(), "-".to_owned()), of)
+    }
+}
+
+/// Hands that do an action, without the keys that are no longer for that.
+#[derive(Clone, Copy)]
+struct Grip<'a> {
+    hands: &'a Hands,
+    taken: &'a [Key],
+}
+
+impl Grip<'_> {
+    fn is_down(&self, key: Key) -> bool {
+        self.hands.is_down(key) && !self.taken.contains(&key)
     }
 }
 
@@ -969,9 +990,15 @@ button shoot
         assert_eq!(saved.0.len(), 1, "nothing else was chosen");
         let mut next = for_many(2);
         next.take_over(&saved);
-        assert!(next.now == reader.now);
+        assert!((&next.now, &next.taken) == (&reader.now, &reader.taken));
+        // The second person can still use all the others.
+        use_all(&mut next, &[Key::D], [None; 2]);
+        let two = use_all(&mut next, &[Key::Up, Key::Right], [None; 2]);
+        let first_up = Pad::new([Button::Up, Button::Right].into_iter(), [5, 6]);
+        let shoots = first_up.with_actions([0].into_iter(), Ways::default()).of_player();
+        assert_eq!(two[1..], [shoots, doing(false, [127, 0]).of_player()]);
         next.grant(&WishInfo::FirstKeys);
-        assert!(next.now == first);
+        assert!(next.now == first && next.taken.is_empty());
     }
 
     #[test]
