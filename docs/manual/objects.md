@@ -195,7 +195,7 @@ Makes a layer out of the object and everything inside of it, which goes by slowe
 | Field | Starts at | Meaning |
 |---|---|---|
 | Scroll | 0.5, 0.5 | How fast it goes by when the camera moves, to the sides and up or down. 1 is as fast as the world. Less looks further away, more looks closer, and 0 stays on the screen. |
-| Repeat | 0, 0 | After how many units it begins again, to the sides and up or down. With 0, it is only there once. If this is much less than the size of what is inside, some of the copies on top of each other are left out. |
+| Repeat | 0, 0 | After how many units it begins again, to the sides and up or down. With 0, it is only there once. Where dozens of copies would lie on top of each other, some are left out. |
 | Drift | 0, 0 | How far it moves by itself in a second, such as clouds |
 | Age | | Only in a running game: for how many ticks it has been drifting |
 
