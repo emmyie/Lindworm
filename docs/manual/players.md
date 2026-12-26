@@ -2,6 +2,8 @@
 
 Two or more people can play at the same computer: each with a controller, one of them at the keyboard, or two at the same keyboard. Lindworm finds out who plays with what. Your rules only ask what player 1 does, and player 2.
 
+![A small game for four. Each player has a quarter of the window, and a map lies in the middle](../images/players.png)
+
 This page goes from a game for one to a game for four, with a part of the window for each of them. You can stop after any step.
 
 ## 1. Make a character for each player
