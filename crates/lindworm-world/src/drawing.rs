@@ -78,8 +78,9 @@ impl<'a> Ranking<'a> {
         Ranking { objects, place, drawing, blocks }
     }
 
-    /// `order` is that of the shape, the sprite or whatever it is.
-    pub(crate) fn rank(&self, object: EntityId, order: i32) -> Rank {
+    /// `order` is that of the shape, the sprite or whatever it is. If it is only a part of the
+    /// object that stands somewhere else, `height` says how high in the world.
+    pub(crate) fn rank(&self, object: EntityId, order: i32, height: Option<Fx>) -> Rank {
         let plain = Rank { overlay: None, order, height: None, inner: Vec::new(), object };
         if self.drawing.is_empty() {
             return plain;
@@ -91,7 +92,8 @@ impl<'a> Ranking<'a> {
                 // From here on, all of it is one thing, which has the order of its own look.
                 rank.inner.insert(0, (rank.order, rank.height));
                 rank.order = self.own_order(id);
-                rank.height = Some((Reverse(self.ground(id, drawing.foot)), id));
+                let height = height.filter(|_| id == object);
+                rank.height = Some((Reverse(self.ground(id, drawing.foot, height)), id));
             }
             rank.order = rank.order.saturating_add(drawing.order);
         }
@@ -111,9 +113,10 @@ impl<'a> Ranking<'a> {
     }
 
     /// How high up in the world something stands. Its foot does not turn with it.
-    fn ground(&self, id: EntityId, foot: Fx) -> Fx {
+    fn ground(&self, id: EntityId, foot: Fx, height: Option<Fx>) -> Fx {
         let place = self.objects.place(self.place, id);
-        place.position.y.saturating_sub(foot.saturating_mul(place.scale.y.max(-Fx::MAX).abs()))
+        let height = height.unwrap_or(place.position.y);
+        height.saturating_sub(foot.saturating_mul(place.scale.y.max(-Fx::MAX).abs()))
     }
 }
 

@@ -1,6 +1,6 @@
 use lindworm_app::{Controls, Layer};
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{Drawn, Inputs, PointerInfo, Scenery};
+use lindworm_link::{Drawn, DrawnLook, Inputs, PointerInfo, Scenery};
 use lindworm_player::{Fit, KeyReader, layers, paint_crosshair};
 use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
 use lindworm_world::Pads;
@@ -120,7 +120,9 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         if workspace.view.paths && is_frozen && !part.view.is_clear {
             draw_path(workspace, ui, canvas, point);
         }
-        for item in part.view.items.iter().filter(|item| Some(item.object) == watched) {
+        // The rows of a map have the same object as the map, which is outlined as a whole.
+        let items = part.view.items.iter().filter(|it| !matches!(it.look, DrawnLook::TileRow(_)));
+        for item in items.filter(|item| Some(item.object) == watched) {
             paint::outline_figure(canvas, &paint::figure(item), 1.5 * point, ui.accent);
         }
     }

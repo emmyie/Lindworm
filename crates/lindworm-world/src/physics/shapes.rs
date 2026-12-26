@@ -4,9 +4,10 @@ use alloc::collections::BTreeMap;
 
 use super::block::Block;
 use super::fine::Fine2;
-use crate::{Cell, Sheet, Tile, Tiles, edges};
+use crate::{Cell, Sheet, Tile, TileForm, Tiles, edges};
 
-/// Where a tile and the eight around it are, seen from the one in the middle.
+/// Where a tile and the eight around it are, in steps of the [`Grid`](crate::Grid)
+/// from the one in the middle.
 const PLACES: [[i32; 2]; 9] =
     [[-1, -1], [0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
 
@@ -40,8 +41,9 @@ impl<'a> Shapes<'a> {
     ) -> Option<Block> {
         // Backgrounds are painted with many tiles that have none.
         self.sheet.form(tile.number)?;
-        let nine = PLACES.map(|[right, up]| {
-            let cell = cell.beside(right, up);
+        let grid = self.sheet.grid;
+        let nine = PLACES.map(|steps| {
+            let cell = grid.beside(cell, steps);
             if is_there(cell) { self.tiles.cells.bits(cell) } else { 0 }
         });
         let (sheet, size) = (self.sheet, self.size);
@@ -54,13 +56,17 @@ impl<'a> Shapes<'a> {
 /// gets what is passed here, so that nothing else can tell two tiles apart.
 fn shape(nine: &Nine, sheet: &Sheet, size: Fine2) -> Option<Block> {
     let middle = Cell::default();
-    let edges = edges(middle, |cell| {
+    let edges = edges(sheet.grid, middle, |cell| {
         let mut places = PLACES.iter().zip(nine);
-        let (_, bits) = places.find(|([x, y], _)| Cell::new(*x, *y) == cell)?;
-        let tile = Tile::from_bits(*bits)?;
-        Some(sheet.form(tile.number)?.corners_of(tile))
+        let (_, bits) = places.find(|(steps, _)| sheet.grid.beside(middle, **steps) == cell)?;
+        solid_tile(sheet, Tile::from_bits(*bits)?)
     });
-    (!edges.is_empty()).then(|| Block::new(middle, &edges, size))
+    (!edges.is_empty()).then(|| Block::new(middle, &edges, size, sheet.grid))
+}
+
+/// A tile with its form, if it is solid.
+fn solid_tile(sheet: &Sheet, tile: Tile) -> Option<(TileForm, Tile)> {
+    Some((sheet.form(tile.number)?, tile))
 }
 
 #[cfg(test)]
@@ -70,15 +76,12 @@ mod tests {
     use lindworm_sim::{Rng, Vec2, vec2};
 
     use super::*;
-    use crate::TileForm;
+    use crate::Grid;
 
     /// The same without anything that is kept.
     fn plain(tiles: &Tiles, sheet: &Sheet, size: Fine2, cell: Cell) -> Option<Block> {
-        let edges = edges(cell, |cell| {
-            let tile = tiles.cells.get(cell)?;
-            Some(sheet.form(tile.number)?.corners_of(tile))
-        });
-        (!edges.is_empty()).then(|| Block::new(cell, &edges, size))
+        let edges = edges(sheet.grid, cell, |cell| solid_tile(sheet, tiles.cells.get(cell)?));
+        (!edges.is_empty()).then(|| Block::new(cell, &edges, size, sheet.grid))
     }
 
     /// Asks for every tile of a map, and compares.
@@ -143,7 +146,9 @@ mod tests {
                 _ => vec2!(0.3, 1.7),
             };
             // From the last form on, some numbers have none.
-            compare(&tiles, &sheet(round % 17), size);
+            for grid in Grid::ALL {
+                compare(&tiles, &Sheet { grid, ..sheet(round % 17) }, size);
+            }
         }
     }
 }

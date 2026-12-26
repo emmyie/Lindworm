@@ -6,8 +6,7 @@ use alloc::vec::Vec;
 use super::convex::{Convex, Corner, is_between};
 use super::fine::{Fine, Fine2};
 use super::solid::{CLEARLY_CLOSER, Meeting, Ruler, Solid, is_over, leads_out, unit};
-use crate::Cell;
-use crate::tiles::{Edge, HalfPoint};
+use crate::{Cell, Edge, Grid};
 
 /// The solid part of a tile. Only what the tiles around it leave open can be touched.
 #[cfg_attr(test, derive(PartialEq, Eq, Debug))]
@@ -46,17 +45,17 @@ const IS_CUT: u32 = 4;
 
 impl Block {
     /// `size` is the width and height of the tile.
-    pub fn new(cell: Cell, edges: &[Edge], size: Fine2) -> Block {
+    pub fn new(cell: Cell, edges: &[Edge], size: Fine2, grid: Grid) -> Block {
         let halves = size * Fine::ratio(1, 2);
-        let scaled = |[x, y]: HalfPoint| {
-            Fine2::new(halves.x * Fine::ratio(x.into(), 1), halves.y * Fine::ratio(y.into(), 1))
+        // From quarters of the tile.
+        let scaled = |[x, y]: [i8; 2]| {
+            Fine2::new(halves.x * Fine::ratio(x.into(), 2), halves.y * Fine::ratio(y.into(), 2))
         };
         let sides = edges.iter().map(|edge| {
-            let [start, end] =
-                [edge.start, edge.end].map(|[x, y]: HalfPoint| scaled([x - 1, y - 1]));
+            let [start, end] = [edge.start, edge.end].map(scaled);
             let along = end - start;
             let length = along.length();
-            let direction = |way: HalfPoint| {
+            let direction = |way: [i8; 2]| {
                 let way = scaled(way);
                 unit(way, way.length())
             };
@@ -75,7 +74,14 @@ impl Block {
                 corner,
             }
         });
-        let deep = halves.x.min(halves.y) * Fine::ratio(1, 2);
+        // How far the sides of the whole cell are from its middle.
+        let ends = grid.sides().iter().zip(grid.sides().iter().cycle().skip(1));
+        let far = ends.map(|((start, _), (end, _))| {
+            let (start, along) = (scaled(*start), scaled(*end) - scaled(*start));
+            -start.dot(unit(along, along.length()).left())
+        });
+        let far = if grid == Grid::Square { Some(halves.x.min(halves.y)) } else { far.min() };
+        let deep = far.unwrap_or(Fine::ZERO) * Fine::ratio(1, 2);
         Block { cell, sides: sides.collect(), deep }
     }
 

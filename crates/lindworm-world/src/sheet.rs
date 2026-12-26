@@ -8,7 +8,7 @@ use lindworm_sim::Fx;
 
 use crate::field::short;
 use crate::rebuild::Rebuild;
-use crate::{Joints, SceneError, Swap, TICKS_PER_SECOND, TileForm, TileKind};
+use crate::{Grid, Joints, SceneError, Swap, TICKS_PER_SECOND, TileForm, TileKind};
 
 const HEADER: &str = "lindworm-frames 1";
 
@@ -55,6 +55,11 @@ pub struct Sheet {
     pub edge: i32,
     /// How wide such a side is in the world.
     pub edge_size: Fx,
+    /// How the cells of a map with these tiles lie next to each other.
+    pub grid: Grid,
+    /// The part of every tile that lies in its cell. The rest sticks out over the cells around
+    /// it, such as the top of a tree. Without it, that is the whole tile.
+    pub ground: Option<Ground>,
     pub clips: Vec<Clip>,
     /// The solid part of each tile that has one, by its number.
     pub forms: BTreeMap<i32, TileForm>,
@@ -62,6 +67,15 @@ pub struct Sheet {
     pub motions: Vec<TileMotion>,
     /// Tiles that choose their own edges.
     pub kinds: Vec<TileKind>,
+}
+
+/// A part of a tile in pixels, counted from its lower left corner.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Ground {
+    pub left: i32,
+    pub bottom: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 /// Tiles of which each shows several frames, one after the other. All that are the same do it
@@ -102,10 +116,25 @@ impl Clip {
     }
 }
 
+impl Ground {
+    /// More pixels than a tile has.
+    pub const MOST: i32 = 1 << 16;
+
+    /// Four numbers: the left edge, the lower edge, the width and the height.
+    pub fn parse(text: &str) -> Option<Ground> {
+        let mut numbers = text.split(' ').map(|word| word.parse::<i32>().ok());
+        let mut next =
+            |least: i32| numbers.next()?.filter(|number| (least..=Ground::MOST).contains(number));
+        let (left, bottom) = (next(-Ground::MOST)?, next(-Ground::MOST)?);
+        let (width, height) = (next(1)?, next(1)?);
+        numbers.next().is_none().then_some(Ground { left, bottom, width, height })
+    }
+}
+
 impl Rebuild for Sheet {
     fn rebuilt(&self) -> Sheet {
         let Sheet { picture, columns, rows, smooth, edge, edge_size, clips, .. } = self;
-        let Sheet { forms, motions, kinds, .. } = self;
+        let Sheet { grid, ground, forms, motions, kinds, .. } = self;
         Sheet {
             picture: picture.clone(),
             columns: *columns,
@@ -113,6 +142,8 @@ impl Rebuild for Sheet {
             smooth: *smooth,
             edge: *edge,
             edge_size: *edge_size,
+            grid: *grid,
+            ground: *ground,
             clips: clips.clone(),
             forms: forms.clone(),
             motions: motions.clone(),
@@ -138,6 +169,8 @@ impl Sheet {
             smooth: None,
             edge: 0,
             edge_size: Sheet::EDGE_SIZE,
+            grid: Grid::Square,
+            ground: None,
             clips: Vec::new(),
             forms: BTreeMap::new(),
             motions: Vec::new(),
@@ -233,6 +266,12 @@ impl Sheet {
         if self.edge_size != Sheet::EDGE_SIZE {
             lines.push(format!("edge_size {}", short(&self.edge_size, Fx::parse)));
         }
+        if self.grid != Grid::Square {
+            lines.push(format!("grid {}", self.grid.name()));
+        }
+        if let Some(Ground { left, bottom, width, height }) = self.ground {
+            lines.push(format!("ground {left} {bottom} {width} {height}"));
+        }
         for form in TileForm::all() {
             let tiles = self.forms.iter().filter(|(_, other)| **other == form);
             let tiles = ranges(tiles.map(|(number, _)| *number));
@@ -283,6 +322,16 @@ impl Sheet {
                 let size = Fx::parse(rest).filter(|size| *size >= Fx::ZERO);
                 self.edge_size = size.ok_or("expected how wide the edge is")?;
             }
+            (0, "grid") => {
+                self.grid = Grid::named(rest).ok_or(
+                    "expected `square`, `hexagon-rows`, `hexagon-columns`, `isometric` or \
+                     `isometric-rows`",
+                )?;
+            }
+            (0, "ground") => {
+                let ground = Ground::parse(rest);
+                self.ground = Some(ground.ok_or("expected four numbers of pixels")?);
+            }
             (0, "animation") if self.clip(rest).is_some() => {
                 return Err("the picture already has an animation with this name");
             }
@@ -306,8 +355,8 @@ impl Sheet {
                 self.kinds.push(TileKind { name: rest.to_owned(), tiles: Vec::new() });
             }
             (0, _) => {
-                return Err("expected `columns`, `rows`, `smooth`, `edge`, `edge_size`, \
-                            `animation`, `solid`, `moving` or `kind`");
+                return Err("expected `columns`, `rows`, `smooth`, `edge`, `edge_size`, `grid`, \
+                            `ground`, `animation`, `solid`, `moving` or `kind`");
             }
             (2, "tile") => {
                 let kind = self.kinds.last_mut().ok_or("expected a `kind` first")?;

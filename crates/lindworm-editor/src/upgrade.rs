@@ -54,7 +54,7 @@ const NEW_NAMES: [&str; 23] = [
 const NAME_IS_TAKEN: &str = "In newer versions of Lindworm, every world has something with this name. Give \
                              your component another one, in main.rs and in the scenes.";
 /// Methods that every world did not have at first. A game may have its own.
-const NEW_METHODS: [&str; 13] = [
+const NEW_METHODS: [&str; 15] = [
     "cell_at",
     "cell_center",
     "tile",
@@ -68,6 +68,8 @@ const NEW_METHODS: [&str; 13] = [
     "mouse_of",
     "pressed_button_of",
     "pictures_in",
+    "cells_beside",
+    "cell_distance",
 ];
 const METHOD_IS_TAKEN: &str = "In newer versions of Lindworm, every world has a method with this name. Give \
                                yours another one, also where it is called.";

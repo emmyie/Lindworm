@@ -363,9 +363,8 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
         Action::AddComponent | Action::Hide | Action::Lock => has_selection,
         Action::ToolPaint => painting::any_map(workspace).is_some(),
         Action::Erase => workspace.tool == Tool::Paint,
-        Action::FlipTiles | Action::TurnTiles => {
-            workspace.tool == Tool::Paint && painting::has_stamp(workspace)
-        }
+        Action::FlipTiles => workspace.tool == Tool::Paint && painting::has_stamp(workspace),
+        Action::TurnTiles => workspace.tool == Tool::Paint && painting::can_turn(workspace),
         Action::AddInside | Action::MakeScene => workspace.selection.len() == 1,
         Action::Unlink => {
             workspace.selection.len() == 1

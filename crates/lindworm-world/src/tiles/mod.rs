@@ -2,6 +2,7 @@
 
 mod cells;
 mod form;
+mod grid;
 mod kind;
 
 use alloc::vec::Vec;
@@ -9,10 +10,11 @@ use alloc::vec::Vec;
 use lindworm_sim::{EntityId, Fx, Table, Vec2};
 
 pub use cells::{Cell, Cells, Tile};
-pub(crate) use form::HalfPoint;
 pub use form::{Edge, TileForm, edges};
+pub use grid::{CellRow, CellSide, Grid, Quarters};
 pub use kind::{Joints, Paint, TileKind, kind_of, paint};
 
+use crate::physics::fine::{Fine, Fine2};
 use crate::picture::length;
 use crate::sprite::sheet_of;
 use crate::{Blocks, Color, Component, Layers, PictureFile, Place, Project, Sheet};
@@ -20,12 +22,13 @@ use crate::{Blocks, Color, Component, Layers, PictureFile, Place, Project, Sheet
 /// Fills a grid with tiles from a picture, for floors, walls and whole levels. Which
 /// tiles are solid is a part of the picture.
 ///
-/// The lower left corner of the cell 0, 0 is at the place of the object.
+/// The lower left corner of the cell 0, 0 is at the place of the object. The cells can also be
+/// hexagons or diamonds, which is a part of the picture as well.
 #[derive(Component, Debug)]
 pub struct Tiles {
     /// A PNG file in the folder `pictures`. Each of its frames is a tile.
     pub picture: PictureFile,
-    /// Width and height of one tile.
+    /// Width and height of one cell.
     #[default(1, 1)]
     pub size: Vec2,
     /// The picture is multiplied with this color, so white leaves it as it is.
@@ -44,6 +47,10 @@ pub struct Tiles {
     /// not leave them out.
     #[later]
     pub meets: Layers,
+    /// Lets every row of tiles stand on the ground by itself, so that somebody walks behind
+    /// one wall and in front of the next. This needs `by_height` in the drawing of the map.
+    #[later]
+    pub by_row: bool,
     /// Which tile is where.
     pub cells: Cells,
     /// For how many ticks its tiles have been moving, if the picture has any that do.
@@ -59,6 +66,11 @@ impl Tiles {
         let unsigned = |value: Vec2| Vec2::new(length(value.x), length(value.y));
         (Place { scale: unsigned(place.scale), ..place.clone() }, unsigned(self.size))
     }
+}
+
+/// How the cells of maps with this picture lie next to each other.
+pub(crate) fn grid_of(sheets: &[Sheet], tiles: &Tiles) -> Grid {
+    sheet_of(sheets, &tiles.picture).map_or(Grid::Square, |sheet| sheet.grid)
 }
 
 /// What painting a map needs.
@@ -79,9 +91,15 @@ pub fn move_tiles(world: Mapped) {
 /// The cell of a map that a place in the world is in.
 #[track_caller]
 pub fn cell_at(world: &impl Project, map: EntityId, position: Vec2) -> Cell {
-    let Blocks { objects, place, tiles, .. } = world.blocks();
+    let Blocks { objects, place, tiles, sheets, .. } = world.blocks();
+    let grid = grid_of(sheets, &tiles[map]);
     let (place, size) = tiles[map].grid(&objects.place(place, map));
     let inner = place.inner_point(position);
+    if grid != Grid::Square && size.x != Fx::ZERO && size.y != Fx::ZERO {
+        let [x, y] = [(inner.x, size.x), (inner.y, size.y)]
+            .map(|(inner, size)| Fine::from(inner).over(size.into()));
+        return grid.cell_under(Fine2::new(x, y));
+    }
     let cell = |inner: Fx, size: Fx| {
         if size == Fx::ZERO { 0 } else { inner.saturating_div(size).floor() }
     };
@@ -91,14 +109,33 @@ pub fn cell_at(world: &impl Project, map: EntityId, position: Vec2) -> Cell {
 /// Where the middle of a cell is in the world.
 #[track_caller]
 pub fn cell_center(world: &impl Project, map: EntityId, cell: Cell) -> Vec2 {
-    let Blocks { objects, place, tiles, .. } = world.blocks();
+    let Blocks { objects, place, tiles, sheets, .. } = world.blocks();
+    let grid = grid_of(sheets, &tiles[map]);
     let (place, size) = tiles[map].grid(&objects.place(place, map));
+    if grid != Grid::Square {
+        let [x, y] = grid.middle(cell).map(|quarters| Fine::ratio(quarters, 4));
+        return place.point(Fine2::new(x * size.x.into(), y * size.y.into()).to_vec());
+    }
     let most = Fx::MAX.floor() - 1;
     let middle = |cell: i32, size: Fx| {
         (Fx::int(cell.clamp(-most, most)) + Fx::ratio(1, 2)).saturating_mul(size)
     };
     let inner = Vec2::new(middle(cell.x, size.x), middle(cell.y, size.y));
     place.point(inner)
+}
+
+/// The cells that have a side in common with this one, counterclockwise.
+#[track_caller]
+pub fn cells_beside(world: &impl Project, map: EntityId, cell: Cell) -> Vec<Cell> {
+    let Blocks { tiles, sheets, .. } = world.blocks();
+    grid_of(sheets, &tiles[map]).neighbors(cell).collect()
+}
+
+/// Over how many sides the shortest way between two cells leads, if nothing is in it.
+#[track_caller]
+pub fn cell_distance(world: &impl Project, map: EntityId, from: Cell, to: Cell) -> i32 {
+    let Blocks { tiles, sheets, .. } = world.blocks();
+    grid_of(sheets, &tiles[map]).distance(from, to)
 }
 
 #[track_caller]

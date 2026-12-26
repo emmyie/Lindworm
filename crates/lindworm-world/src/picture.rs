@@ -6,16 +6,17 @@ use lindworm_sim::{Angle, EntityId, Fx, Vec2};
 
 use crate::blocks::moved;
 use crate::camera::{camera_of, shaken};
-use crate::drawing::{Moved, Ranking, backdrop_around};
+use crate::drawing::{Layer, Moved, Ranking, backdrop_around};
 use crate::interface::{Area, Showing, is_dim, overlay_around, player_of_overlay};
 use crate::particles::{Left, Spot};
+use crate::physics::fine::Fine;
 use crate::sprite::sheet_of;
 use crate::tween::tint;
 use crate::view::{Cameras, View, own_view};
 use crate::writing::letters;
 use crate::{
-    Align, Blocks, Cells, Color, Dot, Entry, Form, Mark, Outline, Overlay, Particles, Piece, Place,
-    Points, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
+    Align, Blocks, Cells, Color, Dot, Entry, Form, Grid, Ground, Mark, Outline, Overlay, Particles,
+    Piece, Place, Points, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
 };
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
@@ -76,14 +77,30 @@ pub enum Look {
         border_color: Color,
     },
     Sprite(Frame),
-    /// Every tile is a frame of the picture. The number of the frame means nothing. Some tiles
-    /// are shown as others for now, because they move.
-    Tiles(Frame, Cells, Vec<Swap>),
+    Tiles(Painted),
+    /// The tiles of a map of the same object that are at this height, as in [`Grid::row`]. The
+    /// map itself then shows nothing.
+    TileRow(i64),
     Text(Writing),
     /// All particles of an object. The center and the size of the item mean nothing.
     Particles(Swarm),
     /// The angle and the size of the item mean nothing.
     Ribbon(Ribbon),
+}
+
+/// A map.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Painted {
+    /// Every tile is a frame of this picture. The number of the frame means nothing.
+    pub frame: Frame,
+    pub cells: Cells,
+    /// Some tiles are shown as others for now, because they move.
+    pub swaps: Vec<Swap>,
+    pub grid: Grid,
+    /// See [`Sheet::ground`](crate::Sheet::ground).
+    pub ground: Option<Ground>,
+    /// Whether there is a [`Look::TileRow`] for each of its rows.
+    pub by_row: bool,
 }
 
 /// Tiles that move show another frame of the picture.
@@ -159,8 +176,18 @@ impl Item {
             Look::Ribbon(ribbon) => {
                 ribbon.bends.iter_mut().for_each(|bend| bend.at = moved(bend.at, way));
             }
-            Look::Shape { .. } | Look::Sprite(_) | Look::Tiles(..) | Look::Text(_) => {}
+            Look::Shape { .. } | Look::Sprite(_) | Look::Text(_) => {}
+            Look::Tiles(_) | Look::TileRow(_) => {}
         }
+    }
+
+    /// How high in the world the middle of a row of tiles is.
+    fn row_height(&self) -> Option<Fx> {
+        let Look::TileRow(height) = self.look else { return None };
+        // `half` is half of a cell.
+        let up = Fine::from(self.half.y) * Fine::ratio(height, 2);
+        let place = Place { position: self.center, angle: self.angle, ..Place::default() };
+        Some(place.point(Vec2::new(Fx::ZERO, up.to_fx())).y)
     }
 
     /// Goes to where the backdrop around it is.
@@ -179,7 +206,7 @@ impl Item {
             Look::Particles(swarm) => swarm.dots.iter_mut().for_each(|dot| change(&mut dot.color)),
             Look::Ribbon(ribbon) => change(&mut ribbon.end_color),
             // The outline and the shadow of a text are drawn as clear as its letters.
-            Look::Sprite(_) | Look::Tiles(..) | Look::Text(_) => {}
+            Look::Sprite(_) | Look::Tiles(_) | Look::TileRow(_) | Look::Text(_) => {}
         }
     }
 
@@ -212,10 +239,31 @@ impl Frame {
         let sprite = Sprite { picture: picture.into(), frame: number, ..Sprite::default() };
         Frame::new(&sprite, blocks, false)
     }
+}
 
-    fn of_tiles(tiles: &Tiles, blocks: &Blocks) -> Frame {
+impl Painted {
+    fn new(id: EntityId, tiles: &Tiles, blocks: &Blocks) -> Painted {
         let sprite = Sprite { picture: tiles.picture.clone(), ..Sprite::default() };
-        Frame::new(&sprite, blocks, false)
+        let sheet = sheet_of(blocks.sheets, &tiles.picture);
+        let is_sorted = blocks.drawing.get(id).is_some_and(|drawing| drawing.by_height);
+        // A backdrop is nothing to walk around in, and its rows could not repeat.
+        let layer = Layer::around(id, blocks.objects, blocks.place, blocks.backdrop);
+        Painted {
+            frame: Frame::new(&sprite, blocks, false),
+            cells: tiles.cells.clone(),
+            swaps: sheet.map_or_else(Vec::new, |sheet| sheet.swaps(tiles.age)),
+            grid: sheet.map_or(Grid::Square, |sheet| sheet.grid),
+            ground: sheet.and_then(|sheet| sheet.ground),
+            by_row: tiles.by_row && is_sorted && layer.is_none(),
+        }
+    }
+
+    /// The heights of its rows, if each of them stands by itself.
+    fn rows(&self) -> impl Iterator<Item = i64> {
+        let bounds = self.cells.bounds().filter(|_| self.by_row);
+        let [low, high] = bounds.map_or([[0, 0], [0, -1]], |bounds| self.grid.room(bounds));
+        // From the middle of the lowest cells to that of the highest.
+        (low[1] + 2..=high[1] - 2).filter(|height| self.grid.row(*height).is_some())
     }
 }
 
@@ -390,11 +438,11 @@ impl Picture {
         }
         let maps = blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty());
         for (id, tiles) in maps.filter(|(id, _)| is_shown(*id)) {
-            let sheet = sheet_of(blocks.sheets, &tiles.picture);
-            let swaps = sheet.map_or_else(Vec::new, |sheet| sheet.swaps(tiles.age));
-            let look = Look::Tiles(Frame::of_tiles(tiles, blocks), tiles.cells.clone(), swaps);
+            let painted = Painted::new(id, tiles, blocks);
             let (place, size) = tiles.grid(&place_of(id));
-            items.push((tiles.order, item(id, &place, size, tiles.color, look)));
+            let item = |look| (tiles.order, item(id, &place, size, tiles.color, look));
+            items.extend(painted.rows().map(|row| item(Look::TileRow(row))));
+            items.push(item(Look::Tiles(painted)));
         }
         for (id, text) in blocks.text.iter().filter(|(id, _)| is_shown(*id)) {
             let place = place_of(id);
@@ -466,7 +514,8 @@ impl Picture {
         let height = |object| overlay_around(blocks, object).map(Overlay::height_on_screen);
         if blocks.overlay.iter().next().is_some() || blocks.drawing.iter().next().is_some() {
             items.sort_by_cached_key(|(order, item)| {
-                ranking.rank(item.object, *order).in_overlay(height(item.object))
+                let rank = ranking.rank(item.object, *order, item.row_height());
+                rank.in_overlay(height(item.object))
             });
         } else {
             // Objects with the same order keep the order of their ids.

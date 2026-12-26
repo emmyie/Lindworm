@@ -35,6 +35,7 @@ mod speed;
 mod start;
 mod stats;
 mod tables;
+mod tile_cells;
 mod tile_marks;
 mod timeline;
 mod toast;

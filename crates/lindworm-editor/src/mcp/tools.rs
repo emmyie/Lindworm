@@ -1,7 +1,7 @@
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 
-use lindworm_world::{Button, Key, Points, Sheet, TileForm};
+use lindworm_world::{Button, Grid, Key, Points, Sheet, TileForm};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -150,6 +150,8 @@ fn changes(values: &Value) -> Value {
         "smooth": { "type": "boolean", "description": "Only for picture: blends the pixels. Not for pixel art." },
         "edge": { "type": "integer", "minimum": 0, "maximum": 1024, "description": "Only for picture: how many pixels at each side of a frame keep their form when a sprite gets larger, such as the corners of a panel. Only what is between them is stretched. 0 stretches all of it." },
         "edge_size": { "type": "number", "minimum": 0, "description": "Only for picture: how wide such a side is in the world, 0.5 if nothing else is said." },
+        "grid": { "enum": Grid::ALL.map(Grid::name), "description": "Only for picture: how the cells lie in a map with these tiles. In hexagon-rows the points are at the top and rows with an odd y are half a cell further right. In hexagon-columns the points are at the sides and columns with an odd x are half a cell further up. In isometric x goes to the lower right and y to the upper right. isometric-rows has diamonds in rows like hexagon-rows. Give the maps a `size` in the proportions of the cell, such as 1 0.5." },
+        "ground": { "type": ["array", "null"], "items": { "type": "integer" }, "minItems": 4, "maxItems": 4, "description": "Only for picture: the part of a tile that lies in its cell, as left, bottom, width and height in pixels from its lower left corner. The rest sticks out and covers the cells behind it, such as a tree of 64 x 96 pixels on a diamond of 64 x 32: [0, 0, 64, 32]. null if tiles are as large as their cells." },
         "animations": {
             "type": "object",
             "description": "Only for picture: animations by name. null removes one.",

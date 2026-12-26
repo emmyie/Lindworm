@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use lindworm_world::{Cells, PadBits};
+use lindworm_world::{Cell, Cells, Grid, PadBits};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -480,9 +480,10 @@ pub enum DrawnLook {
         border_color: [u8; 4],
     },
     Sprite(FrameInfo),
-    /// The center is where the cells begin, and `half` is half of a tile. The number of
-    /// the frame means nothing.
-    Tiles(FrameInfo, TileChunks, Vec<SwapInfo>),
+    /// The center is where the cells begin, and `half` is half of a cell.
+    Tiles(MapInfo),
+    /// See [`lindworm_world::Look::TileRow`]. The rest is like that of the map.
+    TileRow(i64),
     /// `half` is half of how wide a line can be, or 0, and half the height of a capital
     /// letter.
     Text(Words),
@@ -495,6 +496,37 @@ pub enum DrawnLook {
         /// And not a line, which the same object can have as well.
         is_trail: bool,
     },
+}
+
+/// See [`lindworm_world::Painted`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MapInfo {
+    /// Its number means nothing.
+    pub frame: FrameInfo,
+    pub chunks: TileChunks,
+    pub swaps: Vec<SwapInfo>,
+    #[serde(with = "grid")]
+    pub grid: Grid,
+    /// The left edge, the lower edge, the width and the height, in pixels.
+    pub ground: Option<[i32; 4]>,
+    pub by_row: bool,
+}
+
+/// A [`Grid`] goes over the pipe as its place among all of them.
+mod grid {
+    use lindworm_world::Grid;
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(grid: &Grid, serializer: S) -> Result<S::Ok, S::Error> {
+        let place = Grid::ALL.iter().position(|other| other == grid);
+        serializer.serialize_u8(place.unwrap_or(0) as u8)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Grid, D::Error> {
+        let grid = Grid::ALL.get(usize::from(u8::deserialize(deserializer)?));
+        grid.copied().ok_or_else(|| D::Error::custom("there is no such grid"))
+    }
 }
 
 /// Tiles from `first` to `last` show the frame that is `by` higher. See
@@ -589,6 +621,23 @@ pub enum TileChunks {
 }
 
 impl TileChunks {
+    /// What is in a cell, as in [`TileChunk`].
+    pub fn bits(&self, cell: [i32; 2]) -> u16 {
+        const SIDE: i32 = Cells::CHUNK_SIDE;
+        match self {
+            TileChunks::Shared(cells) => {
+                cells.get(Cell::new(cell[0], cell[1])).map_or(0, lindworm_world::Tile::to_bits)
+            }
+            TileChunks::Received(chunks) => {
+                let [x, y] = cell.map(|at| at.div_euclid(SIDE) * SIDE);
+                // They come row by row from the bottom.
+                let found = chunks.binary_search_by_key(&[y, x], |it| [it.corner[1], it.corner[0]]);
+                let place = cell[1].rem_euclid(SIDE) * SIDE + cell[0].rem_euclid(SIDE);
+                found.ok().and_then(|at| chunks[at].tiles.get(place as usize)).map_or(0, |it| *it)
+            }
+        }
+    }
+
     /// The lower left cell of each chunk, and its tiles as in [`TileChunk`].
     pub fn iter(&self) -> impl Iterator<Item = ([i32; 2], &[u16])> {
         let (shared, received) = match self {
@@ -776,6 +825,13 @@ mod tests {
                 chunks.iter().map(|(at, tiles)| (at, tiles.to_vec())).collect::<Vec<_>>()
             };
             let listed: Vec<_> = list.into_iter().map(|c| (c.corner, c.tiles)).collect();
+            for (corner, tiles) in &listed {
+                for (at, bits) in (0..).zip(tiles) {
+                    let cell = [corner[0] + at % 16, corner[1] + at / 16];
+                    assert_eq!([shared.bits(cell), read.bits(cell)], [*bits; 2]);
+                }
+            }
+            assert_eq!([shared.bits([900, 9]), read.bits([900, 9])], [0; 2]);
             assert_eq!(parts(&shared), listed);
             assert_eq!(parts(&read), listed);
         }
@@ -811,7 +867,7 @@ mod tests {
             assert!(!is_read(&written(&vec![0; length])), "{length} bytes");
         }
         // Nothing that is mirrored or turned, and numbers after the last one.
-        for bits in [0x2000_u16, 0x4000, 4_097, 0x1FFF] {
+        for bits in [0x2000_u16, 0x4000, 4_097 + 2_048, 0x1FFF] {
             let mut tiles = [0; 512];
             tiles[..2].copy_from_slice(&bits.to_le_bytes());
             assert!(!is_read(&written(&tiles)), "{bits:#x}");

@@ -16,7 +16,8 @@ const SIDE: i32 = 16;
 const FURTHEST: i32 = 32_000;
 
 /// One square of the grid of a map. `x` goes right and `y` goes up, and the lower
-/// left corner of the cell 0, 0 is where the object is.
+/// left corner of the cell 0, 0 is where the object is. How it is with hexagons and diamonds
+/// says [`Grid`](crate::Grid).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug)]
 pub struct Cell {
     pub x: i32,
@@ -43,9 +44,13 @@ pub struct Tile {
     pub number: i32,
     /// Whether left and right are swapped.
     pub flip: bool,
-    /// Quarter turns counterclockwise, from 0 to 3.
+    /// Quarter turns counterclockwise, from 0 to 3. A hexagon is turned by a sixth each time,
+    /// from 0 to 5.
     pub turns: u8,
 }
+
+/// The first number in [`Tile::to_bits`] that no tile needs which is turned less than four times.
+const SHARED: u16 = (Sheet::MOST * Sheet::MOST) as u16 + 1;
 
 impl Tile {
     pub const fn new(number: i32) -> Tile {
@@ -53,7 +58,9 @@ impl Tile {
     }
 
     /// Everything in 16 bits. 0 is for an empty cell: 13 bits for the number from 1,
-    /// one for `flip`, and two for `turns`.
+    /// one for `flip`, and two for `turns`. There are only half as many numbers as fit, and the
+    /// others stand for 4 and 5 turns: two tiles share each of them, and the upper one of the
+    /// two bits for `turns` says which one it is.
     pub const fn to_bits(self) -> u16 {
         let most = Sheet::MOST * Sheet::MOST - 1;
         let number = if self.number < 0 {
@@ -63,16 +70,26 @@ impl Tile {
         } else {
             self.number
         };
-        (number + 1) as u16 | (self.flip as u16) << 13 | (self.turns as u16 % 4) << 14
+        let turns = self.turns as u16 % 6;
+        let (number, turns) = if turns < 4 {
+            (number as u16 + 1, turns)
+        } else {
+            (SHARED + number as u16 / 2, number as u16 % 2 * 2 + turns - 4)
+        };
+        number | (self.flip as u16) << 13 | turns << 14
     }
 
     /// The reverse of [`Tile::to_bits`].
     pub const fn from_bits(bits: u16) -> Option<Tile> {
-        let number = (bits & 0x1FFF) as i32;
+        let (number, flip, turns) = (bits & 0x1FFF, bits >> 13 & 1 == 1, (bits >> 14) as u8);
         if number == 0 {
             return None;
         }
-        Some(Tile { number: number - 1, flip: bits >> 13 & 1 == 1, turns: (bits >> 14) as u8 })
+        if number >= SHARED {
+            let number = (number - SHARED) as i32 * 2 + (turns / 2) as i32;
+            return Some(Tile { number, flip, turns: 4 + turns % 2 });
+        }
+        Some(Tile { number: number as i32 - 1, flip, turns })
     }
 
     /// Such as `7`, or `7ft2` if it is mirrored and turned twice.
@@ -96,7 +113,7 @@ impl Tile {
     /// The reverse of [`Tile::write`].
     pub fn parse(text: &str) -> Option<Tile> {
         let (text, turns) = match text.split_once('t') {
-            Some((text, turns)) => (text, turns.parse().ok().filter(|turns| *turns < 4)?),
+            Some((text, turns)) => (text, turns.parse().ok().filter(|turns| *turns < 6)?),
             None => (text, 0),
         };
         let (number, flip) = match text.strip_suffix('f') {
@@ -486,16 +503,22 @@ mod tests {
 
     #[test]
     fn every_tile_fits_into_16_bits() {
-        for number in [0, 1, 4095] {
-            for (flip, turns) in [(false, 0), (true, 0), (false, 3), (true, 2)] {
+        let mut known = alloc::collections::BTreeSet::new();
+        for number in 0..4096 {
+            for (flip, turns) in [false, true].into_iter().flat_map(|f| (0..6).map(move |t| (f, t)))
+            {
                 let tile = Tile { number, flip, turns };
                 assert_eq!(Tile::from_bits(tile.to_bits()), Some(tile));
                 assert_eq!(Tile::parse(&tile.write()), Some(tile));
+                assert!(known.insert(tile.to_bits()), "{tile:?} is like another one");
             }
         }
+        // Stored maps and hashes know them by these numbers.
+        let bits = |number, flip, turns| Tile { number, flip, turns }.to_bits();
+        assert_eq!([bits(0, false, 0), bits(4095, true, 3)], [1, 0xF000]);
         assert_eq!(Tile::from_bits(0), None);
         assert_eq!(Tile::parse("4096"), None);
-        assert_eq!(Tile::parse("3t4"), None);
+        assert_eq!(Tile::parse("3t6"), None);
     }
 
     /// What [`Cells::parse`] has to give: one cell after the other.

@@ -3,7 +3,7 @@ use std::io::Cursor;
 
 use lindworm_draw::{Atlas, Color, Shape, Spot};
 use lindworm_link::{Drawn, FrameInfo};
-use lindworm_world::Tile;
+use lindworm_world::{Grid, Tile};
 
 /// Red, green, blue and opacity.
 const DEPTH: u32 = 4;
@@ -32,6 +32,21 @@ pub struct TileLook {
     /// In radians, counterclockwise.
     pub angle: f32,
     pub color: Color,
+    pub grid: Grid,
+    /// The part of the tile that lies in the cell, as in [`MapInfo`](lindworm_link::MapInfo).
+    pub ground: Option<[i32; 4]>,
+}
+
+/// Where the middle of a picture is, seen from the middle of its cell, and half of its width and
+/// height. `size` is that of the picture in pixels, and `half` half of that of the cell.
+fn placed(ground: Option<[i32; 4]>, size: [u32; 2], half: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+    let Some([left, bottom, width, height]) = ground else { return ([0.0; 2], half) };
+    let size = size.map(|side| side as f32);
+    let (start, ground) = ([left as f32, bottom as f32], [width.max(1), height.max(1)]);
+    let point = [0, 1].map(|axis| 2.0 * half[axis] / ground[axis] as f32);
+    let middle = [0, 1].map(|axis| start[axis] + ground[axis] as f32 / 2.0);
+    let way = [0, 1].map(|axis| (size[axis] / 2.0 - middle[axis]) * point[axis]);
+    (way, [0, 1].map(|axis| size[axis] / 2.0 * point[axis]))
 }
 
 struct Loaded {
@@ -166,18 +181,38 @@ impl Pictures {
 
     /// The shape that shows a tile of a map, with its middle at `center` in the world.
     pub fn tile(&self, item: TileLook, frame: &FrameInfo, tile: Tile) -> Shape {
-        let TileLook { center, half, angle, color } = item;
-        let angle = angle + f32::from(tile.turns) * std::f32::consts::FRAC_PI_2;
+        let TileLook { center, half, angle, color, grid, ground } = item;
+        let turn = std::f32::consts::TAU / f32::from(grid.turns());
+        let angle = angle + f32::from(tile.turns) * turn;
         // A tile that lies on its side has its own width along the height of the cell.
-        let half = if tile.turns % 2 == 1 { [half[1], half[0]] } else { half };
+        let is_lying = grid.turns() == 4 && tile.turns % 2 == 1;
+        let half = if is_lying { [half[1], half[0]] } else { half };
         let Some(spot) = self.spot_of(frame, tile.number) else {
             let width = half[0].min(half[1]) * 0.15;
             return Shape::rect(center, half, MISSING.opacity(0.25))
                 .bordered(width, MISSING)
                 .turned(angle);
         };
+        let ([mut x, y], half) = placed(ground, [spot.width, spot.height], half);
+        if tile.flip {
+            x = -x;
+        }
+        let (sine, cosine) = angle.sin_cos();
+        let center = [center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine];
         let half = [if tile.flip { -half[0] } else { half[0] }, half[1]];
         Shape::tile(center, half, spot, frame.smooth, color).turned(angle)
+    }
+
+    /// How far the picture of a tile can reach from the middle of its cell, however it is turned,
+    /// if this is half the width and height of the cell.
+    pub fn tile_reach(&self, frame: &FrameInfo, ground: Option<[i32; 4]>, half: [f32; 2]) -> f32 {
+        let size = self.spot_of(frame, 0).map(|spot| [spot.width, spot.height]);
+        let reach = |half: [f32; 2]| {
+            let ([x, y], half) = placed(ground, size.unwrap_or([1, 1]), half);
+            (x.abs() + half[0]).hypot(y.abs() + half[1])
+        };
+        // One that lies on its side is stretched the other way.
+        reach(half).max(reach([half[1], half[0]]))
     }
 
     /// The nine shapes that show a sprite whose corners keep their form. Nothing if its
@@ -357,6 +392,42 @@ mod tests {
             [5.0, 2.0]
         );
         assert!(pictures.stretched(&item([4.0; 2], 0.0), &frame(1, 1, 0)).is_none());
+    }
+
+    /// A tree of 32 x 48 pixels that stands on a diamond of 32 x 16 at its foot.
+    #[test]
+    fn a_tile_stands_on_its_ground() {
+        let mut pictures = Pictures::default();
+        pictures.add("a.png", &png(32, 48, [255; 4])).unwrap();
+        let look = |ground| TileLook {
+            center: [10.0, 5.0],
+            half: [1.0, 0.5],
+            angle: 0.0,
+            color: Color::hex(0xff_ff_ff),
+            grid: Grid::Isometric,
+            ground,
+        };
+        let tile = |ground, tile| pictures.tile(look(ground), &frame(1, 1, 0), tile);
+        let whole = tile(None, Tile::new(0));
+        assert_eq!((whole.center, whole.half), ([10.0, 5.0], [1.0, 0.5]));
+        let tree = tile(Some([0, 0, 32, 16]), Tile::new(0));
+        assert_eq!((tree.center, tree.half), ([10.0, 6.0], [1.0, 1.5]));
+        // A ground that is not in the middle, also in a mirror.
+        let ground = Some([8, 0, 16, 16]);
+        assert_eq!(tile(ground, Tile::new(0)).center, [10.0, 6.0]);
+        let ground = Some([0, 0, 16, 16]);
+        assert_eq!(tile(ground, Tile::new(0)).center, [11.0, 6.0]);
+        let mirrored = tile(ground, Tile { flip: true, ..Tile::new(0) });
+        assert_eq!((mirrored.center, mirrored.half), ([9.0, 6.0], [-2.0, 1.5]));
+        let reach = pictures.tile_reach(&frame(1, 1, 0), Some([0, 0, 32, 16]), [1.0, 0.5]);
+        assert!(reach >= 2.5, "{reach}");
+
+        // Hexagons turn by a sixth.
+        let hexagon = TileLook { grid: Grid::HexagonRows, ..look(None) };
+        let turned = pictures.tile(hexagon, &frame(1, 1, 0), Tile { turns: 5, ..Tile::new(0) });
+        assert_eq!(turned.half, [1.0, 0.5]);
+        let (sine, cosine) = (std::f32::consts::TAU * 5.0 / 6.0).sin_cos();
+        assert!((turned.turn[0] - cosine).abs() < 0.001 && (turned.turn[1] - sine).abs() < 0.001);
     }
 
     #[test]

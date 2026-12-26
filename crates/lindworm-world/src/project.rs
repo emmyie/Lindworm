@@ -920,6 +920,31 @@ macro_rules! __world {
                 $crate::__private::cell_center(self, map, cell)
             }
 
+            /// The cells of a map that have a side in common with this one: four, or six in
+            /// a map of hexagons.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cells_beside(
+                &self,
+                map: $crate::EntityId,
+                cell: $crate::Cell,
+            ) -> $crate::__private::Vec<$crate::Cell> {
+                $crate::__private::cells_beside(self, map, cell)
+            }
+
+            /// How many steps it is from one cell of a map to another, if each step goes over
+            /// a side of a cell and nothing is in the way.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cell_distance(
+                &self,
+                map: $crate::EntityId,
+                from: $crate::Cell,
+                to: $crate::Cell,
+            ) -> i32 {
+                $crate::__private::cell_distance(self, map, from, to)
+            }
+
             /// The tile in a cell of a map.
             #[allow(dead_code, reason = "not every game needs it")]
             #[track_caller]

@@ -87,7 +87,7 @@ pub use pads::Pads;
 pub use particles::{AreaForm, Dot, Particles};
 pub use path::Path;
 pub use physics::{Hit, Moving, Touch, Touches, physics};
-pub use picture::{Frame, Item, Look, Picture, Swap, Swarm, Writing};
+pub use picture::{Frame, Item, Look, Painted, Picture, Swap, Swarm, Writing};
 pub use project::{Blocks, Bot, Check, Project, STEP, TICKS_PER_SECOND};
 pub use random_player::RandomPlayer;
 pub use rows::{AnyRows, DataRow, DataTable, InTable, Row, RowOf, Rows};
@@ -95,11 +95,12 @@ pub use run_file::{ENGINE_VERSION, RunFile};
 pub use saved::Saved;
 pub use scene::{MAIN, Part, Scene, SceneError, SceneFile, SceneObject};
 pub use settings::{Chosen, Settings};
-pub use sheet::{Clip, Sheet, TileMotion, is_clip_name};
+pub use sheet::{Clip, Ground, Sheet, TileMotion, is_clip_name};
 pub use sound::{Going, Heard, Play, Sound, SoundFile, Sounds, Soundscape};
 pub use sprite::{Animation, Frames, PictureFile, Sprite};
 pub use tiles::{
-    Cell, Cells, Edge, Joints, Mapped, Paint, Tile, TileForm, TileKind, Tiles, edges, paint,
+    Cell, CellRow, CellSide, Cells, Edge, Grid, Joints, Mapped, Paint, Quarters, Tile, TileForm,
+    TileKind, Tiles, edges, paint,
 };
 pub use timer::{Lifetime, Timer};
 pub use trail::{Bend, Ribbon, Trail};
@@ -129,7 +130,9 @@ pub mod __private {
     pub use crate::rebuild::Rebuild;
     pub use crate::sound::Sounding;
     pub use crate::sprite::Animated;
-    pub use crate::tiles::{cell_at, cell_center, cells_of_kind, set_tile, tile_kind};
+    pub use crate::tiles::{
+        cell_at, cell_center, cell_distance, cells_beside, cells_of_kind, set_tile, tile_kind,
+    };
     pub use crate::timer::Aging;
     pub use crate::transition::begin_transition;
     pub use crate::tween::{TweenPart, Tweening};

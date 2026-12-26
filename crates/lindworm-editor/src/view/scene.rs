@@ -831,7 +831,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: [f32; 2], is_over: bool)
     // The same as in the game, so that colors can be judged here.
     canvas.background = Color(workspace.stage.scenery.background);
     canvas.bloom = workspace.stage.scenery.bloom;
-    if workspace.view.grid {
+    if workspace.view.grid && !painting::shows_own_cells(workspace) {
         draw_grid(&mut canvas, view);
     }
     lindworm_player::paint(&mut canvas, &workspace.stage.scenery, workspace.media());

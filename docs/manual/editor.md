@@ -179,7 +179,7 @@ A map is a grid that you paint with tiles. One large map is easier to make, and 
 | Shift and drag | Fills a rectangle, or empties it with the right button |
 | Alt and drag | Takes tiles from the map, to paint a copy of them somewhere else |
 
-The buttons above the tiles are the brush, the rectangle, a bucket that fills everything of the same kind, and the eraser. With the rectangle, you drag without Shift. One rectangle has no more than 100000 cells, and the bucket stops after as many. **X** mirrors the tiles in the brush, and **R** turns them.
+The buttons above the tiles are the brush, the rectangle, a bucket that fills everything of the same kind, and the eraser. With the rectangle, you drag without Shift. One rectangle has no more than 100000 cells, and the bucket stops after as many. **X** mirrors the tiles in the brush, and **R** turns them. The cells can also be [diamonds or hexagons](#isometric-maps-and-hexagons).
 
 Each stroke is one step for **Undo**. **Esc** while you paint puts back what the stroke changed, and otherwise it ends painting. Choosing another tool ends a stroke and keeps what it painted.
 
@@ -222,6 +222,35 @@ Water, lava and torches are tiles that show several frames in turn. All frames o
 3. Drag over the first frame of all tiles that move this way. They are marked strongly, and their other frames weakly. A second click takes the mark away again.
 
 Paint with the first frame. In the game, all tiles that are the same move at the same time, in every map with the picture. In a pause, they stand still.
+
+### Isometric maps and hexagons
+
+![An isometric map and one of hexagons, both while they are painted](../images/grids.png)
+
+The cells of a map do not have to be squares. How they lie belongs to the picture, as its tiles are drawn for it.
+
+1. Click the picture in **Files**, and set its **Columns** and **Rows** as for any other map.
+2. Choose under **Cells** how they lie. Blue lines in the picture show where a cell is in each tile.
+3. If your tiles are larger than their cells, such as a tree on a small piece of grass, **Sticks out** is on now. Look at the blue lines. If they do not go around the ground of the tile, change the numbers below: where the ground begins, and how large it is, in pixels from the lower left corner of a tile.
+4. Click the map, and press **P** to paint. If it says that the cells are stretched, press **Fit**. That gives them the width and height that they have in the picture.
+
+| Cells | How they lie | Column and row |
+|---|---|---|
+| **Squares** | Next to each other and above each other | To the right and up |
+| **Isometric** | Diamonds, for a view from above at an angle. The whole map is a large diamond. | To the lower right and to the upper right |
+| **Isometric in rows** | The same diamonds in rows, so that the whole map is a rectangle | To the right and up |
+| **Hexagons in rows** | With a corner at the top. Every other row begins half a cell further right. | To the right and up |
+| **Hexagons in columns** | With a flat side at the top. Every other column begins half a cell further up. | To the right and up |
+
+Everything else works as in any map, with a few differences:
+
+- **Solid.** A hexagon is solid as a whole, or a platform. In an isometric map, the forms lie flat on the ground.
+- **Kinds.** A hexagon has six edges where the kind can go on, and no corners.
+- **Brush.** **R** turns hexagons by a sixth. Isometric tiles cannot be turned, because they show only one side of what is on them.
+
+What sticks out covers the cells behind it. If somebody walks through the map, put everything that stands on the ground into a second map with **By row** on, and turn on **By height** in its **Drawing** and in that of the player. Then the player goes behind one wall and in front of the next. The ground itself stays in the first map, with a lower **Order**.
+
+If you see thin lines between the tiles, they come from the soft edges in the picture. Draw each tile one pixel larger than its cell on all sides, and set the ground to the part inside.
 
 ## Sounds
 

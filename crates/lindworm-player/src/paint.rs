@@ -1,10 +1,9 @@
 use lindworm_app::Layer;
 use lindworm_draw::{Bend, Canvas, Color, Shape};
 use lindworm_link::{
-    BendInfo, Dot, Drawn, DrawnLook, FrameInfo, Mark, MarkForm, Scenery, SwapInfo, Swarm,
-    TileChunks,
+    BendInfo, Dot, Drawn, DrawnLook, FrameInfo, MapInfo, Mark, MarkForm, Scenery, Swarm,
 };
-use lindworm_world::{Cells, Pad, Tile};
+use lindworm_world::{Cell, Cells, Pad, Quarters, Tile};
 
 use crate::{Media, Pictures, TileLook};
 
@@ -95,7 +94,19 @@ impl Fit {
 /// Turns what a game wants to show into shapes.
 pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: Media) {
     let first = canvas.shapes.len();
+    let maps = scenery.items.iter().filter_map(|item| match &item.look {
+        DrawnLook::Tiles(map) if map.by_row => Some((item.object, map, room_of(map))),
+        _ => None,
+    });
+    let maps: Vec<(u64, &MapInfo, _)> = maps.collect();
     for item in &scenery.items {
+        if let DrawnLook::TileRow(height) = item.look {
+            let own = maps.iter().find(|(object, ..)| *object == item.object);
+            if let Some((_, map, room)) = own {
+                rows(canvas, item, (map, *room), Some(height), pictures);
+            }
+            continue;
+        }
         for way in copies(canvas, item) {
             match way {
                 [0.0, 0.0] => paint_item(canvas, item, Media { pictures, fonts }),
@@ -147,9 +158,10 @@ fn reach(item: &Drawn) -> [f32; 2] {
         DrawnLook::Shape { .. } | DrawnLook::Sprite(_) => {
             return [(x * cos).abs() + (y * sin).abs(), (x * sin).abs() + (y * cos).abs()];
         }
-        DrawnLook::Tiles(_, chunks, _) => {
+        DrawnLook::TileRow(_) => 0.0,
+        DrawnLook::Tiles(map) => {
             let side = Cells::CHUNK_SIDE;
-            let corners = chunks.iter().flat_map(|([x, y], _)| [[x, y], [x + side, y + side]]);
+            let corners = map.chunks.iter().flat_map(|([x, y], _)| [[x, y], [x + side, y + side]]);
             let cells = corners.map(|[x, y]| x.unsigned_abs().max(y.unsigned_abs())).max();
             size * 2.0 * cells.unwrap_or(0) as f32
         }
@@ -199,9 +211,12 @@ fn paint_item(canvas: &mut Canvas, item: &Drawn, Media { pictures, fonts }: Medi
             Some(parts) => canvas.shapes.extend(parts),
             None => canvas.shapes.push(pictures.shape(item, frame)),
         },
-        DrawnLook::Tiles(frame, chunks, swaps) => {
-            tiles(canvas, item, (frame, chunks, swaps), pictures);
+        DrawnLook::Tiles(map) if !map.by_row && map.ground.is_some() => {
+            rows(canvas, item, (map, room_of(map)), None, pictures);
         }
+        DrawnLook::Tiles(map) if !map.by_row => tiles(canvas, item, map, pictures),
+        // Its rows are among the other items.
+        DrawnLook::Tiles(_) | DrawnLook::TileRow(_) => {}
         DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),
         DrawnLook::Particles(swarm) => particles(canvas, item, swarm, pictures),
         DrawnLook::Ribbon { bends, end_color, .. } => {
@@ -251,46 +266,138 @@ fn particles(canvas: &mut Canvas, item: &Drawn, swarm: &Swarm, pictures: &Pictur
     }
 }
 
-/// Every tile of a map that can be seen.
-fn tiles(
-    canvas: &mut Canvas,
-    item: &Drawn,
-    (frame, chunks, swaps): (&FrameInfo, &TileChunks, &[SwapInfo]),
-    pictures: &Pictures,
-) {
-    let side = Cells::CHUNK_SIDE;
-    let (sine, cosine) = item.angle.sin_cos();
-    // From tiles, counted from the corner of the map, to the world.
-    let place = |[x, y]: [f32; 2]| {
-        let [x, y] = [x * 2.0 * item.half[0], y * 2.0 * item.half[1]];
-        [item.center[0] + x * cosine - y * sine, item.center[1] + x * sine + y * cosine]
-    };
-    let radius = |tiles: f32| (item.half[0].hypot(item.half[1])) * tiles;
-    let is_seen = |center: [f32; 2], radius: f32| {
-        (0..2).all(|axis| {
-            (center[axis] - canvas.camera[axis]).abs() <= canvas.view_half[axis] + radius
-        })
-    };
-    let Drawn { center, half, angle, color, .. } = *item;
-    let look = TileLook { center, half, angle, color: Color(color) };
-    let mut shapes = Vec::new();
-    for ([left, bottom], tiles) in chunks.iter() {
-        let middle = [left, bottom].map(|corner| (corner + side / 2) as f32);
-        if !is_seen(place(middle), radius(side as f32)) {
+/// Every tile of a map that can be seen, in any order.
+fn tiles(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures) {
+    let Some(mut painter) = TilePainter::new(canvas, item, map, pictures) else { return };
+    let ([low, high], grid, side) = (painter.seen, map.grid, Cells::CHUNK_SIDE);
+    for ([left, bottom], tiles) in map.chunks.iter() {
+        let first = Cell::new(left, bottom);
+        let [start, end] = grid.room([first, first.beside(side - 1, side - 1)]);
+        if (0..2).any(|axis| start[axis] > high[axis] || end[axis] < low[axis]) {
             continue;
         }
+        let is_inside = (0..2).all(|axis| start[axis] >= low[axis] && end[axis] <= high[axis]);
         for (bits, at) in tiles.iter().zip(0..) {
-            let Some(mut tile) = Tile::from_bits(*bits) else { continue };
-            let swap = swaps.iter().find(|swap| (swap.first..=swap.last).contains(&tile.number));
-            tile.number += swap.map_or(0, |swap| swap.by);
-            let center =
-                place([left + at % side, bottom + at / side].map(|cell| cell as f32 + 0.5));
-            if is_seen(center, radius(1.0)) {
-                shapes.push(pictures.tile(TileLook { center, ..look }, frame, tile));
+            let cell = first.beside(at % side, at / side);
+            if *bits != 0 && (is_inside || grid.reaches(cell, low, high)) {
+                painter.show(cell, *bits);
             }
         }
     }
-    canvas.shapes.extend(shapes);
+    canvas.shapes.extend(painter.shapes);
+}
+
+/// The same from the back to the front, because whatever sticks out of its cell covers what is
+/// behind it. With a height, it is only the row there. All tiles are in `room`.
+fn rows(
+    canvas: &mut Canvas,
+    item: &Drawn,
+    (map, room): (&MapInfo, [Quarters; 2]),
+    height: Option<i64>,
+    pictures: &Pictures,
+) {
+    let Some(mut painter) = TilePainter::new(canvas, item, map, pictures) else { return };
+    let [(left, right), (bottom, top)] = [0, 1].map(|axis| {
+        (painter.seen[0][axis].max(room[0][axis]) - 2, painter.seen[1][axis].min(room[1][axis]) + 2)
+    });
+    let wanted = height.map_or(bottom..=top, |height| height..=height);
+    let heights = wanted.rev().filter(|height| (bottom..=top).contains(height));
+    for row in heights.filter_map(|height| map.grid.row(height)) {
+        for cell in row.between(left, right) {
+            painter.show(cell, map.chunks.bits([cell.x, cell.y]));
+        }
+    }
+    canvas.shapes.extend(painter.shapes);
+}
+
+/// A box around all tiles of a map.
+fn room_of(map: &MapInfo) -> [Quarters; 2] {
+    let side = Cells::CHUNK_SIDE - 1;
+    let rooms = map.chunks.iter().map(|([left, bottom], _)| {
+        let first = Cell::new(left, bottom);
+        map.grid.room([first, first.beside(side, side)])
+    });
+    let both = |[low, high]: [Quarters; 2], [start, end]: [Quarters; 2]| {
+        [[low[0].min(start[0]), low[1].min(start[1])], [high[0].max(end[0]), high[1].max(end[1])]]
+    };
+    rooms.reduce(both).unwrap_or([[0; 2]; 2])
+}
+
+/// Turns the tiles of a map into shapes.
+struct TilePainter<'a> {
+    item: &'a Drawn,
+    map: &'a MapInfo,
+    pictures: &'a Pictures,
+    /// The part of the map that the canvas shows, and as much around it as a tile can stick out.
+    seen: [Quarters; 2],
+    /// Where the middle of the canvas is, and how far away from it a tile can be. For a map that
+    /// is turned, the part above is a larger box around the canvas.
+    view: ([f32; 2], [f32; 2]),
+    /// The sine and the cosine of how far the map is turned.
+    turn: (f32, f32),
+    shapes: Vec<Shape>,
+}
+
+impl<'a> TilePainter<'a> {
+    /// Nothing for a map without a size.
+    fn new(
+        canvas: &Canvas,
+        item: &'a Drawn,
+        map: &'a MapInfo,
+        pictures: &'a Pictures,
+    ) -> Option<TilePainter<'a>> {
+        if item.half[0] <= 0.0 || item.half[1] <= 0.0 {
+            return None;
+        }
+        let more = match map.ground {
+            None => 0.0,
+            Some(_) => pictures.tile_reach(&map.frame, map.ground, item.half),
+        };
+        let (seen, turn) = (seen_part(canvas, item, more), item.angle.sin_cos());
+        let radius = more.max(item.half[0].hypot(item.half[1]));
+        let view = (canvas.camera, canvas.view_half.map(|half| half + radius));
+        Some(TilePainter { item, map, pictures, seen, view, turn, shapes: Vec::new() })
+    }
+
+    fn show(&mut self, cell: Cell, bits: u16) {
+        let Some(mut tile) = Tile::from_bits(bits) else { return };
+        let MapInfo { frame, swaps, grid, ground, .. } = self.map;
+        let swap = swaps.iter().find(|swap| (swap.first..=swap.last).contains(&tile.number));
+        tile.number += swap.map_or(0, |swap| swap.by);
+        let Drawn { center, half, angle, color, .. } = *self.item;
+        let middle = grid.middle(cell);
+        let [x, y] = [0, 1].map(|axis| middle[axis] as f32 * (half[axis] / 2.0));
+        let (sine, cosine) = self.turn;
+        let center = [center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine];
+        let (camera, far) = self.view;
+        if (0..2).any(|axis| (center[axis] - camera[axis]).abs() > far[axis]) {
+            return;
+        }
+        let (color, grid, ground) = (Color(color), *grid, *ground);
+        let look = TileLook { center, half, angle, color, grid, ground };
+        self.shapes.push(self.pictures.tile(look, frame, tile));
+    }
+}
+
+/// The part of a map that is on the canvas or at most this far away from it.
+fn seen_part(canvas: &Canvas, item: &Drawn, more: f32) -> [Quarters; 2] {
+    /// Further than any map goes.
+    const FAR: f32 = 1e9;
+    let (sine, cosine) = item.angle.sin_cos();
+    // As the map sees it, where all cells are upright.
+    let way = [0, 1].map(|axis| canvas.camera[axis] - item.center[axis]);
+    let middle = [way[0] * cosine + way[1] * sine, way[1] * cosine - way[0] * sine];
+    let [width, height] = canvas.view_half;
+    let (sine, cosine) = (sine.abs(), cosine.abs());
+    let half = [width * cosine + height * sine, width * sine + height * cosine];
+    let end = |side: f32, axis: usize| {
+        let at = middle[axis] + side * (half[axis] + more);
+        (at / (item.half[axis] / 2.0)).clamp(-FAR, FAR)
+    };
+    [
+        [end(-1.0, 0), end(-1.0, 1)].map(|at| at.floor() as i64),
+        [end(1.0, 0), end(1.0, 1)].map(|at| at.ceil() as i64),
+    ]
 }
 
 /// Lines as thin as those of the editor, however much of the world can be seen.
@@ -492,11 +599,12 @@ fn key(item: &Drawn) -> Key {
     let look = match item.look {
         DrawnLook::Shape { .. } => 0,
         DrawnLook::Sprite(_) => 1,
-        DrawnLook::Tiles(..) => 2,
+        DrawnLook::Tiles(_) => 2,
         DrawnLook::Text(_) => 3,
         DrawnLook::Particles(_) => 4,
         DrawnLook::Ribbon { is_trail: true, .. } => 5,
         DrawnLook::Ribbon { is_trail: false, .. } => 6,
+        DrawnLook::TileRow(_) => 7,
     };
     (item.object, look)
 }
@@ -509,6 +617,9 @@ fn sorted_places(items: &[Drawn]) -> Vec<(Key, usize)> {
 
 #[cfg(test)]
 mod tests {
+    use lindworm_link::TileChunks;
+    use lindworm_world::Grid;
+
     use super::*;
     use crate::Fonts;
 
@@ -599,6 +710,74 @@ mod tests {
         night.hard_edges = false;
         paint(&mut canvas, &night, Media { pictures: &pictures, fonts: &fonts });
         assert_ne!(canvas.shapes[2], canvas.shapes[1]);
+    }
+
+    /// A map with a tile in many cells, around the middle of the view.
+    fn map(grid: Grid, ground: Option<[i32; 4]>, angle: f32) -> Drawn {
+        let mut cells = Cells::default();
+        for (x, y) in (-40..40).flat_map(|y| (-40..40).map(move |x| (x, y))) {
+            let tile = Tile::new((x + 40) * 80 % 60 + (y + 40) % 2);
+            cells.set(Cell::new(x, y), (x * y % 5 != 0).then_some(tile));
+        }
+        let frame =
+            FrameInfo { picture: "a.png".into(), columns: 8, rows: 8, ..Default::default() };
+        let (chunks, swaps) = (TileChunks::Shared(cells), Vec::new());
+        let look = MapInfo { frame, chunks, swaps, grid, ground, by_row: false };
+        let look = DrawnLook::Tiles(look);
+        Drawn { look, half: [0.5, 0.3], angle, ..scenery(1, 0.7, 0.0).items.remove(0) }
+    }
+
+    fn painted(items: &[Drawn], view: [f32; 2], pictures: &Pictures) -> Vec<Shape> {
+        let mut canvas = Canvas::new(view);
+        canvas.camera = [1.5, -2.0];
+        let fonts = Fonts::default();
+        paint(&mut canvas, &all_of(items.to_vec()), Media { pictures, fonts: &fonts });
+        canvas.shapes
+    }
+
+    /// A small view has to show the same as a large one that shows the whole map, apart from what
+    /// is outside of it.
+    #[test]
+    fn a_map_shows_all_tiles_that_are_in_the_view() {
+        let pictures = Pictures::default();
+        for grid in Grid::ALL {
+            for angle in [0.0, 0.6, 2.2] {
+                for ground in [None, Some([0, 0, 1, 1])] {
+                    let map = map(grid, ground, angle);
+                    let all = painted(std::slice::from_ref(&map), [500.0; 2], &pictures);
+                    assert_eq!(all.len(), 80 * 80 - 80 * 16 * 2 + 16 * 16, "{grid:?}");
+                    let view = [6.0, 3.0];
+                    let some = painted(&[map], view, &pictures);
+                    // Cells whose middle is in the view, or almost.
+                    let is_near = |shape: &&Shape| {
+                        (shape.center[0] - 1.5).abs() < view[0] + 0.25
+                            && (shape.center[1] + 2.0).abs() < view[1] + 0.25
+                    };
+                    let wanted: Vec<&Shape> = all.iter().filter(is_near).collect();
+                    assert!(wanted.len() > 50 && some.len() < wanted.len() * 2, "{grid:?}");
+                    assert!(wanted.iter().all(|shape| some.contains(shape)), "{grid:?} {angle}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_sticks_out_is_drawn_from_the_back_to_the_front() {
+        for grid in Grid::ALL {
+            let map = map(grid, Some([0, 0, 1, 1]), 0.0);
+            let whole = painted(std::slice::from_ref(&map), [6.0, 3.0], &Pictures::default());
+            let heights: Vec<f32> = whole.iter().map(|shape| shape.center[1]).collect();
+            assert!(heights.is_sorted_by(|above, below| above >= below), "{grid:?}");
+
+            // The same as all of its rows, wherever they are among other things.
+            let Drawn { look: DrawnLook::Tiles(info), .. } = map.clone() else { panic!() };
+            let own = DrawnLook::Tiles(MapInfo { by_row: true, ..info });
+            let rows = (-200..200).rev().filter(|height| grid.row(*height).is_some());
+            let rows = rows.map(|height| Drawn { look: DrawnLook::TileRow(height), ..map.clone() });
+            let mut items: Vec<Drawn> = rows.collect();
+            items.push(Drawn { look: own, ..map.clone() });
+            assert_eq!(painted(&items, [6.0, 3.0], &Pictures::default()), whole, "{grid:?}");
+        }
     }
 
     fn dot(number: u32, x: f32) -> Dot {

@@ -10,8 +10,8 @@ use lindworm_link::{Drawn, DrawnLook, Scenery, number, point, radians};
 use lindworm_player::{KeyReader, Media, Pictures};
 use lindworm_world::__private::{emit_for_editor, is_in_sight, keep_for_editor, show_at_rest};
 use lindworm_world::{
-    Align, AreaForm, Cell, EntityId, FieldValue, Form, Fx, Objects, Outline, Part, Place, Points,
-    Project, Scene, Sheet, Swarm, Tile, TileForm, Tiles, Vec2, Vertical, edges,
+    Align, AreaForm, Cell, EntityId, FieldValue, Form, Fx, Grid, Objects, Outline, Part, Place,
+    Points, Project, Quarters, Scene, Sheet, Swarm, Tile, TileForm, Tiles, Vec2, Vertical, edges,
 };
 
 use crate::outline::{self, At};
@@ -325,7 +325,7 @@ impl Stage {
         if self.sized_entity(entity) == Sized::Tiles
             && let Some(area) = self.world.tiles.get(entity).and_then(|tiles| tiles.cells.bounds())
         {
-            return self.around_cells(entity, area);
+            return self.around_area(entity, area);
         }
         if let Some(figure) = self.entity_figure(entity) {
             return figure.bounds;
@@ -664,16 +664,103 @@ impl Stage {
         self.world.cell_at(map, to_vec(at))
     }
 
-    /// A box around the cells of a map between two corners.
-    pub fn around_cells(&self, map: EntityId, [low, high]: [Cell; 2]) -> Bounds {
+    /// How the cells of a map lie next to each other.
+    pub fn grid(&self, map: EntityId) -> Grid {
+        self.sheet_of(&self.world.tiles[map]).map_or(Grid::Square, |sheet| sheet.grid)
+    }
+
+    /// The box around a cell of a map.
+    pub fn around_cell(&self, map: EntityId, cell: Cell) -> Bounds {
         let (corner, side) = self.grid_of(map);
-        let sum = [low.x + high.x + 1, low.y + high.y + 1].map(|sum| sum as f32 / 2.0);
-        let count = [high.x - low.x + 1, high.y - low.y + 1].map(|count| count as f32);
+        let middle = self.grid(map).middle(cell).map(|quarters| quarters as f32 / 4.0);
         Bounds {
-            center: corner.outer([sum[0] * side[0], sum[1] * side[1]]),
-            half: [0, 1].map(|axis| count[axis] * side[axis] / 2.0),
+            center: corner.outer([middle[0] * side[0], middle[1] * side[1]]),
+            half: side.map(|side| side / 2.0),
             ..corner
         }
+    }
+
+    /// A box around all cells of a map from the first to the last one.
+    fn around_area(&self, map: EntityId, area: [Cell; 2]) -> Bounds {
+        let (corner, side) = self.grid_of(map);
+        let [low, high] = self.grid(map).room(area).map(|at| at.map(|quarters| quarters as f32));
+        let middle = [0, 1].map(|axis| (low[axis] + high[axis]) / 8.0 * side[axis]);
+        let half = [0, 1].map(|axis| (high[axis] - low[axis]) / 8.0 * side[axis]);
+        Bounds { center: corner.outer(middle), half, ..corner }
+    }
+
+    /// The part of a map that a box reaches, in quarters of its cells.
+    fn part_in(&self, map: EntityId, view: Bounds) -> [Quarters; 2] {
+        /// Further than any map goes.
+        const FAR: f32 = 1e9;
+        let (corner, side) = self.grid_of(map);
+        let corners = view.corners().map(|at| corner.inner(at));
+        let end = |axis: usize, pick: fn(f32, f32) -> f32| {
+            let at = corners.iter().map(|at| at[axis]).reduce(pick).unwrap_or(0.0);
+            if side[axis] > 0.0 { (at / side[axis] * 4.0).clamp(-FAR, FAR) } else { 0.0 }
+        };
+        [
+            [0, 1].map(|axis| end(axis, f32::min).floor() as i64),
+            [0, 1].map(|axis| end(axis, f32::max).ceil() as i64),
+        ]
+    }
+
+    /// The line around the cells of a map from the first to the last one, as pieces.
+    pub fn around_cells(&self, map: EntityId, area: [Cell; 2]) -> Vec<[[f32; 2]; 2]> {
+        let [low, high] = area;
+        let is_inside =
+            |cell: Cell| (low.x..=high.x).contains(&cell.x) && (low.y..=high.y).contains(&cell.y);
+        let is_at_edge = |cell: &Cell| {
+            cell.x == low.x || cell.x == high.x || cell.y == low.y || cell.y == high.y
+        };
+        let rows = (low.y..=high.y).flat_map(|y| {
+            // Between the first and the last row, only the ends are at the edge.
+            let all = (y == low.y || y == high.y || low.x == high.x).then_some(low.x..=high.x);
+            let ends = all.is_none().then_some([low.x, high.x]);
+            all.into_iter().flatten().chain(ends.into_iter().flatten()).map(move |x| (x, y))
+        });
+        let cells = rows.map(|(x, y)| Cell::new(x, y)).filter(is_at_edge);
+        cells.flat_map(|cell| self.cell_sides(map, cell, |next| !is_inside(next))).collect()
+    }
+
+    /// The lines between all cells of a map that are in a box. Nothing if there are too many to
+    /// see any of them, or if the cells are smaller than `least`.
+    pub fn cell_lines(&self, map: EntityId, view: Bounds, least: f32) -> Vec<[[f32; 2]; 2]> {
+        let ((_, side), grid) = (self.grid_of(map), self.grid(map));
+        if side.iter().any(|side| *side < least) {
+            return Vec::new();
+        }
+        let [low, high] = self.part_in(map, view);
+        let [first, last] = grid.around(low, high);
+        let cells = (first.y..=last.y).flat_map(|y| (first.x..=last.x).map(move |x| [x, y]));
+        let cells = cells.map(|[x, y]| Cell::new(x, y));
+        // Each line belongs to two cells, and one of them is above or on the right.
+        let is_first = |cell: Cell, next: Cell| {
+            let [from, to] = [cell, next].map(|cell| grid.middle(cell));
+            (to[1], to[0]) > (from[1], from[0])
+        };
+        let cells = cells.filter(|cell| grid.reaches(*cell, low, high));
+        cells.flat_map(|cell| self.cell_sides(map, cell, |next| is_first(cell, next))).collect()
+    }
+
+    /// The sides of a cell that lie next to certain others.
+    pub fn cell_sides(
+        &self,
+        map: EntityId,
+        cell: Cell,
+        is_wanted: impl Fn(Cell) -> bool,
+    ) -> Vec<[[f32; 2]; 2]> {
+        let ((corner, side), grid) = (self.grid_of(map), self.grid(map));
+        let middle = grid.middle(cell);
+        let place = |[x, y]: [i8; 2]| {
+            let [x, y] = [middle[0] + i64::from(x), middle[1] + i64::from(y)];
+            corner.outer([x as f32 / 4.0 * side[0], y as f32 / 4.0 * side[1]])
+        };
+        let sides = grid.sides();
+        let next = sides.iter().cycle().skip(1);
+        let sides = sides.iter().zip(next);
+        let sides = sides.filter(|((_, steps), _)| is_wanted(grid.beside(cell, *steps)));
+        sides.map(|((start, _), (end, _))| [place(*start), place(*end)]).collect()
     }
 
     /// The sides of solid tiles that things can touch. Only those of cells that are at least
@@ -685,29 +772,27 @@ impl Stage {
                 placed(&self.world.objects, entity).is_some_and(|id| self.is_hidden(id));
             let Some(sheet) = self.sheet_of(tiles).filter(|_| !is_hidden) else { continue };
             let (corner, side) = self.grid_of(entity);
-            let corners = view.corners().map(|corner| self.cell_at(entity, corner));
-            let [xs, ys] = [corners.map(|cell| cell.x), corners.map(|cell| cell.y)];
-            let least = |values: [i32; 4]| values.into_iter().fold(i32::MAX, i32::min);
-            let most = |values: [i32; 4]| values.into_iter().fold(i32::MIN, i32::max);
-            let low = Cell::new(least(xs), least(ys));
-            let high = Cell::new(most(xs), most(ys));
+            let grid = sheet.grid;
+            let [least, most] = self.part_in(entity, view);
+            let [low, high] = grid.around(least, most);
             let is_platform =
                 |tile: Tile| sheet.form(tile.number).is_some_and(TileForm::is_platform);
-            for (cell, tile) in tiles.cells.within(low, high) {
+            let is_seen = |(cell, _): &(Cell, Tile)| grid.reaches(*cell, least, most);
+            for (cell, tile) in tiles.cells.within(low, high).filter(is_seen) {
                 let is_wood = is_platform(tile);
                 // What goes through a platform can touch the tiles next to it.
-                let corners_at = |cell| {
+                let tile_at = |cell| {
                     let tile =
                         tiles.cells.get(cell).filter(|tile| is_wood || !is_platform(*tile))?;
-                    Some(sheet.form(tile.number)?.corners_of(tile))
+                    Some((sheet.form(tile.number)?, tile))
                 };
-                // Corners are counted in halves of a tile.
+                let middle = grid.middle(cell);
                 let place = |[x, y]: [i8; 2]| {
-                    let [x, y] = [(x, cell.x), (y, cell.y)]
-                        .map(|(half, cell)| cell as f32 + f32::from(half) / 2.0);
+                    let [x, y] = [(x, middle[0]), (y, middle[1])]
+                        .map(|(corner, middle)| (middle + i64::from(corner)) as f32 / 4.0);
                     corner.outer([x * side[0], y * side[1]])
                 };
-                let seen = edges(cell, corners_at).into_iter().filter(|edge| edge.is_open);
+                let seen = edges(grid, cell, tile_at).into_iter().filter(|edge| edge.is_open);
                 sides.extend(seen.map(|edge| {
                     let along = [0, 1].map(|axis| f32::from(edge.end[axis] - edge.start[axis]));
                     // In a mirror, they go around the other way.
@@ -1172,7 +1257,7 @@ object 00000003 Moon
             let stage = Stage::new(&Scene::parse(&scene).unwrap());
             let map = stage.map(1).unwrap().0;
             let cell = Cell::new(1, 0);
-            let bounds = stage.around_cells(map, [cell, cell]);
+            let bounds = stage.around_cell(map, cell);
             assert_eq!(stage.cell_at(map, bounds.center), cell);
             (bounds.center, bounds.half)
         };

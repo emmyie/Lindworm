@@ -1,12 +1,12 @@
 use lindworm_world::{
     Align, Angle, AnyRows, Area, Bend, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look,
-    Picture, Pointer, Project, Scene, Settings, Swap, Vec2, Vertical, Wish, Writing,
+    Painted, Picture, Pointer, Project, Scene, Settings, Swap, Vec2, Vertical, Wish, Writing,
 };
 
 use crate::{
     BendInfo, ComponentInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard,
-    Mark, MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape, SwapInfo, Swarm, TileChunks,
-    WishInfo, Words,
+    MapInfo, Mark, MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape, SwapInfo, Swarm,
+    TileChunks, WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -134,11 +134,8 @@ pub fn picture(picture: &Picture) -> Scenery {
                 border_color: border_color.0,
             },
             Look::Sprite(sprite) => DrawnLook::Sprite(frame(sprite)),
-            Look::Tiles(tile, cells, swaps) => {
-                let swap = |&Swap { first, last, by }: &Swap| SwapInfo { first, last, by };
-                let swaps = swaps.iter().map(swap).collect();
-                DrawnLook::Tiles(frame(tile), TileChunks::Shared(cells.clone()), swaps)
-            }
+            Look::Tiles(map) => DrawnLook::Tiles(painted(map)),
+            Look::TileRow(height) => DrawnLook::TileRow(*height),
             Look::Text(writing) => DrawnLook::Text(words(writing)),
             Look::Particles(swarm) => DrawnLook::Particles(self::swarm(swarm)),
             Look::Ribbon(ribbon) => DrawnLook::Ribbon {
@@ -216,6 +213,18 @@ fn words(writing: &Writing) -> Words {
         pictures: writing.pictures.iter().map(frame).collect(),
         keys: Vec::new(),
         area: None,
+    }
+}
+
+fn painted(map: &Painted) -> MapInfo {
+    let swap = |&Swap { first, last, by }: &Swap| SwapInfo { first, last, by };
+    MapInfo {
+        frame: frame(&map.frame),
+        chunks: TileChunks::Shared(map.cells.clone()),
+        swaps: map.swaps.iter().map(swap).collect(),
+        grid: map.grid,
+        ground: map.ground.map(|it| [it.left, it.bottom, it.width, it.height]),
+        by_row: map.by_row,
     }
 }
 

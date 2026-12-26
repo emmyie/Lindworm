@@ -116,15 +116,17 @@ A map: a grid that you paint with small pictures, for floors, walls and whole le
 | Field | Starts at | Meaning |
 |---|---|---|
 | Picture | nothing | A PNG file in the folder `pictures`. Each of its frames is a tile. |
-| Size | 1, 1 | Width and height of one tile |
+| Size | 1, 1 | Width and height of one cell |
 | Color | ffffff | The picture is multiplied with this color, so white leaves it as it is |
 | Order | 0 | Like that of a shape. A floor needs a lower number than what stands on it. |
 | Friction | 0.5 | How well solid tiles grip what touches them. At 0, everything slides off. |
 | Layers | nothing | What its solid tiles are, such as `wall`. [Who meets whom](physics.md#who-meets-whom) explains it. |
 | Meets | nothing | The layers that its solid tiles touch. With nothing, they touch everything. |
+| By row | off | Lets every row of tiles stand on the ground by itself, so that somebody walks behind one wall and in front of the next. This needs **By height** in the [Drawing](#drawing) of the map. |
 | Cells | | Which tile is where. You paint this. |
 
-- The lower left corner of the first cell is at the place of the object.
+- The lower left corner of the first cell is at the place of the object. In an isometric map it is the left corner.
+- The cells are squares, [diamonds or hexagons](editor.md#isometric-maps-and-hexagons). That belongs to the picture.
 - A map is never mirrored: with a **Scale** below zero, its own or that of an object around it, it is as large as with the same number above zero.
 - Which tiles are solid belongs to the picture, so that it is the same in all maps. A map needs no **Collider**. With one that has **Solid** off, nothing stops at its tiles.
 - Tiles can [move](editor.md#moving-tiles), such as water.

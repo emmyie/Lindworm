@@ -1,13 +1,18 @@
 use alloc::vec::Vec;
 
 use super::cells::{Cell, Tile};
+use super::grid::Grid;
 
 /// Which part of a tile is solid. It is always one piece without dents.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct TileForm(u8);
 
-/// A corner in halves of a tile, from 0, 0 at the lower left to 2, 2.
-pub type HalfPoint = [i8; 2];
+/// A corner in halves of a tile, from 0, 0 at the lower left to 2, 2. In a grid of diamonds,
+/// these go along the sides of the diamond.
+type HalfPoint = [i8; 2];
+
+/// A corner in quarters of the width and height of a cell, seen from its middle.
+type Corner = [i8; 2];
 
 /// Every form with its corners, counterclockwise. The names say where the solid part
 /// is. Those with two directions are slopes. `low` and `high` are the two halves of a
@@ -66,7 +71,7 @@ impl TileForm {
     }
 
     /// Its corners, counterclockwise.
-    pub fn corners(self) -> &'static [HalfPoint] {
+    fn corners(self) -> &'static [HalfPoint] {
         self.entry().1
     }
 
@@ -75,11 +80,26 @@ impl TileForm {
         forms.find(|(_, place)| *place == self.0).map_or(&FORMS[0], |(form, _)| form)
     }
 
+    /// The solid part of a tile that is mirrored and turned, counterclockwise, in quarters of
+    /// the width and height of its cell and seen from the middle. A hexagon is always solid as a
+    /// whole.
+    pub fn outline(self, tile: Tile, grid: Grid) -> Vec<[i8; 2]> {
+        if grid.is_hexagon() {
+            return grid.sides().iter().map(|(corner, _)| *corner).collect();
+        }
+        self.corners_of(tile, grid).into_iter().map(|corner| placed(grid, corner)).collect()
+    }
+
     /// The corners of a tile that is mirrored and turned, counterclockwise.
-    pub fn corners_of(self, tile: Tile) -> Vec<HalfPoint> {
+    fn corners_of(self, tile: Tile, grid: Grid) -> Vec<HalfPoint> {
         let mut corners = self.corners().to_vec();
         if tile.flip {
-            corners.iter_mut().for_each(|corner| corner[0] = 2 - corner[0]);
+            // The two directions of a diamond change places when left and right do.
+            let flipped = |[x, y]: HalfPoint| match grid.is_isometric() {
+                true => [2 - y, 2 - x],
+                false => [2 - x, y],
+            };
+            corners.iter_mut().for_each(|corner| *corner = flipped(*corner));
             // In a mirror, counterclockwise is clockwise.
             corners.reverse();
         }
@@ -88,6 +108,16 @@ impl TileForm {
         }
         corners
     }
+}
+
+/// Where a corner is in the cell.
+fn placed(grid: Grid, [x, y]: HalfPoint) -> Corner {
+    toward(grid, [x - 1, y - 1])
+}
+
+/// The same for a direction.
+fn toward(grid: Grid, [x, y]: HalfPoint) -> Corner {
+    if grid.is_isometric() { [x + y, y - x] } else { [2 * x, 2 * y] }
 }
 
 /// The 16 directions that sides of solid parts can have, counterclockwise from the
@@ -154,11 +184,14 @@ fn around(corners: &[HalfPoint], point: HalfPoint) -> Around {
 }
 
 /// A side of the solid part of a tile, seen among the tiles around it.
+///
+/// Its corners are in quarters of the width and height of the cell, seen from the middle.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Edge {
-    pub start: HalfPoint,
-    pub end: HalfPoint,
-    /// From the start to the end, as one of 16 directions.
+    pub start: [i8; 2],
+    pub end: [i8; 2],
+    /// From the start to the end, as one of 16 directions, or as one of the six sides of a
+    /// hexagon.
     pub way: u8,
     /// Whether something can touch it. If not, other tiles cover it.
     pub is_open: bool,
@@ -167,19 +200,29 @@ pub struct Edge {
     pub goes_on: [bool; 2],
     /// Where the solid parts around the start begin and end, counterclockwise, if they
     /// make a corner that sticks out and that belongs to this tile.
-    pub corner: Option<[HalfPoint; 2]>,
+    pub corner: Option<[[i8; 2]; 2]>,
 }
 
 /// The sides of the solid part of a tile, or nothing if other tiles cover it.
 ///
 /// Things that slide over a floor must not get caught where two tiles meet. So each
 /// side has to know what the tiles next to it do.
-pub fn edges(cell: Cell, corners_at: impl Fn(Cell) -> Option<Vec<HalfPoint>>) -> Vec<Edge> {
+///
+/// `tile_at` gives the solid tile in a cell with its form, if there is one.
+pub fn edges(
+    grid: Grid,
+    cell: Cell,
+    tile_at: impl Fn(Cell) -> Option<(TileForm, Tile)>,
+) -> Vec<Edge> {
+    if grid.is_hexagon() {
+        return hexagon_edges(grid, cell, |cell| tile_at(cell).is_some());
+    }
+    let corners_at = |cell| tile_at(cell).map(|(form, tile)| form.corners_of(tile, grid));
     let Some(own) = corners_at(cell) else { return Vec::new() };
     let mut near: Vec<([i8; 2], Vec<HalfPoint>)> = Vec::new();
     for up in -1..=1 {
         for right in -1..=1 {
-            let corners = corners_at(cell.beside(right.into(), up.into()));
+            let corners = corners_at(grid.beside(cell, [right.into(), up.into()]));
             near.extend(corners.map(|corners| ([right, up], corners)));
         }
     }
@@ -195,21 +238,46 @@ pub fn edges(cell: Cell, corners_at: impl Fn(Cell) -> Option<Vec<HalfPoint>>) ->
         let (at_start, at_end) = (solid_at(start), solid_at(end));
         // What lies on the outside of this side, seen from both of its ends.
         let is_open = [!is_solid(at_start, way + 15), !is_solid(at_end, way + 8)];
+        let corner = corner(at_start, around(&own, start));
         Edge {
-            start,
-            end,
+            start: placed(grid, start),
+            end: placed(grid, end),
             way,
             is_open: is_open[0] || is_open[1],
             goes_on: [
                 is_open[0] && at_start == 0xFF_u16.rotate_left(way.into()),
                 is_open[1] && at_end == 0xFF_u16.rotate_left(way.into()),
             ],
-            corner: corner(at_start, around(&own, start)),
+            corner: corner.map(|ways| ways.map(|way| toward(grid, way))),
         }
     });
-    let edges: Vec<Edge> = edges.collect();
+    if_free(edges.collect())
+}
+
+fn if_free(edges: Vec<Edge>) -> Vec<Edge> {
     let is_free = edges.iter().any(|edge| edge.is_open || edge.corner.is_some());
     if is_free { edges } else { Vec::new() }
+}
+
+/// The same for hexagons. Three of them meet at every corner, so it only sticks out if both
+/// others are empty, and no side ever goes on straight in the next cell.
+fn hexagon_edges(grid: Grid, cell: Cell, is_solid: impl Fn(Cell) -> bool) -> Vec<Edge> {
+    if !is_solid(cell) {
+        return Vec::new();
+    }
+    let sides = grid.sides().iter();
+    let is_open = |steps: &[i32; 2]| !is_solid(grid.beside(cell, *steps));
+    let sides: Vec<(Corner, bool)> = sides.map(|(start, steps)| (*start, is_open(steps))).collect();
+    let next = sides.iter().cycle().skip(1);
+    let before = sides.iter().cycle().skip(5);
+    let edges = sides.iter().zip(next).zip(before).zip(0..);
+    let edges = edges.map(|(((side, next), before), way)| {
+        let ((start, is_open), (end, _), (last, was_open)) = (*side, *next, *before);
+        let from_start = |to: Corner| [to[0] - start[0], to[1] - start[1]];
+        let corner = (is_open && was_open).then(|| [from_start(end), from_start(last)]);
+        Edge { start, end, way, is_open, goes_on: [false; 2], corner }
+    });
+    if_free(edges.collect())
 }
 
 /// Where the solid part around a point begins and ends, if it sticks out there. `own`
@@ -232,10 +300,10 @@ mod tests {
 
     /// Reads a drawing of tiles, from top to bottom, and gives the edges of one.
     fn edges_in(rows: &[&[&str]], cell: Cell) -> Vec<Edge> {
-        edges(cell, |cell| {
+        edges(Grid::Square, cell, |cell| {
             let row = rows.iter().rev().zip(0..).find(|(_, y)| *y == cell.y)?.0;
             let name = row.iter().zip(0..).find(|(_, x)| *x == cell.x)?.0;
-            TileForm::named(name).map(|form| form.corners().to_vec())
+            TileForm::named(name).map(|form| (form, Tile::new(0)))
         })
     }
 
@@ -253,7 +321,7 @@ mod tests {
         for form in TileForm::all() {
             assert_eq!(TileForm::named(form.name()), Some(form));
             for (flip, turns) in [(false, 0), (true, 0), (false, 1), (true, 3)] {
-                let corners = form.corners_of(Tile { flip, turns, ..Tile::new(0) });
+                let corners = form.corners_of(Tile { flip, turns, ..Tile::new(0) }, Grid::Square);
                 let area: i32 = sides(&corners)
                     .map(|[a, b]| i32::from(a[0] * b[1]) - i32::from(a[1] * b[0]))
                     .sum();
@@ -265,8 +333,9 @@ mod tests {
                 }
             }
         }
-        let turned = form("bottom-right").corners_of(Tile { turns: 1, ..Tile::new(0) });
-        let mirrored = form("bottom-right").corners_of(Tile { flip: true, ..Tile::new(0) });
+        let slope = |tile: Tile| form("bottom-right").corners_of(tile, Grid::Square);
+        let turned = slope(Tile { turns: 1, ..Tile::new(0) });
+        let mirrored = slope(Tile { flip: true, ..Tile::new(0) });
         let same = |a: &[HalfPoint], b: &[HalfPoint]| a.iter().all(|corner| b.contains(corner));
         assert!(same(&turned, form("top-right").corners()), "{turned:?}");
         assert!(same(&mirrored, form("bottom-left").corners()), "{mirrored:?}");
@@ -284,7 +353,7 @@ mod tests {
         let end = edges_in(&floor, Cell::new(2, 1));
         assert_eq!(open(&end), [UPWARD, LEFTWARD]);
         let corner = end.iter().find_map(|edge| edge.corner);
-        assert_eq!(corner, Some([[-1, 0], [0, -1]]), "it sticks out at the upper right");
+        assert_eq!(corner, Some([[-2, 0], [0, -2]]), "it sticks out at the upper right");
         let block: [&[&str]; 3] = [&["full"; 3]; 3];
         assert_eq!(edges_in(&block, Cell::new(1, 1)), []);
     }
@@ -308,7 +377,7 @@ mod tests {
         assert_eq!(side.goes_on, [true, false], "the slope goes on in the next tile");
         let gentle: [&[&str]; 1] = [&["bottom-right-low", "bottom-right-high"]];
         let low = edges_in(&gentle, Cell::new(0, 0));
-        assert_eq!(low.iter().find(|edge| edge.start == [2, 1]).unwrap().goes_on, [true, false]);
+        assert_eq!(low.iter().find(|edge| edge.start == [2, 0]).unwrap().goes_on, [true, false]);
     }
 
     #[test]

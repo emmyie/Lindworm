@@ -2,7 +2,7 @@ mod areas;
 mod block;
 mod convex;
 mod driven;
-mod fine;
+pub(crate) mod fine;
 mod hung;
 mod index;
 mod line;
@@ -24,7 +24,7 @@ use crate::layers::Meets;
 use crate::rebuild::Rebuild;
 use crate::sprite::sheet_of;
 use crate::{
-    Body, Cell, Collider, Form, Hinge, Objects, Place, Project, Sheet, Tile, TileForm, Tiles,
+    Body, Cell, Collider, Form, Grid, Hinge, Objects, Place, Project, Sheet, Tile, TileForm, Tiles,
 };
 use block::Block;
 use convex::{Convex, Weight, split};
@@ -274,6 +274,10 @@ impl<'a> Map<'a> {
         Fine2::from_turn(turn(self.place.angle))
     }
 
+    fn grid(&self) -> Grid {
+        self.sheet.map_or(Grid::Square, |sheet| sheet.grid)
+    }
+
     /// The tiles that a box around `center` reaches, which goes this far to all sides.
     fn cells_near(&self, center: Fine2, reach: Fine2) -> impl Iterator<Item = (Cell, Tile)> {
         let (size, along) = (self.size(), self.along());
@@ -282,17 +286,26 @@ impl<'a> Map<'a> {
         let (x, y) = (along.x.abs(), along.y.abs());
         let reach = Fine2::new(reach.x * x + reach.y * y, reach.x * y + reach.y * x);
         let cell = |at: Fine2| Cell::new(at.x.over(size.x).floor(), at.y.over(size.y).floor());
+        let quarters = |at: Fine2| {
+            let quarters = |at: Fine, size: Fine| (at.over(size) * Fine::ratio(4, 1)).floor();
+            [quarters(at.x, size.x), quarters(at.y, size.y)].map(i64::from)
+        };
+        let grid = self.grid();
+        let (low, high) = (middle - reach, middle + reach);
+        let ends = [quarters(low), quarters(high)];
+        let is_square = grid == Grid::Square;
+        let [low, high] =
+            if is_square { [cell(low), cell(high)] } else { grid.around(ends[0], ends[1]) };
         let has_size = size.x > Fine::ZERO && size.y > Fine::ZERO;
-        let tiles =
-            has_size.then(|| self.tiles.cells.within(cell(middle - reach), cell(middle + reach)));
-        tiles.into_iter().flatten()
+        let tiles = has_size.then(|| self.tiles.cells.within(low, high));
+        let is_near = move |cell: Cell| is_square || grid.reaches(cell, ends[0], ends[1]);
+        tiles.into_iter().flatten().filter(move |(cell, _)| is_near(*cell))
     }
 
     /// Where the middle of a cell is, seen from the place of the map, but not turned.
     fn middle(&self, cell: Cell) -> Fine2 {
-        let size = self.size();
-        let middle = |cell: i32| Fine::ratio(2 * i64::from(cell) + 1, 2);
-        Fine2::new(size.x * middle(cell.x), size.y * middle(cell.y))
+        let (size, [x, y]) = (self.size(), self.grid().middle(cell));
+        Fine2::new(size.x * Fine::ratio(x, 4), size.y * Fine::ratio(y, 4))
     }
 }
 

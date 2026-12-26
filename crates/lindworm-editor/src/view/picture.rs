@@ -8,6 +8,7 @@ use lindworm_ui::{Button, Icon, Id, NumberEdit, NumberField, ROW, Rect, Style, U
 use lindworm_world::{Clip, Fx, Sheet};
 
 use super::shown::show_note;
+use super::tile_cells;
 use super::tile_marks::{self, MarkState, Mode};
 use crate::stage::decimal;
 use crate::workspace::Workspace;
@@ -176,6 +177,7 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
         return None;
     }
     draw_cuts(ui, area, sheet);
+    tile_cells::draw_cells(ui, area, sheet, spot);
     for number in numbers {
         let shape = ui.shape(cell(area, sheet, number), ui.accent.opacity(0.0));
         ui.push(shape.bordered(1.5, ui.accent));
@@ -259,6 +261,8 @@ fn show_cuts(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mu
             show_note(ui, rest, &text);
         }
     }
+    let is_for_maps = workspace.view.shown_file.picture.marks.mode != Mode::Animations;
+    step = tile_cells::show(ui, rest, sheet, size, is_for_maps).or(step);
     let about = "Blends the pixels of drawn or painted pictures. Pixel art looks best without it";
     let row = labeled(ui, rest, "Smooth", about);
     let is_smooth = workspace.is_smooth(sheet);
@@ -306,7 +310,7 @@ fn show_edge(ui: &mut Ui, rest: &mut Rect, sheet: &mut Sheet, [width, height]: [
 }
 
 /// A row with a label. Returns the space for the value.
-fn labeled(ui: &mut Ui, rest: &mut Rect, label: &str, about: &str) -> Rect {
+pub(super) fn labeled(ui: &mut Ui, rest: &mut Rect, label: &str, about: &str) -> Rect {
     let mut row = rest.cut_top(ROW + 3.0).inset(12.0, 1.5);
     let area = row.cut_left(LABEL_WIDTH);
     ui.text(area.inset(7.0, 0.0), label, Style::Body, ui.theme.text);
@@ -540,8 +544,8 @@ mod tests {
     const AREA: Rect = Rect { left: 1000.0, top: 0.0, width: 280.0, height: 720.0 };
     /// Inside of the first frame.
     const FIRST_FRAME: [f32; 2] = [1060.0, HEADER + 136.0];
-    /// The row below the picture, the columns and the rows.
-    const SMOOTH: [f32; 2] = [1118.0, HEADER + 182.0 + 2.5 * (ROW + 3.0)];
+    /// The row below the picture, the columns, the rows and the cells.
+    const SMOOTH: [f32; 2] = [1118.0, HEADER + 182.0 + 3.5 * (ROW + 3.0)];
 
     /// The panel of a picture with four frames and an animation, which an object
     /// plays.

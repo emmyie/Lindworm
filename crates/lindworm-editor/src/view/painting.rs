@@ -1,19 +1,22 @@
 //! Painting a map: the palette in the inspector, and what the mouse does in the scene.
 
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+
 use lindworm_app::CursorIcon;
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::FrameInfo;
+use lindworm_link::{FrameInfo, number};
 use lindworm_player::TileLook;
 use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
-use lindworm_world::{Cell, Cells, Paint, Sheet};
+use lindworm_world::{Cell, Cells, EntityId, Grid, Paint, Sheet};
 
-use super::paint;
 use super::picture::{cell, draw_cuts, frame_at, frame_of, place_picture};
+use super::tile_cells;
 use crate::assets::Asset;
 use crate::brush::{
     Brush, MOST_AT_ONCE, Stamp, Way, alike, all_between, corners, count_between, line,
 };
-use crate::stage::{self, Side};
+use crate::stage::{self, Bounds, Side, decimal};
 use crate::workspace::{Tool, Workspace};
 
 #[derive(Default)]
@@ -106,14 +109,32 @@ pub fn is_way(workspace: &Workspace, way: Way) -> bool {
     workspace.tool == Tool::Paint && workspace.view.painting.way == way
 }
 
+/// How the cells of the map lie that is painted.
+fn grid(workspace: &Workspace) -> Grid {
+    let sheet = map(workspace).and_then(|id| workspace.stage.map(id)?.2);
+    sheet.map_or(Grid::Square, |sheet| sheet.grid)
+}
+
+/// Whether the lines between the cells of a map are drawn, and those of the scene would only be in
+/// the way.
+pub fn shows_own_cells(workspace: &Workspace) -> bool {
+    workspace.tool == Tool::Paint && grid(workspace) != Grid::Square
+}
+
+/// Diamonds are only seen from one side.
+pub fn can_turn(workspace: &Workspace) -> bool {
+    has_stamp(workspace) && !grid(workspace).is_isometric()
+}
+
 /// Only a stamp can be turned and flipped. A kind has a tile for every side.
 pub fn has_stamp(workspace: &Workspace) -> bool {
     matches!(workspace.view.painting.brush, Some(Brush::Stamp(_)))
 }
 
-pub fn change_stamp(workspace: &mut Workspace, change: impl Fn(&Stamp) -> Stamp) {
+pub fn change_stamp(workspace: &mut Workspace, change: impl Fn(&Stamp, Grid) -> Stamp) {
+    let grid = grid(workspace);
     if let Some(Brush::Stamp(stamp)) = &mut workspace.view.painting.brush {
-        *stamp = change(stamp);
+        *stamp = change(stamp, grid);
     }
 }
 
@@ -272,29 +293,33 @@ fn paints(
     to: Cell,
     is_first: bool,
 ) -> Vec<(Cell, Paint)> {
+    let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
     if way == Way::Eraser {
-        return line(stroke.last, to).into_iter().map(|cell| (cell, Paint::Nothing)).collect();
+        return line(grid, stroke.last, to)
+            .into_iter()
+            .map(|cell| (cell, Paint::Nothing))
+            .collect();
     }
     let Some(brush) = brush else { return Vec::new() };
     // The tiles of a stamp continue where the stroke began.
-    let origin = brush.reach(stroke.from)[0];
+    let origin = brush.origin(grid, stroke.from);
     match way {
         Way::Brush => {
-            let mut cells: Vec<Cell> = line(stroke.last, to)
+            let mut cells: Vec<Cell> = line(grid, stroke.last, to)
                 .into_iter()
-                .flat_map(|cell| all_between(brush.reach(cell)))
+                .flat_map(|cell| brush.reach(grid, cell))
                 .collect();
             cells.sort();
             cells.dedup();
-            brush.paint(origin, cells)
+            brush.paint(grid, origin, cells)
         }
         Way::Rectangle => {
             let area = corners(stroke.from, to);
-            brush.paint(area[0], all_between(area))
+            brush.paint(grid, area[0], all_between(area))
         }
         Way::Fill if is_first => {
             let none = Sheet::new("");
-            brush.paint(origin, alike(&stroke.now, sheet.unwrap_or(&none), to))
+            brush.paint(grid, origin, alike(&stroke.now, sheet.unwrap_or(&none), to))
         }
         Way::Fill | Way::Eraser => Vec::new(),
     }
@@ -307,11 +332,12 @@ fn finish(workspace: &mut Workspace) {
         return;
     }
     let sheet = workspace.stage.map(stroke.map).and_then(|(_, _, sheet)| sheet);
+    let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
     let single = stroke.now.get(stroke.from).filter(|_| stroke.from == stroke.last);
     let kind = single.and_then(|tile| sheet?.kind_of(tile.number));
     let brush = match kind {
         Some(kind) => Brush::Kind(kind.name.clone()),
-        None => Brush::Stamp(Stamp::of_map(&stroke.now, stroke.from, stroke.last)),
+        None => Brush::Stamp(Stamp::of_map(&stroke.now, grid, stroke.from, stroke.last)),
     };
     let is_empty = matches!(&brush, Brush::Stamp(stamp) if stamp.is_empty());
     if is_empty {
@@ -327,9 +353,14 @@ pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<[f32
         return;
     };
     let painting = &workspace.view.painting;
-    let mut show = |area: [Cell; 2], color: Color| {
-        let bounds = workspace.stage.around_cells(map, area);
-        paint::outline(canvas, bounds, false, 1.5 * point, color);
+    let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
+    if grid != Grid::Square && workspace.view.grid {
+        draw_cells(canvas, workspace, map, point);
+    }
+    let mut show = |cells: [Cell; 2], color: Color| {
+        for [start, end] in workspace.stage.around_cells(map, cells) {
+            canvas.shapes.push(Shape::line(start, end, 1.5 * point, color));
+        }
     };
     if let Some(stroke) = &painting.stroke {
         if stroke.is_area() {
@@ -350,32 +381,54 @@ pub fn draw(canvas: &mut Canvas, workspace: &Workspace, ui: &Ui, at: Option<[f32
     let Some(brush) = &painting.brush else {
         return show([cell, cell], ui.theme.muted);
     };
-    let area = if painting.way == Way::Fill { [cell, cell] } else { brush.reach(cell) };
-    show(area, ui.accent);
+    let origin = brush.origin(grid, cell);
+    let cells: BTreeSet<Cell> = match painting.way {
+        Way::Fill => [cell].into(),
+        _ => brush.reach(grid, cell).collect(),
+    };
+    for cell in &cells {
+        for [start, end] in workspace.stage.cell_sides(map, *cell, |next| !cells.contains(&next)) {
+            canvas.shapes.push(Shape::line(start, end, 1.5 * point, ui.accent));
+        }
+    }
     // The tiles as they would be, over those that are there.
     let mut after = tiles.cells.clone();
-    let paints = brush.paint(area[0], all_between(area));
+    let paints = brush.paint(grid, origin, cells.iter().copied());
     if paint_cells(&mut after, sheet, &paints).is_err() {
         return;
     }
     let plain = Sheet::new(&tiles.picture.0);
     let sheet = sheet.unwrap_or(&plain);
     let frame = FrameInfo { smooth: workspace.is_smooth(sheet), ..frame_of(sheet, 0) };
-    for cell in all_between(area) {
+    // What sticks out of a cell covers those behind it.
+    let mut cells: Vec<Cell> = cells.into_iter().collect();
+    cells.sort_by_key(|cell| Reverse(grid.middle(*cell)[1]));
+    let ground = sheet.ground.map(|it| [it.left, it.bottom, it.width, it.height]);
+    for cell in cells {
         let Some(tile) = after.get(cell) else { continue };
-        let bounds = workspace.stage.around_cells(map, [cell, cell]);
+        let Bounds { center, half, angle } = workspace.stage.around_cell(map, cell);
         let color = Color::hex(0xff_ff_ff).opacity(0.75);
-        let look =
-            TileLook { center: bounds.center, half: bounds.half, angle: bounds.angle, color };
+        let look = TileLook { center, half, angle, color, grid, ground };
         canvas.shapes.push(workspace.pictures.loaded.tile(look, &frame, tile));
+    }
+}
+
+/// The lines between the cells of a map, which are not those of the scene.
+fn draw_cells(canvas: &mut Canvas, workspace: &Workspace, map: EntityId, point: f32) {
+    /// Smaller cells, in points, would only be gray.
+    const LEAST: f32 = 8.0;
+    let view = Bounds { center: canvas.camera, angle: 0.0, half: canvas.view_half };
+    let ink = if canvas.background.brightness() < 0.5 { 0xff_ff_ff } else { 0 };
+    for [start, end] in workspace.stage.cell_lines(map, view, LEAST * point) {
+        canvas.shapes.push(Shape::line(start, end, point, Color::hex(ink).opacity(0.13)));
     }
 }
 
 /// The sides of solid tiles, next to the outlines of colliders.
 pub fn draw_solid(canvas: &mut Canvas, workspace: &Workspace, width: f32, color: Color) {
-    let view = stage::Bounds { center: canvas.camera, angle: 0.0, half: canvas.view_half };
+    let view = Bounds { center: canvas.camera, angle: 0.0, half: canvas.view_half };
     for Side { ends: [start, end], is_open } in workspace.stage.solid_sides(view) {
-        let color = color.opacity(if is_open { paint::OPEN } else { 1.0 });
+        let color = color.opacity(if is_open { super::paint::OPEN } else { 1.0 });
         canvas.shapes.push(Shape::line(start, end, width, color));
     }
 }
@@ -402,6 +455,7 @@ pub fn show_palette(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect) {
         return;
     }
     show_ways(workspace, ui, rest);
+    show_fit(workspace, ui, rest, &sheet);
     show_kinds(workspace, ui, rest, &sheet);
     show_tiles(workspace, ui, rest, &sheet);
 }
@@ -436,9 +490,36 @@ fn show_ways(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect) {
         change_stamp(workspace, Stamp::flipped);
     }
     row.cut_left(2.0);
-    if ui.icon_button(row.cut_left(28.0), Icon::Turn, "Turn the tiles (R)", false) {
+    if can_turn(workspace)
+        && ui.icon_button(row.cut_left(28.0), Icon::Turn, "Turn the tiles (R)", false)
+    {
         change_stamp(workspace, Stamp::turned);
     }
+}
+
+/// Hexagons and diamonds only look right if the cells have the form of those in the picture.
+fn show_fit(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &Sheet) {
+    let Some(map) = map(workspace) else { return };
+    let Some((_, tiles, _)) = workspace.stage.map(map) else { return };
+    let Some(size) = workspace.pictures.loaded.size(&sheet.picture) else { return };
+    let [width, height] = [tiles.size.x, tiles.size.y].map(number);
+    let wanted = width * tile_cells::proportion(sheet, size);
+    let is_plain = sheet.grid == Grid::Square && sheet.ground.is_none();
+    if is_plain || (height - wanted).abs() < wanted.abs() * 0.02 {
+        return;
+    }
+    let mut row = rest.cut_top(30.0).inset(12.0, 1.0);
+    ui.round(row, ui.accent.opacity(0.13));
+    row.cut_left(9.0);
+    let button = ui.button_width(None, "Fit") - 6.0;
+    let button = row.cut_right(button + 4.0).middle(button, 22.0);
+    ui.text(row, "The cells are stretched", Style::Body, ui.theme.text);
+    ui.tip(row, "Their width and height do not fit to the tiles in the picture");
+    if ui.button(button, Button::Main, None, "Fit") {
+        let size = format!("{} {}", decimal(width, 4), decimal(wanted, 4));
+        workspace.document.apply("Fit cells", vec![stage::set(map, "tiles", "size", size)]);
+    }
+    rest.cut_top(6.0);
 }
 
 /// A button for each kind, with one of its tiles.
@@ -487,6 +568,7 @@ fn show_tiles(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &S
     let Some((whole, area, spot)) = place_picture(workspace, ui, rest, sheet) else { return };
     ui.picture(whole, spot, workspace.is_smooth(sheet));
     draw_cuts(ui, area, sheet);
+    tile_cells::draw_cells(ui, area, sheet, spot);
     let painting = &workspace.view.painting;
     let marked = painting.marked.as_ref().filter(|(picture, _)| *picture == sheet.picture);
     if let Some((_, [a, b])) = marked.filter(|_| workspace.tool == Tool::Paint) {
@@ -600,6 +682,26 @@ mod tests {
             let id = workspace.document.scene().objects[0].id;
             workspace.stage.map(id).unwrap().1.cells.iter().count()
         }
+    }
+
+    #[test]
+    fn a_hexagon_is_painted_where_the_mouse_is() {
+        let mut painter = Painter::new("hexagons", "1");
+        let grid = Grid::HexagonRows;
+        let sheet = Sheet { columns: 2, grid, ..Sheet::new("land.png") };
+        painter.bench.workspace.set_sheet("Cut", sheet, None);
+        let map = painter.bench.workspace.selection[0];
+        let picture = vec![stage::set(map, "tiles", "picture", "land.png".to_owned())];
+        painter.bench.workspace.apply("Picture", picture, None);
+        painter.frame(|_| {});
+        let zoom = painter.bench.workspace.view.scene.zoom();
+        // The second row begins half a cell further right, and lies three quarters higher.
+        let at = [2.0 * zoom, -1.25 * zoom];
+        painter.press(at, false, false);
+        painter.release(at);
+        let entity = painter.bench.workspace.stage.map(map).unwrap().1;
+        let cells: Vec<Cell> = entity.cells.iter().map(|(cell, _)| cell).collect();
+        assert_eq!(cells, [Cell::new(1, 1)]);
     }
 
     #[test]

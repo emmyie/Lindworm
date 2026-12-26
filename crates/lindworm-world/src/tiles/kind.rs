@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{StateHash, StateHasher};
 
 use super::cells::{Cell, Cells, Tile};
+use super::grid::Grid;
 use crate::Sheet;
 
 /// Tiles of a picture that belong together, such as all pieces of a wall. Whoever
@@ -17,7 +18,8 @@ pub struct TileKind {
     pub tiles: Vec<(i32, Joints)>,
 }
 
-/// Which of the eight cells around a tile have the same kind.
+/// Which of the eight cells around a tile have the same kind. The places are counted with the
+/// two steps of the [`Grid`]. A hexagon has only six of them.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Joints(pub u8);
 
@@ -64,8 +66,12 @@ impl Joints {
         }))
     }
 
-    /// Without the corners that cannot be seen, because a side next to them ends there.
-    fn seen(self) -> Joints {
+    /// Without the corners that cannot be seen, because a side next to them ends there. In a
+    /// grid of hexagons, all places are at sides.
+    fn seen(self, grid: Grid) -> Joints {
+        if grid.is_hexagon() {
+            return Joints::new(|place| self.has(place) && grid.places().any(|it| it == place));
+        }
         let sides = self.0 & Joints::SIDES;
         // The sides before and after each corner.
         let corners = sides.rotate_left(1) & sides.rotate_right(1);
@@ -74,8 +80,11 @@ impl Joints {
 
     /// How badly a tile with these joints fits to what is around it. A wrong side is
     /// worse than four wrong corners.
-    fn difference(self, wanted: Joints) -> u32 {
-        let wrong = self.seen().0 ^ wanted.seen().0;
+    fn difference(self, wanted: Joints, grid: Grid) -> u32 {
+        let wrong = self.seen(grid).0 ^ wanted.seen(grid).0;
+        if grid.is_hexagon() {
+            return wrong.count_ones();
+        }
         (wrong & Joints::SIDES).count_ones() * 5 + (wrong & !Joints::SIDES).count_ones()
     }
 }
@@ -88,9 +97,10 @@ impl TileKind {
     /// The number of the tile that fits best. If several do, `now` stays if it is one of
     /// them, and otherwise the cell decides, so that a wall does not look the same
     /// everywhere.
-    fn fitting(&self, wanted: Joints, cell: Cell, now: Option<i32>) -> Option<i32> {
-        let least = self.tiles.iter().map(|(_, joints)| joints.difference(wanted)).min()?;
-        let best = self.tiles.iter().filter(|(_, joints)| joints.difference(wanted) == least);
+    fn fitting(&self, (wanted, grid): (Joints, Grid), cell: Cell, now: Option<i32>) -> Option<i32> {
+        let difference = |joints: &Joints| joints.difference(wanted, grid);
+        let least = self.tiles.iter().map(|(_, joints)| difference(joints)).min()?;
+        let best = self.tiles.iter().filter(|(_, joints)| difference(joints) == least);
         let best = best.map(|(number, _)| *number);
         if let Some(now) = now.filter(|now| best.clone().any(|number| number == *now)) {
             return Some(now);
@@ -179,7 +189,11 @@ pub fn paint(
         cells.set(cell, tile);
     }
     let Some(sheet) = sheet.filter(|sheet| !sheet.kinds.is_empty()) else { return Ok(()) };
-    let around = |(cell, _): &(Cell, Paint)| Joints::PLACES.map(|[x, y]| cell.beside(x, y));
+    let grid = sheet.grid;
+    let around = |(cell, _): &(Cell, Paint)| {
+        let cell = *cell;
+        grid.places().map(move |steps| grid.beside(cell, steps))
+    };
     let mut fitted: Vec<Cell> = painted.iter().flat_map(around).collect();
     fitted.extend(painted.iter().map(|(cell, _)| *cell));
     for list in [&mut fitted, &mut fresh, &mut exact] {
@@ -200,10 +214,12 @@ fn fit(cells: &mut Cells, sheet: &Sheet, cell: Cell, is_fresh: bool) {
     // One that was mirrored or turned by hand would lose that.
     let Some(now) = cells.get(cell).filter(|now| *now == Tile::new(now.number)) else { return };
     let Some(kind) = sheet.kind_of(now.number) else { return };
-    let wanted = Joints::new(|[x, y]| {
-        cells.get(cell.beside(x, y)).is_some_and(|tile| kind.joints(tile.number).is_some())
+    let grid = sheet.grid;
+    let wanted = Joints::new(|steps| {
+        let other = cells.get(grid.beside(cell, steps));
+        other.is_some_and(|tile| kind.joints(tile.number).is_some())
     });
-    let number = kind.fitting(wanted, cell, (!is_fresh).then_some(now.number));
+    let number = kind.fitting((wanted, grid), cell, (!is_fresh).then_some(now.number));
     cells.set(cell, number.map(Tile::new));
 }
 
@@ -302,10 +318,44 @@ mod tests {
     fn a_corner_only_counts_between_two_sides() {
         let above_and_corner = Joints::new(|place| place == [0, 1] || place == [1, 1]);
         let above = Joints::new(|place| place == [0, 1]);
-        assert_eq!(above_and_corner.difference(above), 0);
+        assert_eq!(above_and_corner.difference(above, Grid::Square), 0);
         let both = Joints::new(|place| place == [0, 1] || place == [1, 0]);
         let filled = Joints::new(|place| both.has(place) || place == [1, 1]);
-        assert_eq!(filled.difference(both), 1);
-        assert_eq!(above.difference(both), 5);
+        assert_eq!(filled.difference(both, Grid::Square), 1);
+        assert_eq!(above.difference(both, Grid::Square), 5);
+        assert_eq!(filled.difference(both, Grid::HexagonRows), 0, "it has no such place");
+    }
+
+    /// A tile for every way in which the six cells around a hexagon can be filled.
+    #[test]
+    fn hexagons_and_diamonds_choose_their_own_edges() {
+        for grid in Grid::ALL {
+            let places: Vec<[i32; 2]> = grid.places().collect();
+            let tile = |number: i32| {
+                let has = |place: [i32; 2]| {
+                    places.iter().zip(0..).any(|(it, bit)| *it == place && number >> bit & 1 == 1)
+                };
+                (number, Joints::new(has))
+            };
+            let tiles = (0..1 << places.len()).map(tile).collect();
+            let kinds = Vec::from([TileKind { name: "wall".to_owned(), tiles }]);
+            let sheet = Sheet { grid, columns: 16, rows: 16, kinds, ..Sheet::new("land.png") };
+            let mut random = lindworm_sim::Rng::new(4, 0);
+            let mut cells = Cells::default();
+            for _ in 0..200 {
+                let cell = Cell::new(random.below(12) as i32 - 6, random.below(12) as i32 - 6);
+                let new = if random.below(4) == 0 { Paint::Nothing } else { Paint::from("wall") };
+                paint(&mut cells, Some(&sheet), &[(cell, new)]).unwrap();
+            }
+            for (cell, tile) in cells.iter() {
+                let joints = sheet.kinds[0].joints(tile.number).unwrap();
+                for place in &places {
+                    let is_filled = cells.get(grid.beside(cell, *place)).is_some();
+                    if grid.is_hexagon() || place.contains(&0) {
+                        assert_eq!(joints.has(*place), is_filled, "{grid:?} {cell:?} {place:?}");
+                    }
+                }
+            }
+        }
     }
 }

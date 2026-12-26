@@ -11,7 +11,7 @@ use super::near::reach_at_most;
 use super::one_way::UPWARD;
 use super::{Group, Map, is_solid};
 use crate::sprite::sheet_of;
-use crate::{Blocks, Cell, Collider, Tile};
+use crate::{Blocks, Cell, Collider, Grid, Tile};
 
 /// Something on a line. See [`Project::on_line`](crate::Project::on_line).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -126,7 +126,6 @@ impl Line {
         // As the map sees it, where all tiles are upright.
         let start = (self.start - map.place.position.into()).turned_back(along);
         let line = Line { start, way: self.way.turned_back(along), ..*self };
-        let cell = |at: Fine2| Cell::new(at.x.over(size.x).floor(), at.y.over(size.y).floor());
         if size.x == Fine::ZERO || size.y == Fine::ZERO {
             return None;
         }
@@ -134,14 +133,13 @@ impl Line {
         let mut best: Option<(Fine, Cell, Fine2)> = None;
         let mut done = Fine::ZERO;
         // A line over a whole world would be cut into very many pieces without any tile.
-        let [low, high] = map.tiles.cells.bounds()?;
-        let room = |cell: Cell| Fine2::new(size.x * whole(cell.x), size.y * whole(cell.y));
-        let last = line.leaves(room(low), room(high.beside(1, 1)))?.min(self.length);
+        let [low, high] = sheet.grid.room(map.tiles.cells.bounds()?);
+        let room =
+            |[x, y]: [i64; 2]| Fine2::new(size.x * Fine::ratio(x, 4), size.y * Fine::ratio(y, 4));
+        let last = line.leaves(room(low), room(high))?.min(self.length);
         while done <= last && best.is_none_or(|(distance, ..)| distance > done) {
-            let (one, other) = (cell(line.at(done)), cell(line.at((done + step).min(last))));
-            let low = Cell::new(one.x.min(other.x), one.y.min(other.y)).beside(-1, -1);
-            let high = Cell::new(one.x.max(other.x), one.y.max(other.y)).beside(1, 1);
-            for (cell, tile) in map.tiles.cells.within(low, high) {
+            let ends = [line.at(done), line.at((done + step).min(last))];
+            for (cell, tile) in tiles_between(map, ends) {
                 let Some(form) = tile_outline(map, tile) else { continue };
                 let form = form.moved(map.middle(cell));
                 let Some((distance, away)) = form.first_on(line.start, line.way, line.length)
@@ -174,16 +172,29 @@ impl Line {
     }
 }
 
-fn whole(number: i32) -> Fine {
-    Fine::ratio(number.into(), 1)
+/// The tiles in a box around two points of a map, and those around them.
+fn tiles_between(map: &Map, ends: [Fine2; 2]) -> impl Iterator<Item = (Cell, Tile)> {
+    let (size, grid) = (map.size(), map.grid());
+    let [one, other] = ends.map(|at| [at.x.over(size.x), at.y.over(size.y)]);
+    let low = [one[0].min(other[0]), one[1].min(other[1])];
+    let high = [one[0].max(other[0]), one[1].max(other[1])];
+    let (low, high) = if grid == Grid::Square {
+        let [low, high] = [low, high].map(|[x, y]| Cell::new(x.floor(), y.floor()));
+        (low.beside(-1, -1), high.beside(1, 1))
+    } else {
+        let quarters = |at: Fine| i64::from((at * Fine::ratio(4, 1)).floor());
+        let [low, high] = grid.around(low.map(quarters), high.map(quarters));
+        (low.beside(-1, -1), high.beside(1, 1))
+    };
+    map.tiles.cells.within(low, high)
 }
 
 /// The solid part of a tile, seen from its middle, whatever is around it.
 pub fn tile_outline(map: &Map, tile: Tile) -> Option<Convex> {
     let form = map.sheet?.form(tile.number)?;
     let half = map.size() * Fine::ratio(1, 2);
-    let corners = form.corners_of(tile).into_iter().map(|[x, y]| {
-        Fine2::new(half.x * whole(i32::from(x) - 1), half.y * whole(i32::from(y) - 1))
+    let corners = form.outline(tile, map.grid()).into_iter().map(|[x, y]| {
+        Fine2::new(half.x * Fine::ratio(x.into(), 2), half.y * Fine::ratio(y.into(), 2))
     });
     Some(Convex::new(corners.zip(0..), Fine::ZERO))
 }

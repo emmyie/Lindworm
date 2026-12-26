@@ -429,7 +429,11 @@ A cell of a [map](objects.md#tiles) has a whole number for its column and one fo
 | `world.set_tile(map, cell, 7)` | Puts exactly this tile there |
 | `world.set_tile(map, cell, None)` | Empties the cell |
 | `world.tiles[map].cells.get(cell)` | The tile itself, or `None` |
-| `cell.beside(1, 0)` | The next cell to the right |
+| `cell.beside(1, 0)` | The cell in the next column |
+| `world.cells_beside(map, cell)` | All cells that have a side in common with it: four, or six in a map of [hexagons](editor.md#isometric-maps-and-hexagons) |
+| `world.cell_distance(map, from, to)` | How many steps it is from one cell to another, over the sides of cells and with nothing in the way |
+
+In a map of hexagons, the cells around one have other numbers in every second row or column. So ask with `cells_beside`, and not with `beside`. Then the rule works in every kind of map.
 
 Here, a star breaks the wall that it falls on. It touches the map as a whole, and the tile is a little further on, against `away`:
 

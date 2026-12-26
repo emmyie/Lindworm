@@ -7,8 +7,8 @@ use lindworm_link::{ComponentInfo, FieldKind, IssueInfo};
 use lindworm_player::Pictures;
 use lindworm_world::{
     Action, ActionKind, Actions, Cells, Clip, DataRow, DataTable, FieldValue, Fx, GameSettings,
-    MAIN, Objects, Part, Path, Points, Scene, SceneObject, Sheet, is_action_name, is_clip_name,
-    list_item,
+    Grid, MAIN, Objects, Part, Path, Points, Scene, SceneObject, Sheet, is_action_name,
+    is_clip_name, list_item,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
@@ -171,6 +171,10 @@ pub struct PictureEdit {
     smooth: Option<bool>,
     edge: Option<i32>,
     edge_size: Option<f32>,
+    grid: Option<String>,
+    /// `None` leaves it as it is, and null is for tiles that do not stick out.
+    #[serde(default, deserialize_with = "given")]
+    ground: Option<Value>,
     /// `None` removes the animation.
     #[serde(default)]
     animations: BTreeMap<String, Option<ClipEdit>>,
@@ -629,6 +633,15 @@ fn change_picture(
     if let Some(size) = edit.edge_size {
         let size = Fx::parse(&size.to_string()).filter(|size| *size >= Fx::ZERO);
         sheet.edge_size = size.ok_or("edge_size is a number from 0")?;
+    }
+    if let Some(grid) = edit.grid {
+        sheet.grid = Grid::named(&grid).ok_or_else(|| {
+            let names = Grid::ALL.map(Grid::name).join(", ");
+            format!("`{grid}` is no grid. Use one of {names}")
+        })?;
+    }
+    if let Some(ground) = edit.ground {
+        sheet.ground = tiles::ground_of(&ground)?;
     }
     if edit.columns.is_some() || edit.rows.is_some() {
         frames_have_pixels(folder, &sheet)?;

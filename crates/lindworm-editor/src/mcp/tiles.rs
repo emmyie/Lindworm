@@ -5,7 +5,8 @@ use std::fmt::Write;
 
 use lindworm_document::{Change, Document};
 use lindworm_world::{
-    Cell, Cells, Fx, Joints, Paint, Part, Sheet, Tile, TileForm, TileKind, is_clip_name, paint,
+    Cell, Cells, Fx, Grid, Ground, Joints, Paint, Part, Sheet, Tile, TileForm, TileKind,
+    is_clip_name, paint,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -171,6 +172,7 @@ pub fn drawn(part: &Part, sheets: &[Sheet]) -> String {
     let size = [high.x - low.x + 1, high.y - low.y + 1];
     let mut text =
         format!("{} x {} cells, the lower left one is {}, {}", size[0], size[1], low.x, low.y);
+    text.push_str(about_grid(sheet.map_or(Grid::Square, |sheet| sheet.grid)));
     if size[0] > LARGEST_DRAWN[0] || size[1] > LARGEST_DRAWN[1] {
         return text + ". Too large to draw here";
     }
@@ -186,6 +188,37 @@ pub fn drawn(part: &Part, sheets: &[Sheet]) -> String {
     let legend = serde_json::to_string(&legend).unwrap_or_default();
     let _ = write!(text, ", legend {legend}{rows}");
     text
+}
+
+/// How the cells lie that are drawn as rows and columns of signs.
+fn about_grid(grid: Grid) -> &'static str {
+    match grid {
+        Grid::Square => "",
+        Grid::HexagonRows => {
+            ", hexagons in rows, of which those with an odd y are half a cell further right"
+        }
+        Grid::HexagonColumns => {
+            ", hexagons in columns, of which those with an odd x are half a cell further up"
+        }
+        Grid::Isometric => ", isometric, with x to the lower right and y to the upper right",
+        Grid::IsometricRows => {
+            ", isometric in rows, of which those with an odd y are half a cell further right"
+        }
+    }
+}
+
+/// Four numbers, or null for tiles that do not stick out of their cells.
+pub fn ground_of(value: &Value) -> Result<Option<Ground>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let numbers: Vec<i64> =
+        value.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
+    let words: Vec<String> = numbers.iter().map(i64::to_string).collect();
+    let ground = Ground::parse(&words.join(" "));
+    ground.map(Some).ok_or_else(|| {
+        "ground is null or four numbers of pixels: left, bottom, width and height".to_owned()
+    })
 }
 
 /// The reverse of [`paint_of`].
@@ -317,15 +350,13 @@ pub fn change_motion(
     Ok(())
 }
 
-/// Such as `, solid full 0-55, kind wall 0-55`.
+/// Such as `, grid isometric, solid full 0-55, kind wall 0-55`.
 pub fn about_tiles(sheet: &Sheet) -> String {
     let mut about = String::new();
     // The file has the shortest way to write this.
-    for line in sheet
-        .write()
-        .lines()
-        .filter(|line| ["solid ", "moving "].iter().any(|start| line.starts_with(start)))
-    {
+    for line in sheet.write().lines().filter(|line| {
+        ["grid ", "ground ", "solid ", "moving "].iter().any(|start| line.starts_with(start))
+    }) {
         let _ = write!(about, ", {line}");
     }
     for kind in &sheet.kinds {
@@ -388,6 +419,28 @@ mod tests {
         );
         let all = json!({ "object": "Map", "at": [-2, 4], "size": [5, 3], "tile": null });
         assert_eq!(painted(&mut document, all).unwrap(), "empty");
+    }
+
+    #[test]
+    fn a_map_says_how_its_cells_lie() {
+        let mut sheet = document().all().sheets[0].clone();
+        sheet.grid = Grid::HexagonRows;
+        sheet.ground = ground_of(&json!([0, -2, 32, 16])).unwrap();
+        assert!(about_tiles(&sheet).starts_with(", grid hexagon-rows, ground 0 -2 32 16, kind"));
+        assert_eq!(ground_of(&json!(null)), Ok(None));
+        for wrong in
+            [json!([1, 2, 3]), json!([0, 0, 0, 4]), json!("0 0 1 1"), json!([1, 2, 3, 4, 5])]
+        {
+            assert!(ground_of(&wrong).is_err(), "{wrong}");
+        }
+        let fields = [("picture", "land.png"), ("cells", "0 0 12 13")];
+        let fields = fields.map(|(name, value)| (name.to_owned(), value.to_owned())).to_vec();
+        let part = Part { component: "tiles".to_owned(), fields };
+        let text = drawn(&part, &[sheet]);
+        assert!(
+            text.contains("those with an odd y are half a cell further right, legend"),
+            "{text}"
+        );
     }
 
     #[test]

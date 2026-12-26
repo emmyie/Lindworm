@@ -1,16 +1,16 @@
 //! Finds and marks things in what a game shows.
 
 use lindworm_draw::{Canvas, Color, Shape};
-use lindworm_link::{BendInfo, Drawn, DrawnLook, Scenery, TileChunks};
-use lindworm_world::Cells;
+use lindworm_link::{BendInfo, Drawn, DrawnLook, MapInfo, Scenery};
+use lindworm_world::{Cell, Cells, Fx, Vec2};
 
 use crate::stage::{Bounds, Figure};
 
 /// The box of something in a scenery.
 pub fn bounds(item: &Drawn) -> Bounds {
     let (mut center, mut half) = (item.center, item.half);
-    if let DrawnLook::Tiles(_, chunks, _) = &item.look {
-        return around_tiles(item, chunks);
+    if let DrawnLook::Tiles(map) = &item.look {
+        return around_tiles(item, map);
     }
     if let DrawnLook::Ribbon { bends, .. } = &item.look {
         return around_bends(bends);
@@ -50,23 +50,24 @@ fn is_on_ribbon(bends: &[BendInfo], at: [f32; 2], margin: f32) -> bool {
 }
 
 /// A box around all tiles of a map.
-fn around_tiles(item: &Drawn, chunks: &TileChunks) -> Bounds {
+fn around_tiles(item: &Drawn, map: &MapInfo) -> Bounds {
     let side = Cells::CHUNK_SIDE;
-    let (mut low, mut high) = ([i32::MAX; 2], [i32::MIN; 2]);
-    for (first, tiles) in chunks.iter() {
+    // In quarters of a cell.
+    let (mut low, mut high) = ([i64::MAX; 2], [i64::MIN; 2]);
+    for (first, tiles) in map.chunks.iter() {
         for (_, at) in tiles.iter().zip(0..).filter(|(bits, _)| **bits != 0) {
-            let cell = [first[0] + at % side, first[1] + at / side];
-            low = [0, 1].map(|axis| low[axis].min(cell[axis]));
-            high = [0, 1].map(|axis| high[axis].max(cell[axis] + 1));
+            let middle = map.grid.middle(Cell::new(first[0] + at % side, first[1] + at / side));
+            low = [0, 1].map(|axis| low[axis].min(middle[axis] - 2));
+            high = [0, 1].map(|axis| high[axis].max(middle[axis] + 2));
         }
     }
     let corner = Bounds { center: item.center, angle: item.angle, half: item.half };
     if low[0] > high[0] {
         return Bounds { half: [0.0; 2], ..corner };
     }
-    // `half` is half of a tile.
-    let middle = [0, 1].map(|axis| (low[axis] + high[axis]) as f32 * item.half[axis]);
-    let half = [0, 1].map(|axis| ((high[axis] - low[axis]) as f32 * item.half[axis]).abs());
+    // `half` is half of a cell.
+    let middle = [0, 1].map(|axis| (low[axis] + high[axis]) as f32 / 4.0 * item.half[axis]);
+    let half = [0, 1].map(|axis| ((high[axis] - low[axis]) as f32 / 4.0 * item.half[axis]).abs());
     Bounds { center: corner.outer(middle), half, ..corner }
 }
 
@@ -76,7 +77,11 @@ pub fn is_at(item: &Drawn, at: [f32; 2], margin: f32) -> bool {
     if let DrawnLook::Ribbon { bends, .. } = &item.look {
         return is_on_ribbon(bends, at, margin);
     }
-    let DrawnLook::Tiles(_, chunks, _) = &item.look else {
+    if matches!(item.look, DrawnLook::TileRow(_)) {
+        // The whole map is another item.
+        return false;
+    }
+    let DrawnLook::Tiles(map) = &item.look else {
         let figure = figure(item);
         // What is thinner than the margin is taken by its box.
         let is_large = figure.bounds.half.iter().all(|half| *half > margin * 2.0);
@@ -84,12 +89,13 @@ pub fn is_at(item: &Drawn, at: [f32; 2], margin: f32) -> bool {
     };
     let corner = Bounds { center: item.center, angle: item.angle, half: item.half };
     let inner = corner.inner(at);
-    let [x, y] = [0, 1].map(|axis| (inner[axis] / (item.half[axis] * 2.0)).floor() as i32);
-    let side = Cells::CHUNK_SIDE;
-    let wanted = [x.div_euclid(side) * side, y.div_euclid(side) * side];
-    let place = usize::try_from(y.rem_euclid(side) * side + x.rem_euclid(side));
-    let chunk = chunks.iter().find(|(first, _)| *first == wanted);
-    chunk.zip(place.ok()).is_some_and(|((_, tiles), place)| tiles.get(place) > Some(&0))
+    let [x, y] = [0, 1].map(|axis| {
+        let cells = f64::from(inner[axis] / (item.half[axis] * 2.0)) * f64::from(Fx::ONE.raw());
+        // Also what is no number at all becomes one.
+        Fx::from_raw(cells as i32)
+    });
+    let cell = map.grid.cell_at(Vec2::new(x, y));
+    map.chunks.bits([cell.x, cell.y]) != 0
 }
 
 /// A line around a box. `width` is in the units of the canvas.

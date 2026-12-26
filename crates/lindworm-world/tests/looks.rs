@@ -314,11 +314,46 @@ fn moving_tiles_show_their_frames_in_turn() {
     let mut run = Run::of(WATER);
     let mut shown = Vec::new();
     for _ in 0..5 {
-        let Look::Tiles(_, _, swaps) = run.item("Lake").look else { panic!("it is a map") };
-        shown.push(swaps.first().map_or(0, |Swap { by, .. }| *by));
+        let Look::Tiles(map) = run.item("Lake").look else { panic!("it is a map") };
+        shown.push(map.swaps.first().map_or(0, |Swap { by, .. }| *by));
         run.step(10);
     }
     assert_eq!(shown, [0, 8, 16, 24, 0]);
+}
+
+/// A tower of three tiles on each of its two rows, with somebody between the rows.
+#[test]
+fn rows_of_a_map_stand_by_themselves() {
+    let map = |by_row: &str, grid: &str| {
+        [
+            "\nobject 00000001 Walls\n  place\n  tiles\n    picture wall.png\n",
+            by_row,
+            "    cells\n      0 2 0*2\n      0 0 0*2\n",
+            BY_HEIGHT,
+            &block(2, "Hero", None, "0.5 1.4", BY_HEIGHT),
+            &block(3, "Ghost", None, "0.5 9", BY_HEIGHT),
+            "\npicture wall.png\n",
+            grid,
+        ]
+        .concat()
+    };
+    let drawn = |run: &Run| {
+        let rows = run.world.picture().items.into_iter().map(|item| match item.look {
+            Look::TileRow(height) => format!("row {height}"),
+            Look::Tiles(_) => "map".to_owned(),
+            _ => run.world.objects.get(item.object).unwrap().name.clone(),
+        });
+        rows.collect::<Vec<_>>()
+    };
+    let rows = "    by_row true\n";
+    assert_eq!(drawn(&Run::of(&map("", ""))), ["Ghost", "Hero", "map"], "as one thing");
+    let run = Run::of(&map(rows, ""));
+    assert_eq!(drawn(&run), ["Ghost", "row 10", "row 6", "Hero", "row 2", "map"]);
+    // The middles of diamonds are at 1, 0.5, 0 and -0.5, and the hero stands above all of them.
+    let run = Run::of(&map(rows, "  grid isometric\n"));
+    let found = drawn(&run);
+    assert_eq!(found[..2], ["Ghost", "Hero"]);
+    assert!(found.contains(&"row 4".to_owned()) && found.contains(&"row -2".to_owned()));
 }
 
 /// All of it at once, in every order that chance finds.

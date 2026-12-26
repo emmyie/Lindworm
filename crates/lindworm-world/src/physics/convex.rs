@@ -574,7 +574,7 @@ mod tests {
 
     use super::*;
     use crate::physics::block::Block;
-    use crate::tiles::{TileForm, edges};
+    use crate::tiles::{Grid, Tile, TileForm, edges};
     use crate::{Cell, Points};
 
     /// What [`Convex::sides_toward`] gives if it compares every side with every corner.
@@ -663,12 +663,12 @@ mod tests {
                 (cell == middle || rng.below(3) != 0).then_some((cell, form))
             })
             .collect();
-        let sides = edges(middle, |cell| {
+        let sides = edges(Grid::Square, middle, |cell| {
             let found = near.iter().find(|(at, _)| *at == cell);
-            found.map(|(_, form)| form.corners().to_vec())
+            found.map(|(_, form)| (*form, Tile::new(0)))
         });
         let size = Fine2::new(Fine::ONE, Fine::ONE);
-        (!sides.is_empty()).then(|| Block::new(middle, &sides, size).convex())
+        (!sides.is_empty()).then(|| Block::new(middle, &sides, size, Grid::Square).convex())
     }
 
     /// The parts of a random form, around the middle.
