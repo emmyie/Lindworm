@@ -9,12 +9,12 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Table, Watch};
 
+use super::Moving;
 use super::area::Area;
 use super::inside::Inside;
 use super::list::Marks;
 use super::solver::{Mover, Part};
 use super::squares::Squares;
-use super::{Moving, Touch};
 use crate::Objects;
 
 #[derive(Default)]
@@ -30,8 +30,11 @@ pub struct Known {
     /// How many of them there are.
     count: u32,
     squares: Squares,
-    /// The touches of still colliders with each other, in the order of the two objects.
-    pub touches: Vec<Touch>,
+    /// Whether this is the first tick, so that nothing was known before.
+    pub is_first: bool,
+    /// What stands still and touched something else like that for the first time in the last
+    /// tick.
+    pub first_touched: Vec<EntityId>,
     /// What has to be looked at in the next tick even if nothing about it changes.
     restless: Vec<EntityId>,
     /// The maps with solid tiles.
@@ -39,7 +42,7 @@ pub struct Known {
     /// What this tick changed: the places in the pool of all that is new here, and of all that
     /// is not here any more or was replaced.
     pub fresh: Marks,
-    gone: Marks,
+    pub gone: Marks,
 }
 
 /// A collider that stands still.
@@ -65,6 +68,9 @@ impl Still {
         if looked.is_none() {
             self.known = None;
         }
+        if let Some(known) = &mut self.known {
+            known.is_first = false;
+        }
         let known = self.known.get_or_insert_with(|| Known::new(world.objects));
         let looked = looked.unwrap_or_else(|| known.all(world));
         known.maps = maps;
@@ -83,7 +89,8 @@ impl Known {
             kept: Table::new(),
             count: 0,
             squares: Squares::default(),
-            touches: Vec::new(),
+            is_first: true,
+            first_touched: Vec::new(),
             restless: Vec::new(),
             maps: Vec::new(),
             fresh: Marks::default(),
@@ -186,20 +193,5 @@ impl Known {
     /// Whether somebody worked out before whether these two parts touch.
     pub fn is_known(&self, parts: [&Part; 2]) -> bool {
         parts.iter().all(|part| part.mover == 0 && !self.fresh.has(part.object.index()))
-    }
-
-    /// Takes over the new touches between what stands still. They are in the right order.
-    pub fn take_over(&mut self, new: Vec<Touch>) {
-        for touch in &mut self.touches {
-            touch.is_new = false;
-        }
-        if !self.gone.is_empty() {
-            let is_gone = |id: EntityId| self.gone.has(id.index());
-            self.touches.retain(|touch| !is_gone(touch.object) && !is_gone(touch.other));
-        }
-        if !new.is_empty() {
-            self.touches.extend(new);
-            self.touches.sort_by_key(Touch::order);
-        }
     }
 }

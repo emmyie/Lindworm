@@ -17,16 +17,16 @@ mod solver;
 mod squares;
 mod still;
 mod sweep;
+mod touches;
 
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::vec::Vec;
 
-use lindworm_sim::{Angle, Changes, EntityId, Fx, Table, Vec2, Watch, fx, hash_fields};
+use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx};
 
 use crate::blocks::{distance, moved};
 use crate::layers::Meets;
-use crate::rebuild::Rebuild;
 use crate::sprite::sheet_of;
 use crate::{
     Body, Cell, Collider, Form, Grid, Hinge, Log, Objects, Place, Project, Sheet, Tile, TileForm,
@@ -35,7 +35,7 @@ use crate::{
 use area::Area;
 use block::Block;
 use convex::{Convex, Weight, split};
-use driven::{Drive, Driven};
+use driven::Driven;
 use fine::{Fine, Fine2};
 use hung::Hung;
 pub use index::{Index, Indexed};
@@ -49,6 +49,8 @@ use solid::Solid;
 use solver::{Grip, Mover, Pair, Part, Pin, STEPS, Solver};
 use still::{Known, Looked};
 use sweep::overlaps;
+use touches::{Exact, Hold};
+pub use touches::{Touch, Touches};
 
 /// Bodies stop this far from the middle of the world. Up to here, two of their
 /// positions can always be subtracted. The length of the difference can still be
@@ -72,127 +74,6 @@ pub struct Moving<'a> {
     pub touches: &'a mut Touches,
     pub index: &'a mut Index,
     pub log: &'a mut Log,
-}
-
-/// One object touching another.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Touch {
-    pub object: EntityId,
-    pub other: EntityId,
-    /// From the other object toward this one, with length 1. An object that
-    /// stands on another one has a direction that points up.
-    pub away: Vec2,
-    /// Whether they did not touch in the tick before.
-    pub is_new: bool,
-    /// Where they touched, if one of them is a map with [`Tiles`]. What stands on many
-    /// tiles touches the map only once, with one of them here. It has a second touch if
-    /// it also leans on a wall of the same map.
-    pub cell: Option<Cell>,
-}
-hash_fields!(Touch { object, other, away, is_new, cell });
-
-impl Touch {
-    /// In which order all of them are. With a map there can be several for the same two.
-    fn order(&self) -> (EntityId, EntityId, Option<(Fx, Fx)>) {
-        (self.object, self.other, self.cell.map(|_| (self.away.x, self.away.y)))
-    }
-}
-
-/// Which objects touched during the last [`physics`]. Both need a collider, or solid
-/// tiles.
-///
-/// Two objects touch once. Only if one of them is a map or has a free form, they can touch
-/// in several directions, such as a player who stands on it and leans on its wall. There is
-/// one touch for each of them then.
-#[derive(Clone, Default)]
-pub struct Touches {
-    /// Sorted by the object, and then by the other one.
-    all: Vec<Touch>,
-    // What the next tick goes on from.
-    grips: Vec<Grip>,
-    holds: Vec<Hold>,
-    exact: Vec<Exact>,
-    driven: Driven,
-}
-hash_fields!(Touches { all, grips, holds, exact, driven });
-
-impl Rebuild for Touches {
-    fn rebuilt(&self) -> Touches {
-        let Touches { all, grips, holds, exact, driven } = self;
-        Touches {
-            all: all.clone(),
-            grips: grips.clone(),
-            holds: holds.clone(),
-            exact: exact.clone(),
-            driven: driven.rebuilt(),
-        }
-    }
-}
-
-/// Where a body is, before its place was rounded. Without it, slow movements
-/// would get lost or pile up in one direction.
-#[derive(Clone)]
-struct Exact {
-    object: EntityId,
-    position: Fine2,
-    turn: u32,
-}
-hash_fields!(Exact { object, position, turn });
-
-/// Where a hinge got hold of the other object.
-#[derive(Clone)]
-struct Hold {
-    object: EntityId,
-    to: Option<EntityId>,
-    at: Vec2,
-    /// Seen from the other object, like its `Place` sees it.
-    point: Vec2,
-    /// How far the object was turned, seen from the other one.
-    angle: Angle,
-    push: Fine2,
-}
-hash_fields!(Hold { object, to, at, point, angle, push });
-
-impl Touches {
-    pub fn of(&self, id: EntityId) -> impl Iterator<Item = &Touch> {
-        let start = self.all.partition_point(|touch| touch.object < id);
-        self.all.iter().skip(start).take_while(move |touch| touch.object == id)
-    }
-
-    /// Every pair, once for each of the two objects.
-    pub fn iter(&self) -> impl Iterator<Item = &Touch> {
-        self.all.iter()
-    }
-
-    pub fn between(&self, object: EntityId, other: EntityId) -> Option<&Touch> {
-        let pair = |touch: &Touch| (touch.object, touch.other);
-        let place = self.all.partition_point(|touch| pair(touch) < (object, other));
-        self.all.get(place).filter(|touch| pair(touch) == (object, other))
-    }
-
-    /// Notes from now on whether somebody puts other touches in the place of these.
-    fn watch(&mut self, watch: &Watch) {
-        self.driven.watch(watch);
-    }
-
-    fn changes(&self, watch: &Watch) -> Option<&Changes> {
-        self.driven.changes(watch)
-    }
-
-    /// The same as [`Table::follow`].
-    pub fn follow(&mut self, now: &mut Touches, watch: &Watch) {
-        let Touches { all, grips, holds, exact, driven } = now;
-        self.all.clone_from(all);
-        self.grips.clone_from(grips);
-        self.holds.clone_from(holds);
-        self.exact.clone_from(exact);
-        self.driven.follow(driven, watch);
-    }
-
-    /// How far something without a body came in the last [`physics`].
-    pub(crate) fn drive(&self, object: EntityId) -> Option<&Drive> {
-        self.driven.of(object)
-    }
 }
 
 /// Moves every [`Body`], keeps solid colliders apart, holds hinges together, and
@@ -268,17 +149,15 @@ fn advance(mut moving: Moving) {
         found.push(Touch { object, other, away, is_new, cell });
         found.push(Touch { object: other, other: object, away: -away, is_new, cell });
     }
-    found.sort_by_key(Touch::order);
-    // Several tiles that hold something in the same way are one touch.
-    found.dedup_by(|next, touch| {
-        let is_same =
-            (next.object, next.other, next.away) == (touch.object, touch.other, touch.away);
-        is_same && next.cell.is_some() && touch.cell.is_some()
-    });
-    known.take_over(found_still);
-    touches.all.clone_from(&known.touches);
-    touches.all.extend(found);
-    touches.all.sort_by_key(Touch::order);
+    if known.is_first {
+        touches.forget_still();
+    } else {
+        touches.age(&known.first_touched);
+        touches.take_out(&known.gone);
+    }
+    known.first_touched = found_still.iter().filter(|it| it.is_new).map(|it| it.object).collect();
+    touches.put_in(found_still);
+    touches.set_moving(found);
     index.still = still;
 }
 

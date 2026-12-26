@@ -87,10 +87,6 @@ impl Marks {
         self.0.get((index / 64) as usize).is_some_and(|word| word & 1 << (index % 64) != 0)
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.iter().all(|word| *word == 0)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = u32> {
         (0..).zip(&self.0).flat_map(|(number, word)| {
             let mut left = *word;

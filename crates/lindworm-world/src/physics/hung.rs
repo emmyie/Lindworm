@@ -3,8 +3,8 @@
 
 use lindworm_sim::{EntityId, Table, Vec2};
 
-use super::Hold;
 use super::list::List;
+use super::touches::Hold;
 
 /// The hold of this hinge from the tick before. Holds are in the order of their
 /// objects, like the table of hinges, and an object has at most one hinge.
