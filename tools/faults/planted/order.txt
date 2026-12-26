@@ -68,9 +68,9 @@ Outer bodies no longer come before inner ones
 test: -p lindworm-world --test physics bodies_inside_of_each_other_fall_together
 @ crates/lindworm-world/src/physics/mod.rs
 <<<
-        bodies.sort_by_key(|(id, _)| (depth(objects, *id), *id));
+        group.bodies.sort_by_key(|(id, _)| (depth(objects, *id), *id));
 ---
-        bodies.sort_by_key(|(id, _)| *id);
+        group.bodies.sort_by_key(|(id, _)| *id);
 >>>
 
 === touches-of-a-map-lose-their-tie-breaker

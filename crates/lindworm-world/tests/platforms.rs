@@ -440,6 +440,12 @@ fn a_line_finds_the_first_tile_of_a_map_also_if_it_is_turned() {
     assert_eq!(hit(&world, vec2!(1.5, 9), vec2!(30, 9)), None, "above everything");
     assert_eq!(hit(&world, vec2!(1.5, 9), vec2!(30000, 9)), None);
 
+    // Tiles can be of any size.
+    world.tiles[map].size = vec2!(2, 0.5);
+    let wide = hit(&world, vec2!(9, 0.625), vec2!(5.5, 0.625)).unwrap();
+    assert_eq!(wide, (Cell::new(2, 1), vec2!(6, 0.625), vec2!(1, 0)));
+    world.tiles[map].size = vec2!(1, 1);
+
     world.place[map].angle = Angle::degrees(90);
     let turned = hit(&world, vec2!(-1.25, 4.5), vec2!(-1.25, -9)).unwrap();
     assert_eq!(turned.0, Cell::new(2, 1));
