@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use super::edits::given;
 use crate::layout::{self, Layout};
-use crate::motions::{Motion, missing_frame, set_motion};
+use crate::motions::{Motion, set_motion};
 
 /// How many cells one change may reach.
 const MOST_PAINTED: i64 = 250_000;
@@ -297,7 +297,7 @@ pub struct MotionEdit {
     speed: Option<f32>,
 }
 
-/// `None` lets the tiles stand still.
+/// `None` lets the tiles stand still. Look for missing frames once all of them are changed.
 pub fn change_motion(
     sheet: &mut Sheet,
     tiles: &str,
@@ -314,13 +314,7 @@ pub fn change_motion(
     let speed = Fx::parse(&speed.unwrap_or(8.0).to_string()).filter(|speed| *speed >= Fx::ZERO);
     let speed = speed.ok_or("`speed` is a number from 0")?;
     set_motion(sheet, numbers(sheet.count(), tiles)?, Some(Motion { frames, step, speed }));
-    match missing_frame(sheet) {
-        Some(last) => Err(format!(
-            "tiles {tiles} would show frame {last}, and the last one is {}",
-            sheet.count() - 1
-        )),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 /// Such as `, solid full 0-55, kind wall 0-55`.

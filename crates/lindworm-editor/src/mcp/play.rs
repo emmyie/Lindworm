@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use lindworm_link::{BrokenCheck, CrashInfo, Inputs, Moment, ObjectInfo};
+use lindworm_link::{BrokenCheck, CrashInfo, Inputs, Moment, ObjectInfo, Scenery};
 use lindworm_world::{
     ActionKind, Actions, Button, Chosen, ENGINE_VERSION, Pad, Pads, RandomPlayer, Scene,
     TICKS_PER_SECOND, Ways,
@@ -643,7 +643,7 @@ impl Played {
             let Some(last) = self.last.as_ref().filter(|_| self.crash.is_none()) else { return };
             let target = mouse.and_then(|mouse| place_of(last, mouse));
             is_found |= target.is_some();
-            let mouse = target.map_or_else(|| self.mouse(), |target| in_view(last, target));
+            let mouse = target.map_or_else(|| self.mouse(), |(view, at)| in_view(view, at));
             let input = with_mouse(pads, mouse).to_bits();
             self.inputs.push(input.clone());
             match game.step(input) {
@@ -709,23 +709,37 @@ fn with_mouse(pads: &Pads, mouse: [i16; 2]) -> Pads {
 
 /// Where the mouse should point to in the world. An object may not be there yet,
 /// or be gone.
-fn place_of(now: &Moment, mouse: &Mouse) -> Option<[f32; 2]> {
+///
+/// Player 1 has the first view. With a shared window, menus are in views of their own.
+fn place_of<'a>(now: &'a Moment, mouse: &Mouse) -> Option<(&'a Scenery, [f32; 2])> {
     let wanted = match mouse {
-        Mouse::Place(place) => return Some(*place),
+        Mouse::Place(place) => return Some((&now.views[0], *place)),
         Mouse::Object(wanted) => find(&now.objects, wanted),
     };
     let is_wanted = |id: u64| wanted.iter().any(|object| object.id == id);
-    now.views[0].items.iter().find(|item| is_wanted(item.object)).map(|item| item.center)
+    now.views.iter().find_map(|view| {
+        let found = view.items.iter().find(|item| is_wanted(item.object))?;
+        Some((view, found.center))
+    })
 }
 
-/// Where the mouse has to be in the view, in the units of a [`Pad`].
-fn in_view(now: &Moment, place: [f32; 2]) -> [i16; 2] {
-    let view = &now.views[0];
+/// Where the mouse has to be in the window for this place in a view, in the units of a [`Pad`].
+fn in_view(view: &Scenery, place: [f32; 2]) -> [i16; 2] {
+    // Half of a window is this many times as wide and high as half the height of a camera. The
+    // keys of this tool come from a window that is just as wide as every camera has to be.
+    const WINDOW: [f32; 2] = [16.0 / 9.0, 1.0];
+    let [left, bottom, right, top] = view.part;
+    let size = [right - left, top - bottom];
+    // Where a part is higher than that, it shows more above and below, and else at the sides.
+    let shape = size[0] / size[1];
+    let shown = if shape >= 1.0 { [WINDOW[0] * shape, 1.0] } else { [WINDOW[0], 1.0 / shape] };
+    let middle = [left + right - 1.0, bottom + top - 1.0];
     let half = (view.height / 2.0).max(f32::EPSILON);
     let part = |axis: usize| {
-        let distance = (place[axis] - view.center[axis]) / half;
+        let inner = (place[axis] - view.center[axis]) / half / shown[axis];
+        let outer = (inner * size[axis] + middle[axis]) * WINDOW[axis];
         // The conversion stops at the ends of the range.
-        (distance * f32::from(Pad::MOUSE_UNIT)).round() as i16
+        (outer * f32::from(Pad::MOUSE_UNIT)).round() as i16
     };
     [part(0), part(1)]
 }
@@ -930,13 +944,13 @@ mod tests {
     use std::path::PathBuf;
     use std::{fs, process};
 
-    use lindworm_link::Scenery;
     use serde_json::json;
 
     use super::super::Home;
     use super::super::kept::tests::{ask, change_code, server};
     use super::*;
     use crate::runs::lost_message;
+    use lindworm_world::{Game as _, Project, Tick, fx};
 
     /// A check does not hold from tick 10 on, and the rules panic in tick 50. With an
     /// object called Quits, they end the game instead, when a run is played again.
@@ -1086,9 +1100,41 @@ fn is_young(world: &World) -> Option<String> {
 
     #[test]
     fn the_mouse_points_into_the_world() {
-        let mut now = Moment { views: vec![Scenery::default()], ..Moment::default() };
-        now.views[0].height = 20.0;
-        now.views[0].center = [4.0, 0.0];
-        assert_eq!(in_view(&now, [9.0, -10.0]), [Pad::MOUSE_UNIT / 2, -Pad::MOUSE_UNIT]);
+        let part = [0.0, 0.0, 1.0, 1.0];
+        let view = Scenery { part, height: 20.0, center: [4.0, 0.0], ..Scenery::default() };
+        assert_eq!(in_view(&view, [9.0, -10.0]), [Pad::MOUSE_UNIT / 2, -Pad::MOUSE_UNIT]);
+    }
+
+    /// The game has to find the place again that was meant.
+    #[test]
+    fn the_mouse_points_into_a_part_of_the_window() {
+        let camera = |player: i32, x: i32| {
+            format!(
+                "object 0000000{player} Camera {player}\n  place\n    position {x} 5\n  camera\n    \
+                 player {player}\n    height 12\n\n"
+            )
+        };
+        let menu = "object 00000009 Menu\n  place\n    position 3 2\n  overlay\n  shape\n\n";
+        let scene = ["lindworm-scene 1\n\n", &camera(1, 10), &camera(2, 90), &camera(3, 50), menu];
+        for players in 1..=3 {
+            let scene = Scene::parse(&scene.concat()).unwrap();
+            let (mut world, issues) = crate::stage::World::load(1, &scene);
+            assert_eq!(issues, []);
+            world.keys.join_up_to(3);
+            let pads = (1..=players)
+                .fold(Pads::default(), |pads, player| pads.with_player(player, Pad::default()));
+            let mut step = |mouse: [i16; 2]| {
+                let tick = Tick { number: 0, inputs: &with_mouse(&pads, mouse) };
+                crate::stage::World::SYSTEMS.iter().for_each(|it| (it.run)(&mut world, &tick));
+                let views = world.pictures_in(0).iter().map(lindworm_link::picture).collect();
+                (world.mouse_of(1), Moment { views, ..Moment::default() })
+            };
+            let (_, now) = step([0, 0]);
+            let has_all = now.views[0].part == [0.0, 0.0, 1.0, 1.0];
+            assert_eq!(has_all, players == 1, "the window is shared");
+            let (found, _) = step(in_view(&now.views[0], [11.5, 3.25]));
+            let away = [found.x - fx!(11.5), found.y - fx!(3.25)].map(|way| way.abs() < fx!(0.02));
+            assert_eq!(away, [true; 2], "{players} players: {found:?}");
+        }
     }
 }

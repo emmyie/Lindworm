@@ -512,6 +512,12 @@ fn change_picture(
     for (numbers, edit) in &edit.moving {
         tiles::change_motion(&mut sheet, numbers, edit.as_ref())?;
     }
+    if !edit.moving.is_empty()
+        && let Some(last) = missing_frame(&sheet)
+    {
+        let count = sheet.count() - 1;
+        return Err(format!("moving tiles would show frame {last}, and the last one is {count}"));
+    }
     if sheet.count() < frames_before {
         nothing_is_cut_off(&sheet)?;
     }
@@ -996,6 +1002,11 @@ mod tests {
         assert!(problem.contains("there is no frame 15"), "{problem}");
         let text = edit(json!({ "rows": 2, "moving": { "0-3": null, "1": { "frames": 2 } } }));
         assert_eq!(text.unwrap(), ", moving 1 frames 2 step 1 speed 8");
+        // It only has to fit once all of it is changed.
+        edit(json!({ "rows": 4, "moving": { "1": null, "4-7": { "frames": 3, "step": 4 } } }))
+            .unwrap();
+        let text = edit(json!({ "rows": 2, "moving": { "0": { "frames": 2 }, "4-7": null } }));
+        assert_eq!(text.unwrap(), ", moving 0 frames 2 step 1 speed 8");
         fs::remove_dir_all(&root).unwrap();
     }
 
