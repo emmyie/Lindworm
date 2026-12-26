@@ -68,7 +68,7 @@ object 00000011 Band
 object 00000012 Name
   in 00000010
   place
-    position 0 4.6
+    position 0 5.1
   text
     color 5ad1ff
     font PressStart2P.ttf
