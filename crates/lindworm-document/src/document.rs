@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use lindworm_world::{MAIN, Scene, SceneObject};
 
 use crate::change::Sets;
+use crate::patch::Patch;
 use crate::places::Places;
 use crate::{Change, words};
 
@@ -56,13 +57,29 @@ fn replace_scene(name: &str, old: &Scene, new: &Scene) -> Option<Change> {
 struct Step {
     name: String,
     /// What to apply to cross over, each with the scene that was open.
-    changes: Vec<(String, Change)>,
+    changes: Vec<(String, Kept)>,
     /// While it can be undone, the revision before the step, and while it can be
     /// redone, the one after it.
     revision: u64,
     gesture: Option<u64>,
     tag: Option<u64>,
 }
+
+/// A change in a step.
+enum Kept {
+    Change(Change),
+    /// A long value that goes back to what differs from what it is when the step is crossed,
+    /// which takes far less room than all of it.
+    Long {
+        object: u32,
+        component: String,
+        field: String,
+        patch: Patch,
+    },
+}
+
+/// Values that are longer are kept as what differs.
+const LONG: usize = 1 << 16;
 
 /// The step that undo or redo would take.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -246,6 +263,12 @@ impl Document {
         changes: impl IntoIterator<Item = Change>,
         gesture: Option<u64>,
     ) -> bool {
+        // Nothing is added to the last step any more.
+        let goes_on = gesture.is_some() && self.undo.last().is_some_and(|l| l.gesture == gesture);
+        if !goes_on && let Some(mut last) = self.undo.pop() {
+            self.shorten(&mut last);
+            self.undo.push(last);
+        }
         let mut inverse = Vec::new();
         let mut changed = Vec::new();
         for change in changes {
@@ -271,16 +294,23 @@ impl Document {
                 name.clone_into(&mut last.name);
                 // What was set before in this step keeps its older way back.
                 let known: HashSet<(&str, Sets)> = (last.changes.iter())
-                    .filter_map(|(scene, change)| Some((scene.as_str(), change.sets()?)))
+                    .filter_map(|(scene, kept)| match kept {
+                        Kept::Change(change) => Some((scene.as_str(), change.sets()?)),
+                        Kept::Long { .. } => None,
+                    })
                     .collect();
                 inverse.retain(|(scene, new)| {
                     new.sets().is_none_or(|sets| !known.contains(&(scene.as_str(), sets)))
                 });
-                last.changes.splice(0..0, inverse);
+                let inverse = inverse.into_iter().map(|(scene, new)| (scene, Kept::Change(new)));
+                last.changes.splice(0..0, inverse.collect::<Vec<_>>());
             }
             _ => self.undo.push(Step {
                 name: name.to_owned(),
-                changes: inverse,
+                changes: inverse
+                    .into_iter()
+                    .map(|(scene, change)| (scene, Kept::Change(change)))
+                    .collect(),
                 revision: before,
                 gesture,
                 tag: None,
@@ -329,15 +359,76 @@ impl Document {
 
     fn cross(&mut self, step: Step) -> (Step, String) {
         let mut changes = Vec::new();
-        for (scene, change) in step.changes {
+        for (scene, kept) in step.changes {
+            let Some(change) = self.change_of(&scene, kept) else { continue };
             changes.extend(self.make(&scene, change).map(|change| (scene, change)));
         }
         changes.reverse();
         self.show_changed(&changes);
         let revision = std::mem::replace(&mut self.revision, step.revision);
-        // A gesture is over once it was undone.
+        let changes = changes.into_iter().map(|(scene, change)| (scene, Kept::Change(change)));
         let name = step.name.clone();
-        (Step { name: step.name, changes, revision, gesture: None, tag: step.tag }, name)
+        let mut crossed = Step {
+            name: step.name,
+            changes: changes.collect(),
+            revision,
+            // A gesture is over once it was undone.
+            gesture: None,
+            tag: step.tag,
+        };
+        self.shorten(&mut crossed);
+        (crossed, name)
+    }
+
+    fn change_of(&self, scene: &str, kept: Kept) -> Option<Change> {
+        match kept {
+            Kept::Change(change) => Some(change),
+            Kept::Long { object, component, field, patch } => {
+                let now = self.value(scene, object, &component, &field)?;
+                let value = Some(patch.apply(now));
+                Some(Change::SetField { object, component, field, value })
+            }
+        }
+    }
+
+    /// The text of a field, as it is now.
+    fn value(&self, scene: &str, object: u32, component: &str, field: &str) -> Option<&str> {
+        let within = self.get(scene)?;
+        let place = self.places.borrow_mut().of(scene, within, object)?;
+        within.objects.get(place)?.part(component)?.field(field)
+    }
+
+    /// Keeps the long values of a step to which nothing is added as what differs from now.
+    fn shorten(&self, step: &mut Step) {
+        step.gesture = None;
+        let long: Vec<usize> = (step.changes.iter().enumerate())
+            .filter_map(|(at, (_, kept))| match kept {
+                Kept::Change(Change::SetField { value: Some(old), .. }) if old.len() > LONG => {
+                    Some(at)
+                }
+                _ => None,
+            })
+            .collect();
+        for at in long {
+            let (scene, Kept::Change(change)) = &step.changes[at] else { continue };
+            // With two changes of one field, only one could be worked out from the other.
+            let is_again = |(other, kept): &&(String, Kept)| {
+                other == scene
+                    && matches!(kept, Kept::Change(other) if other.sets() == change.sets())
+            };
+            let Change::SetField { object, component, field, value: Some(old) } = change else {
+                continue;
+            };
+            let Some(now) = self.value(scene, *object, component, field) else { continue };
+            if step.changes.iter().filter(is_again).count() > 1 {
+                continue;
+            }
+            let patch = Patch::new(old, now);
+            if patch.size() < old.len() / 2 {
+                let (object, component, field) = (*object, component.clone(), field.clone());
+                step.changes[at].1 = Kept::Long { object, component, field, patch };
+            }
+        }
     }
 
     /// Opens a scene that was just changed, unless the open one is among them.

@@ -709,7 +709,7 @@ fn limit_frame(workspace: &Workspace, fields: &mut [FieldInfo]) {
 fn keep_what_the_form_uses(workspace: &Workspace, component: &str, fields: &mut Vec<FieldInfo>) {
     let form = fields.iter().find(|field| field.name == "form");
     // What differs between the selected objects can be anything.
-    let Some(form) = form.and_then(|field| shared_value(workspace, component, field).0) else {
+    let Some(form) = form.and_then(|field| owned_value(workspace, component, field)) else {
         return fields.retain(|field| field.name != "points");
     };
     fields.retain(|field| match field.name.as_str() {
@@ -725,15 +725,15 @@ fn keep_what_the_form_uses(workspace: &Workspace, component: &str, fields: &mut 
 fn keep_what_it_uses(workspace: &Workspace, component: &str, fields: &mut Vec<FieldInfo>) {
     let which = if component == "button" { "does" } else { "sets" };
     let field = fields.iter().find(|field| field.name == which);
-    let Some(chosen) = field.and_then(|field| shared_value(workspace, component, field).0) else {
+    let Some(chosen) = field.and_then(|field| owned_value(workspace, component, field)) else {
         return;
     };
     fields.retain(|field| match field.name.as_str() {
-        "scene" => matches!(chosen.as_str(), "Open" | "OpenLevel"),
+        "scene" => matches!(&*chosen, "Open" | "OpenLevel"),
         "through" => chosen == "OpenLevel",
         "action" | "value_text" if component == "button" => chosen == "ChangeKey",
         "page" => chosen == "ShowPage",
-        "name" => matches!(chosen.as_str(), "Volume" | "Own"),
+        "name" => matches!(&*chosen, "Volume" | "Own"),
         _ => true,
     });
 }
@@ -794,21 +794,30 @@ fn value_of<'a>(object: &'a SceneObject, component: &str, field: &'a FieldInfo) 
     set.unwrap_or(&field.default)
 }
 
+/// The value that all selected objects have, if they have the same.
+fn owned_value(workspace: &Workspace, component: &str, field: &FieldInfo) -> Option<String> {
+    shared_value(workspace, component, field).0.map(Cow::into_owned)
+}
+
 /// The value that all selected objects have, and whether any of them sets it
 /// itself.
-fn shared_value(
-    workspace: &Workspace,
+fn shared_value<'a>(
+    workspace: &'a Workspace,
     component: &str,
-    field: &FieldInfo,
-) -> (Option<String>, bool) {
+    field: &'a FieldInfo,
+) -> (Option<Cow<'a, str>>, bool) {
     let mut own = workspace.selected().filter_map(|object| object.part(component));
     let is_set = own.any(|part| part.field(&field.name).is_some());
     let mut shared = None;
     for object in workspace.selected_whole() {
-        let value = value_of(&object, component, field);
+        // The cells of a large map are many megabytes, and are not copied.
+        let value = match object {
+            Cow::Borrowed(object) => Cow::Borrowed(value_of(object, component, field)),
+            Cow::Owned(object) => Cow::Owned(value_of(&object, component, field).to_owned()),
+        };
         match &shared {
-            None => shared = Some(value.to_owned()),
-            Some(other) if other != value => return (None, is_set),
+            None => shared = Some(value),
+            Some(other) if *other != value => return (None, is_set),
             Some(_) => {}
         }
     }
@@ -859,7 +868,13 @@ fn show_field(
 ) {
     // A field above this one may have opened another scene.
     let Some(&first) = workspace.selection.first() else { return };
+    let mut counted = std::mem::take(&mut workspace.view.inspector.counted);
     let (value, is_set) = shared_value(workspace, component, field);
+    // A map is only counted, so that nothing has to be copied.
+    let is_map = field.kind == FieldKind::Tiles;
+    let tiles = value.as_deref().filter(|_| is_map).map(|text| counted.count(text));
+    let value = value.filter(|_| !is_map).map(Cow::into_owned);
+    workspace.view.inspector.counted = counted;
     let hovered = ui.hovers(row);
     let mut row = row.inset(SIDE, 1.5);
     let label = Rect { height: ROW, ..row.cut_left(LABEL_WIDTH) };
@@ -895,7 +910,7 @@ fn show_field(
             show_link(workspace, ui, id, row, component, name, value.as_deref()).map(Edit::Text)
         }
         FieldKind::Tiles => {
-            show_tiles(&mut workspace.view.inspector.counted, ui, row, value.as_deref());
+            show_tiles(ui, row, tiles);
             None
         }
         FieldKind::Points => {
@@ -1120,8 +1135,8 @@ fn show_path(
 }
 
 /// How many tiles a map has. They are painted in the scene.
-fn show_tiles(counted: &mut CountedMap, ui: &mut Ui, row: Rect, value: Option<&str>) {
-    let count = value.map(|text| counted.count(text));
+/// `count` is how many tiles there are, or nothing if the selected maps differ.
+fn show_tiles(ui: &mut Ui, row: Rect, count: Option<usize>) {
     let text = match count {
         None => MIXED.to_owned(),
         Some(0) => "No tiles yet".to_owned(),

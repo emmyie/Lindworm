@@ -9,6 +9,7 @@ mod change;
 mod copying;
 mod document;
 mod file;
+mod patch;
 mod piece;
 mod places;
 mod regions;
