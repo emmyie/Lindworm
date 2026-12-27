@@ -14,6 +14,8 @@ Open the page **Input** at the top, or press **F8**.
 
 **Add key** also has keys for a second person at the same keyboard, for games with [several players](players.md#two-at-the-same-keyboard).
 
+Each side of Shift, Ctrl and Alt is a key of its own, such as `LeftShift` and `RightShift`, so that two people have one each. `Shift`, `Control` and `Alt` take either side. A key that you or a player presses on the page is kept with its side.
+
 A game can have 128 buttons and 8 directions.
 
 While you hold a key, the page shows what it does. If you play the game from this page, it runs next to it.

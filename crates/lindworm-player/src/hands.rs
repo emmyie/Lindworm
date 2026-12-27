@@ -60,9 +60,13 @@ impl Hands {
         self.held.is_empty() && self.pushed.is_none()
     }
 
-    /// Whether the next tick finds this key down.
+    /// Whether the next tick finds this key down. For `Shift`, `Control` and `Alt`, one of
+    /// the two is enough.
     pub fn is_down(&self, key: Key) -> bool {
-        (self.held.contains(&key) || self.tapped.contains(&key)) && !self.is_again(key)
+        match key.sides() {
+            [] => (self.held.contains(&key) || self.tapped.contains(&key)) && !self.is_again(key),
+            sides => sides.iter().any(|side| self.is_down(*side)),
+        }
     }
 
     /// Whether the key was let go and pressed again since the last tick. A tick has to find it

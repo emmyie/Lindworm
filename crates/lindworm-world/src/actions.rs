@@ -42,6 +42,9 @@ keys!(
     Digit7 "7", Digit8 "8", Digit9 "9",
     Left "Left", Right "Right", Up "Up", Down "Down",
     Space "Space", Enter "Enter", Shift "Shift", Control "Ctrl", Alt "Alt", Tab "Tab",
+    // One of the two of them, so that two people at one keyboard have their own.
+    LeftShift "Left Shift", RightShift "Right Shift", LeftControl "Left Ctrl",
+    RightControl "Right Ctrl", LeftAlt "Left Alt", RightAlt "Right Alt",
     Escape "Esc", Backspace "Backspace", Insert "Insert", Delete "Delete", Home "Home",
     End "End", PageUp "Page Up", PageDown "Page Down",
     Minus "-", Equal "=", BracketLeft "[", BracketRight "]", Backslash "\\",
@@ -63,13 +66,32 @@ impl Key {
         Key::ALL.iter().copied().find(|key| key.name() == name)
     }
 
+    /// The two keys that `Shift`, `Control` and `Alt` stand for, or nothing for every
+    /// other key.
+    pub fn sides(self) -> &'static [Key] {
+        match self {
+            Key::Shift => &[Key::LeftShift, Key::RightShift],
+            Key::Control => &[Key::LeftControl, Key::RightControl],
+            Key::Alt => &[Key::LeftAlt, Key::RightAlt],
+            _ => &[],
+        }
+    }
+
+    /// Whether this one says that key, such as `Shift` for `LeftShift`.
+    pub fn covers(self, key: Key) -> bool {
+        self == key || self.sides().contains(&key)
+    }
+
     pub fn is_on_controller(self) -> bool {
         self as u8 >= Key::PadA as u8
     }
 
     /// The same as a [`Button`], which not every key is.
     fn button(self) -> Option<Button> {
-        Button::ALL.iter().copied().find(|button| button.name() == self.name())
+        // Buttons do not tell the sides apart.
+        let either = Key::ALL.iter().copied().find(|key| key.sides().contains(&self));
+        let name = either.unwrap_or(self).name();
+        Button::ALL.iter().copied().find(|button| button.name() == name)
     }
 }
 
