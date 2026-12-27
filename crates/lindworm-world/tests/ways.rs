@@ -651,6 +651,34 @@ fn a_push_to_the_body_of_a_walker_wears_off() {
     assert!(speed > fx!(2.9), "on its way again, not {speed:?}");
 }
 
+#[test]
+fn a_walker_that_stands_stops_again_after_a_push() {
+    for grip in [fx!(1), fx!(0.1)] {
+        let mut land = Land::new(Grid::Square, 30, 10, BTreeSet::new());
+        let walks = Pathfinder { grip, ..Pathfinder::default() };
+        let id = walker(&mut land.world, vec2!(5, 5), fx!(0.8), walks);
+        run(&mut land.world, 5);
+        land.world.body[id].velocity = vec2!(8, 0);
+        run(&mut land.world, 120);
+        let speed = land.world.body[id].velocity;
+        let at = land.world.place[id].position;
+        assert_eq!(speed, Vec2::ZERO, "grip {grip:?}, at {at:?}");
+        assert!(at.x < fx!(8), "grip {grip:?} slid to {at:?}");
+    }
+}
+
+#[test]
+fn a_walker_that_stands_in_a_side_view_still_falls() {
+    let mut land = Land::new(Grid::Square, 30, 30, BTreeSet::new());
+    let id = land.world.objects.add("Walker");
+    land.world.place.set(id, Place::at(vec2!(5, 20)));
+    land.world.body.set(id, Body::default());
+    land.world.pathfinder.set(id, Pathfinder::default());
+    run(&mut land.world, 60);
+    let at = land.world.place[id].position;
+    assert!(at.y < fx!(17), "it floats at {at:?}");
+}
+
 /// Someone who runs after an object with a body can not get to its middle. Against it, it
 /// is as near as it gets, and does not give up.
 #[test]
@@ -698,4 +726,87 @@ fn a_walker_follows_its_goal_within_a_cell() {
         let at = land.world.place[walker].position;
         assert!(at.is_within(fx!(0.15), to), "at {at:?}, the goal at {to:?}");
     }
+}
+/// Three at a gap of one cell, as they were found in the arena.
+#[test]
+fn walkers_do_not_wedge_each_other_in_a_narrow_gap() {
+    let gap = 10;
+    let walls: BTreeSet<Cell> = (0..20).filter(|x| *x != gap).map(|x| Cell::new(x, 6)).collect();
+    let mut failed = Vec::new();
+    for others in [Others::Avoids, Others::Shoves] {
+        for shift in -8..=8 {
+            for back in [-4, 0, 4] {
+                let mut land = Land::new(Grid::Square, 20, 14, walls.clone());
+                let middle = land.middle(Cell::new(gap, 6));
+                let below = middle.y - Fx::ratio(19, 20);
+                let aside = Fx::ratio(shift, 32);
+                let starts = [
+                    Vec2::new(middle.x - Fx::ratio(7, 16) + aside, below),
+                    Vec2::new(middle.x + Fx::ratio(15, 32) + aside, below),
+                    Vec2::new(middle.x + Fx::ratio(back, 32), below - Fx::ratio(7, 8)),
+                ];
+                let goal = land.world.objects.add("Goal");
+                let beyond = Vec2::new(middle.x + fx!(6), middle.y + fx!(5));
+                land.world.place.set(goal, Place::at(beyond));
+                let walks = Pathfinder {
+                    to: Some(goal),
+                    speed: fx!(6.5),
+                    grip: fx!(0.083),
+                    others,
+                    ..Pathfinder::default()
+                };
+                let ids = starts.map(|at| walker(&mut land.world, at, fx!(0.9), walks.clone()));
+                run(&mut land.world, 900);
+                let through =
+                    ids.iter().filter(|id| land.world.place[**id].position.y > middle.y).count();
+                if through < 3 {
+                    failed.push((others, shift, back, through));
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{} of 102 wedged: {failed:?}", failed.len());
+}
+
+#[test]
+fn two_who_meet_in_a_narrow_corridor_both_get_through() {
+    let walls = (5..15).flat_map(|x| [Cell::new(x, 5), Cell::new(x, 7)]).collect();
+    for others in [Others::Avoids, Others::Shoves] {
+        let mut land = Land::new(Grid::Square, 20, 14, BTreeSet::clone(&walls));
+        let [left, right] = [2, 17].map(|x| land.middle(Cell::new(x, 6)));
+        let walks = Pathfinder { speed: Fx::int(5), others, ..Pathfinder::default() };
+        let one = walker(&mut land.world, left, fx!(0.9), walks.clone());
+        let other = walker(&mut land.world, right, fx!(0.9), walks);
+        land.world.pathfinder[one].go_to(right);
+        land.world.pathfinder[other].go_to(left);
+        // Who shoves may be pushed on by the other one afterwards.
+        let mut got_there = [false; 2];
+        for _ in 0..1800 {
+            run(&mut land.world, 1);
+            for (got, (id, goal)) in got_there.iter_mut().zip([(one, right), (other, left)]) {
+                *got |= land.world.place[id].position.is_within(Fx::ONE, goal);
+            }
+        }
+        let at = [one, other].map(|id| land.world.place[id].position);
+        assert_eq!(got_there, [true; 2], "{others:?}: {at:?}");
+    }
+}
+
+#[test]
+fn one_who_stands_in_a_gap_makes_way() {
+    let walls = (0..20).filter(|x| *x != 10).map(|x| Cell::new(x, 6)).collect();
+    let mut land = Land::new(Grid::Square, 20, 14, walls);
+    let middle = land.middle(Cell::new(10, 6));
+    let walks = Pathfinder { speed: Fx::int(5), ..Pathfinder::default() };
+    let stands = walker(&mut land.world, middle, fx!(0.9), walks.clone());
+    let [from, to] = [2, 11].map(|y| land.middle(Cell::new(10, y)));
+    let passes = walker(&mut land.world, from, fx!(0.9), walks);
+    land.world.pathfinder[passes].go_to(to);
+    run(&mut land.world, 900);
+    let at = land.world.place[passes].position;
+    assert!(
+        land.world.pathfinder[passes].is_there(),
+        "at {at:?}, the other at {:?}",
+        land.world.place[stands].position
+    );
 }

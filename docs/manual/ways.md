@@ -43,6 +43,8 @@ or click the pathfinder in the picture.
 
 Bodies and others who walk are not walls. Who walks steers around the others, or, with **Others** set otherwise, walks through them or shoves them.
 
+Where two hold each other up, such as in a narrow door, the one that is nearer to where it goes walks on, and the other one waits or steps back. Someone who only stands there makes way, unless its **Others** is **Shoves**.
+
 Ways go over the grid of the solid map with the smallest tiles, also a map of hexagons or diamonds. Without a map, they go over squares of half a unit. A tile that is only half solid, or a slope, counts as a whole cell.
 
 A walker that is wider than a cell only goes where it fits. Its **Width** says how wide it is, or else its collider does.
@@ -73,7 +75,7 @@ pub fn march(world: &mut World) {
 
 Without a **Body**, a walker is moved directly, and nothing stops or pushes it.
 
-To throw one back, such as after a hit, give it a **Grip** below 1 and add to the velocity of its body: `world.body[id].velocity += direction * fx!(9)`. With its **Speed** at 0 for a moment, it only slides, and then goes on.
+To throw one back, such as after a hit, give it a **Grip** below 1 and add to the velocity of its body: `world.body[id].velocity += direction * fx!(9)`. With its **Speed** at 0 for a moment, it only slides, and then goes on. A walker that stands comes to rest again in the same way.
 
 ## Games seen from the side
 

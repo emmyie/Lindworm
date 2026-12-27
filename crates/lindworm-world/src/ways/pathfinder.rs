@@ -33,6 +33,9 @@ const BLOCK: u32 = 64;
 const AGAIN: u32 = 15;
 /// So many ticks without getting closer make a walker look for another way.
 const PATIENCE: u32 = 90;
+/// After this many ticks without coming closer, it sorts out with those it touches who goes
+/// first.
+const HELD_UP: u32 = 30;
 
 /// What a walker does about the others who walk.
 #[derive(Choice, Default, Debug)]
@@ -389,6 +392,22 @@ fn gather(routing: &Routing) -> Vec<Mover> {
 }
 
 impl Mover {
+    /// Whether it walks and has not come closer for a while.
+    fn is_held_up(&self) -> bool {
+        let walk = &self.walker.walk;
+        walk.phase == Phase::Walking && (walk.tries > 0 || walk.stalled > HELD_UP)
+    }
+
+    /// Whether it gets out of the way of one that goes first: by stepping aside, or, if it
+    /// shoves, by no longer pressing against it.
+    fn makes_way(&self) -> bool {
+        match self.walker.others {
+            Others::Avoids => self.walker.speed > Fx::ZERO,
+            Others::Shoves => self.walker.walk.phase == Phase::Walking,
+            Others::Passes => false,
+        }
+    }
+
     /// Against the object that it runs after, it is as near as it gets. It goes on pushing
     /// then, and does not give up.
     fn is_against_goal(&self) -> bool {
@@ -410,10 +429,11 @@ fn radius_of_goal(routing: &Routing, to: EntityId) -> Fx {
 /// them.
 fn stop(routing: &mut Routing, movers: &[Mover]) {
     for mover in movers {
-        if mover.walker.walk.pace != Vec2::ZERO {
-            set_speed(routing, mover.id, Vec2::ZERO);
-            if let Some(walker) = routing.pathfinder.get_mut(mover.id) {
-                walker.walk.pace = Vec2::ZERO;
+        let mut walker = mover.walker.clone();
+        if let Some(speed) = stand(mover, &mut walker, Vec2::ZERO) {
+            set_speed(routing, mover.id, speed);
+            if let Some(known) = routing.pathfinder.get_mut(mover.id) {
+                *known = walker;
             }
         }
     }
@@ -703,6 +723,25 @@ fn look_ahead(view: View, at: Vec2, radius: Fx, walk: &mut Walk) {
     walk.best = Fx::MAX;
 }
 
+/// One tick of one who stands, and who steps `aside` this fast. A push to its body wears off
+/// as when it walks. Returns the speed to give it, if it is to be set.
+fn stand(mover: &Mover, walker: &mut Pathfinder, aside: Vec2) -> Option<Vec2> {
+    let was = walker.walk.pace;
+    walker.walk.pace = aside;
+    let grip = walker.grip.clamp(Fx::ZERO, Fx::ONE);
+    // One that gravity pulls falls as it likes.
+    let is_on_the_ground = mover.has_body && mover.leaping.is_none();
+    let velocity = if is_on_the_ground { mover.velocity } else { Vec2::ZERO };
+    let mut left = velocity - Vec2::new(velocity.x * grip, velocity.y * grip);
+    // Too slow to be seen, and it would never quite stop.
+    if left.length() < Fx::ratio(1, 64) {
+        left = Vec2::ZERO;
+    }
+    // Also once after it walked, and nothing is told to one that is still.
+    let is_still = velocity == Vec2::ZERO && was == Vec2::ZERO && aside == Vec2::ZERO;
+    (!is_still).then_some(left + aside)
+}
+
 /// One tick of one walker. Returns the speed to give it, if it is to be set.
 fn step(
     view: View,
@@ -717,13 +756,12 @@ fn step(
     let reach = (speed * STEP * Fx::ratio(3, 2)).max(Fx::ratio(1, 20));
     let stops_at = walker.stops_at.max(reach);
     let is_sure = walker.grip >= Fx::ONE;
-    let walk = &mut walker.walk;
-    if walk.phase != Phase::Walking {
-        // Once, so that rules can push those who stand.
-        let was = walk.pace;
-        walk.pace = Vec2::ZERO;
-        return (was != Vec2::ZERO).then_some(Vec2::ZERO);
+    if walker.walk.phase != Phase::Walking {
+        // It makes way for one who is held up by it.
+        let push = keep_away(mover, walker.others, speed, movers, around).push;
+        return stand(mover, walker, limited(push, speed));
     }
+    let walk = &mut walker.walk;
     let has_arrived = walk.end != End::NoWay && at.is_within(stops_at, walk.aim);
     let near_count = walk.near.len();
     let get = |walk: &Walk, number: u32| walk.corner_at(number).unwrap_or(at);
@@ -767,6 +805,10 @@ fn step(
         Vec2::new(direction.x * speed, direction.y * speed)
     };
     let others = keep_away(mover, walker.others, speed, movers, around);
+    if others.waits_for.is_some_and(|ahead| ahead.dot(wanted) > Fx::ZERO) {
+        // It stops pressing against the one that goes first.
+        wanted = Vec2::ZERO;
+    }
     wanted += others.push;
     let walk = &mut walker.walk;
     // In a crowd that stands where it wants to go, it is as near as it gets.
@@ -776,11 +818,7 @@ fn step(
         walk.pace = Vec2::ZERO;
         return Some(Vec2::ZERO);
     }
-    let length = wanted.length();
-    if length > speed {
-        let direction = wanted.normalized_or(Vec2::ZERO);
-        wanted = Vec2::new(direction.x * speed, direction.y * speed);
-    }
+    let wanted = limited(wanted, speed);
     let grip = walker.grip.clamp(Fx::ZERO, Fx::ONE);
     // A body goes on from how fast it really is, so that a push by a rule or by what it
     // ran into shows, and wears off.
@@ -811,13 +849,19 @@ struct Kept {
     push: Vec2,
     is_crowded: bool,
     is_beside_arrived: bool,
+    /// The way to one that goes first and that it touches.
+    waits_for: Option<Vec2>,
 }
 
 /// Away from those who are too near, and a little to the side of them, so that two who walk
 /// into each other get past.
+///
+/// Where one of two is held up, they are not pushed alike, or both could be wedged in a gap
+/// for good: the one that [goes first](goes_first) walks on, and the other one makes way.
 fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &Around) -> Kept {
-    let mut kept = Kept { push: Vec2::ZERO, is_crowded: false, is_beside_arrived: false };
-    if own != Others::Avoids {
+    let mut kept =
+        Kept { push: Vec2::ZERO, is_crowded: false, is_beside_arrived: false, waits_for: None };
+    if own == Others::Passes {
         return kept;
     }
     let aim = mover.walker.walk.aim;
@@ -828,6 +872,20 @@ fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &A
         }
         let room = mover.radius + other.radius + Fx::ratio(1, 10);
         if !mover.at.is_within(room, other.at) {
+            continue;
+        }
+        let is_contest = mover.is_held_up() || other.is_held_up();
+        if is_contest && goes_first(mover, other) && other.makes_way() {
+            continue;
+        }
+        if is_contest && !goes_first(mover, other) {
+            kept.waits_for = Some(other.at - mover.at);
+            // One who waits does not give up.
+            kept.is_crowded = true;
+        }
+        // One who shoves does not step aside, and one who stands only for one who is held up.
+        let stands = mover.walker.walk.phase != Phase::Walking;
+        if own == Others::Shoves || stands && !other.is_held_up() {
             continue;
         }
         let walk = &other.walker.walk;
@@ -849,6 +907,27 @@ fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &A
         kept.push += Vec2::new(-direction.y * side, direction.x * side);
     }
     kept
+}
+
+/// Who goes first where two get in each other's way: one who walks before one who stands, of
+/// two who walk the one nearer to where it goes, and of two as near, the one with the lower
+/// number. As there is one order of all of them, somebody can always go on.
+fn goes_first(one: &Mover, other: &Mover) -> bool {
+    let place = |mover: &Mover| {
+        let walk = &mover.walker.walk;
+        let far = (walk.aim - mover.at).length_squared();
+        (walk.phase != Phase::Walking, far, mover.id.index())
+    };
+    place(one) < place(other)
+}
+
+/// No longer than `most`.
+fn limited(way: Vec2, most: Fx) -> Vec2 {
+    if way.length() <= most {
+        return way;
+    }
+    let direction = way.normalized_or(Vec2::ZERO);
+    Vec2::new(direction.x * most, direction.y * most)
 }
 
 fn set_speed(routing: &mut Routing, id: EntityId, speed: Vec2) {
