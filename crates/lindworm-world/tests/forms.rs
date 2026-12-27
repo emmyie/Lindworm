@@ -345,7 +345,7 @@ fn a_shape_is_drawn_where_its_collider_is() {
     let item = world.picture().items.remove(0);
     assert_eq!((item.center, item.half), (vec2!(4, 1), vec2!(4, 1)));
     let Look::Shape { corners, .. } = item.look else { panic!("it is a shape") };
-    assert_eq!(corners, [vec2!(1, -1), vec2!(-1, -1), vec2!(-1, 1)]);
+    assert_eq!(*corners, [vec2!(1, -1), vec2!(-1, -1), vec2!(-1, 1)]);
 }
 
 const SCENE: &str = "lindworm-scene 1

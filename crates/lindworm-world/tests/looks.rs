@@ -2,6 +2,8 @@
 
 extern crate lindworm_world as lindworm;
 
+use std::sync::Arc;
+
 use lindworm::{
     Bend, Button, Camera, Dot, EntityId, Fx, Game, Item, Look, Pad, Particles, Picture, Place,
     Project, Scene, Shape, Swap, Tick, Trail, Vec2, fx, vec2,
@@ -588,4 +590,32 @@ fn a_map_in_a_layer_is_cut_where_the_layer_is_looked_at() {
     };
     let tiles = map.cells.iter().map(|(cell, _)| cell.x).collect::<Vec<_>>();
     assert_eq!(tiles, [500]);
+}
+
+/// So that making a picture does not ask for memory for every item of it.
+#[test]
+fn items_that_show_the_same_share_its_name_and_corners() {
+    use lindworm::{Form, Sprite};
+
+    let mut world = World::empty(0);
+    for number in 0..3 {
+        let id = world.objects.add("Thing");
+        // The last one is mirrored.
+        let scale = if number == 2 { vec2!(-1, 1) } else { vec2!(1, 1) };
+        world.place.set(id, Place { scale, ..Place::default() });
+        world.sprite.set(id, Sprite { picture: "a.png".into(), ..Sprite::default() });
+        world.shape.set(id, Shape { form: Form::Ramp, ..Shape::default() });
+    }
+    let (mut names, mut corners) = (Vec::new(), Vec::new());
+    for item in world.picture().items {
+        match item.look {
+            Look::Sprite(frame) => names.push(frame.picture),
+            Look::Shape { corners: own, .. } => corners.push(own),
+            _ => {}
+        }
+    }
+    let shared = |one: &Arc<str>, other: &Arc<str>| Arc::ptr_eq(one, other);
+    assert!(shared(&names[0], &names[1]) && shared(&names[0], &names[2]));
+    assert!(Arc::ptr_eq(&corners[0], &corners[1]));
+    assert!(corners[0] != corners[2], "mirrored corners are others");
 }

@@ -849,7 +849,7 @@ mod tests {
         let canvas = Canvas::new([16.0, 9.0]);
         let look = DrawnLook::Shape {
             round: false,
-            corners: Vec::new(),
+            corners: [].into(),
             corner: 0.0,
             border: 0.0,
             border_color: [0; 4],
@@ -892,7 +892,7 @@ mod tests {
     #[test]
     fn only_what_the_game_shows_gets_hard_edges() {
         let mut night = scenery(1, 0.0, 0.0);
-        let (corners, border_color) = (Vec::new(), [0; 4]);
+        let (corners, border_color) = ([].into(), [0; 4]);
         night.items[0].look =
             DrawnLook::Shape { round: true, corners, corner: 0.0, border: 0.0, border_color };
         night.hard_edges = true;
@@ -936,7 +936,7 @@ mod tests {
         let mut item = item_of(1);
         item.look = DrawnLook::Shape {
             round: false,
-            corners: Vec::new(),
+            corners: [].into(),
             corner: 0.0,
             border: 0.0,
             border_color: [0; 4],

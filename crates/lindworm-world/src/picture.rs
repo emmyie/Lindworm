@@ -1,7 +1,7 @@
-use alloc::borrow::{Cow, ToOwned};
+use alloc::borrow::Cow;
 use alloc::boxed::Box;
-use alloc::collections::BTreeSet;
-use alloc::string::String;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Fx, Vec2};
@@ -81,8 +81,9 @@ pub enum Look {
     Shape {
         form: Form,
         /// Where a form with straight sides has its corners, in halves of the width and
-        /// height. A box has none here, and neither has something round.
-        corners: Vec<Vec2>,
+        /// height. A box has none here, and neither has something round. Shapes of the same
+        /// form share them.
+        corners: Arc<[Vec2]>,
         corner: Fx,
         border: Fx,
         border_color: Color,
@@ -149,9 +150,9 @@ pub struct Swarm {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Writing {
     /// With the marks that [`pieces`] finds.
-    pub text: String,
+    pub text: Arc<str>,
     /// A file in the folder `fonts`, or as in [`FontFile`](crate::FontFile).
-    pub font: String,
+    pub font: Arc<str>,
     /// The place of the item is at this part of the text.
     pub align: Align,
     pub vertical: Vertical,
@@ -170,8 +171,8 @@ pub struct Writing {
 /// One frame of a picture.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Frame {
-    /// A file in the folder `pictures`.
-    pub picture: String,
+    /// A file in the folder `pictures`. All that show the same file share the name.
+    pub picture: Arc<str>,
     pub columns: i32,
     pub rows: i32,
     /// Counted from 0, from left to right and then from top to bottom.
@@ -241,12 +242,51 @@ impl Item {
     }
 }
 
+/// What many items of a picture have in common, such as the name of a file. Each of these is kept
+/// once and handed out again, so that making a picture does not ask for memory for every item
+/// of it.
+#[derive(Default)]
+struct Shared {
+    names: BTreeSet<Arc<str>>,
+    /// Of the forms with straight sides, by the form and how it is mirrored.
+    corners: BTreeMap<(u8, bool, bool), Arc<[Vec2]>>,
+}
+
+impl Shared {
+    fn name(&mut self, name: &str) -> Arc<str> {
+        if let Some(known) = self.names.get(name) {
+            return known.clone();
+        }
+        let new: Arc<str> = name.into();
+        self.names.insert(new.clone());
+        new
+    }
+
+    /// What [`Form::outline`] finds. Only a free form has corners of its own.
+    fn outline(
+        &mut self,
+        form: Form,
+        size: Vec2,
+        points: &Points,
+        scale: Vec2,
+    ) -> (Vec2, Vec2, Arc<[Vec2]>) {
+        let outline = || form.outline(size, points, scale);
+        if form == Form::Free {
+            let Outline { middle, size, corners } = outline();
+            return (middle, size, corners.into());
+        }
+        let key = (form as u8, scale.x < Fx::ZERO, scale.y < Fx::ZERO);
+        let corners = self.corners.entry(key).or_insert_with(|| outline().corners.into());
+        (Vec2::ZERO, size, corners.clone())
+    }
+}
+
 impl Frame {
-    fn new(sprite: &Sprite, blocks: &Blocks, is_mirrored: bool) -> Frame {
+    fn new(sprite: &Sprite, blocks: &Blocks, is_mirrored: bool, shared: &mut Shared) -> Frame {
         let sheet = sheet_of(blocks.sheets, &sprite.picture);
         let smooth = sheet.and_then(|sheet| sheet.smooth);
         Frame {
-            picture: sprite.picture.0.clone(),
+            picture: shared.name(&sprite.picture.0),
             columns: sheet.map_or(1, |sheet| sheet.columns),
             rows: sheet.map_or(1, |sheet| sheet.rows),
             number: sprite.frame,
@@ -258,14 +298,14 @@ impl Frame {
         }
     }
 
-    fn of_mark(picture: &str, number: i32, blocks: &Blocks) -> Frame {
+    fn of_mark(picture: &str, number: i32, blocks: &Blocks, shared: &mut Shared) -> Frame {
         let sprite = Sprite { picture: picture.into(), frame: number, ..Sprite::default() };
-        Frame::new(&sprite, blocks, false)
+        Frame::new(&sprite, blocks, false, shared)
     }
 }
 
 impl Painted {
-    fn new(id: EntityId, tiles: &Tiles, blocks: &Blocks) -> Painted {
+    fn new(id: EntityId, tiles: &Tiles, blocks: &Blocks, shared: &mut Shared) -> Painted {
         let (place, size) = tiles.grid(&blocks.objects.place(blocks.place, id));
         let sprite = Sprite { picture: tiles.picture.clone(), ..Sprite::default() };
         let sheet = sheet_of(blocks.sheets, &tiles.picture);
@@ -273,7 +313,7 @@ impl Painted {
         // A backdrop is nothing to walk around in, and its rows could not repeat.
         let layer = Layer::around(id, blocks.objects, blocks.place, blocks.backdrop);
         Painted {
-            frame: Frame::new(&sprite, blocks, false),
+            frame: Frame::new(&sprite, blocks, false, shared),
             cells: tiles.cells.clone(),
             swaps: sheet.map_or_else(Vec::new, |sheet| sheet.swaps(tiles.age)),
             important: sheet
@@ -381,7 +421,8 @@ impl Swarm {
     /// That of an object which is there, also of what is outside of the view.
     pub fn of(blocks: &Blocks, id: EntityId) -> Option<Swarm> {
         let (spot, around) = Spot::of(id, blocks.objects, blocks.place, blocks.overlay);
-        Some(Swarm::new(blocks.particles.get(id)?, (&spot, &around), None, blocks))
+        let particles = blocks.particles.get(id)?;
+        Some(Swarm::new(particles, (&spot, &around), None, blocks, &mut Shared::default()))
     }
 
     /// `at` is where the object is, and the place of the menu that it belongs to. It has no
@@ -391,11 +432,12 @@ impl Swarm {
         at: (&Spot, &Place),
         sight: Option<&Area>,
         blocks: &Blocks,
+        shared: &mut Shared,
     ) -> Swarm {
         let one = Vec2::new(Fx::ONE, Fx::ONE);
         let frame = (!particles.picture.0.is_empty()).then(|| {
             let sprite = Sprite { picture: particles.picture.clone(), ..Sprite::default() };
-            Frame::new(&sprite, blocks, false)
+            Frame::new(&sprite, blocks, false, shared)
         });
         let corners = particles.form.outline(one, &Points::default(), one).corners;
         let soft = particles.soft.clamp(Fx::ZERO, Fx::ONE);
@@ -448,15 +490,23 @@ fn reach_of(text: &Text, words: &str) -> Vec2 {
 }
 
 impl Writing {
-    fn new(text: &Text, words: &str, place: &Place, blocks: &Blocks) -> Writing {
+    fn new(
+        text: &Text,
+        words: &str,
+        place: &Place,
+        blocks: &Blocks,
+        shared: &mut Shared,
+    ) -> Writing {
+        let scale = line_scale(place);
+        // What a text says is seldom said by another one, so it is not looked up.
+        let font = shared.name(&text.font.0);
         let picture = |piece: &Piece| match piece {
-            Piece::Picture(name, number) => Some(Frame::of_mark(name, *number, blocks)),
+            Piece::Picture(name, number) => Some(Frame::of_mark(name, *number, blocks, shared)),
             _ => None,
         };
-        let scale = line_scale(place);
         Writing {
-            text: words.to_owned(),
-            font: text.font.0.clone(),
+            text: words.into(),
+            font,
             align: text.align,
             vertical: text.vertical,
             outline: text.outline.saturating_mul(scale),
@@ -592,6 +642,7 @@ impl Picture {
         let place_of = |id| blocks.objects.place(blocks.place, id);
         let ranking = Ranking::of(blocks);
         let is_shown = |id: EntityId| shown.has(blocks, view, id);
+        let mut shared = Shared::default();
         let mut items: Vec<(i32, Item)> = Vec::new();
         for (id, shape) in blocks.shape.iter().filter(|(id, _)| !shown.leaves_out(*id)) {
             let place = place_of(id);
@@ -601,8 +652,8 @@ impl Picture {
                 continue;
             }
             let scale = line_scale(&place);
-            let Outline { middle, size, corners } =
-                shape.form.outline(shape.size, &shape.points, place.scale);
+            let (middle, size, corners) =
+                shared.outline(shape.form, shape.size, &shape.points, place.scale);
             let look = Look::Shape {
                 form: shape.form,
                 corners,
@@ -619,7 +670,7 @@ impl Picture {
             if !sight.has_around(id, &place, sprite.size) || !is_shown(id) {
                 continue;
             }
-            let mut frame = Frame::new(sprite, blocks, place.scale.x < Fx::ZERO);
+            let mut frame = Frame::new(sprite, blocks, place.scale.x < Fx::ZERO, &mut shared);
             frame.edge_size = frame.edge_size.saturating_mul(line_scale(&place));
             let look = Look::Sprite(frame);
             let item = item(id, &place, sprite.size, sprite.color, look);
@@ -627,7 +678,7 @@ impl Picture {
         }
         let maps = blocks.tiles.iter().filter(|(_, tiles)| !tiles.cells.is_empty());
         for (id, tiles) in maps.filter(|(id, _)| is_shown(*id)) {
-            let painted = Painted::new(id, tiles, blocks);
+            let painted = Painted::new(id, tiles, blocks, &mut shared);
             if painted.area().is_none_or(|area| !sight.has(id, &area)) {
                 continue;
             }
@@ -656,16 +707,17 @@ impl Picture {
                 continue;
             }
             let size = Vec2::new(text.width, text.size);
-            let look = Look::Text(Box::new(Writing::new(text, &words, &place, blocks)));
+            let writing = Writing::new(text, &words, &place, blocks, &mut shared);
+            let look = Look::Text(Box::new(writing));
             let item = item(id, &place, size, text.color, look);
             items.push((text.order, Item { glow: text.glow, ..item }));
         }
-        let swarm_of = |id, particles: &Particles, at: (Spot, Place), moved: Option<Moved>| {
+        let mut swarm_of = |id, particles: &Particles, at: (Spot, Place), moved: Option<Moved>| {
             let sight = match moved {
                 Some(moved) => sight.area.and_then(|sight| moved.sight(sight)),
                 None => sight.area,
             };
-            let swarm = Swarm::new(particles, (&at.0, &at.1), sight.as_ref(), blocks);
+            let swarm = Swarm::new(particles, (&at.0, &at.1), sight.as_ref(), blocks, &mut shared);
             let item =
                 item(id, &place_of(id), Vec2::ZERO, Color::WHITE, Look::Particles(Box::new(swarm)));
             (particles.order, Item { glow: particles.glow, ..item })

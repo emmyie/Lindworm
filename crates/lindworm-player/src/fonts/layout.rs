@@ -202,7 +202,7 @@ impl Sources<'_> {
 /// The picture that stands for a key, if there is one of this name.
 pub fn picture_of(key: &KeyInfo) -> FrameInfo {
     let picture = format!("keys/{}.png", key.name);
-    FrameInfo { picture, columns: 1, rows: 1, ..FrameInfo::default() }
+    FrameInfo { picture: picture.into(), columns: 1, rows: 1, ..FrameInfo::default() }
 }
 
 fn clusters(parts: &[Part], shaping: &mut ShapeContext) -> Vec<Cluster> {

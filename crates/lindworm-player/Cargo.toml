@@ -12,6 +12,7 @@ rust-version.workspace = true
 dev = []
 
 [dependencies]
+foldhash = "0.2"
 lindworm-app.workspace = true
 lindworm-draw.workspace = true
 lindworm-link.workspace = true

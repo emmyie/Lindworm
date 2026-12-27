@@ -4,7 +4,7 @@ use super::layout::{Layout, Sign, Sources};
 use super::*;
 
 fn words(font: &str, text: &str) -> Words {
-    Words { text: text.to_owned(), font: font.to_owned(), ..Words::default() }
+    Words { text: text.into(), font: font.into(), ..Words::default() }
 }
 
 fn item(words: &Words) -> Drawn {
@@ -145,7 +145,7 @@ fn the_name_of_a_key_stays_together() {
 fn letters_and_pictures_appear_one_after_the_other() {
     let mut fonts = Fonts::default();
     let frame =
-        FrameInfo { picture: "coin.png".to_owned(), columns: 1, rows: 1, ..FrameInfo::default() };
+        FrameInfo { picture: "coin.png".into(), columns: 1, rows: 1, ..FrameInfo::default() };
     let text = "{jump}{#ff0000}a{coin.png}{#}b{other}";
     let words = Words {
         keys: vec![key("jump", "Left click")],
@@ -280,6 +280,23 @@ fn a_text_is_only_laid_out_again_if_it_would_look_different() {
     signs(&fonts, &old, wide, &pictures);
     fonts.add("b.ttf", SMOOTH).unwrap();
     assert_eq!(fonts.layouts.count(), 0, "a letter may come from the new font");
+}
+
+#[test]
+fn a_text_that_is_gone_is_forgotten_while_others_stay() {
+    let mut fonts = Fonts::default();
+    let pictures = Pictures::default();
+    let [stays, goes] = ["stays", "goes"].map(|text| words("pixel", text));
+    let layout = |fonts: &Fonts, words: &Words| {
+        Rc::as_ptr(&fonts.layout(&item(words), words, &pictures, true))
+    };
+    let first = layout(&fonts, &stays);
+    layout(&fonts, &goes);
+    for _ in 0..3 {
+        fonts.begin_frame();
+        assert_eq!(layout(&fonts, &stays), first, "it is not laid out again");
+    }
+    assert_eq!(fonts.layouts.count(), 1);
 }
 
 #[test]

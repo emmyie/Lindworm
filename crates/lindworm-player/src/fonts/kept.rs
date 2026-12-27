@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use lindworm_link::{FrameInfo, KeyInfo, Words};
 
@@ -10,20 +11,29 @@ use super::layout::{Layout, picture_of};
 use crate::Pictures;
 
 /// The layouts that this frame and the last one needed. A text that changes all the time, such as
-/// a clock, therefore leaves nothing behind.
+/// a clock, therefore leaves nothing behind. Those that stay on the screen are kept where they
+/// are, so that they cost no more than to be found.
 #[derive(Default)]
 pub struct Layouts {
-    last: RefCell<Known>,
-    now: RefCell<Known>,
+    known: RefCell<Known>,
+    /// Counts the frames.
+    frame: u64,
 }
 
 /// By what the texts say. Those that say the same can still look different.
-type Known = HashMap<String, Vec<(Setting, Rc<Layout>)>>;
+type Known = HashMap<Arc<str>, Vec<Kept>>;
+
+struct Kept {
+    setting: Setting,
+    layout: Rc<Layout>,
+    /// The last frame that needed it.
+    needed: u64,
+}
 
 /// All that a layout depends on besides the text and the fonts that there are.
 #[derive(Clone, PartialEq)]
 struct Setting {
-    font: String,
+    font: Arc<str>,
     anchor: [f32; 2],
     width: Option<f32>,
     shrinks: bool,
@@ -35,13 +45,17 @@ struct Setting {
 
 impl Layouts {
     pub fn begin_frame(&mut self) {
-        std::mem::swap(&mut self.last, &mut self.now);
-        self.now.get_mut().clear();
+        let last = self.frame;
+        self.frame += 1;
+        self.known.get_mut().retain(|_, same| {
+            same.retain(|kept| kept.needed == last);
+            !same.is_empty()
+        });
     }
 
     #[cfg(test)]
     pub fn count(&self) -> usize {
-        self.last.borrow().len() + self.now.borrow().len()
+        self.known.borrow().values().map(Vec::len).sum()
     }
 
     /// When there are other fonts, every letter can be somewhere else.
@@ -51,25 +65,16 @@ impl Layouts {
 
     /// The layout of a text, if this frame or the last one had it.
     pub fn find(&self, asked: &Asked) -> Option<Rc<Layout>> {
-        let find = |known: &Known| {
-            let mut same = known.get(&asked.words.text)?.iter();
-            same.find(|(setting, _)| asked.is_for(setting)).cloned()
-        };
-        let known = find(&self.now.borrow());
-        if let Some((_, layout)) = known {
-            return Some(layout);
-        }
-        let (setting, layout) = find(&self.last.borrow())?;
-        self.put(&asked.words.text, setting, layout.clone());
-        Some(layout)
+        let mut known = self.known.borrow_mut();
+        let mut same = known.get_mut(&*asked.words.text)?.iter_mut();
+        let kept = same.find(|kept| asked.is_for(&kept.setting))?;
+        kept.needed = self.frame;
+        Some(kept.layout.clone())
     }
 
     pub fn keep(&self, asked: &Asked, layout: Rc<Layout>) {
-        self.put(&asked.words.text, asked.setting(), layout);
-    }
-
-    fn put(&self, text: &str, setting: Setting, layout: Rc<Layout>) {
-        self.now.borrow_mut().entry(text.to_owned()).or_default().push((setting, layout));
+        let kept = Kept { setting: asked.setting(), layout, needed: self.frame };
+        self.known.borrow_mut().entry(asked.words.text.clone()).or_default().push(kept);
     }
 }
 

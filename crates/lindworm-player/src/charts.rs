@@ -3,6 +3,7 @@
 //! of a square of cells further out. Only what changed is made again.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use lindworm_draw::{Atlas, Canvas, Color, Shape, Spot};
 use lindworm_link::{Drawn, MapInfo};
@@ -38,7 +39,7 @@ fn level_for(cell: f32) -> u32 {
 /// How the tiles of a map look: their picture and its frames, and what it says about them.
 #[derive(PartialEq)]
 struct Look {
-    picture: String,
+    picture: Arc<str>,
     frames: [i32; 2],
     important: Vec<i32>,
     map_colors: Vec<(i32, [u8; 4])>,

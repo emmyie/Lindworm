@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use foldhash::fast::FixedState;
 use lindworm_draw::{Atlas, Canvas, Color, SIGN_REACH, Shape, Spot};
 use lindworm_link::{Drawn, DrawnLook, Scenery, Words};
 use swash::scale::ScaleContext;
@@ -57,7 +58,8 @@ pub struct Fonts {
 /// All letters that were needed so far.
 struct Letters {
     atlas: Atlas,
-    known: HashMap<Look, Option<Drawing>>,
+    /// Looked at for every letter of every text in every frame, so it is hashed fast.
+    known: HashMap<Look, Option<Drawing>, FixedState>,
     /// The atlas cannot give space back. When it was full, the next frame starts over.
     is_full: bool,
     /// How far the atlas grows.
@@ -107,7 +109,7 @@ impl Default for Fonts {
             count: 3,
             letters: RefCell::new(Letters {
                 atlas: Atlas::new(FIRST_SIZE, 1),
-                known: HashMap::new(),
+                known: HashMap::default(),
                 is_full: false,
                 largest: USUAL_LARGEST,
                 shaping,
@@ -246,7 +248,6 @@ impl Fonts {
         }
         let layout = self.layout(item, words, pictures, true);
         let is_shown = |sign: &&Placed| words.shown.is_none_or(|shown| sign.number < shown);
-        let signs: Vec<&Placed> = layout.signs.iter().filter(is_shown).collect();
         let letters = &mut self.letters.borrow_mut();
         for coat in [Coat::Shadow, Coat::Outline, Coat::Letters] {
             let is_there = match coat {
@@ -254,7 +255,10 @@ impl Fonts {
                 Coat::Outline => words.outline > 0.0,
                 Coat::Letters => true,
             };
-            for sign in signs.iter().filter(|_| is_there) {
+            if !is_there {
+                continue;
+            }
+            for sign in layout.signs.iter().filter(is_shown) {
                 let size = item.half[1] * 2.0 * layout.shrunk;
                 let brush = Brush { item, words, coat, size };
                 let shape = brush.shape(sign, letters, pictures);

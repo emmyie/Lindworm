@@ -514,8 +514,9 @@ pub enum DrawnLook {
         /// The shorter sides are half circles.
         round: bool,
         /// Where a form with straight sides has its corners, in halves of the width and
-        /// height. There are none for a box and for something round.
-        corners: Vec<[f32; 2]>,
+        /// height. There are none for a box and for something round. Shapes of the same
+        /// form share them.
+        corners: Arc<[[f32; 2]]>,
         corner: f32,
         border: f32,
         border_color: [u8; 4],
@@ -663,8 +664,8 @@ pub struct Dot {
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct Words {
     /// With the marks of [`lindworm_world::pieces`].
-    pub text: String,
-    pub font: String,
+    pub text: Arc<str>,
+    pub font: Arc<str>,
     /// The place of the item is at the left end (-1), in the middle (0) or at the right
     /// end (1) of the text, and at its bottom (-1), in the middle (0) or at its top (1).
     pub anchor: [f32; 2],
@@ -710,7 +711,7 @@ pub struct TileChunk {
 /// One frame of a picture. See [`lindworm_world::Frame`].
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct FrameInfo {
-    pub picture: String,
+    pub picture: Arc<str>,
     pub columns: i32,
     pub rows: i32,
     pub number: i32,

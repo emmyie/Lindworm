@@ -10,6 +10,7 @@ The rules and the simulation were fine to draw from. The problem was that almost
 - **Everything was converted and uploaded again**, because shapes were turned into pixels on the processor, so any movement of the camera changed every number.
 - **The two ticks that a frame blends were matched again in every frame**, with a copy of every item.
 - **The window cache of charts and the cut of large maps did work that grew with the whole map**, not with what changed.
+- **Every item asked for memory of its own.** The name of a picture or a font and the corners of a shape were copied for each item that showed them, and every text was laid out again in every frame.
 
 The sprite path (one shape per sprite per frame) was kept, because it was not one of these: its cost grows with what is on the screen, and that changes every tick anyway.
 
@@ -35,6 +36,8 @@ Picture ──link::picture──▶ Scenery ──handover──▶  ──pain
 | Charts (small pictures of far maps) | `Charts` in `Pictures` | while shown, up to 16,384 | a chunk in them changes |
 | Atlases of pictures and letters | `Pictures`, `Fonts` | the program | a picture changes, or a new letter is needed |
 | Shapes of sprites, texts, particles | the canvas | one frame | every frame |
+| Names of pictures and fonts, corners of a form | shared by the items of one picture | as long as the picture lives | once for each name, and for each form and way of mirroring |
+| Layout of a text (letters in lines) | `Layouts` in `Fonts` (player) | while the text is shown, and one frame more | the text, its font or its width changes |
 | Light textures for glow | `Bloom` (renderer) | while their size is used | the window or a viewport changes size |
 
 ## Maps
@@ -56,7 +59,7 @@ Invalidation is by identity, not by watching edits: a `Field` has a lasting id a
 - The renderer splits a window that is larger than one texture into pieces, so there is no cap on the map.
 - At most 64 windows are kept at once (one per map and view).
 - The work of a frame is handed to the card in pieces of at most 500 million pixels, tiles included, so that no single one runs so long that the driver gives up on the card.
-- Everything on the screen except map tiles is still a shape made every frame: sprites, texts, particles and ribbons.
+- Everything on the screen except map tiles is still a shape made every frame: sprites, texts, particles and ribbons. What they name and the corners of their forms are shared between the items that show the same, and a text that does not change is not laid out again.
 
 ## Threads and waiting
 

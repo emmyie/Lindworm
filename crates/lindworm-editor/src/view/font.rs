@@ -66,12 +66,8 @@ fn samples(workspace: &Workspace, ui: &Ui, area: Rect, (font, size): (&str, f32)
     let mut canvas = Canvas::new([1.0; 2]);
     let mut height = 0.0;
     for text in SAMPLES {
-        let words = Words {
-            text: text.to_owned(),
-            font: font.to_owned(),
-            anchor: [-1.0, 1.0],
-            ..Words::default()
-        };
+        let words =
+            Words { text: text.into(), font: font.into(), anchor: [-1.0, 1.0], ..Words::default() };
         let item = Drawn {
             glow: 0.0,
             object: 0,

@@ -101,7 +101,7 @@ fn show_size(workspace: &Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &Sheet)
 
 /// Only to find the place of a frame. Whether it is smooth, whoever draws it has to know.
 pub(super) fn frame_of(sheet: &Sheet, number: i32) -> FrameInfo {
-    let (picture, columns, rows) = (sheet.picture.clone(), sheet.columns, sheet.rows);
+    let (picture, columns, rows) = (sheet.picture.as_str().into(), sheet.columns, sheet.rows);
     FrameInfo { picture, columns, rows, number, ..FrameInfo::default() }
 }
 

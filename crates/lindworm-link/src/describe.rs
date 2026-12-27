@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use lindworm_world::{
     Align, Angle, AnyRows, Area, Bend, Blocks, EntityId, Field, Form, Frame, Fx, Kind, Look,
     Painted, Picture, Pointer, Project, Scene, Settings, Swap, Vec2, Vertical, Wish, Writing,
@@ -128,12 +131,17 @@ pub fn picture(picture: &Picture) -> Scenery {
 /// The same with a [`Scenery::origin`] that somebody else chose.
 pub fn picture_from(picture: &Picture, origin: [i32; 2]) -> Scenery {
     let from = Origin::new(origin);
+    // Items that share their corners in the picture share them here too.
+    let mut shared: BTreeMap<*const Vec2, Arc<[[f32; 2]]>> = BTreeMap::new();
     let items = picture.items.iter().map(|item| {
         let mut center = item.center;
         let look = match &item.look {
             Look::Shape { form, corners, corner, border, border_color } => DrawnLook::Shape {
                 round: matches!(form, Form::Round | Form::Capsule),
-                corners: corners.iter().map(|at| point(*at)).collect(),
+                corners: shared
+                    .entry(corners.as_ptr())
+                    .or_insert_with(|| corners.iter().map(|at| point(*at)).collect())
+                    .clone(),
                 corner: number(*corner),
                 border: number(*border),
                 border_color: border_color.0,
@@ -371,4 +379,44 @@ pub fn exact_point(value: Vec2) -> [f64; 2] {
 /// Counterclockwise.
 pub fn radians(angle: Angle) -> f32 {
     f32::from(angle.raw()) / 65_536.0 * std::f32::consts::TAU
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_world::{Game, Scene, Shape};
+
+    use super::*;
+
+    lindworm_world::project! {
+        components {}
+        systems {}
+    }
+
+    #[test]
+    fn what_a_picture_shares_is_shared_by_its_scenery() {
+        let mut world = World::new(0, &Scene::default());
+        for _ in 0..2 {
+            let id = world.objects.add("Slope");
+            world.place.set(id, lindworm_world::Place::default());
+            world.shape.set(id, Shape { form: Form::Ramp, ..Shape::default() });
+            world.sprite.set(
+                id,
+                lindworm_world::Sprite {
+                    picture: "a.png".into(),
+                    ..lindworm_world::Sprite::default()
+                },
+            );
+        }
+        let scenery = picture(&world.pictures_in(0).remove(0));
+        let (mut names, mut corners) = (Vec::new(), Vec::new());
+        for item in &scenery.items {
+            match &item.look {
+                DrawnLook::Sprite(frame) => names.push(&frame.picture),
+                DrawnLook::Shape { corners: own, .. } => corners.push(own),
+                _ => {}
+            }
+        }
+        assert!(Arc::ptr_eq(names[0], names[1]));
+        assert!(Arc::ptr_eq(corners[0], corners[1]));
+    }
 }

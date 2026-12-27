@@ -794,6 +794,7 @@ dependencies = [
 name = "lindworm-player"
 version = "0.2.0"
 dependencies = [
+ "foldhash",
  "lindworm-app",
  "lindworm-draw",
  "lindworm-link",

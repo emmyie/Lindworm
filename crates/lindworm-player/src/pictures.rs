@@ -160,7 +160,7 @@ impl Pictures {
 
     /// Which pixels of a frame are at least half as strong as they can be.
     pub fn seen(&self, frame: &FrameInfo) -> Option<Seen> {
-        let loaded = self.loaded.get(&frame.picture)?;
+        let loaded = self.loaded.get(&*frame.picture)?;
         let [width, height] = loaded.size;
         let whole = Spot { left: 0, top: 0, width, height, page: 0 };
         let spot = part(whole, frame, frame.number)?;
@@ -200,7 +200,7 @@ impl Pictures {
 
     /// The mean color of all pixels of a frame, which are multiplied with their opacity.
     pub(crate) fn mean(&self, frame: &FrameInfo, number: i32) -> [u8; 4] {
-        let Some(loaded) = self.loaded.get(&frame.picture) else {
+        let Some(loaded) = self.loaded.get(&*frame.picture) else {
             // As strong as the box that is shown for a tile without a picture.
             let Color([r, g, b, _]) = MISSING;
             return [r / 4, g / 4, b / 4, 64];
@@ -271,7 +271,7 @@ impl Pictures {
 
     /// The same for another frame of the picture.
     fn spot_of(&self, frame: &FrameInfo, number: i32) -> Option<Spot> {
-        let spot = self.loaded.get(&frame.picture)?.spot?;
+        let spot = self.loaded.get(&*frame.picture)?.spot?;
         part(spot, frame, number)
     }
 
@@ -396,8 +396,7 @@ fn place_in(textures: &mut PictureTextures, size: [u32; 2], pixels: &[u8]) -> Op
 
 /// Where the first frame of an image is that is cut into this many.
 pub(crate) fn frame_of(image: &Image, columns: i32, rows: i32) -> Option<Spot> {
-    let picture = String::new();
-    let frame = FrameInfo { picture, columns, rows, number: 0, ..FrameInfo::default() };
+    let frame = FrameInfo { columns, rows, number: 0, ..FrameInfo::default() };
     let whole = Spot { left: 0, top: 0, width: image.width, height: image.height, page: 0 };
     part(whole, &frame, 0)
 }
@@ -477,7 +476,7 @@ mod tests {
     }
 
     fn frame(columns: i32, rows: i32, number: i32) -> FrameInfo {
-        let picture = "a.png".to_owned();
+        let picture = "a.png".into();
         FrameInfo { picture, columns, rows, number, ..FrameInfo::default() }
     }
 
@@ -658,7 +657,7 @@ mod tests {
         assert_eq!(page("small.png"), 0);
         let (tall, wide) = (page("tall.png"), page("wide.png"));
         assert!(tall >= OWN_TEXTURE && wide >= OWN_TEXTURE && tall != wide);
-        let second = FrameInfo { picture: "wide.png".to_owned(), ..frame(2, 1, 1) };
+        let second = FrameInfo { picture: "wide.png".into(), ..frame(2, 1, 1) };
         let spot = pictures.spot(&second).unwrap();
         assert_eq!((spot.left, spot.width, spot.page), (2500, 2500, wide));
         // Also those in textures of their own come out of them again.
