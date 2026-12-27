@@ -15,7 +15,7 @@ mod pool;
 mod slot;
 mod work;
 
-pub use cores::{cores, use_cores};
+pub use cores::{cores, limit_cores, use_cores};
 pub use pool::{each, each_block, is_helper, run};
 pub use slot::{Open, Seen, Slot};
 pub use work::Work;

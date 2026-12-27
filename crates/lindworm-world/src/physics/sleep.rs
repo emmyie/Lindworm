@@ -270,11 +270,12 @@ pub fn count_calm(tick: &mut Tick, resting: &Resting) -> bool {
         pin.movers.iter().for_each(|mover| is_held[*mover] = true);
     }
     let mut is_any = false;
+    let is_on = world.scenes.game.sleeping;
     for (id, index) in bodies {
         let mover = &mut movers[*index];
         let slow = if is_held[*index] { CALM } else { CALM_ALONE };
         // What something hit while it was far has to be able to rest again.
-        let may_sleep = world.body[*id].sleeps || resting.is_roused(*id);
+        let may_sleep = is_on && world.body[*id].sleeps || resting.is_roused(*id);
         let is_calm = may_sleep && mover.is_slower(slow, reach[*index]);
         mover.calm = if is_calm { (mover.calm + 1).min(PATIENCE) } else { 0 };
         if resting.is_far(*id) {

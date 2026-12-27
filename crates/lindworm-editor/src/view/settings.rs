@@ -847,7 +847,7 @@ mod tests {
         assert_eq!(bench.find("ctrl d"), ["Duplicate"]);
         assert_eq!(bench.find("theme"), ["other"]);
         assert_eq!(bench.find("alias"), ["Smooth edges (anti-aliasing)"]);
-        assert_eq!(bench.find("physics"), ["Gravity"]);
+        assert_eq!(bench.find("physics"), ["Gravity", "Bodies that lie still sleep"]);
         assert!(bench.find("nothing like this").is_empty());
     }
 }

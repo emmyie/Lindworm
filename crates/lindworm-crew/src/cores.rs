@@ -6,13 +6,16 @@ use std::thread::available_parallelism;
 /// Zero until somebody asks or decides.
 static CORES: AtomicU32 = AtomicU32::new(0);
 
+/// What the game asks for at most, or 0.
+static LIMIT: AtomicU32 = AtomicU32::new(0);
+
 /// How many threads work together at most.
 ///
 /// These are the real cores of the processor. Most of them can run two threads, but the second
 /// one adds little to work like physics. It also makes everybody wait as soon as another program
-/// needs one of them.
+/// needs one of them. A game can ask for fewer, see [`limit_cores`].
 pub fn cores() -> u32 {
-    match CORES.load(Ordering::Relaxed) {
+    let found = match CORES.load(Ordering::Relaxed) {
         0 => {
             let found = found();
             // Somebody may have decided meanwhile.
@@ -20,7 +23,16 @@ pub fn cores() -> u32 {
             CORES.load(Ordering::Relaxed)
         }
         cores => cores,
+    };
+    match LIMIT.load(Ordering::Relaxed) {
+        0 => found,
+        limit => found.min(limit),
     }
+}
+
+/// Uses at most this many cores from now on, or all of them with 0.
+pub fn limit_cores(count: u32) {
+    LIMIT.store(count, Ordering::Relaxed);
 }
 
 /// Uses this many cores from now on, but at least one. Runs stay the same with any number.

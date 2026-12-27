@@ -67,6 +67,12 @@ pub struct GameSettings {
     pub background: Color,
     /// Of a body in a scene that has no gravity of its own.
     pub gravity: Fx,
+    /// Whether physics may rest bodies that lie still, which saves a lot of time. Without it,
+    /// none does, whatever it says of itself.
+    pub sleeping: bool,
+    /// The most cores of the processor that the game uses, or 0 for all of them. Runs stay the
+    /// same with any number.
+    pub cores: i32,
     /// The code of the language that the texts of the scenes are written in, such as `en`.
     pub language: String,
     /// What objects do far from all players, unless their component `far` says something else.
@@ -101,6 +107,8 @@ impl Default for GameSettings {
             smooth_pictures: false,
             background: Color::hex(0x14_16_1B),
             gravity: Fx::int(20),
+            sleeping: true,
+            cores: 0,
             language: "en".to_owned(),
             far: WhenFar::Runs,
             far_every: 10,
@@ -163,7 +171,7 @@ impl GameSettings {
     }
 
     /// The name of every setting, and its value as it is in the file.
-    pub fn values(&self) -> [(&'static str, String); 22] {
+    pub fn values(&self) -> [(&'static str, String); 24] {
         let GameSettings {
             title,
             version,
@@ -181,6 +189,8 @@ impl GameSettings {
             smooth_pictures,
             background,
             gravity,
+            sleeping,
+            cores,
             language,
             far,
             far_every,
@@ -205,6 +215,8 @@ impl GameSettings {
             ("smooth_pictures", smooth_pictures.to_string()),
             ("background", background.to_string()),
             ("gravity", short(gravity, Fx::parse)),
+            ("sleeping", sleeping.to_string()),
+            ("cores", cores.to_string()),
             ("language", language.clone()),
             ("far", far.to_text(&Objects::new())),
             ("far_every", far_every.to_string()),
@@ -244,6 +256,8 @@ impl GameSettings {
                 self.background = Color::parse(value).ok_or("expected a color such as `ffdf9a`")?;
             }
             "gravity" => self.gravity = Fx::parse(value).ok_or("expected a number")?,
+            "sleeping" => self.sleeping = read_switch(value)?,
+            "cores" => self.cores = read_cores(value)?,
             "language" if is_code(value) => self.language = value.to_owned(),
             "language" => return Err("expected the code of a language such as `en`"),
             "far" => {
@@ -287,6 +301,11 @@ fn read_switch(text: &str) -> Result<bool, &'static str> {
 fn read_cap(text: &str) -> Result<i32, &'static str> {
     let cap = text.parse().ok().filter(|cap| (0..=Settings::MOST_FPS).contains(cap));
     cap.ok_or("expected a whole number from 0 to 1000")
+}
+
+fn read_cores(text: &str) -> Result<i32, &'static str> {
+    let cores = text.parse().ok().filter(|cores| *cores >= 0);
+    cores.ok_or("expected a whole number from 0 on")
 }
 
 fn read_rows(text: &str) -> Result<i32, &'static str> {
@@ -336,6 +355,8 @@ mod tests {
             smooth_pictures: true,
             background: Color([1, 2, 3, 4]),
             gravity: fx!(-9.8),
+            sleeping: false,
+            cores: 2,
             language: "pt-BR".to_owned(),
             far: WhenFar::RunsSlower,
             far_every: 30,
@@ -371,6 +392,8 @@ mod tests {
             "far_screens -1",
             "far_objects Gone",
             "load_ticks -1",
+            "cores -1",
+            "sleeping never",
             "resolution -1",
             "background_fps_cap none",
             "language",

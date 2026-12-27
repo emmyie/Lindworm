@@ -38,6 +38,7 @@ pub struct Issue {
 /// Fills an empty world with the main scene, and with the first level if there is
 /// one. Everything that fits is used.
 pub fn load(world: &mut impl Project, all: &Scene) -> Vec<Issue> {
+    lindworm_crew::limit_cores(u32::try_from(all.game.cores).unwrap_or(0));
     let mut issues = fill_rows(world, all);
     let (_, new) = adding(world, all, |loader| loader.add_all("", &all.objects, Within::World));
     issues.extend(new);

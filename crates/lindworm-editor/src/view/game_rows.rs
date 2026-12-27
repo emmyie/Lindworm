@@ -32,6 +32,8 @@ pub enum GameRow {
     SmoothEdges,
     SmoothPictures,
     Gravity,
+    Sleeping,
+    Cores,
     Far,
     FarEvery,
     FarScreens,
@@ -57,7 +59,7 @@ pub struct GamePage<'a> {
 type Pictures<'a> = (&'a PictureFiles, &'a [Sheet]);
 
 impl GameRow {
-    pub const ALL: [(&'static str, GameRow); 22] = [
+    pub const ALL: [(&'static str, GameRow); 24] = [
         ("Game", GameRow::Title),
         ("Game", GameRow::Version),
         ("Game", GameRow::Icon),
@@ -75,6 +77,8 @@ impl GameRow {
         ("Pictures", GameRow::SmoothEdges),
         ("Pictures", GameRow::SmoothPictures),
         ("Physics", GameRow::Gravity),
+        ("Physics", GameRow::Sleeping),
+        ("Speed", GameRow::Cores),
         ("Far from the players", GameRow::Far),
         ("Far from the players", GameRow::FarEvery),
         ("Far from the players", GameRow::FarScreens),
@@ -102,6 +106,8 @@ impl GameRow {
             GameRow::SmoothEdges => "smooth_edges",
             GameRow::SmoothPictures => "smooth_pictures",
             GameRow::Gravity => "gravity",
+            GameRow::Sleeping => "sleeping",
+            GameRow::Cores => "cores",
             GameRow::Far => "far",
             GameRow::FarEvery => "far_every",
             GameRow::FarScreens => "far_screens",
@@ -129,6 +135,8 @@ impl GameRow {
             GameRow::SmoothEdges => "Smooth edges (anti-aliasing)",
             GameRow::SmoothPictures => "Smooth pictures",
             GameRow::Gravity => "Gravity",
+            GameRow::Sleeping => "Bodies that lie still sleep",
+            GameRow::Cores => "Cores of the processor",
             GameRow::Far => "What far things do",
             GameRow::FarEvery => "When run slower, every",
             GameRow::FarScreens => "Far begins after",
@@ -156,6 +164,8 @@ impl GameRow {
             GameRow::SmoothEdges => "Without steps. Rules can change it for the player",
             GameRow::SmoothPictures => "Not for pixel art. A picture can differ",
             GameRow::Gravity => "For bodies without a gravity of their own",
+            GameRow::Sleeping => "Saves time. A body can differ",
+            GameRow::Cores => "0 for all of them. The game plays the same",
             GameRow::Far => "Resting saves time. An object can differ",
             GameRow::FarEvery => "Ticks. There are 60 of them in a second",
             GameRow::FarScreens => "Screens beyond what a player sees",
@@ -211,6 +221,8 @@ pub fn show(ui: &mut Ui, rest: &mut Rect, row: GameRow, page: &mut GamePage, typ
         GameRow::SmoothEdges => switch(ui, id, area, &mut game.smooth_edges),
         GameRow::SmoothPictures => switch(ui, id, area, &mut game.smooth_pictures),
         GameRow::Gravity => show_gravity(ui, id, area, &mut game.gravity),
+        GameRow::Sleeping => switch(ui, id, area, &mut game.sleeping),
+        GameRow::Cores => show_number(ui, id, field, &mut game.cores, i32::MAX),
         GameRow::Far => show_far(ui, id, field, &mut game.far),
         GameRow::FarEvery => show_number(ui, id, field, &mut game.far_every, i32::MAX),
         GameRow::FarScreens => show_screens(ui, id, area, &mut game.far_screens),

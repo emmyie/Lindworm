@@ -37,7 +37,7 @@ You do not have to do anything for it. Bodies that lie on each other sleep toget
 
 Try it: put a box with a **Body** on another one, and wait a second. Then take the lower one away in the running game. The upper one falls at once.
 
-`world.touches.is_asleep(id)` tells whether a body sleeps. Turn **Sleeps** off for one that must never stop, however slowly it moves. A body that touches nothing and drifts goes on by itself, so clouds and planets do not need this. What stands on a moving lift never sleeps either.
+`world.touches.is_asleep(id)` tells whether a body sleeps. Turn **Sleeps** off for one that must never stop, however slowly it moves. A body that touches nothing and drifts goes on by itself, so clouds and planets do not need this. What stands on a moving lift never sleeps either. **Bodies that lie still sleep** in the settings of the project turns it off for the whole game.
 
 ## Forms
 

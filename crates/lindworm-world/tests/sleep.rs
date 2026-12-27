@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Angle, Body, Cell, Collider, EntityId, Form, Fx, Game, Hinge, Layers, Pad, Place, Project, Rng,
-    Scene, Sheet, Tick, Tile, TileForm, Tiles, Vec2, fx, vec2,
+    Angle, Body, Cell, Collider, EntityId, Form, Fx, Game, GameSettings, Hinge, Layers, Pad, Place,
+    Project, Rng, Scene, Sheet, Tick, Tile, TileForm, Tiles, Vec2, fx, vec2,
 };
 use lindworm_run::{Recording, check_rebuild, check_rollback};
 
@@ -92,6 +92,17 @@ impl Pile {
     fn asleep(&self) -> [bool; 3] {
         self.boxes.map(|id| self.world.touches.is_asleep(id))
     }
+}
+
+#[test]
+fn nothing_sleeps_in_a_game_that_says_so() {
+    let game = GameSettings { sleeping: false, ..GameSettings::default() };
+    let mut world =
+        Recording::<World>::new(0, &Scene { game, ..scene() }).first_state().game().clone();
+    fixed(&mut world, "Floor", vec2!(0, -1), vec2!(40, 2));
+    let lying = loose(&mut world, "Box", vec2!(0, 0.5));
+    run(&mut world, 120);
+    assert!(!world.touches.is_asleep(lying));
 }
 
 #[test]
