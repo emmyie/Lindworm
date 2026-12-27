@@ -587,12 +587,18 @@ pub fn restart(new: &mut Objects, old: &Objects) {
     new.continue_after(old);
 }
 
-/// Gets ready for the questions that the system will most likely ask.
-pub fn begin_system(world: &mut impl Project) {
+/// Gets ready for the questions that the system will most likely ask. Returns whether it hid
+/// something from the system, which [`end_system`] has to show again.
+pub fn begin_system(world: &mut impl Project) -> bool {
     world.indexed().begin_system();
     forget_new(world);
     let unseen = world.blocks().resting.unseen();
-    hide(world, unseen);
+    // Going through all tables takes a while, and most games have nothing to hide.
+    let has_hidden = unseen.is_some();
+    if has_hidden {
+        hide(world, unseen);
+    }
+    has_hidden
 }
 
 /// What was added in this tick does not rest yet, wherever it is.
@@ -604,8 +610,10 @@ fn forget_new(world: &mut impl Project) {
     world.resting_mut().forget(&new);
 }
 
-pub fn end_system(world: &mut impl Project) {
-    hide(world, None);
+pub fn end_system(world: &mut impl Project, has_hidden: bool) {
+    if has_hidden {
+        hide(world, None);
+    }
     remove_gone(world);
 }
 
@@ -1342,18 +1350,18 @@ macro_rules! __world {
                 $($crate::System {
                     name: stringify!($always),
                     run: |world, _| {
-                        $crate::__private::begin_system(world);
+                        let has_hidden = $crate::__private::begin_system(world);
                         $always(world);
-                        $crate::__private::end_system(world);
+                        $crate::__private::end_system(world, has_hidden);
                     },
                 },)*
                 $($crate::System {
                     name: stringify!($system),
                     run: |world, _| {
                         if !world.__pause.is_on {
-                            $crate::__private::begin_system(world);
+                            let has_hidden = $crate::__private::begin_system(world);
                             $system(world);
-                            $crate::__private::end_system(world);
+                            $crate::__private::end_system(world, has_hidden);
                         }
                     },
                 },)*
