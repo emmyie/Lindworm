@@ -900,7 +900,9 @@ fn show_field(
     let (value, is_set) = shared_value(workspace, component, field);
     // A map is only counted, so that nothing has to be copied.
     let is_map = field.kind == FieldKind::Tiles;
-    let tiles = value.as_deref().filter(|_| is_map).map(|text| counted.count(text));
+    let painted = workspace.view.painting.tiles_while_painting(first);
+    let tiles = value.as_deref().filter(|_| is_map);
+    let tiles = tiles.map(|text| painted.unwrap_or_else(|| counted.count(text)));
     let value = value.filter(|_| !is_map).map(Cow::into_owned);
     workspace.view.inspector.counted = counted;
     let hovered = ui.hovers(row);

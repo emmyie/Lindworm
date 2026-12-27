@@ -441,7 +441,11 @@ impl CellsWriter {
             self.bands.insert(row, (text, band.iter().map(|chunk| tiles_in(*chunk)).sum()));
         }
         self.last = cells.clone();
-        self.bands.values().rev().map(|(text, _)| text.as_str()).collect()
+        // Room for all of it at once. Growing on the way would copy a large map over and over.
+        let length = self.bands.values().map(|(text, _)| text.len()).sum();
+        let mut text = String::with_capacity(length);
+        self.bands.values().rev().for_each(|(band, _)| text.push_str(band));
+        text
     }
 
     /// How many tiles the map has that was written last.

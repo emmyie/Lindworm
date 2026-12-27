@@ -51,6 +51,8 @@ struct Stroke {
     gesture: u64,
     /// Whether the last frame went on with it.
     is_followed: bool,
+    /// Whether it has changed the map in the document yet.
+    has_written: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -184,6 +186,14 @@ pub struct Painting {
     work: Behind<Result<Cells, String>>,
 }
 
+impl PaintState {
+    /// How many tiles a map has, while a stroke changes it.
+    pub fn tiles_while_painting(&self, map: u32) -> Option<usize> {
+        let stroke = self.stroke.as_ref()?;
+        (stroke.map == map && stroke.has_written).then(|| self.writer.tiles())
+    }
+}
+
 /// The map that is painted, if exactly one is selected.
 pub fn map(workspace: &Workspace) -> Option<u32> {
     let &[id] = workspace.selection.as_slice() else { return None };
@@ -289,7 +299,9 @@ pub fn use_mouse(workspace: &mut Workspace, ui: &mut Ui, area: Rect, at: At) {
         let Some((_, tiles, _)) = workspace.stage.map(id) else { return };
         let (before, now) = (tiles.cells.clone(), tiles.cells.clone());
         let (from, last, is_followed) = (cell, cell, false);
-        let stroke = Stroke { map: id, does, before, now, from, last, gesture, is_followed };
+        let has_written = false;
+        let stroke =
+            Stroke { map: id, does, before, now, from, last, gesture, is_followed, has_written };
         workspace.view.painting.stroke = Some(stroke);
         follow(workspace, cell, true);
     } else if workspace.view.painting.stroke.is_some() {
@@ -369,6 +381,7 @@ fn follow(workspace: &mut Workspace, to: Cell, is_first: bool) {
         workspace.stage.map(stroke.map).is_some_and(|(_, tiles, _)| tiles.cells != stroke.now);
     if is_changed {
         write_map(workspace, stroke.map, stroke.gesture, &stroke.now);
+        stroke.has_written = true;
     }
     workspace.view.painting.stroke = Some(stroke);
 }
@@ -379,15 +392,23 @@ fn complain_about(workspace: &mut Workspace, kind: &str) {
 
 /// Changes the document and what is shown, all of a stroke as one change.
 fn write_map(workspace: &mut Workspace, map: u32, gesture: u64, cells: &Cells) {
-    let writer = &mut workspace.view.painting.writer;
-    let text = writer.write(cells);
-    // The inspector would otherwise read it all again only to count the tiles.
-    workspace.view.inspector.counted.keep(text.clone(), writer.tiles());
+    let text = workspace.view.painting.writer.write(cells);
     let change = stage::set(map, "tiles", "cells", text);
     let name = format!("Paint {}", workspace.selection_name());
     let before = workspace.document.revision();
     workspace.document.apply_during(gesture, &name, vec![change]);
     workspace.show_painted(before, map, cells);
+}
+
+/// Tells the inspector how many tiles a map has that was just painted, so that it does not
+/// read all of it again. Once a stroke is over, since this copies the whole text.
+fn keep_count(workspace: &mut Workspace, map: u32) {
+    let object = workspace.document.object(map);
+    let text = object.and_then(|object| object.part("tiles")?.field("cells"));
+    if let Some(text) = text.map(str::to_owned) {
+        let tiles = workspace.view.painting.writer.tiles();
+        workspace.view.inspector.counted.keep(text, tiles);
+    }
 }
 
 /// Paints on a thread of its own, while a window tells how far it is.
@@ -442,13 +463,19 @@ fn take_over(
         Some(Ok(_)) if workspace.document.revision() != painting.revision => {
             workspace.complain("The scene changed meanwhile, so nothing was painted.");
         }
-        Some(Ok(cells)) => write_map(workspace, painting.map, painting.gesture, &cells),
+        Some(Ok(cells)) => {
+            write_map(workspace, painting.map, painting.gesture, &cells);
+            keep_count(workspace, painting.map);
+        }
     }
 }
 
 /// The button was let go of.
 fn finish(workspace: &mut Workspace) {
     let Some(stroke) = workspace.view.painting.stroke.take() else { return };
+    if stroke.has_written {
+        keep_count(workspace, stroke.map);
+    }
     if stroke.does != Does::Pick {
         // A large rectangle was only shown as an outline, and is painted now.
         let brush = workspace.view.painting.brush.as_ref();
