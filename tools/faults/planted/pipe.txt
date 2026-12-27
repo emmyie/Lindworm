@@ -73,7 +73,7 @@ program: -p lindworm --test link
 
 === more-graph-ticks-are-appended-across-a-gap
 More graph ticks are appended across a gap
-test: -p lindworm-link --lib message::tests::long_graphs_lose_their_first_ticks
+test: -p lindworm-link --lib message::tests::graphs_grow_at_both_ends
 @ crates/lindworm-link/src/message.rs
 <<<
             && self.last() + 1 == next.first

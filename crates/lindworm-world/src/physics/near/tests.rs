@@ -609,8 +609,6 @@ fn it_finds_what_was_added_after_the_index_was_made() {
     compare(&mut world, Vec2::ZERO, fx!(3));
 }
 
-/// WebAssembly has no threads.
-#[cfg(not(target_family = "wasm"))]
 #[test]
 fn threads_can_ask_at_the_same_time() {
     extern crate std;
@@ -624,14 +622,19 @@ fn threads_can_ask_at_the_same_time() {
         make_index(&mut world);
         let places: Vec<Vec2> = (0..40).map(|_| some_place(&mut world)).collect();
         let world = &world;
+        let ask = || {
+            for place in &places {
+                let expected = plain(&world.blocks(), *place, fx!(3));
+                assert_eq!(world.near(*place, fx!(3)), expected, "{round}");
+            }
+        };
         std::thread::scope(|scope| {
             for _ in 0..4 {
-                scope.spawn(|| {
-                    for place in &places {
-                        let expected = plain(&world.blocks(), *place, fx!(3));
-                        assert_eq!(world.near(*place, fx!(3)), expected, "{round}");
-                    }
-                });
+                // Where no thread can be started, as in WebAssembly, the questions are asked
+                // one after the other.
+                if std::thread::Builder::new().spawn_scoped(scope, ask).is_err() {
+                    ask();
+                }
             }
         });
     }
