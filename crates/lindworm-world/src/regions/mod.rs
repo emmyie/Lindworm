@@ -320,8 +320,8 @@ pub(crate) fn update(world: &mut impl Project, delay: u32) -> Vec<Issue> {
     let tick = blocks.tick;
     let Some(level) = blocks.regions.level.clone() else { return Vec::new() };
     let land = blocks.scenes.land.clone();
-    let wanted = keys_around(&blocks, &level, level.side / 2);
-    let kept = keys_around(&blocks, &level, level.side);
+    let (wanted, _) = keys_around(&blocks, &level, level.side / 2);
+    let (kept, is_too_much) = keys_around(&blocks, &level, level.side);
     let leaving: Vec<RegionKey> =
         blocks.regions.active.iter().copied().filter(|key| !kept.contains(key)).collect();
     if !leaving.is_empty() {
@@ -344,6 +344,7 @@ pub(crate) fn update(world: &mut impl Project, delay: u32) -> Vec<Issue> {
     let arriving: Vec<RegionKey> =
         regions.asked.iter().filter(|(_, due)| *due <= tick).map(|(key, _)| *key).collect();
     let mut issues = Vec::new();
+    issues.extend(is_too_much.then(too_much));
     for key in arriving {
         issues.extend(arrive(world, &level, key));
     }
@@ -389,18 +390,30 @@ fn make_ahead(world: &mut impl Project, level: &InRegions) {
     }
 }
 
-/// The regions with anything in them around all that is awake, with this much room around it.
-fn keys_around(blocks: &Blocks, level: &InRegions, room: i32) -> BTreeSet<RegionKey> {
-    let room = Vec2::new(Fx::int(room), Fx::int(room));
-    let corners = |(low, high): (Vec2, Vec2)| {
-        (RegionKey::at(low - room, level.side), RegionKey::at(high + room, level.side))
+/// The regions with anything in them around all that is awake, with this much room around it,
+/// and whether there are more than this computer holds.
+fn keys_around(blocks: &Blocks, level: &InRegions, room: i32) -> (BTreeSet<RegionKey>, bool) {
+    let room_of = |room: i32| Vec2::new(Fx::int(room), Fx::int(room));
+    let corners = |(low, high): (Vec2, Vec2), room: Vec2| {
+        let low = Vec2::new(low.x.saturating_sub(room.x), low.y.saturating_sub(room.y));
+        let high = Vec2::new(high.x.saturating_add(room.x), high.y.saturating_add(room.y));
+        (RegionKey::at(low, level.side), RegionKey::at(high, level.side))
     };
     // Many things that run far away are often close to each other, and are looked up once.
-    let boxes: BTreeSet<_> = crate::resting::areas(blocks).into_iter().map(corners).collect();
+    // Each with the most room that is asked for, so that what is wanted is also kept.
+    let boxes: BTreeSet<_> = crate::resting::areas(blocks)
+        .into_iter()
+        .map(|area| (corners(area, room_of(room)), corners(area, room_of(level.side))))
+        .collect();
     let mut keys = BTreeSet::new();
-    for (low, high) in boxes {
+    let mut is_too_much = false;
+    for ((low, high), most) in boxes {
         if level.generator.is_some() {
             // There is land everywhere.
+            if !fits(level, keys.len(), most) {
+                is_too_much = true;
+                continue;
+            }
             let row = |y| (low.x..=high.x).map(move |x| RegionKey::new(x, y));
             keys.extend((low.y..=high.y).flat_map(row));
         } else if let Some(LandRef(land)) = &blocks.scenes.land {
@@ -409,7 +422,43 @@ fn keys_around(blocks: &Blocks, level: &InRegions, room: i32) -> BTreeSet<Region
         // Rules can leave things where the land has nothing.
         keys.extend(between(&blocks.regions.visited, low, high));
     }
-    keys
+    (keys, is_too_much)
+}
+
+/// Whether the computer can hold these regions besides the others. With a generator there is
+/// land everywhere, so that what is kept awake can take any amount of memory. A run differs
+/// between computers only where one of them could not play it at all.
+fn fits(level: &InRegions, others: impl TryInto<u64>, (low, high): (RegionKey, RegionKey)) -> bool {
+    // What a region takes besides the cells of its maps.
+    const BYTES: u64 = 128;
+    let side = u64::try_from(level.side).unwrap_or(0);
+    let cells = side.saturating_mul(side).saturating_mul(level.maps.iter().map(|_| 1).sum());
+    let each = cells.saturating_mul(4).saturating_add(BYTES);
+    let length = |low: i32, high: i32| u64::try_from(i64::from(high) - i64::from(low) + 1);
+    let [wide, tall] =
+        [(low.x, high.x), (low.y, high.y)].map(|(low, high)| length(low, high).unwrap_or(0));
+    let others = others.try_into().unwrap_or(u64::MAX);
+    let bytes = wide.saturating_mul(tall).saturating_add(others).saturating_mul(each);
+    // Less than this is not worth asking for.
+    let mut probe = Vec::<u8>::new();
+    let fits = bytes < 1 << 24
+        || bytes.try_into().is_ok_and(|bytes| probe.try_reserve_exact(bytes).is_ok());
+    // Without this, the compiler may leave out a reservation that nothing uses.
+    core::hint::black_box(&probe);
+    fits
+}
+
+fn too_much() -> Issue {
+    Issue {
+        row: None,
+        scene: String::new(),
+        object: 0,
+        component: "far".to_owned(),
+        field: "keeps_awake".to_owned(),
+        problem: "more land is awake than fits in memory, and is left out. A `keeps_awake` or \
+                  the height of a camera is very large"
+            .to_owned(),
+    }
 }
 
 /// The top of what this object is in, below the level. Nothing for the level itself and for

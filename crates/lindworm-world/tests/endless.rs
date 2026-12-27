@@ -227,3 +227,16 @@ fn a_run_in_new_land_can_be_rewound_and_rebuilt() {
 fn a_layer_that_needs_itself_says_so() {
     Recording::<World>::new(0, &scene("lake", MemoryLand::default())).first_state();
 }
+
+#[test]
+fn more_awake_land_than_any_computer_holds_is_left_out_and_said() {
+    let mut all = scene("island", MemoryLand::default());
+    let keeps =
+        "lindworm-scene 1\n\nobject 00000030 Beacon\n  place\n  far\n    keeps_awake 10000000\n";
+    let beacon = Scene::parse(keeps).expect("the beacon");
+    all.objects.extend(beacon.objects);
+    let (world, issues) = World::load(7, &all);
+    assert!(issues.iter().any(|issue| issue.field == "keeps_awake"), "{issues:?}");
+    // The land around the camera is made all the same.
+    assert!(tiles(&world, 0).iter().any(Option::is_some));
+}
