@@ -224,3 +224,24 @@ test: -p lindworm-player --lib paint::tests::copies_are_only_left_out_where_they
 ---
     let (heap, closest) = (8.0, 1.0 / 500.0);
 >>>
+
+=== what-is-inside-of-a-moved-object-stays
+Only the moved object is drawn anew, and what is inside of it stays where it was
+test: -p lindworm-editor --lib stage::tests::only_what_moved_is_drawn_anew_where_that_gives_the_same_picture
+@ crates/lindworm-editor/src/stage.rs
+<<<
+        let mut again: BTreeSet<EntityId> = inside.chain(changed.iter().copied()).collect();
+---
+        let mut again: BTreeSet<EntityId> = changed.iter().copied().collect();
+        let _ = inside;
+>>>
+
+=== lines-stay-when-what-they-end-on-moves
+A line or rope stays where it was when what it ends on is moved
+test: -p lindworm-editor --lib stage::tests::only_what_moved_is_drawn_anew_where_that_gives_the_same_picture
+@ crates/lindworm-editor/src/stage.rs
+<<<
+        again.extend(world.line.iter().map(|(id, _)| id));
+        again.extend(world.rope.iter().map(|(id, _)| id));
+---
+>>>
