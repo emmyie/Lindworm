@@ -245,3 +245,25 @@ test: -p lindworm-editor --lib stage::tests::only_what_moved_is_drawn_anew_where
         again.extend(world.rope.iter().map(|(id, _)| id));
 ---
 >>>
+
+=== a-change-taken-back-stays-in-a-chart
+A map that is changed back looks to its chart as it did with the change
+test: -p lindworm-player --lib charts::tests::a_map_that_two_views_show_is_compared_once
+@ crates/lindworm-player/src/charts.rs
+<<<
+        if !is_same {
+            taken.clear();
+        } else if taken.len() == VIEWS_KEPT {
+---
+        if taken.len() == VIEWS_KEPT {
+>>>
+
+=== a-loaded-map-stays-held-twice
+A level that was loaded again is compared with its chart cell by cell in every frame
+test: -p lindworm-world --lib tiles::chunks::tests::equal_chunks_that_are_held_apart_are_shared
+@ crates/lindworm-world/src/tiles/chunks.rs
+<<<
+                        held_twice(key);
+---
+                        let _ = key;
+>>>

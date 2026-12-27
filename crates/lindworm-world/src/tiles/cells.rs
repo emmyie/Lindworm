@@ -290,21 +290,30 @@ impl Cells {
         // Every chunk has a tile, so only those at an edge can have the outermost ones.
         // The editor asks several times in a frame, also about large maps.
         let [[bottom, left], [top, right]] = self.chunks.edges()?;
-        let edges = [
-            [[bottom, left], [bottom, right]],
-            [[top, left], [top, right]],
-            [[bottom, left], [top, left]],
-            [[bottom, right], [top, right]],
-        ];
-        let at_edge = edges.into_iter().flat_map(|[low, high]| self.chunks.within(low, high));
-        let mut cells = at_edge.flat_map(|(key, chunk)| filled(key, chunk)).map(|(cell, _)| cell);
-        let first = cells.next()?;
-        Some(cells.fold([first; 2], |[low, high], cell| {
-            [
-                Cell::new(low.x.min(cell.x), low.y.min(cell.y)),
-                Cell::new(high.x.max(cell.x), high.y.max(cell.y)),
-            ]
-        }))
+        // How far into the chunks of an edge the first tile is, from the edge inwards.
+        // `place` gives the place in a chunk of the cell this far in and this far along.
+        let inwards = |[low, high]: [Key; 2], place: fn(i32, i32) -> i32| {
+            let mut found = SIDE - 1;
+            for (_, chunk) in self.chunks.within(low, high) {
+                let has_tile = |far| (0..SIDE).any(|along| chunk[place(far, along) as usize] != 0);
+                found = (0..found).find(|far| has_tile(*far)).unwrap_or(found);
+                if found == 0 {
+                    break;
+                }
+            }
+            found
+        };
+        let end = SIDE - 1;
+        let from_left = inwards([[bottom, left], [top, left]], |far, row| row * SIDE + far);
+        let from_right =
+            inwards([[bottom, right], [top, right]], |far, row| row * SIDE + (SIDE - 1 - far));
+        let from_bottom =
+            inwards([[bottom, left], [bottom, right]], |far, column| far * SIDE + column);
+        let from_top =
+            inwards([[top, left], [top, right]], |far, column| (SIDE - 1 - far) * SIDE + column);
+        let low = corner([bottom, left]).beside(from_left, from_bottom);
+        let high = corner([top, right]).beside(end - from_right, end - from_top);
+        Some([low, high])
     }
 
     /// Like [`Cells::bounds`], but of whole chunks. It takes no time at all.
@@ -315,7 +324,7 @@ impl Cells {
 
     /// The tiles of the chunks that have a part from the lower left cell `low` to the upper
     /// right cell `high`, shared with these, so that it costs next to nothing.
-    pub(crate) fn only(&self, low: Cell, high: Cell) -> Cells {
+    pub fn only(&self, low: Cell, high: Cell) -> Cells {
         Cells { chunks: self.chunks.only(locate(low).0, locate(high).0) }
     }
 
@@ -353,6 +362,12 @@ impl Cells {
             }
         }
         (Cells { chunks: changed }, gone)
+    }
+
+    /// Shares the chunks of `other` that are equal to its own but held apart, as after a level
+    /// was loaded again. Until then, comparing the two looks at every cell of them.
+    pub fn share_with(&mut self, other: &Cells) {
+        self.chunks.share_with(&other.chunks);
     }
 
     /// Takes over what [`Cells::changed_since`] found.

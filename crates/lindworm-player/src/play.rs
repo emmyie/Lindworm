@@ -1,5 +1,5 @@
 use std::time::Duration;
-use std::{io, mem};
+use std::{io, mem, thread};
 
 use lindworm_app::{
     Controls, Icon, KeyCode, Layer, Program, Quality, Screen, WindowSize, languages, open_window,
@@ -14,10 +14,11 @@ use web_time::{Instant, SystemTime};
 use crate::clock::{Clock, Ended, Ticking};
 use crate::dev::Dev;
 use crate::helper::Helper;
+use crate::paint::Blend;
 use crate::turn::{Done, Running, Seen, Task, turn};
 use crate::{
-    Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, between, hold_mouse,
-    icon_of, layers, paint_crosshair,
+    Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, hold_mouse, icon_of, layers,
+    paint_crosshair,
 };
 
 /// What the keys that the player chose are saved as.
@@ -114,10 +115,11 @@ pub fn play<W: Project + Send>(
         running: Some(Box::new(Running { now: start, before })),
         helper: Helper::new("lindworm-rules", turn::<W>),
         seen,
+        blend: Blend::default(),
         clock: Clock::default(),
         mouse: [0, 0],
         window: 0,
-        has_switched: false,
+        switch: Switch::default(),
         wants_to_quit: false,
         crash: None,
         dev: Dev::default(),
@@ -210,6 +212,34 @@ fn look<W: Project>(seen: &mut Vec<Seen>, ticks: [&Sim<W>; 2], window: u16) {
     }
 }
 
+/// Somebody switched the window between full screen and not, which the rules have to hear of
+/// once. They answer only when their tick is done, which may be frames later.
+#[derive(Default)]
+struct Switch {
+    /// The next tick is to hear of it.
+    is_wanted: bool,
+    /// A tick that heard of it has not been taken back.
+    is_out: bool,
+}
+
+impl Switch {
+    /// Whether the window and the rules, as of the last tick taken back, are full screen.
+    fn note(&mut self, window: bool, rules: bool) {
+        self.is_wanted = window != (rules ^ self.is_out);
+    }
+
+    /// Whether the tick that is handed out now hears of it.
+    fn hand_out(&mut self) -> bool {
+        let is_wanted = mem::take(&mut self.is_wanted);
+        self.is_out |= is_wanted;
+        is_wanted
+    }
+
+    fn take_back(&mut self) {
+        self.is_out = false;
+    }
+}
+
 struct Player<W: Project + Send> {
     package: String,
     /// As the game has it.
@@ -233,12 +263,13 @@ struct Player<W: Project + Send> {
     helper: Helper<Task<W>, Done<W>>,
     /// What the tick before the last one and the last one look like.
     seen: Vec<Seen>,
+    /// The same between the two, as it is shown.
+    blend: Blend,
     clock: Clock,
     mouse: [i16; 2],
     /// The shape of the window, as in [`lindworm_world::Pad::with_window`].
     window: u16,
-    /// Somebody switched the window, and no tick has heard of it yet.
-    has_switched: bool,
+    switch: Switch,
     wants_to_quit: bool,
     crash: Option<Crash>,
     dev: Dev,
@@ -282,7 +313,7 @@ impl<W: Project + Send> Program for Player<W> {
         self.save_keys();
         let fps_cap = controls.current_cap();
         self.since_saving += elapsed;
-        self.has_switched = controls.full_screen != self.settings.full_screen;
+        self.switch.note(controls.full_screen, self.settings.full_screen);
         let mut clock = mem::take(&mut self.clock);
         // The times that the controls have are those of the last frame, and so is this.
         let waited = clock.waited();
@@ -301,7 +332,9 @@ impl<W: Project + Send> Program for Player<W> {
         if let Some(game) = &self.running {
             look(&mut self.seen, [game.before.sim(), &game.now], self.window);
         }
-        let mut views = between(&self.seen[0].views, &self.seen[1].views, part);
+        let [before, now] = [&self.seen[0], &self.seen[1]];
+        let ticks = [before.number, now.number];
+        let views = self.blend.at(ticks, [&before.views, &now.views], part);
         views.iter_mut().for_each(|view| self.keys.fill_in(view));
         let fit = Fit::new(&views[0], screen.size);
         let [x, y] = controls.mouse_pixels;
@@ -312,7 +345,7 @@ impl<W: Project + Send> Program for Player<W> {
         self.fonts.begin_frame();
         self.pictures.begin_frame(1.0);
         let media = Media { pictures: &self.pictures, fonts: &self.fonts };
-        let mut layers = layers(&views, viewport, media);
+        let mut layers = layers(views, viewport, media);
         if let (Some(Layer { canvas, .. }), Some(top)) = (layers.last_mut(), views.last()) {
             if self.settings.pointer == PointerInfo::Crosshair && self.crash.is_none() {
                 paint_crosshair(canvas, Fit::new(top, screen.size).world(from_middle));
@@ -321,7 +354,7 @@ impl<W: Project + Send> Program for Player<W> {
                 show_crash(canvas, crash);
             }
         }
-        self.dev.frame(controls, screen, &mut layers, (&views, waited), media);
+        self.dev.frame(controls, screen, &mut layers, (views, waited), media);
         layers
     }
 
@@ -350,7 +383,7 @@ impl<W: Project + Send> Ticking for Player<W> {
         let Some(game) = self.running.take() else { return };
         let pads = self.keys.pads(self.mouse);
         let mut first = pads.first().with_window(self.window);
-        if mem::take(&mut self.has_switched) {
+        if self.switch.hand_out() {
             first = first.with_switched_window();
         }
         self.keys.next_tick();
@@ -364,6 +397,7 @@ impl<W: Project + Send> Ticking for Player<W> {
         }
         let waiting = Instant::now();
         let done = self.helper.take_back(waits)?;
+        self.switch.take_back();
         // Where there is no other thread, the tick was done when it was begun.
         let waited = if self.helper.is_threaded() { waiting.elapsed() } else { done.took };
         self.dev.note(done.measured);
@@ -397,8 +431,9 @@ impl<W: Project + Send> Ticking for Player<W> {
 
 impl<W: Project + Send> Drop for Player<W> {
     fn drop(&mut self) {
-        // What the last tick chose is saved too.
-        if self.running.is_none() {
+        // What the last tick chose is saved too. Not while the program is already going down:
+        // the thread of the rules may be what stopped, and asking it would panic once more.
+        if self.running.is_none() && !thread::panicking() {
             self.end(true);
         }
         self.save_chosen();
@@ -522,6 +557,25 @@ mod tests {
     lindworm_world::project! {
         components {}
         systems { fail }
+    }
+
+    #[test]
+    fn a_switch_of_the_window_is_told_once() {
+        let mut switch = Switch::default();
+        switch.note(true, false);
+        assert!(switch.hand_out());
+        // The tick is not done within its frame, so the rules still have their old answer.
+        switch.note(true, false);
+        switch.take_back();
+        assert!(!switch.hand_out(), "the next tick would switch the window back");
+        switch.note(true, true);
+        assert!(!switch.hand_out());
+        // Switched again while a tick with the first switch is out.
+        switch.note(false, true);
+        assert!(switch.hand_out());
+        switch.note(true, true);
+        switch.take_back();
+        assert!(switch.hand_out());
     }
 
     #[test]

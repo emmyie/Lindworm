@@ -57,10 +57,10 @@ impl Class {
     }
 }
 
-/// The walls that the walkers of one class have in their way.
 /// So many chunks are worth a thread of their own.
 const CHUNKS: u32 = 64;
 
+/// The walls that the walkers of one class have in their way.
 #[derive(Clone, Default)]
 pub struct Obstacles {
     /// Which grid these are on.

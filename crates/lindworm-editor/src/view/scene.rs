@@ -881,7 +881,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
     if workspace.view.grid && !painting::shows_own_cells(workspace) {
         draw_grid(&mut canvas, view, scenery);
     }
-    lindworm_player::paint(&mut canvas, scenery, workspace.media());
+    lindworm_player::paint_kept(&mut canvas, scenery, workspace.media());
     let mut sketch = Sketch::new(&mut canvas, scenery, point);
 
     let stage = &workspace.stage;
@@ -1389,7 +1389,9 @@ mod tests {
             let mouse = [middle[0] + 0.75, middle[1] - 0.875];
             assert_eq!(pick::object_at(workspace, mouse), Some(stone));
             let area = Rect::new(0.0, 0.0, 900.0, 600.0);
-            let canvas = draw(workspace, &ui, area, mouse, true);
+            let mut canvas = draw(workspace, &ui, area, mouse, true);
+            // The tiles of the map as shapes too.
+            canvas.expand_tiles();
             let camera = canvas.camera;
             let place = |shape: &Shape| [0, 1].map(|axis| shape.center[axis] - camera[axis]);
             canvas.shapes.iter().map(|shape| (place(shape), shape.half)).collect::<Vec<_>>()
@@ -1511,5 +1513,74 @@ mod tests {
         assert_eq!(workspace.selection, [id]);
         // Ctrl Y does not bring back what was given up.
         assert_eq!(workspace.document.next_redo(), None);
+    }
+}
+
+/// `cargo test --release -p lindworm-editor -- --ignored --nocapture bench_`
+#[cfg(test)]
+mod bench {
+    use std::time::Instant;
+
+    use lindworm_document::Change;
+    use lindworm_ui::Theme;
+    use lindworm_world::Scene;
+
+    use super::*;
+    use crate::trial::Bench;
+
+    #[test]
+    #[ignore = "a measurement"]
+    fn bench_dragging() {
+        let ms = |since: Instant| since.elapsed().as_secs_f64() * 1e3;
+        println!(
+            "objects | load ms | draw the view ms | drag one: ms a move | drag all: ms a move"
+        );
+        for count in [1_000_u32, 5_000, 20_000] {
+            let mut bench = Bench::empty("bench-dragging", "Dragging");
+            let workspace = &mut bench.workspace;
+            let mut text = String::from("lindworm-scene 1\n");
+            for number in 0..count {
+                let [id, x, y] = [number + 1000, number % 200, number / 200];
+                text += &format!(
+                    "\nobject {id:08x} Box{number}\n  place\n    position {x} {y}\n  shape\n"
+                );
+            }
+            let scene = Scene::parse(&text).expect("a scene");
+            let ids: Vec<u32> = scene.objects.iter().map(|object| object.id).collect();
+            let objects = scene.objects.into_iter().enumerate().collect();
+            workspace.document.apply("Add", [Change::Insert(objects)]);
+            let start = Instant::now();
+            workspace.update_stage();
+            let load = ms(start);
+            workspace.snap = false;
+            let mut ui = Ui::new(Theme::default());
+            let area = Rect::new(0.0, 0.0, 1600.0, 900.0);
+            let start = Instant::now();
+            for _ in 0..3 {
+                draw(workspace, &ui, area, [0.0, 0.0], true);
+            }
+            let drawing = ms(start) / 3.0;
+            let mut moves = Vec::new();
+            for selected in [vec![ids[0]], ids.clone()] {
+                workspace.selection = selected;
+                workspace.update_stage();
+                let from = workspace.stage.position(ids[0]);
+                workspace.view.gesture = workspace.new_gesture();
+                let mut gesture = start_gesture(workspace, &mut ui, from).expect("a move");
+                let mut times = Vec::new();
+                for step in 1..=5 {
+                    let to = [from[0] + f64::from(step) * 3.0, from[1]];
+                    let start = Instant::now();
+                    follow(workspace, &ui, &mut gesture, to);
+                    workspace.update_stage();
+                    times.push(ms(start));
+                }
+                finish(workspace, &mut ui, gesture, [from[0] + 15.0, from[1]]);
+                workspace.update_stage();
+                times.sort_by(f64::total_cmp);
+                moves.push(format!("{:.1}", times[times.len() / 2]));
+            }
+            println!("{count} | {load:.0} | {drawing:.1} | {} | {}", moves[0], moves[1]);
+        }
     }
 }

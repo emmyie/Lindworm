@@ -191,3 +191,13 @@ test: -p lindworm-world --test rows a_row_can_build_on_another_one
 ---
             for from in bases.iter() {
 >>>
+
+=== an-import-writes-anywhere
+A record of an import can name a file outside the project as its picture
+test: -p lindworm-editor --lib import::record::tests::a_picture_name_that_leads_out_of_the_folder_is_left_out
+@ crates/lindworm-editor/src/import/record.rs
+<<<
+                    if is_plain_name(&file) {
+---
+                    if !file.is_empty() {
+>>>

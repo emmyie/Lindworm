@@ -1,4 +1,5 @@
 use alloc::borrow::{Cow, ToOwned};
+use alloc::boxed::Box;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -87,13 +88,13 @@ pub enum Look {
         border_color: Color,
     },
     Sprite(Frame),
-    Tiles(Painted),
+    Tiles(Box<Painted>),
     /// The tiles of a map of the same object that are at this height, as in [`Grid::row`]. The
     /// map itself then shows nothing.
     TileRow(i64),
-    Text(Writing),
+    Text(Box<Writing>),
     /// All particles of an object. The center and the size of the item mean nothing.
-    Particles(Swarm),
+    Particles(Box<Swarm>),
     /// The angle and the size of the item mean nothing.
     Ribbon(Ribbon),
 }
@@ -336,8 +337,6 @@ impl Painted {
         }))
     }
 
-    /// The heights of its rows, if each of them stands by itself. Those that nobody can see in
-    /// `sight` are left out.
     /// Whether no screen has the pixels to show the cells one by one, in a view that is this
     /// high in the world and takes this share of the height of the window. The painter draws
     /// the map as one flat chart from 2 pixels per cell down.
@@ -348,6 +347,8 @@ impl Painted {
         height >= narrow.saturating_mul(share).saturating_mul(Fx::int(MOST_PIXEL_ROWS / 2))
     }
 
+    /// The heights of its rows, if each of them stands by itself. Those that nobody can see in
+    /// `sight` are left out.
     fn rows(&self, sight: Option<&Area>) -> impl Iterator<Item = i64> {
         let bounds = if self.by_row { self.cells.bounds() } else { None };
         let [low, high] = bounds.map_or([[0, 0], [0, -1]], |bounds| self.grid.room(bounds));
@@ -646,7 +647,7 @@ impl Picture {
             } else {
                 items.extend(rows.map(|row| item(Look::TileRow(row))));
             }
-            items.push(item(Look::Tiles(painted)));
+            items.push(item(Look::Tiles(Box::new(painted))));
         }
         for (id, text) in blocks.text.iter().filter(|(id, _)| !shown.leaves_out(*id)) {
             let place = place_of(id);
@@ -655,7 +656,7 @@ impl Picture {
                 continue;
             }
             let size = Vec2::new(text.width, text.size);
-            let look = Look::Text(Writing::new(text, &words, &place, blocks));
+            let look = Look::Text(Box::new(Writing::new(text, &words, &place, blocks)));
             let item = item(id, &place, size, text.color, look);
             items.push((text.order, Item { glow: text.glow, ..item }));
         }
@@ -665,7 +666,8 @@ impl Picture {
                 None => sight.area,
             };
             let swarm = Swarm::new(particles, (&at.0, &at.1), sight.as_ref(), blocks);
-            let item = item(id, &place_of(id), Vec2::ZERO, Color::WHITE, Look::Particles(swarm));
+            let item =
+                item(id, &place_of(id), Vec2::ZERO, Color::WHITE, Look::Particles(Box::new(swarm)));
             (particles.order, Item { glow: particles.glow, ..item })
         };
         for (id, particles) in blocks.particles.iter().filter(|(id, _)| is_shown(*id)) {

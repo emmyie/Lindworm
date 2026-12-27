@@ -28,7 +28,7 @@ A **development export** is for you, not for players. Switch on **For developmen
 lindworm-editor export path/to/game --dev linux
 ```
 
-It goes to `exports/dev`, apart from what you hand out. In it, **F3** shows and hides what the editor shows in its [statistics](playing.md#see-how-fast-it-runs): how long a frame takes, a tick of your rules, making its picture, painting it and drawing it, the five slowest rules, and how many objects and particles there are. Each time is the average of the last second and the worst of the last two, in milliseconds. A normal export has none of this.
+It goes to `exports/dev`, apart from what you hand out. In it, **F3** shows and hides what the editor shows in its [statistics](playing.md#see-how-fast-it-runs): how long a frame takes, a tick of your rules, making its picture, painting it and drawing it, what the graphics card took, how long the window waited for the rules and for the screen, the five slowest rules, and how many objects and particles there are. Each time is the average of the last second and the worst of the last two, in milliseconds. A normal export has none of this.
 
 ## What it remembers
 

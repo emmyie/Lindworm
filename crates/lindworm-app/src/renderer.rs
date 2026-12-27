@@ -13,6 +13,7 @@ use crate::bloom::{Bloom, LIGHT, attachment, step_format};
 use crate::quality::{Fill, Quality};
 use crate::stopwatch::Stopwatch;
 use crate::stretch::{Stretch, Stretcher};
+use crate::tiles::{Piece, TilePainter, View};
 use crate::window::{Layer, Screen};
 
 /// Draws canvases to a texture of one format.
@@ -20,6 +21,8 @@ struct ShapePainter {
     pipeline: wgpu::RenderPipeline,
     /// The same, for a layer in which something glows.
     pipeline_with_light: wgpu::RenderPipeline,
+    /// Draws the tiles of maps.
+    tiles: TilePainter,
     bloom: Bloom,
     /// The shapes and corners of the picture, which keep their room from one picture to the
     /// next.
@@ -47,6 +50,8 @@ struct ShapePainter {
     goes_first: Option<wgpu::CommandBuffer>,
     /// It was said that something is too large, which is enough once.
     has_told_too_large: bool,
+    /// [`PIXELS_AT_ONCE`], but for the measurement, which measures what games do.
+    pixels_at_once: f32,
 }
 
 impl ShapePainter {
@@ -98,6 +103,8 @@ impl ShapePainter {
         };
         let pipeline = new("fragment", &[color(format)]);
         let pipeline_with_light = new("fragment_with_light", &[color(format), color(LIGHT)]);
+        let targets = [format, LIGHT].map(|format| color(format).expect("it is a color"));
+        let tiles = TilePainter::new(device, &shader, &pipeline.get_bind_group_layout(0), targets);
         let target_size = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("target size"),
             size: 16,
@@ -118,6 +125,7 @@ impl ShapePainter {
         ShapePainter {
             pipeline,
             pipeline_with_light,
+            tiles,
             bloom: Bloom::new(device, format, steps),
             shapes: Vec::new(),
             corners_listed: Vec::new(),
@@ -132,6 +140,7 @@ impl ShapePainter {
             bindings,
             goes_first,
             has_told_too_large,
+            pixels_at_once: PIXELS_AT_ONCE,
         }
     }
 
@@ -149,21 +158,31 @@ impl ShapePainter {
         shapes.clear();
         corners.clear();
         self.bloom.begin();
+        self.tiles.begin();
+        for tiles in layers.iter().flat_map(|layer| &layer.canvas.tiles) {
+            self.tiles.expect(tiles);
+        }
         let mut parts: Vec<Part> = Vec::new();
+        let mut tile_draws = Vec::new();
         for layer in layers {
             let before = corners.len();
             let first = shapes.len();
+            let draws = tile_draws.len();
             shapes.extend(to_pixels(layer).map(|shape| shape.after_corners(before)));
             corners.extend_from_slice(&layer.canvas.corners);
+            // The first shape is the box behind them.
+            self.add_tiles(device, queue, layer, first + 1, &mut tile_draws);
             let bloom = is_glowing(layer).then_some(layer.canvas.bloom);
             match parts.last_mut() {
                 // Without any light, all of them can be drawn in one go.
                 Some(part) if part.bloom.is_none() && bloom.is_none() => {
                     part.shapes.end = shapes.len();
+                    part.tiles.end = tile_draws.len();
                 }
                 _ => {
                     let shapes = first..shapes.len();
-                    parts.push(Part { shapes, bloom, viewport: layer.viewport });
+                    let tiles = draws..tile_draws.len();
+                    parts.push(Part { shapes, tiles, bloom, viewport: layer.viewport });
                 }
             }
         }
@@ -176,21 +195,24 @@ impl ShapePainter {
         let mut encoder = device.create_command_encoder(&Default::default());
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
         if parts.is_empty() {
-            parts.push(Part { shapes: 0..0, bloom: None, viewport: [0.0; 4] });
+            parts.push(Part { shapes: 0..0, tiles: 0..0, bloom: None, viewport: [0.0; 4] });
         }
         for (place, part) in parts.iter().enumerate() {
             let size = [target.width(), target.height()];
             let light =
                 part.bloom.map(|_| self.bloom.light(device, size, part.viewport[3]).clone());
-            let rounds = rounds(&shapes, part.shapes.clone(), size);
+            let mut tiles = &tile_draws[part.tiles.clone()];
+            let rounds = rounds(&shapes, part.shapes.clone(), tiles, size, self.pixels_at_once);
             let last = rounds.len() - 1;
-            for (turn, round) in rounds.into_iter().enumerate() {
+            for (turn, (round, count)) in rounds.into_iter().enumerate() {
+                let (now, later) = tiles.split_at(count);
+                tiles = later;
                 let load = if place == 0 && turn == 0 { clear } else { wgpu::LoadOp::Load };
                 let load_light = if turn == 0 { clear } else { wgpu::LoadOp::Load };
                 let light = light.as_ref().map(|light| Some(attachment(light, load_light)));
                 let mut attachments = vec![Some(attachment(&view, load))];
                 attachments.extend(light);
-                self.draw(&mut encoder, &attachments, &shapes, round);
+                self.draw(&mut encoder, &attachments, &shapes, round, now);
                 if turn < last {
                     let next = device.create_command_encoder(&Default::default());
                     let done = std::mem::replace(&mut encoder, next);
@@ -216,6 +238,7 @@ impl ShapePainter {
         attachments: &[Option<wgpu::RenderPassColorAttachment>],
         shapes: &[Shape],
         round: Range<usize>,
+        tiles: &[TileDraw],
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("shapes"),
@@ -226,8 +249,28 @@ impl ShapePainter {
             multiview_mask: None,
         });
         let has_light = attachments.len() > 1;
+        let mut start = round.start;
+        for draw in tiles {
+            self.draw_shapes(&mut pass, shapes, start..draw.before, has_light);
+            let binding = &self.bindings[draw.binding];
+            self.tiles.draw(&mut pass, binding, draw.kept, draw.places.clone(), has_light);
+            start = draw.before;
+        }
+        self.draw_shapes(&mut pass, shapes, start..round.end, has_light);
+    }
+
+    fn draw_shapes(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        shapes: &[Shape],
+        range: Range<usize>,
+        has_light: bool,
+    ) {
+        if range.is_empty() {
+            return;
+        }
         pass.set_pipeline(if has_light { &self.pipeline_with_light } else { &self.pipeline });
-        for (texture, run) in runs(shapes, round, self.bindings.len()) {
+        for (texture, run) in runs(shapes, range, self.bindings.len()) {
             pass.set_bind_group(0, &self.bindings[texture], &[]);
             for (buffer, first) in self.buffers.iter().zip((0..).step_by(MOST_IN_BUFFER)) {
                 let start = run.start.max(first) - first;
@@ -235,6 +278,63 @@ impl ShapePainter {
                 if start < end {
                     pass.set_vertex_buffer(0, buffer.slice(..));
                     pass.draw(0..6, start as u32..end as u32);
+                }
+            }
+        }
+    }
+
+    /// Puts the tiles of a layer onto the graphics card, and says what to draw of them. The
+    /// shapes of the layer start at `first`.
+    fn add_tiles(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layer: &Layer,
+        first: usize,
+        draws: &mut Vec<TileDraw>,
+    ) {
+        if layer.canvas.tiles.is_empty() {
+            return;
+        }
+        let pixels = Pixels::of(layer);
+        let view =
+            View { camera: layer.canvas.camera, middle: pixels.middle, scale: pixels.scale() };
+        let placed: Vec<(Vec<Piece>, usize)> = layer
+            .canvas
+            .tiles
+            .iter()
+            .map(|tiles| {
+                let looks: Vec<Shape> = tiles.looks.iter().map(|look| pixels.look(look)).collect();
+                let reads = looks.iter().map(Shape::reads).find(|reads| *reads != Reads::Nothing);
+                let binding = reads.map_or(0, |reads| binding_of(reads, self.bindings.len()));
+                (self.tiles.place(device, queue, tiles, &looks, &view), binding)
+            })
+            .collect();
+        for run in &layer.canvas.runs {
+            let tiles = &layer.canvas.tiles[run.tiles];
+            let width = tiles.field.width;
+            let (pieces, binding) = &placed[run.tiles];
+            // Only the places in columns that can be seen cost the card pixels.
+            let seen = tiles.columns.iter().map(ExactSizeIterator::len).sum::<usize>();
+            let share = seen as f32 / (2 * width).max(1) as f32;
+            let [_, _, wide, high] = layer.viewport;
+            let largest = tiles.looks.iter().map(|look| pixels.look(look));
+            let largest = largest.map(|look| covered(&look, wide * high)).fold(0.0, f32::max);
+            let cost = share * largest;
+            for piece in pieces {
+                let start = (run.rows.start * width).max(piece.places.start);
+                let end = (run.rows.end * width).min(piece.places.end);
+                if start >= end {
+                    continue;
+                }
+                // Cut so that no draw is more than one piece of work by itself.
+                let parts = ((end - start) as f32 * cost / self.pixels_at_once).ceil().max(1.0);
+                let step = (end - start).div_ceil(parts as u32).max(1);
+                for from in (start..end).step_by(step as usize) {
+                    let places = from..end.min(from.saturating_add(step));
+                    let (before, kept) = (first + run.before, piece.kept);
+                    let pixels = places.len() as f32 * cost;
+                    draws.push(TileDraw { before, kept, binding: *binding, places, pixels });
                 }
             }
         }
@@ -427,9 +527,7 @@ fn runs(shapes: &[Shape], all: Range<usize>, bindings: usize) -> Vec<(usize, Ran
         let wanted = match shapes[place].reads() {
             // It can be drawn with any of them.
             Reads::Nothing => continue,
-            Reads::Pages => 0,
-            Reads::Own(number) if number + 1 < bindings => number + 1,
-            Reads::Own(_) => 0,
+            reads => binding_of(reads, bindings),
         };
         if wanted != current {
             if start < place {
@@ -440,6 +538,25 @@ fn runs(shapes: &[Shape], all: Range<usize>, bindings: usize) -> Vec<(usize, Ran
     }
     runs.push((current, start..all.end));
     runs
+}
+
+/// Which of the bindings has what a shape reads. There are this many.
+fn binding_of(reads: Reads, bindings: usize) -> usize {
+    match reads {
+        Reads::Own(number) if number + 1 < bindings => number + 1,
+        _ => 0,
+    }
+}
+
+/// Some rows of the tiles of a map, which are drawn before the shape with a place.
+struct TileDraw {
+    before: usize,
+    /// Which textures of [`TilePainter`] have them.
+    kept: usize,
+    binding: usize,
+    places: Range<u32>,
+    /// About how many pixels the card draws for them.
+    pixels: f32,
 }
 
 /// Draws canvases to a window, or to a picture first if the window cannot take them as they
@@ -491,6 +608,8 @@ impl Painter {
 /// Some of the shapes, which are drawn in one go.
 struct Part {
     shapes: Range<usize>,
+    /// Which of the draws of tiles are among them.
+    tiles: Range<usize>,
     /// How strongly something in it shines.
     bloom: Option<f32>,
     viewport: [f32; 4],
@@ -500,28 +619,55 @@ struct Part {
 /// takes a card for broken if one piece takes seconds, and then the game ends, or all
 /// programs do. It is a hundred times a large screen, so only very many large particles need
 /// more than one. Tests have a small screen.
-const PIXELS_AT_ONCE: f32 = if cfg!(test) { 16_384.0 } else { 500_000_000.0 };
+const PIXELS_AT_ONCE: f32 = if cfg!(test) { 16_384.0 } else { PIXELS_IN_GAMES };
+/// Tests take far fewer, so that the splitting is tested too.
+const PIXELS_IN_GAMES: f32 = 500_000_000.0;
 
-/// Splits these shapes into pieces of work. There is always at least one, which may be empty.
-fn rounds(shapes: &[Shape], all: Range<usize>, target: [u32; 2]) -> Vec<Range<usize>> {
+/// About how many pixels the card draws for a shape, on a screen of so many.
+fn covered(shape: &Shape, screen: f32) -> f32 {
+    let [width, height] = shape.half.map(|half| 2.0 * (half.abs() + 1.0 + shape.blur));
+    (width * height).min(screen)
+}
+
+/// Splits these shapes, with the tiles between them, into pieces of work: for each, its shapes and
+/// how many of the draws of tiles. There is always at least one, which may be empty.
+fn rounds(
+    shapes: &[Shape],
+    all: Range<usize>,
+    tiles: &[TileDraw],
+    target: [u32; 2],
+    at_once: f32,
+) -> Vec<(Range<usize>, usize)> {
     let screen = target[0] as f32 * target[1] as f32;
-    let (mut rounds, mut start, mut pixels) = (Vec::new(), all.start, 0.0);
-    for (place, shape) in all.clone().zip(&shapes[all.clone()]) {
-        let [width, height] = shape.half.map(|half| 2.0 * (half.abs() + 1.0 + shape.blur));
-        pixels += (width * height).min(screen);
-        if pixels > PIXELS_AT_ONCE {
-            rounds.push(start..place + 1);
-            (start, pixels) = (place + 1, 0.0);
+    let mut rounds = Vec::new();
+    let (mut start, mut pixels, mut count) = (all.start, 0.0, 0);
+    let mut tiles = tiles.iter().peekable();
+    // The last turn takes the tiles that come after all shapes.
+    for place in all.start..=all.end {
+        while let Some(draw) = tiles.next_if(|draw| draw.before <= place) {
+            (pixels, count) = (pixels + draw.pixels, count + 1);
+            if pixels > at_once {
+                rounds.push((start..place, count));
+                (start, pixels, count) = (place, 0.0, 0);
+            }
+        }
+        let Some(shape) = shapes[..all.end].get(place) else { break };
+        pixels += covered(shape, screen);
+        if pixels > at_once {
+            rounds.push((start..place + 1, count));
+            (start, pixels, count) = (place + 1, 0.0, 0);
         }
     }
-    if start < all.end || rounds.is_empty() {
-        rounds.push(start..all.end);
+    if start < all.end || count > 0 || rounds.is_empty() {
+        rounds.push((start..all.end, count));
     }
     rounds
 }
 
 fn is_glowing(layer: &Layer) -> bool {
-    layer.canvas.bloom > 0.0 && layer.canvas.shapes.iter().any(|shape| shape.glow > 0.0)
+    let tiles = layer.canvas.tiles.iter().flat_map(|tiles| &tiles.looks);
+    layer.canvas.bloom > 0.0
+        && layer.canvas.shapes.iter().chain(tiles).any(|shape| shape.glow > 0.0)
 }
 
 fn upload(queue: &wgpu::Queue, texture: &wgpu::Texture, atlas: &mut Atlas) {
@@ -588,39 +734,77 @@ fn write_rows(
 /// Converts a layer to pixels from the top left of the window, behind a box
 /// with its background color.
 fn to_pixels(layer: &Layer) -> impl Iterator<Item = Shape> {
-    let Layer { viewport: [left, top, width, height], canvas } = layer;
-    let scale = [width / canvas.view_half[0] / 2.0, height / canvas.view_half[1] / 2.0];
-    let middle = [left + width / 2.0, top + height / 2.0];
-    let [camera_x, camera_y] = canvas.camera;
-    let point = move |[x, y]: [f32; 2]| {
-        [middle[0] + (x - camera_x) * scale[0], middle[1] - (y - camera_y) * scale[1]]
-    };
-    let edges = [*left, *top, left + width, top + height];
-    let backdrop = Shape::rect(middle, [width / 2.0, height / 2.0], canvas.background);
-    let shapes = canvas.shapes.iter().map(move |shape| {
-        let [clip_left, clip_top] = point([shape.clip[0], shape.clip[3]]);
-        let [clip_right, clip_bottom] = point([shape.clip[2], shape.clip[1]]);
+    let Layer { viewport: [_, _, width, height], canvas } = layer;
+    let pixels = Pixels::of(layer);
+    let backdrop = Shape::rect(pixels.middle, [width / 2.0, height / 2.0], canvas.background);
+    let shapes =
+        canvas.shapes.iter().map(move |shape| pixels.shape(shape, pixels.point(shape.center)));
+    std::iter::once(backdrop).chain(shapes)
+}
+
+/// How the units of the world of a layer are turned into pixels of the window.
+#[derive(Clone, Copy)]
+struct Pixels {
+    scale: [f32; 2],
+    middle: [f32; 2],
+    camera: [f32; 2],
+    /// The left, top, right and bottom of the viewport.
+    edges: [f32; 4],
+}
+
+impl Pixels {
+    fn of(layer: &Layer) -> Pixels {
+        let Layer { viewport: [left, top, width, height], canvas } = layer;
+        let scale = [width / canvas.view_half[0] / 2.0, height / canvas.view_half[1] / 2.0];
+        let middle = [left + width / 2.0, top + height / 2.0];
+        let edges = [*left, *top, left + width, top + height];
+        Pixels { scale, middle, camera: canvas.camera, edges }
+    }
+
+    /// Pixels for a unit of the world, to the right and upwards.
+    fn scale(&self) -> [f32; 2] {
+        [self.scale[0], -self.scale[1]]
+    }
+
+    fn point(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        [
+            self.middle[0] + (x - self.camera[0]) * self.scale[0],
+            self.middle[1] - (y - self.camera[1]) * self.scale[1],
+        ]
+    }
+
+    /// What a tile looks like, with its center counted from the middle of its cell.
+    fn look(&self, look: &Shape) -> Shape {
+        let [x, y] = look.center;
+        self.shape(look, [x * self.scale[0], -y * self.scale[1]])
+    }
+
+    /// A shape with its center there, and all else of it in pixels too.
+    #[inline]
+    fn shape(&self, shape: &Shape, center: [f32; 2]) -> Shape {
+        let [scale_x, scale_y] = self.scale;
+        let [clip_left, clip_top] = self.point([shape.clip[0], shape.clip[3]]);
+        let [clip_right, clip_bottom] = self.point([shape.clip[2], shape.clip[1]]);
         Shape {
-            center: point(shape.center),
-            half: [shape.half[0] * scale[0], shape.half[1] * scale[1]],
+            center,
+            half: [shape.half[0] * scale_x, shape.half[1] * scale_y],
             turn: [shape.turn[0], -shape.turn[1]],
-            border: shape.border * scale[1],
-            blur: shape.blur * scale[1],
+            border: shape.border * scale_y,
+            blur: shape.blur * scale_y,
             corners: match shape.corners {
                 // Two directions, which go down on the screen as they go up in the world.
-                [a, b, c, d] if shape.is_chart() => [a, -b, c, -d].map(|way| way * scale[1]),
-                corners => corners.map(|corner| corner * scale[1]),
+                [a, b, c, d] if shape.is_chart() => [a, -b, c, -d].map(|way| way * scale_y),
+                corners => corners.map(|corner| corner * scale_y),
             },
             clip: [
-                clip_left.max(edges[0]),
-                clip_top.max(edges[1]),
-                clip_right.min(edges[2]),
-                clip_bottom.min(edges[3]),
+                clip_left.max(self.edges[0]),
+                clip_top.max(self.edges[1]),
+                clip_right.min(self.edges[2]),
+                clip_bottom.min(self.edges[3]),
             ],
             ..*shape
         }
-    });
-    std::iter::once(backdrop).chain(shapes)
+    }
 }
 
 /// How many shapes one buffer holds. A buffer may have at most 256 MB, so more shapes need
@@ -997,7 +1181,7 @@ impl WindowRenderer {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_draw::{Canvas, Color, OWN_TEXTURE, Spot};
+    use lindworm_draw::{Canvas, Color, Field, OWN_TEXTURE, Places, Spot, Tiles};
 
     use super::*;
     use crate::waiting::wait_for as now;
@@ -1055,6 +1239,133 @@ mod tests {
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let bytes = buffer.slice(..).get_mapped_range().unwrap();
         bytes.iter().step_by(4).copied().collect()
+    }
+
+    /// Tiles that the shader places look like the shapes they stand for, between other shapes,
+    /// turned, in two views, and where they glow.
+    #[test]
+    fn tiles_look_like_the_shapes_they_stand_for() {
+        let Some((device, queue)) = open() else { return };
+        let target = target(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut painter =
+            ShapePainter::new(&device, target.format(), wgpu::TextureFormat::Rgba16Float);
+        let mut atlas = Atlas::new(64, 4);
+        // Two tiles that differ from side to side and from top to bottom.
+        let pixels = |seed: u32| {
+            let pixel = |at: u32| [(at % 8 * 30 + at / 8 * 7 + seed) as u8, 0, 0, 255];
+            (0..64).flat_map(pixel).collect::<Vec<u8>>()
+        };
+        let spots = [10, 90].map(|seed| atlas.add(8, 8, &pixels(seed)).unwrap());
+        let own = PictureTextures { pages: vec![atlas], own: Vec::new() };
+        let mut pictures = own;
+        painter.load_pictures(&device, &queue, &mut pictures);
+        let white = Color::hex(0xffffff);
+        let looks = |glow: f32| {
+            let tile = |center, half, spot| Shape::tile(center, half, spot, false, white);
+            let boxed = Shape::rect([1.0, -1.0], [3.0; 2], Color::hex(0x800000))
+                .rounded(2.0)
+                .bordered(1.0, Color::hex(0x200000));
+            let looks =
+                [tile([0.0, 1.5], [4.0, 5.0], spots[0]), tile([0.0; 2], [4.0; 2], spots[1])];
+            let looks = looks.into_iter().chain([boxed]);
+            looks.map(|shape| Shape { glow, ..shape }).collect::<Vec<_>>()
+        };
+        let layer = |viewport: [f32; 4], angle: f32, glow: f32| {
+            let mut canvas = Canvas::new([32.0; 2]);
+            (canvas.camera, canvas.background) = ([3.0, -2.0], Color::hex(0x000000));
+            canvas.bloom = if glow > 0.0 { 1.0 } else { 0.0 };
+            let places = (0..6 * 9).map(|place| (place * 7 % 11) % 4).collect();
+            let (sine, cosine) = angle.sin_cos();
+            canvas.tiles.push(Tiles {
+                field: Arc::new(Field::new(9, places)),
+                looks: looks(glow),
+                places: Places {
+                    origin: [-24.0, 18.0],
+                    step: [2.0, 1.0],
+                    turn: [cosine, sine],
+                    first: [0, 0],
+                    across: 4,
+                    down: 7,
+                    shift: 2,
+                },
+                columns: [0..9, 0..9],
+                within: [-1e9, -1e9, 1e9, 1e9],
+            });
+            canvas.rect([0.0; 2], [30.0; 2], Color::hex(0x101010));
+            canvas.tile_rows(0, 0..3);
+            canvas.rect([-8.0, 8.0], [6.0; 2], Color::hex(0x400000));
+            canvas.tile_rows(0, 3..4);
+            canvas.tile_rows(0, 4..6);
+            canvas.rect([14.0, -12.0], [4.0; 2], Color::hex(0x600000));
+            Layer { viewport, canvas }
+        };
+        for glow in [0.0, 0.8] {
+            for angle in [0.0, 0.4] {
+                let side = SIDE as f32;
+                let layers = || {
+                    let left = layer([0.0, 0.0, side / 2.0, side], angle, glow);
+                    let right = layer([side / 2.0, 0.0, side / 2.0, side / 2.0], angle, glow);
+                    [left, right]
+                };
+                painter.paint(&device, &queue, &target, &layers());
+                let kept = reds(&device, &queue, &target);
+                let mut shapes = layers();
+                shapes.iter_mut().for_each(|layer| layer.canvas.expand_tiles());
+                assert!(shapes[0].canvas.shapes.len() > 30, "{}", shapes[0].canvas.shapes.len());
+                painter.paint(&device, &queue, &target, &shapes);
+                let expanded = reds(&device, &queue, &target);
+                let apart = kept.iter().zip(&expanded).filter(|(a, b)| a.abs_diff(**b) > 2);
+                let apart = apart.count();
+                assert_eq!(apart, 0, "{apart} pixels differ, glow {glow}, angle {angle}");
+                painter.pixels_at_once = 300.0;
+                painter.paint(&device, &queue, &target, &layers());
+                painter.pixels_at_once = PIXELS_AT_ONCE;
+                assert_eq!(reds(&device, &queue, &target), kept, "in many pieces of work");
+                assert!(kept.iter().filter(|red| **red > 40).count() > 200, "something is drawn");
+            }
+        }
+    }
+
+    /// Two maps, of which one changes: only that one goes to the graphics card again.
+    #[test]
+    fn only_the_tiles_of_a_map_that_changed_are_written_again() {
+        let Some((device, queue)) = open() else { return };
+        let target = target(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let mut painter =
+            ShapePainter::new(&device, target.format(), wgpu::TextureFormat::Rgba16Float);
+        let mut fields = [1, 1].map(|place| Arc::new(Field::new(4, vec![place; 16])));
+        let mut draw = |fields: &[Arc<Field>; 2]| {
+            let mut canvas = Canvas::new([32.0; 2]);
+            for (field, x) in fields.iter().zip([-24.0, 8.0]) {
+                let look = Shape::rect([0.0; 2], [4.0; 2], RED);
+                let places = Places {
+                    origin: [x, 0.0],
+                    step: [2.0, 2.0],
+                    turn: [1.0, 0.0],
+                    first: [0, 0],
+                    across: 4,
+                    down: 4,
+                    shift: 0,
+                };
+                let within = [-1e9, -1e9, 1e9, 1e9];
+                let columns = [0..4, 0..4];
+                let (field, looks) = (field.clone(), vec![look]);
+                canvas.tiles.push(Tiles { field, looks, places, columns, within });
+                canvas.tile_rows(canvas.tiles.len() - 1, 0..4);
+            }
+            let viewport = [0.0, 0.0, SIDE as f32, SIDE as f32];
+            painter.paint(&device, &queue, &target, &[Layer { viewport, canvas }]);
+            painter.tiles.written
+        };
+        assert_eq!(draw(&fields), 2);
+        assert_eq!(draw(&fields), 2);
+        // The first one is drawn first, and could take what belongs to the second one.
+        Arc::make_mut(&mut fields[0]).change()[0] = 0;
+        assert_eq!(draw(&fields), 3);
+        // A camera that moved on has a new field for the first one.
+        fields[0] = Arc::new(Field::new(4, vec![1; 16]));
+        assert_eq!(draw(&fields), 4);
+        assert_eq!(draw(&fields), 4);
     }
 
     #[test]
@@ -1203,13 +1514,28 @@ mod tests {
         let small = Shape::circle([0.0; 2], 1.0, RED);
         let giant = Shape::circle([0.0; 2], f32::MAX, RED);
         let broken = Shape::circle([f32::NAN; 2], f32::NAN, RED);
-        let split = |shapes: &[Shape], all| rounds(shapes, all, [SIDE; 2]);
+        let split = |shapes: &[Shape], all| {
+            let rounds = rounds(shapes, all, &[], [SIDE; 2], PIXELS_AT_ONCE);
+            rounds.into_iter().map(|(shapes, _)| shapes).collect::<Vec<_>>()
+        };
         assert_eq!(split(&[], 0..0), vec![0..0; 1], "an empty screen is drawn too");
         assert_eq!(split(&[small; 100], 10..90), vec![10..90; 1]);
         // Four of them fill as many pixels as one piece may have.
         assert_eq!(split(&[giant; 12], 1..12), [1..6, 6..11, 11..12]);
         assert_eq!(split(&[giant; 10], 0..10), [0..5, 5..10]);
         assert_eq!(split(&[broken; 10], 0..10), [0..5, 5..10]);
+    }
+
+    #[test]
+    fn tiles_count_towards_a_piece_of_work_too() {
+        let small = Shape::circle([0.0; 2], 1.0, RED);
+        let draw = |before, pixels| TileDraw { before, kept: 0, binding: 0, places: 0..1, pixels };
+        let split = |all, tiles: &[TileDraw]| rounds(&[small; 8], all, tiles, [SIDE; 2], 1000.0);
+        assert_eq!(split(0..8, &[draw(2, 10.0)]), [(0..8, 1)]);
+        // Each of them is more than one piece by itself, before, among and after the shapes.
+        let tiles = [draw(0, 2000.0), draw(3, 2000.0), draw(3, 2000.0), draw(8, 2000.0)];
+        assert_eq!(split(0..8, &tiles), [(0..0, 1), (0..3, 1), (3..3, 1), (3..8, 1)]);
+        assert_eq!(split(0..0, &[draw(0, 10.0)]), [(0..0, 1)], "tiles without shapes");
     }
 
     #[test]
@@ -1340,5 +1666,148 @@ mod tests {
         // marks, as it can be on a busy computer. So one clean try of a few is enough.
         let times: Vec<Duration> = (0..5).map(|_| measured()).collect();
         assert!(times.iter().any(|time| *time < slow / 2), "{times:?}");
+    }
+
+    /// Draws a large picture many times, and prints what that takes on the processor and on
+    /// the card. `cargo test --release -p lindworm-app -- --ignored --nocapture bench_`
+    #[test]
+    #[ignore = "a measurement"]
+    fn bench_drawing() {
+        let Some((device, queue)) = open_fast() else { return };
+        let format = wgpu::TextureFormat::Bgra8Unorm;
+        let size = wgpu::Extent3d { width: 2560, height: 1440, depth_or_array_layers: 1 };
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let mut painter = ShapePainter::new(&device, format, wgpu::TextureFormat::Rgba16Float);
+        painter.pixels_at_once = PIXELS_IN_GAMES;
+        let mut stopwatch = Stopwatch::new(&device, &queue);
+        let mut draw = |painter: &mut ShapePainter, layers: &[Layer], pause: Duration| {
+            if let Some(watch) = &stopwatch {
+                painter.goes_first = Some(watch.start(&device, &target));
+            }
+            std::thread::sleep(pause);
+            let began = Instant::now();
+            painter.paint(&device, &queue, &target, layers);
+            let processor = began.elapsed();
+            if let Some(watch) = &mut stopwatch {
+                watch.stop(&device, &queue, &target);
+            }
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            (processor, stopwatch.as_mut().and_then(|watch| watch.read(&device)))
+        };
+        let layer = |viewport: [f32; 4], shapes: u32, glow: f32| {
+            let mut canvas = Canvas::new([viewport[2] / 2.0, viewport[3] / 2.0]);
+            canvas.bloom = if glow > 0.0 { 0.5 } else { 0.0 };
+            for number in 0..shapes {
+                let x = (number.wrapping_mul(7919) % 2560) as f32 - 1280.0;
+                let y = (number.wrapping_mul(104_729) % 1440) as f32 - 720.0;
+                let shape = Shape::rect([x, y], [2.0; 2], Color::hex(0x3080c0));
+                canvas.shapes.push(Shape { glow, ..shape });
+            }
+            Layer { viewport, canvas }
+        };
+        let screen = [0.0, 0.0, 2560.0, 1440.0];
+        let middle = |mut all: Vec<Duration>| {
+            all.sort();
+            all[all.len() / 2].as_secs_f64() * 1000.0
+        };
+        for shapes in [1_000, 10_000, 100_000, 1_000_000] {
+            let layers = [layer(screen, shapes, 0.0)];
+            let none = Duration::ZERO;
+            let times: Vec<_> = (0..12).map(|_| draw(&mut painter, &layers, none)).collect();
+            let processor = middle(times[2..].iter().map(|time| time.0).collect());
+            let card = middle(times[2..].iter().filter_map(|time| time.1).collect());
+            let bytes = f64::from(shapes) * size_of::<Shape>() as f64 / 1e6;
+            println!(
+                "{shapes} shapes: {processor:.2} ms on the processor, {card:.2} on the card, \
+                {bytes:.1} MB uploaded"
+            );
+        }
+        let quarter = [0.0, 0.0, 1280.0, 720.0];
+        let glows = [layer(quarter, 1, 1.0), layer(screen, 1, 1.0)];
+        for _ in 0..3 {
+            draw(&mut painter, &glows, Duration::ZERO);
+        }
+        let before = crate::bloom::MADE.load(std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..20 {
+            draw(&mut painter, &glows, Duration::ZERO);
+        }
+        let made = crate::bloom::MADE.load(std::sync::atomic::Ordering::Relaxed) - before;
+        println!("glow in a quarter and a whole view: {made} sets of pictures made in 20 frames");
+        // As a map of 4096 by 4096 isometric cells far out: two layers of some 650,000 places.
+        let mut sheet = PictureTextures { pages: vec![Atlas::new(256, 4)], own: Vec::new() };
+        let pixels = [90, 160, 90, 255].repeat(32 * 32);
+        let spot = sheet.pages[0].add(32, 32, &pixels).unwrap();
+        painter.load_pictures(&device, &queue, &mut sheet);
+        let fields: Vec<Arc<Field>> = [1, 3]
+            .map(|every| {
+                let places = (0..544 * 1216).map(|place| u32::from(place % every == 0));
+                Arc::new(Field::new(544, places.collect()))
+            })
+            .into();
+        let tiles = |field: &Arc<Field>| {
+            let look = Shape::tile([0.0; 2], [2.4; 2], spot, false, Color::hex(0xffffff));
+            let mut canvas = Canvas::new([1280.0, 720.0]);
+            canvas.tiles.push(Tiles {
+                field: field.clone(),
+                looks: vec![look],
+                places: Places {
+                    origin: [-1280.0, 720.0],
+                    step: [1.2, 0.6],
+                    turn: [1.0, 0.0],
+                    first: [0, 0],
+                    across: 4,
+                    down: 2,
+                    shift: 2,
+                },
+                columns: [0..544, 0..544],
+                within: [-1e9, -1e9, 1e9, 1e9],
+            });
+            canvas.tile_rows(0, 0..1216);
+            Layer { viewport: screen, canvas }
+        };
+        let layers = [tiles(&fields[0]), tiles(&fields[1])];
+        let times: Vec<_> = (0..12).map(|_| draw(&mut painter, &layers, Duration::ZERO)).collect();
+        let processor = middle(times[2..].iter().map(|time| time.0).collect());
+        let card = middle(times[2..].iter().filter_map(|time| time.1).collect());
+        println!(
+            "two maps far out, {} places: {processor:.2} ms on the processor, {card:.2} on the card",
+            2 * 544 * 1216
+        );
+        let small = [layer(screen, 1, 0.0)];
+        for pause in [0, 20] {
+            let pause = Duration::from_millis(pause);
+            let times: Vec<_> = (0..10).map(|_| draw(&mut painter, &small, pause)).collect();
+            let card = middle(times.iter().filter_map(|time| time.1).collect());
+            println!("one shape, the processor waits {pause:?}: the card says {card:.2} ms");
+        }
+    }
+
+    /// Like `open`, with the card that is fastest and all it can hold.
+    fn open_fast() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let options = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        };
+        let adapter = now(instance.request_adapter(&options)).ok()?;
+        println!("card: {}", adapter.get_info().name);
+        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let required_features = adapter.features() & Stopwatch::NEEDS;
+        let wanted = wgpu::DeviceDescriptor {
+            required_limits: limits,
+            required_features,
+            ..Default::default()
+        };
+        now(adapter.request_device(&wanted)).ok()
     }
 }

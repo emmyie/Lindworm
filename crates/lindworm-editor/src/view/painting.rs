@@ -804,6 +804,7 @@ mod tests {
     use crate::themes::ThemeFiles;
     use crate::trial::Bench;
     use crate::view::{self, Around, pick};
+    use lindworm_world::Tile;
 
     /// The whole window with a map that is painted with one tile.
     struct Painter {
@@ -888,6 +889,66 @@ mod tests {
             let workspace = &self.bench.workspace;
             let id = workspace.document.scene().objects[0].id;
             workspace.stage.map(id).unwrap().1.cells.iter().count()
+        }
+    }
+
+    /// `cargo test --release -p lindworm-editor -- --ignored --nocapture bench_`
+    #[test]
+    #[ignore = "a measurement"]
+    fn bench_painting() {
+        use std::time::Instant;
+        let memory = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+            let line = status.lines().find(|line| line.starts_with("VmRSS"));
+            let kilobytes = line.and_then(|line| line.split_whitespace().nth(1));
+            kilobytes.and_then(|number| number.parse::<f64>().ok()).unwrap_or(0.0) / 1024.0
+        };
+        println!(
+            "side | idle frame ms | paint step ms (middle, worst) | MB after 0, 20, 40 strokes"
+        );
+        for side in [1000_i32, 4000] {
+            let mut painter = Painter::new(&format!("bench-painting-{side}"), "0.1");
+            let mut cells = Cells::default();
+            let tiles = ["0", "1", "2", "3"].map(|tile| Tile::parse(tile).expect("a tile"));
+            let mut random = 1_u64;
+            for y in -side / 2..side / 2 {
+                for x in -side / 2..side / 2 {
+                    random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    cells.set(Cell { x, y }, Some(tiles[(random >> 62) as usize]));
+                }
+            }
+            let map = painter.bench.workspace.document.scene().objects[0].id;
+            let change = vec![stage::set(map, "tiles", "cells", cells.write())];
+            painter.bench.workspace.apply("Fill", change, None);
+            painter.frame(|_| {});
+            painter.frame(|_| {});
+            let start = Instant::now();
+            for _ in 0..10 {
+                painter.frame(|_| {});
+            }
+            let idle = start.elapsed().as_secs_f64() * 100.0;
+            let before = memory();
+            let (mut steps, mut after) = (Vec::new(), Vec::new());
+            for stroke in 0..40 {
+                // The right button takes tiles away, so that every step changes the map.
+                let y = -200.0 + stroke as f32 * 9.0;
+                painter.press([-200.0, y], true, false);
+                for step in 1..8 {
+                    let start = Instant::now();
+                    painter.drag([-200.0 + step as f32 * 45.0, y], true);
+                    steps.push(start.elapsed().as_secs_f64() * 1e3);
+                }
+                painter.release([115.0, y]);
+                if stroke == 19 || stroke == 39 {
+                    after.push(memory());
+                }
+            }
+            steps.sort_by(f64::total_cmp);
+            let (middle, worst) = (steps[steps.len() / 2], steps[steps.len() - 1]);
+            println!(
+                "{side} | {idle:.2} | {middle:.1}, {worst:.1} | {before:.0}, {:.0}, {:.0}",
+                after[0], after[1]
+            );
         }
     }
 

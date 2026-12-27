@@ -149,6 +149,8 @@ impl Bloom {
     }
 
     fn make(&self, device: &wgpu::Device, size: [u32; 2], rows: f32) -> Pictures {
+        #[cfg(test)]
+        MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let step = |format, size| {
             let picture = picture_of(device, format, size);
             let bind = |pipeline| bind_picture(device, pipeline, &self.sampler, &picture);
@@ -208,6 +210,10 @@ impl Bloom {
         });
     }
 }
+
+/// How many sets of pictures for glow were made, for the tests.
+#[cfg(test)]
+pub(crate) static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Fills a picture with what the pipeline makes of another one.
 fn draw(

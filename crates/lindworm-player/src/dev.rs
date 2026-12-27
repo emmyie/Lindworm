@@ -37,6 +37,8 @@ pub(crate) struct Dev {
     is_shown: bool,
     ticks: VecDeque<Measured>,
     frames: VecDeque<FrameTimes>,
+    /// How long each frame stood still until the thread of the rules was done.
+    waits: VecDeque<Duration>,
     lines: Vec<(String, Color)>,
     written: Option<Instant>,
 }
@@ -95,6 +97,7 @@ impl Dev {
         // Standing still for a tick is not painting, and the tick has a time of its own.
         times.program = times.program.saturating_sub(waited);
         push(&mut self.frames, times);
+        push(&mut self.waits, waited);
         if controls.pressed(KeyCode::F3) {
             self.is_shown = !self.is_shown;
             self.written = None;
@@ -135,6 +138,13 @@ impl Dev {
         let graphics = self.frames.iter().filter_map(|frame| frame.graphics);
         if let Some(times) = average_and_worst(graphics.collect::<Vec<_>>().into_iter()) {
             lines.push(timed("Graphics card", times, DRAWING));
+        }
+        if let Some(times) = average_and_worst(self.waits.iter().copied()) {
+            lines.push(timed("Waiting for rules", times, RULES));
+        }
+        // Time to spare, so it is no cause for concern.
+        if let Some(times) = average_and_worst(self.frames.iter().map(|frame| frame.waiting)) {
+            lines.push(timed("Waiting for screen", times, FRAME));
         }
         lines.push(("Slowest rules".to_owned(), PLAIN));
         for (name, times) in self.slowest() {

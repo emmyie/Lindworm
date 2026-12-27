@@ -149,7 +149,12 @@ pub fn uses_of_assets<'a>(
         kind_of(components, component, field).is_some_and(|kind| *kind == asset.field())
     };
     let is_unknown = |component: &str| components.iter().all(|info| info.name != component);
-    let named = fields(scene).map(|(object, component, field, name)| AssetUse {
+    // Only values of fields that could name such a file are read, as one can be as long as a
+    // whole map.
+    let fields = fields(scene).filter(move |(_, component, field, _)| {
+        is_meant(component, field) || is_unknown(component)
+    });
+    let named = fields.map(|(object, component, field, name)| AssetUse {
         object,
         component,
         field,
@@ -168,11 +173,11 @@ pub fn uses_of_assets<'a>(
             _ => vec![found],
         }
     });
+    // In a component that nobody knows, a name is a file if it looks like one.
     let named = named.filter(move |found| {
         !found.name.is_empty()
             && !is_built_in(found.name)
-            && (is_meant(found.component, found.field)
-                || asset.is(found.name) && is_unknown(found.component))
+            && (is_meant(found.component, found.field) || asset.is(found.name))
     });
     let texts = texts_with_pictures(scene, components).filter(move |_| asset == Asset::Picture);
     let marks = texts.flat_map(|TextUse { object, component, field, pictures, .. }| {

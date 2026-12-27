@@ -79,6 +79,86 @@ fn is_smooth_sign(source: u32) -> bool {
 
 @vertex
 fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
+    return cornered(index, shape);
+}
+
+// Where the tiles of a map are, which are placed here and not as shapes. The same as in
+// `tiles.rs`. Lengths are in the units of the world until they are made into pixels.
+struct Placing {
+    // From the camera to where the steps are counted from, and the length of a step.
+    offset_step: vec4f,
+    // Cosine and sine of the angle of the rows, and the middle of the view in pixels.
+    turn_middle: vec4f,
+    // Pixels for a unit of the world.
+    scale: vec4f,
+    // The steps to the first cell, from one column to the next, and from one row to the next.
+    first_across_down: vec4i,
+    // Columns, the steps by which every second row is further on, and the place of the first
+    // texel of `places`.
+    columns_shift_from: vec4i,
+}
+
+@group(1) @binding(0) var<uniform> placing: Placing;
+// Which tile is in each place, row by row: 0 for none.
+@group(1) @binding(1) var places: texture_2d<u32>;
+// What the tiles look like, each as a shape at the middle of its cell, in six texels.
+@group(1) @binding(2) var looks: texture_2d<u32>;
+
+// How many places and looks are next to each other. The same as in `tiles.rs`.
+const PLACES_IN_ROW = 2048u;
+const LOOKS_IN_ROW = 256u;
+
+fn color_of(packed: u32) -> vec4f {
+    let bytes = vec4u(packed, packed >> 8u, packed >> 16u, packed >> 24u) & vec4u(255u);
+    return vec4f(bytes) / 255.0;
+}
+
+fn look_of(number: u32) -> Shape {
+    let at = vec2i(vec2u((number % LOOKS_IN_ROW) * 6u, number / LOOKS_IN_ROW));
+    var shape: Shape;
+    shape.center_half = bitcast<vec4f>(textureLoad(looks, at, 0));
+    shape.turn_border_blur = bitcast<vec4f>(textureLoad(looks, at + vec2i(1, 0), 0));
+    shape.corners = bitcast<vec4f>(textureLoad(looks, at + vec2i(2, 0), 0));
+    shape.clip = bitcast<vec4f>(textureLoad(looks, at + vec2i(3, 0), 0));
+    shape.spot = bitcast<vec4f>(textureLoad(looks, at + vec2i(4, 0), 0));
+    let rest = textureLoad(looks, at + vec2i(5, 0), 0);
+    shape.fill = color_of(rest.x);
+    shape.border_color = color_of(rest.y);
+    shape.source = rest.z;
+    shape.glow = bitcast<f32>(rest.w);
+    return shape;
+}
+
+// Six vertices for each place.
+@vertex
+fn tile_vertex(@builtin(vertex_index) index: u32) -> Corner {
+    let place = index / 6u;
+    let first = u32(placing.columns_shift_from.z);
+    let local = place - first;
+    let number = textureLoad(places, vec2u(local % PLACES_IN_ROW, local / PLACES_IN_ROW), 0).r;
+    if number == 0u {
+        // All its corners are at the same spot, so nothing is drawn.
+        var nothing: Corner;
+        return nothing;
+    }
+    let columns = u32(placing.columns_shift_from.x);
+    let row = i32(place / columns);
+    let column = i32(place % columns);
+    let steps = vec2i(
+        placing.first_across_down.x + column * placing.first_across_down.z
+            + (row & 1) * placing.columns_shift_from.y,
+        placing.first_across_down.y - row * placing.first_across_down.w,
+    );
+    let at = vec2f(steps) * placing.offset_step.zw;
+    let turn = placing.turn_middle.xy;
+    let turned = vec2f(at.x * turn.x - at.y * turn.y, at.x * turn.y + at.y * turn.x);
+    let pixel = placing.turn_middle.zw + (placing.offset_step.xy + turned) * placing.scale.xy;
+    var shape = look_of(number - 1u);
+    shape.center_half = vec4f(shape.center_half.xy + pixel, shape.center_half.zw);
+    return cornered(index % 6u, shape);
+}
+
+fn cornered(index: u32, shape: Shape) -> Corner {
     // Two triangles that cover the shape.
     let right = index == 1u || index == 2u || index == 4u;
     let bottom = index == 2u || index == 4u || index == 5u;

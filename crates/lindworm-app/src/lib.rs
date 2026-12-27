@@ -20,6 +20,7 @@ pub mod sound;
 mod stopwatch;
 pub mod storage;
 mod stretch;
+mod tiles;
 #[cfg(not(target_family = "wasm"))]
 mod waiting;
 mod window;

@@ -282,9 +282,9 @@ However much a frame draws, the graphics card gets it as one piece of work
 test: -p lindworm-app --lib renderer::tests::a_frame_with_many_large_shapes_is_several_pieces_of_work
 @ crates/lindworm-app/src/renderer.rs
 <<<
-        pixels += (width * height).min(screen);
+        pixels += covered(shape, screen);
 ---
-        pixels = (width * height).min(screen);
+        pixels = covered(shape, screen);
 >>>
 
 === a-loop-changes-its-file
@@ -296,4 +296,14 @@ test: -p lindworm-world --test sounds a_loop_with_several_files_stays_with_one_o
 ---
         let used = u32::from(sound.vary > Fx::ZERO);
         let chosen = (chance.below(names.len() as u32) + used) % names.len() as u32;
+>>>
+
+=== tiles-are-free-for-the-graphics-card
+The tiles of a map do not count towards a piece of work for the graphics card
+test: -p lindworm-app --lib renderer::tests::tiles_count_towards_a_piece_of_work_too
+@ crates/lindworm-app/src/renderer.rs
+<<<
+            (pixels, count) = (pixels + draw.pixels, count + 1);
+---
+            (pixels, count) = (pixels, count + 1);
 >>>

@@ -88,3 +88,13 @@ test: -p lindworm-world --test sounds objects_play_once_again_and_again_or_as_mu
 ---
             let _ = music;
 >>>
+
+=== the-window-is-switched-back
+A switch between window and full screen is told to the rules twice, and switches back
+test: -p lindworm-player --lib play::tests::a_switch_of_the_window_is_told_once
+@ crates/lindworm-player/src/play.rs
+<<<
+        self.is_wanted = window != (rules ^ self.is_out);
+---
+        self.is_wanted = window != rules;
+>>>

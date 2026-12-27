@@ -1,14 +1,16 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use lindworm_app::Layer;
-use lindworm_draw::{Bend, Canvas, Color, Shape};
+use lindworm_draw::{Bend, Canvas, Color, Places, Shape, Tiles};
 use lindworm_link::{
     BendInfo, Dot, Drawn, DrawnLook, FrameInfo, MapInfo, Mark, MarkForm, Scenery, Swarm,
 };
-use lindworm_world::{Cell, Cells, Pad, Quarters, Tile, longest};
+use lindworm_world::{Cell, Pad, Quarters, Tile, longest};
 
 use crate::charts::Shade;
+use crate::fields::Window;
 use crate::{Media, Pictures, TileLook};
 
 /// Width by height of most screens.
@@ -67,7 +69,7 @@ impl Fit {
             canvas.background = canvas.background.opacity(0.0);
         }
         canvas.bloom = scenery.bloom;
-        paint(&mut canvas, scenery, media);
+        paint_kept(&mut canvas, scenery, media);
         paint_marks(&mut canvas, &scenery.marks, self.point);
         canvas
     }
@@ -97,27 +99,46 @@ impl Fit {
 }
 
 /// Turns what a game wants to show into shapes.
-pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: Media) {
-    let first = canvas.shapes.len();
+pub fn paint(canvas: &mut Canvas, scenery: &Scenery, media: Media) {
+    paint_kept(canvas, scenery, media);
+    canvas.expand_tiles();
+}
+
+/// The same, but the tiles of maps stay in [`Canvas::tiles`], for the graphics card to place.
+/// That costs much less for a large map.
+pub fn paint_kept(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: Media) {
+    let (first, first_tiles) = (canvas.shapes.len(), canvas.tiles.len());
     let maps = scenery.items.iter().filter_map(|item| match &item.look {
-        DrawnLook::Tiles(map) if map.by_row => Some((item, map, room_of(map))),
+        DrawnLook::Tiles(map) if map.by_row => Some((item, map)),
         _ => None,
     });
-    let maps: Vec<(&Drawn, &MapInfo, _)> = maps.collect();
-    let mut charted = Vec::new();
+    let maps: Vec<(&Drawn, &MapInfo)> = maps.collect();
+    // The maps with rows among the items that had one, and where their tiles are.
+    let mut laid: Vec<(u64, Option<Laid>)> = Vec::new();
     for item in &scenery.items {
         if let DrawnLook::TileRow(height) = item.look {
             // The map says where its cells are seen from.
             let own = maps.iter().find(|(own, ..)| own.object == item.object);
-            if let Some((own, map, room)) = own {
-                let detail = pictures.charts().detail(canvas, own);
-                // The chart of all rows goes behind the one that is the furthest back.
-                if !charted.contains(&own.object) {
+            if let Some((own, map)) = own {
+                let place = laid.iter().position(|(object, _)| *object == own.object);
+                let place = place.unwrap_or_else(|| {
+                    let detail = pictures.charts().detail(canvas, own);
+                    // The chart of all rows goes behind the one that is the furthest back.
                     chart(canvas, own, map, pictures, detail.charts);
-                    charted.push(own.object);
-                }
-                if detail.tiles > 0.0 {
-                    rows(canvas, &faded(own, detail.tiles), (map, *room), Some(height), pictures);
+                    let tiles = (detail.tiles > 0.0)
+                        .then(|| lay(canvas, &faded(own, detail.tiles), map, pictures))
+                        .flatten();
+                    if let Some(tiles) = &tiles {
+                        finish(canvas.tiles[tiles.place].looks.iter_mut(), own);
+                    }
+                    laid.push((own.object, tiles));
+                    laid.len() - 1
+                });
+                if let Some(tiles) = &laid[place].1 {
+                    let row = tiles.window.row_at(height).filter(|row| tiles.rows.contains(row));
+                    if let Some(row) = row {
+                        canvas.tile_rows(tiles.place, row..row + 1);
+                    }
                 }
             }
             continue;
@@ -125,7 +146,7 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
         let pixel = pictures.charts().pixel(canvas);
         let Some(item) = large_enough(item, pixel, canvas.shows_tiny) else { continue };
         let item = item.as_ref();
-        for way in copies(canvas, item, pictures) {
+        for &way in copies(canvas, item, pictures).iter() {
             match way {
                 [0.0, 0.0] => paint_item(canvas, item, Media { pictures, fonts }),
                 _ => paint_item(canvas, &moved(item, way), Media { pictures, fonts }),
@@ -133,7 +154,8 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
         }
     }
     if scenery.hard_edges {
-        for shape in &mut canvas.shapes[first..] {
+        let looks = canvas.tiles[first_tiles..].iter_mut().flat_map(|tiles| &mut tiles.looks);
+        for shape in canvas.shapes[first..].iter_mut().chain(looks) {
             *shape = shape.with_hard_edges();
         }
     }
@@ -193,12 +215,19 @@ fn faded(item: &Drawn, opacity: f32) -> Cow<'_, Drawn> {
 /// How far each copy of an item is from its place that can be seen on the canvas. If it does not
 /// repeat, that is the item itself or nothing. Only where copies lie on top of each other in heaps,
 /// some are left out: while somebody drags the number up from 0, there would be millions of clouds.
-fn copies(canvas: &Canvas, item: &Drawn, pictures: &Pictures) -> Vec<[f32; 2]> {
+fn copies(canvas: &Canvas, item: &Drawn, pictures: &Pictures) -> Cow<'static, [[f32; 2]]> {
     // How many can lie on top of each other to one side, and how close they can be, as a part
     // of half the window. That is one pixel, or four. To both sides, there are many more.
     let is_both = item.repeat.iter().all(|repeat| *repeat > 0.0);
     let (heap, closest) = if is_both { (32.0, 1.0 / 125.0) } else { (1024.0, 1.0 / 500.0) };
     let reach = reach(item, pictures);
+    // Nearly everything is there once, and needs no list of its own for that.
+    if item.repeat.iter().all(|repeat| *repeat <= 0.0) {
+        let is_far = (0..2).any(|axis| {
+            (canvas.camera[axis] - item.center[axis]).abs() > canvas.view_half[axis] + reach[axis]
+        });
+        return Cow::Borrowed(if is_far { &[] } else { &[[0.0, 0.0]] });
+    }
     let size = match &item.look {
         // Its reach is much too large.
         DrawnLook::Text(_) => [item.half[1] * 2.0; 2],
@@ -216,7 +245,7 @@ fn copies(canvas: &Canvas, item: &Drawn, pictures: &Pictures) -> Vec<[f32; 2]> {
         let (first, last) = ((way - far) / repeat, (way + far) / repeat);
         (first.ceil() as i32..=last.floor() as i32).map(|place| place as f32 * repeat).collect()
     });
-    up.iter().flat_map(|up| across.iter().map(|across| [*across, *up])).collect()
+    Cow::Owned(up.iter().flat_map(|up| across.iter().map(|across| [*across, *up])).collect())
 }
 
 /// How far from its center something of an item can be to the sides and up or down, about.
@@ -271,7 +300,7 @@ fn moved(item: &Drawn, way: [f32; 2]) -> Drawn {
 }
 
 fn paint_item(canvas: &mut Canvas, item: &Drawn, Media { pictures, fonts }: Media) {
-    let start = canvas.shapes.len();
+    let (start, start_tiles) = (canvas.shapes.len(), canvas.tiles.len());
     match &item.look {
         DrawnLook::Shape { round, corners, corner, border, border_color } => {
             let corner = if *round { item.half[0].min(item.half[1]) } else { *corner };
@@ -292,13 +321,11 @@ fn paint_item(canvas: &mut Canvas, item: &Drawn, Media { pictures, fonts }: Medi
         DrawnLook::Tiles(map) if !map.by_row => {
             let detail = pictures.charts().detail(canvas, item);
             chart(canvas, item, map, pictures, detail.charts);
-            let item = &faded(item, detail.tiles);
-            if detail.tiles <= 0.0 {
-                // The chart shows all of it.
-            } else if map.ground.is_some() {
-                rows(canvas, item, (map, room_of(map)), None, pictures);
-            } else {
-                tiles(canvas, item, map, pictures);
+            // Without them, the chart shows all of it.
+            if detail.tiles > 0.0
+                && let Some(tiles) = lay(canvas, &faded(item, detail.tiles), map, pictures)
+            {
+                canvas.tile_rows(tiles.place, tiles.rows);
             }
         }
         // Its rows are among the other items.
@@ -313,11 +340,17 @@ fn paint_item(canvas: &mut Canvas, item: &Drawn, Media { pictures, fonts }: Medi
             }
         }
     }
-    if item.glow > 0.0 && !matches!(item.look, DrawnLook::Text(_)) {
-        canvas.shapes[start..].iter_mut().for_each(|shape| shape.glow = item.glow.min(1.0));
-    }
-    if let Some(area) = item.area {
-        canvas.shapes[start..].iter_mut().for_each(|shape| shape.clip = area);
+    let looks = canvas.tiles[start_tiles..].iter_mut().flat_map(|tiles| &mut tiles.looks);
+    finish(canvas.shapes[start..].iter_mut().chain(looks), item);
+}
+
+/// What holds for all shapes of an item: how much it glows, and where it can be seen.
+fn finish<'a>(shapes: impl Iterator<Item = &'a mut Shape>, item: &Drawn) {
+    let glow =
+        (item.glow > 0.0 && !matches!(item.look, DrawnLook::Text(_))).then(|| item.glow.min(1.0));
+    for shape in shapes {
+        shape.glow = glow.unwrap_or(shape.glow);
+        shape.clip = item.area.unwrap_or(shape.clip);
     }
 }
 
@@ -359,115 +392,77 @@ fn particles(canvas: &mut Canvas, item: &Drawn, swarm: &Swarm, pictures: &Pictur
     }
 }
 
-/// Every tile of a map that can be seen, in any order.
-fn tiles(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures) {
-    let Some(mut painter) = TilePainter::new(canvas, item, map, pictures) else { return };
-    let ([low, high], grid, side) = (painter.seen, map.grid, Cells::CHUNK_SIDE);
-    let [least, most] = grid.around(low, high);
-    // Room for all of them at once: a list that grows in steps is copied at each of them.
-    painter
-        .shapes
-        .reserve(map.cells.chunks_within(least, most).map(|(_, tiles)| tiles.len()).sum());
-    for (first, tiles) in map.cells.chunks_within(least, most) {
-        let [start, end] = grid.room([first, first.beside(side - 1, side - 1)]);
-        if (0..2).any(|axis| start[axis] > high[axis] || end[axis] < low[axis]) {
-            continue;
-        }
-        let is_inside = (0..2).all(|axis| start[axis] >= low[axis] && end[axis] <= high[axis]);
-        for (bits, at) in tiles.iter().zip(0..) {
-            let cell = first.beside(at % side, at / side);
-            if *bits != 0 && (is_inside || grid.reaches(cell, low, high)) {
-                painter.show(cell, Tile::from_bits(*bits));
-            }
-        }
-    }
-}
-
-/// The same from the back to the front, because whatever sticks out of its cell covers what is
-/// behind it. With a height, it is only the row there. All tiles are in `room`.
-fn rows(
-    canvas: &mut Canvas,
-    item: &Drawn,
-    (map, room): (&MapInfo, [Quarters; 2]),
-    height: Option<i64>,
-    pictures: &Pictures,
-) {
-    let Some(mut painter) = TilePainter::new(canvas, item, map, pictures) else { return };
-    let [(left, right), (bottom, top)] = [0, 1].map(|axis| {
-        (painter.seen[0][axis].max(room[0][axis]) - 2, painter.seen[1][axis].min(room[1][axis]) + 2)
-    });
-    let wanted = height.map_or(bottom..=top, |height| height..=height);
-    let heights = wanted.rev().filter(|height| (bottom..=top).contains(height));
-    for row in heights.filter_map(|height| map.grid.row(height)) {
-        for cell in row.between(left, right) {
-            painter.show(cell, map.cells.get(cell));
-        }
-    }
-}
-
 /// A box around all tiles of a map.
 fn room_of(map: &MapInfo) -> [Quarters; 2] {
     map.cells.room().map_or([[0; 2]; 2], |room| map.grid.room(room))
 }
 
-/// Turns the tiles of a map into shapes.
-struct TilePainter<'a> {
-    item: &'a Drawn,
-    map: &'a MapInfo,
-    pictures: &'a Pictures,
-    /// The part of the map that the canvas shows, and as much around it as a tile can stick out.
-    seen: [Quarters; 2],
-    /// Where the middle of the canvas is, and how far away from it a tile can be. For a map that
-    /// is turned, the part above is a larger box around the canvas.
-    view: ([f32; 2], [f32; 2]),
-    /// The sine and the cosine of how far the map is turned.
-    turn: (f32, f32),
-    /// Those of the canvas. A large map has too many tiles to write them down twice.
-    shapes: &'a mut Vec<Shape>,
+/// The tiles of a map on a canvas.
+struct Laid {
+    /// Where they are in [`Canvas::tiles`].
+    place: usize,
+    window: Window,
+    /// Those that can be seen.
+    rows: Range<u32>,
 }
 
-impl<'a> TilePainter<'a> {
-    /// Nothing for a map without a size.
-    fn new(
-        canvas: &'a mut Canvas,
-        item: &'a Drawn,
-        map: &'a MapInfo,
-        pictures: &'a Pictures,
-    ) -> Option<TilePainter<'a>> {
-        if item.half[0] <= 0.0 || item.half[1] <= 0.0 {
-            return None;
-        }
-        let more = match map.ground {
-            None => 0.0,
-            Some(_) => pictures.tile_reach(&map.frame, map.ground, item.half),
-        };
-        let seen = seen_part(canvas, item, more);
-        let seen = seen.map(|[x, y]| [x + map.start[0], y + map.start[1]]);
-        let turn = item.angle.sin_cos();
-        let radius = more.max(item.half[0].hypot(item.half[1]));
-        let view = (canvas.camera, canvas.view_half.map(|half| half + radius));
-        let shapes = &mut canvas.shapes;
-        Some(TilePainter { item, map, pictures, seen, view, turn, shapes })
+/// Adds the tiles of a map to the canvas, without drawing any of their rows yet. Nothing if
+/// none of them can be seen.
+fn lay(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures) -> Option<Laid> {
+    if item.half[0] <= 0.0 || item.half[1] <= 0.0 {
+        return None;
     }
-
-    fn show(&mut self, cell: Cell, tile: Option<Tile>) {
-        let Some(mut tile) = tile else { return };
-        let MapInfo { frame, swaps, grid, ground, start, .. } = self.map;
+    let MapInfo { frame, swaps, grid, ground, start, .. } = map;
+    let more = match ground {
+        None => 0.0,
+        Some(_) => pictures.tile_reach(frame, *ground, item.half),
+    };
+    let seen = seen_part(canvas, item, more).map(|[x, y]| [x + start[0], y + start[1]]);
+    // Only where the map has tiles, and as much around it as their middles can be away.
+    let room = room_of(map);
+    let low = [0, 1].map(|axis| seen[0][axis].max(room[0][axis]) - 2);
+    let high = [0, 1].map(|axis| seen[1][axis].min(room[1][axis]) + 2);
+    if low[0] > high[0] || low[1] > high[1] {
+        return None;
+    }
+    let window = Window::around(*grid, low, high)?;
+    let (rows, columns) =
+        (window.rows_between(low[1], high[1]), window.columns_between(low[0], high[0]));
+    if rows.is_empty() || columns.iter().all(Range::is_empty) {
+        return None;
+    }
+    let (sine, cosine) = item.angle.sin_cos();
+    let places = Places {
+        origin: item.center,
+        // A cell is four quarters wide and high, and half its size is what is given.
+        step: [item.half[0] / 2.0, item.half[1] / 2.0],
+        turn: [cosine, sine],
+        first: [window.left[0] - start[0], window.top - start[1]],
+        across: window.width,
+        down: window.apart,
+        shift: window.left[1] - window.left[0],
+    };
+    let radius = more.max(item.half[0].hypot(item.half[1]));
+    let far = canvas.view_half.map(|half| half + radius);
+    let [x, y] = canvas.camera;
+    let within = [x - far[0], y - far[1], x + far[0], y + far[1]];
+    let mut fields = pictures.fields();
+    let (field, tiles) = fields.field(item.object, *grid, &map.cells, window);
+    let color = Color(item.color);
+    let Drawn { half, angle, .. } = *item;
+    let looks = tiles.iter().map(|bits| {
+        let Some(mut tile) = Tile::from_bits(*bits) else {
+            return Shape::rect([0.0; 2], [0.0; 2], Color::CLEAR);
+        };
         let swap = swaps.iter().find(|swap| (swap.first..=swap.last).contains(&tile.number));
         tile.number += swap.map_or(0, |swap| swap.by);
-        let Drawn { center, half, angle, color, .. } = *self.item;
-        let middle = grid.middle(cell);
-        let [x, y] = [0, 1].map(|axis| (middle[axis] - start[axis]) as f32 * (half[axis] / 2.0));
-        let (sine, cosine) = self.turn;
-        let center = [center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine];
-        let (camera, far) = self.view;
-        if (0..2).any(|axis| (center[axis] - camera[axis]).abs() > far[axis]) {
-            return;
-        }
-        let (color, grid, ground) = (Color(color), *grid, *ground);
-        let look = TileLook { center, half, angle, color, grid, ground };
-        self.shapes.push(self.pictures.tile(look, frame, tile));
-    }
+        let look = TileLook { center: [0.0; 2], half, angle, color, grid: *grid, ground: *ground };
+        pictures.tile(look, frame, tile)
+    });
+    let looks = looks.collect();
+    let field = field.clone();
+    canvas.tiles.push(Tiles { field, looks, places, columns, within });
+    Some(Laid { place: canvas.tiles.len() - 1, window, rows })
 }
 
 /// The part of a map that is on the canvas or at most this far away from it, as seen from its
@@ -528,69 +523,125 @@ const JUMP: f32 = 0.5;
 /// Everything in a window `part` of the way from one tick to the next, so that movement is
 /// smooth on every screen.
 pub fn between(before: &[Scenery], now: &[Scenery], part: f32) -> Vec<Scenery> {
-    let is_same = |(before, now): (&Scenery, &Scenery)| {
-        (before.part, before.player) == (now.part, now.player)
-    };
-    // When somebody comes or goes, the window is shared in another way from now on.
-    if before.len() != now.len() || !before.iter().zip(now).all(is_same) {
-        return now.to_vec();
-    }
-    before.iter().zip(now).map(|(before, now)| view_between(before, now, part)).collect()
+    let views = shared(before, now).map(|(before, now)| view_between(before, now, part));
+    let views: Vec<Scenery> = views.collect();
+    if views.is_empty() { now.to_vec() } else { views }
 }
 
 fn view_between(before: &Scenery, now: &Scenery, part: f32) -> Scenery {
-    let mix = |from: f32, to: f32| from + (to - from) * part;
-    let point = |from: [f32; 2], to: [f32; 2]| [mix(from[0], to[0]), mix(from[1], to[1])];
+    let mut mixed = now.clone();
+    mix(before, now, &pairs_of(before, now), part, &mut mixed);
+    mixed
+}
+
+/// The views that there were before as they are now. Nothing if somebody came or went, because
+/// the window is shared in another way from then on.
+fn shared<'a>(
+    before: &'a [Scenery],
+    now: &'a [Scenery],
+) -> impl Iterator<Item = (&'a Scenery, &'a Scenery)> {
+    let is_same = |(before, now): (&Scenery, &Scenery)| {
+        (before.part, before.player) == (now.part, now.player)
+    };
+    let is_shared = before.len() == now.len() && before.iter().zip(now).all(is_same);
+    is_shared.then(|| before.iter().zip(now)).into_iter().flatten()
+}
+
+/// The same as [`between`] for one frame after the other. Which item goes with which is only
+/// looked for once for two ticks, and each frame only writes anew what moves.
+#[derive(Default)]
+pub struct Blend {
+    /// Which two ticks this is for.
+    of: Option<[u64; 2]>,
+    /// For each view that there was before.
+    pairs: Vec<Pairs>,
+    mixed: Vec<Scenery>,
+}
+
+impl Blend {
+    /// `of` says which two ticks these are. With other ticks, it has to be another pair.
+    pub fn at(
+        &mut self,
+        of: [u64; 2],
+        [before, now]: [&[Scenery]; 2],
+        part: f32,
+    ) -> &mut [Scenery] {
+        if self.of != Some(of) {
+            self.of = Some(of);
+            self.mixed.clear();
+            self.mixed.extend_from_slice(now);
+            self.pairs = shared(before, now).map(|(before, now)| pairs_of(before, now)).collect();
+        }
+        let views = shared(before, now).zip(&mut self.mixed).zip(&self.pairs);
+        for (((before, now), mixed), pairs) in views {
+            mix(before, now, pairs, part, mixed);
+        }
+        &mut self.mixed
+    }
+}
+
+/// Which items of one tick before go with those of the next one.
+struct Pairs {
+    /// For each item now: where it was before, and what has to be added to its place then, if
+    /// it is one to move from there.
+    items: Vec<Option<(usize, [f32; 2])>>,
+    /// Both are seen from other places if the view went far.
+    shift: [f32; 2],
+    has_cut: bool,
+}
+
+fn pairs_of(before: &Scenery, now: &Scenery) -> Pairs {
     let jumped =
         |from: [f32; 2], to: [f32; 2]| (to[0] - from[0]).hypot(to[1] - from[1]) > JUMP * now.height;
-    // Both are seen from other places if the view went far.
     let shift = [0, 1].map(|axis| (before.origin[axis].wrapping_sub(now.origin[axis])) as f32);
     let mut earlier = Earlier::new(&before.items);
-    let mut items = now.items.clone();
-    for item in &mut items {
-        let found = earlier.find(item).filter(|from| start_of(from) == start_of(item));
-        let found = found.map(|from| (from, round_of(from, item, shift)));
-        let near = found.filter(|(from, round)| !jumped(add(from.center, *round), item.center));
-        if let Some((from, round)) = near {
-            item.center = point(add(from.center, round), item.center);
-            // The short way around.
-            let turn = (item.angle - from.angle + std::f32::consts::PI)
-                .rem_euclid(std::f32::consts::TAU)
-                - std::f32::consts::PI;
-            item.angle = from.angle + turn * part;
-            item.half = point(from.half, item.half);
-            if let (DrawnLook::Particles(from), DrawnLook::Particles(to)) =
-                (&from.look, &mut item.look)
-            {
-                blend_dots(&from.dots, &mut to.dots, (round, part));
+    let items = now.items.iter().map(|item| {
+        let found = earlier.find_place(item).map(|place| (place, &before.items[place]));
+        let found = found.filter(|(_, from)| start_of(from) == start_of(item));
+        let found = found.map(|(place, from)| (place, from, round_of(from, item, shift)));
+        let near = found.filter(|(_, from, round)| !jumped(add(from.center, *round), item.center));
+        near.map(|(place, _, round)| (place, round))
+    });
+    let items = items.collect();
+    Pairs { items, shift, has_cut: jumped(add(before.center, shift), now.center) }
+}
+
+/// Writes what moves into `mixed`, which began as a copy of `now`.
+fn mix(before: &Scenery, now: &Scenery, pairs: &Pairs, part: f32, mixed: &mut Scenery) {
+    let mix = |from: f32, to: f32| from + (to - from) * part;
+    let point = |from: [f32; 2], to: [f32; 2]| [mix(from[0], to[0]), mix(from[1], to[1])];
+    let items = mixed.items.iter_mut().zip(&now.items).zip(&pairs.items);
+    for ((item, to), pair) in items {
+        let Some((place, round)) = *pair else { continue };
+        let from = &before.items[place];
+        item.center = point(add(from.center, round), to.center);
+        // The short way around.
+        let turn = (to.angle - from.angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        item.angle = from.angle + turn * part;
+        item.half = point(from.half, to.half);
+        match (&from.look, &to.look, &mut item.look) {
+            (DrawnLook::Particles(from), DrawnLook::Particles(to), DrawnLook::Particles(mixed)) => {
+                blend_dots(&from.dots, &to.dots, &mut mixed.dots, (round, part))
             }
-            if let (DrawnLook::Ribbon { bends: from, .. }, DrawnLook::Ribbon { bends: to, .. }) =
-                (&from.look, &mut item.look)
-            {
-                blend_bends(from, to, (round, part));
-            }
-            if let (Some([left, bottom, right, top]), Some(area)) = (from.area, &mut item.area) {
-                let [x, y] = shift;
-                let from = [left + x, bottom + y, right + x, top + y];
-                area.iter_mut().zip(from).for_each(|(to, from)| *to = mix(from, *to));
-            }
+            (
+                DrawnLook::Ribbon { bends: from, .. },
+                DrawnLook::Ribbon { bends: to, .. },
+                DrawnLook::Ribbon { bends: mixed, .. },
+            ) => blend_bends(from, to, mixed, (round, part)),
+            _ => {}
+        }
+        if let (Some([left, bottom, right, top]), Some(to), Some(area)) =
+            (from.area, to.area, &mut item.area)
+        {
+            let [x, y] = pairs.shift;
+            let from = [left + x, bottom + y, right + x, top + y];
+            *area = std::array::from_fn(|side| mix(from[side], to[side]));
         }
     }
-    let center = add(before.center, shift);
-    let has_cut = jumped(center, now.center);
-    Scenery {
-        part: now.part,
-        is_clear: now.is_clear,
-        player: now.player,
-        origin: now.origin,
-        center: if has_cut { now.center } else { point(center, now.center) },
-        height: mix(before.height, now.height),
-        background: now.background,
-        bloom: now.bloom,
-        hard_edges: now.hard_edges,
-        items,
-        marks: now.marks.clone(),
-    }
+    let center = add(before.center, pairs.shift);
+    mixed.center = if pairs.has_cut { now.center } else { point(center, now.center) };
+    mixed.height = mix(before.height, now.height);
 }
 
 fn add(at: [f32; 2], way: [f32; 2]) -> [f32; 2] {
@@ -620,11 +671,16 @@ fn start_of(item: &Drawn) -> Quarters {
 
 /// Both lists have the oldest bends first. What is new grows out of the last one before, but
 /// another piece begins where it is.
-fn blend_bends(before: &[BendInfo], now: &mut [BendInfo], (round, part): ([f32; 2], f32)) {
+fn blend_bends(
+    before: &[BendInfo],
+    now: &[BendInfo],
+    mixed: &mut [BendInfo],
+    (round, part): ([f32; 2], f32),
+) {
     let Some(mut last) = before.last().copied() else { return };
     let mix = |from: f32, to: f32| from + (to - from) * part;
     let mut before = before.iter().peekable();
-    for bend in now {
+    for (mixed, bend) in mixed.iter_mut().zip(now) {
         while before.next_if(|old| old.number < bend.number).is_some() {}
         let from = before.peek().filter(|old| old.number == bend.number).copied();
         if from.is_none() && bend.starts {
@@ -632,22 +688,22 @@ fn blend_bends(before: &[BendInfo], now: &mut [BendInfo], (round, part): ([f32; 
         }
         let from = from.unwrap_or(&last);
         for axis in 0..2 {
-            bend.at[axis] = mix(from.at[axis] + round[axis], bend.at[axis]);
+            mixed.at[axis] = mix(from.at[axis] + round[axis], bend.at[axis]);
         }
-        (bend.half, bend.part) = (mix(from.half, bend.half), mix(from.part, bend.part));
+        (mixed.half, mixed.part) = (mix(from.half, bend.half), mix(from.part, bend.part));
     }
 }
 
 /// Both lists have the oldest particles first, and nothing comes in between.
-fn blend_dots(before: &[Dot], now: &mut [Dot], (round, part): ([f32; 2], f32)) {
+fn blend_dots(before: &[Dot], now: &[Dot], mixed: &mut [Dot], (round, part): ([f32; 2], f32)) {
     let mut before = before.iter().peekable();
     let mix = |from: f32, to: f32| from + (to - from) * part;
-    for dot in now {
+    for (mixed, dot) in mixed.iter_mut().zip(now) {
         while before.next_if(|old| old.number < dot.number).is_some() {}
         let Some(from) = before.peek().filter(|old| old.number == dot.number) else { continue };
         for axis in 0..2 {
-            dot.center[axis] = mix(from.center[axis] + round[axis], dot.center[axis]);
-            dot.half[axis] = mix(from.half[axis], dot.half[axis]);
+            mixed.center[axis] = mix(from.center[axis] + round[axis], dot.center[axis]);
+            mixed.half[axis] = mix(from.half[axis], dot.half[axis]);
         }
     }
 }
@@ -675,13 +731,19 @@ impl<'a> Earlier<'a> {
 
     /// The first item with the same key after the one that was found last, or else the
     /// first one at all.
+    #[cfg(test)]
     fn find(&mut self, item: &Drawn) -> Option<&'a Drawn> {
-        let (items, key) = (self.items, key(item));
+        let items = self.items;
+        self.find_place(item).map(|at| &items[at])
+    }
+
+    fn find_place(&mut self, item: &Drawn) -> Option<usize> {
+        let key = key(item);
         if let Some(at) = self.place_from(self.next, key) {
             self.next = at + 1;
-            return Some(&items[at]);
+            return Some(at);
         }
-        self.place_from(0, key).map(|at| &items[at])
+        self.place_from(0, key)
     }
 
     /// The place of the first item with this key from `start` on.
@@ -732,6 +794,7 @@ mod tests {
 
     use super::*;
     use crate::Fonts;
+    use lindworm_world::Cells;
 
     fn scenery(object: u64, x: f32, angle: f32) -> Scenery {
         let look = DrawnLook::Text(Default::default());
@@ -1056,6 +1119,33 @@ mod tests {
             assert_eq!((shape.half[0] + shape.blur, shape.blur), (1.0, soft / 2.0));
             assert_eq!(shape.glow, 0.7);
         }
+    }
+
+    /// Frames between the same two ticks are written over each other, so nothing may be left of
+    /// the frame before.
+    #[test]
+    fn blending_one_frame_after_the_other_is_the_same_as_from_scratch() {
+        let tick = |x: f32| {
+            let mut dots = swarm(0.0, vec![dot(1, x), dot(2, x + 2.0)]).items.remove(0);
+            dots.object = 2;
+            let mut boxed = scenery(3, x, 0.1 * x).items.remove(0);
+            boxed.area = Some([x, 0.0, x + 1.0, 1.0]);
+            vec![all_of(vec![ribbon(1, 0..4, x), dots, boxed])]
+        };
+        let [one, two, three] = [0.0, 1.0, 3.0].map(tick);
+        let mut blend = Blend::default();
+        // Sceneries cannot be compared, but all of one can be written out.
+        let written = |views: &[Scenery]| format!("{views:?}");
+        for part in [0.25, 0.75, 0.0, 1.0, 0.5] {
+            let found = written(blend.at([1, 2], [&one, &two], part));
+            assert_eq!(found, written(&between(&one, &two, part)), "{part}");
+        }
+        let found = written(blend.at([2, 3], [&two, &three], 0.5));
+        assert_eq!(found, written(&between(&two, &three, 0.5)));
+        // Somebody came, so the views are shared in another way.
+        let two_views = [three.clone(), three.clone()].concat();
+        let found = written(blend.at([3, 4], [&three, &two_views], 0.5));
+        assert_eq!(found, written(&two_views));
     }
 
     #[test]

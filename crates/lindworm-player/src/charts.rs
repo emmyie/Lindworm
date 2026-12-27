@@ -62,6 +62,8 @@ struct Chart {
     /// The chunks of the block that have to be looked at again, row by row from the bottom.
     stale: Vec<bool>,
     pixels: Vec<u8>,
+    /// Whether any of the pixels shows something.
+    shows: bool,
     /// The last picture that showed it.
     seen: u64,
 }
@@ -72,6 +74,10 @@ pub(crate) struct Charts {
     charts: BTreeMap<Place, Chart>,
     /// All that was seen of each map. It shares its chunks with the map, so it costs little.
     known: BTreeMap<u64, Cells>,
+    /// The maps and views that have nothing to add to what is known since it last changed. A
+    /// split screen or a small map in a corner shows a map more than once, each view with its
+    /// own part of it.
+    taken: BTreeMap<u64, Vec<(Cells, [Quarters; 2])>>,
     /// What the tiles of each map looked like. With another look, all of it is made again.
     looks: BTreeMap<u64, Look>,
     /// Spots of charts that are gone.
@@ -84,7 +90,13 @@ pub(crate) struct Charts {
     picture: u64,
     /// How many chunks were looked at for this picture.
     looked: u32,
+    /// How often a map was compared with what is known of it.
+    #[cfg(test)]
+    compared: u32,
 }
+
+/// So many views of a map are remembered.
+const VIEWS_KEPT: usize = 8;
 
 impl Charts {
     /// Begins another picture, into an area that has this many pixels of the screen per unit.
@@ -138,15 +150,7 @@ impl Charts {
         strength: f32,
         shade: &mut dyn FnMut(Tile) -> Shade,
     ) {
-        let look = Look {
-            picture: map.frame.picture.clone(),
-            frames: [map.frame.columns, map.frame.rows],
-            important: map.important.clone(),
-            map_colors: map.map_colors.clone(),
-        };
-        if self.looks.insert(item.object, look).is_some_and(|old| old != self.looks[&item.object]) {
-            self.forget(item.object);
-        }
+        self.follow_look(item.object, map);
         self.take_over(item.object, map, seen);
         let level = level_for(self.pixels_of_a_cell(canvas, item));
         let across = Cells::CHUNK_SIDE << (2 * level);
@@ -158,15 +162,52 @@ impl Charts {
             return;
         }
         let tint = Color(item.color).opacity(strength);
+        // The box around the cells of a block is the same seen from its first cell for all of
+        // them, as they start at even rows and columns.
+        let origin = map.grid.middle(Cell::new(0, 0));
+        let room = map.grid.room([Cell::new(0, 0), Cell::new(across - 1, across - 1)]);
+        let shape = shapes(item, map, across, tint);
         for row in bottom.div_euclid(across)..=top.div_euclid(across) {
             for column in left.div_euclid(across)..=right.div_euclid(across) {
+                let first = Cell::new(column * across, row * across);
+                // The cells of a box around a view that is slanted to them can be far from it.
+                let middle = map.grid.middle(first);
+                let [start, end] =
+                    room.map(|far| [0, 1].map(|axis| far[axis] - origin[axis] + middle[axis]));
+                if (0..2).any(|axis| start[axis] > seen[1][axis] || end[axis] < seen[0][axis]) {
+                    continue;
+                }
                 let place = (item.object, level, [row, column]);
                 if let Some(spot) = self.chart(place, shade) {
-                    let first = Cell::new(column * across, row * across);
-                    canvas.shapes.push(shape(item, map, first, across, spot, tint));
+                    canvas.shapes.push(shape(first, spot));
                 }
             }
         }
+    }
+
+    /// Forgets the charts of a map whose tiles look different now.
+    fn follow_look(&mut self, object: u64, map: &MapInfo) {
+        let frames = [map.frame.columns, map.frame.rows];
+        let old = self.looks.get(&object);
+        let is_same = old.is_some_and(|old| {
+            old.picture == map.frame.picture
+                && old.frames == frames
+                && old.important == map.important
+                && old.map_colors == map.map_colors
+        });
+        if is_same {
+            return;
+        }
+        if old.is_some() {
+            self.forget(object);
+        }
+        let look = Look {
+            picture: map.frame.picture.clone(),
+            frames,
+            important: map.important.clone(),
+            map_colors: map.map_colors.clone(),
+        };
+        self.looks.insert(object, look);
     }
 
     /// Makes room for the charts of a map, which all have to be made again.
@@ -179,16 +220,46 @@ impl Charts {
             place.0 != object
         });
         self.known.remove(&object);
+        self.taken.remove(&object);
     }
 
     /// Takes over what changed in a map since it was seen the last time.
     fn take_over(&mut self, object: u64, map: &MapInfo, seen: [Quarters; 2]) {
+        // Between two ticks, most frames have the same maps and views.
+        let taken = self.taken.entry(object).or_default();
+        let is_taken = |(cells, view): &&mut (Cells, _)| *view == seen && *cells == map.cells;
+        if let Some((cells, _)) = taken.iter_mut().find(is_taken) {
+            // The newest copy: comparing with what is shared takes no time.
+            cells.clone_from(&map.cells);
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.compared += 1;
+        }
         let known = self.known.entry(object).or_default();
-        let (changed, mut gone) = map.cells.changed_since(known);
-        // Those that are not in view were left out of the picture, and are still there.
         let around = map.grid.around(seen[0], seen[1]);
+        // Only chunks of the picture or in view can be new or gone, so only that part of all that
+        // was seen is compared.
+        let [low, high] = map.cells.room().map_or(around, |[low, high]| {
+            let lower = Cell::new(low.x.min(around[0].x), low.y.min(around[0].y));
+            [lower, Cell::new(high.x.max(around[1].x), high.y.max(around[1].y))]
+        });
+        // A map that was loaded again is equal but held apart, and would be compared cell by
+        // cell from then on.
+        known.share_with(&map.cells);
+        let (changed, mut gone) = map.cells.changed_since(&known.only(low, high));
+        // Those that are not in view were left out of the picture, and are still there.
         gone.retain(|first| is_in_view(map.grid, *first, seen, around));
-        if changed.is_empty() && gone.is_empty() {
+        let is_same = changed.is_empty() && gone.is_empty();
+        let taken = self.taken.entry(object).or_default();
+        if !is_same {
+            taken.clear();
+        } else if taken.len() == VIEWS_KEPT {
+            taken.remove(0);
+        }
+        taken.push((map.cells.clone(), seen));
+        if is_same {
             return;
         }
         known.apply(&changed, &gone);
@@ -219,6 +290,7 @@ impl Charts {
                 spot: self.spot()?,
                 stale: vec![true; (chunks * chunks) as usize],
                 pixels: vec![0; (SIDE * SIDE * 4) as usize],
+                shows: false,
                 seen: self.picture,
             };
             self.charts.insert(place, chart);
@@ -240,9 +312,9 @@ impl Charts {
         }
         if is_new {
             self.atlas.as_mut()?.write(chart.spot, &chart.pixels);
+            chart.shows = chart.pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0);
         }
-        let is_seen = chart.pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0);
-        is_seen.then_some(chart.spot)
+        chart.shows.then_some(chart.spot)
     }
 
     /// A spot for another chart. If all are taken, those that the last picture did not show make
@@ -332,29 +404,38 @@ fn kept(mean: [u8; 4], marked: [u32; 4], count: u32, all: u32) -> [u8; 4] {
     })
 }
 
-/// The shape of the chart of a square of `across` cells whose lower left one is `first`.
-fn shape(item: &Drawn, map: &MapInfo, first: Cell, across: i32, spot: Spot, color: Color) -> Shape {
+/// Makes the shapes of the charts of squares of `across` cells, from the lower left cell of each.
+/// They are all turned and sized alike, which is worked out once.
+fn shapes<'a>(
+    item: &'a Drawn,
+    map: &'a MapInfo,
+    across: i32,
+    color: Color,
+) -> impl Fn(Cell, Spot) -> Shape + 'a {
     let middle = |cell| map.grid.middle(cell);
-    let start = middle(first);
+    let origin = middle(Cell::new(0, 0));
     // How far it is from one cell to the next, to the right and up. Rows or columns that are
     // shifted against each other are shifted back every second time.
-    let step = |other: Cell| [0, 1].map(|axis| (middle(other)[axis] - start[axis]) as f32 / 2.0);
-    let (right, up) = (step(first.beside(2, 0)), step(first.beside(0, 2)));
+    let step = |other: Cell| [0, 1].map(|axis| (middle(other)[axis] - origin[axis]) as f32 / 2.0);
+    let (right, up) = (step(Cell::new(2, 0)), step(Cell::new(0, 2)));
     let (sine, cosine) = item.angle.sin_cos();
-    let world = |[x, y]: [f32; 2]| {
-        let [x, y] = [x * item.half[0] / 2.0, y * item.half[1] / 2.0];
+    let [wide, high] = item.half.map(|half| half / 2.0);
+    let world = move |[x, y]: [f32; 2]| {
+        let [x, y] = [x * wide, y * high];
         [x * cosine - y * sine, x * sine + y * cosine]
     };
     let half = across as f32 / 2.0;
-    let center = [0, 1].map(|axis| {
-        let from_start = (start[axis] - map.start[axis]) as f32;
-        from_start + (right[axis] + up[axis]) * (half - 0.5)
-    });
-    let center = world(center);
-    let center = [item.center[0] + center[0], item.center[1] + center[1]];
+    // From the middle of the first cell to that of the square.
+    let inward = [0, 1].map(|axis| (right[axis] + up[axis]) * (half - 0.5));
     let side = world(right.map(|way| way * half));
     let down = world(up.map(|way| -way * half));
-    Shape::chart(center, side, down, spot, color)
+    move |first, spot| {
+        let start = map.grid.middle(first);
+        let center =
+            world([0, 1].map(|axis| (start[axis] - map.start[axis]) as f32 + inward[axis]));
+        let center = [item.center[0] + center[0], item.center[1] + center[1]];
+        Shape::chart(center, side, down, spot, color)
+    }
 }
 
 #[cfg(test)]
@@ -377,6 +458,50 @@ mod tests {
             area: None,
             repeat: [0.0; 2],
             stays: false,
+        }
+    }
+
+    #[test]
+    fn a_map_that_two_views_show_is_compared_once() {
+        let mut cells = Cells::default();
+        cells.set(Cell::new(3, 3), Some(Tile::new(1)));
+        cells.set(Cell::new(60, 3), Some(Tile::new(1)));
+        let mut charts = Charts::default();
+        let frames = |charts: &mut Charts, cells: &Cells| {
+            for _ in 0..3 {
+                // Each view gets its own part of the map, put together anew in every tick.
+                let near = cells.only(Cell::new(0, 0), Cell::new(9, 9));
+                charts.take_over(1, &map(&near, Grid::Square), [[-9, -9], [9, 9]]);
+                charts.take_over(1, &map(cells, Grid::Square), [[-900, -900], [900, 900]]);
+            }
+            charts.compared
+        };
+        let settled = frames(&mut charts, &cells);
+        assert!(settled <= 3, "{settled}");
+        assert_eq!(frames(&mut charts, &cells), settled);
+        cells.set(Cell::new(4, 3), Some(Tile::new(2)));
+        assert!(frames(&mut charts, &cells) > settled);
+        // A change that is taken back is not mistaken for what was seen before it.
+        cells.set(Cell::new(4, 3), None);
+        frames(&mut charts, &cells);
+        assert_eq!(charts.known[&1].get(Cell::new(4, 3)), None);
+    }
+
+    /// So that the box of one block can be moved to where another one is.
+    #[test]
+    fn all_blocks_of_a_size_have_their_cells_alike() {
+        for grid in Grid::ALL {
+            for across in [16, 64, 256] {
+                let alike = |column: i32, row: i32| {
+                    let first = Cell::new(column * across, row * across);
+                    let middle = grid.middle(first);
+                    let room = grid.room([first, first.beside(across - 1, across - 1)]);
+                    room.map(|far| [far[0] - middle[0], far[1] - middle[1]])
+                };
+                for [column, row] in [[1, 0], [0, 1], [-3, -5], [7, -2]] {
+                    assert_eq!(alike(column, row), alike(0, 0), "{grid:?} {across}");
+                }
+            }
         }
     }
 

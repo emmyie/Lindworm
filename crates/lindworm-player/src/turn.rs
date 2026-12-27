@@ -1,6 +1,7 @@
 //! One tick of the rules, with the picture of what came of it. The window hands the game out
 //! for it, and shows the ticks before it meanwhile.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use lindworm_link::Scenery;
@@ -19,6 +20,8 @@ pub(crate) struct Running<W: Project> {
 
 /// How a tick looks in a window of this shape.
 pub(crate) struct Seen {
+    /// Another one each time a tick is looked at.
+    pub(crate) number: u64,
     pub(crate) tick: u32,
     pub(crate) window: u16,
     pub(crate) views: Vec<Scenery>,
@@ -26,7 +29,9 @@ pub(crate) struct Seen {
 
 impl Seen {
     pub(crate) fn of<W: Project>(sim: &Sim<W>, window: u16) -> Seen {
-        Seen { tick: sim.tick(), window, views: views(sim, window) }
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let number = LAST.fetch_add(1, Ordering::Relaxed);
+        Seen { number, tick: sim.tick(), window, views: views(sim, window) }
     }
 }
 

@@ -50,9 +50,9 @@ Blending turns the long way round
 test: -p lindworm-player --lib paint::tests::movement_between_ticks_is_smooth
 @ crates/lindworm-player/src/paint.rs
 <<<
-            item.angle = from.angle + turn * part;
+        item.angle = from.angle + turn * part;
 ---
-            item.angle = from.angle + (item.angle - from.angle) * part;
+        item.angle = from.angle + (to.angle - from.angle) * part;
 >>>
 
 === an-area-of-sound-is-twice-as-large

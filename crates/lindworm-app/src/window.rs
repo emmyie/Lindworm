@@ -270,7 +270,9 @@ impl<P: Program> App<P> {
         renderer.waits_for_screen = !self.controls.quality.is_unsynced || self.controls.is_away();
         let drawn = renderer.draw(&layers, self.controls.wants_times);
         self.rest.keep(layers);
+        let waiting = self.controls.times.waiting;
         self.controls.times = FrameTimes {
+            waiting,
             frame,
             refresh: self.refresh,
             program,
@@ -297,12 +299,14 @@ impl<P: Program> App<P> {
         // Rules run as often as time has passed, so they go on as before.
         #[cfg(not(target_family = "wasm"))]
         {
-            std::thread::sleep(self.pace.rest(Instant::now()));
+            let began = Instant::now();
+            std::thread::sleep(self.pace.rest(began));
             // What the player does while this waits for the screen still gets into the next
             // picture, and the time is measured after it.
             if drawn.is_some() && is_seen {
                 renderer.wait();
             }
+            self.controls.times.waiting = began.elapsed();
         }
         // Nobody could see or do anything before the first picture.
         if drawn.is_some() && !std::mem::replace(&mut self.has_shown, true) {

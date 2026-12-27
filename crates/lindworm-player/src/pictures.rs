@@ -6,6 +6,7 @@ use lindworm_draw::{Atlas, Color, OWN_TEXTURE, PictureTextures, Shape, Spot};
 use lindworm_link::{Drawn, FrameInfo};
 
 use crate::charts::Charts;
+use crate::fields::Fields;
 use lindworm_world::{Grid, Tile};
 
 /// Red, green, blue and opacity.
@@ -31,6 +32,8 @@ pub struct Pictures {
     must_arrange: bool,
     /// Small pictures of parts of maps, which are made while they are drawn.
     charts: RefCell<Charts>,
+    /// Which tile is in each place of what can be seen of maps.
+    fields: RefCell<Fields>,
 }
 
 /// Where and how a tile is shown.
@@ -95,8 +98,8 @@ impl Seen {
 impl Default for Pictures {
     fn default() -> Pictures {
         let textures = PictureTextures { pages: vec![page(FIRST_SIZE)], own: Vec::new() };
-        let charts = RefCell::default();
-        Pictures { textures, loaded: BTreeMap::new(), must_arrange: false, charts }
+        let (charts, fields) = Default::default();
+        Pictures { textures, loaded: BTreeMap::new(), must_arrange: false, charts, fields }
     }
 }
 
@@ -184,10 +187,15 @@ impl Pictures {
     /// pixels of the screen per unit.
     pub fn begin_frame(&self, scale: f32) {
         self.charts.borrow_mut().begin(scale);
+        self.fields.borrow_mut().begin();
     }
 
     pub(crate) fn charts(&self) -> RefMut<'_, Charts> {
         self.charts.borrow_mut()
+    }
+
+    pub(crate) fn fields(&self) -> RefMut<'_, Fields> {
+        self.fields.borrow_mut()
     }
 
     /// The mean color of all pixels of a frame, which are multiplied with their opacity.

@@ -84,6 +84,8 @@ pub struct FrameTimes {
     /// What the graphics card did for one of the last pictures, if it can tell. Only if
     /// [`Controls::wants_times`](crate::Controls::wants_times) was set.
     pub graphics: Option<Duration>,
+    /// Waiting for the screen after the frame before, or for the pace that the game asks for.
+    pub waiting: Duration,
 }
 
 #[cfg(test)]

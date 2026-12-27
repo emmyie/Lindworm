@@ -73,12 +73,58 @@ impl<T: Clone> Square<T> {
         (row.rem_euclid(WIDE) * WIDE + column.rem_euclid(WIDE)) as usize
     }
 
+    /// A square of what `keep` gives for the parts of this one, which has the key `own`. Nothing
+    /// if it gives nothing for all of them.
+    fn cut(
+        &self,
+        own: Key,
+        mut keep: impl FnMut(Key, &Arc<T>) -> Option<Arc<T>>,
+    ) -> Option<Arc<Square<T>>> {
+        let [row, column] = own.map(|at| at * WIDE);
+        let mut found = Square([const { None }; (WIDE * WIDE) as usize]);
+        let mut is_empty = true;
+        for (place, (part, found)) in (0..).zip(self.0.iter().zip(&mut found.0)) {
+            if let Some(part) = part {
+                *found = keep([row + place / WIDE, column + place % WIDE], part);
+                is_empty &= found.is_none();
+            }
+        }
+        (!is_empty).then(|| Arc::new(found))
+    }
+
+    fn len(&self) -> u32 {
+        self.0.iter().filter(|part| part.is_some()).count() as u32
+    }
+
     /// All parts with their keys. `own` is the key of this square.
     fn parts(&self, own: Key) -> impl Iterator<Item = (Key, &T)> {
         let [row, column] = own.map(|at| at * WIDE);
         (0..).zip(&self.0).filter_map(move |(place, part)| {
             Some(([row + place / WIDE, column + place % WIDE], &**part.as_ref()?))
         })
+    }
+}
+
+/// How much of a square is from one row and column to another.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Nothing,
+    Some,
+    All,
+}
+
+impl Part {
+    /// Of the square with this key, which is `2.pow(bits)` chunks wide and high.
+    fn of(key: Key, bits: u32, [low, high]: [Key; 2]) -> Part {
+        let first = key.map(|at| at << bits);
+        let last = first.map(|at| at + ((1 << bits) - 1));
+        if (0..2).any(|axis| first[axis] > high[axis] || last[axis] < low[axis]) {
+            Part::Nothing
+        } else if (0..2).all(|axis| first[axis] >= low[axis] && last[axis] <= high[axis]) {
+            Part::All
+        } else {
+            Part::Some
+        }
     }
 }
 
@@ -132,6 +178,23 @@ impl Chunks {
 
     /// The chunks that are not the same in both of them, or only in one.
     pub fn differing(&self, other: &Chunks) -> Vec<Key> {
+        self.compare(other, |_| ())
+    }
+
+    /// Takes the chunks of `other` for its own where both have equal ones that are held apart.
+    pub fn share_with(&mut self, other: &Chunks) {
+        let mut twice = Vec::new();
+        self.compare(other, |key| twice.push(key));
+        for key in twice {
+            if let Some(chunk) = other.shared(key) {
+                self.put(key, chunk.clone());
+            }
+        }
+    }
+
+    /// [`Chunks::differing`], which also tells of each chunk that is in both, equal, but not
+    /// shared.
+    fn compare(&self, other: &Chunks, mut held_twice: impl FnMut(Key)) -> Vec<Key> {
         if Arc::ptr_eq(&self.fields, &other.fields) {
             return Vec::new();
         }
@@ -153,7 +216,13 @@ impl Chunks {
             }
             for (key, blocks) in unshared(key, fields.each_ref().map(Option::as_deref)) {
                 let chunks = unshared(key, blocks);
-                found.extend(chunks.filter(|(_, [one, other])| one != other).map(|(key, _)| key));
+                for (key, [one, other]) in chunks {
+                    if one != other {
+                        found.push(key);
+                    } else {
+                        held_twice(key);
+                    }
+                }
             }
         }
         found
@@ -222,10 +291,34 @@ impl Chunks {
         if is_all {
             return self.clone();
         }
-        let mut found = Chunks::default();
-        for (key, chunk) in self.shared_within(low, high) {
-            found.put(key, chunk.clone());
-        }
+        // Whole fields and blocks of them that are inside are shared as they are, and only those
+        // at the edges are put together anew.
+        let part = |key: Key, bits: u32| Part::of(key, bits, [low, high]);
+        let mut count = 0;
+        let mut counted = |block: &Block| count += block.len();
+        let fields = self.fields.iter().filter_map(|(key, field)| {
+            let field = match part(*key, FIELD) {
+                Part::Nothing => None,
+                Part::All => {
+                    field.parts(*key).for_each(|(_, block)| counted(block));
+                    Some(field.clone())
+                }
+                Part::Some => field.cut(*key, |key, block| {
+                    let block = match part(key, BLOCK) {
+                        Part::Nothing => None,
+                        Part::All => Some(block.clone()),
+                        Part::Some => block.cut(key, |key, chunk| {
+                            (part(key, 0) == Part::All).then(|| chunk.clone())
+                        }),
+                    };
+                    block.inspect(|block| counted(block))
+                }),
+            };
+            field.map(|field| (*key, field))
+        });
+        let fields = Arc::new(fields.collect());
+        let mut found = Chunks { fields, count, edges: None };
+        found.edges = found.find_edges();
         found
     }
 
@@ -349,6 +442,30 @@ mod tests {
     /// Compared with a plain ordered map, with keys in many fields, at both ends of the numbers,
     /// and on all sides of the middle.
     #[test]
+    fn a_cut_is_the_same_as_putting_its_chunks_together_one_by_one() {
+        let mut random = Rng::new(11, 0);
+        let mut number = |most: i32| random.below(most as u32) as i32;
+        for round in 0..200 {
+            // Spread over several blocks and fields, with some of them full.
+            let mut chunks = Chunks::default();
+            let spread = [8, 40, 300, 2000][number(4) as usize];
+            for _ in 0..number(400) {
+                let key = [number(spread) - spread / 2, number(spread) - spread / 2];
+                chunks.edit(key)[0] = 1 + number(9).cast_unsigned();
+            }
+            let end = |from: i32, wide: i32| from + wide;
+            let low = [number(spread) - spread / 2, number(spread) - spread / 2];
+            let high = [end(low[0], number(spread)), end(low[1], number(spread))];
+            let mut one_by_one = Chunks::default();
+            for (key, chunk) in chunks.shared_within(low, high) {
+                one_by_one.put(key, chunk.clone());
+            }
+            let cut = chunks.only(low, high);
+            assert_eq!(cut, one_by_one, "{round}: {low:?} to {high:?}");
+        }
+    }
+
+    #[test]
     fn chunks_are_kept_like_in_one_ordered_map() {
         let mut random = Rng::new(3, 0);
         let mut number = |most: i32| random.below(most as u32) as i32;
@@ -434,6 +551,29 @@ mod tests {
                 assert_eq!(found, touched);
             }
         }
+    }
+
+    #[test]
+    fn equal_chunks_that_are_held_apart_are_shared() {
+        let (mut one, mut other) = (Chunks::default(), Chunks::default());
+        // Far enough apart to be in several blocks and fields.
+        let keys = [[0, 0], [0, 1], [40, -3], [900, -70]];
+        for (number, key) in (1..).zip(keys) {
+            *one.edit(key) = [number; 256];
+            *other.edit(key) = [number; 256];
+        }
+        other.edit([0, 1])[0] = 9;
+        one.edit([5, 5])[0] = 5;
+        one.share_with(&other);
+        let is_shared = |key| match (one.shared(key), other.shared(key)) {
+            (Some(one), Some(other)) => Arc::ptr_eq(one, other),
+            _ => false,
+        };
+        assert_eq!(keys.map(is_shared), [true, false, true, true]);
+        // Nothing changes in what they hold.
+        assert_eq!(one.get([0, 1]), Some(&[2; 256]));
+        assert_eq!(one.get([5, 5]).map(|chunk| chunk[0]), Some(5));
+        assert_eq!(one.len(), 5);
     }
 
     #[test]
