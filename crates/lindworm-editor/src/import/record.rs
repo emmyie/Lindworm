@@ -122,9 +122,18 @@ impl Record {
     }
 }
 
-/// Whether a name is that of a file right in a folder.
+/// Whether a name is that of a file right in a folder. Windows also cuts a name at a dot or
+/// a space at its end, reads a colon as another stream of the file, and gives the names of
+/// its devices to every folder, so those lead somewhere else as well.
 fn is_plain_name(file: &str) -> bool {
-    !file.contains(['/', '\\']) && !matches!(file, "" | "." | "..")
+    let plain = !file.contains(['/', '\\', ':'])
+        && !matches!(file, "" | "." | "..")
+        && !file.ends_with(['.', ' ']);
+    let device = file.split('.').next().unwrap_or(file).to_ascii_uppercase();
+    let number = device.strip_prefix("COM").or_else(|| device.strip_prefix("LPT"));
+    let is_device = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || number.is_some_and(|number| number.parse::<u32>().is_ok_and(|n| (1..=9).contains(&n)));
+    plain && !is_device
 }
 
 /// All records of a project with their paths. Files that cannot be read are left alone.
@@ -190,7 +199,20 @@ mod tests {
 
     #[test]
     fn a_picture_name_that_leads_out_of_the_folder_is_left_out() {
-        let names = ["../../x.png", "..", "a/b.png", "a\\b.png", "tiles.png"];
+        let names = [
+            "../../x.png",
+            "..",
+            ".. ",
+            "a/b.png",
+            "a\\b.png",
+            "a:b.png",
+            "con",
+            "NUL.txt",
+            "COM1",
+            "lpt9.png",
+            "tiles.",
+            "tiles.png",
+        ];
         let lines = names.map(|name| format!("picture 0000000000000000 {name}\ttileset:a\n"));
         let header = format!("{HEADER}\n{}", lines.concat());
         let record = Record::parse_header(&header).expect("a record");
