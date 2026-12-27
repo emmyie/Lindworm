@@ -364,6 +364,10 @@ fn tiles(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures) 
     let Some(mut painter) = TilePainter::new(canvas, item, map, pictures) else { return };
     let ([low, high], grid, side) = (painter.seen, map.grid, Cells::CHUNK_SIDE);
     let [least, most] = grid.around(low, high);
+    // Room for all of them at once: a list that grows in steps is copied at each of them.
+    painter
+        .shapes
+        .reserve(map.cells.chunks_within(least, most).map(|(_, tiles)| tiles.len()).sum());
     for (first, tiles) in map.cells.chunks_within(least, most) {
         let [start, end] = grid.room([first, first.beside(side - 1, side - 1)]);
         if (0..2).any(|axis| start[axis] > high[axis] || end[axis] < low[axis]) {
@@ -377,7 +381,6 @@ fn tiles(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures) 
             }
         }
     }
-    canvas.shapes.extend(painter.shapes);
 }
 
 /// The same from the back to the front, because whatever sticks out of its cell covers what is
@@ -400,7 +403,6 @@ fn rows(
             painter.show(cell, map.cells.get(cell));
         }
     }
-    canvas.shapes.extend(painter.shapes);
 }
 
 /// A box around all tiles of a map.
@@ -420,13 +422,14 @@ struct TilePainter<'a> {
     view: ([f32; 2], [f32; 2]),
     /// The sine and the cosine of how far the map is turned.
     turn: (f32, f32),
-    shapes: Vec<Shape>,
+    /// Those of the canvas. A large map has too many tiles to write them down twice.
+    shapes: &'a mut Vec<Shape>,
 }
 
 impl<'a> TilePainter<'a> {
     /// Nothing for a map without a size.
     fn new(
-        canvas: &Canvas,
+        canvas: &'a mut Canvas,
         item: &'a Drawn,
         map: &'a MapInfo,
         pictures: &'a Pictures,
@@ -443,7 +446,8 @@ impl<'a> TilePainter<'a> {
         let turn = item.angle.sin_cos();
         let radius = more.max(item.half[0].hypot(item.half[1]));
         let view = (canvas.camera, canvas.view_half.map(|half| half + radius));
-        Some(TilePainter { item, map, pictures, seen, view, turn, shapes: Vec::new() })
+        let shapes = &mut canvas.shapes;
+        Some(TilePainter { item, map, pictures, seen, view, turn, shapes })
     }
 
     fn show(&mut self, cell: Cell, tile: Option<Tile>) {

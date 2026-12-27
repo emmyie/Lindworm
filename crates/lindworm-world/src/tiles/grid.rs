@@ -67,6 +67,7 @@ impl Grid {
         Grid::ALL.into_iter().find(|grid| grid.name() == name)
     }
 
+    #[inline]
     pub fn is_hexagon(self) -> bool {
         matches!(self, Grid::HexagonRows | Grid::HexagonColumns)
     }
@@ -76,6 +77,7 @@ impl Grid {
     }
 
     /// How often a tile can be turned before it is upright again.
+    #[inline]
     pub fn turns(self) -> u8 {
         if self.is_hexagon() { 6 } else { 4 }
     }
@@ -117,6 +119,7 @@ impl Grid {
 
     /// The two steps that lead from any cell to all others: `[1, 0]` and `[0, 1]` in
     /// [`Grid::beside`].
+    #[inline]
     fn steps(self) -> [Quarters; 2] {
         match self {
             Grid::Square => [[4, 0], [0, 4]],
@@ -128,6 +131,7 @@ impl Grid {
 
     /// How many of these steps lead to a cell from the cell 0, 0. In a grid whose rows or
     /// columns are shifted, these are other numbers than those of the cell.
+    #[inline]
     pub(crate) fn way_to(self, cell: Cell) -> [i64; 2] {
         let [x, y] = [cell.x, cell.y].map(i64::from);
         match self {
@@ -193,6 +197,7 @@ impl Grid {
     }
 
     /// Where the middle of a cell is, seen from the place of the map.
+    #[inline]
     pub fn middle(self, cell: Cell) -> Quarters {
         let ([one, other], [first, second]) = (self.way_to(cell), self.steps());
         let start = if self == Grid::Isometric { [2, 0] } else { [2, 2] };

@@ -285,11 +285,13 @@ impl Pictures {
         if tile.flip {
             x = -x;
         }
-        let (sine, cosine) = angle.sin_cos();
-        let center = [center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine];
         let half = [if tile.flip { -half[0] } else { half[0] }, half[1]];
         let shape = Shape::tile(center, half, spot, frame.smooth, color);
-        shape.sharp_when_small(frame.sharp_when_small).turned(angle)
+        let shape = shape.sharp_when_small(frame.sharp_when_small).turned(angle);
+        // The middle of the picture, from that of the cell, turns with the tile.
+        let [cosine, sine] = shape.turn;
+        let center = [center[0] + x * cosine - y * sine, center[1] + x * sine + y * cosine];
+        Shape { center, ..shape }
     }
 
     /// How far the picture of a tile can reach from the middle of its cell, however it is turned,
