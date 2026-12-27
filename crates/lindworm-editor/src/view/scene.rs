@@ -919,7 +919,9 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
     let decorated = pick::decorated(workspace);
     for id in workspace.selection.iter().filter(|id| decorated.contains(id)) {
         if let Some(reach) = workspace.reach_of(*id).filter(|_| !stage.is_hidden(*id)) {
-            let bounds = Bounds { angle: 0.0, half: [reach.into(); 2], ..stage.bounds(*id) };
+            // It is heard from where the object is, also if its collider is beside that.
+            let (center, half) = (stage.position(*id), [reach.into(); 2]);
+            let bounds = Bounds { center, angle: 0.0, half };
             sketch.outline(bounds, true, 1.0, ui.theme.muted.opacity(0.7));
         }
         if let Some(area) = stage.area_of(*id).filter(|_| !stage.is_hidden(*id)) {

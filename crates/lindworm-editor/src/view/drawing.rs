@@ -442,7 +442,8 @@ fn become_fixed(workspace: &Workspace, id: u32, component: &str, form: &str) -> 
     let size = workspace.stage.unscaled(id, bounds.half.map(|half| half * 2.0));
     changes.push(set(id, component, "size", vector(size)));
     if can_move(workspace, id, component) {
-        changes.extend(move_to_middle(workspace, id, component, bounds.center));
+        let goal = workspace.stage.place_for(id, component, bounds);
+        changes.extend(move_to_middle(workspace, id, component, goal));
     }
     changes
 }
@@ -719,6 +720,22 @@ mod tests {
     fn change(bench: &mut Bench, component: &str, form: &str) {
         change_form(&mut bench.workspace, component, form);
         bench.workspace.update_stage();
+    }
+
+    #[test]
+    fn a_collider_with_an_offset_stays_where_it_is_in_another_form() {
+        let mut bench = Bench::empty("offset-form", "Offset form");
+        // Not centered on its object, and beside it by the offset.
+        let fields = [("form", "Free"), ("points", "0 0, 4 0, 4 2"), ("offset", "0 -1")];
+        let workspace = &mut bench.workspace;
+        workspace.add_object("Ramp", None, [10.0, 5.0], vec![part("collider", &fields)]);
+        workspace.update_stage();
+        let id = workspace.selection[0];
+        let before = workspace.stage.bounds(id).center;
+        change(&mut bench, "collider", "Box");
+        let after = bench.workspace.stage.bounds(id).center;
+        let is_close = (0..2).all(|axis| (before[axis] - after[axis]).abs() < 0.001);
+        assert!(is_close, "{before:?} {after:?}");
     }
 
     #[test]

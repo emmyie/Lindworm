@@ -752,11 +752,18 @@ impl Stage {
     /// Where the object has to be so that its collider, which gives it its size, is inside of
     /// these bounds.
     fn place_beside_collider(&self, id: u32, bounds: Bounds) -> Option<At> {
-        if self.sized(id) != Sized::Collider {
-            return None;
+        let is_sized = self.sized(id) == Sized::Collider;
+        is_sized.then(|| self.place_for(id, "collider", bounds))
+    }
+
+    /// Where the object has to be so that the form of this component has its middle at that of
+    /// these bounds: beside it by the offset, for a collider.
+    pub fn place_for(&self, id: u32, component: &str, bounds: Bounds) -> At {
+        if component != "collider" {
+            return bounds.center;
         }
         let (offset, scale) = (self.offset_of(id), point(self.place(id).scale));
-        Some(bounds.outer([0, 1].map(|axis| -offset[axis] * scale[axis])))
+        bounds.outer([0, 1].map(|axis| -offset[axis] * scale[axis]))
     }
 
     /// The collider that looks like the shape of the same object, or the other way round.
@@ -1023,7 +1030,7 @@ impl Stage {
         let (size, scale) = (point(particles.area), point(self.place(id).scale));
         let half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
         let is_round = particles.area_form != AreaForm::Box;
-        let bounds = Bounds { half, ..self.bounds(id) };
+        let bounds = Bounds { half, center: self.position(id), ..self.bounds(id) };
         (half != [0.0; 2]).then_some((bounds, is_round))
     }
 
@@ -1861,6 +1868,14 @@ object 00000001 Tree
         assert!(close(free.center, wider.center) && close(free.half, wider.half), "{free:?}");
         let collider = document.scene().get(1).unwrap().part("collider").unwrap();
         assert_eq!(collider.field("offset"), Some("0 0"));
+    }
+
+    #[test]
+    fn particles_come_from_the_object_and_not_from_its_collider() {
+        let text = format!("{FOOT}  particles\n    area 2 1\n");
+        let stage = Stage::new(Document::new(Scene::parse(&text).unwrap()).scene());
+        let (area, _) = stage.emitting(1).unwrap();
+        assert!(close(area.center, [10.0, 5.0]), "{area:?}");
     }
 
     fn points(document: &Document, component: &str) -> String {
