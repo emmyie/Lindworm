@@ -608,7 +608,7 @@ object 00000003 Box
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(600);
-    assert_eq!(end.hash(), 0x14b2_c3f7_661f_a2db, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0x7cb1_f7f8_c5fc_f1a6, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }

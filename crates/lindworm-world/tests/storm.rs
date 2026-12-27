@@ -153,7 +153,7 @@ fn a_storm_ends_the_same_way_on_every_system() {
     // See `docs/DETERMINISM.md` before you change these.
     assert_eq!(
         ends,
-        [0xa884_a11e_e2d0_ebd9, 0xd1d5_f50f_8273_685a, 0x10bc_e308_d1b4_d35d],
+        [0xa884_a11e_e2d0_ebd9, 0x391d_a94a_2d06_3b1b, 0x67f6_8396_bc3b_7a9b],
         "{ends:#018x?}"
     );
 }

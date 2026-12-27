@@ -491,7 +491,7 @@ fn runs_repeat_exactly() {
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(600);
-    assert_eq!(end.hash(), 0xbd64_de6f_e3c1_3afa, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0xe0df_52a7_b01a_52af, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }

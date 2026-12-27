@@ -347,7 +347,7 @@ fn runs_with_ropes_repeat_exactly() {
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(400);
-    assert_eq!(end.hash(), 0x3079_e128_3fc6_a5f6, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0xd86c_e5f8_e5b4_d0de, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }

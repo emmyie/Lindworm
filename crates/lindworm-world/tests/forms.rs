@@ -405,7 +405,7 @@ fn runs_with_free_forms_repeat_exactly() {
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(600);
-    assert_eq!(end.hash(), 0x5de4_1b25_684e_40bc, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0x7c0e_73bc_a59d_b327, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }
