@@ -861,7 +861,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
         }
         painting::draw_solid(&mut sketch, workspace, 1.5, ui.theme.good);
     }
-    for camera in pick::objects_with(workspace, "camera").filter(|id| !stage.is_hidden(*id)) {
+    for &camera in pick::cameras(workspace).iter().filter(|id| !stage.is_hidden(**id)) {
         let color = cameras::frame_color(workspace, ui, camera);
         sketch.outline(stage.bounds(camera), false, 1.0, color);
     }
@@ -869,7 +869,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
         let color = ui.theme.muted.opacity(0.9);
         sketch.outline(screen, false, 1.0, color);
     }
-    for id in pick::objects_with(workspace, "hinge").filter(|id| !stage.is_hidden(*id)) {
+    for &id in pick::hinges(workspace).iter().filter(|id| !stage.is_hidden(**id)) {
         let is_selected = workspace.selection.contains(&id);
         let color = if is_selected { ui.accent } else { ui.theme.muted };
         draw_hinge(&mut sketch, workspace, ui, id, color);
@@ -1037,7 +1037,13 @@ fn draw_hinge(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, id: u32, colo
 
 /// Icons for what cannot be seen in the game.
 fn show_markers(workspace: &Workspace, ui: &mut Ui, area: Rect) {
-    let marks = pick::marks(workspace);
+    // Those outside of the view cost time and show nothing. The name next to a camera
+    // reaches into the view from further out than the mark itself.
+    let mut around = area.inset(-32.0, -32.0);
+    around.left -= 256.0;
+    around.width += 256.0;
+    let mut marks = pick::marks(workspace);
+    marks.retain(|(_, place)| around.contains(workspace.view.scene.to_window(area, *place)));
     let squares = pick::Squares::new(workspace, &marks);
     let selection: HashSet<u32> = workspace.selection.iter().copied().collect();
     for &(id, place) in &marks {

@@ -3,6 +3,7 @@
 //! The editor has a world of its own with nothing but the building blocks. It is
 //! never run, so scenes can be seen and edited while the code does not build.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document};
@@ -43,6 +44,7 @@ pub enum SeenBy {
 }
 
 pub struct Stage {
+    pub lists: Lists,
     world: World,
     ids: HashMap<u32, EntityId>,
     /// Where each object is in the list of the scene.
@@ -64,6 +66,17 @@ pub struct Stage {
     pub has_outer_camera: bool,
     /// How long the particles have been flying.
     ticks: u32,
+}
+
+/// The objects of some kinds in the scene, each found when first asked for in a stage, because
+/// a walk through all of a large scene in every frame takes long.
+#[derive(Default)]
+pub struct Lists {
+    /// Those that would be invisible without a mark.
+    pub marked: OnceCell<Vec<u32>>,
+    pub cameras: OnceCell<Vec<u32>>,
+    pub hinges: OnceCell<Vec<u32>>,
+    pub maps: OnceCell<Vec<u32>>,
 }
 
 /// A box around an object in the world, turned like the object.
@@ -164,6 +177,7 @@ impl Stage {
         let drawn = scenery.items.iter().filter_map(owner).collect();
         let places = places.collect();
         Stage {
+            lists: Lists::default(),
             world,
             ids,
             places,

@@ -206,7 +206,7 @@ fn is_cut_off(scenery: &Scenery, item: &Drawn, at: At) -> bool {
 /// frame, a camera leaves the mouse to what it shows.
 fn frames_at(workspace: &Workspace, at: At) -> Vec<u32> {
     let reach = FRAME_REACH / workspace.view.scene.zoom();
-    let cameras = objects_with(workspace, "camera").filter(|id| !workspace.stage.is_hidden(*id));
+    let cameras = cameras(workspace).iter().copied().filter(|id| !workspace.stage.is_hidden(*id));
     let mut found: Vec<(u32, f64)> = cameras
         .map(|id| (id, to_edge(workspace.stage.bounds(id), at)))
         .filter(|(_, distance)| *distance <= reach)
@@ -228,7 +228,7 @@ pub type Mark = (u32, At);
 /// Finding the marks takes a while in a large scene, so that they are found once
 /// for all the places that are asked about.
 pub fn marks(workspace: &Workspace) -> Vec<Mark> {
-    let marked = marked_objects(workspace).into_iter();
+    let marked = marked_objects(workspace).iter().copied();
     marked.map(|id| (id, mark_place(workspace, id))).collect()
 }
 
@@ -327,8 +327,21 @@ fn mark_place(workspace: &Workspace, id: u32) -> At {
     }
 }
 
-fn marked_objects(workspace: &Workspace) -> Vec<u32> {
-    objects_with(workspace, "place").filter(|id| has_mark(workspace, *id)).collect()
+fn marked_objects(workspace: &Workspace) -> &[u32] {
+    let find = || objects_with(workspace, "place").filter(|id| has_mark(workspace, *id)).collect();
+    workspace.stage.lists.marked.get_or_init(find)
+}
+
+/// The objects with a camera, which are few, however large the scene is.
+pub fn cameras(workspace: &Workspace) -> &[u32] {
+    let find = || objects_with(workspace, "camera").collect();
+    workspace.stage.lists.cameras.get_or_init(find)
+}
+
+/// The objects with a hinge.
+pub fn hinges(workspace: &Workspace) -> &[u32] {
+    let find = || objects_with(workspace, "hinge").collect();
+    workspace.stage.lists.hinges.get_or_init(find)
 }
 
 /// Whether an object would be invisible without a mark.

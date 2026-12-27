@@ -74,13 +74,13 @@ pub fn map(workspace: &Workspace) -> Option<u32> {
 
 /// Any map of the scene, for whoever wants to paint without having selected one.
 pub fn any_map(workspace: &Workspace) -> Option<u32> {
-    let objects = workspace.document.scene().objects.iter().map(|object| object.id);
-    let is_map = |id: &u32| {
-        workspace.stage.map(*id).is_some()
-            && !workspace.is_locked(*id)
-            && !workspace.stage.is_hidden(*id)
+    let find = || {
+        let objects = workspace.document.scene().objects.iter().map(|object| object.id);
+        objects.filter(|id| workspace.stage.map(*id).is_some()).collect()
     };
-    map(workspace).or_else(|| objects.into_iter().find(is_map))
+    let maps: &Vec<u32> = workspace.stage.lists.maps.get_or_init(find);
+    let is_free = |id: &u32| !workspace.is_locked(*id) && !workspace.stage.is_hidden(*id);
+    map(workspace).or_else(|| maps.iter().copied().find(is_free))
 }
 
 /// Starts to paint, with something in the brush.

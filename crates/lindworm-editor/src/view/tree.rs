@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use lindworm_document::Document;
 use lindworm_link::{Moment, ObjectInfo};
@@ -25,6 +26,8 @@ pub struct TreeState {
     menu_at: Rect,
     /// The row that the arrow keys start from.
     current: Option<u64>,
+    /// The rows of the scene as they were made last.
+    listed: Option<Listed>,
     /// The other end of a range that is selected with Shift.
     anchor: Option<u64>,
     /// What was selected when the tree was drawn the last time.
@@ -39,6 +42,22 @@ pub struct TreeState {
     pub dropped_on: Option<Option<u32>>,
     /// The object whose row the mouse is on, which the scene shows.
     pub pointed_at: Option<u32>,
+}
+
+/// The rows of the scene, which stay as they are while none of what they are made of changes.
+/// With many objects, to make them in every frame takes long.
+struct Listed {
+    made: Made,
+    rows: Rc<Vec<Row>>,
+}
+
+/// What the rows of the scene are made of.
+#[derive(PartialEq)]
+struct Made {
+    /// Of the document, and the name of the scene.
+    scene: (u64, String),
+    closed: HashSet<(bool, u64)>,
+    search: String,
 }
 
 /// One line of the tree. It is an object of the scene or of the running game.
@@ -103,8 +122,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
     let takes_scenes = workspace.view.tree.incoming && !is_running && area.contains(ui.input.mouse);
     workspace.view.tree.dropped_on = takes_scenes.then_some(None);
     let rows = match workspace.run.moment().filter(|_| is_running) {
-        Some(moment) => running_rows(workspace, moment),
-        None => scene_rows(workspace),
+        Some(moment) => Rc::new(running_rows(workspace, moment)),
+        None => listed_rows(workspace),
     };
     if rows.is_empty() {
         show_empty(workspace, ui, area, is_running);
@@ -614,6 +633,21 @@ fn show_menu(workspace: &mut Workspace, ui: &mut Ui, area: Rect, is_running: boo
 /// What the list is searched for. Spaces around it are not meant.
 fn searched(workspace: &Workspace) -> String {
     workspace.view.tree.filter.trim().to_lowercase()
+}
+
+fn listed_rows(workspace: &mut Workspace) -> Rc<Vec<Row>> {
+    let document = &workspace.document;
+    let made = Made {
+        scene: (document.revision(), document.name().to_owned()),
+        closed: workspace.view.tree.closed.clone(),
+        search: searched(workspace),
+    };
+    if let Some(listed) = workspace.view.tree.listed.as_ref().filter(|listed| listed.made == made) {
+        return listed.rows.clone();
+    }
+    let rows = Rc::new(scene_rows(workspace));
+    workspace.view.tree.listed = Some(Listed { made, rows: rows.clone() });
+    rows
 }
 
 fn scene_rows(workspace: &Workspace) -> Vec<Row> {
