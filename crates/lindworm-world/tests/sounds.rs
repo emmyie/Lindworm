@@ -326,12 +326,12 @@ fn areas_change_what_is_heard_while_the_view_is_inside() {
     let room = Effects::default();
     let fog = ("all".to_owned(), Effects { dull: fx!(0.25), ..room });
     // Far from everything, only what is everywhere.
-    assert_eq!(effects_at(0), [fog.clone()]);
-    assert_eq!(effects_at(-20), [fog.clone()]);
+    assert_eq!(effects_at(0), std::slice::from_ref(&fog));
+    assert_eq!(effects_at(-20), std::slice::from_ref(&fog));
     // Inside the cave, and at its very edge.
     let cave = Effects { hall: fx!(0.5), hall_size: fx!(0.9), echo: fx!(0.25), ..room };
     assert_eq!(effects_at(13), [("effects".to_owned(), cave), fog.clone()]);
-    assert_eq!(effects_at(14), [fog.clone()]);
+    assert_eq!(effects_at(14), std::slice::from_ref(&fog));
     // In the well inside of it, the most of each counts, and the hall of the stronger one.
     let well = Effects { dull: fx!(0.5), hall: fx!(0.75), hall_size: fx!(0.2), ..cave };
     assert_eq!(effects_at(10), [("effects".to_owned(), well), fog]);
