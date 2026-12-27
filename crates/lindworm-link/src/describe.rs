@@ -131,7 +131,12 @@ pub fn picture(picture: &Picture) -> Scenery {
 /// The same with a [`Scenery::origin`] that somebody else chose.
 pub fn picture_from(picture: &Picture, origin: [i32; 2]) -> Scenery {
     let from = Origin::new(origin);
-    // Items that share their corners in the picture share them here too.
+    // Items that share their corners in the picture share them here too. The key is the data
+    // pointer of the Arc that holds them: every one of those Arcs is owned by the items of the
+    // picture and alive for this whole call, so no two of them can have the same address, and
+    // none is dropped while the map lives. Empty corner lists all share one dangling address,
+    // which is fine, because they all convert to the same empty list. Were the corners ever
+    // built lazily instead of owned by the items, this would have to be keyed by content.
     let mut shared: BTreeMap<*const Vec2, Arc<[[f32; 2]]>> = BTreeMap::new();
     let items = picture.items.iter().map(|item| {
         let mut center = item.center;

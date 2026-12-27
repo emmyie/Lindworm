@@ -353,10 +353,14 @@ impl<W: Project + Send> Program for Player<W> {
             self.crash = Some(Crash { tick: game.now.tick() + 1, system: "picture", message });
             self.sounds.hush();
         }
+        // `look` puts one picture for each of the two ticks, and leaves the old ones in place
+        // when it fails, so there are always two here.
         let [before, now] = [&self.seen[0], &self.seen[1]];
         let ticks = [before.number, now.number];
         let views = self.blend.at(ticks, [&before.views, &now.views], part);
         views.iter_mut().for_each(|view| self.keys.fill_in(view));
+        // A window shows at least one picture, as `Cameras::views` promises, so this is never
+        // empty.
         let fit = Fit::new(&views[0], screen.size);
         let [x, y] = controls.mouse_pixels;
         let from_middle = [x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y];
