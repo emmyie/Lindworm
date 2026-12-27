@@ -6,7 +6,6 @@
 //! those exist that have a box.
 
 use alloc::collections::BTreeMap;
-use alloc::vec::Vec;
 use core::ops::RangeInclusive;
 
 use lindworm_sim::EntityId;
@@ -25,7 +24,8 @@ pub const LARGEST: u32 = i64::BITS - 1;
 
 #[derive(Default)]
 pub struct Squares {
-    squares: BTreeMap<Square, Vec<(Area, EntityId)>>,
+    /// One entry for each box, so that no square takes memory of its own.
+    boxes: BTreeMap<(Square, EntityId), Area>,
     /// How many boxes are in squares of each size.
     sizes: BTreeMap<u32, u32>,
 }
@@ -33,33 +33,31 @@ pub struct Squares {
 impl Squares {
     pub fn add(&mut self, id: EntityId, area: Area) {
         let square = square_of(&area);
-        self.squares.entry(square).or_default().push((area, id));
+        self.boxes.insert((square, id), area);
         *self.sizes.entry(square.0).or_default() += 1;
     }
 
     /// Takes out what was added with this area.
     pub fn remove(&mut self, id: EntityId, area: &Area) {
         let square = square_of(area);
-        let Some(inside) = self.squares.get_mut(&square) else { return };
-        let before = inside.len();
-        inside.retain(|(_, other)| *other != id);
-        let is_empty = inside.is_empty();
+        if self.boxes.remove(&(square, id)).is_none() {
+            return;
+        }
         if let Some(count) = self.sizes.get_mut(&square.0) {
-            *count -= (before - inside.len()) as u32;
+            *count -= 1;
             if *count == 0 {
                 self.sizes.remove(&square.0);
             }
-        }
-        if is_empty {
-            self.squares.remove(&square);
         }
     }
 
     /// Calls `found` for everything whose area meets this one, in no order that means anything.
     pub fn meeting(&self, area: &Area, mut found: impl FnMut(EntityId)) {
         let mut look_in = |squares: RangeInclusive<Square>| {
-            let inside = self.squares.range(squares).flat_map(|(_, inside)| inside);
-            inside.filter(|(own, _)| own.meets(area)).for_each(|(_, id)| found(*id));
+            let first = (*squares.start(), EntityId::from_bits(0));
+            let last = (*squares.end(), EntityId::from_bits(u64::MAX));
+            let inside = self.boxes.range(first..=last);
+            inside.filter(|(_, own)| own.meets(area)).for_each(|((_, id), _)| found(*id));
         };
         for (size, count) in &self.sizes {
             let [[left, low], [right, high]] = around(area, *size);
@@ -96,6 +94,8 @@ pub fn around(area: &Area, size: u32) -> [[i64; 2]; 2] {
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec::Vec;
+
     use lindworm_sim::{Fx, Rng, Vec2};
 
     use super::super::fine::Fine2;
@@ -139,6 +139,6 @@ mod tests {
                 assert_eq!(found, expected, "{number}");
             }
         }
-        assert!(squares.squares.is_empty() && squares.sizes.is_empty(), "nothing is left behind");
+        assert!(squares.boxes.is_empty() && squares.sizes.is_empty(), "nothing is left behind");
     }
 }

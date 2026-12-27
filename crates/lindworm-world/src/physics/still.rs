@@ -315,7 +315,7 @@ impl Known {
     /// Whether it is quicker to take everything than to ask so many times what is near.
     pub fn is_quicker_to_take_all(&self, times: u32) -> bool {
         // A question takes about as long as one more part to compare with.
-        self.fresh.iter().count() as u32 + times > self.count
+        self.fresh.iter().count() as u32 + times >= self.count
     }
 
     /// Calls `found` for the places in the pool of all that stands still in an area, some of them
