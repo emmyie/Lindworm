@@ -12,8 +12,8 @@ These rules apply to the rules of every game, and to the crates they are built o
 - Multiplication rounds to nearest, with ties toward positive infinity. It goes through 64 bits if the product fits, and through 128 otherwise. Division rounds toward zero.
 - Squared distances stay in unsigned 128-bit integers. Square roots are integer square roots, rounded down.
 - Angles are 16-bit, where 65,536 is a full turn. Sine and cosine come from an integer table stored in the source, never generated at build time.
-- Overflow and division by zero are bugs. They stop the run with the tick and system, in release builds too.
-- `saturating_add` and the like round as the operators do, and stop at the ends of the range instead. They are for drawing and for the editor, which work outside of the systems, where nothing could report a panic. `Place` uses them, also inside the rules: what would be further away than numbers can say stays at the edge.
+- Overflow and division by zero are bugs in the plain operators. They stop the run with the tick and system, in release builds too.
+- `saturating_add` and the like round as the operators do, and stop at the ends of the range instead. Someone may write anything into a scene, so the systems that read what a game sets use them: a value too large looks strange and does not crash the run, as `no_value_is_too_large` and the tests with `Fx::MIN` and `Fx::MAX` check. `Place` also stays at the edge rather than reaching further than numbers can say. Where a value is bounded by construction, the plain operators are used, and an overflow there stops the run. Drawing and the editor, outside of the systems, use the saturating ones as well.
 - No floats. Basic float math is mostly reproducible in Rust, but `sin`, `cos` and similar functions are not guaranteed to match across platforms.
 - No `usize` in state. It is 32 bits on web and 64 bits on desktop.
 - Physics works with numbers of its own, `Fine`: 64-bit integers with 32 fractional bits, part of which is in the state. They are the exception to the rules above. A result that does not fit becomes the closest one that does, so that a wild collision does not end the game, and dividing by zero gives zero.
@@ -73,6 +73,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 | No hidden global state | Two games stepped alternately in one process match two games run alone. |
 | Hash covers every field | `hash_fields!` does not compile if a field is left out. |
 | Rules hold under odd input | Random play that goes on from states with something new, with checks on the state after every tick. A failed run is made shorter. |
+| Any value in a scene does not crash the run | `no_value_is_too_large` and the tests with `Fx::MIN` and `Fx::MAX` feed the extremes into what a game sets, and step and draw with them. |
 
 [How Lindworm is tested](TESTING.md) says whether these checks would notice a fault, and what is not checked.
 
