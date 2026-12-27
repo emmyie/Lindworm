@@ -267,6 +267,14 @@ impl Fx {
     pub const fn floor(self) -> i32 {
         (self.0 >> 16) as i32
     }
+
+    /// Rounds to the nearest whole number, and halves away from zero.
+    pub const fn round(self) -> i32 {
+        let up = (self.0.abs() + (1 << 15)) >> 16;
+        let whole = if self.0 < 0 { -up } else { up };
+        // The largest numbers round up to one more than fits.
+        if whole > i32::MAX as i64 { i32::MAX } else { whole as i32 }
+    }
 }
 
 /// A constant number. One that does not fit fails the build.
@@ -364,6 +372,13 @@ mod tests {
         assert_eq!(Fx::int(i32::MIN), Fx::MIN);
         assert_eq!(Fx::int(i32::MAX).floor(), i32::MAX);
         assert_eq!((Fx::MIN.floor(), Fx::MAX.floor()), (i32::MIN, i32::MAX));
+    }
+
+    #[test]
+    fn halves_are_rounded_away_from_zero() {
+        let all = [fx!(2.5), fx!(2.25), fx!(-2.5), fx!(-2.25), fx!(-0.75), Fx::ZERO];
+        assert_eq!(all.map(Fx::round), [3, 2, -3, -2, -1, 0]);
+        assert_eq!((Fx::MIN.round(), Fx::MAX.round()), (i32::MIN, i32::MAX));
     }
 
     #[test]

@@ -129,7 +129,7 @@ Rules use `Fx` and not `f32`, because a run has to give the same result on every
 
 - `fx!(0.5)` writes a number down, and `vec2!(1, 0.5)` a vector. `vec2!` takes only numbers that are written out. For everything else, such as a variable, use `Vec2::new(x, y)`.
 - `Fx::int(points)` turns a whole number into one, and `Fx::ratio(1, 3)` makes a fraction.
-- `value.floor()` goes back to a whole number.
+- `value.floor()` goes back to a whole number by rounding down, and `value.round()` to the nearest one.
 - `STEP` is the length of a tick in seconds. Multiply everything that is "per second" by it.
 
 `HashMap`, clocks and files can also make a run come out differently. So can `usize`, if you calculate with it: it is smaller in a browser. Count with `i32` or `u32`, and use `usize` only as the place in a list. In a new project, `cargo clippy` reports all of these, except for files and `usize`. An older one gets that with the `[lints.clippy]` part of `Cargo.toml` and the file `clippy.toml` of [the arena](../../games/arena). [Determinism rules](../DETERMINISM.md) has the full list.
