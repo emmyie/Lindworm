@@ -168,6 +168,7 @@ gravity 0
 | `far_screens` | 2 | How many screens beyond what a camera shows still count as near |
 | `far_objects` | `Stay` | In a level that is loaded in regions: `Stay`, or `Leave`, which puts the objects of far regions away to save memory |
 | `load_ticks` | 30 | After how many ticks a region arrives that a level needs. The disk has that long. |
+| `way_steps` | 50000 | How much searching for [ways](ways.md#how-quick-it-is) one tick may do, or 0 for no limit |
 
 The background and the gravity are for the objects in your scenes. A rule that adds a body itself chooses its gravity itself, and can ask for this one with `world.game_settings().gravity`.
 

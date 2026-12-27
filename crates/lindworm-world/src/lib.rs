@@ -143,7 +143,8 @@ pub mod __private {
     pub use crate::sprite::Animated;
     pub use crate::think::think_together;
     pub use crate::tiles::{
-        cell_at, cell_center, cell_distance, cells_beside, cells_of_kind, set_tile, tile_kind,
+        cell_at, cell_center, cell_distance, cell_route, cells_beside, cells_in_reach,
+        cells_of_kind, set_tile, tile_kind,
     };
     pub use crate::timer::Aging;
     pub use crate::transition::begin_transition;

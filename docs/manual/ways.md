@@ -1,0 +1,138 @@
+# Finding ways
+
+Enemies that chase the player around walls, units that march to where you click, a train on its rails and pieces on a board: this page is about how things find their way.
+
+| You want | Use |
+|---|---|
+| Enemies that chase, units that march, villagers that go home | The component [Pathfinder](objects.md#pathfinder) |
+| Something that goes a set way, such as a train, a guard or a lift | The components [Follower](objects.md#follower) and [Track](objects.md#track) |
+| A way for a rule of your own | [`world.route`](#ways-for-your-own-rules) |
+| A turn-based game on a map | [`world.cell_route` and `world.cells_in_reach`](#turn-based-games-on-a-map) |
+
+## Your first chaser
+
+You make a circle that walks around a wall to another one. No code is needed for this.
+
+1. Start the editor, type `Chase` as the name, and press **Create empty project**. Press **Add camera** on the right.
+2. Press **B** and draw a tall, narrow box in the middle of the frame. Press **F2**, type `Wall`, and press Enter.
+3. With the wall selected, press **Add** in the inspector and choose **Collider**.
+4. Press **O** and draw a circle on the right of the wall. Name it `Hero`.
+5. Draw a circle on the left of the wall, and name it `Chaser`.
+6. With the chaser selected, add **Collider**, then **Body**, and then **Pathfinder**.
+7. In the section **Body**, set **Gravity** to 0, since you look at this game from above.
+8. In the section **Pathfinder**, choose `Hero` for **To**.
+
+Press **F5**. The chaser walks around the wall to the hero, and stays with them. Press F5 again, drag the hero to another place, and try again.
+
+Make the hero move with the arrow keys, and watch the chaser follow. Add a component `Hero` to the hero, and put this in `src/hero.rs`, in the place of what the editor wrote:
+
+```rust
+use lindworm::prelude::*;
+
+use crate::World;
+
+#[derive(Component)]
+pub struct Hero {
+    #[default(5)]
+    pub speed: Fx,
+}
+
+pub fn update(world: &mut World) {
+    for (id, hero) in world.hero.iter() {
+        let direction = world.keys.direction();
+        world.place[id].position += direction * (hero.speed * STEP);
+    }
+}
+```
+
+## What is in the way
+
+- Solid tiles of a [map](editor.md#maps), except those that only stop what comes from above.
+- A [Collider](objects.md#collider) that is **Solid**, has no **Body** and is not **One way**, such as the wall above. It may be of any form, and it may move now and then: ways change with it.
+- Only what the collider of the walker meets, by their [layers](physics.md#who-meets-whom). A ghost that does not meet walls walks through them.
+
+Bodies and others who walk are not walls. Who walks steers around the others, or, with **Others** set otherwise, walks through them or shoves them.
+
+Ways go over the grid of the solid map with the smallest tiles, also a map of hexagons or diamonds. Without a map, they go over squares of half a unit. A tile that is only half solid, or a slope, counts as a whole cell.
+
+A walker that is wider than a cell only goes where it fits. Its **Width** says how wide it is, or else its collider does.
+
+## Send them somewhere
+
+A rule says where to go with `go_to`, and asks with `is_there` and `is_stuck`. Here everyone with a Pathfinder goes to where the player clicks:
+
+```rust
+pub fn march(world: &mut World) {
+    if world.keys.pressed("shoot") {
+        let place = world.mouse();
+        for (_, pathfinder) in world.pathfinder.iter_mut() {
+            pathfinder.go_to(place);
+        }
+    }
+}
+```
+
+| Code | What it does |
+|---|---|
+| `world.pathfinder[id].go_to(place)` | Sends it to a place. Saying the same again changes nothing. |
+| `world.pathfinder[id].to = Some(other)` | It goes to that object, wherever that one goes |
+| `world.pathfinder[id].rest()` | It stays where it is |
+| `world.pathfinder[id].is_there()` | It has arrived, or come as near as a wall lets it |
+| `world.pathfinder[id].is_stuck()` | Nothing leads there, or something is in its way |
+| `world.pathfinder[id].route()` | The corners of the way that are ahead, such as to draw them |
+
+Without a **Body**, a walker is moved directly, and nothing stops or pushes it.
+
+## Follow a track
+
+A **Track** is a line that things go along, seen from the place of its object. A **Follower** goes along it, or along a [Line](objects.md#line).
+
+1. Add an object, name it `Rails`, and add **Track**. Set its points.
+2. Add the thing that drives, add **Follower**, and choose `Rails` as its **Track**.
+
+**End** says what happens at the end: it stops, starts over, or turns back. With `world.follower[id].is_over()` a rule asks whether it is done, and `begin_again()` starts it over. A follower with a **Body** carries what stands on it, such as a lift.
+
+## Ways for your own rules
+
+`world.route(from, to, width)` finds the way for something that is `width` wide, and `world.route_of(id, to)` the way for a walker from where it is. Both return a `Route`: its `points` are the corners, and its `end` says whether it gets there.
+
+```rust
+/// Writes a note when the way from the hero to the middle is closed.
+pub fn check_the_way(world: &mut World) {
+    let Some(hero) = world.objects.find("Hero") else { return };
+    if world.tick % 60 == 0 {
+        let route = world.route(world.place[hero].position, Vec2::ZERO, fx!(0.8));
+        if route.end == RouteEnd::NoWay {
+            world.log.write("The hero is shut in");
+        }
+    }
+}
+```
+
+## Turn-based games on a map
+
+For pieces that move from cell to cell, over the sides of the cells, the game says what each cell costs: `None` for a cell that cannot be entered, and at least 1 else. This works in maps of squares, hexagons and diamonds.
+
+```rust
+/// The cells that a piece can move to with 5 points, if a forest costs 2 and water is closed.
+pub fn move_range(world: &World, map: EntityId, from: Cell) -> Vec<(Cell, u32)> {
+    world.cells_in_reach(map, from, 5, |cell| match world.tile_kind(map, cell) {
+        Some("water") => None,
+        Some("forest") => Some(2),
+        _ => Some(1),
+    })
+}
+```
+
+`world.cell_route(map, from, to, cost)` gives the cheapest way, without the first cell, or `None` if there is none. It looks among the tiles of the map and one cell around them, so paint all of the board.
+
+## How quick it is
+
+Ways are worked out on all cores, and are the same on every computer. The first walker makes the game look at the whole land once, as when a level starts. After that a way takes a few thousandths of a second also across a map of 4096 x 4096 cells, and a change to a wall only redoes what is near it. Many who go to the same place share one search.
+
+**Steps to find ways in a tick** in the [settings](editor.md#settings), or `way_steps` in [`game.settings`](files.md#gamesettings), says how much searching one tick may do. Those who find no time wait for the next tick, the one who has waited longest first. With 0, everybody gets their way at once, and a tick with many new ways takes longer.
+
+## Limits
+
+- Walkers see the land from above. In a game seen from the side, they do not jump or fall on purpose.
+- A way bends around corners of cells, and is not always the very shortest. Where walls are scattered, it may be a few percent longer.

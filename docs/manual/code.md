@@ -461,6 +461,8 @@ A cell of a [map](objects.md#tiles) has a whole number for its column and one fo
 | `cell.beside(1, 0)` | The cell in the next column |
 | `world.cells_beside(map, cell)` | All cells that have a side in common with it: four, or six in a map of [hexagons](editor.md#isometric-maps-and-hexagons) |
 | `world.cell_distance(map, from, to)` | How many steps it is from one cell to another, over the sides of cells and with nothing in the way |
+| `world.cell_route(map, from, to, cost)` | The cheapest [way over the cells](ways.md#turn-based-games-on-a-map), around what cannot be entered |
+| `world.cells_in_reach(map, from, 5, cost)` | Every cell that can be reached with 5 points |
 
 In a map of hexagons, the cells around one have other numbers in every second row or column. So ask with `cells_beside`, and not with `beside`. Then the rule works in every kind of map.
 

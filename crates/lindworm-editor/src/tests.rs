@@ -44,6 +44,7 @@ const OBJECTS: &str = include_str!("../../../docs/manual/objects.md");
 const SOUND: &str = include_str!("../../../docs/manual/sound.md");
 const TABLES: &str = include_str!("../../../docs/manual/tables.md");
 const TRANSLATIONS: &str = include_str!("../../../docs/manual/translations.md");
+const WAYS: &str = include_str!("../../../docs/manual/ways.md");
 /// A little more than a tick of the game.
 const ONE_TICK: Duration = Duration::from_millis(17);
 
@@ -612,7 +613,8 @@ fn the_first_game_of_the_manual_works() {
     let recipes = bench.workspace.folder.code_path("recipes.rs");
     // What comes before this in the page is a file of its own.
     let (_, texts) = TRANSLATIONS.split_once("## Texts in code").expect("the examples");
-    let pages = [CODE, INPUT, INTERFACE, SOUND, EFFECTS, PLAYERS, texts].join("\n");
+    let (_, ways) = WAYS.split_once("## Send them somewhere").expect("the examples");
+    let pages = [CODE, INPUT, INTERFACE, SOUND, EFFECTS, PLAYERS, texts, ways].join("\n");
     fs::write(recipes, examples_in(&pages)).unwrap();
     // Four of the examples have a component of their own.
     let main = bench.workspace.folder.read(MAIN_FILE).unwrap();

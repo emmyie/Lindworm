@@ -17,6 +17,7 @@
 | [Sound and music](manual/sound.md) | From an object or a rule, from a place, and in groups with a volume |
 | [Effects](manual/effects.md) | Sparks, smoke, fire and rain, light, movement over time, and fades between levels |
 | [Physics](manual/physics.md) | Falling, pushing, hinges and touches |
+| [Finding ways](manual/ways.md) | Enemies that walk around walls, units that march, tracks, and ways over the cells of a map |
 | [Playing and looking back](manual/playing.md) | Freezing, going back, and changing a game while it runs |
 | [Working with an AI](manual/ai.md) | Letting an AI play your game, look into runs and find bugs |
 | [Exporting a game](manual/export.md) | Programs for Linux and Windows, and web pages |

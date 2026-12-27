@@ -410,6 +410,42 @@ Draws a line through points, or from one object to another, such as a rope, a la
 
 Nothing touches a line. [`world.on_line`](physics.md) tells a rule what is in its way. A rule gives it other points with `world.line[id].points = Path::new([vec2!(0, 0), vec2!(3, 1)])`.
 
+### Pathfinder
+
+Walks to a place or to another object, around the walls. [Finding ways](ways.md) shows how, and what rules can do with it.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| To | nothing | The object to go to, wherever it goes. Without one, it goes where a rule sends it. |
+| Speed | 3 | In units per second |
+| Stops at | 0.1 | How near it has to come to be there |
+| Grip | 1 | How quickly it gets up to speed. At 1 at once, lower like on ice. |
+| Width | 0 | How wide it is, to find ways and to keep away from others. 0 takes the width of its collider. |
+| Others | Avoids | What it does about others who walk: it steers around them (**Avoids**), walks through them (**Passes**), or does not step aside, so that bodies push each other (**Shoves**) |
+| Turns | off | It turns toward where it walks |
+
+### Follower
+
+Goes along a [Track](#track) or a [Line](#line). With a **Body**, physics moves it there, so that it carries what stands on it and pushes what is in its way.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Track | nothing | The object whose track or line it goes along |
+| Speed | 2 | In units per second. Below 0 it goes from the end to the start. |
+| Start | 0 | How far along the track it begins |
+| End | Stops | What it does at the end: **Stops**, **StartsOver** or **TurnsBack**. A closed track has no end. |
+| Aside | 0 | How far to the right of the track it goes |
+| Turns | off | It turns toward where it goes |
+
+### Track
+
+A set way for [followers](#follower). It is not seen. Put a **Line** on the same object if it should be.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Points | nothing | Where it goes, seen from the place of the object, such as `0 0, 4 0, 4 3` |
+| Closed | off | It goes back from the last point to the first |
+
 ### Tween
 
 Moves, turns, grows, colors and fades the object over time, with everything inside of it. [Move, turn and fade](effects.md#move-turn-and-fade) has examples.

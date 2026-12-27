@@ -560,3 +560,39 @@ fn walkers_take_the_same_ways_every_time() {
     let together = run_one();
     assert_eq!(alone, together);
 }
+
+/// Ground costs 1, and the swamp from x 3 to 5 costs 4.
+fn price(land: &Land, cell: Cell) -> Option<u32> {
+    let is_swamp = (3..=5).contains(&cell.x) && cell.y >= 2;
+    land.is_free(cell).then_some(if is_swamp { 4 } else { 1 })
+}
+
+#[test]
+fn a_way_over_cells_takes_the_cheapest_ground() {
+    // Ways stay where the map has tiles, so there are some above and below.
+    let walls = (2..9).flat_map(|x| [Cell::new(x, 9), Cell::new(x, 0)]).collect();
+    let land = Land::new(Grid::Square, 10, 10, walls);
+    let (from, to) = (Cell::new(1, 4), Cell::new(7, 4));
+    let way = land.world.cell_route(land.map, from, to, |cell| price(&land, cell)).unwrap();
+    // Around the swamp is two steps longer and cheaper than through it.
+    assert_eq!(way.len(), 12, "{way:?}");
+    assert!(way.iter().all(|cell| price(&land, *cell) == Some(1)));
+    assert_eq!(way.last(), Some(&to));
+    assert_eq!(land.world.cell_route(land.map, from, from, |_| Some(1)), Some(Vec::new()));
+    let closed = |cell: Cell| (cell.x != 4).then_some(1);
+    assert_eq!(land.world.cell_route(land.map, from, to, closed), None);
+}
+
+#[test]
+fn the_cells_in_reach_are_those_that_the_points_pay_for() {
+    let land = Land::new(Grid::Square, 10, 10, BTreeSet::new());
+    let open = land.world.cells_in_reach(land.map, Cell::new(0, 0), 3, |_| Some(1));
+    assert_eq!(open.len(), 24, "also where the map has no tiles: {open:?}");
+    assert!(open.contains(&(Cell::new(-2, 1), 3)));
+    let swamp = land.world.cells_in_reach(land.map, Cell::new(2, 4), 4, |cell| price(&land, cell));
+    assert!(swamp.contains(&(Cell::new(3, 4), 4)));
+    assert!(swamp.iter().all(|(cell, _)| cell.x < 4), "{swamp:?}");
+    let hexagons = Land::new(Grid::HexagonRows, 10, 10, BTreeSet::new());
+    let around = hexagons.world.cells_in_reach(hexagons.map, Cell::new(3, 3), 1, |_| Some(1));
+    assert_eq!(around.len(), 6);
+}

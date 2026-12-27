@@ -1163,6 +1163,37 @@ macro_rules! __world {
                 $crate::__private::cell_distance(self, map, from, to)
             }
 
+            /// The cheapest way from one cell of a map to another, over the sides of cells,
+            /// without the first one. `cost` says what it takes to step into a cell, at
+            /// least 1, or `None` if one cannot. The way stays among the tiles of the map
+            /// and one cell around them.
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cell_route(
+                &self,
+                map: $crate::EntityId,
+                from: $crate::Cell,
+                to: $crate::Cell,
+                cost: impl Fn($crate::Cell) -> Option<u32>,
+            ) -> Option<$crate::__private::Vec<$crate::Cell>> {
+                $crate::__private::cell_route(self, map, [from, to], cost)
+            }
+
+            /// Every cell of a map that can be reached from a cell with so many points, with
+            /// what it takes to get there, row by row from the lower left. `cost` is that of
+            /// [`cell_route`](Self::cell_route).
+            #[allow(dead_code, reason = "not every game needs it")]
+            #[track_caller]
+            pub fn cells_in_reach(
+                &self,
+                map: $crate::EntityId,
+                from: $crate::Cell,
+                points: u32,
+                cost: impl Fn($crate::Cell) -> Option<u32>,
+            ) -> $crate::__private::Vec<($crate::Cell, u32)> {
+                $crate::__private::cells_in_reach(self, map, from, points, cost)
+            }
+
             /// The tile in a cell of a map.
             #[allow(dead_code, reason = "not every game needs it")]
             #[track_caller]

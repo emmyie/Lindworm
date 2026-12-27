@@ -42,6 +42,9 @@ a hill, a rock or a bowl, and not many boxes. For the collider of a sprite, let 
 with a tween and without a body, and carries what stands on it. `one_way` makes a platform to jump \
 through, `layers` and `meets` say who touches whom, and rules ask with world.ground_under(id), \
 world.near(place, radius) and world.on_line(from, to).\n\
+- For enemies that chase around walls, units that march and whatever goes a set way, read \
+{manual}/ways.md. The components `pathfinder`, `follower` and `track` do it, and rules ask with \
+world.route, world.cell_route and world.cells_in_reach.\n\
 - Sounds are WAV or OGG files in the folder sounds. Rules play them with \
 world.sounds.play(\"jump.wav\"), and the component `sound` plays one for an object.\n\
 - A text can have the font pixel or smooth, or a TTF or OTF file in the folder fonts. Its `width` \
