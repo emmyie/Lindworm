@@ -762,7 +762,7 @@ fn drop_leftovers(objects: &Objects, tables: Vec<(&str, &mut dyn AnyTable)>) {
 /// Then there can be a list of [checks](Check), such as
 /// `checks { checks::nobody_is_in_a_wall }`, for what has to be true after every tick.
 ///
-/// At the end, there can be a list of [generators](Generator) that make the land of levels,
+/// At the end, there can be a list of [generators](crate::Generator) that make the land of levels,
 /// such as `generate { "island" => land::island }`.
 ///
 /// ```
