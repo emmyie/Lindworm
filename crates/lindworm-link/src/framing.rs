@@ -59,7 +59,8 @@ impl Splitter {
             let Some(length) = message.get(MARK.len()..start).filter(|_| mark.is_some()) else {
                 break;
             };
-            let length = u64::from_le_bytes(length.try_into().expect("eight bytes")) as usize;
+            let Ok(length) = length.try_into() else { break };
+            let length = u64::from_le_bytes(length) as usize;
             let Some(content) = message.get(start..start.saturating_add(length)) else { break };
             let read = postcard::from_bytes(content);
             pieces.push(read.map_or(Piece::Unreadable, Piece::Message));

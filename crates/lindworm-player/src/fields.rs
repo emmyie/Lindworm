@@ -166,8 +166,11 @@ impl Fields {
                     None => Kept::new(object, grid, window, cells),
                 };
                 if self.kept.len() >= MOST_KEPT {
-                    let oldest = (0..self.kept.len()).min_by_key(|place| self.kept[*place].used);
-                    self.kept.swap_remove(oldest.unwrap_or_default());
+                    // There are MOST_KEPT at least, so there is an oldest one.
+                    let oldest = (0..self.kept.len())
+                        .min_by_key(|place| self.kept[*place].used)
+                        .expect("there is one at least");
+                    self.kept.swap_remove(oldest);
                 }
                 self.kept.push(new);
                 self.kept.len() - 1
