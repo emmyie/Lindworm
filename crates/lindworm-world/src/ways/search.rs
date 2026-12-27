@@ -56,6 +56,19 @@ struct Tails {
     stretches: BTreeMap<(Gid, Gid), Vec<Node>>,
 }
 
+/// A search from the gates of a part of a chunk, for [`Search::shared`].
+struct Behind {
+    gates: Vec<Gid>,
+    queue: VecDeque<Gid>,
+    seen: BTreeSet<Gid>,
+}
+
+enum Back {
+    Unknown,
+    Meets,
+    ClosedOff,
+}
+
 /// The blocks of each level that hold an end of a search.
 struct Ends(Vec<BTreeSet<Key>>);
 
@@ -467,12 +480,10 @@ impl Search<'_> {
         let (last, _) = self.gates_from(free);
         let chunks = froms.iter().map(|from| key_of(*from)).chain([key_of(free)]);
         let ends = Ends::new(self.graph, chunks);
-        let mut open_chunks: BTreeMap<Key, u32> = BTreeMap::new();
-        for from in froms {
-            let key = key_of(*from);
-            open_chunks.insert(key, self.graph.chunk(key).gates.len() as u32);
-        }
-        open_chunks.retain(|_, gates| *gates > 0);
+        // The gates that the walkers can get to are waited for.
+        let mut behind: VecDeque<Behind> = self.parts_of(froms, steps);
+        let mut waited: BTreeSet<Gid> =
+            behind.iter().flat_map(|part| part.gates.iter().copied()).collect();
         // How far each gate is from the goal, the next one toward it, and over which level.
         let mut known: BTreeMap<Gid, (u32, Option<Gid>, u32)> = BTreeMap::new();
         let mut open = BinaryHeap::new();
@@ -480,20 +491,13 @@ impl Search<'_> {
             known.insert(gate, (far, None, 0));
             open.push(Reverse((far, gate)));
         }
-        while let Some(Reverse((far, at))) = open.pop() {
+        while !waited.is_empty() {
+            let Some(Reverse((far, at))) = open.pop() else { break };
             if known.get(&at).is_some_and(|way| way.0 < far) {
                 continue;
             }
             *steps += 1;
-            if let Some(left) = open_chunks.get_mut(&at.0) {
-                *left = left.saturating_sub(1);
-                if *left == 0 {
-                    open_chunks.remove(&at.0);
-                    if open_chunks.is_empty() {
-                        break;
-                    }
-                }
-            }
+            waited.remove(&at);
             self.neighbors(&ends, at, |to, more, level| {
                 let far = far.saturating_add(more);
                 if known.get(&to).is_none_or(|way| far < way.0) {
@@ -501,12 +505,67 @@ impl Search<'_> {
                     open.push(Reverse((far, to)));
                 }
             });
+            // One step of one of the searches that look for walkers who are closed off. Without
+            // them, this search would go on over all the open land to get to those.
+            let Some(mut part) = behind.pop_front() else { continue };
+            match self.look_behind(&ends, &mut part, &known, steps) {
+                Back::Unknown => behind.push_back(part),
+                Back::Meets => {}
+                Back::ClosedOff => part.gates.iter().for_each(|gate| {
+                    waited.remove(gate);
+                }),
+            }
         }
         // Those in one chunk share what is found from its gates.
         let mut tails = Tails::default();
         let ways =
             froms.iter().map(|from| self.one_of(*from, free, end, &known, &mut tails, steps));
         ways.collect()
+    }
+
+    /// The gates that walkers can get to within their chunks, one group for each part of a
+    /// chunk that any of them is in.
+    fn parts_of(&self, froms: &[Node], steps: &mut u32) -> VecDeque<Behind> {
+        let mut floods: BTreeMap<Key, Vec<[u32; POINTS]>> = BTreeMap::new();
+        let mut parts = VecDeque::new();
+        for from in froms.iter().filter_map(|from| self.free_near(*from, 4)) {
+            let floods = floods.entry(key_of(from)).or_default();
+            if floods.iter().any(|far| far[usize::from(place_of(from))] != NOWHERE) {
+                continue;
+            }
+            let (gates, far) = self.gates_from(from);
+            *steps += 16;
+            floods.push(far);
+            let gates: Vec<Gid> = gates.into_iter().map(|(gate, _)| gate).collect();
+            let queue = gates.iter().copied().collect();
+            let seen = gates.iter().copied().collect();
+            parts.push_back(Behind { gates, queue, seen });
+        }
+        parts
+    }
+
+    /// Goes on from the gates of a part, to find out whether anything leads out of it to where
+    /// the search from the goal has been.
+    fn look_behind(
+        &self,
+        ends: &Ends,
+        part: &mut Behind,
+        known: &BTreeMap<Gid, (u32, Option<Gid>, u32)>,
+        steps: &mut u32,
+    ) -> Back {
+        if part.gates.iter().any(|gate| known.contains_key(gate)) {
+            return Back::Meets;
+        }
+        let Some(gate) = part.queue.pop_front() else { return Back::ClosedOff };
+        *steps += 1;
+        let mut meets = false;
+        self.neighbors(ends, gate, |to, _, _| {
+            meets |= known.contains_key(&to);
+            if part.seen.insert(to) {
+                part.queue.push_back(to);
+            }
+        });
+        if meets { Back::Meets } else { Back::Unknown }
     }
 
     /// One way of many that lead to the same goal.

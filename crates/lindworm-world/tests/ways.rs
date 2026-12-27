@@ -814,3 +814,31 @@ fn one_who_stands_in_a_gap_makes_way() {
         );
     }
 }
+
+#[test]
+fn many_walkers_beside_a_closed_off_corner_find_their_way() {
+    // A pocket that nothing leads into, over the border of two chunks of the search.
+    let mut walls = BTreeSet::new();
+    for at in 29..=35 {
+        walls.extend([Cell::new(at, 9), Cell::new(at, 15)]);
+    }
+    for at in 9..=15 {
+        walls.extend([Cell::new(29, at), Cell::new(35, at)]);
+    }
+    let mut land = Land::new(Grid::Square, 64, 32, walls);
+    let starts: Vec<Vec2> = (0..20).map(|x| Vec2::new(Fx::int(x) + fx!(2.5), fx!(2.5))).collect();
+    let ids: Vec<EntityId> = starts
+        .iter()
+        .map(|start| {
+            let pathfinder = Pathfinder { speed: Fx::int(8), ..Pathfinder::default() };
+            let id = walker(&mut land.world, *start, fx!(0.6), pathfinder);
+            land.world.pathfinder[id].go_to(vec2!(60.5, 25.5));
+            id
+        })
+        .collect();
+    run(&mut land.world, 30);
+    for (id, start) in ids.iter().zip(starts) {
+        assert!(!land.world.pathfinder[*id].is_stuck());
+        assert!((land.world.place[*id].position - start).length() > Fx::ONE);
+    }
+}
