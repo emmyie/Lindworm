@@ -109,6 +109,12 @@ impl Atlas {
         };
     }
 
+    /// One row of the pixels of a spot, counted from its top.
+    pub fn row(&self, spot: Spot, row: u32) -> &[u8] {
+        let start = (((spot.top + row) * self.size + spot.left) * self.depth) as usize;
+        &self.pixels[start..start + (spot.width * self.depth) as usize]
+    }
+
     /// Makes it twice as wide and high. Everything stays in its place.
     pub fn grow(&mut self) {
         let old = std::mem::take(&mut self.pixels);

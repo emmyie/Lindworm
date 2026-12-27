@@ -60,7 +60,11 @@ fn placed(ground: Option<[i32; 4]>, size: [u32; 2], half: [f32; 2]) -> ([f32; 2]
 }
 
 struct Loaded {
-    image: Image,
+    /// Width and height.
+    size: [u32; 2],
+    /// Its colors, until they are in the textures. Keeping them in two places would take
+    /// twice the memory.
+    waiting: Option<Vec<u8>>,
     /// Nothing until it has a place.
     spot: Option<Spot>,
 }
@@ -105,11 +109,17 @@ impl Pictures {
     /// If it is no PNG file, or if it is too large. A picture that had the name
     /// before is then still shown.
     pub fn add(&mut self, name: &str, file: &[u8]) -> Result<(), String> {
-        let image = Image::read(file)?;
-        let old = self.loaded.insert(name.to_owned(), Loaded { image, spot: None });
+        let Image { width, height, pixels } = Image::read(file)?;
+        let new = Loaded { size: [width, height], waiting: Some(pixels), spot: None };
+        let old = self.loaded.insert(name.to_owned(), new);
         self.charts.get_mut().clear();
         // An atlas cannot give space back, so a replaced picture starts them over.
         self.must_arrange |= old.is_some() || !self.place(name);
+        if !self.must_arrange
+            && let Some(loaded) = self.loaded.get_mut(name)
+        {
+            loaded.waiting = None;
+        }
         Ok(())
     }
 
@@ -129,20 +139,34 @@ impl Pictures {
 
     /// Width and height in pixels.
     pub fn size(&self, name: &str) -> Option<[u32; 2]> {
-        self.loaded.get(name).map(|loaded| [loaded.image.width, loaded.image.height])
+        self.loaded.get(name).map(|loaded| loaded.size)
+    }
+
+    /// One row of a picture, counted from its top.
+    fn row<'a>(&'a self, loaded: &'a Loaded, row: u32) -> &'a [u8] {
+        let [width, _] = loaded.size;
+        match (&loaded.waiting, loaded.spot) {
+            (Some(pixels), _) => {
+                let line = width as usize * 4;
+                &pixels[row as usize * line..][..line]
+            }
+            (None, Some(spot)) => self.textures.row(spot, row),
+            (None, None) => unreachable!("a picture without a place keeps its colors"),
+        }
     }
 
     /// Which pixels of a frame are at least half as strong as they can be.
     pub fn seen(&self, frame: &FrameInfo) -> Option<Seen> {
-        let Image { width, height, pixels } = &self.loaded.get(&frame.picture)?.image;
-        let whole = Spot { left: 0, top: 0, width: *width, height: *height, page: 0 };
+        let loaded = self.loaded.get(&frame.picture)?;
+        let [width, height] = loaded.size;
+        let whole = Spot { left: 0, top: 0, width, height, page: 0 };
         let spot = part(whole, frame, frame.number)?;
-        let is_seen = |x: u32, y: u32| {
-            let place = ((spot.top + y) * width + spot.left + x) * DEPTH;
-            pixels[place as usize + 3] >= 128
-        };
-        let rows = 0..spot.height;
-        let pixels = rows.flat_map(|y| (0..spot.width).map(move |x| is_seen(x, y))).collect();
+        let pixels = (spot.top..spot.top + spot.height).flat_map(|row| {
+            let line = &self.row(loaded, row)[(spot.left * DEPTH) as usize..];
+            let alpha = line[..(spot.width * DEPTH) as usize].as_chunks::<4>().0;
+            alpha.iter().map(|pixel| pixel[3] >= 128)
+        });
+        let pixels = pixels.collect();
         Some(Seen { width: spot.width as usize, height: spot.height as usize, pixels })
     }
 
@@ -168,20 +192,18 @@ impl Pictures {
 
     /// The mean color of all pixels of a frame, which are multiplied with their opacity.
     pub(crate) fn mean(&self, frame: &FrameInfo, number: i32) -> [u8; 4] {
-        let Some(Image { width, height, pixels }) =
-            self.loaded.get(&frame.picture).map(|it| &it.image)
-        else {
+        let Some(loaded) = self.loaded.get(&frame.picture) else {
             // As strong as the box that is shown for a tile without a picture.
             let Color([r, g, b, _]) = MISSING;
             return [r / 4, g / 4, b / 4, 64];
         };
-        let whole = Spot { left: 0, top: 0, width: *width, height: *height, page: 0 };
+        let [width, height] = loaded.size;
+        let whole = Spot { left: 0, top: 0, width, height, page: 0 };
         let Some(spot) = part(whole, frame, number) else { return [0; 4] };
         let mut sum = [0u64; 4];
         for row in spot.top..spot.top + spot.height {
-            let start = ((row * width + spot.left) * DEPTH) as usize;
-            let line = &pixels[start..start + (spot.width * DEPTH) as usize];
-            for pixel in line.as_chunks::<4>().0 {
+            let line = &self.row(loaded, row)[(spot.left * DEPTH) as usize..];
+            for pixel in line[..(spot.width * DEPTH) as usize].as_chunks::<4>().0 {
                 sum = std::array::from_fn(|part| sum[part] + u64::from(pixel[part]));
             }
         }
@@ -192,20 +214,42 @@ impl Pictures {
     /// Gives a picture a place. No if the only atlas is still too small for it.
     fn place(&mut self, name: &str) -> bool {
         let Some(loaded) = self.loaded.get_mut(name) else { return false };
-        loaded.spot = place_in(&mut self.textures, &loaded.image);
+        let Some(pixels) = &loaded.waiting else { return true };
+        loaded.spot = place_in(&mut self.textures, loaded.size, pixels);
         loaded.spot.is_some()
+    }
+
+    /// Lets the colors of all pictures with a place be in the textures alone.
+    fn forget_colors(&mut self) {
+        for loaded in self.loaded.values_mut() {
+            if loaded.spot.is_some() {
+                loaded.waiting = None;
+            }
+        }
+    }
+
+    /// Takes the colors of all pictures out of the textures again.
+    fn take_back_colors(&mut self) {
+        let textures = &self.textures;
+        for loaded in self.loaded.values_mut().filter(|loaded| loaded.waiting.is_none()) {
+            let Some(spot) = loaded.spot.take() else { continue };
+            let rows = (0..spot.height).flat_map(|row| textures.row(spot, row));
+            loaded.waiting = Some(rows.copied().collect());
+        }
     }
 
     /// Fills new textures: one atlas that is just large enough, or as many of the
     /// largest ones as are needed.
     fn place_all(&mut self) {
+        self.take_back_colors();
         let mut names: Vec<String> = self.loaded.keys().cloned().collect();
         // Rows of similar height waste the least space.
-        names.sort_by_key(|name| std::cmp::Reverse(self.loaded[name].image.height));
+        names.sort_by_key(|name| std::cmp::Reverse(self.loaded[name].size[1]));
         let mut size = FIRST_SIZE;
         loop {
             self.textures = PictureTextures { pages: vec![page(size)], own: Vec::new() };
             if names.iter().all(|name| self.place(name)) {
+                self.forget_colors();
                 return;
             }
             size *= 2;
@@ -315,8 +359,8 @@ fn page(size: u32) -> Atlas {
 
 /// Puts a picture where it fits: into an atlas, or into a texture of its own if it is too
 /// large for one. Nothing if the only atlas is to be larger first.
-fn place_in(textures: &mut PictureTextures, image: &Image) -> Option<Spot> {
-    let Image { width, height, pixels } = image;
+fn place_in(textures: &mut PictureTextures, size: [u32; 2], pixels: &[u8]) -> Option<Spot> {
+    let [width, height] = &size;
     // Each also needs an empty pixel after it.
     if *width >= PAGE_SIZE || *height >= PAGE_SIZE {
         return Some(textures.add_own([*width, *height], pixels));
@@ -553,13 +597,18 @@ mod tests {
         pictures.arrange();
         assert_eq!(pictures.textures.pages[0].size(), 1024);
         assert!(pictures.loaded.values().all(|loaded| loaded.spot.is_some()));
-        assert_eq!(pictures.loaded["0.png"].image.pixels[..4], [101, 51, 0, 128]);
+        assert!(pictures.loaded.values().all(|loaded| loaded.waiting.is_none()), "once is enough");
+        assert_eq!(pictures.row(&pictures.loaded["0.png"], 0)[..4], [101, 51, 0, 128]);
 
         pictures.add("0.png", &png(16, 8, [255; 4])).unwrap();
         assert_eq!(pictures.size("0.png"), Some([16, 8]));
         assert!(pictures.add("0.png", b"text").is_err());
         assert_eq!(pictures.size("0.png"), Some([16, 8]), "the last good one stays");
         assert!(pictures.add("large.png", &png(LARGEST_SIDE + 1, 1, [0; 4])).is_err());
+        // The others come out of the old textures and into new ones.
+        pictures.arrange();
+        assert_eq!(pictures.row(&pictures.loaded["4.png"], 299)[..4], [101, 51, 0, 128]);
+        assert_eq!(pictures.row(&pictures.loaded["0.png"], 7)[60..], [255; 4]);
     }
 
     #[test]
@@ -602,6 +651,11 @@ mod tests {
         let second = FrameInfo { picture: "wide.png".to_owned(), ..frame(2, 1, 1) };
         let spot = pictures.spot(&second).unwrap();
         assert_eq!((spot.left, spot.width, spot.page), (2500, 2500, wide));
+        // Also those in textures of their own come out of them again.
+        pictures.add("small.png", &png(8, 8, [1, 2, 3, 255])).unwrap();
+        pictures.arrange();
+        assert_eq!(pictures.row(&pictures.loaded["tall.png"], 4095), [255; 32]);
+        assert_eq!(pictures.row(&pictures.loaded["wide.png"], 7)[19_996..], [255; 4]);
     }
 
     #[test]

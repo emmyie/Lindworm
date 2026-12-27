@@ -53,6 +53,16 @@ impl PictureTextures {
         Spot { left: 0, top: 0, width, height, page }
     }
 
+    /// One row of the pixels of a picture that was put here, counted from its top.
+    pub fn row(&self, spot: Spot, row: u32) -> &[u8] {
+        let Some(own) = spot.page.checked_sub(OWN_TEXTURE) else {
+            return self.pages[usize::from(spot.page)].row(spot, row);
+        };
+        let own = &self.own[usize::from(own)];
+        let start = ((spot.top + row) * own.size[0] + spot.left) as usize * 4;
+        &own.pixels[start..start + spot.width as usize * 4]
+    }
+
     /// Whether something is to be loaded into the textures.
     pub fn is_changed(&self) -> bool {
         self.pages.iter().any(Atlas::is_changed) || self.own.iter().any(|own| own.is_changed)
