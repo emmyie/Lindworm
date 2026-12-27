@@ -123,7 +123,7 @@ pub fn rows(code: &str) -> Vec<RowMention> {
         let before = before.strip_suffix('[').or_else(|| before.strip_suffix(".get("))?.trim_end();
         let table = before.rsplit(|letter| !is_part(letter)).next().filter(|it| !it.is_empty())?;
         let (line, column) = line_and_column(code, range.start);
-        let name = code[range.clone()].to_owned();
+        let name = meant(code, &range);
         Some(RowMention { table: table.to_owned(), name, range, line, column })
     };
     found.into_iter().filter_map(row).collect()
@@ -163,13 +163,21 @@ fn said(code: &str) -> Vec<Words> {
     };
     let words = found.into_iter().filter(is_said).map(|range| {
         let (line, column) = line_and_column(code, range.start);
-        // As in `r"` and `r#"`.
-        let is_raw = code[..range.start].trim_end_matches(['#', '"']).ends_with('r');
-        let text = &code[range];
-        let words = if is_raw { text.to_owned() } else { without_signs(text) };
+        let words = meant(code, &range);
         Words { words, line, column }
     });
     words.filter(|said| !said.words.is_empty()).collect()
+}
+
+/// Whether the text at `range` stands between `r"` and `"`, or with any number of `#`.
+fn is_raw(code: &str, range: &Range<usize>) -> bool {
+    code[..range.start].trim_end_matches(['#', '"']).ends_with('r')
+}
+
+/// What Rust makes of the text of a literal at `range`, which is between its quotation marks.
+fn meant(code: &str, range: &Range<usize>) -> String {
+    let text = &code[range.clone()];
+    if is_raw(code, range) { text.to_owned() } else { without_signs(text) }
 }
 
 /// What Rust makes of the text between two quotation marks, such as a new line of `\\n`.
@@ -203,7 +211,18 @@ pub fn rename_row(code: &str, table: &str, [old, new]: [&str; 2]) -> Option<Stri
     let mut renamed = code.to_owned();
     let found = rows(code).into_iter().rev();
     for row in found.filter(|row| row.table == table && row.name == old) {
-        renamed.replace_range(row.range, new);
+        let written = new.replace('\\', "\\\\").replace('"', "\\\"");
+        // A raw text takes no signs, so that one that needs them becomes a plain one.
+        if is_raw(code, &row.range) && written != new {
+            let start = code[..row.range.start].trim_end_matches(['#', '"']).len() - 1;
+            let after = &code[row.range.end + 1..];
+            let end = code.len() - after.trim_start_matches('#').len();
+            renamed.replace_range(start..end, &format!("\"{written}\""));
+        } else if is_raw(code, &row.range) {
+            renamed.replace_range(row.range, new);
+        } else {
+            renamed.replace_range(row.range, &written);
+        }
     }
     (renamed != code).then_some(renamed)
 }
@@ -560,6 +579,17 @@ pub fn update(world: &mut World) {
     fn names(what: Named) -> Vec<String> {
         let found = mentions(CODE).into_iter().filter(|mention| mention.what == what);
         found.map(|mention| mention.name).collect()
+    }
+
+    #[test]
+    fn a_row_with_quotes_in_its_name_is_renamed_as_rust_writes_it() {
+        let code = r#"world.weapons["the \"old\" bow"] world.weapons.get(r"a\b")"#;
+        let renamed = rename_row(code, "weapons", ["the \"old\" bow", "the \"big\" \\ bow"]);
+        let renamed = renamed.expect("the code asks for that row");
+        assert_eq!(renamed, r#"world.weapons["the \"big\" \\ bow"] world.weapons.get(r"a\b")"#);
+        // A raw text cannot hold every name, so that it becomes a plain one.
+        let renamed = rename_row(code, "weapons", [r"a\b", "c\"d"]).expect("that one too");
+        assert!(renamed.ends_with(r#"world.weapons.get("c\"d")"#), "{renamed}");
     }
 
     #[test]
