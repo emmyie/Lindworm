@@ -192,7 +192,7 @@ After `map` comes the [ID](#scenes) of a map of the level, and then the rows of 
 
 ## Runs that tests repeat
 
-A [test](code.md#repeat-a-run-in-a-test) can play a run from a file. It has its own copy of the scenes, so it stays the same when you change a level.
+A [test](code.md#repeat-a-run-in-a-test) can play a run from a file. It has its own copy of the scenes, so it stays the same when you change a level. Scenes of more than 64 KiB are packed, so that the file of a large level stays small. They then stand as letters after a line such as `scenes packed 8912345`, and a test reads them as before.
 
 ```
 lindworm-run 1

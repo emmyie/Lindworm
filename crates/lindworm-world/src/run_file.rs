@@ -4,6 +4,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use miniz_oxide::deflate::compress_to_vec;
+use miniz_oxide::inflate::decompress_to_vec_with_limit;
+
 use crate::project::TICKS_PER_SECOND;
 use crate::{Actions, PadBits, Pads, Scene};
 
@@ -14,6 +17,11 @@ pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const HEADER: &str = "lindworm-run 1";
 /// How the scenes start, which are the rest of the file.
 const SCENES: &str = "lindworm-scene ";
+/// Stands before packed scenes, with the number of bytes that they take unpacked.
+const PACKED: &str = "\nscenes packed ";
+/// Scenes with more bytes than this are packed: a few seconds in a large level would
+/// otherwise make a file of many megabytes. Smaller ones stay readable.
+const PACKS_FROM: u64 = 64 * 1024;
 /// Stands before what each player does.
 const PLAYER: &str = "/";
 /// In ticks, which is a whole day. Nobody played a file that says more.
@@ -70,15 +78,27 @@ impl RunFile {
             }
             text.push('\n');
         }
-        text.push('\n');
-        text + &self.scenes.write()
+        let scenes = self.scenes.write();
+        if scenes.len() as u64 <= PACKS_FROM {
+            text.push('\n');
+            return text + &scenes;
+        }
+        text.push_str(&format!("{PACKED}{}\n", scenes.len()));
+        for line in to_base64(&compress_to_vec(scenes.as_bytes(), 6)).chunks(100) {
+            text.extend(line.iter().map(|letter| char::from(*letter)));
+            text.push('\n');
+        }
+        text
     }
 
     /// # Errors
     ///
     /// If the text is not a run, with the first line that is wrong.
     pub fn parse(text: &str) -> Result<RunFile, String> {
-        let end = text.find(SCENES).ok_or("the run has no scenes")?;
+        let plain = text.find(SCENES);
+        // What a scene says can look like the mark of packed ones, so the first one counts.
+        let packed = text.find(PACKED).filter(|at| plain.is_none_or(|plain| *at < plain));
+        let end = packed.map(|at| at + 1).or(plain).ok_or("the run has no scenes")?;
         let (start, scenes) = text.split_at(end);
         let mut lines = (1..).zip(start.lines());
         if lines.next().is_none_or(|(_, line)| line != HEADER) {
@@ -89,6 +109,14 @@ impl RunFile {
             run.read_line(line).map_err(|problem| format!("line {number}: {problem}"))?;
         }
         let above = start.lines().count() as u64;
+        let unpacked;
+        let scenes = match packed {
+            Some(_) => {
+                unpacked = unpack(scenes).ok_or("the packed scenes are damaged")?;
+                &unpacked
+            }
+            None => scenes,
+        };
         run.scenes = Scene::parse(scenes).map_err(|error| {
             format!("line {}: {}", above + u64::from(error.line), error.problem)
         })?;
@@ -128,6 +156,50 @@ impl RunFile {
         self.scenes.actions.clone_from(actions);
         self
     }
+}
+
+/// The scenes behind the mark of packed ones.
+fn unpack(packed: &str) -> Option<String> {
+    let mut lines = packed.lines();
+    let length = lines.next()?.rsplit(' ').next()?.parse().ok()?;
+    let bytes = from_base64(lines.flat_map(|line| line.bytes()))?;
+    let scenes = decompress_to_vec_with_limit(&bytes, length).ok()?;
+    String::from_utf8(scenes).ok()
+}
+
+const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Base64: three bytes make four letters, and `=` fills the last group up.
+#[expect(clippy::disallowed_types, reason = "an index into the 64 letters")]
+fn to_base64(bytes: &[u8]) -> Vec<u8> {
+    let mut text = Vec::new();
+    for group in bytes.chunks(3) {
+        let [a, b, c] = [0, 1, 2].map(|place| u32::from(group.get(place).copied().unwrap_or(0)));
+        let bits = a << 16 | b << 8 | c;
+        let letters = [18, 12, 6, 0].map(|shift| LETTERS[(bits >> shift) as usize % 64]);
+        let kept = group.len() + 1;
+        text.extend(letters.iter().enumerate().map(
+            |(place, letter)| {
+                if place < kept { *letter } else { b'=' }
+            },
+        ));
+    }
+    text
+}
+
+/// The bytes of base64 text. Nothing, if it has other letters.
+fn from_base64(letters: impl Iterator<Item = u8>) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let (mut bits, mut count) = (0_u32, 0_u32);
+    for letter in letters.take_while(|letter| *letter != b'=') {
+        let value = LETTERS.iter().position(|known| *known == letter)?;
+        (bits, count) = (bits << 6 | value as u32, count + 6);
+        if count >= 8 {
+            count -= 8;
+            bytes.push((bits >> count) as u8);
+        }
+    }
+    Some(bytes)
 }
 
 fn read(number: &str) -> Result<u128, &'static str> {
@@ -186,6 +258,36 @@ mod tests {
             // Git can change the ends of the lines on Windows.
             assert_eq!(RunFile::parse(&run.write().replace('\n', "\r\n")), Ok(run));
         }
+    }
+
+    #[test]
+    fn large_scenes_are_packed() {
+        let mut text = String::from("lindworm-scene 1\n");
+        for number in 1..3000 {
+            text.push_str(&format!(
+                "\nobject {number:08x} Rock\n  place\n    position {number} 0\n"
+            ));
+        }
+        let scenes = Scene::parse(&text).unwrap();
+        let run = RunFile { seed: 1, scenes, pads: Vec::new(), engine: String::new() };
+        let written = run.write();
+        assert!(!written.contains(SCENES) && written.len() < text.len() / 3);
+        assert_eq!(RunFile::parse(&written), Ok(run.clone()));
+        // Git can change the ends of the lines on Windows.
+        assert_eq!(RunFile::parse(&written.replace('\n', "\r\n")), Ok(run));
+        let damaged = written.replacen("A", "?", 1);
+        assert!(RunFile::parse(&damaged).is_err());
+        assert!(RunFile::parse(&written[..written.len() / 2]).is_err());
+    }
+
+    #[test]
+    fn base64_is_what_others_write() {
+        for (bytes, letters) in [(&b""[..], ""), (b"f", "Zg=="), (b"fo", "Zm8="), (b"foo", "Zm9v")]
+        {
+            assert_eq!(to_base64(bytes), letters.as_bytes());
+            assert_eq!(from_base64(letters.bytes()), Some(bytes.to_vec()));
+        }
+        assert_eq!(from_base64("Zm9 ".bytes()), None);
     }
 
     /// Files that games keep for their tests. Never change these texts.

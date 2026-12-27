@@ -1072,6 +1072,7 @@ dependencies = [
  "lindworm-derive",
  "lindworm-run",
  "lindworm-sim",
+ "miniz_oxide 0.9.1",
 ]
 
 [[package]]
