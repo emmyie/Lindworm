@@ -21,6 +21,10 @@ struct ShapePainter {
     /// The same, for a layer in which something glows.
     pipeline_with_light: wgpu::RenderPipeline,
     bloom: Bloom,
+    /// The shapes and corners of the picture, which keep their room from one picture to the
+    /// next.
+    shapes: Vec<Shape>,
+    corners_listed: Vec<[f32; 2]>,
     /// The shapes from back to front, with [`MOST_IN_BUFFER`] in each but the last.
     buffers: Vec<wgpu::Buffer>,
     /// Width and height of the target, for the shader.
@@ -39,6 +43,8 @@ struct ShapePainter {
     /// With the atlases of pictures first, and then with each texture of its own in their
     /// place.
     bindings: Vec<wgpu::BindGroup>,
+    /// Goes to the graphics card together with the next work, and before it.
+    goes_first: Option<wgpu::CommandBuffer>,
     /// It was said that something is too large, which is enough once.
     has_told_too_large: bool,
 }
@@ -108,11 +114,13 @@ impl ShapePainter {
         let bindings = vec![bind(device, &pipeline, &target_size, textures)];
         let own = Vec::new();
         let buffers = vec![shape_buffer(device, 1024)];
-        let has_told_too_large = false;
+        let (goes_first, has_told_too_large) = (None, false);
         ShapePainter {
             pipeline,
             pipeline_with_light,
             bloom: Bloom::new(device, format, steps),
+            shapes: Vec::new(),
+            corners_listed: Vec::new(),
             buffers,
             target_size,
             letters,
@@ -122,6 +130,7 @@ impl ShapePainter {
             signs,
             charts,
             bindings,
+            goes_first,
             has_told_too_large,
         }
     }
@@ -135,7 +144,11 @@ impl ShapePainter {
         target: &wgpu::Texture,
         layers: &[Layer],
     ) {
-        let (mut shapes, mut corners) = (Vec::new(), Vec::new());
+        let mut shapes = std::mem::take(&mut self.shapes);
+        let mut corners = std::mem::take(&mut self.corners_listed);
+        shapes.clear();
+        corners.clear();
+        self.bloom.begin();
         let mut parts: Vec<Part> = Vec::new();
         for layer in layers {
             let before = corners.len();
@@ -154,7 +167,7 @@ impl ShapePainter {
                 }
             }
         }
-        self.load_corners(device, queue, corners);
+        self.load_corners(device, queue, &mut corners);
         self.load_shapes(device, queue, &shapes);
         let size = [target.width() as f32, target.height() as f32, 0.0, 0.0];
         queue.write_buffer(&self.target_size, 0, bytemuck::cast_slice(&size));
@@ -180,14 +193,20 @@ impl ShapePainter {
                 self.draw(&mut encoder, &attachments, &shapes, round);
                 if turn < last {
                     let next = device.create_command_encoder(&Default::default());
-                    queue.submit([std::mem::replace(&mut encoder, next).finish()]);
+                    let done = std::mem::replace(&mut encoder, next);
+                    self.submit(queue, done);
                 }
             }
             if let Some(strength) = part.bloom {
                 self.bloom.shine(&mut encoder, &view, part.viewport, strength);
             }
         }
-        queue.submit([encoder.finish()]);
+        self.submit(queue, encoder);
+        (self.shapes, self.corners_listed) = (shapes, corners);
+    }
+
+    fn submit(&mut self, queue: &wgpu::Queue, work: wgpu::CommandEncoder) {
+        queue.submit(self.goes_first.take().into_iter().chain([work.finish()]));
     }
 
     /// Draws these shapes. The second attachment is for the light, if there is any.
@@ -353,7 +372,7 @@ impl ShapePainter {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        mut corners: Vec<[f32; 2]>,
+        corners: &mut Vec<[f32; 2]>,
     ) {
         if corners.is_empty() {
             return;
@@ -368,7 +387,7 @@ impl ShapePainter {
         corners.resize((rows * CORNERS_IN_ROW) as usize, [0.0; 2]);
         queue.write_texture(
             self.corners.as_image_copy(),
-            bytemuck::cast_slice(&corners),
+            bytemuck::cast_slice(corners),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(CORNERS_IN_ROW * size_of::<[f32; 2]>() as u32),
@@ -939,9 +958,8 @@ impl WindowRenderer {
         } else if self.stopwatch.is_none() {
             self.stopwatch = Stopwatch::new(device, queue);
         }
-        if let Some(stopwatch) = &self.stopwatch {
-            stopwatch.start(device, queue, target);
-        }
+        self.painter.shapes.goes_first =
+            self.stopwatch.as_ref().map(|watch| watch.start(device, target));
         self.painter.paint(device, queue, target, &fill, &self.quality, layers);
         if let Some(stopwatch) = &mut self.stopwatch {
             stopwatch.stop(device, queue, target);
@@ -1276,11 +1294,27 @@ mod tests {
         assert_eq!(stopwatch.read(&device), None);
         // More than can be on their way at once.
         for _ in 0..10 {
-            stopwatch.start(&device, &queue, &target);
+            queue.submit([stopwatch.start(&device, &target)]);
             stopwatch.stop(&device, &queue, &target);
         }
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let time = stopwatch.read(&device).expect("all of them are done");
         assert!(time < Duration::from_secs(1), "{time:?} for nothing");
+    }
+
+    #[test]
+    fn the_time_until_a_picture_is_built_is_not_the_cards() {
+        let Some((device, queue)) = open() else { return };
+        let Some(mut stopwatch) = Stopwatch::new(&device, &queue) else { return };
+        let target = target(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let start_note = stopwatch.start(&device, &target);
+        // As if the picture took long to put together.
+        let slow = Duration::from_millis(200);
+        std::thread::sleep(slow);
+        queue.submit([start_note]);
+        stopwatch.stop(&device, &queue, &target);
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let time = stopwatch.read(&device).expect("it is done");
+        assert!(time < slow / 2, "{time:?}");
     }
 }
