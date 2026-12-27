@@ -52,6 +52,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 - 64-bit FNV-1a over every field in declared order, little-endian, with lengths written before lists. Never over raw memory.
 - A number that fits into 32 bits counts with 32. All of them did in the first versions, so their recordings still match.
+- The cells of a map are taken eight bytes at a time, with a further mixing step after each, because a large map is too much to go through byte by byte.
 - It detects accidental differences. It is not protection against cheating.
 
 ## How each rule is tested

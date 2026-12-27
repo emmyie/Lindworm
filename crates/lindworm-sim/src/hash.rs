@@ -3,6 +3,9 @@ use crate::{Angle, Fx, Rng, Vec2};
 // The starting value and multiplier that define 64-bit FNV-1a.
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+// An odd number with about as many ones as zeros, which spreads a change far. It is 2 to the
+// power of 64 divided by the golden ratio.
+const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
 
 /// Sums up a game state in 64 bits, using FNV-1a.
 ///
@@ -18,6 +21,19 @@ impl StateHasher {
     pub fn write(&mut self, bytes: &[u8]) {
         for byte in bytes {
             self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(FNV_PRIME);
+        }
+    }
+
+    /// Takes many numbers eight bytes at a time, which is several times faster than
+    /// [`write`](StateHasher::write). The cells of a large map would take too long one byte at a
+    /// time.
+    pub fn write_many(&mut self, numbers: &[u32]) {
+        for pair in numbers.chunks(2) {
+            let both = pair.iter().rev().fold(0, |word, number| word << 32 | u64::from(*number));
+            // Multiplying only carries upward. So the upper half goes down in between, or two
+            // changes to high bits could cancel each other out.
+            let mixed = (self.0 ^ both).wrapping_mul(SPREAD).rotate_left(32);
+            self.0 = mixed.wrapping_mul(SPREAD);
         }
     }
 
@@ -149,6 +165,36 @@ mod tests {
             assert_ne!(of(*raw), of(i64::from(*raw as i32)));
             assert!(far.iter().take(place).all(|other| of(*other) != of(*raw)));
         }
+    }
+
+    #[test]
+    fn many_numbers_at_once_tell_every_change_apart() {
+        let of = |numbers: &[u32]| {
+            let mut hasher = StateHasher::new();
+            hasher.write_many(numbers);
+            hasher.finish()
+        };
+        let plain = [0_u32; 17];
+        let changed = |places: &[i32], bit: u32| {
+            let mut numbers = plain;
+            let is_changed = |place: i32| places.contains(&place);
+            (0..).zip(&mut numbers).filter(|(at, _)| is_changed(*at)).for_each(|(_, number)| {
+                *number ^= 1 << bit;
+            });
+            of(&numbers)
+        };
+        let mut all = Vec::from([of(&plain), of(&plain[1..])]);
+        for bit in 0..32 {
+            all.extend((0..17).map(|place| changed(&[place], bit)));
+            // The same change twice must not cancel itself out.
+            for way in [1, 2, 4] {
+                all.extend((0..17 - way).map(|place| changed(&[place, place + way], bit)));
+            }
+        }
+        let count = all.len();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), count);
     }
 
     #[test]

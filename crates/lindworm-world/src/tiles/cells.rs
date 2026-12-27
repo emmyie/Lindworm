@@ -523,7 +523,7 @@ impl StateHash for Cells {
         self.chunks.len().hash_into(hasher);
         for (key, chunk) in self.chunks.iter() {
             key.iter().for_each(|part| part.hash_into(hasher));
-            chunk.iter().for_each(|bits| bits.hash_into(hasher));
+            hasher.write_many(&chunk[..]);
         }
     }
 }
