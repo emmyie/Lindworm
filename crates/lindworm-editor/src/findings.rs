@@ -1,7 +1,9 @@
 //! Everything that is wrong with the project right now, from the compiler, the
 //! scene and the files, each with a way to repair it if there is one.
 
-use lindworm_document::Change;
+use std::time::{Duration, Instant};
+
+use lindworm_document::{Change, Damaged};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind, IssueInfo};
 use lindworm_world::{MAIN, Scene, SceneObject};
 
@@ -13,6 +15,35 @@ use crate::project::MAIN_FILE;
 use crate::view;
 use crate::workspace::{Workspace, check};
 
+/// The findings as they were made last, so that they are not made anew in every frame, which
+/// takes long for a large project.
+pub struct Found {
+    made: Made,
+    at: Instant,
+    findings: Vec<Finding>,
+}
+
+/// What the findings are made of.
+#[derive(PartialEq)]
+struct Made {
+    document: u64,
+    staged: (u64, String),
+    built: (u32, usize),
+    /// The files of the project, the pictures, sounds and fonts, and the names in the code.
+    files: [u64; 5],
+    damaged: Damaged,
+    components: [usize; 2],
+    /// The tick from which the run strays, and the tick of a check that does not hold.
+    run: [Option<u32>; 2],
+    sounds_missing: usize,
+    /// How many modules `main.rs` names.
+    modules: usize,
+}
+
+/// They are made anew after this long in any case, should [`Made`] miss something.
+const STALE: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
 pub struct Finding {
     pub is_error: bool,
     pub text: String,
@@ -167,7 +198,42 @@ fn has_field(component: &ComponentInfo, field: &str) -> bool {
 }
 
 impl Workspace {
+    /// Everything that is wrong. While something is dragged, it stays as it was.
     pub fn findings(&self) -> Vec<Finding> {
+        let made = self.findings_are_made_of();
+        let is_good =
+            |found: &&Found| self.is_mouse_held || found.made == made && found.at.elapsed() < STALE;
+        if let Some(found) = self.found.borrow().as_ref().filter(is_good) {
+            return found.findings.clone();
+        }
+        let findings = self.look_for_findings();
+        let found = Found { made, at: Instant::now(), findings: findings.clone() };
+        *self.found.borrow_mut() = Some(found);
+        findings
+    }
+
+    fn findings_are_made_of(&self) -> Made {
+        let versions = [
+            self.files_version,
+            self.pictures.version(),
+            self.sounds.version(),
+            self.fonts.version(),
+            self.code_mentions.version(),
+        ];
+        Made {
+            document: self.document.revision(),
+            staged: self.staged_from(),
+            built: (self.builder.builds(), self.builder.problems.len()),
+            files: versions,
+            damaged: self.damaged_files().clone(),
+            components: [self.components().len(), self.tables().len()],
+            run: [self.run.strays_from(), self.run.broken_check().map(|broken| broken.tick)],
+            sounds_missing: self.sounds.missing().count(),
+            modules: self.own_code.len(),
+        }
+    }
+
+    fn look_for_findings(&self) -> Vec<Finding> {
         let mut findings = self.missing_code();
         findings.extend(self.components_of_the_engine());
         // The compiler finds nothing that would help with these.

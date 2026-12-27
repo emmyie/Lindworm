@@ -6,6 +6,8 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
+use std::path::Path;
+use std::time::SystemTime;
 
 use lindworm_document::{Change, Document};
 use lindworm_link::{ComponentInfo, FieldKind};
@@ -37,6 +39,20 @@ enum Makes {
     Table(Vec<DataRow>),
     /// Something that the list in `main.rs` does not name.
     Nothing,
+}
+
+/// When a file was changed, and how large it is.
+pub type FileStamp = (Option<SystemTime>, u64);
+
+/// Why a scene file does not read, if it does not.
+fn why_unreadable(path: &Path) -> Option<String> {
+    match fs::read_to_string(path) {
+        Ok(text) => {
+            Scene::parse(&text).err().map(|error| format!("line {}: {}", error.line, error.problem))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => Some(error.to_string()),
+    }
 }
 
 /// The changes to files that undo and redo can go through, by the tag that their
@@ -238,34 +254,50 @@ impl Workspace {
 
     /// Looks at what is on the disk now.
     pub fn look_at_files(&mut self) {
-        self.files = self.with_unsaved_scenes(self.folder.files());
-        self.unreadable_scenes = self.find_unreadable_scenes();
+        let files = self.with_unsaved_scenes(self.folder.files());
+        let is_new = files != self.files;
+        self.files = files;
+        let unreadable = self.find_unreadable_scenes();
+        if is_new || unreadable != self.unreadable_scenes {
+            self.files_version += 1;
+        }
+        self.unreadable_scenes = unreadable;
         self.pictures.refresh(&self.folder, &self.files);
         self.sounds.refresh(&self.folder, &self.files);
         self.fonts.refresh(&self.folder, &self.files);
-        self.code_files = self.folder.code_files();
-        self.own_code = self.folder.own_code();
+        let code_files = self.folder.code_files();
+        let own_code = self.folder.own_code();
+        if code_files != self.code_files || own_code != self.own_code {
+            self.files_version += 1;
+        }
+        (self.code_files, self.own_code) = (code_files, own_code);
         self.code.refresh();
         self.code.close_deleted();
         self.look_at_code();
         self.measure_texts();
     }
 
-    fn find_unreadable_scenes(&self) -> Vec<(String, String)> {
+    /// Only a scene file that changed is read again.
+    fn find_unreadable_scenes(&mut self) -> Vec<(String, String)> {
+        let mut checked = std::mem::take(&mut self.checked_scenes);
         let scenes = self.files.iter().filter(|entry| scene_name(&entry.path).is_some());
-        let problems = scenes.filter_map(|entry| {
+        let mut problems = Vec::new();
+        for entry in scenes {
             // A scene that was never saved has no file yet.
-            let text = fs::read_to_string(self.folder.path(&entry.path));
-            let problem = match text {
-                Ok(text) => Scene::parse(&text)
-                    .err()
-                    .map(|error| format!("line {}: {}", error.line, error.problem)),
-                Err(error) if error.kind() == ErrorKind::NotFound => None,
-                Err(error) => Some(error.to_string()),
+            let path = self.folder.path(&entry.path);
+            let Ok(data) = fs::metadata(&path) else { continue };
+            let stamp = (data.modified().ok(), data.len());
+            let known = checked.remove(&entry.path).filter(|(known, _)| *known == stamp);
+            let problem = match known {
+                Some((_, problem)) => problem,
+                None => why_unreadable(&path),
             };
-            Some((entry.path.clone(), problem?))
-        });
-        problems.collect()
+            if let Some(problem) = &problem {
+                problems.push((entry.path.clone(), problem.clone()));
+            }
+            self.checked_scenes.insert(entry.path.clone(), (stamp, problem));
+        }
+        problems
     }
 
     /// Finds out which files, animations, scenes and actions the code names.

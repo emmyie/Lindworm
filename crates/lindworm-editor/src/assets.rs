@@ -116,6 +116,8 @@ type Stamp = (Option<SystemTime>, u64);
 pub struct KnownFiles {
     /// With the reason why a file cannot be used.
     files: BTreeMap<String, (Stamp, Option<String>)>,
+    /// Goes up when a file is loaded or gone.
+    version: u64,
 }
 
 impl KnownFiles {
@@ -131,6 +133,11 @@ impl KnownFiles {
         self.files.get(name)?.1.as_deref()
     }
 
+    /// Changes together with the files.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     /// Loads what is new or has changed. `load` gets nothing for a file that is gone.
     pub fn refresh(
         &mut self,
@@ -144,6 +151,7 @@ impl KnownFiles {
             let is_there = names.contains(name.as_str());
             if !is_there {
                 _ = load(name, None);
+                self.version += 1;
             }
             is_there
         });
@@ -154,6 +162,7 @@ impl KnownFiles {
             if self.files.get(name).is_some_and(|(known, _)| *known == stamp) {
                 continue;
             }
+            self.version += 1;
             let file = fs::read(&path).map_err(|error| error.to_string());
             let problem = file.and_then(|file| load(name, Some(&file))).err();
             self.files.insert(name.to_owned(), (stamp, problem));

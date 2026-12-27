@@ -63,6 +63,11 @@ impl SoundFiles {
         self.missing.iter().filter(|name| !self.exists(name))
     }
 
+    /// Changes together with the files of this kind.
+    pub fn version(&self) -> u64 {
+        self.files.version()
+    }
+
     /// Loads what is new or has changed.
     pub fn refresh(&mut self, folder: &Folder, files: &[FileEntry]) {
         let player = &mut self.player;

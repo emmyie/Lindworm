@@ -115,6 +115,11 @@ impl Builder {
     }
 
     /// Whether the scenes need a program that is not there yet.
+    /// How many builds there have been.
+    pub fn builds(&self) -> u32 {
+        self.builds
+    }
+
     pub fn is_behind(&self) -> bool {
         self.is_behind
     }

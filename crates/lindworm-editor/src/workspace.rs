@@ -2,7 +2,8 @@
 //! [`actions`](crate::actions) change it.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -17,8 +18,8 @@ use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
 use crate::code::{OpenCode, find, line_and_column};
 use crate::commands::Commands;
-use crate::filing::FileSteps;
-use crate::findings::forget;
+use crate::filing::{FileStamp, FileSteps};
+use crate::findings::{Found, forget};
 use crate::fonts::FontFiles;
 use crate::game_settings::use_defaults_of;
 use crate::lock::Lock;
@@ -164,6 +165,13 @@ pub struct Workspace {
     /// The scene files that do not read, and why. The document may still have what was
     /// in them before, if another program damaged them just now.
     pub unreadable_scenes: Vec<(String, String)>,
+    /// How each scene file was when it was read last, and why it did not read, so that only
+    /// changed ones are read again.
+    pub checked_scenes: BTreeMap<String, (FileStamp, Option<String>)>,
+    /// Goes up when the list of files, a problem with a scene file or a name in the code changes.
+    pub files_version: u64,
+    /// The findings as they were made last.
+    pub found: RefCell<Option<Found>>,
     pub pictures: PictureFiles,
     pub sounds: SoundFiles,
     pub stats: Stats,
@@ -243,6 +251,9 @@ impl Workspace {
             // Filled right below, as after every change on the disk.
             files: Vec::new(),
             unreadable_scenes: Vec::new(),
+            checked_scenes: BTreeMap::new(),
+            files_version: 0,
+            found: RefCell::default(),
             pictures: PictureFiles::default(),
             sounds: SoundFiles::default(),
             stats: Stats::default(),
@@ -788,6 +799,11 @@ impl Workspace {
     /// What is wrong with the files of some scenes and pictures.
     pub fn damaged_files(&self) -> &Damaged {
         self.file.damaged()
+    }
+
+    /// The state of the document that the stage shows, and the name of the scene.
+    pub fn staged_from(&self) -> (u64, String) {
+        self.staged.clone()
     }
 
     /// Whether all scenes and sheets are saved.
