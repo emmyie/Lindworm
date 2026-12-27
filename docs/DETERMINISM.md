@@ -30,7 +30,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 - Systems run one after the other, in one explicit list.
 - A system may share its work between several threads, through `lindworm-crew` and in no other way. How the work is split up must not depend on the number of threads, and no two blocks of a stage may change or read what the other one changes. Results are put together in the order of the blocks, never in the order in which they are done.
 - The rules of a game share their work with `world.think_together`. Its function gets a shared world, so it can change nothing, and the answers come in the order of the list.
-- Which things rest far from the players follows from the state alone, never from the window, the computer or how long anything took. A camera counts as if every screen had the shape 16 to 9.
+- Which things rest far from the players follows from the state alone, never from the computer or how long anything took. Around a camera, every screen counts as 16 to 9, whatever shape the window has. Where a camera with an area is can follow from that shape, see below.
 - Entities live in arrays and are visited by index. An ID is an index plus a generation number, and the list of free slots is part of the state.
 - New objects are there at once. Removed ones are gone after the system that removed them: the last removed one first, then everything inside of it, then the one removed before. The order decides which slot is used again first.
 - Collision pairs are handled in ID order. Any sort must have a tie-breaker.
@@ -40,7 +40,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 - Every game runs at 60 ticks per second. Rules see only the tick number.
 - Each player gives one input per tick, made of integers. The place of the mouse and of a stick is rounded before it reaches `step`.
-- The shape of the window is a part of the input, because menus hold on to its edges. Nothing else about the window reaches the rules.
+- The shape of the window is a part of the input, because menus hold on to its edges, and a camera with an area stops where the window reaches the edge of that area. Nothing else about the window reaches the rules.
 - An input says which actions the player does. Rules never see which key it was, not even after `ask_for_key`, because two players can have different ones.
 
 ## Sound

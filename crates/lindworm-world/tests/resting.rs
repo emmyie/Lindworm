@@ -76,6 +76,22 @@ fn x(world: &World, id: EntityId) -> Fx {
 }
 
 #[test]
+fn what_rests_does_not_follow_from_the_shape_of_the_window() {
+    let far_screens = Fx::ZERO;
+    let game = GameSettings { far: WhenFar::Rests, far_screens, ..GameSettings::default() };
+    let (mut world, _) = world_of(game);
+    // A camera that is 10 high sees 8.9 to each side at 16 : 9, and 25 at 5 : 1.
+    let there = thing(&mut world, vec2!(20, 0));
+    let pad = Pad::default().with_window(5 * Pad::WINDOW_UNIT);
+    for number in 0..SOON {
+        for system in World::SYSTEMS {
+            (system.run)(&mut world, &Tick { number, inputs: &[pad] });
+        }
+    }
+    assert!(world.is_resting(there));
+}
+
+#[test]
 fn what_is_far_stands_still_and_goes_on_as_before_when_somebody_comes() {
     let (mut world, camera) = resting();
     let near = flying(&mut world, vec2!(0, 0));
