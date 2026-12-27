@@ -110,13 +110,21 @@ impl Record {
                     let (file, tileset) = rest.split_once('\t')?;
                     let hash = u64::from_str_radix(hash, 16).ok()?;
                     let (file, tileset) = (file.to_owned(), tileset.to_owned());
-                    record.pictures.push(PictureRecord { file, hash, tileset });
+                    // Importing writes to this name, so it must not lead anywhere else.
+                    if is_plain_name(&file) {
+                        record.pictures.push(PictureRecord { file, hash, tileset });
+                    }
                 }
                 _ => return None,
             }
         }
         Some(record)
     }
+}
+
+/// Whether a name is that of a file right in a folder.
+fn is_plain_name(file: &str) -> bool {
+    !file.contains(['/', '\\']) && !matches!(file, "" | "." | "..")
 }
 
 /// All records of a project with their paths. Files that cannot be read are left alone.
@@ -179,6 +187,16 @@ mod tests {
     use lindworm_world::{Part, SceneObject};
 
     use super::*;
+
+    #[test]
+    fn a_picture_name_that_leads_out_of_the_folder_is_left_out() {
+        let names = ["../../x.png", "..", "a/b.png", "a\\b.png", "tiles.png"];
+        let lines = names.map(|name| format!("picture 0000000000000000 {name}\ttileset:a\n"));
+        let header = format!("{HEADER}\n{}", lines.concat());
+        let record = Record::parse_header(&header).expect("a record");
+        let kept: Vec<&str> = record.pictures.iter().map(|picture| picture.file.as_str()).collect();
+        assert_eq!(kept, ["tiles.png"]);
+    }
 
     #[test]
     fn a_record_is_read_as_it_was_written() {
