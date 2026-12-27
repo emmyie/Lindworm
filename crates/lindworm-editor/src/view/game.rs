@@ -1,7 +1,7 @@
 use lindworm_app::{Controls, Layer};
 use lindworm_draw::{Canvas, Color};
 use lindworm_link::{Drawn, DrawnLook, Inputs, PointerInfo, Scenery};
-use lindworm_player::{Fit, KeyReader, layers, paint_crosshair};
+use lindworm_player::{Fit, KeyReader, fill_layers, paint_crosshair};
 use lindworm_ui::{Icon, Rect, Style, Tab, Theme, Ui};
 use lindworm_world::Pads;
 
@@ -87,7 +87,8 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         workspace.fonts.loaded.measure(view, &workspace.pictures.loaded);
     }
     let whole = [area.left, area.top, area.width, area.height];
-    let mut layers = layers(&views, whole, workspace.media());
+    let mut layers = Vec::new();
+    fill_layers(&mut layers, &views, whole, workspace.media());
     let parts: Vec<Shown> =
         views.iter().zip(&layers).map(|(view, layer)| Shown::new(view, layer.viewport)).collect();
     let fit = Fit::new(&views[0], [area.width, area.height]);

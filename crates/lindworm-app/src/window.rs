@@ -55,8 +55,16 @@ pub trait Program: 'static {
     }
 
     /// Called once per screen refresh. `elapsed` is the time since the last call, in even
-    /// steps if those of the screen are. Returns what to draw, from back to front.
-    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer>;
+    /// steps if those of the screen are. Fills `layers` with what to draw, from back to front.
+    /// They held the last picture and may be filled again, so that a frame allocates only what
+    /// grows; they are empty the first time.
+    fn frame(
+        &mut self,
+        controls: &mut Controls,
+        screen: Screen,
+        elapsed: Duration,
+        layers: &mut Vec<Layer>,
+    );
 
     /// The letters of the program itself that the layers use, if any.
     fn atlas(&mut self) -> Option<&mut Atlas> {
@@ -153,6 +161,7 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         is_covered: false,
         last_frame: Instant::now(),
         has_shown: false,
+        layers: Vec::new(),
         steady: Steady::default(),
         refresh: None,
         looked_at_screen: None,
@@ -195,6 +204,8 @@ struct App<P> {
     last_frame: Instant,
     /// The first picture takes long, because everything is made ready for it.
     has_shown: bool,
+    /// What to draw, kept from one frame to the next so that the program can fill it again.
+    layers: Vec<Layer>,
     steady: Steady,
     /// How long the screen shows a picture, if it says so.
     refresh: Option<Duration>,
@@ -232,7 +243,7 @@ impl<P: Program> App<P> {
         let fill = renderer.fill();
         self.controls.begin_frame(fill);
         self.controls.largest_picture = renderer.largest_picture();
-        let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed);
+        self.program.frame(&mut self.controls, renderer.screen(), elapsed, &mut self.layers);
         renderer.window.set_cursor(self.controls.cursor);
         self.controls.end_frame(fill);
         self.give_mouse();
@@ -261,15 +272,14 @@ impl<P: Program> App<P> {
         }
         // Whoever holds something down may wait for what comes of it.
         let may_rest = self.program.may_rest() && !self.controls.is_holding();
-        if !self.rest.note(now, &layers, may_rest, is_new) {
+        if !self.rest.note(now, &self.layers, may_rest, is_new) {
             return;
         }
         let program = now.elapsed();
         // Without vsync, frames follow each other as fast as they can be made. A window that
         // is not in front still waits for its screen, which never asks while it is hidden.
         renderer.waits_for_screen = !self.controls.quality.is_unsynced || self.controls.is_away();
-        let drawn = renderer.draw(&layers, self.controls.wants_times);
-        self.rest.keep(layers);
+        let drawn = renderer.draw(&self.layers, self.controls.wants_times);
         let waiting = self.controls.times.waiting;
         self.controls.times = FrameTimes {
             waiting,

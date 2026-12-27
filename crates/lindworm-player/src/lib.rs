@@ -25,7 +25,7 @@ pub use clock::LONGEST_CATCH_UP;
 pub use fonts::{Fonts, Media};
 pub use icon::{icon_file, icon_of};
 pub use input::{Choosing, KeyReader};
-pub use paint::{Blend, Fit, NORMAL_RATIO, between, layers, paint, paint_kept};
+pub use paint::{Blend, Fit, NORMAL_RATIO, between, fill_layers, paint, paint_kept};
 pub use pictures::{LARGEST_SIDE, Pictures, Seen, TileLook};
 pub use play::{new_seed, play};
 pub use pointer::{hold_mouse, paint_crosshair};

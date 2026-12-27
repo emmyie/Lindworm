@@ -404,7 +404,13 @@ impl Program for Editor {
         WindowSize::Normal([1440, 860])
     }
 
-    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
+    fn frame(
+        &mut self,
+        controls: &mut Controls,
+        screen: Screen,
+        elapsed: Duration,
+        layers: &mut Vec<Layer>,
+    ) {
         if let Err(problem) = self.themes.look() {
             self.complain(problem);
         }
@@ -467,7 +473,7 @@ impl Program for Editor {
         self.keep_changes();
         controls.cursor = self.ui.cursor;
         controls.quit |= self.must_quit;
-        self.ui.end()
+        *layers = self.ui.end();
     }
 
     fn atlas(&mut self) -> Option<&mut Atlas> {
@@ -598,7 +604,13 @@ mod tests {
 
         fn frame(&mut self) {
             let screen = Screen { size: [1280.0, 720.0], scale: 1.0 };
-            self.editor.frame(&mut Controls::default(), screen, Duration::from_millis(16));
+            let mut layers = Vec::new();
+            self.editor.frame(
+                &mut Controls::default(),
+                screen,
+                Duration::from_millis(16),
+                &mut layers,
+            );
         }
     }
 

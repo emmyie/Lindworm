@@ -18,13 +18,21 @@ pub const NORMAL_RATIO: f32 = 16.0 / 9.0;
 
 /// Draws all views into their parts of an area of the screen, which is given by its left and
 /// upper edge, its width and its height. The last layer always covers the whole area.
-pub fn layers(views: &[Scenery], area: [f32; 4], media: Media) -> Vec<Layer> {
-    let layer = |view: &Scenery| {
+/// Fills `layers` with what these views show, from back to front. They held the last picture
+/// and are filled again, so that a frame allocates only what grows; they are empty the first
+/// time.
+pub fn fill_layers(layers: &mut Vec<Layer>, views: &[Scenery], area: [f32; 4], media: Media) {
+    for (place, view) in views.iter().enumerate() {
         let viewport = part_of(area, view.part);
-        let canvas = Fit::new(view, [viewport[2], viewport[3]]).canvas(view, media);
-        Layer { viewport, canvas }
-    };
-    views.iter().map(layer).collect()
+        let fit = Fit::new(view, [viewport[2], viewport[3]]);
+        if let Some(layer) = layers.get_mut(place) {
+            layer.viewport = viewport;
+            fit.paint_into(&mut layer.canvas, view, media);
+        } else {
+            layers.push(Layer { viewport, canvas: fit.canvas(view, media) });
+        }
+    }
+    layers.truncate(views.len());
 }
 
 /// The edges are between two pixels, so that nothing shows through between two views.
@@ -62,16 +70,28 @@ impl Fit {
     /// The scenery as it is drawn into the area.
     pub fn canvas(&self, scenery: &Scenery, media: Media) -> Canvas {
         let mut canvas = Canvas::new(self.half);
+        self.paint_into(&mut canvas, scenery, media);
+        canvas
+    }
+
+    /// Paints the scenery into a canvas that may hold an earlier picture, keeping the room its
+    /// lists have, so that a frame allocates only what grows.
+    pub fn paint_into(&self, canvas: &mut Canvas, scenery: &Scenery, media: Media) {
+        canvas.view_half = self.half;
         canvas.camera = self.center;
         canvas.pixel = self.point;
+        canvas.shows_tiny = false;
         canvas.background = Color(scenery.background);
         if scenery.is_clear {
             canvas.background = canvas.background.opacity(0.0);
         }
         canvas.bloom = scenery.bloom;
-        paint_kept(&mut canvas, scenery, media);
-        paint_marks(&mut canvas, &scenery.marks, self.point);
-        canvas
+        canvas.shapes.clear();
+        canvas.tiles.clear();
+        canvas.runs.clear();
+        canvas.corners.clear();
+        paint_kept(canvas, scenery, media);
+        paint_marks(canvas, &scenery.marks, self.point);
     }
 
     /// The place in the world at a distance from the middle of the area, in
@@ -1250,6 +1270,35 @@ mod tests {
     }
 
     #[test]
+    fn a_canvas_painted_again_is_the_same_as_a_new_one() {
+        let (pictures, fonts) = (Pictures::default(), Fonts::default());
+        let media = Media { pictures: &pictures, fonts: &fonts };
+        let shape = |object: u64, x: f32, angle: f32| {
+            let mut seen = scenery(object, x, angle);
+            seen.items[0].look = DrawnLook::Shape {
+                round: false,
+                corners: [].into(),
+                corner: 0.0,
+                border: 0.0,
+                border_color: [0; 4],
+            };
+            seen
+        };
+        let (seen, other) = (shape(1, 3.0, 0.5), shape(2, -7.0, 1.0));
+        let fit = Fit::new(&seen, [800.0, 600.0]);
+        let fresh = fit.canvas(&seen, media);
+        assert!(!fresh.shapes.is_empty(), "nothing was painted");
+        // A canvas that held another picture is painted over with this one.
+        let mut reused = fit.canvas(&other, media);
+        fit.paint_into(&mut reused, &seen, media);
+        assert!(reused == fresh, "a used canvas paints another picture");
+        // And once more, so that what grew is kept and nothing of the old is left.
+        fit.paint_into(&mut reused, &other, media);
+        fit.paint_into(&mut reused, &seen, media);
+        assert!(reused == fresh, "a used canvas keeps nothing of the old picture");
+    }
+
+    #[test]
     fn a_window_is_shared_without_gaps() {
         let view = |player: i32, part: [f32; 4], x: f32| Scenery {
             part,
@@ -1262,7 +1311,8 @@ mod tests {
         let all = Scenery { is_clear: true, ..view(0, [0.0, 0.0, 1.0, 1.0], 0.0) };
         let (pictures, fonts) = (Pictures::default(), Fonts::default());
         let media = Media { pictures: &pictures, fonts: &fonts };
-        let drawn = layers(&[left(0.0), right(1.0), all], [10.0, 20.0, 801.0, 600.0], media);
+        let mut drawn = Vec::new();
+        fill_layers(&mut drawn, &[left(0.0), right(1.0), all], [10.0, 20.0, 801.0, 600.0], media);
         let places: Vec<[f32; 4]> = drawn.iter().map(|layer| layer.viewport).collect();
         let [half, other] = [[10.0, 20.0, 401.0, 600.0], [411.0, 20.0, 400.0, 600.0]];
         assert_eq!(places, [half, other, [10.0, 20.0, 801.0, 600.0]]);

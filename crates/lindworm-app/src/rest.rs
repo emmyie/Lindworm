@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use lindworm_draw::Shape;
 use web_time::Instant;
 
 use crate::Layer;
@@ -18,8 +19,8 @@ pub const LOOK_EVERY: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 pub struct Rest {
-    /// The last picture that was made.
-    shown: Vec<Layer>,
+    /// A hash of the last picture, to tell whether this one is the same without keeping it.
+    shown: u64,
     /// Since when nothing has happened and the picture has been the same.
     since: Option<Instant>,
     is_resting: bool,
@@ -47,8 +48,14 @@ impl Rest {
     /// that is not in the layers.
     pub fn note(&mut self, now: Instant, layers: &[Layer], may_rest: bool, is_new: bool) -> bool {
         let is_only_looking = std::mem::take(&mut self.is_only_looking);
-        if !may_rest || is_new || layers != self.shown {
+        if !may_rest || is_new {
             (self.since, self.is_resting) = (None, false);
+            return true;
+        }
+        let hash = hash_of(layers);
+        if hash != self.shown {
+            (self.since, self.is_resting) = (None, false);
+            self.shown = hash;
             return true;
         }
         let since = *self.since.get_or_insert(now);
@@ -56,16 +63,65 @@ impl Rest {
         // One that only looks and sees the same as before leaves the window as it is.
         !(is_only_looking && self.is_resting)
     }
+}
 
-    /// Keeps the picture to compare the next one with.
-    pub fn keep(&mut self, layers: Vec<Layer>) {
-        self.shown = layers;
+/// A hash of all that the layers show, so that the next picture can be told from this one
+/// without keeping it. The places of a map are hashed by their version, which is a new number
+/// for other places, so that even a large map costs nothing.
+fn hash_of(layers: &[Layer]) -> u64 {
+    use std::hash::Hasher;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for layer in layers {
+        let canvas = &layer.canvas;
+        for side in layer.viewport {
+            hash.write_u32(side.to_bits());
+        }
+        for half in canvas.view_half {
+            hash.write_u32(half.to_bits());
+        }
+        for at in canvas.camera {
+            hash.write_u32(at.to_bits());
+        }
+        hash.write_u32(canvas.pixel.to_bits());
+        hash.write_u8(u8::from(canvas.shows_tiny));
+        hash.write_u32(canvas.bloom.to_bits());
+        hash.write(bytemuck::bytes_of(&canvas.background));
+        hash.write(bytemuck::cast_slice::<Shape, u8>(&canvas.shapes));
+        for tiles in &canvas.tiles {
+            hash.write_u64(tiles.field.version());
+            hash.write(bytemuck::cast_slice::<Shape, u8>(&tiles.looks));
+            let places = tiles.places;
+            for at in places.origin.into_iter().chain(places.step).chain(places.turn) {
+                hash.write_u32(at.to_bits());
+            }
+            for steps in places.first {
+                hash.write_i64(steps);
+            }
+            hash.write_i64(places.across);
+            hash.write_i64(places.down);
+            hash.write_i64(places.shift);
+            for columns in &tiles.columns {
+                hash.write_u32(columns.start);
+                hash.write_u32(columns.end);
+            }
+            for side in tiles.within {
+                hash.write_u32(side.to_bits());
+            }
+        }
+        for run in &canvas.runs {
+            hash.write_usize(run.before);
+            hash.write_usize(run.tiles);
+            hash.write_u32(run.rows.start);
+            hash.write_u32(run.rows.end);
+        }
+        hash.write(bytemuck::cast_slice::<[f32; 2], u8>(&canvas.corners));
     }
+    hash.finish()
 }
 
 #[cfg(test)]
 mod tests {
-    use lindworm_draw::{Canvas, Color};
+    use lindworm_draw::{Canvas, Color, Shape};
 
     use super::*;
 
@@ -78,9 +134,7 @@ mod tests {
     /// Takes a picture at some time after the start, as the window loop does.
     fn take(rest: &mut Rest, start: Instant, millis: u64, width: f32, may_rest: bool) -> bool {
         let layers = picture(width);
-        let is_drawn = rest.note(start + Duration::from_millis(millis), &layers, may_rest, false);
-        rest.keep(layers);
-        is_drawn
+        rest.note(start + Duration::from_millis(millis), &layers, may_rest, false)
     }
 
     #[test]
@@ -111,6 +165,23 @@ mod tests {
         assert!(rest.is_resting());
         rest.wake();
         assert!(take(&mut rest, start, 710, 100.0, true));
+        assert!(!rest.is_resting());
+    }
+
+    #[test]
+    fn a_changed_shape_is_seen_even_in_the_same_window() {
+        let (mut rest, start) = (Rest::default(), Instant::now());
+        take(&mut rest, start, 0, 100.0, true);
+        take(&mut rest, start, 100, 100.0, true);
+        take(&mut rest, start, 700, 100.0, true);
+        assert!(rest.is_resting());
+        // The window is the same, but a shape in it is new.
+        rest.look();
+        let mut layers = picture(100.0);
+        let shape = Shape::rect([0.0, 0.0], [1.0, 1.0], Color::hex(0xff0000));
+        layers[0].canvas.shapes.push(shape);
+        let now = start + Duration::from_millis(800);
+        assert!(rest.note(now, &layers, true, false), "the new shape was not drawn");
         assert!(!rest.is_resting());
     }
 

@@ -17,8 +17,8 @@ use crate::helper::Helper;
 use crate::paint::Blend;
 use crate::turn::{Done, Running, Seen, Task, pictured, turn};
 use crate::{
-    Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, hold_mouse, icon_of, layers,
-    paint_crosshair,
+    Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, fill_layers, hold_mouse,
+    icon_of, paint_crosshair,
 };
 
 /// What the keys that the player chose are saved as.
@@ -319,7 +319,13 @@ impl<W: Project + Send> Program for Player<W> {
         self.settings.full_screen
     }
 
-    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
+    fn frame(
+        &mut self,
+        controls: &mut Controls,
+        screen: Screen,
+        elapsed: Duration,
+        layers: &mut Vec<Layer>,
+    ) {
         let viewport = [0.0, 0.0, screen.size[0], screen.size[1]];
         hold_mouse(controls, viewport, &self.settings);
         let is_full =
@@ -370,7 +376,7 @@ impl<W: Project + Send> Program for Player<W> {
         self.fonts.begin_frame();
         self.pictures.begin_frame(1.0);
         let media = Media { pictures: &self.pictures, fonts: &self.fonts };
-        let mut layers = layers(views, viewport, media);
+        fill_layers(layers, views, viewport, media);
         if let (Some(Layer { canvas, .. }), Some(top)) = (layers.last_mut(), views.last()) {
             if self.settings.pointer == PointerInfo::Crosshair && self.crash.is_none() {
                 paint_crosshair(canvas, Fit::new(top, screen.size).world(from_middle));
@@ -379,8 +385,7 @@ impl<W: Project + Send> Program for Player<W> {
                 show_crash(canvas, crash);
             }
         }
-        self.dev.frame(controls, screen, &mut layers, (views, waited), media);
-        layers
+        self.dev.frame(controls, screen, layers, (views, waited), media);
     }
 
     fn pictures(&mut self) -> Option<&mut PictureTextures> {

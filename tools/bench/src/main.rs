@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 use lindworm_link::Scenery;
-use lindworm_player::{Blend, Fonts, Media, Pictures, layers};
+use lindworm_player::{Blend, Fonts, Media, Pictures, fill_layers};
 use lindworm_world::{
     Before, Body, Camera, Cell, Cells, Collider, Drawing, Form, Fx, Grid, Pad, Place, Project,
     Scene, Sheet, Sim, Sprite, Text, Tile, Tiles, Vec2, fx, vec2,
@@ -233,6 +233,7 @@ fn measure(scenario: Scenario, pictures: &Pictures, fonts: &mut Fonts) {
     let mut before = Before::new(&mut sim);
     let mut earlier = pictures_of(&sim);
     let mut mixing = Blend::default();
+    let mut kept = Vec::new();
     let [mut tick, mut follow, mut picture, mut link, mut blend, mut paint] =
         ["tick", "follow", "picture", "link", "between", "paint"].map(Step::new);
     let (mut items, mut shapes, mut places) = (0, 0, 0);
@@ -250,14 +251,14 @@ fn measure(scenario: Scenario, pictures: &Pictures, fonts: &mut Fonts) {
             let part = (frame as f32 + 0.5) / FRAMES as f32;
             let of = [u64::from(number), u64::from(number) + 1];
             let mixed = blend.run(measured, || &*mixing.at(of, [&earlier, &now], part));
-            let painted = paint.run(measured, || {
+            paint.run(measured, || {
                 pictures.begin_frame(1.0);
                 fonts.begin_frame();
-                layers(mixed, SCREEN, Media { pictures, fonts })
+                fill_layers(&mut kept, mixed, SCREEN, Media { pictures, fonts });
             });
             items = mixed.iter().map(|view| view.items.len()).sum();
-            shapes = painted.iter().map(|layer| layer.canvas.shapes.len()).sum();
-            places = painted
+            shapes = kept.iter().map(|layer| layer.canvas.shapes.len()).sum();
+            places = kept
                 .iter()
                 .flat_map(|layer| {
                     let width =
@@ -265,7 +266,7 @@ fn measure(scenario: Scenario, pictures: &Pictures, fonts: &mut Fonts) {
                     layer.canvas.runs.iter().map(move |run| run.rows.len() * width(run) as usize)
                 })
                 .sum::<usize>();
-            black_box(painted);
+            black_box(&kept);
         }
         earlier = now;
     }

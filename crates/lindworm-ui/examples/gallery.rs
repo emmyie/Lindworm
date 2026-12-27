@@ -50,7 +50,13 @@ impl Program for Gallery {
         Some(self.ui.atlas())
     }
 
-    fn frame(&mut self, controls: &mut Controls, screen: Screen, elapsed: Duration) -> Vec<Layer> {
+    fn frame(
+        &mut self,
+        controls: &mut Controls,
+        screen: Screen,
+        elapsed: Duration,
+        layers: &mut Vec<Layer>,
+    ) {
         let ui = &mut self.ui;
         let mut area = ui.begin(controls, screen, elapsed);
         ui.fill(area, ui.theme.window);
@@ -173,6 +179,6 @@ impl Program for Gallery {
             rows.top - content.top + 400.0
         });
         controls.cursor = ui.cursor;
-        ui.end()
+        *layers = ui.end();
     }
 }
