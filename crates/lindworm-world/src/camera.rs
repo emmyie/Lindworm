@@ -68,6 +68,27 @@ impl Camera {
         self.shaking = self.shaking.max(strength);
     }
 
+    /// Where in the world it is after one more tick of going after what it follows. Nothing
+    /// if it follows nothing.
+    fn goes_to(
+        &self,
+        id: EntityId,
+        objects: &Objects,
+        places: &Table<Place>,
+        shows: Vec2,
+    ) -> Option<Vec2> {
+        let is_there = |id: &EntityId| objects.get(*id).is_some();
+        let target = self.follow.filter(is_there)?;
+        let goal = self.keep_inside(objects.place(places, target).position, shows);
+        // It does not travel through the level to something that has just appeared.
+        let is_new = self.followed.filter(is_there).is_none();
+        let part = if is_new { Fx::ONE } else { STEP / (self.delay.max(Fx::ZERO) + STEP) };
+        let now = objects.place(places, id).position;
+        let closer =
+            |now: Fx, goal: Fx| now.saturating_add(goal.saturating_sub(now).saturating_mul(part));
+        Some(Vec2::new(closer(now.x, goal.x), closer(now.y, goal.y)))
+    }
+
     /// Keeps the middle of the view so far inside that nothing beyond the edges can be
     /// seen. `shows` is how much it shows to the sides and up, as in [`View::window_half`].
     fn keep_inside(&self, center: Vec2, shows: Vec2) -> Vec2 {
@@ -139,20 +160,23 @@ pub fn move_cameras(world: Filming) {
         if camera.shaking < TOO_LITTLE {
             camera.shaking = Fx::ZERO;
         }
-        let is_there = |id: &EntityId| objects.get(*id).is_some();
-        let last = camera.followed.filter(is_there);
-        camera.followed = camera.follow.filter(is_there);
-        let Some(target) = camera.followed else { continue };
-        let goal = camera.keep_inside(objects.place(place, target).position, shows(id));
+        let next = camera.goes_to(id, objects, place, shows(id));
+        camera.followed = camera.follow.filter(|id| objects.get(*id).is_some());
+        let Some(next) = next else { continue };
         let around = objects.place_around(place, id);
-        let Some(own) = place.get_mut(id) else { continue };
-        // It does not travel through the level to something that has just appeared.
-        let part =
-            if last.is_none() { Fx::ONE } else { STEP / (camera.delay.max(Fx::ZERO) + STEP) };
-        let now = around.point(own.position);
-        let closer =
-            |now: Fx, goal: Fx| now.saturating_add(goal.saturating_sub(now).saturating_mul(part));
-        let next = Vec2::new(closer(now.x, goal.x), closer(now.y, goal.y));
-        own.position = around.inner_point(next);
+        if let Some(own) = place.get_mut(id) {
+            own.position = around.inner_point(next);
+        }
     }
+}
+
+/// [`Project::next_camera_position`](crate::Project::next_camera_position)
+pub(crate) fn next_position(blocks: &Blocks, id: EntityId) -> Vec2 {
+    let window = blocks.keys.window();
+    let views = Cameras::of(blocks).views();
+    let view = views.iter().find(|view| view.camera == Some(id));
+    let shows = view.map_or_else(|| half_of(shape_of(window)), |view| view.window_half(window));
+    let camera = blocks.camera.get(id);
+    let next = camera.and_then(|camera| camera.goes_to(id, blocks.objects, blocks.place, shows));
+    next.unwrap_or_else(|| blocks.objects.place(blocks.place, id).position)
 }

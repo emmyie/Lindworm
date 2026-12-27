@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Game, StateHash, StateHasher, Table, Tick, Vec2};
 
-use crate::camera::{Filming, move_cameras};
+use crate::camera::{Filming, move_cameras, next_position};
 use crate::interface::{Interface, TABLES, click, finish_interface, pressed_button};
 use crate::load::find;
 use crate::particles::{Emitting, Loose, begin_all, emit, let_loose};
@@ -179,6 +179,14 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn rows(&self) -> Vec<(&'static str, &dyn AnyRows)>;
 
     fn rows_mut(&mut self) -> Vec<(&'static str, &mut dyn AnyRows)>;
+
+    /// Where a camera will be when this tick is over, as far as that can be told now: it
+    /// follows after all rules have run. A rule that puts something next to it asks this, so
+    /// that it is not a tick behind. It holds if nothing moves what the camera follows after
+    /// that rule. For a camera that follows nothing, it is where it is.
+    fn next_camera_position(&self, camera: EntityId) -> Vec2 {
+        next_position(&self.blocks(), camera)
+    }
 
     /// Where the mouse points to in the world. If the window is shared, it is what the player
     /// sees in whose part the mouse is.

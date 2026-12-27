@@ -371,6 +371,8 @@ What the player sees. The view is centered on the object. If there are several, 
 | Shaking | | Only in a running game: how far the picture shakes right now |
 | Followed | | Only in a running game: what it followed in the last tick |
 
+A camera follows after all rules have run. What should stay next to it goes inside of it. A rule that places something by itself asks `world.next_camera_position(camera)`, or it would be a tick behind.
+
 **Follow** picks an object of the same scene. If the player is in a level and the camera in the main scene, [a rule tells it whom to follow](code.md#let-the-camera-follow).
 
 While the camera is selected, the scene shows its **Area** as a box.

@@ -220,6 +220,29 @@ fn a_camera_follows_and_stops_at_the_edge() {
 }
 
 #[test]
+fn a_rule_can_know_where_a_camera_will_be() {
+    let mut sim = start();
+    press(&mut sim, &[]);
+    let mut world = sim.game().clone();
+    let camera = world.camera.ids()[0];
+    let hero = world.objects.find("Hero").unwrap();
+    world.camera[camera].follow = Some(hero);
+    for step in 1..5 {
+        // A rule of this game walks the hero one further in every tick. It is asked as
+        // after that rule.
+        let at = fx!(3) * Fx::int(step);
+        world.place[hero].position.x = at + Fx::ONE;
+        let ahead = world.next_camera_position(camera);
+        world.place[hero].position.x = at;
+        run_a_tick(&mut world);
+        assert_eq!(world.place[camera].position, ahead, "step {step}");
+    }
+    assert!(world.place[camera].position.x < fx!(12), "it is behind, and on its way");
+    world.camera[camera].follow = None;
+    assert_eq!(world.next_camera_position(camera), world.place[camera].position);
+}
+
+#[test]
 fn a_camera_inside_of_something_follows_as_well() {
     let mut sim = start();
     press(&mut sim, &[]);
