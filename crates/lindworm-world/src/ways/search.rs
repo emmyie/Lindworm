@@ -13,7 +13,7 @@ use core::cmp::Reverse;
 use super::chunk::{ACROSS, NOWHERE, POINTS, flood, place_of, point};
 use super::graph::{Gid, Graph, block_of};
 use super::lattice::{DIAGONAL, Lattice, Node};
-use super::walls::{Key, SIDE, is_clear, key_of, start_of};
+use super::walls::{Bits, Key, SIDE, Walls, is_clear, key_of, start_of};
 
 /// A goal in a wall is replaced by the nearest point that is free, up to this many cells away.
 const NEAR_GOAL: i32 = 24;
@@ -46,6 +46,14 @@ pub struct Search<'a> {
     pub lattice: &'a Lattice,
 }
 
+/// What many ways to one goal have in common: the rest of the way from a gate, and the points
+/// of each stretch of it, so that none is worked out twice.
+#[derive(Default)]
+struct Tails {
+    from: BTreeMap<Gid, Vec<Node>>,
+    stretches: BTreeMap<(Gid, Gid), Vec<Node>>,
+}
+
 /// The blocks of each level that hold an end of a search.
 struct Ends(Vec<BTreeSet<Key>>);
 
@@ -61,6 +69,62 @@ impl Ends {
         let free =
             (1..).zip(&self.0).take_while(|(level, ends)| !ends.contains(&block_of(*level, key)));
         free.count() as u32
+    }
+}
+
+/// The walls of a part of the land, one after the other, to look at them quickly.
+struct Window {
+    low: Node,
+    wide: usize,
+    walls: Vec<bool>,
+}
+
+impl Window {
+    /// From `low` up to before `high`.
+    fn new(walls: &Walls, low: Node, high: Node) -> Window {
+        let [wide, tall] = [0, 1].map(|axis| (high[axis] - low[axis]) as usize);
+        let mut all = Vec::new();
+        all.resize(wide * tall, false);
+        let mut window = Window { low, wide, walls: all };
+        let [bottom, left] = key_of(low);
+        let [top, right] = key_of([high[0] - 1, high[1] - 1]);
+        for row in bottom..=top {
+            for column in left..=right {
+                if let Some(bits) = walls.get([row, column]) {
+                    window.copy(start_of([row, column]), bits);
+                }
+            }
+        }
+        window
+    }
+
+    /// Takes over the walls of a chunk.
+    fn copy(&mut self, [left, bottom]: Node, bits: &Bits) {
+        for (up, row) in (0..).zip(bits) {
+            let mut row = *row;
+            while row != 0 {
+                let right = row.trailing_zeros() as i32;
+                if let Some(at) = self.index([left + right, bottom + up]) {
+                    self.walls[at] = true;
+                }
+                row &= row - 1;
+            }
+        }
+    }
+
+    fn index(&self, [x, y]: Node) -> Option<usize> {
+        let [x, y] = [x.checked_sub(self.low[0])?, y.checked_sub(self.low[1])?];
+        let [x, y] = [usize::try_from(x).ok()?, usize::try_from(y).ok()?];
+        (x < self.wide).then_some(y * self.wide + x).filter(|at| *at < self.walls.len())
+    }
+
+    fn node(&self, at: usize) -> Node {
+        let [x, y] = [at % self.wide, at / self.wide];
+        [self.low[0] + x as i32, self.low[1] + y as i32]
+    }
+
+    fn is_wall(&self, node: Node) -> bool {
+        self.index(node).is_some_and(|at| self.walls[at])
     }
 }
 
@@ -277,18 +341,15 @@ impl Search<'_> {
             return;
         }
         let block = block_of(level, from.0);
-        let known = self.graph.inside(level, block, from);
-        *steps += known.len() as u32;
-        let mut edges = Vec::new();
-        let mut at = to;
-        while at != from {
-            let Some((_, before)) = known.get(&at) else { return };
-            edges.push((*before, at));
-            at = *before;
-        }
-        for (from, to) in edges.into_iter().rev() {
-            let is_across = self.graph.partner(from) == Some(to);
-            self.spread(if is_across { 0 } else { level - 1 }, from, to, points, steps);
+        let goal = self.point_of(to);
+        let left = |gate| self.lattice.far(self.point_of(gate), goal);
+        let (way, seen) = self.graph.through(level, block, [from, to], left);
+        *steps += seen;
+        let mut at = from;
+        for next in way {
+            let is_across = self.graph.partner(at) == Some(next);
+            self.spread(if is_across { 0 } else { level - 1 }, at, next, points, steps);
+            at = next;
         }
     }
 
@@ -324,16 +385,11 @@ impl Search<'_> {
         let low = start_of([a[0].min(b[0]), a[1].min(b[1])]);
         let high = start_of([a[0].max(b[0]), a[1].max(b[1])]);
         let low = [low[0] - SIDE / 2, low[1] - SIDE / 2];
-        let [wide, tall] = [0, 1].map(|axis| (high[axis] + SIDE * 3 / 2 - low[axis]) as usize);
-        let index = |[x, y]: Node| {
-            let [x, y] = [x.checked_sub(low[0])?, y.checked_sub(low[1])?];
-            let is_in = |at: i32, size: usize| at >= 0 && (at as usize) < size;
-            (is_in(x, wide) && is_in(y, tall)).then(|| y as usize * wide + x as usize)
-        };
-        let node = |place: usize| [low[0] + (place % wide) as i32, low[1] + (place / wide) as i32];
+        let high = [high[0] + SIDE * 3 / 2, high[1] + SIDE * 3 / 2];
+        let window = Window::new(&self.graph.walls, low, high);
         let mut known: Vec<(u32, u32)> = Vec::new();
-        known.resize(wide * tall, (NOWHERE, 0));
-        let start = index(from)?;
+        known.resize(window.walls.len(), (NOWHERE, 0));
+        let start = window.index(from)?;
         known[start] = (0, start as u32);
         let mut open = BinaryHeap::from([Reverse((self.lattice.far(from, to), 0, start))]);
         let mut expanded = 0_u32;
@@ -342,25 +398,25 @@ impl Search<'_> {
                 continue;
             }
             expanded += 1;
-            let here = node(at);
+            let here = window.node(at);
             if here == to {
                 *steps += expanded / 8;
                 let mut path = Vec::from([here]);
                 let mut at = at;
                 while at != start {
                     at = known[at].1 as usize;
-                    path.push(node(at));
+                    path.push(window.node(at));
                 }
                 path.reverse();
-                return Some(self.pulled(&path));
+                return Some(self.pulled(&window, &path));
             }
             for ([right, up], cost) in self.lattice.steps() {
                 let there = [here[0] + right, here[1] + up];
+                let Some(place) = window.index(there) else { continue };
                 let cuts = *cost == DIAGONAL
                     && !self.graph.is_hexagon
-                    && (self.is_wall([there[0], here[1]]) || self.is_wall([here[0], there[1]]));
-                let Some(place) = index(there) else { continue };
-                if cuts || self.is_wall(there) {
+                    && (window.is_wall([there[0], here[1]]) || window.is_wall([here[0], there[1]]));
+                if cuts || window.walls[place] {
                     continue;
                 }
                 let far = far + cost;
@@ -375,13 +431,16 @@ impl Search<'_> {
     }
 
     /// The corners of a path: what can be seen from the one before is left out. The first
-    /// point, where one is, is not in the result.
-    pub fn pulled(&self, path: &[Node]) -> Vec<Node> {
+    /// point is not in the result.
+    fn pulled(&self, window: &Window, path: &[Node]) -> Vec<Node> {
+        let is_wall = |node| window.is_wall(node);
         let mut corners = Vec::new();
         let mut from = 0;
         while from + 1 < path.len() {
             let mut to = from + 1;
-            while to + 1 < path.len() && self.is_clear(path[from], path[to + 1]) {
+            while to + 1 < path.len()
+                && is_clear(&is_wall, path[from], path[to + 1], self.graph.is_hexagon)
+            {
                 to += 1;
             }
             corners.push(path[to]);
@@ -436,7 +495,7 @@ impl Search<'_> {
             });
         }
         // Those in one chunk share what is found from its gates.
-        let mut tails: BTreeMap<Gid, Vec<Node>> = BTreeMap::new();
+        let mut tails = Tails::default();
         let ways =
             froms.iter().map(|from| self.one_of(*from, free, end, &known, &mut tails, steps));
         ways.collect()
@@ -449,7 +508,7 @@ impl Search<'_> {
         goal: Node,
         end: End,
         known: &BTreeMap<Gid, (u32, Option<Gid>, u32)>,
-        tails: &mut BTreeMap<Gid, Vec<Node>>,
+        tails: &mut Tails,
         steps: &mut u32,
     ) -> Found {
         if self.is_clear(from, goal) {
@@ -473,11 +532,16 @@ impl Search<'_> {
             // Nothing leads there from here. A search of its own says how near it gets.
             return self.way(from, goal, steps);
         };
-        let tail = tails.entry(gate).or_insert_with(|| {
+        let tail = tails.from.entry(gate).or_insert_with(|| {
             let mut points = Vec::from([self.point_of(gate)]);
             let mut at = gate;
             while let Some((_, Some(next), level)) = known.get(&at) {
-                self.spread(*level, at, *next, &mut points, steps);
+                let stretch = tails.stretches.entry((at, *next)).or_insert_with(|| {
+                    let mut between = Vec::new();
+                    self.spread(*level, at, *next, &mut between, steps);
+                    between
+                });
+                points.extend_from_slice(stretch);
                 at = *next;
             }
             points.push(goal);

@@ -259,10 +259,9 @@ fn ways_over_diamonds_are_found() {
 
 /// What was found before a wall changed does not stay, and a world that has looked before
 /// finds the same as one that has not.
-#[test]
-fn a_changed_wall_changes_the_ways_as_if_they_were_new() {
+fn changed_walls_as_if_new(grid: Grid) {
     let (wide, tall) = (600, 100);
-    let mut old = Land::new(Grid::Square, wide, tall, rooms(wide, tall, 9));
+    let mut old = Land::new(grid, wide, tall, rooms(wide, tall, 9));
     let mut random = Rng::new(10, 0);
     for round in 0..25 {
         for _ in 0..12 {
@@ -275,7 +274,7 @@ fn a_changed_wall_changes_the_ways_as_if_they_were_new() {
         for y in 0..tall {
             old.set(Cell::new(column, y), round % 3 != 0 || y % 20 > 2);
         }
-        let mut new = Land::new(Grid::Square, wide, tall, old.walls.clone());
+        let mut new = Land::new(grid, wide, tall, old.walls.clone());
         for _ in 0..6 {
             let (from, to) = (old.free_cell(&mut random), old.free_cell(&mut random));
             let (start, goal) = (old.middle(from), old.middle(to));
@@ -285,6 +284,16 @@ fn a_changed_wall_changes_the_ways_as_if_they_were_new() {
             old.check(from, to);
         }
     }
+}
+
+#[test]
+fn a_changed_wall_changes_the_ways_as_if_they_were_new() {
+    changed_walls_as_if_new(Grid::Square);
+}
+
+#[test]
+fn a_changed_wall_changes_the_ways_over_hexagons_as_if_they_were_new() {
+    changed_walls_as_if_new(Grid::HexagonRows);
 }
 
 #[test]

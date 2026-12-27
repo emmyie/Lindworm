@@ -13,7 +13,7 @@ use core::cmp::Reverse;
 
 use lindworm_crew::each_block;
 
-use super::chunk::{ACROSS, Chunk, NOWHERE, sides};
+use super::chunk::{ACROSS, Chunk, NOWHERE, edge, sides};
 use super::walls::{Key, Walls};
 
 /// A gate: the chunk that it is in, and its number there.
@@ -146,26 +146,69 @@ impl Graph {
 
     /// How far gates are from one of them, without leaving a block of `level`. Goes over the
     /// gates of the level below.
-    pub fn inside(&self, level: u32, block: Key, from: Gid) -> BTreeMap<Gid, (u32, Gid)> {
-        let mut known = BTreeMap::from([(from, (0_u32, from))]);
+    fn inside(&self, level: u32, block: Key, from: Gid) -> BTreeMap<Gid, u32> {
+        let mut known = BTreeMap::from([(from, 0_u32)]);
         let mut open = BinaryHeap::from([Reverse((0_u32, from))]);
         while let Some(Reverse((far, at))) = open.pop() {
+            if known.get(&at).is_some_and(|best| *best < far) {
+                continue;
+            }
+            self.steps_from(level, block, at, |to, more| {
+                let far = far.saturating_add(more);
+                if known.get(&to).is_none_or(|best| far < *best) {
+                    known.insert(to, far);
+                    open.push(Reverse((far, to)));
+                }
+            });
+        }
+        known
+    }
+
+    /// The gates of the level below that the shortest way from one gate of a block to another
+    /// goes over. It looks toward the goal first, and so sees only a part of the block. `left`
+    /// says how far it is at least from a gate to the goal.
+    pub fn through(
+        &self,
+        level: u32,
+        block: Key,
+        [from, to]: [Gid; 2],
+        left: impl Fn(Gid) -> u32,
+    ) -> (Vec<Gid>, u32) {
+        let mut known = BTreeMap::from([(from, (0_u32, from))]);
+        let mut open = BinaryHeap::from([Reverse((left(from), 0_u32, from))]);
+        while let Some(Reverse((_, far, at))) = open.pop() {
+            if at == to {
+                break;
+            }
             if known.get(&at).is_some_and(|(best, _)| *best < far) {
                 continue;
             }
-            let mut go = |to: Gid, more: u32| {
+            self.steps_from(level, block, at, |next, more| {
                 let far = far.saturating_add(more);
-                if known.get(&to).is_none_or(|(best, _)| far < *best) {
-                    known.insert(to, (far, at));
-                    open.push(Reverse((far, to)));
+                if known.get(&next).is_none_or(|(best, _)| far < *best) {
+                    known.insert(next, (far, at));
+                    open.push(Reverse((far.saturating_add(left(next)), far, next)));
                 }
-            };
-            self.within(level - 1, at, &mut go);
-            if let Some(to) = self.partner(at).filter(|to| block_of(level, to.0) == block) {
-                go(to, ACROSS);
-            }
+            });
         }
-        known
+        let seen = known.len() as u32;
+        let mut way = Vec::new();
+        let mut at = to;
+        while at != from {
+            let Some((_, before)) = known.get(&at) else { return (Vec::new(), seen) };
+            way.push(at);
+            at = *before;
+        }
+        way.reverse();
+        (way, seen)
+    }
+
+    /// The gates of the level below that one can go to from a gate without leaving a block.
+    fn steps_from(&self, level: u32, block: Key, at: Gid, mut go: impl FnMut(Gid, u32)) {
+        self.within(level - 1, at, &mut go);
+        if let Some(to) = self.partner(at).filter(|to| block_of(level, to.0) == block) {
+            go(to, ACROSS);
+        }
     }
 
     /// The gates of the level below that lead out of a block.
@@ -243,7 +286,7 @@ impl Graph {
         let mut between = Vec::with_capacity(gates.len() * gates.len());
         for from in &gates {
             let reached = self.inside(level, block, *from);
-            between.extend(gates.iter().map(|to| reached.get(to).map_or(NOWHERE, |way| way.0)));
+            between.extend(gates.iter().map(|to| reached.get(to).copied().unwrap_or(NOWHERE)));
         }
         let gates = gates.iter().map(|(key, gate)| ([key[0] - first[0], key[1] - first[1]], *gate));
         let own = joined.get(&block).cloned().unwrap_or_default();
@@ -253,10 +296,14 @@ impl Graph {
     /// Takes over walls. `changed` are the chunks whose walls are others than before.
     pub fn update(&mut self, walls: Arc<Walls>, changed: &BTreeSet<Key>) {
         let old = core::mem::replace(&mut self.walls, walls);
-        // The gates of a chunk also depend on the walls of those beside it.
+        // The gates of a chunk also depend on those beside it, but only on what is at the
+        // border and how that is connected.
         let mut stale = changed.clone();
         for key in changed {
-            stale.extend(sides(self.is_hexagon).iter().map(|side| added(*key, *side)));
+            let hex = self.is_hexagon;
+            if edge(&old, *key, hex) != edge(&self.walls, *key, hex) {
+                stale.extend(sides(hex).iter().map(|side| added(*key, *side)));
+            }
         }
         let mut new = self.build_chunks(stale);
         self.count(&old, changed);

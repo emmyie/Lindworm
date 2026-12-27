@@ -20,6 +20,8 @@ use crate::{AnyTable, Choice, Component, Path, STEP};
 const SHARE: usize = 16;
 /// So many ways are searched at once, before it is seen whether the tick has time for more.
 const AT_ONCE: usize = 32;
+/// The same for searches that many share.
+const SHARED_AT_ONCE: usize = 8;
 /// Walkers that one thread moves at a time.
 const BLOCK: u32 = 64;
 /// How often a walker looks for another way while its goal moves, in ticks.
@@ -235,7 +237,9 @@ pub fn walk(routing: &mut Routing) {
     }
     let mut movers = gather(routing);
     let rests = |mover: &Mover| mover.walker.walk.phase == Phase::Resting && mover.goal.is_none();
-    if movers.iter().all(rests) {
+    // With the first of them the land is looked at, such as when a level starts, and not only
+    // with the first that is sent somewhere.
+    if movers.iter().all(rests) && routing.ways.is_ready() {
         stop(routing, &movers);
         return;
     }
@@ -245,6 +249,7 @@ pub fn walk(routing: &mut Routing) {
     }
     ask(routing, &mut movers);
     let moved = step_all(routing.ways, movers, routing.tick);
+    routing.ways.forget(routing.tick);
     apply(routing, moved);
 }
 
@@ -345,17 +350,40 @@ fn shared(
         let Some((view, goal)) = ways.view(mover.kind).zip(mover.goal) else { continue };
         groups.entry((mover.kind, view.node(goal))).or_default().push(*number);
     }
-    let mut alone = Vec::new();
-    for ((kind, goal), group) in groups {
-        let Some(view) = ways.view(kind) else { continue };
-        if group.len() < SHARE || *steps >= most {
-            alone.extend(group);
+    let (big, small): (Vec<_>, Vec<_>) =
+        groups.into_iter().partition(|(_, group)| group.len() >= SHARE);
+    let mut alone: Vec<usize> = small.into_iter().flat_map(|(_, group)| group).collect();
+    for batch in big.chunks(SHARED_AT_ONCE) {
+        if *steps >= most {
+            alone.extend(batch.iter().flat_map(|(_, group)| group));
             continue;
         }
-        let froms: Vec<Node> = group.iter().map(|number| view.node(movers[*number].at)).collect();
-        let found = view.search().shared(goal, &froms, steps);
-        for (number, found) in group.iter().zip(found) {
-            take(ways, &mut movers[*number], &found);
+        let requests: Vec<(u32, Node, Vec<Node>)> = batch
+            .iter()
+            .map(|((kind, goal), group)| {
+                let view = ways.view(*kind);
+                let froms = group
+                    .iter()
+                    .filter_map(|number| view.as_ref().map(|view| view.node(movers[*number].at)));
+                (*kind, *goal, froms.collect())
+            })
+            .collect();
+        let count = requests.len() as u32;
+        let (_, found) = each_block((ways.clone(), requests), count, 1, |(ways, all), some| {
+            some.map(|at| {
+                let (kind, goal, froms) = &all[at as usize];
+                let mut steps = 0;
+                let found = ways.view(*kind);
+                let found = found.map(|view| view.search().shared(*goal, froms, &mut steps));
+                (found.unwrap_or_default(), steps)
+            })
+            .collect::<Vec<_>>()
+        });
+        for ((_, group), (found, taken)) in batch.iter().zip(found.into_iter().flatten()) {
+            *steps = steps.saturating_add(taken);
+            for (number, found) in group.iter().zip(found) {
+                take(ways, &mut movers[*number], &found);
+            }
         }
     }
     // Those who waited longest come first.
@@ -444,6 +472,41 @@ fn sees(view: View, from: Vec2, to: Vec2) -> bool {
     search.is_clear(start, view.node(to))
 }
 
+/// The corners from a walker to a place that it can not walk straight to, if a way is near.
+fn around_to(view: View, at: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
+    let search = view.search();
+    let start = search.free_near(view.node(at), 2)?;
+    let found = search.cells(start, view.node(to), &mut 0)?;
+    let inner = found.len().saturating_sub(1);
+    let points = found.into_iter().take(inner).map(|node| view.point(node));
+    Some(points.chain([to]).collect())
+}
+
+/// It can not see its next corner: a crowd pushed it, or something was built in the way. It
+/// takes the way around if that is short, and asks for another way if not.
+fn lose_sight(view: View, at: Vec2, walk: &mut Walk, tick: u32) {
+    let target = walk.near.get(walk.corner).unwrap_or(at);
+    let corners = around_to(view, at, target);
+    let mut last = at;
+    let mut length = Fx::ZERO;
+    for point in corners.iter().flatten() {
+        length = length.saturating_add((*point - last).length());
+        last = *point;
+    }
+    let straight = (target - at).length();
+    let is_long = length > straight.saturating_mul(Fx::int(2)).saturating_add(Fx::int(4));
+    if corners.is_none() || is_long {
+        walk.asks = true;
+        walk.asked = tick;
+    }
+    if let Some(mut corners) = corners {
+        corners.extend(walk.near.iter().skip(walk.corner as usize + 1));
+        walk.near = Path::new(corners);
+        walk.corner = 0;
+        walk.best = Fx::MAX;
+    }
+}
+
 /// Works out the corners to the next points of the way.
 fn look_ahead(view: View, at: Vec2, walk: &mut Walk) {
     let points = &walk.route;
@@ -457,17 +520,11 @@ fn look_ahead(view: View, at: Vec2, walk: &mut Walk) {
         far += 1;
     }
     let target = get(far);
-    let mut corners = Vec::new();
-    if !sees(view, at, target) {
-        let search = view.search();
-        let start = search.free_near(view.node(at), 2);
-        let found = start.and_then(|start| search.cells(start, view.node(target), &mut 0));
-        let found = found.unwrap_or_default();
-        let inner = found.len().saturating_sub(1);
-        corners.extend(found.into_iter().take(inner).map(|node| view.point(node)));
-    }
-    corners.push(target);
-    walk.near = Path::new(corners);
+    let corners = match sees(view, at, target) {
+        true => None,
+        false => around_to(view, at, target),
+    };
+    walk.near = Path::new(corners.unwrap_or_else(|| Vec::from([target])));
     walk.corner = 0;
     walk.next = far + 1;
     walk.best = Fx::MAX;
@@ -517,13 +574,11 @@ fn step(
         walk.pace = Vec2::ZERO;
         return Some(Vec2::ZERO);
     }
-    let target = get(&walk.near, walk.corner);
-    // Something may have been built in the way since it was found.
     let looks = tick.wrapping_add(mover.id.index()) % 8 == 0;
-    if looks && !walk.asks && !sees(view, at, target) {
-        walk.asks = true;
-        walk.asked = tick;
+    if looks && !walk.asks && !sees(view, at, get(&walk.near, walk.corner)) {
+        lose_sight(view, at, walk, tick);
     }
+    let target = get(&walk.near, walk.corner);
     let way = target - at;
     let far = way.length();
     let most = speed * STEP;
@@ -561,7 +616,8 @@ fn step(
         walk.tries += 1;
         walk.asks = true;
         walk.asked = tick;
-        if walk.tries >= 3 {
+        // One who waits in a crowd, such as before a door, does not give up.
+        if walk.tries >= 3 && !others.is_crowded {
             walk.asks = false;
             walk.phase = Phase::Stuck;
             walk.pace = Vec2::ZERO;
@@ -572,13 +628,14 @@ fn step(
 
 struct Kept {
     push: Vec2,
+    is_crowded: bool,
     is_beside_arrived: bool,
 }
 
 /// Away from those who are too near, and a little to the side of them, so that two who walk
 /// into each other get past.
 fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &Around) -> Kept {
-    let mut kept = Kept { push: Vec2::ZERO, is_beside_arrived: false };
+    let mut kept = Kept { push: Vec2::ZERO, is_crowded: false, is_beside_arrived: false };
     if own != Others::Avoids {
         return kept;
     }
@@ -593,6 +650,7 @@ fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &A
             continue;
         }
         let walk = &other.walker.walk;
+        kept.is_crowded = true;
         kept.is_beside_arrived |= walk.phase == Phase::There && walk.aim.is_within(Fx::ONE, aim);
         let away = mover.at - other.at;
         let far = away.length();

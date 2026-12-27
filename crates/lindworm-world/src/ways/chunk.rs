@@ -13,11 +13,19 @@ const WIDE: usize = SIDE as usize;
 pub const POINTS: usize = WIDE * WIDE;
 /// No way leads there.
 pub const NOWHERE: u32 = u32::MAX;
+/// Of a wall, which is in no part of its chunk.
+const NO_PART: u16 = u16::MAX;
 
 /// Where the chunks beside one with squares are, counterclockwise from the right.
 const SQUARE_SIDES: [Key; 4] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 /// The same with hexagons.
 const HEXAGON_SIDES: [Key; 6] = [[0, 1], [1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1]];
+
+/// Two points on the two sides of a border that one can step between, each as row and column.
+type Pair = [[i32; 2]; 2];
+/// What the pairs of a border are sorted into: the parts of the two chunks, and the half of the
+/// side.
+type Kind = (u16, u16, bool);
 
 /// From a gate to the one on the other side of its border.
 pub const ACROSS: u32 = STRAIGHT;
@@ -67,9 +75,11 @@ impl Chunk {
     pub fn new(walls: &Walls, key: Key, is_hexagon: bool) -> Chunk {
         let mut gates = Vec::new();
         let mut starts = [0; 7];
-        for (side, offset) in (0..).zip(sides(is_hexagon)) {
+        let own = parts(walls, key, is_hexagon);
+        for (side, [row, column]) in (0..).zip(sides(is_hexagon)) {
             starts[usize::from(side)] = gates.len() as u16;
-            let found = gates_toward(walls, key, *offset, is_hexagon);
+            let other = [key[0].saturating_add(*row), key[1].saturating_add(*column)];
+            let found = gates_toward(walls, [key, other], &own, is_hexagon);
             gates.extend(found.into_iter().map(|at| Gate { at, side }));
         }
         for start in starts.iter_mut().skip(sides(is_hexagon).len()) {
@@ -141,52 +151,109 @@ fn straight(from: Node, to: Node, is_hexagon: bool) -> u16 {
     far as u16
 }
 
-/// Where the gates of one side of a chunk are. Every opening of the border has one in its
-/// middle, and a wide one two.
-fn gates_toward(walls: &Walls, key: Key, [row, column]: Key, is_hexagon: bool) -> Vec<u16> {
-    let other = [key[0].saturating_add(row), key[1].saturating_add(column)];
-    let steps = if is_hexagon { &HEXAGON[..] } else { &SQUARE[..4] };
+/// Which connected part of its chunk each point is in. Parts are only connected inside the
+/// chunk, and never past a corner. The free points of a row that are next to each other are one
+/// run, and runs of two rows that touch are one part.
+fn parts(walls: &Walls, key: Key, is_hexagon: bool) -> [u16; POINTS] {
+    let bits = walls.get(key).copied().unwrap_or([0; 32]);
+    let mut runs: Vec<(u32, u16)> = Vec::new();
+    let mut of_row = [0; 33];
+    for (y, row) in bits.iter().enumerate() {
+        let mut free = !row;
+        while free != 0 {
+            let lowest = free.isolate_lowest_one();
+            let run = free & !free.wrapping_add(lowest);
+            free &= !run;
+            let number = runs.len() as u16;
+            runs.push((run, number));
+            // With hexagons a point also touches the one to the right of it in the row below.
+            let touched = if is_hexagon { run | run << 1 } else { run };
+            let below = if y > 0 { of_row[y - 1]..of_row[y] } else { 0..0 };
+            for other in below {
+                if runs[usize::from(other)].0 & touched != 0 {
+                    let [one, two] = [root(&runs, other), root(&runs, number)];
+                    runs[usize::from(one.max(two))].1 = one.min(two);
+                }
+            }
+        }
+        of_row[y + 1] = runs.len() as u16;
+    }
+    let mut part = [NO_PART; POINTS];
+    for y in 0..WIDE {
+        for number in of_row[y]..of_row[y + 1] {
+            let of_part = root(&runs, number);
+            let mut run = runs[usize::from(number)].0;
+            while run != 0 {
+                part[y * WIDE + run.trailing_zeros() as usize] = of_part;
+                run &= run - 1;
+            }
+        }
+    }
+    part
+}
+
+/// The first run of the part that a run is in.
+fn root(runs: &[(u32, u16)], mut run: u16) -> u16 {
+    while runs[usize::from(run)].1 != run {
+        run = runs[usize::from(run)].1;
+    }
+    run
+}
+
+/// The parts along the border of a chunk. The chunks beside it have the same gates as long as
+/// these stay the same.
+pub fn edge(walls: &Walls, key: Key, is_hexagon: bool) -> Vec<u16> {
+    let part = parts(walls, key, is_hexagon);
+    border().map(|[x, y]| part[(y * SIDE + x) as usize]).collect()
+}
+
+/// Where the gates of one side of a chunk are. Of the places where the border can be crossed,
+/// there is one for each pair of parts that they connect, in each half of the side.
+fn gates_toward(
+    walls: &Walls,
+    [key, other]: [Key; 2],
+    own_parts: &[u16; POINTS],
+    is_hexagon: bool,
+) -> Vec<u16> {
+    let other_parts = parts(walls, other, is_hexagon);
+    let steps: &[(Node, u32)] = if is_hexagon { &HEXAGON } else { &SQUARE[..4] };
     // Each pair of points on the two sides of the border, with the one in the chunk with the
-    // lower key first. So both chunks list them in the same order.
+    // lower key first. So both chunks find the same ones, and list them in the same order.
     let is_low = key < other;
-    let mut pairs: Vec<[[i32; 2]; 2]> = Vec::new();
+    let mut pairs: Vec<(Kind, Pair)> = Vec::new();
     let [left, bottom] = start_of(key);
     for place in border() {
         let own = [left.saturating_add(place[0]), bottom.saturating_add(place[1])];
-        if walls.is_wall(own) {
+        let own_part = own_parts[usize::from(place_of(own))];
+        if own_part == NO_PART {
             continue;
         }
         for (step, _) in steps {
             let there = [own[0].saturating_add(step[0]), own[1].saturating_add(step[1])];
-            if key_of(there) == other && !walls.is_wall(there) {
-                let flipped = |[x, y]: Node| [y, x];
-                let [low, high] = if is_low { [own, there] } else { [there, own] };
-                pairs.push([flipped(low), flipped(high)]);
+            let there_part = other_parts[usize::from(place_of(there))];
+            if key_of(there) != other || there_part == NO_PART {
+                continue;
             }
+            let flipped = |[x, y]: Node| [y, x];
+            let [low, high] = if is_low { [own, there] } else { [there, own] };
+            let [low_part, high_part] =
+                if is_low { [own_part, there_part] } else { [there_part, own_part] };
+            // Along the border is up and down toward a column beside, else to the sides.
+            let is_beside = key[0] == other[0];
+            let along = if is_beside { low[1] } else { low[0] };
+            let is_far_half = along.rem_euclid(SIDE) >= SIDE / 2;
+            pairs.push(((low_part, high_part, is_far_half), [flipped(low), flipped(high)]));
         }
     }
     pairs.sort();
-    let beside = |one: [i32; 2], next: [i32; 2]| {
-        let [y, x] = [next[0] - one[0], next[1] - one[1]];
-        if is_hexagon {
-            x.abs().max(y.abs()).max((x + y).abs()) <= 1
-        } else {
-            x.abs() + y.abs() <= 1
-        }
+    let mut picked: Vec<Pair> =
+        pairs.chunk_by(|one, next| one.0 == next.0).map(|same| same[same.len() / 2].1).collect();
+    picked.sort();
+    let own_point = |pair: Pair| {
+        let [y, x] = if is_low { pair[0] } else { pair[1] };
+        place_of([x, y])
     };
-    let openings = pairs.chunk_by(|one, next| beside(one[0], next[0]) && beside(one[1], next[1]));
-    let mut gates = Vec::new();
-    for opening in openings {
-        let count = opening.len();
-        let picked = if count > 12 { [count / 4, count * 3 / 4] } else { [count / 2, count / 2] };
-        let picked = if picked[0] == picked[1] { &picked[..1] } else { &picked[..] };
-        for place in picked {
-            let pair = opening[*place];
-            let [y, x] = if is_low { pair[0] } else { pair[1] };
-            gates.push(place_of([x, y]));
-        }
-    }
-    gates
+    picked.into_iter().map(own_point).collect()
 }
 
 /// The points on the border of a chunk, seen from its lower left.

@@ -160,7 +160,6 @@ impl Routing<'_> {
         }
         let changed = self.changes();
         let lattice = lattice_of(&self.land());
-        let tick = self.tick;
         let mut made = core::mem::take(&mut self.ways.made);
         let data = Arc::make_mut(&mut made);
         if data.lattice.as_ref() != Some(&lattice) {
@@ -168,8 +167,6 @@ impl Routing<'_> {
             data.classes.clear();
             data.kinds.clear();
         }
-        data.kinds.retain(|kind| tick.saturating_sub(kind.used) < PATIENCE);
-        data.classes.retain(|walls| data.kinds.iter().any(|kind| kind.class == walls.class));
         let land = self.land();
         for obstacles in &mut data.classes {
             let stale = obstacles.follow(&land, &lattice, changed.as_ref());
@@ -325,6 +322,22 @@ impl<'a> View<'a> {
 }
 
 impl Ways {
+    /// Whether the land has been looked at.
+    fn is_ready(&self) -> bool {
+        self.made.lattice.is_some()
+    }
+
+    /// Drops what no walker and no rule has used for long. The numbers of the kinds change.
+    fn forget(&mut self, tick: u32) {
+        let is_used = |kind: &Kind| tick.saturating_sub(kind.used) < PATIENCE;
+        if self.made.kinds.iter().all(is_used) {
+            return;
+        }
+        let made = Arc::make_mut(&mut self.made);
+        made.kinds.retain(is_used);
+        made.classes.retain(|walls| made.kinds.iter().any(|kind| kind.class == walls.class));
+    }
+
     #[expect(clippy::disallowed_types, reason = "turns a number into a place in a list")]
     fn view(&self, kind: u32) -> Option<View<'_>> {
         let lattice = self.made.lattice.as_ref()?;
