@@ -24,7 +24,7 @@ use crate::writing::write_on;
 use crate::{Acoustics, Follower, Hinge, Pathfinder, Rail, Rope, Track};
 use crate::{
     AnyRows, AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing,
-    Drawing, Entry, GameSettings, Hit, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad,
+    Drawing, Entry, GameSettings, Hit, Key, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad,
     Pads, Pages, Particles, Picker, Picture, Pin, Place, PushButton, Saved, Scene, Settings, Shape,
     Sheet, Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
     Transition, Tween,
@@ -295,8 +295,14 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         Pad::new(held.iter().copied(), self.in_view(mouse))
     }
 
-    /// The same with [actions](crate::Actions): what is held, and where each
-    /// direction points.
+    /// The same as a player would: with these keys of the keyboard, the mouse or a controller,
+    /// and every [action](crate::Actions) that is on one of them. One key can do several
+    /// actions, and pressing it does all of them.
+    fn press_keys(&self, held: &[Key], mouse: Vec2) -> Pad {
+        self.blocks().keys.press_keys(held, self.in_view(mouse))
+    }
+
+    /// The same with actions alone: what is held, and where each direction points.
     ///
     /// ```
     /// # use lindworm_world::{Actions, Project, Scene, Vec2, vec2};

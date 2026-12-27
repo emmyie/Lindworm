@@ -4,8 +4,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Button, Color, Fx, Game, Lifetime, MarkForm, Pad, Place, Project, Scene, Sim, Tick, Vec2, fx,
-    vec2,
+    Actions, Button, Color, Fx, Game, Key, Lifetime, MarkForm, Pad, Place, Project, Scene, Sim,
+    Tick, Vec2, fx, vec2,
 };
 use lindworm_run::{Recording, check_independent, check_rollback};
 
@@ -150,6 +150,35 @@ fn objects_go_when_their_time_is_over() {
             [false, false, false, true],
         ]
     );
+}
+
+#[test]
+fn a_bot_that_presses_a_key_does_all_that_is_on_it() {
+    let text = "lindworm-actions 1
+
+button use
+  E
+  PadX
+
+button menu_press
+  E
+  PadA
+
+direction walk
+  W A S D
+";
+    let actions = Actions::parse(text).unwrap();
+    let (mut world, _) = World::load(1, &Scene { actions, ..Scene::parse(GAME).unwrap() });
+    let mut held = |keys: &[Key]| {
+        let pad = world.press_keys(keys, Vec2::ZERO);
+        run_a_tick_with(&mut world, pad);
+        let [used, chosen] = ["use", "menu_press"].map(|name| world.keys.held(name));
+        (used, chosen, world.keys.direction_of("walk"), world.keys.held(Button::E))
+    };
+    assert_eq!(held(&[Key::E]), (true, true, Vec2::ZERO, true));
+    assert_eq!(held(&[Key::PadA]), (false, true, Vec2::ZERO, false));
+    assert_eq!(held(&[Key::W]), (false, false, vec2!(0, 1), false));
+    assert_eq!(held(&[]), (false, false, Vec2::ZERO, false));
 }
 
 #[test]

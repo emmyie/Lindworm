@@ -694,7 +694,7 @@ pub fn collector(world: &World) -> Option<Pad> {
 }
 ```
 
-`world.press` takes the buttons that are down, and the place in the world that the mouse points to. If your game has [actions](input.md), use `world.act(&["jump"], &[("move", way)], place)`: what is held, where each direction points, and the place of the mouse. The run ends when the bot returns `None`.
+`world.press` takes the buttons that are down, and the place in the world that the mouse points to. If your game has [actions](input.md), use `world.act(&["jump"], &[("move", way)], place)`: what is held, where each direction points, and the place of the mouse. It does exactly these actions. A player who presses a key does all actions that are on it, and so does `world.press_keys(&[Key::E, Key::PadA], place)`. The run ends when the bot returns `None`.
 
 List your bots in `main.rs`, after the systems:
 

@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use lindworm_sim::{Fx, StateHash, StateHasher, Vec2, hash_fields};
 
 use crate::actions::Source;
-use crate::{ActionKind, Actions, STEP, Scene, Translation};
+use crate::{Action, ActionKind, Actions, Binding, Key, STEP, Scene, Translation};
 
 macro_rules! buttons {
     ($($name:ident),+ $(,)?) => {
@@ -917,6 +917,28 @@ impl Keys {
             }
         }
         pad.with_actions(held, all)
+    }
+
+    /// A pad of someone who holds these keys, with every action that is on one of them, as
+    /// the window makes it for a player.
+    pub(crate) fn press_keys(&self, held: &[Key], mouse: [i16; 2]) -> Pad {
+        let is_down = |known: Key| held.iter().any(|key| known.covers(*key));
+        let is_done = |action: &&Action| {
+            let is_it = |binding| matches!(binding, Binding::Key(key) if is_down(key));
+            action.everything().any(is_it)
+        };
+        let buttons = (0..).zip(self.actions.of_kind(ActionKind::Button));
+        let done = buttons.filter(|(_, action)| is_done(action)).map(|(place, _)| place);
+        let mut ways = Ways::default();
+        for (action, way) in self.actions.of_kind(ActionKind::Direction).zip(&mut ways) {
+            let pressed = action.everything().filter_map(|binding| match binding {
+                Binding::Keys(keys) => Some(keys.map(is_down)),
+                Binding::Key(_) | Binding::Stick(_) => None,
+            });
+            *way = way_of_keys(pressed);
+        }
+        let held = held.iter().filter_map(|key| key.button());
+        Pad::new(held, mouse).with_actions(done, ways)
     }
 
     /// Where the arrow keys or W, A, S and D point, with a length of 0 or 1.

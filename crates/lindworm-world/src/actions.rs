@@ -87,7 +87,7 @@ impl Key {
     }
 
     /// The same as a [`Button`], which not every key is.
-    fn button(self) -> Option<Button> {
+    pub(crate) fn button(self) -> Option<Button> {
         // Buttons do not tell the sides apart.
         let either = Key::ALL.iter().copied().find(|key| key.sides().contains(&self));
         let name = either.unwrap_or(self).name();
