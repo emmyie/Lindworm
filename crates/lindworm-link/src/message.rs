@@ -479,6 +479,8 @@ pub struct Drawn {
     /// After how many units it is there again, to the sides and up or down. With 0 it is only
     /// there once.
     pub repeat: [f32; 2],
+    /// Draw it also where it is smaller than a pixel.
+    pub stays: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

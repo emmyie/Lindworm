@@ -76,6 +76,7 @@ mod tests {
             look: DrawnLook::Tiles(map),
             area: None,
             repeat: [0.0; 2],
+            stays: false,
         };
         vec![Scenery { items: vec![item], ..Scenery::default() }]
     }

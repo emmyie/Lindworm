@@ -122,6 +122,9 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
             }
             continue;
         }
+        let pixel = pictures.charts().pixel(canvas);
+        let Some(item) = large_enough(item, pixel, canvas.shows_tiny) else { continue };
+        let item = item.as_ref();
         for way in copies(canvas, item, pictures) {
             match way {
                 [0.0, 0.0] => paint_item(canvas, item, Media { pictures, fonts }),
@@ -134,6 +137,27 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
             *shape = shape.with_hard_edges();
         }
     }
+}
+
+/// The item as it is drawn. A thing that is smaller than a pixel would flicker as it moves, so
+/// it is left out, unless it is marked to stay visible, and then it is as large as a pixel.
+/// `pixel` is the width of one in the world.
+fn large_enough(item: &Drawn, pixel: f32, shows_tiny: bool) -> Option<Cow<'_, Drawn>> {
+    let largest = match &item.look {
+        DrawnLook::Shape { .. } | DrawnLook::Sprite(_) => item.half[0].max(item.half[1]) * 2.0,
+        // Only the height of its letters.
+        DrawnLook::Text(_) => item.half[1] * 2.0,
+        _ => return Some(Cow::Borrowed(item)),
+    };
+    // A little less, so that what is just as large as a pixel does not come and go.
+    if largest >= pixel * 0.9 {
+        return Some(Cow::Borrowed(item));
+    }
+    if !(item.stays || shows_tiny) {
+        return None;
+    }
+    let half = item.half.map(|side| side.max(pixel / 2.0));
+    Some(Cow::Owned(Drawn { half, ..item.clone() }))
 }
 
 /// Draws the chart of a map this strongly, for when its cells are too small to see one by one.
@@ -300,8 +324,15 @@ fn paint_item(canvas: &mut Canvas, item: &Drawn, Media { pictures, fonts }: Medi
 /// Every particle that can be seen.
 fn particles(canvas: &mut Canvas, item: &Drawn, swarm: &Swarm, pictures: &Pictures) {
     let [width, height] = canvas.view_half;
+    let pixel = pictures.charts().pixel(canvas);
     for dot in &swarm.dots {
-        let Dot { center, angle, half, color, part, .. } = *dot;
+        let Dot { center, angle, mut half, color, part, .. } = *dot;
+        if half[0].max(half[1]) * 2.0 < pixel * 0.9 {
+            if !(item.stays || canvas.shows_tiny) {
+                continue;
+            }
+            half = half.map(|side| side.max(pixel / 2.0));
+        }
         let reach = half[0].max(half[1]) * 1.5;
         let [x, y] = [0, 1].map(|axis| (center[axis] - canvas.camera[axis]).abs() - reach);
         if color[3] == 0 || reach <= 0.0 || x > width || y > height {
@@ -710,6 +741,7 @@ mod tests {
             look,
             area: None,
             repeat: [0.0; 2],
+            stays: false,
         };
         Scenery { center: [x, 0.0], height: 10.0, items: vec![item], ..Scenery::default() }
     }
@@ -830,6 +862,35 @@ mod tests {
         let fonts = Fonts::default();
         paint(&mut canvas, &all_of(items.to_vec()), Media { pictures, fonts: &fonts });
         canvas.shapes
+    }
+
+    #[test]
+    fn what_is_smaller_than_a_pixel_is_left_out_unless_it_stays_visible() {
+        let mut item = item_of(1);
+        item.look = DrawnLook::Shape {
+            round: false,
+            corners: Vec::new(),
+            corner: 0.0,
+            border: 0.0,
+            border_color: [0; 4],
+        };
+        item.half = [0.01, 0.02];
+        // 0.1 units are one pixel.
+        let painted = |item: &Drawn, shows_tiny: bool| {
+            let mut canvas = Canvas::new([6.0, 3.0]);
+            (canvas.pixel, canvas.shows_tiny) = (0.1, shows_tiny);
+            let fonts = Fonts::default();
+            let media = Media { pictures: &Pictures::default(), fonts: &fonts };
+            paint(&mut canvas, &all_of(vec![item.clone()]), media);
+            canvas.shapes
+        };
+        assert_eq!(painted(&item, false), []);
+        let pixel = Shape::rect([0.0; 2], [0.05; 2], Color([0; 4]));
+        assert_eq!(painted(&Drawn { stays: true, ..item.clone() }, false), [pixel]);
+        assert_eq!(painted(&item, true), [pixel]);
+        // What is just a pixel is drawn as it is.
+        let one = Drawn { half: [0.05, 0.02], ..item };
+        assert_eq!(painted(&one, false), [Shape::rect([0.0; 2], [0.05, 0.02], Color([0; 4]))]);
     }
 
     #[test]

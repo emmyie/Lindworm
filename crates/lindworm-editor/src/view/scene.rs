@@ -840,6 +840,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
     let mut canvas = Canvas::new([area.width / 2.0 * point, area.height / 2.0 * point]);
     canvas.camera = scenery.seen_from_origin(view.camera);
     canvas.pixel = point;
+    canvas.shows_tiny = true;
     // The same as in the game, so that colors can be judged here.
     canvas.background = Color(scenery.background);
     canvas.bloom = scenery.bloom;

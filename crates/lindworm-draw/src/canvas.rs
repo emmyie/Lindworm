@@ -11,6 +11,8 @@ pub struct Canvas {
     /// How much of the world one pixel of the screen covers, or 0 if nobody said it. Maps whose
     /// cells are smaller than a few pixels are drawn as charts then.
     pub pixel: f32,
+    /// Draws what is smaller than a pixel too, as large as one, as an editor does.
+    pub shows_tiny: bool,
     pub background: Color,
     /// How strongly what glows shines on what is around it, from 0 to 1.
     pub bloom: f32,
@@ -37,7 +39,8 @@ impl Canvas {
     pub fn new(view_half: [f32; 2]) -> Canvas {
         let (shapes, corners) = (Vec::new(), Vec::new());
         let (camera, background, bloom) = ([0.0; 2], Color::hex(0), 0.0);
-        Canvas { view_half, camera, pixel: 0.0, background, bloom, shapes, corners }
+        let (pixel, shows_tiny) = (0.0, false);
+        Canvas { view_half, camera, pixel, shows_tiny, background, bloom, shapes, corners }
     }
 
     /// Draws a box as a form with straight sides that goes around these corners, in one

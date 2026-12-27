@@ -236,6 +236,9 @@ Changes how an object is drawn, together with everything inside of it.
 | Order | 0 | Added to the **Order** of the object and of everything inside of it, so that all of it goes to the front or the back at once |
 | By height | off | Whoever stands further down is in front, as in games that are seen from above at an angle |
 | Foot | 0 | How far below its middle it stands on the ground. A line shows it in the scene while the object is selected. |
+| Stays visible | off | Draws it also where it is smaller than a pixel on the screen, as large as a pixel. |
+
+What is smaller than a pixel on the screen, such as a unit on a very large map that a camera sees from far up, would flicker as it moves, so the game leaves it out. Switch **Stays visible** on for what has to be seen even then. The scene of the editor shows everything.
 
 With **By height** on the player, the enemies and the trees, somebody can walk behind a tree and in front of it. It sorts all things that have it and the same **Order**. An object with several parts, such as a tree with a trunk and a crown, needs it only on the outermost one, and then stays together.
 

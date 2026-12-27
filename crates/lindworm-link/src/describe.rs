@@ -163,6 +163,7 @@ pub fn picture_from(picture: &Picture, origin: [i32; 2]) -> Scenery {
             look,
             area: item.area.as_ref().map(|area| from.edges(area)),
             repeat: point(item.repeat),
+            stays: item.stays,
         }
     });
     Scenery {

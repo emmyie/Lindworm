@@ -87,6 +87,19 @@ fn block(number: u32, name: &str, inside: Option<u32>, at: &str, drawing: &str) 
 const BY_HEIGHT: &str = "  drawing\n    by_height true\n";
 
 #[test]
+fn what_stays_visible_takes_all_that_is_inside_along() {
+    let marked = "  drawing\n    stays_visible true\n";
+    let objects = [
+        block(1, "Unit", None, "0 0", marked),
+        block(2, "Flag", Some(1), "1 0", ""),
+        block(3, "Rock", None, "2 0", ""),
+    ];
+    let run = Run::of(&objects.concat());
+    let stays = ["Unit", "Flag", "Rock"].map(|name| run.item(name).stays);
+    assert_eq!(stays, [true, true, false]);
+}
+
+#[test]
 fn what_is_hidden_takes_all_that_is_inside_along() {
     let hidden = "  drawing\n    hidden true\n";
     let mut run = Run::of(

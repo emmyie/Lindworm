@@ -22,6 +22,10 @@ pub struct Drawing {
     pub by_height: bool,
     /// How far below its middle it stands on the ground.
     pub foot: Fx,
+    /// Draws it also where it is smaller than a pixel on the screen, as large as a pixel, such
+    /// as a unit on a large map that is seen from far up. Everything else that small is left
+    /// out. This goes for everything inside of it too.
+    pub stays_visible: bool,
 }
 
 /// A layer of the background or the foreground, with everything inside of it. It goes by

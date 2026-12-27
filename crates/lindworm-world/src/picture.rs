@@ -68,6 +68,8 @@ pub struct Item {
     /// After how many units it is there again, to the sides and up or down. With 0 it is only
     /// there once.
     pub repeat: Vec2,
+    /// Draw it also where it is smaller than a pixel.
+    pub stays: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -683,7 +685,10 @@ impl Picture {
         let showing = Showing::of(blocks);
         if showing.is_needed() {
             items.retain(|(_, item)| !showing.is_hidden(item.object));
-            items.iter_mut().for_each(|(_, item)| item.area = showing.area(item.object));
+            for (_, item) in &mut items {
+                item.area = showing.area(item.object);
+                item.stays = showing.stays_visible(item.object);
+            }
         }
         if blocks.overlay.iter().next().is_some() {
             for (_, item) in items.iter_mut().filter(|(_, item)| is_dim(blocks, item.object)) {
@@ -769,7 +774,8 @@ fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -
     let half = |size: Fx, scale: Fx| length(size.saturating_mul(scale)) * Fx::ratio(1, 2);
     let half = Vec2::new(half(size.x, place.scale.x), half(size.y, place.scale.y));
     let (center, angle, glow) = (place.position, place.angle, Fx::ZERO);
-    Item { object, center, angle, half, color, glow, look, area: None, repeat: Vec2::ZERO }
+    let (area, repeat, stays) = (None, Vec2::ZERO, false);
+    Item { object, center, angle, half, color, glow, look, area, repeat, stays }
 }
 
 /// Without the sign. Unlike [`Fx::abs`], it works for every number, also for

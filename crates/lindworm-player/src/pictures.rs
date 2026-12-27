@@ -417,6 +417,7 @@ mod tests {
                 look,
                 area: None,
                 repeat: [0.0; 2],
+                stays: false,
             }
         };
         let panel = FrameInfo { edge: 3, edge_size: 0.5, ..frame(1, 1, 0) };

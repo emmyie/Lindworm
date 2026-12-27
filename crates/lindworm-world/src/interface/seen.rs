@@ -85,6 +85,12 @@ impl<'a> Showing<'a> {
         inner.zip(self.objects.parents(id))
     }
 
+    /// Whether it, or something around it, is drawn however small it is.
+    pub fn stays_visible(&self, id: EntityId) -> bool {
+        let is_on = |id| self.drawing.get(id).is_some_and(|drawing| drawing.stays_visible);
+        is_on(id) || self.objects.parents(id).any(is_on)
+    }
+
     /// Whether it is on a page that is not shown, or inside of something hidden.
     pub fn is_hidden(&self, id: EntityId) -> bool {
         let is_off = |id| self.drawing.get(id).is_some_and(|drawing| drawing.hidden);

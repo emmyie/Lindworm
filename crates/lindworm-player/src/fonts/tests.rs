@@ -18,6 +18,7 @@ fn item(words: &Words) -> Drawn {
         look: DrawnLook::Text(words.clone()),
         area: None,
         repeat: [0.0; 2],
+        stays: false,
     }
 }
 

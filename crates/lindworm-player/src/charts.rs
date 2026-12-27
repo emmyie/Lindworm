@@ -88,6 +88,12 @@ pub(crate) struct Charts {
 
 impl Charts {
     /// Begins another picture, into an area that has this many pixels of the screen per unit.
+    /// How wide a pixel of the screen is in the world, or 0 if nobody knows.
+    pub fn pixel(&self, canvas: &Canvas) -> f32 {
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        canvas.pixel / scale
+    }
+
     pub fn begin(&mut self, scale: f32) {
         self.scale = scale;
         self.picture += 1;
@@ -362,6 +368,7 @@ mod tests {
             look: lindworm_link::DrawnLook::TileRow(0),
             area: None,
             repeat: [0.0; 2],
+            stays: false,
         }
     }
 
