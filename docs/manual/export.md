@@ -20,6 +20,16 @@ Next to each game is a `Licenses.txt`. It names the libraries and the two fonts 
 
 An export uses the versions of these libraries that the engine was tested with, and writes them into the `Cargo.lock` of your project. Libraries that you added yourself keep their versions. A project that was made before exports worked like this also gets the line `exported = ["lindworm/window"]` in its `Cargo.toml`.
 
+## See how long your game takes
+
+A **development export** is for you, not for players. Switch on **For development** in the export window, or add `--dev` in a terminal:
+
+```sh
+lindworm-editor export path/to/game --dev linux
+```
+
+It goes to `exports/dev`, apart from what you hand out. In it, **F3** shows and hides what the editor shows in its [statistics](playing.md#see-how-fast-it-runs): how long a frame, a tick of your rules and the drawing take, the five slowest rules, and how many objects and particles there are. Each time is the average of the last second and the worst of the last two, in milliseconds. A normal export has none of this.
+
 ## What it remembers
 
 An exported game remembers the [settings](code.md#let-the-player-choose-settings), the volumes and the keys that the player chose. On Linux they are in `~/.local/share/`, on Windows in `%APPDATA%`, both in a folder with the name of the game. A game on the web keeps them in the browser.

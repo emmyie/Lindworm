@@ -15,7 +15,7 @@ mod shorten;
 mod stored;
 
 pub use checks::{RunError, check_independent, check_rebuild, check_rollback, compare, play};
-pub use crash::{Crash, message_of, step_or_crash};
+pub use crash::{Crash, message_of, step_and_watch, step_or_crash};
 pub use explore::{Explored, explore};
 pub use failure::Failure;
 pub use history::History;

@@ -2,6 +2,10 @@
 //! this, so that a game looks and feels the same in both.
 
 mod charts;
+// A development export measures and shows what the game takes, and no other one does.
+#[cfg_attr(feature = "dev", path = "dev.rs")]
+#[cfg_attr(not(feature = "dev"), path = "no_dev.rs")]
+mod dev;
 mod fonts;
 mod hands;
 mod icon;

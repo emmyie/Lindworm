@@ -7,12 +7,13 @@ use lindworm_app::{
 };
 use lindworm_draw::{Atlas, Canvas, Color, PictureTextures};
 use lindworm_link::{PointerInfo, RegionFiles, Scenery, SettingsInfo, WishInfo, soundscape};
-use lindworm_run::{Crash, step_or_crash};
+use lindworm_run::Crash;
 use lindworm_world::{
     Actions, Before, Chosen, GameSettings, Pad, Project, Scene, Sim, TICKS_PER_SECOND,
 };
 use web_time::{Instant, SystemTime};
 
+use crate::dev::Dev;
 use crate::{
     Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, between, hold_mouse,
     icon_of, layers, paint_crosshair,
@@ -119,6 +120,7 @@ pub fn play<W: Project>(
         mouse: [0, 0],
         window: 0,
         crash: None,
+        dev: Dev::default(),
         pictures,
         sounds,
         fonts,
@@ -232,6 +234,7 @@ struct Player<W: Project> {
     /// The shape of the window, as in [`Pad::with_window`].
     window: u16,
     crash: Option<Crash>,
+    dev: Dev,
     pictures: Pictures,
     sounds: SoundPlayer,
     fonts: Fonts,
@@ -283,7 +286,7 @@ impl<W: Project> Program for Player<W> {
                 first = first.with_switched_window();
             }
             self.keys.next_tick();
-            if let Err(crash) = step(&mut self.now, &pads.with_first(first)) {
+            if let Err(crash) = step(&mut self.dev, &mut self.now, &pads.with_first(first)) {
                 eprintln!("{crash}");
                 // The last good state stays on the screen.
                 self.now = self.before.sim().clone();
@@ -335,6 +338,7 @@ impl<W: Project> Program for Player<W> {
                 show_crash(canvas, crash);
             }
         }
+        self.dev.frame(controls, screen, &mut layers, (&views, &self.now));
         layers
     }
 
@@ -491,8 +495,8 @@ impl Clock {
 
 /// Does one tick of the rules. A crash names that tick as the editor does, which
 /// counts the first one as 1.
-fn step<W: Project>(sim: &mut Sim<W>, pads: &[Pad]) -> Result<(), Crash> {
-    step_or_crash(sim, pads).map_err(|crash| Crash { tick: crash.tick + 1, ..crash })
+fn step<W: Project>(dev: &mut Dev, sim: &mut Sim<W>, pads: &[Pad]) -> Result<(), Crash> {
+    dev.step(sim, pads).map_err(|crash| Crash { tick: crash.tick + 1, ..crash })
 }
 
 /// What a window of this shape shows.
@@ -733,9 +737,10 @@ mod tests {
     #[test]
     fn a_crash_names_the_tick_that_could_not_be_done() {
         let mut sim = Sim::<World>::new(0, &Scene::default());
-        assert!(step(&mut sim, &[Pad::default()]).is_ok());
-        assert!(step(&mut sim, &[Pad::default()]).is_ok());
-        let crash = step(&mut sim, &[Pad::default()]).expect_err("the rule fails");
+        assert!(step(&mut Dev::default(), &mut sim, &[Pad::default()]).is_ok());
+        assert!(step(&mut Dev::default(), &mut sim, &[Pad::default()]).is_ok());
+        let crash =
+            step(&mut Dev::default(), &mut sim, &[Pad::default()]).expect_err("the rule fails");
         assert_eq!((crash.tick, crash.system), (3, "fail"));
     }
 }

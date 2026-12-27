@@ -80,13 +80,18 @@ struct Running {
 pub struct Exporter {
     folder: Folder,
     running: Option<Running>,
-    waiting: Vec<Platform>,
+    /// With whether each of them is for development.
+    waiting: Vec<(Platform, bool)>,
     failed: Vec<(Platform, String)>,
+    /// Makes exports for whoever works on the game, in which F3 shows how long it takes.
+    /// They go to a folder of their own, so that none of them is handed to players.
+    pub development: bool,
 }
 
 impl Exporter {
     pub fn new(folder: Folder) -> Exporter {
-        Exporter { folder, running: None, waiting: Vec::new(), failed: Vec::new() }
+        let (waiting, failed) = (Vec::new(), Vec::new());
+        Exporter { folder, running: None, waiting, failed, development: false }
     }
 
     /// Exports what is saved, as soon as nothing else is being exported.
@@ -97,10 +102,10 @@ impl Exporter {
     pub fn start(&mut self, platform: Platform) -> Result<(), String> {
         make_independent(&self.folder)?;
         self.failed.retain(|(other, _)| *other != platform);
-        if self.is_running(platform) || self.waiting.contains(&platform) {
+        if self.is_running(platform) || self.is_waiting(platform) {
             return Ok(());
         }
-        self.waiting.push(platform);
+        self.waiting.push((platform, self.development));
         self.start_next();
         Ok(())
     }
@@ -109,15 +114,16 @@ impl Exporter {
         if self.running.is_some() || self.waiting.is_empty() {
             return;
         }
-        let platform = self.waiting.remove(0);
+        let (platform, development) = self.waiting.remove(0);
         let folder = self.folder.clone();
-        let remote = job::start(move |job| export(&folder, platform, job));
+        let remote = job::start(move |job| export(&folder, (platform, development), job));
         let step = "Starting".to_owned();
-        self.running = Some(Running { platform, since: Instant::now(), step, remote });
+        let since = Instant::now();
+        self.running = Some(Running { platform, since, step, remote });
     }
 
     pub fn stop(&mut self, platform: Platform) {
-        self.waiting.retain(|other| *other != platform);
+        self.waiting.retain(|(other, _)| *other != platform);
         self.running.take_if(|running| running.platform == platform);
         self.start_next();
     }
@@ -145,7 +151,7 @@ impl Exporter {
     }
 
     pub fn is_waiting(&self, platform: Platform) -> bool {
-        self.waiting.contains(&platform)
+        self.waiting.iter().any(|(other, _)| *other == platform)
     }
 
     /// What is being exported, what it is doing, and for how long already.
@@ -160,20 +166,24 @@ impl Exporter {
 
     /// The exported game, and when it was made.
     pub fn exported(&self, platform: Platform) -> Option<(PathBuf, SystemTime)> {
-        let path = goal(&self.folder, platform);
+        let path = goal(&self.folder, (platform, self.development));
         let changed = fs::metadata(&path).and_then(|data| data.modified()).ok()?;
         Some((path, changed))
     }
 }
 
 /// The program or page that an export makes.
-fn goal(folder: &Folder, platform: Platform) -> PathBuf {
+fn goal(folder: &Folder, (platform, development): (Platform, bool)) -> PathBuf {
     let name = match platform {
         Platform::Linux => folder.package(),
         Platform::Windows => format!("{}.exe", folder.package()),
         Platform::Web => "index.html".to_owned(),
     };
-    folder.path("exports").join(platform.folder()).join(name)
+    let mut place = folder.path("exports");
+    if development {
+        place.push("dev");
+    }
+    place.join(platform.folder()).join(name)
 }
 
 /// The licenses of everything that the editor for this computer contains.
@@ -198,7 +208,8 @@ fn make_independent(folder: &Folder) -> Result<(), String> {
     }
 }
 
-fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> {
+fn export(folder: &Folder, wanted: (Platform, bool), job: &Job) -> Result<(), String> {
+    let (platform, _) = wanted;
     let about = About::read(folder)?;
     let toolchain = Toolchain::find(folder.root(), job)?;
     let target = match platform {
@@ -207,9 +218,9 @@ fn export(folder: &Folder, platform: Platform, job: &Job) -> Result<(), String> 
         _ => &toolchain.host,
     };
     toolchain.add_target(target, platform.name(), job)?;
-    let program = compile(folder, platform, &about, (&toolchain, target), job)?;
+    let program = compile(folder, wanted, &about, (&toolchain, target), job)?;
     job.say("Writing the files");
-    write_files(folder, platform, &about, (&program, target), job)
+    write_files(folder, wanted, &about, (&program, target), job)
 }
 
 /// Makes the package in a folder use the versions of libraries that the engine was tested
@@ -226,17 +237,21 @@ pub fn correct_versions(folder: &Folder) -> io::Result<()> {
 /// Builds the program that an export is made of.
 fn compile(
     folder: &Folder,
-    platform: Platform,
+    (platform, development): (Platform, bool),
     about: &About,
     (toolchain, target): (&Toolchain, &str),
     job: &Job,
 ) -> Result<PathBuf, String> {
     use_tested_versions(folder.root()).map_err(|error| format!("Cargo.lock: {error}"))?;
     let mut cargo = programs::command("cargo");
-    cargo
-        .current_dir(folder.root())
-        .env("CARGO_TARGET_DIR", folder.working_folder().join("export"));
-    cargo.args(["build", "--release", "--features", "exported", "--target", target]);
+    // Each in a folder of its own, so that neither throws away what the other one built.
+    let (built_in, features) = match development {
+        true => ("export-dev", "exported,lindworm/dev"),
+        false => ("export", "exported"),
+    };
+    cargo.current_dir(folder.root());
+    cargo.env("CARGO_TARGET_DIR", folder.working_folder().join(built_in));
+    cargo.args(["build", "--release", "--features", features, "--target", target]);
     cargo.args(["--message-format=json", "--color=never"]);
     let mut stamp = file_stamp(&folder.files());
     // Integer overflow in game rules is a bug, in exported games too.
@@ -271,12 +286,13 @@ pub fn first_error(problems: &[Problem]) -> String {
 /// Puts the game and its licenses into its folder in `exports`.
 fn write_files(
     folder: &Folder,
-    platform: Platform,
+    wanted: (Platform, bool),
     about: &About,
     (program, target): (&Path, &str),
     job: &Job,
 ) -> Result<(), String> {
-    let goal = goal(folder, platform);
+    let (platform, _) = wanted;
+    let goal = goal(folder, wanted);
     let exports = folder.path("exports");
     let place = goal.parent().unwrap_or(&exports);
     let cannot_write = |error: io::Error| format!("Cannot write to {}: {error}", place.display());

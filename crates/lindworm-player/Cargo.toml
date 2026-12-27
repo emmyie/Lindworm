@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
+[features]
+# For an export that shows how long the pictures and the rules take.
+dev = []
+
 [dependencies]
 lindworm-app.workspace = true
 lindworm-draw.workspace = true
