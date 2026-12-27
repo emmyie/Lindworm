@@ -223,7 +223,7 @@ They have the letters of all languages that use the Latin alphabet, Greek and Cy
 |---|---|
 | `{#ff5555}` | Goes on in this color, until `{#}` |
 | `{coin.png}` | A [picture](editor.md#pictures), as high as a capital letter. `{coin.png 3}` is one frame of it. |
-| `{jump}` | [The key](input.md#show-the-key-in-a-text) for the action `jump` |
+| `{jump}` | [The key](input.md#show-the-key-in-a-text) for the action `jump`, and `{jump 2}` the one of player 2 |
 
 So `Pay {#ffcc33}20{#} {coin.png} with {buy}` shows a yellow 20, a coin and a key.
 
