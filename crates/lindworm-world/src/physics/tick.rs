@@ -11,7 +11,7 @@ use core::mem::take;
 use core::ops::Range;
 
 use lindworm_crew::each_block;
-use lindworm_sim::{EntityId, Fx, Table, Vec2, fx};
+use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx};
 
 use super::area::Area;
 use super::fine::{Fine, Fine2};
@@ -137,7 +137,7 @@ pub fn advance(mut moving: Moving) {
     tick.join(woken);
     tick.lay_down();
 
-    let (mut tick, holds, found) = loop {
+    let (tick, holds, found) = loop {
         tick = tick.find_bodies();
         tick.string(moving.resting);
         tick = tick.gather();
@@ -155,8 +155,7 @@ pub fn advance(mut moving: Moving) {
         tick.join(woken);
         tick.lay_down();
     };
-    tick.spread();
-    let mut tick = tick.find_pairs(&holds, found);
+    let mut tick = tick.spread().find_pairs(&holds, found);
     tick.brace_links();
     tick.solve(holds);
 
@@ -164,7 +163,7 @@ pub fn advance(mut moving: Moving) {
     let groups = is_calm.then(|| sleep::groups(&tick)).filter(|(_, count)| *count > 0);
     tick.take_exact();
     tick.take_touches();
-    tick.write_back(moving.log);
+    let mut tick = tick.write_back(moving.log);
     tick.wake_touched();
     if let Some(groups) = groups {
         sleep::fall_asleep(&mut tick, groups, moving.resting);
@@ -386,14 +385,15 @@ impl Tick {
         let count = self.moving.len() as u32;
         let is_all_near = self.known.is_quicker_to_take_all(count);
         let (mut tick, formed) = each_block(self, count, FORMS, move |tick, some| {
-            let mut formed = Formed::default();
+            let mut formed = Formed::with_room(some.end - some.start);
             for own in some_of(&tick.moving, some) {
                 tick.each_part(own, tick.mover_of(own.id), |part| {
                     let area = part.area(&tick.solver.movers[part.mover]);
                     if !is_all_near {
                         tick.known.places_near(&area, |place| formed.near.push(place));
                     }
-                    formed.parts.push((area, part));
+                    formed.areas.push(area);
+                    formed.parts.push(part);
                 });
             }
             formed
@@ -410,10 +410,18 @@ impl Tick {
         for (area, _) in links.iter().filter(|_| !is_all_near) {
             tick.known.places_near(area, |place| _ = near.add(place));
         }
-        let formed = formed.into_iter().flat_map(|formed| formed.parts);
-        let mut moving = by_object(formed, links).peekable();
         let Tick { known, areas, solver, .. } = &mut tick;
         areas.clear();
+        if near.is_empty() && links.is_empty() {
+            // Nothing comes in between, so the parts go over as they are.
+            for mut formed in formed {
+                areas.append(&mut formed.areas);
+                solver.parts.append(&mut formed.parts);
+            }
+            return tick;
+        }
+        let formed = formed.into_iter().flat_map(|it| it.areas.into_iter().zip(it.parts));
+        let mut moving = by_object(formed, links).peekable();
         let mut add = |(area, part): (Area, Part)| {
             areas.push(area);
             solver.parts.push(part);
@@ -429,14 +437,37 @@ impl Tick {
     }
 
     /// Works out how easily each body turns, from all that belongs to it.
-    fn spread(&mut self) {
+    fn spread(self) -> Tick {
+        let count = self.solver.parts.count();
+        let (mut tick, found) = each_block(self, count, PLACES, |tick, some| {
+            let parts = some.map(|number| &tick.solver.parts[number]);
+            // What has no body is never turned.
+            let turned = parts.filter(|part| part.is_solid && part.mover != 0);
+            let spread = |part: &Part| {
+                let mut spread = Spread::default();
+                spread.add(part);
+                (part.mover, spread)
+            };
+            turned.map(spread).collect::<Vec<_>>()
+        });
         // All bodies at once, so that the parts are only gone through once.
         let mut spreads: List<Spread> =
-            self.solver.movers.iter().map(|_| Spread::default()).collect();
-        // What has no body is never turned.
-        for part in self.solver.parts.iter().filter(|part| part.is_solid && part.mover != 0) {
-            spreads[part.mover].add(part);
+            tick.solver.movers.iter().map(|_| Spread::default()).collect();
+        for (mover, spread) in found.into_iter().flatten() {
+            spreads[mover].join(&spread);
         }
+        tick.spread_maps(&mut spreads);
+        for (id, index) in &tick.bodies {
+            if !tick.world.body[*id].upright {
+                let mover = &mut tick.solver.movers[*index];
+                mover.turn_lightness = mover.lightness.over(spreads[*index].value());
+            }
+        }
+        tick
+    }
+
+    /// Adds the tiles of maps that have a body.
+    fn spread_maps(&self, spreads: &mut List<Spread>) {
         for map in self.world.maps() {
             let number = self.mover_of(map.object);
             let mover = &self.solver.movers[number];
@@ -448,12 +479,6 @@ impl Tick {
                     // As if all of it were solid, which is close enough for turning.
                     spreads[number].add(&tiling.part(cell, form, None));
                 }
-            }
-        }
-        for (id, index) in &self.bodies {
-            if !self.world.body[*id].upright {
-                let mover = &mut self.solver.movers[*index];
-                mover.turn_lightness = mover.lightness.over(spreads[*index].value());
             }
         }
     }
@@ -732,16 +757,71 @@ impl Tick {
     }
 
     /// Writes where everything is now into the world.
-    fn write_back(&mut self, log: &mut Log) {
-        let World { objects, place, body, .. } = &mut self.world;
-        for (id, mover) in &self.bodies {
-            if write_back(&self.solver.movers[*mover], *id, objects, place, body) {
-                log.write(format!(
-                    "{} stops a billion units away from the middle of the world. No body gets \
-                     further.",
-                    objects.name(*id)
-                ));
+    fn write_back(self, log: &mut Log) -> Tick {
+        let count = self.bodies.len() as u32;
+        // Working it out takes longer than writing it down, and several can do that.
+        let (mut tick, found) = each_block(self, count, PLACES, |tick, some| {
+            let bodies = some_of(&tick.bodies, some).filter(|(id, _)| !tick.is_inside(*id));
+            bodies.map(|body| tick.moved(body)).collect::<Vec<_>>()
+        });
+        found.into_iter().flatten().for_each(|moved| tick.write(&moved, log));
+        // What is inside of something comes after what is around it, and depends on it.
+        let inner = tick.bodies.iter().copied().filter(|(id, _)| tick.is_inside(*id));
+        for body in inner.collect::<Vec<_>>() {
+            tick.write(&tick.moved(&body), log);
+        }
+        tick
+    }
+
+    fn is_inside(&self, id: EntityId) -> bool {
+        self.world.objects.parents(id).next().is_some()
+    }
+
+    /// Where a body is after this tick.
+    fn moved(&self, (id, mover): &(EntityId, u32)) -> Moved {
+        let World { objects, place, .. } = &self.world;
+        let (id, mover) = (*id, &self.solver.movers[*mover]);
+        let wanted = mover.position.to_vec();
+        let position = Vec2::new(wanted.x.clamp(-EDGE, EDGE), wanted.y.clamp(-EDGE, EDGE));
+        // Objects around it may have moved as well, but it does not go with them.
+        let now = objects.place(place, id);
+        let outer = objects.parents(id).next().map(|parent| objects.place(place, parent));
+        let place = place.get(id).map(|own| match outer {
+            None => (position, angle(mover.turn) - now.angle),
+            Some(outer) => {
+                let way = outer.inner_distance(distance(now.position, position));
+                (moved(own.position, way), angle(mover.turn) - now.angle)
             }
+        });
+        // One that lies there and pushes on was stopped before.
+        let is_stopped = |wanted: Fx, stop: Fx, before: Fx| {
+            wanted != stop && before.saturating_sub(stop).abs() > fx!(0.001)
+        };
+        Moved {
+            id,
+            place,
+            velocity: mover.velocity.to_vec(),
+            spin: (mover.spin * Fine::ratio(360, 1)).over(Fine::TURN).to_fx(),
+            is_stopped: is_stopped(wanted.x, position.x, now.position.x)
+                || is_stopped(wanted.y, position.y, now.position.y),
+        }
+    }
+
+    fn write(&mut self, moved: &Moved, log: &mut Log) {
+        let World { objects, place, body, .. } = &mut self.world;
+        if let (Some(place), Some((position, turned))) = (place.get_mut(moved.id), moved.place) {
+            place.position = position;
+            place.angle += turned;
+        }
+        if let Some(body) = body.get_mut(moved.id) {
+            (body.velocity, body.spin) = (moved.velocity, moved.spin);
+        }
+        if moved.is_stopped {
+            log.write(format!(
+                "{} stops a billion units away from the middle of the world. No body gets \
+                 further.",
+                objects.name(moved.id)
+            ));
         }
     }
 
@@ -753,6 +833,17 @@ impl Tick {
             self.known.look_again_at(id);
         }
     }
+}
+
+/// What a tick writes into the world about one body.
+struct Moved {
+    id: EntityId,
+    /// Where it is inside of what it is in, and how far it turned.
+    place: Option<(Vec2, Angle)>,
+    velocity: Vec2,
+    spin: Fx,
+    /// Whether it was stopped at the edge of the world just now.
+    is_stopped: bool,
 }
 
 /// Both in one go, with all parts of one object together, which putting pairs in order needs.
@@ -771,12 +862,20 @@ fn by_object(
 }
 
 /// The parts of some colliders.
-#[derive(Default)]
 struct Formed {
-    /// Each with the area around it.
-    parts: Vec<(Area, Part)>,
+    /// Around each of the parts.
+    areas: Vec<Area>,
+    parts: Vec<Part>,
     /// The places in the pool of what stands still near them.
     near: Vec<u32>,
+}
+
+impl Formed {
+    fn with_room(colliders: u32) -> Formed {
+        let count = colliders as _;
+        let (areas, parts) = (Vec::with_capacity(count), Vec::with_capacity(count));
+        Formed { areas, parts, near: Vec::new() }
+    }
 }
 
 /// Takes everything out of a list, but keeps its memory for as much again.
@@ -823,39 +922,4 @@ fn mover(body: &Body, position: Fine2, turn: u32) -> Mover {
         falls_through: body.falls_through,
         calm: 0,
     }
-}
-
-/// Returns whether it was stopped at the edge of the world just now.
-fn write_back(
-    mover: &Mover,
-    id: EntityId,
-    objects: &Objects,
-    places: &mut Table<Place>,
-    bodies: &mut Table<Body>,
-) -> bool {
-    let wanted = mover.position.to_vec();
-    let position = Vec2::new(wanted.x.clamp(-EDGE, EDGE), wanted.y.clamp(-EDGE, EDGE));
-    let angle = angle(mover.turn);
-    // Objects around it may have moved as well, but it does not go with them.
-    let now = objects.place(places, id);
-    let outer = objects.parents(id).next().map(|parent| objects.place(places, parent));
-    if let Some(place) = places.get_mut(id) {
-        place.position = match outer {
-            None => position,
-            Some(outer) => {
-                moved(place.position, outer.inner_distance(distance(now.position, position)))
-            }
-        };
-        place.angle += angle - now.angle;
-    }
-    if let Some(body) = bodies.get_mut(id) {
-        body.velocity = mover.velocity.to_vec();
-        body.spin = (mover.spin * Fine::ratio(360, 1)).over(Fine::TURN).to_fx();
-    }
-    // One that lies there and pushes on was stopped before.
-    let is_stopped = |wanted: Fx, stop: Fx, before: Fx| {
-        wanted != stop && before.saturating_sub(stop).abs() > fx!(0.001)
-    };
-    is_stopped(wanted.x, position.x, now.position.x)
-        || is_stopped(wanted.y, position.y, now.position.y)
 }

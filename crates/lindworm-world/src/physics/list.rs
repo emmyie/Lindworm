@@ -62,6 +62,11 @@ impl<T> List<T> {
         self
     }
 
+    /// Moves all of these to the end, which is quicker than one after the other.
+    pub fn append(&mut self, items: &mut Vec<T>) {
+        self.0.append(items);
+    }
+
     /// Adds all of these at the end.
     pub fn extend(&mut self, items: impl IntoIterator<Item = T>) {
         self.0.extend(items);
@@ -173,6 +178,10 @@ impl Marks {
         for (word, number) in self.0.iter_mut().zip(0..) {
             *word |= changes.word(number);
         }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(|word| *word == 0)
     }
 
     pub fn has(&self, index: u32) -> bool {

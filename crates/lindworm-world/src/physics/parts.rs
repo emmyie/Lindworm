@@ -228,6 +228,12 @@ impl Spread {
         self.whole += area * quarter;
     }
 
+    /// Adds what was summed up apart from this. The order makes no difference.
+    pub fn join(&mut self, other: &Spread) {
+        self.sum += other.sum;
+        self.whole += other.whole;
+    }
+
     pub fn value(&self) -> Fine {
         if self.sum == Fine::ZERO {
             // As if it were a box with sides of 1.
