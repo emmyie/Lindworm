@@ -115,6 +115,8 @@ pub fn paint_kept(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, font
     let maps: Vec<(&Drawn, &MapInfo)> = maps.collect();
     // The maps with rows among the items that had one, and where their tiles are.
     let mut laid: Vec<(u64, Option<Laid>)> = Vec::new();
+    // The places an item is repeated to, kept from one item to the next.
+    let mut ways: Vec<[f32; 2]> = Vec::new();
     for item in &scenery.items {
         if let DrawnLook::TileRow(height) = item.look {
             // The map says where its cells are seen from.
@@ -146,7 +148,9 @@ pub fn paint_kept(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, font
         let pixel = pictures.charts().pixel(canvas);
         let Some(item) = large_enough(item, pixel, canvas.shows_tiny) else { continue };
         let item = item.as_ref();
-        for &way in copies(canvas, item, pictures).iter() {
+        ways.clear();
+        copies(&mut ways, canvas, item, pictures);
+        for &way in &ways {
             match way {
                 [0.0, 0.0] => paint_item(canvas, item, Media { pictures, fonts }),
                 _ => paint_item(canvas, &moved(item, way), Media { pictures, fonts }),
@@ -215,7 +219,9 @@ fn faded(item: &Drawn, opacity: f32) -> Cow<'_, Drawn> {
 /// How far each copy of an item is from its place that can be seen on the canvas. If it does not
 /// repeat, that is the item itself or nothing. Only where copies lie on top of each other in heaps,
 /// some are left out: while somebody drags the number up from 0, there would be millions of clouds.
-fn copies(canvas: &Canvas, item: &Drawn, pictures: &Pictures) -> Cow<'static, [[f32; 2]]> {
+/// The places are written into `ways`, which is kept from one item to the next so that no list is
+/// allocated for each. The first is [0.0, 0.0], the item itself.
+fn copies(ways: &mut Vec<[f32; 2]>, canvas: &Canvas, item: &Drawn, pictures: &Pictures) {
     // How many can lie on top of each other to one side, and how close they can be, as a part
     // of half the window. That is one pixel, or four. To both sides, there are many more.
     let is_both = item.repeat.iter().all(|repeat| *repeat > 0.0);
@@ -226,26 +232,36 @@ fn copies(canvas: &Canvas, item: &Drawn, pictures: &Pictures) -> Cow<'static, [[
         let is_far = (0..2).any(|axis| {
             (canvas.camera[axis] - item.center[axis]).abs() > canvas.view_half[axis] + reach[axis]
         });
-        return Cow::Borrowed(if is_far { &[] } else { &[[0.0, 0.0]] });
+        if !is_far {
+            ways.push([0.0, 0.0]);
+        }
+        return;
     }
     let size = match &item.look {
         // Its reach is much too large.
         DrawnLook::Text(_) => [item.half[1] * 2.0; 2],
         _ => reach.map(|reach| reach * 2.0),
     };
+    // For each side, the first and the last place and the distance between them, so that the
+    // place is `first * repeat` to `last * repeat`. A side that is left out has its first
+    // after its last, and a side that is there once has the place 0.
     let [across, up] = [0, 1].map(|axis| {
         let way = canvas.camera[axis] - item.center[axis];
         if item.repeat[axis] <= 0.0 {
             let is_far = way.abs() > canvas.view_half[axis] + reach[axis];
-            return if is_far { Vec::new() } else { vec![0.0] };
+            return if is_far { (1, 0, 0.0) } else { (0, 0, 0.0) };
         }
         let least = (size[axis] / heap).max(canvas.view_half[axis] * closest);
         let repeat = item.repeat[axis] * (least / item.repeat[axis]).ceil().max(1.0);
         let far = canvas.view_half[axis] + reach[axis] + repeat / 2.0;
         let (first, last) = ((way - far) / repeat, (way + far) / repeat);
-        (first.ceil() as i32..=last.floor() as i32).map(|place| place as f32 * repeat).collect()
+        (first.ceil() as i32, last.floor() as i32, repeat)
     });
-    Cow::Owned(up.iter().flat_map(|up| across.iter().map(|across| [*across, *up])).collect())
+    for y in up.0..=up.1 {
+        for x in across.0..=across.1 {
+            ways.push([x as f32 * across.2, y as f32 * up.2]);
+        }
+    }
 }
 
 /// How far from its center something of an item can be to the sides and up or down, about.
@@ -858,7 +874,9 @@ mod tests {
             let mut item = scenery(1, 0.0, 0.0).items.remove(0);
             (item.half, item.repeat, item.look) = (half, repeat, look.clone());
             item.angle = angle;
-            copies(&canvas, &item, &Pictures::default()).len()
+            let mut ways = Vec::new();
+            copies(&mut ways, &canvas, &item, &Pictures::default());
+            ways.len()
         };
         let count = |half, repeat| turned(half, repeat, 0.0);
         // Stars, and lines like those of an old screen.
