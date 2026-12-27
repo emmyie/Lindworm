@@ -463,10 +463,26 @@ impl KeyReader {
 
     fn keys_in(&self, text: &str, device: Device) -> Vec<KeyInfo> {
         let key = |piece| match piece {
-            Piece::Action(name) => Some(self.key_for(self.now.get(name)?, device)),
+            Piece::Action(written) => self.key_written(written, device),
             _ => None,
         };
         pieces(text).into_iter().filter_map(key).collect()
+    }
+
+    /// The key for what stands between braces: an action, maybe with the number of a player.
+    fn key_written(&self, written: &str, device: Device) -> Option<KeyInfo> {
+        let (name, device) = match written.split_once(' ') {
+            Some((name, player)) => (name, self.device_of_player(player.parse().ok()?)),
+            None => (written, device),
+        };
+        let key = self.key_for(self.now.get(name)?, device);
+        Some(KeyInfo { action: written.to_owned(), ..key })
+    }
+
+    /// What a player has. As long as nobody is player 2, their keys are the second ones.
+    fn device_of_player(&self, player: i32) -> Device {
+        let otherwise = if player == 2 { Device::SecondKeys } else { self.last };
+        self.seats.device_of(player).unwrap_or(otherwise)
     }
 
     fn key_for(&self, action: &Action, device: Device) -> KeyInfo {
@@ -1007,6 +1023,30 @@ button duck
         }
         let chosen = &reader.now.get("duck").unwrap().bindings;
         assert_eq!(chosen, &[Binding::Key(Key::RightAlt)], "the side that was pressed");
+    }
+
+    #[test]
+    fn a_text_can_name_the_keys_of_a_player() {
+        let actions = "lindworm-actions 1
+
+button use
+  E
+  second Slash
+  PadA
+";
+        let mut reader = KeyReader::new(&Actions::parse(actions).unwrap());
+        reader.follow(&SettingsInfo { places: 2, ..SettingsInfo::default() });
+        let said = |reader: &KeyReader| {
+            let keys = reader.keys_in("{use} {use 1} {use 2}", reader.last);
+            keys.into_iter().map(|key| (key.action, key.name)).collect::<Vec<_>>()
+        };
+        let key = |written: &str, name: &str| (written.to_owned(), name.to_owned());
+        use_all(&mut reader, &[Key::E], [None; 2]);
+        // Nobody is player 2 yet.
+        assert_eq!(said(&reader), [key("use", "E"), key("use 1", "E"), key("use 2", "Slash")]);
+        // Now player 2 has a controller.
+        use_all(&mut reader, NONE, [Some(&[Key::PadA]), None]);
+        assert_eq!(said(&reader)[1..], [key("use 1", "E"), key("use 2", "PadA")]);
     }
 
     #[test]

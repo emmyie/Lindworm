@@ -105,7 +105,7 @@ impl Workspace {
             return Ok(());
         };
         new.clone_into(&mut action.name);
-        let (before, after) = (format!("{{{old}}}"), format!("{{{new}}}"));
+        let renamed = |text: &str| renamed_in(text, old, new);
         let mut changes = self.in_every_scene(|scene| {
             let parts = scene
                 .objects
@@ -114,16 +114,15 @@ impl Workspace {
             let fields = parts.flat_map(|(object, part)| {
                 part.fields.iter().map(move |field| (object, part, field))
             });
-            let naming = fields.filter(|(.., (_, value))| value.contains(&before));
+            let naming = fields.filter(|(.., (_, value))| renamed(value) != *value);
             let set = naming.map(|(object, component, (field, value))| Change::SetField {
                 object,
                 component: component.component.clone(),
                 field: field.clone(),
-                value: Some(value.replace(&before, &after)),
+                value: Some(renamed(value)),
             });
             set.collect()
         });
-        let renamed = |text: &str| text.replace(&before, &after);
         changes.extend(renaming_in_braces(self.document.all(), self.tables(), renamed));
         changes.push(Change::SetActions(actions));
         let step = format!("Rename {old} to {new}");
@@ -159,6 +158,27 @@ impl Workspace {
         let places = places.join("; ");
         self.say_with_undo(format!("The code still has \"{name}\" in: {places}{more}"));
     }
+}
+
+/// A text with the new name of an action in its braces, such as `{jump}` or `{jump 2}`.
+fn renamed_in(text: &str, old: &str, new: &str) -> String {
+    let start = format!("{{{old}");
+    let mut parts = text.split(&start);
+    let mut renamed = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        // What is left before the closing brace is nothing, or the number of a player.
+        let is_key = part.split_once('}').is_some_and(|(rest, _)| {
+            rest.is_empty() || rest.strip_prefix(' ').is_some_and(|it| it.parse::<u32>().is_ok())
+        });
+        if is_key {
+            renamed.push('{');
+            renamed.push_str(new);
+        } else {
+            renamed.push_str(&start);
+        }
+        renamed.push_str(part);
+    }
+    renamed
 }
 
 #[cfg(test)]
@@ -252,5 +272,12 @@ mod tests {
         assert!(renamed.contains("press(&mut sim, &[\"action\"])"), "{renamed}");
         let notice = workspace.notice.as_ref().expect("a message");
         assert!(notice.text.ends_with(": bot.rs, line 6"), "{}", notice.text);
+    }
+
+    #[test]
+    fn the_keys_of_a_player_are_renamed_in_texts_as_well() {
+        let text = "{use}, {use 2}, {used} and {use|one=a} {use";
+        let renamed = renamed_in(text, "use", "act");
+        assert_eq!(renamed, "{act}, {act 2}, {used} and {use|one=a} {use");
     }
 }

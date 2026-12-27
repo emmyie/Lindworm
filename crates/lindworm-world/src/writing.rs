@@ -58,7 +58,8 @@ impl FieldValue for FontFile {
 ///
 /// Marks between braces change what follows, or stand for something else:
 ///
-/// - `{jump}` shows the key for the action `jump`.
+/// - `{jump}` shows the key for the action `jump`, and `{jump 2}` that of player 2, for a text
+///   that several players see.
 /// - `{#ff5555}` writes on in this color, and `{#}` in the color of the text again.
 /// - `{coin.png}` shows a picture, and `{coin.png 3}` one frame of it.
 /// - `{score}` is the place for a value, which [`Text::say_with`] puts in, and
@@ -201,7 +202,7 @@ pub enum Piece<'a> {
     Color(Option<Color>),
     /// A frame of a picture.
     Picture(&'a str, i32),
-    /// The key for an action.
+    /// The key for an action, such as `jump`, or `jump 2` for the one of player 2.
     Action(&'a str),
 }
 
@@ -245,7 +246,10 @@ fn mark(text: &str) -> Option<Piece<'_>> {
     if let Some((name, number)) = frame {
         return number.parse().ok().map(|number| Piece::Picture(name, number));
     }
-    if is_action_name(text) {
+    let of_player = text.split_once(' ').is_some_and(|(name, player)| {
+        is_action_name(name) && player.parse::<u32>().is_ok_and(|player| player > 0)
+    });
+    if is_action_name(text) || of_player {
         return Some(Piece::Action(text));
     }
     let gap = Gap::parse(text)?;
@@ -410,6 +414,10 @@ mod tests {
         let Letters = |letters: &'static str| Piece::Letters(letters.into());
         let red = Piece::Color(Some(Color::hex(0xFF5555)));
         let text = "Press {jump}: {#ff5555}10{#} {my coin.png 3}{Ö.PNG}";
+        assert_eq!(
+            pieces("{use 2}{use 0}{use two}"),
+            [Action("use 2"), Letters("{use 0}{use two}"),]
+        );
         let found = [
             Letters("Press "),
             Action("jump"),
