@@ -254,9 +254,6 @@ struct Awake {
     stays: Vec<Area>,
 }
 
-/// The width of a screen for each unit of its height.
-const WIDE: Fx = Fx::ratio(16, 9);
-
 impl Awake {
     fn add(&mut self, center: Vec2, half: Vec2, extra: Vec2) {
         self.wakes.push(Area::around(center, half));
@@ -270,8 +267,11 @@ impl Awake {
         let screens = blocks.game.far_screens.max(Fx::ZERO);
         let views = Cameras::of(blocks).views();
         for view in views.iter().filter(|view| !view.is_small) {
-            let high = view.height.max(Fx::ZERO);
-            let wide = high.saturating_mul(WIDE);
+            // It is never less than 16 by 9 of the height of the camera.
+            let shows = view.window_half(blocks.keys.window());
+            let height = view.height.max(Fx::ZERO);
+            let wide = height.saturating_mul(shows.x);
+            let high = height.saturating_mul(shows.y);
             let reach = |side: Fx| {
                 side.saturating_mul(fx!(0.5)).saturating_add(side.saturating_mul(screens))
             };

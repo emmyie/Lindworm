@@ -2,8 +2,9 @@
 
 use lindworm_sim::{Angle, EntityId, Fx, Table, Vec2, fx};
 
-use crate::view::View;
-use crate::{Blocks, Color, Component, Objects, Place, STEP, Side};
+use crate::keys::{half_of, shape_of};
+use crate::view::{Cameras, View};
+use crate::{Blocks, Color, Component, Keys, Objects, Place, STEP, Side};
 
 /// What the player sees. The view is centered on the object.
 ///
@@ -68,10 +69,11 @@ impl Camera {
     }
 
     /// Keeps the middle of the view so far inside that nothing beyond the edges can be
-    /// seen, at least on screens of the usual shape.
-    fn keep_inside(&self, center: Vec2) -> Vec2 {
-        let half_height = self.height.saturating_mul(fx!(0.5));
-        let half_width = half_height.saturating_mul(Fx::ratio(16, 9));
+    /// seen. `shows` is how much it shows to the sides and up, as in [`View::window_half`].
+    fn keep_inside(&self, center: Vec2, shows: Vec2) -> Vec2 {
+        let half = self.height.saturating_mul(fx!(0.5));
+        let (half_width, half_height) =
+            (half.saturating_mul(shows.x), half.saturating_mul(shows.y));
         let keep = |value: Fx, side: Fx, middle: Fx, half_view: Fx| {
             if side <= Fx::ZERO {
                 return value;
@@ -113,6 +115,8 @@ pub struct Filming<'a> {
     pub objects: &'a Objects,
     pub place: &'a mut Table<Place>,
     pub camera: &'a mut Table<Camera>,
+    /// The shape of the window, and who is there, which says how large each view is.
+    pub keys: &'a Keys,
 }
 
 /// Runs at the end of every tick, when everything else is where it belongs.
@@ -121,18 +125,27 @@ pub fn move_cameras(world: Filming) {
     const CALM: Fx = fx!(0.88);
     const TOO_LITTLE: Fx = fx!(0.005);
 
-    for (id, camera) in world.camera.iter_mut() {
+    let Filming { objects, place, camera: cameras, keys } = world;
+    let views = Cameras { objects, place, camera: cameras, keys }.views();
+    let window = keys.window();
+    // A camera that no view uses moves as if it had the whole window.
+    let shows = |id: EntityId| {
+        let view = views.iter().find(|view| view.camera == Some(id));
+        view.map_or_else(|| half_of(shape_of(window)), |view| view.window_half(window))
+    };
+
+    for (id, camera) in cameras.iter_mut() {
         camera.shaking = camera.shaking.saturating_mul(CALM);
         if camera.shaking < TOO_LITTLE {
             camera.shaking = Fx::ZERO;
         }
-        let is_there = |id: &EntityId| world.objects.get(*id).is_some();
+        let is_there = |id: &EntityId| objects.get(*id).is_some();
         let last = camera.followed.filter(is_there);
         camera.followed = camera.follow.filter(is_there);
         let Some(target) = camera.followed else { continue };
-        let goal = camera.keep_inside(world.objects.place(world.place, target).position);
-        let around = world.objects.place_around(world.place, id);
-        let Some(own) = world.place.get_mut(id) else { continue };
+        let goal = camera.keep_inside(objects.place(place, target).position, shows(id));
+        let around = objects.place_around(place, id);
+        let Some(own) = place.get_mut(id) else { continue };
         // It does not travel through the level to something that has just appeared.
         let part =
             if last.is_none() { Fx::ONE } else { STEP / (camera.delay.max(Fx::ZERO) + STEP) };

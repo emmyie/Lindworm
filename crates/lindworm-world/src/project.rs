@@ -1722,6 +1722,7 @@ macro_rules! __world {
                     objects: &self.objects,
                     place: &mut self.place,
                     camera: &mut self.camera,
+                    keys: &self.keys,
                 }
             }
 

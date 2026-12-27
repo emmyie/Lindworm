@@ -100,8 +100,12 @@ fn press(sim: &mut Sim<World>, keys: &[Button]) {
 
 /// The same for a world that was changed by hand.
 fn run_a_tick(world: &mut World) {
+    run_a_tick_with(world, Pad::default());
+}
+
+fn run_a_tick_with(world: &mut World, pad: Pad) {
     for system in World::SYSTEMS {
-        (system.run)(world, &Tick { number: world.tick, inputs: &[Pad::default()] });
+        (system.run)(world, &Tick { number: world.tick, inputs: &[pad] });
     }
 }
 
@@ -167,16 +171,23 @@ fn a_camera_follows_and_stops_at_the_edge() {
 
     let mut world = sim.game().clone();
     let camera = world.camera.ids()[0];
-    let mut look_at = |area: Vec2, center: Vec2| {
+    // The window is 16 by 9 at 0, and else this many units wide for each 1024 of height.
+    let mut look_at = |area: Vec2, center: Vec2, window: u16| {
         (world.camera[camera].area, world.camera[camera].area_center) = (area, center);
         world.camera[camera].delay = Fx::ZERO;
-        run_a_tick(&mut world);
+        run_a_tick_with(&mut world, Pad::default().with_window(window));
         world.picture().center
     };
     let half_view = fx!(5) * Fx::ratio(16, 9);
-    assert_eq!(look_at(vec2!(100, 0), vec2!(10, 0)).x, fx!(60) - half_view);
-    let small = look_at(vec2!(10, 8), vec2!(10, 3));
+    assert_eq!(look_at(vec2!(100, 0), vec2!(10, 0), 0).x, fx!(60) - half_view);
+    let small = look_at(vec2!(10, 8), vec2!(10, 3), 0);
     assert_eq!(small, vec2!(10, 3), "the area is smaller than the view");
+    // Three screens next to each other see 32 by 9, so the camera stops further in.
+    let wide = look_at(vec2!(100, 0), vec2!(10, 0), 3641).x;
+    assert!((wide - (fx!(60) - half_view * fx!(2))).abs() < fx!(0.01), "{wide}");
+    // A window as high as it is wide sees more above and below.
+    let square = look_at(vec2!(0, 100), vec2!(0, -100), 1024).y;
+    assert!((square - (fx!(-50) - half_view)).abs() < fx!(0.01), "{square}");
 }
 
 #[test]
