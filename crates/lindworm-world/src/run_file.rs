@@ -214,16 +214,18 @@ fn unpack(scenes: &str) -> Option<(String, Vec<Packed>)> {
 }
 
 /// The line in the file of a line of the unpacked scenes. For one of the packed rows, it is the
-/// line before them.
+/// line where those begin.
 fn line_in_file(packed: &[Packed], line: u64) -> u64 {
-    let mut fewer = 0;
+    // What the packed rows above it have of lines, in the file and unpacked.
+    let (mut written, mut rows) = (0, 0);
     for block in packed.iter().take_while(|block| block.first <= line) {
         if line < block.first + block.rows {
-            return block.first - fewer;
+            return block.first + written - rows;
         }
-        fewer += block.rows.saturating_sub(block.written);
+        written += block.written;
+        rows += block.rows;
     }
-    line - fewer
+    line + written - rows
 }
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -349,6 +351,28 @@ mod tests {
         let problem = RunFile::parse(&wrong).unwrap_err();
         assert!(problem.starts_with(&format!("line {line}: ")), "{problem}");
         assert!(RunFile::parse(&written[..written.len() / 2]).is_err());
+    }
+
+    #[test]
+    fn rows_that_pack_badly_do_not_shift_the_lines_of_mistakes() {
+        let mut random = Rng::new(7, 0);
+        let mut text =
+            String::from("lindworm-scene 1\n\nobject 00000001 Land\n  tiles\n    cells\n");
+        // Few and long rows, which take more lines packed than they are.
+        for row in 0..70 {
+            let cells: Vec<String> = (0..300).map(|_| format!("{}", random.below(1000))).collect();
+            text.push_str(&format!("      0 {row} {}\n", cells.join(" ")));
+        }
+        text.push_str("\nobject 00000002 Guard\n  walker\n    speed 3\n");
+        let scenes = Scene::parse(&text).unwrap();
+        let run = RunFile { seed: 1, scenes, pads: Vec::new(), engine: String::new() };
+        let written = run.write();
+        assert!(written.lines().count() > 2 * text.lines().count());
+        assert_eq!(RunFile::parse(&written), Ok(run));
+        let wrong = written.replacen("\nobject 00000002", "\nobject two", 1);
+        let line = 1 + wrong.lines().position(|line| line.starts_with("object two")).unwrap();
+        let problem = RunFile::parse(&wrong).unwrap_err();
+        assert!(problem.starts_with(&format!("line {line}: ")), "{problem}, not {line}");
     }
 
     #[test]
