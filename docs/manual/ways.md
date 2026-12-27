@@ -39,6 +39,7 @@ or click the pathfinder in the picture.
 
 - Solid tiles of a [map](editor.md#maps), except those that only stop what comes from above.
 - A [Collider](objects.md#collider) that is **Solid**, has no **Body** and is not **One way**, such as the wall above. It may be of any form, and it may move now and then: ways change with it.
+- A solid Collider with a **Body** that a motor holds on a [Rail](objects.md#rail) or a [Hinge](objects.md#hinge), such as a sliding gate. Once the motor has moved it out of the way, walkers go through. Without a **Motor force**, or broken off, it is a loose thing like any other.
 - Only what the collider of the walker meets, by their [layers](physics.md#who-meets-whom). A ghost that does not meet walls walks through them.
 
 Bodies and others who walk are not walls. Who walks steers around the others, or, with **Others** set otherwise, walks through them or shoves them.

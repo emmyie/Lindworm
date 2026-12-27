@@ -1725,6 +1725,8 @@ macro_rules! __world {
                     place: &mut self.place,
                     collider: &mut self.collider,
                     body: &mut self.body,
+                    hinge: &mut self.hinge,
+                    rail: &mut self.rail,
                     tiles: &mut self.tiles,
                     pathfinder: &mut self.pathfinder,
                     follower: &mut self.follower,

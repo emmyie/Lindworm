@@ -6,8 +6,8 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use lindworm::{
-    AtEnd, Body, Collider, EntityId, Follower, Form, Game, Others, Pad, Pathfinder, Place, Rng,
-    StateHash, Tick, Track,
+    AtEnd, Body, Collider, EntityId, Follower, Form, Game, Layers, Others, Pad, Pathfinder, Place,
+    Rail, Rng, StateHash, Tick, Track,
 };
 use lindworm::{Cell, Fx, Grid, RouteEnd, Scene, Sheet, Tile, TileForm, Tiles, Vec2, fx, vec2};
 use lindworm_run::Recording;
@@ -361,6 +361,42 @@ fn walled() -> Land {
         }
     }
     land
+}
+
+#[test]
+fn a_gate_that_a_motor_holds_closes_the_way() {
+    let mut land = walled();
+    let goal = vec2!(30.5, 3.0);
+    let speed = Fx::int(8);
+    let id = walker(
+        &mut land.world,
+        vec2!(5.5, 3.0),
+        fx!(0.6),
+        Pathfinder { speed, ..Pathfinder::default() },
+    );
+    land.world.collider[id].layers = Layers::from("walker");
+    // It fills the door. It meets only walkers, so that it can slide past the wall above.
+    let gate = land.world.objects.add("Gate");
+    land.world.place.set(gate, Place::at(vec2!(20.5, 3.0)));
+    let meets = Layers::from("walker");
+    land.world.collider.set(gate, Collider { size: vec2!(1, 2), meets, ..Collider::default() });
+    land.world.body.set(gate, Body::default());
+    let up = Rail { direction: fx!(90), limited: true, highest: fx!(4), ..Rail::default() };
+    land.world.rail.set(gate, Rail { motor_force: fx!(50), ..up });
+
+    // Physics would stop it at the gate either way, so the way itself is asked for.
+    assert_ne!(land.world.route_of(id, goal).end, RouteEnd::Goal);
+    land.world.pathfinder[id].go_to(goal);
+    run(&mut land.world, 600);
+    let at = land.world.place[id].position;
+    assert!(land.world.pathfinder[id].is_stuck() && at.x < fx!(20), "through the gate: {at:?}");
+
+    land.world.rail[gate].motor_speed = fx!(3);
+    run(&mut land.world, 600);
+    assert_eq!(land.world.route_of(id, vec2!(5.5, 30.5)).end, RouteEnd::Goal);
+    let at = land.world.place[id].position;
+    assert!(land.world.pathfinder[id].is_there(), "the gate is open, and it is at {at:?}");
+    assert!(at.is_within(fx!(0.6), goal), "{at:?}");
 }
 
 #[test]

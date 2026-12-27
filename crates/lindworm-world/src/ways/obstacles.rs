@@ -16,7 +16,9 @@ use crate::physics::fine::Fine2;
 use crate::physics::{Convex, Marks, is_solid, outlines};
 use crate::sprite::sheet_of;
 use crate::tiles::{Grid, box_of, center_in};
-use crate::{Body, Cell, Cells, Collider, Layers, Objects, Overlay, Pin, Place, Sheet, Tiles};
+use crate::{
+    Body, Cell, Cells, Collider, Hinge, Layers, Objects, Overlay, Pin, Place, Rail, Sheet, Tiles,
+};
 
 use super::{Follower, Pathfinder};
 
@@ -31,6 +33,8 @@ pub struct Land<'a> {
     pub place: &'a Table<Place>,
     pub collider: &'a Table<Collider>,
     pub body: &'a Table<Body>,
+    pub hinge: &'a Table<Hinge>,
+    pub rail: &'a Table<Rail>,
     pub tiles: &'a Table<Tiles>,
     pub sheets: &'a [Sheet],
     pub pathfinder: &'a Table<Pathfinder>,
@@ -244,11 +248,22 @@ fn still_collider<'a>(
     Some((id, collider, land.objects.place(land.place, id)))
 }
 
-/// Whether nothing moves an object with physics, and it is not a part of a menu.
+/// Whether nothing moves an object with physics, and it is not a part of a menu. What a motor
+/// holds counts too, such as a sliding gate: it goes where its motor says.
 fn stands(land: &Land, id: EntityId) -> bool {
-    core::iter::once(id)
-        .chain(land.objects.parents(id))
-        .all(|id| !land.body.has(id) && !land.overlay.has(id) && !land.pin.has(id))
+    core::iter::once(id).chain(land.objects.parents(id)).all(|id| {
+        let is_loose = land.body.has(id) && !is_held_by_a_motor(land, id);
+        !is_loose && !land.overlay.has(id) && !land.pin.has(id)
+    })
+}
+
+/// Whether a motor holds a body on its hinge or its rail, which has not broken off.
+fn is_held_by_a_motor(land: &Land, id: EntityId) -> bool {
+    let holds = |force: Fx, is_broken: bool| force > Fx::ZERO && !is_broken;
+    let hinge = land.hinge.get(id);
+    let rail = land.rail.get(id);
+    hinge.is_some_and(|hinge| holds(hinge.motor_force, hinge.is_broken()))
+        || rail.is_some_and(|rail| holds(rail.motor_force, rail.is_broken()))
 }
 
 /// A number that is another one if the collider may cover other cells.

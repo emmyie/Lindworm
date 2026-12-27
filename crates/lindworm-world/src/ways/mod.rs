@@ -37,7 +37,9 @@ use self::side::Side;
 use self::walls::{Key, SIDE, Walls, taken};
 use crate::physics::{Inside, Marks};
 use crate::rebuild::Rebuild;
-use crate::{Body, Collider, Line, Objects, Overlay, Pin, Place, Project, Sheet, Tiles};
+use crate::{
+    Body, Collider, Hinge, Line, Objects, Overlay, Pin, Place, Project, Rail, Sheet, Tiles,
+};
 
 /// Without a map, the cells are this wide.
 const WITHOUT_MAP: Fx = Fx::ratio(1, 2);
@@ -50,6 +52,8 @@ pub struct Routing<'a> {
     pub place: &'a mut Table<Place>,
     pub collider: &'a mut Table<Collider>,
     pub body: &'a mut Table<Body>,
+    pub hinge: &'a mut Table<Hinge>,
+    pub rail: &'a mut Table<Rail>,
     pub tiles: &'a mut Table<Tiles>,
     pub pathfinder: &'a mut Table<Pathfinder>,
     pub follower: &'a mut Table<Follower>,
@@ -170,6 +174,8 @@ impl Routing<'_> {
             place: self.place,
             collider: self.collider,
             body: self.body,
+            hinge: self.hinge,
+            rail: self.rail,
             tiles: self.tiles,
             sheets: self.sheets,
             pathfinder: self.pathfinder,
@@ -247,8 +253,13 @@ impl Routing<'_> {
         let mut made = core::mem::take(&mut self.ways.made);
         let data = Arc::make_mut(&mut made);
         let watch = &data.watch;
-        let known =
-            [self.place.changes(watch), self.collider.changes(watch), self.body.changes(watch)];
+        let known = [
+            self.place.changes(watch),
+            self.collider.changes(watch),
+            self.body.changes(watch),
+            self.hinge.changes(watch),
+            self.rail.changes(watch),
+        ];
         let changed = known.iter().all(Option::is_some).then(|| {
             let mut marks = Marks::default();
             for changes in known.iter().flatten() {
@@ -276,6 +287,8 @@ impl Routing<'_> {
         self.place.watch(watch);
         self.collider.watch(watch);
         self.body.watch(watch);
+        self.hinge.watch(watch);
+        self.rail.watch(watch);
         self.ways.made = made;
         changed
     }
