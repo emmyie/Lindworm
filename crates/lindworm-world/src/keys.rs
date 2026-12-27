@@ -856,8 +856,12 @@ impl Keys {
             }
         }
         let known: Vec<&str> = self.actions.0.iter().map(|action| action.name.as_str()).collect();
-        let known = if known.is_empty() { "none yet" } else { &known.join(", ") };
-        panic!("there is no action called `{name}`. The page Input has: {known}")
+        assert!(
+            !known.is_empty(),
+            "there is no action called `{name}`: the scene has no actions at all. A test gives \
+             it those of the game with `scene.with_actions(lindworm::actions!())`"
+        );
+        panic!("there is no action called `{name}`. The page Input has: {}", known.join(", "))
     }
 
     /// Lets the player choose another key for an action. The next key that they
