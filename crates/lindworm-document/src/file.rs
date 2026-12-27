@@ -7,6 +7,7 @@ use std::{fmt, fs, io};
 use lindworm_world::{Actions, DataTable, GameSettings, Language, MAIN, Scene, SceneError, Sheet};
 
 use crate::Document;
+use crate::cache::Cache;
 use crate::piece::Piece;
 use crate::regions::{self, RegionTexts};
 
@@ -42,8 +43,8 @@ pub struct Files {
     refused: Option<Texts>,
     /// What is wrong with some of the files. They stay as they are.
     damaged: Damaged,
-    /// The region files as they were read last, so that only changed ones are read again.
-    read_regions: regions::Cache,
+    /// The files as they were read last, so that only changed ones are read again.
+    cache: Cache,
 }
 
 /// Problems by the names of the scenes, pictures and tables, and the codes of the languages.
@@ -131,7 +132,7 @@ impl Files {
             saved_revision: Some(0),
             refused: None,
             damaged: Damaged::default(),
-            read_regions: regions::Cache::default(),
+            cache: Cache::default(),
         };
         files.known = files.read().map_err(|error| error.to_string())?;
         let (all, damaged) = files.parse(&files.known);
@@ -182,11 +183,12 @@ impl Files {
 
     fn read(&mut self) -> io::Result<Texts> {
         let mut texts = Texts::default();
-        read_folder(&self.paths.scenes, SCENE, &mut texts.scenes)?;
-        texts.regions = self.read_regions.read(&self.paths.scenes)?;
-        read_folder(&self.paths.animations, SHEET, &mut texts.sheets)?;
-        read_folder(&self.paths.tables, TABLE, &mut texts.tables)?;
-        read_folder(&self.paths.languages, LANGUAGE, &mut texts.languages)?;
+        let cache = &mut self.cache;
+        read_folder(&self.paths.scenes, SCENE, cache, &mut texts.scenes)?;
+        texts.regions = regions::read(&self.paths.scenes, cache)?;
+        read_folder(&self.paths.animations, SHEET, cache, &mut texts.sheets)?;
+        read_folder(&self.paths.tables, TABLE, cache, &mut texts.tables)?;
+        read_folder(&self.paths.languages, LANGUAGE, cache, &mut texts.languages)?;
         texts.actions = read_single(&self.paths.actions)?;
         texts.game = read_single(&self.paths.game)?;
         Ok(texts)
@@ -270,8 +272,9 @@ impl Files {
 
     /// What is on the disk now, and which pieces of it another program changed.
     fn news(&self, texts: Texts) -> News {
-        let (all, damaged) = self.parse(&texts);
         let changed = texts.changed_since(&self.known);
+        // Only what changed is parsed, so that one change in a large project is quick.
+        let (all, damaged) = self.parse(&texts.only(&changed));
         News { texts, all, damaged, changed }
     }
 
@@ -284,6 +287,9 @@ impl Files {
 
     /// Puts these pieces of the news into the document, as one step.
     fn take(&mut self, document: &mut Document, news: &News, pieces: &[&Piece]) -> bool {
+        if pieces.is_empty() {
+            return false;
+        }
         let mut all = document.all().clone();
         let mut has_other_content = false;
         for piece in pieces {
@@ -451,11 +457,12 @@ impl Files {
             is_kept: &|name, _| broken.contains(name),
         };
         // If one of them cannot be written, no file changes.
-        let sheets = sheet_files.prepare(sheets.collect())?;
-        let tables = table_files.prepare(tables.collect())?;
-        let languages = language_files.prepare(languages.collect())?;
+        let cache = &mut self.cache;
+        let sheets = sheet_files.prepare(sheets.collect(), cache)?;
+        let tables = table_files.prepare(tables.collect(), cache)?;
+        let languages = language_files.prepare(languages.collect(), cache)?;
         let scenes = scenes.iter().map(|(name, text)| (name.as_str(), text.clone()));
-        let scenes = scene_files.prepare(scenes.collect())?;
+        let scenes = scene_files.prepare(scenes.collect(), cache)?;
         sheet_files.put(sheets.wanted)?;
         table_files.put(tables.wanted)?;
         language_files.put(languages.wanted)?;
@@ -545,6 +552,15 @@ impl Texts {
             !self.is_same(piece, before) && (self.content(piece).is_some() || !is_gone)
         });
         pieces.into_iter().collect()
+    }
+
+    /// The texts of these pieces alone.
+    fn only(&self, pieces: &[Piece]) -> Texts {
+        let mut only = Texts::default();
+        for piece in pieces {
+            only.copy(piece, self);
+        }
+        only
     }
 
     fn copy(&mut self, piece: &Piece, from: &Texts) {
@@ -680,14 +696,16 @@ struct Changes {
 
 impl Folder<'_> {
     /// Finds what is to do, and writes the new files without putting them in place.
-    fn prepare(&self, wanted: Vec<(&str, String)>) -> io::Result<Changes> {
+    fn prepare(&self, wanted: Vec<(&str, String)>, cache: &mut Cache) -> io::Result<Changes> {
         let mut old = BTreeMap::new();
-        read_folder(self.path, self.ending, &mut old)?;
+        read_folder(self.path, self.ending, cache, &mut old)?;
         let mut changes = Changes { wanted: Vec::new(), unneeded: Vec::new() };
         for (name, text) in wanted {
             let written = old.remove(name);
             // A file that says the same in another way stays as it is.
-            let same = written.filter(|old| (self.normal)(name, old).as_ref() == Some(&text));
+            let same = written.filter(|old| {
+                old.as_ref() == Ok(&text) || (self.normal)(name, old).as_ref() == Some(&text)
+            });
             let file = match same {
                 Some(_) => None,
                 None => {
@@ -747,12 +765,16 @@ impl Folder<'_> {
 fn read_folder(
     folder: &Path,
     ending: &str,
+    cache: &mut Cache,
     found: &mut BTreeMap<String, Content>,
 ) -> io::Result<()> {
     for (name, path) in find_files(folder, ending)? {
-        let content = match path.exists() {
-            true => read_text(&path)?,
-            false => Err("it is a link to a file that is not there".to_owned()),
+        let content = match cache.read(&path) {
+            Ok(content) => (*content).clone(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Err("it is a link to a file that is not there".to_owned())
+            }
+            Err(error) => return Err(error),
         };
         found.insert(name, content);
     }
@@ -784,13 +806,16 @@ fn find_inside(
     }
     around.push(real);
     for entry in fs::read_dir(folder)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         // Some programs keep files of their own next to those they open.
         if name.starts_with('.') {
             continue;
         }
-        if path.is_dir() {
+        // Only for a link is it worth asking the disk again.
+        let kind = entry.file_type()?;
+        if kind.is_dir() || kind.is_symlink() && path.is_dir() {
             find_inside(&path, ending, &format!("{before}{name}/"), around, found)?;
         } else if let Some(stem) = name.strip_suffix(ending) {
             found.push((format!("{before}{stem}"), path.clone()));

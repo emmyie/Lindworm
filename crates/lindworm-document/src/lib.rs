@@ -5,6 +5,7 @@
 //!
 //! This crate knows neither the components of the game nor how anything looks.
 
+mod cache;
 mod change;
 mod copying;
 mod document;

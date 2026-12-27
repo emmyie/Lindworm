@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 use std::{fs, io};
 
 use lindworm_world::{MAIN, Region, RegionKey, Scene, join, split};
 
 use crate::Document;
-use crate::file::{Content, Damaged, NewFile, Texts, find_files, naming, read_text};
+use crate::cache::Cache;
+use crate::file::{Content, Damaged, NewFile, Texts, find_files, naming};
 
 /// What the folder of the regions of a level ends with.
 const FOLDER: &str = ".regions";
@@ -40,33 +40,16 @@ pub(crate) fn of<'a>(
     in_folder.filter(move |(name, _)| level_of(name) == Some(level))
 }
 
-/// When a file was written, and how long it is.
-type Stamp = (Option<SystemTime>, u64);
-
-/// What was read, so that only files that changed are read again. A large world has many.
-#[derive(Default)]
-pub(crate) struct Cache(BTreeMap<String, (Stamp, Arc<Content>)>);
-
-impl Cache {
-    pub fn read(&mut self, scenes: &Path) -> io::Result<RegionTexts> {
-        let mut found = BTreeMap::new();
-        for (name, path) in find_files(scenes, FILE)? {
-            // Another file with this ending is none of ours.
-            if level_of(&name).is_none() || key_of(&name).is_none() {
-                continue;
-            }
-            let data = fs::metadata(&path).map_err(|error| naming(&path, &error))?;
-            let stamp = (data.modified().ok(), data.len());
-            let same = self.0.remove(&name).filter(|(known, _)| *known == stamp);
-            let content = match same {
-                Some((_, content)) => content,
-                None => Arc::new(read_text(&path)?),
-            };
-            found.insert(name, (stamp, content));
+/// Reads the region files of all levels.
+pub(crate) fn read(scenes: &Path, cache: &mut Cache) -> io::Result<RegionTexts> {
+    let mut found = BTreeMap::new();
+    for (name, path) in find_files(scenes, FILE)? {
+        // Another file with this ending is none of ours.
+        if level_of(&name).is_some() && key_of(&name).is_some() {
+            found.insert(name, cache.read(&path)?);
         }
-        self.0 = found;
-        Ok(self.0.iter().map(|(name, (_, content))| (name.clone(), content.clone())).collect())
     }
+    Ok(found)
 }
 
 /// Puts what the region files have into their levels. Returns the levels where that is not
