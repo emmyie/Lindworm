@@ -1,4 +1,4 @@
-use alloc::borrow::ToOwned;
+use alloc::borrow::{Cow, ToOwned};
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
@@ -507,10 +507,10 @@ impl Scene {
             text.push_str(&format!("\n{LANGUAGE} {}\n", language.code));
             language.lines().iter().for_each(|line| text.push_str(&format!("  {line}\n")));
         }
-        text.push_str(&self.write_objects()[HEADER.len() + 1..]);
+        self.append_objects(&mut text);
         for (name, scene) in &self.others {
             text.push_str(&format!("\nscene {}\n", escape(name)));
-            text.push_str(&scene.write_objects()[HEADER.len() + 1..]);
+            scene.append_objects(&mut text);
         }
         text
     }
@@ -519,13 +519,17 @@ impl Scene {
     /// other scenes.
     pub fn write_objects(&self) -> String {
         let mut text = format!("{HEADER}\n");
+        self.append_objects(&mut text);
+        text
+    }
+
+    fn append_objects(&self, text: &mut String) {
         if self.regions > 0 {
             text.push_str(&format!("\nregions {}\n", self.regions));
         }
         for object in &self.objects {
-            write_object(&mut text, object).expect("writing to a String cannot fail");
+            write_object(text, object).expect("writing to a String cannot fail");
         }
-        text
     }
 }
 
@@ -565,28 +569,40 @@ fn rows(value: &str) -> Option<core::str::Split<'_, char>> {
 
 pub(crate) fn write_object(text: &mut String, object: &SceneObject) -> fmt::Result {
     let SceneObject { id, name, from, parent, parts } = object;
-    writeln!(text, "\nobject {id:08x} {}", escape(name))?;
+    writeln!(text, "\nobject {id:08x} {}", escaped(name))?;
     if let Some(from) = from {
-        writeln!(text, "  from {}", escape(from))?;
+        writeln!(text, "  from {}", escaped(from))?;
     }
     if let Some(parent) = parent {
         writeln!(text, "  in {parent:08x}")?;
     }
+    // A large scene has very many of the lines below, which are put together without the
+    // slower `writeln!`.
     for Part { component, fields } in parts {
-        writeln!(text, "  {component}")?;
+        push_all(text, &["  ", component, "\n"]);
         for (field, value) in fields {
             match rows(value) {
-                None => writeln!(text, "    {field} {}", escape(value))?,
+                None => push_all(text, &["    ", field, " ", &escaped(value), "\n"]),
                 Some(rows) => {
-                    writeln!(text, "    {field}")?;
+                    push_all(text, &["    ", field, "\n"]);
                     for row in rows {
-                        writeln!(text, "{ROW}{}", escape(row))?;
+                        push_all(text, &[ROW, &escaped(row), "\n"]);
                     }
                 }
             }
         }
     }
     Ok(())
+}
+
+fn push_all(text: &mut String, pieces: &[&str]) {
+    pieces.iter().for_each(|piece| text.push_str(piece));
+}
+
+/// Like [`escape`], without a copy of a text that it would not change, as nearly all are.
+fn escaped(text: &str) -> Cow<'_, str> {
+    let changes = text.bytes().any(|byte| matches!(byte, b'\\' | b'\n' | b'\r'));
+    if changes { Cow::Owned(escape(text)) } else { Cow::Borrowed(text) }
 }
 
 fn parse_id(text: &str) -> Option<u32> {
