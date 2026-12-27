@@ -22,7 +22,8 @@ use crate::workspace::{Focus, Screen, Tool, Workspace};
 /// Points per unit that the zoom calls 100 %. An empty scene is shown so; others
 /// are fitted into the view.
 const NORMAL_ZOOM: f64 = 40.0;
-const ZOOMS: [f64; 2] = [2.0, 2000.0];
+/// The least is far enough out to see a map of millions of units at once.
+const ZOOMS: [f64; 2] = [0.0001, 2000.0];
 /// The distance of the handles from the object, and their size, in points.
 const HANDLE_GAP: f64 = 5.0;
 /// The same around a free form, whose corners have handles of their own.
@@ -198,10 +199,13 @@ impl SceneView {
         self.menu.map(|(_, at)| at)
     }
 
-    /// The finest grid that is still easy to see.
+    /// The finest grid that is still easy to see: 0.1, 0.25 and 0.5, then 1, 2, 5, 10, 20,
+    /// 50 and so on.
     pub fn grid_step(&self) -> f64 {
-        let steps = [0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
-        steps.into_iter().find(|step| step * self.zoom >= 12.0).unwrap_or(100.0)
+        let tens = std::iter::successors(Some(1.0), |ten| Some(ten * 10.0));
+        let coarse = tens.flat_map(|ten| [ten, ten * 2.0, ten * 5.0]);
+        let mut steps = [0.1, 0.25, 0.5].into_iter().chain(coarse);
+        steps.find(|step| step * self.zoom >= 12.0).expect("the steps have no end")
     }
 
     pub fn to_world(&self, area: Rect, point: [f32; 2]) -> At {
@@ -1263,7 +1267,9 @@ fn show_zoom(workspace: &mut Workspace, ui: &mut Ui, area: Rect) {
         actions::perform(workspace, ui, Action::ZoomToAll);
     }
     let zoom = workspace.view.scene.zoom / NORMAL_ZOOM * 100.0;
-    let text = format!("{} %", decimal(zoom, 0));
+    // Far out, two digits that say something.
+    let digits = (1.0 - zoom.log10().floor()).clamp(0.0, 8.0) as usize;
+    let text = format!("{} %", decimal(zoom, digits));
     ui.text_at(row, &text, Style::Small, ui.theme.muted, 0.5);
     ui.tip(
         row,
@@ -1304,6 +1310,18 @@ mod tests {
         assert_eq!(view.camera, [0.0; 2], "half of it is in the view");
         view.bring_into_view(&small([30.0, -20.0]));
         assert_eq!((view.camera, view.zoom), ([30.0, -20.0], NORMAL_ZOOM));
+    }
+
+    #[test]
+    fn a_very_large_map_is_shown_whole_with_a_grid_that_stays_sparse() {
+        let mut view = SceneView::default();
+        let area = Rect::new(0.0, 0.0, 900.0, 600.0);
+        let map = Bounds { center: [0.0; 2], angle: 0.0, half: [500_000.0; 2] };
+        view.show_all(area, &[map]);
+        view.area = area;
+        assert!(view.sees(&map) && 1_000_000.0 * view.zoom <= 600.0, "all of it: {}", view.zoom);
+        let apart = view.grid_step() * view.zoom;
+        assert!((12.0..=30.0).contains(&apart), "{apart} points between two lines");
     }
 
     #[test]
