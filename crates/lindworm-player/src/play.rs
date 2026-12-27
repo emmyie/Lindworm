@@ -15,7 +15,7 @@ use crate::clock::{Clock, Ended, Ticking};
 use crate::dev::Dev;
 use crate::helper::Helper;
 use crate::paint::Blend;
-use crate::turn::{Done, Running, Seen, Task, turn};
+use crate::turn::{Done, Running, Seen, Task, pictured, turn};
 use crate::{
     Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, hold_mouse, icon_of, layers,
     paint_crosshair,
@@ -96,7 +96,8 @@ pub fn play<W: Project + Send>(
     }
     let before = Before::new(&mut start);
     let mut seen = Vec::new();
-    look(&mut seen, [before.sim(), &start], 0);
+    // A game whose first picture cannot be made cannot start.
+    look(&mut seen, [before.sim(), &start], 0).map_err(io::Error::other)?;
     let wanted = lindworm_link::settings(&start.game().blocks());
     let title = title(name, &scene.game);
     let player = Player {
@@ -202,14 +203,30 @@ fn title(name: &str, game: &GameSettings) -> String {
 }
 
 /// Works out what these two ticks look like. That takes the longest of all with many
-/// particles, and each tick is needed for more than one frame.
-fn look<W: Project>(seen: &mut Vec<Seen>, ticks: [&Sim<W>; 2], window: u16) {
-    let mut old = mem::take(seen);
+/// particles, and each tick is needed for more than one frame. The pictures that are missing
+/// are made first, so that a panic in one leaves the old ones in place.
+fn look<W: Project>(seen: &mut Vec<Seen>, ticks: [&Sim<W>; 2], window: u16) -> Result<(), String> {
+    let mut made: Vec<(u32, Seen)> = Vec::new();
     for sim in ticks {
         let is_it = |seen: &Seen| (seen.tick, seen.window) == (sim.tick(), window);
-        let known = old.iter().position(is_it).map(|place| old.swap_remove(place));
-        seen.push(known.unwrap_or_else(|| Seen::of(sim, window)));
+        if !seen.iter().any(is_it) {
+            made.push((sim.tick(), pictured(sim, window)?));
+        }
     }
+    // Nothing above can panic now; swap the old pictures for the new ones.
+    let mut old = mem::take(seen);
+    let mut made = made.into_iter();
+    for sim in ticks {
+        let is_it = |seen: &Seen| (seen.tick, seen.window) == (sim.tick(), window);
+        match old.iter().position(is_it) {
+            Some(place) => seen.push(old.remove(place)),
+            None => {
+                let (_, made) = made.next().expect("a picture was made for each missing tick");
+                seen.push(made);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Somebody switched the window between full screen and not, which the rules have to hear of
@@ -329,8 +346,12 @@ impl<W: Project + Send> Program for Player<W> {
         let part = self.clock.part();
         // While the game is away, the window shows what it showed, even if it has another
         // shape by now.
-        if let Some(game) = &self.running {
-            look(&mut self.seen, [game.before.sim(), &game.now], self.window);
+        if let Some(game) = &self.running
+            && let Err(message) = look(&mut self.seen, [game.before.sim(), &game.now], self.window)
+        {
+            // The picture could not be made; say so and stop, as after a crash of the rules.
+            self.crash = Some(Crash { tick: game.now.tick() + 1, system: "picture", message });
+            self.sounds.hush();
         }
         let [before, now] = [&self.seen[0], &self.seen[1]];
         let ticks = [before.number, now.number];
@@ -401,9 +422,12 @@ impl<W: Project + Send> Ticking for Player<W> {
         // Where there is no other thread, the tick was done when it was begun.
         let waited = if self.helper.is_threaded() { waiting.elapsed() } else { done.took };
         self.dev.note(done.measured);
-        // The one before the last one is not needed any more.
-        self.seen.remove(0);
-        self.seen.push(done.seen);
+        // The one before the last one is not needed any more. Where the picture could not be
+        // made, the window keeps showing the last good one.
+        if let Some(seen) = done.seen {
+            self.seen.remove(0);
+            self.seen.push(seen);
+        }
         let game = self.running.insert(done.game);
         if let Some(crash) = done.crash {
             eprintln!("{crash}");
@@ -584,8 +608,8 @@ mod tests {
         let mut next = start.clone();
         next.step(&[Pad::default()]);
         let mut seen = Vec::new();
-        look(&mut seen, [&start, &start], 100);
-        look(&mut seen, [&start, &next], 100);
+        look(&mut seen, [&start, &start], 100).expect("a picture");
+        look(&mut seen, [&start, &next], 100).expect("a picture");
         let shown = |seen: &[Seen]| seen.iter().map(|it| (it.tick, it.window)).collect::<Vec<_>>();
         assert_eq!(shown(&seen), [(0, 100), (1, 100)]);
 
@@ -593,13 +617,13 @@ mod tests {
         let mark = |seen: &mut Vec<Seen>| seen[1].views[0].background = [1, 2, 3, 4];
         let is_marked = |seen: &Seen| seen.views[0].background == [1, 2, 3, 4];
         mark(&mut seen);
-        look(&mut seen, [&start, &next], 100);
+        look(&mut seen, [&start, &next], 100).expect("a picture");
         assert!(is_marked(&seen[1]), "nothing changed");
         let mut last = next.clone();
         last.step(&[Pad::default()]);
-        look(&mut seen, [&next, &last], 100);
+        look(&mut seen, [&next, &last], 100).expect("a picture");
         assert!(is_marked(&seen[0]) && !is_marked(&seen[1]), "the last one is now the one before");
-        look(&mut seen, [&next, &last], 200);
+        look(&mut seen, [&next, &last], 200).expect("a picture");
         assert!(!is_marked(&seen[0]), "a window of another shape shows something else");
         assert_eq!(shown(&seen), [(1, 200), (2, 200)]);
     }

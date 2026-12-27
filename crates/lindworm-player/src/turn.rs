@@ -1,11 +1,12 @@
 //! One tick of the rules, with the picture of what came of it. The window hands the game out
 //! for it, and shows the ticks before it meanwhile.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use lindworm_link::Scenery;
-use lindworm_run::Crash;
+use lindworm_run::{Crash, message_of};
 use lindworm_world::{Before, Pad, Project, Sim};
 use web_time::Instant;
 
@@ -46,7 +47,8 @@ pub(crate) struct Task<W: Project> {
 /// What came of it.
 pub(crate) struct Done<W: Project> {
     pub(crate) game: Box<Running<W>>,
-    pub(crate) seen: Seen,
+    /// None where making the picture panicked; the window then keeps the last good one.
+    pub(crate) seen: Option<Seen>,
     /// The game then stays as it was before the tick.
     pub(crate) crash: Option<Crash>,
     pub(crate) measured: Measured,
@@ -54,18 +56,32 @@ pub(crate) struct Done<W: Project> {
     pub(crate) took: Duration,
 }
 
+/// Makes the picture of a tick, or says what panicked. A bad picture must be a crash that is
+/// shown, and not a panic that stops the thread it runs on, and with it the whole game.
+pub(crate) fn pictured<W: Project>(sim: &Sim<W>, window: u16) -> Result<Seen, String> {
+    catch_unwind(AssertUnwindSafe(|| Seen::of(sim, window))).map_err(|panic| message_of(&*panic))
+}
+
 pub(crate) fn turn<W: Project>(task: Task<W>) -> Done<W> {
     let Task { mut game, pads, window } = task;
     let began = Instant::now();
     game.before.follow(&mut game.now);
     let (result, mut measured) = step(&mut game.now, &pads);
-    let crash = result.err();
+    let mut crash = result.err();
     if crash.is_some() {
         // The last good state stays on the screen.
         game.now = game.before.sim().clone();
     }
     let looking = Instant::now();
-    let seen = Seen::of(&game.now, window);
+    let seen = match pictured(&game.now, window) {
+        Ok(seen) => Some(seen),
+        Err(message) => {
+            // Go back to the last good state, as after a crash of the rules, and say so.
+            crash = Some(Crash { tick: game.now.tick() + 1, system: "picture", message });
+            game.now = game.before.sim().clone();
+            None
+        }
+    };
     measured.pictured(looking.elapsed());
     Done { game, seen, crash, measured, took: began.elapsed() }
 }
@@ -115,7 +131,8 @@ mod tests {
         for tick in 1..=2 {
             helper.hand_out(Task { game, pads: vec![Pad::default()], window: 100 });
             let done = helper.take_back(true).unwrap();
-            assert_eq!((done.seen.tick, done.seen.window, done.crash), (tick, 100, None));
+            let seen = done.seen.as_ref().expect("a picture");
+            assert_eq!((seen.tick, seen.window, done.crash), (tick, 100, None));
             assert_eq!(done.game.before.sim().tick(), tick - 1);
             game = done.game;
         }
@@ -124,6 +141,6 @@ mod tests {
         let done = helper.take_back(true).unwrap();
         let crash = done.crash.expect("the rule fails");
         assert_eq!((crash.tick, crash.system), (3, "fail"));
-        assert_eq!((done.game.now.tick(), done.seen.tick), (2, 2));
+        assert_eq!((done.game.now.tick(), done.seen.expect("a picture").tick), (2, 2));
     }
 }
