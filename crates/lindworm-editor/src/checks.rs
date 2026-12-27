@@ -8,7 +8,7 @@ mod tables;
 pub use interface::beyond_the_screen;
 pub use tables::{forget_cell, is_checked_here};
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use lindworm_document::{Change, Damaged};
 use lindworm_link::{ComponentInfo, FieldInfo, FieldKind};
@@ -243,6 +243,27 @@ fn scenes_of(all: &Scene) -> impl Iterator<Item = (&str, &Scene)> {
     std::iter::once((MAIN, all)).chain(others)
 }
 
+/// The objects that are inside of themselves, given what every object is inside of.
+fn in_a_circle(parents: &HashMap<u32, Option<u32>>) -> HashSet<u32> {
+    let mut circle = HashSet::new();
+    // By the object that the walk which came upon it first began with.
+    let mut seen: HashMap<u32, u32> = HashMap::new();
+    for &start in parents.keys() {
+        let mut way = Vec::new();
+        let mut next = Some(start);
+        while let Some(id) = next.filter(|id| parents.contains_key(id) && !seen.contains_key(id)) {
+            seen.insert(id, start);
+            way.push(id);
+            next = parents[&id];
+        }
+        // It came back to its own way, which is a circle from there on.
+        if let Some(back) = next.filter(|id| seen.get(id) == Some(&start)) {
+            circle.extend(way.iter().skip_while(|id| **id != back));
+        }
+    }
+    circle
+}
+
 /// Every layer that a field of any scene names.
 pub fn names_of_layers(all: &Scene, components: &[ComponentInfo]) -> BTreeSet<String> {
     let fields = scenes_of(all).flat_map(|(_, scene)| fields(scene));
@@ -426,12 +447,12 @@ impl Checked<'_> {
     fn wrong_parents(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
         for (name, scene) in scenes_of(self.scene) {
-            let steps = scene.objects.len();
+            let parents = scene.objects.iter().map(|object| (object.id, object.parent));
+            let parents: HashMap<u32, Option<u32>> = parents.collect();
+            let circle = in_a_circle(&parents);
             let is_wrong = |object: &&SceneObject| {
-                let next = |id: &u32| scene.get(*id)?.parent;
-                let mut parents = std::iter::successors(object.parent, next).take(steps);
-                let is_lost = object.parent.is_some_and(|parent| scene.get(parent).is_none());
-                is_lost || parents.any(|parent| parent == object.id)
+                let is_lost = object.parent.is_some_and(|parent| !parents.contains_key(&parent));
+                is_lost || circle.contains(&object.id)
             };
             let wrong = scene.objects.iter().filter(is_wrong).map(|object| object.id);
             let wrong: Vec<u32> = wrong.collect();

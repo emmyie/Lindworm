@@ -1,7 +1,7 @@
 //! Everything that is wrong with the project right now, from the compiler, the
 //! scene and the files, each with a way to repair it if there is one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged};
@@ -174,14 +174,15 @@ pub fn in_scene(all: &Scene, name: &str) -> String {
 /// Such as "Box, Circle and 3 more".
 pub fn names_of(scene: &Scene, objects: &[u32]) -> String {
     const SHOWN: usize = 3;
+    // Only as many are looked up as are named, since there can be very many.
     let names = objects.iter().filter_map(|id| Some(scene.get(*id)?.name.as_str()));
-    let names: Vec<&str> = names.collect();
+    let names: Vec<&str> = names.take(SHOWN + 1).collect();
     match names.as_slice() {
         [first @ .., last] if (1..SHOWN).contains(&first.len()) => {
             format!("{} and {last}", first.join(", "))
         }
         names if names.len() > SHOWN => {
-            let more = names.len() - SHOWN + 1;
+            let more = objects.len() - SHOWN + 1;
             format!("{} and {more} more", names[..SHOWN - 1].join(", "))
         }
         names => names.join(", "),
@@ -399,6 +400,8 @@ impl Workspace {
         let mut findings = Vec::new();
         // A scene that others have a copy of is checked once with each of them.
         let mut seen = HashSet::new();
+        // The objects of each scene by their ids, once one of them is asked for.
+        let mut known: HashMap<&str, HashMap<u32, &SceneObject>> = HashMap::new();
         for issue in &self.run.issues {
             if issue.row.is_some()
                 || !seen.insert(issue)
@@ -409,8 +412,11 @@ impl Workspace {
             }
             let scene_name = if issue.scene.is_empty() { MAIN } else { &issue.scene };
             // The scene may have changed since the game was started.
-            let scene = self.document.get(scene_name);
-            let Some(object) = scene.and_then(|scene| scene.get(issue.object)) else { continue };
+            let objects = known.entry(scene_name).or_insert_with(|| {
+                let objects = self.document.get(scene_name).map(|scene| scene.objects.iter());
+                objects.into_iter().flatten().map(|object| (object.id, object)).collect()
+            });
+            let Some(&object) = objects.get(&issue.object) else { continue };
             let part = object.part(&issue.component);
             if part.and_then(|part| part.field(&issue.field)).is_none() {
                 continue;
