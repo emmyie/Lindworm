@@ -337,6 +337,13 @@ impl Run {
         self.moment.as_ref().filter(|_| self.phase != Phase::Stopped)
     }
 
+    /// Shows this moment, as if a game that stands still had sent it.
+    #[cfg(test)]
+    pub fn show_moment(&mut self, moment: Moment) {
+        self.phase = Phase::Frozen;
+        self.receive_moment(moment);
+    }
+
     /// The first check of the game that did not hold in this run.
     pub fn broken_check(&self) -> Option<&BrokenCheck> {
         self.moment()?.broken.as_ref()

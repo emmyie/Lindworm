@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use lindworm_document::Document;
 use lindworm_link::{Moment, ObjectInfo};
@@ -44,14 +45,14 @@ pub struct TreeState {
     pub pointed_at: Option<u32>,
 }
 
-/// The rows of the scene, which stay as they are while none of what they are made of changes.
+/// The rows of the list, which stay as they are while none of what they are made of changes.
 /// With many objects, to make them in every frame takes long.
 struct Listed {
     made: Made,
     rows: Rc<Vec<Row>>,
 }
 
-/// What the rows of the scene are made of.
+/// What the rows are made of.
 #[derive(PartialEq)]
 struct Made {
     /// Of the document, and the name of the scene.
@@ -60,13 +61,36 @@ struct Made {
     search: String,
     /// How many objects the scene has.
     objects: usize,
+    /// Of the running game, if the rows are about that.
+    running: Option<Running>,
+}
+
+/// The objects of a running game.
+struct Running {
+    level: Option<u64>,
+    objects: Arc<Vec<ObjectInfo>>,
+}
+
+impl PartialEq for Running {
+    /// Whether the rows are the same. That an object is far away does not show in them.
+    fn eq(&self, other: &Running) -> bool {
+        let shown = |one: &ObjectInfo, two: &ObjectInfo| {
+            (one.id, one.scene_id, one.part_of, one.parent, &one.name)
+                == (two.id, two.scene_id, two.part_of, two.parent, &two.name)
+        };
+        let are_alike = || {
+            self.objects.len() == other.objects.len()
+                && self.objects.iter().zip(other.objects.iter()).all(|(one, two)| shown(one, two))
+        };
+        self.level == other.level && (Arc::ptr_eq(&self.objects, &other.objects) || are_alike())
+    }
 }
 
 impl Made {
     /// Whether only the document differs, and not which scene, or what is looked for.
     fn is_but_for_edits(&self, other: &Made) -> bool {
-        (&self.scene.1, &self.closed, &self.search, self.objects)
-            == (&other.scene.1, &other.closed, &other.search, other.objects)
+        (&self.scene.1, &self.closed, &self.search, self.objects, &self.running)
+            == (&other.scene.1, &other.closed, &other.search, other.objects, &other.running)
     }
 }
 
@@ -131,10 +155,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
 
     let takes_scenes = workspace.view.tree.incoming && !is_running && area.contains(ui.input.mouse);
     workspace.view.tree.dropped_on = takes_scenes.then_some(None);
-    let rows = match workspace.run.moment().filter(|_| is_running) {
-        Some(moment) => Rc::new(running_rows(workspace, moment)),
-        None => listed_rows(workspace),
-    };
+    let rows = listed_rows(workspace, is_running);
     if rows.is_empty() {
         show_empty(workspace, ui, area, is_running);
         // The menu adds the first object.
@@ -646,22 +667,33 @@ fn searched(workspace: &Workspace) -> String {
     workspace.view.tree.filter.trim().to_lowercase()
 }
 
-fn listed_rows(workspace: &mut Workspace) -> Rc<Vec<Row>> {
+fn listed_rows(workspace: &mut Workspace, is_running: bool) -> Rc<Vec<Row>> {
     let document = &workspace.document;
+    let moment = workspace.run.moment().filter(|_| is_running);
     let made = Made {
         scene: (document.revision(), document.name().to_owned()),
         closed: workspace.view.tree.closed.clone(),
         search: searched(workspace),
         objects: document.scene().objects.len(),
+        running: moment
+            .map(|moment| Running { level: moment.level, objects: moment.objects.clone() }),
     };
-    // While something is dragged in the scene, only its place changes, which no row shows.
-    let is_good = |listed: &&Listed| {
-        listed.made == made || workspace.is_mouse_held && listed.made.is_but_for_edits(&made)
-    };
-    if let Some(listed) = workspace.view.tree.listed.as_ref().filter(is_good) {
-        return listed.rows.clone();
+    if let Some(listed) = workspace.view.tree.listed.as_mut() {
+        if listed.made == made {
+            // The game may have sent the same objects anew.
+            listed.made = made;
+            return listed.rows.clone();
+        }
+        // While something is dragged in the scene, only its place changes, which no row
+        // shows.
+        if workspace.is_mouse_held && listed.made.is_but_for_edits(&made) {
+            return listed.rows.clone();
+        }
     }
-    let rows = Rc::new(scene_rows(workspace));
+    let rows = Rc::new(match moment {
+        Some(moment) => running_rows(workspace, moment),
+        None => scene_rows(workspace),
+    });
     workspace.view.tree.listed = Some(Listed { made, rows: rows.clone() });
     rows
 }
@@ -902,6 +934,27 @@ mod tests {
         // After a click on it, the arrow keys go on from there.
         workspace.view.tree.current = Some(101);
         assert_eq!(selected_row(&workspace, Some(&moment)), None);
+        fs::remove_dir_all(workspace.folder.root()).unwrap();
+    }
+
+    #[test]
+    fn the_rows_of_a_running_game_are_only_made_anew_for_what_they_show() {
+        let (mut workspace, [a, ..]) = four("running-kept");
+        let moment = |name: &str, far_away| {
+            let (id, scene_id, part_of, parent) = (100, Some(a), None, None);
+            let name = name.to_owned();
+            let object = ObjectInfo { id, scene_id, part_of, name, parent, far_away };
+            Moment { objects: Arc::new(vec![object]), ..Moment::default() }
+        };
+        workspace.run.show_moment(moment("A", false));
+        let first = listed_rows(&mut workspace, true);
+        // Another list with the same in it, but for an object that is far away now.
+        workspace.run.show_moment(moment("A", true));
+        assert!(Rc::ptr_eq(&first, &listed_rows(&mut workspace, true)));
+        workspace.run.show_moment(moment("Renamed", true));
+        assert_eq!(listed_rows(&mut workspace, true)[0].name, "Renamed");
+        // The list of the scene is another one.
+        assert_eq!(listed_rows(&mut workspace, false).len(), 4);
         fs::remove_dir_all(workspace.folder.root()).unwrap();
     }
 
