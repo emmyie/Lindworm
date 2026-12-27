@@ -720,7 +720,8 @@ fn look_ahead(view: View, at: Vec2, radius: Fx, walk: &mut Walk) {
     walk.near = Path::new(corners.unwrap_or_else(|| Vec::from([target])));
     walk.corner = 0;
     walk.next = far + 1;
-    walk.best = Fx::MAX;
+    // Another stretch of the way is behind it, however short.
+    (walk.best, walk.stalled) = (Fx::MAX, 0);
 }
 
 /// One tick of one who stands, and who steps `aside` this fast. A push to its body wears off
@@ -825,7 +826,14 @@ fn step(
     let from = if mover.has_body { mover.velocity } else { walk.pace };
     let change = wanted - from;
     walk.pace = from + Vec2::new(change.x * grip, change.y * grip);
-    if far < walk.best.saturating_sub(reach * Fx::ratio(1, 4)) {
+    // One that is pressed against another one jiggles and finds new places to walk to all
+    // the time. Neither is progress: it has to come closer to the same place by a few ticks
+    // of walking.
+    let gain = (speed * STEP * Fx::int(4)).min(mover.radius * Fx::ratio(1, 2));
+    if walk.best == Fx::MAX {
+        walk.best = far;
+        walk.stalled += 1;
+    } else if far < walk.best.saturating_sub(gain) {
         (walk.best, walk.stalled) = (far, 0);
     } else {
         walk.stalled += 1;

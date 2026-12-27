@@ -794,19 +794,23 @@ fn two_who_meet_in_a_narrow_corridor_both_get_through() {
 
 #[test]
 fn one_who_stands_in_a_gap_makes_way() {
-    let walls = (0..20).filter(|x| *x != 10).map(|x| Cell::new(x, 6)).collect();
-    let mut land = Land::new(Grid::Square, 20, 14, walls);
-    let middle = land.middle(Cell::new(10, 6));
-    let walks = Pathfinder { speed: Fx::int(5), ..Pathfinder::default() };
-    let stands = walker(&mut land.world, middle, fx!(0.9), walks.clone());
-    let [from, to] = [2, 11].map(|y| land.middle(Cell::new(10, y)));
-    let passes = walker(&mut land.world, from, fx!(0.9), walks);
-    land.world.pathfinder[passes].go_to(to);
-    run(&mut land.world, 900);
-    let at = land.world.place[passes].position;
-    assert!(
-        land.world.pathfinder[passes].is_there(),
-        "at {at:?}, the other at {:?}",
-        land.world.place[stands].position
-    );
+    // The heavy one can not be pushed, so it has to step aside by itself.
+    for weight in [1, 10_000] {
+        let walls = (0..20).filter(|x| *x != 10).map(|x| Cell::new(x, 6)).collect();
+        let mut land = Land::new(Grid::Square, 20, 14, walls);
+        let middle = land.middle(Cell::new(10, 6));
+        let walks = Pathfinder { speed: Fx::int(5), ..Pathfinder::default() };
+        let stands = walker(&mut land.world, middle, fx!(0.9), walks.clone());
+        land.world.body[stands].weight = Fx::int(weight);
+        let [from, to] = [2, 11].map(|y| land.middle(Cell::new(10, y)));
+        let passes = walker(&mut land.world, from, fx!(0.9), walks);
+        land.world.pathfinder[passes].go_to(to);
+        run(&mut land.world, 900);
+        let at = land.world.place[passes].position;
+        let other = land.world.place[stands].position;
+        assert!(
+            land.world.pathfinder[passes].is_there(),
+            "{weight}: at {at:?}, the other {other:?}"
+        );
+    }
 }
