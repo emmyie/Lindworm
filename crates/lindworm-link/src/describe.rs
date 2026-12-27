@@ -131,12 +131,13 @@ pub fn picture(picture: &Picture) -> Scenery {
 /// The same with a [`Scenery::origin`] that somebody else chose.
 pub fn picture_from(picture: &Picture, origin: [i32; 2]) -> Scenery {
     let from = Origin::new(origin);
-    // Items that share their corners in the picture share them here too. The key is the data
-    // pointer of the Arc that holds them: every one of those Arcs is owned by the items of the
-    // picture and alive for this whole call, so no two of them can have the same address, and
-    // none is dropped while the map lives. Empty corner lists all share one dangling address,
-    // which is fine, because they all convert to the same empty list. Were the corners ever
-    // built lazily instead of owned by the items, this would have to be keyed by content.
+    // Items that share their corners in the picture share them here too, whether the corners
+    // belong to a shape or to a swarm of particles. The key is the data pointer of the Arc that
+    // holds them: every one of those Arcs is owned by the items of the picture and alive for
+    // this whole call, so no two of them can have the same address, and none is dropped while
+    // the map lives. Empty corner lists all share one dangling address, which is fine, because
+    // they all convert to the same empty list. Were the corners ever built lazily instead of
+    // owned by the items, this would have to be keyed by content.
     let mut shared: BTreeMap<*const Vec2, Arc<[[f32; 2]]>> = BTreeMap::new();
     let items = picture.items.iter().map(|item| {
         let mut center = item.center;
@@ -159,7 +160,7 @@ pub fn picture_from(picture: &Picture, origin: [i32; 2]) -> Scenery {
             }
             Look::TileRow(height) => DrawnLook::TileRow(*height),
             Look::Text(writing) => DrawnLook::Text(words(writing)),
-            Look::Particles(swarm) => DrawnLook::Particles(from.swarm(swarm)),
+            Look::Particles(swarm) => DrawnLook::Particles(from.swarm(swarm, &mut shared)),
             Look::Ribbon(ribbon) => DrawnLook::Ribbon {
                 bends: ribbon.bends.iter().map(|bend| from.bend(bend)).collect(),
                 end_color: ribbon.end_color.0,
@@ -220,7 +221,11 @@ impl Origin {
         BendInfo { number: count, at, half, part, starts }
     }
 
-    fn swarm(self, swarm: &lindworm_world::Swarm) -> Swarm {
+    fn swarm(
+        self,
+        swarm: &lindworm_world::Swarm,
+        shared: &mut BTreeMap<*const Vec2, Arc<[[f32; 2]]>>,
+    ) -> Swarm {
         let dots = swarm.dots.iter().map(|dot| Dot {
             number: dot.number,
             center: self.point(dot.center),
@@ -232,7 +237,10 @@ impl Origin {
         Swarm {
             frame: swarm.frame.as_ref().map(frame),
             round: matches!(swarm.form, Form::Round | Form::Capsule),
-            corners: swarm.corners.iter().map(|at| point(*at)).collect(),
+            corners: shared
+                .entry(swarm.corners.as_ptr())
+                .or_insert_with(|| swarm.corners.iter().map(|at| point(*at)).collect())
+                .clone(),
             soft: number(swarm.soft),
             dots: dots.collect(),
         }
@@ -262,7 +270,7 @@ impl Origin {
 
 /// The particles of an object, for a scenery with this [`Scenery::origin`].
 pub fn swarm(swarm: &lindworm_world::Swarm, origin: [i32; 2]) -> Swarm {
-    Origin::new(origin).swarm(swarm)
+    Origin::new(origin).swarm(swarm, &mut BTreeMap::new())
 }
 
 fn words(writing: &Writing) -> Words {

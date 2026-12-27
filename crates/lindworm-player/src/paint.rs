@@ -1034,7 +1034,7 @@ mod tests {
 
     fn swarm(soft: f32, dots: Vec<Dot>) -> Scenery {
         let mut scenery = scenery(1, 0.0, 0.0);
-        let swarm = Swarm { frame: None, round: true, corners: Vec::new(), soft, dots };
+        let swarm = Swarm { frame: None, round: true, corners: Vec::new().into(), soft, dots };
         scenery.items[0].look = DrawnLook::Particles(swarm);
         scenery
     }

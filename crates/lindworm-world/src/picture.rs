@@ -139,7 +139,8 @@ pub struct Swarm {
     pub frame: Option<Frame>,
     /// As in [`Look::Shape`].
     pub form: Form,
-    pub corners: Vec<Vec2>,
+    /// As in [`Look::Shape`], but shared by all particles of the effect.
+    pub corners: Arc<[Vec2]>,
     /// How much of the way from the edge to the middle fades out, from 0 to 1.
     pub soft: Fx,
     /// The oldest one first.
@@ -278,6 +279,18 @@ impl Shared {
         let key = (form as u8, scale.x < Fx::ZERO, scale.y < Fx::ZERO);
         let corners = self.corners.entry(key).or_insert_with(|| outline().corners.into());
         (Vec2::ZERO, size, corners.clone())
+    }
+
+    /// The corners of the form of a swarm. All particles of an effect have the same ones, and
+    /// a free form has no points here, so it has none. Shapes never read the key of a free
+    /// form, so that key can hold the empty list that every free swarm shares.
+    fn swarm_corners(&mut self, form: Form) -> Arc<[Vec2]> {
+        if form == Form::Free {
+            let key = (form as u8, false, false);
+            return self.corners.entry(key).or_insert_with(|| Vec::new().into()).clone();
+        }
+        let one = Vec2::new(Fx::ONE, Fx::ONE);
+        self.outline(form, one, &Points::default(), one).2
     }
 }
 
@@ -434,12 +447,11 @@ impl Swarm {
         blocks: &Blocks,
         shared: &mut Shared,
     ) -> Swarm {
-        let one = Vec2::new(Fx::ONE, Fx::ONE);
         let frame = (!particles.picture.0.is_empty()).then(|| {
             let sprite = Sprite { picture: particles.picture.clone(), ..Sprite::default() };
             Frame::new(&sprite, blocks, false, shared)
         });
-        let corners = particles.form.outline(one, &Points::default(), one).corners;
+        let corners = shared.swarm_corners(particles.form);
         let soft = particles.soft.clamp(Fx::ZERO, Fx::ONE);
         let is_seen = sight.is_none_or(|sight| particles.can_reach(at.0, sight));
         let mut dots = if is_seen { particles.dots(at.0, at.1) } else { Vec::new() };

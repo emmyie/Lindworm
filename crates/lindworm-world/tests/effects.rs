@@ -252,6 +252,45 @@ fn a_lifetime_of_nothing_waits_for_the_last_particle() {
 }
 
 #[test]
+fn a_swarm_has_the_corners_of_its_form() {
+    // The corners are shared between all swarms of a form, so they must be exactly the ones
+    // that the form has, as a shape of it would get them without a mirror.
+    let one = Vec2::new(Fx::ONE, Fx::ONE);
+    let forms = [
+        Form::Box,
+        Form::Round,
+        Form::Capsule,
+        Form::Triangle,
+        Form::Ramp,
+        Form::Diamond,
+        Form::Hexagon,
+        Form::Free,
+    ];
+    for form in forms {
+        let (run, id) = emitting(Particles { form, ..plain() }, 0);
+        let swarm = Swarm::of(&run.world.blocks(), id).unwrap();
+        let expected = form.outline(one, &lindworm::Points::default(), one).corners;
+        assert_eq!(swarm.corners.as_ref(), expected.as_slice(), "{form:?}");
+    }
+}
+
+#[test]
+fn swarms_of_one_form_share_their_corners() {
+    let (mut run, _) = emitting(Particles { form: Form::Triangle, ..plain() }, 0);
+    let second = run.world.objects.add("Emitter");
+    run.world.place.set(second, Place::default());
+    run.world.particles.set(second, Particles { form: Form::Triangle, ..plain() });
+    let picture = run.world.picture();
+    let corners = picture.items.iter().filter_map(|item| match &item.look {
+        Look::Particles(swarm) => Some(&swarm.corners),
+        _ => None,
+    });
+    let mut corners = corners;
+    let (a, b) = (corners.next().unwrap(), corners.next().unwrap());
+    assert!(std::sync::Arc::ptr_eq(a, b), "the corners are not shared");
+}
+
+#[test]
 fn they_fly_where_the_object_points_and_fall_down() {
     let particles = Particles { burst: 1, speed: fx!(6), gravity: fx!(4), ..plain() };
     let (mut run, id) = emitting(particles, 0);

@@ -641,7 +641,8 @@ pub struct BendInfo {
 pub struct Swarm {
     pub frame: Option<FrameInfo>,
     pub round: bool,
-    pub corners: Vec<[f32; 2]>,
+    /// The same for all particles of the effect, and shared with the shapes that have them.
+    pub corners: Arc<[[f32; 2]]>,
     pub soft: f32,
     /// The oldest one first.
     pub dots: Vec<Dot>,
