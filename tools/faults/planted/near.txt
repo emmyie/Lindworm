@@ -279,10 +279,10 @@ Areas are too small
 test: -p lindworm-world --lib physics::near::tests::it_sees_changes_of_a_whole_table
 @ crates/lindworm-world/src/physics/index.rs
 <<<
-        let area = Area::around(place.position.into(), reach_at_most(own, &place));
+        let area = Area::around(middle.into(), reach_at_most(own, &place));
 ---
         let reach = reach_at_most(own, &place) * super::fine::Fine::ratio(1, 4);
-        let area = Area::around(place.position.into(), reach);
+        let area = Area::around(middle.into(), reach);
 >>>
 
 === the-place-inside-of-the-parent-counts-as-the-place-in-the-world
