@@ -408,3 +408,19 @@ fn a_world_that_is_rebuilt_in_the_middle_of_a_way_goes_on_the_same() {
         assert_eq!(hash(&world), hash(&other), "{tick} ticks after it was rebuilt");
     }
 }
+
+#[test]
+fn a_walker_with_no_speed_stays_where_it_is() {
+    let open = " ".repeat(10);
+    let floor = "#".repeat(10);
+    let mut world = with_map(&rows(&[&open, &open, &open, &floor]));
+    let start = standing(Cell::new(1, 1), SIZE);
+    for speed in [Fx::ZERO, -Fx::ONE] {
+        let id = add(&mut world, Cell::new(1, 1), SIZE, fx!(2));
+        world.pathfinder[id].speed = speed;
+        world.pathfinder[id].go_to(standing(Cell::new(7, 1), SIZE));
+        run(&mut world, 30);
+        assert!(world.place[id].position.is_within(fx!(0.1), start));
+        world.objects.remove(id);
+    }
+}

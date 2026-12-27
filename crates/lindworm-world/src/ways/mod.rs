@@ -22,8 +22,6 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Table, Vec2, Watch};
 
-use crate::TICKS_PER_SECOND;
-
 use self::arcs::{Flight, Profile, flights};
 pub use self::follow::{AtEnd, Follower, Track};
 use self::graph::Graph;
@@ -310,9 +308,8 @@ impl Routing<'_> {
         self.look_at(data, &lattice, &shape.class, false);
         self.look_at(data, &lattice, &shape.class, true);
         let flights = Arc::new(flights(profile, cell));
-        let walk = cell.x.saturating_div(profile.speed) * Fx::int(TICKS_PER_SECOND as i32);
-        let reach =
-            Reach::new(&flights, |flight| side::jump_ticks(flight, walk.floor().max(1) as u32));
+        let walk = side::walk_ticks(cell, profile.speed);
+        let reach = Reach::new(&flights, |flight| side::jump_ticks(flight, walk));
         let mut jumpers = Jumpers {
             class: shape.class.clone(),
             profile: profile.clone(),

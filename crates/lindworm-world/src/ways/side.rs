@@ -66,6 +66,13 @@ fn moved([x, y]: Node, [right, up]: Node) -> Node {
     [x.saturating_add(right), y.saturating_add(up)]
 }
 
+/// How long it takes to walk from one cell to the next. What rules have stopped takes very
+/// long, without dividing by nothing.
+pub fn walk_ticks(cell: Vec2, speed: Fx) -> u32 {
+    let seconds = cell.x.saturating_div(speed.max(Fx::ratio(1, 256)));
+    (seconds * Fx::int(TICKS_PER_SECOND as i32)).floor().max(1) as u32
+}
+
 impl Side<'_> {
     /// The cells that it takes up when it stands in a cell.
     fn body(&self, node: Node) -> impl Iterator<Item = Node> {
@@ -157,9 +164,7 @@ impl Side<'_> {
     }
 
     pub fn walk_ticks(&self) -> u32 {
-        let ticks =
-            self.cell.x.saturating_div(self.profile.speed) * Fx::int(TICKS_PER_SECOND as i32);
-        ticks.floor().max(1) as u32
+        walk_ticks(self.cell, self.profile.speed)
     }
 
     /// How long a fall over this many rows takes.
