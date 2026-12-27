@@ -378,8 +378,16 @@ impl ShapePainter {
             return;
         }
         let rows = corners.len().div_ceil(CORNERS_IN_ROW as usize) as u32;
-        // What does not fit would be about as many corners as the screen has pixels.
-        let rows = rows.min(device.limits().max_texture_dimension_2d);
+        // Only more corners than the screen has pixels do not fit, on any card of today.
+        let most = device.limits().max_texture_dimension_2d;
+        if rows > most && !self.has_told_too_large {
+            eprintln!(
+                "The forms of one picture have more corners than this graphics card can hold. \
+                 Some of them are not shown right."
+            );
+            self.has_told_too_large = true;
+        }
+        let rows = rows.min(most);
         if self.corners.height() < rows {
             self.corners = corner_texture(device, rows.next_power_of_two());
             self.bind_again(device);
@@ -900,6 +908,11 @@ impl WindowRenderer {
     /// What is drawn now, and which part of the window it fills.
     pub fn fill(&self) -> Fill {
         Fill::new(&self.quality, self.window_size())
+    }
+
+    /// How wide and high a picture can be that the graphics card holds.
+    pub fn largest_picture(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
     }
 
     pub fn screen(&self) -> Screen {

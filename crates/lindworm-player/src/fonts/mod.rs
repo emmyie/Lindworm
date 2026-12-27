@@ -26,8 +26,9 @@ const PIXEL: &[u8] = include_bytes!("../../fonts/Pixel.ttf");
 const SMOOTH: &[u8] = include_bytes!("../../fonts/Smooth.ttf");
 
 const FIRST_SIZE: u32 = 512;
-/// Nearly every graphics card can hold this much.
-const LARGEST_SIZE: u32 = 4096;
+/// Nearly every graphics card can hold this much. Where [`Fonts::allow`] says more, the
+/// letters may take more.
+const USUAL_LARGEST: u32 = 4096;
 /// The widest outline of a font made of squares, in squares.
 const MOST_GROWTH: f32 = 8.0;
 
@@ -59,6 +60,8 @@ struct Letters {
     known: HashMap<Look, Option<Drawing>>,
     /// The atlas cannot give space back. When it was full, the next frame starts over.
     is_full: bool,
+    /// How far the atlas grows.
+    largest: u32,
     shaping: ShapeContext,
     scaling: ScaleContext,
 }
@@ -106,6 +109,7 @@ impl Default for Fonts {
                 atlas: Atlas::new(FIRST_SIZE, 1),
                 known: HashMap::new(),
                 is_full: false,
+                largest: USUAL_LARGEST,
                 shaping,
                 scaling,
             }),
@@ -135,6 +139,14 @@ impl Fonts {
         self.layouts.clear();
     }
 
+    /// Lets the letters take as much as a graphics card holds, which is `size` pixels along
+    /// a side. 0 if nobody knows.
+    pub fn allow(&mut self, size: u32) {
+        if size != 0 {
+            self.letters.get_mut().largest = size;
+        }
+    }
+
     /// Call this before the shapes of a frame are made. It makes space if the letters did
     /// not all fit in the last one. That cannot happen later in a frame: shapes point to
     /// places in the atlas. Letters that find no place are left out until the next frame.
@@ -143,7 +155,7 @@ impl Fonts {
         self.layouts.begin_frame();
         let letters = self.letters.get_mut();
         if std::mem::take(&mut letters.is_full) {
-            letters.atlas = Atlas::new(LARGEST_SIZE, 1);
+            letters.atlas = Atlas::new(letters.atlas.size(), 1);
             letters.known.clear();
         }
     }
@@ -364,7 +376,7 @@ impl Letters {
             if spot.is_some() {
                 return spot;
             }
-            if self.atlas.size() >= LARGEST_SIZE {
+            if self.atlas.size() >= self.largest {
                 self.is_full = true;
                 return None;
             }

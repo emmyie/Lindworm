@@ -322,6 +322,7 @@ impl<W: Project> Program for Player<W> {
         let from_middle = [x - screen.size[0] / 2.0, screen.size[1] / 2.0 - y];
         self.mouse = fit.mouse(from_middle);
         self.window = fit.window();
+        self.fonts.allow(controls.largest_picture);
         self.fonts.begin_frame();
         self.pictures.begin_frame(1.0);
         let media = Media { pictures: &self.pictures, fonts: &self.fonts };

@@ -74,6 +74,9 @@ pub struct Controls {
     pub rumble: Vec<(u32, [f32; 2])>,
     /// Set it to close the window after this frame.
     pub quit: bool,
+    /// How wide and high a picture can be that the graphics card holds, or 0 if nobody
+    /// knows yet. Letters of a game may take up that much.
+    pub largest_picture: u32,
 }
 
 impl Controls {

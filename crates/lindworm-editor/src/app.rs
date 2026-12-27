@@ -432,6 +432,7 @@ impl Program for Editor {
             Place::Project(workspace) => {
                 workspace.keys.read(controls);
                 // Once for all the places of the window that show the game's letters.
+                workspace.fonts.loaded.allow(controls.largest_picture);
                 workspace.fonts.loaded.begin_frame();
                 workspace.pictures.loaded.begin_frame(self.ui.scale());
                 workspace.is_mouse_held = self.ui.input.held || self.ui.input.right_held;

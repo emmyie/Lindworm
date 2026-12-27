@@ -267,3 +267,22 @@ fn a_text_is_only_laid_out_again_if_it_would_look_different() {
     fonts.add("b.ttf", SMOOTH).unwrap();
     assert_eq!(fonts.layouts.count(), 0, "a letter may come from the new font");
 }
+
+#[test]
+fn letters_take_as_much_as_the_graphics_card_holds() {
+    let mut fonts = Fonts::default();
+    let pixels = vec![255; 600 * 600];
+    let two = |fonts: &Fonts| {
+        let mut letters = fonts.letters.borrow_mut();
+        [(), ()].map(|()| letters.place(600, 600, &pixels).is_some())
+    };
+    fonts.allow(1024);
+    fonts.begin_frame();
+    assert_eq!(two(&fonts), [true, false]);
+    fonts.allow(2048);
+    fonts.begin_frame();
+    assert_eq!(two(&fonts), [true, true]);
+    // Nobody knows the card, so it stays as it is.
+    fonts.allow(0);
+    assert_eq!(fonts.letters.borrow().largest, 2048);
+}

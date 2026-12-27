@@ -231,6 +231,7 @@ impl<P: Program> App<P> {
         self.fitting.notice_escape(&mut self.controls, &*renderer.window);
         let fill = renderer.fill();
         self.controls.begin_frame(fill);
+        self.controls.largest_picture = renderer.largest_picture();
         let layers = self.program.frame(&mut self.controls, renderer.screen(), elapsed);
         renderer.window.set_cursor(self.controls.cursor);
         self.controls.end_frame(fill);
