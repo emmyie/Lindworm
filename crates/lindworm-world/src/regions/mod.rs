@@ -425,27 +425,27 @@ fn keys_around(blocks: &Blocks, level: &InRegions, room: i32) -> (BTreeSet<Regio
     (keys, is_too_much)
 }
 
-/// Whether the computer can hold these regions besides the others. With a generator there is
-/// land everywhere, so that what is kept awake can take any amount of memory. A run differs
-/// between computers only where one of them could not play it at all.
+/// The most memory that the land kept awake may take, besides what else is kept. A run may
+/// not depend on the computer it runs on, so this is a fixed number and not what the machine
+/// happens to have free. A game that wants more land awake than this gets an issue and leaves
+/// the rest out, and a computer with less memory than this cannot play such a game at all.
+const AWAKE_MEMORY: u64 = 1 << 30;
+
+/// Whether the land kept awake fits in [`AWAKE_MEMORY`] besides the others. With a generator
+/// there is land everywhere, so that what is kept awake could take any amount of memory.
 fn fits(level: &InRegions, others: impl TryInto<u64>, (low, high): (RegionKey, RegionKey)) -> bool {
     // What a region takes besides the cells of its maps.
     const BYTES: u64 = 128;
     let side = u64::try_from(level.side).unwrap_or(0);
-    let cells = side.saturating_mul(side).saturating_mul(level.maps.iter().map(|_| 1).sum());
+    let maps = u64::try_from(level.maps.len()).unwrap_or(u64::MAX);
+    let cells = side.saturating_mul(side).saturating_mul(maps);
     let each = cells.saturating_mul(4).saturating_add(BYTES);
     let length = |low: i32, high: i32| u64::try_from(i64::from(high) - i64::from(low) + 1);
     let [wide, tall] =
         [(low.x, high.x), (low.y, high.y)].map(|(low, high)| length(low, high).unwrap_or(0));
     let others = others.try_into().unwrap_or(u64::MAX);
     let bytes = wide.saturating_mul(tall).saturating_add(others).saturating_mul(each);
-    // Less than this is not worth asking for.
-    let mut probe = Vec::<u8>::new();
-    let fits = bytes < 1 << 24
-        || bytes.try_into().is_ok_and(|bytes| probe.try_reserve_exact(bytes).is_ok());
-    // Without this, the compiler may leave out a reservation that nothing uses.
-    core::hint::black_box(&probe);
-    fits
+    bytes <= AWAKE_MEMORY
 }
 
 fn too_much() -> Issue {

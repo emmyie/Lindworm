@@ -229,7 +229,7 @@ fn a_layer_that_needs_itself_says_so() {
 }
 
 #[test]
-fn more_awake_land_than_any_computer_holds_is_left_out_and_said() {
+fn more_awake_land_than_is_allowed_is_left_out_and_said() {
     let mut all = scene("island", MemoryLand::default());
     let keeps =
         "lindworm-scene 1\n\nobject 00000030 Beacon\n  place\n  far\n    keeps_awake 10000000\n";
