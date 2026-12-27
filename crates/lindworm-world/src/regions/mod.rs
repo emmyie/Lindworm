@@ -479,8 +479,11 @@ fn top_below(blocks: &Blocks, level: &InRegions, id: EntityId) -> Option<EntityI
 fn region_of(blocks: &Blocks, level: &InRegions, top: EntityId) -> Option<RegionKey> {
     let is_own = level.own.iter().any(|(_, own)| *own == top);
     let is_kept = blocks.far.get(top).is_some_and(|far| far.always_loaded);
-    // What has no place is nowhere, and what is on the screen has no place in the world.
-    if is_own || is_kept || !blocks.place.has(top) || crate::resting::is_on_screen(blocks, top) {
+    // What has no place is nowhere. A menu, a camera or a backdrop that is not in anything
+    // is always there.
+    let is_screen = blocks.overlay.has(top) || blocks.camera.has(top) || blocks.backdrop.has(top);
+    let is_screen = is_screen || crate::resting::is_on_screen(blocks, top);
+    if is_own || is_kept || is_screen || !blocks.place.has(top) {
         return None;
     }
     let position = blocks.objects.place(blocks.place, top).position;

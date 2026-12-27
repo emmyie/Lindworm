@@ -468,3 +468,20 @@ object 00000030 Far
         "{issues:?}"
     );
 }
+
+#[test]
+fn a_menu_and_a_backdrop_that_rules_add_stay_when_their_region_leaves() {
+    let mut world = world_of(leaving());
+    let [menu, backdrop, dropped] = ["Menu", "Backdrop", "Dropped"].map(|name| {
+        let id = world.objects.add(name);
+        world.place.set(id, Place::at(vec2!(10, 10)));
+        id
+    });
+    world.overlay.set(menu, lindworm::Overlay::default());
+    world.backdrop.set(backdrop, lindworm::Backdrop::default());
+    run(&mut world, 2);
+    look_at(&mut world, THERE);
+    run(&mut world, 40);
+    assert!(world.objects.is_away(dropped), "nothing was put away");
+    assert!(!world.objects.is_away(menu) && !world.objects.is_away(backdrop));
+}
