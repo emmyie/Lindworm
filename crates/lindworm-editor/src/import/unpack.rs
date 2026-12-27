@@ -6,6 +6,12 @@ use std::io::Read;
 pub fn tiles(text: &str, compression: &str, cells: usize) -> Result<Vec<u32>, String> {
     let packed = base64(text).ok_or("the tiles of a layer are no base64")?;
     let length = cells.checked_mul(4).ok_or("a layer is too large")?;
+    // The packed data is decompressed into this many bytes, and as many again are collected
+    // into the tiles. It is better said than found out by running out of memory.
+    let needed = u64::try_from(length).unwrap_or(u64::MAX).saturating_mul(2);
+    if !crate::memory::holds(needed) {
+        return Err("a layer is too large for this computer".to_owned());
+    }
     let bytes = match compression {
         "" => packed,
         "zlib" => miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&packed, length)
@@ -88,5 +94,12 @@ mod tests {
             assert!(tiles(text, compression, 3).is_err(), "{compression}: too many");
             assert!(tiles(text, compression, 5).is_err(), "{compression}: too few");
         }
+    }
+
+    #[test]
+    fn a_layer_too_large_for_the_computer_is_refused() {
+        // Four bytes for each of these cells are more than any computer holds.
+        let error = tiles("AQAAAAIAAAADAAAAAAAAAA==", "", 1 << 40).unwrap_err();
+        assert!(error.contains("too large for this computer"), "{error}");
     }
 }

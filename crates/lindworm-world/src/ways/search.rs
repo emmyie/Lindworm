@@ -624,9 +624,7 @@ impl Search<'_> {
             // order of the walkers.
             let Some((first, _)) = gates.first() else { return self.way(from, goal, steps) };
             let shared = tails.shut_out.entry(*first);
-            return shared
-                .or_insert_with(|| self.way(self.point_of(*first), goal, steps))
-                .clone();
+            return shared.or_insert_with(|| self.way(self.point_of(*first), goal, steps)).clone();
         };
         let tail = tails.from.entry(gate).or_insert_with(|| {
             let mut points = Vec::from([self.point_of(gate)]);

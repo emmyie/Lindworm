@@ -46,11 +46,21 @@ pub fn of(pictures: &Pictures) -> Result<Cut, String> {
             {
                 return Ok(cut);
             }
+            // A picture holds at most this many columns, so more cannot be cut into it.
+            if *columns > most_columns() {
+                return Err(format!("its {columns} columns are more than a picture holds"));
+            }
             let mut image = read(file)?;
             if let Some(color) = transparent {
                 image.make_transparent(*color);
             }
-            let parts = (0..(*count).min(most_tiles())).map(|number| {
+            let number = (*count).min(most_tiles());
+            // What the list of parts takes, each with a number, a picture and a part of it.
+            let each = std::mem::size_of::<(u32, &Image, [u32; 4])>() as u64;
+            if !crate::memory::holds(u64::from(number).saturating_mul(each)) {
+                return Err("its tiles are too many for this computer".to_owned());
+            }
+            let parts = (0..number).map(|number| {
                 let at = |along: u32, side: u32| {
                     margin.saturating_add(along.saturating_mul(side.saturating_add(*spacing)))
                 };
@@ -145,6 +155,10 @@ fn arrange(
     if across > LARGEST_SIDE || down > LARGEST_SIDE {
         return Err(too_large());
     }
+    let bytes = u64::from(across).saturating_mul(u64::from(down)).saturating_mul(4);
+    if !crate::memory::holds(bytes) {
+        return Err("the picture is too large for this computer".to_owned());
+    }
     let pixels = vec![0; across as usize * down as usize * 4];
     let mut whole = Image { width: across, height: down, pixels };
     for (number, image, part) in parts {
@@ -173,6 +187,9 @@ fn read(path: &Path) -> Result<Image, String> {
         return Err(problem(&"it is too large"));
     }
     let size = reader.output_buffer_size().ok_or_else(|| problem(&"it is too large"))?;
+    if !crate::memory::holds(u64::try_from(size).unwrap_or(u64::MAX)) {
+        return Err(problem(&"it is too large for this computer"));
+    }
     let mut bytes = vec![0; size];
     let info = reader.next_frame(&mut bytes).map_err(|error| problem(&error))?;
     bytes.truncate(info.buffer_size());
@@ -261,6 +278,26 @@ mod tests {
         assert_eq!((written.width, written.height), (4, 2));
         let row = [red, red, green, green].concat();
         assert_eq!(written.pixels, [row.clone(), row].concat());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn more_columns_than_a_picture_holds_are_refused() {
+        let folder = test_folder("import-picture-columns");
+        let path = folder.join("tiles.png");
+        let pixels = [255, 0, 0, 255].repeat(4);
+        fs::write(&path, Image { width: 2, height: 2, pixels }.write().unwrap()).unwrap();
+        let cut = of(&Pictures::Cut {
+            file: path.clone(),
+            tile: [1, 1],
+            margin: 0,
+            spacing: 0,
+            columns: most_columns() + 1,
+            count: 4,
+            transparent: None,
+        });
+        let Err(error) = cut else { panic!("more columns than a picture holds were accepted") };
+        assert!(error.contains("columns"), "{error}");
         fs::remove_dir_all(folder).unwrap();
     }
 }
