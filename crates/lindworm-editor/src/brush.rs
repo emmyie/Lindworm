@@ -239,12 +239,7 @@ pub fn has_room(cells: u64) -> bool {
     /// What a painted cell takes at most, while it is painted and afterwards. A map of 16
     /// million cells took about 40 bytes for each.
     const BYTES_PER_CELL: u64 = 48;
-    let bytes = usize::try_from(cells.saturating_mul(BYTES_PER_CELL)).ok();
-    let mut probe = Vec::<u8>::new();
-    let fits = bytes.is_some_and(|bytes| probe.try_reserve_exact(bytes).is_ok());
-    // Without this, the compiler may leave out a reservation that nothing uses.
-    std::hint::black_box(&probe);
-    fits
+    crate::memory::holds(cells.saturating_mul(BYTES_PER_CELL))
 }
 
 /// The cells on the way from one to another, so that a quick stroke has no gaps.

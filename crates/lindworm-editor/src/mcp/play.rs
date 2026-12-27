@@ -244,6 +244,12 @@ pub fn play(folder: &Folder, arguments: Value, calls: &Calls) -> Result<String, 
             .to_owned());
     }
 
+    // What everybody pressed is kept for every tick, and how the game was after it.
+    const BYTES_PER_TICK: u64 = 64;
+    if !crate::memory::holds((all as u64).saturating_mul(BYTES_PER_TICK)) {
+        return Err(format!("There is not enough memory for {all} ticks."));
+    }
+
     let mut game = Game::build(folder)?;
     if !edits.is_empty() {
         let tried = count(edits.len(), "change");
@@ -1025,6 +1031,19 @@ fn is_young(world: &World) -> Option<String> {
         fs::write(root.join("src/main.rs"), main + TROUBLE).unwrap();
         let home = server(&root);
         (root, home)
+    }
+
+    #[test]
+    fn more_ticks_than_memory_can_hold_are_refused() {
+        let root = std::env::temp_dir().join(format!("lindworm-endless-ai-{}", process::id()));
+        let _ = fs::remove_dir_all(&root);
+        crate::project::Folder::create(&root, "Endless").unwrap();
+        // It cannot be built, so that nothing is played if the ticks get past.
+        change_code(&root, "lindworm::project!", "compile_error!(\"no\");\nlindworm::project!");
+        let rows = vec![json!({ "ticks": u32::MAX }); 100];
+        let refused = ask(&server(&root), "play", &json!({ "inputs": rows })).unwrap_err();
+        assert!(refused.starts_with("There is not enough memory"), "{refused}");
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
