@@ -5,10 +5,17 @@ use std::collections::HashSet;
 use lindworm_world::{DataTable, Scene, SceneObject};
 
 use crate::Change;
+use crate::places::Places;
 
 /// Finds every value that a change is going to put in place of another one, if there is a
 /// translation of the old one.
-pub fn changed_by(all: &Scene, scene: &str, change: &Change, found: &mut Vec<[String; 2]>) {
+pub fn changed_by(
+    all: &Scene,
+    scene: &str,
+    change: &Change,
+    places: &mut Places,
+    found: &mut Vec<[String; 2]>,
+) {
     let is_translated =
         |text: &str| all.languages.iter().any(|language| language.texts.contains_key(text));
     if all.languages.is_empty() {
@@ -21,11 +28,12 @@ pub fn changed_by(all: &Scene, scene: &str, change: &Change, found: &mut Vec<[St
     };
     match change {
         Change::In { scene, changes } => {
-            changes.iter().for_each(|change| changed_by(all, scene, change, found));
+            changes.iter().for_each(|change| changed_by(all, scene, change, places, found));
         }
         Change::SetField { object, component, field, value: Some(new) } => {
-            let scene = all.other(scene).unwrap_or(all);
-            let part = scene.get(*object).and_then(|object| object.part(component));
+            let within = all.other(scene).unwrap_or(all);
+            let object = places.of(scene, within, *object).and_then(|at| within.objects.get(at));
+            let part = object.and_then(|object| object.part(component));
             add(part.and_then(|part| part.field(field)), new);
         }
         Change::SetTable { name, table: Some(new) } => {

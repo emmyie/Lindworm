@@ -142,6 +142,8 @@ pub struct Workspace {
     pub stage: Stage,
     /// The state of the document that the stage shows, and the scene.
     staged: (u64, String),
+    /// The objects that were only moved since the stage was built, and the revision after.
+    moved: Option<(u64, Vec<u32>)>,
     /// The selection that the stage was last turned to.
     shown_selection: Vec<u32>,
     /// The names of the scenes that have a tab.
@@ -249,6 +251,7 @@ impl Workspace {
         let mut workspace = Workspace {
             stage: Stage::new(document.all()),
             staged: (document.revision(), document.name().to_owned()),
+            moved: None,
             shown_selection: Vec::new(),
             open_scenes: vec![document.name().to_owned()],
             played_level: None,
@@ -721,6 +724,7 @@ impl Workspace {
             return;
         }
         let name = name.to_owned();
+        let moved = self.moved.take().filter(|(at, _)| *at == revision && self.staged.1 == name);
         if self.staged.1 != name {
             // The objects of another scene can have the same ids, and would get its particles.
             self.stage = Stage::new(&Scene::default());
@@ -733,10 +737,14 @@ impl Workspace {
             self.open_scenes.push(name.clone());
         }
         self.staged = (revision, name);
-        self.look_at_marks();
+        if moved.is_some_and(|(_, ids)| self.stage.follow_moves(&self.document, &ids)) {
+            self.measure_texts();
+        } else {
+            self.look_at_marks();
+        }
         self.look_at_defaults();
-        let scene = self.document.scene();
-        self.selection.retain(|id| scene.get(*id).is_some());
+        let document = &self.document;
+        self.selection.retain(|id| document.object(*id).is_some());
         if has_changed {
             self.show_changes_in_game();
         }
@@ -1217,10 +1225,14 @@ impl Workspace {
     }
 
     pub fn apply(&mut self, name: &str, changes: Vec<Change>, gesture: Option<u64>) {
+        // Moving alone is shown without reading everything again.
+        let is_staged = self.staged.0 == self.document.revision();
+        let moved = moved_only(&changes).filter(|_| is_staged);
         match gesture {
             Some(gesture) => self.document.apply_during(gesture, name, changes),
             None => self.document.apply(name, changes),
         };
+        self.moved = moved.map(|ids| (self.document.revision(), ids));
     }
 
     /// Gives these fields of all selected objects their defaults.
@@ -1249,9 +1261,7 @@ impl Workspace {
     /// An object of the open scene. The stage knows its place, which saves going through a
     /// large scene for each of many objects. The scene may have changed since.
     pub fn object(&self, id: u32) -> Option<&SceneObject> {
-        let scene = self.document.scene();
-        let known = self.stage.place_in_scene(id).and_then(|place| scene.objects.get(place));
-        known.filter(|object| object.id == id).or_else(|| scene.get(id))
+        self.document.object(id)
     }
 
     pub fn selected(&self) -> impl Iterator<Item = &SceneObject> {
@@ -1276,9 +1286,7 @@ impl Workspace {
     /// "Lantern", or "3 objects".
     pub fn selection_name(&self) -> String {
         match self.selection.as_slice() {
-            [id] => {
-                self.document.scene().get(*id).map_or(String::new(), |object| object.name.clone())
-            }
+            [id] => self.object(*id).map_or(String::new(), |object| object.name.clone()),
             many => format!("{} objects", many.len()),
         }
     }
@@ -1433,6 +1441,19 @@ pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
         }
         _ => Some(text.to_owned()),
     }
+}
+
+/// The objects that these changes move, if that is all that they do.
+fn moved_only(changes: &[Change]) -> Option<Vec<u32>> {
+    let moved = |change: &Change| match change {
+        Change::SetField { object, component, field, .. }
+            if component == "place" && field == "position" =>
+        {
+            Some(*object)
+        }
+        _ => None,
+    };
+    changes.iter().map(moved).collect()
 }
 
 #[cfg(test)]

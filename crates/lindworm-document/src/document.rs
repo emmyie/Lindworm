@@ -1,7 +1,10 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use lindworm_world::{MAIN, Scene, SceneObject};
 
+use crate::change::Sets;
+use crate::places::Places;
 use crate::{Change, words};
 
 /// All scenes of a game, and every step that led to them. One of them is open, and
@@ -17,6 +20,7 @@ pub struct Document {
     last_revision: u64,
     /// What the code says. See [`Document::know_words_of_code`].
     words_of_code: HashSet<String>,
+    places: RefCell<Places>,
 }
 
 /// What each object is in. It answers for many objects at once without a search for
@@ -79,6 +83,7 @@ impl Document {
             revision: 0,
             last_revision: 0,
             words_of_code: HashSet::new(),
+            places: RefCell::default(),
         }
     }
 
@@ -90,23 +95,20 @@ impl Document {
 
     /// The open scene as if it were the main one, to show what is in it.
     pub fn alone(&self) -> Scene {
-        let Scene { game, chosen, actions, sheets, tables, languages, others, .. } =
-            self.all.clone();
-        let objects = self.scene().objects.clone();
-        // The editor has all of a level, and shows it as one that is whole.
-        let (level, regions, land) = (None, 0, None);
+        let all = &self.all;
         Scene {
-            game,
-            chosen,
-            actions,
-            sheets,
-            tables,
-            languages,
-            objects,
-            others,
-            level,
-            regions,
-            land,
+            game: all.game.clone(),
+            chosen: all.chosen.clone(),
+            actions: all.actions.clone(),
+            sheets: all.sheets.clone(),
+            tables: all.tables.clone(),
+            languages: all.languages.clone(),
+            objects: self.scene().objects.clone(),
+            others: all.others.clone(),
+            // The editor has all of a level, and shows it as one that is whole.
+            level: None,
+            regions: 0,
+            land: None,
         }
     }
 
@@ -124,6 +126,13 @@ impl Document {
     pub fn scenes(&self) -> impl Iterator<Item = (&str, &Scene)> {
         let others = self.all.others.iter().map(|(name, scene)| (name.as_str(), scene));
         std::iter::once((MAIN, &self.all)).chain(others)
+    }
+
+    /// The object with this id in the open scene.
+    pub fn object(&self, id: u32) -> Option<&SceneObject> {
+        let scene = self.scene();
+        let place = self.places.borrow_mut().of(&self.open, scene, id)?;
+        scene.objects.get(place)
     }
 
     /// The name of the scene that is open.
@@ -242,7 +251,7 @@ impl Document {
         for change in changes {
             let change = self.fit_to_copy(change);
             let scene = self.open.clone();
-            words::changed_by(&self.all, &scene, &change, &mut changed);
+            words::changed_by(&self.all, &scene, &change, self.places.get_mut(), &mut changed);
             inverse.extend(self.make(&scene, change).map(|change| (scene, change)));
         }
         for change in words::carry(&self.all, &changed, &self.words_of_code) {
@@ -260,8 +269,12 @@ impl Document {
         match self.undo.last_mut() {
             Some(last) if gesture.is_some() && last.gesture == gesture => {
                 name.clone_into(&mut last.name);
-                inverse.retain(|new| {
-                    !last.changes.iter().any(|old| old.0 == new.0 && old.1.sets_the_same(&new.1))
+                // What was set before in this step keeps its older way back.
+                let known: HashSet<(&str, Sets)> = (last.changes.iter())
+                    .filter_map(|(scene, change)| Some((scene.as_str(), change.sets()?)))
+                    .collect();
+                inverse.retain(|(scene, new)| {
+                    new.sets().is_none_or(|sets| !known.contains(&(scene.as_str(), sets)))
                 });
                 last.changes.splice(0..0, inverse);
             }
@@ -279,7 +292,7 @@ impl Document {
     /// Makes one change. If the open scene gets another name or goes away, another
     /// one is open afterwards. Returns what undoes it.
     fn make(&mut self, scene: &str, change: Change) -> Option<Change> {
-        let inverse = change.apply(&mut self.all, scene)?;
+        let inverse = change.apply(&mut self.all, scene, self.places.get_mut())?;
         match &inverse {
             Change::RenameScene { name, new } if *new == self.open => self.open.clone_from(name),
             Change::AddScene { name, .. } if *name == self.open => MAIN.clone_into(&mut self.open),
@@ -365,8 +378,8 @@ impl Document {
     /// The object around this one. An object whose parent is missing counts as
     /// being on the outside, so that it can always be found.
     pub fn parent(&self, id: u32) -> Option<u32> {
-        let parent = self.scene().get(id)?.parent?;
-        self.scene().get(parent).map(|parent| parent.id)
+        let parent = self.object(id)?.parent?;
+        self.object(parent).map(|parent| parent.id)
     }
 
     /// Whether `id` is `outer`, or somewhere inside of it.

@@ -1310,7 +1310,7 @@ mod tests {
         // Another file breaks while the scene is open.
         fs::write(&bat, "lindworm-frames 1\ncolumns 0\n").unwrap();
         let problem = file.take_from_disk(&mut document).unwrap_err();
-        assert!(problem.ends_with("bat.png.frames, line 2: expected a number from 1 to 64"));
+        assert!(problem.ends_with("bat.png.frames, line 2: expected a number from 1 to 16383"));
         assert_eq!(document.all().sheet("bat.png").map(|sheet| sheet.columns), Some(3));
         file.save_over(&mut document, &["bat.png.frames".to_owned()]).unwrap();
 

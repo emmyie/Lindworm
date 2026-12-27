@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lindworm_draw::Color;
 use lindworm_link::{FieldInfo, FieldKind, Value};
@@ -1635,10 +1635,11 @@ fn show_link(
             if filter.is_empty() && ui.entry(rest.cut_top(ROW), &none, value == Some("")) {
                 chosen = Some(String::new());
             }
+            // Nothing can hang on itself.
+            let is_joint = matches!(component, "hinge" | "rail" | "rope");
+            let selected: HashSet<u32> = workspace.selection.iter().copied().collect();
             for object in &workspace.document.scene().objects {
-                // Nothing can hang on itself.
-                let is_joint = matches!(component, "hinge" | "rail" | "rope");
-                let is_useless = is_joint && workspace.selection.contains(&object.id);
+                let is_useless = is_joint && selected.contains(&object.id);
                 if !is_useless && object.name.to_lowercase().contains(&filter) {
                     let entry = Entry {
                         icon: Some(object_icon(workspace, Some(object)).0),

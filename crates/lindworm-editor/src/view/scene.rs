@@ -664,7 +664,8 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: At) {
         }
         Gesture::Collect { from, before, .. } => {
             let area = between(*from, at);
-            let inside = pick::objects_inside(workspace, area);
+            let inside: HashSet<u32> = pick::objects_inside(workspace, area).into_iter().collect();
+            let before: HashSet<u32> = before.iter().copied().collect();
             let objects = workspace.document.scene().objects.iter().map(|object| object.id);
             workspace.selection =
                 objects.filter(|id| before.contains(id) || inside.contains(id)).collect();
@@ -673,7 +674,7 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: At) {
         Gesture::Draw { .. } => return,
     };
     let name = format!("{name} {}", workspace.selection_name());
-    workspace.document.apply_during(workspace.view.gesture, &name, changes);
+    workspace.apply(&name, changes, Some(workspace.view.gesture));
 }
 
 /// Whether the mouse moved so little that an unsteady hand explains it.

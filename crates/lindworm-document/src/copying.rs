@@ -124,7 +124,7 @@ impl Document {
     /// therefore brings its part along, and the last one takes it away again.
     pub(crate) fn fit_to_copy(&self, change: Change) -> Change {
         let Change::SetField { object, component, field, value } = &change else { return change };
-        let found = self.scene().get(*object).filter(|found| self.from_scene(found, component));
+        let found = self.object(*object).filter(|found| self.from_scene(found, component));
         let Some(found) = found else { return change };
         match (found.part(component), value) {
             (None, Some(value)) => {

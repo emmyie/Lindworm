@@ -10,6 +10,7 @@ mod copying;
 mod document;
 mod file;
 mod piece;
+mod places;
 mod regions;
 mod words;
 

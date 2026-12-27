@@ -47,8 +47,6 @@ pub struct Stage {
     pub lists: Lists,
     world: World,
     ids: HashMap<u32, EntityId>,
-    /// Where each object is in the list of the scene.
-    places: HashMap<u32, usize>,
     /// Everything that is inside of a copy, also in others in there.
     contents: HashMap<u32, Vec<EntityId>>,
     pub scenery: Scenery,
@@ -62,6 +60,8 @@ pub struct Stage {
     unseen: HashSet<u32>,
     /// The objects whose pages are shown.
     wanted: Vec<u32>,
+    /// The shape of the window that interfaces are arranged for.
+    window: u16,
     /// The main scene, which is not on this stage, has a camera.
     pub has_outer_camera: bool,
     /// How long the particles have been flying.
@@ -168,7 +168,8 @@ impl Stage {
         let ids: HashMap<u32, EntityId> =
             own.filter_map(|(id, object)| Some((object.scene_id?, id))).collect();
         let entities: Vec<EntityId> = wanted.iter().filter_map(|id| ids.get(id).copied()).collect();
-        show_at_rest(&mut world, window.shape(), &entities);
+        let window = window.shape();
+        show_at_rest(&mut world, window, &entities);
         // They are edited where they belong, wherever the camera is.
         world
             .backdrop
@@ -176,7 +177,6 @@ impl Stage {
             .for_each(|(_, backdrop)| backdrop.scroll = Vec2::new(Fx::ONE, Fx::ONE));
         let is_unseen = |(_, entity): &(&u32, &EntityId)| !is_in_sight(&world, **entity);
         let unseen = ids.iter().filter(is_unseen).map(|(id, _)| *id).collect();
-        let places = scene.objects.iter().zip(0..).map(|(object, place)| (object.id, place));
         let mut contents: HashMap<u32, Vec<EntityId>> = HashMap::new();
         for (id, _) in world.objects.iter().filter(|(_, object)| object.part_of.is_some()) {
             if let Some(copy) = placed(&world.objects, id) {
@@ -184,12 +184,10 @@ impl Stage {
             }
         }
         let (scenery, drawn) = shown(&world, origin_at(middle), &hidden);
-        let places = places.collect();
         Stage {
             lists: Lists::default(),
             world,
             ids,
-            places,
             contents,
             scenery,
             drawn,
@@ -197,6 +195,7 @@ impl Stage {
             hidden,
             unseen,
             wanted,
+            window,
             has_outer_camera: false,
             ticks: 0,
         }
@@ -210,6 +209,36 @@ impl Stage {
         tiles.cells = cells.clone();
         (self.scenery, self.drawn) = shown(&self.world, self.scenery.origin, &self.hidden);
         // An empty map has a mark, and one with tiles has none.
+        self.lists = Lists::default();
+        true
+    }
+
+    /// Puts objects where the scene says they are now, without reading it all again, which
+    /// takes long for a large one. Only for objects whose place alone changed. Returns false
+    /// if one of them cannot be followed, and all has to be read.
+    pub fn follow_moves(&mut self, document: &Document, ids: &[u32]) -> bool {
+        for id in ids {
+            let (Some(entity), Some(object)) = (self.entity(*id), document.object(*id)) else {
+                return false;
+            };
+            // A stack or a pin decides where it is from more than its position.
+            if self.placed_by(*id).is_some() {
+                return false;
+            }
+            let text = object.part("place").and_then(|part| part.field("position"));
+            let position = match text {
+                Some(text) => Vec2::from_text(text, &self.world.objects),
+                None => Some(Vec2::ZERO),
+            };
+            let (Some(position), Some(place)) = (position, self.world.place.get_mut(entity)) else {
+                return false;
+            };
+            place.position = position;
+        }
+        // What an interface arranges goes back to where that wants it.
+        let wanted: Vec<EntityId> = self.wanted.iter().filter_map(|id| self.entity(*id)).collect();
+        show_at_rest(&mut self.world, self.window, &wanted);
+        (self.scenery, self.drawn) = shown(&self.world, self.scenery.origin, &self.hidden);
         self.lists = Lists::default();
         true
     }
@@ -253,11 +282,6 @@ impl Stage {
     /// Whether something in the scenery belongs to the object.
     pub fn is_drawn(&self, id: u32) -> bool {
         self.drawn.contains(&id)
-    }
-
-    /// Where the object was in the list of the scene when the stage was built.
-    pub fn place_in_scene(&self, id: u32) -> Option<usize> {
-        self.places.get(&id).copied()
     }
 
     /// Finds out how large the texts are, and which keys they show. All of their letters
@@ -1386,6 +1410,95 @@ object 00000003 Moon
 
     fn close(a: At, b: At) -> bool {
         (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01
+    }
+
+    /// Moves every object of every scene on its own, and compares the stage that followed
+    /// with one that read everything again.
+    fn check_follows(mut document: Document) -> usize {
+        let scenes: Vec<String> = document.scenes().map(|(name, _)| name.to_owned()).collect();
+        let mut followed = 0;
+        for name in scenes {
+            assert!(document.open(&name));
+            let ids: Vec<u32> = document.scene().objects.iter().map(|object| object.id).collect();
+            for id in ids {
+                let mut stage = Stage::new(&document.alone());
+                let [x, y] = stage.position(id);
+                let changes = stage.move_all(&document, &[(id, [x + 0.75, y - 1.25])], None);
+                let is_move = changes.iter().all(|change| {
+                    matches!(change, Change::SetField { component, field, .. }
+                        if component == "place" && field == "position")
+                });
+                if !is_move || !document.apply("Move", changes) {
+                    continue;
+                }
+                if stage.follow_moves(&document, &[id]) {
+                    followed += 1;
+                    let read = Stage::new(&document.alone());
+                    let [got, want] = [&stage, &read].map(|stage| format!("{:?}", stage.scenery));
+                    assert!(got == want, "{name} {id:08x}:\n{got}\n{want}");
+                }
+                document.undo();
+                assert!(document.open(&name));
+            }
+        }
+        followed
+    }
+
+    const TIED: &str = "lindworm-scene 1
+
+object 00000001 Post
+  place
+    position 0 4
+  shape
+
+object 00000002 Ball
+  place
+    position 3 0
+  shape
+  body
+  rope
+    to 00000001
+    there 0 0
+
+object 00000003 Lift
+  place
+    position -4 0
+  shape
+  body
+  rail
+    to 00000001
+    direction 90
+
+object 00000004 Laser
+  place
+    position -2 -2
+  line
+    to 00000001
+";
+
+    #[test]
+    fn moving_without_reading_again_draws_the_same() {
+        let tied = Document::new(Scene::parse(TIED).unwrap());
+        assert_eq!(check_follows(tied), 4);
+        // Every scene of the arena, which has interfaces, stacks and copies.
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../games/arena/scenes");
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(format!("{folder}/{name}.scene")).unwrap();
+            Scene::parse(&text).unwrap()
+        };
+        let mut main = read("main");
+        for folder_in in ["", "parts/"] {
+            for file in std::fs::read_dir(format!("{folder}/{folder_in}")).unwrap() {
+                let path = file.unwrap().path();
+                let Some(stem) = path.file_stem().filter(|_| path.is_file()) else { continue };
+                let name = format!("{folder_in}{}", stem.to_string_lossy());
+                if name != "main" {
+                    main.others.push((name.clone(), read(&name)));
+                }
+            }
+        }
+        main.others.sort_by(|(one, _), (other, _)| one.cmp(other));
+        assert!(check_follows(Document::new(main)) > 50);
     }
 
     #[test]
