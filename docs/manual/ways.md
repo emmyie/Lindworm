@@ -47,6 +47,8 @@ Where two hold each other up, such as in a narrow door, the one that is nearer t
 
 Ways go over the grid of the solid map with the smallest tiles, also a map of hexagons or diamonds. Without a map, they go over squares of half a unit. A tile that is only half solid, or a slope, counts as a whole cell.
 
+**Maps of more than one kind in a level**, such as a world of diamonds with a mine seen from the side next to it: each kind has its own grid, and a walker finds its way on the grid of the map it is on. Whoever jumps gets squares, with or without a map. A way does not lead from one grid to another, so keep them apart.
+
 A walker that is wider than a cell only goes where it fits. Its **Width** says how wide it is, or else its collider does. With an **Offset** of that collider, its middle is what finds the way, and what arrives.
 
 ## Send them somewhere
@@ -154,6 +156,6 @@ around it.
 
 ## Limits
 
-- Jumping and falling work on maps of squares that are not turned, and without a map, but not on hexagons or diamonds.
+- Jumping and falling work on maps of squares that are not turned, and without a map, but not on hexagons or diamonds. In a level with diamonds or hexagons, put the part that is seen from the side beside them.
 - In a game seen from the side, walkers do not step around each other.
 - A way bends around corners of cells, and is not always the very shortest. Where walls are scattered, it may be a few percent longer.

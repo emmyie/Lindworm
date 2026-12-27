@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2};
 
+use super::grounds::Ground;
 use super::lattice::{Lattice, Node};
 use super::walls::{Bits, Key, SIDE, Walls, in_chunk, key_of, start_of};
 use crate::layers::Meets;
@@ -54,6 +55,8 @@ impl Class {
 /// The walls that the walkers of one class have in their way.
 #[derive(Clone, Default)]
 pub struct Obstacles {
+    /// Which grid these are on.
+    pub ground: u32,
     pub class: Class,
     /// Whether these are the platforms, which only stop what falls on them, and not the walls.
     pub platforms: bool,
@@ -89,8 +92,8 @@ struct Stamp {
 }
 
 impl Obstacles {
-    pub fn new(class: Class, platforms: bool) -> Obstacles {
-        Obstacles { class, platforms, ..Obstacles::default() }
+    pub fn new(ground: u32, class: Class, platforms: bool) -> Obstacles {
+        Obstacles { ground, class, platforms, ..Obstacles::default() }
     }
 
     /// Takes over what changed, and says which chunks have other walls now. `changed` marks
@@ -98,11 +101,12 @@ impl Obstacles {
     pub fn follow(
         &mut self,
         land: &Land,
-        lattice: &Lattice,
+        ground: &Ground,
         changed: Option<&Marks>,
     ) -> BTreeSet<Key> {
+        let lattice = &ground.lattice;
         let mut stale = BTreeSet::new();
-        self.follow_maps(land, lattice, &mut stale);
+        self.follow_maps(land, ground, &mut stale);
         match changed {
             Some(changed) => {
                 for index in changed.iter() {
@@ -126,13 +130,15 @@ impl Obstacles {
         }
     }
 
-    fn follow_maps(&mut self, land: &Land, lattice: &Lattice, stale: &mut BTreeSet<Key>) {
+    fn follow_maps(&mut self, land: &Land, ground: &Ground, stale: &mut BTreeSet<Key>) {
+        let lattice = &ground.lattice;
         let maps: Vec<Solid> = land
             .tiles
             .iter_all()
             .filter_map(|(id, tiles)| {
                 solid_map(land, lattice, (&self.class, self.platforms), id, tiles)
             })
+            .filter_map(|map| within(ground, map))
             .collect();
         for old in &self.maps {
             let new = maps.iter().find(|map| map.object == old.object);
@@ -203,6 +209,17 @@ impl Obstacles {
         }
         bits
     }
+}
+
+/// A map of another kind of grid only counts where the ground is, so that a large world is
+/// not looked at again for a small level in it.
+fn within(ground: &Ground, mut map: Solid) -> Option<Solid> {
+    if ground.is_of(map.grid) {
+        return Some(map);
+    }
+    let [low, high] = ground.overlap(map.grid, &map.place, map.size)?;
+    map.cells = map.cells.only(low, high);
+    (!map.cells.is_empty()).then_some(map)
 }
 
 fn set(bits: &mut Bits, node: Node) {

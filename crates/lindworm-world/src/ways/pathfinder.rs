@@ -17,7 +17,7 @@ use self::leaps::{Hops, Motion};
 use super::arcs::Profile;
 use super::lattice::Node;
 use super::search::{End, Found};
-use super::{Routing, Shape, View, Ways};
+use super::{Routing, Shape, View, Ways, ground_at};
 use crate::physics::fine::Fine;
 use crate::{AnyTable, Choice, Component, Path, STEP};
 
@@ -309,8 +309,9 @@ pub fn walk(routing: &mut Routing) {
     }
     routing.sync();
     for mover in &mut movers {
-        mover.kind = routing.kind(&mover.shape);
-        mover.jumper = jumper_of(routing, mover);
+        let ground = routing.ground(mover.at, mover.jumps());
+        mover.kind = routing.kind(&mover.shape, ground);
+        mover.jumper = jumper_of(routing, mover, ground);
     }
     ask(routing, &mut movers);
     let moved = step_all(routing.ways, movers, routing.tick);
@@ -322,17 +323,17 @@ pub fn walk(routing: &mut Routing) {
 pub fn leap_route(routing: &mut Routing, id: EntityId, to: Vec2) -> Option<(Vec<Vec2>, End)> {
     routing.sync();
     let mut mover = gather(routing).into_iter().find(|mover| mover.id == id)?;
-    // The lattice is made with the first kind that somebody asks for.
-    mover.kind = routing.kind(&mover.shape);
-    let jumper = jumper_of(routing, &mover);
+    let ground = routing.ground(mover.at, mover.jumps());
+    mover.kind = routing.kind(&mover.shape, ground);
+    let jumper = jumper_of(routing, &mover, ground);
     let (_, side, links, lattice) = routing.ways.jumper(jumper)?;
     Some(leaps::route(side, links, lattice, &mover, to))
 }
 
 /// The ways of jumpers that a walker takes, if gravity pulls on it.
-fn jumper_of(routing: &mut Routing, mover: &Mover) -> Option<u32> {
+fn jumper_of(routing: &mut Routing, mover: &Mover, ground: u32) -> Option<u32> {
     let [half, tall, gravity] = mover.leaping?;
-    let cell = routing.ways.made.lattice.as_ref()?.upright()?;
+    let cell = ground_at(&routing.ways.made.grounds, ground)?.lattice.upright()?;
     let height = mover.walker.jump;
     // Fast enough to get over an edge of that height, with a little to spare.
     let jump = match height > Fx::ZERO {
@@ -344,7 +345,7 @@ fn jumper_of(routing: &mut Routing, mover: &Mover) -> Option<u32> {
     };
     let speed = mover.walker.speed.max(Fx::ZERO);
     let profile = Profile { half, tall, speed, jump, gravity };
-    routing.jumpers(&mover.shape, &profile)
+    routing.jumpers(&mover.shape, &profile, ground)
 }
 
 fn gather(routing: &Routing) -> Vec<Mover> {
@@ -393,6 +394,12 @@ fn gather(routing: &Routing) -> Vec<Mover> {
 }
 
 impl Mover {
+    /// How far up one that gravity pulls on reaches: as high as it jumps, and as tall as it is.
+    fn jumps(&self) -> Option<Fx> {
+        let height = self.walker.jump.max(Fx::ZERO);
+        self.leaping.map(|[_, tall, _]| height.saturating_add(tall))
+    }
+
     /// Whether it walks and has not come closer for a while.
     fn is_held_up(&self) -> bool {
         let walk = &self.walker.walk;
@@ -437,11 +444,9 @@ fn radius_of_goal(routing: &Routing, to: EntityId) -> Fx {
 /// Those who rest lose what they had of speed once, and not again, so that rules can push
 /// them.
 fn stop(routing: &mut Routing, movers: &[Mover]) {
-    let lattice = routing.ways.made.lattice.as_ref();
-    let is_upright = lattice.is_some_and(|lattice| lattice.upright().is_some());
     for mover in movers {
         let mut walker = mover.walker.clone();
-        if is_upright && mover.leaping.is_some() {
+        if mover.jumps().is_some_and(|reach| routing.ways.jumps_at(mover.at, reach)) {
             let motion = leaps::at_rest(mover, &mut walker);
             leap(routing, mover.id, &motion);
         } else if let Some(speed) = stand(mover, &mut walker, Vec2::ZERO) {

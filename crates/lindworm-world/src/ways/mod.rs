@@ -8,6 +8,7 @@ mod arcs;
 mod chunk;
 mod follow;
 mod graph;
+mod grounds;
 mod lattice;
 mod links;
 mod obstacles;
@@ -25,6 +26,7 @@ use lindworm_sim::{EntityId, Fx, Table, Vec2, Watch};
 use self::arcs::{Flight, Profile, flights};
 pub use self::follow::{AtEnd, Follower, Track};
 use self::graph::Graph;
+use self::grounds::{Ground, ground_for, grounds_of};
 use self::lattice::{Lattice, Node};
 use self::links::{Links, Reach};
 use self::obstacles::{Class, Land, Obstacles};
@@ -33,9 +35,8 @@ pub use self::search::End as RouteEnd;
 use self::search::Search;
 use self::side::Side;
 use self::walls::{Key, SIDE, Walls, taken};
-use crate::physics::{Inside, Marks, is_solid};
+use crate::physics::{Inside, Marks};
 use crate::rebuild::Rebuild;
-use crate::sprite::sheet_of;
 use crate::{Body, Collider, Line, Objects, Overlay, Pin, Place, Project, Sheet, Tiles};
 
 /// Without a map, the cells are this wide.
@@ -78,7 +79,9 @@ impl Rebuild for Ways {
 
 #[derive(Clone, Default)]
 struct Made {
-    lattice: Option<Lattice>,
+    /// The grids that ways go over, which the walls and the ways below name by their place
+    /// here.
+    grounds: Vec<Ground>,
     /// Notes what changes, so that only that is looked at again.
     watch: Watch,
     inside: Inside,
@@ -92,6 +95,7 @@ struct Made {
 /// The ways of jumpers of one class, size and strength, in a game seen from the side.
 #[derive(Clone)]
 struct Jumpers {
+    ground: u32,
     class: Class,
     profile: Profile,
     flights: Arc<Vec<Flight>>,
@@ -104,6 +108,7 @@ struct Jumpers {
 /// The ways of walkers of one class and size.
 #[derive(Clone)]
 struct Kind {
+    ground: u32,
     class: Class,
     size: u32,
     graph: Graph,
@@ -176,41 +181,64 @@ impl Routing<'_> {
 
     /// Brings the ways of all kinds up to date with what changed. Call it before they are used.
     pub fn sync(&mut self) {
-        if self.ways.made.kinds.is_empty() && self.ways.made.lattice.is_none() {
+        if self.ways.made.kinds.is_empty() && self.ways.made.grounds.is_empty() {
             return;
         }
         let changed = self.changes();
-        let lattice = lattice_of(&self.land());
+        let grounds = grounds_of(&self.land());
         let mut made = core::mem::take(&mut self.ways.made);
         let data = Arc::make_mut(&mut made);
-        if data.lattice.as_ref() != Some(&lattice) {
-            data.lattice = Some(lattice.clone());
+        let lattices = data.grounds.iter().map(|ground| &ground.lattice);
+        if !lattices.eq(grounds.iter().map(|ground| &ground.lattice)) {
             data.classes.clear();
             data.kinds.clear();
             data.jumpers.clear();
         }
+        data.grounds = grounds;
         let land = self.land();
-        let mut others: Vec<(Class, BTreeSet<Key>)> = Vec::new();
+        let mut others: Vec<(u32, Class, BTreeSet<Key>)> = Vec::new();
         for obstacles in &mut data.classes {
-            let stale = obstacles.follow(&land, &lattice, changed.as_ref());
+            let Some(ground) = ground_at(&data.grounds, obstacles.ground) else { continue };
+            let stale = obstacles.follow(&land, ground, changed.as_ref());
             if stale.is_empty() {
                 continue;
             }
             for kind in &mut data.kinds {
-                if !obstacles.platforms && kind.class == obstacles.class {
+                let is_theirs = kind.ground == obstacles.ground && kind.class == obstacles.class;
+                if !obstacles.platforms && is_theirs {
                     update(&mut kind.graph, &obstacles.walls, kind.size, &stale);
                 }
             }
-            others.push((obstacles.class.clone(), stale));
+            others.push((obstacles.ground, obstacles.class.clone(), stale));
         }
         for jumpers in &mut data.jumpers {
-            let stale = others.iter().filter(|(class, _)| *class == jumpers.class);
-            let stale: BTreeSet<Key> = stale.flat_map(|(_, keys)| keys).copied().collect();
+            let theirs = others
+                .iter()
+                .filter(|(ground, class, _)| *ground == jumpers.ground && *class == jumpers.class);
+            let stale: BTreeSet<Key> = theirs.flat_map(|(_, _, keys)| keys).copied().collect();
+            let Some(ground) = ground_at(&data.grounds, jumpers.ground) else { continue };
             if !stale.is_empty() {
-                jumpers.link(&data.classes, &lattice, &stale);
+                jumpers.link(&data.classes, &ground.lattice, &stale);
             }
         }
         self.ways.made = made;
+    }
+
+    /// Looks for the grounds, if that was not done before. From then on changes are noted.
+    fn lay(&mut self) {
+        if !self.ways.made.grounds.is_empty() {
+            return;
+        }
+        let grounds = grounds_of(&self.land());
+        Arc::make_mut(&mut self.ways.made).grounds = grounds;
+        self.changes();
+    }
+
+    /// The ground of a walker at a place. `jumps` is how far up one that gravity pulls on
+    /// reaches.
+    fn ground(&mut self, at: Vec2, jumps: Option<Fx>) -> u32 {
+        self.lay();
+        ground_for(&self.ways.made.grounds, at, jumps)
     }
 
     /// Which objects may be other ones than when this was last asked, if that is known. From
@@ -252,24 +280,17 @@ impl Routing<'_> {
         changed
     }
 
-    /// The number of the ways of walkers of a shape, which are made if there are none yet.
-    fn kind(&mut self, shape: &Shape) -> u32 {
-        if self.ways.made.lattice.is_none() {
-            let lattice = lattice_of(&self.land());
-            let data = Arc::make_mut(&mut self.ways.made);
-            data.lattice = Some(lattice);
-            // Takes note of changes from now on.
-            self.changes();
-        }
-        let lattice = self.ways.made.lattice.clone().unwrap_or_else(|| lattice_of(&self.land()));
+    /// The number of the ways of walkers of a shape on a ground, which are made if there are
+    /// none yet.
+    fn kind(&mut self, shape: &Shape, ground: u32) -> u32 {
+        self.lay();
+        let Some(under) = ground_at(&self.ways.made.grounds, ground) else { return 0 };
+        let lattice = under.lattice.clone();
         let size = size_of(&lattice, shape.width);
         let tick = self.tick;
-        let found = self
-            .ways
-            .made
-            .kinds
-            .iter()
-            .position(|kind| kind.class == shape.class && kind.size == size);
+        let found = self.ways.made.kinds.iter().position(|kind| {
+            kind.ground == ground && kind.class == shape.class && kind.size == size
+        });
         if let Some(number) = found {
             if self.ways.made.kinds[number].used != tick {
                 Arc::make_mut(&mut self.ways.made).kinds[number].used = tick;
@@ -278,39 +299,39 @@ impl Routing<'_> {
         }
         let mut made = core::mem::take(&mut self.ways.made);
         let data = Arc::make_mut(&mut made);
-        self.look_at(data, &lattice, &shape.class, false);
+        self.look_at(data, ground, &shape.class, false);
         let mut graph = Graph::new(lattice.is_hexagon());
-        if let Some(obstacles) = obstacles(&data.classes, &shape.class, false) {
+        if let Some(obstacles) = obstacles(&data.classes, ground, &shape.class, false) {
             let all: BTreeSet<Key> = obstacles.walls.keys().collect();
             update(&mut graph, &obstacles.walls, size, &all);
         }
-        data.kinds.push(Kind { class: shape.class.clone(), size, graph, used: tick });
+        let class = shape.class.clone();
+        data.kinds.push(Kind { ground, class, size, graph, used: tick });
         let number = data.kinds.len() as u32 - 1;
         self.ways.made = made;
         number
     }
 
     /// Looks at the walls, or the platforms, of a class, if that was not done before.
-    fn look_at(&self, data: &mut Made, lattice: &Lattice, class: &Class, platforms: bool) {
-        if obstacles(&data.classes, class, platforms).is_none() {
-            let mut found = Obstacles::new(class.clone(), platforms);
-            found.follow(&self.land(), lattice, None);
-            data.classes.push(found);
+    fn look_at(&self, data: &mut Made, ground: u32, class: &Class, platforms: bool) {
+        if obstacles(&data.classes, ground, class, platforms).is_some() {
+            return;
         }
+        let Some(under) = ground_at(&data.grounds, ground) else { return };
+        let mut found = Obstacles::new(ground, class.clone(), platforms);
+        found.follow(&self.land(), under, None);
+        data.classes.push(found);
     }
 
     /// The number of the ways of jumpers of a shape, which are made if there are none yet.
-    /// `None` without a map of squares that stands upright.
-    fn jumpers(&mut self, shape: &Shape, profile: &Profile) -> Option<u32> {
-        let lattice = self.ways.made.lattice.clone()?;
+    /// `None` on a ground that is not of upright squares.
+    fn jumpers(&mut self, shape: &Shape, profile: &Profile, ground: u32) -> Option<u32> {
+        let lattice = ground_at(&self.ways.made.grounds, ground)?.lattice.clone();
         let cell = lattice.upright()?;
         let tick = self.tick;
-        let found = self
-            .ways
-            .made
-            .jumpers
-            .iter()
-            .position(|known| known.class == shape.class && known.profile == *profile);
+        let found = self.ways.made.jumpers.iter().position(|known| {
+            known.ground == ground && known.class == shape.class && known.profile == *profile
+        });
         if let Some(number) = found {
             if self.ways.made.jumpers[number].used != tick {
                 Arc::make_mut(&mut self.ways.made).jumpers[number].used = tick;
@@ -319,12 +340,13 @@ impl Routing<'_> {
         }
         let mut made = core::mem::take(&mut self.ways.made);
         let data = Arc::make_mut(&mut made);
-        self.look_at(data, &lattice, &shape.class, false);
-        self.look_at(data, &lattice, &shape.class, true);
+        self.look_at(data, ground, &shape.class, false);
+        self.look_at(data, ground, &shape.class, true);
         let flights = Arc::new(flights(profile, cell));
         let walk = side::walk_ticks(cell, profile.speed);
         let reach = Reach::new(&flights, |flight| side::jump_ticks(flight, walk));
         let mut jumpers = Jumpers {
+            ground,
             class: shape.class.clone(),
             profile: profile.clone(),
             flights,
@@ -332,8 +354,9 @@ impl Routing<'_> {
             links: Arc::default(),
             used: tick,
         };
-        let walls = data.classes.iter().filter(|walls| walls.class == shape.class);
-        let all: BTreeSet<Key> = walls.flat_map(|walls| walls.walls.keys()).collect();
+        let theirs = data.classes.iter();
+        let theirs = theirs.filter(|walls| walls.ground == ground && walls.class == shape.class);
+        let all: BTreeSet<Key> = theirs.flat_map(|walls| walls.walls.keys()).collect();
         jumpers.link(&data.classes, &lattice, &all);
         data.jumpers.push(jumpers);
         let number = data.jumpers.len() as u32 - 1;
@@ -344,7 +367,8 @@ impl Routing<'_> {
     /// A way for rules, at once.
     pub fn route(&mut self, from: Vec2, to: Vec2, shape: &Shape) -> Route {
         self.sync();
-        let kind = self.kind(shape);
+        let ground = self.ground(from, None);
+        let kind = self.kind(shape, ground);
         let Some(view) = self.ways.view(kind) else { return Route::default() };
         let search = view.search();
         let [start, goal] = [from, to].map(|at| view.node(at));
@@ -421,7 +445,14 @@ impl<'a> View<'a> {
 impl Ways {
     /// Whether the land has been looked at.
     fn is_ready(&self) -> bool {
-        self.made.lattice.is_some()
+        !self.made.grounds.is_empty()
+    }
+
+    /// Whether a jumper at a place is on upright squares, where it can jump.
+    fn jumps_at(&self, at: Vec2, headroom: Fx) -> bool {
+        let number = ground_for(&self.made.grounds, at, Some(headroom));
+        let ground = ground_at(&self.made.grounds, number);
+        ground.is_some_and(|ground| ground.lattice.upright().is_some())
     }
 
     /// Drops what no walker and no rule has used for long. The numbers of the kinds change.
@@ -435,18 +466,19 @@ impl Ways {
         made.kinds.retain(|kind| is_used(kind.used));
         made.jumpers.retain(|jumpers| is_used(jumpers.used));
         made.classes.retain(|walls| {
-            let by_kinds = made.kinds.iter().any(|kind| kind.class == walls.class);
-            by_kinds || made.jumpers.iter().any(|jumpers| jumpers.class == walls.class)
+            let is_theirs = |ground, class: &Class| ground == walls.ground && *class == walls.class;
+            let by_kinds = made.kinds.iter().any(|kind| is_theirs(kind.ground, &kind.class));
+            by_kinds || made.jumpers.iter().any(|one| is_theirs(one.ground, &one.class))
         });
     }
 
     /// What one kind of jumper sees, with its number.
     #[expect(clippy::disallowed_types, reason = "turns a number into a place in a list")]
     fn jumper(&self, number: Option<u32>) -> Option<(u32, Side<'_>, &Links, &Lattice)> {
-        let lattice = self.made.lattice.as_ref()?;
         let number = number?;
         let jumpers = self.made.jumpers.get(number as usize)?;
-        let [walls, platforms] = solids(&self.made.classes, &jumpers.class)?;
+        let lattice = &ground_at(&self.made.grounds, jumpers.ground)?.lattice;
+        let [walls, platforms] = solids(&self.made.classes, jumpers.ground, &jumpers.class)?;
         let side = Side {
             walls,
             platforms,
@@ -460,8 +492,8 @@ impl Ways {
 
     #[expect(clippy::disallowed_types, reason = "turns a number into a place in a list")]
     fn view(&self, kind: u32) -> Option<View<'_>> {
-        let lattice = self.made.lattice.as_ref()?;
         let kind = self.made.kinds.get(kind as usize)?;
+        let lattice = &ground_at(&self.made.grounds, kind.ground)?.lattice;
         let anchor = anchor_of(lattice, kind.size);
         let spare = lattice.narrowest() * Fx::ratio(kind.size as i32 - 1, 2);
         Some(View { lattice, graph: &kind.graph, anchor, spare })
@@ -472,7 +504,7 @@ impl Jumpers {
     /// Works out the links again around chunks whose walls or platforms changed.
     fn link(&mut self, classes: &[Obstacles], lattice: &Lattice, changed: &BTreeSet<Key>) {
         let (Some([walls, platforms]), Some(cell)) =
-            (solids(classes, &self.class), lattice.upright())
+            (solids(classes, self.ground, &self.class), lattice.upright())
         else {
             return;
         };
@@ -489,10 +521,16 @@ impl Jumpers {
     }
 }
 
-/// The walls and the platforms of a class.
-fn solids<'a>(all: &'a [Obstacles], class: &Class) -> Option<[&'a Walls; 2]> {
-    let walls = &obstacles(all, class, false)?.walls;
-    Some([walls, &obstacles(all, class, true)?.walls])
+/// The ground with a number.
+#[expect(clippy::disallowed_types, reason = "turns a number into a place in a list")]
+fn ground_at(grounds: &[Ground], number: u32) -> Option<&Ground> {
+    grounds.get(number as usize)
+}
+
+/// The walls and the platforms of a class on a ground.
+fn solids<'a>(all: &'a [Obstacles], ground: u32, class: &Class) -> Option<[&'a Walls; 2]> {
+    let walls = &obstacles(all, ground, class, false)?.walls;
+    Some([walls, &obstacles(all, ground, class, true)?.walls])
 }
 
 /// The lowest and the highest row with anything in it.
@@ -501,9 +539,17 @@ fn rows_of(walls: [&Walls; 2]) -> [i32; 2] {
     rows.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]).unwrap_or([0, 0])
 }
 
-/// The walls, or the platforms, of a class.
-fn obstacles<'a>(all: &'a [Obstacles], class: &Class, platforms: bool) -> Option<&'a Obstacles> {
-    all.iter().find(|walls| walls.class == *class && walls.platforms == platforms)
+/// The walls, or the platforms, of a class on a ground.
+fn obstacles<'a>(
+    all: &'a [Obstacles],
+    ground: u32,
+    class: &Class,
+    platforms: bool,
+) -> Option<&'a Obstacles> {
+    let mut all = all.iter();
+    all.find(|walls| {
+        walls.ground == ground && walls.class == *class && walls.platforms == platforms
+    })
 }
 
 fn anchor_of(lattice: &Lattice, size: u32) -> Vec2 {
@@ -567,28 +613,4 @@ fn mark_differences(had: &mut [Vec<u64>; 4], have: [&[u64]; 4]) -> Marks {
         had.extend_from_slice(have);
     }
     differ
-}
-
-/// The grid of the solid map with the smallest cells, or else of any map with them.
-fn lattice_of(land: &Land) -> Lattice {
-    let mut best: Option<(bool, Fx, EntityId, Lattice)> = None;
-    for (id, tiles) in land.tiles.iter_all() {
-        let Some(sheet) = sheet_of(land.sheets, &tiles.picture) else { continue };
-        let is_solid_map = sheet.forms.values().any(|form| !form.is_platform())
-            && is_solid(land.collider, id)
-            && !land.body.has(id);
-        let (place, size) = tiles.grid(&land.objects.place(land.place, id));
-        let area = (size.x * place.scale.x).saturating_mul(size.y * place.scale.y);
-        if area <= Fx::ZERO {
-            continue;
-        }
-        let is_better = best
-            .as_ref()
-            .is_none_or(|(solid, smallest, ..)| (!is_solid_map, area) < (!*solid, *smallest));
-        if is_better {
-            let grid = sheet.grid;
-            best = Some((is_solid_map, area, id, Lattice::new(grid, place, size)));
-        }
-    }
-    best.map_or_else(|| Lattice::of_squares(WITHOUT_MAP), |best| best.3)
 }
