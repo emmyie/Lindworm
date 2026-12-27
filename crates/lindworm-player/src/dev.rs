@@ -217,8 +217,8 @@ fn panel(lines: &[(String, Color)], [width, height]: [f32; 2], media: Media) -> 
 /// A line of the smooth font, with its left end and the middle of its letters at a place.
 fn written(text: &str, color: Color, center: [f32; 2], letter: f32) -> Drawn {
     let words = Words {
-        text: text.to_owned(),
-        font: "smooth".to_owned(),
+        text: text.into(),
+        font: "smooth".into(),
         anchor: [-1.0, 0.0],
         ..Words::default()
     };
