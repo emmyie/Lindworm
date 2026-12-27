@@ -55,6 +55,8 @@ impl Class {
 #[derive(Clone, Default)]
 pub struct Obstacles {
     pub class: Class,
+    /// Whether these are the platforms, which only stop what falls on them, and not the walls.
+    pub platforms: bool,
     /// Those of single cells.
     pub walls: Walls,
     maps: Vec<Solid>,
@@ -87,8 +89,8 @@ struct Stamp {
 }
 
 impl Obstacles {
-    pub fn new(class: Class) -> Obstacles {
-        Obstacles { class, ..Obstacles::default() }
+    pub fn new(class: Class, platforms: bool) -> Obstacles {
+        Obstacles { class, platforms, ..Obstacles::default() }
     }
 
     /// Takes over what changed, and says which chunks have other walls now. `changed` marks
@@ -128,7 +130,9 @@ impl Obstacles {
         let maps: Vec<Solid> = land
             .tiles
             .iter_all()
-            .filter_map(|(id, tiles)| solid_map(land, lattice, &self.class, id, tiles))
+            .filter_map(|(id, tiles)| {
+                solid_map(land, lattice, (&self.class, self.platforms), id, tiles)
+            })
             .collect();
         for old in &self.maps {
             let new = maps.iter().find(|map| map.object == old.object);
@@ -157,7 +161,7 @@ impl Obstacles {
         index: u32,
         stale: &mut BTreeSet<Key>,
     ) {
-        let found = still_collider(land, &self.class, index);
+        let found = still_collider(land, (&self.class, self.platforms), index);
         let look = found.as_ref().map(|(_, collider, place)| look_of(collider, place));
         if look == self.colliders.get(&index).map(|stamp| stamp.look) {
             return;
@@ -209,12 +213,12 @@ fn set(bits: &mut Bits, node: Node) {
 /// The collider of an object, with its place, if it stands in the way.
 fn still_collider<'a>(
     land: &Land<'a>,
-    class: &Class,
+    (class, platforms): (&Class, bool),
     index: u32,
 ) -> Option<(EntityId, &'a Collider, Place)> {
     let (id, _) = land.objects.at_index(index)?;
     let collider = land.collider.get(id)?;
-    if !collider.solid || collider.one_way || !class.meets(collider.meets()) {
+    if !collider.solid || collider.one_way != platforms || !class.meets(collider.meets()) {
         return None;
     }
     if land.pathfinder.has(id) || land.follower.has(id) || !stands(land, id) {
@@ -241,7 +245,7 @@ fn look_of(collider: &Collider, place: &Place) -> u64 {
 fn solid_map(
     land: &Land,
     lattice: &Lattice,
-    class: &Class,
+    (class, platforms): (&Class, bool),
     id: EntityId,
     tiles: &Tiles,
 ) -> Option<Solid> {
@@ -249,7 +253,7 @@ fn solid_map(
     let walls: BTreeSet<i32> = sheet
         .forms
         .iter()
-        .filter(|(_, form)| !form.is_platform())
+        .filter(|(_, form)| form.is_platform() == platforms)
         .map(|(number, _)| *number)
         .collect();
     let meets = Meets { layers: &tiles.layers, meets: &tiles.meets };

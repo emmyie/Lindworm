@@ -45,6 +45,8 @@ pub(crate) use inside::Inside;
 pub use line::{Hit, on_line};
 pub(crate) use list::Marks;
 pub use near::near;
+pub(crate) use solver::STEP as SUBSTEP;
+pub(crate) use solver::STEPS as SUBSTEPS;
 use solver::{Mover, STEPS};
 pub use touches::{Touch, Touches};
 

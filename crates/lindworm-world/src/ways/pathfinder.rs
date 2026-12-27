@@ -11,9 +11,14 @@ use alloc::vec::Vec;
 use lindworm_crew::each_block;
 use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Vec2, hash_fields};
 
+mod leaps;
+
+use self::leaps::{Hops, Motion};
+use super::arcs::Profile;
 use super::lattice::Node;
 use super::search::{End, Found};
 use super::{Routing, Shape, View, Ways};
+use crate::physics::fine::Fine;
 use crate::{AnyTable, Choice, Component, Path, STEP};
 
 /// So many who want to the same place share one search from there.
@@ -70,6 +75,10 @@ pub struct Pathfinder {
     pub others: Others,
     /// Turns toward where it walks.
     pub turns: bool,
+    /// How high it can jump, in a game that is seen from the side, where its body has
+    /// gravity. There it also walks over ledges and drops through platforms. 0 does not jump.
+    #[range(0..=10)]
+    pub jump: Fx,
     #[hidden]
     pub walk: Walk,
 }
@@ -108,6 +117,17 @@ pub struct Walk {
     best: Fx,
     stalled: u32,
     tries: u32,
+    /// The parts of a way seen from the side, the cell that the current one starts in, and
+    /// for how many ticks it has been in the air of a jump.
+    hops: Hops,
+    from: Node,
+    air: u32,
+    /// Whether that way is the answer to where it wants to go now.
+    is_answered: bool,
+    /// The cell that it was found to, or nothing if none is where it wants to go.
+    sought: Option<Node>,
+    /// The search that many share did not reach it, so it is searched for from where it is.
+    is_alone: bool,
 }
 
 impl StateHash for Phase {
@@ -136,7 +156,13 @@ hash_fields!(Walk {
     pace,
     best,
     stalled,
-    tries
+    tries,
+    hops,
+    from,
+    air,
+    is_answered,
+    sought,
+    is_alone
 });
 
 impl Pathfinder {
@@ -147,13 +173,23 @@ impl Pathfinder {
         }
         self.to = None;
         self.walk.sent = Some(place);
+        // A jumper can only change its way on the ground, and may be in the air now. So it
+        // keeps to the way it is on until it has the next one.
+        let keeps_way = self.walk.phase == Phase::Walking && !self.walk.hops.is_empty();
         self.walk.phase = Phase::Walking;
+        if keeps_way {
+            self.walk.tries = 0;
+            return;
+        }
         self.walk.asks = false;
         self.walk.tries = 0;
         self.walk.aim = Vec2::ZERO;
         self.walk.route = Path::default();
         self.walk.near = Path::default();
         (self.walk.next, self.walk.corner) = (0, 0);
+        self.walk.hops = Hops::default();
+        (self.walk.air, self.walk.is_answered) = (0, false);
+        self.walk.is_alone = false;
     }
 
     /// Stays where it is until it is sent somewhere again.
@@ -194,6 +230,12 @@ struct Mover {
     goal: Option<Vec2>,
     shape: Shape,
     kind: u32,
+    velocity: Vec2,
+    /// What it can jump with, if it is in a game that is seen from the side: half its width,
+    /// its height and the gravity on it.
+    leaping: Option<[Fx; 3]>,
+    /// The number of the ways of its kind of jumper.
+    jumper: Option<u32>,
 }
 
 /// Where the others are, so that nobody has to look at all of them.
@@ -246,11 +288,41 @@ pub fn walk(routing: &mut Routing) {
     routing.sync();
     for mover in &mut movers {
         mover.kind = routing.kind(&mover.shape);
+        mover.jumper = jumper_of(routing, mover);
     }
     ask(routing, &mut movers);
     let moved = step_all(routing.ways, movers, routing.tick);
     routing.ways.forget(routing.tick);
     apply(routing, moved);
+}
+
+/// A way for rules for a walker in a game that is seen from the side, if it is one.
+pub fn leap_route(routing: &mut Routing, id: EntityId, to: Vec2) -> Option<(Vec<Vec2>, End)> {
+    routing.sync();
+    let mut mover = gather(routing).into_iter().find(|mover| mover.id == id)?;
+    // The lattice is made with the first kind that somebody asks for.
+    mover.kind = routing.kind(&mover.shape);
+    let jumper = jumper_of(routing, &mover);
+    let (_, side, links, lattice) = routing.ways.jumper(jumper)?;
+    Some(leaps::route(side, links, lattice, &mover, to))
+}
+
+/// The ways of jumpers that a walker takes, if gravity pulls on it.
+fn jumper_of(routing: &mut Routing, mover: &Mover) -> Option<u32> {
+    let [half, tall, gravity] = mover.leaping?;
+    let cell = routing.ways.made.lattice.as_ref()?.upright()?;
+    let height = mover.walker.jump;
+    // Fast enough to get over an edge of that height, with a little to spare.
+    let jump = match height > Fx::ZERO {
+        true => Fine::from(gravity * Fx::int(2))
+            .times(Fine::from(height + cell.y * Fx::ratio(1, 4)))
+            .root()
+            .to_fx(),
+        false => Fx::ZERO,
+    };
+    let speed = mover.walker.speed.max(Fx::ZERO);
+    let profile = Profile { half, tall, speed, jump, gravity };
+    routing.jumpers(&mover.shape, &profile)
 }
 
 fn gather(routing: &Routing) -> Vec<Mover> {
@@ -272,7 +344,17 @@ fn gather(routing: &Routing) -> Vec<Mover> {
                 None => walker.walk.sent,
             };
             let at = place.position;
-            Mover { id, at, radius, walker: walker.clone(), goal, shape, kind: 0 }
+            let body = routing.body.get(id);
+            let velocity = body.map_or(Vec2::ZERO, |body| body.velocity);
+            let gravity = body.map_or(Fx::ZERO, |body| body.gravity);
+            let size = routing.collider.get(id).map(|collider| {
+                [collider.size.x * place.scale.x, collider.size.y * place.scale.y]
+                    .map(|side| side.max(-side))
+            });
+            let [wide, tall] = size.unwrap_or([radius + radius, radius + radius]);
+            let leaping = (gravity > Fx::ZERO).then(|| [wide * Fx::ratio(1, 2), tall, gravity]);
+            let walker = walker.clone();
+            Mover { id, at, radius, walker, goal, shape, kind: 0, velocity, leaping, jumper: None }
         })
         .collect()
 }
@@ -295,6 +377,9 @@ fn ask(routing: &mut Routing, movers: &mut [Mover]) {
     let tick = routing.tick;
     let mut waiting = Vec::new();
     for (mover, number) in movers.iter_mut().zip(0_usize..) {
+        if mover.jumper.is_some() {
+            continue;
+        }
         note(routing.ways, mover, tick);
         if mover.walker.walk.asks && mover.goal.is_some() {
             waiting.push((mover.walker.walk.asked, mover.id, number));
@@ -304,6 +389,7 @@ fn ask(routing: &mut Routing, movers: &mut [Mover]) {
     let waiting: Vec<usize> = waiting.into_iter().map(|one| one.2).collect();
     let most = if routing.steps == 0 { u32::MAX } else { routing.steps };
     let mut steps = 0;
+    leaps::ask(routing.ways, movers, tick, &mut steps, most);
     let alone = shared(routing.ways, movers, &waiting, &mut steps, most);
     for batch in alone.chunks(AT_ONCE) {
         if steps >= most {
@@ -441,13 +527,17 @@ fn take(ways: &Ways, mover: &mut Mover, found: &Found) {
     (walk.best, walk.stalled) = (Fx::MAX, 0);
 }
 
-/// What the walkers make of a tick: each with its new state, and the speed to move with, if it
-/// is to be set.
-fn step_all(
-    ways: &Ways,
-    movers: Vec<Mover>,
-    tick: u32,
-) -> Vec<(EntityId, Pathfinder, Option<Vec2>)> {
+/// What a walker does with its body in a tick.
+enum Order {
+    Nothing,
+    /// Move this fast.
+    Speed(Vec2),
+    /// In a game seen from the side, where gravity does the rest.
+    Leap(Motion),
+}
+
+/// What the walkers make of a tick: each with its new state and what to do.
+fn step_all(ways: &Ways, movers: Vec<Mover>, tick: u32) -> Vec<(EntityId, Pathfinder, Order)> {
     let around = Around::new(&movers);
     let count = movers.len() as u32;
     let data = (ways.clone(), movers, around);
@@ -455,10 +545,16 @@ fn step_all(
         some.map(|number| {
             let mover = &movers[number as usize];
             let mut walker = mover.walker.clone();
-            let speed = ways
-                .view(mover.kind)
-                .and_then(|view| step(view, mover, &mut walker, movers, around, tick));
-            (mover.id, walker, speed)
+            let order = match ways.jumper(mover.jumper) {
+                Some((_, side, _, lattice)) => {
+                    Order::Leap(leaps::step(side, lattice, mover, &mut walker, tick))
+                }
+                None => ways
+                    .view(mover.kind)
+                    .and_then(|view| step(view, mover, &mut walker, movers, around, tick))
+                    .map_or(Order::Nothing, Order::Speed),
+            };
+            (mover.id, walker, order)
         })
         .collect::<Vec<_>>()
     });
@@ -697,27 +793,51 @@ fn set_speed(routing: &mut Routing, id: EntityId, speed: Vec2) {
     }
 }
 
-fn apply(routing: &mut Routing, moved: Vec<(EntityId, Pathfinder, Option<Vec2>)>) {
-    for (id, walker, speed) in moved {
+/// Sets how a jumper moves, and leaves its fall to gravity.
+fn leap(routing: &mut Routing, id: EntityId, motion: &Motion) {
+    if motion.nudge != Fx::ZERO {
+        shift(routing, id, Vec2::new(motion.nudge, Fx::ZERO));
+    }
+    let Some(body) = routing.body.get(id) else { return };
+    let up = motion.jump.unwrap_or(body.velocity.y);
+    let velocity = Vec2::new(motion.across, up);
+    if velocity != body.velocity || motion.drops != body.falls_through {
+        let body = &mut routing.body[id];
+        (body.velocity, body.falls_through) = (velocity, motion.drops);
+    }
+}
+
+/// Moves an object by a distance in the world.
+fn shift(routing: &mut Routing, id: EntityId, by: Vec2) {
+    // A place is seen from the object around it.
+    let parent = routing.objects.get(id).and_then(|object| object.parent);
+    let by =
+        parent.map_or(by, |parent| routing.objects.place(routing.place, parent).inner_distance(by));
+    if let Some(place) = routing.place.get_mut(id) {
+        place.position += by;
+    }
+}
+
+fn apply(routing: &mut Routing, moved: Vec<(EntityId, Pathfinder, Order)>) {
+    for (id, walker, order) in moved {
         let turns = walker.turns;
         if let Some(own) = routing.pathfinder.get_mut(id)
             && own.walk != walker.walk
         {
             own.walk = walker.walk;
         }
-        let Some(speed) = speed else { continue };
+        let speed = match order {
+            Order::Nothing => continue,
+            Order::Leap(motion) => {
+                leap(routing, id, &motion);
+                continue;
+            }
+            Order::Speed(speed) => speed,
+        };
         if routing.body.has(id) {
             set_speed(routing, id, speed);
         } else {
-            let step = Vec2::new(speed.x * STEP, speed.y * STEP);
-            // A place is seen from the object around it.
-            let parent = routing.objects.get(id).and_then(|object| object.parent);
-            let step = parent.map_or(step, |parent| {
-                routing.objects.place(routing.place, parent).inner_distance(step)
-            });
-            if let Some(place) = routing.place.get_mut(id) {
-                place.position += step;
-            }
+            shift(routing, id, Vec2::new(speed.x * STEP, speed.y * STEP));
         }
         if turns
             && speed != Vec2::ZERO

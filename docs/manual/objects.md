@@ -412,7 +412,7 @@ Nothing touches a line. [`world.on_line`](physics.md) tells a rule what is in it
 
 ### Pathfinder
 
-Walks to a place or to another object, around the walls. [Finding ways](ways.md) shows how, and what rules can do with it.
+Walks to a place or to another object, around the walls, and in a game seen from the side over ledges and gaps. [Finding ways](ways.md) shows how, and what rules can do with it.
 
 | Field | Starts at | Meaning |
 |---|---|---|
@@ -423,6 +423,7 @@ Walks to a place or to another object, around the walls. [Finding ways](ways.md)
 | Width | 0 | How wide it is, to find ways and to keep away from others. 0 takes the width of its collider. |
 | Others | Avoids | What it does about others who walk: it steers around them (**Avoids**), walks through them (**Passes**), or does not step aside, so that bodies push each other (**Shoves**) |
 | Turns | off | It turns toward where it walks |
+| Jump | 0 | How high it can jump, in a [game seen from the side](ways.md#games-seen-from-the-side). With 0 it does not jump. |
 
 ### Follower
 

@@ -67,6 +67,15 @@ impl Lattice {
         Lattice::new(Grid::Square, Place::default(), Vec2::new(side, side))
     }
 
+    /// Width and height of a cell, if the cells are squares or rectangles that stand upright,
+    /// as a game that is seen from the side has them.
+    pub fn upright(&self) -> Option<Vec2> {
+        let [one, other] = self.ahead;
+        let is_upright = self.grid == Grid::Square && one.y == Fx::ZERO && other.x == Fx::ZERO;
+        let is_forward = one.x > Fx::ZERO && other.y > Fx::ZERO;
+        (is_upright && is_forward).then(|| Vec2::new(one.x, other.y))
+    }
+
     pub fn narrowest(&self) -> Fx {
         self.narrowest
     }

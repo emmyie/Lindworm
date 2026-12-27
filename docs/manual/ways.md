@@ -5,6 +5,7 @@ Enemies that chase the player around walls, units that march to where you click,
 | You want | Use |
 |---|---|
 | Enemies that chase, units that march, villagers that go home | The component [Pathfinder](objects.md#pathfinder) |
+| Enemies that climb after the player in a platformer | A Pathfinder in a [game seen from the side](#games-seen-from-the-side) |
 | Something that goes a set way, such as a train, a guard or a lift | The components [Follower](objects.md#follower) and [Track](objects.md#track) |
 | A way for a rule of your own | [`world.route`](#ways-for-your-own-rules) |
 | A turn-based game on a map | [`world.cell_route` and `world.cells_in_reach`](#turn-based-games-on-a-map) |
@@ -72,6 +73,28 @@ pub fn march(world: &mut World) {
 
 Without a **Body**, a walker is moved directly, and nothing stops or pushes it.
 
+## Games seen from the side
+
+Where gravity pulls on the body of a walker, as in a platformer, it walks on floors, falls from
+ledges, drops through platforms and jumps. No code is needed for this either.
+
+1. Start the editor, type `Climb` as the name, and press **Create empty project**. Press **Add camera** on the right.
+2. Press **B** and draw a long, flat box along the bottom of the frame. Press **F2**, type `Floor`, and press Enter. Press **Add** in the inspector and choose **Collider**.
+3. Draw a shorter box on the right, a little above the floor. Name it `Ledge`, and add **Collider**.
+4. Press **O** and draw a circle on the ledge. Name it `Hero`.
+5. Draw a circle on the floor, on the left. Name it `Chaser`.
+6. With the chaser selected, add **Collider**, then **Body**, and then **Pathfinder**.
+7. In the section **Body**, turn **Upright** on, so that the chaser does not roll.
+8. In the section **Pathfinder**, set **Jump** to 3, and choose `Hero` for **To**.
+
+Press **F5**. The chaser walks to the ledge and jumps onto it. Now select the ledge and the hero,
+holding Shift for the second, drag both up, to more than 3 units above the floor, and press F5
+again: the chaser stays below.
+
+- **Jump** is how high it gets. How far it gets depends on its **Speed** and on the gravity of its body as well.
+- On a ledge with **One way** on, it jumps up through it, and drops down through it.
+- It only jumps where it will land, and only looks for another way while it stands.
+
 ## Follow a track
 
 A **Track** is a line that things go along, seen from the place of its object. A **Follower** goes along it, or along a [Line](objects.md#line).
@@ -119,9 +142,14 @@ pub fn move_range(world: &World, map: EntityId, from: Cell) -> Vec<(Cell, u32)> 
 
 Ways are worked out on all cores, and are the same on every computer. The first walker makes the game look at the whole land once, as when a level starts. After that a way takes a few thousandths of a second also across a map of 4096 x 4096 cells, and a change to a wall only redoes what is near it. Many who go to the same place share one search.
 
+In a game seen from the side, the land is looked at once for each size and strength of jumper:
+under half a second for a map of 4096 x 512 cells, and a change to a wall then redoes what is
+around it.
+
 **Steps to find ways in a tick** in the [settings](editor.md#settings), or `way_steps` in [`game.settings`](files.md#gamesettings), says how much searching one tick may do. Those who find no time wait for the next tick, the one who has waited longest first. With 0, everybody gets their way at once, and a tick with many new ways takes longer.
 
 ## Limits
 
-- Walkers see the land from above. In a game seen from the side, they do not jump or fall on purpose.
+- Jumping and falling work on maps of squares that are not turned, and without a map, but not on hexagons or diamonds.
+- In a game seen from the side, walkers do not step around each other.
 - A way bends around corners of cells, and is not always the very shortest. Where walls are scattered, it may be a few percent longer.

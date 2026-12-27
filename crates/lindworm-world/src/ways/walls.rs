@@ -54,6 +54,13 @@ impl Walls {
         true
     }
 
+    /// The lowest and the highest row of points of all chunks with a wall in them.
+    pub fn rows(&self) -> Option<[i32; 2]> {
+        let first = self.chunks.keys().next()?;
+        let last = self.chunks.keys().next_back()?;
+        Some([start_of(*first)[1], start_of(*last)[1].saturating_add(SIDE - 1)])
+    }
+
     pub fn keys(&self) -> impl Iterator<Item = Key> {
         self.chunks.keys().copied()
     }
@@ -64,7 +71,7 @@ impl Walls {
     }
 
     /// The walls of 32 points from this one to the right, the lowest bit first.
-    fn row(&self, [x, y]: Node) -> u32 {
+    pub fn row(&self, [x, y]: Node) -> u32 {
         let word = |x: i32| {
             let row = in_chunk([x, y])[1] as usize;
             self.get(key_of([x, y])).map_or(0, |bits| bits[row])
