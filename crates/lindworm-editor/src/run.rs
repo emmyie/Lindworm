@@ -167,6 +167,8 @@ pub struct Run {
     pub issues: Vec<IssueInfo>,
     strays_from: Option<u32>,
     log: Vec<(u32, String)>,
+    /// Goes up when lines of the log go away, so that it is not only longer than before.
+    log_version: u32,
     speed: Speed,
     news: News,
     output: Vec<String>,
@@ -225,6 +227,7 @@ impl Run {
             issues: Vec::new(),
             strays_from: None,
             log: Vec::new(),
+            log_version: 0,
             speed: Speed::default(),
             news: News::default(),
             output: Vec::new(),
@@ -361,6 +364,10 @@ impl Run {
         &self.log
     }
 
+    pub fn log_version(&self) -> u32 {
+        self.log_version
+    }
+
     /// Whole lines that the game printed. The last one may not be complete.
     pub fn output(&self) -> &[String] {
         &self.output
@@ -449,6 +456,7 @@ impl Run {
         self.wish = None;
         self.sent_away.clear();
         self.log.clear();
+        self.log_version += 1;
         self.speed.replace(Vec::new());
         self.output.clear();
         self.is_after_loss = false;
@@ -569,6 +577,7 @@ impl Run {
             inputs.truncate(tick as usize);
         }
         self.log.retain(|(logged, _)| *logged <= tick);
+        self.log_version += 1;
         self.speed.cut(tick);
         self.tick = tick;
         self.traces = None;
@@ -910,6 +919,7 @@ impl Run {
             FromGame::Working => {}
             FromGame::Repeated { log, times } => {
                 self.log = log;
+                self.log_version += 1;
                 self.speed.replace(times);
             }
             FromGame::Traces(traces) => {

@@ -121,6 +121,7 @@ pub struct ViewState {
     /// The same for the log of the run.
     log_lines: usize,
     log_filter: String,
+    log_found: bottom::Found,
     /// The text of the problem that is shown in full.
     full_problem: Option<String>,
     pub dialogs: Dialogs,
@@ -171,6 +172,7 @@ impl Default for ViewState {
             output_filter: String::new(),
             log_lines: 0,
             log_filter: String::new(),
+            log_found: bottom::Found::default(),
             full_problem: None,
             dialogs: Dialogs::default(),
             find: find::FindState::default(),

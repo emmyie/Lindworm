@@ -255,9 +255,12 @@ fn show_log(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
     let id = Id::new("log");
     let fits = show_filter(ui, id, row, &mut workspace.view.log_filter);
     let log = workspace.run.log();
-    let lines: Vec<&(u32, String)> = log.iter().filter(|(_, line)| fits(line)).collect();
+    let found = &mut workspace.view.log_found;
+    found.follow(log, workspace.run.log_version(), &workspace.view.log_filter, fits);
+    let lines = &found.places;
     let copied = copy_button(ui, row, || {
-        let lines = lines.iter().map(|(tick, line)| format!("{tick}: {line}"));
+        let lines = lines.iter().map(|&place| &log[place]);
+        let lines = lines.map(|(tick, line)| format!("{tick}: {line}"));
         lines.collect::<Vec<_>>().join("\n")
     });
     if lines.is_empty() {
@@ -271,7 +274,7 @@ fn show_log(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
     let shown = (workspace.run.phase() == Phase::Frozen).then(|| workspace.run.ticks().0);
     let mut clicked = None;
     show_lines(ui, id, area, lines.len(), &mut workspace.view.log_lines, |ui, number, row| {
-        let (tick, line) = lines[number];
+        let (tick, line) = &log[lines[number]];
         let is_shown = shown == Some(*tick);
         let back = row.inset(6.0, 0.0);
         if ui.hovers(back) || is_shown {
@@ -291,6 +294,35 @@ fn show_log(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
     }
     if let Some(tick) = clicked {
         workspace.run.show(tick);
+    }
+}
+
+/// The lines of the log that have what is typed. They are found as they come, so that a long
+/// log is not searched in every frame.
+#[derive(Default)]
+pub struct Found {
+    filter: String,
+    version: u32,
+    /// How many lines of the log were looked at.
+    upto: usize,
+    /// Where those are that fit.
+    places: Vec<usize>,
+}
+
+impl Found {
+    fn follow(
+        &mut self,
+        log: &[(u32, String)],
+        version: u32,
+        filter: &str,
+        fits: impl Fn(&str) -> bool,
+    ) {
+        if self.filter != filter || self.version != version || self.upto > log.len() {
+            *self = Found { filter: filter.to_owned(), version, ..Found::default() };
+        }
+        let new = (self.upto..log.len()).filter(|&place| fits(&log[place].1));
+        self.places.extend(new);
+        self.upto = log.len();
     }
 }
 
@@ -579,5 +611,23 @@ mod tests {
         assert_eq!(click(workspace, 3), 30, "there is no fourth line");
         workspace.view.log_filter = " caught".to_owned();
         assert_eq!([1, 0].map(|row| click(workspace, row)), [60, 7]);
+    }
+
+    #[test]
+    fn the_log_is_searched_as_it_grows() {
+        let line = |tick: u32, text: &str| (tick, text.to_owned());
+        let fits = |text: &str| text.contains("a");
+        let mut found = Found::default();
+        let mut log = vec![line(1, "a"), line(2, "b")];
+        found.follow(&log, 0, "a", fits);
+        log.push(line(3, "ab"));
+        found.follow(&log, 0, "a", fits);
+        assert_eq!(found.places, [0, 2]);
+        // Another run can have as many lines, or more.
+        let log = [line(1, "b"), line(2, "a"), line(3, "b")];
+        found.follow(&log, 1, "a", fits);
+        assert_eq!(found.places, [1]);
+        found.follow(&log, 1, "b", |text| text.contains("b"));
+        assert_eq!(found.places, [0, 2]);
     }
 }
