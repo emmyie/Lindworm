@@ -4,7 +4,7 @@ extern crate lindworm_world as lindworm;
 
 use lindworm::{
     Angle, Body, Cell, Collider, EntityId, Form, Fx, Game, GameSettings, Hinge, Layers, Pad, Place,
-    Project, Rng, Scene, Sheet, Tick, Tile, TileForm, Tiles, Vec2, fx, vec2,
+    Project, Rng, Scene, Sheet, Tick, Tile, TileForm, TileMotion, Tiles, Vec2, fx, vec2,
 };
 use lindworm_run::{Recording, check_rebuild, check_rollback};
 
@@ -799,4 +799,23 @@ fn what_a_moving_map_hits_wakes_in_the_tick_in_which_it_is_hit() {
     assert!(difference.iter().all(|by| by.abs() < fx!(0.01)), "{difference:?}");
     let difference = [velocity.x - own_velocity.x, velocity.y - own_velocity.y];
     assert!(difference.iter().all(|by| by.abs() < fx!(0.1)), "{difference:?}");
+}
+
+#[test]
+fn a_map_with_moving_tiles_sleeps_as_well() {
+    let motion = TileMotion { first: 0, last: 0, frames: 2, step: 1, speed: fx!(5) };
+    let mut scene = scene();
+    scene.sheets[0].motions.push(motion);
+    let mut world = Recording::<World>::new(0, &scene).first_state().game().clone();
+    world.objects.add("Quiet");
+    fixed(&mut world, "Floor", vec2!(0, -1), vec2!(60, 2));
+    let block = map_of(&mut world, vec2!(0, 0), &[[0, 0]]);
+    world.body.set(block, Body::default());
+    run(&mut world, 90);
+    assert!(world.tiles[block].age > 0, "its tiles move");
+    assert!(world.place[block].position.y.abs() < fx!(0.01), "it lies on the floor");
+    for _ in 0..90 {
+        run(&mut world, 1);
+        assert!(world.touches.is_asleep(block));
+    }
 }

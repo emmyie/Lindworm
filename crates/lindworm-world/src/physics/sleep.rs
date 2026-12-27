@@ -235,7 +235,11 @@ impl World {
                 }
             }
             let map = self.maps().find(|map| map.object == *id);
-            seal_one(map.map(|map| map.tiles), &mut hasher);
+            // Not the whole component: the age of its moving tiles goes up in every tick.
+            seal_one(map.as_ref().map(|map| map.cells()), &mut hasher);
+            if let Some(map) = map {
+                map.look().hash_into(&mut hasher);
+            }
         }
         near.sort();
         near.dedup();
