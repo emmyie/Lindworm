@@ -286,6 +286,10 @@ impl Stage {
         let is_inside = |id| world.objects.parents(id).any(|outer| changed.contains(&outer));
         let inside = world.objects.iter().map(|(id, _)| id).filter(|id| is_inside(*id));
         let mut again: BTreeSet<EntityId> = inside.chain(changed.iter().copied()).collect();
+        // Finding and replacing the items of most objects takes longer than making all of them.
+        if again.len() > 8 && again.len() * 2 > self.scenery.items.len() {
+            return false;
+        }
         if again.iter().any(|id| self.changes_more_than_itself(*id)) {
             return false;
         }
