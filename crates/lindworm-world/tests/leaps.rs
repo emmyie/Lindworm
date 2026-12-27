@@ -424,3 +424,27 @@ fn a_walker_with_no_speed_stays_where_it_is() {
         world.objects.remove(id);
     }
 }
+
+#[test]
+fn rules_can_push_and_drop_a_walker_that_has_arrived() {
+    let map =
+        rows(&["            ", "            ", "   ======   ", "            ", "############"]);
+    let mut world = with_map(&map);
+    let id = add(&mut world, Cell::new(5, 3), SIZE, fx!(2));
+    world.pathfinder[id].go_to(standing(Cell::new(6, 3), SIZE));
+    run(&mut world, 300);
+    assert!(world.pathfinder[id].is_there());
+    world.pathfinder[id].rest();
+    // Another one walks meanwhile, so that all of them are looked at.
+    let other = add(&mut world, Cell::new(1, 1), SIZE, fx!(2));
+    world.pathfinder[other].go_to(standing(Cell::new(11, 1), SIZE));
+    // Without grip, a push shows. What it stands on still slows it.
+    world.pathfinder[id].grip = Fx::ZERO;
+    world.body[id].velocity.x = Fx::int(4);
+    run(&mut world, 2);
+    assert!(world.body[id].velocity.x > Fx::ONE, "the push is gone");
+    world.body[id].velocity.x = Fx::ZERO;
+    world.body[id].falls_through = true;
+    run(&mut world, 60);
+    assert!(world.place[id].position.y < fx!(2), "it is still on the platform");
+}

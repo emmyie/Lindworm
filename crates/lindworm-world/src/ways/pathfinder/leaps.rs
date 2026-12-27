@@ -42,7 +42,8 @@ pub struct Motion {
     pub nudge: Fx,
     pub across: Fx,
     pub jump: Option<Fx>,
-    pub drops: bool,
+    /// Whether the body drops through platforms now. `None` leaves that as it is.
+    pub drops: Option<bool>,
 }
 
 /// Where the feet of a walker are, and whether they are on the ground.
@@ -339,6 +340,17 @@ fn take(side: Side, lattice: &Lattice, mover: &mut Mover, way: Way) {
     (walk.best, walk.stalled) = (Fx::MAX, 0);
 }
 
+/// A jumper that does not walk: a push to it wears off as its grip says, and it no longer
+/// drops through a platform for its way. What rules do to it stays.
+pub fn at_rest(mover: &Mover, walker: &mut Pathfinder) -> Motion {
+    let grip = walker.grip.clamp(Fx::ZERO, Fx::ONE);
+    let left = mover.velocity.x - mover.velocity.x * grip;
+    // Too slow to be seen, and it would never quite stop.
+    let across = if left.max(-left) < Fx::ratio(1, 64) { Fx::ZERO } else { left };
+    let drops = core::mem::take(&mut walker.walk.is_dropping).then_some(false);
+    Motion { nudge: Fx::ZERO, across, jump: None, drops }
+}
+
 /// One tick of one jumper.
 pub fn step(
     side: Side,
@@ -347,14 +359,15 @@ pub fn step(
     walker: &mut Pathfinder,
     tick: u32,
 ) -> Motion {
-    let mut motion = Motion { nudge: Fx::ZERO, across: Fx::ZERO, jump: None, drops: false };
+    if walker.walk.phase != Phase::Walking {
+        return at_rest(mover, walker);
+    }
     let speed = walker.speed.max(Fx::ZERO);
     let reach = (speed * crate::STEP * Fx::ratio(3, 2)).max(Fx::ratio(1, 20));
     let stops_at = walker.stops_at.max(reach);
+    let mut motion = Motion { nudge: Fx::ZERO, across: Fx::ZERO, jump: None, drops: Some(false) };
     let walk = &mut walker.walk;
-    if walk.phase != Phase::Walking {
-        return motion;
-    }
+    walk.is_dropping = false;
     let feet = feet(side, lattice, mover);
     let Some(&hop) = walk.hops.0.get(walk.corner as usize) else {
         finish(side, lattice, &feet, walk, (stops_at, reach, speed, tick), &mut motion);
@@ -388,7 +401,8 @@ pub fn step(
             motion.across = toward(target - feet.at.x, speed);
             if hop.how == How::Drop {
                 let floor = lattice.middle(walk.from).y - side.cell.y * Fx::ratio(1, 2);
-                motion.drops = feet.at.y > floor - side.cell.y;
+                walk.is_dropping = feet.at.y > floor - side.cell.y;
+                motion.drops = Some(walk.is_dropping);
             }
             if feet.is_grounded && feet.node[1] < walk.from[1] && feet.node != hop.to {
                 replan(walk, tick);

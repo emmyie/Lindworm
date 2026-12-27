@@ -128,6 +128,8 @@ pub struct Walk {
     air: u32,
     /// Whether that way is the answer to where it wants to go now.
     is_answered: bool,
+    /// Whether it has its body drop through a platform that is on its way.
+    is_dropping: bool,
     /// The cell that it was found to, or nothing if none is where it wants to go.
     sought: Option<Node>,
     /// The search that many share did not reach it, so it is searched for from where it is.
@@ -165,6 +167,7 @@ hash_fields!(Walk {
     from,
     air,
     is_answered,
+    is_dropping,
     sought,
     is_alone
 });
@@ -210,7 +213,8 @@ impl Pathfinder {
     /// Stays where it is until it is sent somewhere again.
     pub fn rest(&mut self) {
         self.to = None;
-        self.walk = Walk { pace: self.walk.pace, ..Walk::default() };
+        let Walk { pace, is_dropping, .. } = self.walk;
+        self.walk = Walk { pace, is_dropping, ..Walk::default() };
     }
 
     /// Whether it has arrived, or come as near as a wall lets it.
@@ -428,13 +432,22 @@ fn radius_of_goal(routing: &Routing, to: EntityId) -> Fx {
 /// Those who rest lose what they had of speed once, and not again, so that rules can push
 /// them.
 fn stop(routing: &mut Routing, movers: &[Mover]) {
+    let lattice = routing.ways.made.lattice.as_ref();
+    let is_upright = lattice.is_some_and(|lattice| lattice.upright().is_some());
     for mover in movers {
         let mut walker = mover.walker.clone();
-        if let Some(speed) = stand(mover, &mut walker, Vec2::ZERO) {
+        if is_upright && mover.leaping.is_some() {
+            let motion = leaps::at_rest(mover, &mut walker);
+            leap(routing, mover.id, &motion);
+        } else if let Some(speed) = stand(mover, &mut walker, Vec2::ZERO) {
             set_speed(routing, mover.id, speed);
-            if let Some(known) = routing.pathfinder.get_mut(mover.id) {
-                *known = walker;
-            }
+        } else {
+            continue;
+        }
+        if walker.walk != mover.walker.walk
+            && let Some(known) = routing.pathfinder.get_mut(mover.id)
+        {
+            *known = walker;
         }
     }
 }
@@ -551,7 +564,8 @@ fn note(ways: &Ways, mover: &mut Mover, tick: u32) {
     let walk = &mut mover.walker.walk;
     let Some(goal) = mover.goal else {
         if mover.walker.to.is_some() {
-            *walk = Walk { pace: walk.pace, ..Walk::default() };
+            let Walk { pace, is_dropping, .. } = *walk;
+            *walk = Walk { pace, is_dropping, ..Walk::default() };
         }
         return;
     };
@@ -952,9 +966,10 @@ fn leap(routing: &mut Routing, id: EntityId, motion: &Motion) {
     let Some(body) = routing.body.get(id) else { return };
     let up = motion.jump.unwrap_or(body.velocity.y);
     let velocity = Vec2::new(motion.across, up);
-    if velocity != body.velocity || motion.drops != body.falls_through {
+    let drops = motion.drops.unwrap_or(body.falls_through);
+    if velocity != body.velocity || drops != body.falls_through {
         let body = &mut routing.body[id];
-        (body.velocity, body.falls_through) = (velocity, motion.drops);
+        (body.velocity, body.falls_through) = (velocity, drops);
     }
 }
 
