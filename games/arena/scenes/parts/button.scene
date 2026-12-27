@@ -20,5 +20,7 @@ object 00000002 Label
   text
     color e8ecf5
     order 22
+    shrinks true
     size 0.7
     text Label
+    width 8.4

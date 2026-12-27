@@ -676,6 +676,8 @@ pub struct Words {
     pub shown: Option<u32>,
     /// The pictures between the letters, in their order.
     pub pictures: Vec<FrameInfo>,
+    /// Lines that are wider than the text get smaller instead of going on in the next one.
+    pub shrinks: bool,
     /// The keys for the actions in the text. Only the program that shows the game knows
     /// them.
     pub keys: Vec<KeyInfo>,

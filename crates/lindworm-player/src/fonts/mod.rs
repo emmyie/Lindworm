@@ -255,7 +255,8 @@ impl Fonts {
                 Coat::Letters => true,
             };
             for sign in signs.iter().filter(|_| is_there) {
-                let brush = Brush { item, words, coat };
+                let size = item.half[1] * 2.0 * layout.shrunk;
+                let brush = Brush { item, words, coat, size };
                 let shape = brush.shape(sign, letters, pictures);
                 // What lies around the letters is there to be darker than them.
                 let glow = if coat == Coat::Letters { item.glow } else { 0.0 };
@@ -281,6 +282,8 @@ struct Brush<'a> {
     item: &'a Drawn,
     words: &'a Words,
     coat: Coat,
+    /// The height of a capital letter.
+    size: f32,
 }
 
 impl Brush<'_> {
@@ -296,8 +299,7 @@ impl Brush<'_> {
 
     /// The shape for a letter or picture, seen from the place of a text that is not turned.
     fn shape(self, sign: &Placed, letters: &mut Letters, pictures: &Pictures) -> Option<Shape> {
-        let Brush { item, words, coat } = self;
-        let size = item.half[1] * 2.0;
+        let Brush { item, words, coat, size } = self;
         let shift = if coat == Coat::Shadow { words.shadow } else { [0.0; 2] };
         let start = [0, 1].map(|axis| sign.at[axis] * size + shift[axis]);
         let color = self.color(sign);

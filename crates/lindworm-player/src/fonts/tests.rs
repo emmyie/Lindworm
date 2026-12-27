@@ -73,6 +73,20 @@ fn long_lines_go_on_in_the_next_one() {
 }
 
 #[test]
+fn a_label_that_shrinks_fits_in_one_line() {
+    let fonts = Fonts::default();
+    // Letters are 0.8 wide in this font, and spaces as well.
+    let words = Words { shrinks: true, ..words("", "opnieuw beginnen") };
+    let long = layout(&fonts, &words, Some(8.0));
+    assert_eq!(lines(&long).len(), 1);
+    let [left, bottom, right, top] = long.bounds;
+    assert!((right - left - 8.0).abs() < 0.001 && (left + right).abs() < 0.001);
+    assert!(long.shrunk < 0.7 && (top - bottom - long.shrunk).abs() < 0.001);
+    let short = layout(&fonts, &words, Some(20.0));
+    assert_eq!((short.shrunk, short.bounds[2]), (1.0, 10.0), "and it never grows");
+}
+
+#[test]
 fn a_text_fits_into_its_own_width() {
     let fonts = Fonts::default();
     for font in ["", "pixel", "smooth"] {

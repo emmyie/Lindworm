@@ -26,6 +26,7 @@ struct Setting {
     font: String,
     anchor: [f32; 2],
     width: Option<f32>,
+    shrinks: bool,
     pictures: Vec<FrameInfo>,
     keys: Vec<KeyInfo>,
     /// Of these pictures, and then of those for the keys.
@@ -85,17 +86,19 @@ impl Asked<'_> {
     }
 
     fn is_for(&self, setting: &Setting) -> bool {
-        let Setting { font, anchor, width, pictures, keys, sizes } = setting;
-        (font, anchor, width) == (&self.words.font, &self.words.anchor, &self.width)
+        let Setting { font, anchor, width, shrinks, pictures, keys, sizes } = setting;
+        (font, anchor, width, shrinks)
+            == (&self.words.font, &self.words.anchor, &self.width, &self.words.shrinks)
             && (pictures, keys, sizes) == (&self.words.pictures, &self.words.keys, &self.sizes)
     }
 
     fn setting(&self) -> Setting {
-        let Words { font, anchor, pictures, keys, .. } = self.words;
+        let Words { font, anchor, shrinks, pictures, keys, .. } = self.words;
         Setting {
             font: font.clone(),
             anchor: *anchor,
             width: self.width,
+            shrinks: *shrinks,
             pictures: pictures.clone(),
             keys: keys.clone(),
             sizes: self.sizes.clone(),

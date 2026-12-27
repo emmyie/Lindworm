@@ -145,7 +145,7 @@ In the menu with the three dots at the top, **Copy everything for a spreadsheet*
 
 ## Before you publish
 
-- **Look at every scene in every language.** Many languages need more space than English, German often a third more. Leave some in buttons, or give a text a **Width**, so that a long line goes on below.
+- **Look at every scene in every language.** Many languages need more space than English, German often a third more. A text with a **Width** goes on below where it is longer than that. With **Shrinks** on as well, it gets smaller instead, which is what the ready-made buttons, sliders, choices and entries do. Leave room all the same, because small letters are hard to read.
 - **Look at the letters.** The fonts of the engine have Latin, Greek and Cyrillic ones. For others, such as Chinese or Japanese, put a [font](editor.md#fonts) that has them into the folder `fonts`. It steps in where the font of a text does not have a letter.
 - Languages that are written from right to left, such as Arabic and Hebrew, do not work yet.
 

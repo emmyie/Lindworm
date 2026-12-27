@@ -22,5 +22,7 @@ object 00000002 Label
     align Left
     color e8ecf5
     order 22
+    shrinks true
     size 0.5
     text Label
+    width 19.2

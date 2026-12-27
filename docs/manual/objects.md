@@ -194,6 +194,7 @@ Writes text, in one or more lines.
 | Font | Small capitals | One of the fonts that every game has, or a [file of your own](editor.md#fonts). A text that you add in the editor starts with **Pixel**. |
 | Size | 1 | The height of a capital letter, from 0 to 4 |
 | Width | 0 | Lines that would be longer go on in the next one. With 0, they are as long as their words. |
+| Shrinks | Off | For words that have to fit in every [language](translations.md): a line that is wider than **Width** makes the whole text smaller, instead of going on in the next one |
 | Color | ffffff | |
 | Align | Center | Which part of the text is at the place of the object: its left end, its center or its right end. The rest moves when the text gets longer. |
 | Vertical | Middle | The same from top to bottom, for when it gets more lines |

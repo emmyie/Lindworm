@@ -160,6 +160,8 @@ pub struct Writing {
     pub shown: Option<u32>,
     /// The pictures between the letters, in their order.
     pub pictures: Vec<Frame>,
+    /// See [`Text::shrinks`].
+    pub shrinks: bool,
 }
 
 /// One frame of a picture.
@@ -453,6 +455,7 @@ impl Writing {
             shadow_color: text.shadow_color,
             shown: (!text.is_over()).then(|| same_part(text, words)),
             pictures: pieces(words).iter().filter_map(picture).collect(),
+            shrinks: text.shrinks,
         }
     }
 }

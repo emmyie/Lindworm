@@ -273,6 +273,7 @@ fn words(writing: &Writing) -> Words {
         shadow_color: writing.shadow_color.0,
         shown: writing.shown,
         pictures: writing.pictures.iter().map(frame).collect(),
+        shrinks: writing.shrinks,
         keys: Vec::new(),
         area: None,
     }

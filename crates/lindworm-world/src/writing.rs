@@ -79,6 +79,10 @@ pub struct Text {
     /// their words.
     #[range(0..=30)]
     pub width: Fx,
+    /// Draws the words smaller where they are wider than `width`, instead of going on in
+    /// the next line. For labels that have to fit in every language. Needs a `width`.
+    #[later]
+    pub shrinks: bool,
     pub color: Color,
     /// Which part of the text is at the place of the object.
     pub align: Align,

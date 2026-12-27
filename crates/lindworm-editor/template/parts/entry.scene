@@ -21,5 +21,7 @@ object 00000002 Words
     align Left
     color e8ecf5
     order 2
+    shrinks true
     size 0.55
     text Write here
+    width 9.2

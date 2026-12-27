@@ -25,6 +25,9 @@ pub struct Layout {
     pub signs: Vec<Placed>,
     /// Left, bottom, right and top of all lines.
     pub bounds: [f32; 4],
+    /// How large the letters and their places are drawn, less than 1 if the text had to
+    /// get smaller to fit. The `bounds` are of what is drawn.
+    pub shrunk: f32,
 }
 
 /// A letter or a picture, and where it starts on its line.
@@ -82,7 +85,8 @@ pub struct Sources<'a> {
 }
 
 impl Layout {
-    /// With a `width`, lines that would be longer go on in the next one.
+    /// With a `width`, lines that would be longer go on in the next one, or all of the
+    /// text gets smaller if its words say so.
     pub fn new(
         words: &Words,
         width: Option<f32>,
@@ -91,10 +95,16 @@ impl Layout {
     ) -> Layout {
         let parts = parts(words, sources);
         let clusters = clusters(&parts, shaping);
-        let lines = lines(&parts, &clusters, width);
+        let lines = lines(&parts, &clusters, width.filter(|_| !words.shrinks));
         let lengths = lines.iter().map(|line| length(&parts, &clusters[line.clone()]));
         let lengths: Vec<f32> = lengths.collect();
-        let width = width.unwrap_or_else(|| lengths.iter().copied().fold(0.0, f32::max));
+        let longest = lengths.iter().copied().fold(0.0, f32::max);
+        let shrunk = match width {
+            Some(width) if words.shrinks && longest > width => width / longest,
+            _ => 1.0,
+        };
+        // In capital heights of the letters as they are drawn, which are the smaller ones.
+        let width = width.map_or(longest, |width| width / shrunk);
         let face = &sources.faces[0];
         let distance = face.line / face.capital;
         let height = 1.0 + distance * (lines.len() - 1) as f32;
@@ -116,7 +126,8 @@ impl Layout {
                 x += cluster.width;
             }
         }
-        Layout { signs, bounds: [left, top - height, left + width, top] }
+        let bounds = [left, top - height, left + width, top].map(|side| side * shrunk);
+        Layout { signs, bounds, shrunk }
     }
 }
 
