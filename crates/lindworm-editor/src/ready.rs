@@ -53,6 +53,15 @@ button menu_back
   PadB
 ";
 
+/// The bumpers of a controller turn pages. A game with tabs gets these two.
+const PAGE_ACTIONS: &str = "
+button menu_next_page
+  PadRightBumper
+
+button menu_last_page
+  PadLeftBumper
+";
+
 /// What can be added to an interface.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ready {
@@ -152,18 +161,25 @@ pub fn making(document: &Document, name: &str) -> Option<Vec<Change>> {
         }
     }
     if name != BAR && scene_text(name).is_none() {
-        changes.extend(adding_actions(document));
+        changes.extend(adding_actions(document, false));
     }
     Some(changes)
 }
 
-/// The actions of menus, if the game has none yet and there is space for them.
-fn adding_actions(document: &Document) -> Option<Change> {
+/// The actions of menus, and with `tabs` those that turn pages, as far as the game has
+/// none of them yet and there is space for them.
+fn adding_actions(document: &Document, tabs: bool) -> Option<Change> {
     let actions = &document.all().actions;
-    let is_known =
-        ["menu_move", "menu_press", "menu_back"].iter().any(|it| actions.get(it).is_some());
-    let text = format!("{}\n{ACTIONS}", actions.write().trim_end());
-    let more = Actions::parse(&text).ok().filter(|_| !is_known)?;
+    let has_none = |names: &[&str]| names.iter().all(|it| actions.get(it).is_none());
+    let mut wanted = String::new();
+    if has_none(&["menu_move", "menu_press", "menu_back"]) {
+        wanted.push_str(ACTIONS);
+    }
+    if tabs && has_none(&["menu_next_page", "menu_last_page"]) {
+        wanted.push_str(PAGE_ACTIONS);
+    }
+    let text = format!("{}\n{wanted}", actions.write().trim_end());
+    let more = Actions::parse(&text).ok().filter(|_| !wanted.is_empty())?;
     Some(Change::SetActions(more))
 }
 
@@ -290,10 +306,15 @@ impl Workspace {
         }
         let scene = source.as_ref().map(|(from, _)| *from);
         let scene = scene.or((ready == Ready::Tabs).then_some(BUTTON));
-        let changes = match scene {
+        let mut changes = match scene {
             Some(scene) => making(&self.document, scene).unwrap_or_default(),
-            None => adding_actions(&self.document).into_iter().collect(),
+            None => adding_actions(&self.document, false).into_iter().collect(),
         };
+        if ready == Ready::Tabs {
+            // They also get the actions that turn their pages.
+            changes.retain(|change| !matches!(change, Change::SetActions(_)));
+            changes.extend(adding_actions(&self.document, true));
+        }
         let next = self.document.new_id();
         let mut adding = Adding { next, objects: Vec::new(), changes, files: Vec::new() };
         let outer = self.outer_for(ready, &mut adding);
@@ -481,6 +502,21 @@ mod tests {
             workspace.undo().unwrap();
             assert_eq!(*workspace.document.all(), before, "{name}");
         }
+    }
+
+    #[test]
+    fn tabs_bring_the_actions_that_turn_their_pages() {
+        let mut bench = Bench::empty("ready-tabs", "Ready");
+        let workspace = &mut bench.workspace;
+        // A game that has the actions of menus, but not these.
+        workspace.update_stage();
+        workspace.add_ready(Ready::Button);
+        let has =
+            |workspace: &Workspace, name| workspace.document.all().actions.get(name).is_some();
+        assert!(has(workspace, "menu_press") && !has(workspace, "menu_next_page"));
+        workspace.update_stage();
+        workspace.add_ready(Ready::Tabs);
+        assert!(has(workspace, "menu_next_page") && has(workspace, "menu_last_page"));
     }
 
     #[test]

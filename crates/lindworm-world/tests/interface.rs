@@ -3,8 +3,8 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Button, EntityId, Entry, Fx, Game, Pad, Picture, Place, Project, Scene, Shape, Sim, Text, Tick,
-    Vec2, fx, vec2,
+    Actions, Button, EntityId, Entry, Fx, Game, Pad, Picture, Place, Project, Scene, Shape, Sim,
+    Text, Tick, Vec2, fx, vec2,
 };
 use lindworm_run::{Recording, check_independent, check_rebuild, check_rollback};
 use lindworm_world::RandomPlayer;
@@ -659,6 +659,37 @@ fn only_one_page_is_there_at_a_time() {
     player.press(Button::Down);
     assert_eq!(player.chosen(), "In sound");
     assert_eq!(player.world.click("In picture"), None);
+}
+
+#[test]
+fn the_actions_for_pages_turn_them_around() {
+    let text = "lindworm-actions 1
+
+button menu_next_page
+  PadRightBumper
+
+button menu_last_page
+  PadLeftBumper
+";
+    let actions = Actions::parse(text).unwrap();
+    let scene = Scene { actions, ..scenes(&[("menu", TABS)]) };
+    let (mut world, issues) = World::load(1, &scene);
+    assert_eq!(issues, []);
+    world.add_scene("menu", Vec2::ZERO);
+    let mut player = Player { world, tick: 0, pad: Pad::default() };
+    player.wait(1);
+    let turn = |player: &mut Player, action: &str| {
+        let pad = player.world.act(&[action], &[], Vec2::ZERO);
+        player.step(pad);
+        player.step(Pad::default());
+        player.chosen().to_owned()
+    };
+    assert_eq!(player.chosen(), "Sound tab");
+    // What is chosen is on the new page, and after the last page comes the first.
+    assert_eq!(turn(&mut player, "menu_next_page"), "In sound");
+    assert_eq!(turn(&mut player, "menu_next_page"), "In picture");
+    assert_eq!(turn(&mut player, "menu_last_page"), "In sound");
+    assert_eq!(player.world.click("In picture"), None, "it is not there");
 }
 
 #[test]

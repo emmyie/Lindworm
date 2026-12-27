@@ -84,7 +84,7 @@ impl Interface<'_> {
     }
 
     /// Everything that can be chosen now in an overlay.
-    fn choices_in(&self, overlay: EntityId) -> Vec<EntityId> {
+    pub(super) fn choices_in(&self, overlay: EntityId) -> Vec<EntityId> {
         let buttons = self.button.iter().filter(|(_, button)| !button.off).map(|(id, _)| id);
         let sliders = self.slider.iter().filter(|(_, slider)| !slider.off).map(|(id, _)| id);
         let pickers = self.picker.iter().filter(|(_, picker)| !picker.off).map(|(id, _)| id);

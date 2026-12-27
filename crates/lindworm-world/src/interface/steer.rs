@@ -14,6 +14,9 @@ use crate::{ActionKind, Button, Keys, Sound, SoundFile};
 const MOVE: &str = "menu_move";
 pub const PRESS: &str = "menu_press";
 pub const BACK: &str = "menu_back";
+/// Turn the pages of tabs, in a game that has them.
+const NEXT_PAGE: &str = "menu_next_page";
+const LAST_PAGE: &str = "menu_last_page";
 
 /// Seconds until a direction that is held counts again, at first and later.
 const FIRST_WAIT: Fx = fx!(0.4);
@@ -37,6 +40,12 @@ pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId])
     if goes_back && interface.overlay[overlay].closes {
         interface.overlay[overlay].is_closing = true;
         play(interface, overlay, None);
+        return;
+    }
+    if let Some(first) = turn_pages(interface, overlay) {
+        follow(interface, first);
+        play_move(interface, overlay);
+        interface.overlay[overlay].chosen = Some(first);
         return;
     }
 
@@ -63,12 +72,40 @@ pub fn steer(interface: &mut Interface, overlay: EntityId, choices: &[EntityId])
 /// What is chosen, or what is highest up if that is gone.
 fn chosen_or_first(interface: &Interface, overlay: EntityId, choices: &[EntityId]) -> EntityId {
     let chosen = interface.overlay[overlay].chosen.filter(|id| choices.contains(id));
-    let highest = |id: &EntityId| {
+    let first = || highest(interface, choices.iter().copied());
+    chosen.or_else(first).expect("an overlay with the keys has choices")
+}
+
+/// The one that is highest up, and of those the one furthest left.
+fn highest(interface: &Interface, among: impl Iterator<Item = EntityId>) -> Option<EntityId> {
+    among.min_by_key(|id| {
         let position = interface.place_of(*id).position;
         (position.y.saturating_mul(-Fx::ONE), position.x)
+    })
+}
+
+/// Turns to the page before or after, if the player asks for that. Returns what is chosen
+/// then: the first choice on that page, or else the first of the whole overlay.
+fn turn_pages(interface: &mut Interface, overlay: EntityId) -> Option<EntityId> {
+    let keys = interface.keys_for(overlay);
+    let (next, last) = (is_pressed(keys, NEXT_PAGE, &[]), is_pressed(keys, LAST_PAGE, &[]));
+    if next == last {
+        return None;
+    }
+    let is_here = |id: &EntityId| {
+        interface.overlay_of(*id) == Some(overlay) && !interface.showing().is_hidden(*id)
     };
-    let first = || choices.iter().copied().min_by_key(highest);
-    chosen.or_else(first).expect("an overlay with the keys has choices")
+    let pages = interface.pages.ids().into_iter().find(is_here)?;
+    let all = interface.objects.children(pages);
+    let shown = interface.pages[pages].shown?;
+    let at = all.iter().position(|page| *page == shown)?;
+    let step = if next { 1 } else { all.len() - 1 };
+    let page = all[(at + step) % all.len()];
+    interface.pages[pages].shown = Some(page);
+    let choices = interface.choices_in(overlay);
+    let is_on_it = |id: &EntityId| interface.objects.parents(*id).any(|outer| outer == page);
+    let on_page = highest(interface, choices.iter().copied().filter(is_on_it));
+    on_page.or_else(|| highest(interface, choices.iter().copied()))
 }
 
 pub fn is_pressed(keys: &Keys, action: &str, others: &[Button]) -> bool {
