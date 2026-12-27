@@ -363,7 +363,9 @@ impl Touches {
         let mut moving = core::mem::take(&mut self.moving);
         self.keep_only(&others, |met| {
             let ends = [met.touch.object, met.touch.other].map(EntityId::index);
-            let is_kept = !met.is_held || !ends.iter().any(|index| colliders.has(*index));
+            // Those of maps are only here while they sleep, so they go as what holds goes.
+            let is_woken = met.is_held || met.touch.cell.is_some();
+            let is_kept = !is_woken || !ends.iter().any(|index| colliders.has(*index));
             if !is_kept {
                 moving.push(*met);
             }

@@ -419,6 +419,7 @@ pub fn fall_asleep(
         rested: false,
     };
     let mut groups: List<Asleep> = (0..count).map(|_| new()).collect();
+    let maps: BTreeSet<EntityId> = world.with_maps().collect();
     // The number of the group for each collider in one.
     let mut inside: Table<u32> = Table::new();
     for id in moving.iter().map(|own| own.id).chain(world.with_maps()) {
@@ -470,6 +471,8 @@ pub fn fall_asleep(
         asleep.rested = rested[number];
         if let Some(group) = asleep.exact.first().map(|exact| exact.object) {
             known.tie(group, &asleep);
+            let maps = asleep.colliders.iter().filter(|id| maps.contains(id));
+            known.laid.extend(maps);
             touches.lay_down(group, asleep);
         }
     }

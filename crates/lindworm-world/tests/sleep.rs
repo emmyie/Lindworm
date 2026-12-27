@@ -736,3 +736,43 @@ fn enough_sleep_and_wake_in_these_worlds() {
     let counts = (asleep, awake, woken, hinged);
     assert!(asleep > 10_000 && awake > 10_000 && woken > 100 && hinged > 100, "{counts:?}");
 }
+
+#[test]
+fn a_touch_with_a_map_that_stops_nothing_stays_while_they_sleep() {
+    let mut world = empty();
+    fixed(&mut world, "Floor", vec2!(0, -1), vec2!(60, 2));
+    // A body in water, which only notes who is in it.
+    let water = map_of(&mut world, Vec2::ZERO, &[[-1, 0], [0, 0]]);
+    world.collider.set(water, Collider { solid: false, ..Collider::default() });
+    let lying = loose(&mut world, "Box", vec2!(0, 0.5));
+    // And a map that sleeps on the floor, over something that only notes what is in it.
+    let block = map_of(&mut world, vec2!(9.5, 0), &[[0, 0]]);
+    world.body.set(block, Body::default());
+    let sensor = fixed(&mut world, "Sensor", vec2!(10, 0.5), SMALL);
+    world.collider[sensor].solid = false;
+    let pairs = [(lying, water), (block, sensor)];
+    let count = |world: &World, (one, other): (EntityId, EntityId)| {
+        world.touches.of(one).filter(|touch| touch.other == other).count()
+    };
+    run(&mut world, 100);
+    assert!(world.touches.is_asleep(lying) && world.touches.is_asleep(block));
+    for pair in pairs {
+        assert_eq!(count(&world, pair), 1, "{pair:?}");
+        assert!(!world.touches.between(pair.0, pair.1).expect("a touch").is_new);
+    }
+    // A push wakes them, and they touch as before and not anew. A box that lies in two tiles
+    // touches them in two directions.
+    for id in [lying, block] {
+        world.body[id].velocity = vec2!(0.5, 0);
+    }
+    run(&mut world, 1);
+    assert!(!world.touches.is_asleep(lying) && !world.touches.is_asleep(block));
+    for (one, other) in pairs {
+        let touches: Vec<_> = world.touches.of(one).filter(|touch| touch.other == other).collect();
+        let is_twice = touches.iter().enumerate().any(|(number, touch)| {
+            touches.iter().skip(number + 1).any(|next| next.away == touch.away)
+        });
+        assert!(!touches.is_empty() && !is_twice, "{one:?} {other:?}");
+        assert!(touches.iter().all(|touch| !touch.is_new), "{one:?} {other:?}");
+    }
+}

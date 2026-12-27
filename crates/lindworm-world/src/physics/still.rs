@@ -50,6 +50,8 @@ pub struct Known {
     tied: Table<Vec<EntityId>>,
     /// The group of each collider and map that belongs to a sleeping body.
     inner: Table<EntityId>,
+    /// Maps that fell asleep, whose touches are looked at once more in the next tick.
+    pub laid: Vec<EntityId>,
     /// What this tick changed: the places in the pool of all that is new here, and of all that
     /// is not here any more or was replaced.
     pub fresh: Marks,
@@ -104,6 +106,9 @@ impl Still {
         known.restless.clear();
         known.disturbed.clear();
         (known.fresh, known.gone) = (Marks::default(), Marks::default());
+        for id in core::mem::take(&mut known.laid) {
+            known.fresh.add(id.index());
+        }
         known.watch(world, touches);
         (known, looked)
     }
@@ -128,6 +133,7 @@ impl Known {
             disturbed: Vec::new(),
             tied: Table::new(),
             inner: Table::new(),
+            laid: Vec::new(),
             fresh: Marks::default(),
             gone: Marks::default(),
             memory: Memory::default(),
@@ -334,6 +340,11 @@ impl Known {
     /// The parts of what stands still at these places, in the order of the objects.
     pub fn parts_at(&self, places: &Marks) -> impl Iterator<Item = &(Area, Part)> {
         places.iter().filter_map(|index| self.kept.at_index(index)).flat_map(|(_, it)| &it.parts)
+    }
+
+    /// Whether it is new among what stands still, or other than it was.
+    pub fn is_fresh(&self, id: EntityId) -> bool {
+        self.fresh.has(id.index())
     }
 
     /// Whether somebody worked out before whether these two parts touch.

@@ -104,7 +104,12 @@ impl Tick {
         let mut cells = Reader::new(map.cells());
         for index in parts {
             let (part, area) = (&self.solver.parts[index], &self.areas[index]);
-            let is_near = part.mover != surface.mover && area.meets(&surface.area);
+            // What stands still is only looked at when one of the two is new, as a sleeping
+            // map is with what stands around it.
+            let is_new = surface.sleeper.is_some()
+                && part.sleeper.is_none()
+                && (self.known.is_fresh(map.object) || self.known.is_fresh(part.object));
+            let is_near = (part.mover != surface.mover || is_new) && area.meets(&surface.area);
             let is_plain = part.is_plain && map.meets().is_plain();
             if !is_near || !is_plain && !self.world.agree_with(part.object, map.meets()) {
                 continue;

@@ -400,7 +400,11 @@ impl Tick {
         });
         let mut near = tick.known.fresh_places(is_all_near);
         let of_maps = tick.world.maps().map(|map| (tick.mover_of(map.object), map));
-        for (mover, map) in of_maps.filter(|(mover, _)| *mover != 0) {
+        // Also what is around a map that just fell asleep.
+        let is_looked_at = |mover: u32, map: EntityId| {
+            mover != 0 || tick.known.is_fresh(map) && tick.sleeper_of(map).is_some()
+        };
+        for (mover, map) in of_maps.filter(|(mover, map)| is_looked_at(*mover, map.object)) {
             if let Some(area) = map.wide_area(&tick.solver.movers[mover]) {
                 tick.known.places_near(&area, |place| _ = near.add(place));
             }
