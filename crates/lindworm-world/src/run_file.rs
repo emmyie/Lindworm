@@ -101,9 +101,10 @@ impl RunFile {
             run.read_line(line).map_err(|problem| format!("line {number}: {problem}"))?;
         }
         let above = start.lines().count() as u64;
-        let scenes = unpack(scenes).ok_or("the packed rows of the scenes are damaged")?;
+        let (scenes, packed) = unpack(scenes).ok_or("the packed rows of the scenes are damaged")?;
         run.scenes = Scene::parse(&scenes).map_err(|error| {
-            format!("line {}: {}", above + u64::from(error.line), error.problem)
+            let line = above + line_in_file(&packed, u64::from(error.line));
+            format!("line {line}: {}", error.problem)
         })?;
         Ok(run)
     }
@@ -175,22 +176,54 @@ fn add_rows(text: &mut String, rows: &str) {
     text.push('\n');
 }
 
-/// The scenes with their packed rows put back.
-fn unpack(scenes: &str) -> Option<String> {
-    let mut text = String::new();
+/// Where packed rows were put back, and how many lines they are there and in the file.
+struct Packed {
+    first: u64,
+    rows: u64,
+    written: u64,
+}
+
+/// The scenes with their packed rows put back, and where those are.
+fn unpack(scenes: &str) -> Option<(String, Vec<Packed>)> {
+    let (mut text, mut packed) = (String::new(), Vec::new());
+    let mut number = 1;
     let mut lines = scenes.split_inclusive('\n');
     while let Some(line) = lines.next() {
         let Some(length) = line.strip_prefix(PACKED) else {
             text.push_str(line);
+            number += 1;
             continue;
         };
         let length = length.trim().parse().ok()?;
-        let packed = lines.by_ref().take_while(|line| line.trim_end() != PACKED_END);
-        let bytes = from_base64(packed.flat_map(|line| line.trim_end().bytes()))?;
+        let letters = lines.by_ref().take_while(|line| line.trim_end() != PACKED_END);
+        let letters: Vec<&str> = letters.collect();
+        let bytes = from_base64(letters.iter().flat_map(|line| line.trim_end().bytes()))?;
         let rows = decompress_to_vec_with_limit(&bytes, length).ok()?;
-        text.push_str(core::str::from_utf8(&rows).ok()?);
+        let rows = core::str::from_utf8(&rows).ok()?;
+        text.push_str(rows);
+        // In the file, they have a line before them and one after them.
+        let block = Packed {
+            first: number,
+            rows: rows.lines().count() as u64,
+            written: letters.len() as u64 + 2,
+        };
+        number += block.rows;
+        packed.push(block);
     }
-    Some(text)
+    Some((text, packed))
+}
+
+/// The line in the file of a line of the unpacked scenes. For one of the packed rows, it is the
+/// line before them.
+fn line_in_file(packed: &[Packed], line: u64) -> u64 {
+    let mut fewer = 0;
+    for block in packed.iter().take_while(|block| block.first <= line) {
+        if line < block.first + block.rows {
+            return block.first - fewer;
+        }
+        fewer += block.rows.saturating_sub(block.written);
+    }
+    line - fewer
 }
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -310,6 +343,11 @@ mod tests {
         // Git can change the ends of the lines on Windows.
         assert_eq!(RunFile::parse(&written.replace('\n', "\r\n")), Ok(run));
         assert!(RunFile::parse(&written.replacen("\npacked ", "\npacked x", 1)).is_err());
+        // A mistake after the packed rows is named by its line in the file.
+        let wrong = written.replacen("\nobject 00000002", "\nobject two", 1);
+        let line = 1 + wrong.lines().position(|line| line.starts_with("object two")).unwrap();
+        let problem = RunFile::parse(&wrong).unwrap_err();
+        assert!(problem.starts_with(&format!("line {line}: ")), "{problem}");
         assert!(RunFile::parse(&written[..written.len() / 2]).is_err());
     }
 
