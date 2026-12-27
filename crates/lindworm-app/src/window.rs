@@ -67,6 +67,11 @@ pub trait Program: 'static {
         None
     }
 
+    /// The small pictures of parts of maps that the layers use, if any.
+    fn charts(&mut self) -> Option<&mut Atlas> {
+        None
+    }
+
     /// The letters of a game that the layers use, if any.
     fn signs(&mut self) -> Option<&mut Atlas> {
         None
@@ -233,6 +238,9 @@ impl<P: Program> App<P> {
         }
         if let Some(signs) = self.program.signs() {
             renderer.load_signs(signs);
+        }
+        if let Some(charts) = self.program.charts() {
+            renderer.load_charts(charts);
         }
         let program = now.elapsed();
         let drawn = renderer.draw(&layers, self.controls.wants_times);

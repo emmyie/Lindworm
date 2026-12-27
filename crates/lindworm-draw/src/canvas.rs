@@ -8,6 +8,9 @@ pub struct Canvas {
     pub view_half: [f32; 2],
     /// The world position in the middle of the view. Move it to shake or scroll.
     pub camera: [f32; 2],
+    /// How much of the world one pixel of the screen covers, or 0 if nobody said it. Maps whose
+    /// cells are smaller than a few pixels are drawn as charts then.
+    pub pixel: f32,
     pub background: Color,
     /// How strongly what glows shines on what is around it, from 0 to 1.
     pub bloom: f32,
@@ -34,7 +37,7 @@ impl Canvas {
     pub fn new(view_half: [f32; 2]) -> Canvas {
         let (shapes, corners) = (Vec::new(), Vec::new());
         let (camera, background, bloom) = ([0.0; 2], Color::hex(0), 0.0);
-        Canvas { view_half, camera, background, bloom, shapes, corners }
+        Canvas { view_half, camera, pixel: 0.0, background, bloom, shapes, corners }
     }
 
     /// Draws a box as a form with straight sides that goes around these corners, in one

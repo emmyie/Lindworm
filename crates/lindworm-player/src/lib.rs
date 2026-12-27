@@ -1,6 +1,7 @@
 //! Shows a game, plays its sounds and lets people play it. The editor and exported games share
 //! this, so that a game looks and feels the same in both.
 
+mod charts;
 mod fonts;
 mod hands;
 mod icon;

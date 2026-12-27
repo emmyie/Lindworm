@@ -1,8 +1,11 @@
+use std::cell::{RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use lindworm_draw::{Atlas, Color, Shape, Spot};
 use lindworm_link::{Drawn, FrameInfo};
+
+use crate::charts::Charts;
 use lindworm_world::{Grid, Tile};
 
 /// Red, green, blue and opacity.
@@ -24,6 +27,8 @@ pub struct Pictures {
     loaded: BTreeMap<String, Loaded>,
     /// Whether another arrangement can show more than this one.
     must_arrange: bool,
+    /// Small pictures of parts of maps, which are made while they are drawn.
+    charts: RefCell<Charts>,
 }
 
 /// Where and how a tile is shown.
@@ -84,7 +89,8 @@ impl Seen {
 impl Default for Pictures {
     fn default() -> Pictures {
         let atlas = Atlas::new(FIRST_SIZE, DEPTH).aligned(ALIGNED);
-        Pictures { atlas, loaded: BTreeMap::new(), must_arrange: false }
+        let charts = RefCell::default();
+        Pictures { atlas, loaded: BTreeMap::new(), must_arrange: false, charts }
     }
 }
 
@@ -99,6 +105,7 @@ impl Pictures {
     pub fn add(&mut self, name: &str, file: &[u8]) -> Result<(), String> {
         let image = Image::read(file)?;
         let old = self.loaded.insert(name.to_owned(), Loaded { image, spot: None });
+        self.charts.get_mut().clear();
         // The atlas cannot give space back, so a replaced picture starts it over.
         self.must_arrange |= old.is_some() || !self.place(name);
         Ok(())
@@ -106,6 +113,7 @@ impl Pictures {
 
     pub fn remove(&mut self, name: &str) {
         self.loaded.remove(name);
+        self.charts.get_mut().clear();
         self.must_arrange |= self.has_left_out();
     }
 
@@ -113,6 +121,7 @@ impl Pictures {
     pub fn arrange(&mut self) {
         if std::mem::take(&mut self.must_arrange) {
             self.place_all();
+            self.charts.get_mut().clear();
         }
     }
 
@@ -146,6 +155,44 @@ impl Pictures {
 
     pub fn atlas(&mut self) -> &mut Atlas {
         &mut self.atlas
+    }
+
+    /// The small pictures of parts of maps, if there are any yet.
+    pub fn charts_atlas(&mut self) -> Option<&mut Atlas> {
+        self.charts.get_mut().atlas()
+    }
+
+    /// Call this before the views of each new picture are drawn, into an area that has this many
+    /// pixels of the screen per unit.
+    pub fn begin_frame(&self, scale: f32) {
+        self.charts.borrow_mut().begin(scale);
+    }
+
+    pub(crate) fn charts(&self) -> RefMut<'_, Charts> {
+        self.charts.borrow_mut()
+    }
+
+    /// The mean color of all pixels of a frame, which are multiplied with their opacity.
+    pub(crate) fn mean(&self, frame: &FrameInfo, number: i32) -> [u8; 4] {
+        let Some(Image { width, height, pixels }) =
+            self.loaded.get(&frame.picture).map(|it| &it.image)
+        else {
+            // As strong as the box that is shown for a tile without a picture.
+            let Color([r, g, b, _]) = MISSING;
+            return [r / 4, g / 4, b / 4, 64];
+        };
+        let whole = Spot { left: 0, top: 0, width: *width, height: *height };
+        let Some(spot) = part(whole, frame, number) else { return [0; 4] };
+        let mut sum = [0u64; 4];
+        for row in spot.top..spot.top + spot.height {
+            let start = ((row * width + spot.left) * DEPTH) as usize;
+            let line = &pixels[start..start + (spot.width * DEPTH) as usize];
+            for pixel in line.as_chunks::<4>().0 {
+                sum = std::array::from_fn(|part| sum[part] + u64::from(pixel[part]));
+            }
+        }
+        let count = u64::from(spot.width * spot.height).max(1);
+        sum.map(|part| ((part + count / 2) / count) as u8)
     }
 
     fn place(&mut self, name: &str) -> bool {

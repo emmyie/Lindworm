@@ -326,6 +326,7 @@ impl<W: Project> Program for Player<W> {
         self.mouse = fit.mouse(from_middle);
         self.window = fit.window();
         self.fonts.begin_frame();
+        self.pictures.begin_frame(1.0);
         let media = Media { pictures: &self.pictures, fonts: &self.fonts };
         let mut layers = layers(&views, viewport, media);
         if let (Some(Layer { canvas, .. }), Some(top)) = (layers.last_mut(), views.last()) {
@@ -345,6 +346,10 @@ impl<W: Project> Program for Player<W> {
 
     fn signs(&mut self) -> Option<&mut Atlas> {
         Some(self.fonts.atlas())
+    }
+
+    fn charts(&mut self) -> Option<&mut Atlas> {
+        self.pictures.charts_atlas()
     }
 }
 

@@ -1,0 +1,390 @@
+//! Charts: small pictures of parts of maps, which are drawn instead of their tiles once a cell is
+//! only a few pixels on the screen. One pixel of a chart is the mean of the tiles of one cell, or
+//! of a square of cells further out. Only what changed is made again.
+
+use std::collections::BTreeMap;
+
+use lindworm_draw::{Atlas, Canvas, Color, Shape, Spot};
+use lindworm_link::{Drawn, MapInfo};
+use lindworm_world::{Cell, Cells, Quarters, Tile};
+
+/// Cells at most this many pixels wide or high are shown by charts only, and from twice as many
+/// by tiles only. In between, the one fades into the other.
+const FAR: f32 = 2.0;
+/// The width and height of one chart, in pixels.
+const SIDE: u32 = 16;
+/// The width and height of the atlas of all charts, in charts. A screen has room for fewer.
+const ACROSS: u32 = 128;
+/// The levels of charts. In one of level 0, a pixel is a cell. In each level after that, it is a
+/// square of four times as many cells to each side.
+const LEVELS: u32 = 3;
+/// About how many chunks of maps are looked at for one picture, so that no frame takes long. The
+/// rest follows in the next ones.
+const MOST_CHUNKS: u32 = 8192;
+
+/// How strongly the charts and the tiles of a map are drawn, from 0 to 1. Nothing is drawn with 0.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Detail {
+    pub charts: f32,
+    pub tiles: f32,
+}
+
+/// The level in which a pixel of a chart is at least one of the screen.
+fn level_for(cell: f32) -> u32 {
+    let coarser = [1.0, 0.25].into_iter().take_while(|limit| cell < *limit);
+    coarser.count() as u32
+}
+
+/// Which chart: that of an object, of a level, and of a block, counted in blocks up and to the
+/// right.
+type Place = (u64, u32, [i32; 2]);
+
+struct Chart {
+    spot: Spot,
+    /// The chunks of the block that have to be looked at again, row by row from the bottom.
+    stale: Vec<bool>,
+    pixels: Vec<u8>,
+    /// The last picture that showed it.
+    seen: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct Charts {
+    atlas: Option<Atlas>,
+    charts: BTreeMap<Place, Chart>,
+    /// All that was seen of each map. It shares its chunks with the map, so it costs little.
+    known: BTreeMap<u64, Cells>,
+    /// Spots of charts that are gone.
+    free: Vec<Spot>,
+    /// How many spots were ever used.
+    used: u32,
+    /// How many pixels of the screen one unit of the area that is drawn into has, or 0 for 1.
+    scale: f32,
+    /// Counts the pictures.
+    picture: u64,
+    /// How many chunks were looked at for this picture.
+    looked: u32,
+}
+
+impl Charts {
+    /// Begins another picture, into an area that has this many pixels of the screen per unit.
+    pub fn begin(&mut self, scale: f32) {
+        self.scale = scale;
+        self.picture += 1;
+        self.looked = 0;
+    }
+
+    /// Forgets all charts, such as after a picture of tiles changed.
+    pub fn clear(&mut self) {
+        let (atlas, scale, picture) = (self.atlas.take(), self.scale, self.picture);
+        *self = Charts { atlas, scale, picture, ..Charts::default() };
+    }
+
+    /// How many pixels of the screen a cell of a map has to each side.
+    fn pixels_of_a_cell(&self, canvas: &Canvas, item: &Drawn) -> f32 {
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        2.0 * item.half[0].min(item.half[1]) / canvas.pixel * scale
+    }
+
+    /// How strongly the charts and the tiles of a map are drawn. Charts fade in behind the tiles
+    /// first, so that only the holes of tiles change, and then the tiles fade out in front of
+    /// them.
+    pub fn detail(&self, canvas: &Canvas, item: &Drawn) -> Detail {
+        let cell = self.pixels_of_a_cell(canvas, item);
+        // Without a size of a pixel, nobody knows how large a cell is on the screen.
+        let gone = if canvas.pixel > 0.0 { (2.0 - cell / FAR).clamp(0.0, 1.0) } else { 0.0 };
+        Detail { charts: (gone * 2.0).min(1.0), tiles: (2.0 - gone * 2.0).min(1.0) }
+    }
+
+    /// Where the charts are, if there are any.
+    pub fn atlas(&mut self) -> Option<&mut Atlas> {
+        self.atlas.as_mut()
+    }
+
+    /// Draws the charts of the part of a map that is in `seen`, which is counted from the place of
+    /// the map. `color` gives the mean color of a tile.
+    pub fn paint(
+        &mut self,
+        canvas: &mut Canvas,
+        item: &Drawn,
+        map: &MapInfo,
+        seen: [Quarters; 2],
+        strength: f32,
+        color: &mut dyn FnMut(Tile) -> [u8; 4],
+    ) {
+        self.take_over(item.object, map, seen);
+        let level = level_for(self.pixels_of_a_cell(canvas, item));
+        let across = Cells::CHUNK_SIDE << (2 * level);
+        let [least, most] = map.grid.around(seen[0], seen[1]);
+        let Some([low, high]) = self.known.get(&item.object).and_then(Cells::room) else { return };
+        let [left, bottom] = [least.x.max(low.x), least.y.max(low.y)];
+        let [right, top] = [most.x.min(high.x), most.y.min(high.y)];
+        if left > right || bottom > top {
+            return;
+        }
+        let tint = Color(item.color).opacity(strength);
+        for row in bottom.div_euclid(across)..=top.div_euclid(across) {
+            for column in left.div_euclid(across)..=right.div_euclid(across) {
+                let place = (item.object, level, [row, column]);
+                if let Some(spot) = self.chart(place, color) {
+                    let first = Cell::new(column * across, row * across);
+                    canvas.shapes.push(shape(item, map, first, across, spot, tint));
+                }
+            }
+        }
+    }
+
+    /// Takes over what changed in a map since it was seen the last time.
+    fn take_over(&mut self, object: u64, map: &MapInfo, seen: [Quarters; 2]) {
+        let known = self.known.entry(object).or_default();
+        let (changed, mut gone) = map.cells.changed_since(known);
+        // Those that are not in view were left out of the picture, and are still there.
+        gone.retain(|first| {
+            let last = first.beside(Cells::CHUNK_SIDE - 1, Cells::CHUNK_SIDE - 1);
+            let [start, end] = map.grid.room([*first, last]);
+            (0..2).all(|axis| start[axis] <= seen[1][axis] && end[axis] >= seen[0][axis])
+        });
+        if changed.is_empty() && gone.is_empty() {
+            return;
+        }
+        known.apply(&changed, &gone);
+        for first in changed.chunks().map(|(first, _)| first).chain(gone) {
+            let [row, column] = [first.y, first.x].map(|at| at.div_euclid(Cells::CHUNK_SIDE));
+            for level in 0..LEVELS {
+                let chunks = 1 << (2 * level);
+                let block = [row, column].map(|at| at.div_euclid(chunks));
+                if let Some(chart) = self.charts.get_mut(&(object, level, block)) {
+                    let [up, right] = [row, column].map(|at| at.rem_euclid(chunks));
+                    chart.stale[(up * chunks + right) as usize] = true;
+                }
+            }
+        }
+    }
+
+    /// Where the chart of a block is, with all that changed in it taken over as far as there is
+    /// time for it. Nothing if there is nothing to see.
+    fn chart(&mut self, place: Place, color: &mut dyn FnMut(Tile) -> [u8; 4]) -> Option<Spot> {
+        let (object, level, [row, column]) = place;
+        let chunks = 1i32 << (2 * level);
+        let across = Cells::CHUNK_SIDE * chunks;
+        let first = Cell::new(column * across, row * across);
+        let known = self.known.get(&object)?;
+        if !self.charts.contains_key(&place) {
+            known.chunks_within(first, first.beside(across - 1, across - 1)).next()?;
+            let chart = Chart {
+                spot: self.spot()?,
+                stale: vec![true; (chunks * chunks) as usize],
+                pixels: vec![0; (SIDE * SIDE * 4) as usize],
+                seen: self.picture,
+            };
+            self.charts.insert(place, chart);
+        }
+        let known = self.known.get(&object)?;
+        let chart = self.charts.get_mut(&place)?;
+        chart.seen = self.picture;
+        let mut is_new = false;
+        for (index, is_stale) in (0..).zip(&mut chart.stale) {
+            if !*is_stale || self.looked >= MOST_CHUNKS {
+                continue;
+            }
+            let part = [index % chunks, index / chunks];
+            let at = first.beside(part[0] * Cells::CHUNK_SIDE, part[1] * Cells::CHUNK_SIDE);
+            let chunk = known.chunks_within(at, at).next().map(|(_, tiles)| tiles);
+            chart_chunk(&mut chart.pixels, chunks as u32, part.map(|at| at as u32), chunk, color);
+            (*is_stale, is_new) = (false, true);
+            self.looked += 1;
+        }
+        if is_new {
+            self.atlas.as_mut()?.write(chart.spot, &chart.pixels);
+        }
+        let is_seen = chart.pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0);
+        is_seen.then_some(chart.spot)
+    }
+
+    /// A spot for another chart. If all are taken, those that the last picture did not show make
+    /// room.
+    fn spot(&mut self) -> Option<Spot> {
+        self.atlas.get_or_insert_with(|| Atlas::new(ACROSS * SIDE, 4));
+        if let Some(spot) = self.free.pop() {
+            return Some(spot);
+        }
+        if self.used < ACROSS * ACROSS {
+            let [column, row] = [self.used % ACROSS, self.used / ACROSS];
+            self.used += 1;
+            return Some(Spot { left: column * SIDE, top: row * SIDE, width: SIDE, height: SIDE });
+        }
+        let (old, free) = (self.picture.saturating_sub(1), &mut self.free);
+        self.charts.retain(|_, chart| {
+            let is_kept = chart.seen >= old;
+            if !is_kept {
+                free.push(chart.spot);
+            }
+            is_kept
+        });
+        self.free.pop()
+    }
+}
+
+/// Writes the pixels of one chunk into those of a chart of `chunks` chunks to each side. The chunk
+/// is the one `part` to the right and up. Without tiles, it is empty.
+fn chart_chunk(
+    pixels: &mut [u8],
+    chunks: u32,
+    [right, up]: [u32; 2],
+    tiles: Option<&[u16]>,
+    color: &mut dyn FnMut(Tile) -> [u8; 4],
+) {
+    // How many pixels of the chart the chunk has to each side, and how many cells each stands for.
+    let (own, cells) = (SIDE / chunks, chunks);
+    for y in 0..own {
+        for x in 0..own {
+            let mut sum = [0u32; 4];
+            let square = (y * cells..(y + 1) * cells)
+                .flat_map(|row| (x * cells..(x + 1) * cells).map(move |column| (row, column)));
+            let found = square.filter_map(|(row, column)| {
+                Tile::from_bits(tiles?[(row * SIDE + column) as usize])
+            });
+            for tile in found {
+                let color = color(tile);
+                sum = std::array::from_fn(|part| sum[part] + u32::from(color[part]));
+            }
+            let mean = sum.map(|part| ((part + cells * cells / 2) / (cells * cells)) as u8);
+            // The first row of pixels is the top one.
+            let at = ((SIDE - 1 - up * own - y) * SIDE + right * own + x) as usize * 4;
+            pixels[at..at + 4].copy_from_slice(&mean);
+        }
+    }
+}
+
+/// The shape of the chart of a square of `across` cells whose lower left one is `first`.
+fn shape(item: &Drawn, map: &MapInfo, first: Cell, across: i32, spot: Spot, color: Color) -> Shape {
+    let middle = |cell| map.grid.middle(cell);
+    let start = middle(first);
+    // How far it is from one cell to the next, to the right and up. Rows or columns that are
+    // shifted against each other are shifted back every second time.
+    let step = |other: Cell| [0, 1].map(|axis| (middle(other)[axis] - start[axis]) as f32 / 2.0);
+    let (right, up) = (step(first.beside(2, 0)), step(first.beside(0, 2)));
+    let (sine, cosine) = item.angle.sin_cos();
+    let world = |[x, y]: [f32; 2]| {
+        let [x, y] = [x * item.half[0] / 2.0, y * item.half[1] / 2.0];
+        [x * cosine - y * sine, x * sine + y * cosine]
+    };
+    let half = across as f32 / 2.0;
+    let center = [0, 1].map(|axis| {
+        let from_start = (start[axis] - map.start[axis]) as f32;
+        from_start + (right[axis] + up[axis]) * (half - 0.5)
+    });
+    let center = world(center);
+    let center = [item.center[0] + center[0], item.center[1] + center[1]];
+    let side = world(right.map(|way| way * half));
+    let down = world(up.map(|way| -way * half));
+    Shape::chart(center, side, down, spot, color)
+}
+
+#[cfg(test)]
+mod tests {
+    use lindworm_world::Grid;
+
+    use super::*;
+
+    fn map(cells: &Cells, grid: Grid) -> MapInfo {
+        MapInfo {
+            frame: Default::default(),
+            cells: cells.clone(),
+            gone: None,
+            swaps: Vec::new(),
+            grid,
+            ground: None,
+            by_row: false,
+            start: [0; 2],
+        }
+    }
+
+    fn item() -> Drawn {
+        Drawn {
+            object: 1,
+            center: [0.0; 2],
+            angle: 0.0,
+            half: [0.5; 2],
+            color: [255; 4],
+            glow: 0.0,
+            look: lindworm_link::DrawnLook::TileRow(0),
+            area: None,
+            repeat: [0.0; 2],
+        }
+    }
+
+    /// Red for tile 1, and green for tile 2.
+    fn color(tile: Tile) -> [u8; 4] {
+        if tile.number == 1 { [200, 0, 0, 255] } else { [0, 200, 0, 255] }
+    }
+
+    fn painted(charts: &mut Charts, cells: &Cells, pixel: f32) -> (Canvas, Vec<[u8; 4]>) {
+        let mut canvas = Canvas::new([1000.0; 2]);
+        canvas.pixel = pixel;
+        charts.begin(1.0);
+        let seen = [[-100_000; 2], [100_000; 2]];
+        let map = map(cells, Grid::Square);
+        charts.paint(&mut canvas, &item(), &map, seen, 1.0, &mut |tile| color(tile));
+        // The pixel of the first chart that shows the first cell, at its lower left.
+        let pixels = canvas.shapes.iter().map(|shape| {
+            let spot = shape.spot.map(|at| at as u32);
+            let chart = charts
+                .charts
+                .values()
+                .find(|chart| [chart.spot.left, chart.spot.top] == [spot[0], spot[1]]);
+            let at = (15 * 16) * 4;
+            let pixels = &chart.unwrap().pixels[at..at + 4];
+            [pixels[0], pixels[1], pixels[2], pixels[3]]
+        });
+        let pixels = pixels.collect();
+        (canvas, pixels)
+    }
+
+    #[test]
+    fn a_chart_covers_its_cells_and_changes_with_them() {
+        let mut cells = Cells::default();
+        cells.set(Cell::new(0, 0), Some(Tile::new(1)));
+        cells.set(Cell::new(16, 0), Some(Tile::new(2)));
+        let mut charts = Charts::default();
+        let (canvas, pixels) = painted(&mut charts, &cells, 1.0);
+        let centers: Vec<_> = canvas.shapes.iter().map(|shape| shape.center).collect();
+        assert_eq!(centers, [[8.0, 8.0], [24.0, 8.0]], "two chunks of 16 cells of 1 unit");
+        assert_eq!(pixels, [[200, 0, 0, 255], [0, 200, 0, 255]]);
+        cells.set(Cell::new(0, 0), Some(Tile::new(2)));
+        assert_eq!(painted(&mut charts, &cells, 1.0).1, [[0, 200, 0, 255]; 2]);
+        cells.set(Cell::new(16, 0), None);
+        assert_eq!(painted(&mut charts, &cells, 1.0).1, [[0, 200, 0, 255]]);
+    }
+
+    #[test]
+    fn further_out_a_pixel_is_the_mean_of_more_cells() {
+        let mut cells = Cells::default();
+        for x in 0..4 {
+            for y in 0..2 {
+                cells.set(Cell::new(x, y), Some(Tile::new(1)));
+            }
+        }
+        let mut charts = Charts::default();
+        // A cell is half a pixel: one pixel of a chart is 4 x 4 cells, half of which are red.
+        let (canvas, pixels) = painted(&mut charts, &cells, 2.0);
+        assert_eq!(pixels, [[100, 0, 0, 128]]);
+        assert_eq!(canvas.shapes[0].center, [32.0, 32.0], "64 cells to each side");
+    }
+
+    #[test]
+    fn tiles_and_charts_fade_into_each_other_without_a_jump() {
+        let mut canvas = Canvas::new([1.0; 2]);
+        let detail_at = |canvas: &mut Canvas, cell: f32| {
+            canvas.pixel = 1.0 / cell;
+            Charts::default().detail(canvas, &item())
+        };
+        assert_eq!(detail_at(&mut canvas, 4.0), Detail { charts: 0.0, tiles: 1.0 });
+        assert_eq!(detail_at(&mut canvas, 3.0), Detail { charts: 1.0, tiles: 1.0 });
+        assert_eq!(detail_at(&mut canvas, 2.5), Detail { charts: 1.0, tiles: 0.5 });
+        assert_eq!(detail_at(&mut canvas, 2.0), Detail { charts: 1.0, tiles: 0.0 });
+        canvas.pixel = 0.0;
+        let far = Detail { charts: 0.0, tiles: 1.0 };
+        assert_eq!(Charts::default().detail(&canvas, &item()), far);
+    }
+}

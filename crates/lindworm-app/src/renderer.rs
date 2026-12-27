@@ -31,6 +31,8 @@ struct ShapePainter {
     corners: wgpu::Texture,
     /// The letters of games.
     signs: wgpu::Texture,
+    /// Small pictures of parts of maps.
+    charts: wgpu::Texture,
     bindings: wgpu::BindGroup,
     /// It was said that something is too large, which is enough once.
     has_told_too_large: bool,
@@ -93,10 +95,11 @@ impl ShapePainter {
         });
         let letters = atlas_texture(device, 1, LETTERS);
         // With room for all its smaller copies, which the shader may ask for.
-        let pictures = atlas_texture(device, 1 << SMALLER_PICTURES, PICTURES);
+        let pictures = picture_texture(device, 1 << SMALLER_PICTURES);
         let corners = corner_texture(device, 1);
         let signs = atlas_texture(device, 1, LETTERS);
-        let textures = [&letters, &pictures, &corners, &signs];
+        let charts = atlas_texture(device, 1, PICTURES);
+        let textures = [&letters, &pictures, &corners, &signs, &charts];
         let bindings = bind(device, &pipeline, &target_size, textures);
         let buffers = vec![shape_buffer(device, 1024)];
         let has_told_too_large = false;
@@ -110,6 +113,7 @@ impl ShapePainter {
             pictures,
             corners,
             signs,
+            charts,
             bindings,
             has_told_too_large,
         }
@@ -234,10 +238,22 @@ impl ShapePainter {
             return;
         }
         if self.pictures.width() != atlas.size() {
-            self.pictures = atlas_texture(device, atlas.size(), PICTURES);
+            self.pictures = picture_texture(device, atlas.size());
             self.bind_again(device);
         }
         upload_pictures(queue, &self.pictures, atlas);
+    }
+
+    /// The same for the small pictures of parts of maps.
+    pub fn load_charts(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &mut Atlas) {
+        if self.is_too_large(device, atlas, "charts of maps") {
+            return;
+        }
+        if self.charts.width() != atlas.size() {
+            self.charts = atlas_texture(device, atlas.size(), PICTURES);
+            self.bind_again(device);
+        }
+        upload(queue, &self.charts, atlas);
     }
 
     /// The same for the letters of a game.
@@ -297,7 +313,8 @@ impl ShapePainter {
 
     fn bind_again(&mut self, device: &wgpu::Device) {
         let ShapePainter { pipeline, target_size, letters, pictures, corners, signs, .. } = self;
-        self.bindings = bind(device, pipeline, target_size, [letters, pictures, corners, signs]);
+        let textures = [letters, pictures, corners, signs, &self.charts];
+        self.bindings = bind(device, pipeline, target_size, textures);
     }
 }
 
@@ -454,7 +471,11 @@ fn to_pixels(layer: &Layer) -> impl Iterator<Item = Shape> {
             turn: [shape.turn[0], -shape.turn[1]],
             border: shape.border * scale[1],
             blur: shape.blur * scale[1],
-            corners: shape.corners.map(|corner| corner * scale[1]),
+            corners: match shape.corners {
+                // Two directions, which go down on the screen as they go up in the world.
+                [a, b, c, d] if shape.is_chart() => [a, -b, c, -d].map(|way| way * scale[1]),
+                corners => corners.map(|corner| corner * scale[1]),
+            },
             clip: [
                 clip_left.max(edges[0]),
                 clip_top.max(edges[1]),
@@ -496,8 +517,12 @@ fn corner_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
 }
 
 fn atlas_texture(device: &wgpu::Device, size: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
-    let copies = if format == PICTURES { SMALLER_PICTURES } else { 0 };
-    texture(device, [size; 2], format, copies)
+    texture(device, [size; 2], format, 0)
+}
+
+/// The texture for the pictures, with room for their smaller copies.
+fn picture_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
+    texture(device, [size; 2], PICTURES, SMALLER_PICTURES)
 }
 
 fn texture(
@@ -531,7 +556,7 @@ fn layout(device: &wgpu::Device) -> wgpu::PipelineLayout {
         },
         count: None,
     };
-    let textures = (1..=4).map(|binding| wgpu::BindGroupLayoutEntry {
+    let textures = (1..=5).map(|binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
@@ -559,7 +584,7 @@ fn bind(
     device: &wgpu::Device,
     pipeline: &wgpu::RenderPipeline,
     target_size: &wgpu::Buffer,
-    textures: [&wgpu::Texture; 4],
+    textures: [&wgpu::Texture; 5],
 ) -> wgpu::BindGroup {
     let views = textures.map(|texture| texture.create_view(&Default::default()));
     let size = wgpu::BindGroupEntry { binding: 0, resource: target_size.as_entire_binding() };
@@ -744,6 +769,10 @@ impl WindowRenderer {
 
     pub fn load_signs(&mut self, atlas: &mut Atlas) {
         self.painter.shapes.load_signs(&self.device, &self.queue, atlas);
+    }
+
+    pub fn load_charts(&mut self, atlas: &mut Atlas) {
+        self.painter.shapes.load_charts(&self.device, &self.queue, atlas);
     }
 
     /// Waits until the screen can take another picture. Without this, [`WindowRenderer::draw`]

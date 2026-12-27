@@ -432,6 +432,7 @@ impl Program for Editor {
                 workspace.keys.read(controls);
                 // Once for all the places of the window that show the game's letters.
                 workspace.fonts.loaded.begin_frame();
+                workspace.pictures.loaded.begin_frame(self.ui.scale());
                 workspace.is_mouse_held = self.ui.input.held;
                 workspace.stats.note(controls.times, &mut workspace.run);
                 let input = view::input(workspace, &self.ui);
@@ -482,6 +483,13 @@ impl Program for Editor {
         match &mut self.place {
             Place::Start(_) => None,
             Place::Project(workspace) => Some(workspace.fonts.loaded.atlas()),
+        }
+    }
+
+    fn charts(&mut self) -> Option<&mut Atlas> {
+        match &mut self.place {
+            Place::Start(_) => None,
+            Place::Project(workspace) => workspace.pictures.loaded.charts_atlas(),
         }
     }
 

@@ -47,6 +47,7 @@ const SMOOTH_SIGN: u32 = 7;
 const SIGN_LINE: u32 = 8;
 const PIXEL_SIGN: u32 = 9;
 const RIBBON: u32 = 10;
+const CHART: u32 = 11;
 /// Added to one of the numbers above if the edges are not blended.
 const HARD: u32 = 256;
 /// Added as well if a picture that is drawn small stays made of sharp pixels.
@@ -158,6 +159,27 @@ impl Shape {
     ) -> Shape {
         let source = if smooth { SMOOTH_TILE } else { PIXEL_TILE };
         Shape { source, ..Shape::picture(center, half, spot, smooth, color) }
+    }
+
+    /// A small picture of a part of a map, which can be slanted, as isometric maps are. It
+    /// reaches from its `center` by `across` to the right side of its picture, and by `down` to
+    /// the bottom. Its spot is in the atlas of charts, and it is multiplied with the color.
+    pub fn chart(
+        center: [f32; 2],
+        across: [f32; 2],
+        down: [f32; 2],
+        spot: Spot,
+        color: Color,
+    ) -> Shape {
+        let half = [across[0].hypot(across[1]), down[0].hypot(down[1])];
+        let corners = [across[0], across[1], down[0], down[1]];
+        Shape { corners, spot: numbers(spot), source: CHART, ..Shape::rect(center, half, color) }
+    }
+
+    /// Whether it is a [chart](Shape::chart), whose corners are the two directions from its
+    /// center, and not sizes of corners.
+    pub fn is_chart(&self) -> bool {
+        self.source % HARD == CHART
     }
 
     pub(crate) const fn with_corners(self, first: usize, count: usize) -> Shape {

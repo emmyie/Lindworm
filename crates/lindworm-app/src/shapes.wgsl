@@ -27,6 +27,8 @@ const SMOOTH_SIGN = 7u;
 const SIGN_LINE = 8u;
 const PIXEL_SIGN = 9u;
 const RIBBON = 10u;
+// A small picture of a part of a map, which can be slanted.
+const CHART = 11u;
 // Added to one of the numbers above if the edges are not blended.
 const HARD = 256u;
 // And this one if a picture that is drawn small stays made of sharp pixels.
@@ -61,6 +63,8 @@ struct Corner {
 @group(0) @binding(3) var form_corners: texture_2d<f32>;
 // The letters of games.
 @group(0) @binding(4) var signs: texture_2d<f32>;
+// Small pictures of parts of maps.
+@group(0) @binding(5) var charts: texture_2d<f32>;
 
 fn is_smooth_sign(source: u32) -> bool {
     return source == SMOOTH_SIGN || source == SIGN_LINE;
@@ -81,9 +85,16 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     let is_letter = source == LETTER || is_smooth_sign(source);
     let hard_margin = select(0.0, 0.005, is_tile);
     let margin = select(1.0 + blur, hard_margin, is_tile || is_letter);
-    let local = side * (abs(shape.center_half.zw) + margin);
+    var local = side * (abs(shape.center_half.zw) + margin);
     let turn = shape.turn_border_blur.xy;
-    let offset = vec2f(local.x * turn.x - local.y * turn.y, local.x * turn.y + local.y * turn.x);
+    var offset = vec2f(local.x * turn.x - local.y * turn.y, local.x * turn.y + local.y * turn.x);
+    if source == CHART {
+        // Its corners are the two directions from its center. A little more than that, or
+        // rounding could leave gaps between two.
+        local = side * shape.center_half.zw;
+        offset = shape.corners.xy * side.x + shape.corners.zw * side.y;
+        offset += normalize(offset) * 0.01;
+    }
     let point = (shape.center_half.xy + offset) / target_size.xy;
 
     var corner: Corner;
@@ -200,6 +211,9 @@ fn picture_pixel(corner: Corner, place: vec2f) -> vec4f {
     if corner.source == PIXEL_SIGN {
         return vec4f(textureLoad(signs, at, 0).r);
     }
+    if corner.source == CHART {
+        return textureLoad(charts, at, 0);
+    }
     return textureLoad(pictures, at, 0);
 }
 
@@ -216,7 +230,7 @@ fn last_in(spot: vec4f, copy: u32) -> vec2f {
 
 // The smaller copy to read: one in which a pixel of the screen covers about two of its pixels.
 fn copy_for(corner: Corner, width: vec2f) -> u32 {
-    if corner.source == PIXEL_SIGN {
+    if corner.source == PIXEL_SIGN || corner.source == CHART {
         return 0u;
     }
     let halvings = ceil(log2(max(min(width.x, width.y) / 2.0, 1.0)));
@@ -244,6 +258,8 @@ fn shrunk_color(corner: Corner, place: vec2f, width: vec2f) -> vec4f {
             let at = vec2i(clamp(found, first, last));
             if corner.source == PIXEL_SIGN {
                 sum += vec4f(textureLoad(signs, at, 0).r);
+            } else if corner.source == CHART {
+                sum += textureLoad(charts, at, 0);
             } else {
                 sum += textureLoad(pictures, at, i32(copy));
             }
@@ -354,7 +370,8 @@ fn look(corner: Corner) -> vec4f {
     } else if corner.source != BOX && corner.source != FORM {
         let found = picture_color(corner);
         let past = abs(corner.local) - abs(corner.half);
-        let is_tile = corner.source == PIXEL_TILE || corner.source == SMOOTH_TILE;
+        let is_tile = corner.source == PIXEL_TILE || corner.source == SMOOTH_TILE
+            || corner.source == CHART;
         let edge = select(filled(corner, -max(past.x, past.y)), 1.0, is_tile);
         color = vec4f(color.rgb * found.rgb / max(found.a, 0.0001), color.a * found.a * edge);
     } else {

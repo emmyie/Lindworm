@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
 use lindworm_app::Layer;
 use lindworm_draw::{Bend, Canvas, Color, Shape};
 use lindworm_link::{
@@ -57,6 +60,7 @@ impl Fit {
     pub fn canvas(&self, scenery: &Scenery, media: Media) -> Canvas {
         let mut canvas = Canvas::new(self.half);
         canvas.camera = self.center;
+        canvas.pixel = self.point;
         canvas.background = Color(scenery.background);
         if scenery.is_clear {
             canvas.background = canvas.background.opacity(0.0);
@@ -99,12 +103,21 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
         _ => None,
     });
     let maps: Vec<(&Drawn, &MapInfo, _)> = maps.collect();
+    let mut charted = Vec::new();
     for item in &scenery.items {
         if let DrawnLook::TileRow(height) = item.look {
             // The map says where its cells are seen from.
             let own = maps.iter().find(|(own, ..)| own.object == item.object);
             if let Some((own, map, room)) = own {
-                rows(canvas, own, (map, *room), Some(height), pictures);
+                let detail = pictures.charts().detail(canvas, own);
+                // The chart of all rows goes behind the one that is the furthest back.
+                if !charted.contains(&own.object) {
+                    chart(canvas, own, map, pictures, detail.charts);
+                    charted.push(own.object);
+                }
+                if detail.tiles > 0.0 {
+                    rows(canvas, &faded(own, detail.tiles), (map, *room), Some(height), pictures);
+                }
             }
             continue;
         }
@@ -120,6 +133,29 @@ pub fn paint(canvas: &mut Canvas, scenery: &Scenery, Media { pictures, fonts }: 
             *shape = shape.with_hard_edges();
         }
     }
+}
+
+/// Draws the chart of a map this strongly, for when its cells are too small to see one by one.
+fn chart(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures, strength: f32) {
+    if strength <= 0.0 || item.half[0] <= 0.0 || item.half[1] <= 0.0 {
+        return;
+    }
+    let seen = seen_part(canvas, item, 0.0);
+    let seen = seen.map(|[x, y]| [x + map.start[0], y + map.start[1]]);
+    let mut colors = BTreeMap::new();
+    let mut color = |tile: Tile| {
+        *colors.entry(tile.number).or_insert_with(|| pictures.mean(&map.frame, tile.number))
+    };
+    pictures.charts().paint(canvas, item, map, seen, strength, &mut color);
+}
+
+/// The same item, this much more transparent.
+fn faded(item: &Drawn, opacity: f32) -> Cow<'_, Drawn> {
+    if opacity >= 1.0 {
+        return Cow::Borrowed(item);
+    }
+    let color = Color(item.color).opacity(opacity).0;
+    Cow::Owned(Drawn { color, ..item.clone() })
 }
 
 /// How far each copy of an item is from its place that can be seen on the canvas. If it does not
@@ -221,10 +257,18 @@ fn paint_item(canvas: &mut Canvas, item: &Drawn, Media { pictures, fonts }: Medi
             Some(parts) => canvas.shapes.extend(parts),
             None => canvas.shapes.push(pictures.shape(item, frame)),
         },
-        DrawnLook::Tiles(map) if !map.by_row && map.ground.is_some() => {
-            rows(canvas, item, (map, room_of(map)), None, pictures);
+        DrawnLook::Tiles(map) if !map.by_row => {
+            let detail = pictures.charts().detail(canvas, item);
+            chart(canvas, item, map, pictures, detail.charts);
+            let item = &faded(item, detail.tiles);
+            if detail.tiles <= 0.0 {
+                // The chart shows all of it.
+            } else if map.ground.is_some() {
+                rows(canvas, item, (map, room_of(map)), None, pictures);
+            } else {
+                tiles(canvas, item, map, pictures);
+            }
         }
-        DrawnLook::Tiles(map) if !map.by_row => tiles(canvas, item, map, pictures),
         // Its rows are among the other items.
         DrawnLook::Tiles(_) | DrawnLook::TileRow(_) => {}
         DrawnLook::Text(words) => fonts.paint(canvas, item, words, pictures),

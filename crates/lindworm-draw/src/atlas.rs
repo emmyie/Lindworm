@@ -80,18 +80,30 @@ impl Atlas {
         let left = shelf.left.next_multiple_of(align);
         let spot = Spot { left, top: shelf.top, width, height };
         shelf.left = left + full_width;
-        let line_length = (width * self.depth).max(1) as usize;
+        self.write(spot, pixels);
+        Some(spot)
+    }
+
+    /// Writes over a part that something was added to before, or that the one who asks keeps
+    /// track of.
+    ///
+    /// # Panics
+    ///
+    /// If `pixels` does not have the right number of bytes.
+    pub fn write(&mut self, spot: Spot, pixels: &[u8]) {
+        let bytes = spot.width * spot.height * self.depth;
+        assert_eq!(pixels.len(), bytes as usize, "{} bytes per pixel", self.depth);
+        let line_length = (spot.width * self.depth).max(1) as usize;
         for (row, line) in (spot.top..).zip(pixels.chunks_exact(line_length)) {
             let start = ((row * self.size + spot.left) * self.depth) as usize;
             self.pixels[start..start + line.len()].copy_from_slice(line);
         }
-        let bottom = spot.top + height;
+        let bottom = spot.top + spot.height;
         self.changed = if self.changed.is_empty() {
             spot.top..bottom
         } else {
             self.changed.start.min(spot.top)..self.changed.end.max(bottom)
         };
-        Some(spot)
     }
 
     /// Makes it twice as wide and high. Everything stays in its place.
