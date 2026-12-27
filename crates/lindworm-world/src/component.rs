@@ -29,6 +29,8 @@ pub trait AnyTable {
     fn doc(&self) -> &'static str;
     fn fields(&self) -> &'static [Field];
     fn has(&self, id: EntityId) -> bool;
+    /// See [`Table::bytes`].
+    fn bytes(&self) -> u64;
     /// Whether no object has this component.
     fn is_empty(&self) -> bool;
     /// See [`Table::hide`].
@@ -75,6 +77,10 @@ impl<T: Component> AnyTable for Table<T> {
 
     fn has(&self, id: EntityId) -> bool {
         Table::has(self, id)
+    }
+
+    fn bytes(&self) -> u64 {
+        Table::bytes(self)
     }
 
     fn is_empty(&self) -> bool {

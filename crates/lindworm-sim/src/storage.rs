@@ -480,6 +480,12 @@ impl<T> Table<T> {
         self.filled[index / 64] |= 1 << (index % 64);
     }
 
+    /// Roughly how much memory a copy takes, without what its values keep elsewhere.
+    pub fn bytes(&self) -> u64 {
+        (self.rows.len() * size_of::<Option<Row<T>>>() + self.filled.len() * size_of::<u64>())
+            as u64
+    }
+
     /// The same table with nothing in it that only saves time, like
     /// [`Pool::without_shortcuts`]. Its values are cloned.
     pub fn without_shortcuts(&self) -> Table<T>

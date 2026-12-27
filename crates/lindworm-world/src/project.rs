@@ -698,12 +698,15 @@ pub fn end_tick(world: &mut impl Project) {
 }
 
 /// Roughly how much memory a copy of the state takes. Only what there can be very many of
-/// matters: objects with a few components, and particles.
-pub fn bytes(blocks: &Blocks) -> u64 {
-    const OF_AN_OBJECT: u64 = 500;
+/// matters: objects, their components, and particles. Maps share what did not change.
+pub fn bytes(blocks: &Blocks, tables: &[(&'static str, &dyn AnyTable)]) -> u64 {
+    // Such as its name.
+    const OF_AN_OBJECT: u64 = 100;
+    let components: u64 = tables.iter().map(|(_, table)| table.bytes()).sum();
     let own = blocks.particles.iter().map(|(_, particles)| particles.bytes());
     let loose = blocks.loose.particles().map(|(_, left)| left.it.bytes());
-    u64::from(blocks.objects.count()) * OF_AN_OBJECT + own.chain(loose).sum::<u64>()
+    let particles: u64 = own.chain(loose).sum();
+    u64::from(blocks.objects.count()) * OF_AN_OBJECT + components + particles
 }
 
 /// Lets the effects of objects begin that have just come from a scene. A menu that slides in
@@ -1446,7 +1449,8 @@ macro_rules! __world {
             }
 
             fn bytes(&self) -> u64 {
-                $crate::__private::bytes(&$crate::Project::blocks(self))
+                let tables = $crate::Project::tables(self);
+                $crate::__private::bytes(&$crate::Project::blocks(self), &tables)
             }
 
             /// The one list of what the state is made of. The hash takes it in this order.
