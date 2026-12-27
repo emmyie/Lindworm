@@ -103,7 +103,7 @@ test: -p lindworm-world --test everyday what_the_menu_removes_never_reaches_the_
 @ crates/lindworm-world/src/project.rs
 <<<
                         $always(world);
-                        $crate::__private::end_system(world);
+                        $crate::__private::end_system(world, has_hidden);
 ---
                         $always(world);
 >>>

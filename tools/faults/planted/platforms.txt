@@ -75,11 +75,11 @@ The rules count in a global that no snapshot has
 script: tools/check-rules.sh
 @ crates/lindworm-world/src/project.rs
 <<<
-/// Gets ready for the questions that the system will most likely ask.
+/// Gets ready for the questions that the system will most likely ask. Returns whether it hid
 ---
 static SYSTEMS_DONE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// Gets ready for the questions that the system will most likely ask.
+/// Gets ready for the questions that the system will most likely ask. Returns whether it hid
 >>>
 
 === the-rules-ask-for-the-platform
