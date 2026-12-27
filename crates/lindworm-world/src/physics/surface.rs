@@ -35,6 +35,8 @@ struct Surface {
     mover: u32,
     /// The body that it belongs to, if that sleeps.
     sleeper: Option<EntityId>,
+    /// Whether it is only looked at where a sleeping body is.
+    only_sleepers: bool,
     /// Around all of its tiles, and where they can get in this tick.
     area: Area,
 }
@@ -55,13 +57,23 @@ struct Unknown {
     around: Nine,
 }
 
+/// Which maps to make tiles for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Maps {
+    /// Those of sleeping bodies.
+    Asleep,
+    /// All others.
+    Awake,
+    /// Those that move, and only where a sleeping body is.
+    Moving,
+}
+
 impl Tick {
     /// Adds the tiles that parts could touch, and a pair for each. A tile that is close to several
-    /// parts is there for each of them. Maps do not touch each other. This looks only at maps
-    /// that belong to a sleeping body, or only at all others.
-    pub fn find_tiles(mut self, asleep: bool, found: &mut Vec<[u32; 2]>) -> Tick {
+    /// parts is there for each of them. Maps do not touch each other.
+    pub fn find_tiles(mut self, which: Maps, found: &mut Vec<[u32; 2]>) -> Tick {
         let count = self.areas.count();
-        let surfaces = self.surfaces(asleep);
+        let surfaces = self.surfaces(which);
         if surfaces.is_empty() || count == 0 {
             return self;
         }
@@ -79,17 +91,24 @@ impl Tick {
         tick
     }
 
-    fn surfaces(&mut self, asleep: bool) -> Vec<Surface> {
+    fn surfaces(&mut self, which: Maps) -> Vec<Surface> {
         let mut shapes = take(&mut self.solver.shapes);
         shapes.begin(&self.world.scenes);
         let maps = (0..).zip(self.world.maps()).filter_map(|(number, map)| {
             let sleeper = self.sleeper_of(map.object);
-            if sleeper.is_some() != asleep {
+            let mover = self.mover_of(map.object);
+            let is_wanted = match which {
+                Maps::Asleep => sleeper.is_some(),
+                Maps::Awake => sleeper.is_none(),
+                Maps::Moving => sleeper.is_none() && mover != 0,
+            };
+            if !is_wanted {
                 return None;
             }
-            let mover = self.mover_of(map.object);
             let area = map.wide_area(&self.solver.movers[mover])?;
-            Some(Surface { number, kind: shapes.kind_of(&map), mover, sleeper, area })
+            let only_sleepers = which == Maps::Moving;
+            let kind = shapes.kind_of(&map);
+            Some(Surface { number, kind, mover, sleeper, area, only_sleepers })
         });
         let surfaces = maps.collect();
         self.solver.shapes = shapes;
@@ -104,6 +123,9 @@ impl Tick {
         let mut cells = Reader::new(map.cells());
         for index in parts {
             let (part, area) = (&self.solver.parts[index], &self.areas[index]);
+            if surface.only_sleepers && part.sleeper.is_none() {
+                continue;
+            }
             // What stands still is only looked at when one of the two is new, as a sleeping
             // map is with what stands around it.
             let is_new = surface.sleeper.is_some()

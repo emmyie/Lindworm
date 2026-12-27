@@ -14,6 +14,7 @@ use super::list::{List, sorted_by_number};
 use super::one_way::lies_on;
 use super::sleep;
 use super::solver::{Grip, NEAR, Pair, Part, STEPS};
+use super::surface::Maps;
 use super::sweep::Sweep;
 use super::tick::Tick;
 use super::touches::Hold;
@@ -49,17 +50,37 @@ impl Tick {
             near_sleepers.extend(overlaps.near_sleepers);
         }
         let before = found.len();
-        let tick = tick.find_tiles(true, &mut found);
+        let tick = tick.find_tiles(Maps::Asleep, &mut found);
         let of_tiles = found.iter().skip(before).copied();
         near_sleepers.extend(of_tiles.filter_map(|pair| Some((pair, tick.gets_to_sleeper(pair)?))));
-        let mut hit = BTreeSet::new();
-        if !near_sleepers.is_empty() {
-            let hung = tick.hung(holds);
-            let is_hit = |pair: [u32; 2]| tick.is_solid(pair, &hung) && tick.is_stopped(pair);
-            hit =
-                near_sleepers.iter().filter(|(pair, _)| is_hit(*pair)).map(|(_, id)| *id).collect();
-        }
+        let mut hit = tick.hit_of(&near_sleepers, holds);
+        let tick = tick.hit_by_maps(holds, &mut hit);
         (tick, found, hit)
+    }
+
+    /// The sleeping bodies of these pairs that are hit.
+    fn hit_of(&self, near: &[([u32; 2], EntityId)], holds: &[Hold]) -> BTreeSet<EntityId> {
+        if near.is_empty() {
+            return BTreeSet::new();
+        }
+        let hung = self.hung(holds);
+        let is_hit = |pair: [u32; 2]| self.is_solid(pair, &hung) && self.is_stopped(pair);
+        near.iter().filter(|(pair, _)| is_hit(*pair)).map(|(_, id)| *id).collect()
+    }
+
+    /// Adds the sleeping bodies that a map which moves gets to. Its tiles are only borrowed
+    /// for this, and are made again with all others.
+    fn hit_by_maps(self, holds: &[Hold], hit: &mut BTreeSet<EntityId>) -> Tick {
+        let count = self.solver.parts.count();
+        let mut found = Vec::new();
+        let mut tick = self.find_tiles(Maps::Moving, &mut found);
+        let near = found.into_iter().filter_map(|pair| Some((pair, tick.gets_to_sleeper(pair)?)));
+        let near: Vec<_> = near.collect();
+        hit.extend(tick.hit_of(&near, holds));
+        while tick.solver.parts.count() > count {
+            tick.solver.parts.pop();
+        }
+        tick
     }
 
     fn look_at_pair(&self, one: u32, other: u32, found: &mut Overlaps) {
@@ -87,7 +108,7 @@ impl Tick {
 
     /// Takes a closer look at all that overlaps, and at the tiles close to it.
     pub fn find_pairs(self, holds: &[Hold], mut found: Vec<[u32; 2]>) -> Tick {
-        let mut tick = self.find_tiles(false, &mut found);
+        let mut tick = self.find_tiles(Maps::Awake, &mut found);
         let found = in_order(&found, &tick.solver.parts);
         // Whatever meets a form with corners of its own has to be one as well.
         let parts = &tick.solver.parts;

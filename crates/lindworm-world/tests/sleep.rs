@@ -776,3 +776,27 @@ fn a_touch_with_a_map_that_stops_nothing_stays_while_they_sleep() {
         assert!(touches.iter().all(|touch| !touch.is_new), "{one:?} {other:?}");
     }
 }
+
+/// A block of tiles with a body hits a box that sleeps. It goes on as if it had been awake.
+#[test]
+fn what_a_moving_map_hits_wakes_in_the_tick_in_which_it_is_hit() {
+    let after_a_hit = |sleeps: bool| {
+        let mut world = empty();
+        fixed(&mut world, "Floor", vec2!(0, -1), vec2!(60, 2));
+        let lying = loose(&mut world, "Box", vec2!(0, 0.5));
+        world.body.set(lying, Body { sleeps, ..Body::default() });
+        run(&mut world, 90);
+        assert_eq!(world.touches.is_asleep(lying), sleeps);
+        let block = map_of(&mut world, vec2!(-6, 0), &[[0, 0]]);
+        let velocity = vec2!(60, 0);
+        world.body.set(block, Body { velocity, gravity: Fx::ZERO, ..Body::default() });
+        run(&mut world, 8);
+        (world.place[lying].position, world.body[block].velocity)
+    };
+    let ((place, velocity), (own_place, own_velocity)) = (after_a_hit(true), after_a_hit(false));
+    assert!(own_velocity.x < fx!(59), "it hit: {own_velocity:?}");
+    let difference = [place.x - own_place.x, place.y - own_place.y];
+    assert!(difference.iter().all(|by| by.abs() < fx!(0.01)), "{difference:?}");
+    let difference = [velocity.x - own_velocity.x, velocity.y - own_velocity.y];
+    assert!(difference.iter().all(|by| by.abs() < fx!(0.1)), "{difference:?}");
+}
