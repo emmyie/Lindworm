@@ -818,6 +818,7 @@ pub fn object_icon(workspace: &Workspace, object: Option<&SceneObject>) -> (Icon
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Arc;
 
     use lindworm_document::Change;
 
@@ -894,7 +895,7 @@ mod tests {
             object(101, Some(b), Some(100)),
             object(102, None, None),
         ];
-        let moment = Moment { objects, ..Moment::default() };
+        let moment = Moment { objects: Arc::new(objects), ..Moment::default() };
         workspace.selection = vec![b];
         assert_eq!(selected_row(&workspace, Some(&moment)), Some((101, vec![100])));
         // After a click on it, the arrow keys go on from there.
@@ -934,7 +935,7 @@ mod tests {
             far_away: false,
         };
         let objects = vec![object(100, a), object(101, b)];
-        let moment = Moment { objects, ..Moment::default() };
+        let moment = Moment { objects: Arc::new(objects), ..Moment::default() };
         workspace.view.tree.filter = "shape".to_owned();
         let keys: Vec<u64> = running_rows(&workspace, &moment).iter().map(|row| row.key).collect();
         assert_eq!(keys, [101]);

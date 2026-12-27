@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek};
 use std::path::PathBuf;
@@ -439,11 +440,15 @@ pub fn several(found: &[&ObjectInfo], wanted: &str, all: &[ObjectInfo]) -> Optio
 /// The paths of objects, with a count for those that share one.
 pub fn names_of(objects: &[ObjectInfo], all: &[ObjectInfo]) -> String {
     let mut names: Vec<(String, u32)> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
     for object in objects {
         let path = path_of(object, all);
-        match names.iter_mut().find(|(name, _)| *name == path) {
-            Some((_, count)) => *count += 1,
-            None => names.push((path, 1)),
+        match places.get(&path) {
+            Some(place) => names[*place].1 += 1,
+            None => {
+                places.insert(path.clone(), names.len());
+                names.push((path, 1));
+            }
         }
     }
     let names = names.into_iter().map(|(name, count)| match count {

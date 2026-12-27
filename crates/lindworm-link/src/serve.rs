@@ -15,13 +15,14 @@ use lindworm_world::{
 use crate::clock::{RuleClock, nanos};
 use crate::describe::{exact_point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
+use crate::listed::{Listed, Listing};
 use crate::maps::Maps;
 use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
-    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, Inputs, IssueInfo, Moment, Named,
-    ObjectInfo, Rows, Scenery, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work,
-    describe, describe_tables, picture,
+    BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, Inputs, IssueInfo, Moment, Named, Rows,
+    Scenery, TableHashes, ToGame, Traces, Value, ValueName, Watched, Whose, Work, describe,
+    describe_tables, picture,
 };
 
 /// How often the editor hears that the game still works on a long answer.
@@ -207,6 +208,8 @@ struct Host<W: Project> {
     watched: Option<EntityId>,
     /// What the editor has of the maps, so that only what changes is sent.
     maps: Maps,
+    /// What the editor has of the list of objects, for the same reason.
+    listed: Listed,
     /// The shape of what shows the game, if somebody said it. It can be another one than that
     /// in the inputs, which come from an earlier day when a run is repeated.
     window: Option<u16>,
@@ -255,6 +258,7 @@ impl<W: Project> Host<W> {
             broken: None,
             watched: None,
             maps: Maps::default(),
+            listed: Listed::default(),
             window: None,
             tracing: None,
             took: None,
@@ -514,6 +518,7 @@ impl<W: Project> Host<W> {
         let (window, took, (sending, bytes)) = (self.window, self.took.take(), self.sent);
         // Taken out, because the state that is shown is borrowed from here.
         let mut maps = mem::take(&mut self.maps);
+        let mut listed = mem::take(&mut self.listed);
         let (now, before) = self.find(tick, watched.is_some())?;
         let is_there = |id: &EntityId| now.game().blocks().objects.get(*id).is_some();
         let watched = watched.filter(is_there);
@@ -530,19 +535,21 @@ impl<W: Project> Host<W> {
         maps.pack(&mut views);
         let picture = nanos(start.elapsed());
         let blocks = world.blocks();
-        let objects = blocks.objects.iter().map(|(id, object)| ObjectInfo {
-            id: id.to_bits(),
-            scene_id: object.scene_id,
-            part_of: object.part_of.map(EntityId::to_bits),
-            name: object.name.clone(),
-            parent: object.parent.map(EntityId::to_bits),
-            far_away: blocks.resting.is_far(id),
-        });
+        let (objects, gone_objects) =
+            listed.pack(blocks.objects.iter().map(|(id, object)| Listing {
+                id: id.to_bits(),
+                scene_id: object.scene_id,
+                part_of: object.part_of.map(EntityId::to_bits),
+                name: &object.name,
+                parent: object.parent.map(EntityId::to_bits),
+                far_away: blocks.resting.is_far(id),
+            }));
         let values = blocks.debug.values().iter();
         let moment = FromGame::Moment(Box::new(Moment {
             tick,
             end,
-            objects: objects.collect(),
+            objects: Arc::new(objects),
+            gone_objects,
             level: blocks.objects.level().map(EntityId::to_bits),
             views,
             sounds: soundscape(&world.soundscape()),
@@ -557,6 +564,7 @@ impl<W: Project> Host<W> {
             work: took.map(|took| Work { picture, sending, bytes, ..took }),
         }));
         self.maps = maps;
+        self.listed = listed;
         let start = Instant::now();
         let bytes = framing::write(&mut io::stdout().lock(), &moment)?;
         self.sent = (nanos(start.elapsed()), bytes);

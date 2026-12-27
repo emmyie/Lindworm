@@ -1094,6 +1094,8 @@ fn has_graph(kind: &FieldKind) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use lindworm_link::ObjectInfo;
     use lindworm_world::Pad;
 
@@ -1233,7 +1235,7 @@ mod tests {
             let (id, scene_id, name) = (7, Some(1), name.to_owned());
             let (part_of, parent, far_away) = (None, None, false);
             let object = ObjectInfo { id, scene_id, name, part_of, parent, far_away };
-            Moment { objects: vec![object], ..Moment::default() }
+            Moment { objects: Arc::new(vec![object]), ..Moment::default() }
         };
         let mut run = Run::new(Path::new("."));
         run.phase = Phase::Frozen;

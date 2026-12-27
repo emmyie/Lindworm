@@ -354,7 +354,7 @@ pub struct Origins<'a> {
 impl<'a> Origins<'a> {
     pub fn new(document: &'a Document, moment: &'a Moment) -> Origins<'a> {
         let mut running = HashMap::new();
-        for object in &moment.objects {
+        for object in moment.objects.iter() {
             running.entry(object.id).or_insert(object);
         }
         let mut scenes = HashMap::new();
@@ -429,6 +429,7 @@ fn place_for(files: &[FileEntry], new: &FileEntry) -> usize {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Arc;
 
     use super::*;
     use crate::project::{Builder, Folder};
@@ -581,12 +582,13 @@ object 00000002 Glow
             object(7, None, None, "Portal"),
             object(8, Some(2), Some(7), "Glow"),
         ];
+        let objects = Arc::new(objects);
         let moment = Moment { level: Some(2), objects, ..Moment::default() };
         let scene = |object| workspace.written(&moment, object).map_or("", |(scene, _)| scene);
         // A list of them finds the same as one at a time.
         let as_one = |workspace: &Workspace| {
             let origins = Origins::new(&workspace.document, &moment);
-            for object in &moment.objects {
+            for object in moment.objects.iter() {
                 assert_eq!(origins.written(object), workspace.written(&moment, object));
                 assert_eq!(origins.origin(object), workspace.origin(&moment, object));
             }

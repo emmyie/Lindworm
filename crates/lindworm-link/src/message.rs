@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use lindworm_world::{Cells, Grid, PadBits, Quarters};
 use serde::{Deserialize, Serialize};
 
@@ -186,7 +188,12 @@ pub struct Moment {
     pub tick: u32,
     /// The last tick of the run.
     pub end: u32,
-    pub objects: Vec<ObjectInfo>,
+    /// All objects, in the order of their places in the pool. While the message is on its way,
+    /// only those that are new or changed. It is the same list as in the moment before while
+    /// nothing changes.
+    pub objects: Arc<Vec<ObjectInfo>>,
+    /// The IDs of the objects that are gone, while the message is on its way.
+    pub gone_objects: Vec<u64>,
     /// The object that has the whole level inside of it.
     pub level: Option<u64>,
     /// What the window shows, from the bottom to the top. There is always one, and more if several

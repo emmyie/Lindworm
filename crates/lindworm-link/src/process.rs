@@ -1,11 +1,14 @@
 use std::io::{self, Read};
+use std::mem;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::thread;
 use std::time::Duration;
 
 use crate::framing::{self, Piece, Splitter};
+use crate::listed::Listed;
 use crate::maps::Maps;
 use crate::{FromGame, ToGame};
 
@@ -135,6 +138,7 @@ fn read(mut from: impl Read, to: &SyncSender<Received>) {
     let mut buffer = vec![0; READ_AT_ONCE];
     let mut is_past = false;
     let mut maps = Maps::default();
+    let mut listed = Listed::default();
     while let Ok(length @ 1..) = from.read(&mut buffer) {
         for piece in splitter.push(&buffer[..length]) {
             let received = match piece {
@@ -151,6 +155,9 @@ fn read(mut from: impl Read, to: &SyncSender<Received>) {
                 Piece::Message(mut message) => {
                     if let FromGame::Moment(moment) = &mut message {
                         maps.unpack(&mut moment.views);
+                        let changed = Arc::unwrap_or_clone(mem::take(&mut moment.objects));
+                        moment.objects =
+                            listed.unpack(changed, &mem::take(&mut moment.gone_objects));
                     }
                     Received::Message(message)
                 }

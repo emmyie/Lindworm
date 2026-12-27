@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lindworm_link::{BrokenCheck, CrashInfo, Inputs, Moment, ObjectInfo, Scenery};
@@ -400,7 +401,7 @@ fn play_many(
     let scene_text = scene.write();
     let mut lines = String::new();
     let mut ends: Vec<End> = Vec::new();
-    let mut last = Vec::new();
+    let mut last = Arc::default();
     let mut done = 0;
     let mut failed = 0;
     let mut why = "";

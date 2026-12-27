@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::sync::Arc;
 
 use lindworm_link::{
     FieldKind, Heard, MarkForm, Named, ObjectInfo, Scenery, Soundscape, ValueName, Watched, Whose,
@@ -444,7 +445,11 @@ impl<'a> Opened<'a> {
     }
 
     /// The objects at some ticks of this range, beginning with the last one.
-    fn objects_between(&mut self, first: u32, last: u32) -> Result<Vec<Vec<ObjectInfo>>, String> {
+    fn objects_between(
+        &mut self,
+        first: u32,
+        last: u32,
+    ) -> Result<Vec<Arc<Vec<ObjectInfo>>>, String> {
         let mut ticks: Vec<u32> = (0..=PLACES_TO_LOOK)
             .rev()
             .map(|place| first + (last - first) * place / PLACES_TO_LOOK)
@@ -466,7 +471,7 @@ struct Followed {
 /// Finds an object in the first of these moments that has it. Of several that rules
 /// added with this name, it is the first one. If there never are several at once, it is
 /// whichever has the name, so that a player is followed from level to level.
-fn follow(moments: &[Vec<ObjectInfo>], wanted: &str) -> Result<Option<Followed>, String> {
+fn follow(moments: &[Arc<Vec<ObjectInfo>>], wanted: &str) -> Result<Option<Followed>, String> {
     let mut followed = None;
     let mut are_several = false;
     let mut matching = BTreeSet::new();
@@ -504,12 +509,13 @@ another one, give its id, which `look` tells.\n"
 }
 
 /// What to know about a name that was not the name of a single object all the time.
-fn who_was(named: &Named, moments: &[Vec<ObjectInfo>]) -> Option<String> {
+fn who_was(named: &Named, moments: &[Arc<Vec<ObjectInfo>>]) -> Option<String> {
     let Named { name, objects, most } = named;
     if objects.len() < 2 && *most < 2 {
         return None;
     }
-    let known = |id: u64| moments.iter().flatten().find(|object| object.id == id);
+    let known =
+        |id: u64| moments.iter().flat_map(|objects| objects.iter()).find(|object| object.id == id);
     let id = |id: u64| known(id).map_or_else(|| format!("{:?}", EntityId::from_bits(id)), id_of);
     let shown = objects.iter().take(MOST_OWNERS);
     let shown: Vec<String> =
@@ -528,13 +534,10 @@ fn who_was(named: &Named, moments: &[Vec<ObjectInfo>]) -> Option<String> {
     Some(text + ".\n")
 }
 
-fn not_found(moments: &[Vec<ObjectInfo>], wanted: &str, first: u32, last: u32) -> String {
-    let mut seen: Vec<ObjectInfo> = Vec::new();
-    for object in moments.iter().flatten() {
-        if !seen.iter().any(|known| id_of(known) == id_of(object)) {
-            seen.push(object.clone());
-        }
-    }
+fn not_found(moments: &[Arc<Vec<ObjectInfo>>], wanted: &str, first: u32, last: u32) -> String {
+    let mut ids = BTreeSet::new();
+    let all = moments.iter().flat_map(|objects| objects.iter());
+    let seen: Vec<ObjectInfo> = all.filter(|object| ids.insert(id_of(object))).cloned().collect();
     format!(
         "No `{wanted}` was found from tick {first} to {last}. There are: {}. Something that \
 was only there for a short time can be found with `look`, which tells its id.",
@@ -619,7 +622,7 @@ mod tests {
         // The last moment comes first. One Draugr is there in both.
         let end = vec![bat.clone(), added(2, "Draugr"), added(3, "Draugr")];
         let before = vec![bat, added(1, "Draugr"), added(2, "Draugr")];
-        let moments = [end, before];
+        let moments = [Arc::new(end), Arc::new(before)];
         let followed = |wanted: &str| follow(&moments, wanted).unwrap();
 
         let draugr = followed("Draugr").unwrap();
@@ -639,7 +642,7 @@ mod tests {
     #[test]
     fn a_name_can_go_from_one_object_to_the_next() {
         let player = ObjectInfo { scene_id: Some(0xAB), ..added(4, "Player") };
-        let moments = [vec![player], vec![added(2, "Player")]];
+        let moments = [Arc::new(vec![player]), Arc::new(vec![added(2, "Player")])];
         let followed = follow(&moments, "player").unwrap().unwrap();
         assert_eq!(followed.whose, Whose::Name("Player".to_owned()));
 
