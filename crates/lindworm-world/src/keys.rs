@@ -926,6 +926,9 @@ impl Keys {
     /// A pad of someone who holds these keys, with every action that is on one of them, as
     /// the window makes it for a player.
     pub(crate) fn press_keys(&self, held: &[Key], mouse: [i16; 2]) -> Pad {
+        // Shift, Ctrl and Alt are pressed as their left side, as a keyboard has no other key.
+        let held: Vec<Key> =
+            held.iter().map(|key| key.sides().first().copied().unwrap_or(*key)).collect();
         let is_down = |known: Key| held.iter().any(|key| known.covers(*key));
         let is_done = |action: &&Action| {
             let is_it = |binding| matches!(binding, Binding::Key(key) if is_down(key));

@@ -182,6 +182,15 @@ direction walk
 }
 
 #[test]
+fn a_bot_that_presses_shift_presses_its_left_one() {
+    let actions = Actions::parse("lindworm-actions 1\n\nbutton duck\n  LeftShift\n").unwrap();
+    let (mut world, _) = World::load(1, &Scene { actions, ..Scene::parse(GAME).unwrap() });
+    let pad = world.press_keys(&[Key::Shift], Vec2::ZERO);
+    run_a_tick_with(&mut world, pad);
+    assert!(world.keys.held("duck") && world.keys.held(Button::Shift));
+}
+
+#[test]
 fn a_camera_follows_and_stops_at_the_edge() {
     let mut sim = start();
     for _ in 0..5 {
