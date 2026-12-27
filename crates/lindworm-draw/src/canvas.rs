@@ -3,6 +3,7 @@ use crate::{Color, Shape, pixel_font as font};
 /// A list of shapes for one frame, drawn in the order they are added.
 ///
 /// Positions use world units, with the origin in the middle and `y` up.
+#[derive(PartialEq)]
 pub struct Canvas {
     /// Half the visible width and height in world units.
     pub view_half: [f32; 2],

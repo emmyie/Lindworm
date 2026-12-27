@@ -121,6 +121,10 @@ impl Atlas {
 
     /// The rows that changed since the last call: the first row, and the pixels
     /// from there on.
+    pub fn is_changed(&self) -> bool {
+        !self.changed.is_empty()
+    }
+
     pub fn take_changes(&mut self) -> Option<(u32, &[u8])> {
         self.take_changes_in(1)
     }

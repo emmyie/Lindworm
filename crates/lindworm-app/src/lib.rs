@@ -15,6 +15,7 @@ mod language;
 mod pace;
 mod quality;
 mod renderer;
+mod rest;
 pub mod sound;
 mod stopwatch;
 pub mod storage;

@@ -6,8 +6,8 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 #[cfg(not(target_family = "wasm"))]
 use winit::dpi::{LogicalSize, PhysicalSize, Size};
-use winit::event::{DeviceEvent, DeviceId, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 #[cfg(not(target_family = "wasm"))]
 use winit::window::Fullscreen;
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
@@ -19,6 +19,7 @@ use crate::drops::Drops;
 use crate::fitting::Fitting;
 use crate::pace::{Pace, Steady};
 use crate::renderer::WindowRenderer;
+use crate::rest::{LOOK_EVERY, Rest};
 #[cfg(not(target_family = "wasm"))]
 use crate::waiting::wait_for;
 use crate::{Controls, FrameTimes};
@@ -77,6 +78,13 @@ pub trait Program: 'static {
         None
     }
 
+    /// Whether nothing happens now unless the user does something, or something outside of the
+    /// program. The window is then only drawn when the picture changes, and the program is
+    /// asked for one a few times a second. A game says no, and so does a tool that runs one.
+    fn may_rest(&self) -> bool {
+        false
+    }
+
     /// Called when the user wants to close the window. A program can refuse, for
     /// example to ask about unsaved work first, and set [`Controls::quit`] later.
     fn may_close(&mut self) -> bool {
@@ -111,6 +119,7 @@ pub struct Screen {
 }
 
 /// A canvas and the part of the window it fills.
+#[derive(PartialEq)]
 pub struct Layer {
     /// Left, top, width and height in pixels.
     pub viewport: [f32; 4],
@@ -148,6 +157,7 @@ pub fn open_window<P: Program>(program: P) -> Result<(), String> {
         refresh: None,
         looked_at_screen: None,
         pace: Pace::new(Instant::now()),
+        rest: Rest::default(),
         #[cfg(target_os = "linux")]
         drops: Drops::watch(event_loop.owned_display_handle()),
         #[cfg(not(target_family = "wasm"))]
@@ -190,6 +200,7 @@ struct App<P> {
     refresh: Option<Duration>,
     looked_at_screen: Option<Instant>,
     pace: Pace,
+    rest: Rest,
     #[cfg(target_os = "linux")]
     drops: Option<Drops>,
     #[cfg(not(target_family = "wasm"))]
@@ -230,20 +241,31 @@ impl<P: Program> App<P> {
             renderer.window.set_title(&title);
             self.title = title;
         }
+        let mut is_new = false;
         if let Some(letters) = self.program.atlas() {
+            is_new |= letters.is_changed();
             renderer.load_letters(letters);
         }
         if let Some(pictures) = self.program.pictures() {
+            is_new |= pictures.is_changed();
             renderer.load_pictures(pictures);
         }
         if let Some(signs) = self.program.signs() {
+            is_new |= signs.is_changed();
             renderer.load_signs(signs);
         }
         if let Some(charts) = self.program.charts() {
+            is_new |= charts.is_changed();
             renderer.load_charts(charts);
+        }
+        // Whoever holds something down may wait for what comes of it.
+        let may_rest = self.program.may_rest() && !self.controls.is_holding();
+        if !self.rest.note(now, &layers, may_rest, is_new) {
+            return;
         }
         let program = now.elapsed();
         let drawn = renderer.draw(&layers, self.controls.wants_times);
+        self.rest.keep(layers);
         self.controls.times = FrameTimes {
             frame,
             refresh: self.refresh,
@@ -255,6 +277,9 @@ impl<P: Program> App<P> {
         renderer.set_quality(self.controls.quality);
         if let Some(size) = self.fitting.fit(&mut self.controls, &*renderer.window) {
             resize(renderer, &mut self.controls, size);
+        }
+        if self.rest.is_resting() {
+            return;
         }
         // The screen sets the pace of frames that it shows. Without one, they would
         // follow each other as fast as they can, and keep a processor core busy.
@@ -368,8 +393,23 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
         }
     }
 
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        let is_time = matches!(cause, StartCause::ResumeTimeReached { .. });
+        if let (true, true, Some(renderer)) = (is_time, self.rest.is_resting(), &self.renderer) {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            self.rest.look();
+            renderer.window.request_redraw();
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         self.controls.handle(&event);
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            if let (true, Some(renderer)) = (self.rest.is_resting(), &self.renderer) {
+                renderer.window.request_redraw();
+            }
+            self.rest.wake();
+        }
         match event {
             WindowEvent::CloseRequested if self.program.may_close() => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -384,6 +424,10 @@ impl<P: Program> ApplicationHandler<RendererResult> for App<P> {
                 if self.controls.quit {
                     event_loop.exit();
                 }
+                event_loop.set_control_flow(match self.rest.is_resting() {
+                    true => ControlFlow::WaitUntil(Instant::now() + LOOK_EVERY),
+                    false => ControlFlow::Wait,
+                });
             }
             _ => {}
         }

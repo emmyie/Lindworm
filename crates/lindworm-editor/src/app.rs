@@ -15,6 +15,7 @@ use crate::names;
 use crate::own::OwnPlugins;
 use crate::plugins::{Named, Plugins};
 use crate::project::Folder;
+use crate::run::Phase;
 use crate::settings::{self, Settings};
 use crate::stats::Level;
 use crate::themes::ThemeFiles;
@@ -490,6 +491,14 @@ impl Program for Editor {
         match &mut self.place {
             Place::Start(_) => None,
             Place::Project(workspace) => workspace.pictures.loaded.charts_atlas(),
+        }
+    }
+
+    fn may_rest(&self) -> bool {
+        // The rules of a running game need every frame.
+        match &self.place {
+            Place::Start(_) => true,
+            Place::Project(workspace) => workspace.run.phase() != Phase::Running,
         }
     }
 

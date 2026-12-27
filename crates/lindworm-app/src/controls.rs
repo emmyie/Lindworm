@@ -79,6 +79,11 @@ pub struct Controls {
 impl Controls {
     /// Keys are named by their place on a US keyboard, so WASD stays in the
     /// same spot on every layout.
+    /// Whether any key or button of the mouse is down.
+    pub(crate) fn is_holding(&self) -> bool {
+        !self.keys.is_empty() || !self.buttons.is_empty()
+    }
+
     pub fn key(&self, key: KeyCode) -> bool {
         self.keys.contains(&key)
     }

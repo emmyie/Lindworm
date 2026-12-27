@@ -16,6 +16,8 @@ Only one editor at a time can have a project open, so that two never write over 
 
 The highlights show what you are looking at. They have the color of your theme while you edit, are green while the game runs, and orange while it is frozen.
 
+While nothing happens, the editor stops drawing, so it does not keep the computer busy. It draws again as soon as you do something, or something changes on the screen, such as a file that another program wrote.
+
 **Ctrl P** finds everything: actions, scenes, the objects in all of them, the rows of tables, components and files. For a component, it lists every scene that has it, and selects all objects with it there.
 
 ## Objects
