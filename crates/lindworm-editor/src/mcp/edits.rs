@@ -13,6 +13,7 @@ use lindworm_world::{
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use super::calls::Calls;
 use super::game::Game;
 use super::languages;
 use super::overview::{
@@ -242,15 +243,15 @@ pub fn given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     T::deserialize(from).map(Some)
 }
 
-pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
-    let Arguments { scene, changes } = read(arguments)?;
+pub fn edit_scene(folder: &Folder, arguments: Value, calls: &Calls) -> Result<String, String> {
+    let asked: Arguments = read(arguments)?;
     let game = Game::build(folder);
     let mut game = game.map_err(|problem| format!("{}\nNothing was saved.", problem.trim_end()))?;
     let (mut file, mut document) = open(folder)?;
     // Maps that are taken over write their files at once, which go back if anything
     // does not fit.
     let mut written = Vec::new();
-    let done = make(folder, &mut game, file.damaged(), &mut document, scene, changes, &mut written);
+    let done = make(folder, &mut game, file.damaged(), &mut document, asked, &mut written, calls);
     let unchanged = document.revision() == 0 && written.is_empty();
     let saved = done.and_then(|done| {
         let saved = file.save(&mut document);
@@ -276,10 +277,16 @@ fn open(folder: &Folder) -> Result<(Files, Document), String> {
 }
 
 /// All scenes as they would be with these changes. No file is changed in the end.
-pub fn try_out(folder: &Folder, game: &mut Game, changes: Vec<Edit>) -> Result<Scene, String> {
+pub fn try_out(
+    folder: &Folder,
+    game: &mut Game,
+    changes: Vec<Edit>,
+    calls: &Calls,
+) -> Result<Scene, String> {
     let (file, mut document) = open(folder)?;
     let mut written = Vec::new();
-    let done = make(folder, game, file.damaged(), &mut document, None, changes, &mut written);
+    let asked = Arguments { scene: None, changes };
+    let done = make(folder, game, file.damaged(), &mut document, asked, &mut written, calls);
     files::take_back(folder, &written)?;
     done?;
     Ok(document.all().clone())
@@ -322,9 +329,9 @@ fn make(
     game: &mut Game,
     damaged: &Damaged,
     document: &mut Document,
-    scene: Option<String>,
-    changes: Vec<Edit>,
+    Arguments { scene, changes }: Arguments,
     written: &mut Vec<FileChange>,
+    calls: &Calls,
 ) -> Result<Vec<Done>, String> {
     let mut known = issues(game, document.all())?;
     let mut done = Vec::new();
@@ -353,13 +360,13 @@ fn make(
                     "the file animations/{} is damaged ({problem}). Repair or delete it first",
                     sheet_file(&picture.picture)
                 )),
-                None => apply(folder, document, &game.components, edit),
+                None => apply(folder, document, &game.components, edit, calls),
             },
             Edit::Action { .. } | Edit::RemoveAction { .. } => match &damaged.actions {
                 Some(problem) => Err(format!(
                     "the file {ACTIONS} is damaged ({problem}). Repair or delete it first"
                 )),
-                None => apply(folder, document, &game.components, edit),
+                None => apply(folder, document, &game.components, edit, calls),
             },
             Edit::Row { ref table, .. }
             | Edit::RenameRow { ref table, .. }
@@ -385,11 +392,11 @@ fn make(
                 Some(problem) => Err(format!(
                     "the file {GAME_SETTINGS} is damaged ({problem}). Repair or delete it first"
                 )),
-                None => apply(folder, document, &game.components, edit),
+                None => apply(folder, document, &game.components, edit, calls),
             },
             // It may only just have been made.
             _ if !document.open(target) => Err(no_such_scene(document.all(), target)),
-            _ => apply(folder, document, &game.components, edit),
+            _ => apply(folder, document, &game.components, edit, calls),
         };
         let text = result.map_err(|problem| {
             let place = own_scene.as_ref().map(|scene| format!(" in {scene}")).unwrap_or_default();
@@ -429,7 +436,7 @@ fn tell(done: &[Done]) -> Vec<String> {
 }
 
 fn issues(game: &mut Game, scene: &Scene) -> Result<Vec<IssueInfo>, String> {
-    Ok(game.run(0, &scene.write(), Vec::new())?.issues)
+    Ok(game.run(0, &scene.write(), Vec::new(), &mut |_| true)?.issues)
 }
 
 /// Such as `cave: Lamp.place.position: ...`, without the name for the main scene.
@@ -763,13 +770,14 @@ fn apply(
     document: &mut Document,
     known: &[ComponentInfo],
     edit: Edit,
+    calls: &Calls,
 ) -> Result<String, String> {
     match edit {
         Edit::Settings { settings } => change_settings(folder, document, settings),
         Edit::Picture(edit) => change_picture(folder, document, edit),
         Edit::Paint(edit) => {
             let id = find(document.scene(), &edit.object)?;
-            tiles::paint_map(document, id, &edit)
+            tiles::paint_map(document, id, &edit, calls)
         }
         Edit::Trace(edit) => trace(folder, document, &edit),
         Edit::Action { action, kind, keys } => set_action(document, action, kind, &keys),
@@ -1191,7 +1199,8 @@ mod tests {
         let mut cut = |columns: i32, rows: i32| {
             let change =
                 json!({ "op": "picture", "picture": "land.png", "columns": columns, "rows": rows });
-            apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap())
+            let edit = serde_json::from_value(change).unwrap();
+            apply(&folder, &mut document, &[], edit, &Calls::default())
         };
         for (columns, rows) in [(64, 64), (17, 1), (1, 9)] {
             let problem = cut(columns, rows).unwrap_err();
@@ -1210,7 +1219,8 @@ mod tests {
         let mut edit = |mut change: Value| {
             change["op"] = json!("picture");
             change["picture"] = json!("land.png");
-            apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap())
+            let edit = serde_json::from_value(change).unwrap();
+            apply(&folder, &mut document, &[], edit, &Calls::default())
         };
         let wall = json!({ "tiles": { "3": "... ### ###" } });
         let marks = json!({ "columns": 4, "solid": { "full": "0-3" }, "kinds": { "wall": wall } });
@@ -1233,7 +1243,8 @@ mod tests {
         let mut edit = |mut change: Value| {
             change["op"] = json!("picture");
             change["picture"] = json!("land.png");
-            apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap())?;
+            let edit = serde_json::from_value(change).unwrap();
+            apply(&folder, &mut document, &[], edit, &Calls::default())?;
             Ok::<String, String>(tiles::about_tiles(document.scene().sheet("land.png").unwrap()))
         };
         let colors = json!({ "8a5a2b": "1-2", "102030": "3" });
@@ -1255,7 +1266,8 @@ mod tests {
         let mut edit = |mut change: Value| {
             change["op"] = json!("picture");
             change["picture"] = json!("water.png");
-            apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap())?;
+            let edit = serde_json::from_value(change).unwrap();
+            apply(&folder, &mut document, &[], edit, &Calls::default())?;
             Ok::<String, String>(tiles::about_tiles(document.scene().sheet("water.png").unwrap()))
         };
         let slow = json!({ "frames": 4, "step": 4, "speed": 6 });
@@ -1294,7 +1306,8 @@ mod tests {
         let mut document = Document::new(Scene::default());
         let mut add = |components: Value| {
             let change = json!({ "op": "add", "name": "Box", "components": components });
-            apply(&folder, &mut document, &known, serde_json::from_value(change).unwrap())
+            let edit = serde_json::from_value(change).unwrap();
+            apply(&folder, &mut document, &known, edit, &Calls::default())
         };
         for (field, value, range) in [
             ("weight", json!(-5), "from 0.1 to 20"),
@@ -1317,7 +1330,8 @@ mod tests {
         let mut document = Document::new(Scene::default());
         let mut edit = |settings: Value| {
             let change = json!({ "op": "settings", "settings": settings });
-            let done = apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap());
+            let edit = serde_json::from_value(change).unwrap();
+            let done = apply(&folder, &mut document, &[], edit, &Calls::default());
             (done, document.all().game.clone())
         };
         let new = json!({ "title": "Two\nmoths", "window": [800, 600], "gravity": -1.5,
@@ -1366,8 +1380,8 @@ mod tests {
         let known = [ComponentInfo { name: "shape".to_owned(), doc: String::new(), fields }];
         let mut document = Document::new(Scene::default());
         let mut edit = |change: Value| {
-            let done =
-                apply(&folder, &mut document, &known, serde_json::from_value(change).unwrap());
+            let edit = serde_json::from_value(change).unwrap();
+            let done = apply(&folder, &mut document, &known, edit, &Calls::default());
             let scene = document.scene();
             let written = |name: &str| scene.objects.iter().find(|object| object.name == name);
             let inside = written("Lamp").and_then(|lamp| lamp.parent);
@@ -1450,7 +1464,8 @@ mod tests {
         let mut document = Document::new(Scene::parse(text).unwrap());
         let mut set = |fields: Value| {
             let change = json!({ "op": "set", "object": "Bat", "components": { "mob": fields } });
-            apply(&folder, &mut document, &known, serde_json::from_value(change).unwrap())
+            let edit = serde_json::from_value(change).unwrap();
+            apply(&folder, &mut document, &known, edit, &Calls::default())
         };
         assert!(set(json!({ "speed": 3 })).unwrap_err().contains("no field called `speed`"));
         set(json!({ "speed": null, "pace": 2 })).unwrap();
@@ -1472,7 +1487,8 @@ mod tests {
         ];
         let mut document = Document::new(Scene::default());
         let mut edit = |change: Value| {
-            apply(&folder, &mut document, &known, serde_json::from_value(change).unwrap())
+            let edit = serde_json::from_value(change).unwrap();
+            apply(&folder, &mut document, &known, edit, &Calls::default())
         };
         let hill = json!({ "place": {}, "shape": { "points": "0 0, 4 0, 2 1" }, "collider": {} });
         let done = edit(json!({ "op": "add", "name": "Hill", "components": hill })).unwrap();

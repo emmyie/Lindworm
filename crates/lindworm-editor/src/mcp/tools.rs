@@ -5,6 +5,7 @@ use lindworm_world::{Button, Grid, Key, Points, Sheet, TileForm};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
+use super::calls::Calls;
 use super::kept::Kept;
 use super::{Home, edits, look, overview, play};
 use crate::layout::Layout;
@@ -379,7 +380,6 @@ made as short as it can be before it is saved.",
                 "games": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": play::MOST_GAMES,
                     "description": "Play this many games, each with the next seed. They are not saved. \
             Play a `seed` on its own to save it. Not together with `run`."
                 },
@@ -429,20 +429,21 @@ finds the ticks where something is true.",
     ])
 }
 
-type Tool = fn(&Folder, Value, &mut Kept) -> Result<String, String>;
+type Tool = fn(&Folder, Value, &mut Kept, &Calls) -> Result<String, String>;
 
 /// Returns nothing if there is no such tool.
 pub fn call(name: &str, arguments: &Value, home: &Home) -> Option<Result<String, String>> {
     let tool: Tool = match name {
-        "project" => |folder, arguments, _| overview::project(folder, arguments),
-        "edit_scene" => |folder, arguments, _| edits::edit_scene(folder, arguments),
-        "play" => |folder, arguments, _| play::play(folder, arguments),
-        "look" => look::look,
-        "history" => look::history,
+        "project" => |folder, arguments, _, _| overview::project(folder, arguments),
+        "edit_scene" => |folder, arguments, _, calls| edits::edit_scene(folder, arguments, calls),
+        "play" => |folder, arguments, _, calls| play::play(folder, arguments, calls),
+        "look" => |folder, arguments, kept, _| look::look(folder, arguments, kept),
+        "history" => |folder, arguments, kept, _| look::history(folder, arguments, kept),
         _ => return None,
     };
     Some(open(arguments, home).and_then(|opened| {
-        let answer = guarded(|| tool(&opened.folder, opened.rest, &mut home.kept.borrow_mut()));
+        let kept = &mut home.kept.borrow_mut();
+        let answer = guarded(|| tool(&opened.folder, opened.rest, kept, &home.calls));
         if !opened.is_guessed {
             return answer;
         }
@@ -515,7 +516,8 @@ mod tests {
     #[test]
     fn every_tool_in_the_list_can_be_called() {
         let folder = std::env::temp_dir().join("lindworm-no-project");
-        let nowhere = Home { folder, recent: Vec::new, kept: Default::default() };
+        let (kept, calls) = Default::default();
+        let nowhere = Home { folder, recent: Vec::new, kept, calls };
         for tool in list().as_array().unwrap() {
             let name = tool["name"].as_str().unwrap();
             let answer = call(name, &json!({}), &nowhere).expect(name);
@@ -534,7 +536,12 @@ mod tests {
         let root = opened().remove(1);
         Folder::create(&root, "Opened").unwrap();
         let temp = std::env::temp_dir();
-        let elsewhere = Home { folder: temp, recent: opened, kept: Default::default() };
+        let elsewhere = Home {
+            folder: temp,
+            recent: opened,
+            kept: Default::default(),
+            calls: Default::default(),
+        };
         let found = open(&json!({ "tick": 3 }), &elsewhere).unwrap();
         assert_eq!((found.folder.root(), found.is_guessed), (root.as_path(), true));
         assert_eq!(found.rest, json!({ "tick": 3 }));
@@ -542,7 +549,12 @@ mod tests {
         assert!(open(&wrong, &elsewhere).is_err(), "a named project is never replaced");
         let list = json!({ "project": [opened()[0]] });
         assert!(open(&list, &elsewhere).is_err(), "nor one that is named in a wrong way");
-        let inside = Home { folder: root.clone(), recent: opened, kept: Default::default() };
+        let inside = Home {
+            folder: root.clone(),
+            recent: opened,
+            kept: Default::default(),
+            calls: Default::default(),
+        };
         assert!(!open(&Value::Null, &inside).unwrap().is_guessed);
         fs::remove_dir_all(root).unwrap();
     }
@@ -552,7 +564,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("lindworm-menu-ai-{}", process::id()));
         let _ = fs::remove_dir_all(&root);
         Folder::create(&root, "Menu").unwrap();
-        let home = Home { folder: root.clone(), recent: Vec::new, kept: Default::default() };
+        let home = Home {
+            folder: root.clone(),
+            recent: Vec::new,
+            kept: Default::default(),
+            calls: Default::default(),
+        };
         let ask = |tool: &str, arguments: Value| call(tool, &arguments, &home).expect(tool);
         let changes = json!([
             { "op": "new_scene", "scene": "menu" },
@@ -677,7 +694,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("lindworm-scenes-ai-{}", process::id()));
         let _ = fs::remove_dir_all(&root);
         Folder::create(&root, "Caves").unwrap();
-        let home = Home { folder: root.clone(), recent: Vec::new, kept: Default::default() };
+        let home = Home {
+            folder: root.clone(),
+            recent: Vec::new,
+            kept: Default::default(),
+            calls: Default::default(),
+        };
         let ask = |tool: &str, arguments: Value| call(tool, &arguments, &home).expect(tool);
         let edit = |scene: &str, changes: Value| {
             ask("edit_scene", json!({ "scene": scene, "changes": changes }))

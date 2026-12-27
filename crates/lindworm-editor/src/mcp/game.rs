@@ -18,6 +18,8 @@ use crate::speed::Speed;
 use crate::upgrade;
 
 /// A tick, or the start of the game, that takes longer counts as an endless loop.
+/// What is said when the AI gave up what the game was doing. Nobody hears it.
+const GIVEN_UP: &str = "given up";
 const LONGEST_TICK: Duration = Duration::from_secs(5);
 /// An answer, or the next sign that the game still works on one. Going through a long run
 /// once more can take minutes, but says so with each tick.
@@ -265,8 +267,16 @@ impl Game {
         self.printed.drain(..cut.unwrap_or(0));
     }
 
-    /// Starts anew, and repeats these inputs up to the end or to a crash.
-    pub fn run(&mut self, seed: u64, scene: &str, inputs: Vec<Inputs>) -> Result<Repeated, Lost> {
+    /// Starts anew, and repeats these inputs up to the end or to a crash. `go_on` is told
+    /// how many ticks are done, and says whether to go on. If it says no, the game is in
+    /// the middle of the run, and can only be ended.
+    pub fn run(
+        &mut self,
+        seed: u64,
+        scene: &str,
+        inputs: Vec<Inputs>,
+        go_on: &mut dyn FnMut(u32) -> bool,
+    ) -> Result<Repeated, Lost> {
         self.printed.clear();
         self.strays_from = None;
         self.speed.replace(Vec::new());
@@ -278,7 +288,13 @@ impl Game {
             let message = self.next(LONGEST_TICK);
             match message.map_err(|problem| Lost { tick: done + 1, problem })? {
                 FromGame::Started { issues } => found = issues,
-                FromGame::Repeating { tick } => done = tick,
+                FromGame::Repeating { tick } => {
+                    done = tick;
+                    if !go_on(done) {
+                        self.has_failed = true;
+                        return Err(Lost { tick: done + 1, problem: GIVEN_UP.to_owned() });
+                    }
+                }
                 FromGame::Repeated { log, times } => {
                     lines = log;
                     self.speed.replace(times);
@@ -302,13 +318,24 @@ impl Game {
     }
 
     /// Lets a bot go on for at most this many ticks. There is no moment if the
-    /// game was lost.
-    pub fn play(&mut self, bot: &str, ticks: u32) -> (BotRun, Result<Moment, String>) {
+    /// game was lost. `go_on` is like that of [`run`](Self::run).
+    pub fn play(
+        &mut self,
+        bot: &str,
+        ticks: u32,
+        go_on: &mut dyn FnMut(usize) -> bool,
+    ) -> (BotRun, Result<Moment, String>) {
         self.process.send(ToGame::Play { bot: bot.to_owned(), ticks });
         let mut run = BotRun::default();
         loop {
             match self.next(LONGEST_TICK) {
-                Ok(FromGame::Pressed { input }) => run.inputs.push(input),
+                Ok(FromGame::Pressed { input }) => {
+                    run.inputs.push(input);
+                    if !go_on(run.inputs.len()) {
+                        self.has_failed = true;
+                        return (run, Err(GIVEN_UP.to_owned()));
+                    }
+                }
                 Ok(FromGame::Played { log, times }) => {
                     run.logs.push(log);
                     self.speed.push(times);

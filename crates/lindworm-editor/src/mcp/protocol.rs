@@ -39,7 +39,17 @@ pub fn answer(line: &str, home: &Home) -> Option<Value> {
     let Some(method) = message["method"].as_str() else {
         return failed(id, failure(NOT_A_REQUEST, "`method` is missing"));
     };
-    match result(method, &message["params"], home) {
+    home.calls.begin(id, &message["params"]["_meta"]["progressToken"]);
+    // It may have been given up while it waited for its turn.
+    if home.calls.is_given_up() {
+        return None;
+    }
+    let result = result(method, &message["params"], home);
+    // Who gave up a request does not want to hear of it again.
+    if home.calls.is_given_up() {
+        return None;
+    }
+    match result {
         Ok(result) => Some(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
         Err(failure) => failed(id, failure),
     }

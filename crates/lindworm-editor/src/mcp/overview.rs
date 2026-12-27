@@ -56,7 +56,8 @@ pub fn project(folder: &Folder, arguments: Value) -> Result<String, String> {
         use_defaults_of(&scene.game, &mut game.components);
     }
     if [&components, &objects, &tables, &languages].iter().all(|asked| asked.is_empty()) {
-        let issues = game.as_mut().ok().map(|game| game.run(0, &scene.write(), Vec::new()));
+        let issues =
+            game.as_mut().ok().map(|game| game.run(0, &scene.write(), Vec::new(), &mut |_| true));
         let issues = issues.transpose()?.map(|run| run.issues).unwrap_or_default();
         return Ok(overview(folder, &scene, file.damaged(), &game, &issues));
     }

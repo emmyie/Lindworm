@@ -6,17 +6,16 @@ use std::fmt::Write;
 use lindworm_document::{Change, Document};
 use lindworm_world::{
     Cell, Cells, Color, Fx, Grid, Ground, Joints, Paint, Part, Sheet, Tile, TileForm, TileKind,
-    is_clip_name, paint,
+    is_clip_name, paint_while,
 };
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::calls::Calls;
 use super::edits::given;
 use crate::layout::{self, Layout};
 use crate::motions::{Motion, set_motion};
 
-/// How many cells one change may reach.
-const MOST_PAINTED: i64 = 250_000;
 /// A larger map is only described.
 const LARGEST_DRAWN: [i32; 2] = [200, 120];
 /// The signs of kinds in a map, and then those of single tiles.
@@ -83,13 +82,11 @@ impl Painting {
 
     /// Every cell with what goes into it. A pattern that is smaller than the area
     /// repeats, beginning at the upper left.
-    fn paints(&self) -> Result<Vec<(Cell, Paint)>, String> {
-        let pattern = self.pattern()?;
+    fn paints<'a>(&self, pattern: &'a Pattern) -> Result<Vec<(Cell, &'a Paint)>, String> {
         let [width, height] = self.size.unwrap_or([pattern[0].len() as i32, pattern.len() as i32]);
         let low = Cell::new(self.at[0], self.at[1]);
-        let is_small = i64::from(width) * i64::from(height) <= MOST_PAINTED;
-        if width < 1 || height < 1 || !is_small {
-            return Err(format!("the `size` has to be from 1 to {MOST_PAINTED} cells"));
+        if width < 1 || height < 1 {
+            return Err("the `size` has to be at least 1".to_owned());
         }
         let high = [low.x.checked_add(width - 1), low.y.checked_add(height - 1)];
         let is_possible = matches!(high, [Some(x), Some(y)] if Cells::is_possible(Cell::new(x, y)));
@@ -97,9 +94,15 @@ impl Painting {
             return Err("this is too far away from the cell 0, 0".to_owned());
         }
         let mut paints = Vec::new();
+        // A `size` of billions of cells can ask for more than the computer has.
+        let cells = u64::from(width.unsigned_abs()) * u64::from(height.unsigned_abs());
+        let room = usize::try_from(cells).ok().filter(|cells| paints.try_reserve(*cells).is_ok());
+        if room.is_none() {
+            return Err(format!("there is not enough memory for {cells} cells"));
+        }
         for (row, y) in pattern.iter().cycle().zip((0..height).rev()) {
             for (paint, x) in row.iter().cycle().zip(0..width) {
-                paints.extend(paint.clone().map(|paint| (low.beside(x, y), paint)));
+                paints.extend(paint.as_ref().map(|paint| (low.beside(x, y), paint)));
             }
         }
         Ok(paints)
@@ -123,7 +126,12 @@ fn paint_of(value: &Value) -> Result<Paint, String> {
 }
 
 /// Paints the map of an object. Returns what was done.
-pub fn paint_map(document: &mut Document, id: u32, edit: &Painting) -> Result<String, String> {
+pub fn paint_map(
+    document: &mut Document,
+    id: u32,
+    edit: &Painting,
+    calls: &Calls,
+) -> Result<String, String> {
     let object = document.scene().get(id).ok_or("there is no such object")?;
     let name = object.name.clone();
     let Some(part) = object.part("tiles") else {
@@ -135,8 +143,8 @@ pub fn paint_map(document: &mut Document, id: u32, edit: &Painting) -> Result<St
     let (picture, mut cells) = map_of(part);
     let sheet = document.all().sheet(picture).cloned();
     let sheet = sheet.unwrap_or_else(|| Sheet::new(picture));
-    let paints = edit.paints()?;
-    for (_, paint) in &paints {
+    let pattern = edit.pattern()?;
+    for paint in pattern.iter().flatten().flatten() {
         if let Paint::Tile(tile) = paint
             && tile.number >= sheet.count()
         {
@@ -147,11 +155,17 @@ pub fn paint_map(document: &mut Document, id: u32, edit: &Painting) -> Result<St
             ));
         }
     }
-    paint(&mut cells, Some(&sheet), &paints).map_err(|kind| {
+    let paints = edit.paints(&pattern)?;
+    let mut go_on = |done, all| calls.go_on(done, all, "cells");
+    let painted = paint_while(&mut cells, Some(&sheet), &paints, &mut go_on);
+    let is_done = painted.map_err(|kind| {
         let names: Vec<&str> = sheet.kinds.iter().map(|kind| kind.name.as_str()).collect();
         let has = if names.is_empty() { "none".to_owned() } else { names.join(", ") };
         format!("`{picture}` has no kind `{kind}` with tiles. It has: {has}")
     })?;
+    if !is_done {
+        return Err("given up".to_owned());
+    }
     let value = Some(cells.write()).filter(|text| !text.is_empty());
     let (component, field) = ("tiles".to_owned(), "cells".to_owned());
     document.apply("Paint", [Change::SetField { object: id, component, field, value }]);
@@ -416,7 +430,7 @@ mod tests {
 
     fn painted(document: &mut Document, edit: Value) -> Result<String, String> {
         let edit = serde_json::from_value(edit).map_err(|error| error.to_string())?;
-        paint_map(document, 1, &edit)?;
+        paint_map(document, 1, &edit, &Calls::default())?;
         let part = document.scene().get(1).and_then(|object| object.part("tiles")).unwrap();
         Ok(drawn(part, &document.all().sheets))
     }
@@ -490,7 +504,10 @@ mod tests {
             (json!({}), "give a `tile` with a `size`, or `cells`"),
             (json!({ "size": [3, 3] }), "give a `tile` with a `size`, or `cells`"),
             (json!({ "tile": 1, "size": [0, 3] }), "the `size` has to be"),
-            (json!({ "tile": 1, "size": [100_000, 100_000] }), "the `size` has to be"),
+            (
+                json!({ "tile": 1, "size": [100_000, 100_000] }),
+                "not enough memory for 10000000000 cells",
+            ),
             (json!({ "tile": 1, "at": [i32::MAX, 0], "size": [2, 1] }), "too far away"),
         ] {
             let problem = problem(edit);

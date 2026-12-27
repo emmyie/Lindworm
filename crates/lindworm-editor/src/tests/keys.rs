@@ -123,7 +123,8 @@ fn actions_can_be_renamed_and_moved_while_a_game_runs() {
 
     // An AI plays with the same names.
     let folder = bench.workspace.folder.root().to_owned();
-    let home = Home { folder, recent: Vec::new, kept: Default::default() };
+    let home =
+        Home { folder, recent: Vec::new, kept: Default::default(), calls: Default::default() };
     let ask = |tool: &str, arguments: Value| mcp::call(tool, &arguments, &home).expect(tool);
     let played = json!({ "inputs": [{ "ticks": 10, "held": ["walk"] }] });
     ask("play", played).unwrap();

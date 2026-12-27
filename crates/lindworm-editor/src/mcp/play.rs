@@ -11,6 +11,7 @@ use lindworm_world::{
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::calls::Calls;
 use super::edits::{Edit, try_out};
 use super::game::{Game, Lost, find, names_of, several};
 use super::overview::{read_scene, with_level};
@@ -21,13 +22,13 @@ use crate::advice::{Dismissed, advice_for, tell};
 use crate::project::{Folder, RUNS, manual};
 use crate::runs::{Player, Runs, SavedRun, code_stamp};
 
-const LONGEST_RUN: usize = 10 * 60 * TICKS_PER_SECOND as usize;
 const MOST_LOG_LINES: usize = 60;
 /// Longer changes of an earlier run are not written out.
 const LONGEST_CHANGES: usize = 1000;
-pub const MOST_GAMES: u32 = 100;
 /// Of the games that failed in a series. More of them rarely show something new.
 const MOST_SAVED: usize = 3;
+/// What a call says that the AI gave up. Nobody hears it.
+const GIVEN_UP: &str = "given up";
 /// AI apps do not wait for an answer forever.
 const LONGEST_SERIES: Duration = Duration::from_secs(60);
 
@@ -202,7 +203,7 @@ fn advise(folder: &Folder, scene: &Scene, game: &Game) -> String {
     tell(&advice_for(scene, tick_ms, &dismissed))
 }
 
-pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
+pub fn play(folder: &Folder, arguments: Value, calls: &Calls) -> Result<String, String> {
     let arguments: Arguments = read(arguments)?;
     let Arguments { inputs: rows, run, until, seed, games, level, .. } = arguments;
     let Arguments { changes, values, note, keep, times, .. } = arguments;
@@ -216,8 +217,8 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     if run.is_some() && games.is_some() {
         return Err("Every game starts anew. Leave out `games` or `run`.".to_owned());
     }
-    if games.is_some_and(|games| !(1..=MOST_GAMES).contains(&games)) {
-        return Err(format!("`games` can be 1 to {MOST_GAMES}."));
+    if games == Some(0) {
+        return Err("`games` has to be at least 1.".to_owned());
     }
     if keep.is_some() && games.is_some() {
         return Err("Only a single game can be kept. Leave out `games` or `keep`.".to_owned());
@@ -242,14 +243,11 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
 [{\"ticks\": 60}] waits for a second."
             .to_owned());
     }
-    if all > LONGEST_RUN {
-        return Err(format!("{all} ticks are too many. The most is {LONGEST_RUN}."));
-    }
 
     let mut game = Game::build(folder)?;
     if !edits.is_empty() {
         let tried = count(edits.len(), "change");
-        scene = try_out(folder, &mut game, edits)?;
+        scene = try_out(folder, &mut game, edits, calls)?;
         let _ =
             writeln!(warnings, "Played with {tried} that the files of the project do not have.");
     }
@@ -299,9 +297,17 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
             }
         };
         let series = Series { scene: &scene, first: seed, games, orders: &orders, asked: &asked };
-        return Ok(warnings + &play_many(&mut game, &series, &save));
+        let text = play_many(&mut game, &series, &save, calls, all as u64);
+        if calls.is_given_up() {
+            return Err(GIVEN_UP.to_owned());
+        }
+        return Ok(warnings + &text);
     }
-    let mut played = Played::new(&mut game, seed, &scene_text, inputs, &orders);
+    let go_on = |ticks| calls.go_on(ticks, all as u64, "ticks");
+    let mut played = Played::new(&mut game, seed, &scene_text, inputs, &orders, &go_on);
+    if calls.is_given_up() {
+        return Err(GIVEN_UP.to_owned());
+    }
     let mut note = note;
     if let Some(before) = shorten(&mut game, &mut played, seed) {
         let shortened = shortened_from(before, &played);
@@ -391,10 +397,13 @@ struct Series<'a> {
 }
 
 /// `save` keeps a game that failed, and tells where.
+/// `ticks` is how long one game is.
 fn play_many(
     game: &mut Game,
     series: &Series,
     save: &dyn Fn(&mut Game, &mut Played, u64) -> String,
+    calls: &Calls,
+    ticks: u64,
 ) -> String {
     let Series { scene, first, games, orders, asked } = *series;
     let start = Instant::now();
@@ -407,7 +416,13 @@ fn play_many(
     let mut why = "";
     for number in 0..games {
         let seed = first.wrapping_add(number.into());
-        let mut played = Played::new(game, seed, &scene_text, Vec::new(), orders);
+        let all = u64::from(games).saturating_mul(ticks);
+        let before = u64::from(number) * ticks;
+        let go_on = |ticks| calls.go_on(before + ticks, all, "ticks");
+        let mut played = Played::new(game, seed, &scene_text, Vec::new(), orders, &go_on);
+        if calls.is_given_up() {
+            break;
+        }
         let end = played.read_end(game, asked);
         let told = end.as_ref().map(|end| asked.tell(end)).unwrap_or_default();
         let mut line = sum_up(&played, scene, &told);
@@ -516,9 +531,11 @@ impl Played {
         scene: &str,
         inputs: Vec<Inputs>,
         orders: &[Order],
+        go_on: &dyn Fn(u64) -> bool,
     ) -> Played {
         let mut played = Played { inputs, ..Played::default() };
-        match game.run(seed, scene, played.inputs.clone()) {
+        let mut repeating = |tick: u32| go_on(tick.into());
+        match game.run(seed, scene, played.inputs.clone(), &mut repeating) {
             Ok(result) => {
                 played.log = result.log;
                 played.take(result.moment);
@@ -526,12 +543,15 @@ impl Played {
             Err(lost) => played.lose(lost),
         }
         for order in orders {
-            if played.is_lost || played.crash.is_some() || played.has_failed {
+            let is_over = played.is_lost || played.crash.is_some() || played.has_failed;
+            if is_over || !go_on(played.inputs.len() as u64) {
                 break;
             }
             match order {
-                Order::Keys { ticks, pads, mouse } => played.press(game, *ticks, pads, *mouse),
-                Order::Bot { ticks, name } => played.follow(game, *ticks, name),
+                Order::Keys { ticks, pads, mouse } => {
+                    played.press(game, *ticks, pads, *mouse, go_on);
+                }
+                Order::Bot { ticks, name } => played.follow(game, *ticks, name, go_on),
             }
         }
         played
@@ -574,7 +594,7 @@ impl Played {
         if inputs.len() >= before {
             return None;
         }
-        let shorter = Played::new(game, seed, scene, inputs, &[]);
+        let shorter = Played::new(game, seed, scene, inputs, &[], &|_| true);
         if !shorter.can_replace(self) {
             match &shorter.crash {
                 Some(crash) if shorter.is_lost => self.give_up_shortening(&crash.message),
@@ -603,7 +623,7 @@ impl Played {
 
     /// Repeats this run again, because the game has played another one since.
     fn go_back_to(&mut self, game: &mut Game, seed: u64, scene: &str) {
-        if let Err(lost) = game.run(seed, scene, self.inputs.clone()) {
+        if let Err(lost) = game.run(seed, scene, self.inputs.clone(), &mut |_| true) {
             self.is_lost = true;
             self.hints.push(format!("The game was lost: {}", lost.problem));
         }
@@ -641,7 +661,14 @@ impl Played {
             Some(CrashInfo { tick: lost.tick, system, message: lost.problem, place: None });
     }
 
-    fn press(&mut self, game: &mut Game, ticks: u32, pads: &Pads, mouse: Option<&Mouse>) {
+    fn press(
+        &mut self,
+        game: &mut Game,
+        ticks: u32,
+        pads: &Pads,
+        mouse: Option<&Mouse>,
+        go_on: &dyn Fn(u64) -> bool,
+    ) {
         let mut is_found = false;
         if let (Some(Mouse::Object(wanted)), Some(now)) = (mouse, &self.last)
             && let Some(problem) = several(&find(&now.objects, wanted), wanted, &now.objects)
@@ -649,6 +676,9 @@ impl Played {
             self.hints.push(format!("{problem} The mouse follows the first one that is drawn."));
         }
         for _ in 0..ticks {
+            if !go_on(self.inputs.len() as u64) {
+                return;
+            }
             let Some(last) = self.last.as_ref().filter(|_| self.crash.is_none()) else { return };
             let target = mouse.and_then(|mouse| place_of(last, mouse));
             is_found |= target.is_some();
@@ -676,9 +706,9 @@ impl Played {
         }
     }
 
-    fn follow(&mut self, game: &mut Game, ticks: u32, bot: &str) {
+    fn follow(&mut self, game: &mut Game, ticks: u32, bot: &str, go_on: &dyn Fn(u64) -> bool) {
         let before = self.inputs.len();
-        let (run, end) = game.play(bot, ticks);
+        let (run, end) = game.play(bot, ticks, &mut |done| go_on((before + done) as u64));
         for (tick, lines) in (before as u32 + 1..).zip(run.logs) {
             self.log.extend(lines.into_iter().map(|line| (tick, line)));
         }

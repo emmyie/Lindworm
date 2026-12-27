@@ -59,5 +59,6 @@ The AI changes your code as files, which most AI apps for programming can do. An
 
 - **Changes to the scene** appear in the open editor, and you can undo them there. If you have changes that are not saved, yours stay, and the editor asks which ones to keep when you save.
 - **Code** is only safe if you can go back. Keep your project in Git, and commit before you let an AI change a lot.
+- **There is no limit** on how long a game it plays, how many games or how many cells it paints at once. A long call says how far it is, and you can stop it in the AI app. A change that is stopped saves nothing.
 - **Looking again is quick.** The server keeps the game of the last `look` or `history`, so that more questions about the same run do not repeat it from the start. Changed code or a changed run is noticed. The game ends after 10 minutes without a question, and takes up to a few hundred MB until then.
 - **What the AI app sends away** depends on the app. The server itself does not use the internet, apart from cargo, which downloads what your game needs to build.
