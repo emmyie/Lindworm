@@ -261,10 +261,10 @@ pub fn edit_scene(folder: &Folder, arguments: Value, calls: &Calls) -> Result<St
     match saved {
         Ok(_) if unchanged => Ok("The scenes already were like this.".to_owned()),
         Ok(done) => Ok(format!("Saved.\n{}", tell(&done).join("\n"))),
-        Err(problem) => {
-            files::take_back(folder, &written)?;
-            Err(problem)
-        }
+        Err(problem) => match files::take_back(folder, &written) {
+            Ok(()) => Err(problem),
+            Err(back) => Err(format!("{problem}\nAlso, the files could not be taken back: {back}")),
+        },
     }
 }
 
@@ -287,9 +287,16 @@ pub fn try_out(
     let mut written = Vec::new();
     let asked = Arguments { scene: None, changes };
     let done = make(folder, game, file.damaged(), &mut document, asked, &mut written, calls);
-    files::take_back(folder, &written)?;
-    done?;
-    Ok(document.all().clone())
+    // Where the work and the taking back both fail, both problems are said, so that the
+    // first is not hidden by the second.
+    match (done, files::take_back(folder, &written)) {
+        (Ok(_), Ok(())) => Ok(document.all().clone()),
+        (Err(problem), Ok(())) => Err(problem),
+        (Ok(_), Err(back)) => Err(format!("{back}\nFiles of the import may be left.")),
+        (Err(problem), Err(back)) => {
+            Err(format!("{problem}\nAlso, the files could not be taken back: {back}"))
+        }
+    }
 }
 
 /// The scene of a change if it names its own, and what was done.
