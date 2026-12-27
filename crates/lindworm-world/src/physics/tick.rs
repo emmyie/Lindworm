@@ -401,7 +401,7 @@ impl Tick {
         let mut near = tick.known.fresh_places(is_all_near);
         let of_maps = tick.world.maps().map(|map| (tick.mover_of(map.object), map));
         for (mover, map) in of_maps.filter(|(mover, _)| *mover != 0) {
-            if let Some(area) = map.area(&tick.solver.movers[mover]) {
+            if let Some(area) = map.wide_area(&tick.solver.movers[mover]) {
                 tick.known.places_near(&area, |place| _ = near.add(place));
             }
         }

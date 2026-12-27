@@ -88,7 +88,7 @@ impl Tick {
                 return None;
             }
             let mover = self.mover_of(map.object);
-            let area = map.area(&self.solver.movers[mover])?;
+            let area = map.wide_area(&self.solver.movers[mover])?;
             Some(Surface { number, kind: shapes.kind_of(&map), mover, sleeper, area })
         });
         let surfaces = maps.collect();

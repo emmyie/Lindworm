@@ -155,7 +155,7 @@ impl Line {
         let mut best: Option<(Fine, Cell, Fine2)> = None;
         let mut done = Fine::ZERO;
         // A line over a whole world would be cut into very many pieces without any tile.
-        let [low, high] = sheet.grid.room(map.tiles.cells.bounds()?);
+        let [low, high] = sheet.grid.room(map.tiles.cells.room()?);
         let room =
             |[x, y]: [i64; 2]| Fine2::new(size.x * Fine::ratio(x, 4), size.y * Fine::ratio(y, 4));
         let last = line.leaves(room(low), room(high))?.min(self.length);

@@ -104,6 +104,13 @@ impl<'a> Map<'a> {
         Some(self.area_of(low, high, mover))
     }
 
+    /// Like [`Map::area`], but maybe larger than needed. It takes no time, also with a very
+    /// large map, so it is for what asks in every tick.
+    pub fn wide_area(&self, mover: &Mover) -> Option<Area> {
+        let [low, high] = self.cells().room()?;
+        Some(self.area_of(low, high, mover))
+    }
+
     /// The same for the tiles from one cell to another one.
     pub fn area_of(&self, low: Cell, high: Cell, mover: &Mover) -> Area {
         // In some grids, the first cell is not the one that is furthest to the left or down.
