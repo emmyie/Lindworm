@@ -45,6 +45,8 @@ Try it: put a box with a **Body** on another one, and wait a second. Then take t
 
 A collider can have any of the [forms of a shape](objects.md#shape). **Capsule** suits people, **Ramp** a slope, and **Free** goes around corners that [you draw](editor.md#free-forms).
 
+It lies around the middle of its object, and **Offset** moves it from there, such as to the foot of a tree or a house whose picture stands on the ground. A box, round or capsule with an offset is much quicker than a free form made for the same place. A body still turns around the middle of its object, so for something that tumbles, move the picture instead.
+
 - Free forms are filled. A ball can lie in a dent, but not inside of the form.
 - They can have a body too, and fall, roll and tip over like everything else. The weight is spread evenly over the inside.
 - Make a whole hill or valley one free form. Things roll over its corners without getting caught, which can happen where separate boxes meet.

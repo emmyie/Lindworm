@@ -25,6 +25,7 @@ pub fn each_part(
     owner: Owner,
     mut found: impl FnMut(Part),
 ) {
+    let place = &collider.placed(place);
     let scale = Fine2::from(place.scale);
     let half = half_of(collider, place);
     let is_flipped = (scale.x < Fine::ZERO) != (scale.y < Fine::ZERO);

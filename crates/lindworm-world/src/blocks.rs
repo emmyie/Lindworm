@@ -174,11 +174,24 @@ pub struct Collider {
     /// touches everything that does not leave it out.
     #[later]
     pub meets: Layers,
+    /// Where its middle is, seen from the place of the object and turned with it, such as
+    /// `0 -0.5` for the foot of a tree. A body still turns around its object.
+    #[later]
+    pub offset: Vec2,
 }
 
 impl Collider {
     pub(crate) fn meets(&self) -> Meets<'_> {
         Meets { layers: &self.layers, meets: &self.meets }
+    }
+
+    /// The place of its middle, turned and scaled as the object is.
+    pub(crate) fn placed(&self, place: &Place) -> Place {
+        let position = match self.offset == Vec2::ZERO {
+            true => place.position,
+            false => place.point(self.offset),
+        };
+        Place { position, ..place.clone() }
     }
 }
 

@@ -85,7 +85,8 @@ fn colliders_on<'a>(
     for (id, collider) in colliders {
         let place = blocks.objects.place(blocks.place, id);
         // Most are far away, which is quick to find out.
-        if line.distance_to(place.position.into()) > reach_at_most(collider, &place) {
+        let middle = collider.placed(&place).position;
+        if line.distance_to(middle.into()) > reach_at_most(collider, &place) {
             continue;
         }
         let up = Fine2::from(place.angle.direction()).left();

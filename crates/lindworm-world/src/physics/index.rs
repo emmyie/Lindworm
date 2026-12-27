@@ -235,7 +235,8 @@ impl Nearby {
             return;
         }
         let place = objects.place(place, id);
-        let area = Area::around(place.position.into(), reach_at_most(own, &place));
+        let middle = own.placed(&place).position;
+        let area = Area::around(middle.into(), reach_at_most(own, &place));
         self.lists.put(index, Some(&area));
     }
 }

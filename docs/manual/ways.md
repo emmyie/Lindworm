@@ -47,7 +47,7 @@ Where two hold each other up, such as in a narrow door, the one that is nearer t
 
 Ways go over the grid of the solid map with the smallest tiles, also a map of hexagons or diamonds. Without a map, they go over squares of half a unit. A tile that is only half solid, or a slope, counts as a whole cell.
 
-A walker that is wider than a cell only goes where it fits. Its **Width** says how wide it is, or else its collider does.
+A walker that is wider than a cell only goes where it fits. Its **Width** says how wide it is, or else its collider does. With an **Offset** of that collider, its middle is what finds the way, and what arrives.
 
 ## Send them somewhere
 

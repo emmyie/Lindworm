@@ -39,14 +39,15 @@ fn look_at<'a>(
     let mut found = Vec::new();
     for (id, collider) in colliders {
         let place = blocks.objects.place(blocks.place, id);
-        let way = point - place.position.into();
+        let middle = collider.placed(&place);
+        let way = point - middle.position.into();
         let far = way.x.abs().max(way.y.abs());
         // Most are far away, which is quick to find out. The index leaves out the same ones.
         if far > radius + reach_at_most(collider, &place) || far > radius + reach(collider, &place)
         {
             continue;
         }
-        let distance = match simple(collider, &place) {
+        let distance = match simple(collider, &middle) {
             Some(solid) => Some(solid.distance_to(point)),
             None => distance_to_parts(id, collider, &place, point),
         };

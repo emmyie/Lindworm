@@ -538,9 +538,10 @@ impl Stage {
     }
 
     fn figure_of(&self, entity: EntityId, component: &str) -> Option<Figure> {
-        let (form, size, points) = self.form_of(entity, component)?;
+        let (form, size, points, offset) = self.form_of(entity, component)?;
         let place = self.world.objects.place(&self.world.place, entity);
         let Outline { middle, size, corners } = form.outline(size, points, place.scale);
+        let middle = middle + offset;
         let (size, scale) = (point(size), point(place.scale));
         let mut half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
         // A round collider is a circle.
@@ -553,13 +554,15 @@ impl Stage {
         Some(Figure { bounds, is_round, corners: corners.into_iter().map(point).collect() })
     }
 
-    fn form_of(&self, entity: EntityId, component: &str) -> Option<(Form, Vec2, &Points)> {
+    /// The form, size, points and offset of a shape or a collider.
+    fn form_of(&self, entity: EntityId, component: &str) -> Option<(Form, Vec2, &Points, Vec2)> {
         let world = &self.world;
         if component == "shape" {
-            world.shape.get(entity).map(|shape| (shape.form, shape.size, &shape.points))
+            let shape = world.shape.get(entity);
+            shape.map(|shape| (shape.form, shape.size, &shape.points, Vec2::ZERO))
         } else {
             let collider = world.collider.get(entity).filter(|_| component == "collider");
-            collider.map(|collider| (collider.form, collider.size, &collider.points))
+            collider.map(|it| (it.form, it.size, &it.points, it.offset))
         }
     }
 
@@ -573,9 +576,9 @@ impl Stage {
             points.truncate(points.len() - usize::from(self.world.line[entity].to.is_some()));
             return Some(points);
         }
-        let (form, _, points) = self.form_of(entity, component)?;
+        let (form, _, points, offset) = self.form_of(entity, component)?;
         let place = self.place(id);
-        let corners: Vec<At> = points.iter().map(|at| point(place.point(at))).collect();
+        let corners: Vec<At> = points.iter().map(|at| point(place.point(at + offset))).collect();
         (form == Form::Free && !corners.is_empty()).then_some(corners)
     }
 
@@ -617,6 +620,10 @@ impl Stage {
         for part in [Some(component), self.twin(id, component)].into_iter().flatten() {
             changes.push(set(id, part, "form", "Free".to_owned()));
             changes.push(set(id, part, "points", text.clone()));
+            // The points say where it is from now on.
+            if part == "collider" && self.offset_of(id) != [0.0; 2] {
+                changes.push(set(id, part, "offset", vector([0.0; 2])));
+            }
         }
         changes
     }
@@ -684,7 +691,7 @@ impl Stage {
     /// Whether points are written in a component, also if its form does not use them.
     pub fn has_points(&self, id: u32, component: &str) -> bool {
         let form = self.entity(id).and_then(|entity| self.form_of(entity, component));
-        form.is_some_and(|(_, _, points)| !points.is_empty())
+        form.is_some_and(|(_, _, points, _)| !points.is_empty())
     }
 
     /// How a component looks, if it is a free form with points.
@@ -734,6 +741,22 @@ impl Stage {
         let found = found.ok_or_else(|| format!("What {} shows is too small", frame.picture))?;
         let straight = outline::straightened(&found, pixel.map(|half| half * 2.0));
         Ok(straight.into_iter().map(|at| bounds.outer(at)).collect())
+    }
+
+    /// The offset of the collider of an object, which is 0 0 without one.
+    fn offset_of(&self, id: u32) -> At {
+        let collider = self.entity(id).and_then(|id| self.world.collider.get(id));
+        collider.map_or([0.0; 2], |collider| point(collider.offset))
+    }
+
+    /// Where the object has to be so that its collider, which gives it its size, is inside of
+    /// these bounds.
+    fn place_beside_collider(&self, id: u32, bounds: Bounds) -> Option<At> {
+        if self.sized(id) != Sized::Collider {
+            return None;
+        }
+        let (offset, scale) = (self.offset_of(id), point(self.place(id).scale));
+        Some(bounds.outer([0, 1].map(|axis| -offset[axis] * scale[axis])))
     }
 
     /// The collider that looks like the shape of the same object, or the other way round.
@@ -1143,7 +1166,9 @@ impl Stage {
             let scale = if scale[axis] == 0.0 { 1.0 } else { scale[axis].abs() };
             bounds.half[axis] * 2.0 / scale
         });
-        let place = self.place_in_text(id, bounds).unwrap_or(bounds.center);
+        let place = self.place_in_text(id, bounds);
+        let place = place.or_else(|| self.place_beside_collider(id, bounds));
+        let place = place.unwrap_or(bounds.center);
         let mut changes = self.move_resized(document, id, place, bounds.half);
         match self.sized(id) {
             Sized::Shape => {
@@ -1804,6 +1829,39 @@ object 00000001 Ramp
     form Free
     points 0 0, 4 0, 4 2
 ";
+
+    const FOOT: &str = "lindworm-scene 1
+
+object 00000001 Tree
+  place
+    position 10 5
+    angle 90
+    scale 2 2
+  collider
+    size 1 0.5
+    offset 0 -1
+";
+
+    #[test]
+    fn a_collider_with_an_offset_is_shown_and_resized_where_it_is() {
+        let mut document = Document::new(Scene::parse(FOOT).unwrap());
+        let stage = Stage::new(document.scene());
+        // Down is to the right of what is turned by a quarter.
+        let bounds = stage.bounds(1);
+        assert!(close(bounds.center, [12.0, 5.0]) && close(bounds.half, [1.0, 0.5]), "{bounds:?}");
+        let wider = Bounds { center: [12.0, 6.0], half: [2.0, 0.5], ..bounds };
+        document.apply("Wider", stage.resize_to(&document, 1, wider, None));
+        let stage = Stage::new(document.scene());
+        let after = stage.bounds(1);
+        assert!(close(after.center, wider.center) && close(after.half, wider.half), "{after:?}");
+        // Its corners take the offset into its points, and nothing moves.
+        let corners = stage.corners_like(1, "collider").unwrap();
+        document.apply("Free", stage.go_around(1, "collider", &corners));
+        let free = Stage::new(document.scene()).bounds(1);
+        assert!(close(free.center, wider.center) && close(free.half, wider.half), "{free:?}");
+        let collider = document.scene().get(1).unwrap().part("collider").unwrap();
+        assert_eq!(collider.field("offset"), Some("0 0"));
+    }
 
     fn points(document: &Document, component: &str) -> String {
         let part = document.scene().get(1).unwrap().part(component).unwrap();

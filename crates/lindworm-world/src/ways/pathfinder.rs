@@ -359,14 +359,11 @@ fn gather(routing: &Routing) -> Vec<Mover> {
                 _ => Fx::ratio(2, 5),
             };
             let goal = match walker.to {
-                Some(to) => routing
-                    .objects
-                    .get(to)
-                    .map(|_| routing.objects.place(routing.place, to).position),
+                Some(to) => routing.objects.get(to).map(|_| middle_of(routing, to)),
                 None => walker.walk.sent,
             };
             let goal_radius = walker.to.map_or(Fx::ZERO, |to| radius_of_goal(routing, to));
-            let at = place.position;
+            let at = middle_of(routing, id);
             let body = routing.body.get(id);
             let velocity = body.map_or(Vec2::ZERO, |body| body.velocity);
             let gravity = body.map_or(Fx::ZERO, |body| body.gravity);
@@ -419,6 +416,14 @@ impl Mover {
         let is_near = |goal| self.at.is_within(touches, goal);
         self.goal_radius > Fx::ZERO && self.goal.is_some_and(is_near)
     }
+}
+
+/// Where the middle of what collides is, which is what has to get through and arrive. Without
+/// a collider, it is the place of the object.
+pub(super) fn middle_of(routing: &Routing, id: EntityId) -> Vec2 {
+    let place = routing.objects.place(routing.place, id);
+    let collider = routing.collider.get(id);
+    collider.map_or(place.position, |collider| collider.placed(&place).position)
 }
 
 fn radius_of_goal(routing: &Routing, to: EntityId) -> Fx {

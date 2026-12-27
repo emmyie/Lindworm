@@ -482,7 +482,8 @@ fn reach_of(blocks: &Blocks, id: EntityId) -> Fx {
     let longer = |size: Vec2| size.x.abs().max(size.y.abs());
     let shape = blocks.shape.get(id).map(|shape| longer(shape.size));
     let sprite = blocks.sprite.get(id).map(|sprite| longer(sprite.size));
-    let collider = blocks.collider.get(id).map(|collider| longer(collider.size));
+    let collider = blocks.collider.get(id);
+    let collider = collider.map(|it| longer(it.size).saturating_add(longer(it.offset)));
     let line = blocks.line.get(id).map(|line| furthest(&line.points));
     let own = [shape, sprite, collider, line].into_iter().flatten().max();
     let scale = blocks.place.get(id).map_or(Fx::ONE, |place| longer(place.scale));

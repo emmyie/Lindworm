@@ -283,6 +283,7 @@ The part of an object that touches others. It can differ from the shape.
 | Form | Box | The same [forms](#shape) as for a shape. Only a round one is always a circle. |
 | Size | 1, 1 | Width and height. Round ones use the larger of the two. |
 | Points | nothing | The corners of a free form. The editor can also [find them in the picture](editor.md#free-forms). |
+| Offset | 0, 0 | Where its middle is, seen from the middle of the object, and turned and scaled with it: `0, -0.5` puts it half a unit down, such as at the foot of a tree. |
 | Solid | on | Stops bodies. If it is off, touches are only noticed, as for a coin or a goal. |
 | Friction | 0.5 | How well it grips, from 0 to 1. At 0, everything slides off. |
 | One way | off | Only stops what comes from above, for [platforms](physics.md#platforms-to-jump-through) |

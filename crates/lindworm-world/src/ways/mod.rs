@@ -385,7 +385,8 @@ pub fn route_of(world: &mut impl Project, id: EntityId, to: Vec2) -> Route {
     let place = routing.objects.place(routing.place, id);
     let width = routing.pathfinder.get(id).map_or(Fx::ZERO, |walker| walker.width);
     let shape = Shape::of(width, routing.collider.get(id), &place);
-    routing.route(place.position, to, &shape)
+    let from = pathfinder::middle_of(&routing, id);
+    routing.route(from, to, &shape)
 }
 
 /// What a search for one kind of walker sees.
