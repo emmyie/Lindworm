@@ -3,9 +3,10 @@
 extern crate lindworm_world as lindworm;
 
 use lindworm::{
-    Angle, AreaForm, Button, Camera, Color, Does, Dot, Ease, EntityId, Form, Fx, Game, Lifetime,
-    Look, Overlay, Pad, Particles, Picture, Pin, Place, Plays, Project, PushButton, Rng, Scene,
-    Shape, Side, Stack, Swarm, Tick, Transition, Tween, Vec2, fx, vec2,
+    Angle, AreaForm, Button, Camera, Color, Does, Dot, Ease, EntityId, Follower, Form, Fx, Game,
+    Lifetime, Look, Overlay, Pad, Particles, Pathfinder, Picture, Pin, Place, Plays, Project,
+    PushButton, Rail, Rng, Rope, Scene, Shape, Side, Stack, Swarm, Tick, Trail, Transition, Tween,
+    Vec2, fx, vec2,
 };
 use lindworm_run::peers::check_wrong_guesses;
 use lindworm_run::{Recording, check_independent, check_rebuild, check_rollback, play};
@@ -532,11 +533,66 @@ fn no_value_is_too_large() {
             ..Transition::default()
         };
         world.transition.set(through, transition);
+        world.rail.set(
+            id,
+            Rail {
+                at: Vec2::new(any(low), any(low)),
+                direction: any(low),
+                spring: any(low),
+                limited: flip(),
+                lowest: any(low),
+                highest: any(low),
+                motor_speed: any(low),
+                motor_force: any(low),
+                breaks_at: any(low),
+                ..Rail::default()
+            },
+        );
+
+        world.camera.set(
+            id,
+            Camera { height: any(low).max(fx!(0.001)), bloom: any(low), ..Camera::default() },
+        );
+        world.pathfinder.set(
+            id,
+            Pathfinder {
+                speed: any(low),
+                stops_at: any(low),
+                grip: any(low),
+                width: any(low).max(fx!(0.001)),
+                jump: any(low),
+                ..Pathfinder::default()
+            },
+        );
+        world
+            .follower
+            .set(id, Follower { speed: any(low), start: any(low), ..Follower::default() });
+        world
+            .trail
+            .set(id, Trail { life: any(low), width: any(low).max(fx!(0.001)), ..Trail::default() });
         for _ in 0..5 {
             step(&mut run, 1);
             run.world.picture();
         }
     }
+}
+
+/// A rope longer than numbers can say is held at the most pieces and does not end the run.
+/// Ends far apart ask for the same, without a length written down.
+#[test]
+fn a_rope_too_long_for_numbers_is_held() {
+    let mut run = start("");
+    let id = run.world.objects.add("Rope");
+    run.world.place.set(id, Place::default());
+    run.world.rope.set(id, Rope { length: Fx::MAX, ..Rope::default() });
+    let far = run.world.objects.add("Far");
+    run.world.place.set(far, Place::at(Vec2::new(fx!(1000000000), fx!(-1000000000))));
+    run.world.rope[id].to = Some(far);
+    for _ in 0..2 {
+        step(&mut run, 1);
+        run.world.picture();
+    }
+    assert!(run.world.objects.get(id).is_some(), "the rope came off");
 }
 
 #[test]

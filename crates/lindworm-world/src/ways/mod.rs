@@ -159,8 +159,11 @@ impl Shape {
         let width = if width > Fx::ZERO {
             width
         } else {
-            let [x, y] = [collider.size.x * place.scale.x, collider.size.y * place.scale.y]
-                .map(|side| side.max(-side));
+            let [x, y] = [
+                collider.size.x.saturating_mul(place.scale.x),
+                collider.size.y.saturating_mul(place.scale.y),
+            ]
+            .map(|side| side.max(side.saturating_mul(-Fx::ONE)));
             x.max(y)
         };
         Shape { class, width }
@@ -601,7 +604,7 @@ fn size_of(lattice: &Lattice, width: Fx) -> u32 {
     }
     let wide = width - Fx::ratio(1, 500);
     // Up to the next whole number.
-    let cells = -(-wide).saturating_div(narrowest).floor();
+    let cells = wide.saturating_mul(-Fx::ONE).saturating_div(narrowest).floor().saturating_neg();
     cells.clamp(1, 4 * SIDE) as u32
 }
 

@@ -271,7 +271,7 @@ struct Around {
 impl Around {
     fn new(movers: &[Mover]) -> Around {
         let widest = movers.iter().map(|mover| mover.radius).max().unwrap_or(Fx::ONE);
-        let side = (widest + widest + Fx::ratio(1, 4)).max(Fx::ONE);
+        let side = widest.saturating_add(widest).saturating_add(Fx::ratio(1, 4)).max(Fx::ONE);
         let mut buckets: BTreeMap<[i32; 2], Vec<u32>> = BTreeMap::new();
         for (mover, number) in movers.iter().zip(0..) {
             buckets.entry(bucket(mover.at, side)).or_default().push(number);
@@ -282,8 +282,10 @@ impl Around {
     /// The numbers of the walkers that may be near a place.
     fn near(&self, at: Vec2) -> impl Iterator<Item = u32> {
         let [x, y] = bucket(at, self.side);
-        (y - 1..=y + 1)
-            .flat_map(move |row| (x - 1..=x + 1).map(move |column| [column, row]))
+        (y.saturating_sub(1)..=y.saturating_add(1))
+            .flat_map(move |row| {
+                (x.saturating_sub(1)..=x.saturating_add(1)).map(move |column| [column, row])
+            })
             .filter_map(|key| self.buckets.get(&key))
             .flatten()
             .copied()
@@ -337,8 +339,8 @@ fn jumper_of(routing: &mut Routing, mover: &Mover, ground: u32) -> Option<u32> {
     let height = mover.walker.jump;
     // Fast enough to get over an edge of that height, with a little to spare.
     let jump = match height > Fx::ZERO {
-        true => Fine::from(gravity * Fx::int(2))
-            .times(Fine::from(height + cell.y * Fx::ratio(1, 4)))
+        true => Fine::from(gravity.saturating_mul(Fx::int(2)))
+            .times(Fine::from(height.saturating_add(cell.y.saturating_mul(Fx::ratio(1, 4)))))
             .root()
             .to_fx(),
         false => Fx::ZERO,
@@ -369,10 +371,13 @@ fn gather(routing: &Routing) -> Vec<Mover> {
             let velocity = body.map_or(Vec2::ZERO, |body| body.velocity);
             let gravity = body.map_or(Fx::ZERO, |body| body.gravity);
             let size = routing.collider.get(id).map(|collider| {
-                [collider.size.x * place.scale.x, collider.size.y * place.scale.y]
-                    .map(|side| side.max(-side))
+                [
+                    collider.size.x.saturating_mul(place.scale.x),
+                    collider.size.y.saturating_mul(place.scale.y),
+                ]
+                .map(|side| side.max(side.saturating_mul(-Fx::ONE)))
             });
-            let [wide, tall] = size.unwrap_or([radius + radius, radius + radius]);
+            let [wide, tall] = size.unwrap_or([radius.saturating_add(radius); 2]);
             let leaping = (gravity > Fx::ZERO).then(|| [wide * Fx::ratio(1, 2), tall, gravity]);
             let walker = walker.clone();
             Mover {

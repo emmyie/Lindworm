@@ -74,11 +74,17 @@ impl StateHash for Cord {
     }
 }
 
+/// The most pieces a rope can have. The editor asks for 50 units at most, which is 200
+/// pieces; a hand-written scene may ask for anything, and a rope of pieces without end
+/// would allocate until the computer aborts. The most is a number, not a probe of the
+/// computer, so that every computer makes the same rope.
+const MOST_PIECES: u32 = 262_144;
+
 /// How many pieces a rope of this length has.
 fn pieces(long: Fx, is_solid: bool) -> u32 {
     let piece = if is_solid { SOLID_PIECE } else { PIECE };
     let pieces = long.raw().max(0).unsigned_abs().div_ceil(piece.raw().unsigned_abs());
-    u32::try_from(pieces).unwrap_or(u32::MAX).max(2)
+    u32::try_from(pieces).unwrap_or(u32::MAX).clamp(2, MOST_PIECES)
 }
 
 impl Cord {
