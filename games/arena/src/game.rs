@@ -15,7 +15,7 @@ pub struct Game {
     #[default(1)]
     #[range(1..=2)]
     pub players: i32,
-    /// Draws where every chaser wants to go. Exported games never show it.
+    /// Draws the way that every chaser takes. Exported games never show it.
     pub shows_ways: bool,
     #[hidden]
     pub kills: i32,

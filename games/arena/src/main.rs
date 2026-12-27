@@ -24,10 +24,10 @@ mod player;
 mod portal;
 mod room;
 mod settings;
+mod swarm;
 #[cfg(test)]
 mod tests;
 mod title;
-mod wall;
 mod waves;
 mod words;
 
@@ -48,6 +48,9 @@ lindworm::project! {
         heart: heart::Heart,
         counter: counter::Counter,
         ending: ending::Ending,
+    }
+    tables {
+        swarms: swarm::Swarm,
     }
     // These also run while the game is paused, before all others.
     always {

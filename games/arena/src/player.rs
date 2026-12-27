@@ -65,10 +65,12 @@ pub fn come_and_go(world: &mut World) {
 }
 
 /// The player who is the closest to a place.
-pub fn closest(world: &World, place: Vec2) -> Option<Vec2> {
-    let players = world.player.iter();
-    let places = players.map(|(id, _)| world.objects.place(&world.place, id).position);
-    places.min_by_key(|player| (*player - place).length_squared())
+pub fn closest(world: &World, place: Vec2) -> Option<EntityId> {
+    let players = world.player.iter().map(|(id, _)| id);
+    players.min_by_key(|id| {
+        let player = world.objects.place(&world.place, *id).position;
+        (player - place).length_squared()
+    })
 }
 
 pub fn walk(world: &mut World) {

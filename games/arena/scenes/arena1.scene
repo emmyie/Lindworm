@@ -45,6 +45,7 @@ object 00000004 Portal
 
 object 00000005 Waves
   waves
+    list scouts, pack, crowd
 
 object 00000006 Guide
   guide

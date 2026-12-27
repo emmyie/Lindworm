@@ -7,6 +7,10 @@ object 00000001 Pause
     move_sound tick.wav
     pauses true
     press_sound press.wav
+  acoustics
+    size 0 0
+    dull 0.7
+    group music
 
 object 00000002 Band
   in 00000001

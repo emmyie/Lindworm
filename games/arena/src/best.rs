@@ -1,13 +1,18 @@
 //! The best results so far. They stay when the game is closed.
 
+use std::fmt::Display;
+
+use lindworm::Saved;
+use lindworm::prelude::*;
+
 use crate::{World, game};
 
 /// In ticks. Only a game that is won has a time that counts.
 const TIME: &str = "best_time";
 const KILLS: &str = "most_kills";
 
-/// Keeps what is better than ever before, and returns the words for it.
-pub fn keep(world: &mut World) -> &'static str {
+/// Keeps what is better than ever before, and says so in the text `record`.
+pub fn keep(world: &mut World, record: Option<EntityId>) {
     let (time, kills) = (game::time(world), game::kills(world));
     let has_won = game::health(world) > 0;
     let is_quickest = has_won && world.saved.get(TIME).is_none_or(|best: i32| time < best);
@@ -18,21 +23,33 @@ pub fn keep(world: &mut World) -> &'static str {
     if has_most {
         world.saved.set(KILLS, kills);
     }
-    match (is_quickest, has_most) {
+    let words = match (is_quickest, has_most) {
         (true, _) => "New best time!",
         (false, true) => "Most kills so far!",
         (false, false) => "",
+    };
+    if let Some(text) = record.and_then(|record| world.text.get_mut(record)) {
+        text.say(words);
     }
 }
 
-/// Such as `Best time 2:31.4   Most kills 141`. Nothing before the first game.
-pub fn words(world: &World) -> String {
-    let time =
-        world.saved.get(TIME).map(|time| format!("Best time {{#ffe08a}}{}{{#}}", clock(time)));
-    let kills = world.saved.get::<i32>(KILLS);
-    let kills = kills.map(|kills| format!("Most kills {{#ffe08a}}{kills}{{#}}"));
-    let words: Vec<String> = time.into_iter().chain(kills).collect();
-    words.join("    ")
+/// Shows the best results, such as `Best time 2:31.4    Most kills 141`. Nothing before
+/// the first game.
+pub fn show(saved: &Saved, text: &mut Text) {
+    let time = saved.get(TIME).map(clock);
+    let kills = saved.get::<i32>(KILLS);
+    match (time, kills) {
+        (Some(time), Some(kills)) => {
+            let values: [(&str, &dyn Display); 2] = [("time", &time), ("kills", &kills)];
+            let words = "Best time {#ffe08a}{time}{#}    Most kills {#ffe08a}{kills}{#}";
+            text.say_with(words, &values);
+        }
+        (Some(time), None) => text.say_with("Best time {#ffe08a}{time}{#}", &[("time", &time)]),
+        (None, Some(kills)) => {
+            text.say_with("Most kills {#ffe08a}{kills}{#}", &[("kills", &kills)]);
+        }
+        (None, None) => text.say(""),
+    }
 }
 
 /// Minutes, seconds and tenths of a number of ticks, such as `2:31.4`. A second has 60.

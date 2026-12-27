@@ -196,26 +196,20 @@ fn bullets_do_not_fly_through_walls() {
     assert!(furthest > fx!(9) && furthest < fx!(11), "{furthest}");
 }
 
-/// If each took the shorter way, they would meet in the middle and stop. The same goes for
-/// one that turned around in a corner before.
+/// Both have to get around the wall under the player, from close to its middle.
 #[test]
 fn chasers_do_not_block_each_other_behind_a_wall() {
-    for turns in [[0, 0], [0, 1], [1, 0], [2, 1]] {
-        let mut trial = Trial::<World>::new(SEED, &scenes_at("arena3"));
-        for id in trial.world.waves.ids() {
-            trial.world.waves.remove(id);
-        }
-        // Below the wall under the player, one on each side of its middle.
-        let places = [vec2!(-0.6, -5), vec2!(0.6, -5)];
-        let chasers = places.map(|place| trial.world.add_scene("parts/chaser", place));
-        for (id, turns) in chasers.into_iter().zip(turns) {
-            trial.world.chaser[id].turns = turns;
-        }
-        trial.wait(2 * SECOND);
-        for id in chasers {
-            let place = trial.world.place[id].position;
-            assert!(place.y > fx!(-4), "{turns:?}: {place:?}");
-        }
+    let mut trial = Trial::<World>::new(SEED, &scenes_at("arena3"));
+    for id in trial.world.waves.ids() {
+        trial.world.waves.remove(id);
+    }
+    // Below the wall, one on each side of its middle.
+    let places = [vec2!(-0.6, -5), vec2!(0.6, -5)];
+    let chasers = places.map(|place| trial.world.add_scene("parts/chaser", place));
+    trial.wait(2 * SECOND);
+    for id in chasers {
+        let place = trial.world.place[id].position;
+        assert!(place.y > fx!(-4), "{place:?}");
     }
 }
 
@@ -254,7 +248,7 @@ fn the_robot_talks_twice_in_every_arena() {
     assert_eq!(words(&trial.world), None);
     for id in trial.world.waves.ids() {
         let waves = &mut trial.world.waves[id];
-        (waves.number, waves.waiting) = (waves.count, 0);
+        (waves.number, waves.waiting) = (waves.count(), 0);
     }
     trial.wait(1);
     assert_eq!(words(&trial.world), Some(goodbye));
@@ -309,7 +303,10 @@ fn the_best_results_are_kept() {
     again(&mut trial);
     assert_eq!(lose(&mut trial, 9, 400), "");
     // Only a game that is won has a time.
-    assert_eq!(crate::best::words(&trial.world), "Most kills {#ffe08a}12{#}");
+    let mut best = Text::default();
+    crate::best::show(&trial.world.saved, &mut best);
+    let words = "Most kills {#ffe08a}{kills}{#}";
+    assert_eq!(best.text, with_values(words, &[("kills", &12)]));
 }
 
 /// Space also shoots, and nobody stops to shoot in time.
@@ -417,12 +414,16 @@ fn a_fight_can_be_paused() {
     let before = walk(&mut sim, 1);
     assert_eq!(walk(&mut sim, SECOND), before);
     assert_eq!(sim.game().keys.pointer(), Pointer::Arrow);
+    // The music is dull while the pause is open.
+    let music = Effects { dull: fx!(0.7), ..Effects::default() };
+    assert_eq!(sim.game().soundscape().effects, [("music".to_owned(), music)]);
 
     let back = sim.game().act(&ESCAPE, &[], Vec2::ZERO);
     sim.step(&[back]);
     assert_eq!(chosen(sim.game()), None);
     assert!(walk(&mut sim, SECOND).x > before.x);
     assert_eq!(sim.game().keys.pointer(), Pointer::Crosshair);
+    assert_eq!(sim.game().soundscape().effects, []);
 }
 
 #[test]
