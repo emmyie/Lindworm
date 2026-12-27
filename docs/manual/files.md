@@ -10,6 +10,7 @@ A project is a normal folder with a normal Rust package. Everything in it apart 
 | `sounds/` | WAV and OGG files for [sounds and music](sound.md). They become part of exported games too. |
 | `fonts/` | TTF and OTF files for [texts](editor.md#fonts). They become part of exported games too. |
 | `animations/` | How each picture is cut into frames, the names of its animations, and which of its frames are [solid tiles](editor.md#solid-tiles) or belong to a [kind](editor.md#kinds-of-tiles). The editor writes these files, one for each picture that needs it. |
+| `imports/*.import` | What a [map of Tiled or LDtk](editor.md#maps-from-tiled-and-ldtk) said when it was last read, so that reading it again keeps your changes. The editor writes these files. |
 | `tables/*.table` | The rows of your [tables of data](tables.md), one file for each table |
 | `languages/*.language` | What the game says in [other languages](translations.md), one file for each |
 | `input.actions` | What the player can do, and [the keys for it](input.md). There is none if the game has no actions. |

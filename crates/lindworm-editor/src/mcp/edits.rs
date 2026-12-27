@@ -27,9 +27,10 @@ use crate::effects::scene_text;
 use crate::filing::{checked_name, renaming_scenes};
 use crate::findings::forget;
 use crate::game_settings::use_defaults_of;
+use crate::import;
 use crate::motions::missing_frame;
 use crate::outline::MOST_TRACED;
-use crate::project::{ACTIONS, Folder, GAME_SETTINGS};
+use crate::project::{ACTIONS, FileChange, Folder, GAME_SETTINGS, files};
 use crate::ready;
 use crate::scenes::USUAL_REGION;
 use crate::sheets::make_smooth;
@@ -133,6 +134,9 @@ pub enum Edit {
     Picture(PictureEdit),
     Paint(Painting),
     Trace(Tracing),
+    Import {
+        file: String,
+    },
     Action {
         action: String,
         kind: Option<KindName>,
@@ -243,12 +247,24 @@ pub fn edit_scene(folder: &Folder, arguments: Value) -> Result<String, String> {
     let game = Game::build(folder);
     let mut game = game.map_err(|problem| format!("{}\nNothing was saved.", problem.trim_end()))?;
     let (mut file, mut document) = open(folder)?;
-    let done = make(folder, &mut game, file.damaged(), &mut document, scene, changes)?;
-    if document.revision() == 0 {
-        return Ok("The scenes already were like this.".to_owned());
+    // Maps that are taken over write their files at once, which go back if anything
+    // does not fit.
+    let mut written = Vec::new();
+    let done = make(folder, &mut game, file.damaged(), &mut document, scene, changes, &mut written);
+    let unchanged = document.revision() == 0 && written.is_empty();
+    let saved = done.and_then(|done| {
+        let saved = file.save(&mut document);
+        saved.map_err(|error| format!("Cannot save the scenes: {error}"))?;
+        Ok(done)
+    });
+    match saved {
+        Ok(_) if unchanged => Ok("The scenes already were like this.".to_owned()),
+        Ok(done) => Ok(format!("Saved.\n{}", tell(&done).join("\n"))),
+        Err(problem) => {
+            files::take_back(folder, &written)?;
+            Err(problem)
+        }
     }
-    file.save(&mut document).map_err(|error| format!("Cannot save the scenes: {error}"))?;
-    Ok(format!("Saved.\n{}", tell(&done).join("\n")))
 }
 
 /// The files, and a document that knows what the code says.
@@ -259,15 +275,46 @@ fn open(folder: &Folder) -> Result<(Files, Document), String> {
     Ok((files, document))
 }
 
-/// All scenes as they would be with these changes. No file is touched.
+/// All scenes as they would be with these changes. No file is changed in the end.
 pub fn try_out(folder: &Folder, game: &mut Game, changes: Vec<Edit>) -> Result<Scene, String> {
     let (file, mut document) = open(folder)?;
-    make(folder, game, file.damaged(), &mut document, None, changes)?;
+    let mut written = Vec::new();
+    let done = make(folder, game, file.damaged(), &mut document, None, changes, &mut written);
+    files::take_back(folder, &written)?;
+    done?;
     Ok(document.all().clone())
 }
 
 /// The scene of a change if it names its own, and what was done.
 type Done = (Option<String>, String);
+
+/// Takes a map of another program over.
+fn import(
+    folder: &Folder,
+    document: &mut Document,
+    components: &[ComponentInfo],
+    damaged: &Damaged,
+    file: &str,
+    written: &mut Vec<FileChange>,
+) -> Result<String, String> {
+    let path = folder.root().join(file);
+    if !import::is_map(&path) {
+        return Err(format!("{file} is no map of Tiled or LDtk"));
+    }
+    let project = import::Project {
+        folder,
+        document,
+        components,
+        damaged: damaged.scenes.keys().cloned().collect(),
+    };
+    let plan = import::plan(&project, &path)?;
+    files::make(folder, &plan.files)?;
+    written.extend(plan.files);
+    document.apply("Import", plan.changes);
+    let mut told = format!("Read {file} into {}", plan.scenes.join(", "));
+    plan.notes.iter().for_each(|note| told.push_str(&format!("\n- {note}")));
+    Ok(told)
+}
 
 /// Makes all of the changes in the document, or tells why one of them does not fit.
 fn make(
@@ -277,6 +324,7 @@ fn make(
     document: &mut Document,
     scene: Option<String>,
     changes: Vec<Edit>,
+    written: &mut Vec<FileChange>,
 ) -> Result<Vec<Done>, String> {
     let mut known = issues(game, document.all())?;
     let mut done = Vec::new();
@@ -295,6 +343,9 @@ fn make(
                 rename_scene(document, damaged, (&game.components, &game.tables), scene, name)
             }
             Edit::RemoveScene { scene } => remove_scene(document, scene),
+            Edit::Import { file } => {
+                import(folder, document, &game.components, damaged, &file, written)
+            }
             Edit::Regions { scene, side } => set_regions(document, scene, side),
             Edit::Picture(ref picture) => match damaged.sheets.get(&picture.picture) {
                 // Saving would replace a file that somebody may want to repair.
@@ -731,7 +782,8 @@ fn apply(
         | Edit::NewScene { .. }
         | Edit::RenameScene { .. }
         | Edit::RemoveScene { .. }
-        | Edit::Regions { .. } => unreachable!(),
+        | Edit::Regions { .. }
+        | Edit::Import { .. } => unreachable!(),
         Edit::Add { name, from, parent, components, .. } => {
             let made = from.as_deref().map(|from| make_ready(document, from)).unwrap_or_default();
             let name = match (name, &from) {

@@ -15,6 +15,7 @@ use lindworm_world::{GameSettings, Sheet, SoundFile};
 use crate::browse::Browse;
 use crate::checks::{texts_with_pictures, uses_of_assets, with_new_pictures};
 use crate::code::mentions::Named;
+use crate::import;
 use crate::languages::renaming_in_braces;
 use crate::project::files::{is_within, join, moved, name, parent};
 use crate::project::{FileChange, FileEntry, Folder};
@@ -209,6 +210,13 @@ impl Workspace {
 
     /// Copies pictures, sounds and fonts into the project.
     pub fn add_files(&mut self, files: &[PathBuf]) {
+        // Maps of other programs become scenes.
+        let (maps, files): (Vec<&PathBuf>, Vec<&PathBuf>) =
+            files.iter().partition(|file| import::is_map(file));
+        maps.iter().for_each(|map| self.import_map(map));
+        if files.is_empty() {
+            return;
+        }
         let mut changes = Vec::new();
         let mut added: Vec<String> = Vec::new();
         let mut problems = Vec::new();

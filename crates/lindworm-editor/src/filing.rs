@@ -153,6 +153,7 @@ fn changes_code(change: &FileChange) -> bool {
         FileChange::Move { from, to } => is_code(from) || is_code(to),
         FileChange::Write { path, .. }
         | FileChange::Add { path, .. }
+        | FileChange::Replace { path, .. }
         | FileChange::Remove { path, .. } => is_code(path),
         FileChange::MakeFolder { .. } => false,
     }

@@ -35,6 +35,7 @@ pub enum Action {
     ShowFolder,
     UndoUpgrade,
     AddFiles,
+    ReadMapAgain,
     NewScene,
     CloseProject,
     Quit,
@@ -178,7 +179,8 @@ pub const ACTIONS: &[ActionInfo] = &[
     info(Action::Save, "Save", Some(Icon::Save), Menu::Project, command('s')),
     info(Action::Export, "Export", Some(Icon::Export), Menu::Project, command('e')),
     info(Action::NewScene, "New scene", Some(Icon::Plus), Menu::Project, NO_KEY),
-    info(Action::AddFiles, "Add pictures, sounds or fonts", Some(Icon::Image), Menu::Project, NO_KEY),
+    info(Action::AddFiles, "Add pictures, sounds, fonts or maps", Some(Icon::Image), Menu::Project, NO_KEY),
+    info(Action::ReadMapAgain, "Read the map again", None, Menu::Project, NO_KEY),
     info(Action::ShowFolder, "Show folder", Some(Icon::Folder), Menu::Project, NO_KEY),
     info(Action::UndoUpgrade, "Undo upgrade", None, Menu::Project, NO_KEY),
     info(Action::CloseProject, "Close project", None, Menu::Project, NO_KEY),
@@ -348,6 +350,7 @@ pub fn is_possible(workspace: &Workspace, action: Action) -> bool {
     match action {
         Action::Undo => workspace.document.next_undo().is_some(),
         Action::Redo => workspace.document.next_redo().is_some(),
+        Action::ReadMapAgain => workspace.map_of_scene().is_some(),
         Action::Cut | Action::Copy | Action::Duplicate | Action::Delete | Action::Rename => {
             match workspace.subject() {
                 Subject::Nothing => false,
@@ -522,6 +525,7 @@ pub fn perform(workspace: &mut Workspace, ui: &mut Ui, action: Action) -> Option
         Action::Save => _ = workspace.save(),
         Action::Export => workspace.view.dialogs.open(Dialog::Export),
         Action::AddFiles => workspace.browse_for_files(None),
+        Action::ReadMapAgain => workspace.read_map_again(),
         Action::ShowFolder => {
             let folder = workspace.folder.root().to_owned();
             open_elsewhere(workspace, &folder);

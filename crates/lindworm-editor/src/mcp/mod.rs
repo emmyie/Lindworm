@@ -8,7 +8,7 @@ mod game;
 mod kept;
 mod languages;
 mod look;
-mod overview;
+pub(crate) mod overview;
 mod play;
 mod protocol;
 mod states;

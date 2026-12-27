@@ -101,7 +101,7 @@ fn texts(about: &str) -> Value {
 fn changes(values: &Value) -> Value {
     let mut changes = json!({
         "op": {
-            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "regions", "action", "remove_action", "row", "rename_row", "remove_row", "translate", "remove_language", "settings"],
+            "enum": ["add", "set", "remove", "paint", "trace", "picture", "new_scene", "rename_scene", "remove_scene", "regions", "action", "remove_action", "row", "rename_row", "remove_row", "translate", "remove_language", "settings", "import"],
             "description": "add: a new object with `name`, or with `from` a copy of that \
         scene. A copy changes with its scene. Only its position and the `components` set on it are its own. \
         new_scene: makes the empty `scene`; only one with a single object at the top can be placed. The names \
@@ -119,7 +119,11 @@ fn changes(values: &Value) -> Value {
         changes its `keys`. Rules ask for it by name, as in world.keys.held(\"jump\") or \
         world.keys.direction_of(\"move\"). remove_action: removes `action`. row: adds `row` to a `table` of data, or changes its `values`. \
         rename_row: gives `row` the new `name`, also where objects and other rows name it. remove_row: removes `row`. \
-        translate: says texts in another `language`, by the `words` of the game's own language, and adds the language if there is none yet. remove_language: removes `language`. settings: changes the `settings` of the whole game."
+        translate: says texts in another `language`, by the `words` of the game's own language, and adds the language if there is none yet. remove_language: removes `language`. settings: changes the `settings` of the whole game. \
+        import: takes the map `file` of Tiled (.tmx, .tmj) or LDtk (.ldtk) into the project: each map \
+        becomes a scene, and objects whose class or name is that of a scene become copies of it, with \
+        fields filled from their properties. Run again after the map changed: what was changed or \
+        deleted here stays as it is."
         },
         "object": { "type": "string", "description": "Name or id. For set, remove, paint and trace." },
         "from": { "type": "string", "description": "Only for add: the scene to place a copy of. parts/button, parts/choice, \
@@ -213,7 +217,8 @@ fn changes(values: &Value) -> Value {
         "cells": texts("Only for paint: rows from top to bottom, with one sign for each cell, such as [\"####\", \"#..#\"]."),
         "component": { "enum": ["collider", "shape"], "description": "Only for trace: what goes around the picture. Without it, the collider, which is added if there is none." },
         "corners": { "type": "integer", "minimum": 3, "maximum": Points::MOST, "description": format!("Only for trace: the most corners that it can have, {MOST_TRACED} without it. 6 to 12 are enough for most things, and are quick.") },
-        "legend": { "type": "object", "description": "Only for paint: what each sign in `cells` stands for, as in `tile`. A space leaves the cell as it is.", "additionalProperties": { "type": ["integer", "string", "null"] } }
+        "legend": { "type": "object", "description": "Only for paint: what each sign in `cells` stands for, as in `tile`. A space leaves the cell as it is.", "additionalProperties": { "type": ["integer", "string", "null"] } },
+        "file": { "type": "string", "description": "Only for import: the map, from the folder of the project or from anywhere." }
     });
     for (name, field) in more.as_object().into_iter().flatten() {
         changes[name] = field.clone();

@@ -77,6 +77,11 @@ pub enum Dialog {
         is_new: bool,
     },
     Export,
+    /// What a map of another program held that was not taken over.
+    Imported {
+        title: String,
+        notes: Vec<String>,
+    },
 }
 
 /// Only the last one is shown. The others wait below it.
@@ -100,6 +105,15 @@ impl Dialogs {
 
     pub fn are_closed(&self) -> bool {
         self.open.is_empty() && !self.are_covered
+    }
+
+    /// What the last map did not hand over, if that is shown.
+    #[cfg(test)]
+    pub fn notes(&self) -> Option<&[String]> {
+        self.open.iter().rev().find_map(|dialog| match dialog {
+            Dialog::Imported { notes, .. } => Some(notes.as_slice()),
+            _ => None,
+        })
     }
 
     pub fn has_rescue(&self) -> bool {
@@ -239,6 +253,9 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
         Dialog::Shortcuts { is_new } => shortcuts::show(ui, &workspace.commands, is_new)
             .then_some(Dialog::Shortcuts { is_new: false }),
         Dialog::Export => export::show(workspace, ui).then_some(Dialog::Export),
+        Dialog::Imported { title, notes } => {
+            tell_notes(ui, &title, &notes).then_some(Dialog::Imported { title, notes })
+        }
     };
     if let Some(dialog) = dialog {
         // Something else may have opened above it meanwhile.
@@ -304,6 +321,25 @@ fn ask_about_upgrade(workspace: &mut Workspace, ui: &mut Ui, upgrade: Upgrade) -
         Some(_) => {}
     }
     None
+}
+
+/// More notes than this would not fit on a small window.
+const MOST_NOTES: usize = 12;
+
+/// Returns whether it stays open.
+fn tell_notes(ui: &mut Ui, title: &str, notes: &[String]) -> bool {
+    let mut shown: Vec<String> =
+        notes.iter().take(MOST_NOTES).map(|note| format!("- {note}")).collect();
+    if notes.len() > MOST_NOTES {
+        shown.push(format!("and {} more", notes.len() - MOST_NOTES));
+    }
+    let height = height_for(ui, &shown);
+    dialog(ui, title, [WIDTH, height], |ui, mut area| {
+        for note in &shown {
+            ui.paragraph(&mut area, note, Style::Body, ui.theme.muted);
+        }
+        buttons(ui, area, &["Close"]).is_none()
+    })
 }
 
 /// Returns whether the user wants to open the project anyway, once they answered.

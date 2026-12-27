@@ -20,10 +20,11 @@ impl Browse<Vec<PathBuf>> {
             Some(Asset::Picture) => ("Add pictures", "PNG pictures"),
             Some(Asset::Sound) => ("Add sounds", "WAV and OGG sounds"),
             Some(Asset::Font) => ("Add fonts", "TTF and OTF fonts"),
-            None => ("Add pictures, sounds or fonts", "Pictures, sounds and fonts"),
+            None => ("Add pictures, sounds, fonts or maps", "Pictures, sounds, fonts and maps"),
         };
         let kinds = asset.map_or(Asset::ALL.to_vec(), |asset| vec![asset]);
-        let endings = kinds.iter().flat_map(|kind| kind.endings());
+        let maps: &[&str] = if asset.is_none() { &["tmx", "tmj", "json", "ldtk"] } else { &[] };
+        let endings = kinds.iter().flat_map(|kind| kind.endings()).chain(maps);
         let endings: Vec<String> =
             endings.flat_map(|ending| [(*ending).to_owned(), ending.to_uppercase()]).collect();
         let dialog = rfd::FileDialog::new().set_title(title).add_filter(name, &endings);

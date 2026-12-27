@@ -131,7 +131,7 @@ Scenes are renamed, copied, moved and deleted in the same way, also a whole fold
 
 ## Pictures
 
-**Add pictures, sounds or fonts** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
+**Add pictures, sounds, fonts or maps** copies PNG files into the folder `pictures` of your project. It is in the menu of the **+** above the files. You can also drag files from your file manager into the window. Or save them into the folder yourself: the editor finds them.
 
 Drag a picture from the list into the scene to make an object with a [sprite](objects.md#sprite). A double click opens it in your drawing program. When you save it there, the scene and the running game show it at once.
 
@@ -268,15 +268,50 @@ What sticks out covers the cells behind it. If somebody walks through the map, p
 
 If you see thin lines between the tiles, they come from the soft edges in the picture. Draw each tile one pixel larger than its cell on all sides, and set the ground to the part inside.
 
+### Maps from Tiled and LDtk
+
+A map that you drew in [Tiled](https://www.mapeditor.org) or [LDtk](https://ldtk.io) becomes an ordinary scene: maps of tiles, objects and pictures that you change like any other.
+
+**Take it in.**
+
+1. Open the menu of the **+** above the files, and press **Add pictures, sounds, fonts or maps**. Or drag the map file onto the window.
+2. Choose the `.tmx` or `.tmj` file of Tiled, or the `.ldtk` file of LDtk. Its pictures and tilesets have to be where the map says they are.
+3. The new scene opens: one for a map of Tiled, and one for each level of LDtk. The pictures of the tilesets are in `pictures`, with their frames, [solid tiles](#solid-tiles) and [moving tiles](#moving-tiles).
+4. If something could not be taken over, a window lists it.
+
+One step of **Undo** takes all of it back.
+
+**Objects.** An object whose class (in LDtk, an entity whose name) is that of one of your scenes becomes a copy of that scene. An object of Tiled without a class counts by its name. So make a scene called `coin` with all that a coin does, and every object of the class `coin` is one, at its place. A rectangle gives the collider and the shape of the scene its size. Properties fill the fields of its components: `friction` fills **Friction** if just one component has it, and `collider.friction` says which one. An object without a scene becomes what it looks like:
+
+| In Tiled | In Lindworm |
+|---|---|
+| Rectangle, ellipse, capsule, polygon | A [collider](objects.md#collider) that only notices touches. It is solid if its class is `solid`, or a property `solid` is on. |
+| Line that is not closed | A [track](objects.md#track) that a follower can go along |
+| Tile object | A [sprite](objects.md#sprite) with that tile |
+| Text | A [text](objects.md#text) |
+| Point | An empty object |
+
+The entities of LDtk are rectangles. A field that refers to another entity fills a field that takes an object, a point fills a field that takes a place, which is its place in the level, and a list of points fills a track, such as a patrol.
+
+**Read it again.** Change the map in Tiled or LDtk, save it there, open its scene here, and press **Read the map again** in the menu **Project**. Only what you did not change here follows the map:
+
+- What you moved, changed or painted stays as you have it. The cells of maps count one by one.
+- What you deleted stays deleted, and what you added stays.
+- What is gone from the map goes away, unless you changed it.
+
+Adding the same file again does the same. What the map said last time is in a file in the folder `imports`, so keep that folder with the project. Delete the file to take the map in anew.
+
+**Not taken over:** terrain sets (the tiles stay as they were placed), fonts of texts, blend modes, background pictures and fields of levels of LDtk, animated tiles whose frames are not equally far apart or equally long, and solid parts of tiles that match no [form](#solid-tiles). The window says so when it happens. The values of IntGrid layers of LDtk become squares of their colors, which are solid.
+
 ## Sounds
 
-**Add pictures, sounds or fonts** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
+**Add pictures, sounds, fonts or maps** also copies WAV and OGG files, into the folder `sounds`. Click one in the list to hear it. Its page shows how loud it is from start to end, and plays it again. Drag it into the scene to make an object that plays it.
 
 You can rename sounds at any time too. [Sound and music](sound.md) has the rest.
 
 ## Fonts
 
-A [text](objects.md#text) can use one of the fonts that every game has, or your own. **Add pictures, sounds or fonts** also copies TTF and OTF files, into the folder `fonts`. Click one in the list to see how it looks. Drag it into the scene to make a text with it, or choose it as the **Font** of any text.
+A [text](objects.md#text) can use one of the fonts that every game has, or your own. **Add pictures, sounds, fonts or maps** also copies TTF and OTF files, into the folder `fonts`. Click one in the list to see how it looks. Drag it into the scene to make a text with it, or choose it as the **Font** of any text.
 
 ![A text with a font, colors, a picture and an outline](../images/text.png)
 
@@ -357,7 +392,8 @@ These are the first keys. You can change them in the [settings](#settings).
 | **Save** | Ctrl S | Saves the scene and all code, and builds the game |
 | **Export** | Ctrl E | Makes a game that runs without the editor |
 | **New scene** | | Makes a [scene](objects.md#scenes), and opens it in a tab |
-| **Add pictures, sounds or fonts** | | Copies [PNG](#pictures), [WAV and OGG](#sounds), [TTF and OTF files](#fonts) into the project |
+| **Add pictures, sounds, fonts or maps** | | Copies [PNG](#pictures), [WAV and OGG](#sounds), [TTF and OTF files](#fonts) into the project, and takes in [maps of Tiled and LDtk](#maps-from-tiled-and-ldtk) |
+| **Read the map again** | | Brings the changes of the [map](#maps-from-tiled-and-ldtk) of the open scene |
 | **Show folder** | | Opens the project in your file manager |
 | **Undo upgrade** | | Brings back the files as they were before the last [upgrade](#projects-of-other-versions) |
 | **Close project** | | |
