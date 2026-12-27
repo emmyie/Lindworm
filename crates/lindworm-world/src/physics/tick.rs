@@ -52,12 +52,13 @@ fn radians(degrees: Fx) -> Fine {
 }
 
 /// Where a hinge stops. Ends a full turn apart are the same place, so a little is left between
-/// them to tell them apart.
+/// them to tell them apart. A span wider than that is narrowed to it, also when a rule asks for
+/// more than a full turn, which the editor cannot set.
 fn hinge_ends(hinge: &Hinge) -> [Fine; 2] {
     let ends = [hinge.lowest, hinge.highest].map(radians);
     let [low, high] = [ends[0].min(ends[1]), ends[0].max(ends[1])];
     let too_wide = high - low - radians(fx!(356));
-    let less = too_wide.clamp(Fine::ZERO, radians(fx!(4))) * Fine::ratio(1, 2);
+    let less = too_wide.max(Fine::ZERO) * Fine::ratio(1, 2);
     [low + less, high - less]
 }
 

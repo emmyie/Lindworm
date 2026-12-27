@@ -358,6 +358,23 @@ fn a_limit_of_half_a_turn_holds() {
     }
 }
 
+/// A limit wider than a full turn still holds, with the same little left between its ends.
+#[test]
+fn a_limit_wider_than_a_turn_holds() {
+    let mut world = World::empty(0);
+    let limits = Hinge { limited: true, lowest: fx!(-200), highest: fx!(200), ..Hinge::default() };
+    let id = arm(&mut world, Hinge { motor_speed: fx!(180), motor_force: fx!(5), ..limits });
+    let mut previous = angle(&world, id);
+    for _ in 0..300 {
+        run(&mut world, 1);
+        let at = angle(&world, id);
+        // It never goes over the end to the other side.
+        assert!((at - previous).abs() < fx!(90), "{previous} to {at} went over the end");
+        previous = at;
+    }
+    assert_close(angle(&world, id).abs(), fx!(178), fx!(0.5));
+}
+
 /// A post with a hinge and a rail. What the one holds falls asleep and wakes, and the other one
 /// is as it was before.
 #[test]
