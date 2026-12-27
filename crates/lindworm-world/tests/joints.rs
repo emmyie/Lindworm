@@ -331,3 +331,29 @@ fn runs_with_motors_and_rails_repeat_exactly() {
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }
+
+/// An angle is read from -180 to 180, so both ends are where it goes over from one to the other.
+#[test]
+fn a_limit_of_half_a_turn_holds() {
+    let ends = [
+        (fx!(-90), fx!(180), fx!(180)),
+        (fx!(-180), fx!(90), fx!(-180)),
+        // Both ends at once, with a little left between them.
+        (fx!(-180), fx!(180), fx!(180)),
+        (fx!(-180), fx!(180), fx!(-180)),
+    ];
+    for (lowest, highest, motor_speed) in ends {
+        let mut world = World::empty(0);
+        let limits = Hinge { limited: true, lowest, highest, ..Hinge::default() };
+        let id = arm(&mut world, Hinge { motor_speed, motor_force: fx!(5), ..limits });
+        let end = if motor_speed > Fx::ZERO { highest } else { lowest };
+        for _ in 0..30 {
+            run(&mut world, 10);
+            // It never comes out on the other side.
+            let at = angle(&world, id);
+            assert!(at * end >= Fx::ZERO || at.abs() > fx!(170), "{at} on the way to {end}");
+        }
+        let short = if highest - lowest == fx!(360) { fx!(2) } else { Fx::ZERO };
+        assert_close(angle(&world, id).abs(), fx!(180) - short, fx!(0.5));
+    }
+}

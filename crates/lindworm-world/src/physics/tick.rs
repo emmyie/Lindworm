@@ -51,6 +51,16 @@ fn radians(degrees: Fx) -> Fine {
     Fine::from(degrees) * Fine::TURN.over(Fine::ratio(360, 1))
 }
 
+/// Where a hinge stops. Ends a full turn apart are the same place, so a little is left between
+/// them to tell them apart.
+fn hinge_ends(hinge: &Hinge) -> [Fine; 2] {
+    let ends = [hinge.lowest, hinge.highest].map(radians);
+    let [low, high] = [ends[0].min(ends[1]), ends[0].max(ends[1])];
+    let too_wide = high - low - radians(fx!(356));
+    let less = too_wide.clamp(Fine::ZERO, radians(fx!(4))) * Fine::ratio(1, 2);
+    [low + less, high - less]
+}
+
 /// What a hinge or a rail asks for, in the same form.
 struct Wanted {
     object: EntityId,
@@ -68,7 +78,6 @@ struct Wanted {
 
 impl Wanted {
     fn hinge(object: EntityId, hinge: &Hinge) -> Wanted {
-        let ends = [hinge.lowest, hinge.highest].map(radians);
         let force = hinge.motor_force;
         let motor = [radians(hinge.motor_speed), joint::most_of(force)];
         Wanted {
@@ -78,7 +87,7 @@ impl Wanted {
             at: hinge.at,
             spring: hinge.spring,
             line: None,
-            limit: hinge.limited.then_some([ends[0].min(ends[1]), ends[0].max(ends[1])]),
+            limit: hinge.limited.then(|| hinge_ends(hinge)),
             motor: (force > Fx::ZERO).then_some(motor),
         }
     }

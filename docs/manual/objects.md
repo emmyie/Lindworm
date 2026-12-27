@@ -300,7 +300,7 @@ Holds an object at one point, so that it can only turn: a door, a wheel, a seesa
 | Spring | 0 | How strongly it turns back to where it started, from 0 to 5 swings per second |
 | Limited | off | Whether it only turns between **Lowest** and **Highest** |
 | Lowest | 0 | How far it turns clockwise from where it started, from -180 to 0 degrees |
-| Highest | 0 | The same counterclockwise, from 0 to 180 degrees |
+| Highest | 0 | The same counterclockwise, from 0 to 180 degrees. From -180 to 180 it stops 2 degrees short of each end, which are the same place |
 | Motor speed | 0 | Degrees per second that its motor turns it, counterclockwise, from -720 to 720 |
 | Motor force | 0 | The force of the motor, from 0 to 100. With 1, it just lifts a weight of 1 that sits one unit from the point. 0 means no motor. |
 | Breaks at | 0 | It comes off once it has to hold more than this weight, from 0 to 100. 0 means never. |

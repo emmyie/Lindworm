@@ -141,6 +141,19 @@ impl Pin {
         Fine::from_turn(live[a].turn().wrapping_sub(live[b].turn()).wrapping_sub(self.rest))
     }
 
+    /// The angle from half a turn below `middle` to half a turn above it.
+    fn angle_around(&self, live: &List<Live>, middle: Fine) -> Fine {
+        let angle = self.angle(live);
+        let half = Fine::TURN * Fine::ratio(1, 2);
+        if angle < middle - half {
+            angle + Fine::TURN
+        } else if angle >= middle + half {
+            angle - Fine::TURN
+        } else {
+            angle
+        }
+    }
+
     /// For a rail: the line now, the arms to the point of the first mover, and how far that
     /// point is from where it started, along the line and beside it.
     fn line_now(&self, live: &List<Live>, line: Fine2) -> (Fine2, [Fine2; 2], Fine2) {
@@ -208,7 +221,13 @@ impl Pin {
     fn way(&self, live: &List<Live>) -> Way {
         let movers = self.movers;
         match self.line {
-            None => Way::Turn { movers, angle: self.angle(live) },
+            None => {
+                // Read around the middle of the limits, both ends are far from where the angle
+                // goes over from one side to the other.
+                let limit = self.limit.as_ref();
+                let middle = limit.map_or(Fine::ZERO, |it| (it.low + it.high) * Fine::ratio(1, 2));
+                Way::Turn { movers, angle: self.angle_around(live, middle) }
+            }
             Some(line) => {
                 let (axis, arms, off) = self.line_now(live, line);
                 Way::Slide { movers, arms, axis, at: off.x }
