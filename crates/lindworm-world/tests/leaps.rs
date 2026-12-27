@@ -197,33 +197,45 @@ const KINDS: [(Vec2, i32, i32); 6] = [
     (vec2!(1, 1), 8, 4),
 ];
 
-#[test]
-fn every_way_that_is_planned_is_walked() {
-    // At the same time, since a build for debugging takes minutes for one after another.
+/// Runs all of them, at the same time where there are threads, which WebAssembly has none
+/// of. A build for debugging takes minutes for one after another.
+fn at_once<F: FnOnce() + Send>(walks: impl IntoIterator<Item = F>) {
+    if cfg!(target_family = "wasm") {
+        return walks.into_iter().for_each(|walk| walk());
+    }
     std::thread::scope(|scope| {
-        for (number, (size, speed, jump)) in (0..).zip(KINDS) {
-            let corner = Cell::new(0, 0);
-            scope.spawn(move || {
-                walk_all_planned(number, corner, size, Fx::int(speed), Fx::int(jump));
-            });
+        for walk in walks {
+            scope.spawn(walk);
         }
     });
 }
 
 #[test]
+fn every_way_that_is_planned_is_walked() {
+    at_once((0..).zip(KINDS).map(|(number, (size, speed, jump))| {
+        let corner = Cell::new(0, 0);
+        move || walk_all_planned(number, corner, size, Fx::int(speed), Fx::int(jump))
+    }));
+}
+
+#[test]
 fn ways_are_walked_left_of_and_below_zero() {
     // Across the borders of the blocks that walls are kept in, on both sides of zero.
-    std::thread::scope(|scope| {
-        scope.spawn(|| walk_all_planned(0, Cell::new(-40, -35), SIZE, Fx::int(4), Fx::int(2)));
-        walk_all_planned(5, Cell::new(-12, -6), vec2!(1, 1), Fx::int(8), Fx::int(4));
-    });
+    let walks = [(0, Cell::new(-40, -35), SIZE, 4, 2), (5, Cell::new(-12, -6), vec2!(1, 1), 8, 4)];
+    at_once(walks.map(|(number, corner, size, speed, jump)| {
+        move || walk_all_planned(number, corner, size, Fx::int(speed), Fx::int(jump))
+    }));
 }
+
+/// How many maps each kind of walker is tried on. Rules run the same in WebAssembly, so a
+/// few are enough there, where they take many times as long.
+const ROUNDS: u32 = if cfg!(target_family = "wasm") { 20 } else { 200 };
 
 fn walk_all_planned(number: u64, corner: Cell, size: Vec2, speed: Fx, jump: Fx) {
     let mut random = Rng::new(7, number);
     let [mut planned, mut walked] = [0, 0];
     let mut failures = Vec::new();
-    for round in 0..200 {
+    for round in 0..ROUNDS {
         let map = scattered(&mut random, 24, 12);
         let floors = floors(&map);
         let pick = |random: &mut Rng| {
@@ -250,6 +262,8 @@ fn walk_all_planned(number: u64, corner: Cell, size: Vec2, speed: Fx, jump: Fx) 
                 break;
             }
         }
+        // It also stays where it arrived.
+        run(&mut world, 60);
         let at = world.place[id].position;
         if world.pathfinder[id].is_there() && at.is_within(fx!(0.8), standing(to, size)) {
             walked += 1;
@@ -264,8 +278,8 @@ fn walk_all_planned(number: u64, corner: Cell, size: Vec2, speed: Fx, jump: Fx) 
              {from:?} to {to:?} stopped at {at:?} on\n{picture}|"
         );
     }
-    std::println!("kind {number}: {planned} ways of 200");
-    assert!(planned >= 20, "kind {number}: only {planned} of 200 had a way");
+    std::println!("kind {number}: {planned} ways of {ROUNDS}");
+    assert!(planned >= ROUNDS / 10, "kind {number}: only {planned} of {ROUNDS} had a way");
 }
 
 /// A floor with a row of open cells above it, and a pit below it.

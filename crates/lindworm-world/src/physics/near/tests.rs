@@ -609,6 +609,8 @@ fn it_finds_what_was_added_after_the_index_was_made() {
     compare(&mut world, Vec2::ZERO, fx!(3));
 }
 
+/// WebAssembly has no threads.
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn threads_can_ask_at_the_same_time() {
     extern crate std;
