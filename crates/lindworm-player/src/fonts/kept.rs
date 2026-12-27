@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use foldhash::fast::FixedState;
+
 use lindworm_link::{FrameInfo, KeyInfo, Words};
 
 use super::layout::{Layout, picture_of};
@@ -20,8 +22,9 @@ pub struct Layouts {
     frame: u64,
 }
 
-/// By what the texts say. Those that say the same can still look different.
-type Known = HashMap<Arc<str>, Vec<Kept>>;
+/// By what the texts say. Those that say the same can still look different. Looked up for
+/// every text in every frame, so it is hashed fast, as the letters are.
+type Known = HashMap<Arc<str>, Vec<Kept>, FixedState>;
 
 struct Kept {
     setting: Setting,
