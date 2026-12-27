@@ -8,6 +8,7 @@ use miniz_oxide::deflate::compress_to_vec;
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 
 use crate::project::TICKS_PER_SECOND;
+use crate::scene::ROW;
 use crate::{Actions, PadBits, Pads, Scene};
 
 /// The version of Lindworm that this is, from its `Cargo.toml`. Between two releases it
@@ -17,10 +18,13 @@ pub const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 const HEADER: &str = "lindworm-run 1";
 /// How the scenes start, which are the rest of the file.
 const SCENES: &str = "lindworm-scene ";
-/// Stands before packed scenes, with the number of bytes that they take unpacked.
-const PACKED: &str = "\nscenes packed ";
-/// Scenes with more bytes than this are packed: a few seconds in a large level would
-/// otherwise make a file of many megabytes. Smaller ones stay readable.
+/// Stands before the packed rows of a long value, such as the cells of a large map, with
+/// the number of bytes that they take unpacked. Such rows are most of a large level.
+/// Names of objects, components and fields stay as they are, and can be changed by hand.
+const PACKED: &str = "packed ";
+/// Stands after them.
+const PACKED_END: &str = "packed end";
+/// Values with more bytes than this in their rows are packed.
 const PACKS_FROM: u64 = 64 * 1024;
 /// Stands before what each player does.
 const PLAYER: &str = "/";
@@ -78,27 +82,15 @@ impl RunFile {
             }
             text.push('\n');
         }
-        let scenes = self.scenes.write();
-        if scenes.len() as u64 <= PACKS_FROM {
-            text.push('\n');
-            return text + &scenes;
-        }
-        text.push_str(&format!("{PACKED}{}\n", scenes.len()));
-        for line in to_base64(&compress_to_vec(scenes.as_bytes(), 6)).chunks(100) {
-            text.extend(line.iter().map(|letter| char::from(*letter)));
-            text.push('\n');
-        }
-        text
+        text.push('\n');
+        text + &pack(&self.scenes.write())
     }
 
     /// # Errors
     ///
     /// If the text is not a run, with the first line that is wrong.
     pub fn parse(text: &str) -> Result<RunFile, String> {
-        let plain = text.find(SCENES);
-        // What a scene says can look like the mark of packed ones, so the first one counts.
-        let packed = text.find(PACKED).filter(|at| plain.is_none_or(|plain| *at < plain));
-        let end = packed.map(|at| at + 1).or(plain).ok_or("the run has no scenes")?;
+        let end = text.find(SCENES).ok_or("the run has no scenes")?;
         let (start, scenes) = text.split_at(end);
         let mut lines = (1..).zip(start.lines());
         if lines.next().is_none_or(|(_, line)| line != HEADER) {
@@ -109,15 +101,8 @@ impl RunFile {
             run.read_line(line).map_err(|problem| format!("line {number}: {problem}"))?;
         }
         let above = start.lines().count() as u64;
-        let unpacked;
-        let scenes = match packed {
-            Some(_) => {
-                unpacked = unpack(scenes).ok_or("the packed scenes are damaged")?;
-                &unpacked
-            }
-            None => scenes,
-        };
-        run.scenes = Scene::parse(scenes).map_err(|error| {
+        let scenes = unpack(scenes).ok_or("the packed rows of the scenes are damaged")?;
+        run.scenes = Scene::parse(&scenes).map_err(|error| {
             format!("line {}: {}", above + u64::from(error.line), error.problem)
         })?;
         Ok(run)
@@ -158,13 +143,54 @@ impl RunFile {
     }
 }
 
-/// The scenes behind the mark of packed ones.
-fn unpack(packed: &str) -> Option<String> {
-    let mut lines = packed.lines();
-    let length = lines.next()?.rsplit(' ').next()?.parse().ok()?;
-    let bytes = from_base64(lines.flat_map(|line| line.bytes()))?;
-    let scenes = decompress_to_vec_with_limit(&bytes, length).ok()?;
-    String::from_utf8(scenes).ok()
+/// Packs the rows of every long value.
+fn pack(scenes: &str) -> String {
+    let mut text = String::new();
+    let mut rows = String::new();
+    for line in scenes.split_inclusive('\n') {
+        if line.starts_with(ROW) {
+            rows.push_str(line);
+            continue;
+        }
+        add_rows(&mut text, &rows);
+        rows.clear();
+        text.push_str(line);
+    }
+    add_rows(&mut text, &rows);
+    text
+}
+
+fn add_rows(text: &mut String, rows: &str) {
+    if rows.len() as u64 <= PACKS_FROM {
+        text.push_str(rows);
+        return;
+    }
+    text.push_str(&format!("{PACKED}{}\n", rows.len()));
+    // Level 4 takes a quarter of the time of the usual 6, for a file a tenth larger.
+    for line in to_base64(&compress_to_vec(rows.as_bytes(), 4)).chunks(100) {
+        text.extend(line.iter().map(|letter| char::from(*letter)));
+        text.push('\n');
+    }
+    text.push_str(PACKED_END);
+    text.push('\n');
+}
+
+/// The scenes with their packed rows put back.
+fn unpack(scenes: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut lines = scenes.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        let Some(length) = line.strip_prefix(PACKED) else {
+            text.push_str(line);
+            continue;
+        };
+        let length = length.trim().parse().ok()?;
+        let packed = lines.by_ref().take_while(|line| line.trim_end() != PACKED_END);
+        let bytes = from_base64(packed.flat_map(|line| line.trim_end().bytes()))?;
+        let rows = decompress_to_vec_with_limit(&bytes, length).ok()?;
+        text.push_str(core::str::from_utf8(&rows).ok()?);
+    }
+    Some(text)
 }
 
 const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -191,9 +217,17 @@ fn to_base64(bytes: &[u8]) -> Vec<u8> {
 fn from_base64(letters: impl Iterator<Item = u8>) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let (mut bits, mut count) = (0_u32, 0_u32);
-    for letter in letters.take_while(|letter| *letter != b'=') {
-        let value = LETTERS.iter().position(|known| *known == letter)?;
-        (bits, count) = (bits << 6 | value as u32, count + 6);
+    // All of them are read, so that what follows them is left to the caller.
+    for letter in letters.filter(|letter| *letter != b'=') {
+        let value = match letter {
+            b'A'..=b'Z' => letter - b'A',
+            b'a'..=b'z' => letter - b'a' + 26,
+            b'0'..=b'9' => letter - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        (bits, count) = (bits << 6 | u32::from(value), count + 6);
         if count >= 8 {
             count -= 8;
             bytes.push((bits >> count) as u8);
@@ -261,27 +295,28 @@ mod tests {
     }
 
     #[test]
-    fn large_scenes_are_packed() {
-        let mut text = String::from("lindworm-scene 1\n");
-        for number in 1..3000 {
-            text.push_str(&format!(
-                "\nobject {number:08x} Rock\n  place\n    position {number} 0\n"
-            ));
+    fn long_values_are_packed_and_names_stay() {
+        let mut text =
+            String::from("lindworm-scene 1\n\nobject 00000001 Land\n  tiles\n    cells\n");
+        for row in 0..2000 {
+            text.push_str(&format!("      0 {row} {} 0*3 2 0 1 0*7 3 2 0 4 0 1\n", row % 9));
         }
+        text.push_str("\nobject 00000002 Guard\n  walker\n    speed 3\n");
         let scenes = Scene::parse(&text).unwrap();
         let run = RunFile { seed: 1, scenes, pads: Vec::new(), engine: String::new() };
         let written = run.write();
-        assert!(!written.contains(SCENES) && written.len() < text.len() / 3);
+        assert!(written.len() < text.len() / 3 && written.contains("\n    speed 3\n"));
         assert_eq!(RunFile::parse(&written), Ok(run.clone()));
         // Git can change the ends of the lines on Windows.
         assert_eq!(RunFile::parse(&written.replace('\n', "\r\n")), Ok(run));
-        let damaged = written.replacen("A", "?", 1);
-        assert!(RunFile::parse(&damaged).is_err());
+        assert!(RunFile::parse(&written.replacen("\npacked ", "\npacked x", 1)).is_err());
         assert!(RunFile::parse(&written[..written.len() / 2]).is_err());
     }
 
     #[test]
     fn base64_is_what_others_write() {
+        let all: Vec<u8> = (0..=255).collect();
+        assert_eq!(from_base64(to_base64(&all).into_iter()), Some(all));
         for (bytes, letters) in [(&b""[..], ""), (b"f", "Zg=="), (b"fo", "Zm8="), (b"foo", "Zm9v")]
         {
             assert_eq!(to_base64(bytes), letters.as_bytes());
