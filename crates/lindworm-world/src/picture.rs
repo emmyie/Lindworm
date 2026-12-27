@@ -634,6 +634,16 @@ impl Picture {
             let at = Spot::of(id, blocks.objects, blocks.place, blocks.overlay);
             items.push(swarm_of(id, particles, at, backdrop_around(blocks, id, center)));
         }
+        for (id, rope) in blocks.rope.iter().filter(|(id, _)| is_shown(*id)) {
+            let Some(bends) = rope.bends(id, blocks) else { continue };
+            let area = Area::around(bends.iter().map(|bend| bend.at));
+            if area.is_none_or(|area| !sight.has(id, &area.wider(bends[0].half))) {
+                continue;
+            }
+            let ribbon = Ribbon { bends, end_color: rope.color, is_trail: false };
+            let item = item(id, &place_of(id), Vec2::ZERO, rope.color, Look::Ribbon(ribbon));
+            items.push((rope.order, item));
+        }
         for (id, line) in blocks.line.iter().filter(|(id, _)| is_shown(*id)) {
             let Some(bends) = line.bends(id, blocks) else { continue };
             let area = Area::around(bends.iter().map(|bend| bend.at));

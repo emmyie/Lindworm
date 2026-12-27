@@ -17,6 +17,7 @@ use super::fine::{Fine, Fine2};
 use super::joint::Pin;
 use super::list::List;
 use super::live::{Live, Shared2};
+use super::rope::Line;
 use super::solid::{Meeting, Solid};
 use super::solver::{Contact, Grip, NEAR, Part, STEPS, Solver, meet, meet_forms, overlap};
 
@@ -28,6 +29,9 @@ const MOVERS: u32 = 256;
 const PARTS: u32 = 128;
 const PAIRS: u32 = 48;
 const PINS: u32 = 48;
+const ROPES: u32 = 4;
+/// A piece of a rope costs about as much as a pair does a part of.
+const PIECES: u32 = 8;
 
 /// One more thread is worth it for so many pairs or pins.
 const EACH: u32 = 64;
@@ -47,6 +51,11 @@ enum Task {
     PushAgain,
     PushPins,
     Push,
+    /// Lets the points of the ropes fall.
+    DropRopes,
+    PullRopes,
+    /// Puts the points of the ropes where they are after the step.
+    MoveRopes,
     LookAhead,
     Advance,
     /// Getting back into place must not leave any speed behind.
@@ -118,6 +127,7 @@ struct Steps {
     placed: List<Placed>,
     /// With their places in the solver.
     pins: List<Slot<Vec<(u32, Pin)>>>,
+    ropes: List<Slot<Vec<(u32, Line)>>>,
     blocks: List<Slot<Block>>,
     /// Those of the tick before.
     grips: Vec<Grip>,
@@ -135,23 +145,33 @@ struct Plan {
 /// Moves everything by one tick. `grips` are those of the tick before, and this returns the ones
 /// for the next.
 pub fn advance(solver: Solver, grips: Vec<Grip>) -> (Solver, Vec<Grip>) {
-    let threads = 1 + (solver.pairs.count() + solver.pins.count()) / EACH;
+    let pieces: u32 = solver.ropes.iter().map(|line| line.cord.count()).sum();
+    let threads = 1 + (solver.pairs.count() + solver.pins.count() + pieces / PIECES) / EACH;
     run(Steps::new(solver, grips), threads).end()
 }
 
 impl Steps {
     fn new(mut solver: Solver, grips: Vec<Grip>) -> Steps {
         let pins = colored(pushed_pins(&solver), solver.movers.count(), PINS);
+        let ropes = colored(pushed_ropes(&solver), solver.movers.count(), ROPES);
         // What stands still pushes last, so that a heap does not sink into the ground.
         let free = colored(pushed_pairs(&solver, false), solver.movers.count(), PAIRS);
         let against = colored(pushed_pairs(&solver, true), solver.movers.count(), PAIRS);
         let colors: Vec<u32> = free.counts.into_iter().chain(against.counts).collect();
         let needed = needed_parts(&solver);
-        let plan = Plan::new(solver.movers.count(), needed.count(), &pins.counts, &colors);
+        let counts = [&pins.counts, &ropes.counts, &colors];
+        let plan = Plan::new(solver.movers.count(), needed.count(), counts.map(Vec::as_slice));
 
         let own = |at: u32| (at, solver.pins[at].clone());
         let own = pins.blocks.into_iter().map(|block| block.into_iter().flatten().map(own));
         let pins = own.map(|block| Slot::new(block.collect())).collect();
+        // Every rope is in one block, and goes back to its place at the end.
+        let mut lines: List<Option<Line>> = solver.ropes.take().map(Some).collect();
+        let mut of_block = |block: Vec<Range<u32>>| {
+            let lines = block.into_iter().flatten().filter_map(|at| Some((at, lines[at].take()?)));
+            Slot::new(lines.collect())
+        };
+        let ropes = ropes.blocks.into_iter().map(&mut of_block).collect();
         let blocks = free.blocks.into_iter().chain(against.blocks);
         let blocks = blocks.map(|groups| Slot::new(Block::new(groups))).collect();
         let Room { mut live, mut placed } = take(&mut solver.room);
@@ -159,17 +179,20 @@ impl Steps {
         live.extend(solver.movers.iter().map(Live::new));
         placed.clear();
         placed.extend(solver.parts.iter().map(Placed::new));
-        Steps { solver, live, needed, placed, pins, blocks, grips, plan }
+        Steps { solver, live, needed, placed, pins, ropes, blocks, grips, plan }
     }
 
     fn end(self) -> (Solver, Vec<Grip>) {
-        let Steps { mut solver, live, placed, mut pins, mut blocks, .. } = self;
+        let Steps { mut solver, live, placed, mut pins, mut ropes, mut blocks, .. } = self;
         for (mover, live) in solver.movers.iter_mut().zip(live.iter()) {
             live.write_back(mover);
         }
         for (at, pin) in pins.take().flat_map(Slot::into_inner) {
             solver.pins[at] = pin;
         }
+        let mut lines: Vec<(u32, Line)> = ropes.take().flat_map(Slot::into_inner).collect();
+        lines.sort_by_key(|(at, _)| *at);
+        solver.ropes.extend(lines.into_iter().map(|(_, line)| line));
         let mut grips = Vec::new();
         for block in blocks.take().map(Slot::into_inner) {
             for (pair, found) in block.groups.into_iter().flatten().zip(block.found.iter()) {
@@ -287,6 +310,9 @@ impl Work for Steps {
         let pins = |work: &mut dyn FnMut(&mut Pin)| {
             self.pins[block].open().iter_mut().for_each(|(_, pin)| work(pin));
         };
+        let ropes = |work: &mut dyn FnMut(&mut Line)| {
+            self.ropes[block].open().iter_mut().for_each(|(_, line)| work(line));
+        };
         let contacts = |work: &mut dyn FnMut(&mut Contact)| {
             self.blocks[block].open().contacts.iter_mut().for_each(|(_, contact)| work(contact));
         };
@@ -312,6 +338,9 @@ impl Work for Steps {
                 pin.push(live, false);
                 pin.weigh(live);
             }),
+            Task::DropRopes => ropes(&mut |line| line.start(live)),
+            Task::PullRopes => ropes(&mut |line| line.pull(live)),
+            Task::MoveRopes => ropes(&mut |line| line.finish(live)),
             Task::PushAgain => contacts(&mut |contact| contact.push_again(live)),
             Task::Push => contacts(&mut |contact| contact.push(live, true)),
             Task::LookAhead => contacts(&mut |contact| contact.look_ahead(live)),
@@ -347,13 +376,14 @@ impl Block {
 }
 
 impl Plan {
-    /// `pins` and `pairs` have the number of blocks of each color.
-    fn new(movers: u32, parts: u32, pins: &[u32], pairs: &[u32]) -> Plan {
+    /// `pins`, `ropes` and `pairs` have the number of blocks of each color.
+    fn new(movers: u32, parts: u32, [pins, ropes, pairs]: [&[u32]; 3]) -> Plan {
         let movers = movers.div_ceil(MOVERS);
         let blocks = pairs.iter().sum();
         let mut plan = Plan { tasks: List::new(), counts: Vec::new() };
         for step in 0..STEPS {
             plan.add(Task::SpeedUp, movers);
+            plan.add_colors(Task::DropRopes, ropes);
             plan.add_colors(Task::SwingBack, pins);
             plan.add(Task::Place, parts.div_ceil(PARTS));
             plan.add(Task::Meet { is_first: step == 0 }, blocks);
@@ -363,8 +393,11 @@ impl Plan {
                 plan.add_colors(Task::PushPins, pins);
                 plan.add_colors(Task::Push, pairs);
             }
+            // Once is enough for a rope, which goes on by itself until it is exact.
+            plan.add_colors(Task::PullRopes, ropes);
             plan.add(Task::LookAhead, blocks);
             plan.add(Task::Advance, movers);
+            plan.add_colors(Task::MoveRopes, ropes);
             plan.add_colors(Task::CalmPins, pins);
             plan.add_colors(Task::Calm, pairs);
             plan.add_colors(Task::Bounce, pairs);
@@ -407,6 +440,10 @@ fn needed_parts(solver: &Solver) -> List<u32> {
 /// The movers out of these that can be pushed.
 fn loose(solver: &Solver, movers: [u32; 2]) -> [Option<u32>; 2] {
     movers.map(|mover| Some(mover).filter(|mover| solver.movers[*mover].is_loose()))
+}
+
+fn pushed_ropes(solver: &Solver) -> impl Iterator<Item = (Range<u32>, [Option<u32>; 2])> {
+    (0..).zip(solver.ropes.iter()).map(|(at, line)| (at..at + 1, loose(solver, line.movers())))
 }
 
 fn pushed_pins(solver: &Solver) -> impl Iterator<Item = (Range<u32>, [Option<u32>; 2])> {

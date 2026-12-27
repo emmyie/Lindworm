@@ -1,5 +1,6 @@
 mod area;
 mod block;
+mod chain;
 mod colors;
 mod convex;
 mod driven;
@@ -13,10 +14,12 @@ mod list;
 mod lists;
 mod live;
 mod map;
+mod matrix;
 mod near;
 mod one_way;
 mod pairs;
 mod parts;
+mod rope;
 mod shapes;
 mod sleep;
 mod solid;
@@ -37,7 +40,8 @@ use lindworm_sim::{Angle, EntityId, Table};
 
 use crate::project::hide;
 use crate::{
-    Body, Collider, Hinge, Log, Objects, Pathfinder, Place, Project, Rail, Resting, Scene, Tiles,
+    Body, Collider, Hinge, Log, Objects, Pathfinder, Place, Project, Rail, Resting, Rope, Scene,
+    Tiles,
 };
 pub(crate) use convex::Convex;
 use fine::Fine;
@@ -59,6 +63,7 @@ pub struct Moving<'a> {
     pub collider: &'a mut Table<Collider>,
     pub hinge: &'a mut Table<Hinge>,
     pub rail: &'a mut Table<Rail>,
+    pub rope: &'a mut Table<Rope>,
     pub tiles: &'a mut Table<Tiles>,
     pub pathfinder: &'a mut Table<Pathfinder>,
     pub scenes: &'a Arc<Scene>,

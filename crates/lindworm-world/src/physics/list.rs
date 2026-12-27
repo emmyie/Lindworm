@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::ops::{Index, IndexMut};
 
-use lindworm_sim::Changes;
+use lindworm_sim::{Changes, StateHash, StateHasher};
 
 /// A list with indices that are the same on every platform.
 #[derive(Clone)]
@@ -26,6 +26,24 @@ impl<T> List<T> {
 
     pub fn get(&self, index: u32) -> Option<&T> {
         self.0.get(index as usize)
+    }
+
+    /// Puts an item before the one at this index.
+    pub fn insert(&mut self, index: u32, item: T) {
+        self.0.insert(index as usize, item);
+    }
+
+    pub fn remove(&mut self, index: u32) -> T {
+        self.0.remove(index as usize)
+    }
+
+    /// Makes it this long, with copies of one item.
+    pub fn fill(&mut self, count: u32, item: T)
+    where
+        T: Clone,
+    {
+        self.0.clear();
+        self.0.resize(count as usize, item);
     }
 
     /// Takes out the last item.
@@ -60,6 +78,12 @@ impl<T> List<T> {
 
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.0.iter_mut()
+    }
+}
+
+impl<T: StateHash> StateHash for List<T> {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        self.0.hash_into(hasher);
     }
 }
 

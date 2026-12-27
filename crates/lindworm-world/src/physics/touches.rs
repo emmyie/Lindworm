@@ -10,6 +10,7 @@ use lindworm_sim::{
 use super::driven::{Drive, Driven};
 use super::fine::{Fine, Fine2};
 use super::list::{Marks, sorted_by_number};
+use super::rope::Cord;
 use super::sleep::Asleep;
 use super::solver::Grip;
 use crate::Cell;
@@ -73,14 +74,15 @@ pub struct Touches {
     pub(super) asleep: Table<Asleep>,
     /// That first body for each one that sleeps.
     pub(super) asleep_in: Table<EntityId>,
+    /// The ropes, at the object of each.
+    pub(super) cords: Table<Cord>,
 }
 
 impl StateHash for Touches {
     /// Where a touch is kept makes no difference. Nothing is added while nobody sleeps, so that
     /// a game in which nobody ever does keeps its hashes.
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Touches { moving: _, still: _, grips, holds, exact, driven, asleep, asleep_in: _ } =
-            self;
+        let Touches { moving: _, still: _, grips, holds, exact, driven, asleep, cords, .. } = self;
         self.iter().fold(0_u32, |count, _| count + 1).hash_into(hasher);
         self.iter().for_each(|touch| touch.hash_into(hasher));
         grips.hash_into(hasher);
@@ -91,12 +93,18 @@ impl StateHash for Touches {
             group.hash_into(hasher);
             asleep.hash_into(hasher);
         }
+        // Nothing is added while there is no rope, so that games without keep their hashes.
+        for (object, cord) in cords.iter() {
+            hasher.write(b"rope");
+            object.hash_into(hasher);
+            cord.hash_into(hasher);
+        }
     }
 }
 
 impl Rebuild for Touches {
     fn rebuilt(&self) -> Touches {
-        let Touches { moving, still, grips, holds, exact, driven, asleep, asleep_in } = self;
+        let Touches { moving, still, grips, holds, exact, driven, asleep, asleep_in, cords } = self;
         Touches {
             moving: moving.clone(),
             still: still.without_shortcuts(),
@@ -106,6 +114,7 @@ impl Rebuild for Touches {
             driven: driven.rebuilt(),
             asleep: asleep.without_shortcuts(),
             asleep_in: asleep_in.without_shortcuts(),
+            cords: cords.without_shortcuts(),
         }
     }
 }
@@ -379,7 +388,7 @@ impl Touches {
 
     /// The same as [`Table::follow`].
     pub fn follow(&mut self, now: &mut Touches, watch: &Watch) {
-        let Touches { moving, still, grips, holds, exact, driven, asleep, asleep_in } = now;
+        let Touches { moving, still, grips, holds, exact, driven, asleep, asleep_in, cords } = now;
         self.moving.clone_from(moving);
         self.still.follow(still, watch);
         self.grips.clone_from(grips);
@@ -388,6 +397,23 @@ impl Touches {
         self.driven.follow(driven, watch);
         self.asleep.follow(asleep, watch);
         self.asleep_in.follow(asleep_in, watch);
+        self.cords.follow(cords, watch);
+    }
+
+    /// The points of a rope from the end on the object to the far one.
+    pub(crate) fn rope_points(&self, object: EntityId) -> Option<Vec<Vec2>> {
+        let cord = self.cords.get(object)?;
+        Some(cord.points.iter().map(|point| point.to_vec()).collect())
+    }
+
+    /// The pieces of a rope that are torn, counted from the object, in order.
+    pub(crate) fn torn_pieces(&self, object: EntityId) -> &[u32] {
+        self.cords.get(object).map_or(&[], |cord| &cord.torn)
+    }
+
+    /// Tears a rope at the piece closest to a place. False, if nothing was torn.
+    pub(crate) fn cut_rope(&mut self, object: EntityId, near: Vec2) -> bool {
+        self.cords.get_mut(object).is_some_and(|cord| cord.cut(near.into()))
     }
 
     /// How far something without a body came in the last [`physics`](super::physics).

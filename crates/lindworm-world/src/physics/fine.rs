@@ -55,6 +55,13 @@ impl Fine {
         if other.0 == 0 {
             return Fine::ZERO;
         }
+        // Small numbers fit in 64 bits, where dividing costs much less. The result is the same.
+        if self.0 >> 31 == 0 || self.0 >> 31 == -1 {
+            let quotient = (self.0 << 32).checked_div(other.0);
+            if let Some(quotient) = quotient {
+                return Fine(quotient);
+            }
+        }
         narrow(((self.0 as i128) << 32) / other.0 as i128)
     }
 
@@ -199,7 +206,13 @@ impl Fine2 {
     }
 
     pub fn length(self) -> Fine {
-        narrow(self.square().isqrt() as i128)
+        let square = self.square();
+        // The same number, and much faster for what is shorter than a unit.
+        let root = match u64::try_from(square) {
+            Ok(square) => u128::from(square.isqrt()),
+            Err(_) => square.isqrt(),
+        };
+        narrow(root as i128)
     }
 
     /// The square of the length, with 64 bits after the point.

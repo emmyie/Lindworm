@@ -77,6 +77,10 @@ impl Live {
         self.turn.load(Ordering::Relaxed)
     }
 
+    pub fn lightness(&self) -> Fine {
+        self.lightness
+    }
+
     pub fn turn_lightness(&self) -> Fine {
         self.turn_lightness
     }

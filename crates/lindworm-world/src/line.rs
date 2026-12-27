@@ -2,10 +2,10 @@
 
 use alloc::vec::Vec;
 
-use lindworm_sim::{EntityId, Fx, fx, vec2};
+use lindworm_sim::{EntityId, Fx, Vec2, fx, vec2};
 
 use crate::picture::line_scale;
-use crate::{Bend, Blocks, Color, Component, Path};
+use crate::{Bend, Blocks, Color, Component, Path, Place, Rope};
 
 /// Draws a line through points, or to another object, such as a rope, a laser or a path on a
 /// map. Nothing touches it. Rules find what is in its way with `world.on_line`.
@@ -51,5 +51,39 @@ impl Line {
         let bend = |(at, number)| Bend { number, at, half, part: Fx::ZERO, starts: false };
         let bends: Vec<Bend> = points.into_iter().zip(0..).map(bend).collect();
         (bends.len() > 1).then_some(bends)
+    }
+}
+
+impl Rope {
+    /// Where it is drawn: through the points that physics keeps, or else from end to end.
+    pub fn bends(&self, id: EntityId, blocks: &Blocks) -> Option<Vec<Bend>> {
+        let place = blocks.objects.place(blocks.place, id);
+        let points = blocks.touches.rope_points(id);
+        let points = points.unwrap_or_else(|| self.ends(&place, blocks).into());
+        let torn = blocks.touches.torn_pieces(id);
+        let half = self.width.max(Fx::ZERO).saturating_mul(line_scale(&place)) * fx!(0.5);
+        let bend = |(at, number): (Vec2, u32)| {
+            // Nothing is drawn over a piece that is torn.
+            let piece = number.checked_sub(1);
+            let starts = piece.is_some_and(|piece| torn.binary_search(&piece).is_ok());
+            Bend { number, at, half, part: Fx::ZERO, starts }
+        };
+        let bends: Vec<Bend> = points.into_iter().zip(0..).map(bend).collect();
+        (half > Fx::ZERO && bends.len() > 1).then_some(bends)
+    }
+
+    /// Its ends before physics moved it.
+    fn ends(&self, place: &Place, blocks: &Blocks) -> [Vec2; 2] {
+        let near = place.point(self.at);
+        let to = self.to.filter(|to| blocks.objects.get(*to).is_some());
+        let far = match to {
+            Some(to) => blocks.objects.place(blocks.place, to).point(self.there),
+            None => place.position + self.there,
+        };
+        // A loose end lies as far as the rope reaches.
+        let is_loose = self.loose && self.length > Fx::ZERO;
+        let way = (far - near).normalized_or(vec2!(0, 1));
+        let far = if is_loose { near + way * self.length } else { far };
+        [near, far]
     }
 }

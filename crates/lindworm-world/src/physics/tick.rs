@@ -20,13 +20,15 @@ use super::joint::{self, Limit, Motor, Pin};
 use super::list::{List, Marks};
 use super::map::Map;
 use super::parts::{Owner, Spread, Tiling, each_part, still_parts};
+use super::rope::{Cord, End, Line, Of};
 use super::solver::{Mover, Part, Solver};
 use super::still::{Known, Looked};
 use super::touches::{Exact, Hold, HoldKind, Met, Touch, Touches};
-use super::world::{Own, World};
+use super::world::{Own, Tied, World};
 use super::{Moving, angle, sleep, steps, turn};
 use crate::blocks::{distance, moved};
-use crate::{Body, Hinge, Log, Objects, Place, Rail};
+use crate::resting::Resting;
+use crate::{Body, Hinge, Log, Objects, Place, Rail, Rope};
 
 /// Bodies stop this far from the middle of the world. Up to here, two of their
 /// positions can always be subtracted. The length of the difference can still be
@@ -136,6 +138,7 @@ pub fn advance(mut moving: Moving) {
     let (mut tick, holds, found) = loop {
         tick = tick.find_bodies().gather();
         let holds = tick.hang();
+        tick.string(moving.resting);
         let (now, found, hit) = tick.find_overlaps(&holds);
         tick = now;
         if hit.is_empty() {
@@ -501,6 +504,77 @@ impl Tick {
         Some(hold)
     }
 
+    /// Adds the ropes, but those that rest.
+    fn string(&mut self, resting: &Resting) {
+        // A rope rests where it is far from all players, with what it hangs on.
+        let is_near = |id: EntityId, to: Option<EntityId>| {
+            !resting.is_far(id) || to.is_some_and(|to| !resting.is_far(to))
+        };
+        let ropes = self.world.rope.iter().filter(|(id, rope)| is_near(*id, rope.to));
+        let lines = ropes.filter_map(|(id, rope)| self.line(id, rope));
+        let lines: Vec<Line> = lines.collect();
+        self.solver.ropes.extend(lines);
+    }
+
+    /// A rope as it goes into this tick. The first tick with one lays it out from end to end.
+    fn line(&self, object: EntityId, rope: &Rope) -> Option<Line> {
+        // A rope that was mended is laid out anew.
+        let before = self.touches.cords.get(object);
+        let before = before.filter(|cord| rope.torn || cord.torn.is_empty());
+        let tied = self.world.tied(object, rope, before.map(|cord| cord.start));
+        let Tied { start, near, far, target, seal } = tied;
+        // What it was tied to is gone, so that end hangs free.
+        let is_loose = rope.loose || (rope.to.is_some() && target.is_none());
+        let mut cord = before.cloned().unwrap_or_else(|| {
+            let apart = (Fine2::from(far) - Fine2::from(near)).length().to_fx();
+            let long = if rope.length > Fx::ZERO { rope.length } else { apart.max(fx!(0.5)) };
+            Cord::new(start, near.into(), far.into(), long, is_loose)
+        });
+        cord.loose = is_loose;
+        let long = if rope.length > Fx::ZERO { rope.length } else { cord.long };
+        cord.resize(long);
+        let end = |of: EntityId, at: Vec2| {
+            let mover = self.mover_of(of);
+            End::On { mover, arm: self.solver.movers[mover].inner(at.into()) }
+        };
+        // What it was tied to is gone, so that end hangs free.
+        let is_loose = rope.loose || (rope.to.is_some() && target.is_none());
+        let far_end = match target {
+            _ if is_loose => End::Free,
+            Some(to) => end(to, far),
+            None => End::On { mover: 0, arm: far.into() },
+        };
+        let ends = [end(object, near), far_end];
+        if cord.seal != seal {
+            (cord.seal, cord.calm) = (seal, 0);
+        } else if cord.calm >= sleep::PATIENCE && ends.map(End::mover) == [0, 0] {
+            return None;
+        }
+        let of = Of { long, weight: rope.weight, gravity: rope.gravity, drag: rope.drag };
+        Some(Line::new(object, cord, ends, &of))
+    }
+
+    /// Tears the piece of each rope that had to hold the most, if that is more than it can
+    /// bear, and remembers where the ropes are now.
+    fn keep_ropes(&mut self) {
+        for line in self.solver.ropes.iter_mut() {
+            let calm = if line.is_still() { line.cord.calm.saturating_add(1) } else { 0 };
+            line.cord.calm = calm.min(sleep::PATIENCE);
+            let Some(rope) = self.world.rope.get(line.object) else { continue };
+            let most = (0..).zip(line.loads.iter()).max_by_key(|(_, load)| **load);
+            let too_much = most.filter(|(_, load)| joint::is_too_much(**load, rope.breaks_at));
+            if too_much.is_some_and(|(piece, _)| line.cord.tear(piece)) {
+                self.world.rope[line.object].torn = true;
+            }
+            self.touches.cords.set(line.object, line.cord.clone());
+        }
+        let cords = self.touches.cords.iter().map(|(id, _)| id);
+        let gone: Vec<EntityId> = cords.filter(|id| !self.world.rope.has(*id)).collect();
+        for id in gone {
+            self.touches.cords.remove(id);
+        }
+    }
+
     /// Takes off what had to hold more than it can bear.
     fn break_off(&mut self) {
         let loads: Vec<(EntityId, HoldKind, Fine)> = self
@@ -551,6 +625,7 @@ impl Tick {
             hold.others = [driven, low, high];
         }
         self.break_off();
+        self.keep_ropes();
     }
 
     fn take_exact(&mut self) {

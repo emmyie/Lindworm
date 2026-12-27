@@ -943,6 +943,36 @@ impl Stage {
         of.map(|of| point(self.world.objects.place(&self.world.place, of).position))
     }
 
+    /// Both ends of the rope of an object, as they are before anything moved.
+    pub fn rope_ends(&self, id: u32) -> Option<[At; 2]> {
+        let rope = self.world.rope.get(self.entity(id)?)?;
+        let place = self.place(id);
+        let to = rope.to.filter(|to| self.world.objects.get(*to).is_some());
+        let far = match to {
+            Some(to) => self.world.objects.place(&self.world.place, to).point(rope.there),
+            None => place.position + rope.there,
+        };
+        Some([point(place.point(rope.at)), point(far)])
+    }
+
+    /// Ties one end of the rope of an object to another point in the world.
+    pub fn rope_end_at(&self, id: u32, is_far: bool, at: At) -> Vec<Change> {
+        let Some(rope) = self.entity(id).and_then(|id| self.world.rope.get(id)) else {
+            return Vec::new();
+        };
+        let place = self.place(id);
+        let to = rope.to.filter(|to| self.world.objects.get(*to).is_some());
+        let (field, value) = match to {
+            _ if !is_far => ("at", place.inner_point(to_vec(at))),
+            Some(to) => {
+                let other = self.world.objects.place(&self.world.place, to);
+                ("there", other.inner_point(to_vec(at)))
+            }
+            None => ("there", to_vec(at) - place.position),
+        };
+        vec![set(id, "rope", field, vector(point(value)))]
+    }
+
     /// Holds an object at another point in the world, with its hinge, its rail or both.
     pub fn joint_at(&self, id: u32, at: At) -> Vec<Change> {
         let place = self.place(id);

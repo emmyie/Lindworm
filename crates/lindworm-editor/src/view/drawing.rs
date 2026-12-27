@@ -500,6 +500,7 @@ fn can_move(workspace: &Workspace, id: u32, changed: &str) -> bool {
         "tiles",
         "hinge",
         "rail",
+        "rope",
         "particles",
         "line",
         "trail",

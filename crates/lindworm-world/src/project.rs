@@ -28,7 +28,7 @@ use crate::{
     Sheet, Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
     Transition, Tween,
 };
-use crate::{Follower, Pathfinder, Track};
+use crate::{Follower, Hinge, Pathfinder, Rail, Rope, Track};
 
 pub const TICKS_PER_SECOND: u32 = 60;
 
@@ -48,6 +48,9 @@ pub struct Blocks<'a> {
     pub tiles: &'a Table<Tiles>,
     pub collider: &'a Table<Collider>,
     pub body: &'a Table<Body>,
+    pub hinge: &'a Table<Hinge>,
+    pub rail: &'a Table<Rail>,
+    pub rope: &'a Table<Rope>,
     pub touches: &'a Touches,
     #[doc(hidden)]
     pub index: &'a Index,
@@ -248,6 +251,29 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
         let floor =
             floors.filter(|touch| is_solid(collider, touch.other)).max_by_key(|touch| touch.away.y);
         floor.filter(|_| is_solid(collider, id)).copied()
+    }
+
+    /// The points of a [`Rope`], from the end on the object to the far one, as the last physics
+    /// left them. There are none before the first.
+    fn rope_points(&self, id: EntityId) -> Option<Vec<Vec2>> {
+        self.blocks().touches.rope_points(id)
+    }
+
+    /// Tears a [`Rope`] at the piece that is closest to a place.
+    ///
+    /// ```
+    /// # use lindworm_world::{EntityId, Project, vec2};
+    /// # extern crate lindworm_world as lindworm;
+    /// # lindworm::project! { components {} systems {} }
+    /// # fn chop(world: &mut World, bridge: EntityId) {
+    /// world.cut_rope(bridge, vec2!(2, 0));
+    /// # }
+    /// ```
+    fn cut_rope(&mut self, id: EntityId, near: Vec2) {
+        let moving = self.moving();
+        if moving.touches.cut_rope(id, near) {
+            moving.rope[id].torn = true;
+        }
     }
 
     /// How fast something is, in units per second. This also goes for what has no body, if it
@@ -523,8 +549,9 @@ pub fn begin_tick(
 
 /// The components that came after 0.1.7 and are not for menus. They are only a part of the hash
 /// while something uses them.
-pub const EFFECT_TABLES: [&str; 12] = [
+pub const EFFECT_TABLES: [&str; 13] = [
     "rail",
+    "rope",
     "particles",
     "tween",
     "transition",
@@ -785,6 +812,7 @@ macro_rules! project {
             collider: $crate::Collider,
             hinge: $crate::Hinge,
             rail: $crate::Rail,
+            rope: $crate::Rope,
             camera: $crate::Camera,
             sound: $crate::Sound,
             lifetime: $crate::Lifetime,
@@ -1507,6 +1535,9 @@ macro_rules! __world {
                     tiles: &self.tiles,
                     collider: &self.collider,
                     body: &self.body,
+                    hinge: &self.hinge,
+                    rail: &self.rail,
+                    rope: &self.rope,
                     touches: &self.touches,
                     index: &self.__index,
                     text: &self.text,
@@ -1554,6 +1585,7 @@ macro_rules! __world {
                     collider: &mut self.collider,
                     hinge: &mut self.hinge,
                     rail: &mut self.rail,
+                    rope: &mut self.rope,
                     resting: &mut self.__resting,
                     tiles: &mut self.tiles,
                     pathfinder: &mut self.pathfinder,

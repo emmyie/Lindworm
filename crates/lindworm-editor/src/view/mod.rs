@@ -491,6 +491,7 @@ fn component_icon(name: &str) -> Icon {
         "collider" => Icon::Collider,
         "hinge" => Icon::Hinge,
         "rail" => Icon::Rail,
+        "rope" => Icon::Rope,
         "camera" => Icon::Camera,
         "sound" => Icon::Volume,
         "lifetime" => Icon::Clock,

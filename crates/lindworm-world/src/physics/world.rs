@@ -3,15 +3,28 @@
 use alloc::sync::Arc;
 use core::mem::take;
 
-use lindworm_sim::{EntityId, Table, Vec2};
+use lindworm_sim::{EntityId, StateHash, StateHasher, Table, Vec2};
 
+use super::fine::Fine2;
 use super::list::{List, at};
 use super::map::Map;
 use super::touches::HoldKind;
 use super::{Moving, is_solid};
 use crate::layers::Meets;
-use crate::{Body, Collider, Hinge, Objects, Place, Rail, Scene, Tiles};
+use crate::{Body, Collider, Hinge, Objects, Place, Rail, Rope, Scene, Tiles};
 use crate::{Others, Pathfinder};
+
+/// Where the ends of a rope are tied.
+pub struct Tied {
+    pub start: Fine2,
+    /// The end on the object, and the far one.
+    pub near: Vec2,
+    pub far: Vec2,
+    /// What the far end is on, if that is an object.
+    pub target: Option<EntityId>,
+    /// Sums up all that the rope hangs on.
+    pub seal: u64,
+}
 
 /// The tables that a tick works with. It takes them out of the world and puts them back, so that
 /// they are its own meanwhile, and several threads can read them at the same time.
@@ -24,6 +37,7 @@ pub struct World {
     pub collider: Table<Collider>,
     pub hinge: Table<Hinge>,
     pub rail: Table<Rail>,
+    pub rope: Table<Rope>,
     tiles: Table<Tiles>,
     pathfinder: Table<Pathfinder>,
     pub scenes: Arc<Scene>,
@@ -60,6 +74,7 @@ impl World {
             collider: take(moving.collider),
             hinge: take(moving.hinge),
             rail: take(moving.rail),
+            rope: take(moving.rope),
             tiles: take(moving.tiles),
             pathfinder: take(moving.pathfinder),
             scenes: Arc::clone(moving.scenes),
@@ -90,8 +105,33 @@ impl World {
         *moving.collider = self.collider;
         *moving.hinge = self.hinge;
         *moving.rail = self.rail;
+        *moving.rope = self.rope;
         *moving.tiles = self.tiles;
         *moving.pathfinder = self.pathfinder;
+    }
+
+    /// Where the two ends of a rope are tied. `start` is where the object was when the rope was
+    /// first laid out, if it was.
+    pub fn tied(&self, object: EntityId, rope: &Rope, start: Option<Fine2>) -> Tied {
+        let own = self.objects.place(&self.place, object);
+        let near = own.point(rope.at);
+        let target = rope.to.filter(|to| *to != object && self.objects.get(*to).is_some());
+        let start = start.unwrap_or_else(|| own.position.into());
+        let far = match target {
+            Some(to) => self.objects.place(&self.place, to).point(rope.there),
+            None => (start + Fine2::from(rope.there)).to_vec(),
+        };
+        // Anything that is different here means that the rope has to move again. What has a body
+        // says so itself, by moving its end of the rope.
+        let mut hasher = StateHasher::new();
+        rope.hash_into(&mut hasher);
+        let ends = [(Some(object), near), (target, far)];
+        for (end, at) in ends {
+            if end.and_then(|end| self.body_of(end)).is_none() {
+                at.hash_into(&mut hasher);
+            }
+        }
+        Tied { start, near, far, target, seal: hasher.finish() }
     }
 
     /// Whether what a hinge or a rail of this object holds together can hit each other.

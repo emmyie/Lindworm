@@ -284,6 +284,57 @@ impl Rail {
     }
 }
 
+/// A rope from a point of the object to a point of another one, or of the background. It pulls
+/// and never pushes, sags, swings, and can tear. Each end that is on a body pulls that body.
+#[derive(Component, PartialEq, Debug)]
+pub struct Rope {
+    /// What the far end is tied to. Without anything, it is tied to the background.
+    pub to: Option<EntityId>,
+    /// Where it is tied to the object, seen from the middle of the object.
+    pub at: Vec2,
+    /// Where the far end is: seen from the middle of `to`, or else from where the object is at
+    /// the start.
+    #[default(0, 3)]
+    pub there: Vec2,
+    /// The far end hangs free. `there` then only says where the rope lies at the start.
+    pub loose: bool,
+    /// How long it is. At 0, as long as the way between its ends at the start.
+    #[range(0..=50)]
+    pub length: Fx,
+    /// What the whole rope weighs.
+    #[default(1)]
+    #[range(0.1..=20)]
+    pub weight: Fx,
+    #[default(20)]
+    #[range(-100..=100)]
+    pub gravity: Fx,
+    /// How much of its speed it loses to the air in each second.
+    #[default(0.25)]
+    #[range(0..=10)]
+    pub drag: Fx,
+    /// It tears once a piece of it has to hold more than this weight under the usual gravity,
+    /// and a sudden jerk counts too. At 0 it never does.
+    #[range(0..=1000)]
+    pub breaks_at: Fx,
+    #[default(0.1)]
+    #[range(0..=2)]
+    pub width: Fx,
+    #[default(0xB08A5A)]
+    pub color: Color,
+    /// Whatever has a higher number is drawn on top.
+    pub order: i32,
+    /// Set by physics once it tore.
+    #[hidden]
+    pub torn: bool,
+}
+
+impl Rope {
+    /// Whether it tore, because a piece had to hold more than `breaks_at`, or a rule cut it.
+    pub fn is_torn(&self) -> bool {
+        self.torn
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use lindworm_sim::Rng;

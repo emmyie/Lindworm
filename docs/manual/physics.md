@@ -16,6 +16,7 @@
 | A platform that can be jumped through | Shape, Collider with **One way** on |
 | A door, a wheel or a seesaw | Shape, Collider, Body, Hinge |
 | A drawer, a piston or a lift that a motor pushes | Shape, Collider, Body, Rail |
+| A swinging lamp, a tether or a banner | Rope |
 
 Nothing can push an object without a body. It only moves if a tween or a rule moves it.
 
@@ -127,6 +128,34 @@ Try it, for a lift: give a flat box a Body, a Collider and a Rail. Set **Directi
 The motor, **Limited**, **Spring** and **Breaks at** work as for a hinge, along the line instead of around the point. A rail without a motor and without a spring lets the object slide freely, so gravity pulls it to the lower end. What breaks a rail is what pushes it sideways, off the line.
 
 A lift that a [tween](#lifts-and-other-things-that-move) moves goes where it goes, however much is on it. One on a rail is a thing with weight of its own, which can be stopped, loaded and broken.
+
+## Ropes
+
+A rope goes from a point of its object to a point of another one, or of the background. It pulls, and never pushes: it sags, swings, and catches what falls to its end. Both ends pull what they are tied to, so that two boxes on one rope drag each other along.
+
+Try it, for a swinging lamp: add an object with a Shape, a Collider, a Body and a Rope. The rope's far end is 3 units above the object. Set the **Velocity** of the Body to `4, 0`, and start the game. The lamp swings from that point.
+
+In the scene, drag the two rings to move the ends. Pick an object in **To** to tie the far end to it. The end then goes to the middle of that object. An end on an object without a Body stays with it, so that a tween can move the point that something hangs from. With **Loose**, the far end hangs free.
+
+A rope is as long as the way between its ends at the start. Give **Length** a number to make it longer, so that it sags, or shorter, so that it yanks its ends together. It is made of pieces of at most a quarter of a unit, each of which is a little weight of its own.
+
+**A winch.** A rule changes the length, and the rope takes up or gives out at the end on the object:
+
+`world.rope[id].length = (world.rope[id].length - STEP).max(fx!(1));`
+
+This needs a **Length** to start from, not 0.
+
+**Tearing.** With a number in **Breaks at**, the rope tears at the piece that has to hold more than that weight, and both halves fall. A sudden jerk counts too. A rope tears only once, and what is then tied to nothing is gone, such as the far part of a rope with a loose end. A rule can cut a rope at a place, and can find out whether it is torn:
+
+| Code | What it does |
+|---|---|
+| `world.cut_rope(id, place)` | Tears the rope at the piece closest to the place |
+| `world.rope.get(id).is_some_and(Rope::is_torn)` | Whether it is torn |
+| `world.rope_points(id)` | Where its points are, from the object to the far end, such as to hang a lantern on the middle one |
+
+Setting `world.rope[id].torn = false` puts a torn rope back as it was at the start.
+
+A rope only holds what its two ends are on. Nothing else is in its way: it goes through walls and floors.
 
 ## Touches
 

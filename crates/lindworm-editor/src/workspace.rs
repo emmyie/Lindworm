@@ -1193,6 +1193,25 @@ impl Workspace {
         self.apply(&name, changes, gesture);
     }
 
+    /// Ties the far end of ropes to the middle of another object, or to the background, where
+    /// that end is now.
+    pub fn tie_ropes(&mut self, values: Vec<(u32, String)>) {
+        let mut changes = Vec::new();
+        for (object, to) in values {
+            let position = self.stage.position(object);
+            let loose = self
+                .stage
+                .rope_ends(object)
+                .map(|[_, far]| [far[0] - position[0], far[1] - position[1]]);
+            let there = if to.is_empty() { loose } else { Some([0.0; 2]) };
+            changes.extend(
+                there.map(|there| stage::set(object, "rope", "there", stage::vector(there))),
+            );
+            changes.push(stage::set(object, "rope", "to", to));
+        }
+        self.apply("Tie the rope", changes, None);
+    }
+
     pub fn apply(&mut self, name: &str, changes: Vec<Change>, gesture: Option<u64>) {
         match gesture {
             Some(gesture) => self.document.apply_during(gesture, name, changes),

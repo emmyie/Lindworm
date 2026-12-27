@@ -20,6 +20,7 @@ use super::joint::Pin;
 use super::list::List;
 use super::live::Live;
 use super::one_way::UPWARD;
+use super::rope::Line;
 use super::shapes::{InCell, Shapes};
 use super::solid::{Meeting, Solid};
 use super::steps::Room;
@@ -203,6 +204,7 @@ pub struct Solver {
     pub parts: List<Part>,
     pub pairs: List<Pair>,
     pub pins: List<Pin>,
+    pub ropes: List<Line>,
     /// Which parts of tiles are solid.
     pub shapes: Shapes,
     /// Only memory for the next tick.
@@ -293,12 +295,13 @@ pub fn push_apart(live: &List<Live>, [a, b]: [u32; 2], arms: [Fine2; 2], push: F
 impl Solver {
     /// Gives back memory that was only needed for an earlier tick.
     pub fn trimmed(self) -> Solver {
-        let Solver { movers, parts, pairs, pins, shapes, room } = self;
+        let Solver { movers, parts, pairs, pins, ropes, shapes, room } = self;
         Solver {
             movers: movers.trimmed(),
             parts: parts.trimmed(),
             pairs: pairs.trimmed(),
             pins: pins.trimmed(),
+            ropes: ropes.trimmed(),
             shapes,
             room: room.trimmed(),
         }
@@ -306,11 +309,12 @@ impl Solver {
 
     /// Begins with only the mover that stands still.
     pub fn clear(&mut self) {
-        let Solver { movers, parts, pairs, pins, shapes: _, room: _ } = self;
+        let Solver { movers, parts, pairs, pins, ropes, shapes: _, room: _ } = self;
         movers.clear();
         parts.clear();
         pairs.clear();
         pins.clear();
+        ropes.clear();
         movers.push(Mover::still());
     }
 

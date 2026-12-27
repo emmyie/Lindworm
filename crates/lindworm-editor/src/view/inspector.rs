@@ -1146,6 +1146,9 @@ fn change(workspace: &mut Workspace, component: &str, field: &FieldInfo, edit: &
         };
         values.push((id, new));
     }
+    if component == "rope" && field.name == "to" {
+        return workspace.tie_ropes(values);
+    }
     // Everything up to the next click is undone at once.
     let gesture = edit.is_a_drag().then_some(workspace.view.gesture);
     workspace.set_fields(component, &field.name, values, gesture);
@@ -1634,7 +1637,7 @@ fn show_link(
             }
             for object in &workspace.document.scene().objects {
                 // Nothing can hang on itself.
-                let is_joint = component == "hinge" || component == "rail";
+                let is_joint = matches!(component, "hinge" | "rail" | "rope");
                 let is_useless = is_joint && workspace.selection.contains(&object.id);
                 if !is_useless && object.name.to_lowercase().contains(&filter) {
                     let entry = Entry {

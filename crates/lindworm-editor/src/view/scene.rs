@@ -103,6 +103,10 @@ enum Gesture {
     Joint {
         object: u32,
     },
+    RopeEnd {
+        object: u32,
+        is_far: bool,
+    },
     Draw {
         from: At,
     },
@@ -527,6 +531,7 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: At) -> Option<Gestu
                 Gesture::Turn { object, start, from }
             }
             Handle::Joint => Gesture::Joint { object },
+            Handle::RopeEnd(is_far) => Gesture::RopeEnd { object, is_far },
             Handle::Side(side) => {
                 let corner = start.outer([side[0] * start.half[0], side[1] * start.half[1]]);
                 let offset = [corner[0] - at[0], corner[1] - at[1]];
@@ -653,6 +658,10 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: At) {
             let at = snapped(workspace, ui, at);
             ("Move joint of", workspace.stage.joint_at(*object, at))
         }
+        Gesture::RopeEnd { object, is_far } => {
+            let at = snapped(workspace, ui, at);
+            ("Move rope of", workspace.stage.rope_end_at(*object, *is_far, at))
+        }
         Gesture::Collect { from, before, .. } => {
             let area = between(*from, at);
             let inside = pick::objects_inside(workspace, area);
@@ -739,6 +748,8 @@ enum Handle {
     Turn,
     /// Where a hinge or a rail holds the object.
     Joint,
+    /// One end of a rope: the one on the object, or else the far one.
+    RopeEnd(bool),
     Side(At),
     /// A corner of a free form.
     Corner(usize),
@@ -756,10 +767,18 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
         return None;
     }
     let sized = workspace.stage.sized(object);
-    if sized == Sized::Nothing {
-        return None;
-    }
+    let rope = workspace.stage.rope_ends(object);
     let bounds = workspace.stage.bounds(object);
+    if sized == Sized::Nothing {
+        // A rope needs no shape, and its far end can still be dragged. The end at the middle
+        // of the object is left out, where only moving the object is possible.
+        let [near, far] = rope?;
+        let mut found = vec![(Handle::RopeEnd(true), far)];
+        if near != workspace.stage.position(object) {
+            found.push((Handle::RopeEnd(false), near));
+        }
+        return Some((object, bounds, found));
+    }
     let zoom = workspace.view.scene.zoom;
     let free = drawing::edited(workspace, object);
     let is_open = free.as_ref().is_some_and(|(part, _)| *part == "line")
@@ -771,6 +790,9 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     let mut found = Vec::new();
     if let Some(joint) = workspace.stage.joints(object).next() {
         found.push((Handle::Joint, joint.at));
+    }
+    if let Some([near, far]) = rope {
+        found.extend([(Handle::RopeEnd(true), far), (Handle::RopeEnd(false), near)]);
     }
     if let Some((_, corners)) = &free {
         found.extend(corners.iter().enumerate().map(|(place, at)| (Handle::Corner(place), *at)));
@@ -820,7 +842,9 @@ fn handle_at(workspace: &Workspace, at: At) -> Option<(u32, Bounds, Handle)> {
 
 fn cursor_at(workspace: &Workspace, at: At) -> CursorIcon {
     match handle_at(workspace, at) {
-        Some((_, _, Handle::Turn | Handle::Joint | Handle::Corner(_))) => CursorIcon::Grab,
+        Some((_, _, Handle::Turn | Handle::Joint | Handle::RopeEnd(_) | Handle::Corner(_))) => {
+            CursorIcon::Grab
+        }
         Some((_, _, Handle::Between(..))) => CursorIcon::Copy,
         Some((_, bounds, Handle::Side(side))) => {
             // The direction on the screen, in eighths of a turn.
@@ -1010,6 +1034,10 @@ fn draw_handles(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui) {
         match handle {
             // `draw_joints` already draws a ring for every joint.
             Handle::Joint => {}
+            Handle::RopeEnd(_) => {
+                sketch.ring(at, 6.0, fill, accent);
+                sketch.dot(at, 2.0, accent);
+            }
             Handle::Corner(_) => drawing::draw_corner(sketch, ui, at),
             Handle::Between(..) => drawing::draw_between(sketch, ui, at),
             Handle::Turn => {

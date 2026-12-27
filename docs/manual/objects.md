@@ -327,6 +327,27 @@ Holds an object on a line, so that it can only slide along it and not turn: a li
 
 See [Rails](physics.md#rails).
 
+### Rope
+
+A rope from a point of the object to a point of another one, or of the background. It only pulls. The object needs nothing else, and a Body on either end is pulled.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| To | nothing | What the far end is tied to. With nothing, it is tied to the background. |
+| At | 0, 0 | The point of the object that the rope is tied to, seen from its middle |
+| There | 0, 3 | Where the far end is: seen from the middle of **To**, or else from where the object is at the start |
+| Loose | off | The far end hangs free. **There** then only says which way the rope lies at the start. |
+| Length | 0 | How long it is, from 0 to 50 units. At 0, as long as the way between its ends at the start. |
+| Weight | 1 | What the whole rope weighs, from 0.1 to 20 |
+| Gravity | 20 | How fast it falls |
+| Drag | 0.25 | How much of its speed it loses to the air in each second, from 0 to 10 |
+| Breaks at | 0 | It tears once a piece has to hold more than this weight, from 0 to 1000. 0 means never. |
+| Width | 0.1 | How thick it is drawn, from 0 to 2 |
+| Color | brown | Its color |
+| Order | 0 | Whatever has a higher number is drawn on top |
+
+See [Ropes](physics.md#ropes).
+
 ### Camera
 
 What the player sees. The view is centered on the object. If there are several, only the first one counts, unless they are for [several players](players.md#3-share-the-window) or have a small **Part** of the window.

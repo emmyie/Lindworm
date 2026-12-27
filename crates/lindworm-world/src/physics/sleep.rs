@@ -114,6 +114,20 @@ pub fn wake_changed(tick: &mut Tick, looked: &Looked, resting: &Resting) -> Vec<
             woken.insert(group);
         }
     }
+    // A rope that moves pulls what it is tied to, which has to be awake for that.
+    for (object, rope) in world.rope.iter() {
+        let ends = [Some(object), rope.to].into_iter().flatten().filter_map(sleeping);
+        let mut ends = ends.peekable();
+        if ends.peek().is_none() {
+            continue;
+        }
+        let is_moving = touches.cords.get(object).is_none_or(|cord| {
+            cord.calm < PATIENCE || cord.seal != world.tied(object, rope, Some(cord.start)).seal
+        });
+        if is_moving {
+            woken.extend(ends);
+        }
+    }
     for index in resting.woken() {
         let group = touches.asleep_in.at_index(index).map(|(_, group)| *group);
         woken.extend(group.filter(|group| touches.asleep[*group].rested));
@@ -263,7 +277,7 @@ impl Unions {
 /// A body that is far from all players counts as calm at once.
 pub fn count_calm(tick: &mut Tick, resting: &Resting) -> bool {
     let Tick { world, solver, bodies, .. } = tick;
-    let Solver { movers, parts, pairs, pins, .. } = solver;
+    let Solver { movers, parts, pairs, pins, ropes, .. } = solver;
     let (mut reach, mut is_held) = (List::new(), List::new());
     for _ in movers.iter() {
         reach.push(Fine::ZERO);
@@ -277,6 +291,9 @@ pub fn count_calm(tick: &mut Tick, resting: &Resting) -> bool {
     }
     for pin in pins.iter() {
         pin.movers.iter().for_each(|mover| is_held[*mover] = true);
+    }
+    for line in ropes.iter() {
+        line.movers().iter().for_each(|mover| is_held[*mover] = true);
     }
     let mut is_any = false;
     let is_on = world.scenes.game.sleeping;
@@ -318,6 +335,14 @@ pub fn groups(tick: &Tick) -> (List<Option<u32>>, u32) {
     for pin in solver.pins.iter() {
         join(pin.movers);
     }
+    let mut swinging = Vec::new();
+    for line in solver.ropes.iter() {
+        join(line.movers());
+        // What hangs on a rope that still moves goes on moving too.
+        if line.cord.calm < PATIENCE {
+            swinging.extend(line.movers());
+        }
+    }
     for (id, index) in bodies {
         // A body inside of another one is moved with it.
         let outer = world.objects.parents(*id).find_map(|id| movers.get(id));
@@ -328,7 +353,7 @@ pub fn groups(tick: &Tick) -> (List<Option<u32>>, u32) {
     let still_moving = still_moving.filter(|index| solver.movers[*index].calm < PATIENCE);
     // What a motor moves stays awake, however slowly it goes.
     let driven = solver.pins.iter().filter(|pin| pin.is_driving()).flat_map(|pin| pin.movers);
-    for index in still_moving.chain(restless).chain(waking).chain(driven) {
+    for index in still_moving.chain(restless).chain(waking).chain(driven).chain(swinging) {
         is_awake[unions.find(index)] = true;
     }
     let mut numbers: List<Option<u32>> = solver.movers.iter().map(|_| None).collect();
