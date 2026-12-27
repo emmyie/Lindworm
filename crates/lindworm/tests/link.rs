@@ -210,7 +210,9 @@ fn a_message_that_cannot_be_read_ends_it() {
     let mut game = game.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().expect("it starts");
     let mut input = game.stdin.take().expect("a pipe");
     // The mark of a message, its length, and a content that means nothing.
-    input.write_all(&[0xFF, b'L', b'W', 0xFE, 1, 0, 0, 0, 0xFF]).expect("the game reads");
+    input
+        .write_all(&[0xFF, b'L', b'W', 0xFE, 1, 0, 0, 0, 0, 0, 0, 0, 0xFF])
+        .expect("the game reads");
     // The input stays open, so only the message can end the game.
     let start = Instant::now();
     while game.try_wait().expect("the game can be asked").is_none() {

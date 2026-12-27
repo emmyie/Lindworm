@@ -218,7 +218,7 @@ struct Host<W: Project> {
     /// What the last tick took, until the editor was told.
     took: Option<Work>,
     /// How long it took to write the last moment for the editor, and how many bytes it had.
-    sent: (u32, u32),
+    sent: (u32, u64),
 }
 
 /// The graphs of one object, as far as they are made. They end at the tick that was

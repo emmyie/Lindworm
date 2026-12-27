@@ -231,7 +231,7 @@ pub struct Work {
     pub picture: u32,
     /// Writing the moment before this one for the editor, and how many bytes it had.
     pub sending: u32,
-    pub bytes: u32,
+    pub bytes: u64,
     /// Keeping what is needed to go back to this tick, and how many bytes all of that has.
     pub keeping: u32,
     pub kept: u64,
