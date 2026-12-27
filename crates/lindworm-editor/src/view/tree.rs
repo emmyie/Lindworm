@@ -58,6 +58,16 @@ struct Made {
     scene: (u64, String),
     closed: HashSet<(bool, u64)>,
     search: String,
+    /// How many objects the scene has.
+    objects: usize,
+}
+
+impl Made {
+    /// Whether only the document differs, and not which scene, or what is looked for.
+    fn is_but_for_edits(&self, other: &Made) -> bool {
+        (&self.scene.1, &self.closed, &self.search, self.objects)
+            == (&other.scene.1, &other.closed, &other.search, other.objects)
+    }
 }
 
 /// One line of the tree. It is an object of the scene or of the running game.
@@ -641,8 +651,13 @@ fn listed_rows(workspace: &mut Workspace) -> Rc<Vec<Row>> {
         scene: (document.revision(), document.name().to_owned()),
         closed: workspace.view.tree.closed.clone(),
         search: searched(workspace),
+        objects: document.scene().objects.len(),
     };
-    if let Some(listed) = workspace.view.tree.listed.as_ref().filter(|listed| listed.made == made) {
+    // While something is dragged in the scene, only its place changes, which no row shows.
+    let is_good = |listed: &&Listed| {
+        listed.made == made || workspace.is_mouse_held && listed.made.is_but_for_edits(&made)
+    };
+    if let Some(listed) = workspace.view.tree.listed.as_ref().filter(is_good) {
         return listed.rows.clone();
     }
     let rows = Rc::new(scene_rows(workspace));
