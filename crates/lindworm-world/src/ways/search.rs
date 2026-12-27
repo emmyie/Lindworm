@@ -19,6 +19,8 @@ use super::walls::{Bits, Key, PARTS, SIDE, Walls, is_clear, key_of, start_of};
 
 /// A goal in a wall is replaced by the nearest point that is free, up to this many cells away.
 const NEAR_GOAL: i32 = 24;
+/// How many chunks apart two points can be for a search over their cells.
+const NEAR_CHUNKS: u32 = 4;
 /// Where nothing leads to the goal, so many gates are still looked at to get near it.
 const NEARER: u32 = 256;
 
@@ -401,8 +403,13 @@ impl Search<'_> {
     }
 
     /// The shortest way over the cells of the chunks around two points, if one stays in there.
+    /// Only for points that are near: what it looks through grows with the square of how far
+    /// apart they are, and a way over the gates reaches any distance.
     pub fn cells(&self, from: Node, to: Node, steps: &mut u32) -> Option<Vec<Node>> {
         let [a, b] = [key_of(from), key_of(to)];
+        if a[0].abs_diff(b[0]).max(a[1].abs_diff(b[1])) > NEAR_CHUNKS {
+            return None;
+        }
         let low = start_of([a[0].min(b[0]), a[1].min(b[1])]);
         let high = start_of([a[0].max(b[0]), a[1].max(b[1])]);
         let low = [low[0] - SIDE / 2, low[1] - SIDE / 2];

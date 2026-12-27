@@ -842,3 +842,21 @@ fn many_walkers_beside_a_closed_off_corner_find_their_way() {
         assert!((land.world.place[*id].position - start).length() > Fx::ONE);
     }
 }
+
+#[test]
+fn something_built_in_the_way_of_a_very_long_walk_is_walked_around() {
+    let mut land = Land::new(Grid::Square, 30, 30, BTreeSet::new());
+    let pathfinder = Pathfinder { speed: Fx::int(8), ..Pathfinder::default() };
+    let id = walker(&mut land.world, vec2!(2.5, 2.5), fx!(0.6), pathfinder);
+    // Open land all the way, so that it sets off straight there.
+    land.world.pathfinder[id].go_to(vec2!(20000.5, 20000.5));
+    run(&mut land.world, 10);
+    for y in 10..15 {
+        for x in 10..15 {
+            land.set(Cell::new(x, y), true);
+        }
+    }
+    run(&mut land.world, 400);
+    let at = land.world.place[id].position;
+    assert!(at.x > Fx::int(25) && at.y > Fx::int(25), "it went on: {at:?}");
+}
