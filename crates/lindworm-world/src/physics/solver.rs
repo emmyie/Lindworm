@@ -1,4 +1,5 @@
-//! Finds the pushes that keep solid things apart and hinges together.
+//! Finds the pushes that keep solid things apart. [`joint`](super::joint) has those of hinges
+//! and rails.
 //!
 //! Every tick is split into small steps. In each of them, all pushes are worked
 //! out one after the other, starting from those of the step before. The pushes
@@ -15,6 +16,7 @@ use lindworm_sim::{EntityId, hash_fields};
 use super::block::Block;
 use super::convex::Convex;
 use super::fine::{Fine, Fine2};
+use super::joint::Pin;
 use super::list::List;
 use super::live::Live;
 use super::one_way::UPWARD;
@@ -25,7 +27,7 @@ use crate::TICKS_PER_SECOND;
 
 /// Small steps per tick.
 pub const STEPS: u32 = 4;
-const STEPS_PER_SECOND: Fine = Fine::ratio(TICKS_PER_SECOND as i64 * STEPS as i64, 1);
+pub const STEPS_PER_SECOND: Fine = Fine::ratio(TICKS_PER_SECOND as i64 * STEPS as i64, 1);
 pub const STEP: Fine = Fine::ONE.over(STEPS_PER_SECOND);
 const TICK: Fine = Fine::ratio(1, TICKS_PER_SECOND as i64);
 
@@ -49,13 +51,13 @@ pub const FASTEST: Fine = Fine::ratio(2000, 1);
 const SAME_PLACE: Fine = Fine::ratio(1, 500);
 
 /// How strongly pushes correct something that is out of place.
-struct Softness {
+pub struct Softness {
     /// The part of a distance that is made up for in a second.
-    rate: Fine,
+    pub rate: Fine,
     /// How much of the push that is still needed gets added.
-    share: Fine,
+    pub share: Fine,
     /// How much of the push that is there already is let go.
-    leak: Fine,
+    pub leak: Fine,
 }
 
 impl Softness {
@@ -74,7 +76,7 @@ impl Softness {
 // 60 swings per second are a quarter of the small steps in a second, which they can
 // still follow. The calm of 10 for contacts and 2 for pins is what Box2D starts with.
 const CONTACT: Softness = Softness::new(60, 10);
-const PIN: Softness = Softness::new(60, 2);
+pub const PIN: Softness = Softness::new(60, 2);
 
 /// Something with a body. The first one in a list stands for everything that has
 /// none, and never moves.
@@ -146,20 +148,6 @@ pub struct Pair {
     pub touch: Option<Fine2>,
     /// Whether they stopped each other or were about to.
     pub is_held: bool,
-}
-
-/// Keeps a point of one mover at a point of another.
-#[derive(Clone)]
-pub struct Pin {
-    pub movers: [u32; 2],
-    /// Seen from the middle of each mover.
-    pub points: [Fine2; 2],
-    /// The difference of their angles that the spring turns back to.
-    pub rest: u32,
-    /// Swings per second.
-    pub spring: Fine,
-    /// The push that kept it in place in the last step.
-    pub push: Fine2,
 }
 
 /// The push in a contact, which is a good first guess for the next tick.
@@ -293,11 +281,11 @@ impl Part {
 }
 
 /// How fast the first of two movers leaves the second at a point.
-fn speed_between(live: &List<Live>, [a, b]: [u32; 2], arms: [Fine2; 2]) -> Fine2 {
+pub fn speed_between(live: &List<Live>, [a, b]: [u32; 2], arms: [Fine2; 2]) -> Fine2 {
     live[a].speed_at(arms[0]) - live[b].speed_at(arms[1])
 }
 
-fn push_apart(live: &List<Live>, [a, b]: [u32; 2], arms: [Fine2; 2], push: Fine2) {
+pub fn push_apart(live: &List<Live>, [a, b]: [u32; 2], arms: [Fine2; 2], push: Fine2) {
     live[a].nudge(arms[0], push);
     live[b].nudge(arms[1], -push);
 }
@@ -490,48 +478,8 @@ impl Contact {
     }
 }
 
-impl Pin {
-    fn arms(&self, live: &List<Live>) -> [Fine2; 2] {
-        let [a, b] = self.movers;
-        let [point_a, point_b] = self.points;
-        [point_a.turned(live[a].along()), point_b.turned(live[b].along())]
-    }
-
-    pub fn swing_back(&self, live: &List<Live>) {
-        let [a, b] = self.movers.map(|mover| &live[mover]);
-        let (own, other) = (a.turn_lightness(), b.turn_lightness());
-        let turn = a.turn().wrapping_sub(b.turn()).wrapping_sub(self.rest);
-        let speed = Fine::TURN * self.spring;
-        let push = (-Fine::from_turn(turn) * speed * speed * STEP).over(own + other);
-        a.turn_faster(push * own);
-        b.turn_faster(-push * other);
-    }
-
-    /// Pushes as in the step before, which is a good first guess.
-    pub fn push_again(&self, live: &List<Live>) {
-        push_apart(live, self.movers, self.arms(live), self.push);
-    }
-
-    pub fn push(&mut self, live: &List<Live>, moves_back: bool) {
-        let arms = self.arms(live);
-        let [a, b] = self.movers.map(|mover| &live[mover]);
-        let distance = a.position() + arms[0] - b.position() - arms[1];
-        let speed = speed_between(live, self.movers, arms);
-        let (missing, share, leak) = if moves_back {
-            (-(speed + distance * PIN.rate), PIN.share, PIN.leak)
-        } else {
-            (-speed, Fine::ONE, Fine::ZERO)
-        };
-        // How the speed changes for a push to the right and for one upward.
-        let give = |way: Fine2| a.given(arms[0], way) + b.given(arms[1], way);
-        let change = solve(give(Fine2::RIGHT), give(Fine2::UP), missing) * share - self.push * leak;
-        self.push += change;
-        push_apart(live, self.movers, arms, change);
-    }
-}
-
 /// Finds `x` and `y` for which `right * x + up * y` is `wanted`.
-fn solve(right: Fine2, up: Fine2, wanted: Fine2) -> Fine2 {
+pub fn solve(right: Fine2, up: Fine2, wanted: Fine2) -> Fine2 {
     // Heavy things give so little that the products need more digits.
     let largest = right.x.max(up.y);
     let scaled = |way: Fine2| Fine2::new(way.x.over(largest), way.y.over(largest));

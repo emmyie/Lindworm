@@ -493,8 +493,18 @@ fn without_points(workspace: &Workspace, id: u32, component: &str) -> Option<Cha
 fn can_move(workspace: &Workspace, id: u32, changed: &str) -> bool {
     let Some(object) = workspace.object(id) else { return false };
     let is_outer = workspace.document.scene().objects.iter().any(|other| other.parent == Some(id));
-    let seen =
-        ["sprite", "text", "camera", "tiles", "hinge", "particles", "line", "trail", "drawing"];
+    let seen = [
+        "sprite",
+        "text",
+        "camera",
+        "tiles",
+        "hinge",
+        "rail",
+        "particles",
+        "line",
+        "trail",
+        "drawing",
+    ];
     let is_seen = seen.iter().any(|name| object.part(name).is_some());
     // A free form can be moved back with its points. Other forms are around the object.
     let is_left = ["shape", "collider"].iter().any(|name| {

@@ -7,6 +7,7 @@ pub(crate) mod fine;
 mod hung;
 mod index;
 mod inside;
+mod joint;
 mod line;
 mod list;
 mod lists;
@@ -36,7 +37,7 @@ use lindworm_sim::{Angle, EntityId, Table};
 
 use crate::project::hide;
 use crate::{
-    Body, Collider, Hinge, Log, Objects, Pathfinder, Place, Project, Resting, Scene, Tiles,
+    Body, Collider, Hinge, Log, Objects, Pathfinder, Place, Project, Rail, Resting, Scene, Tiles,
 };
 pub(crate) use convex::Convex;
 use fine::Fine;
@@ -57,6 +58,7 @@ pub struct Moving<'a> {
     pub body: &'a mut Table<Body>,
     pub collider: &'a mut Table<Collider>,
     pub hinge: &'a mut Table<Hinge>,
+    pub rail: &'a mut Table<Rail>,
     pub tiles: &'a mut Table<Tiles>,
     pub pathfinder: &'a mut Table<Pathfinder>,
     pub scenes: &'a Arc<Scene>,

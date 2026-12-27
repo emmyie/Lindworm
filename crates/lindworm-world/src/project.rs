@@ -523,7 +523,8 @@ pub fn begin_tick(
 
 /// The components that came after 0.1.7 and are not for menus. They are only a part of the hash
 /// while something uses them.
-pub const EFFECT_TABLES: [&str; 11] = [
+pub const EFFECT_TABLES: [&str; 12] = [
+    "rail",
     "particles",
     "tween",
     "transition",
@@ -783,6 +784,7 @@ macro_rules! project {
             body: $crate::Body,
             collider: $crate::Collider,
             hinge: $crate::Hinge,
+            rail: $crate::Rail,
             camera: $crate::Camera,
             sound: $crate::Sound,
             lifetime: $crate::Lifetime,
@@ -1551,6 +1553,7 @@ macro_rules! __world {
                     body: &mut self.body,
                     collider: &mut self.collider,
                     hinge: &mut self.hinge,
+                    rail: &mut self.rail,
                     resting: &mut self.__resting,
                     tiles: &mut self.tiles,
                     pathfinder: &mut self.pathfinder,

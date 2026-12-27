@@ -62,7 +62,10 @@ fn fill(world: &mut World) {
                 Form::Box,
             );
             world.body.set(id, Body::default());
-            world.hinge.set(id, Hinge { to: before, at: vec2!(0, 0.5), spring: fx!(1) });
+            world.hinge.set(
+                id,
+                Hinge { to: before, at: vec2!(0, 0.5), spring: fx!(1), ..Hinge::default() },
+            );
             before = Some(id);
         }
     }

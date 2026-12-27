@@ -8,7 +8,7 @@ use lindworm_sim::{
 };
 
 use super::driven::{Drive, Driven};
-use super::fine::Fine2;
+use super::fine::{Fine, Fine2};
 use super::list::{Marks, sorted_by_number};
 use super::sleep::Asleep;
 use super::solver::Grip;
@@ -134,10 +134,11 @@ impl StateHash for Exact {
     }
 }
 
-/// Where a hinge got hold of the other object.
+/// Where a hinge or a rail got hold of the other object.
 #[derive(Clone)]
 pub(super) struct Hold {
     pub object: EntityId,
+    pub kind: HoldKind,
     pub to: Option<EntityId>,
     pub at: Vec2,
     /// Seen from the other object, like its `Place` sees it.
@@ -145,8 +146,35 @@ pub(super) struct Hold {
     /// How far the object was turned, seen from the other one.
     pub angle: Angle,
     pub push: Fine2,
+    /// What the motor, the low end and the high end pushed.
+    pub others: [Fine; 3],
 }
-hash_fields!(Hold { object, to, at, point, angle, push });
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum HoldKind {
+    Hinge,
+    Rail,
+}
+
+impl StateHash for Hold {
+    /// What only rails, motors and limits have is added only where it is used, so that games
+    /// with plain hinges keep their hashes.
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        let Hold { object, kind, to, at, point, angle, push, others } = self;
+        object.hash_into(hasher);
+        to.hash_into(hasher);
+        at.hash_into(hasher);
+        point.hash_into(hasher);
+        angle.hash_into(hasher);
+        push.hash_into(hasher);
+        if *kind == HoldKind::Rail {
+            hasher.write(b"rail");
+        }
+        if *others != [Fine::ZERO; 3] {
+            others.iter().for_each(|push| push.hash_into(hasher));
+        }
+    }
+}
 
 impl Touches {
     pub fn of(&self, id: EntityId) -> impl Iterator<Item = &Touch> {

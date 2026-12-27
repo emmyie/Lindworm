@@ -351,7 +351,9 @@ fn wild_numbers_do_not_end_the_game() {
             );
             world.collider[id].friction = if index == 1 { Fx::MAX } else { Fx::MIN };
             let to = wild.last().copied();
-            world.hinge.set(id, Hinge { to, at: vec2!(100, 100), spring: Fx::MAX });
+            world
+                .hinge
+                .set(id, Hinge { to, at: vec2!(100, 100), spring: Fx::MAX, ..Hinge::default() });
             wild.push(id);
         }
     }

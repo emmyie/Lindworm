@@ -81,7 +81,7 @@ impl Live {
         self.turn_lightness
     }
 
-    fn spin(&self) -> Fine {
+    pub fn spin(&self) -> Fine {
         Fine::from_raw(self.spin.load(Ordering::Relaxed))
     }
 

@@ -62,7 +62,7 @@ mod ways;
 mod writing;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
-pub use blocks::{Body, Collider, Hinge, Place, Shape};
+pub use blocks::{Body, Collider, Hinge, Place, Rail, Shape};
 pub use camera::Camera;
 pub use color::Color;
 pub use component::{AnyTable, Component};

@@ -338,10 +338,16 @@ pub fn cameras(workspace: &Workspace) -> &[u32] {
     workspace.stage.lists.cameras.get_or_init(find)
 }
 
-/// The objects with a hinge.
-pub fn hinges(workspace: &Workspace) -> &[u32] {
-    let find = || objects_with(workspace, "hinge").collect();
-    workspace.stage.lists.hinges.get_or_init(find)
+/// The objects with a hinge or a rail.
+pub fn joints(workspace: &Workspace) -> &[u32] {
+    let find = || {
+        let rails = objects_with(workspace, "rail");
+        let mut found: Vec<u32> = objects_with(workspace, "hinge").chain(rails).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    };
+    workspace.stage.lists.joints.get_or_init(find)
 }
 
 /// Whether an object would be invisible without a mark.

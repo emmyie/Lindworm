@@ -297,6 +297,35 @@ Holds an object at one point, so that it can only turn: a door, a wheel, a seesa
 | To | nothing | The object it hangs on. With nothing, it hangs on the background. |
 | At | 0, 0 | The point that is held, seen from the middle of the object |
 | Spring | 0 | How strongly it turns back to where it started, from 0 to 5 swings per second |
+| Limited | off | Whether it only turns between **Lowest** and **Highest** |
+| Lowest | 0 | How far it turns clockwise from where it started, from -180 to 0 degrees |
+| Highest | 0 | The same counterclockwise, from 0 to 180 degrees |
+| Motor speed | 0 | Degrees per second that its motor turns it, counterclockwise, from -720 to 720 |
+| Motor force | 0 | The force of the motor, from 0 to 100. With 1, it just lifts a weight of 1 that sits one unit from the point. 0 means no motor. |
+| Breaks at | 0 | It comes off once it has to hold more than this weight, from 0 to 100. 0 means never. |
+| Collides | off | Whether the object and what it hangs on can hit each other |
+
+See [Hinges](physics.md#hinges).
+
+### Rail
+
+Holds an object on a line, so that it can only slide along it and not turn: a lift, a drawer, a piston, a sliding door. The object needs a **Body**.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| To | nothing | What the line belongs to. With nothing, it belongs to the background. |
+| At | 0, 0 | The point of the object that is on the line, seen from its middle |
+| Direction | 0 | Which way the line goes, in degrees: 0 to the right, 90 upward. It turns with what it belongs to. |
+| Spring | 0 | How strongly it slides back to where it started, from 0 to 5 swings per second |
+| Limited | off | Whether it only slides between **Lowest** and **Highest** |
+| Lowest | 0 | How far it slides back from where it started, from -10 to 0 |
+| Highest | 0 | How far it slides along **Direction**, from 0 to 10 |
+| Motor speed | 0 | Units per second that its motor moves it along **Direction**, from -20 to 20 |
+| Motor force | 0 | The force of the motor, from 0 to 100. With 1, it just lifts a weight of 1. 0 means no motor. |
+| Breaks at | 0 | It comes off once it has to hold more than this weight sideways, from 0 to 100. 0 means never. |
+| Collides | off | Whether the object and what the line belongs to can hit each other |
+
+See [Rails](physics.md#rails).
 
 ### Camera
 

@@ -29,13 +29,17 @@ use crate::stage::decimal;
 
 /// Fields whose range is a limit, because the engine cannot do more. All other ranges only
 /// are where a slider ends, and a higher camera or a larger text is fine.
-const LIMITED: [(&str, &str); 7] = [
+const LIMITED: [(&str, &str); 11] = [
     ("body", "weight"),
     ("body", "drag"),
     ("body", "bounce"),
     ("collider", "friction"),
     ("tiles", "friction"),
     ("hinge", "spring"),
+    ("hinge", "lowest"),
+    ("hinge", "highest"),
+    ("rail", "spring"),
+    ("rail", "direction"),
     ("text", "outline"),
 ];
 

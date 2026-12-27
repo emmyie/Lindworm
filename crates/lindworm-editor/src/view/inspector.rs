@@ -592,12 +592,14 @@ fn missing(workspace: &Workspace, component: &str) -> Option<(Remedy, &'static s
     if component == "animation" && !has("sprite") {
         return Some((Remedy::Add("sprite"), "It moves the frames of a Sprite."));
     }
-    if component == "hinge" && !has("body") {
+    let is_joint = component == "hinge" || component == "rail";
+    if is_joint && !has("body") {
         return Some((Remedy::Add("body"), "It only holds things that have a Body."));
     }
-    if component == "hinge" && hangs_on_itself(&object) {
+    if is_joint && hangs_on_itself(&object, component) {
         let scene = workspace.document.name().to_owned();
-        let repair = Repair::HangOnBackground { scene, objects: vec![object.id] };
+        let component = component.to_owned();
+        let repair = Repair::HangOnBackground { scene, component, objects: vec![object.id] };
         let remedy = Remedy::Repair("Use the background", repair);
         return Some((remedy, "It hangs on itself, so it holds nothing."));
     }
@@ -1632,7 +1634,8 @@ fn show_link(
             }
             for object in &workspace.document.scene().objects {
                 // Nothing can hang on itself.
-                let is_useless = component == "hinge" && workspace.selection.contains(&object.id);
+                let is_joint = component == "hinge" || component == "rail";
+                let is_useless = is_joint && workspace.selection.contains(&object.id);
                 if !is_useless && object.name.to_lowercase().contains(&filter) {
                     let entry = Entry {
                         icon: Some(object_icon(workspace, Some(object)).0),

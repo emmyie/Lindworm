@@ -50,7 +50,9 @@ fn add_junk(world: &mut World, others: &[EntityId]) {
     match world.random.below(20) {
         0..5 => {
             let to = Some(one_of(world, others));
-            world.hinge.set(id, Hinge { to, at: vec2!(0.5, 0), spring: fx!(2) });
+            world
+                .hinge
+                .set(id, Hinge { to, at: vec2!(0.5, 0), spring: fx!(2), ..Hinge::default() });
         }
         5..10 => world.lifetime.set(id, Lifetime::of(fx!(0.3))),
         10..13 => {

@@ -16,16 +16,17 @@ use lindworm_sim::{EntityId, Fx, Table, Vec2, fx};
 use super::area::Area;
 use super::fine::{Fine, Fine2};
 use super::hung;
+use super::joint::{self, Limit, Motor, Pin};
 use super::list::{List, Marks};
 use super::map::Map;
 use super::parts::{Owner, Spread, Tiling, each_part, still_parts};
-use super::solver::{Mover, Part, Pin, Solver};
+use super::solver::{Mover, Part, Solver};
 use super::still::{Known, Looked};
-use super::touches::{Exact, Hold, Met, Touch, Touches};
+use super::touches::{Exact, Hold, HoldKind, Met, Touch, Touches};
 use super::world::{Own, World};
 use super::{Moving, angle, sleep, steps, turn};
 use crate::blocks::{distance, moved};
-use crate::{Body, Hinge, Log, Objects, Place};
+use crate::{Body, Hinge, Log, Objects, Place, Rail};
 
 /// Bodies stop this far from the middle of the world. Up to here, two of their
 /// positions can always be subtracted. The length of the difference can still be
@@ -43,6 +44,58 @@ const COLLIDERS: u32 = 256;
 const FORMS: u32 = 128;
 /// The same for places that can have a body.
 const PLACES: u32 = 512;
+
+fn radians(degrees: Fx) -> Fine {
+    Fine::from(degrees) * Fine::TURN.over(Fine::ratio(360, 1))
+}
+
+/// What a hinge or a rail asks for, in the same form.
+struct Wanted {
+    object: EntityId,
+    kind: HoldKind,
+    to: Option<EntityId>,
+    at: Vec2,
+    spring: Fx,
+    /// Which way the line of a rail goes, in radians.
+    line: Option<Fine>,
+    /// The ends, in radians or units from where it started.
+    limit: Option<[Fine; 2]>,
+    /// Its speed, and the most that it pushes in a small step.
+    motor: Option<[Fine; 2]>,
+}
+
+impl Wanted {
+    fn hinge(object: EntityId, hinge: &Hinge) -> Wanted {
+        let ends = [hinge.lowest, hinge.highest].map(radians);
+        let force = hinge.motor_force;
+        let motor = [radians(hinge.motor_speed), joint::most_of(force)];
+        Wanted {
+            object,
+            kind: HoldKind::Hinge,
+            to: hinge.to,
+            at: hinge.at,
+            spring: hinge.spring,
+            line: None,
+            limit: hinge.limited.then_some([ends[0].min(ends[1]), ends[0].max(ends[1])]),
+            motor: (force > Fx::ZERO).then_some(motor),
+        }
+    }
+
+    fn rail(object: EntityId, rail: &Rail) -> Wanted {
+        let ends: [Fine; 2] = [rail.lowest, rail.highest].map(Fine::from);
+        let motor = [rail.motor_speed.into(), joint::most_of(rail.motor_force)];
+        Wanted {
+            object,
+            kind: HoldKind::Rail,
+            to: rail.to,
+            at: rail.at,
+            spring: rail.spring,
+            line: Some(radians(rail.direction)),
+            limit: rail.limited.then_some([ends[0].min(ends[1]), ends[0].max(ends[1])]),
+            motor: (rail.motor_force > Fx::ZERO).then_some(motor),
+        }
+    }
+}
 
 /// Everything that a tick works with. It borrows nothing, so that several threads can look at it.
 pub struct Tick {
@@ -392,39 +445,91 @@ impl Tick {
         }
     }
 
-    /// Adds the hinges. The first tick with a hinge decides where it holds.
+    /// Adds the hinges and rails. The first tick with one decides where it holds.
     fn hang(&mut self) -> Vec<Hold> {
-        let World { objects, place, hinge, .. } = &self.world;
+        let hinges = self.world.hinge.iter().filter(|(_, hinge)| !hinge.broken);
+        let rails = self.world.rail.iter().filter(|(_, rail)| !rail.broken);
+        let mut wanted: Vec<Wanted> = hinges.map(|(id, hinge)| Wanted::hinge(id, hinge)).collect();
+        wanted.extend(rails.map(|(id, rail)| Wanted::rail(id, rail)));
+        wanted.sort_by_key(|one| (one.object, one.kind));
         let mut holds = Vec::new();
-        for (object, hinge) in hinge.iter() {
-            let Hinge { to, at, spring } = *hinge;
-            // Once the other object is gone, the hinge holds nothing.
-            if to.is_some_and(|to| to == object || objects.get(to).is_none()) {
-                continue;
-            }
-            let own = objects.place(place, object);
-            let other = to.map(|to| objects.place(place, to)).unwrap_or_default();
-            let hold = hung::kept(&self.touches.holds, object, to, at).cloned();
-            let hold = hold.unwrap_or_else(|| {
-                let point = other.inner_point(own.point(at));
-                let angle = own.angle - other.angle;
-                Hold { object, to, at, point, angle, push: Fine2::ZERO }
-            });
-            let movers = [self.mover_of(object), to.map_or(0, |to| self.mover_of(to))];
-            if movers[0] == movers[1] {
-                continue;
-            }
-            let [a, b] = movers.map(|mover| &self.solver.movers[mover]);
-            let points = [a.inner(own.point(at).into()), b.inner(other.point(hold.point).into())];
-            // The spring is about the objects, and the solver about the movers.
-            let own_turn = turn(own.angle).wrapping_sub(a.turn);
-            let other_turn = turn(other.angle).wrapping_sub(b.turn);
-            let rest = turn(hold.angle).wrapping_add(other_turn).wrapping_sub(own_turn);
-            let (spring, push) = (spring.into(), hold.push);
-            self.solver.pins.push(Pin { movers, points, rest, spring, push });
-            holds.push(hold);
+        for one in wanted {
+            holds.extend(self.hold(one));
         }
         holds
+    }
+
+    fn hold(&mut self, wanted: Wanted) -> Option<Hold> {
+        let World { objects, place, .. } = &self.world;
+        let Wanted { object, kind, to, at, .. } = wanted;
+        // Once the other object is gone, it holds nothing.
+        if to.is_some_and(|to| to == object || objects.get(to).is_none()) {
+            return None;
+        }
+        let own = objects.place(place, object);
+        let other = to.map(|to| objects.place(place, to)).unwrap_or_default();
+        let hold = hung::kept(&self.touches.holds, object, kind, to, at).cloned();
+        let hold = hold.unwrap_or_else(|| {
+            let point = other.inner_point(own.point(at));
+            let angle = own.angle - other.angle;
+            let (push, others) = (Fine2::ZERO, [Fine::ZERO; 3]);
+            Hold { object, kind, to, at, point, angle, push, others }
+        });
+        let movers = [self.mover_of(object), to.map_or(0, |to| self.mover_of(to))];
+        if movers[0] == movers[1] {
+            return None;
+        }
+        let [a, b] = movers.map(|mover| &self.solver.movers[mover]);
+        let points = [a.inner(own.point(at).into()), b.inner(other.point(hold.point).into())];
+        // Angles and the line are about the objects, and the solver about the movers.
+        let own_turn = turn(own.angle).wrapping_sub(a.turn);
+        let other_turn = turn(other.angle).wrapping_sub(b.turn);
+        let rest = turn(hold.angle).wrapping_add(other_turn).wrapping_sub(own_turn);
+        let line = wanted.line.map(|way| {
+            let turned = turn(other.angle).wrapping_add(way.to_turn());
+            Fine2::from_turn(turned.wrapping_sub(b.turn))
+        });
+        let [driven, low, high] = hold.others;
+        let motor = wanted.motor.map(|[speed, most]| Motor { speed, most, push: driven });
+        let limit = wanted.limit.map(|[low_end, high_end]| Limit {
+            low: low_end,
+            high: high_end,
+            pushes: [low, high],
+        });
+        let (spring, push, load) = (wanted.spring.into(), hold.push, Fine::ZERO);
+        self.solver.pins.push(Pin { movers, points, rest, spring, line, motor, limit, push, load });
+        Some(hold)
+    }
+
+    /// Takes off what had to hold more than it can bear.
+    fn break_off(&mut self) {
+        let loads: Vec<(EntityId, HoldKind, Fine)> = self
+            .touches
+            .holds
+            .iter()
+            .zip(self.solver.pins.iter())
+            .map(|(hold, pin)| (hold.object, hold.kind, pin.load))
+            .collect();
+        for (object, kind, load) in loads {
+            let is_broken = match kind {
+                HoldKind::Hinge => self
+                    .world
+                    .hinge
+                    .get(object)
+                    .is_some_and(|hinge| joint::is_too_much(load, hinge.breaks_at)),
+                HoldKind::Rail => self
+                    .world
+                    .rail
+                    .get(object)
+                    .is_some_and(|rail| joint::is_too_much(load, rail.breaks_at)),
+            };
+            if is_broken {
+                match kind {
+                    HoldKind::Hinge => self.world.hinge[object].broken = true,
+                    HoldKind::Rail => self.world.rail[object].broken = true,
+                }
+            }
+        }
     }
 
     /// Moves everything.
@@ -441,7 +546,11 @@ impl Tick {
         touches.holds = holds;
         for (hold, pin) in touches.holds.iter_mut().zip(self.solver.pins.iter()) {
             hold.push = pin.push;
+            let driven = pin.motor.as_ref().map_or(Fine::ZERO, |motor| motor.push);
+            let [low, high] = pin.limit.as_ref().map_or([Fine::ZERO; 2], |limit| limit.pushes);
+            hold.others = [driven, low, high];
         }
+        self.break_off();
     }
 
     fn take_exact(&mut self) {

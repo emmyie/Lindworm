@@ -1084,8 +1084,8 @@ impl Workspace {
             if !has(component) {
                 changes.push(Change::AddPart { object: *object, place, part });
             }
-            // A hinge only holds things that move.
-            if component == "hinge" && !has("body") {
+            // A hinge and a rail only hold things that move.
+            if (component == "hinge" || component == "rail") && !has("body") {
                 let part = Part { component: "body".to_owned(), fields: Vec::new() };
                 changes.push(Change::AddPart { object: *object, place, part });
             }

@@ -16,7 +16,7 @@ use super::{HEADER, action_button, drawing, entry_for, focus_on_click, inspector
 use crate::actions::{self, Action, ActionInfo, part};
 use crate::fonts::new_text;
 use crate::outline::At;
-use crate::stage::{Bounds, Figure, Sized, decimal, snap, vector};
+use crate::stage::{Bounds, Figure, JointShape, Sized, decimal, snap, vector};
 use crate::workspace::{Focus, Screen, Tool, Workspace};
 
 /// Points per unit that the zoom calls 100 %. An empty scene is shown so; others
@@ -29,6 +29,11 @@ const HANDLE_GAP: f64 = 5.0;
 const FREE_GAP: f64 = 15.0;
 const HANDLE: f32 = 4.0;
 const TURN_HANDLE: f64 = 24.0;
+/// How far the arc of a hinge with limits is from its point, how far a rail without limits is
+/// drawn to each side, and half the width of the mark at an end of a rail, in points.
+const LIMIT_REACH: f32 = 28.0;
+const RAIL_REACH: f32 = 48.0;
+const END_MARK: f32 = 6.0;
 
 pub struct SceneView {
     /// The camera and the zoom of the scenes that are not shown right now.
@@ -94,8 +99,8 @@ enum Gesture {
         start: Bounds,
         from: f64,
     },
-    /// Moves the point where a hinge holds the object.
-    Hinge {
+    /// Moves the point where a hinge or a rail holds the object.
+    Joint {
         object: u32,
     },
     Draw {
@@ -521,7 +526,7 @@ fn start_gesture(workspace: &mut Workspace, ui: &mut Ui, at: At) -> Option<Gestu
                 let from = angle_to(workspace.stage.position(object), at);
                 Gesture::Turn { object, start, from }
             }
-            Handle::Hinge => Gesture::Hinge { object },
+            Handle::Joint => Gesture::Joint { object },
             Handle::Side(side) => {
                 let corner = start.outer([side[0] * start.half[0], side[1] * start.half[1]]);
                 let offset = [corner[0] - at[0], corner[1] - at[1]];
@@ -644,9 +649,9 @@ fn follow(workspace: &mut Workspace, ui: &Ui, gesture: &mut Gesture, at: At) {
             }
             ("Turn", vec![workspace.stage.turn_to(&workspace.document, *object, angle)])
         }
-        Gesture::Hinge { object } => {
+        Gesture::Joint { object } => {
             let at = snapped(workspace, ui, at);
-            ("Move hinge of", vec![workspace.stage.hinge_at(*object, at)])
+            ("Move joint of", workspace.stage.joint_at(*object, at))
         }
         Gesture::Collect { from, before, .. } => {
             let area = between(*from, at);
@@ -732,8 +737,8 @@ fn angle_to(from: At, to: At) -> f64 {
 #[derive(Clone, Copy, PartialEq)]
 enum Handle {
     Turn,
-    /// Where a hinge holds the object.
-    Hinge,
+    /// Where a hinge or a rail holds the object.
+    Joint,
     Side(At),
     /// A corner of a free form.
     Corner(usize),
@@ -764,8 +769,8 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
     // Handles do not crowd a tiny object, which would leave nothing to move it by.
     let outside = pick::large_enough(workspace, bounds).half.map(|half| half + gap);
     let mut found = Vec::new();
-    if let Some((at, _)) = workspace.stage.hinge(object) {
-        found.push((Handle::Hinge, at));
+    if let Some(joint) = workspace.stage.joints(object).next() {
+        found.push((Handle::Joint, joint.at));
     }
     if let Some((_, corners)) = &free {
         found.extend(corners.iter().enumerate().map(|(place, at)| (Handle::Corner(place), *at)));
@@ -815,7 +820,7 @@ fn handle_at(workspace: &Workspace, at: At) -> Option<(u32, Bounds, Handle)> {
 
 fn cursor_at(workspace: &Workspace, at: At) -> CursorIcon {
     match handle_at(workspace, at) {
-        Some((_, _, Handle::Turn | Handle::Hinge | Handle::Corner(_))) => CursorIcon::Grab,
+        Some((_, _, Handle::Turn | Handle::Joint | Handle::Corner(_))) => CursorIcon::Grab,
         Some((_, _, Handle::Between(..))) => CursorIcon::Copy,
         Some((_, bounds, Handle::Side(side))) => {
             // The direction on the screen, in eighths of a turn.
@@ -869,10 +874,10 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
         let color = ui.theme.muted.opacity(0.9);
         sketch.outline(screen, false, 1.0, color);
     }
-    for &id in pick::hinges(workspace).iter().filter(|id| !stage.is_hidden(**id)) {
+    for &id in pick::joints(workspace).iter().filter(|id| !stage.is_hidden(**id)) {
         let is_selected = workspace.selection.contains(&id);
         let color = if is_selected { ui.accent } else { ui.theme.muted };
-        draw_hinge(&mut sketch, workspace, ui, id, color);
+        draw_joints(&mut sketch, workspace, ui, id, color);
     }
     for id in &workspace.selection {
         if let Some(reach) = workspace.reach_of(*id).filter(|_| !stage.is_hidden(*id)) {
@@ -1003,8 +1008,8 @@ fn draw_handles(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui) {
     let (fill, accent) = (ui.theme.window, ui.accent);
     for (handle, at) in handles.into_iter().rev() {
         match handle {
-            // `draw_hinge` already draws a ring for every hinge.
-            Handle::Hinge => {}
+            // `draw_joints` already draws a ring for every joint.
+            Handle::Joint => {}
             Handle::Corner(_) => drawing::draw_corner(sketch, ui, at),
             Handle::Between(..) => drawing::draw_between(sketch, ui, at),
             Handle::Turn => {
@@ -1025,14 +1030,51 @@ fn draw_handles(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui) {
     }
 }
 
-/// A ring at the point that is held, and a line to what it hangs on.
-fn draw_hinge(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, id: u32, color: Color) {
-    let Some((at, other)) = workspace.stage.hinge(id) else { return };
-    if let Some(other) = other {
-        sketch.line(at, other, 1.0, color.opacity(0.6));
+/// A ring at the point that is held, a line to what it hangs on, and how far it can go.
+fn draw_joints(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, id: u32, color: Color) {
+    let zoom = workspace.view.scene.zoom;
+    for joint in workspace.stage.joints(id) {
+        let at = joint.at;
+        if let Some(other) = joint.other {
+            sketch.line(at, other, 1.0, color.opacity(0.6));
+        }
+        match joint.shape {
+            JointShape::Turn(Some(turns)) => {
+                draw_arc(sketch, at, turns, f64::from(LIMIT_REACH) / zoom, color);
+            }
+            JointShape::Turn(None) => {}
+            JointShape::Line { way, limits } => {
+                let beyond = f64::from(RAIL_REACH) / zoom;
+                let [low, high] = limits.unwrap_or([-beyond, beyond]);
+                let along = |far: f64| [at[0] + way[0] * far, at[1] + way[1] * far];
+                sketch.line(along(low), along(high), 1.5, color);
+                if limits.is_some() {
+                    let side = f64::from(END_MARK) / zoom;
+                    for end in [along(low), along(high)] {
+                        let out = [-way[1] * side, way[0] * side];
+                        let from = [end[0] - out[0], end[1] - out[1]];
+                        sketch.line(from, [end[0] + out[0], end[1] + out[1]], 1.5, color);
+                    }
+                }
+            }
+        }
+        sketch.ring(at, 6.0, ui.theme.window, color);
+        sketch.dot(at, 2.0, color);
     }
-    sketch.ring(at, 6.0, ui.theme.window, color);
-    sketch.dot(at, 2.0, color);
+}
+
+/// The angles that a hinge can turn between, as an arc with a line at each end.
+fn draw_arc(sketch: &mut Sketch, at: At, turns: [f64; 2], radius: f64, color: Color) {
+    const PIECES: u32 = 24;
+    let on = |turn: f64| [at[0] + turn.cos() * radius, at[1] + turn.sin() * radius];
+    let step = (turns[1] - turns[0]) / f64::from(PIECES);
+    for piece in 0..PIECES {
+        let from = turns[0] + step * f64::from(piece);
+        sketch.line(on(from), on(from + step), 1.5, color);
+    }
+    for turn in turns {
+        sketch.line(at, on(turn), 1.0, color.opacity(0.6));
+    }
 }
 
 /// Icons for what cannot be seen in the game.

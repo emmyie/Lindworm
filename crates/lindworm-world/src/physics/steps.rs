@@ -14,10 +14,11 @@ use lindworm_sim::EntityId;
 use super::colors::colored;
 use super::convex::Convex;
 use super::fine::{Fine, Fine2};
+use super::joint::Pin;
 use super::list::List;
 use super::live::{Live, Shared2};
 use super::solid::{Meeting, Solid};
-use super::solver::{Contact, Grip, NEAR, Part, Pin, STEPS, Solver, meet, meet_forms, overlap};
+use super::solver::{Contact, Grip, NEAR, Part, STEPS, Solver, meet, meet_forms, overlap};
 
 /// How often all pushes are gone through in each step.
 const ROUNDS: u32 = 2;
@@ -307,7 +308,10 @@ impl Work for Steps {
             Task::SwingBack => pins(&mut |pin| pin.swing_back(live)),
             Task::PushPinsAgain => pins(&mut |pin| pin.push_again(live)),
             Task::PushPins => pins(&mut |pin| pin.push(live, true)),
-            Task::CalmPins => pins(&mut |pin| pin.push(live, false)),
+            Task::CalmPins => pins(&mut |pin| {
+                pin.push(live, false);
+                pin.weigh(live);
+            }),
             Task::PushAgain => contacts(&mut |contact| contact.push_again(live)),
             Task::Push => contacts(&mut |contact| contact.push(live, true)),
             Task::LookAhead => contacts(&mut |contact| contact.look_ahead(live)),

@@ -140,6 +140,7 @@ impl Known {
         world.body.watch(&self.watch);
         world.collider.watch(&self.watch);
         world.hinge.watch(&self.watch);
+        world.rail.watch(&self.watch);
         touches.watch(&self.watch);
     }
 
@@ -147,6 +148,7 @@ impl Known {
         let mut marks = Marks::default();
         world.collider.iter().for_each(|(id, _)| _ = marks.add(id.index()));
         world.hinge.iter().for_each(|(id, _)| _ = marks.add(id.index()));
+        world.rail.iter().for_each(|(id, _)| _ = marks.add(id.index()));
         touches.asleep_in.iter().for_each(|(id, _)| _ = marks.add(id.index()));
         self.kept.iter().for_each(|(id, _)| _ = marks.add(id.index()));
         self.tied.iter().for_each(|(id, _)| _ = marks.add(id.index()));
@@ -169,6 +171,7 @@ impl Known {
             world.collider.changes(&self.watch),
             world.body.changes(&self.watch),
             world.hinge.changes(&self.watch),
+            world.rail.changes(&self.watch),
         ];
         changes.iter().flatten().for_each(|changes| marks.add_all(changes));
         let marks = self.inside.follow(&world.objects, &self.watch, marks)?;

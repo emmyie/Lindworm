@@ -156,11 +156,11 @@ fn whatever_is_done_to_them_wakes_them_at_once() {
             world.objects.get_mut(id).unwrap().parent = Some(around);
         }),
         ("a hinge", |world, id, _| {
-            world.hinge.set(id, Hinge { to: None, at: vec2!(0.5, 0.5), spring: Fx::ZERO });
+            world.hinge.set(id, Hinge { at: vec2!(0.5, 0.5), ..Hinge::default() });
         }),
         ("a hinge that leads to it", |world, id, floor| {
             let to = Some(id);
-            world.hinge.set(floor, Hinge { to, at: Vec2::ZERO, spring: Fx::ZERO });
+            world.hinge.set(floor, Hinge { to, ..Hinge::default() });
         }),
         ("no floor", |world, _, floor| world.objects.remove(floor)),
         ("a lower floor", |world, _, floor| world.place[floor].position.y -= fx!(0.5)),
@@ -447,7 +447,7 @@ fn whoever_wakes_changes_nothing_for_others() {
         let sleepers = pile.map(|y| loose(&mut world, "Sleeper", Vec2::new(Fx::ZERO, y)));
         let swinging = loose(&mut world, "Swinging", vec2!(-20, 5));
         world.body[swinging].drag = fx!(9);
-        let hinge = Hinge { to: None, at: vec2!(0, 3), spring: Fx::ZERO };
+        let hinge = Hinge { at: vec2!(0, 3), ..Hinge::default() };
         world.hinge.set(swinging, hinge.clone());
         let others = pile.map(|y| loose(&mut world, "Box", Vec2::new(fx!(50), y)));
         let hanging = loose(&mut world, "Hanging", vec2!(60, 5));
@@ -591,7 +591,7 @@ fn what_hangs_wakes_when_its_anchor_moves() {
         world.place.set(anchor, Place::at(vec2!(0, 5)));
         let id = loose(&mut world, "Weight", vec2!(0, 3));
         world.body[id].drag = fx!(5);
-        world.hinge.set(id, Hinge { to: Some(anchor), at: vec2!(0, 2), spring: Fx::ZERO });
+        world.hinge.set(id, Hinge { to: Some(anchor), at: vec2!(0, 2), ..Hinge::default() });
         run(&mut world, 90);
         assert!(world.touches.is_asleep(id));
         (world, anchor, id)
@@ -641,7 +641,7 @@ fn disturb(world: &mut World) {
         0 => world.objects.remove(id),
         1 => world.objects.get_mut(id).unwrap().parent = Some(other),
         2 => world.objects.get_mut(id).unwrap().parent = None,
-        3 => world.hinge.set(id, Hinge { to: Some(other), at: by, spring: Fx::ZERO }),
+        3 => world.hinge.set(id, Hinge { to: Some(other), at: by, ..Hinge::default() }),
         4 => _ = world.hinge.remove(id),
         5 if world.body.has(id) => _ = world.body.remove(id),
         5 if world.collider.has(id) => world.body.set(id, Body::default()),

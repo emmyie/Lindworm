@@ -7,9 +7,10 @@ use lindworm_sim::{EntityId, Table, Vec2};
 
 use super::list::{List, at};
 use super::map::Map;
+use super::touches::HoldKind;
 use super::{Moving, is_solid};
 use crate::layers::Meets;
-use crate::{Body, Collider, Hinge, Objects, Place, Scene, Tiles};
+use crate::{Body, Collider, Hinge, Objects, Place, Rail, Scene, Tiles};
 use crate::{Others, Pathfinder};
 
 /// The tables that a tick works with. It takes them out of the world and puts them back, so that
@@ -22,6 +23,7 @@ pub struct World {
     pub body: Table<Body>,
     pub collider: Table<Collider>,
     pub hinge: Table<Hinge>,
+    pub rail: Table<Rail>,
     tiles: Table<Tiles>,
     pathfinder: Table<Pathfinder>,
     pub scenes: Arc<Scene>,
@@ -57,6 +59,7 @@ impl World {
             body: take(moving.body),
             collider: take(moving.collider),
             hinge: take(moving.hinge),
+            rail: take(moving.rail),
             tiles: take(moving.tiles),
             pathfinder: take(moving.pathfinder),
             scenes: Arc::clone(moving.scenes),
@@ -86,8 +89,17 @@ impl World {
         *moving.body = self.body;
         *moving.collider = self.collider;
         *moving.hinge = self.hinge;
+        *moving.rail = self.rail;
         *moving.tiles = self.tiles;
         *moving.pathfinder = self.pathfinder;
+    }
+
+    /// Whether what a hinge or a rail of this object holds together can hit each other.
+    pub fn collide(&self, object: EntityId, kind: HoldKind) -> bool {
+        match kind {
+            HoldKind::Hinge => self.hinge.get(object).is_some_and(|hinge| hinge.collides),
+            HoldKind::Rail => self.rail.get(object).is_some_and(|rail| rail.collides),
+        }
     }
 
     /// Whether two walk, and one of them walks through others, so that they do not stop each

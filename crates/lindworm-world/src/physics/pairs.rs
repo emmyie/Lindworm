@@ -117,7 +117,8 @@ impl Tick {
     }
 
     fn hung(&self, holds: &[Hold]) -> Hung {
-        Hung::new(holds, &self.movers, &self.solver.movers)
+        let apart = holds.iter().filter(|hold| !self.world.collide(hold.object, hold.kind));
+        Hung::new(apart, &self.movers, &self.solver.movers)
     }
 
     /// Whether anything can push one of two parts.

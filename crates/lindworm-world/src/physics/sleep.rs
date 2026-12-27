@@ -18,10 +18,10 @@ use super::parts::still_parts;
 use super::solver::{Grip, Mover, Part, Solver};
 use super::still::{Known, Looked};
 use super::tick::Tick;
-use super::touches::{Exact, Hold, Met, Touches};
+use super::touches::{Exact, Hold, HoldKind, Met, Touches};
 use super::world::World;
+use crate::Resting;
 use crate::layers::Meets;
-use crate::{Hinge, Resting};
 
 /// For how many ticks everything has to be calm before it falls asleep, which is half of a
 /// second. This and the next number are what Box2D has.
@@ -69,8 +69,9 @@ impl Asleep {
         self.colliders.binary_search(&id).is_ok()
     }
 
-    fn has_hinge(&self, id: EntityId) -> bool {
-        self.holds.binary_search_by_key(&id, |hold| hold.object).is_ok()
+    fn has_joint(&self, object: EntityId, kind: HoldKind) -> bool {
+        let wanted = (object, kind);
+        self.holds.binary_search_by_key(&wanted, |hold| (hold.object, hold.kind)).is_ok()
     }
 }
 
@@ -93,10 +94,15 @@ pub fn wake_changed(tick: &mut Tick, looked: &Looked, resting: &Resting) -> Vec<
     for index in looked.marks.iter() {
         doubtful.extend(touches.asleep_in.at_index(index).map(|(_, group)| *group));
         doubtful.extend(known.groups_at(index));
-        let Some((object, hinge)) = world.hinge.at_index(index) else { continue };
-        for group in world.ends(object, hinge).into_iter().flatten().filter_map(sleeping) {
-            if !touches.asleep[group].has_hinge(object) {
-                woken.insert(group);
+        let hinge = world.hinge.at_index(index).filter(|(_, hinge)| !hinge.broken);
+        let hinge = hinge.map(|(object, hinge)| (object, HoldKind::Hinge, hinge.to));
+        let rail = world.rail.at_index(index).filter(|(_, rail)| !rail.broken);
+        let rail = rail.map(|(object, rail)| (object, HoldKind::Rail, rail.to));
+        for (object, kind, to) in hinge.into_iter().chain(rail) {
+            for group in world.ends(object, to).into_iter().flatten().filter_map(sleeping) {
+                if !touches.asleep[group].has_joint(object, kind) {
+                    woken.insert(group);
+                }
             }
         }
     }
@@ -154,13 +160,13 @@ fn seal_one(value: Option<&impl StateHash>, hasher: &mut StateHasher) {
 }
 
 impl World {
-    /// What a hinge holds together, if it holds anything.
-    fn ends(&self, object: EntityId, hinge: &Hinge) -> Option<[EntityId; 2]> {
-        let to = hinge.to.filter(|to| self.objects.get(*to).is_some());
-        let is_held = hinge.to.is_none() || to.is_some();
-        let to = to.unwrap_or(object);
-        let is_loose = hinge.to.is_none() || self.body_of(object) != self.body_of(to);
-        (is_held && is_loose).then_some([object, to])
+    /// What a hinge or a rail holds together, if it holds anything.
+    fn ends(&self, object: EntityId, to: Option<EntityId>) -> Option<[EntityId; 2]> {
+        let other = to.filter(|to| self.objects.get(*to).is_some());
+        let is_held = to.is_none() || other.is_some();
+        let other = other.unwrap_or(object);
+        let is_loose = to.is_none() || self.body_of(object) != self.body_of(other);
+        (is_held && is_loose).then_some([object, other])
     }
 
     /// Sums up all that has to stay the same for these bodies to go on sleeping.
@@ -173,8 +179,11 @@ impl World {
             outer.hash_into(&mut hasher);
             self.objects.place(&self.place, *object).hash_into(&mut hasher);
         }
-        for Hold { object, to, .. } in &asleep.holds {
-            seal_one(self.hinge.get(*object), &mut hasher);
+        for Hold { object, to, kind, .. } in &asleep.holds {
+            match kind {
+                HoldKind::Hinge => seal_one(self.hinge.get(*object), &mut hasher),
+                HoldKind::Rail => seal_one(self.rail.get(*object), &mut hasher),
+            }
             for end in core::iter::once(*object).chain(*to) {
                 self.objects.get(end).is_some().hash_into(&mut hasher);
                 self.body_of(end).hash_into(&mut hasher);
@@ -306,7 +315,9 @@ pub fn groups(tick: &Tick) -> (List<Option<u32>>, u32) {
     let waking = solver.pairs.iter().filter_map(|pair| Some((pair, solver.wakes(pair)?)));
     let waking: Vec<u32> =
         waking.flat_map(|(pair, _)| pair.parts.map(|part| solver.parts[part].mover)).collect();
-    solver.pins.iter().for_each(|pin| join(pin.movers));
+    for pin in solver.pins.iter() {
+        join(pin.movers);
+    }
     for (id, index) in bodies {
         // A body inside of another one is moved with it.
         let outer = world.objects.parents(*id).find_map(|id| movers.get(id));
@@ -315,7 +326,9 @@ pub fn groups(tick: &Tick) -> (List<Option<u32>>, u32) {
     let mut is_awake: List<bool> = solver.movers.iter().map(|_| false).collect();
     let still_moving = bodies.iter().map(|(_, index)| *index);
     let still_moving = still_moving.filter(|index| solver.movers[*index].calm < PATIENCE);
-    for index in still_moving.chain(restless).chain(waking) {
+    // What a motor moves stays awake, however slowly it goes.
+    let driven = solver.pins.iter().filter(|pin| pin.is_driving()).flat_map(|pin| pin.movers);
+    for index in still_moving.chain(restless).chain(waking).chain(driven) {
         is_awake[unions.find(index)] = true;
     }
     let mut numbers: List<Option<u32>> = solver.movers.iter().map(|_| None).collect();

@@ -11,9 +11,9 @@ use lindworm_link::{Drawn, DrawnLook, Scenery, exact_point as point};
 use lindworm_player::{KeyReader, Media, Pictures};
 use lindworm_world::__private::{emit_for_editor, is_in_sight, keep_for_editor, show_at_rest};
 use lindworm_world::{
-    Align, Angle, AreaForm, Cell, Cells, EntityId, FieldValue, Form, Fx, Grid, Objects, Outline,
-    Part, Place, Points, Project, Quarters, Scene, Sheet, Swarm, Tile, TileForm, Tiles, Vec2,
-    Vertical, edges,
+    Align, Angle, AreaForm, Cell, Cells, EntityId, FieldValue, Form, Fx, Grid, Hinge, Objects,
+    Outline, Part, Place, Points, Project, Quarters, Rail, Scene, Sheet, Swarm, Tile, TileForm,
+    Tiles, Vec2, Vertical, edges,
 };
 
 use crate::outline::{self, At};
@@ -75,7 +75,7 @@ pub struct Lists {
     /// Those that would be invisible without a mark.
     pub marked: OnceCell<Vec<u32>>,
     pub cameras: OnceCell<Vec<u32>>,
-    pub hinges: OnceCell<Vec<u32>>,
+    pub joints: OnceCell<Vec<u32>>,
     pub maps: OnceCell<Vec<u32>>,
 }
 
@@ -892,18 +892,68 @@ impl Stage {
         })
     }
 
-    /// The point where a hinge holds the object, and the middle of the other
-    /// object that it hangs on.
-    pub fn hinge(&self, id: u32) -> Option<(At, Option<At>)> {
-        let hinge = self.world.hinge.get(self.entity(id)?)?;
-        let other = hinge.to.map(|to| self.world.objects.place(&self.world.place, to));
-        Some((point(self.place(id).point(hinge.at)), other.map(|place| point(place.position))))
+    /// The hinge and the rail of an object, if it has them.
+    pub fn joints(&self, id: u32) -> impl Iterator<Item = Joint> {
+        let entity = self.entity(id);
+        let hinge = entity.and_then(|entity| self.world.hinge.get(entity));
+        let rail = entity.and_then(|entity| self.world.rail.get(entity));
+        hinge
+            .map(|hinge| self.hinge(id, hinge))
+            .into_iter()
+            .chain(rail.map(|rail| self.rail(id, rail)))
     }
 
-    /// Holds an object at another point in the world.
-    pub fn hinge_at(&self, id: u32, at: At) -> Change {
+    fn hinge(&self, id: u32, hinge: &Hinge) -> Joint {
         let place = self.place(id);
-        set(id, "hinge", "at", vector(point(place.inner_point(to_vec(at)))))
+        let at = point(place.point(hinge.at));
+        // The limits are about how it lies now: toward its middle, or else its right side.
+        let middle = point(place.position);
+        let zero = if middle == at {
+            radians(place.angle)
+        } else {
+            (middle[1] - at[1]).atan2(middle[0] - at[0])
+        };
+        let ends = [hinge.lowest, hinge.highest].map(|end| number(end).to_radians());
+        let turns = [zero + ends[0].min(ends[1]), zero + ends[0].max(ends[1])];
+        Joint {
+            at,
+            other: self.middle(hinge.to),
+            shape: JointShape::Turn(hinge.limited.then_some(turns)),
+        }
+    }
+
+    fn rail(&self, id: u32, rail: &Rail) -> Joint {
+        let at = point(self.place(id).point(rail.at));
+        let other = rail.to.map(|to| self.world.objects.place(&self.world.place, to));
+        let turned = other.map_or(0.0, |other| radians(other.angle));
+        let way = turned + number(rail.direction).to_radians();
+        let ends = [rail.lowest, rail.highest].map(number);
+        let limits = [ends[0].min(ends[1]), ends[0].max(ends[1])];
+        Joint {
+            at,
+            other: self.middle(rail.to),
+            shape: JointShape::Line {
+                way: [way.cos(), way.sin()],
+                limits: rail.limited.then_some(limits),
+            },
+        }
+    }
+
+    fn middle(&self, of: Option<EntityId>) -> Option<At> {
+        of.map(|of| point(self.world.objects.place(&self.world.place, of).position))
+    }
+
+    /// Holds an object at another point in the world, with its hinge, its rail or both.
+    pub fn joint_at(&self, id: u32, at: At) -> Vec<Change> {
+        let place = self.place(id);
+        let inner = vector(point(place.inner_point(to_vec(at))));
+        let entity = self.entity(id);
+        let has = [
+            ("hinge", entity.is_some_and(|entity| self.world.hinge.has(entity))),
+            ("rail", entity.is_some_and(|entity| self.world.rail.has(entity))),
+        ];
+        let has = has.into_iter().filter(|(_, has)| *has);
+        has.map(|(component, _)| set(id, component, "at", inner.clone())).collect()
     }
 
     /// Puts an object that nothing else puts in its place somewhere in the world.
@@ -1225,6 +1275,22 @@ fn from_f64(value: f64) -> Fx {
 
 fn number(value: Fx) -> f64 {
     value.raw() as f64 / 65_536.0
+}
+
+/// A hinge or a rail, as the editor draws it.
+pub struct Joint {
+    /// Where it holds the object.
+    pub at: At,
+    /// The middle of the object that it hangs on or belongs to.
+    pub other: Option<At>,
+    pub shape: JointShape,
+}
+
+pub enum JointShape {
+    /// A hinge, with the angles of its limits around the point, counterclockwise.
+    Turn(Option<[f64; 2]>),
+    /// A rail: which way it goes, and how far back and forth it reaches.
+    Line { way: At, limits: Option<[f64; 2]> },
 }
 
 /// Counterclockwise.
@@ -1665,8 +1731,8 @@ object 00000004 Flat
             let bounds = stage.bounds(id);
             assert!(bounds.center.iter().chain(&bounds.half).all(|value| value.is_finite()));
             assert_eq!(stage.colliders().count(), 1);
-            stage.hinge(2);
-            document.apply("Hinge", [stage.hinge_at(2, [-40_000.0, 40_000.0])]);
+            stage.joints(2).count();
+            document.apply("Hinge", stage.joint_at(2, [-40_000.0, 40_000.0]));
             document.apply("Move", [stage.move_to(&document, id, [40_000.0, -40_000.0])]);
             document.apply("Resize", stage.resize_to(&document, id, bounds, None));
             document.apply("Turn", [stage.turn_to(&document, id, 1.0)]);

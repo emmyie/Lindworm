@@ -15,6 +15,7 @@
 | A lift, or a wall that moves | Shape, Collider, and a [Tween](effects.md#move-turn-and-fade) that moves it |
 | A platform that can be jumped through | Shape, Collider with **One way** on |
 | A door, a wheel or a seesaw | Shape, Collider, Body, Hinge |
+| A drawer, a piston or a lift that a motor pushes | Shape, Collider, Body, Rail |
 
 Nothing can push an object without a body. It only moves if a tween or a rule moves it.
 
@@ -103,9 +104,29 @@ Every collider can say what it is, with **Layers**, and what it touches, with **
 
 ## Hinges
 
-A hinge holds one point of its object. **At** is that point, seen from the middle of the object, so a door of width 2 hangs at `-1, 0`. **To** is what it hangs on, and the two do not stop each other.
+A hinge holds one point of its object. **At** is that point, seen from the middle of the object, so a door of width 2 hangs at `-1, 0`. **To** is what it hangs on, and the two do not stop each other, unless **Collides** is on. In the scene, drag the ring to move the point.
 
 A seesaw is a long box with Body, Collider and Hinge, and nothing in **To**. Put a heavy ball on one side, and it tips over. With some **Spring**, it swings back.
+
+**A motor.** With a **Motor force** above 0, the hinge turns by itself at **Motor speed** degrees per second. Try it: give a long box a Body, a Collider and a Hinge, set **Motor speed** to 90 and **Motor force** to 20, and start the game. It turns like a mill, and pushes away what is in its way.
+
+A motor is only as strong as you make it. With a force of 1, it just lifts a weight of 1 that sits one unit from the point, so what is heavier or further out stops it or turns it back. With a speed of 0, the motor holds the object still as well as it can, such as a door that does not swing by itself. A motor that has a speed never [sleeps](#what-lies-still-sleeps).
+
+**Limits.** Turn on **Limited**, and the hinge only turns between **Lowest** and **Highest**, counted from the angle that it had at the start. The scene shows them as an arc around the point. A flipper has limits of -30 and 30, and a motor whose speed a rule changes:
+
+`world.hinge[id].motor_speed = fx!(-360);`
+
+**Breaking.** With a number in **Breaks at**, the hinge comes off once it has to hold more than that weight, and stays off. A sudden jerk counts too, so a sign of weight 1 that something heavy drops onto breaks at 3, although it hangs there forever by itself. Rules find out with `world.hinge.get(id).is_some_and(|hinge| hinge.is_broken())`.
+
+## Rails
+
+A rail holds its object on a straight line. The object slides along it, and never turns. **Direction** is the way the line goes, and **At** is the point of the object that is on the line. **To** is what the line belongs to: with nothing, the line stays where it is, and with another object, it moves and turns with that one, such as a drawer in a cart.
+
+Try it, for a lift: give a flat box a Body, a Collider and a Rail. Set **Direction** to 90, **Limited** on, **Highest** to 4, **Motor speed** to 1 and **Motor force** to 20. Put a box with a Body on top, and start the game. The lift goes up with the box, and stops after 4 units. A box of more weight than the motor can lift stays down.
+
+The motor, **Limited**, **Spring** and **Breaks at** work as for a hinge, along the line instead of around the point. A rail without a motor and without a spring lets the object slide freely, so gravity pulls it to the lower end. What breaks a rail is what pushes it sideways, off the line.
+
+A lift that a [tween](#lifts-and-other-things-that-move) moves goes where it goes, however much is on it. One on a rail is a thing with weight of its own, which can be stopped, loaded and broken.
 
 ## Touches
 

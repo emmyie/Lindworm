@@ -119,9 +119,10 @@ pub enum Repair {
         component: String,
         field: String,
     },
-    /// For hinges that hold nothing.
+    /// For hinges and rails that hold nothing.
     HangOnBackground {
         scene: String,
+        component: String,
         objects: Vec<u32>,
     },
     /// Forgets the frames of a picture that is gone.
@@ -187,8 +188,8 @@ pub fn names_of(scene: &Scene, objects: &[u32]) -> String {
 }
 
 /// Such a hinge holds nothing, so the object falls.
-pub fn hangs_on_itself(object: &SceneObject) -> bool {
-    let to = object.part("hinge").and_then(|hinge| hinge.field("to"));
+pub fn hangs_on_itself(object: &SceneObject, component: &str) -> bool {
+    let to = object.part(component).and_then(|joint| joint.field("to"));
     to.is_some_and(|to| u32::from_str_radix(to, 16) == Ok(object.id))
 }
 
@@ -260,7 +261,7 @@ impl Workspace {
         findings.extend(self.values_without_a_field());
         findings.extend(self.values_that_do_not_fit());
         findings.extend(self.findings_of_tables());
-        findings.extend(self.loose_hinges());
+        findings.extend(self.loose_joints());
         let (pictures, sounds, fonts) = (&self.pictures, &self.sounds, &self.fonts);
         let scene = self.document.all();
         let (components, damaged) = (self.components(), self.damaged_files());
@@ -574,23 +575,33 @@ impl Workspace {
         self.document.apply(&format!("Remove {}", title(field)), changes)
     }
 
-    fn loose_hinges(&self) -> Vec<Finding> {
+    /// Hinges and rails that hang on their own object.
+    fn loose_joints(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
         for (name, scene) in self.document.scenes() {
-            let loose = scene.objects.iter().filter(|object| hangs_on_itself(object));
-            let loose: Vec<u32> = loose.map(|object| object.id).collect();
-            if loose.is_empty() {
-                continue;
+            for component in ["hinge", "rail"] {
+                let loose = scene.objects.iter();
+                let loose = loose.filter(|object| hangs_on_itself(object, component));
+                let loose: Vec<u32> = loose.map(|object| object.id).collect();
+                if loose.is_empty() {
+                    continue;
+                }
+                let place = in_scene(self.document.all(), name);
+                let repair = Repair::HangOnBackground {
+                    scene: name.to_owned(),
+                    component: component.to_owned(),
+                    objects: loose.clone(),
+                };
+                let text = format!(
+                    "The {component} of {} hangs on itself{place}",
+                    names_of(scene, &loose)
+                );
+                findings.push(Finding {
+                    goal: Goal::Objects(name.to_owned(), loose),
+                    repair: Some(("Hang it on the background", repair)),
+                    ..warning(text, "It holds nothing that way.".to_owned())
+                });
             }
-            let place = in_scene(self.document.all(), name);
-            let repair =
-                Repair::HangOnBackground { scene: name.to_owned(), objects: loose.clone() };
-            let text = format!("The hinge of {} hangs on itself{place}", names_of(scene, &loose));
-            findings.push(Finding {
-                goal: Goal::Objects(name.to_owned(), loose),
-                repair: Some(("Hang it on the background", repair)),
-                ..warning(text, "It holds nothing that way.".to_owned())
-            });
         }
         findings
     }
@@ -614,8 +625,8 @@ impl Workspace {
                 let is_done = self.apply_in(scene, &step, vec![forget(*object, component, field)]);
                 is_done.then(|| format!("{} uses the default", title(field)))
             }
-            Repair::HangOnBackground { scene, objects } => {
-                let changes = objects.iter().map(|object| forget(*object, "hinge", "to"));
+            Repair::HangOnBackground { scene, component, objects } => {
+                let changes = objects.iter().map(|object| forget(*object, component, "to"));
                 let is_done = self.apply_in(scene, "Hang on the background", changes.collect());
                 let found = self.document.get(scene).filter(|_| is_done);
                 found.map(|found| format!("{} hangs on the background", names_of(found, objects)))
