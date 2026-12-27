@@ -4,7 +4,7 @@
 //! never run, so scenes can be seen and edited while the code does not build.
 
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use lindworm_document::{Change, Document};
 use lindworm_link::{Drawn, DrawnLook, Scenery, exact_point as point};
@@ -12,8 +12,8 @@ use lindworm_player::{KeyReader, Media, Pictures};
 use lindworm_world::__private::{emit_for_editor, is_in_sight, keep_for_editor, show_at_rest};
 use lindworm_world::{
     Align, Angle, AreaForm, Cell, Cells, EntityId, FieldValue, Form, Fx, Grid, Hinge, Objects,
-    Outline, Part, Place, Points, Project, Quarters, Rail, Scene, Sheet, Swarm, Tile, TileForm,
-    Tiles, Vec2, Vertical, edges,
+    Outline, Part, Picture, Place, Points, Project, Quarters, Rail, Scene, Sheet, Swarm, Tile,
+    TileForm, Tiles, Vec2, Vertical, edges,
 };
 
 use crate::outline::{self, At};
@@ -265,9 +265,65 @@ impl Stage {
         // What an interface arranges goes back to where that wants it.
         let wanted: Vec<EntityId> = self.wanted.iter().filter_map(|id| self.entity(*id)).collect();
         show_at_rest(&mut self.world, self.window, &wanted);
-        (self.scenery, self.drawn) = shown(&self.world, self.scenery.origin, &self.hidden);
-        self.lists = Lists::default();
+        if !self.redraw(changed) {
+            (self.scenery, self.drawn) = shown(&self.world, self.scenery.origin, &self.hidden);
+            self.lists = Lists::default();
+        } else if changed.iter().any(|one| one.field != "position") {
+            // A new size can make something invisible, which then gets a mark.
+            self.lists.marked = OnceCell::new();
+        }
         true
+    }
+
+    /// Makes the items of what changed anew and keeps all others, so that a move takes about
+    /// as long in a large scene as in a small one. `false` if that could give another picture
+    /// than making all of them.
+    fn redraw(&mut self, changed: &[Followed]) -> bool {
+        let world = &self.world;
+        let changed = changed.iter().filter_map(|one| self.entity(one.object));
+        let changed: BTreeSet<EntityId> = changed.collect();
+        // What is inside of a changed object moves with it.
+        let is_inside = |id| world.objects.parents(id).any(|outer| changed.contains(&outer));
+        let inside = world.objects.iter().map(|(id, _)| id).filter(|id| is_inside(*id));
+        let mut again: BTreeSet<EntityId> = inside.chain(changed.iter().copied()).collect();
+        if again.iter().any(|id| self.changes_more_than_itself(*id)) {
+            return false;
+        }
+        // Lines and ropes end on other objects.
+        again.extend(world.line.iter().map(|(id, _)| id));
+        again.extend(world.rope.iter().map(|(id, _)| id));
+        let picture = Picture::of_objects(&world.blocks(), &again);
+        let owner = |item: &Drawn| placed(&world.objects, EntityId::from_bits(item.object));
+        let is_hidden = |item: &Drawn| owner(item).is_some_and(|id| self.hidden.contains(&id));
+        let mut fresh: HashMap<u64, VecDeque<Drawn>> = HashMap::new();
+        for item in lindworm_link::picture_from(&picture, self.scenery.origin).items {
+            if !is_hidden(&item) {
+                fresh.entry(item.object).or_default().push_back(item);
+            }
+        }
+        let remade: HashSet<u64> = again.iter().map(|id| id.to_bits()).collect();
+        for item in &mut self.scenery.items {
+            if remade.contains(&item.object) {
+                let Some(new) = fresh.get_mut(&item.object).and_then(VecDeque::pop_front) else {
+                    return false;
+                };
+                *item = new;
+            }
+        }
+        fresh.values().all(VecDeque::is_empty)
+    }
+
+    /// Whether moving an object can change more of the picture than what it shows itself:
+    /// it takes a camera along, it is a part of an interface, which arranges the others,
+    /// or what is in front follows from how high up it stands.
+    fn changes_more_than_itself(&self, id: EntityId) -> bool {
+        let world = &self.world;
+        let mut around = std::iter::once(id).chain(world.objects.parents(id));
+        world.camera.has(id)
+            || around.any(|id| {
+                world.overlay.has(id)
+                    || world.drawing.get(id).is_some_and(|drawing| drawing.by_height)
+            })
     }
 
     /// Lets the particles fly on, while nothing else moves. Those of chosen objects also
@@ -1545,6 +1601,78 @@ object 00000004 Laser
   line
     to 00000001
 ";
+
+    const CROWDED: &str = "lindworm-scene 1
+
+object 00000001 Post
+  place
+    position 0 4
+  shape
+
+object 00000002 Flag
+  in 00000001
+  place
+    position 1 0
+  shape
+  text
+    text Flag
+
+object 00000003 Ball
+  place
+    position 3 0
+  shape
+  rope
+    to 00000001
+
+object 00000004 Laser
+  place
+    position -2 -2
+  line
+    to 00000001
+
+object 00000005 Tree
+  place
+    position 5 0
+  shape
+  drawing
+    by_height true
+
+object 00000006 Eye
+  place
+  camera
+
+object 00000007 Panel
+  place
+  overlay
+
+object 00000008 Badge
+  in 00000007
+  place
+    position 1 1
+  shape
+";
+
+    #[test]
+    fn only_what_moved_is_drawn_anew_where_that_gives_the_same_picture() {
+        let mut document = Document::new(Scene::parse(CROWDED).unwrap());
+        // The rope of a hidden ball still ends on the post that moves.
+        for hidden in [HashSet::new(), HashSet::from([3])] {
+            let sight = || Sight { hidden: hidden.clone(), ..Sight::default() };
+            let mut stage = Stage::seen(&document.alone(), sight());
+            // A tree that is sorted by its height, a camera, and a part of an interface.
+            let others = [(5, false), (6, false), (8, false)];
+            for (id, is_enough) in [(1, true), (2, true), (4, true)].into_iter().chain(others) {
+                let [x, y] = stage.position(id);
+                let changes = stage.move_all(&document, &[(id, [x + 0.75, y - 1.25])], None);
+                assert!(document.apply("Move", changes));
+                assert!(stage.follow(&document, &[Followed::position(id)]));
+                assert_eq!(stage.redraw(&[Followed::position(id)]), is_enough, "{id}");
+                let read = Stage::seen(&document.alone(), sight());
+                let [got, want] = [&stage, &read].map(|stage| format!("{:?}", stage.scenery));
+                assert_eq!(got, want, "{id}");
+            }
+        }
+    }
 
     #[test]
     fn moving_without_reading_again_draws_the_same() {

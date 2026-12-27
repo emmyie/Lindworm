@@ -1,4 +1,5 @@
 use alloc::borrow::{Cow, ToOwned};
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -474,6 +475,8 @@ pub(crate) fn line_scale(place: &Place) -> Fx {
 enum Shown<'a> {
     /// Also what belongs to players who are not there, to make the game.
     All,
+    /// The same of these objects alone.
+    Only(&'a BTreeSet<EntityId>),
     /// Everything there is to see for somebody who has the whole window.
     Whole,
     /// The world as one of these views has it.
@@ -483,9 +486,17 @@ enum Shown<'a> {
 }
 
 impl Shown<'_> {
+    /// Known without looking at the object, which saves going through the places of all
+    /// others.
+    fn leaves_out(self, object: EntityId) -> bool {
+        matches!(self, Shown::Only(objects) if !objects.contains(&object))
+    }
+
     fn has(self, blocks: &Blocks, view: &View, object: EntityId) -> bool {
-        if matches!(self, Shown::All) {
-            return true;
+        match self {
+            Shown::All => return true,
+            Shown::Only(objects) => return objects.contains(&object),
+            _ => {}
         }
         let overlay = player_of_overlay(blocks, object);
         if overlay.is_some_and(|player| Cameras::of(blocks).is_for_nobody(player)) {
@@ -498,7 +509,7 @@ impl Shown<'_> {
             (Shown::Overlays(views), Some(player)) => {
                 own_view(views, player).map_or(0, |view| view.player) == view.player
             }
-            (Shown::World(_), Some(_)) | (Shown::Overlays(_), None) => false,
+            (Shown::World(_), Some(_)) | (Shown::Overlays(_), None) | (Shown::Only(_), _) => false,
         }
     }
 }
@@ -536,6 +547,12 @@ impl Picture {
         Picture::of(blocks, &Cameras::of(blocks).views()[0].all_over(), Shown::All, None)
     }
 
+    /// What there is of these objects alone, for a program that moves some of them and keeps
+    /// the picture of all others.
+    pub fn of_objects(blocks: &Blocks, ids: &BTreeSet<EntityId>) -> Picture {
+        Picture::of(blocks, &Cameras::of(blocks).views()[0].all_over(), Shown::Only(ids), None)
+    }
+
     /// What a window of this shape can show. See
     /// [`Project::pictures_in`](crate::Project::pictures_in).
     pub fn in_window(blocks: &Blocks, window: u16) -> Vec<Picture> {
@@ -560,7 +577,7 @@ impl Picture {
         let ranking = Ranking::of(blocks);
         let is_shown = |id: EntityId| shown.has(blocks, view, id);
         let mut items: Vec<(i32, Item)> = Vec::new();
-        for (id, shape) in blocks.shape.iter() {
+        for (id, shape) in blocks.shape.iter().filter(|(id, _)| !shown.leaves_out(*id)) {
             let place = place_of(id);
             let is_free = shape.form == Form::Free;
             let far = if is_free { shape.points.furthest() } else { shape.size };
@@ -581,7 +598,7 @@ impl Picture {
             let item = Item { glow: shape.glow, ..item(id, &place, size, shape.color, look) };
             items.push((shape.order, Item { center, ..item }));
         }
-        for (id, sprite) in blocks.sprite.iter() {
+        for (id, sprite) in blocks.sprite.iter().filter(|(id, _)| !shown.leaves_out(*id)) {
             let place = place_of(id);
             if !sight.has_around(id, &place, sprite.size) || !is_shown(id) {
                 continue;
@@ -610,7 +627,7 @@ impl Picture {
             items.extend(rows.map(|row| item(Look::TileRow(row))));
             items.push(item(Look::Tiles(painted)));
         }
-        for (id, text) in blocks.text.iter() {
+        for (id, text) in blocks.text.iter().filter(|(id, _)| !shown.leaves_out(*id)) {
             let place = place_of(id);
             let words = words_of(id, text, blocks);
             if !sight.has_around(id, &place, reach_of(text, &words)) || !is_shown(id) {
