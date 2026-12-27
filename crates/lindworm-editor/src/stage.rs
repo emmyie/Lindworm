@@ -148,6 +148,33 @@ fn shown(world: &World, origin: [i32; 2], hidden: &HashSet<u32>) -> (Scenery, Ha
     (scenery, drawn)
 }
 
+/// A field of an object that changed.
+pub struct Followed {
+    pub object: u32,
+    pub component: String,
+    pub field: String,
+}
+
+impl Followed {
+    #[cfg(test)]
+    pub fn position(object: u32) -> Followed {
+        Followed { object, component: "place".to_owned(), field: "position".to_owned() }
+    }
+}
+
+/// Whether a change of this field can be followed, which is so for those that dragging in the
+/// scene changes, and that load nothing else.
+pub fn can_follow(component: &str, field: &str) -> bool {
+    matches!(
+        (component, field),
+        ("place", "position" | "angle")
+            | ("shape" | "sprite" | "collider", "size")
+            | ("shape" | "collider", "points")
+            | ("line", "points")
+            | ("text", "size" | "width")
+    )
+}
+
 /// Where the scenery is seen from if the middle of the view is here. It stays the same for most
 /// moves of the view.
 fn origin_at(middle: At) -> [i32; 2] {
@@ -216,27 +243,24 @@ impl Stage {
         true
     }
 
-    /// Puts objects where the scene says they are now, without reading it all again, which
-    /// takes long for a large one. Only for objects whose place alone changed. Returns false
-    /// if one of them cannot be followed, and all has to be read.
-    pub fn follow_moves(&mut self, document: &Document, ids: &[u32]) -> bool {
-        for id in ids {
+    /// Gives the stage what these fields of objects say now, without reading the scene
+    /// again, which takes long for a large one. Only for fields that [`can_follow`] allows.
+    /// Returns false if one of them cannot be followed, and all has to be read.
+    pub fn follow(&mut self, document: &Document, changed: &[Followed]) -> bool {
+        for Followed { object: id, component, field } in changed {
             let (Some(entity), Some(object)) = (self.entity(*id), document.object(*id)) else {
                 return false;
             };
+            let is_position = component == "place" && field == "position";
             // A stack or a pin decides where it is from more than its position.
-            if self.placed_by(*id).is_some() {
+            if is_position && self.placed_by(*id).is_some() {
                 return false;
             }
-            let text = object.part("place").and_then(|part| part.field("position"));
-            let position = match text {
-                Some(text) => Vec2::from_text(text, &self.world.objects),
-                None => Some(Vec2::ZERO),
-            };
-            let (Some(position), Some(place)) = (position, self.world.place.get_mut(entity)) else {
+            let text = object.part(component).and_then(|part| part.field(field));
+            let Some(text) = text.or(is_position.then_some("0 0")) else { return false };
+            if !lindworm_world::rewrite(&mut self.world, entity, component, field, text) {
                 return false;
-            };
-            place.position = position;
+            }
         }
         // What an interface arranges goes back to where that wants it.
         let wanted: Vec<EntityId> = self.wanted.iter().filter_map(|id| self.entity(*id)).collect();
@@ -1434,7 +1458,7 @@ object 00000003 Moon
                 if !is_move || !document.apply("Move", changes) {
                     continue;
                 }
-                if stage.follow_moves(&document, &[id]) {
+                if stage.follow(&document, &[Followed::position(id)]) {
                     followed += 1;
                     let read = Stage::new(&document.alone());
                     let [got, want] = [&stage, &read].map(|stage| format!("{:?}", stage.scenery));
@@ -1442,6 +1466,49 @@ object 00000003 Moon
                 }
                 document.undo();
                 assert!(document.open(&name));
+            }
+        }
+        followed
+    }
+
+    /// Gives every field that can be followed of every object of every scene another value,
+    /// and compares the stage that followed with one that read everything again.
+    fn check_follows_sizes(mut document: Document) -> usize {
+        let scenes: Vec<String> = document.scenes().map(|(name, _)| name.to_owned()).collect();
+        let mut followed = 0;
+        for name in scenes {
+            assert!(document.open(&name));
+            let objects = document.scene().objects.clone();
+            for object in objects {
+                let id = object.id;
+                for (component, field, value) in [
+                    ("place", "angle", "35"),
+                    ("shape", "size", "1.5 0.75"),
+                    ("sprite", "size", "0.5 1.25"),
+                    ("collider", "size", "2 0.5"),
+                    ("text", "size", "0.7"),
+                    ("text", "width", "3"),
+                ] {
+                    if component != "place" && object.part(component).is_none() {
+                        continue;
+                    }
+                    let mut stage = Stage::new(&document.alone());
+                    let change = set(id, component, field, value.to_owned());
+                    if !document.apply("Change", [change]) {
+                        continue;
+                    }
+                    assert!(can_follow(component, field));
+                    let (component, field) = (component.to_owned(), field.to_owned());
+                    if stage.follow(&document, &[Followed { object: id, component, field }]) {
+                        followed += 1;
+                        let read = Stage::new(&document.alone());
+                        let [got, want] =
+                            [&stage, &read].map(|stage| format!("{:?}", stage.scenery));
+                        assert!(got == want, "{name} {id:08x} {value}:\n{got}\n{want}");
+                    }
+                    document.undo();
+                    assert!(document.open(&name));
+                }
             }
         }
         followed
@@ -1501,7 +1568,8 @@ object 00000004 Laser
             }
         }
         main.others.sort_by(|(one, _), (other, _)| one.cmp(other));
-        assert!(check_follows(Document::new(main)) > 50);
+        assert!(check_follows(Document::new(main.clone())) > 50);
+        assert!(check_follows_sizes(Document::new(main)) > 50);
     }
 
     #[test]

@@ -432,6 +432,20 @@ impl<'scene> Loader<'_, 'scene> {
     }
 }
 
+/// Gives a field of an object in a loaded world another value, as loading would. False if
+/// that does not work, and everything has to be loaded again.
+pub fn rewrite(
+    world: &mut impl Project,
+    id: EntityId,
+    component: &str,
+    field: &str,
+    text: &str,
+) -> bool {
+    let (objects, mut tables) = world.tables_mut();
+    find_table(&mut tables, component)
+        .is_some_and(|table| table.has(id) && table.write(id, field, text, objects).is_ok())
+}
+
 fn find_table<'a>(
     tables: &'a mut [(&'static str, &mut dyn AnyTable)],
     component: &str,

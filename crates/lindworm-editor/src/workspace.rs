@@ -38,7 +38,7 @@ use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
 use crate::scenes::Origins;
 use crate::sounds::SoundFiles;
-use crate::stage::{self, Sight, Stage};
+use crate::stage::{self, Followed, Sight, Stage, can_follow};
 use crate::stats::Stats;
 use crate::upgrade::{self, Age, Upgrade};
 use crate::view::{Dialog, ViewState};
@@ -146,7 +146,7 @@ pub struct Workspace {
     /// The state of the document that the stage shows, and the scene.
     staged: (u64, String),
     /// The objects that were only moved since the stage was built, and the revision after.
-    moved: Option<(u64, Vec<u32>)>,
+    moved: Option<(u64, Vec<Followed>)>,
     /// The selection that the stage was last turned to.
     shown_selection: Vec<u32>,
     /// The names of the scenes that have a tab.
@@ -756,7 +756,7 @@ impl Workspace {
             self.open_scenes.push(name.clone());
         }
         self.staged = (revision, name);
-        if moved.is_some_and(|(_, ids)| self.stage.follow_moves(&self.document, &ids)) {
+        if moved.is_some_and(|(_, changed)| self.stage.follow(&self.document, &changed)) {
             self.measure_texts();
         } else {
             self.look_at_marks();
@@ -1252,9 +1252,9 @@ impl Workspace {
     }
 
     pub fn apply(&mut self, name: &str, changes: Vec<Change>, gesture: Option<u64>) {
-        // Moving alone is shown without reading everything again.
+        // Moving and resizing are shown without reading everything again.
         let is_staged = self.staged.0 == self.document.revision();
-        let moved = moved_only(&changes).filter(|_| is_staged);
+        let moved = followable(&changes).filter(|_| is_staged);
         match gesture {
             Some(gesture) => self.document.apply_during(gesture, name, changes),
             None => self.document.apply(name, changes),
@@ -1470,17 +1470,18 @@ pub fn check(kind: &FieldKind, text: &str) -> Option<String> {
     }
 }
 
-/// The objects that these changes move, if that is all that they do.
-fn moved_only(changes: &[Change]) -> Option<Vec<u32>> {
-    let moved = |change: &Change| match change {
-        Change::SetField { object, component, field, .. }
-            if component == "place" && field == "position" =>
+/// The fields that these changes set, if all of them are ones that the stage can follow.
+fn followable(changes: &[Change]) -> Option<Vec<Followed>> {
+    let followed = |change: &Change| match change {
+        Change::SetField { object, component, field, value }
+            if value.is_some() && can_follow(component, field) =>
         {
-            Some(*object)
+            let (component, field) = (component.clone(), field.clone());
+            Some(Followed { object: *object, component, field })
         }
         _ => None,
     };
-    changes.iter().map(moved).collect()
+    changes.iter().map(followed).collect()
 }
 
 #[cfg(test)]

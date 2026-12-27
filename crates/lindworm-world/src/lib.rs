@@ -87,7 +87,7 @@ pub use lindworm_sim::{
 };
 pub use line::Line;
 pub use list::{quoted as list_item, split as split_list};
-pub use load::{Issue, check};
+pub use load::{Issue, check, rewrite};
 pub use objects::{Log, Object, Objects};
 pub use pads::Pads;
 pub use particles::{AreaForm, Dot, Particles};
