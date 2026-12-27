@@ -245,7 +245,8 @@ impl Known {
                 }
                 None => self.disturbed.extend(map.area(&Mover::still())),
             }
-            let area = map.area(&Mover::still());
+            // It is only needed once the map is gone, and can then be larger than the map.
+            let area = map.wide_area(&Mover::still());
             self.maps.push(Land { object, look, cells: cells.clone(), area });
         }
         self.disturbed.extend(old.iter().filter_map(|land| land.area));
