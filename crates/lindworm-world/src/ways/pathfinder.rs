@@ -855,8 +855,9 @@ fn step(
     // of walking.
     let gain = (speed * STEP * Fx::int(4)).min(mover.radius * Fx::ratio(1, 2));
     if walk.best == Fx::MAX {
+        // The first tick after the way was planned anew only sets what to come closer than,
+        // so it is not a tick without progress.
         walk.best = far;
-        walk.stalled += 1;
     } else if far < walk.best.saturating_sub(gain) {
         (walk.best, walk.stalled) = (far, 0);
     } else {
