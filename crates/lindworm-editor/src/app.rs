@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lindworm_app::{Controls, Layer, Program, Screen, WindowSize};
-use lindworm_draw::Atlas;
+use lindworm_draw::{Atlas, PictureTextures};
 use lindworm_plugin::{Event, Message, Themes};
 use lindworm_ui::{Shortcut, Ui};
 
@@ -473,10 +473,10 @@ impl Program for Editor {
         Some(self.ui.atlas())
     }
 
-    fn pictures(&mut self) -> Option<&mut Atlas> {
+    fn pictures(&mut self) -> Option<&mut PictureTextures> {
         match &mut self.place {
             Place::Start(_) => None,
-            Place::Project(workspace) => Some(workspace.pictures.loaded.atlas()),
+            Place::Project(workspace) => Some(workspace.pictures.loaded.textures()),
         }
     }
 

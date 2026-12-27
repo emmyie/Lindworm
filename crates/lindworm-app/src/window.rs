@@ -12,7 +12,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::window::Fullscreen;
 use winit::window::{CursorGrabMode, Window, WindowAttributes, WindowId};
 
-use lindworm_draw::{Atlas, Canvas};
+use lindworm_draw::{Atlas, Canvas, PictureTextures};
 
 #[cfg(target_os = "linux")]
 use crate::drops::Drops;
@@ -64,7 +64,7 @@ pub trait Program: 'static {
     }
 
     /// The pictures that the layers use, if any.
-    fn pictures(&mut self) -> Option<&mut Atlas> {
+    fn pictures(&mut self) -> Option<&mut PictureTextures> {
         None
     }
 

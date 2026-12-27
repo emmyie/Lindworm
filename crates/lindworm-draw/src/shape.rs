@@ -1,6 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 
-use crate::{Color, Spot};
+use crate::{Color, OWN_TEXTURE, Spot};
 
 /// A box with styled corners, or a letter or picture from an
 /// [`Atlas`](crate::Atlas).
@@ -35,6 +35,19 @@ pub struct Shape {
     /// says.
     pub glow: f32,
 }
+
+/// What [`Shape::reads`] of the textures of pictures.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reads {
+    Nothing,
+    /// The atlases that small pictures share.
+    Pages,
+    /// The picture with this place among those with a texture of their own.
+    Own(usize),
+}
+
+/// The page of a picture is above what the source says otherwise. The same as in the shader.
+const PAGE_SHIFT: u32 = 16;
 
 const BOX: u32 = 0;
 const LETTER: u32 = 1;
@@ -144,7 +157,8 @@ impl Shape {
         smooth: bool,
         color: Color,
     ) -> Shape {
-        let source = if smooth { SMOOTH_PICTURE } else { PIXEL_PICTURE };
+        let kind = if smooth { SMOOTH_PICTURE } else { PIXEL_PICTURE };
+        let source = kind | (spot.page as u32) << PAGE_SHIFT;
         Shape { spot: numbers(spot), source, ..Shape::rect(center, half, color) }
     }
 
@@ -157,7 +171,8 @@ impl Shape {
         smooth: bool,
         color: Color,
     ) -> Shape {
-        let source = if smooth { SMOOTH_TILE } else { PIXEL_TILE };
+        let kind = if smooth { SMOOTH_TILE } else { PIXEL_TILE };
+        let source = kind | (spot.page as u32) << PAGE_SHIFT;
         Shape { source, ..Shape::picture(center, half, spot, smooth, color) }
     }
 
@@ -174,6 +189,19 @@ impl Shape {
         let half = [across[0].hypot(across[1]), down[0].hypot(down[1])];
         let corners = [across[0], across[1], down[0], down[1]];
         Shape { corners, spot: numbers(spot), source: CHART, ..Shape::rect(center, half, color) }
+    }
+
+    /// Which texture of pictures it reads, if it reads any.
+    pub fn reads(&self) -> Reads {
+        let kind = self.source % HARD;
+        if ![PIXEL_PICTURE, SMOOTH_PICTURE, PIXEL_TILE, SMOOTH_TILE].contains(&kind) {
+            return Reads::Nothing;
+        }
+        let page = (self.source >> PAGE_SHIFT) as u16;
+        match page.checked_sub(OWN_TEXTURE) {
+            Some(number) => Reads::Own(usize::from(number)),
+            None => Reads::Pages,
+        }
     }
 
     /// Whether it is a [chart](Shape::chart), whose corners are the two directions from its

@@ -258,7 +258,8 @@ impl Charts {
         if self.used < ACROSS * ACROSS {
             let [column, row] = [self.used % ACROSS, self.used / ACROSS];
             self.used += 1;
-            return Some(Spot { left: column * SIDE, top: row * SIDE, width: SIDE, height: SIDE });
+            let (left, top) = (column * SIDE, row * SIDE);
+            return Some(Spot { left, top, width: SIDE, height: SIDE, page: 0 });
         }
         let (old, free) = (self.picture.saturating_sub(1), &mut self.free);
         self.charts.retain(|_, chart| {

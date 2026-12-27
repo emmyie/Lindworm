@@ -342,7 +342,7 @@ mod tests {
     fn the_ground_is_where_the_picture_has_it() {
         let ground = Some(Ground { left: 8, bottom: 4, width: 16, height: 10 });
         let sheet = Sheet { columns: 2, rows: 1, ground, ..Sheet::new("trees.png") };
-        let spot = Spot { left: 0, top: 0, width: 64, height: 48 };
+        let spot = Spot { left: 0, top: 0, width: 64, height: 48, page: 0 };
         // Every pixel is two points wide.
         let area = Rect::new(10.0, 20.0, 128.0, 96.0);
         let cell = CellArea::of(area, &sheet, spot, 1).area;

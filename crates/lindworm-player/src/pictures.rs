@@ -2,7 +2,7 @@ use std::cell::{RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use lindworm_draw::{Atlas, Color, Shape, Spot};
+use lindworm_draw::{Atlas, Color, OWN_TEXTURE, PictureTextures, Shape, Spot};
 use lindworm_link::{Drawn, FrameInfo};
 
 use crate::charts::Charts;
@@ -14,18 +14,20 @@ const FIRST_SIZE: u32 = 512;
 /// Pictures start at multiples of this in the atlas, so that the frames of most sheets fit the
 /// pixels of its smaller copies.
 const ALIGNED: u32 = 16;
-/// Nearly every graphics card can hold this much.
-const LARGEST_SIZE: u32 = 4096;
-/// What is wrong with a picture that [`Pictures::is_left_out`].
-pub const TOO_MANY: &str = "all pictures together are too large";
+/// The size of each atlas once there is more than one. Nearly every graphics card can hold
+/// this much.
+const PAGE_SIZE: u32 = 4096;
+/// No picture may have more pixels than this along a side. It is the most that graphics
+/// cards hold today.
+const LARGEST_SIDE: u32 = 32_768;
 /// Marks a picture that is missing or broken.
 const MISSING: Color = Color::hex(0xFF_4F_D8);
 
 /// The pictures of a game, ready to be drawn.
 pub struct Pictures {
-    atlas: Atlas,
+    textures: PictureTextures,
     loaded: BTreeMap<String, Loaded>,
-    /// Whether another arrangement can show more than this one.
+    /// Whether the textures are to be filled anew.
     must_arrange: bool,
     /// Small pictures of parts of maps, which are made while they are drawn.
     charts: RefCell<Charts>,
@@ -59,7 +61,7 @@ fn placed(ground: Option<[i32; 4]>, size: [u32; 2], half: [f32; 2]) -> ([f32; 2]
 
 struct Loaded {
     image: Image,
-    /// Nothing if there was no space left.
+    /// Nothing until it has a place.
     spot: Option<Spot>,
 }
 
@@ -88,9 +90,9 @@ impl Seen {
 
 impl Default for Pictures {
     fn default() -> Pictures {
-        let atlas = Atlas::new(FIRST_SIZE, DEPTH).aligned(ALIGNED);
+        let textures = PictureTextures { pages: vec![page(FIRST_SIZE)], own: Vec::new() };
         let charts = RefCell::default();
-        Pictures { atlas, loaded: BTreeMap::new(), must_arrange: false, charts }
+        Pictures { textures, loaded: BTreeMap::new(), must_arrange: false, charts }
     }
 }
 
@@ -106,32 +108,23 @@ impl Pictures {
         let image = Image::read(file)?;
         let old = self.loaded.insert(name.to_owned(), Loaded { image, spot: None });
         self.charts.get_mut().clear();
-        // The atlas cannot give space back, so a replaced picture starts it over.
+        // An atlas cannot give space back, so a replaced picture starts them over.
         self.must_arrange |= old.is_some() || !self.place(name);
         Ok(())
     }
 
     pub fn remove(&mut self, name: &str) {
-        self.loaded.remove(name);
+        self.must_arrange |= self.loaded.remove(name).is_some();
         self.charts.get_mut().clear();
-        self.must_arrange |= self.has_left_out();
     }
 
-    /// Finds a place for all pictures, if some have none.
+    /// Finds a place for all pictures, after some were replaced or removed, or when they
+    /// do not fit any more.
     pub fn arrange(&mut self) {
         if std::mem::take(&mut self.must_arrange) {
             self.place_all();
             self.charts.get_mut().clear();
         }
-    }
-
-    fn has_left_out(&self) -> bool {
-        self.loaded.values().any(|loaded| loaded.spot.is_none())
-    }
-
-    /// Whether there was no space left for a picture.
-    pub fn is_left_out(&self, name: &str) -> bool {
-        self.loaded.get(name).is_some_and(|loaded| loaded.spot.is_none())
     }
 
     /// Width and height in pixels.
@@ -142,7 +135,7 @@ impl Pictures {
     /// Which pixels of a frame are at least half as strong as they can be.
     pub fn seen(&self, frame: &FrameInfo) -> Option<Seen> {
         let Image { width, height, pixels } = &self.loaded.get(&frame.picture)?.image;
-        let whole = Spot { left: 0, top: 0, width: *width, height: *height };
+        let whole = Spot { left: 0, top: 0, width: *width, height: *height, page: 0 };
         let spot = part(whole, frame, frame.number)?;
         let is_seen = |x: u32, y: u32| {
             let place = ((spot.top + y) * width + spot.left + x) * DEPTH;
@@ -153,8 +146,9 @@ impl Pictures {
         Some(Seen { width: spot.width as usize, height: spot.height as usize, pixels })
     }
 
-    pub fn atlas(&mut self) -> &mut Atlas {
-        &mut self.atlas
+    /// What the pictures are drawn from.
+    pub fn textures(&mut self) -> &mut PictureTextures {
+        &mut self.textures
     }
 
     /// The small pictures of parts of maps, if there are any yet.
@@ -181,7 +175,7 @@ impl Pictures {
             let Color([r, g, b, _]) = MISSING;
             return [r / 4, g / 4, b / 4, 64];
         };
-        let whole = Spot { left: 0, top: 0, width: *width, height: *height };
+        let whole = Spot { left: 0, top: 0, width: *width, height: *height, page: 0 };
         let Some(spot) = part(whole, frame, number) else { return [0; 4] };
         let mut sum = [0u64; 4];
         for row in spot.top..spot.top + spot.height {
@@ -195,30 +189,30 @@ impl Pictures {
         sum.map(|part| ((part + count / 2) / count) as u8)
     }
 
+    /// Gives a picture a place. No if the only atlas is still too small for it.
     fn place(&mut self, name: &str) -> bool {
         let Some(loaded) = self.loaded.get_mut(name) else { return false };
-        let Image { width, height, pixels } = &loaded.image;
-        loaded.spot = self.atlas.add(*width, *height, pixels);
+        loaded.spot = place_in(&mut self.textures, &loaded.image);
         loaded.spot.is_some()
     }
 
-    /// Fills a new atlas that is just large enough.
+    /// Fills new textures: one atlas that is just large enough, or as many of the
+    /// largest ones as are needed.
     fn place_all(&mut self) {
         let mut names: Vec<String> = self.loaded.keys().cloned().collect();
         // Rows of similar height waste the least space.
         names.sort_by_key(|name| std::cmp::Reverse(self.loaded[name].image.height));
         let mut size = FIRST_SIZE;
         loop {
-            self.atlas = Atlas::new(size, DEPTH).aligned(ALIGNED);
-            let placed = names.iter().filter(|name| self.place(name)).count();
-            if placed == names.len() || size >= LARGEST_SIZE {
+            self.textures = PictureTextures { pages: vec![page(size)], own: Vec::new() };
+            if names.iter().all(|name| self.place(name)) {
                 return;
             }
             size *= 2;
         }
     }
 
-    /// Where a frame is in the atlas. Nothing if there is nothing to show.
+    /// Where a frame is in the textures. Nothing if there is nothing to show.
     pub fn spot(&self, frame: &FrameInfo) -> Option<Spot> {
         self.spot_of(frame, frame.number)
     }
@@ -294,7 +288,7 @@ impl Pictures {
             let (left, width) = columns[if frame.flip { 2 - column } else { column }];
             let half = [if frame.flip { -half_width } else { half_width }, half_height];
             let (top, height) = rows[row];
-            let spot = Spot { left, top, width, height };
+            let spot = Spot { left, top, width, height, page: spot.page };
             let shape = Shape::tile(center, half, spot, frame.smooth, Color(item.color));
             shape.sharp_when_small(frame.sharp_when_small).turned(item.angle)
         }))
@@ -315,11 +309,43 @@ impl Pictures {
     }
 }
 
+fn page(size: u32) -> Atlas {
+    Atlas::new(size, DEPTH).aligned(ALIGNED)
+}
+
+/// Puts a picture where it fits: into an atlas, or into a texture of its own if it is too
+/// large for one. Nothing if the only atlas is to be larger first.
+fn place_in(textures: &mut PictureTextures, image: &Image) -> Option<Spot> {
+    let Image { width, height, pixels } = image;
+    // Each also needs an empty pixel after it.
+    if *width >= PAGE_SIZE || *height >= PAGE_SIZE {
+        return Some(textures.add_own([*width, *height], pixels));
+    }
+    for (number, page) in (0..).zip(&mut textures.pages) {
+        if let Some(spot) = page.add(*width, *height, pixels) {
+            return Some(Spot { page: number, ..spot });
+        }
+    }
+    if textures.pages.last().is_some_and(|page| page.size() < PAGE_SIZE) {
+        return None;
+    }
+    // The graphics card cannot put more than these together.
+    if textures.pages.len() >= usize::from(OWN_TEXTURE) {
+        return Some(textures.add_own([*width, *height], pixels));
+    }
+    let number = textures.pages.len() as u16;
+    let mut next = page(PAGE_SIZE);
+    let spot = next.add(*width, *height, pixels)?;
+    textures.pages.push(next);
+    Some(Spot { page: number, ..spot })
+}
+
 /// Where the first frame of an image is that is cut into this many.
 pub(crate) fn frame_of(image: &Image, columns: i32, rows: i32) -> Option<Spot> {
     let picture = String::new();
     let frame = FrameInfo { picture, columns, rows, number: 0, ..FrameInfo::default() };
-    part(Spot { left: 0, top: 0, width: image.width, height: image.height }, &frame, 0)
+    let whole = Spot { left: 0, top: 0, width: image.width, height: image.height, page: 0 };
+    part(whole, &frame, 0)
 }
 
 /// Where one frame is. Nothing if the picture has fewer pixels than frames.
@@ -338,6 +364,7 @@ fn part(spot: Spot, frame: &FrameInfo, number: i32) -> Option<Spot> {
         top: spot.top + number / columns * height,
         width,
         height,
+        page: spot.page,
     })
 }
 
@@ -351,8 +378,8 @@ impl Image {
         let mut reader = decoder.read_info().map_err(problem)?;
         // Before it needs any memory.
         let (width, height) = (reader.info().width, reader.info().height);
-        if width >= LARGEST_SIZE || height >= LARGEST_SIZE {
-            let most = LARGEST_SIZE - 1;
+        if width > LARGEST_SIDE || height > LARGEST_SIDE {
+            let most = LARGEST_SIDE;
             return Err(format!("it has {width} x {height} pixels, and only {most} x {most} fit"));
         }
         let size = reader.output_buffer_size().ok_or("it is too large")?;
@@ -486,7 +513,7 @@ mod tests {
 
     #[test]
     fn frames_are_counted_like_words_on_a_page() {
-        let spot = Spot { left: 100, top: 50, width: 64, height: 32 };
+        let spot = Spot { left: 100, top: 50, width: 64, height: 32, page: 3 };
         let place = |number| part(spot, &frame(4, 2, 0), number).map(|spot| (spot.left, spot.top));
         assert_eq!(place(0), Some((100, 50)));
         assert_eq!(place(3), Some((148, 50)));
@@ -524,7 +551,7 @@ mod tests {
             pictures.add(&format!("{number}.png"), &png(300, 300, [200, 100, 0, 128])).unwrap();
         }
         pictures.arrange();
-        assert_eq!(pictures.atlas.size(), 1024);
+        assert_eq!(pictures.textures.pages[0].size(), 1024);
         assert!(pictures.loaded.values().all(|loaded| loaded.spot.is_some()));
         assert_eq!(pictures.loaded["0.png"].image.pixels[..4], [101, 51, 0, 128]);
 
@@ -532,7 +559,49 @@ mod tests {
         assert_eq!(pictures.size("0.png"), Some([16, 8]));
         assert!(pictures.add("0.png", b"text").is_err());
         assert_eq!(pictures.size("0.png"), Some([16, 8]), "the last good one stays");
-        assert!(pictures.add("large.png", &png(5000, 1, [0; 4])).is_err());
+        assert!(pictures.add("large.png", &png(LARGEST_SIDE + 1, 1, [0; 4])).is_err());
+    }
+
+    #[test]
+    fn pictures_that_one_atlas_cannot_hold_go_into_more() {
+        let mut pictures = Pictures::default();
+        let name = |number: u32| format!("{number}.png");
+        // Four of them fill an atlas.
+        for number in 0..6 {
+            pictures.add(&name(number), &png(2000, 2000, [255; 4])).unwrap();
+        }
+        pictures.arrange();
+        assert_eq!((pictures.textures.pages.len(), pictures.textures.own.len()), (2, 0));
+        let page = |number| pictures.loaded[&name(number)].spot.unwrap().page;
+        assert_eq!([0, 1, 2, 3, 4, 5].map(page), [0, 0, 0, 0, 1, 1]);
+        // One more finds room in the last one, without the others moving.
+        let before = pictures.loaded[&name(5)].spot;
+        pictures.add("small.png", &png(8, 8, [255; 4])).unwrap();
+        pictures.arrange();
+        assert_eq!(pictures.loaded[&name(5)].spot, before);
+
+        // Fewer of them need less again.
+        for number in 0..5 {
+            pictures.remove(&name(number));
+        }
+        pictures.arrange();
+        assert_eq!((pictures.textures.pages.len(), pictures.textures.pages[0].size()), (1, 2048));
+    }
+
+    #[test]
+    fn a_picture_that_is_too_large_for_an_atlas_has_a_texture_of_its_own() {
+        let mut pictures = Pictures::default();
+        pictures.add("wide.png", &png(5000, 8, [255; 4])).unwrap();
+        pictures.add("tall.png", &png(8, 4096, [255; 4])).unwrap();
+        pictures.add("small.png", &png(8, 8, [255; 4])).unwrap();
+        pictures.arrange();
+        let page = |name: &str| pictures.loaded[name].spot.unwrap().page;
+        assert_eq!(page("small.png"), 0);
+        let (tall, wide) = (page("tall.png"), page("wide.png"));
+        assert!(tall >= OWN_TEXTURE && wide >= OWN_TEXTURE && tall != wide);
+        let second = FrameInfo { picture: "wide.png".to_owned(), ..frame(2, 1, 1) };
+        let spot = pictures.spot(&second).unwrap();
+        assert_eq!((spot.left, spot.width, spot.page), (2500, 2500, wide));
     }
 
     #[test]
@@ -542,19 +611,5 @@ mod tests {
         assert_eq!(gray, [90, 90, 90, 255].repeat(2));
         let colored = pixels(png::ColorType::Rgb, &[200, 100, 0]);
         assert_eq!(colored, [200, 100, 0, 255].repeat(2));
-    }
-
-    #[test]
-    fn a_picture_that_was_left_out_comes_back() {
-        let mut pictures = Pictures::default();
-        for (name, height) in [("a", 2000), ("b", 2000), ("c", 2001)] {
-            pictures.add(name, &png(4000, height, [255; 4])).unwrap();
-        }
-        pictures.arrange();
-        let left_out = |pictures: &Pictures| ["a", "b", "c"].map(|name| pictures.is_left_out(name));
-        assert_eq!(left_out(&pictures), [false, true, false]);
-        pictures.remove("a");
-        pictures.arrange();
-        assert_eq!(left_out(&pictures), [false; 3]);
     }
 }

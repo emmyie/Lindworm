@@ -33,6 +33,10 @@ const CHART = 11u;
 const HARD = 256u;
 // And this one if a picture that is drawn small stays made of sharp pixels.
 const SHARP_SMALL = 512u;
+// The page of a picture is above what the source says otherwise. The same as in `shape.rs`.
+const PAGE_SHIFT = 16u;
+// And from this one on it has a texture of its own. The same as in `textures.rs`.
+const OWN_TEXTURE = 256u;
 // How many smaller copies the pictures have. The same number as in `renderer.rs`.
 const SMALLER_PICTURES = 6u;
 
@@ -54,11 +58,14 @@ struct Corner {
     @location(9) @interpolate(flat) is_hard: u32,
     @location(10) @interpolate(flat) glow: f32,
     @location(11) @interpolate(flat) is_sharp_small: u32,
+    // Which of the layers a picture is in.
+    @location(12) @interpolate(flat) layer: u32,
 }
 
 @group(0) @binding(0) var<uniform> target_size: vec4f;
 @group(0) @binding(1) var letters: texture_2d<f32>;
-@group(0) @binding(2) var pictures: texture_2d<f32>;
+// The atlases of pictures, one layer for each, or a single picture that is too large for them.
+@group(0) @binding(2) var pictures: texture_2d_array<f32>;
 // The corners of all forms, one after the other, row by row.
 @group(0) @binding(3) var form_corners: texture_2d<f32>;
 // The letters of games.
@@ -109,7 +116,9 @@ fn vertex(@builtin(vertex_index) index: u32, shape: Shape) -> Corner {
     corner.border_color = shape.border_color;
     corner.source = source;
     corner.is_hard = (shape.source / HARD) % 2u;
-    corner.is_sharp_small = shape.source / SHARP_SMALL;
+    corner.is_sharp_small = (shape.source / SHARP_SMALL) % 2u;
+    let page = shape.source >> PAGE_SHIFT;
+    corner.layer = select(page, 0u, page >= OWN_TEXTURE);
     corner.glow = shape.glow;
     return corner;
 }
@@ -214,7 +223,7 @@ fn picture_pixel(corner: Corner, place: vec2f) -> vec4f {
     if corner.source == CHART {
         return textureLoad(charts, at, 0);
     }
-    return textureLoad(pictures, at, 0);
+    return textureLoad(pictures, at, corner.layer, 0);
 }
 
 // The first and the last pixel of a smaller copy whose whole square of the picture is in the
@@ -261,7 +270,7 @@ fn shrunk_color(corner: Corner, place: vec2f, width: vec2f) -> vec4f {
             } else if corner.source == CHART {
                 sum += textureLoad(charts, at, 0);
             } else {
-                sum += textureLoad(pictures, at, i32(copy));
+                sum += textureLoad(pictures, at, corner.layer, i32(copy));
             }
         }
     }

@@ -15,7 +15,7 @@ use crate::pictures::{Image, frame_of};
 pub fn icon_of(file: &[u8], sheet: Option<&Sheet>, side: u32) -> Result<Icon, String> {
     let image = Image::read(file)?;
     let frame = sheet.and_then(|sheet| frame_of(&image, sheet.columns, sheet.rows));
-    let whole = Spot { left: 0, top: 0, width: image.width, height: image.height };
+    let whole = Spot { left: 0, top: 0, width: image.width, height: image.height, page: 0 };
     let frame = frame.unwrap_or(whole);
     let rows = 0..side;
     let pixels = rows.flat_map(|y| (0..side).map(move |x| [x, y]));

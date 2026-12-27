@@ -29,6 +29,9 @@ pub struct Spot {
     pub top: u32,
     pub width: u32,
     pub height: u32,
+    /// Which of the [`PictureTextures`](crate::PictureTextures) a picture is in. Letters
+    /// and all else are in one atlas of their own, with 0.
+    pub page: u16,
 }
 
 impl Atlas {
@@ -78,7 +81,7 @@ impl Atlas {
         };
         let shelf = &mut self.shelves[index];
         let left = shelf.left.next_multiple_of(align);
-        let spot = Spot { left, top: shelf.top, width, height };
+        let spot = Spot { left, top: shelf.top, width, height, page: 0 };
         shelf.left = left + full_width;
         self.write(spot, pixels);
         Some(spot)
@@ -117,6 +120,11 @@ impl Atlas {
         }
         self.size = size;
         self.changed = 0..size;
+    }
+
+    /// Counts all rows as changed, as for a new texture that has nothing yet.
+    pub fn mark_all(&mut self) {
+        self.changed = 0..self.size;
     }
 
     /// The rows that changed since the last call: the first row, and the pixels

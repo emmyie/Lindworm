@@ -135,6 +135,8 @@ Scenes are renamed, copied, moved and deleted in the same way, also a whole fold
 
 Drag a picture from the list into the scene to make an object with a [sprite](objects.md#sprite). A double click opens it in your drawing program. When you save it there, the scene and the running game show it at once.
 
+A game can have any number of pictures, which take as much of the memory of the graphics card as they need. One picture can be as large as the card of whoever plays can hold. For a game that runs on every computer, keep each at 4096 pixels a side or less.
+
 Click a picture to see how it is cut into frames, in place of the inspector:
 
 ![The frames and animations of a picture](../images/picture.png)

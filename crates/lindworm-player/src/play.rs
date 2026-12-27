@@ -5,7 +5,7 @@ use lindworm_app::{
     Controls, Icon, KeyCode, Layer, Program, Quality, Screen, WindowSize, languages, open_window,
     storage,
 };
-use lindworm_draw::{Atlas, Canvas, Color};
+use lindworm_draw::{Atlas, Canvas, Color, PictureTextures};
 use lindworm_link::{PointerInfo, RegionFiles, Scenery, SettingsInfo, WishInfo, soundscape};
 use lindworm_run::{Crash, step_or_crash};
 use lindworm_world::{
@@ -14,8 +14,8 @@ use lindworm_world::{
 use web_time::{Instant, SystemTime};
 
 use crate::{
-    Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, TOO_MANY, between,
-    hold_mouse, icon_of, layers, paint_crosshair,
+    Fit, Fonts, KeyReader, Media, NORMAL_RATIO, Pictures, SoundPlayer, between, hold_mouse,
+    icon_of, layers, paint_crosshair,
 };
 
 /// After a pause longer than this, the game slows down instead of racing to
@@ -152,9 +152,6 @@ fn read_pictures(files: &[(&str, &[u8])]) -> Pictures {
         }
     }
     pictures.arrange();
-    for (name, _) in files.iter().filter(|(name, _)| pictures.is_left_out(name)) {
-        eprintln!("{name}: {TOO_MANY}");
-    }
     pictures
 }
 
@@ -340,8 +337,8 @@ impl<W: Project> Program for Player<W> {
         layers
     }
 
-    fn pictures(&mut self) -> Option<&mut Atlas> {
-        Some(self.pictures.atlas())
+    fn pictures(&mut self) -> Option<&mut PictureTextures> {
+        Some(self.pictures.textures())
     }
 
     fn signs(&mut self) -> Option<&mut Atlas> {

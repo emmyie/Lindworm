@@ -1,6 +1,6 @@
 //! The pictures in a project, kept as they are on the disk.
 
-use lindworm_player::{Pictures, TOO_MANY};
+use lindworm_player::Pictures;
 use lindworm_world::{Part, Sheet};
 
 use crate::actions::part;
@@ -30,8 +30,7 @@ impl PictureFiles {
     }
 
     pub fn problem(&self, name: &str) -> Option<&str> {
-        let is_left_out = self.exists(name) && self.loaded.is_left_out(name);
-        self.files.problem(name).or_else(|| is_left_out.then_some(TOO_MANY))
+        self.files.problem(name)
     }
 
     /// Changes together with the files of this kind.
