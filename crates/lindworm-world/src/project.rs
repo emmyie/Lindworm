@@ -666,6 +666,9 @@ pub fn move_world(world: &mut impl Project) {
         let stopped = world.blocks().resting.stopped();
         hide(world, stopped);
         tween_all(world.tweening(TweenPart::World));
+        let blocks = world.blocks();
+        let unmoved = blocks.resting.unmoved(blocks.body.filled());
+        hide(world, unmoved);
         move_walkers(world);
         hide(world, None);
         remove_gone(world);

@@ -378,3 +378,21 @@ fn what_is_new_does_not_rest_because_something_else_did_in_its_place() {
     assert_eq!(seen[..5], [0, 0, 0, 0, 1]);
     assert_eq!(seen.last(), Some(&0));
 }
+
+#[test]
+fn a_far_walker_with_a_body_waits_and_then_walks_on() {
+    let (mut world, camera) = resting();
+    let start = FAR_AWAY;
+    let walker = thing(&mut world, start);
+    world.far.set(walker, Far { counts_time: true, ..Far::default() });
+    world.body.set(walker, Body { gravity: Fx::ZERO, ..Body::default() });
+    world.pathfinder.set(walker, lindworm::Pathfinder { speed: Fx::int(4), ..Default::default() });
+    world.pathfinder[walker].go_to(start + vec2!(8, 0));
+    for _ in 0..90 {
+        run(&mut world, 10);
+        assert!(!world.pathfinder[walker].is_stuck(), "it gave up where nothing was in the way");
+    }
+    world.place[camera].position = start;
+    run(&mut world, 300);
+    assert!(world.pathfinder[walker].is_there(), "at {:?}", world.place[walker].position);
+}

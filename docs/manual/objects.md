@@ -574,7 +574,7 @@ What an object does [far from the players](#far-from-the-players). An object wit
 
 | Field | Starts at | Meaning |
 |---|---|---|
-| Does | `AsGame` | `Rests`: stands still. `Runs`: goes on as if somebody were there. `RunsSlower`: its rules run every few ticks, and physics leaves it alone. `AsGame`: what the game says. |
+| Does | `AsGame` | `Rests`: stands still. `Runs`: goes on as if somebody were there. `RunsSlower`: its rules run every few ticks, and physics leaves it alone, so that a walker or follower with a **Body** waits. `AsGame`: what the game says. |
 | Every | 10 | For `RunsSlower`: rules see it every so many ticks. There are 60 in a second. |
 | Counts time | off | Time goes on while it rests. `world.passed(id)` tells the rules how many ticks went by. |
 | Keeps awake | 0 | How far around it the world stays awake, as around a camera. A base that you watch over gets one. With a generator, all of that land is made: more than fits in memory is left out, and you are told. |

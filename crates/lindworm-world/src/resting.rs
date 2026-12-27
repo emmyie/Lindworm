@@ -113,6 +113,20 @@ impl Resting {
         some(&self.stopped)
     }
 
+    /// The places that walkers and followers leave alone: those that time leaves alone, and
+    /// bodies far away, which physics does not move even where time goes on. `bodies` marks
+    /// who has one.
+    pub(crate) fn unmoved(&self, bodies: &[u64]) -> Option<Arc<Vec<u64>>> {
+        if !self.far.iter().zip(bodies).any(|(far, bodies)| far & bodies != 0) {
+            return self.stopped();
+        }
+        let words = self.far.iter().enumerate().map(|(at, far)| {
+            let stopped = self.stopped.get(at).copied().unwrap_or(0);
+            far & bodies.get(at).copied().unwrap_or(0) | stopped
+        });
+        Some(Arc::new(words.collect()))
+    }
+
     /// These are new in this tick. One may have the place of something that rested and is gone.
     pub(crate) fn forget(&mut self, new: &[EntityId]) {
         let new = new.iter().copied().filter(|id| !self.known.contains(id));
