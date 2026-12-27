@@ -1945,9 +1945,8 @@ object 00000001 Pane
     /// Dragging is the only way to put components in another order.
     #[test]
     fn a_dragged_component_reaches_every_place() {
-        let root = std::env::temp_dir().join(format!("lindworm-order-{}", std::process::id()));
-        Folder::create(&root, "Order").unwrap();
-        let mut workspace = Workspace::open_with(&root, Builder::idle).unwrap();
+        let mut bench = crate::trial::Bench::empty("dragged", "Dragged");
+        let workspace = &mut bench.workspace;
         workspace.add_object("Thing", None, [0.0; 2], Vec::new());
         workspace.add_component("shape");
         workspace.add_component("body");
@@ -1965,11 +1964,10 @@ object 00000001 Pane
             workspace.view.inspector.is_dragging = true;
             ui.input.mouse = [0.0, line];
             let content = Rect::new(0.0, 0.0, 280.0, 300.0);
-            drag_component(&mut workspace, &mut ui, &shared, &tops, content, 300.0);
-            assert_eq!(components(&workspace).0, expected, "{moved} to {line}");
+            drag_component(workspace, &mut ui, &shared, &tops, content, 300.0);
+            assert_eq!(components(workspace).0, expected, "{moved} to {line}");
             workspace.undo();
         }
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
