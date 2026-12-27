@@ -1,0 +1,650 @@
+//! Objects that walk their way to a place or to another object, around the walls.
+//!
+//! In every tick, those who need a new way get one, and then all of them take a step. Both are
+//! done on all cores, from a world that nobody changes meanwhile.
+
+#![expect(clippy::disallowed_types, reason = "turns places in a list into usize")]
+
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
+
+use lindworm_crew::each_block;
+use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Vec2, hash_fields};
+
+use super::lattice::Node;
+use super::search::{End, Found};
+use super::{Routing, Shape, View, Ways};
+use crate::{AnyTable, Choice, Component, Path, STEP};
+
+/// So many who want to the same place share one search from there.
+const SHARE: usize = 16;
+/// So many ways are searched at once, before it is seen whether the tick has time for more.
+const AT_ONCE: usize = 32;
+/// Walkers that one thread moves at a time.
+const BLOCK: u32 = 64;
+/// How often a walker looks for another way while its goal moves, in ticks.
+const AGAIN: u32 = 15;
+/// So many ticks without getting closer make a walker look for another way.
+const PATIENCE: u32 = 90;
+
+/// What a walker does about the others who walk.
+#[derive(Choice, Default, Debug)]
+pub enum Others {
+    /// Steers around them.
+    #[default]
+    Avoids,
+    /// Walks through them.
+    Passes,
+    /// Does not step aside, so that bodies push each other.
+    Shoves,
+}
+
+/// Walks an object to a place, or to another object, around the solid tiles and the colliders
+/// that stand still. With a body, physics moves it, and what it runs into stops or pushes it.
+/// Set the gravity of the body to 0 in a game that is seen from above.
+///
+/// Rules send it with `go_to` and ask `is_there`.
+#[derive(Component, Debug)]
+pub struct Pathfinder {
+    /// The object to go to, wherever it goes. Without one, it goes where `go_to` sends it.
+    pub to: Option<EntityId>,
+    /// In units per second.
+    #[default(3)]
+    #[range(0..=20)]
+    pub speed: Fx,
+    /// How near it has to come to be there.
+    #[default(0.1)]
+    #[range(0..=5)]
+    pub stops_at: Fx,
+    /// How quickly it gets up to speed. At 1 at once.
+    #[default(1)]
+    #[range(0..=1)]
+    pub grip: Fx,
+    /// How wide it is, to find ways and to keep away from others. 0 takes the width of its
+    /// collider.
+    #[range(0..=5)]
+    pub width: Fx,
+    /// What it does about others who walk.
+    pub others: Others,
+    /// Turns toward where it walks.
+    pub turns: bool,
+    #[hidden]
+    pub walk: Walk,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Phase {
+    #[default]
+    Resting,
+    Walking,
+    There,
+    Stuck,
+}
+
+/// Where a walker is on its way.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Walk {
+    /// Where `go_to` sent it.
+    sent: Option<Vec2>,
+    phase: Phase,
+    /// Whether it waits for a way, and since which tick.
+    asks: bool,
+    asked: u32,
+    /// Where the way leads to, and whether it gets there.
+    aim: Vec2,
+    end: End,
+    /// Points of the way, of which those from `next` on are still ahead.
+    route: Path,
+    next: u32,
+    /// The corners on the way to the next of them, from `corner` on.
+    near: Path,
+    corner: u32,
+    /// How fast it walks.
+    pace: Vec2,
+    /// The closest it has come to the next corner, for how many ticks it came no closer,
+    /// and how often that was too long.
+    best: Fx,
+    stalled: u32,
+    tries: u32,
+}
+
+impl StateHash for Phase {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        (*self as u32).hash_into(hasher);
+    }
+}
+
+impl StateHash for End {
+    fn hash_into(&self, hasher: &mut StateHasher) {
+        (*self as u32).hash_into(hasher);
+    }
+}
+
+hash_fields!(Walk {
+    sent,
+    phase,
+    asks,
+    asked,
+    aim,
+    end,
+    route,
+    next,
+    near,
+    corner,
+    pace,
+    best,
+    stalled,
+    tries
+});
+
+impl Pathfinder {
+    /// Sends it to a place. Asking for the same place again changes nothing.
+    pub fn go_to(&mut self, place: Vec2) {
+        if self.to.is_none() && self.walk.sent == Some(place) && self.walk.phase != Phase::Resting {
+            return;
+        }
+        self.to = None;
+        self.walk.sent = Some(place);
+        self.walk.phase = Phase::Walking;
+        self.walk.asks = false;
+        self.walk.tries = 0;
+        self.walk.aim = Vec2::ZERO;
+        self.walk.route = Path::default();
+        self.walk.near = Path::default();
+        (self.walk.next, self.walk.corner) = (0, 0);
+    }
+
+    /// Stays where it is until it is sent somewhere again.
+    pub fn rest(&mut self) {
+        self.to = None;
+        self.walk = Walk { pace: self.walk.pace, ..Walk::default() };
+    }
+
+    /// Whether it has arrived, or come as near as a wall lets it.
+    pub fn is_there(&self) -> bool {
+        self.walk.phase == Phase::There
+    }
+
+    /// Whether it cannot get there, because nothing leads there or something is in its way.
+    pub fn is_stuck(&self) -> bool {
+        self.walk.phase == Phase::Stuck
+    }
+
+    /// Whether it is on its way.
+    pub fn is_walking(&self) -> bool {
+        self.walk.phase == Phase::Walking
+    }
+
+    /// The corners of the way that are ahead, such as to draw them.
+    pub fn route(&self) -> impl Iterator<Item = Vec2> {
+        let near = self.walk.near.iter().skip(self.walk.corner as usize);
+        near.chain(self.walk.route.iter().skip(self.walk.next as usize))
+    }
+}
+
+/// One walker, with all that its step is worked out from.
+#[derive(Clone)]
+struct Mover {
+    id: EntityId,
+    at: Vec2,
+    radius: Fx,
+    walker: Pathfinder,
+    goal: Option<Vec2>,
+    shape: Shape,
+    kind: u32,
+}
+
+/// Where the others are, so that nobody has to look at all of them.
+#[derive(Default)]
+struct Around {
+    /// The width of one bucket.
+    side: Fx,
+    buckets: BTreeMap<[i32; 2], Vec<u32>>,
+}
+
+impl Around {
+    fn new(movers: &[Mover]) -> Around {
+        let widest = movers.iter().map(|mover| mover.radius).max().unwrap_or(Fx::ONE);
+        let side = (widest + widest + Fx::ratio(1, 4)).max(Fx::ONE);
+        let mut buckets: BTreeMap<[i32; 2], Vec<u32>> = BTreeMap::new();
+        for (mover, number) in movers.iter().zip(0..) {
+            buckets.entry(bucket(mover.at, side)).or_default().push(number);
+        }
+        Around { side, buckets }
+    }
+
+    /// The numbers of the walkers that may be near a place.
+    fn near(&self, at: Vec2) -> impl Iterator<Item = u32> {
+        let [x, y] = bucket(at, self.side);
+        (y - 1..=y + 1)
+            .flat_map(move |row| (x - 1..=x + 1).map(move |column| [column, row]))
+            .filter_map(|key| self.buckets.get(&key))
+            .flatten()
+            .copied()
+    }
+}
+
+fn bucket(at: Vec2, side: Fx) -> [i32; 2] {
+    [at.x.saturating_div(side).floor(), at.y.saturating_div(side).floor()]
+}
+
+/// Lets every walker find its way and take a step.
+pub fn walk(routing: &mut Routing) {
+    if routing.pathfinder.is_empty() {
+        return;
+    }
+    let mut movers = gather(routing);
+    let rests = |mover: &Mover| mover.walker.walk.phase == Phase::Resting && mover.goal.is_none();
+    if movers.iter().all(rests) {
+        stop(routing, &movers);
+        return;
+    }
+    routing.sync();
+    for mover in &mut movers {
+        mover.kind = routing.kind(&mover.shape);
+    }
+    ask(routing, &mut movers);
+    let moved = step_all(routing.ways, movers, routing.tick);
+    apply(routing, moved);
+}
+
+fn gather(routing: &Routing) -> Vec<Mover> {
+    let walkers = routing.pathfinder.iter();
+    walkers
+        .filter(|(id, _)| routing.place.has(*id))
+        .map(|(id, walker)| {
+            let place = routing.objects.place(routing.place, id);
+            let shape = Shape::of(walker.width, routing.collider.get(id), &place);
+            let radius = match shape.width {
+                width if width > Fx::ZERO => width * Fx::ratio(1, 2),
+                _ => Fx::ratio(2, 5),
+            };
+            let goal = match walker.to {
+                Some(to) => routing
+                    .objects
+                    .get(to)
+                    .map(|_| routing.objects.place(routing.place, to).position),
+                None => walker.walk.sent,
+            };
+            let at = place.position;
+            Mover { id, at, radius, walker: walker.clone(), goal, shape, kind: 0 }
+        })
+        .collect()
+}
+
+/// Those who rest lose what they had of speed once, and not again, so that rules can push
+/// them.
+fn stop(routing: &mut Routing, movers: &[Mover]) {
+    for mover in movers {
+        if mover.walker.walk.pace != Vec2::ZERO {
+            set_speed(routing, mover.id, Vec2::ZERO);
+            if let Some(walker) = routing.pathfinder.get_mut(mover.id) {
+                walker.walk.pace = Vec2::ZERO;
+            }
+        }
+    }
+}
+
+/// Notes who needs a way, and searches as many as the tick has time for.
+fn ask(routing: &mut Routing, movers: &mut [Mover]) {
+    let tick = routing.tick;
+    let mut waiting = Vec::new();
+    for (mover, number) in movers.iter_mut().zip(0_usize..) {
+        note(routing.ways, mover, tick);
+        if mover.walker.walk.asks && mover.goal.is_some() {
+            waiting.push((mover.walker.walk.asked, mover.id, number));
+        }
+    }
+    waiting.sort();
+    let waiting: Vec<usize> = waiting.into_iter().map(|one| one.2).collect();
+    let most = if routing.steps == 0 { u32::MAX } else { routing.steps };
+    let mut steps = 0;
+    let alone = shared(routing.ways, movers, &waiting, &mut steps, most);
+    for batch in alone.chunks(AT_ONCE) {
+        if steps >= most {
+            break;
+        }
+        let requests: Vec<(u32, Vec2, Vec2)> = batch
+            .iter()
+            .map(|number| {
+                let mover = &movers[*number];
+                (mover.kind, mover.at, mover.goal.unwrap_or(mover.at))
+            })
+            .collect();
+        let count = requests.len() as u32;
+        let data = (routing.ways.clone(), requests);
+        let (_, found) = each_block(data, count, 1, |(ways, requests), some| {
+            some.map(|at| {
+                let (kind, from, to) = requests[at as usize];
+                let mut steps = 0;
+                let found = ways
+                    .view(kind)
+                    .map(|view| view.search().way(view.node(from), view.node(to), &mut steps));
+                (found.unwrap_or_default(), steps)
+            })
+            .collect::<Vec<_>>()
+        });
+        for (number, (found, taken)) in batch.iter().zip(found.into_iter().flatten()) {
+            steps = steps.saturating_add(taken);
+            take(routing.ways, &mut movers[*number], &found);
+        }
+    }
+}
+
+/// Searches once for all who want to the same place, and returns those who are alone.
+fn shared(
+    ways: &Ways,
+    movers: &mut [Mover],
+    waiting: &[usize],
+    steps: &mut u32,
+    most: u32,
+) -> Vec<usize> {
+    let mut groups: BTreeMap<(u32, Node), Vec<usize>> = BTreeMap::new();
+    for number in waiting {
+        let mover = &movers[*number];
+        let Some((view, goal)) = ways.view(mover.kind).zip(mover.goal) else { continue };
+        groups.entry((mover.kind, view.node(goal))).or_default().push(*number);
+    }
+    let mut alone = Vec::new();
+    for ((kind, goal), group) in groups {
+        let Some(view) = ways.view(kind) else { continue };
+        if group.len() < SHARE || *steps >= most {
+            alone.extend(group);
+            continue;
+        }
+        let froms: Vec<Node> = group.iter().map(|number| view.node(movers[*number].at)).collect();
+        let found = view.search().shared(goal, &froms, steps);
+        for (number, found) in group.iter().zip(found) {
+            take(ways, &mut movers[*number], &found);
+        }
+    }
+    // Those who waited longest come first.
+    let order: BTreeMap<usize, usize> = waiting.iter().copied().zip(0..).collect();
+    alone.sort_by_key(|number| order[number]);
+    alone
+}
+
+/// Whether a walker needs a new way.
+fn note(ways: &Ways, mover: &mut Mover, tick: u32) {
+    let Some(view) = ways.view(mover.kind) else { return };
+    let walk = &mut mover.walker.walk;
+    let Some(goal) = mover.goal else {
+        if mover.walker.to.is_some() {
+            *walk = Walk { pace: walk.pace, ..Walk::default() };
+        }
+        return;
+    };
+    if walk.phase == Phase::Resting {
+        walk.phase = Phase::Walking;
+    }
+    let is_new = walk.route.is_empty() && walk.phase == Phase::Walking;
+    let has_moved = view.node(goal) != view.node(walk.aim)
+        && tick.saturating_sub(walk.asked) >= AGAIN
+        && !goal.is_within(mover.walker.stops_at.max(Fx::ratio(1, 2)), mover.at);
+    let tries_again = walk.phase == Phase::Stuck && tick.saturating_sub(walk.asked) >= 8 * AGAIN;
+    if (is_new || has_moved || tries_again) && !walk.asks {
+        walk.asks = true;
+        walk.asked = tick;
+        if tries_again {
+            walk.tries = 0;
+        }
+    }
+}
+
+/// Gives a walker the way that was found for it.
+fn take(ways: &Ways, mover: &mut Mover, found: &Found) {
+    let Some((view, goal)) = ways.view(mover.kind).zip(mover.goal) else { return };
+    let mut points: Vec<Vec2> = found.points.iter().map(|node| view.point(*node)).collect();
+    if found.end == End::Goal {
+        // The goal itself, and not the middle of its cell.
+        match points.last_mut() {
+            Some(last) => *last = goal,
+            None => points.push(goal),
+        }
+    }
+    let walk = &mut mover.walker.walk;
+    walk.asks = false;
+    walk.aim = goal;
+    walk.end = found.end;
+    walk.phase = if points.is_empty() { Phase::Stuck } else { Phase::Walking };
+    walk.route = Path::new(points);
+    walk.near = Path::default();
+    (walk.next, walk.corner) = (0, 0);
+    (walk.best, walk.stalled) = (Fx::MAX, 0);
+}
+
+/// What the walkers make of a tick: each with its new state, and the speed to move with, if it
+/// is to be set.
+fn step_all(
+    ways: &Ways,
+    movers: Vec<Mover>,
+    tick: u32,
+) -> Vec<(EntityId, Pathfinder, Option<Vec2>)> {
+    let around = Around::new(&movers);
+    let count = movers.len() as u32;
+    let data = (ways.clone(), movers, around);
+    let (_, moved) = each_block(data, count, BLOCK, move |(ways, movers, around), some| {
+        some.map(|number| {
+            let mover = &movers[number as usize];
+            let mut walker = mover.walker.clone();
+            let speed = ways
+                .view(mover.kind)
+                .and_then(|view| step(view, mover, &mut walker, movers, around, tick));
+            (mover.id, walker, speed)
+        })
+        .collect::<Vec<_>>()
+    });
+    moved.into_iter().flatten().collect()
+}
+
+/// Whether a walker at one place can walk straight to another.
+fn sees(view: View, from: Vec2, to: Vec2) -> bool {
+    let search = view.search();
+    let Some(start) = search.free_near(view.node(from), 1) else { return false };
+    search.is_clear(start, view.node(to))
+}
+
+/// Works out the corners to the next points of the way.
+fn look_ahead(view: View, at: Vec2, walk: &mut Walk) {
+    let points = &walk.route;
+    let count = points.len();
+    if walk.next >= count {
+        return;
+    }
+    let get = |number: u32| points.get(number).unwrap_or(at);
+    let mut far = walk.next;
+    while far + 1 < count && far < walk.next + 8 && sees(view, at, get(far + 1)) {
+        far += 1;
+    }
+    let target = get(far);
+    let mut corners = Vec::new();
+    if !sees(view, at, target) {
+        let search = view.search();
+        let start = search.free_near(view.node(at), 2);
+        let found = start.and_then(|start| search.cells(start, view.node(target), &mut 0));
+        let found = found.unwrap_or_default();
+        let inner = found.len().saturating_sub(1);
+        corners.extend(found.into_iter().take(inner).map(|node| view.point(node)));
+    }
+    corners.push(target);
+    walk.near = Path::new(corners);
+    walk.corner = 0;
+    walk.next = far + 1;
+    walk.best = Fx::MAX;
+}
+
+/// One tick of one walker. Returns the speed to give it, if it is to be set.
+fn step(
+    view: View,
+    mover: &Mover,
+    walker: &mut Pathfinder,
+    movers: &[Mover],
+    around: &Around,
+    tick: u32,
+) -> Option<Vec2> {
+    let at = mover.at;
+    let speed = walker.speed.max(Fx::ZERO);
+    let reach = (speed * STEP * Fx::ratio(3, 2)).max(Fx::ratio(1, 20));
+    let stops_at = walker.stops_at.max(reach);
+    let walk = &mut walker.walk;
+    if walk.phase != Phase::Walking {
+        // Once, so that rules can push those who stand.
+        let was = walk.pace;
+        walk.pace = Vec2::ZERO;
+        return (was != Vec2::ZERO).then_some(Vec2::ZERO);
+    }
+    let has_arrived = walk.end != End::NoWay && at.is_within(stops_at, walk.aim);
+    let near_count = walk.near.len();
+    let get = |near: &Path, number: u32| near.get(number).unwrap_or(at);
+    if walk.corner < near_count && at.is_within(reach, get(&walk.near, walk.corner)) {
+        walk.corner += 1;
+        walk.best = Fx::MAX;
+    }
+    if walk.corner + 1 < near_count && sees(view, at, get(&walk.near, walk.corner + 1)) {
+        walk.corner += 1;
+        walk.best = Fx::MAX;
+    }
+    if walk.corner >= walk.near.len() {
+        look_ahead(view, at, walk);
+    }
+    let is_over = walk.corner >= walk.near.len();
+    if has_arrived || is_over {
+        if walk.asks {
+            walk.pace = Vec2::ZERO;
+            return Some(Vec2::ZERO);
+        }
+        walk.phase = if walk.end == End::NoWay { Phase::Stuck } else { Phase::There };
+        walk.pace = Vec2::ZERO;
+        return Some(Vec2::ZERO);
+    }
+    let target = get(&walk.near, walk.corner);
+    // Something may have been built in the way since it was found.
+    let looks = tick.wrapping_add(mover.id.index()) % 8 == 0;
+    if looks && !walk.asks && !sees(view, at, target) {
+        walk.asks = true;
+        walk.asked = tick;
+    }
+    let way = target - at;
+    let far = way.length();
+    let most = speed * STEP;
+    let mut wanted = if far <= most {
+        Vec2::new(way.x.saturating_div(STEP), way.y.saturating_div(STEP))
+    } else {
+        let direction = way.normalized_or(Vec2::ZERO);
+        Vec2::new(direction.x * speed, direction.y * speed)
+    };
+    let others = keep_away(mover, walker.others, speed, movers, around);
+    wanted += others.push;
+    let walk = &mut walker.walk;
+    // In a crowd that stands where it wants to go, it is as near as it gets.
+    let aim_is_near = at.is_within(stops_at + mover.radius * Fx::int(8), walk.aim);
+    if aim_is_near && others.is_beside_arrived {
+        walk.phase = Phase::There;
+        walk.pace = Vec2::ZERO;
+        return Some(Vec2::ZERO);
+    }
+    let length = wanted.length();
+    if length > speed {
+        let direction = wanted.normalized_or(Vec2::ZERO);
+        wanted = Vec2::new(direction.x * speed, direction.y * speed);
+    }
+    let grip = walker.grip.clamp(Fx::ZERO, Fx::ONE);
+    let change = wanted - walk.pace;
+    walk.pace += Vec2::new(change.x * grip, change.y * grip);
+    if far < walk.best.saturating_sub(reach * Fx::ratio(1, 4)) {
+        (walk.best, walk.stalled) = (far, 0);
+    } else {
+        walk.stalled += 1;
+    }
+    if walk.stalled > PATIENCE {
+        walk.stalled = 0;
+        walk.tries += 1;
+        walk.asks = true;
+        walk.asked = tick;
+        if walk.tries >= 3 {
+            walk.asks = false;
+            walk.phase = Phase::Stuck;
+            walk.pace = Vec2::ZERO;
+        }
+    }
+    Some(walk.pace)
+}
+
+struct Kept {
+    push: Vec2,
+    is_beside_arrived: bool,
+}
+
+/// Away from those who are too near, and a little to the side of them, so that two who walk
+/// into each other get past.
+fn keep_away(mover: &Mover, own: Others, speed: Fx, movers: &[Mover], around: &Around) -> Kept {
+    let mut kept = Kept { push: Vec2::ZERO, is_beside_arrived: false };
+    if own != Others::Avoids {
+        return kept;
+    }
+    let aim = mover.walker.walk.aim;
+    for number in around.near(mover.at) {
+        let other = &movers[number as usize];
+        if other.id == mover.id || other.walker.others == Others::Passes {
+            continue;
+        }
+        let room = mover.radius + other.radius + Fx::ratio(1, 10);
+        if !mover.at.is_within(room, other.at) {
+            continue;
+        }
+        let walk = &other.walker.walk;
+        kept.is_beside_arrived |= walk.phase == Phase::There && walk.aim.is_within(Fx::ONE, aim);
+        let away = mover.at - other.at;
+        let far = away.length();
+        // Two on the same spot go their own ways, by their numbers.
+        let fallback = if mover.id.index() < other.id.index() {
+            Vec2::new(-Fx::ONE, Fx::ZERO)
+        } else {
+            Vec2::new(Fx::ONE, Fx::ZERO)
+        };
+        let direction = away.normalized_or(fallback);
+        let strength = (room - far).saturating_div(room) * speed * Fx::int(2);
+        kept.push += Vec2::new(direction.x * strength, direction.y * strength);
+        // To its own right.
+        let side = strength * Fx::ratio(1, 2);
+        kept.push += Vec2::new(-direction.y * side, direction.x * side);
+    }
+    kept
+}
+
+fn set_speed(routing: &mut Routing, id: EntityId, speed: Vec2) {
+    if let Some(body) = routing.body.get_mut(id) {
+        body.velocity = speed;
+    }
+}
+
+fn apply(routing: &mut Routing, moved: Vec<(EntityId, Pathfinder, Option<Vec2>)>) {
+    for (id, walker, speed) in moved {
+        let turns = walker.turns;
+        if let Some(own) = routing.pathfinder.get_mut(id)
+            && own.walk != walker.walk
+        {
+            own.walk = walker.walk;
+        }
+        let Some(speed) = speed else { continue };
+        if routing.body.has(id) {
+            set_speed(routing, id, speed);
+        } else {
+            let step = Vec2::new(speed.x * STEP, speed.y * STEP);
+            // A place is seen from the object around it.
+            let parent = routing.objects.get(id).and_then(|object| object.parent);
+            let step = parent.map_or(step, |parent| {
+                routing.objects.place(routing.place, parent).inner_distance(step)
+            });
+            if let Some(place) = routing.place.get_mut(id) {
+                place.position += step;
+            }
+        }
+        if turns
+            && speed != Vec2::ZERO
+            && let Some(place) = routing.place.get_mut(id)
+        {
+            place.angle = speed.angle();
+        }
+    }
+}

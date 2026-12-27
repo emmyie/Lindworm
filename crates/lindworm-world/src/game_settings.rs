@@ -86,6 +86,9 @@ pub struct GameSettings {
     pub far_objects: FarObjects,
     /// After how many ticks a region arrives that is wanted. The disk has that long.
     pub load_ticks: i32,
+    /// For how many steps ways may be searched in one tick. Walkers who do not get theirs
+    /// wait for the next one. 0 is no limit.
+    pub way_steps: i32,
 }
 
 impl Default for GameSettings {
@@ -115,6 +118,7 @@ impl Default for GameSettings {
             far_screens: Fx::int(2),
             far_objects: FarObjects::Stay,
             load_ticks: 30,
+            way_steps: 50_000,
         }
     }
 }
@@ -171,7 +175,7 @@ impl GameSettings {
     }
 
     /// The name of every setting, and its value as it is in the file.
-    pub fn values(&self) -> [(&'static str, String); 24] {
+    pub fn values(&self) -> [(&'static str, String); 25] {
         let GameSettings {
             title,
             version,
@@ -197,6 +201,7 @@ impl GameSettings {
             far_screens,
             far_objects,
             load_ticks,
+            way_steps,
         } = self;
         [
             ("title", escape(title)),
@@ -223,6 +228,7 @@ impl GameSettings {
             ("far_screens", short(far_screens, Fx::parse)),
             ("far_objects", far_objects.to_text(&Objects::new())),
             ("load_ticks", load_ticks.to_string()),
+            ("way_steps", way_steps.to_string()),
         ]
     }
 
@@ -279,6 +285,10 @@ impl GameSettings {
             "load_ticks" => {
                 let ticks = value.parse().ok().filter(|ticks| *ticks >= 0);
                 self.load_ticks = ticks.ok_or("expected a whole number from 0 on")?;
+            }
+            "way_steps" => {
+                let steps = value.parse().ok().filter(|steps| *steps >= 0);
+                self.way_steps = steps.ok_or("expected a whole number from 0 on")?;
             }
             _ => return Err("there is no such setting"),
         }
@@ -363,6 +373,7 @@ mod tests {
             far_screens: fx!(1.5),
             far_objects: FarObjects::Leave,
             load_ticks: 0,
+            way_steps: 123,
         }
     }
 

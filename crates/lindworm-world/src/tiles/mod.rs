@@ -100,7 +100,7 @@ pub fn cell_at(world: &impl Project, map: EntityId, position: Vec2) -> Cell {
 }
 
 /// The same for a map with this grid, at this place, with tiles of this size.
-fn cell_in(grid: Grid, place: &Place, size: Vec2, position: Vec2) -> Cell {
+pub(crate) fn cell_in(grid: Grid, place: &Place, size: Vec2, position: Vec2) -> Cell {
     let inner = place.inner_point(position);
     if grid != Grid::Square && size.x != Fx::ZERO && size.y != Fx::ZERO {
         let [x, y] = [(inner.x, size.x), (inner.y, size.y)]

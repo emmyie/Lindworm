@@ -447,6 +447,24 @@ impl Convex {
         [low - round, high + round]
     }
 
+    /// Whether the two overlap, by more than only touching.
+    pub fn overlaps(&self, other: &Convex) -> bool {
+        // A side of one of them that all of the other one is beyond keeps them apart.
+        let apart = |of: &Convex, from: &Convex| {
+            of.sides().any(|(side, _)| {
+                from.corners.iter().all(|corner| side.gap_to(corner.at) > Fine::ZERO)
+            })
+        };
+        let have_sides = !self.is_circle() && !other.is_circle();
+        if have_sides && !apart(self, other) && !apart(other, self) {
+            return true;
+        }
+        let near = |of: &Convex, from: &Convex| {
+            from.corners.iter().any(|corner| of.distance_to(corner.at) < from.radius)
+        };
+        near(self, other) || near(other, self)
+    }
+
     pub fn moved(mut self, way: Fine2) -> Convex {
         for corner in &mut self.corners {
             corner.at += way;

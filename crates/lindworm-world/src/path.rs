@@ -34,6 +34,17 @@ impl Path {
         self.0.iter().copied()
     }
 
+    /// How many points it has.
+    pub fn len(&self) -> u32 {
+        self.0.len() as u32
+    }
+
+    /// The point with this number, from 0 on.
+    #[expect(clippy::disallowed_types, reason = "turns a number into a place in a list")]
+    pub fn get(&self, number: u32) -> Option<Vec2> {
+        self.0.get(number as usize).copied()
+    }
+
     /// Reads what [`Path::to_text`](FieldValue::to_text) wrote.
     ///
     /// # Errors

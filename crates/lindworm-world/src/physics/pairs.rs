@@ -106,7 +106,8 @@ impl Tick {
 
     /// Nothing for two parts that would stop each other, but do not because of a platform.
     fn pair(&self, parts: [u32; 2], is_convex: bool, hung: &Hung) -> Option<Pair> {
-        let is_solid = self.is_solid(parts, hung);
+        let objects = parts.map(|part| self.solver.parts[part].object);
+        let is_solid = self.is_solid(parts, hung) && !self.world.pass(objects);
         if is_solid && !self.is_stopped(parts) {
             return None;
         }

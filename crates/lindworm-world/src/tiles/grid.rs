@@ -128,7 +128,7 @@ impl Grid {
 
     /// How many of these steps lead to a cell from the cell 0, 0. In a grid whose rows or
     /// columns are shifted, these are other numbers than those of the cell.
-    fn way_to(self, cell: Cell) -> [i64; 2] {
+    pub(crate) fn way_to(self, cell: Cell) -> [i64; 2] {
         let [x, y] = [cell.x, cell.y].map(i64::from);
         match self {
             Grid::Square | Grid::Isometric => [x, y],
@@ -142,7 +142,7 @@ impl Grid {
     }
 
     /// The reverse of [`Grid::way_to`].
-    fn at_end_of(self, [one, other]: [i64; 2]) -> Cell {
+    pub(crate) fn at_end_of(self, [one, other]: [i64; 2]) -> Cell {
         let [x, y] = match self {
             Grid::Square | Grid::Isometric => [one, other],
             Grid::HexagonRows => [one + (other - (other & 1)) / 2, other],

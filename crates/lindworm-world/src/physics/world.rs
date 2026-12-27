@@ -10,6 +10,7 @@ use super::map::Map;
 use super::{Moving, is_solid};
 use crate::layers::Meets;
 use crate::{Body, Collider, Hinge, Objects, Place, Scene, Tiles};
+use crate::{Others, Pathfinder};
 
 /// The tables that a tick works with. It takes them out of the world and puts them back, so that
 /// they are its own meanwhile, and several threads can read them at the same time.
@@ -22,6 +23,7 @@ pub struct World {
     pub collider: Table<Collider>,
     pub hinge: Table<Hinge>,
     tiles: Table<Tiles>,
+    pathfinder: Table<Pathfinder>,
     pub scenes: Arc<Scene>,
     maps: List<Known>,
 }
@@ -56,6 +58,7 @@ impl World {
             collider: take(moving.collider),
             hinge: take(moving.hinge),
             tiles: take(moving.tiles),
+            pathfinder: take(moving.pathfinder),
             scenes: Arc::clone(moving.scenes),
             maps: List::new(),
         };
@@ -84,6 +87,16 @@ impl World {
         *moving.collider = self.collider;
         *moving.hinge = self.hinge;
         *moving.tiles = self.tiles;
+        *moving.pathfinder = self.pathfinder;
+    }
+
+    /// Whether two walk, and one of them walks through others, so that they do not stop each
+    /// other.
+    pub fn pass(&self, objects: [EntityId; 2]) -> bool {
+        let [one, other] = objects.map(|id| self.pathfinder.get(id));
+        one.zip(other).is_some_and(|(one, other)| {
+            one.others == Others::Passes || other.others == Others::Passes
+        })
     }
 
     /// The objects with a map that something can meet.

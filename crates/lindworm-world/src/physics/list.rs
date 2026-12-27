@@ -6,6 +6,7 @@ use core::ops::{Index, IndexMut};
 use lindworm_sim::Changes;
 
 /// A list with indices that are the same on every platform.
+#[derive(Clone)]
 pub struct List<T>(Vec<T>);
 
 impl<T> List<T> {

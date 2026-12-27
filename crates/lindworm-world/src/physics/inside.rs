@@ -8,7 +8,7 @@ use super::list::{List, Marks};
 use crate::Objects;
 
 /// What is directly inside of each object, the way it was when somebody last asked.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Inside {
     /// The object around each one that is inside of another, and its place in the list there.
     outer: Table<(EntityId, u32)>,

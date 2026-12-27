@@ -1,0 +1,553 @@
+//! Ways around walls, compared with a plain search over every cell.
+
+extern crate lindworm_world as lindworm;
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+
+use lindworm::{
+    AtEnd, Body, Collider, EntityId, Follower, Form, Game, Others, Pad, Pathfinder, Place, Rng,
+    StateHash, Tick, Track,
+};
+use lindworm::{Cell, Fx, Grid, RouteEnd, Scene, Sheet, Tile, TileForm, Tiles, Vec2, fx, vec2};
+use lindworm_run::Recording;
+
+lindworm::project! {
+    components {}
+    systems { lindworm::physics }
+}
+
+fn below(random: &mut Rng, limit: i32) -> i32 {
+    random.below(limit as u32) as i32
+}
+
+fn scene(grid: Grid) -> Scene {
+    let forms = [(0, TileForm::FULL)].into_iter().collect();
+    let land = Sheet { forms, grid, ..Sheet::new("land.png") };
+    Scene { sheets: vec![land], ..Scene::default() }
+}
+
+/// A world with one map of walls.
+struct Land {
+    world: World,
+    map: EntityId,
+    walls: BTreeSet<Cell>,
+    grid: Grid,
+    wide: i32,
+    tall: i32,
+}
+
+impl Land {
+    fn new(grid: Grid, wide: i32, tall: i32, walls: BTreeSet<Cell>) -> Land {
+        let mut world = Recording::<World>::new(0, &scene(grid)).first_state().game().clone();
+        let map = world.objects.add("Map");
+        world.place.set(map, Place::default());
+        let mut tiles = Tiles { picture: "land.png".into(), ..Tiles::default() };
+        for cell in &walls {
+            tiles.cells.set(*cell, Some(Tile::new(0)));
+        }
+        world.tiles.set(map, tiles);
+        Land { world, map, walls, grid, wide, tall }
+    }
+
+    fn set(&mut self, cell: Cell, is_wall: bool) {
+        if is_wall {
+            self.walls.insert(cell);
+        } else {
+            self.walls.remove(&cell);
+        }
+        self.world.tiles[self.map].cells.set(cell, is_wall.then(|| Tile::new(0)));
+    }
+
+    fn middle(&self, cell: Cell) -> Vec2 {
+        let [x, y] = self.grid.middle(cell);
+        let part = |at: i64| Fx::ratio(at as i32, 4);
+        Vec2::new(part(x), part(y))
+    }
+
+    fn is_free(&self, cell: Cell) -> bool {
+        !self.walls.contains(&cell)
+    }
+
+    fn free_cell(&self, random: &mut Rng) -> Cell {
+        loop {
+            let cell = Cell::new(below(random, self.wide), below(random, self.tall));
+            if self.is_free(cell) {
+                return cell;
+            }
+        }
+    }
+
+    /// The neighbors that one can step to, with what the step counts.
+    fn steps(&self, cell: Cell) -> Vec<(Cell, u32)> {
+        let mut found = Vec::new();
+        if self.grid.is_hexagon() {
+            found.extend(self.grid.neighbors(cell).map(|next| (next, 10)));
+        } else {
+            for [right, up] in
+                [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [-1, -1], [1, -1]]
+            {
+                let is_corner = right != 0 && up != 0;
+                let cuts = is_corner
+                    && (!self.is_free(self.grid.beside(cell, [right, 0]))
+                        || !self.is_free(self.grid.beside(cell, [0, up])));
+                if !cuts {
+                    let next = self.grid.beside(cell, [right, up]);
+                    found.push((next, if is_corner { 14 } else { 10 }));
+                }
+            }
+        }
+        // There is a little room around the map, because the walls do not end it.
+        let room = |cell: &Cell| {
+            (-2..self.wide + 2).contains(&cell.x) && (-2..self.tall + 2).contains(&cell.y)
+        };
+        found.retain(|(next, _)| room(next) && self.is_free(*next));
+        found
+    }
+
+    /// The length of the shortest way, in tenths of a cell.
+    fn shortest(&self, from: Cell, to: Cell) -> Option<u32> {
+        let mut known = BTreeMap::from([(from, 0_u32)]);
+        let mut open = BinaryHeap::from([Reverse((0_u32, from))]);
+        while let Some(Reverse((far, cell))) = open.pop() {
+            if cell == to {
+                return Some(far);
+            }
+            if known[&cell] < far {
+                continue;
+            }
+            for (next, cost) in self.steps(cell) {
+                if known.get(&next).is_none_or(|old| far + cost < *old) {
+                    known.insert(next, far + cost);
+                    open.push(Reverse((far + cost, next)));
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether a straight line between two places stays out of all walls.
+    fn is_clear(&self, from: Vec2, to: Vec2) -> bool {
+        let way = to - from;
+        let steps = (way.length().floor() + 1) * 16;
+        (0..=steps).all(|step| {
+            let part = Fx::ratio(step, steps);
+            let at = from + Vec2::new(way.x * part, way.y * part);
+            self.is_free(self.grid.cell_at(at))
+        })
+    }
+
+    /// Asks for a way from one cell to another, and checks it. Returns how long it is next to the
+    /// shortest one, in thousandths.
+    fn check(&mut self, from: Cell, to: Cell) -> Option<i64> {
+        let (start, goal) = (self.middle(from), self.middle(to));
+        let route = self.world.route(start, goal, fx!(0.5));
+        let shortest = self.shortest(from, to);
+        let Some(shortest) = shortest else {
+            assert_eq!(route.end, RouteEnd::NoWay, "nothing leads from {from:?} to {to:?}");
+            return None;
+        };
+        assert_eq!(route.end, RouteEnd::Goal, "there is a way from {from:?} to {to:?}");
+        assert_eq!(route.points.last(), Some(&goal));
+        let mut at = start;
+        for point in &route.points {
+            assert!(
+                self.is_clear(at, *point),
+                "through a wall: {at:?} to {point:?}, {from:?} {to:?}"
+            );
+            at = *point;
+        }
+        // Lengths have 16 bits of fraction, and the shortest one is in tenths.
+        let shortest = i64::from(shortest.max(10)) * (1 << 16);
+        Some(route.length(start).raw() * 10_000 / shortest)
+    }
+}
+
+fn scattered(wide: i32, tall: i32, percent: i32, seed: u64) -> BTreeSet<Cell> {
+    let mut random = Rng::new(seed, 0);
+    let cells = (0..tall).flat_map(|y| (0..wide).map(move |x| Cell::new(x, y)));
+    cells.filter(|_| below(&mut random, 100) < percent).collect()
+}
+
+/// Rooms of 20 x 20 cells with doors in most walls, so that some can not be reached.
+fn rooms(wide: i32, tall: i32, seed: u64) -> BTreeSet<Cell> {
+    let mut random = Rng::new(seed, 0);
+    let mut walls: BTreeSet<Cell> = (0..tall)
+        .flat_map(|y| (0..wide).map(move |x| Cell::new(x, y)))
+        .filter(|cell| cell.x % 20 == 0 || cell.y % 20 == 0)
+        .collect();
+    for row in 0..tall / 20 {
+        for column in 0..wide / 20 {
+            for (x, y) in [(20, 0), (0, 20)] {
+                if below(&mut random, 10) < 6 {
+                    let at = 2 + below(&mut random, 15);
+                    for place in 0..2 {
+                        let (right, up) = if x > 0 { (20, at + place) } else { (at + place, y) };
+                        walls.remove(&Cell::new(column * 20 + right, row * 20 + up));
+                    }
+                }
+            }
+        }
+    }
+    walls
+}
+
+/// Asks for many ways, and says how long they are on average and at most, next to the shortest.
+fn many(land: &mut Land, count: u32, seed: u64) -> [i64; 2] {
+    let mut random = Rng::new(seed, 1);
+    let mut all = Vec::new();
+    for _ in 0..count {
+        let (from, to) = (land.free_cell(&mut random), land.free_cell(&mut random));
+        all.extend(land.check(from, to));
+    }
+    assert!(all.len() * 4 > count as _, "too few ways to tell anything: {}", all.len());
+    let average = all.iter().sum::<i64>() / all.len() as i64;
+    let worst = all.iter().copied().fold(0, i64::max);
+    println!(
+        "{} ways, {average} thousandths of the shortest on average, {worst} at most",
+        all.len()
+    );
+    [average, worst]
+}
+
+#[test]
+fn ways_between_scattered_walls_are_found() {
+    let mut land = Land::new(Grid::Square, 200, 150, scattered(200, 150, 25, 1));
+    let [average, worst] = many(&mut land, 150, 2);
+    assert!(average < 1120, "{average}");
+    assert!(worst < 1800, "{worst}");
+}
+
+/// Wide enough for two levels of blocks above the chunks.
+#[test]
+fn ways_across_many_rooms_are_found() {
+    let mut land = Land::new(Grid::Square, 1100, 140, rooms(1100, 140, 3));
+    let [average, worst] = many(&mut land, 60, 4);
+    assert!(average < 1200, "{average}");
+    assert!(worst < 1900, "{worst}");
+}
+
+#[test]
+fn ways_over_hexagons_are_found() {
+    let mut land = Land::new(Grid::HexagonRows, 150, 120, scattered(150, 120, 22, 5));
+    let [average, worst] = many(&mut land, 80, 6);
+    assert!(average < 1150, "{average}");
+    assert!(worst < 1800, "{worst}");
+}
+
+#[test]
+fn ways_over_diamonds_are_found() {
+    let grid = Grid::Isometric;
+    let mut land = Land::new(grid, 120, 120, rooms(120, 120, 7));
+    let mut random = Rng::new(8, 0);
+    for _ in 0..40 {
+        let (from, to) = (land.free_cell(&mut random), land.free_cell(&mut random));
+        let (start, goal) = (land.middle(from), land.middle(to));
+        let route = land.world.route(start, goal, fx!(0.3));
+        assert_eq!(
+            route.end == RouteEnd::Goal,
+            land.shortest(from, to).is_some(),
+            "{from:?} {to:?}"
+        );
+        let mut at = start;
+        for point in &route.points {
+            assert!(land.is_clear(at, *point), "through a wall: {at:?} {point:?}");
+            at = *point;
+        }
+    }
+}
+
+/// What was found before a wall changed does not stay, and a world that has looked before
+/// finds the same as one that has not.
+#[test]
+fn a_changed_wall_changes_the_ways_as_if_they_were_new() {
+    let (wide, tall) = (600, 100);
+    let mut old = Land::new(Grid::Square, wide, tall, rooms(wide, tall, 9));
+    let mut random = Rng::new(10, 0);
+    for round in 0..25 {
+        for _ in 0..12 {
+            let cell = Cell::new(below(&mut random, wide), below(&mut random, tall));
+            let is_wall = !old.is_free(cell);
+            old.set(cell, !is_wall);
+        }
+        // Sometimes a whole wall across the land, and sometimes a hole in one.
+        let column = 20 * (1 + below(&mut random, wide / 20 - 1));
+        for y in 0..tall {
+            old.set(Cell::new(column, y), round % 3 != 0 || y % 20 > 2);
+        }
+        let mut new = Land::new(Grid::Square, wide, tall, old.walls.clone());
+        for _ in 0..6 {
+            let (from, to) = (old.free_cell(&mut random), old.free_cell(&mut random));
+            let (start, goal) = (old.middle(from), old.middle(to));
+            let kept = old.world.route(start, goal, fx!(0.5));
+            let fresh = new.world.route(start, goal, fx!(0.5));
+            assert_eq!(kept, fresh, "round {round}, {from:?} to {to:?}");
+            old.check(from, to);
+        }
+    }
+}
+
+#[test]
+fn a_wide_walker_takes_the_wide_door() {
+    let mut walls = BTreeSet::new();
+    // Much longer than what is looked at, so that the way around it is never the shorter one.
+    for y in -60..90 {
+        // A door of one cell at 5, and one of three at 20.
+        if y != 5 && !(19..22).contains(&y) {
+            walls.insert(Cell::new(15, y));
+        }
+    }
+    let mut land = Land::new(Grid::Square, 30, 30, walls);
+    let (start, goal) = (vec2!(5.5, 5.5), vec2!(25.5, 5.5));
+    let small = land.world.route(start, goal, fx!(0.8));
+    assert_eq!(small.points, [goal]);
+    let big = land.world.route(start, goal, fx!(1.8));
+    assert!(big.points.iter().any(|point| point.y > fx!(19)), "{big:?}");
+    let huge = land.world.route(start, goal, fx!(4.5));
+    assert!(huge.points.iter().any(|point| point.y > fx!(90) || point.y < fx!(-60)), "{huge:?}");
+}
+
+#[test]
+fn a_goal_in_a_wall_is_reached_beside_it() {
+    let walls = (10..20).flat_map(|x| (10..20).map(move |y| Cell::new(x, y))).collect();
+    let mut land = Land::new(Grid::Square, 30, 30, walls);
+    let route = land.world.route(vec2!(2.5, 15.5), vec2!(15.5, 15.5), fx!(0.5));
+    assert_eq!(route.end, RouteEnd::NearGoal);
+    let last = *route.points.last().unwrap();
+    assert!((last - vec2!(15.5, 15.5)).length() < fx!(7), "{last:?}");
+}
+
+/// A walled land with walkers, run tick by tick.
+fn run(world: &mut World, ticks: u32) {
+    for number in world.tick..world.tick + ticks {
+        for system in World::SYSTEMS {
+            (system.run)(world, &Tick { number, inputs: &[Pad::default()] });
+        }
+    }
+}
+
+fn hash(world: &World) -> u64 {
+    let mut hasher = lindworm::StateHasher::new();
+    world.hash_into(&mut hasher);
+    hasher.finish()
+}
+
+fn walker(world: &mut World, position: Vec2, size: Fx, walker: Pathfinder) -> EntityId {
+    let id = world.objects.add("Pathfinder");
+    world.place.set(id, Place::at(position));
+    let size = Vec2::new(size, size);
+    world.collider.set(id, Collider { form: Form::Round, size, ..Collider::default() });
+    world.body.set(id, Body { gravity: Fx::ZERO, ..Body::default() });
+    world.pathfinder.set(id, walker);
+    id
+}
+
+/// A wall from top to bottom with a door at its lower end.
+fn walled() -> Land {
+    let walls = (0..40).filter(|y| !(2..4).contains(y)).map(|y| Cell::new(20, y)).collect();
+    let mut land = Land::new(Grid::Square, 40, 40, walls);
+    for x in -1..=40 {
+        for (x, y) in [(x, -1), (x, 40), (-1, x), (40, x)] {
+            land.set(Cell::new(x, y), true);
+        }
+    }
+    land
+}
+
+#[test]
+fn a_walker_goes_around_the_wall_and_arrives() {
+    let mut land = walled();
+    let goal = vec2!(30.5, 30.5);
+    let id = walker(
+        &mut land.world,
+        vec2!(5.5, 30.5),
+        fx!(0.6),
+        Pathfinder { speed: Fx::int(8), ..Pathfinder::default() },
+    );
+    land.world.pathfinder[id].go_to(goal);
+    let mut lowest = Fx::int(100);
+    for _ in 0..800 {
+        run(&mut land.world, 1);
+        lowest = lowest.min(land.world.place[id].position.y);
+    }
+    let walker = &land.world.pathfinder[id];
+    assert!(walker.is_there(), "at {:?}", land.world.place[id].position);
+    assert!((land.world.place[id].position - goal).length() < fx!(0.3));
+    assert!(lowest < fx!(4.5), "through the door: {lowest:?}");
+    assert_eq!(land.world.body[id].velocity, Vec2::ZERO);
+}
+
+#[test]
+fn a_walker_without_a_way_says_so() {
+    let mut walls = BTreeSet::new();
+    for at in 10..=16 {
+        walls.extend([Cell::new(at, 10), Cell::new(at, 16), Cell::new(10, at), Cell::new(16, at)]);
+    }
+    let mut land = Land::new(Grid::Square, 30, 30, walls);
+    let id = walker(
+        &mut land.world,
+        vec2!(2.5, 2.5),
+        fx!(0.6),
+        Pathfinder { speed: Fx::int(10), ..Pathfinder::default() },
+    );
+    land.world.pathfinder[id].go_to(vec2!(13.5, 13.5));
+    run(&mut land.world, 600);
+    assert!(land.world.pathfinder[id].is_stuck());
+    assert!((land.world.place[id].position - vec2!(13.5, 13.5)).length() < fx!(8));
+}
+
+#[test]
+fn a_wall_built_in_the_way_is_walked_around() {
+    let mut land = Land::new(Grid::Square, 40, 40, BTreeSet::new());
+    let id = walker(
+        &mut land.world,
+        vec2!(2.5, 20.5),
+        fx!(0.6),
+        Pathfinder { speed: Fx::int(6), ..Pathfinder::default() },
+    );
+    land.world.pathfinder[id].go_to(vec2!(35.5, 20.5));
+    run(&mut land.world, 90);
+    for y in 5..36 {
+        land.set(Cell::new(20, y), true);
+    }
+    run(&mut land.world, 900);
+    assert!(land.world.pathfinder[id].is_there(), "at {:?}", land.world.place[id].position);
+}
+
+#[test]
+fn many_walkers_arrive_around_one_place() {
+    let mut land = walled();
+    let mut ids = Vec::new();
+    for x in 0..8 {
+        for y in 0..6 {
+            let at = Vec2::new(Fx::int(2 + x), Fx::int(28 + y));
+            let id = walker(
+                &mut land.world,
+                at,
+                fx!(0.6),
+                Pathfinder { speed: Fx::int(6), ..Pathfinder::default() },
+            );
+            land.world.pathfinder[id].go_to(vec2!(32.5, 32.5));
+            ids.push(id);
+        }
+    }
+    run(&mut land.world, 1500);
+    let there = ids.iter().filter(|id| land.world.pathfinder[**id].is_there()).count();
+    assert!(there >= ids.len() - 2, "{there} of {}", ids.len());
+    for (first, one) in ids.iter().enumerate() {
+        for other in ids.iter().skip(first + 1) {
+            let apart =
+                (land.world.place[*one].position - land.world.place[*other].position).length();
+            assert!(apart > fx!(0.3), "on top of each other: {apart:?}");
+        }
+    }
+}
+
+#[test]
+fn a_walker_follows_an_object() {
+    let mut land = Land::new(Grid::Square, 30, 30, BTreeSet::new());
+    let prey = land.world.objects.add("Prey");
+    land.world.place.set(prey, Place::at(vec2!(20, 5)));
+    let id = walker(
+        &mut land.world,
+        vec2!(2, 5),
+        fx!(0.6),
+        Pathfinder { speed: Fx::int(8), to: Some(prey), ..Pathfinder::default() },
+    );
+    run(&mut land.world, 240);
+    assert!(land.world.pathfinder[id].is_there());
+    land.world.place[prey].position = vec2!(10, 20);
+    run(&mut land.world, 240);
+    assert!(
+        (land.world.place[id].position - vec2!(10, 20)).length() < fx!(1),
+        "{:?}",
+        land.world.place[id].position
+    );
+}
+
+#[test]
+fn walkers_that_pass_walk_through_each_other() {
+    let mut land = Land::new(Grid::Square, 30, 30, BTreeSet::new());
+    let pass = |speed| Pathfinder { speed, others: Others::Passes, ..Pathfinder::default() };
+    let one = walker(&mut land.world, vec2!(5, 5), fx!(0.8), pass(Fx::int(5)));
+    let other = walker(&mut land.world, vec2!(15, 5), fx!(0.8), pass(Fx::int(5)));
+    land.world.pathfinder[one].go_to(vec2!(15, 5));
+    land.world.pathfinder[other].go_to(vec2!(5, 5));
+    run(&mut land.world, 180);
+    assert!(land.world.pathfinder[one].is_there() && land.world.pathfinder[other].is_there());
+    let at = [one, other].map(|id| land.world.place[id].position);
+    assert!(
+        (at[0] - vec2!(15, 5)).length() < fx!(0.2) && (at[1] - vec2!(5, 5)).length() < fx!(0.2),
+        "{at:?}"
+    );
+}
+
+#[test]
+fn a_follower_goes_along_its_track() {
+    let mut land = Land::new(Grid::Square, 30, 30, BTreeSet::new());
+    let track = land.world.objects.add("Track");
+    land.world.place.set(track, Place::at(vec2!(10, 10)));
+    let points = lindworm::Path::new([vec2!(0, 0), vec2!(4, 0), vec2!(4, 3)]);
+    land.world.track.set(track, Track { points, closed: false });
+    let id = land.world.objects.add("Train");
+    land.world.place.set(id, Place::default());
+    let follower = Follower {
+        track: Some(track),
+        speed: Fx::int(1),
+        end: AtEnd::TurnsBack,
+        ..Follower::default()
+    };
+    land.world.follower.set(id, follower);
+    let at = |land: &Land| land.world.place[id].position;
+    run(&mut land.world, 1);
+    assert_eq!(at(&land), vec2!(10, 10));
+    run(&mut land.world, 120);
+    assert!((at(&land) - vec2!(12, 10)).length() < fx!(0.05), "{:?}", at(&land));
+    run(&mut land.world, 180);
+    assert!((at(&land) - vec2!(14, 11)).length() < fx!(0.05), "{:?}", at(&land));
+    // Seven units there, and two on the way back.
+    run(&mut land.world, 240);
+    assert!((at(&land) - vec2!(14, 11)).length() < fx!(0.05), "{:?}", at(&land));
+}
+
+/// The same run on one core and on all of them, and after going back.
+#[test]
+fn walkers_take_the_same_ways_every_time() {
+    let run_one = || {
+        let mut land = Land::new(Grid::Square, 120, 120, rooms(120, 120, 11));
+        let mut random = Rng::new(12, 0);
+        let goals: Vec<Vec2> = (0..3)
+            .map(|_| {
+                let cell = land.free_cell(&mut random);
+                land.middle(cell)
+            })
+            .collect();
+        for number in 0..400 {
+            let cell = land.free_cell(&mut random);
+            let at = land.middle(cell);
+            let id = walker(
+                &mut land.world,
+                at,
+                fx!(0.6),
+                Pathfinder { speed: Fx::int(5), ..Pathfinder::default() },
+            );
+            land.world.pathfinder[id].go_to(goals[number % 3]);
+        }
+        let mut copy = None;
+        for tick in 0..200 {
+            if tick == 60 {
+                copy = Some(land.world.clone());
+            }
+            run(&mut land.world, 1);
+        }
+        let mut copy = copy.unwrap();
+        run(&mut copy, 140);
+        assert_eq!(hash(&copy), hash(&land.world), "after going back");
+        hash(&land.world)
+    };
+    lindworm_crew::use_cores(1);
+    let alone = run_one();
+    lindworm_crew::use_cores(8);
+    let together = run_one();
+    assert_eq!(alone, together);
+}

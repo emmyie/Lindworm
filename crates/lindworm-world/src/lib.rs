@@ -58,6 +58,7 @@ mod trail;
 mod transition;
 mod tween;
 mod view;
+mod ways;
 mod writing;
 
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
@@ -114,6 +115,7 @@ pub use timer::{Lifetime, Timer};
 pub use trail::{Bend, Ribbon, Trail};
 pub use transition::Transition;
 pub use tween::{Ease, Plays, Tween};
+pub use ways::{AtEnd, Follower, Others, Pathfinder, Route, RouteEnd, Track, Walk};
 pub use writing::{Align, FontFile, Piece, Text, Vertical, pieces, with_values};
 
 /// What the macros need.
@@ -146,6 +148,7 @@ pub mod __private {
     pub use crate::timer::Aging;
     pub use crate::transition::begin_transition;
     pub use crate::tween::{TweenPart, Tweening};
+    pub use crate::ways::{Routing, Ways, route, route_of};
     pub use alloc::format;
     pub use alloc::string::String;
     pub use alloc::sync::Arc;

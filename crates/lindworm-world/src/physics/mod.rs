@@ -30,14 +30,20 @@ mod touches;
 mod world;
 
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 
 use lindworm_sim::{Angle, EntityId, Table};
 
 use crate::project::hide;
-use crate::{Body, Collider, Hinge, Log, Objects, Place, Project, Resting, Scene, Tiles};
+use crate::{
+    Body, Collider, Hinge, Log, Objects, Pathfinder, Place, Project, Resting, Scene, Tiles,
+};
+pub(crate) use convex::Convex;
 use fine::Fine;
 pub use index::{Index, Indexed};
+pub(crate) use inside::Inside;
 pub use line::{Hit, on_line};
+pub(crate) use list::Marks;
 pub use near::near;
 use solver::{Mover, STEPS};
 pub use touches::{Touch, Touches};
@@ -50,6 +56,7 @@ pub struct Moving<'a> {
     pub collider: &'a mut Table<Collider>,
     pub hinge: &'a mut Table<Hinge>,
     pub tiles: &'a mut Table<Tiles>,
+    pub pathfinder: &'a mut Table<Pathfinder>,
     pub scenes: &'a Arc<Scene>,
     pub touches: &'a mut Touches,
     pub resting: &'a mut Resting,
@@ -75,6 +82,22 @@ pub fn physics(world: &mut impl Project) {
 /// also counts for its tiles.
 pub fn is_solid(collider: &Table<Collider>, id: EntityId) -> bool {
     collider.get(id).is_none_or(|collider| collider.solid)
+}
+
+/// The forms of a collider, where they are in the world while nothing moves it. Ways go around
+/// them.
+pub(crate) fn outlines(id: EntityId, collider: &Collider, place: &Place) -> Vec<Convex> {
+    let placed = |part: solver::Part| {
+        let along = fine::Fine2::from_turn(part.turn);
+        let (center, half, is_round) = (part.offset, part.half, part.is_round);
+        let solid = solid::Solid { center, along, half, is_round };
+        match part.convex {
+            Some(form) => form.placed(&solid),
+            None if is_round => Convex::circle(half.x).placed(&solid),
+            None => Convex::rect(half).placed(&solid),
+        }
+    };
+    parts::still_parts(id, collider, place).into_iter().map(placed).collect()
 }
 
 /// How far a mover can get in the small steps of a tick, for something that reaches

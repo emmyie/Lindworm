@@ -19,6 +19,7 @@ use crate::timer::{Aging, end_lifetimes};
 use crate::transition::advance_transitions;
 use crate::tween::{TweenPart, Tweening, tween_all};
 use crate::view::{Cameras, view_with_mouse};
+use crate::ways::{Routing, move_walkers};
 use crate::writing::write_on;
 use crate::{
     AnyRows, AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing,
@@ -27,6 +28,7 @@ use crate::{
     Sheet, Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
     Transition, Tween,
 };
+use crate::{Follower, Pathfinder, Track};
 
 pub const TICKS_PER_SECOND: u32 = 60;
 
@@ -55,6 +57,9 @@ pub struct Blocks<'a> {
     pub trail: &'a Table<Trail>,
     pub line: &'a Table<Line>,
     pub far: &'a Table<Far>,
+    pub pathfinder: &'a Table<Pathfinder>,
+    pub follower: &'a Table<Follower>,
+    pub track: &'a Table<Track>,
     pub resting: &'a Resting,
     pub regions: &'a Regions,
     /// The seed of the run.
@@ -129,6 +134,9 @@ pub trait Project: Game<Input = Pad, Start = Scene> {
     fn aging(&mut self) -> Aging<'_>;
 
     fn filming(&mut self) -> Filming<'_>;
+
+    #[doc(hidden)]
+    fn routing(&mut self) -> Routing<'_>;
 
     fn interface(&mut self) -> Interface<'_>;
 
@@ -515,8 +523,19 @@ pub fn begin_tick(
 
 /// The components that came after 0.1.7 and are not for menus. They are only a part of the hash
 /// while something uses them.
-pub const EFFECT_TABLES: [&str; 8] =
-    ["particles", "tween", "transition", "drawing", "backdrop", "trail", "line", "far"];
+pub const EFFECT_TABLES: [&str; 11] = [
+    "particles",
+    "tween",
+    "transition",
+    "drawing",
+    "backdrop",
+    "trail",
+    "line",
+    "far",
+    "pathfinder",
+    "follower",
+    "track",
+];
 
 /// The objects of the scene have the same IDs in every round, and those that
 /// rules add never get an old one.
@@ -554,8 +573,19 @@ pub(crate) fn hide(world: &mut impl Project, places: Option<Arc<Vec<u64>>>) {
 }
 
 /// The tables of what can be seen or touched, and so can rest far away.
-const RESTABLE: [&str; 9] =
-    ["shape", "sprite", "text", "drawing", "particles", "collider", "body", "trail", "line"];
+const RESTABLE: [&str; 11] = [
+    "shape",
+    "sprite",
+    "text",
+    "drawing",
+    "particles",
+    "collider",
+    "body",
+    "trail",
+    "line",
+    "pathfinder",
+    "follower",
+];
 /// Maps, cameras and what stays on the screen never rest.
 const NEVER_REST: [&str; 4] = ["tiles", "camera", "overlay", "backdrop"];
 
@@ -606,6 +636,7 @@ pub fn move_world(world: &mut impl Project) {
         let stopped = world.blocks().resting.stopped();
         hide(world, stopped);
         tween_all(world.tweening(TweenPart::World));
+        move_walkers(world);
         hide(world, None);
         remove_gone(world);
     }
@@ -763,6 +794,9 @@ macro_rules! project {
             trail: $crate::Trail,
             line: $crate::Line,
             far: $crate::Far,
+            pathfinder: $crate::Pathfinder,
+            follower: $crate::Follower,
+            track: $crate::Track,
             overlay: $crate::Overlay,
             pin: $crate::Pin,
             stack: $crate::Stack,
@@ -825,6 +859,8 @@ macro_rules! __world {
             pub __resting: $crate::Resting,
             #[doc(hidden)]
             pub __regions: $crate::Regions,
+            #[doc(hidden)]
+            pub __ways: $crate::__private::Ways,
             /// The seed of the run, which the land of generated levels is made with.
             #[doc(hidden)]
             pub __seed: u64,
@@ -862,6 +898,7 @@ macro_rules! __world {
                     __loose: ::core::default::Default::default(),
                     __resting: ::core::default::Default::default(),
                     __regions: ::core::default::Default::default(),
+                    __ways: ::core::default::Default::default(),
                     __seed: seed,
                 }
             }
@@ -902,6 +939,24 @@ macro_rules! __world {
             #[allow(dead_code, reason = "not every game needs it")]
             pub fn passed(&self, id: $crate::EntityId) -> u32 {
                 self.__resting.passed(id, self.tick)
+            }
+
+            /// The way around walls from one place to another, for something this wide. It is
+            /// searched at once. A [`pathfinder`](crate::Pathfinder) finds its own ways.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn route(
+                &mut self,
+                from: $crate::Vec2,
+                to: $crate::Vec2,
+                width: $crate::Fx,
+            ) -> $crate::Route {
+                $crate::__private::route(self, from, to, width)
+            }
+
+            /// The same from where an object is, with its width and what its collider meets.
+            #[allow(dead_code, reason = "not every game needs it")]
+            pub fn route_of(&mut self, id: $crate::EntityId, to: $crate::Vec2) -> $crate::Route {
+                $crate::__private::route_of(self, id, to)
             }
 
             /// Whether what is at a place is in the world. It always is, unless the level is
@@ -1284,6 +1339,7 @@ macro_rules! __world {
                     __loose: self.__loose.rebuilt(),
                     __resting: self.__resting.clone(),
                     __regions: self.__regions.rebuilt(),
+                    __ways: self.__ways.rebuilt(),
                     __seed: self.__seed,
                 }
             }
@@ -1300,6 +1356,7 @@ macro_rules! __world {
                     __loose,
                     __resting,
                     __regions,
+                    __ways,
                     __seed,
                 } = now;
                 self.tick = *tick;
@@ -1320,6 +1377,7 @@ macro_rules! __world {
                 self.__loose.clone_from(__loose);
                 self.__resting.clone_from(__resting);
                 self.__regions.clone_from(__regions);
+                self.__ways.clone_from(__ways);
                 self.__seed = *__seed;
             }
 
@@ -1345,6 +1403,8 @@ macro_rules! __world {
                     __loose: loose,
                     __resting: resting,
                     __regions: regions,
+                    // It only says what the maps and colliders say.
+                    __ways: _,
                     // The same in every run of this recording, and in the hash of the regions.
                     __seed: _,
                 } = self;
@@ -1422,6 +1482,9 @@ macro_rules! __world {
                     trail: &self.trail,
                     line: &self.line,
                     far: &self.far,
+                    pathfinder: &self.pathfinder,
+                    follower: &self.follower,
+                    track: &self.track,
                     resting: &self.__resting,
                     regions: &self.__regions,
                     seed: self.__seed,
@@ -1459,6 +1522,7 @@ macro_rules! __world {
                     hinge: &mut self.hinge,
                     resting: &mut self.__resting,
                     tiles: &mut self.tiles,
+                    pathfinder: &mut self.pathfinder,
                     scenes: self.__beginning.shared(),
                     touches: &mut self.touches,
                     index: &mut self.__index,
@@ -1553,6 +1617,26 @@ macro_rules! __world {
                     lifetime: &mut self.lifetime,
                     animation: &self.animation,
                     particles: &self.particles,
+                }
+            }
+
+            fn routing(&mut self) -> $crate::__private::Routing<'_> {
+                $crate::__private::Routing {
+                    objects: &mut self.objects,
+                    place: &mut self.place,
+                    collider: &mut self.collider,
+                    body: &mut self.body,
+                    tiles: &mut self.tiles,
+                    pathfinder: &mut self.pathfinder,
+                    follower: &mut self.follower,
+                    track: &mut self.track,
+                    line: &mut self.line,
+                    overlay: &mut self.overlay,
+                    pin: &mut self.pin,
+                    sheets: self.__beginning.sheets(),
+                    ways: &mut self.__ways,
+                    tick: self.tick,
+                    steps: self.__beginning.game().way_steps.max(0).cast_unsigned(),
                 }
             }
 
