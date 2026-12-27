@@ -99,6 +99,10 @@ pub struct Painted {
     /// Every tile is a frame of this picture. The number of the frame means nothing.
     pub frame: Frame,
     pub cells: Cells,
+    /// See [`Sheet::important`](crate::Sheet::important).
+    pub important: Vec<i32>,
+    /// See [`Sheet::map_colors`](crate::Sheet::map_colors).
+    pub map_colors: Vec<(i32, Color)>,
     /// Some tiles are shown as others for now, because they move.
     pub swaps: Vec<Swap>,
     pub grid: Grid,
@@ -264,6 +268,11 @@ impl Painted {
             frame: Frame::new(&sprite, blocks, false),
             cells: tiles.cells.clone(),
             swaps: sheet.map_or_else(Vec::new, |sheet| sheet.swaps(tiles.age)),
+            important: sheet
+                .map_or_else(Vec::new, |sheet| sheet.important.iter().copied().collect()),
+            map_colors: sheet.map_or_else(Vec::new, |sheet| {
+                sheet.map_colors.iter().map(|(number, color)| (*number, *color)).collect()
+            }),
             grid: sheet.map_or(Grid::Square, |sheet| sheet.grid),
             ground: sheet.and_then(|sheet| sheet.ground),
             by_row: tiles.by_row && is_sorted && layer.is_none(),

@@ -62,19 +62,10 @@ mod tests {
     use lindworm_world::Tile;
 
     use super::*;
-    use crate::{Drawn, FrameInfo, MapInfo};
+    use crate::{Drawn, MapInfo};
 
     fn picture(cells: &Cells) -> Vec<Scenery> {
-        let map = MapInfo {
-            frame: FrameInfo::default(),
-            cells: cells.clone(),
-            gone: None,
-            swaps: Vec::new(),
-            grid: Default::default(),
-            ground: None,
-            by_row: false,
-            start: [0; 2],
-        };
+        let map = MapInfo { cells: cells.clone(), ..MapInfo::default() };
         let item = Drawn {
             object: 7,
             center: [0.0; 2],

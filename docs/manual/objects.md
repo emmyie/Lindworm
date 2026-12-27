@@ -182,7 +182,7 @@ A map: a grid that you paint with small pictures, for floors, walls and whole le
 - Tiles can [move](editor.md#moving-tiles), such as water.
 - One object is one layer. For something that hangs over the player, add a second map with a higher **Order**.
 - [Rules can read and change maps](code.md#maps) while the game runs.
-- Far out, where a cell is only a few pixels on the screen, the game and the editor draw a small picture of each part of a map in place of its tiles, in which every pixel is the mean color of the tiles of a cell or of some cells next to each other. A map of millions of cells stays as fast as a small one. Tiles fade into it over a range of zoom, so that nothing jumps.
+- Far out, where a cell is only a few pixels on the screen, the game and the editor draw a small picture of each part of a map in place of its tiles, in which every pixel is the mean color of the tiles of a cell or of some cells next to each other. A map of millions of cells stays as fast as a small one. Tiles fade into it over a range of zoom, so that nothing jumps. You can say which tiles [stay visible there, and give them their own colors](editor.md#tiles-far-out).
 
 ### Text
 

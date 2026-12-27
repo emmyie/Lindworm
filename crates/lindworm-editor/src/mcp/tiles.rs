@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 use lindworm_document::{Change, Document};
 use lindworm_world::{
-    Cell, Cells, Fx, Grid, Ground, Joints, Paint, Part, Sheet, Tile, TileForm, TileKind,
+    Cell, Cells, Color, Fx, Grid, Ground, Joints, Paint, Part, Sheet, Tile, TileForm, TileKind,
     is_clip_name, paint,
 };
 use serde::Deserialize;
@@ -267,6 +267,36 @@ pub fn change_solid(sheet: &mut Sheet, solid: &BTreeMap<String, String>) -> Resu
     Ok(())
 }
 
+/// All tiles that stay visible on a map that is drawn far out, such as `0-3 7`. An empty text
+/// takes all of them away.
+pub fn change_important(sheet: &mut Sheet, tiles: &str) -> Result<(), String> {
+    sheet.important = numbers(sheet.count(), tiles)?.into_iter().collect();
+    Ok(())
+}
+
+/// Such as `8a5a2b` with `0-3 7`: the color of these tiles far out. `none` takes it away.
+pub fn change_map_colors(
+    sheet: &mut Sheet,
+    colors: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    for (color, tiles) in colors {
+        let is_none = color == "none";
+        let color = Color::parse(color);
+        if color.is_none() && !is_none {
+            return Err("`map_colors` takes colors such as 8a5a2b, and none".to_owned());
+        }
+        // As with solid parts, a color can be left on a tile that no longer exists.
+        let count = if color.is_some() { sheet.count() } else { MOST_TILES };
+        for tile in numbers(count, tiles)? {
+            match color {
+                Some(color) => sheet.map_colors.insert(tile, color),
+                None => sheet.map_colors.remove(&tile),
+            };
+        }
+    }
+    Ok(())
+}
+
 /// More tiles than any picture can be cut into.
 const MOST_TILES: i32 = Sheet::MOST * Sheet::MOST;
 
@@ -355,7 +385,8 @@ pub fn about_tiles(sheet: &Sheet) -> String {
     let mut about = String::new();
     // The file has the shortest way to write this.
     for line in sheet.write().lines().filter(|line| {
-        ["grid ", "ground ", "solid ", "moving "].iter().any(|start| line.starts_with(start))
+        let starts = ["grid ", "ground ", "solid ", "moving ", "important ", "map_color "];
+        starts.iter().any(|start| line.starts_with(start))
     }) {
         let _ = write!(about, ", {line}");
     }

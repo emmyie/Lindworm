@@ -202,6 +202,8 @@ As with interfaces, a game without effects keeps its hashes: their empty tables 
 
 Rules and sceneries only know the names of pictures. `lindworm-player` loads the files and puts them into one large picture for the graphics card. The editor reads them from the project, and exported games contain them.
 
+A sheet of pictures is also kept in smaller copies, each half as large as the one before, and the shader takes the copy in which a pixel is about as large as a pixel of the screen (`lindworm-draw/src/atlas.rs`, `shapes.wgsl`). Far out, where a cell of a map is only a few pixels, `lindworm-player/src/charts.rs` draws a chunk of 16 x 16 cells as one picture in a second texture, in which every pixel is the mean color of one or more cells. A chart is made again only when its chunk changes, so a map of millions of cells costs as much as what is seen of it.
+
 ### Texts
 
 Rules know what a text says and how many letters of it have appeared, but never how large it is: that depends on the font, and measuring one needs numbers with fractions that differ between computers. So `pieces` in `writing.rs` splits a text at its marks for the rules, and `lindworm-player` puts the letters into lines when it draws.

@@ -176,6 +176,8 @@ fn changes(values: &Value) -> Value {
             "description": format!("Only for picture: which tiles things cannot go through, by the solid part of the tile, such as {{\"full\": \"0-3 7\"}}. `none` takes it away. The names say where the solid part is. Two directions are a slope, and low and high are the halves of a gentle slope that is two tiles long. The platforms only stop what comes from above, and right and left say where a sloped one is high: {}.", TileForm::all().map(TileForm::name).collect::<Vec<_>>().join(", ")),
             "additionalProperties": { "type": "string" }
         },
+        "important": { "type": "string", "description": "Only for picture: all tiles that stay visible on a map that is drawn far out, where a pixel of the screen stands for many cells, such as roads and rivers: \"2 5-7\". An empty text takes all of them away." },
+        "map_colors": { "type": "object", "description": "Only for picture: the color that tiles have on a map that is drawn far out, instead of the mean of their pixels, such as {\"8a5a2b\": \"2 5-7\"}. `none` takes it away.", "additionalProperties": { "type": "string" } },
         "moving": {
             "type": "object",
             "description": "Only for picture: tiles that show several frames in turn, such as water, by their numbers, as in {\"64-67\": {\"frames\": 4, \"step\": 4, \"speed\": 6}}. In a map, use the first frame. All that are the same move at the same time. null lets them stand still.",

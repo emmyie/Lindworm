@@ -8,6 +8,7 @@ use lindworm_link::{
 };
 use lindworm_world::{Cell, Cells, Pad, Quarters, Tile, longest};
 
+use crate::charts::Shade;
 use crate::{Media, Pictures, TileLook};
 
 /// Width by height of most screens.
@@ -142,11 +143,18 @@ fn chart(canvas: &mut Canvas, item: &Drawn, map: &MapInfo, pictures: &Pictures, 
     }
     let seen = seen_part(canvas, item, 0.0);
     let seen = seen.map(|[x, y]| [x + map.start[0], y + map.start[1]]);
-    let mut colors = BTreeMap::new();
-    let mut color = |tile: Tile| {
-        *colors.entry(tile.number).or_insert_with(|| pictures.mean(&map.frame, tile.number))
+    let mut shades = BTreeMap::new();
+    let mut shade = |tile: Tile| {
+        *shades.entry(tile.number).or_insert_with(|| {
+            let own = map.map_colors.iter().find(|(number, _)| *number == tile.number);
+            let color = match own {
+                Some((_, color)) => Color(*color).premultiplied(),
+                None => pictures.mean(&map.frame, tile.number),
+            };
+            Shade { color, is_important: map.important.contains(&tile.number) }
+        })
     };
-    pictures.charts().paint(canvas, item, map, seen, strength, &mut color);
+    pictures.charts().paint(canvas, item, map, seen, strength, &mut shade);
 }
 
 /// The same item, this much more transparent.
@@ -811,8 +819,7 @@ mod tests {
         let frame =
             FrameInfo { picture: "a.png".into(), columns: 8, rows: 8, ..Default::default() };
         let swaps = Vec::new();
-        let look =
-            MapInfo { frame, cells, gone: None, swaps, grid, ground, by_row: false, start: [0; 2] };
+        let look = MapInfo { frame, cells, swaps, grid, ground, ..MapInfo::default() };
         let look = DrawnLook::Tiles(look);
         Drawn { look, half: [0.5, 0.3], angle, ..scenery(1, 0.7, 0.0).items.remove(0) }
     }

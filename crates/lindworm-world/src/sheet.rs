@@ -1,5 +1,5 @@
 use alloc::borrow::ToOwned;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -8,7 +8,7 @@ use lindworm_sim::Fx;
 
 use crate::field::short;
 use crate::rebuild::Rebuild;
-use crate::{Grid, Joints, SceneError, Swap, TICKS_PER_SECOND, TileForm, TileKind};
+use crate::{Color, Grid, Joints, SceneError, Swap, TICKS_PER_SECOND, TileForm, TileKind};
 
 const HEADER: &str = "lindworm-frames 1";
 
@@ -52,6 +52,11 @@ pub struct Sheet {
     /// A picture that is drawn smaller than it is shows single pixels of it then, and not the
     /// mean of those next to each other.
     pub sharp_when_small: bool,
+    /// Tiles that stay visible on a map that is drawn far out, where a pixel of the screen
+    /// stands for many cells, such as those of a road.
+    pub important: BTreeSet<i32>,
+    /// The colors of tiles on a map that is drawn far out, instead of the mean of their pixels.
+    pub map_colors: BTreeMap<i32, Color>,
     /// How many pixels at each side of a frame keep their shape when a sprite with it gets
     /// larger, such as the corners of a panel. Only what is between them is stretched. With 0,
     /// all of it is.
@@ -138,12 +143,15 @@ impl Rebuild for Sheet {
     fn rebuilt(&self) -> Sheet {
         let Sheet { picture, columns, rows, smooth, edge, edge_size, clips, .. } = self;
         let Sheet { grid, ground, forms, motions, kinds, sharp_when_small, .. } = self;
+        let Sheet { important, map_colors, .. } = self;
         Sheet {
             picture: picture.clone(),
             columns: *columns,
             rows: *rows,
             smooth: *smooth,
             sharp_when_small: *sharp_when_small,
+            important: important.clone(),
+            map_colors: map_colors.clone(),
             edge: *edge,
             edge_size: *edge_size,
             grid: *grid,
@@ -172,6 +180,8 @@ impl Sheet {
             rows: 1,
             smooth: None,
             sharp_when_small: false,
+            important: BTreeSet::new(),
+            map_colors: BTreeMap::new(),
             edge: 0,
             edge_size: Sheet::EDGE_SIZE,
             grid: Grid::Square,
@@ -287,6 +297,22 @@ impl Sheet {
                 lines.push(format!("solid {}{tiles}", form.name()));
             }
         }
+        if !self.important.is_empty() {
+            lines.push(format!("important{}", ranges(self.important.iter().copied())));
+        }
+        let mut colors: Vec<Color> = Vec::new();
+        for color in self.map_colors.values() {
+            if !colors.contains(color) {
+                colors.push(*color);
+            }
+        }
+        for color in colors {
+            let tiles = self.map_colors.iter().filter(|(_, other)| **other == color);
+            let tiles = ranges(tiles.map(|(number, _)| *number));
+            let [red, green, blue, alpha] = color.0;
+            let alpha = if alpha == 255 { String::new() } else { format!("{alpha:02x}") };
+            lines.push(format!("map_color {red:02x}{green:02x}{blue:02x}{alpha}{tiles}"));
+        }
         for motion in &self.motions {
             let TileMotion { first, last, frames, step, speed } = motion;
             let tiles = ranges(*first..=*last);
@@ -351,6 +377,13 @@ impl Sheet {
             }
             (0, "animation") => self.clips.push(Clip::new(rest, 0, 0)),
             (0, "solid") => self.read_solid(rest)?,
+            (0, "important") => self.important.extend(frames(rest)?),
+            (0, "map_color") => {
+                let (color, tiles) =
+                    rest.split_once(' ').ok_or("expected a color and its tiles")?;
+                let color = Color::parse(color).ok_or("expected a color such as ff8800")?;
+                self.map_colors.extend(frames(tiles)?.into_iter().map(|number| (number, color)));
+            }
             (0, "moving") => self.motions.push(motion(rest)?),
             (0, "kind") if self.kind(rest).is_some() => {
                 return Err("the picture already has a kind of tiles with this name");
@@ -403,14 +436,19 @@ impl Sheet {
     fn read_solid(&mut self, text: &str) -> Result<(), &'static str> {
         let (name, tiles) = text.split_once(' ').ok_or("expected a form and its tiles")?;
         let form = TileForm::named(name).ok_or("there is no solid form with this name")?;
-        for tiles in tiles.split_whitespace() {
-            let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
-            for number in frame(first)?..=frame(last)? {
-                self.forms.insert(number, form);
-            }
-        }
+        self.forms.extend(frames(tiles)?.into_iter().map(|number| (number, form)));
         Ok(())
     }
+}
+
+/// Tiles such as `0-3 7`.
+fn frames(text: &str) -> Result<Vec<i32>, &'static str> {
+    let mut found = Vec::new();
+    for tiles in text.split_whitespace() {
+        let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
+        found.extend(frame(first)?..=frame(last)?);
+    }
+    Ok(found)
 }
 
 /// Numbers from the lowest to the highest, with a space before each, such as
@@ -480,6 +518,9 @@ edge 5
 edge_size 0.25
 solid full 0-3 7
 solid bottom-right 9
+important 12-14
+map_color ff8800 2 5
+map_color 00000080 6
 
 animation flow
   frames 20 23
@@ -498,6 +539,8 @@ kind water
         assert_eq!(sheet.kind_of(20).map(|kind| kind.name.as_str()), Some("water"));
         let corner = sheet.kind("wall").and_then(|kind| kind.joints(0)).unwrap();
         assert!(corner.has([1, -1]) && !corner.has([-1, 0]));
+        assert_eq!(sheet.important, BTreeSet::from([12, 13, 14]));
+        assert_eq!(sheet.map_colors.get(&5), Some(&Color::hex(0xff_8800)));
     }
 
     #[test]

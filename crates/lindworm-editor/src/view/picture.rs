@@ -552,9 +552,9 @@ mod tests {
 
     const AREA: Rect = Rect { left: 1000.0, top: 0.0, width: 280.0, height: 720.0 };
     /// Inside of the first frame.
-    const FIRST_FRAME: [f32; 2] = [1060.0, HEADER + 136.0];
+    const FIRST_FRAME: [f32; 2] = [1060.0, HEADER + 166.0];
     /// The row below the picture, the columns, the rows and the cells.
-    const SMOOTH: [f32; 2] = [1118.0, HEADER + 182.0 + 3.5 * (ROW + 3.0)];
+    const SMOOTH: [f32; 2] = [1118.0, HEADER + 212.0 + 3.5 * (ROW + 3.0)];
 
     /// The panel of a picture with four frames and an animation, which an object
     /// plays.

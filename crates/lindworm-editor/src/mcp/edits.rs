@@ -188,6 +188,11 @@ pub struct PictureEdit {
     /// The tiles of each form.
     #[serde(default)]
     solid: BTreeMap<String, String>,
+    /// All tiles that stay visible far out.
+    important: Option<String>,
+    /// The tiles of each color that they have far out.
+    #[serde(default)]
+    map_colors: BTreeMap<String, String>,
     /// `None` removes the kind.
     #[serde(default)]
     kinds: BTreeMap<String, Option<KindEdit>>,
@@ -674,6 +679,10 @@ fn change_picture(
         change_clip(&mut sheet, &name, edit)?;
     }
     tiles::change_solid(&mut sheet, &edit.solid)?;
+    if let Some(important) = &edit.important {
+        tiles::change_important(&mut sheet, important)?;
+    }
+    tiles::change_map_colors(&mut sheet, &edit.map_colors)?;
     for (name, edit) in edit.kinds {
         tiles::change_kind(&mut sheet, &name, edit)?;
     }
@@ -1159,6 +1168,28 @@ mod tests {
         assert!(problem.contains("these kinds have tiles that do not exist: wall."), "{problem}");
         let gone = json!({ "wall": { "tiles": { "3": null } } });
         edit(json!({ "columns": 2, "solid": { "none": "2-3" }, "kinds": gone })).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tiles_can_stay_visible_far_out_and_have_their_own_color_there() {
+        let root = env::temp_dir().join(format!("lindworm-far-{}", process::id()));
+        let folder = Folder::create(&root, "Far").unwrap();
+        crate::pictures::tests::write(&folder, "land.png", 64, 16);
+        let mut document = Document::new(Scene::default());
+        let mut edit = |mut change: Value| {
+            change["op"] = json!("picture");
+            change["picture"] = json!("land.png");
+            apply(&folder, &mut document, &[], serde_json::from_value(change).unwrap())?;
+            Ok::<String, String>(tiles::about_tiles(document.scene().sheet("land.png").unwrap()))
+        };
+        let colors = json!({ "8a5a2b": "1-2", "102030": "3" });
+        let text = edit(json!({ "columns": 4, "important": "2 3", "map_colors": colors })).unwrap();
+        assert_eq!(text, ", important 2-3, map_color 8a5a2b 1-2, map_color 102030 3");
+        let text = edit(json!({ "important": "", "map_colors": { "none": "1 3" } })).unwrap();
+        assert_eq!(text, ", map_color 8a5a2b 2");
+        let problem = edit(json!({ "map_colors": { "brown": "1" } })).unwrap_err();
+        assert!(problem.contains("colors such as"), "{problem}");
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -35,6 +35,24 @@ fn level_for(cell: f32) -> u32 {
     coarser.count() as u32
 }
 
+/// How the tiles of a map look: their picture and its frames, and what it says about them.
+#[derive(PartialEq)]
+struct Look {
+    picture: String,
+    frames: [i32; 2],
+    important: Vec<i32>,
+    map_colors: Vec<(i32, [u8; 4])>,
+}
+
+/// How a tile is shown in a chart.
+#[derive(Clone, Copy)]
+pub(crate) struct Shade {
+    /// Multiplied with its opacity.
+    pub color: [u8; 4],
+    /// Whether it stays visible where a pixel stands for many cells.
+    pub is_important: bool,
+}
+
 /// Which chart: that of an object, of a level, and of a block, counted in blocks up and to the
 /// right.
 type Place = (u64, u32, [i32; 2]);
@@ -54,6 +72,8 @@ pub(crate) struct Charts {
     charts: BTreeMap<Place, Chart>,
     /// All that was seen of each map. It shares its chunks with the map, so it costs little.
     known: BTreeMap<u64, Cells>,
+    /// What the tiles of each map looked like. With another look, all of it is made again.
+    looks: BTreeMap<u64, Look>,
     /// Spots of charts that are gone.
     free: Vec<Spot>,
     /// How many spots were ever used.
@@ -110,8 +130,17 @@ impl Charts {
         map: &MapInfo,
         seen: [Quarters; 2],
         strength: f32,
-        color: &mut dyn FnMut(Tile) -> [u8; 4],
+        shade: &mut dyn FnMut(Tile) -> Shade,
     ) {
+        let look = Look {
+            picture: map.frame.picture.clone(),
+            frames: [map.frame.columns, map.frame.rows],
+            important: map.important.clone(),
+            map_colors: map.map_colors.clone(),
+        };
+        if self.looks.insert(item.object, look).is_some_and(|old| old != self.looks[&item.object]) {
+            self.forget(item.object);
+        }
         self.take_over(item.object, map, seen);
         let level = level_for(self.pixels_of_a_cell(canvas, item));
         let across = Cells::CHUNK_SIDE << (2 * level);
@@ -126,12 +155,24 @@ impl Charts {
         for row in bottom.div_euclid(across)..=top.div_euclid(across) {
             for column in left.div_euclid(across)..=right.div_euclid(across) {
                 let place = (item.object, level, [row, column]);
-                if let Some(spot) = self.chart(place, color) {
+                if let Some(spot) = self.chart(place, shade) {
                     let first = Cell::new(column * across, row * across);
                     canvas.shapes.push(shape(item, map, first, across, spot, tint));
                 }
             }
         }
+    }
+
+    /// Makes room for the charts of a map, which all have to be made again.
+    fn forget(&mut self, object: u64) {
+        let free = &mut self.free;
+        self.charts.retain(|place, chart| {
+            if place.0 == object {
+                free.push(chart.spot);
+            }
+            place.0 != object
+        });
+        self.known.remove(&object);
     }
 
     /// Takes over what changed in a map since it was seen the last time.
@@ -163,7 +204,7 @@ impl Charts {
 
     /// Where the chart of a block is, with all that changed in it taken over as far as there is
     /// time for it. Nothing if there is nothing to see.
-    fn chart(&mut self, place: Place, color: &mut dyn FnMut(Tile) -> [u8; 4]) -> Option<Spot> {
+    fn chart(&mut self, place: Place, shade: &mut dyn FnMut(Tile) -> Shade) -> Option<Spot> {
         let (object, level, [row, column]) = place;
         let chunks = 1i32 << (2 * level);
         let across = Cells::CHUNK_SIDE * chunks;
@@ -190,7 +231,7 @@ impl Charts {
             let part = [index % chunks, index / chunks];
             let at = first.beside(part[0] * Cells::CHUNK_SIDE, part[1] * Cells::CHUNK_SIDE);
             let chunk = known.chunks_within(at, at).next().map(|(_, tiles)| tiles);
-            chart_chunk(&mut chart.pixels, chunks as u32, part.map(|at| at as u32), chunk, color);
+            chart_chunk(&mut chart.pixels, chunks as u32, part.map(|at| at as u32), chunk, shade);
             (*is_stale, is_new) = (false, true);
             self.looked += 1;
         }
@@ -232,28 +273,47 @@ fn chart_chunk(
     chunks: u32,
     [right, up]: [u32; 2],
     tiles: Option<&[u16]>,
-    color: &mut dyn FnMut(Tile) -> [u8; 4],
+    shade: &mut dyn FnMut(Tile) -> Shade,
 ) {
     // How many pixels of the chart the chunk has to each side, and how many cells each stands for.
     let (own, cells) = (SIDE / chunks, chunks);
     for y in 0..own {
         for x in 0..own {
-            let mut sum = [0u32; 4];
+            let (mut sum, mut marked, mut count) = ([0u32; 4], [0u32; 4], 0);
             let square = (y * cells..(y + 1) * cells)
                 .flat_map(|row| (x * cells..(x + 1) * cells).map(move |column| (row, column)));
             let found = square.filter_map(|(row, column)| {
                 Tile::from_bits(tiles?[(row * SIDE + column) as usize])
             });
             for tile in found {
-                let color = color(tile);
+                let Shade { color, is_important } = shade(tile);
                 sum = std::array::from_fn(|part| sum[part] + u32::from(color[part]));
+                if is_important {
+                    marked = std::array::from_fn(|part| marked[part] + u32::from(color[part]));
+                    count += 1;
+                }
             }
-            let mean = sum.map(|part| ((part + cells * cells / 2) / (cells * cells)) as u8);
+            let mut mean = sum.map(|part| ((part + cells * cells / 2) / (cells * cells)) as u8);
+            if cells > 1 && count > 0 {
+                mean = kept(mean, marked.map(|part| part / count), count, cells * cells);
+            }
             // The first row of pixels is the top one.
             let at = ((SIDE - 1 - up * own - y) * SIDE + right * own + x) as usize * 4;
             pixels[at..at + 4].copy_from_slice(&mean);
         }
     }
+}
+
+/// What stays visible of important tiles, `count` of `all` in a pixel of a chart, whose mean
+/// color is `marked`: they are laid over the `mean` of all, at least half as strong as they are.
+/// All colors are multiplied with their opacity.
+fn kept(mean: [u8; 4], marked: [u32; 4], count: u32, all: u32) -> [u8; 4] {
+    let share = (count as f32 / all as f32).max(0.5);
+    let covered = share * marked[3] as f32 / 255.0;
+    std::array::from_fn(|part| {
+        let over = marked[part] as f32 * share + f32::from(mean[part]) * (1.0 - covered);
+        over.round().min(255.0) as u8
+    })
 }
 
 /// The shape of the chart of a square of `across` cells whose lower left one is `first`.
@@ -288,16 +348,7 @@ mod tests {
     use super::*;
 
     fn map(cells: &Cells, grid: Grid) -> MapInfo {
-        MapInfo {
-            frame: Default::default(),
-            cells: cells.clone(),
-            gone: None,
-            swaps: Vec::new(),
-            grid,
-            ground: None,
-            by_row: false,
-            start: [0; 2],
-        }
+        MapInfo { cells: cells.clone(), grid, ..MapInfo::default() }
     }
 
     fn item() -> Drawn {
@@ -314,9 +365,14 @@ mod tests {
         }
     }
 
-    /// Red for tile 1, and green for tile 2.
-    fn color(tile: Tile) -> [u8; 4] {
-        if tile.number == 1 { [200, 0, 0, 255] } else { [0, 200, 0, 255] }
+    /// Red for tile 1, and green for tile 2. Tile 3 is blue and important.
+    fn shade(tile: Tile) -> Shade {
+        let color = match tile.number {
+            1 => [200, 0, 0, 255],
+            2 => [0, 200, 0, 255],
+            _ => [0, 0, 200, 255],
+        };
+        Shade { color, is_important: tile.number == 3 }
     }
 
     fn painted(charts: &mut Charts, cells: &Cells, pixel: f32) -> (Canvas, Vec<[u8; 4]>) {
@@ -325,7 +381,7 @@ mod tests {
         charts.begin(1.0);
         let seen = [[-100_000; 2], [100_000; 2]];
         let map = map(cells, Grid::Square);
-        charts.paint(&mut canvas, &item(), &map, seen, 1.0, &mut |tile| color(tile));
+        charts.paint(&mut canvas, &item(), &map, seen, 1.0, &mut shade);
         // The pixel of the first chart that shows the first cell, at its lower left.
         let pixels = canvas.shapes.iter().map(|shape| {
             let spot = shape.spot.map(|at| at as u32);
@@ -370,6 +426,19 @@ mod tests {
         let (canvas, pixels) = painted(&mut charts, &cells, 2.0);
         assert_eq!(pixels, [[100, 0, 0, 128]]);
         assert_eq!(canvas.shapes[0].center, [32.0, 32.0], "64 cells to each side");
+    }
+
+    #[test]
+    fn an_important_tile_is_not_lost_in_a_pixel_of_many() {
+        let mut cells = Cells::default();
+        cells.set(Cell::new(0, 0), Some(Tile::new(3)));
+        for x in 1..4 {
+            cells.set(Cell::new(x, 0), Some(Tile::new(1)));
+        }
+        // One pixel is 4 x 4 cells, of which one is important and three are not.
+        let pixels = painted(&mut Charts::default(), &cells, 2.0).1;
+        // The mean is faint, and the important one covers half of it.
+        assert_eq!(pixels, [[19, 0, 107, 160]]);
     }
 
     #[test]

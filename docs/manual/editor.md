@@ -143,7 +143,7 @@ Click a picture to see how it is cut into frames, in place of the inspector:
 - **Edge** is for panels and buttons. So many pixels at each side keep their form when a sprite gets larger, and only what is between them is stretched. Then **Edge size** says how wide these sides are in the world.
 - **Add** gives some of the frames a name, such as `walk`. Drag over the frames to choose them, and set how many are shown in a second, and whether they start over at the end.
 
-The buttons **Solid**, **Kinds** and **Moving** above the frames are for pictures with [tiles](#maps).
+The buttons **Solid**, **Kinds**, **Moving** and **Far out** above the frames are for pictures with [tiles](#maps).
 
 All objects with the picture share this. Choose one of the names in their **Animation**, or [start it from a rule](code.md#change-the-animation).
 
@@ -225,6 +225,17 @@ Water, lava and torches are tiles that show several frames in turn. All frames o
 3. Drag over the first frame of all tiles that move this way. They are marked strongly, and their other frames weakly. A second click takes the mark away again.
 
 Paint with the first frame. In the game, all tiles that are the same move at the same time, in every map with the picture. In a pause, they stand still.
+
+### Tiles far out
+
+Where a cell of a map is only a few pixels on the screen, such as in a view that is zoomed far out or with a camera that sees a very large level, a map is drawn as a small picture of its parts in which every pixel is the mean color of the tiles of one or more cells. Tiles fade into it, so that nothing jumps. That keeps very large maps fast, but one tile among many of another color is soon lost in such a pixel.
+
+Click the picture in **Files**, and then **Far out**.
+
+- **Stays visible.** Drag over the tiles that must not be lost, such as roads, rivers or walls. They keep at least half of their color in a pixel that has any of them in it. A second click takes the mark away again.
+- **Color.** Choose a color, and drag over the tiles that have it far out, instead of the mean color of their pixels. A spot of the color shows which tiles have one. A second click with the same color takes it away again.
+
+This counts for every map with the picture, in the scene and in the game.
 
 ### Isometric maps and hexagons
 

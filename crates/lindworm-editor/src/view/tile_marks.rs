@@ -23,6 +23,14 @@ pub enum Mode {
     Solid,
     Kinds,
     Moving,
+    Far,
+}
+
+/// What a click on a tile changes about how it is seen far out.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FarMark {
+    Visible,
+    Color,
 }
 
 pub struct MarkState {
@@ -35,6 +43,9 @@ pub struct MarkState {
     layout: Option<Layout>,
     /// How the tiles move that are marked next.
     motion: Motion,
+    far: FarMark,
+    /// The color that the next tiles get far out.
+    color: lindworm_world::Color,
     /// Whether the stroke over the picture adds marks, and does not remove them.
     adds: bool,
     last: Option<i32>,
@@ -48,6 +59,8 @@ impl Default for MarkState {
             kind: 0,
             layout: None,
             motion: Motion { frames: 4, step: 1, speed: Fx::int(8) },
+            far: FarMark::Visible,
+            color: lindworm_world::Color::hex(0x8a_5a2b),
             adds: true,
             last: None,
         }
@@ -62,8 +75,12 @@ pub fn show_modes(ui: &mut Ui, rest: &mut Rect, state: &mut MarkState) {
         (Mode::Solid, "Solid", "Tiles that things in a map cannot go through"),
         (Mode::Kinds, "Kinds", "Tiles that find their edges by themselves, such as a wall"),
         (Mode::Moving, "Moving", "Tiles that show several frames in turn, such as water"),
+        (Mode::Far, "Far out", "How tiles look on a map that is drawn very small"),
     ] {
         let width = ui.text_width(name, Style::Body) + 20.0;
+        if width > row.width {
+            row = rest.cut_top(30.0).inset(12.0, 1.0);
+        }
         let button = row.cut_left(width);
         row.cut_left(4.0);
         let look = if state.mode == mode { Button::Raised } else { Button::Plain };
@@ -93,6 +110,11 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &mut
         }
         let step = mark_solid(ui, area, sheet, state);
         return show_forms(ui, rest, sheet.grid, state).or(step);
+    }
+    if mode == Mode::Far {
+        draw_far(ui, area, sheet);
+        let step = mark_far(ui, area, sheet, state);
+        return show_far(ui, rest, sheet, state).or(step);
     }
     if mode == Mode::Moving {
         draw_moving(ui, area, sheet);
@@ -201,6 +223,102 @@ fn show_motion(ui: &mut Ui, rest: &mut Rect, sheet: &Sheet, state: &mut MarkStat
     rest.cut_top(5.0);
     let text = "Choose the numbers and drag over the first frame of the tiles that move. Their \
                 other frames are marked weakly. This counts for every map with the picture.";
+    show_faint(ui, rest, text);
+    None
+}
+
+/// Filled where a tile stays visible, and with a spot of its own color far out.
+fn draw_far(ui: &mut Ui, area: Rect, sheet: &Sheet) {
+    for tile in 0..sheet.count() {
+        let cell = cell(area, sheet, tile);
+        if sheet.important.contains(&tile) {
+            ui.fill(cell, ui.accent.opacity(0.45));
+        }
+        if let Some(color) = sheet.map_colors.get(&tile) {
+            let side = (cell.width.min(cell.height) * 0.5).max(4.0);
+            let spot = Rect::new(cell.right() - side, cell.bottom() - side, side, side);
+            ui.fill(spot, Color(color.0));
+        }
+    }
+}
+
+fn mark_far(ui: &mut Ui, area: Rect, sheet: &mut Sheet, state: &mut MarkState) -> Step {
+    let pointed = frame_at(area, sheet, ui.input.mouse);
+    let mut about = format!("Tile {pointed}");
+    if sheet.important.contains(&pointed) {
+        about += ", stays visible";
+    }
+    if let Some(color) = sheet.map_colors.get(&pointed) {
+        about += &format!(", color {:06x}", Color(color.0).to_hex());
+    }
+    ui.tip(cell(area, sheet, pointed), &about);
+    let is_start = ui.clicks(area);
+    let tiles = stroke(ui, area, sheet, state)?;
+    match state.far {
+        FarMark::Visible => {
+            if is_start {
+                state.adds = !sheet.important.contains(&pointed);
+            }
+            let before = sheet.important.clone();
+            for tile in tiles {
+                match state.adds {
+                    true => sheet.important.insert(tile),
+                    false => sheet.important.remove(&tile),
+                };
+            }
+            (sheet.important != before).then_some("Mark tiles that stay visible")
+        }
+        FarMark::Color => {
+            if is_start {
+                // A second click with the same color takes it away again.
+                state.adds = sheet.map_colors.get(&pointed) != Some(&state.color);
+            }
+            let before = sheet.map_colors.clone();
+            for tile in tiles {
+                match state.adds {
+                    true => sheet.map_colors.insert(tile, state.color),
+                    false => sheet.map_colors.remove(&tile),
+                };
+            }
+            (sheet.map_colors != before).then_some("Change the color far out")
+        }
+    }
+}
+
+/// What the next click gives to a tile.
+fn show_far(ui: &mut Ui, rest: &mut Rect, sheet: &Sheet, state: &mut MarkState) -> Step {
+    let mut row = rest.cut_top(28.0).inset(12.0, 0.0);
+    for (mark, name, tip) in [
+        (FarMark::Visible, "Stays visible", "Such as roads: one tile among many is not lost"),
+        (FarMark::Color, "Color", "A color in place of the mean of the pixels of a tile"),
+    ] {
+        let width = ui.text_width(name, Style::Body) + 20.0;
+        let button = row.cut_left(width);
+        row.cut_left(4.0);
+        let look = if state.far == mark { Button::Raised } else { Button::Plain };
+        ui.tip(button, tip);
+        if ui.button(button, look, None, name) {
+            state.far = mark;
+        }
+    }
+    rest.cut_top(5.0);
+    let text = match state.far {
+        FarMark::Visible => {
+            "Drag over the tiles that stay visible on a map that is drawn very small. This counts \
+             for every map with the picture."
+        }
+        FarMark::Color => {
+            let id = Id::new(("far color", &sheet.picture));
+            let row = rest.cut_top(26.0).inset(12.0, 0.0);
+            let shown = Some(Color(state.color.0));
+            if let Some(Ok(color)) = ui.color_field(id, row, shown, "") {
+                state.color = lindworm_world::Color(color.0);
+            }
+            rest.cut_top(5.0);
+            "Drag over the tiles that have this color on a map that is drawn very small. All others \
+             show the mean color of their pixels."
+        }
+    };
     show_faint(ui, rest, text);
     None
 }

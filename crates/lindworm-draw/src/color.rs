@@ -19,6 +19,13 @@ impl Color {
         u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
     }
 
+    /// Red, green and blue as far as they are opaque, which is what mixes well.
+    pub fn premultiplied(self) -> [u8; 4] {
+        let Color([red, green, blue, alpha]) = self;
+        let part = |value: u8| ((u16::from(value) * u16::from(alpha) + 127) / 255) as u8;
+        [part(red), part(green), part(blue), alpha]
+    }
+
     /// Makes it more transparent. 1 changes nothing.
     pub fn opacity(self, opacity: f32) -> Color {
         let Color([r, g, b, a]) = self;

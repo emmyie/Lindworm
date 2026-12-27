@@ -513,7 +513,7 @@ pub enum DrawnLook {
 }
 
 /// See [`lindworm_world::Painted`].
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct MapInfo {
     /// Its number means nothing.
     pub frame: FrameInfo,
@@ -523,6 +523,10 @@ pub struct MapInfo {
     /// Only between a game and the editor: if this is there, `cells` has only what changed
     /// since the last picture, and these chunks, by their lower left cells, are gone.
     pub gone: Option<Vec<[i32; 2]>>,
+    /// The tiles that stay visible far out, and the colors of some there. See
+    /// [`lindworm_world::Sheet::important`].
+    pub important: Vec<i32>,
+    pub map_colors: Vec<(i32, [u8; 4])>,
     pub swaps: Vec<SwapInfo>,
     #[serde(with = "grid")]
     pub grid: Grid,
