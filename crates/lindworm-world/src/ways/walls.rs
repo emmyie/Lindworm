@@ -6,6 +6,7 @@
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::cmp::Ordering;
 
 use super::lattice::Node;
 
@@ -104,32 +105,75 @@ pub fn taken(size: u32, is_hexagon: bool) -> Vec<Node> {
     all.filter(|[right, up]| (right + up).abs() <= around).collect()
 }
 
-/// Whether a walker can go straight from one point to another: no cell that the line between
-/// their middles goes through is a wall. Where it goes exactly through a corner, both cells
-/// beside it have to be free as well.
-pub fn is_clear(walls: &impl Fn(Node) -> bool, from: Node, to: Node, is_hexagon: bool) -> bool {
-    if walls(from) || walls(to) {
+/// Numbers of places between the points of a lattice are in so many parts of a step.
+pub const PARTS: i64 = 1024;
+
+/// Whether something with a width can go straight from one place to another: the line between
+/// them, and one a step `aside` to each side of it, lead over no wall. So it can not go past a
+/// corner of a wall that it would graze.
+pub fn is_clear(
+    walls: &impl Fn(Node) -> bool,
+    from: [i64; 2],
+    to: [i64; 2],
+    aside: [i64; 2],
+    is_hexagon: bool,
+) -> bool {
+    let cell = |at| if is_hexagon { hexagon_of(at) } else { square_of(at) };
+    if walls(cell(from)) || walls(cell(to)) {
         return false;
     }
-    if is_hexagon { across_hexagons(walls, from, to) } else { across_squares(walls, from, to) }
+    [0, 1, -1].into_iter().all(|side| {
+        // A side that would be in a wall at an end of the line starts or ends in the middle.
+        let [start, end] = [from, to].map(|at| {
+            let beside = [0, 1].map(|axis| at[axis] + side * aside[axis]);
+            if walls(cell(beside)) { at } else { beside }
+        });
+        if is_hexagon {
+            across_hexagons(walls, start, end)
+        } else {
+            across_squares(walls, start, end)
+        }
+    })
 }
 
-fn across_squares(walls: &impl Fn(Node) -> bool, from: Node, to: Node) -> bool {
-    let [across, up] = [0, 1].map(|axis| (i64::from(to[axis]) - i64::from(from[axis])).abs());
-    let [right, above] = [0, 1].map(|axis| (to[axis] - from[axis]).signum());
-    let [mut x, mut y] = from;
-    let (mut crossed, mut risen) = (0, 0);
-    while crossed < across || risen < up {
+/// The square that a place is in.
+fn square_of(at: [i64; 2]) -> Node {
+    at.map(|at| (at + PARTS / 2).div_euclid(PARTS) as i32)
+}
+
+/// Goes from square to square along a line. Its ends are in parts of a cell, from the middle of
+/// the cell 0, 0.
+fn across_squares(walls: &impl Fn(Node) -> bool, from: [i64; 2], to: [i64; 2]) -> bool {
+    let [mut x, mut y] = square_of(from);
+    let [end_x, end_y] = square_of(to);
+    let way = [to[0] - from[0], to[1] - from[1]];
+    let [right, above] = way.map(|way| way.signum() as i32);
+    let [across, up] = way.map(|way| i128::from(way.unsigned_abs()));
+    // How far along each direction the next side of a cell is.
+    let side = |cell: i32, toward: i32, from: i64| {
+        let at = i64::from(cell) * PARTS + i64::from(toward) * PARTS / 2;
+        i128::from((at - from) * i64::from(toward))
+    };
+    let mut next_x = side(x, right, from[0]);
+    let mut next_y = side(y, above, from[1]);
+    if walls([x, y]) {
+        return false;
+    }
+    while x != end_x || y != end_y {
         // Which side of a cell the line reaches first.
-        let order = ((1 + 2 * crossed) * up).cmp(&((1 + 2 * risen) * across));
+        let order = match (x == end_x, y == end_y) {
+            (true, _) => Ordering::Greater,
+            (_, true) => Ordering::Less,
+            _ => (next_x * up).cmp(&(next_y * across)),
+        };
         if order.is_eq() && (walls([x + right, y]) || walls([x, y + above])) {
             return false;
         }
         if order.is_le() {
-            (x, crossed) = (x + right, crossed + 1);
+            (x, next_x) = (x + right, next_x + i128::from(PARTS));
         }
         if order.is_ge() {
-            (y, risen) = (y + above, risen + 1);
+            (y, next_y) = (y + above, next_y + i128::from(PARTS));
         }
         if walls([x, y]) {
             return false;
@@ -138,14 +182,14 @@ fn across_squares(walls: &impl Fn(Node) -> bool, from: Node, to: Node) -> bool {
     true
 }
 
-/// Goes from hexagon to hexagon along the line, a little beside it on either hand, so that a
+/// Goes from hexagon to hexagon along a line, a little beside it on either hand, so that a
 /// line along the side of two hexagons looks at both.
-fn across_hexagons(walls: &impl Fn(Node) -> bool, from: Node, to: Node) -> bool {
-    [1, -1].into_iter().all(|side| along_hexagons(walls, from, to, side))
+fn across_hexagons(walls: &impl Fn(Node) -> bool, from: [i64; 2], to: [i64; 2]) -> bool {
+    [1, -1].into_iter().all(|side| {
+        let beside = |at: [i64; 2]| [at[0] + side, at[1] - side];
+        along_hexagons(walls, beside(from), beside(to))
+    })
 }
-
-/// Numbers are in so many parts of a step of the grid.
-const PARTS: i64 = 1024;
 
 /// Which step leads over each side of a hexagon, with what grows toward it: the first and the
 /// second of the three directions of hexagons that are named here, one less the other.
@@ -158,19 +202,34 @@ const OVER: [(Node, usize, usize); 6] = [
     ([1, 0], 0, 2),
 ];
 
-fn along_hexagons(walls: &impl Fn(Node) -> bool, from: Node, to: Node, side: i64) -> bool {
-    let start = [i64::from(from[0]) * PARTS + side, i64::from(from[1]) * PARTS - side];
-    let way = [0, 1].map(|axis| (i64::from(to[axis]) - i64::from(from[axis])) * PARTS);
+/// The hexagon that a place is in.
+fn hexagon_of([x, y]: [i64; 2]) -> Node {
+    let three = [x, y, -x - y];
+    let near = three.map(|part| (part + PARTS / 2).div_euclid(PARTS));
+    let off = [0, 1, 2].map(|axis| (near[axis] * PARTS - three[axis]).abs());
+    // They add up to nothing, so the one that was rounded the most follows from the others.
+    let [x, y] = if off[0] > off[1] && off[0] > off[2] {
+        [-near[1] - near[2], near[1]]
+    } else if off[1] > off[2] {
+        [near[0], -near[0] - near[2]]
+    } else {
+        [near[0], near[1]]
+    };
+    [x as i32, y as i32]
+}
+
+fn along_hexagons(walls: &impl Fn(Node) -> bool, from: [i64; 2], to: [i64; 2]) -> bool {
+    let way = [0, 1].map(|axis| to[axis] - from[axis]);
     // The third direction makes the three add up to nothing.
     let way = [way[0], way[1], -way[0] - way[1]];
-    let mut cell = from;
+    let mut cell = hexagon_of(from);
+    if walls(cell) {
+        return false;
+    }
     // More steps than any line takes, so that a mistake does not go on for ever.
     let most = 4 + (way[0].abs() + way[1].abs() + way[2].abs()) / PARTS;
     for _ in 0..most {
-        if cell == to {
-            return true;
-        }
-        let inside = [0, 1].map(|axis| start[axis] - i64::from(cell[axis]) * PARTS);
+        let inside = [0, 1].map(|axis| from[axis] - i64::from(cell[axis]) * PARTS);
         let inside = [inside[0], inside[1], -inside[0] - inside[1]];
         // The sides that the line reaches first, as parts of its length.
         let mut first: Option<(i64, i64)> = None;
@@ -182,17 +241,23 @@ fn along_hexagons(walls: &impl Fn(Node) -> bool, from: Node, to: Node, side: i64
             }
             let left = PARTS - (inside[one] - inside[other]);
             let there = [cell[0] + step[0], cell[1] + step[1]];
-            let order = first
-                .map(|(left_first, grows_first)| (left * grows_first).cmp(&(left_first * grows)));
+            let order = first.map(|(left_first, grows_first)| {
+                (i128::from(left) * i128::from(grows_first))
+                    .cmp(&(i128::from(left_first) * i128::from(grows)))
+            });
             match order {
-                None | Some(core::cmp::Ordering::Less) => {
+                None | Some(Ordering::Less) => {
                     first = Some((left, grows));
                     next = Some(there);
                 }
                 // Exactly through a corner.
-                Some(core::cmp::Ordering::Equal) if walls(there) => return false,
+                Some(Ordering::Equal) if walls(there) => return false,
                 Some(_) => {}
             }
+        }
+        // The line ends before it gets to another side.
+        if first.is_none_or(|(left, grows)| left >= grows) {
+            return true;
         }
         match next {
             Some(there) if !walls(there) => cell = there,

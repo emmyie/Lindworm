@@ -465,28 +465,41 @@ fn step_all(
     moved.into_iter().flatten().collect()
 }
 
-/// Whether a walker at one place can walk straight to another.
-fn sees(view: View, from: Vec2, to: Vec2) -> bool {
+/// Whether a walker of this radius at one place can walk straight to another, from where it
+/// really is.
+fn sees(view: View, from: Vec2, to: Vec2, radius: Fx) -> bool {
     let search = view.search();
-    let Some(start) = search.free_near(view.node(from), 1) else { return false };
-    search.is_clear(start, view.node(to))
+    let node = view.node(from);
+    let Some(free) = search.free_near(node, 1) else { return false };
+    let narrowest = view.lattice.narrowest();
+    // Never quite half a cell, so that one as wide as a cell fits through a gap of one.
+    let wide = (radius - view.spare).clamp(Fx::ZERO, narrowest * Fx::ratio(15, 32));
+    let [from, to] = [from, to].map(|at| at - view.anchor);
+    let aside = view.lattice.aside(to - from, wide);
+    let start = if free == node { from } else { view.lattice.middle(free) };
+    search.is_clear_between(view.lattice.between(start), view.lattice.between(to), aside)
 }
 
 /// The corners from a walker to a place that it can not walk straight to, if a way is near.
-fn around_to(view: View, at: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
+fn around_to(view: View, at: Vec2, to: Vec2, radius: Fx) -> Option<Vec<Vec2>> {
     let search = view.search();
     let start = search.free_near(view.node(at), 2)?;
     let found = search.cells(start, view.node(to), &mut 0)?;
     let inner = found.len().saturating_sub(1);
     let points = found.into_iter().take(inner).map(|node| view.point(node));
-    Some(points.chain([to]).collect())
+    let mut points: Vec<Vec2> = points.chain([to]).collect();
+    // The way starts in the middle of its cell. Beside that, it may have to go there first.
+    if !sees(view, at, points[0], radius) {
+        points.insert(0, view.point(start));
+    }
+    Some(points)
 }
 
 /// It can not see its next corner: a crowd pushed it, or something was built in the way. It
 /// takes the way around if that is short, and asks for another way if not.
-fn lose_sight(view: View, at: Vec2, walk: &mut Walk, tick: u32) {
+fn lose_sight(view: View, at: Vec2, radius: Fx, walk: &mut Walk, tick: u32) {
     let target = walk.near.get(walk.corner).unwrap_or(at);
-    let corners = around_to(view, at, target);
+    let corners = around_to(view, at, target, radius);
     let mut last = at;
     let mut length = Fx::ZERO;
     for point in corners.iter().flatten() {
@@ -501,14 +514,17 @@ fn lose_sight(view: View, at: Vec2, walk: &mut Walk, tick: u32) {
     }
     if let Some(mut corners) = corners {
         corners.extend(walk.near.iter().skip(walk.corner as usize + 1));
+        // How close it came only counts anew if it walks toward another place now.
+        if corners.first() != Some(&target) {
+            walk.best = Fx::MAX;
+        }
         walk.near = Path::new(corners);
         walk.corner = 0;
-        walk.best = Fx::MAX;
     }
 }
 
 /// Works out the corners to the next points of the way.
-fn look_ahead(view: View, at: Vec2, walk: &mut Walk) {
+fn look_ahead(view: View, at: Vec2, radius: Fx, walk: &mut Walk) {
     let points = &walk.route;
     let count = points.len();
     if walk.next >= count {
@@ -516,13 +532,13 @@ fn look_ahead(view: View, at: Vec2, walk: &mut Walk) {
     }
     let get = |number: u32| points.get(number).unwrap_or(at);
     let mut far = walk.next;
-    while far + 1 < count && far < walk.next + 8 && sees(view, at, get(far + 1)) {
+    while far + 1 < count && far < walk.next + 8 && sees(view, at, get(far + 1), radius) {
         far += 1;
     }
     let target = get(far);
-    let corners = match sees(view, at, target) {
+    let corners = match sees(view, at, target, radius) {
         true => None,
-        false => around_to(view, at, target),
+        false => around_to(view, at, target, radius),
     };
     walk.near = Path::new(corners.unwrap_or_else(|| Vec::from([target])));
     walk.corner = 0;
@@ -539,10 +555,11 @@ fn step(
     around: &Around,
     tick: u32,
 ) -> Option<Vec2> {
-    let at = mover.at;
+    let (at, radius) = (mover.at, mover.radius);
     let speed = walker.speed.max(Fx::ZERO);
     let reach = (speed * STEP * Fx::ratio(3, 2)).max(Fx::ratio(1, 20));
     let stops_at = walker.stops_at.max(reach);
+    let is_sure = walker.grip >= Fx::ONE;
     let walk = &mut walker.walk;
     if walk.phase != Phase::Walking {
         // Once, so that rules can push those who stand.
@@ -553,16 +570,20 @@ fn step(
     let has_arrived = walk.end != End::NoWay && at.is_within(stops_at, walk.aim);
     let near_count = walk.near.len();
     let get = |near: &Path, number: u32| near.get(number).unwrap_or(at);
-    if walk.corner < near_count && at.is_within(reach, get(&walk.near, walk.corner)) {
+    // It walks right up to a corner that it can not see past, or it would rub against the wall
+    // behind it. Unless it slides, or something keeps it from getting there, such as a crowd.
+    let is_exact = is_sure && walk.stalled < 8 && walk.corner + 1 < near_count;
+    let near = if is_exact { reach.min(Fx::ratio(1, 64)) } else { reach };
+    if walk.corner < near_count && at.is_within(near, get(&walk.near, walk.corner)) {
         walk.corner += 1;
         walk.best = Fx::MAX;
     }
-    if walk.corner + 1 < near_count && sees(view, at, get(&walk.near, walk.corner + 1)) {
+    if walk.corner + 1 < near_count && sees(view, at, get(&walk.near, walk.corner + 1), radius) {
         walk.corner += 1;
         walk.best = Fx::MAX;
     }
     if walk.corner >= walk.near.len() {
-        look_ahead(view, at, walk);
+        look_ahead(view, at, radius, walk);
     }
     let is_over = walk.corner >= walk.near.len();
     if has_arrived || is_over {
@@ -575,8 +596,8 @@ fn step(
         return Some(Vec2::ZERO);
     }
     let looks = tick.wrapping_add(mover.id.index()) % 8 == 0;
-    if looks && !walk.asks && !sees(view, at, get(&walk.near, walk.corner)) {
-        lose_sight(view, at, walk, tick);
+    if looks && !walk.asks && !sees(view, at, get(&walk.near, walk.corner), radius) {
+        lose_sight(view, at, radius, walk, tick);
     }
     let target = get(&walk.near, walk.corner);
     let way = target - at;

@@ -303,6 +303,9 @@ struct View<'a> {
     /// From the middle of a cell to where the middle of a walker is, if it takes up more
     /// than one cell.
     anchor: Vec2,
+    /// How much of a walker the walls of this kind have made room for, from its middle to its
+    /// side.
+    spare: Fx,
 }
 
 impl<'a> View<'a> {
@@ -343,7 +346,8 @@ impl Ways {
         let lattice = self.made.lattice.as_ref()?;
         let kind = self.made.kinds.get(kind as usize)?;
         let anchor = anchor_of(lattice, kind.size);
-        Some(View { lattice, graph: &kind.graph, anchor })
+        let spare = lattice.narrowest() * Fx::ratio(kind.size as i32 - 1, 2);
+        Some(View { lattice, graph: &kind.graph, anchor, spare })
     }
 }
 
@@ -361,17 +365,7 @@ fn anchor_of(lattice: &Lattice, size: u32) -> Vec2 {
 
 /// How many cells next to each other a walker of this width needs.
 fn size_of(lattice: &Lattice, width: Fx) -> u32 {
-    let first = lattice.middle([0, 0]);
-    let [one, other] = [[1, 0], [0, 1]].map(|step| lattice.middle(step) - first);
-    let narrowest = if lattice.is_hexagon() {
-        one.length().min(other.length()).min((other - one).length())
-    } else {
-        // The height of the cell over its longer side.
-        let area = one.x * other.y - one.y * other.x;
-        let area = area.max(-area);
-        let longest = one.length().max(other.length());
-        if longest > Fx::ZERO { area / longest } else { Fx::ONE }
-    };
+    let narrowest = lattice.narrowest();
     if narrowest <= Fx::ZERO {
         return 1;
     }
@@ -419,7 +413,7 @@ fn lattice_of(land: &Land) -> Lattice {
             .is_none_or(|(solid, smallest, ..)| (!is_solid_map, area) < (!*solid, *smallest));
         if is_better {
             let grid = sheet.grid;
-            best = Some((is_solid_map, area, id, Lattice { grid, place, size }));
+            best = Some((is_solid_map, area, id, Lattice::new(grid, place, size)));
         }
     }
     best.map_or_else(|| Lattice::of_squares(WITHOUT_MAP), |best| best.3)

@@ -596,3 +596,35 @@ fn the_cells_in_reach_are_those_that_the_points_pay_for() {
     let around = hexagons.world.cells_in_reach(hexagons.map, Cell::new(3, 3), 1, |_| Some(1));
     assert_eq!(around.len(), 6);
 }
+
+#[test]
+fn a_walker_goes_past_corners_without_touching_them() {
+    let mut walls = BTreeSet::new();
+    for y in 8..22 {
+        walls.extend([Cell::new(15, y), Cell::new(16, y)]);
+    }
+    let mut land = Land::new(Grid::Square, 30, 30, walls);
+    let mut ids = Vec::new();
+    // Past the two ends of the wall from several places, with sizes up to a whole cell.
+    for (number, size) in [fx!(0.6), fx!(0.9)].into_iter().enumerate() {
+        let y = Fx::int(10 + 4 * number as i32) + fx!(0.5);
+        let walker_settings =
+            Pathfinder { speed: Fx::int(6), others: Others::Passes, ..Pathfinder::default() };
+        let id = walker(&mut land.world, Vec2::new(fx!(5.5), y), size, walker_settings);
+        land.world.pathfinder[id].go_to(Vec2::new(fx!(25.5), Fx::int(30) - y));
+        ids.push(id);
+    }
+    let mut touched = [0; 2];
+    for _ in 0..600 {
+        run(&mut land.world, 1);
+        for (id, count) in ids.iter().zip(&mut touched) {
+            // With the wall, and not with each other.
+            let wall =
+                land.world.touches.of(*id).any(|touch| !land.world.pathfinder.has(touch.other));
+            *count += i32::from(wall);
+        }
+    }
+    assert!(ids.iter().all(|id| land.world.pathfinder[*id].is_there()));
+    assert_eq!(touched, [0; 2], "ticks in which they touched the wall");
+    assert!(ids.iter().all(|id| land.world.body[*id].spin == Fx::ZERO));
+}

@@ -10,10 +10,12 @@ use alloc::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
+use lindworm_sim::Fx;
+
 use super::chunk::{ACROSS, NOWHERE, POINTS, flood, place_of, point};
 use super::graph::{Gid, Graph, block_of};
 use super::lattice::{DIAGONAL, Lattice, Node};
-use super::walls::{Bits, Key, SIDE, Walls, is_clear, key_of, start_of};
+use super::walls::{Bits, Key, PARTS, SIDE, Walls, is_clear, key_of, start_of};
 
 /// A goal in a wall is replaced by the nearest point that is free, up to this many cells away.
 const NEAR_GOAL: i32 = 24;
@@ -134,7 +136,7 @@ impl Search<'_> {
     }
 
     pub fn is_clear(&self, from: Node, to: Node) -> bool {
-        is_clear(&|node| self.is_wall(node), from, to, self.graph.is_hexagon)
+        clear_between(&|node| self.is_wall(node), self.lattice, from, to)
     }
 
     /// The nearest point that is free, if one is near at all.
@@ -149,6 +151,12 @@ impl Search<'_> {
             let free = around.filter(|at| !self.is_wall(*at));
             free.min_by_key(|at| (self.lattice.far(node, *at), *at))
         })
+    }
+
+    /// Whether something can go straight between two places that are not the middles of cells,
+    /// in [`PARTS`] of a step, as [`is_clear`] has it.
+    pub fn is_clear_between(&self, from: [i64; 2], to: [i64; 2], aside: [i64; 2]) -> bool {
+        is_clear(&|node| self.is_wall(node), from, to, aside, self.graph.is_hexagon)
     }
 
     /// The way from one point to another. `steps` goes up by how much work it was.
@@ -439,7 +447,7 @@ impl Search<'_> {
         while from + 1 < path.len() {
             let mut to = from + 1;
             while to + 1 < path.len()
-                && is_clear(&is_wall, path[from], path[to + 1], self.graph.is_hexagon)
+                && clear_between(&is_wall, self.lattice, path[from], path[to + 1])
             {
                 to += 1;
             }
@@ -549,4 +557,14 @@ impl Search<'_> {
         });
         Found { points: tail.clone(), end }
     }
+}
+
+/// Whether the widest walker that a cell has room for can go straight from one point to
+/// another.
+fn clear_between(walls: &impl Fn(Node) -> bool, lattice: &Lattice, from: Node, to: Node) -> bool {
+    // A little less than half, so that it fits through a gap of one cell.
+    let widest = lattice.narrowest() * Fx::ratio(15, 32);
+    let aside = lattice.aside(lattice.middle(to) - lattice.middle(from), widest);
+    let [start, end] = [from, to].map(|node| node.map(|at| i64::from(at) * PARTS));
+    is_clear(walls, start, end, aside, lattice.is_hexagon())
 }

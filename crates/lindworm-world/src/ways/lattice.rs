@@ -6,6 +6,8 @@ use lindworm_sim::{Fx, Vec2};
 use crate::tiles::{Grid, cell_in, center_in};
 use crate::{Cell, Place};
 
+use super::walls::PARTS;
+
 /// A point of ways: how many of the two steps of the grid it is from the cell 0, 0, as in
 /// [`Grid::beside`].
 pub type Node = [i32; 2];
@@ -45,12 +47,56 @@ pub struct Lattice {
     pub place: Place,
     /// Width and height of a cell.
     pub size: Vec2,
+    /// The way from a point to the next along each of the two steps of the grid.
+    ahead: [Vec2; 2],
+    /// How wide a cell is where it is narrowest.
+    narrowest: Fx,
 }
 
 impl Lattice {
+    pub fn new(grid: Grid, place: Place, size: Vec2) -> Lattice {
+        let mut lattice = Lattice { grid, place, size, ahead: [Vec2::ZERO; 2], narrowest: Fx::ONE };
+        let first = lattice.middle([0, 0]);
+        lattice.ahead = [[1, 0], [0, 1]].map(|step| lattice.middle(step) - first);
+        lattice.narrowest = narrowest(lattice.ahead, grid.is_hexagon());
+        lattice
+    }
+
     /// Squares of this width, for a game without maps.
     pub fn of_squares(side: Fx) -> Lattice {
-        Lattice { grid: Grid::Square, place: Place::default(), size: Vec2::new(side, side) }
+        Lattice::new(Grid::Square, Place::default(), Vec2::new(side, side))
+    }
+
+    pub fn narrowest(&self) -> Fx {
+        self.narrowest
+    }
+
+    /// Where a place is between the points, in [`PARTS`] of a step.
+    pub fn between(&self, at: Vec2) -> [i64; 2] {
+        let node = self.node(at);
+        let off = self.parts(at - self.middle(node));
+        [0, 1].map(|axis| i64::from(node[axis]) * PARTS + off[axis])
+    }
+
+    /// The step from a line in the direction `way` to its side, at a right angle in the world
+    /// and this far, in [`PARTS`] of a step.
+    pub fn aside(&self, way: Vec2, far: Fx) -> [i64; 2] {
+        let direction = way.normalized_or(Vec2::ZERO);
+        self.parts(Vec2::new(-direction.y * far, direction.x * far))
+    }
+
+    /// A way in the world as so much of each of the two steps.
+    fn parts(&self, way: Vec2) -> [i64; 2] {
+        let [one, other] = self.ahead;
+        let cross = |a: Vec2, b: Vec2| {
+            i128::from(a.x.raw()) * i128::from(b.y.raw())
+                - i128::from(a.y.raw()) * i128::from(b.x.raw())
+        };
+        let whole = cross(one, other);
+        if whole == 0 {
+            return [0, 0];
+        }
+        [cross(way, other), cross(one, way)].map(|part| (part * i128::from(PARTS) / whole) as i64)
     }
 
     pub fn is_hexagon(&self) -> bool {
@@ -93,4 +139,16 @@ impl Lattice {
         };
         far.min(u64::from(u32::MAX)) as u32
     }
+}
+
+/// How wide a cell is where it is narrowest, from the steps to two of its neighbors.
+fn narrowest([one, other]: [Vec2; 2], is_hexagon: bool) -> Fx {
+    if is_hexagon {
+        return one.length().min(other.length()).min((other - one).length());
+    }
+    // The height of the cell over its longer side.
+    let area = one.x * other.y - one.y * other.x;
+    let area = area.max(-area);
+    let longest = one.length().max(other.length());
+    if longest > Fx::ZERO { area / longest } else { Fx::ONE }
 }
