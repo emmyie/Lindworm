@@ -275,3 +275,56 @@ fn a_project_of_ldtk_becomes_a_scene_for_each_level() {
     bench.workspace.import_map(&file);
     assert_eq!(bench.state(), after);
 }
+
+fn gray_picture(file: &std::path::Path, [width, height]: [u32; 2], gray: u8) {
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let mut encoder = png::Encoder::new(fs::File::create(file).unwrap(), width, height);
+    encoder.set_color(png::ColorType::Grayscale);
+    let pixels = vec![gray; (width * height) as usize];
+    encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+}
+
+#[test]
+fn pictures_of_one_name_from_two_folders_stay_two_when_read_again() {
+    const SKIES: &str = r#"<map version="1.10" orientation="orthogonal" width="4" height="3"
+ tilewidth="16" tileheight="16">
+ <imagelayer id="1" name="day"><image source="day/sky.png" width="8" height="8"/></imagelayer>
+ <imagelayer id="2" name="night"><image source="night/sky.png" width="8" height="8"/></imagelayer>
+</map>"#;
+    let mut bench = island("import-skies");
+    gray_picture(&bench.root.join("maps/day/sky.png"), [8, 8], 200);
+    gray_picture(&bench.root.join("maps/night/sky.png"), [8, 8], 30);
+    let file = bench.root.join("maps/skies.tmx");
+    fs::write(&file, SKIES).unwrap();
+    bench.workspace.import_map(&file);
+    let pictures = bench.root.join("pictures");
+    let read = || ["sky.png", "sky-2.png"].map(|name| fs::read(pictures.join(name)).unwrap());
+    let before = read();
+    assert_ne!(before[0], before[1]);
+    bench.workspace.import_map(&file);
+    assert_eq!(read(), before);
+}
+
+#[test]
+fn one_picture_that_two_tilesets_cut_apart_becomes_two() {
+    const CUTS: &str = r#"<map version="1.10" orientation="orthogonal" width="2" height="1"
+ tilewidth="16" tileheight="16">
+ <tileset firstgid="1" name="land" tilewidth="16" tileheight="16" tilecount="2" columns="2">
+  <image source="tiles.png" width="32" height="16"/>
+ </tileset>
+ <tileset firstgid="3" name="land" tilewidth="32" tileheight="16" tilecount="1" columns="1">
+  <image source="tiles.png" width="32" height="16"/>
+ </tileset>
+ <layer id="1" name="floor" width="2" height="1"><data encoding="csv">1,2</data></layer>
+ <layer id="2" name="above" width="2" height="1"><data encoding="csv">3,0</data></layer>
+</map>"#;
+    let mut bench = island("import-cuts");
+    let file = bench.root.join("maps/cuts.tmx");
+    fs::write(&file, CUTS).unwrap();
+    for _ in 0..2 {
+        bench.workspace.import_map(&file);
+        let columns = ["tiles.png", "tiles-2.png"]
+            .map(|name| bench.workspace.document.all().sheet(name).map(|sheet| sheet.columns));
+        assert_eq!(columns, [Some(2), Some(1)]);
+    }
+}

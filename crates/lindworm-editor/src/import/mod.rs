@@ -303,6 +303,8 @@ struct Pictures {
     records: Vec<PictureRecord>,
     /// What is about to be written, by name.
     planned: BTreeMap<String, Vec<u8>>,
+    /// How each tileset is cut, by its key in the records.
+    cuts: BTreeMap<String, Sheet>,
 }
 
 impl Pictures {
@@ -337,14 +339,24 @@ impl Pictures {
                 motions: tileset.motions.clone(),
                 ..Sheet::new("")
             };
-            let key = format!("tileset:{}", tileset.name);
+            let file = tileset.pictures.first_file();
+            let file = file.map(|file| record::relative(project.folder, file));
+            let key = one_line(&format!("tileset:{} {}", tileset.name, file.unwrap_or_default()));
+            let key = pictures.key_for(key, &theirs);
             let old = records().find(|record| record.tileset == key);
             let wanted = wanted_name(&tileset.pictures, &tileset.name);
-            // A picture that is cut in another way here is another one.
+            // A picture that is cut in another way, here or by a tileset before, is
+            // another one.
+            let taken = pictures.sheets.clone();
             let fits = |name: &str| {
-                project.document.all().sheet(name).is_none_or(|sheet| {
+                let is_the_same = |sheet: &Sheet| {
+                    sheet.picture != name
+                        || *sheet == Sheet { picture: name.into(), ..theirs.clone() }
+                };
+                let is_new = project.document.all().sheet(name).is_none_or(|sheet| {
                     (sheet.columns, sheet.rows, sheet.grid) == (cut.columns, cut.rows, grid)
-                })
+                });
+                is_new && taken.iter().all(is_the_same)
             };
             let name = pictures.add(project.folder, key, &wanted, cut.file, old, fits, plan);
             theirs.picture.clone_from(&name);
@@ -366,9 +378,12 @@ impl Pictures {
         for map in &source.maps {
             for layer in &map.layers {
                 let Content::Picture { file, .. } = &layer.content else { continue };
+                if pictures.images.contains_key(file) {
+                    continue;
+                }
                 let content =
                     fs::read(file).map_err(|error| format!("{}: {error}", model::file_name(file)));
-                let key = format!("image:{}", file_stem(file));
+                let key = one_line(&format!("image:{}", record::relative(project.folder, file)));
                 let old = records().find(|record| record.tileset == key);
                 let name = file_stem(file);
                 let name = pictures.add(project.folder, key, &name, content?, old, |_| true, plan);
@@ -376,6 +391,17 @@ impl Pictures {
             }
         }
         Ok(pictures)
+    }
+
+    /// The key of a tileset in the records, which is its own: a tileset with the same
+    /// name and picture as one before, but cut in another way, gets a number.
+    fn key_for(&mut self, wanted: String, cut: &Sheet) -> String {
+        let mut keys = std::iter::once(wanted.clone())
+            .chain((2..).map(|number| format!("{wanted} #{number}")));
+        let key = keys.find(|key| self.cuts.get(key).is_none_or(|taken| taken == cut));
+        let key = key.expect("the search only ends with a key");
+        self.cuts.insert(key.clone(), cut.clone());
+        key
     }
 
     /// Brings a picture into the folder `pictures`, and returns its name there.
@@ -448,6 +474,11 @@ impl Pictures {
 }
 
 /// The tilesets that tiles or objects show, with the grid of the maps that they are in.
+/// A key in a record is the rest of a line.
+fn one_line(key: &str) -> String {
+    key.replace(['\t', '\n', '\r'], " ")
+}
+
 fn used_tilesets(source: &Source) -> BTreeMap<usize, Grid> {
     let mut used = BTreeMap::new();
     let layers = source.maps.iter().flat_map(|map| &map.layers);

@@ -159,6 +159,18 @@ pub enum Pictures {
     Colors { side: u32, colors: BTreeMap<i32, [u8; 3]> },
 }
 
+impl Pictures {
+    /// A file that the pictures come from, which tells one tileset from another of the
+    /// same name.
+    pub fn first_file(&self) -> Option<&std::path::Path> {
+        match self {
+            Pictures::Cut { file, .. } => Some(file),
+            Pictures::Loose(parts) => parts.values().next().map(|(file, _)| file.as_path()),
+            Pictures::Colors { .. } => None,
+        }
+    }
+}
+
 /// The name of a file for messages, without its long path.
 pub fn file_name(path: &std::path::Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
