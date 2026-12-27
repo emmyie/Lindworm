@@ -20,7 +20,7 @@ impl Document {
 
     /// These objects and what is inside of them, as the text of a scene.
     pub fn copy(&self, ids: &[u32]) -> String {
-        let ids = self.with_contents(ids);
+        let ids: HashSet<u32> = self.with_contents(ids).into_iter().collect();
         let objects = self.scene().objects.iter().filter(|object| ids.contains(&object.id));
         Scene { objects: objects.cloned().collect(), ..Scene::default() }.write()
     }
@@ -174,7 +174,7 @@ impl Document {
     /// another scene: the object that has it, and the one that it points to.
     /// References to `top` itself stay, because a copy can take its place.
     pub fn link_across(&self, top: u32) -> Option<(&SceneObject, &SceneObject)> {
-        let inside = self.with_contents(&[top]);
+        let inside: HashSet<u32> = self.with_contents(&[top]).into_iter().collect();
         self.scene().objects.iter().find_map(|object| {
             let values = object.parts.iter().flat_map(|part| &part.fields);
             let mut targets = values.filter_map(|(_, value)| self.scene().get(reference(value)?));

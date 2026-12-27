@@ -1,11 +1,11 @@
 //! Which objects are hidden or locked in the editor. The game knows nothing
 //! about it.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
-use lindworm_world::{MAIN, Scene, SceneObject};
+use lindworm_world::{MAIN, Scene};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mark {
@@ -117,24 +117,29 @@ impl Marks {
             .map(|object| object.id)
             .filter(|id| self.is_marked(mark, *id))
             .collect();
-        // Contents may be listed before what they are in.
-        loop {
-            let is_new = |object: &&SceneObject| {
-                !found.contains(&object.id)
-                    && object.parent.is_some_and(|parent| found.contains(&parent))
-            };
-            let new = scene.objects.iter().filter(is_new).map(|object| object.id);
-            let new: Vec<u32> = new.collect();
-            if new.is_empty() {
-                return found;
+        // Contents may be listed before what they are in, so they are looked up.
+        let mut inside: HashMap<u32, Vec<u32>> = HashMap::new();
+        for object in &scene.objects {
+            if let Some(parent) = object.parent {
+                inside.entry(parent).or_default().push(object.id);
             }
-            found.extend(new);
         }
+        let mut waiting: Vec<u32> = found.iter().copied().collect();
+        while let Some(id) = waiting.pop() {
+            for &child in inside.get(&id).into_iter().flatten() {
+                if found.insert(child) {
+                    waiting.push(child);
+                }
+            }
+        }
+        found
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use lindworm_world::SceneObject;
+
     use super::*;
 
     #[test]

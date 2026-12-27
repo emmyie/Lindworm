@@ -3,7 +3,7 @@
 //!
 //! Scenes are a part of the document. Their files follow when everything is saved.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lindworm_document::{Change, Document, scene_file};
 use lindworm_link::{Moment, ObjectInfo};
@@ -103,6 +103,7 @@ impl Workspace {
         }
         let name = self.scene_name_for(&object.name)?;
         let inside = self.document.with_contents(&[object.id]);
+        let inside: HashSet<u32> = inside.into_iter().collect();
         let objects = &self.document.scene().objects;
         let mut moved: Vec<SceneObject> =
             objects.iter().filter(|other| inside.contains(&other.id)).cloned().collect();
@@ -124,7 +125,7 @@ impl Workspace {
         let scene = Scene { objects: moved, ..Scene::default() };
         let changes = vec![
             Change::AddScene { name: name.clone(), scene: Box::new(scene) },
-            Change::Remove(inside),
+            Change::Remove(inside.into_iter().collect()),
             Change::Insert(vec![(place, copy)]),
         ];
         self.change_scenes(&format!("Make the scene {name}"), changes);

@@ -591,11 +591,12 @@ fn place_of_drop(
         Target::End => (None, None),
     };
     let is_around = |outer: &u32| parent.is_some_and(|parent| document.is_inside(parent, *outer));
+    let is_moved: HashSet<u32> = moved.iter().copied().collect();
     if moved.iter().any(is_around) {
         return None;
     }
     let siblings: Vec<u32> = document.children(parent).map(|object| object.id).collect();
-    let stays = |id: &&u32| !moved.contains(id);
+    let stays = |id: &&u32| !is_moved.contains(id);
     // Next to a moved object means before the next one that stays.
     let from_target = siblings.iter().skip_while(|id| Some(**id) != first);
     let before = from_target.copied().find(|id| stays(&id));
