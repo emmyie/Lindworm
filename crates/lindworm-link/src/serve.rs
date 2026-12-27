@@ -362,11 +362,17 @@ impl<W: Project> Host<W> {
     }
 
     fn run(&mut self, seed: u64, scene: &str, inputs: &[Inputs]) -> io::Result<()> {
-        let scene = Scene::parse(scene).map_err(io::Error::other)?;
-        let issues = lindworm_world::check::<W>(&scene);
-        // The editor has each level in one piece. The run plays it as an export does.
-        let scene = scene.in_regions();
-        self.history = History::new(seed, &scene);
+        // Reading and loading a large scene takes a while, and runs no rules that could hang.
+        let load = || {
+            let scene = Scene::parse(scene).map_err(io::Error::other)?;
+            let issues = lindworm_world::check::<W>(&scene);
+            // The editor has each level in one piece. The run plays it as an export does.
+            let scene = scene.in_regions();
+            let history = History::new(seed, &scene);
+            io::Result::Ok((scene, issues, history))
+        };
+        let (scene, issues, history) = with_signs_of_life(|| true, load)?;
+        self.history = history;
         self.scene = scene;
         self.told_strays = None;
         self.before_end = None;
