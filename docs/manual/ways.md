@@ -24,26 +24,9 @@ You make a circle that walks around a wall to another one. No code is needed for
 
 Press **F5**. The chaser walks around the wall to the hero, and stays with them. Press F5 again, drag the hero to another place, and try again.
 
-Make the hero move with the arrow keys, and watch the chaser follow. Add a component `Hero` to the hero, and put this in `src/hero.rs`, in the place of what the editor wrote:
-
-```rust
-use lindworm::prelude::*;
-
-use crate::World;
-
-#[derive(Component)]
-pub struct Hero {
-    #[default(5)]
-    pub speed: Fx,
-}
-
-pub fn update(world: &mut World) {
-    for (id, hero) in world.hero.iter() {
-        let direction = world.keys.direction();
-        world.place[id].position += direction * (hero.speed * STEP);
-    }
-}
-```
+Now let the hero run away. With the hero selected, press **Add**, type `Hero`, and press Enter.
+The editor writes `src/hero.rs`, with a component that the arrow keys move. Press **F5** once it
+has built, and walk around: the chaser follows.
 
 ## What is in the way
 
