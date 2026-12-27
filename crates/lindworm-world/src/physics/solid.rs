@@ -86,6 +86,13 @@ impl Ruler {
         if at.iter().all(|at| *at > high) || at.iter().all(|at| *at < low) {
             return;
         }
+        // Sides that only meet end to end do not hold each other. That is a corner, and what
+        // goes past it must not catch there.
+        let [first, last] = [at[0].min(at[1]), at[0].max(at[1])];
+        let overlap = last.min(high) - first.max(low);
+        if overlap <= SEAM && overlap < last - first {
+            return;
+        }
         for (end, own, start, stop) in [(0, at[0], ends[0], ends[1]), (16, at[1], ends[1], ends[0])]
         {
             let cut = own.clamp(low, high) - own;

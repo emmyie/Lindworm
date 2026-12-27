@@ -621,3 +621,42 @@ fn a_ball_inside_of_a_floor_leaves_it_at_the_top() {
     run(&mut world, 120);
     assert_close(world.place[id].position.y, fx!(2.25), fx!(0.03));
 }
+
+/// A box exactly as wide as a tile, standing on the floor of a map.
+fn tile_sized(rows: &[&str], at: Vec2) -> (World, EntityId) {
+    let (mut world, _) = world(rows);
+    let id = loose(&mut world, at, Form::Box, vec2!(1, 1));
+    world.body[id].upright = true;
+    run(&mut world, 10);
+    (world, id)
+}
+
+#[test]
+fn a_tile_sized_box_jumps_up_beside_a_wall_that_begins_above_it() {
+    for rows in [&["..#..", ".....", "#####"], &["#....", ".....", "#####"]] {
+        let (mut world, id) = tile_sized(rows, vec2!(1.5, 1.5));
+        world.body[id].velocity = vec2!(0, 8);
+        run(&mut world, 15);
+        let position = world.place[id].position;
+        assert!(position.y > fx!(2.5), "{rows:?}: it rose only to {position:?}");
+        assert_close(position.x, fx!(1.5), fx!(0.001));
+    }
+}
+
+#[test]
+fn a_tile_sized_box_walks_through_a_tunnel_as_high_as_it_is() {
+    let (mut world, id) = tile_sized(&["..####..", "........", "########"], vec2!(0.5, 1.5));
+    for _ in 0..90 {
+        world.body[id].velocity.x = fx!(4);
+        step(&mut world);
+    }
+    let position = world.place[id].position;
+    assert!(position.x > fx!(6), "it stopped at {position:?}");
+}
+
+#[test]
+fn a_tile_sized_box_falls_down_a_shaft_as_wide_as_it_is() {
+    let (mut world, id) = tile_sized(&["...", "#.#", "#.#", "#.#", "###"], vec2!(1.5, 4.5));
+    run(&mut world, 60);
+    assert_close(world.place[id].position.y, fx!(1.5), fx!(0.01));
+}
