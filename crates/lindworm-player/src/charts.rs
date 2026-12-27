@@ -279,7 +279,7 @@ fn chart_chunk(
     pixels: &mut [u8],
     chunks: u32,
     [right, up]: [u32; 2],
-    tiles: Option<&[u16]>,
+    tiles: Option<&[u32]>,
     shade: &mut dyn FnMut(Tile) -> Shade,
 ) {
     // How many pixels of the chart the chunk has to each side, and how many cells each stands for.

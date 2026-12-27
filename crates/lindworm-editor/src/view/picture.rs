@@ -20,6 +20,8 @@ const HIGHEST: f32 = 300.0;
 const AROUND: f32 = 4.0;
 const CARD: f32 = 98.0;
 const PREVIEW: f32 = 54.0;
+/// How many pixels of the screen a frame needs along a side to get marks and lines.
+const MARKED_FRAME: f32 = 4.0;
 /// How long the last frame stays before an animation that does not repeat is
 /// shown again, in seconds.
 const PAUSE: f32 = 0.7;
@@ -167,17 +169,27 @@ fn show_frames(workspace: &mut Workspace, ui: &mut Ui, rest: &mut Rect, sheet: &
     let (whole, area, spot) = place_picture(workspace, ui, rest, sheet)?;
     let place = workspace.view.shown_file.picture.clip;
     let marked = sheet.clips.get(place);
-    let numbers = marked.map_or(0..0, |clip| clip.first..clip.last.min(sheet.count() - 1) + 1);
+    let mut numbers = marked.map_or(0..0, |clip| clip.first..clip.last.min(sheet.count() - 1) + 1);
+    // Marks and lines on frames of a few pixels would cover the picture, and a picture can
+    // have millions of frames.
+    let [across, down] = [area.width / sheet.columns as f32, area.height / sheet.rows as f32];
+    let is_marked = across.min(down) >= MARKED_FRAME;
+    if !is_marked {
+        numbers = 0..0;
+    }
     for number in numbers.clone() {
         ui.fill(cell(area, sheet, number), ui.accent.opacity(0.28));
     }
     ui.picture(whole, spot, workspace.is_smooth(sheet));
-    draw_edges(ui, area, sheet, spot);
     if sheet.count() == 1 {
+        draw_edges(ui, area, sheet, spot);
         return None;
     }
-    draw_cuts(ui, area, sheet);
-    tile_cells::draw_cells(ui, area, sheet, spot);
+    if is_marked {
+        draw_edges(ui, area, sheet, spot);
+        draw_cuts(ui, area, sheet);
+        tile_cells::draw_cells(ui, area, sheet, spot);
+    }
     for number in numbers {
         let shape = ui.shape(cell(area, sheet, number), ui.accent.opacity(0.0));
         ui.push(shape.bordered(1.5, ui.accent));

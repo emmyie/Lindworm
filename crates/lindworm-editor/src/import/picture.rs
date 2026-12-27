@@ -7,12 +7,10 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
+use lindworm_player::LARGEST_SIDE;
 use lindworm_world::Sheet;
 
 use super::model::{Pictures, file_name};
-
-/// Pictures have to be smaller than this on every side.
-const LARGEST_SIDE: u32 = 4095;
 
 /// A picture for the folder `pictures`.
 pub struct Cut {
@@ -60,7 +58,7 @@ pub fn of(pictures: &Pictures) -> Result<Cut, String> {
                 let left_top = [at(number % columns, tile[0]), at(number / columns, tile[1])];
                 (number, &image, [left_top[0], left_top[1], tile[0], tile[1]])
             });
-            arrange(*tile, (*columns).min(64), parts.collect(), *count > most_tiles())
+            arrange(*tile, (*columns).min(most_columns()), parts.collect(), *count > most_tiles())
         }
         Pictures::Loose(parts) => loose(parts),
         Pictures::Colors { side, colors } => squares(*side, colors),
@@ -71,11 +69,15 @@ fn most_tiles() -> u32 {
     (Sheet::MOST * Sheet::MOST) as u32
 }
 
+fn most_columns() -> u32 {
+    Sheet::MOST as u32
+}
+
 /// The file itself, if it is already cut as Lindworm cuts it.
 fn as_it_is(path: &Path, [width, height]: [u32; 2], cut: [u32; 4]) -> Option<Cut> {
     let [margin, spacing, columns, count] = cut;
     let rows = count.div_ceil(columns.max(1));
-    let most = Sheet::MOST as u32;
+    let most = most_columns();
     let fits = margin == 0 && spacing == 0 && (1..=most).contains(&columns) && rows <= most;
     let size = size_of(path).ok()?;
     let is_whole = size == [columns.checked_mul(width)?, rows.checked_mul(height)?];
@@ -100,7 +102,7 @@ fn loose(parts: &BTreeMap<i32, (std::path::PathBuf, [u32; 4])>) -> Result<Cut, S
     let frame = [side(0).max(1), side(1).max(1)];
     let most = most_tiles() as i32;
     let highest = parts.keys().copied().filter(|number| *number < most).max().unwrap_or(0);
-    let columns = (f64::from(highest + 1).sqrt().ceil() as u32).clamp(1, 64);
+    let columns = (f64::from(highest + 1).sqrt().ceil() as u32).clamp(1, most_columns());
     let placed = parts.iter().filter(|(number, _)| (0..most).contains(*number));
     let placed = placed.filter_map(|(number, (path, part))| {
         Some((*number as u32, images.get(path.as_path())?, *part))
@@ -123,7 +125,7 @@ fn squares(side: u32, colors: &BTreeMap<i32, [u8; 3]>) -> Result<Cut, String> {
     let parts = colors.keys().zip(&one).filter(|(number, _)| (0..most).contains(*number));
     let parts = parts.map(|(number, image)| (*number as u32, image, [0, 0, side, side]));
     let highest = colors.keys().copied().filter(|number| *number < most).max().unwrap_or(0);
-    let columns = (f64::from(highest + 1).sqrt().ceil() as u32).clamp(1, 64);
+    let columns = (f64::from(highest + 1).sqrt().ceil() as u32).clamp(1, most_columns());
     let left_out = colors.keys().any(|number| *number >= most);
     arrange([side, side], columns, parts.collect(), left_out)
 }
@@ -167,7 +169,7 @@ fn read(path: &Path) -> Result<Image, String> {
     decoder.set_transformations(color8 | png::Transformations::ALPHA);
     let mut reader = decoder.read_info().map_err(|error| problem(&error))?;
     let (width, height) = (reader.info().width, reader.info().height);
-    if width.max(height) > 1 << 14 {
+    if width.max(height) > LARGEST_SIDE {
         return Err(problem(&"it is too large"));
     }
     let size = reader.output_buffer_size().ok_or_else(|| problem(&"it is too large"))?;

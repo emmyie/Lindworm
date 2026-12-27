@@ -16,7 +16,7 @@ const PLACES: [[i32; 2]; 9] =
     [[-1, -1], [0, -1], [1, -1], [-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
 
 /// The [`Tile::to_bits`] of the tiles at the [`PLACES`].
-pub type Nine = [u16; 9];
+pub type Nine = [u32; 9];
 
 /// With more shapes than this, the next tick begins without any. A game that paints new maps all
 /// the time would otherwise need more and more memory.
@@ -91,7 +91,7 @@ impl Shapes {
     }
 
     /// The tiles around a cell and in it, where `bits` says what is in a cell.
-    pub fn around(&self, kind: u32, cell: Cell, mut bits: impl FnMut(Cell) -> u16) -> Nine {
+    pub fn around(&self, kind: u32, cell: Cell, mut bits: impl FnMut(Cell) -> u32) -> Nine {
         let grid = self.kinds[kind].grid;
         PLACES.map(|steps| bits(grid.beside(cell, steps)))
     }

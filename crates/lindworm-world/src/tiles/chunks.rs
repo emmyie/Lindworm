@@ -16,7 +16,7 @@ const BLOCK: u32 = 4;
 const FIELD: u32 = 8;
 
 /// [`Tile::to_bits`](super::Tile::to_bits) for each cell, row by row from the bottom.
-pub type Chunk = [u16; (SIDE * SIDE) as usize];
+pub type Chunk = [u32; (SIDE * SIDE) as usize];
 /// The row and the column of a chunk, a block or a field.
 pub type Key = [i32; 2];
 
@@ -288,7 +288,7 @@ impl Chunks {
     /// Lets chunks in which all cells are the same share one. A large map of a few kinds of land
     /// often has more of these than of all others.
     pub fn share_plain(&mut self) {
-        let mut known: BTreeMap<u16, Arc<Chunk>> = BTreeMap::new();
+        let mut known: BTreeMap<u32, Arc<Chunk>> = BTreeMap::new();
         for (_, field) in Arc::make_mut(&mut self.fields) {
             for block in Arc::make_mut(field).0.iter_mut().flatten() {
                 for chunk in Arc::make_mut(block).0.iter_mut().flatten() {
@@ -348,8 +348,8 @@ mod tests {
                     chunks.remove(old);
                     plain.remove(&old);
                 } else {
-                    chunks.edit(key)[step] = 1 + step as u16;
-                    plain.entry(key).or_insert([0; 256])[step] = 1 + step as u16;
+                    chunks.edit(key)[step] = 1 + step as u32;
+                    plain.entry(key).or_insert([0; 256])[step] = 1 + step as u32;
                 }
                 if step % 20 != 0 {
                     continue;
@@ -402,7 +402,7 @@ mod tests {
                 if random.below(3) == 0 && now.get(key).is_some() {
                     now.remove(key);
                 } else {
-                    now.edit(key)[7] = 1 + random.below(3) as u16;
+                    now.edit(key)[7] = 1 + random.below(3);
                 }
             }
             touched.sort();

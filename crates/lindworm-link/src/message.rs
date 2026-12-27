@@ -557,7 +557,7 @@ mod cells {
     struct Borrowed<'a> {
         corner: [i32; 2],
         #[serde(serialize_with = "block::serialize")]
-        tiles: &'a [u16],
+        tiles: &'a [u32],
     }
 
     pub fn serialize<S: Serializer>(cells: &Cells, serializer: S) -> Result<S::Ok, S::Error> {
@@ -680,7 +680,7 @@ pub struct TileChunk {
     /// [`lindworm_world::Tile::to_bits`] for each cell, row by row from the bottom. A
     /// row has [`lindworm_world::Cells::CHUNK_SIDE`] of them.
     #[serde(with = "block")]
-    pub tiles: Vec<u16>,
+    pub tiles: Vec<u32>,
 }
 
 /// One frame of a picture. See [`lindworm_world::Frame`].
@@ -793,7 +793,7 @@ pub enum FieldKind {
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::{Cell, Tile};
+    use lindworm_world::{Cell, Sheet, Tile};
 
     use super::*;
 
@@ -864,14 +864,16 @@ mod tests {
         }
         let is_read = |bytes: &[u8]| postcard::from_bytes::<TileChunk>(bytes).is_ok();
         let whole = written(&[0; 512]);
-        assert!(is_read(&whole) && is_read(&written(&[0; 256])));
-        for length in [0, 1, 255, 257, 511, 513, 1_024] {
+        assert!(is_read(&whole) && is_read(&written(&[0; 256])) && is_read(&written(&[0; 1_024])));
+        for length in [0, 1, 255, 257, 511, 513, 768, 1_023, 1_025, 2_048] {
             assert!(!is_read(&written(&vec![0; length])), "{length} bytes");
         }
-        // Nothing that is mirrored or turned, and numbers after the last one.
-        for bits in [0x2000_u16, 0x4000, 4_097 + 2_048, 0x1FFF] {
-            let mut tiles = [0; 512];
-            tiles[..2].copy_from_slice(&bits.to_le_bytes());
+        // Mirrored or turned without a tile, more turns than there are, and numbers after
+        // the last one.
+        let after = (Sheet::MOST * Sheet::MOST) as u32 + 1;
+        for bits in [1_u32 << 28, 1 << 29, 1 | 6 << 29, after] {
+            let mut tiles = [0; 1_024];
+            tiles[..4].copy_from_slice(&bits.to_le_bytes());
             assert!(!is_read(&written(&tiles)), "{bits:#x}");
         }
         assert!((0..whole.len()).all(|end| !is_read(&whole[..end])), "cut off");

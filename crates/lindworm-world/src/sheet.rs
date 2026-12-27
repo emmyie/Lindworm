@@ -165,8 +165,8 @@ impl Rebuild for Sheet {
 }
 
 impl Sheet {
-    /// The most columns or rows.
-    pub const MOST: i32 = 64;
+    /// The most columns or rows, so that the number of every tile fits into a cell of a map.
+    pub const MOST: i32 = 16_383;
 
     /// How wide the sides of a picture with an edge are at first.
     pub const EDGE_SIZE: Fx = Fx::ratio(1, 2);
@@ -484,14 +484,15 @@ fn motion(text: &str) -> Result<TileMotion, &'static str> {
     };
     let (first, last) = tiles.split_once('-').unwrap_or((tiles, tiles));
     let (first, last, step) = (frame(first)?, frame(last)?, frame(step)?);
-    let frames = frames.parse().ok().filter(|frames| (1..=4096).contains(frames));
+    let frames =
+        frames.parse().ok().filter(|frames| (1..=Sheet::MOST * Sheet::MOST).contains(frames));
     let speed = Fx::parse(speed).filter(|speed| *speed >= Fx::ZERO).ok_or(EXPECTED)?;
     Ok(TileMotion { first, last, frames: frames.ok_or(EXPECTED)?, step, speed })
 }
 
 fn side(text: &str) -> Result<i32, &'static str> {
     let count = text.parse().ok().filter(|count| (1..=Sheet::MOST).contains(count));
-    count.ok_or("expected a number from 1 to 64")
+    count.ok_or("expected a number from 1 to 16383")
 }
 
 fn frame(text: &str) -> Result<i32, &'static str> {

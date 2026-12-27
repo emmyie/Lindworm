@@ -19,7 +19,7 @@ const ALIGNED: u32 = 16;
 const PAGE_SIZE: u32 = 4096;
 /// No picture may have more pixels than this along a side. It is the most that graphics
 /// cards hold today.
-const LARGEST_SIDE: u32 = 32_768;
+pub const LARGEST_SIDE: u32 = 32_768;
 /// Marks a picture that is missing or broken.
 const MISSING: Color = Color::hex(0xFF_4F_D8);
 

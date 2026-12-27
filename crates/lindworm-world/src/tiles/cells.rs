@@ -48,19 +48,17 @@ pub struct Tile {
     pub turns: u8,
 }
 
-/// The first number in [`Tile::to_bits`] that no tile needs which is turned less than four times.
-const SHARED: u16 = (Sheet::MOST * Sheet::MOST) as u16 + 1;
+/// How many of the low bits in [`Tile::to_bits`] hold the number, plus 1.
+const NUMBER_BITS: u32 = 28;
 
 impl Tile {
     pub const fn new(number: i32) -> Tile {
         Tile { number, flip: false, turns: 0 }
     }
 
-    /// Everything in 16 bits. 0 is for an empty cell: 13 bits for the number from 1,
-    /// one for `flip`, and two for `turns`. There are only half as many numbers as fit, and the
-    /// others stand for 4 and 5 turns: two tiles share each of them, and the upper one of the
-    /// two bits for `turns` says which one it is.
-    pub const fn to_bits(self) -> u16 {
+    /// Everything in 32 bits. 0 is for an empty cell: 28 bits for the number from 1,
+    /// one for `flip`, and three for `turns`.
+    pub const fn to_bits(self) -> u32 {
         let most = Sheet::MOST * Sheet::MOST - 1;
         let number = if self.number < 0 {
             0
@@ -69,25 +67,18 @@ impl Tile {
         } else {
             self.number
         };
-        let turns = self.turns as u16 % 6;
-        let (number, turns) = if turns < 4 {
-            (number as u16 + 1, turns)
-        } else {
-            (SHARED + number as u16 / 2, number as u16 % 2 * 2 + turns - 4)
-        };
-        number | (self.flip as u16) << 13 | turns << 14
+        let turns = (self.turns % 6) as u32;
+        (number as u32 + 1) | (self.flip as u32) << NUMBER_BITS | turns << (NUMBER_BITS + 1)
     }
 
     /// The reverse of [`Tile::to_bits`].
-    pub const fn from_bits(bits: u16) -> Option<Tile> {
-        let (number, flip, turns) = (bits & 0x1FFF, bits >> 13 & 1 == 1, (bits >> 14) as u8);
+    pub const fn from_bits(bits: u32) -> Option<Tile> {
+        let number = bits & ((1 << NUMBER_BITS) - 1);
         if number == 0 {
             return None;
         }
-        if number >= SHARED {
-            let number = (number - SHARED) as i32 * 2 + (turns / 2) as i32;
-            return Some(Tile { number, flip, turns: 4 + turns % 2 });
-        }
+        let flip = bits >> NUMBER_BITS & 1 == 1;
+        let turns = (bits >> (NUMBER_BITS + 1)) as u8;
         Some(Tile { number: number as i32 - 1, flip, turns })
     }
 
@@ -134,7 +125,7 @@ fn write_row(text: &mut String, band: &[Keyed], line: i32) {
     let y = row * SIDE + line;
     // The cell after the last tile, and the run of equal tiles that ends there.
     let mut next = None;
-    let mut run = (0_u16, 0_i32);
+    let mut run = (0_u32, 0_i32);
     for ([_, column], chunk) in band {
         let cells = &chunk[(line * SIDE) as usize..((line + 1) * SIDE) as usize];
         for (x, &bits) in (column * SIDE..).zip(cells) {
@@ -165,7 +156,7 @@ fn write_row(text: &mut String, band: &[Keyed], line: i32) {
 }
 
 /// Writes `count` times the same tile, or that many empty cells for `bits` of 0.
-fn write_run(text: &mut String, (bits, count): (u16, i32)) {
+fn write_run(text: &mut String, (bits, count): (u32, i32)) {
     if count == 0 {
         return;
     }
@@ -261,7 +252,7 @@ impl Cells {
     }
 
     /// The [`Tile::to_bits`] in a cell, or 0.
-    pub(crate) fn bits(&self, cell: Cell) -> u16 {
+    pub(crate) fn bits(&self, cell: Cell) -> u32 {
         let (chunk, place) = locate(cell);
         self.chunks.get(chunk).map_or(0, |chunk| chunk[place])
     }
@@ -331,13 +322,13 @@ impl Cells {
     /// Every chunk for drawing that has a part from the lower left cell `low` to the upper right
     /// cell `high`: its lower left cell, and [`Tile::to_bits`] for each cell, row by row from the
     /// bottom.
-    pub fn chunks_within(&self, low: Cell, high: Cell) -> impl Iterator<Item = (Cell, &[u16])> {
+    pub fn chunks_within(&self, low: Cell, high: Cell) -> impl Iterator<Item = (Cell, &[u32])> {
         let chunks = self.chunks.within(locate(low).0, locate(high).0);
         chunks.map(|(key, chunk)| (corner(key), &chunk[..]))
     }
 
     /// [`Cells::chunks_within`] for all chunks.
-    pub fn chunks(&self) -> impl Iterator<Item = (Cell, &[u16])> {
+    pub fn chunks(&self) -> impl Iterator<Item = (Cell, &[u32])> {
         self.chunks.iter().map(|(key, chunk)| (corner(key), &chunk[..]))
     }
 
@@ -382,7 +373,7 @@ impl Cells {
     }
 
     /// The reverse of [`Cells::chunks`], or nothing if they make no sense.
-    pub fn from_chunks(chunks: impl IntoIterator<Item = (Cell, Vec<u16>)>) -> Option<Cells> {
+    pub fn from_chunks(chunks: impl IntoIterator<Item = (Cell, Vec<u32>)>) -> Option<Cells> {
         let mut cells = Cells::default();
         for (first, tiles) in chunks {
             let (key, place) = locate(first);
@@ -495,7 +486,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The same as [`Cells::bits`].
-    pub fn bits(&mut self, cell: Cell) -> u16 {
+    pub fn bits(&mut self, cell: Cell) -> u32 {
         let (key, place) = locate(cell);
         if key != self.key {
             (self.key, self.chunk) = (key, self.cells.chunks.get(key));
@@ -665,9 +656,10 @@ mod tests {
     }
 
     #[test]
-    fn every_tile_fits_into_16_bits() {
+    fn every_tile_fits_into_32_bits() {
         let mut known = alloc::collections::BTreeSet::new();
-        for number in 0..4096 {
+        let most = Sheet::MOST * Sheet::MOST - 1;
+        for number in (0..5000).chain(65_530..65_540).chain([most - 1, most]) {
             for (flip, turns) in [false, true].into_iter().flat_map(|f| (0..6).map(move |t| (f, t)))
             {
                 let tile = Tile { number, flip, turns };
@@ -678,9 +670,10 @@ mod tests {
         }
         // Stored maps and hashes know them by these numbers.
         let bits = |number, flip, turns| Tile { number, flip, turns }.to_bits();
-        assert_eq!([bits(0, false, 0), bits(4095, true, 3)], [1, 0xF000]);
+        assert_eq!([bits(0, false, 0), bits(4095, true, 3)], [1, 0x7000_1000]);
         assert_eq!(Tile::from_bits(0), None);
-        assert_eq!(Tile::parse("4096"), None);
+        assert_eq!(Tile::parse(&format!("{most}")), Some(Tile::new(most)));
+        assert_eq!(Tile::parse(&format!("{}", most + 1)), None);
         assert_eq!(Tile::parse("3t6"), None);
     }
 
