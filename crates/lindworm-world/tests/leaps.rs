@@ -199,16 +199,24 @@ const KINDS: [(Vec2, i32, i32); 6] = [
 
 #[test]
 fn every_way_that_is_planned_is_walked() {
-    for (number, (size, speed, jump)) in (0..).zip(KINDS) {
-        walk_all_planned(number, Cell::new(0, 0), size, Fx::int(speed), Fx::int(jump));
-    }
+    // At the same time, since a build for debugging takes minutes for one after another.
+    std::thread::scope(|scope| {
+        for (number, (size, speed, jump)) in (0..).zip(KINDS) {
+            let corner = Cell::new(0, 0);
+            scope.spawn(move || {
+                walk_all_planned(number, corner, size, Fx::int(speed), Fx::int(jump));
+            });
+        }
+    });
 }
 
 #[test]
 fn ways_are_walked_left_of_and_below_zero() {
     // Across the borders of the blocks that walls are kept in, on both sides of zero.
-    walk_all_planned(0, Cell::new(-40, -35), SIZE, Fx::int(4), Fx::int(2));
-    walk_all_planned(5, Cell::new(-12, -6), vec2!(1, 1), Fx::int(8), Fx::int(4));
+    std::thread::scope(|scope| {
+        scope.spawn(|| walk_all_planned(0, Cell::new(-40, -35), SIZE, Fx::int(4), Fx::int(2)));
+        walk_all_planned(5, Cell::new(-12, -6), vec2!(1, 1), Fx::int(8), Fx::int(4));
+    });
 }
 
 fn walk_all_planned(number: u64, corner: Cell, size: Vec2, speed: Fx, jump: Fx) {
@@ -235,7 +243,13 @@ fn walk_all_planned(number: u64, corner: Cell, size: Vec2, speed: Fx, jump: Fx) 
         }
         planned += 1;
         world.pathfinder[id].go_to(standing(to, size));
-        run(&mut world, 3000);
+        // Nearly all are there long before. Going on would take minutes in all.
+        for _ in 0..3000 {
+            run(&mut world, 1);
+            if world.pathfinder[id].is_there() {
+                break;
+            }
+        }
         let at = world.place[id].position;
         if world.pathfinder[id].is_there() && at.is_within(fx!(0.8), standing(to, size)) {
             walked += 1;
