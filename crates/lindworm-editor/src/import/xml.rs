@@ -25,12 +25,20 @@ pub fn to_json(text: &str) -> Result<Value, String> {
     }
 }
 
+/// How many tags can be inside of each other, which is what the JSON of the same files
+/// allows. What reads them goes down one call for each.
+const DEEPEST: usize = 128;
+
 fn parse(text: &str) -> Result<Element, String> {
     let mut reader = Reader::from_str(text);
     let mut open = vec![Element::default()];
     loop {
         let event = reader.read_event().map_err(|error| format!("damaged XML: {error}"))?;
         match event {
+            Event::Start(tag) if open.len() > DEEPEST => {
+                let name = String::from_utf8_lossy(tag.name().as_ref()).into_owned();
+                return Err(format!("`{name}` is nested more than {DEEPEST} deep"));
+            }
             Event::Start(tag) => open.push(element(&tag)?),
             Event::Empty(tag) => put(&mut open, element(&tag)?),
             Event::End(_) => {

@@ -355,3 +355,11 @@ fn a_tileset_with_numbers_beyond_reason_does_not_end_the_editor() {
         bench.workspace.import_map(&file);
     }
 }
+
+#[test]
+fn xml_that_is_nested_without_end_is_refused() {
+    let [open, shut] = ["<group>", "</group>"].map(|tag| tag.repeat(100_000));
+    let deep = format!("<map>{open}{shut}</map>");
+    let refused = super::xml::to_json(&deep).expect_err("too deep");
+    assert!(refused.contains("nested"), "{refused}");
+}
