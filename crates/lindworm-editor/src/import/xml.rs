@@ -17,12 +17,51 @@ struct Element {
 /// Turns a `.tmx`, `.tsx` or `.tx` file into what the same file is as JSON.
 pub fn to_json(text: &str) -> Result<Value, String> {
     let root = parse(text)?;
+    undamaged(&root)?;
     match root.name.as_str() {
         "map" => Ok(map(&root)),
         "tileset" => Ok(tileset(&root)),
         "template" => Ok(template(&root)),
         other => Err(format!("`{other}` is no map, tileset or template of Tiled")),
     }
+}
+
+/// The numbers that become tiles or shapes must be numbers. A damaged one would be read as
+/// zero below, and the map would be imported with holes where the damage was, so it is
+/// refused here instead.
+fn undamaged(element: &Element) -> Result<(), String> {
+    match element.name.as_str() {
+        "data" | "chunk" if element.get("encoding") == Some("csv") => {
+            let words = element.text.split(',').map(str::trim).filter(|word| !word.is_empty());
+            for word in words {
+                word.parse::<u32>().map_err(|_| format!("`{word}` is no tile of a layer"))?;
+            }
+        }
+        "tile" => {
+            if let Some(gid) = element.get("gid") {
+                gid.parse::<u32>().map_err(|_| format!("`{gid}` is no tile"))?;
+            }
+        }
+        "polygon" | "polyline" => {
+            if let Some(points) = element.get("points") {
+                for pair in points.split_whitespace() {
+                    let point = || {
+                        let (x, y) = pair.split_once(',')?;
+                        x.parse::<f64>().ok()?;
+                        y.parse::<f64>().ok()
+                    };
+                    if point().is_none() {
+                        return Err(format!("`{pair}` is no point of a shape"));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    for child in &element.children {
+        undamaged(child)?;
+    }
+    Ok(())
 }
 
 /// How many tags can be inside of each other, which is what the JSON of the same files

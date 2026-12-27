@@ -345,6 +345,26 @@ fn a_layer_whose_size_does_not_fit_its_tiles_is_refused() {
 }
 
 #[test]
+fn a_tile_that_is_no_number_is_refused() {
+    let mut bench = island("import-damaged-tile");
+    let file = bench.root.join("maps/island.tmx");
+    let said = "1,2,2147483649,2";
+    assert!(ISLAND.contains(said));
+    fs::write(&file, ISLAND.replace(said, "1,nope,2147483649,2")).unwrap();
+    bench.workspace.import_map(&file);
+    assert!(!bench.exists("scenes/island.scene"));
+    assert!(bench.workspace.notice.as_ref().is_some_and(|notice| notice.is_error));
+}
+
+#[test]
+fn a_point_that_is_no_number_is_refused() {
+    let map =
+        "<map><objectgroup><object><polygon points=\"0,0 8,x\"/></object></objectgroup></map>";
+    let refused = super::xml::to_json(map).expect_err("a damaged point");
+    assert!(refused.contains("no point"), "{refused}");
+}
+
+#[test]
 fn a_tileset_with_numbers_beyond_reason_does_not_end_the_editor() {
     let mut bench = island("import-margin");
     let file = bench.root.join("maps/island.tmx");

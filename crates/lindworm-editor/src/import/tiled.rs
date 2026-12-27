@@ -146,11 +146,18 @@ impl Reading {
         let chunks = list(layer, "chunks");
         let pieces = if chunks.is_empty() { std::slice::from_ref(layer) } else { chunks };
         for piece in pieces {
-            let [width, height] = ["width", "height"].map(|key| whole(piece, key).unwrap_or(0));
-            let [left, top] = ["x", "y"].map(|key| {
-                // Only chunks say where they are.
-                if chunks.is_empty() { 0 } else { whole(piece, key).unwrap_or(0) }
-            });
+            // A damaged size or place would move or empty the layer silently.
+            let width =
+                whole(piece, "width").ok_or_else(|| format!("the layer {name} has no width"))?;
+            let height =
+                whole(piece, "height").ok_or_else(|| format!("the layer {name} has no height"))?;
+            let [left, top] = if chunks.is_empty() {
+                [0, 0]
+            } else {
+                let x = whole(piece, "x").ok_or_else(|| format!("a chunk of {name} has no x"))?;
+                let y = whole(piece, "y").ok_or_else(|| format!("a chunk of {name} has no y"))?;
+                [x, y]
+            };
             let sides = [width, height].map(|side| usize::try_from(side).ok());
             let cells =
                 sides[0].zip(sides[1]).and_then(|(width, height)| width.checked_mul(height));
@@ -164,8 +171,16 @@ impl Reading {
                     unpack::tiles(packed, text(layer, "compression"), cells)?
                 }
                 Some(Value::Array(numbers)) => {
-                    let gid = |value: &Value| value.as_u64().map_or(0, |gid| gid as u32);
-                    numbers.iter().map(gid).collect()
+                    // A damaged tile would become tile 0 silently, and a too large one would
+                    // be cut to fit.
+                    let gid = |value: &Value| {
+                        value
+                            .as_u64()
+                            .filter(|gid| *gid <= u64::from(u32::MAX))
+                            .map(|gid| gid as u32)
+                            .ok_or_else(|| format!("the layer {name} has a tile that is no number"))
+                    };
+                    numbers.iter().map(gid).collect::<Result<Vec<_>, String>>()?
                 }
                 _ => return Err(format!("the layer {name} has no tiles")),
             };
