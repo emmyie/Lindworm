@@ -1,6 +1,7 @@
 //! Everything that is wrong with the project right now, from the compiler, the
 //! scene and the files, each with a way to repair it if there is one.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use lindworm_document::{Change, Damaged};
@@ -396,11 +397,11 @@ impl Workspace {
 
     fn values_that_do_not_fit(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
-        let issues = &self.run.issues;
-        for (place, issue) in issues.iter().enumerate() {
-            // A scene that others have a copy of is checked once with each of them.
+        // A scene that others have a copy of is checked once with each of them.
+        let mut seen = HashSet::new();
+        for issue in &self.run.issues {
             if issue.row.is_some()
-                || issues[..place].contains(issue)
+                || !seen.insert(issue)
                 || self.is_checked_already(issue)
                 || self.is_field_gone(issue)
             {

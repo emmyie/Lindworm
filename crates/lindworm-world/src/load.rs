@@ -1,6 +1,7 @@
 //! Turns scenes into objects of a world.
 
 use alloc::borrow::ToOwned;
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -21,7 +22,7 @@ use crate::{
 };
 
 /// Something in a scene that the game cannot use. It is left out.
-#[derive(Clone, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
 pub struct Issue {
     /// The table and the row, if it is about a table of data and not about an object.
     pub row: Option<[String; 2]>,
@@ -259,6 +260,9 @@ fn adding<'scene, T>(
     };
     let result = add(&mut loader);
     let Loader { added, animated, mut issues, .. } = loader;
+    // A scene that is placed many times has the same mistake in every copy.
+    let mut seen = BTreeSet::new();
+    issues.retain(|issue| seen.insert(issue.clone()));
     issues.extend(unknown_animations(world.animated(), &all.sheets, &animated));
     // The world may not know its own scenes yet.
     begin_animations(world.animated(), &all.sheets, &added);
@@ -424,10 +428,7 @@ impl<'scene> Loader<'_, 'scene> {
     fn report(&mut self, scene: &str, object: u32, component: &str, field: &str, problem: String) {
         let [scene, component, field] = [scene, component, field].map(str::to_owned);
         let issue = Issue { row: None, scene, object, component, field, problem };
-        // A scene that is placed many times has the same mistake in every copy.
-        if !self.issues.contains(&issue) {
-            self.issues.push(issue);
-        }
+        self.issues.push(issue);
     }
 }
 

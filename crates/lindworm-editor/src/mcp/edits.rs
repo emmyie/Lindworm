@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 use std::fs;
 
@@ -399,6 +399,7 @@ fn make(
     }
     // The game itself knows best which values it can read.
     let new = issues(game, document.all())?;
+    let known: HashSet<&IssueInfo> = known.iter().collect();
     let new: Vec<String> = new
         .iter()
         .filter(|issue| !known.contains(issue))

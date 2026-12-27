@@ -345,7 +345,7 @@ pub struct CrashInfo {
 }
 
 /// Something in a scene that the game could not use.
-#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct IssueInfo {
     /// The table and the row, if it is about a table of data.
     pub row: Option<[String; 2]>,
