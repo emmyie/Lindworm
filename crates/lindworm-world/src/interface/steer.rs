@@ -112,6 +112,11 @@ fn turn_pages(interface: &mut Interface, overlay: EntityId) -> Option<EntityId> 
     }
     interface.pages[pages].shown = Some(page);
     let choices = interface.choices_in(overlay);
+    if choices.is_empty() {
+        // Without anything to choose, nothing would turn back either.
+        interface.pages[pages].shown = shown;
+        return None;
+    }
     let is_on_it = |id: &EntityId| interface.objects.parents(*id).any(|outer| outer == page);
     let on_page = highest(interface, choices.iter().copied().filter(is_on_it));
     on_page.or_else(|| highest(interface, choices.iter().copied()))
@@ -126,8 +131,7 @@ fn turned(interface: &mut Interface, overlay: EntityId) -> Option<(EntityId, Vec
     let groups: Vec<EntityId> = interface.pages.ids().into_iter().filter(is_here).collect();
     let mut found = Vec::new();
     for pages in groups {
-        let all = interface.objects.children(pages);
-        let tabs = tabs_of(interface, overlay, &all);
+        let tabs = tabs_of(interface, overlay, pages);
         if !tabs.is_empty() {
             found.push((pages, tabs));
         }
@@ -135,18 +139,21 @@ fn turned(interface: &mut Interface, overlay: EntityId) -> Option<(EntityId, Vec
     found.into_iter().min_by_key(|(_, tabs)| reading_order(interface, tabs[0].0))
 }
 
-/// Those of these pages that a player can turn to, in the order of their tabs as they are
-/// read. A tab is a button that shows a page: what cannot be clicked, cannot be turned to.
-/// Pages without any such button have the order of their IDs, and are their own tabs.
-fn tabs_of(interface: &Interface, overlay: EntityId, pages: &[EntityId]) -> Vec<Tab> {
+/// Those of the pages that a player can turn to, in the order of their tabs as they are read.
+/// A tab is a button outside of the pages that shows one of them: what cannot be clicked,
+/// cannot be turned to. Pages without any such button have the order of their IDs, and are
+/// their own tabs.
+fn tabs_of(interface: &mut Interface, overlay: EntityId, pages: EntityId) -> Vec<Tab> {
+    let all = interface.objects.children(pages);
     let is_locked = |page: EntityId| interface.drawing.get(page).is_some_and(|it| it.hidden);
+    let is_outside = |id: EntityId| !interface.objects.parents(id).any(|outer| outer == pages);
     let buttons = interface.button.iter().filter_map(|(id, button)| {
         let page = button.page.filter(|_| button.does == Does::ShowPage)?;
-        pages.contains(&page).then_some((id, button.off, page))
+        (all.contains(&page) && is_outside(id)).then_some((id, button.off, page))
     });
     let buttons: Vec<(EntityId, bool, EntityId)> = buttons.collect();
     if buttons.is_empty() {
-        let open = pages.iter().filter(|page| !is_locked(**page));
+        let open = all.iter().filter(|page| !is_locked(**page));
         return open.map(|page| (*page, *page)).collect();
     }
     let can_click = |(id, off, page): &(EntityId, bool, EntityId)| {

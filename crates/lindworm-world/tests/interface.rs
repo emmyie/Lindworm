@@ -727,25 +727,95 @@ object 0000000b In C
   button
 ";
 
-#[test]
-fn pages_turn_in_the_order_of_their_tabs_and_not_to_a_locked_one() {
+/// Someone in a game with the actions that turn pages, before the menu is there.
+fn turning_pages(menu: &str) -> Player {
     let text = "lindworm-actions 1\n\nbutton menu_next_page\n  E\n\nbutton menu_last_page\n  Q\n";
     let actions = Actions::parse(text).unwrap();
-    let scene = Scene { actions, ..scenes(&[("menu", THREE_TABS)]) };
-    let (world, _) = World::load(1, &scene);
-    let mut player = Player { world, tick: 0, pad: Pad::default() };
+    let (world, _) = World::load(1, &Scene { actions, ..scenes(&[("menu", menu)]) });
+    Player { world, tick: 0, pad: Pad::default() }
+}
+
+/// Does one of those actions, and tells what is chosen then.
+fn turn(player: &mut Player, action: &str) -> String {
+    let pad = player.world.act(&[action], &[], Vec2::ZERO);
+    player.step(pad);
+    player.step(Pad::default());
+    player.chosen().to_owned()
+}
+
+/// Pages without tabs, with buttons of their own that lead on. The last one has nothing.
+const WIZARD: &str = "lindworm-scene 1
+
+object 00000001 Menu
+  place
+  overlay
+    height 10
+
+object 00000002 Pages
+  in 00000001
+  pages
+
+object 00000003 A page
+  in 00000002
+
+object 00000004 B page
+  in 00000002
+
+object 00000005 C page
+  in 00000002
+
+object 00000006 D page
+  in 00000002
+
+object 00000007 Next A
+  in 00000003
+  place
+  shape
+  button
+    does ShowPage
+    page 00000004
+
+object 00000008 Next B
+  in 00000004
+  place
+  shape
+  button
+    does ShowPage
+    page 00000005
+
+object 00000009 Back C
+  in 00000005
+  place
+  shape
+  button
+    does ShowPage
+    page 00000003
+";
+
+#[test]
+fn buttons_on_the_pages_are_no_tabs() {
+    let mut player = turning_pages(WIZARD);
+    player.world.add_scene("menu", Vec2::ZERO);
+    // One tick shows the first page, and in the next one there is something to choose on it.
+    player.wait(2);
+    assert_eq!(player.chosen(), "Next A");
+    assert_eq!(turn(&mut player, "menu_next_page"), "Next B");
+    assert_eq!(turn(&mut player, "menu_next_page"), "Back C");
+    // From a page with nothing to choose, there would be no way back.
+    assert_eq!(turn(&mut player, "menu_next_page"), "Back C");
+    assert_eq!(turn(&mut player, "menu_last_page"), "Next B");
+    assert_eq!(turn(&mut player, "menu_last_page"), "Next A");
+}
+
+#[test]
+fn pages_turn_in_the_order_of_their_tabs_and_not_to_a_locked_one() {
+    let mut player = turning_pages(THREE_TABS);
     // What was there before leaves places behind, which new objects take in the other order.
     let gone: Vec<EntityId> = (0..20).map(|_| player.world.objects.add("gone")).collect();
     gone.iter().rev().for_each(|id| player.world.objects.remove(*id));
     player.wait(1);
     player.world.add_scene("menu", Vec2::ZERO);
     player.wait(1);
-    let turn = |player: &mut Player, action: &str| {
-        let pad = player.world.act(&[action], &[], Vec2::ZERO);
-        player.step(pad);
-        player.step(Pad::default());
-        player.chosen().to_owned()
-    };
     assert_eq!(player.chosen(), "A tab");
     assert_eq!(turn(&mut player, "menu_next_page"), "In B");
     assert_eq!(turn(&mut player, "menu_next_page"), "In C");
