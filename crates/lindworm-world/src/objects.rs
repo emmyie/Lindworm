@@ -1,5 +1,5 @@
 use alloc::borrow::ToOwned;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -37,6 +37,37 @@ pub struct Objects {
     /// Those of a level in regions whose values are put away, as one bit for each place in
     /// the pool. No zero words at the end.
     away: Vec<u64>,
+    /// Only once somebody asked for [`Objects::children`].
+    children: Option<Children>,
+}
+
+/// Which objects are inside of which. It saves looking at all of them each time, and is no
+/// part of the state.
+#[derive(Clone, Default)]
+struct Children {
+    watch: Watch,
+    /// Those directly inside of each object.
+    inside: BTreeMap<EntityId, BTreeSet<EntityId>>,
+    /// What was noted for each place of the pool: the object, and what it was inside of.
+    noted: BTreeMap<u32, (EntityId, EntityId)>,
+}
+
+impl Children {
+    /// Takes over what became of the object at this place.
+    fn look_at(&mut self, index: u32, pool: &Pool<Object>) {
+        if let Some((id, parent)) = self.noted.remove(&index)
+            && let Some(inside) = self.inside.get_mut(&parent)
+        {
+            inside.remove(&id);
+            if inside.is_empty() {
+                self.inside.remove(&parent);
+            }
+        }
+        if let Some((id, Object { parent: Some(parent), .. })) = pool.at_index(index) {
+            self.noted.insert(index, (id, *parent));
+            self.inside.entry(*parent).or_default().insert(id);
+        }
+    }
 }
 
 /// The objects of the scene that is being added, by their IDs in it.
@@ -64,17 +95,18 @@ impl Known {
 
 impl Rebuild for Objects {
     fn rebuilt(&self) -> Objects {
-        let Objects { pool, removed, level, known: _, new: _, away } = self;
+        let Objects { pool, removed, level, known: _, new: _, away, children: _ } = self;
         // What is known is only there while a scene is added, and what is new during a tick.
         let (known, new) = (Known::default(), Vec::new());
         let pool = pool.without_shortcuts();
-        Objects { pool, removed: removed.clone(), level: *level, known, new, away: away.clone() }
+        let (removed, away) = (removed.clone(), away.clone());
+        Objects { pool, removed, level: *level, known, new, away, children: None }
     }
 }
 
 impl StateHash for Objects {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Objects { pool, removed, level, known: _, new: _, away } = self;
+        let Objects { pool, removed, level, known: _, new: _, away, children: _ } = self;
         pool.hash_into(hasher);
         removed.hash_into(hasher);
         level.hash_into(hasher);
@@ -92,7 +124,9 @@ impl Objects {
 
     /// The same as [`Table::follow`].
     pub fn follow(&mut self, now: &mut Objects, watch: &Watch) {
-        let Objects { pool, removed, level, known, new, away } = now;
+        let Objects { pool, removed, level, known, new, away, children: _ } = now;
+        // It is found out again when somebody asks.
+        self.children = None;
         self.away.clone_from(away);
         self.pool.follow(pool, watch);
         self.removed.clone_from(removed);
@@ -248,6 +282,27 @@ impl Objects {
         let parents = core::iter::successors(parent(id), move |id| parent(*id));
         // Rules could put an object inside itself, which must not go on forever.
         (0..self.pool.count()).zip(parents).map(|(_, parent)| parent)
+    }
+
+    /// The objects directly inside of this one, in the order of their IDs, without those
+    /// that are [away](Objects::is_away). The first call looks at all objects, and later
+    /// ones only at what has changed.
+    pub fn children(&mut self, id: EntityId) -> Vec<EntityId> {
+        self.note_children();
+        let inside = self.children.iter().flat_map(|known| known.inside.get(&id)).flatten();
+        inside.copied().filter(|child| !self.is_marked(*child)).collect()
+    }
+
+    fn note_children(&mut self) {
+        let known = self.children.get_or_insert_with(Children::default);
+        let mut changed = Vec::new();
+        let noted = self.pool.noted(&known.watch);
+        if !noted.is_some_and(|noted| noted.take(|index| changed.push(index))) {
+            self.pool.watch(&known.watch);
+            (known.inside, known.noted) = Default::default();
+            changed = (0..self.pool.places()).collect();
+        }
+        changed.into_iter().for_each(|index| known.look_at(index, &self.pool));
     }
 
     /// Where an object is in the world, including every object it is inside of.
@@ -476,5 +531,34 @@ mod tests {
             }
         }
         assert!(long_rounds > 1000, "the index is hardly used: {long_rounds}");
+    }
+
+    #[test]
+    fn children_are_what_a_look_at_all_objects_finds() {
+        let mut rng = Rng::new(21, 0);
+        let mut objects = Objects::new();
+        let mut any = Vec::new();
+        for round in 0..2000 {
+            let count = rng.below(3);
+            add_some(&mut objects, &mut rng, &mut any, count);
+            if !any.is_empty() && rng.below(3) == 0 {
+                objects.remove(pick(&mut rng, &any));
+                objects.clean_up();
+            }
+            if !any.is_empty() && rng.below(20) == 0 {
+                objects.set_away(pick(&mut rng, &any), rng.below(2) == 0);
+            }
+            if rng.below(300) == 0 {
+                // A clone notes nothing yet, so it looks at everything once more.
+                objects = objects.clone();
+            }
+            if any.is_empty() || rng.below(2) == 0 {
+                continue;
+            }
+            let around = pick(&mut rng, &any);
+            let inside = objects.iter().filter(|(_, object)| object.parent == Some(around));
+            let expected: Vec<EntityId> = inside.map(|(id, _)| id).collect();
+            assert_eq!(objects.children(around), expected, "round {round}");
+        }
     }
 }

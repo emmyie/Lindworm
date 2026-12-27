@@ -386,6 +386,8 @@ pub fn give_it_a_hat(world: &mut World) {
 
 `world.place` is relative to the outer object. `world.objects.place(&world.place, hat)` gives the place in the world.
 
+`world.objects.parents(hat)` gives everything around the hat, from the closest on, and `world.objects.children(basket)` what is directly inside of the basket.
+
 ### Rules and things that rest
 
 Things [far from the players](objects.md#far-from-the-players) rest. Loops over `ids()` and `iter()` leave them out. When a rule has to count all of them, it asks for all, or it would think that every star was caught as soon as none is awake:
