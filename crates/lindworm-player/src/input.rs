@@ -318,16 +318,25 @@ impl KeyReader {
         action: &'a Action,
         devices: &'a [Device],
     ) -> impl Iterator<Item = (Grip<'a>, Binding)> {
-        devices.iter().flat_map(|device| {
+        // With somebody at the second keys, a side of Shift, Ctrl or Alt that is bound for one
+        // of the two is not a part of what the other one has for both sides.
+        let is_shared = self.seats.player_with(Device::SecondKeys).is_some();
+        devices.iter().flat_map(move |device| {
             let (controller, bindings, taken) = match device {
                 Device::Keyboard => (None, &action.bindings, &[][..]),
                 Device::SecondKeys => (None, &action.second, &self.taken[..]),
                 Device::Controller(id) => (Some(*id), &action.bindings, &[][..]),
             };
+            let theirs: Option<KeysOf> = match device {
+                Device::Keyboard if is_shared => Some(|action| &action.second),
+                Device::SecondKeys if is_shared => Some(|action| &action.bindings),
+                _ => None,
+            };
+            let others = theirs.map(|list| (&self.now, list));
             let hands = self.hands.iter().filter(move |hands| hands.controller == controller);
             let fits = move |binding: &&Binding| binding.is_on_controller() == controller.is_some();
             hands.flat_map(move |hands| {
-                let grip = Grip { hands, taken };
+                let grip = Grip { hands, taken, others };
                 bindings.iter().filter(fits).map(move |binding| (grip, *binding))
             })
         })
@@ -520,14 +529,27 @@ impl KeyReader {
 struct Grip<'a> {
     hands: &'a Hands,
     taken: &'a [Key],
+    /// What the other one at the keyboard has: the actions, and which of their keys.
+    others: Option<(&'a Actions, KeysOf)>,
 }
+
+/// The first or the second keys of an action.
+type KeysOf = fn(&Action) -> &[Binding];
 
 impl Grip<'_> {
     fn is_down(&self, key: Key) -> bool {
         match key.sides() {
             [] => self.hands.is_down(key) && !is_among(self.taken, key),
-            sides => sides.iter().any(|side| self.is_down(*side)),
+            sides => sides.iter().any(|side| !self.is_others(*side) && self.is_down(*side)),
         }
+    }
+
+    /// Whether the other one has this side of Shift, Ctrl or Alt as a key of its own.
+    fn is_others(&self, side: Key) -> bool {
+        self.others.is_some_and(|(actions, list)| {
+            let mut bound = actions.0.iter().flat_map(|action| list(action).iter());
+            bound.any(|binding| keys_of(binding).contains(&side))
+        })
     }
 }
 
@@ -1023,6 +1045,31 @@ button duck
         }
         let chosen = &reader.now.get("duck").unwrap().bindings;
         assert_eq!(chosen, &[Binding::Key(Key::RightAlt)], "the side that was pressed");
+    }
+
+    #[test]
+    fn a_shift_that_is_player_2s_is_not_player_1s_as_well() {
+        let actions = "lindworm-actions 1
+
+button dash
+  Shift
+  second RightShift
+";
+        let mut reader = KeyReader::new(&Actions::parse(actions).unwrap());
+        reader.follow(&SettingsInfo { places: 2, ..SettingsInfo::default() });
+        let one = |dashes: &[u32]| {
+            let pad = Pad::new([Button::Shift].into_iter(), [5, 6]);
+            pad.with_actions(dashes.iter().copied(), Ways::default()).of_player()
+        };
+        let two = |dashes: &[u32]| {
+            Pad::default().with_actions(dashes.iter().copied(), Ways::default()).of_player()
+        };
+        use_all(&mut reader, &[Key::LeftShift], [None; 2]);
+        use_all(&mut reader, &[Key::RightShift], [None; 2]);
+        let right = use_all(&mut reader, &[Key::RightShift], [None; 2]);
+        assert_eq!(right[1..], [one(&[]), two(&[0])]);
+        let left = use_all(&mut reader, &[Key::LeftShift], [None; 2]);
+        assert_eq!(left[1..], [one(&[0]), two(&[])]);
     }
 
     #[test]
