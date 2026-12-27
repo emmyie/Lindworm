@@ -1320,14 +1320,19 @@ mod tests {
         let Some((device, queue)) = open() else { return };
         let Some(mut stopwatch) = Stopwatch::new(&device, &queue) else { return };
         let target = target(&device, wgpu::TextureFormat::Rgba8Unorm);
-        let start_note = stopwatch.start(&device, &target);
-        // As if the picture took long to put together.
         let slow = Duration::from_millis(200);
-        std::thread::sleep(slow);
-        queue.submit([start_note]);
-        stopwatch.stop(&device, &queue, &target);
-        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let time = stopwatch.read(&device).expect("it is done");
-        assert!(time < slow / 2, "{time:?}");
+        let mut measured = || {
+            let start_note = stopwatch.start(&device, &target);
+            // As if the picture took long to put together.
+            std::thread::sleep(slow);
+            queue.submit([start_note]);
+            stopwatch.stop(&device, &queue, &target);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            stopwatch.read(&device).expect("it is done")
+        };
+        // The card also counts it if the thread of the test is put aside between the two
+        // marks, as it can be on a busy computer. So one clean try of a few is enough.
+        let times: Vec<Duration> = (0..5).map(|_| measured()).collect();
+        assert!(times.iter().any(|time| *time < slow / 2), "{times:?}");
     }
 }
