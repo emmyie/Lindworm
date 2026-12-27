@@ -827,7 +827,11 @@ fn shown(field: &Field, text: String) -> String {
     if field.kind != Kind::Tiles {
         return text;
     }
-    match Cells::parse(&text).map_or(0, |cells| cells.iter().count()) {
+    tile_count(Cells::parse(&text).map_or(0, |cells| cells.len()))
+}
+
+fn tile_count(count: usize) -> String {
+    match count {
         1 => "1 tile".to_owned(),
         count => format!("{count} tiles"),
     }
@@ -841,6 +845,16 @@ fn values<W: Project>(now: &W, before: Option<&W>, id: EntityId) -> Watched {
             continue;
         }
         let value = |field: &Field| {
+            // The map of the game can be very large. It is counted as it is, and its text is
+            // not written anew in every tick.
+            let is_map = name == "tiles" && field.kind == Kind::Tiles;
+            if is_map && let Some(cells) = map_of(now, id) {
+                let old = before.and_then(|world| map_of(world, id)).filter(|old| *old != cells);
+                let [now, before] =
+                    [Some(cells), old].map(|cells| cells.map(|c| tile_count(c.len())));
+                let now = now.unwrap_or_default();
+                return Value { field: field.name.to_owned(), now, before };
+            }
             let text = table.read(id, field.name, now.blocks().objects).unwrap_or_default();
             let old = old_tables
                 .as_ref()
@@ -851,6 +865,10 @@ fn values<W: Project>(now: &W, before: Option<&W>, id: EntityId) -> Watched {
         parts.push((name.to_owned(), table.fields().iter().map(value).collect()));
     }
     Watched { object: id.to_bits(), parts, way: way_of(now, id) }
+}
+
+fn map_of<W: Project>(world: &W, id: EntityId) -> Option<&Cells> {
+    Some(&world.blocks().tiles.get(id)?.cells)
 }
 
 /// Where a pathfinder walks, from where it is.
@@ -865,6 +883,30 @@ fn way_of<W: Project>(now: &W, id: EntityId) -> Vec<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_watched_map_is_shown_as_how_many_tiles_it_has() {
+        use lindworm_world as lindworm;
+        lindworm::project! {
+            components {}
+            systems {}
+        }
+        let text = "lindworm-scene 1\n\nobject 1 Map\n  place\n  tiles\n";
+        let (mut world, _) = World::load(0, &lindworm::Scene::parse(text).unwrap());
+        let map = world.objects.iter().next().unwrap().0;
+        let fields = |watched: Watched| {
+            let cells = watched.parts.into_iter().filter(|(name, _)| name == "tiles");
+            let cells = cells.flat_map(|(_, values)| values).find(|value| value.field == "cells");
+            cells.map(|value| (value.now, value.before)).unwrap()
+        };
+        let same = fields(values(&world, Some(&world), map));
+        assert_eq!(same, ("0 tiles".to_owned(), None));
+        let before = world.clone();
+        let tile = Some(lindworm::Tile::new(0));
+        world.tiles[map].cells.set(lindworm::Cell::new(3, 4), tile);
+        let changed = fields(values(&world, Some(&before), map));
+        assert_eq!(changed, ("1 tile".to_owned(), Some("0 tiles".to_owned())));
+    }
 
     #[test]
     fn a_crash_names_the_object_that_lacks_a_component() {
