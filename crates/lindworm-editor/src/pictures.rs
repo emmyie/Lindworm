@@ -5,7 +5,7 @@ use lindworm_world::{Part, Sheet};
 
 use crate::actions::part;
 use crate::assets::{Asset, KnownFiles};
-use crate::project::{FileEntry, Folder};
+use crate::project::{Folder, OnDisk};
 
 /// In pixel art of this size, a pixel is a sixteenth of a unit.
 const PIXELS_PER_UNIT: f32 = 16.0;
@@ -39,9 +39,9 @@ impl PictureFiles {
     }
 
     /// Loads what is new or has changed.
-    pub fn refresh(&mut self, folder: &Folder, files: &[FileEntry]) {
+    pub fn refresh(&mut self, folder: &Folder, on_disk: &OnDisk) {
         let loaded = &mut self.loaded;
-        self.files.refresh(Asset::Picture, folder, files, |name, file| match file {
+        self.files.refresh(Asset::Picture, folder, on_disk, |name, file| match file {
             Some(file) => loaded.add(name, file),
             None => {
                 loaded.remove(name);
@@ -102,7 +102,7 @@ pub mod tests {
         folder.write("pictures/broken.png", "no picture").unwrap();
         folder.write("pictures/notes.txt", "").unwrap();
         let mut pictures = PictureFiles::default();
-        pictures.refresh(&folder, &folder.files());
+        pictures.refresh(&folder, &folder.look());
         let names: Vec<&String> = pictures.names().collect();
         assert_eq!(names, ["broken.png", "sky/night.PNG", "walk.png"]);
         assert!(pictures.problem("broken.png").is_some_and(|text| text.contains("no PNG file")));
@@ -118,7 +118,7 @@ pub mod tests {
 
         write(&folder, "walk.png", 32, 32);
         fs::remove_file(folder.path("pictures/broken.png")).unwrap();
-        pictures.refresh(&folder, &folder.files());
+        pictures.refresh(&folder, &folder.look());
         assert_eq!(pictures.loaded.size("walk.png"), Some([32, 32]));
         assert_eq!(pictures.names().count(), 2);
         fs::remove_dir_all(&root).unwrap();

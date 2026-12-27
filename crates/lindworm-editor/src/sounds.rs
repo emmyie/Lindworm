@@ -12,7 +12,7 @@ use crate::assets::{Asset, KnownFiles};
 use crate::names::title;
 use crate::outline::At;
 use crate::project::files::name;
-use crate::project::{FileEntry, Folder};
+use crate::project::{Folder, OnDisk};
 use crate::workspace::Workspace;
 
 /// How long the loudspeakers stay open while there is nothing to hear.
@@ -69,9 +69,9 @@ impl SoundFiles {
     }
 
     /// Loads what is new or has changed.
-    pub fn refresh(&mut self, folder: &Folder, files: &[FileEntry]) {
+    pub fn refresh(&mut self, folder: &Folder, on_disk: &OnDisk) {
         let player = &mut self.player;
-        self.files.refresh(Asset::Sound, folder, files, |name, file| match file {
+        self.files.refresh(Asset::Sound, folder, on_disk, |name, file| match file {
             Some(file) => player.add(name, file),
             None => {
                 player.remove(name);

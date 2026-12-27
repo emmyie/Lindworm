@@ -8,7 +8,7 @@ use crate::assets::{Asset, KnownFiles};
 use crate::names::title;
 use crate::outline::At;
 use crate::project::files::name;
-use crate::project::{FileEntry, Folder};
+use crate::project::{Folder, OnDisk};
 use crate::workspace::Workspace;
 
 /// A new text gets a font with small letters.
@@ -41,9 +41,9 @@ impl FontFiles {
     }
 
     /// Loads what is new or has changed.
-    pub fn refresh(&mut self, folder: &Folder, files: &[FileEntry]) {
+    pub fn refresh(&mut self, folder: &Folder, on_disk: &OnDisk) {
         let loaded = &mut self.loaded;
-        self.files.refresh(Asset::Font, folder, files, |name, file| match file {
+        self.files.refresh(Asset::Font, folder, on_disk, |name, file| match file {
             Some(file) => loaded.add(name, file),
             None => {
                 loaded.remove(name);

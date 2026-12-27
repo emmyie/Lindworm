@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::time::SystemTime;
 
 use lindworm_document::{Change, Document};
 use lindworm_link::{ComponentInfo, FieldKind};
@@ -21,8 +20,8 @@ use crate::languages::language_code;
 use crate::names::{self, ComponentNames};
 use crate::project::files::{self, Kept};
 use crate::project::{
-    ACTIONS, ANIMATIONS, FileChange, GAME_SETTINGS, LANGUAGES, Listing, MAIN_FILE, OwnCode,
-    SCENE_FILE, SCENES, TABLES,
+    ACTIONS, ANIMATIONS, FileChange, GAME_SETTINGS, LANGUAGES, Listing, MAIN_FILE, OnDisk, OwnCode,
+    SCENE_FILE, SCENES, Stamp, TABLES,
 };
 use crate::scenes::{scene_name, scene_path};
 use crate::stage;
@@ -40,9 +39,6 @@ enum Makes {
     /// Something that the list in `main.rs` does not name.
     Nothing,
 }
-
-/// When a file was changed, and how large it is.
-pub type FileStamp = (Option<SystemTime>, u64);
 
 /// Why a scene file does not read, if it does not.
 fn why_unreadable(path: &Path) -> Option<String> {
@@ -255,19 +251,28 @@ impl Workspace {
 
     /// Looks at what is on the disk now.
     pub fn look_at_files(&mut self) {
-        let files = self.with_unsaved_scenes(self.folder.files());
+        // What is gathered meanwhile is older.
+        self.looking = None;
+        let on_disk = self.folder.look();
+        self.take_files(on_disk);
+    }
+
+    /// Like [`Workspace::look_at_files`], with what was gathered already.
+    pub fn take_files(&mut self, mut on_disk: OnDisk) {
+        let found = std::mem::take(&mut on_disk.files);
+        let files = self.with_unsaved_scenes(found);
         let is_new = files != self.files;
-        self.files = files;
-        let unreadable = self.find_unreadable_scenes();
+        self.files = files.clone();
+        on_disk.files = files;
+        let unreadable = self.find_unreadable_scenes(&on_disk.stamps);
         if is_new || unreadable != self.unreadable_scenes {
             self.files_version += 1;
         }
         self.unreadable_scenes = unreadable;
-        self.pictures.refresh(&self.folder, &self.files);
-        self.sounds.refresh(&self.folder, &self.files);
-        self.fonts.refresh(&self.folder, &self.files);
-        let code_files = self.folder.code_files();
-        let own_code = self.folder.own_code();
+        self.pictures.refresh(&self.folder, &on_disk);
+        self.sounds.refresh(&self.folder, &on_disk);
+        self.fonts.refresh(&self.folder, &on_disk);
+        let OnDisk { code_files, own_code, .. } = on_disk;
         if code_files != self.code_files || own_code != self.own_code {
             self.files_version += 1;
         }
@@ -279,15 +284,14 @@ impl Workspace {
     }
 
     /// Only a scene file that changed is read again.
-    fn find_unreadable_scenes(&mut self) -> Vec<(String, String)> {
+    fn find_unreadable_scenes(&mut self, stamps: &HashMap<String, Stamp>) -> Vec<(String, String)> {
         let mut checked = std::mem::take(&mut self.checked_scenes);
         let scenes = self.files.iter().filter(|entry| scene_name(&entry.path).is_some());
         let mut problems = Vec::new();
         for entry in scenes {
             // A scene that was never saved has no file yet.
+            let Some(&stamp) = stamps.get(&entry.path) else { continue };
             let path = self.folder.path(&entry.path);
-            let Ok(data) = fs::metadata(&path) else { continue };
-            let stamp = (data.modified().ok(), data.len());
             let known = checked.remove(&entry.path).filter(|(known, _)| *known == stamp);
             let problem = match known {
                 Some((_, problem)) => problem,

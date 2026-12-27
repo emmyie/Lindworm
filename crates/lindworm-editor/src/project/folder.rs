@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use std::{fs, io};
 
 use lindworm_document::{Document, Files, Paths};
@@ -45,6 +47,18 @@ pub struct OwnCode {
     pub components: Vec<String>,
     /// The tables of data whose rows it describes.
     pub tables: Vec<String>,
+}
+
+/// When a file was changed last, and how large it is.
+pub type Stamp = (Option<SystemTime>, u64);
+
+/// What is on the disk, gathered in one go, which can be done on a thread of its own.
+pub struct OnDisk {
+    pub files: Vec<FileEntry>,
+    /// Those of all files, by their paths.
+    pub stamps: HashMap<String, Stamp>,
+    pub code_files: Vec<String>,
+    pub own_code: Vec<OwnCode>,
 }
 
 /// The folder of a game.
@@ -173,12 +187,25 @@ impl Folder {
     /// follows right after it.
     pub fn files(&self) -> Vec<FileEntry> {
         let mut entries = Vec::new();
-        self.add_files("", &mut Vec::new(), &mut entries);
+        self.add_files("", &mut Vec::new(), &mut entries, &mut HashMap::new());
         entries
     }
 
+    /// Looks at everything on the disk that the editor shows.
+    pub fn look(&self) -> OnDisk {
+        let (mut files, mut stamps) = (Vec::new(), HashMap::new());
+        self.add_files("", &mut Vec::new(), &mut files, &mut stamps);
+        OnDisk { files, stamps, code_files: self.code_files(), own_code: self.own_code() }
+    }
+
     /// `inside` has the folders that are being listed, without any links.
-    fn add_files(&self, folder: &str, inside: &mut Vec<PathBuf>, entries: &mut Vec<FileEntry>) {
+    fn add_files(
+        &self,
+        folder: &str,
+        inside: &mut Vec<PathBuf>,
+        entries: &mut Vec<FileEntry>,
+        stamps: &mut HashMap<String, Stamp>,
+    ) {
         const HIDDEN: [&str; 3] = ["target", "Cargo.lock", "exports"];
         let Ok(real) = self.path(folder).canonicalize() else { return };
         // A link can lead back to a folder around this one, which would never end.
@@ -187,20 +214,35 @@ impl Folder {
         }
         inside.push(real);
         let found = fs::read_dir(self.path(folder)).into_iter().flatten().flatten();
-        let mut found: Vec<(bool, String)> = found
-            .map(|entry| (entry.path().is_dir(), entry.file_name().to_string_lossy().into_owned()))
-            .filter(|(_, name)| !name.starts_with('.'))
-            .filter(|(_, name)| !(folder.is_empty() && HIDDEN.contains(&name.as_str())))
+        let mut found: Vec<(bool, String, Option<Stamp>)> = found
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let is_hidden =
+                    name.starts_with('.') || folder.is_empty() && HIDDEN.contains(&name.as_str());
+                if is_hidden {
+                    return None;
+                }
+                // A link is what it leads to.
+                let mut data = entry.metadata();
+                if data.as_ref().is_ok_and(|data| data.is_symlink()) {
+                    data = fs::metadata(entry.path());
+                }
+                let is_folder = data.as_ref().is_ok_and(fs::Metadata::is_dir);
+                let stamp = data.ok().map(|data| (data.modified().ok(), data.len()));
+                Some((is_folder, name, stamp))
+            })
             // The regions of a level are a part of it, and can be thousands of files.
-            .filter(|(is_folder, name)| !(*is_folder && is_regions(folder, name)))
+            .filter(|(is_folder, name, _)| !(*is_folder && is_regions(folder, name)))
             .collect();
         // Folders come first.
-        found.sort_by_key(|(is_folder, name)| (!is_folder, name.to_lowercase()));
-        for (is_folder, name) in found {
+        found.sort_by_cached_key(|(is_folder, name, _)| (!is_folder, name.to_lowercase()));
+        for (is_folder, name, stamp) in found {
             let path = files::join(folder, &name);
             entries.push(FileEntry { path: path.clone(), is_folder });
             if is_folder {
-                self.add_files(&path, inside, entries);
+                self.add_files(&path, inside, entries, stamps);
+            } else if let Some(stamp) = stamp {
+                stamps.insert(path, stamp);
             }
         }
         inside.pop();
@@ -210,7 +252,7 @@ impl Folder {
     /// include any of them.
     pub fn source_files(&self) -> Vec<String> {
         let mut entries = Vec::new();
-        self.add_files("src", &mut Vec::new(), &mut entries);
+        self.add_files("src", &mut Vec::new(), &mut entries, &mut HashMap::new());
         let files = entries.iter().filter(|entry| !entry.is_folder);
         let mut found: Vec<String> =
             files.filter_map(|entry| entry.path.strip_prefix("src/")).map(str::to_owned).collect();

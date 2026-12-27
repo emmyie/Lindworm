@@ -18,7 +18,7 @@ use crate::code::mentions::Named;
 use crate::import;
 use crate::languages::renaming_in_braces;
 use crate::project::files::{is_within, join, moved, name, parent};
-use crate::project::{FileChange, FileEntry, Folder};
+use crate::project::{FileChange, FileEntry, Folder, OnDisk};
 use crate::stage;
 use crate::view;
 use crate::workspace::{Focus, Workspace};
@@ -144,9 +144,10 @@ impl KnownFiles {
         &mut self,
         asset: Asset,
         folder: &Folder,
-        files: &[FileEntry],
+        on_disk: &OnDisk,
         mut load: impl FnMut(&str, Option<&[u8]>) -> Result<(), String>,
     ) {
+        let files = &on_disk.files;
         let names: BTreeSet<&str> = files.iter().filter_map(|file| asset.name_of(file)).collect();
         self.files.retain(|name, _| {
             let is_there = names.contains(name.as_str());
@@ -158,8 +159,7 @@ impl KnownFiles {
         });
         for name in names {
             let path = folder.path(asset.folder()).join(name);
-            let Ok(data) = path.metadata() else { continue };
-            let stamp = (data.modified().ok(), data.len());
+            let Some(&stamp) = on_disk.stamps.get(&join(asset.folder(), name)) else { continue };
             if self.files.get(name).is_some_and(|(known, _)| *known == stamp) {
                 continue;
             }

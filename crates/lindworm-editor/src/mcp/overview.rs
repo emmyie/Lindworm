@@ -247,10 +247,11 @@ fn overview(
     let known = game.as_ref().map_or((&[][..], &[][..]), |game| (&game.components, &game.tables));
     let mut pictures = PictureFiles::default();
     let mut sounds = SoundFiles::default();
-    pictures.refresh(folder, &folder.files());
-    sounds.refresh(folder, &folder.files());
+    let on_disk = folder.look();
+    pictures.refresh(folder, &on_disk);
+    sounds.refresh(folder, &on_disk);
     let mut fonts = FontFiles::default();
-    fonts.refresh(folder, &folder.files());
+    fonts.refresh(folder, &on_disk);
     list_pictures(&mut text, &pictures, scene);
     list_sounds(&mut text, &sounds);
     list_fonts(&mut text, &fonts);

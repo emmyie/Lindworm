@@ -15,11 +15,12 @@ use lindworm_world::{Cells, ENGINE_VERSION, Form, Part, Scene, SceneObject, TICK
 
 use crate::actions::{self, Request};
 use crate::advice::{Advice, Dismissed, advice_for};
+use crate::behind::{self, Behind};
 use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
 use crate::code::{OpenCode, find, line_and_column};
 use crate::commands::Commands;
-use crate::filing::{FileStamp, FileSteps};
+use crate::filing::FileSteps;
 use crate::findings::{Found, forget};
 use crate::fonts::FontFiles;
 use crate::game_settings::use_defaults_of;
@@ -29,7 +30,9 @@ use crate::names;
 use crate::outline::At;
 use crate::pictures::PictureFiles;
 use crate::progress::Progress;
-use crate::project::{Builder, Exporter, FileEntry, Folder, OwnCode, RUNS, SCENE_FILE};
+use crate::project::{
+    Builder, Exporter, FileEntry, Folder, OnDisk, OwnCode, RUNS, SCENE_FILE, Stamp,
+};
 use crate::run::{Phase, Run};
 use crate::runs::{Player, Runs, Summary, code_stamp};
 use crate::safety::{SafetyCopy, Unsaved};
@@ -176,7 +179,7 @@ pub struct Workspace {
     pub unreadable_scenes: Vec<(String, String)>,
     /// How each scene file was when it was read last, and why it did not read, so that only
     /// changed ones are read again.
-    pub checked_scenes: BTreeMap<String, (FileStamp, Option<String>)>,
+    pub checked_scenes: BTreeMap<String, (Stamp, Option<String>)>,
     /// Goes up when the list of files, a problem with a scene file or a name in the code changes.
     pub files_version: u64,
     /// The findings as they were made last.
@@ -199,6 +202,8 @@ pub struct Workspace {
     pub file_steps: FileSteps,
     pub safety: SafetyCopy,
     refreshed: Instant,
+    /// What is on the disk, while it is gathered.
+    pub looking: Option<Behind<OnDisk>>,
     /// While the mouse is held, something may be dragged or painted.
     pub is_mouse_held: bool,
     /// The components of the blocks, for when there is no game yet.
@@ -287,6 +292,7 @@ impl Workspace {
             selection: Vec::new(),
             code: OpenCode::default(),
             refreshed: Instant::now(),
+            looking: None,
             is_mouse_held: false,
             screen: Screen::Scene,
             focus: Focus::Panels,
@@ -501,13 +507,25 @@ impl Workspace {
         if self.run.watched().is_none() && !self.selection.is_empty() {
             self.watch_selection();
         }
-        if self.refreshed.elapsed() > REFRESH_EVERY {
-            self.refreshed = Instant::now();
-            self.look_at_files();
-            self.look_at_others();
-        }
+        self.look_now_and_then();
         if self.safety.is_due() {
             self.update_safety_copy();
+        }
+    }
+
+    /// Looks at the disk now and then. Listing a large project takes a while, so that is done
+    /// on a thread of its own.
+    fn look_now_and_then(&mut self) {
+        if let Some(found) = self.looking.as_ref().and_then(Behind::result) {
+            self.looking = None;
+            self.refreshed = Instant::now();
+            if let Some(on_disk) = found {
+                self.take_files(on_disk);
+                self.look_at_others();
+            }
+        } else if self.looking.is_none() && self.refreshed.elapsed() > REFRESH_EVERY {
+            let folder = self.folder.clone();
+            self.looking = Some(behind::start(move |_| Some(folder.look())));
         }
     }
 
