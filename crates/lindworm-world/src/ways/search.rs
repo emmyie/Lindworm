@@ -535,10 +535,14 @@ impl Search<'_> {
                 }),
             }
         }
-        // Those in one chunk share what is found from its gates.
+        // Those in one chunk share what is found from its gates. They are counted from where
+        // the search starts, as one_of moves it out of a wall, which near an edge can be
+        // another chunk; one that is walled in on all sides searches nowhere.
         let mut tails = Tails::default();
         for from in froms {
-            *tails.crowds.entry(key_of(*from)).or_default() += 1;
+            if let Some(from) = self.free_near(*from, 4) {
+                *tails.crowds.entry(key_of(from)).or_default() += 1;
+            }
         }
         let ways =
             froms.iter().map(|from| self.one_of(*from, free, end, &known, &mut tails, steps));
