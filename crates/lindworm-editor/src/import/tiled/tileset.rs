@@ -171,11 +171,15 @@ fn pictures(
         let (mut columns, mut count) = (whole_of("columns"), whole_of("tilecount"));
         if columns == 0 || count == 0 {
             let size = picture::size_of(&file)?;
+            // The numbers come from a file, so they can be anything.
             let fit = |length: u32, side: u32| {
-                (length + spacing).saturating_sub(2 * margin) / (side + spacing)
+                let [length, side, margin, spacing] =
+                    [length, side, margin, spacing].map(u64::from);
+                let fit = (length + spacing).saturating_sub(2 * margin) / (side + spacing);
+                u32::try_from(fit).unwrap_or(u32::MAX)
             };
             columns = fit(size[0], tile[0]);
-            count = columns * fit(size[1], tile[1]);
+            count = columns.saturating_mul(fit(size[1], tile[1]));
         }
         let transparent = color_with_alpha_first(text(value, "transparentcolor"))
             .map(|[red, green, blue, _]| [red, green, blue]);

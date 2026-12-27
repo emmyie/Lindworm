@@ -343,3 +343,15 @@ fn a_layer_whose_size_does_not_fit_its_tiles_is_refused() {
         assert!(bench.workspace.notice.as_ref().is_some_and(|notice| notice.is_error));
     }
 }
+
+#[test]
+fn a_tileset_with_numbers_beyond_reason_does_not_end_the_editor() {
+    let mut bench = island("import-margin");
+    let file = bench.root.join("maps/island.tmx");
+    let said = r#"tilecount="2" columns="2""#;
+    assert!(ISLAND.contains(said));
+    for damaged in [r#"margin="4000000000""#, r#"spacing="4294967295""#] {
+        fs::write(&file, ISLAND.replace(said, damaged)).unwrap();
+        bench.workspace.import_map(&file);
+    }
+}
