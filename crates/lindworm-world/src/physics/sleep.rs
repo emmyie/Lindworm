@@ -42,6 +42,8 @@ pub struct Asleep {
     pub colliders: Vec<EntityId>,
     pub grips: Vec<Grip>,
     pub holds: Vec<Hold>,
+    /// The ropes that they hang on, by their objects, with what each is tied to.
+    ropes: Vec<(EntityId, Option<EntityId>)>,
     /// Sums up all that keeps them where they are.
     seal: u64,
     /// Whether they sleep because they are far from all players. They keep their speed, and
@@ -51,13 +53,17 @@ pub struct Asleep {
 
 impl StateHash for Asleep {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Asleep { exact, colliders, grips, holds, seal, rested } = self;
+        let Asleep { exact, colliders, grips, holds, ropes, seal, rested } = self;
         exact.hash_into(hasher);
         colliders.hash_into(hasher);
         grips.hash_into(hasher);
         holds.hash_into(hasher);
         seal.hash_into(hasher);
-        // So that games in which nothing rests keep their hashes.
+        // So that games without ropes, and those in which nothing rests, keep their hashes.
+        for (object, to) in ropes {
+            object.hash_into(hasher);
+            to.hash_into(hasher);
+        }
         if *rested {
             rested.hash_into(hasher);
         }
@@ -116,6 +122,9 @@ pub fn wake_changed(tick: &mut Tick, looked: &Looked, resting: &Resting) -> Vec<
     }
     // A rope that moves pulls what it is tied to, which has to be awake for that.
     for (object, rope) in world.rope.iter() {
+        if resting.rests_rope(object, rope.to) {
+            continue;
+        }
         let ends = [Some(object), rope.to].into_iter().flatten().filter_map(sleeping);
         let mut ends = ends.peekable();
         if ends.peek().is_none() {
@@ -126,6 +135,15 @@ pub fn wake_changed(tick: &mut Tick, looked: &Looked, resting: &Resting) -> Vec<
         });
         if is_moving {
             woken.extend(ends);
+        }
+    }
+    // What hung on a rope falls once that is gone, or tied to something else.
+    for (group, asleep) in touches.asleep.iter() {
+        let is_gone = |(object, to): &(EntityId, Option<EntityId>)| {
+            world.rope.get(*object).is_none_or(|rope| rope.to != *to)
+        };
+        if asleep.ropes.iter().any(is_gone) {
+            woken.insert(group);
         }
     }
     for index in resting.woken() {
@@ -396,6 +414,7 @@ pub fn fall_asleep(
         colliders: Vec::new(),
         grips: Vec::new(),
         holds: Vec::new(),
+        ropes: Vec::new(),
         seal: 0,
         rested: false,
     };
@@ -429,6 +448,16 @@ pub fn fall_asleep(
         match pin.movers.iter().find_map(|mover| numbers[*mover]) {
             Some(number) => groups[number].holds.push(hold),
             None => touches.holds.push(hold),
+        }
+    }
+    for (object, rope) in world.rope.iter() {
+        for end in [Some(object), rope.to].into_iter().flatten() {
+            let mover = world.body_of(end).and_then(|body| movers.get(body));
+            let Some(number) = mover.and_then(|mover| numbers[*mover]) else { continue };
+            let ropes = &mut groups[number].ropes;
+            if ropes.last() != Some(&(object, rope.to)) {
+                ropes.push((object, rope.to));
+            }
         }
     }
     let is_inside = |met: &Met| of_pair([met.touch.object, met.touch.other]).is_some();

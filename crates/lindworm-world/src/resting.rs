@@ -93,6 +93,12 @@ impl Resting {
         })
     }
 
+    /// Whether a rope from `object` to `to` rests: it is far from all players, with what it
+    /// hangs on.
+    pub fn rests_rope(&self, object: EntityId, to: Option<EntityId>) -> bool {
+        self.is_far(object) && to.is_none_or(|to| self.is_far(to))
+    }
+
     /// Whether rules see it in this tick.
     pub fn is_unseen(&self, id: EntityId) -> bool {
         has(&self.unseen, id)

@@ -351,3 +351,35 @@ fn runs_with_ropes_repeat_exactly() {
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }
+
+#[test]
+fn what_hangs_far_from_all_players_stays_where_it_hangs() {
+    let game = lindworm::GameSettings { far: lindworm::WhenFar::Rests, ..Default::default() };
+    let scene = Scene { game, ..Scene::default() };
+    let mut world = lindworm_run::Recording::<World>::new(0, &scene).first_state().game().clone();
+    let camera = object(&mut world, Vec2::ZERO);
+    world.camera.set(camera, lindworm::Camera::default());
+    let load = body(&mut world, vec2!(500, -5), Fx::ONE);
+    world.rope.set(load, Rope { there: vec2!(500, 0), ..Rope::default() });
+    run(&mut world, 200);
+    assert_close(height(&world, load), fx!(-5), fx!(0.01));
+}
+
+#[test]
+fn what_hangs_asleep_falls_once_the_rope_is_gone() {
+    let mut world = World::empty(0);
+    let own = hanging(&mut world, Fx::ONE, Rope::default());
+    let post = object(&mut world, vec2!(10, 0));
+    let tied = body(&mut world, vec2!(10, -5), Fx::ONE);
+    world.rope.set(post, Rope { to: Some(tied), ..Rope::default() });
+    run(&mut world, 300);
+    for load in [own, tied] {
+        assert_close(height(&world, load), fx!(-5), fx!(0.05));
+    }
+    world.rope.remove(own);
+    world.objects.remove(post);
+    run(&mut world, 60);
+    for load in [own, tied] {
+        assert!(height(&world, load) < fx!(-6), "it hangs in the air at {}", height(&world, load));
+    }
+}

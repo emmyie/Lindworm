@@ -541,11 +541,8 @@ impl Tick {
 
     /// Adds the ropes, but those that rest.
     fn string(&mut self, resting: &Resting) {
-        // A rope rests where it is far from all players, with what it hangs on.
-        let is_near = |id: EntityId, to: Option<EntityId>| {
-            !resting.is_far(id) || to.is_some_and(|to| !resting.is_far(to))
-        };
-        let ropes = self.world.rope.iter().filter(|(id, rope)| is_near(*id, rope.to));
+        let ropes = self.world.rope.iter();
+        let ropes = ropes.filter(|(id, rope)| !resting.rests_rope(*id, rope.to));
         let lines = ropes.filter_map(|(id, rope)| self.line(id, rope));
         let mut lines: Vec<Line> = lines.collect();
         let mut parts = Vec::new();
