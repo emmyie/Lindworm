@@ -131,6 +131,13 @@ impl Step {
         let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
         let mut go_on = |done: u64, all: u64| watch.go_on(done as usize, all as usize);
         let brush = self.brush.as_ref();
+        // A rectangle and a bucket check later, as they need less than they may reach.
+        if matches!(self.way, Way::Brush | Way::Eraser) {
+            let count = self.size(cells, grid);
+            if !has_room(count) {
+                return Err(Refused::NoRoom(count));
+            }
+        }
         // The tiles of a stamp continue where the stroke began.
         let origin = brush.map(|brush| brush.origin(grid, self.from));
         let what = (brush, origin.unwrap_or(self.from), grid);
@@ -952,6 +959,22 @@ mod tests {
         // Emptying only has to do with the cells that have a tile.
         drag(&mut painter, true);
         assert_eq!(painter.painted(), 0);
+    }
+
+    #[test]
+    fn a_large_stamp_dragged_far_is_refused() {
+        let mut cells = Cells::default();
+        let corner = Cell::new(999, 999);
+        let stamp = Stamp::of_map(&cells, Grid::Square, Cell::new(0, 0), corner);
+        let step = Step {
+            way: Way::Brush,
+            brush: Some(Brush::Stamp(stamp)),
+            from: Cell::new(0, 0),
+            last: Cell::new(0, 0),
+            to: Cell::new(40_000_000, 0),
+        };
+        let done = step.paint(&mut cells, None, &Watch::default());
+        assert!(matches!(done, Err(Refused::NoRoom(count)) if count > 1_000_000_000_000));
     }
 
     #[test]

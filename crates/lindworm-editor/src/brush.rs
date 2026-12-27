@@ -252,9 +252,12 @@ pub fn line(grid: Grid, from: Cell, to: Cell) -> Vec<Cell> {
     if grid != Grid::Square {
         return straight(grid, from, to);
     }
-    let [across, up] = [to.x - from.x, to.y - from.y];
+    let way = |from: i32, to: i32| i64::from(to) - i64::from(from);
+    let [across, up] = [way(from.x, to.x), way(from.y, to.y)];
     let steps = across.abs().max(up.abs()).max(1);
-    let at = |part: i32, step: i32| (part * step * 2 + steps * part.signum()) / (steps * 2);
+    // Never further than `part`, which lies between two cells.
+    let at =
+        |part: i64, step: i64| ((part * step * 2 + steps * part.signum()) / (steps * 2)) as i32;
     (0..=steps).map(|step| from.beside(at(across, step), at(up, step))).collect()
 }
 
@@ -265,8 +268,10 @@ fn straight(grid: Grid, from: Cell, to: Cell) -> Vec<Cell> {
     let cell = |step: i64| {
         // Middles are counted in quarters.
         let [x, y] = [0, 1].map(|axis| {
-            let way = start[axis] * (steps - step) + end[axis] * step;
-            Fx::from_raw(way * Fx::ONE.raw() / (steps * 4))
+            let way = i128::from(start[axis]) * i128::from(steps - step)
+                + i128::from(end[axis]) * i128::from(step);
+            // Between the two middles, so that it fits again.
+            Fx::from_raw((way * i128::from(Fx::ONE.raw()) / i128::from(steps * 4)) as i64)
         });
         grid.cell_at(Vec2::new(x, y))
     };
@@ -344,6 +349,17 @@ mod tests {
         let paints = brush.paint(Grid::Square, origin, all_between(area));
         lindworm_world::paint(&mut cells, None, &paints).unwrap();
         cells
+    }
+
+    #[test]
+    fn a_stroke_across_a_very_large_map_is_a_line() {
+        let [from, to] = [Cell::new(0, 0), Cell::new(40_000, 30_000)];
+        let square = line(Grid::Square, from, to);
+        assert_eq!((square.len(), square.last()), (40_001, Some(&to)));
+        // A hundred million cells from the middle, where quarters of cells get large.
+        let [from, to] = [Cell::new(100_000_000, 0), Cell::new(101_000_000, 0)];
+        let hexagons = line(Grid::HexagonRows, from, to);
+        assert_eq!((hexagons.first(), hexagons.last()), (Some(&from), Some(&to)));
     }
 
     #[test]
