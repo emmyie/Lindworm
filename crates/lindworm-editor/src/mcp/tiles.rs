@@ -320,7 +320,11 @@ fn numbers(count: i32, text: &str) -> Result<Vec<i32>, String> {
     let mut found = Vec::new();
     for word in text.split([' ', ',']).filter(|word| !word.is_empty()) {
         let (first, last) = word.split_once('-').unwrap_or((word, word));
-        found.extend(tile_number(count, first)?..=tile_number(count, last)?);
+        let (first, last) = (tile_number(count, first)?, tile_number(count, last)?);
+        if first > last {
+            return Err(format!("`{word}` goes down from {first} to {last}"));
+        }
+        found.extend(first..=last);
     }
     Ok(found)
 }
@@ -531,5 +535,13 @@ mod tests {
         assert_eq!((kind.joints(3), kind.joints(0)), (Some(Joints(0)), None));
         change_kind(&mut sheet, "wall", None).unwrap();
         assert!(sheet.kinds.is_empty());
+    }
+
+    #[test]
+    fn a_range_that_goes_down_is_said() {
+        assert_eq!(numbers(16, "3-7 9"), Ok(vec![3, 4, 5, 6, 7, 9]));
+        let error = numbers(16, "7-3").unwrap_err();
+        assert!(error.contains("goes down"), "{error}");
+        assert!(numbers(16, "3-7-1").is_err(), "two dashes are no range");
     }
 }
