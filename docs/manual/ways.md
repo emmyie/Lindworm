@@ -28,6 +28,12 @@ Now let the hero run away. With the hero selected, press **Add**, type `Hero`, a
 The editor writes `src/hero.rs`, with a component that the arrow keys move. Press **F5** once it
 has built, and walk around: the chaser follows.
 
+## See where they walk
+
+While the game runs, click a pathfinder in the list on the left. The editor draws the way it is
+taking over the game, with a dot at each corner. Freeze the game with **F6** to look at it closely,
+or click the pathfinder in the picture.
+
 ## What is in the way
 
 - Solid tiles of a [map](editor.md#maps), except those that only stop what comes from above.

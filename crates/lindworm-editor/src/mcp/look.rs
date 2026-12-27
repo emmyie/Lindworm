@@ -123,6 +123,10 @@ pub fn look(folder: &Folder, arguments: Value, kept: &mut Kept) -> Result<String
             let names: Vec<&str> = values.parts.iter().map(|(name, _)| name.as_str()).collect();
             let _ = writeln!(text, "  none of these components, only {}", names.join(", "));
         }
+        if is_wanted("pathfinder") && !values.way.is_empty() {
+            let points = values.way.iter().map(|[x, y]| format!("{x:.2} {y:.2}"));
+            let _ = writeln!(text, "  on its way over {}", points.collect::<Vec<_>>().join(", "));
+        }
         for (component, fields) in values.parts.iter().filter(|(name, _)| is_wanted(name)) {
             let _ = writeln!(text, "  {component}");
             for value in fields {

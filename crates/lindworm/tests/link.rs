@@ -150,6 +150,19 @@ object 0000002a Hero
     wings 2
 ";
 
+/// A pathfinder that is sent to another object, with nothing in the way.
+const PATHS: &str = "lindworm-scene 1
+
+object 00000001 Goal
+  place
+    position 4 2
+
+object 00000002 Chaser
+  place
+  pathfinder
+    to 00000001
+";
+
 /// One tick in which the only player holds these keys.
 fn holding(keys: &[Button]) -> Inputs {
     Pads::from(Pad::new(keys.iter().copied(), [0, 0])).to_bits()
@@ -175,6 +188,7 @@ fn main() {
     game.sends_scenes_and_levels();
     game.follows_a_name();
     game.remembers_a_broken_check();
+    game.tells_the_way_of_a_pathfinder();
     game.lets_bots_play();
     game.tells_that_a_run_does_not_repeat();
     game.does_not_shorten_what_does_not_repeat();
@@ -560,6 +574,28 @@ impl Game {
     }
 
     /// In every tick with E, another spark takes the place of the last one.
+    fn tells_the_way_of_a_pathfinder(&mut self) {
+        let scene = PATHS.to_owned();
+        self.process.send(ToGame::Run { seed: 1, scene, inputs: vec![], show: 0 });
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let objects = self.moment().objects;
+        let chaser = objects.iter().find(|object| object.name == "Chaser").expect("in the scene");
+        self.process.send(ToGame::Watch { object: Some(chaser.id) });
+        self.process.send(ToGame::Step { input: holding(&[]) });
+        let way = self.moment().watched.expect("the chaser is watched").way;
+        let [from, to] = way.as_slice() else { panic!("a straight way: {way:?}") };
+        assert!(from[0] < 0.1 && from[1] < 0.1, "it starts where the chaser is: {from:?}");
+        assert!((to[0] - 4.0).abs() < 0.01 && (to[1] - 2.0).abs() < 0.01, "{to:?}");
+        for _ in 0..120 {
+            self.process.send(ToGame::Step { input: holding(&[]) });
+            self.moment();
+        }
+        self.process.send(ToGame::Step { input: holding(&[]) });
+        let arrived = self.moment().watched.expect("still watched");
+        assert!(arrived.way.is_empty(), "nothing is left of the way: {:?}", arrived.way);
+    }
+
     fn follows_a_name(&mut self) {
         let new = [Button::E];
         let inputs = [&[], &new[..], &[], &new, &[]].map(holding).to_vec();

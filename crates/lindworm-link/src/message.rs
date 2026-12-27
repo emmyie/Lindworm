@@ -320,6 +320,9 @@ pub struct Watched {
     pub object: u64,
     /// The components with their fields.
     pub parts: Vec<(String, Vec<Value>)>,
+    /// Where it walks, if it is a pathfinder on its way: its place, and the corners that are
+    /// still ahead of it.
+    pub way: Vec<[f64; 2]>,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]

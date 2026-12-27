@@ -124,6 +124,9 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui, mut area: Rect) {
         if workspace.view.paths && is_frozen && !part.view.is_clear {
             draw_path(workspace, ui, &mut sketch, part.fit.point);
         }
+        if !part.view.is_clear {
+            draw_way(workspace, ui, &mut sketch);
+        }
         // The rows of a map have the same object as the map, which is outlined as a whole.
         let items = part.view.items.iter().filter(|it| !matches!(it.look, DrawnLook::TileRow(_)));
         for item in items.filter(|item| Some(item.object) == watched) {
@@ -212,6 +215,19 @@ fn draw_path(workspace: &Workspace, ui: &Ui, sketch: &mut Sketch, point: f32) {
         let color = sketch.canvas.background.mix(ui.accent, if tick <= now { 0.85 } else { 0.3 });
         sketch.line(from, place, 2.0, color);
         last = Some(place);
+    }
+}
+
+/// Where the selected pathfinder is walking: a thin line with a dot at each corner, unlike the
+/// trail of where an object was.
+fn draw_way(workspace: &Workspace, ui: &Ui, sketch: &mut Sketch) {
+    let watched = workspace.run.moment().and_then(|moment| moment.watched.as_ref());
+    let Some(watched) = watched.filter(|it| Some(it.object) == workspace.run.watched()) else {
+        return;
+    };
+    for pair in watched.way.windows(2) {
+        sketch.line(pair[0], pair[1], 1.0, ui.accent);
+        sketch.dot(pair[1], 3.5, ui.accent);
     }
 }
 

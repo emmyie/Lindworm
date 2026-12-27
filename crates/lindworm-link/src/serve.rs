@@ -805,7 +805,16 @@ fn values<W: Project>(now: &W, before: Option<&W>, id: EntityId) -> Watched {
         };
         parts.push((name.to_owned(), table.fields().iter().map(value).collect()));
     }
-    Watched { object: id.to_bits(), parts }
+    Watched { object: id.to_bits(), parts, way: way_of(now, id) }
+}
+
+/// Where a pathfinder walks, from where it is.
+fn way_of<W: Project>(now: &W, id: EntityId) -> Vec<[f64; 2]> {
+    let blocks = now.blocks();
+    let walker = blocks.pathfinder.get(id).filter(|walker| walker.is_walking());
+    let Some(walker) = walker else { return Vec::new() };
+    let at = blocks.objects.place(blocks.place, id).position;
+    core::iter::once(at).chain(walker.route()).map(exact_point).collect()
 }
 
 #[cfg(test)]
