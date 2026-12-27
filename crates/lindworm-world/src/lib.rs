@@ -107,8 +107,8 @@ pub use sheet::{Clip, Ground, Sheet, TileMotion, is_clip_name};
 pub use sound::{Going, Heard, Play, Sound, SoundFile, Sounds, Soundscape};
 pub use sprite::{Animation, Frames, PictureFile, Sprite};
 pub use tiles::{
-    Cell, CellRow, CellSide, Cells, Edge, Grid, Joints, Mapped, Paint, Quarters, Tile, TileForm,
-    TileKind, Tiles, edges, paint,
+    Cell, CellRow, CellSide, Cells, CellsWriter, Edge, Grid, Joints, Mapped, Paint, Quarters, Tile,
+    TileForm, TileKind, Tiles, edges, paint,
 };
 pub use timer::{Lifetime, Timer};
 pub use trail::{Bend, Ribbon, Trail};

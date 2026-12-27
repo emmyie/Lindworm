@@ -1044,6 +1044,9 @@ fn show_markers(workspace: &Workspace, ui: &mut Ui, area: Rect) {
     around.width += 256.0;
     let mut marks = pick::marks(workspace);
     marks.retain(|(_, place)| around.contains(workspace.view.scene.to_window(area, *place)));
+    if marks.is_empty() {
+        return;
+    }
     let squares = pick::Squares::new(workspace, &marks);
     let selection: HashSet<u32> = workspace.selection.iter().copied().collect();
     for &(id, place) in &marks {

@@ -11,7 +11,7 @@ use lindworm_document::{Change, Damaged, Document, Files, SaveError};
 use lindworm_link::{ComponentInfo, FieldKind, Inputs, WishInfo};
 use lindworm_player::{KeyReader, Media};
 use lindworm_plugin::{Event, Message};
-use lindworm_world::{ENGINE_VERSION, Form, Part, Scene, SceneObject, TICKS_PER_SECOND};
+use lindworm_world::{Cells, ENGINE_VERSION, Form, Part, Scene, SceneObject, TICKS_PER_SECOND};
 
 use crate::actions::{self, Request};
 use crate::browse::Browse;
@@ -650,6 +650,19 @@ impl Workspace {
             }
             Err(problem) => self.complain(problem),
         }
+    }
+
+    /// Shows a map that was just painted, without building the whole stage anew, which takes
+    /// long for a large map. `before` is the revision of the document before it was painted.
+    /// Where this is not possible, [`Workspace::update_stage`] builds the stage as ever.
+    pub fn show_painted(&mut self, before: u64, map: u32, cells: &Cells) {
+        let is_shown = self.staged.0 == before && self.staged.1 == self.document.name();
+        if !is_shown || !self.stage.repaint(map, cells) {
+            return;
+        }
+        self.staged.0 = self.document.revision();
+        self.measure_texts();
+        self.show_changes_in_game();
     }
 
     /// Follows changes of the document.

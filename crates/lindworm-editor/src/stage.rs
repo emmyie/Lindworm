@@ -11,9 +11,9 @@ use lindworm_link::{Drawn, DrawnLook, Scenery, exact_point as point};
 use lindworm_player::{KeyReader, Media, Pictures};
 use lindworm_world::__private::{emit_for_editor, is_in_sight, keep_for_editor, show_at_rest};
 use lindworm_world::{
-    Align, Angle, AreaForm, Cell, EntityId, FieldValue, Form, Fx, Grid, Objects, Outline, Part,
-    Place, Points, Project, Quarters, Scene, Sheet, Swarm, Tile, TileForm, Tiles, Vec2, Vertical,
-    edges,
+    Align, Angle, AreaForm, Cell, Cells, EntityId, FieldValue, Form, Fx, Grid, Objects, Outline,
+    Part, Place, Points, Project, Quarters, Scene, Sheet, Swarm, Tile, TileForm, Tiles, Vec2,
+    Vertical, edges,
 };
 
 use crate::outline::{self, At};
@@ -129,6 +129,18 @@ pub enum Sized {
     Nothing,
 }
 
+/// What a world shows without what the user hides, and the objects of the scene that something
+/// of that belongs to.
+fn shown(world: &World, origin: [i32; 2], hidden: &HashSet<u32>) -> (Scenery, HashSet<u32>) {
+    let mut scenery = lindworm_link::picture_from(&world.picture(), origin);
+    let owner = |item: &Drawn| placed(&world.objects, EntityId::from_bits(item.object));
+    if !hidden.is_empty() {
+        scenery.items.retain(|item| owner(item).is_none_or(|id| !hidden.contains(&id)));
+    }
+    let drawn = scenery.items.iter().filter_map(owner).collect();
+    (scenery, drawn)
+}
+
 /// Where the scenery is seen from if the middle of the view is here. It stays the same for most
 /// moves of the view.
 fn origin_at(middle: At) -> [i32; 2] {
@@ -167,14 +179,7 @@ impl Stage {
                 contents.entry(copy).or_default().push(id);
             }
         }
-        let origin = origin_at(middle);
-        let mut scenery = lindworm_link::picture_from(&world.picture(), origin);
-        if !hidden.is_empty() {
-            let id = |entity| placed(&world.objects, EntityId::from_bits(entity));
-            scenery.items.retain(|item| id(item.object).is_none_or(|id| !hidden.contains(&id)));
-        }
-        let owner = |item: &Drawn| placed(&world.objects, EntityId::from_bits(item.object));
-        let drawn = scenery.items.iter().filter_map(owner).collect();
+        let (scenery, drawn) = shown(&world, origin_at(middle), &hidden);
         let places = places.collect();
         Stage {
             lists: Lists::default(),
@@ -191,6 +196,18 @@ impl Stage {
             has_outer_camera: false,
             ticks: 0,
         }
+    }
+
+    /// Puts new tiles on a map. All else stays, so that nothing has to be read or loaded again,
+    /// which takes long for a large map. Returns whether the object has a map.
+    pub fn repaint(&mut self, id: u32, cells: &Cells) -> bool {
+        let Some(entity) = self.entity(id) else { return false };
+        let Some(tiles) = self.world.tiles.get_mut(entity) else { return false };
+        tiles.cells = cells.clone();
+        (self.scenery, self.drawn) = shown(&self.world, self.scenery.origin, &self.hidden);
+        // An empty map has a mark, and one with tiles has none.
+        self.lists = Lists::default();
+        true
     }
 
     /// Lets the particles fly on, while nothing else moves. Those of chosen objects also

@@ -1,5 +1,6 @@
 #![expect(clippy::disallowed_types, reason = "turns places in a chunk into usize")]
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
@@ -252,8 +253,7 @@ impl Cells {
 
     /// How many cells have a tile.
     pub fn len(&self) -> usize {
-        let filled = |(_, chunk): Keyed| chunk.iter().filter(|bits| **bits != 0).count();
-        self.chunks.iter().map(filled).sum()
+        self.chunks.iter().map(tiles_in).sum()
     }
 
     pub fn get(&self, cell: Cell) -> Option<Tile> {
@@ -403,15 +403,12 @@ impl Cells {
     /// It starts with the first cell, and then come the tiles. `.` is an empty cell, and
     /// `7*4` stands for four times the same.
     pub fn write(&self) -> String {
-        // Straight from the chunks, because the editor writes a map at every step of
-        // painting it.
+        // Straight from the chunks, because the editor writes a map while somebody paints it.
         let chunks: Vec<Keyed> = self.chunks.iter().collect();
         let mut text = String::new();
         // The chunks of one row of chunks follow each other, from left to right.
         for band in chunks.chunk_by(|([one, _], _), ([other, _], _)| one == other).rev() {
-            for line in (0..SIDE).rev() {
-                write_row(&mut text, band, line);
-            }
+            write_band(&mut text, band);
         }
         text
     }
@@ -425,6 +422,52 @@ impl Cells {
         chunks.share_plain();
         Some(Cells { chunks })
     }
+}
+
+/// Writes a map as [`Cells::write`] does, again and again while somebody paints it. Only the
+/// rows of chunks that changed since the last time are written anew, so that it takes little
+/// time also for a large map.
+#[derive(Clone, Default, Debug)]
+pub struct CellsWriter {
+    last: Cells,
+    /// The text and the number of tiles of each row of chunks that has any.
+    bands: BTreeMap<i32, (String, usize)>,
+}
+
+impl CellsWriter {
+    pub fn write(&mut self, cells: &Cells) -> String {
+        let differing = cells.differing(&self.last);
+        let changed: BTreeSet<i32> = differing.map(|[low, _]| low.y.div_euclid(SIDE)).collect();
+        for row in changed {
+            let chunks = cells.chunks.within([row, i32::MIN], [row, i32::MAX]);
+            let band: Vec<Keyed> = chunks.collect();
+            if band.is_empty() {
+                self.bands.remove(&row);
+                continue;
+            }
+            let mut text = String::new();
+            write_band(&mut text, &band);
+            self.bands.insert(row, (text, band.iter().map(|chunk| tiles_in(*chunk)).sum()));
+        }
+        self.last = cells.clone();
+        self.bands.values().rev().map(|(text, _)| text.as_str()).collect()
+    }
+
+    /// How many tiles the map has that was written last.
+    pub fn tiles(&self) -> usize {
+        self.bands.values().map(|(_, tiles)| tiles).sum()
+    }
+}
+
+/// The lines of one row of chunks, from top to bottom.
+fn write_band(text: &mut String, band: &[Keyed]) {
+    for line in (0..SIDE).rev() {
+        write_row(text, band, line);
+    }
+}
+
+fn tiles_in((_, chunk): Keyed) -> usize {
+    chunk.iter().filter(|bits| **bits != 0).count()
 }
 
 /// The lower left cell of a chunk.
@@ -504,7 +547,6 @@ impl FieldValue for Cells {
 
 #[cfg(test)]
 mod tests {
-    use alloc::collections::BTreeMap;
     use alloc::format;
 
     use lindworm_sim::Rng;
@@ -594,6 +636,31 @@ mod tests {
             assert_eq!(cells.room(), room, "round {round}");
             let chunks = cells.chunks().map(|(first, tiles)| (first, tiles.to_vec()));
             assert_eq!(Cells::from_chunks(chunks).as_ref(), Some(&cells), "round {round}");
+        }
+    }
+
+    #[test]
+    fn a_writer_that_follows_a_map_writes_the_same_as_a_fresh_one() {
+        let mut random = Rng::new(5, 9);
+        let mut below = |most: i32| random.below(most as u32) as i32;
+        let mut writer = CellsWriter::default();
+        let mut cells = Cells::default();
+        for step in 0..400 {
+            // A dab here and there, sometimes with the eraser, so that rows come and go.
+            let at = Cell::new(below(200) - 100, below(200) - 100);
+            let tile = (below(3) != 0).then(|| Tile::new(below(4)));
+            let wide = 1 + below(30);
+            for x in 0..wide {
+                for y in 0..1 + below(20) {
+                    cells.set(at.beside(x, y), tile);
+                }
+            }
+            // Now and then a map that has nothing in common with the last one.
+            if step % 90 == 89 {
+                cells = Cells::default();
+            }
+            assert_eq!(writer.write(&cells), cells.write(), "step {step}");
+            assert_eq!(writer.tiles(), cells.len(), "step {step}");
         }
     }
 

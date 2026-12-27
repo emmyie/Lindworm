@@ -125,19 +125,13 @@ fn is_on_ribbon(bends: &[BendInfo], at: [f32; 2], margin: f32) -> bool {
     })
 }
 
-/// A box around all tiles of a map.
+/// A box around all tiles of a map, the same as the stage says of it. Every cell is not looked
+/// at, which would take long for a large map.
 fn around_tiles(scenery: &Scenery, item: &Drawn, map: &MapInfo) -> Bounds {
-    // In quarters of a cell.
-    let (mut low, mut high) = ([i64::MAX; 2], [i64::MIN; 2]);
-    for (cell, _) in map.cells.iter() {
-        let middle = map.grid.middle(cell);
-        low = [0, 1].map(|axis| low[axis].min(middle[axis] - 2));
-        high = [0, 1].map(|axis| high[axis].max(middle[axis] + 2));
-    }
     let corner = place_of(scenery, item, item.center);
-    if low[0] > high[0] {
-        return corner;
-    }
+    let Some(area) = map.cells.bounds() else { return corner };
+    // In quarters of a cell.
+    let [low, high] = map.grid.room(area);
     // `half` is half of a cell.
     let quarter = item.half.map(|half| f64::from(half) / 2.0);
     let from_start = |axis: usize| low[axis] + high[axis] - 2 * map.start[axis];

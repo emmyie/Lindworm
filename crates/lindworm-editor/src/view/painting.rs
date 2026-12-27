@@ -8,7 +8,7 @@ use lindworm_draw::Color;
 use lindworm_link::{FrameInfo, number};
 use lindworm_player::TileLook;
 use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
-use lindworm_world::{Cell, Cells, EntityId, Grid, Paint, Sheet};
+use lindworm_world::{Cell, Cells, CellsWriter, EntityId, Grid, Paint, Sheet};
 
 use super::paint::{OPEN, Sketch};
 use super::picture::{cell, draw_cuts, frame_at, frame_of, place_picture};
@@ -28,6 +28,8 @@ pub struct PaintState {
     /// The corners of the stamp in the picture that it comes from.
     marked: Option<(String, [i32; 2])>,
     stroke: Option<Stroke>,
+    /// The text of the map that was painted last, to write only what changed.
+    writer: CellsWriter,
 }
 
 /// From pressing a mouse button to letting go of it.
@@ -265,12 +267,15 @@ fn follow(workspace: &mut Workspace, to: Cell, is_first: bool) {
     let is_changed =
         workspace.stage.map(stroke.map).is_some_and(|(_, tiles, _)| tiles.cells != stroke.now);
     if is_changed && has_moved && stroke.does != Does::Pick {
-        let text = stroke.now.write();
+        let writer = &mut workspace.view.painting.writer;
+        let text = writer.write(&stroke.now);
         // The inspector would otherwise read it all again only to count the tiles.
-        workspace.view.inspector.counted.keep(text.clone(), stroke.now.len());
+        workspace.view.inspector.counted.keep(text.clone(), writer.tiles());
         let change = stage::set(stroke.map, "tiles", "cells", text);
         let name = format!("Paint {}", workspace.selection_name());
+        let before = workspace.document.revision();
         workspace.document.apply_during(stroke.gesture, &name, vec![change]);
+        workspace.show_painted(before, stroke.map, &stroke.now);
     }
     workspace.view.painting.stroke = Some(stroke);
 }
@@ -609,7 +614,7 @@ mod tests {
     use crate::plugins::Plugins;
     use crate::themes::ThemeFiles;
     use crate::trial::Bench;
-    use crate::view::{self, Around};
+    use crate::view::{self, Around, pick};
 
     /// The whole window with a map that is painted with one tile.
     struct Painter {
@@ -737,6 +742,21 @@ mod tests {
 
     /// A stroke tells the inspector how many tiles its text has, instead of letting it
     /// read the text.
+    #[test]
+    fn what_is_painted_shows_the_same_as_a_stage_built_anew() {
+        let mut painter = Painter::new("painting-shown", "1");
+        let workspace = &painter.bench.workspace;
+        assert_eq!(pick::marks(workspace).len(), 1, "a map without tiles has a mark");
+        painter.press([0.0, 0.0], false, false);
+        painter.drag([120.0, 60.0], false);
+        painter.release([120.0, 60.0]);
+        let workspace = &mut painter.bench.workspace;
+        assert!(pick::marks(workspace).is_empty());
+        let shown = format!("{:?}", workspace.stage.scenery);
+        workspace.look_again();
+        assert_eq!(format!("{:?}", workspace.stage.scenery), shown);
+    }
+
     #[test]
     fn a_stroke_leaves_the_right_count_of_tiles() {
         let mut painter = Painter::new("paint-count", "1");
