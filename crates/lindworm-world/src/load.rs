@@ -3,12 +3,14 @@
 use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Vec2};
 
 use crate::interface::settle;
 use crate::list::split;
+use crate::objects::Known;
 use crate::project::remove_gone;
 use crate::regions::Regions;
 use crate::scene::top_of;
@@ -143,7 +145,9 @@ pub(crate) fn add_region(
         return Vec::new();
     }
     let ((), issues) = adding(world, all, |loader| {
-        loader.beside = own.to_vec();
+        let mut beside = own.to_vec();
+        beside.sort_by_key(|(id, _)| *id);
+        loader.beside = beside.into();
         loader.add_all("", objects, Within::Level(level));
     });
     issues
@@ -226,7 +230,8 @@ struct Loader<'world, 'scene> {
     around: Vec<&'scene str>,
     added: Vec<EntityId>,
     /// Objects of another scene that those which are added now can refer to as well.
-    beside: Vec<(u32, EntityId)>,
+    /// The IDs of the scene around the one that is added, in their order.
+    beside: Arc<[(u32, EntityId)]>,
     /// Which of the added objects have an animation or a sprite of their own, and
     /// where that is written.
     animated: Vec<(EntityId, &'scene str, u32)>,
@@ -247,7 +252,7 @@ fn adding<'scene, T>(
         all,
         around: Vec::new(),
         added: Vec::new(),
-        beside: Vec::new(),
+        beside: Arc::default(),
         animated: Vec::new(),
         issues: Vec::new(),
     };
@@ -276,17 +281,16 @@ impl<'scene> Loader<'_, 'scene> {
             Within::Level(id) | Within::Copy(id) => Some(id),
         };
         // Every object must exist before one can refer to another.
-        let mut known = Vec::new();
+        let mut own = Vec::new();
         for object in objects {
             let id = match top {
                 Some((top, id)) if top == object.id => id,
                 _ => self.add(object, part_of),
             };
-            known.push((object.id, id));
+            own.push((object.id, id));
         }
-        let ids: Vec<EntityId> = known.iter().map(|(_, id)| *id).collect();
-        let own = known.clone();
-        known.extend_from_slice(&self.beside);
+        let ids: Vec<EntityId> = own.iter().map(|(_, id)| *id).collect();
+        let known = Known { own: own.iter().copied().collect(), beside: self.beside.clone() };
         // The scene around this one goes on with its own afterwards.
         let around = self.objects.know(known);
         for (object, id) in objects.iter().zip(&ids) {

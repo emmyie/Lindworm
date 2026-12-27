@@ -1,4 +1,5 @@
 use alloc::borrow::ToOwned;
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -318,6 +319,8 @@ impl Scene {
         let mut section = Section::Objects;
         // What the last lines of a language were about.
         let mut text_of_language = None;
+        // Those of the scene that the lines are in.
+        let mut ids = BTreeSet::new();
         for (line, number) in lines.zip(2..) {
             let error = |problem| SceneError { line: number, problem };
             let content = line.trim_start_matches(' ');
@@ -386,6 +389,7 @@ impl Scene {
                 }
                 all.others.push((name, Scene::default()));
                 section = Section::Objects;
+                ids.clear();
                 continue;
             }
             let is_sheet = section == Section::Sheet && !indent.is_empty();
@@ -414,7 +418,7 @@ impl Scene {
                 let rest = rest.split_once(' ').unwrap_or((rest, ""));
                 let id = parse_id(rest.0).filter(|_| word == "object");
                 let id = id.ok_or_else(|| error("expected `object`, its id and its name"))?;
-                if scene.get(id).is_some() {
+                if !ids.insert(id) {
                     return Err(error("another object already has this id"));
                 }
                 let name = unescape(rest.1);
@@ -533,8 +537,8 @@ enum Section {
 }
 
 fn outermost(objects: &[SceneObject]) -> impl Iterator<Item = &SceneObject> {
-    let is_there = |id: u32| objects.iter().any(|object| object.id == id);
-    objects.iter().filter(move |object| !object.parent.is_some_and(is_there))
+    let ids: BTreeSet<u32> = objects.iter().map(|object| object.id).collect();
+    objects.iter().filter(move |object| !object.parent.is_some_and(|id| ids.contains(&id)))
 }
 
 pub(crate) fn top_of(objects: &[SceneObject]) -> Option<&SceneObject> {

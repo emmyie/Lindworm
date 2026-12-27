@@ -1,5 +1,7 @@
 use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use lindworm_sim::{Changes, EntityId, Pool, StateHash, StateHasher, Table, Watch, hash_fields};
@@ -29,7 +31,7 @@ pub struct Objects {
     level: Option<EntityId>,
     /// The objects of the scene that is being added, by their IDs in it. Empty
     /// between two ticks.
-    known: Vec<(u32, EntityId)>,
+    known: Known,
     /// The objects that were added in this tick, in their order. Empty between two ticks.
     new: Vec<EntityId>,
     /// Those of a level in regions whose values are put away, as one bit for each place in
@@ -37,11 +39,34 @@ pub struct Objects {
     away: Vec<u64>,
 }
 
+/// The objects of the scene that is being added, by their IDs in it.
+#[derive(Clone, Default)]
+pub(crate) struct Known {
+    pub own: BTreeMap<u32, EntityId>,
+    /// Those of the scene around it, such as of a level whose region is added, in the order of
+    /// their IDs.
+    pub beside: Arc<[(u32, EntityId)]>,
+}
+
+impl Known {
+    fn is_empty(&self) -> bool {
+        self.own.is_empty() && self.beside.is_empty()
+    }
+
+    fn get(&self, scene_id: u32) -> Option<EntityId> {
+        let beside = || {
+            let place = self.beside.binary_search_by_key(&scene_id, |(known, _)| *known).ok()?;
+            Some(self.beside[place].1)
+        };
+        self.own.get(&scene_id).copied().or_else(beside)
+    }
+}
+
 impl Rebuild for Objects {
     fn rebuilt(&self) -> Objects {
         let Objects { pool, removed, level, known: _, new: _, away } = self;
         // What is known is only there while a scene is added, and what is new during a tick.
-        let (known, new) = (Vec::new(), Vec::new());
+        let (known, new) = (Known::default(), Vec::new());
         let pool = pool.without_shortcuts();
         Objects { pool, removed: removed.clone(), level: *level, known, new, away: away.clone() }
     }
@@ -205,7 +230,7 @@ impl Objects {
     }
 
     /// Looks up IDs in this scene from now on. Returns the one before.
-    pub(crate) fn know(&mut self, objects: Vec<(u32, EntityId)>) -> Vec<(u32, EntityId)> {
+    pub(crate) fn know(&mut self, objects: Known) -> Known {
         core::mem::replace(&mut self.known, objects)
     }
 
@@ -214,7 +239,7 @@ impl Objects {
         if self.known.is_empty() {
             return self.from_scene(scene_id);
         }
-        self.known.iter().find(|(known, _)| *known == scene_id).map(|(_, id)| *id)
+        self.known.get(scene_id)
     }
 
     /// The objects around this one, from the closest to the outermost.
