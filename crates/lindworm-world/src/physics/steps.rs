@@ -33,8 +33,9 @@ const ROPES: u32 = 4;
 /// A piece of a rope costs about as much as a pair does a part of.
 const PIECES: u32 = 8;
 
-/// One more thread is worth it for so many pairs or pins.
+/// One more thread is worth it for so many pairs or pins, or for so many movers.
 const EACH: u32 = 64;
+const EACH_MOVERS: u32 = 1024;
 
 /// What a stage does with each of its blocks.
 #[derive(Clone, Copy)]
@@ -148,7 +149,9 @@ struct Plan {
 /// for the next.
 pub fn advance(solver: Solver, grips: Vec<Grip>) -> (Solver, Vec<Grip>) {
     let pieces: u32 = solver.ropes.iter().map(|line| line.cord.count()).sum();
-    let threads = 1 + (solver.pairs.count() + solver.pins.count() + pieces / PIECES) / EACH;
+    // Bodies that touch nothing still have to be moved in every step.
+    let pairs = solver.pairs.count() + solver.pins.count() + pieces / PIECES;
+    let threads = 1 + pairs / EACH + solver.movers.count() / EACH_MOVERS;
     run(Steps::new(solver, grips), threads).end()
 }
 
