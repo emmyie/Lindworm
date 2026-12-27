@@ -540,11 +540,22 @@ fn runs(shapes: &[Shape], all: Range<usize>, bindings: usize) -> Vec<(usize, Ran
     runs
 }
 
-/// Which of the bindings has what a shape reads. There are this many.
+/// Which of the bindings has what a shape reads. There are this many. The atlases share
+/// binding 0, and a picture with a texture of its own is one above its number. A shape that
+/// reads a texture that is not bound would draw the atlas instead, which is wrong pixels
+/// without a word, so that is refused loudly.
 fn binding_of(reads: Reads, bindings: usize) -> usize {
     match reads {
-        Reads::Own(number) if number + 1 < bindings => number + 1,
-        _ => 0,
+        // Nothing is left out before this is asked, and the atlases are binding 0.
+        Reads::Nothing | Reads::Pages => 0,
+        Reads::Own(number) => {
+            let binding = number + 1;
+            assert!(
+                binding < bindings,
+                "a shape reads the texture {number}, and there are only {bindings} bindings"
+            );
+            binding
+        }
     }
 }
 
