@@ -619,10 +619,14 @@ impl Search<'_> {
         let Some((_, gate)) = best else {
             // Nothing leads there from here, and a search has to say how near one gets. Those
             // who can get to the same gates of a chunk share one, or a crowd in front of a
-            // closed gate would search once for each of them in the same tick.
+            // closed gate would search once for each of them in the same tick. The shared way
+            // starts at the gate and not at whoever asked first, or it would depend on the
+            // order of the walkers.
             let Some((first, _)) = gates.first() else { return self.way(from, goal, steps) };
             let shared = tails.shut_out.entry(*first);
-            return shared.or_insert_with(|| self.way(from, goal, steps)).clone();
+            return shared
+                .or_insert_with(|| self.way(self.point_of(*first), goal, steps))
+                .clone();
         };
         let tail = tails.from.entry(gate).or_insert_with(|| {
             let mut points = Vec::from([self.point_of(gate)]);
@@ -742,6 +746,28 @@ mod tests {
         assert!(found.iter().all(|way| way.end == End::NoWay && !way.points.is_empty()));
         // Each of them costs a little by itself, but not a search of its own.
         assert!(steps < 200 * 20 + 4 * alone, "{steps} steps for 200 walkers, and {alone} for one");
+    }
+
+    #[test]
+    fn a_shut_out_way_does_not_depend_on_which_walker_asked_first() {
+        let graph = land_with_a_shut_room();
+        let lattice = Lattice::of_squares(Fx::ONE);
+        let search = Search { graph: &graph, lattice: &lattice };
+        let goal = [208, 208];
+        let froms: Vec<Node> = (0..20)
+            .flat_map(|x| (0..10).map(move |y| Cell::new(x, y)))
+            .map(|c| [c.x, c.y])
+            .collect();
+        let mut steps = 0;
+        let first = search.shared(goal, &froms, &mut steps);
+        let mut steps = 0;
+        let reversed: Vec<Node> = froms.iter().rev().copied().collect();
+        let second = search.shared(goal, &reversed, &mut steps);
+        // Each walker gets the same way, whatever the order of the walkers is.
+        for (one, other) in first.iter().zip(second.iter().rev()) {
+            assert_eq!(one.end, other.end);
+            assert_eq!(one.points, other.points);
+        }
     }
 
     #[test]
