@@ -82,6 +82,8 @@ struct Made {
     /// Notes what changes, so that only that is looked at again.
     watch: Watch,
     inside: Inside,
+    /// Who had a walker or a part of a menu, which keeps a collider from being a wall.
+    members: [Vec<u64>; 4],
     classes: Vec<Obstacles>,
     kinds: Vec<Kind>,
     jumpers: Vec<Jumpers>,
@@ -224,6 +226,18 @@ impl Routing<'_> {
             for changes in known.iter().flatten() {
                 marks.add_all(changes);
             }
+            marks
+        });
+        // These change all the time, so only who has one is compared.
+        let members = [
+            self.pathfinder.filled(),
+            self.follower.filled(),
+            self.overlay.filled(),
+            self.pin.filled(),
+        ];
+        let others = mark_differences(&mut data.members, members);
+        let changed = changed.map(|mut marks| {
+            others.iter().for_each(|index| _ = marks.add(index));
             marks
         });
         let changed = changed.and_then(|marks| data.inside.follow(self.objects, watch, marks));
@@ -533,6 +547,25 @@ fn update(graph: &mut Graph, walls: &Walls, size: u32, stale: &BTreeSet<Key>) {
     let changed: BTreeSet<Key> =
         keys.into_iter().filter(|key| wide.set(*key, walls.widened(&cells, *key))).collect();
     graph.update(Arc::new(wide), &changed);
+}
+
+/// The places where one of the sets has something else than it had, one bit for each. Takes
+/// over what they have now.
+fn mark_differences(had: &mut [Vec<u64>; 4], have: [&[u64]; 4]) -> Marks {
+    let mut differ = Marks::default();
+    for (had, have) in had.iter_mut().zip(have) {
+        for word in 0..had.len().max(have.len()) {
+            let [old, new] = [had.get(word), have.get(word)].map(|word| *word.unwrap_or(&0));
+            let mut bits = old ^ new;
+            while bits != 0 {
+                differ.add((word as u32) * 64 + bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+        }
+        had.clear();
+        had.extend_from_slice(have);
+    }
+    differ
 }
 
 /// The grid of the solid map with the smallest cells, or else of any map with them.

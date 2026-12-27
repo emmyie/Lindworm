@@ -860,3 +860,38 @@ fn something_built_in_the_way_of_a_very_long_walk_is_walked_around() {
     let at = land.world.place[id].position;
     assert!(at.x > Fx::int(25) && at.y > Fx::int(25), "it went on: {at:?}");
 }
+
+#[test]
+fn a_unit_that_stops_being_a_walker_is_a_wall() {
+    let mut land = walled();
+    // It stands in the only door.
+    let id = walker(&mut land.world, vec2!(20.5, 3.0), fx!(1.8), Pathfinder::default());
+    land.world.body.remove(id);
+    let way = |world: &mut World| world.route(vec2!(5.5, 20.5), vec2!(35.5, 20.5), fx!(0.5)).end;
+    assert_eq!(way(&mut land.world), RouteEnd::Goal);
+    land.world.pathfinder.remove(id);
+    assert_eq!(way(&mut land.world), RouteEnd::NoWay);
+    land.world.pathfinder.set(id, Pathfinder::default());
+    assert_eq!(way(&mut land.world), RouteEnd::Goal);
+}
+
+#[test]
+fn a_wall_on_a_map_with_large_cells_is_all_of_its_cell() {
+    let mut land = Land::new(Grid::Square, 40, 40, BTreeSet::from([Cell::new(0, 0)]));
+    let large = land.world.objects.add("Large");
+    // The first cell goes from 30 to 40, over the border of two chunks of the search.
+    land.world.place.set(large, Place::at(vec2!(30, 0)));
+    let tiles = Tiles { picture: "land.png".into(), size: vec2!(10, 10), ..Tiles::default() };
+    land.world.tiles.set(large, tiles);
+    let start = vec2!(2.5, 80.5);
+    let points = [vec2!(30.5, 5), vec2!(31, 9), vec2!(36, 5), vec2!(39, 1)];
+    for point in points {
+        assert_eq!(land.world.route(start, point, fx!(0.5)).end, RouteEnd::Goal);
+    }
+    // Painted while the game goes on.
+    land.world.tiles[large].cells.set(Cell::new(0, 0), Some(Tile::new(0)));
+    for point in points {
+        let end = land.world.route(start, point, fx!(0.5)).end;
+        assert_ne!(end, RouteEnd::Goal, "{point:?} is in the wall");
+    }
+}

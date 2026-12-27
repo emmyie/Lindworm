@@ -312,9 +312,21 @@ impl Solid {
                 None => lattice.node(center_in(self.grid, &self.place, self.size, cell)),
             });
         let [first, last] = span(corners);
-        // A little more, because rows that are shifted reach out.
-        let [start, end] =
-            [key_of([first[0] - 2, first[1] - 2]), key_of([last[0] + 2, last[1] + 2])];
+        // A little more, because rows that are shifted reach out. Cells that are not those of
+        // the lattice also reach past their middles, as far as they are large.
+        let past = match self.shift {
+            Some(_) => 0,
+            None => {
+                let sides = [self.size.x * self.place.scale.x, self.size.y * self.place.scale.y];
+                let longest = sides[0].max(-sides[0]).max(sides[1].max(-sides[1]));
+                longest.saturating_div(lattice.narrowest()).floor() + 1
+            }
+        };
+        let more = past.saturating_add(2);
+        let [start, end] = [
+            key_of([first[0].saturating_sub(more), first[1].saturating_sub(more)]),
+            key_of([last[0].saturating_add(more), last[1].saturating_add(more)]),
+        ];
         let rows = start[0]..=end[0];
         rows.flat_map(|row| (start[1]..=end[1]).map(move |column| [row, column])).collect()
     }
