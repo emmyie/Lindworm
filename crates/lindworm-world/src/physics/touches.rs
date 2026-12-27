@@ -375,7 +375,8 @@ impl Touches {
         self.moving = moving;
         self.exact.sort_by_key(|exact| exact.object);
         self.grips.sort_by_key(Grip::objects);
-        self.holds.sort_by_key(|hold| hold.object);
+        // Found again by object and kind, as `hung::kept` does.
+        self.holds.sort_by_key(|hold| (hold.object, hold.kind));
         woken
     }
 

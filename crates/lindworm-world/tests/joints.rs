@@ -357,3 +357,24 @@ fn a_limit_of_half_a_turn_holds() {
         assert_close(angle(&world, id).abs(), fx!(180) - short, fx!(0.5));
     }
 }
+
+/// A post with a hinge and a rail. What the one holds falls asleep and wakes, and the other one
+/// is as it was before.
+#[test]
+fn a_rail_stays_as_it_was_when_a_hinge_beside_it_wakes() {
+    let mut world = World::empty(0);
+    let post = world.objects.add("Post");
+    world.place.set(post, Place::default());
+    let hangs = body(&mut world, vec2!(0, -1), vec2!(0.2, 0.2), fx!(1));
+    let cart = body(&mut world, vec2!(5, 0), vec2!(0.5, 0.5), fx!(1));
+    world.body[cart].gravity = Fx::ZERO;
+    world.hinge.set(post, Hinge { to: Some(hangs), ..Hinge::default() });
+    let motor = Rail { motor_speed: fx!(1), motor_force: fx!(50), ..Rail::default() };
+    world.rail.set(post, Rail { to: Some(cart), limited: true, highest: fx!(2), ..motor });
+    run(&mut world, 300);
+    assert!(world.touches.is_asleep(hangs) && !world.touches.is_asleep(cart));
+    assert_close(world.place[cart].position.x, fx!(3), fx!(0.05));
+    world.body[hangs].velocity = vec2!(1, 0);
+    run(&mut world, 200);
+    assert_close(world.place[cart].position.x, fx!(3), fx!(0.05));
+}
