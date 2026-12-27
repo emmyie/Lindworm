@@ -151,7 +151,14 @@ impl Reading {
                 // Only chunks say where they are.
                 if chunks.is_empty() { 0 } else { whole(piece, key).unwrap_or(0) }
             });
-            let cells = usize::try_from(width.saturating_mul(height)).unwrap_or(0);
+            let sides = [width, height].map(|side| usize::try_from(side).ok());
+            let cells =
+                sides[0].zip(sides[1]).and_then(|(width, height)| width.checked_mul(height));
+            let cells = cells.ok_or_else(|| format!("the layer {name} has no possible size"))?;
+            // As far as cells of a map can lie.
+            if [left, top].iter().any(|at| at.unsigned_abs() > 1 << 30) {
+                return Err(format!("the layer {name} lies too far away"));
+            }
             let tiles = match piece.get("data") {
                 Some(Value::String(packed)) => {
                     unpack::tiles(packed, text(layer, "compression"), cells)?
@@ -162,6 +169,10 @@ impl Reading {
                 }
                 _ => return Err(format!("the layer {name} has no tiles")),
             };
+            if tiles.len() != cells {
+                let found = tiles.len();
+                return Err(format!("the layer {name} has {found} tiles for {width} x {height}"));
+            }
             for (gid, at) in tiles.into_iter().zip(0..) {
                 if gid & !FLAGS == 0 {
                     continue;

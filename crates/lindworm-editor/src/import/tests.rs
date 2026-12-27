@@ -328,3 +328,18 @@ fn one_picture_that_two_tilesets_cut_apart_becomes_two() {
         assert_eq!(columns, [Some(2), Some(1)]);
     }
 }
+
+#[test]
+fn a_layer_whose_size_does_not_fit_its_tiles_is_refused() {
+    let mut bench = island("import-damaged");
+    let file = bench.root.join("maps/island.tmx");
+    let said = r#"name="floor" width="4" height="3""#;
+    assert!(ISLAND.contains(said));
+    for damaged in [r#"name="floor" height="3""#, r#"name="floor" width="3" height="3""#] {
+        fs::write(&file, ISLAND.replace(said, damaged)).unwrap();
+        bench.workspace.notice = None;
+        bench.workspace.import_map(&file);
+        assert!(!bench.exists("scenes/island.scene"), "{damaged}");
+        assert!(bench.workspace.notice.as_ref().is_some_and(|notice| notice.is_error));
+    }
+}
