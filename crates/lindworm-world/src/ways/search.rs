@@ -6,13 +6,14 @@
 
 #![expect(clippy::disallowed_types, reason = "turns places in a list into usize")]
 
+use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use lindworm_sim::Fx;
 
-use super::chunk::{ACROSS, NOWHERE, POINTS, flood, place_of, point};
+use super::chunk::{ACROSS, Gate, NOWHERE, POINTS, flood, place_of, point};
 use super::graph::{Gid, Graph, block_of};
 use super::lattice::{DIAGONAL, Lattice, Node};
 use super::walls::{Bits, Key, PARTS, SIDE, Walls, is_clear, key_of, start_of};
@@ -56,7 +57,18 @@ pub struct Search<'a> {
 struct Tails {
     from: BTreeMap<Gid, Vec<Node>>,
     stretches: BTreeMap<(Gid, Gid), Vec<Node>>,
+    /// For those who are shut out, by the first gate that they can get to.
+    shut_out: BTreeMap<Gid, Found>,
+    /// How many walkers stand in each chunk.
+    crowds: BTreeMap<Key, usize>,
+    /// From each gate of a crowded chunk, how far it is to each of its points.
+    from_gates: BTreeMap<Key, Vec<(Gid, Far)>>,
+    /// The same from the goal, in its own chunk.
+    from_goal: Option<Box<Far>>,
 }
+
+/// How far it is to each point of a chunk, from one of them.
+type Far = [u32; POINTS];
 
 /// A search from the gates of a part of a chunk, for [`Search::shared`].
 struct Behind {
@@ -525,6 +537,9 @@ impl Search<'_> {
         }
         // Those in one chunk share what is found from its gates.
         let mut tails = Tails::default();
+        for from in froms {
+            *tails.crowds.entry(key_of(*from)).or_default() += 1;
+        }
         let ways =
             froms.iter().map(|from| self.one_of(*from, free, end, &known, &mut tails, steps));
         ways.collect()
@@ -591,9 +606,8 @@ impl Search<'_> {
         let Some(from) = self.free_near(from, 4) else {
             return Found { points: Vec::new(), end: End::NoWay };
         };
-        let (gates, far) = self.gates_from(from);
+        let (gates, direct) = self.reach_from(from, goal, tails);
         *steps += 16;
-        let direct = (key_of(from) == key_of(goal)).then(|| far[usize::from(place_of(goal))]);
         let best = gates
             .iter()
             .filter_map(|(gate, far)| Some((far.saturating_add(known.get(gate)?.0), *gate)))
@@ -603,8 +617,12 @@ impl Search<'_> {
             return Found { points: Vec::from([goal]), end };
         }
         let Some((_, gate)) = best else {
-            // Nothing leads there from here. A search of its own says how near it gets.
-            return self.way(from, goal, steps);
+            // Nothing leads there from here, and a search has to say how near one gets. Those
+            // who can get to the same gates of a chunk share one, or a crowd in front of a
+            // closed gate would search once for each of them in the same tick.
+            let Some((first, _)) = gates.first() else { return self.way(from, goal, steps) };
+            let shared = tails.shut_out.entry(*first);
+            return shared.or_insert_with(|| self.way(from, goal, steps)).clone();
         };
         let tail = tails.from.entry(gate).or_insert_with(|| {
             let mut points = Vec::from([self.point_of(gate)]);
@@ -625,6 +643,49 @@ impl Search<'_> {
     }
 }
 
+impl Search<'_> {
+    /// The gates that one can get to from a point within its chunk and how far they are, and
+    /// how far the goal is if it is in that chunk. Where many set off from one chunk, it is
+    /// looked at once from each of its gates and from the goal, which says the same as looking
+    /// from each of them, at a fraction of the work.
+    fn reach_from(
+        &self,
+        from: Node,
+        goal: Node,
+        tails: &mut Tails,
+    ) -> (Vec<(Gid, u32)>, Option<u32>) {
+        let key = key_of(from);
+        let is_near = key == key_of(goal);
+        let gates = &self.graph.chunk(key).gates;
+        if tails.crowds.get(&key).is_none_or(|crowd| *crowd <= gates.len() + 1) {
+            let (reached, far) = self.gates_from(from);
+            return (reached, is_near.then(|| far[usize::from(place_of(goal))]));
+        }
+        let from_gates = tails.from_gates.entry(key).or_insert_with(|| {
+            let of_gate =
+                |(gate, number): (&Gate, u16)| ((key, number), self.far_from(key, gate.at));
+            gates.iter().zip(0..).map(of_gate).collect()
+        });
+        let place = usize::from(place_of(from));
+        let reached = from_gates.iter().filter(|(_, far)| far[place] != NOWHERE);
+        let reached = reached.map(|(gate, far)| (*gate, far[place])).collect();
+        let direct = is_near.then(|| {
+            let from_goal =
+                tails.from_goal.get_or_insert_with(|| Box::new(self.far_from(key, place_of(goal))));
+            from_goal[place]
+        });
+        (reached, direct)
+    }
+
+    /// How far it is to each point of a chunk from one of them.
+    fn far_from(&self, key: Key, place: u16) -> Far {
+        let bits = self.graph.walls.get(key).copied().unwrap_or([0; 32]);
+        let mut far = [NOWHERE; POINTS];
+        flood(&bits, self.graph.is_hexagon, &mut [(0, place)], &mut far);
+        far
+    }
+}
+
 /// Whether the widest walker that a cell has room for can go straight from one point to
 /// another.
 fn clear_between(walls: &impl Fn(Node) -> bool, lattice: &Lattice, from: Node, to: Node) -> bool {
@@ -633,4 +694,75 @@ fn clear_between(walls: &impl Fn(Node) -> bool, lattice: &Lattice, from: Node, t
     let aside = lattice.aside(lattice.middle(to) - lattice.middle(from), widest);
     let [start, end] = [from, to].map(|node| node.map(|at| i64::from(at) * PARTS));
     is_clear(walls, start, end, aside, lattice.is_hexagon())
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::sync::Arc;
+
+    use super::*;
+    use crate::Cell;
+
+    /// Open land with a closed ring of walls in it.
+    fn land_with_a_shut_room() -> Graph {
+        let mut chunks: BTreeMap<Key, Bits> = BTreeMap::new();
+        for at in 0..=16 {
+            for [x, y] in [[at, 0], [at, 16], [0, at], [16, at]] {
+                let [x, y] = [x + 200, y + 200];
+                let bits = chunks.entry(key_of([x, y])).or_insert([0; 32]);
+                bits[y.rem_euclid(SIDE) as usize] |= 1 << x.rem_euclid(SIDE);
+            }
+        }
+        let mut walls = Walls::default();
+        let changed: BTreeSet<Key> = chunks.keys().copied().collect();
+        for (key, bits) in chunks {
+            walls.set(key, bits);
+        }
+        let mut graph = Graph::new(false);
+        graph.update(Arc::new(walls), &changed);
+        graph
+    }
+
+    #[test]
+    fn those_who_stand_together_and_are_shut_out_share_one_search() {
+        let graph = land_with_a_shut_room();
+        let lattice = Lattice::of_squares(Fx::ONE);
+        let search = Search { graph: &graph, lattice: &lattice };
+        let goal = [208, 208];
+        let froms: Vec<Node> = (0..20)
+            .flat_map(|x| (0..10).map(move |y| Cell::new(x, y)))
+            .map(|c| [c.x, c.y])
+            .collect();
+
+        let mut alone = 0;
+        let one = search.way(froms[0], goal, &mut alone);
+        assert_eq!(one.end, End::NoWay);
+        let mut steps = 0;
+        let found = search.shared(goal, &froms, &mut steps);
+        assert!(found.iter().all(|way| way.end == End::NoWay && !way.points.is_empty()));
+        // Each of them costs a little by itself, but not a search of its own.
+        assert!(steps < 200 * 20 + 4 * alone, "{steps} steps for 200 walkers, and {alone} for one");
+    }
+
+    #[test]
+    fn what_is_looked_at_once_for_a_crowd_is_what_each_would_find() {
+        let graph = land_with_a_shut_room();
+        let lattice = Lattice::of_squares(Fx::ONE);
+        let search = Search { graph: &graph, lattice: &lattice };
+        // The chunk with a corner of the room in it.
+        let key = key_of([200, 200]);
+        let [left, bottom] = start_of(key);
+        let goal = [left + 5, bottom + 5];
+        let mut tails = Tails::default();
+        tails.crowds.insert(key, 1000);
+        for (x, y) in (0..SIDE).flat_map(|x| (0..SIDE).map(move |y| (x, y))) {
+            let from = [left + x, bottom + y];
+            if search.is_wall(from) {
+                continue;
+            }
+            let (gates, far) = search.gates_from(from);
+            let direct = Some(far[usize::from(place_of(goal))]);
+            assert_eq!(search.reach_from(from, goal, &mut tails), (gates, direct), "{from:?}");
+        }
+    }
 }

@@ -71,8 +71,8 @@ test: -p lindworm-world --lib timer::tests::every_time_is_some_ticks
 
 === a-long-pause-of-the-window-is-caught-up-in-full
 A long pause of the window is caught up in full
-test: -p lindworm-player --lib play::tests::a_long_stall_is_made_up_as_far_as_ever
-@ crates/lindworm-player/src/play.rs
+test: -p lindworm-player --lib clock::tests::a_long_stall_is_made_up_as_far_as_ever
+@ crates/lindworm-player/src/clock.rs
 <<<
 pub const LONGEST_CATCH_UP: Duration = Duration::from_millis(100);
 ---

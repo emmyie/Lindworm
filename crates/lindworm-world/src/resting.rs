@@ -135,7 +135,7 @@ impl Resting {
 
     /// These are new in this tick. One may have the place of something that rested and is gone.
     pub(crate) fn forget(&mut self, new: &[EntityId]) {
-        let new = new.iter().copied().filter(|id| !self.known.contains(id));
+        let new = new.iter().copied().filter(|id| self.known.binary_search(id).is_err());
         let new: Vec<EntityId> = new.collect();
         self.wake_up(&new);
     }
@@ -329,10 +329,14 @@ pub(crate) fn look(blocks: &Blocks, restable: &[u64]) -> Resting {
         let both = marks.zip(restable).map(|(marks, restable)| marks & restable);
         (0..words).zip(both).map(|(_, word)| word).collect::<Vec<u64>>()
     };
+    // In the order of their numbers, because thousands can be new in one tick, and every
+    // system looks each of them up.
+    let mut known = blocks.objects.new_ones().to_vec();
+    known.sort();
     let mut now = Resting {
         stops: kept(&before.stops),
         slow: before.slow.clone(),
-        known: blocks.objects.new_ones().to_vec(),
+        known,
         seen: before.seen.clone(),
         roused: before.roused.clone(),
         ..Resting::default()

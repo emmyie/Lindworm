@@ -149,6 +149,11 @@ impl View {
         View::whole(self.camera, self.center, self.height)
     }
 
+    /// How much of the height of the window it takes, from 0 to 1.
+    pub(crate) fn share_of_height(&self) -> Fx {
+        self.half.y
+    }
+
     pub fn is_whole(&self) -> bool {
         self.half == Vec2::new(Fx::ONE, Fx::ONE)
     }

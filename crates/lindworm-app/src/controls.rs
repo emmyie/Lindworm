@@ -235,6 +235,11 @@ impl Controls {
         self.takes_mouse && !self.is_away
     }
 
+    /// Whether another window is in front of this one.
+    pub(crate) fn is_away(&self) -> bool {
+        self.is_away
+    }
+
     /// The cap that counts now, or 0.
     pub fn current_cap(&self) -> u32 {
         match (self.fps_cap, self.background_fps_cap) {

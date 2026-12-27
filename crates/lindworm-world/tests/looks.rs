@@ -369,6 +369,34 @@ fn rows_of_a_map_stand_by_themselves() {
     assert!(found.contains(&"row 4".to_owned()) && found.contains(&"row -2".to_owned()));
 }
 
+/// A camera that shows thousands of cells from top to bottom has less than a pixel for each,
+/// on any screen. The map is then drawn as a chart behind its furthest row, and the other rows
+/// would draw nothing.
+#[test]
+fn a_map_that_is_only_a_chart_lists_only_its_furthest_row() {
+    let rows = |height: i32| {
+        let text = [
+            "\nobject 00000001 Walls\n  place\n  tiles\n    picture wall.png\n",
+            "    by_row true\n    cells\n      0 2 0*2\n      0 1 0*2\n      0 0 0*2\n",
+            BY_HEIGHT,
+            "\nobject 00000002 Eye\n  place\n  camera\n",
+            &format!("    height {height}\n"),
+        ]
+        .concat();
+        let run = Run::of(&text);
+        let items = run.world.pictures_in(0).remove(0).items;
+        let heights = items.into_iter().filter_map(|item| match item.look {
+            Look::TileRow(height) => Some(height),
+            _ => None,
+        });
+        heights.collect::<Vec<i64>>()
+    };
+    let near = rows(10);
+    assert!(near.len() > 1, "{near:?}");
+    let far = rows(5000);
+    assert_eq!(far, [*near.iter().max().unwrap()], "of {near:?}");
+}
+
 /// All of it at once, in every order that chance finds.
 #[test]
 fn the_same_run_gives_the_same_pictures() {

@@ -87,7 +87,7 @@ pub mod prelude {
         Overlay, Pad, Pads, Pages, Paint, Particles, Patch, Path, Pathfinder, Picker, Pin, Place,
         Play, Plays, Pointer, Points, Project, PushButton, Rail, Rope, Route, RouteEnd, Row, RowOf,
         Rows, STEP, SceneFile, Seeded, Shape, Slider, Sound, SoundFile, Sprite, Stack, Text, Tile,
-        Tiles, Timer, Touch, Track, Trail, Transition, Tween, Vec2, Vertical, fx, vec2,
+        Tiles, Timer, Touch, Track, Trail, Transition, Tween, Vec2, Vertical, WhenFar, fx, vec2,
         with_values,
     };
 }

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use lindworm_draw::{Atlas, Canvas, Color, Shape, Spot};
 use lindworm_link::{Drawn, MapInfo};
-use lindworm_world::{Cell, Cells, Quarters, Tile};
+use lindworm_world::{Cell, Cells, Grid, Quarters, Tile};
 
 /// Cells at most this many pixels wide or high are shown by charts only, and from twice as many
 /// by tiles only. In between, the one fades into the other.
@@ -186,11 +186,8 @@ impl Charts {
         let known = self.known.entry(object).or_default();
         let (changed, mut gone) = map.cells.changed_since(known);
         // Those that are not in view were left out of the picture, and are still there.
-        gone.retain(|first| {
-            let last = first.beside(Cells::CHUNK_SIDE - 1, Cells::CHUNK_SIDE - 1);
-            let [start, end] = map.grid.room([*first, last]);
-            (0..2).all(|axis| start[axis] <= seen[1][axis] && end[axis] >= seen[0][axis])
-        });
+        let around = map.grid.around(seen[0], seen[1]);
+        gone.retain(|first| is_in_view(map.grid, *first, seen, around));
         if changed.is_empty() && gone.is_empty() {
             return;
         }
@@ -273,6 +270,18 @@ impl Charts {
     }
 }
 
+/// Whether a part of the chunk from the cell `first` on is in `seen`. `around` is what
+/// [`Grid::around`] says of `seen`. It rules out most chunks of a large map at once.
+fn is_in_view(grid: Grid, first: Cell, seen: [Quarters; 2], around: [Cell; 2]) -> bool {
+    let last = first.beside(Cells::CHUNK_SIDE - 1, Cells::CHUNK_SIDE - 1);
+    let [least, most] = around;
+    if last.x < least.x || first.x > most.x || last.y < least.y || first.y > most.y {
+        return false;
+    }
+    let [start, end] = grid.room([first, last]);
+    (0..2).all(|axis| start[axis] <= seen[1][axis] && end[axis] >= seen[0][axis])
+}
+
 /// Writes the pixels of one chunk into those of a chart of `chunks` chunks to each side. The chunk
 /// is the one `part` to the right and up. Without tiles, it is empty.
 fn chart_chunk(
@@ -350,8 +359,6 @@ fn shape(item: &Drawn, map: &MapInfo, first: Cell, across: i32, spot: Spot, colo
 
 #[cfg(test)]
 mod tests {
-    use lindworm_world::Grid;
-
     use super::*;
 
     fn map(cells: &Cells, grid: Grid) -> MapInfo {
@@ -370,6 +377,48 @@ mod tests {
             area: None,
             repeat: [0.0; 2],
             stays: false,
+        }
+    }
+
+    #[test]
+    fn the_quick_look_leaves_out_no_chunk_that_is_in_view() {
+        let grids = [
+            Grid::Square,
+            Grid::HexagonRows,
+            Grid::HexagonColumns,
+            Grid::IsometricRows,
+            Grid::Isometric,
+        ];
+        let chunks = |from: i32, to: i32| (from..=to).map(|at| at * Cells::CHUNK_SIDE);
+        for grid in grids {
+            for seen in [[[-9, -9], [9, 9]], [[37, -250], [251, -70]], [[-300, 80], [-299, 81]]] {
+                let around = grid.around(seen[0], seen[1]);
+                let mut found = 0;
+                for y in chunks(-12, 12) {
+                    for x in chunks(-12, 12) {
+                        let first = Cell::new(x, y);
+                        let last = first.beside(Cells::CHUNK_SIDE - 1, Cells::CHUNK_SIDE - 1);
+                        let [start, end] = grid.room([first, last]);
+                        let is_there = (0..2)
+                            .all(|axis| start[axis] <= seen[1][axis] && end[axis] >= seen[0][axis]);
+                        // A box around a chunk is larger than the chunk. What it says of a
+                        // place without cells near it does not matter.
+                        let reaches = (0..Cells::CHUNK_SIDE).any(|up| {
+                            (0..Cells::CHUNK_SIDE).any(|right| {
+                                let [start, end] = grid.room([first.beside(right, up); 2]);
+                                (0..2).all(|axis| {
+                                    start[axis] <= seen[1][axis] && end[axis] >= seen[0][axis]
+                                })
+                            })
+                        });
+                        let is_found = is_in_view(grid, first, seen, around);
+                        assert!(is_found || !reaches, "{grid:?} {seen:?} {first:?}");
+                        assert!(!is_found || is_there, "{grid:?} {seen:?} {first:?}");
+                        found += u32::from(is_found);
+                    }
+                }
+                assert!(found > 0, "{grid:?} {seen:?}");
+            }
         }
     }
 

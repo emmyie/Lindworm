@@ -191,6 +191,10 @@ As with interfaces, a game without effects keeps its hashes: their empty tables 
 - **`History`** is a run that can be looked at on any tick. It stores a snapshot for every second of the last minute and for every ten seconds before that, and repeats the inputs in between. While somebody steps or drags through the past, it also keeps a state every 8 ticks of the second they are in, so that a step back does not repeat the whole second. All snapshots together take about a gigabyte at most: with hundreds of thousands of particles there are fewer of them, and going back repeats more ticks. If a rule panics, it gets back to the last good state in the same way.
 - **`Crash`** says which system panicked in which tick.
 
+## Frames in an exported game
+
+A screen can show far more pictures than there are ticks, so an exported game does a tick on a thread of its own and draws meanwhile (`lindworm-player/src/turn.rs`). The window hands the whole running game over, with the keys that are held, and gets it back with the picture of the new tick. Nothing is shared, so there is nothing to lock. A tick begins in the last frame that leaves enough time for it (`clock.rs`), and until its time has come the window shows the two ticks before it. So keys are read a few milliseconds before a tick is due. Ticks that take longer than they last slow the game down, but not its frames. The window only waits for a tick if the game would fall behind without it, or if the game waits for the screen anyway, frames last 12.5 ms or more and ticks are quick. It never asks how fast the screen is. In a browser there is one thread, which does it all one after the other.
+
 ## How a game is shown
 
 1. `lindworm-app` waits until the screen is ready for another picture, and measures how much time has passed since the last one. `Steady` follows the steps of the screen, because the measured time trembles a little. Only then are the keys and controllers read, so that they are as new as they can be.

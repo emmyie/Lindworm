@@ -459,6 +459,30 @@ fn a_wall_built_in_the_way_is_walked_around() {
     assert!(land.world.pathfinder[id].is_there(), "at {:?}", land.world.place[id].position);
 }
 
+/// Two kinds that the same walls stop share what the ways are searched in, and each has to
+/// keep its own up to date.
+#[test]
+fn walkers_of_other_layers_both_walk_around_a_new_wall() {
+    let mut land = Land::new(Grid::Square, 40, 40, BTreeSet::new());
+    let speed = Fx::int(6);
+    let ids = [(vec2!(2.5, 18.5), "red"), (vec2!(2.5, 22.5), "blue")].map(|(at, layer)| {
+        let walks = Pathfinder { speed, ..Pathfinder::default() };
+        let id = walker(&mut land.world, at, fx!(0.6), walks);
+        land.world.collider[id].layers = Layers::from(layer);
+        land.world.pathfinder[id].go_to(at + vec2!(33, 0));
+        id
+    });
+    run(&mut land.world, 90);
+    for y in 5..36 {
+        land.set(Cell::new(20, y), true);
+    }
+    run(&mut land.world, 900);
+    for id in ids {
+        let at = land.world.place[id].position;
+        assert!(land.world.pathfinder[id].is_there(), "at {at:?}");
+    }
+}
+
 #[test]
 fn many_walkers_arrive_around_one_place() {
     let mut land = walled();

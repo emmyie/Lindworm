@@ -6,6 +6,7 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
+use lindworm_crew::each_block;
 use lindworm_sim::{EntityId, Fx, StateHash, StateHasher, Table, Vec2};
 
 use super::grounds::Ground;
@@ -57,6 +58,9 @@ impl Class {
 }
 
 /// The walls that the walkers of one class have in their way.
+/// So many chunks are worth a thread of their own.
+const CHUNKS: u32 = 64;
+
 #[derive(Clone, Default)]
 pub struct Obstacles {
     /// Which grid these are on.
@@ -119,11 +123,23 @@ impl Obstacles {
             }
             None => self.look_at_all(land, lattice, &mut stale),
         }
-        stale.retain(|key| {
-            let bits = self.bits(lattice, *key);
-            self.walls.set(*key, bits)
-        });
-        stale
+        self.paint_anew(lattice, stale)
+    }
+
+    /// Paints the walls of these chunks, many of them on all cores, such as when a whole land is
+    /// looked at. Says which of them have other walls now.
+    fn paint_anew(&mut self, lattice: &Lattice, stale: BTreeSet<Key>) -> BTreeSet<Key> {
+        let keys: Vec<Key> = stale.into_iter().collect();
+        let count = keys.len() as u32;
+        let data = (core::mem::take(self), lattice.clone(), keys);
+        let ((own, _, keys), painted) =
+            each_block(data, count, CHUNKS, |(own, lattice, keys), some| {
+                some.map(|at| own.bits(lattice, keys[at as usize])).collect::<Vec<Bits>>()
+            });
+        *self = own;
+        let painted = keys.into_iter().zip(painted.into_iter().flatten());
+        let others = painted.filter(|(key, bits)| self.walls.set(*key, *bits));
+        others.map(|(key, _)| key).collect()
     }
 
     fn look_at_all(&mut self, land: &Land, lattice: &Lattice, stale: &mut BTreeSet<Key>) {

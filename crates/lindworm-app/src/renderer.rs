@@ -799,6 +799,8 @@ pub(crate) struct WindowRenderer {
     quality: Quality,
     /// Only while somebody wants to know.
     stopwatch: Option<Stopwatch>,
+    /// Whether a frame waits until the screen asks for one, where the system can say so.
+    pub(crate) waits_for_screen: bool,
 }
 
 impl WindowRenderer {
@@ -867,6 +869,7 @@ impl WindowRenderer {
             painter,
             quality,
             stopwatch,
+            waits_for_screen: true,
         })
     }
 
@@ -977,7 +980,10 @@ impl WindowRenderer {
         if let Some(stopwatch) = &mut self.stopwatch {
             stopwatch.stop(device, queue, target);
         }
-        self.window.pre_present_notify();
+        // On Wayland, this holds the next frame back until the screen asks for one.
+        if self.waits_for_screen {
+            self.window.pre_present_notify();
+        }
         self.queue.present(next);
         Some(start.elapsed())
     }

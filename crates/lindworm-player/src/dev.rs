@@ -7,10 +7,12 @@ use std::time::Duration;
 
 use lindworm_app::{Controls, FrameTimes, KeyCode, Layer, Screen};
 use lindworm_draw::{Canvas, Color};
-use lindworm_link::{DrawnLook, Scenery};
+use lindworm_link::{Drawn, DrawnLook, Scenery, Words};
 use lindworm_run::{Crash, step_and_watch};
 use lindworm_world::{Pad, Project, Sim};
 use web_time::Instant;
+
+use crate::Media;
 
 /// The text changes this often, because nobody could read it otherwise.
 const NEW_TEXT_EVERY: Duration = Duration::from_millis(250);
@@ -39,15 +41,20 @@ pub(crate) struct Dev {
     written: Option<Instant>,
 }
 
-/// What one tick took, and each rule of it.
-struct Measured {
+/// What one tick took, each rule of it, and the picture that was made after it.
+pub(crate) struct Measured {
     whole: Duration,
     rules: Vec<(&'static str, Duration)>,
+    picture: Duration,
+    objects: usize,
 }
 
-impl Dev {
+impl Measured {
     /// Does one tick of the rules, and measures it.
-    pub(crate) fn step<W: Project>(&mut self, sim: &mut Sim<W>, pads: &[Pad]) -> Result<(), Crash> {
+    pub(crate) fn step<W: Project>(
+        sim: &mut Sim<W>,
+        pads: &[Pad],
+    ) -> (Result<(), Crash>, Measured) {
         let mut rules = Vec::new();
         let mut running: Option<(&'static str, Instant)> = None;
         let began = Instant::now();
@@ -58,19 +65,36 @@ impl Dev {
             }
             running = next.map(|name| (name, now));
         });
-        push(&mut self.ticks, Measured { whole: began.elapsed(), rules });
-        result
+        let whole = began.elapsed();
+        let objects = sim.game().blocks().objects.iter().count();
+        (result, Measured { whole, rules, picture: Duration::ZERO, objects })
+    }
+
+    /// Says how long it took to make the picture of the tick.
+    pub(crate) fn pictured(&mut self, took: Duration) {
+        self.picture = took;
+    }
+}
+
+impl Dev {
+    /// Keeps what a tick took.
+    pub(crate) fn note(&mut self, measured: Measured) {
+        push(&mut self.ticks, measured);
     }
 
     /// Call it in every frame. Draws over the whole window, if it is shown.
-    pub(crate) fn frame<W: Project>(
+    pub(crate) fn frame(
         &mut self,
         controls: &mut Controls,
         screen: Screen,
         layers: &mut Vec<Layer>,
-        (views, sim): (&[Scenery], &Sim<W>),
+        (views, waited): (&[Scenery], Duration),
+        media: Media,
     ) {
-        push(&mut self.frames, controls.times);
+        let mut times = controls.times;
+        // Standing still for a tick is not painting, and the tick has a time of its own.
+        times.program = times.program.saturating_sub(waited);
+        push(&mut self.frames, times);
         if controls.pressed(KeyCode::F3) {
             self.is_shown = !self.is_shown;
             self.written = None;
@@ -82,13 +106,12 @@ impl Dev {
         }
         if self.written.is_none_or(|written| written.elapsed() > NEW_TEXT_EVERY) {
             self.written = Some(Instant::now());
-            let objects = sim.game().blocks().objects.iter().count();
-            self.lines = self.write(views, objects);
+            self.lines = self.write(views);
         }
-        layers.push(panel(&self.lines, screen.size));
+        layers.push(panel(&self.lines, screen.size, media));
     }
 
-    fn write(&self, views: &[Scenery], objects: usize) -> Vec<(String, Color)> {
+    fn write(&self, views: &[Scenery]) -> Vec<(String, Color)> {
         let mut lines = Vec::new();
         let frames = self.frames.iter().map(|frame| frame.frame);
         if let Some([average, worst]) = average_and_worst(frames) {
@@ -98,6 +121,13 @@ impl Dev {
         }
         if let Some(times) = average_and_worst(self.ticks.iter().map(|tick| tick.whole)) {
             lines.push(timed("Rules", times, RULES));
+        }
+        if let Some(times) = average_and_worst(self.ticks.iter().map(|tick| tick.picture)) {
+            lines.push(timed("Picture", times, RULES));
+        }
+        // What the thread of the window does before the graphics card gets the frame.
+        if let Some(times) = average_and_worst(self.frames.iter().map(|frame| frame.program)) {
+            lines.push(timed("Painting", times, DRAWING));
         }
         if let Some(times) = average_and_worst(self.frames.iter().map(|frame| frame.drawing)) {
             lines.push(timed("Drawing", times, DRAWING));
@@ -115,6 +145,7 @@ impl Dev {
             DrawnLook::Particles(swarm) => swarm.dots.len(),
             _ => 0,
         });
+        let objects = self.ticks.back().map_or(0, |tick| tick.objects);
         lines.push((format!("Objects {objects}"), PLAIN));
         lines.push((format!("Drawn {}", drawn().count()), PLAIN));
         lines.push((format!("Particles {}", particles.sum::<usize>()), PLAIN));
@@ -145,22 +176,54 @@ impl Dev {
 }
 
 /// A dark box at the top left with the lines in it, in pixels of the window.
-fn panel(lines: &[(String, Color)], [width, height]: [f32; 2]) -> Layer {
-    let letter = (height / 60.0).max(12.0).round();
-    let step = letter * 1.6;
+fn panel(lines: &[(String, Color)], [width, height]: [f32; 2], media: Media) -> Layer {
+    let letter = (height / 75.0).max(10.0).round();
+    let step = letter * 2.0;
+    let [left, top] = [letter - width / 2.0, height / 2.0 - letter];
+    let rows = lines.iter().zip(0..).map(|((text, color), row)| {
+        let at = [left + letter, top - letter - row as f32 * step];
+        written(text, *color, at, letter)
+    });
+    let mut scenery = Scenery { items: rows.collect(), ..Scenery::default() };
+    media.fonts.measure(&mut scenery, media.pictures);
+    let widths = scenery.items.iter().filter_map(|item| match &item.look {
+        DrawnLook::Text(words) => words.area.map(|[_, half]| half[0] * 2.0),
+        _ => None,
+    });
+    let box_width = widths.fold(0.0, f32::max) + letter * 2.0;
+    let box_height = lines.len() as f32 * step + letter;
     let mut canvas = Canvas::new([width / 2.0, height / 2.0]);
     canvas.background = canvas.background.opacity(0.0);
-    let widest = lines.iter().map(|(text, _)| Canvas::text_width(letter, text));
-    let box_width = widest.fold(0.0, f32::max) + letter * 2.0;
-    let box_height = lines.len() as f32 * step + letter;
-    let [left, top] = [letter - width / 2.0, height / 2.0 - letter];
     let half = [box_width / 2.0, box_height / 2.0];
     canvas.rect([left + half[0], top - half[1]], half, Color::hex(0x14161B).opacity(0.85));
-    for ((text, color), row) in lines.iter().zip(0..) {
-        let middle = left + letter + Canvas::text_width(letter, text) / 2.0;
-        canvas.text([middle, top - letter - row as f32 * step], letter, *color, text);
+    for item in &scenery.items {
+        if let DrawnLook::Text(words) = &item.look {
+            media.fonts.paint(&mut canvas, item, words, media.pictures);
+        }
     }
     Layer { viewport: [0.0, 0.0, width, height], canvas }
+}
+
+/// A line of the smooth font, with its left end and the middle of its letters at a place.
+fn written(text: &str, color: Color, center: [f32; 2], letter: f32) -> Drawn {
+    let words = Words {
+        text: text.to_owned(),
+        font: "smooth".to_owned(),
+        anchor: [-1.0, 0.0],
+        ..Words::default()
+    };
+    Drawn {
+        object: 0,
+        center,
+        angle: 0.0,
+        half: [0.0, letter / 2.0],
+        color: color.0,
+        glow: 0.0,
+        look: DrawnLook::Text(words),
+        area: None,
+        repeat: [0.0; 2],
+        stays: false,
+    }
 }
 
 fn timed(name: &str, [average, worst]: [f32; 2], [some, much]: [f32; 2]) -> (String, Color) {

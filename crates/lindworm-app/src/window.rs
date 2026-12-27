@@ -265,6 +265,9 @@ impl<P: Program> App<P> {
             return;
         }
         let program = now.elapsed();
+        // Without vsync, frames follow each other as fast as they can be made. A window that
+        // is not in front still waits for its screen, which never asks while it is hidden.
+        renderer.waits_for_screen = !self.controls.quality.is_unsynced || self.controls.is_away();
         let drawn = renderer.draw(&layers, self.controls.wants_times);
         self.rest.keep(layers);
         self.controls.times = FrameTimes {

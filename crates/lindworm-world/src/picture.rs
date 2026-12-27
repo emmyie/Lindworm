@@ -24,6 +24,8 @@ use crate::{
 /// How many cells a tile can stick out of its own cell. Only the program that draws it knows how
 /// large its picture is.
 const TALLEST: i64 = 128;
+/// More rows of pixels than any screen has that a game runs on.
+const MOST_PIXEL_ROWS: i32 = 4320;
 
 /// Everything there is to draw, from the bottom to the top. It holds no more
 /// than the world does, so any program can draw it.
@@ -336,6 +338,16 @@ impl Painted {
 
     /// The heights of its rows, if each of them stands by itself. Those that nobody can see in
     /// `sight` are left out.
+    /// Whether no screen has the pixels to show the cells one by one, in a view that is this
+    /// high in the world and takes this share of the height of the window. The painter draws
+    /// the map as one flat chart from 2 pixels per cell down.
+    fn is_only_a_chart(&self, height: Fx, share: Fx) -> bool {
+        let side = |size: Fx, scale: Fx| length(size.saturating_mul(scale));
+        let narrow = side(self.size.x, self.place.scale.x);
+        let narrow = narrow.min(side(self.size.y, self.place.scale.y));
+        height >= narrow.saturating_mul(share).saturating_mul(Fx::int(MOST_PIXEL_ROWS / 2))
+    }
+
     fn rows(&self, sight: Option<&Area>) -> impl Iterator<Item = i64> {
         let bounds = if self.by_row { self.cells.bounds() } else { None };
         let [low, high] = bounds.map_or([[0, 0], [0, -1]], |bounds| self.grid.room(bounds));
@@ -627,7 +639,13 @@ impl Picture {
             let (place, size) = tiles.grid(&place_of(id));
             let item = |look| (tiles.order, item(id, &place, size, tiles.color, look));
             let rows = painted.rows(sight.area.as_ref());
-            items.extend(rows.map(|row| item(Look::TileRow(row))));
+            // A chart goes behind the furthest row, and the other rows draw nothing then. A
+            // large map in a small corner has thousands of them.
+            if window.is_some() && painted.is_only_a_chart(camera.height, view.share_of_height()) {
+                items.extend(rows.last().map(|row| item(Look::TileRow(row))));
+            } else {
+                items.extend(rows.map(|row| item(Look::TileRow(row))));
+            }
             items.push(item(Look::Tiles(painted)));
         }
         for (id, text) in blocks.text.iter().filter(|(id, _)| !shown.leaves_out(*id)) {

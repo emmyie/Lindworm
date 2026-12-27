@@ -314,8 +314,10 @@ impl Known {
 
     /// Whether it is quicker to take everything than to ask so many times what is near.
     pub fn is_quicker_to_take_all(&self, times: u32) -> bool {
-        // A question takes about as long as one more part to compare with.
-        self.fresh.iter().count() as u32 + times >= self.count
+        // What has to be asked about is often close together, and each answer then names all
+        // of the crowd. A quarter of everything in questions costs more than everything once.
+        let questions = self.fresh.iter().count() as u32 + times;
+        questions.saturating_mul(4) >= self.count
     }
 
     /// Calls `found` for the places in the pool of all that stands still in an area, some of them

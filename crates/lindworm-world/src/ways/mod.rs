@@ -315,8 +315,13 @@ impl Routing<'_> {
         self.look_at(data, ground, &shape.class, false);
         let mut graph = Graph::new(lattice.is_hexagon());
         if let Some(obstacles) = obstacles(&data.classes, ground, &shape.class, false) {
-            let all: BTreeSet<Key> = obstacles.walls.keys().collect();
-            update(&mut graph, &obstacles.walls, size, &all);
+            match alike(data, obstacles, size) {
+                Some(kind) => graph = kind.graph.clone(),
+                None => {
+                    let all: BTreeSet<Key> = obstacles.walls.keys().collect();
+                    update(&mut graph, &obstacles.walls, size, &all);
+                }
+            }
         }
         let class = shape.class.clone();
         data.kinds.push(Kind { ground, class, size, graph, used: tick });
@@ -562,6 +567,17 @@ fn obstacles<'a>(
     let mut all = all.iter();
     all.find(|walls| {
         walls.ground == ground && walls.class == *class && walls.platforms == platforms
+    })
+}
+
+/// Walkers of the same size that are stopped by the same walls. Who is stopped by what often
+/// differs in name only, and a graph of a large land is worth keeping: copies share its parts.
+fn alike<'a>(data: &'a Made, walls: &Obstacles, size: u32) -> Option<&'a Kind> {
+    data.kinds.iter().find(|kind| {
+        let theirs = obstacles(&data.classes, kind.ground, &kind.class, false);
+        kind.ground == walls.ground
+            && kind.size == size
+            && theirs.is_some_and(|theirs| theirs.walls == walls.walls)
     })
 }
 

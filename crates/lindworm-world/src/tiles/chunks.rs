@@ -214,6 +214,14 @@ impl Chunks {
     /// The chunks from the row and column `low` to `high`, both included. They are shared with
     /// these, not copied.
     pub fn only(&self, low: Key, high: Key) -> Chunks {
+        // All of them, as for a camera that shows the whole map. Putting a large map together
+        // chunk by chunk, in every frame, would take most of it.
+        let is_all = self.edges.is_none_or(|[least, most]| {
+            (0..2).all(|axis| low[axis] <= least[axis] && high[axis] >= most[axis])
+        });
+        if is_all {
+            return self.clone();
+        }
         let mut found = Chunks::default();
         for (key, chunk) in self.shared_within(low, high) {
             found.put(key, chunk.clone());
@@ -325,6 +333,18 @@ mod tests {
     use lindworm_sim::Rng;
 
     use super::*;
+
+    #[test]
+    fn all_chunks_of_a_map_are_shared_and_not_put_together_anew() {
+        let mut chunks = Chunks::default();
+        [[-3, 5], [0, 0], [40, -40]].into_iter().for_each(|key| chunks.edit(key)[0] = 1);
+        let all = chunks.only([-3, -40], [40, 5]);
+        assert!(Arc::ptr_eq(&all.fields, &chunks.fields));
+        // One row less at any side is a part of it, and only that part.
+        for [low, high] in [[[-2, -40], [40, 5]], [[-3, -40], [40, 4]]] {
+            assert_eq!(chunks.only(low, high).len(), 2, "{low:?} to {high:?}");
+        }
+    }
 
     /// Compared with a plain ordered map, with keys in many fields, at both ends of the numbers,
     /// and on all sides of the middle.
