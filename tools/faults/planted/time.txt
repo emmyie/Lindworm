@@ -64,7 +64,7 @@ The shortest time is no time
 test: -p lindworm-world --lib timer::tests::every_time_is_some_ticks
 @ crates/lindworm-world/src/timer.rs
 <<<
-        Timer { ticks: ticks.max(u32::from(raw > 0)) }
+        Timer { ticks: ticks.max(u32::from(seconds > Fx::ZERO)) }
 ---
         Timer { ticks }
 >>>

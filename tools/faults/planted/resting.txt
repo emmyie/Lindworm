@@ -1,0 +1,52 @@
+# What rests far from all players, and levels that are loaded in regions.
+
+=== something-new-rests-like-what-was-in-its-place
+A new object rests because the one that had its place did
+test: -p lindworm-world --test resting what_is_new_does_not_rest_because_something_else_did_in_its_place
+@ crates/lindworm-world/src/project.rs
+<<<
+    world.resting_mut().forget(&new);
+---
+    let _ = new;
+>>>
+
+=== what-is-at-the-edge-rests-and-wakes-in-turn
+What is awake rests as soon as it is past where a resting thing would wake
+test: -p lindworm-world --test resting what_is_at_the_edge_stays_as_it_is
+@ crates/lindworm-world/src/resting.rs
+<<<
+        let areas = if before.is_far(id) { &awake.wakes } else { &awake.stays };
+---
+        let areas = &awake.wakes;
+>>>
+
+=== time-goes-on-for-what-rests
+Lifetimes and animations go on for what rests
+test: -p lindworm-world --test resting time_stands_still_for_what_rests
+@ crates/lindworm-world/src/resting.rs
+<<<
+            mark(&mut now.stops, id);
+---
+>>>
+
+=== a-region-that-comes-back-overwrites-what-rules-put-there
+Tiles that rules put where nothing was loaded are lost when the region arrives
+test: -p lindworm-world --test regions a_tile_that_rules_put_where_nothing_is_loaded_is_not_lost
+@ crates/lindworm-world/src/regions/mod.rs
+<<<
+            if tiles.cells.get(cell).is_none() {
+                tiles.cells.set(cell, Some(tile));
+            }
+---
+            tiles.cells.set(cell, Some(tile));
+>>>
+
+=== a-region-forgets-its-changed-tiles
+Tiles that were changed are as they were at the start after coming back
+test: -p lindworm-world --test regions what_was_changed_is_still_so_after_coming_back
+@ crates/lindworm-world/src/regions/mod.rs
+<<<
+        if !is_as_before {
+---
+        if !is_as_before && false {
+>>>

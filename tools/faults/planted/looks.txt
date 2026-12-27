@@ -36,9 +36,9 @@ Things are sorted by their middle, and not by where they stand
 test: -p lindworm-world --test looks whoever_stands_further_down_is_in_front
 @ crates/lindworm-world/src/drawing.rs
 <<<
-                rank.height = Some((Reverse(self.ground(id, drawing.foot)), id));
+                rank.height = Some((Reverse(self.ground(id, drawing.foot, height)), id));
 ---
-                rank.height = Some((Reverse(self.ground(id, Fx::ZERO)), id));
+                rank.height = Some((Reverse(self.ground(id, Fx::ZERO, height)), id));
 >>>
 
 === a-layer-goes-by-the-wrong-way-around
@@ -56,9 +56,9 @@ A layer that repeats drifts further and further, until its number is too large
 test: -p lindworm-world --test looks a_layer_drifts_and_begins_again
 @ crates/lindworm-world/src/drawing.rs
 <<<
-    let way = if repeat > Fx::ZERO { way % i64::from(repeat.raw()) } else { way };
+    let way = if repeat > Fx::ZERO { way % i128::from(repeat.raw()) } else { way };
 ---
-    let way = if repeat > Fx::MAX { way % i64::from(repeat.raw()) } else { way };
+    let way = if repeat > Fx::MAX { way % i128::from(repeat.raw()) } else { way };
 >>>
 
 === a-trail-goes-with-its-object
@@ -100,9 +100,9 @@ Moving tiles always take the tile next to them as their next frame
 test: -p lindworm-world --test looks moving_tiles_show_their_frames_in_turn
 @ crates/lindworm-world/src/sheet.rs
 <<<
-            let by = (passed % i64::from(frames.max(1))) as i32 * step;
+            let by = (passed % i128::from(frames.max(1))) as i32 * step;
 ---
-            let by = (passed % i64::from(frames.max(1))) as i32 * step.min(1);
+            let by = (passed % i128::from(frames.max(1))) as i32 * step.min(1);
 >>>
 
 === the-same-sound-twice-in-a-row
@@ -170,9 +170,9 @@ Snow in a backdrop is gone once the camera is far away
 test: -p lindworm-world --test looks particles_in_a_layer_are_seen_wherever_the_camera_is
 @ crates/lindworm-world/src/picture.rs
 <<<
-                Some(moved) => sight.and_then(|sight| moved.sight(sight)),
+                Some(moved) => sight.area.and_then(|sight| moved.sight(sight)),
 ---
-                Some(_) => sight,
+                Some(_) => sight.area,
 >>>
 
 === a-tree-on-a-cart-falls-apart

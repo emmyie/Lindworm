@@ -45,17 +45,17 @@ test: -p lindworm-world --test platforms runs_with_lifts_repeat_exactly
 === platforms-stop-what-comes-from-below
 Platforms also stop what comes from below
 test: -p lindworm-world --test platforms a_jump_that_is_too_low_falls_back_through
-@ crates/lindworm-world/src/physics/mod.rs
+@ crates/lindworm-world/src/physics/pairs.rs
 <<<
-            let is_open = !platform.is_platform || platform.block.is_some();
+        let is_open = |part: &Part| !part.is_platform || part.tile.is_some();
 ---
-            let is_open = true || !platform.is_platform || platform.block.is_some();
+        let is_open = |part: &Part| true || !part.is_platform || part.tile.is_some();
 >>>
 
 === platforms-of-tiles-stop-what-comes-from-below
 Platforms that are tiles also stop what comes from below
 test: -p lindworm-world --test platforms a_platform_next_to_a_wall_covers_it_only_from_above
-@ crates/lindworm-world/src/physics/mod.rs
+@ crates/lindworm-world/src/physics/surface.rs
 <<<
         if !form.is_some_and(TileForm::is_platform) {
 ---
@@ -65,7 +65,7 @@ test: -p lindworm-world --test platforms a_platform_next_to_a_wall_covers_it_onl
 === nobody-gets-down-through-a-platform
 Nobody gets down through a platform
 test: -p lindworm-world --test platforms what_falls_through_gets_down_from_one_platform_at_a_time
-@ crates/lindworm-world/src/physics/mod.rs
+@ crates/lindworm-world/src/physics/pairs.rs
 <<<
         if its.falls_through {
 ---
@@ -87,29 +87,30 @@ Two colliders meet if only one of them wants it
 test: -p lindworm-world --lib layers::tests::both_have_to_look_for_the_other
 @ crates/lindworm-world/src/layers.rs
 <<<
-        self.meets.find(&other.layers) && other.meets.find(&self.layers)
+        self.meets.find(other.layers) && other.meets.find(self.layers)
 ---
-        self.meets.find(&other.layers) || other.meets.find(&self.layers)
+        self.meets.find(other.layers) || other.meets.find(self.layers)
 >>>
 
 === maps-have-no-layers
 Everything meets the tiles of a map, whatever their layers are
 test: -p lindworm-world --test platforms colliders_only_meet_what_both_look_for
-@ crates/lindworm-world/src/physics/mod.rs
+@ crates/lindworm-world/src/physics/surface.rs
 <<<
-                if part.mover == mover || !part.meets.agree(&map.meets) {
+            if !is_near || !is_plain && !self.world.agree_with(part.object, map.meets()) {
 ---
-                if part.mover == mover {
+            let _ = is_plain;
+            if !is_near {
 >>>
 
 === a-map-that-is-not-solid-stops-things
 A map stops things although its collider is not solid
 test: -p lindworm-world --test tiles a_map_with_a_collider_that_is_not_solid_stops_nothing
-@ crates/lindworm-world/src/physics/mod.rs
+@ crates/lindworm-world/src/physics/world.rs
 <<<
-        Map { is_solid: is_solid(collider, id), ..map }
+        let is_solid = is_solid(&self.collider, object);
 ---
-        Map { is_solid: is_solid(collider, id) || map.is_solid, ..map }
+        let is_solid = is_solid(&self.collider, object) || true;
 >>>
 
 === what-is-on-a-line-is-in-any-order
@@ -127,9 +128,9 @@ A line misses some of the tiles that it crosses
 test: -p lindworm-world --test platforms a_line_finds_the_first_tile_of_a_map_also_if_it_is_turned
 @ crates/lindworm-world/src/physics/line.rs
 <<<
-        let cell = |at: Fine2| Cell::new(at.x.over(size.x).floor(), at.y.over(size.y).floor());
+    let [one, other] = ends.map(|at| [at.x.over(size.x), at.y.over(size.y)]);
 ---
-        let cell = |at: Fine2| Cell::new(at.x.floor(), at.y.over(size.y).floor());
+    let [one, other] = ends.map(|at| [at.x, at.y.over(size.y)]);
 >>>
 
 === coins-are-ground

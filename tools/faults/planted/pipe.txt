@@ -5,9 +5,10 @@ A cut-off message is read as far as it goes
 test: -p lindworm-link --lib framing::tests::messages_and_text_come_apart_wherever_the_bytes_are_cut
 @ crates/lindworm-link/src/framing.rs
 <<<
-            let Some(content) = message.get(start..start + length) else { break };
+            let Some(content) = message.get(start..start.saturating_add(length)) else { break };
 ---
-            let Some(content) = message.get(start..(start + length).min(message.len())) else { break };
+            let end = start.saturating_add(length).min(message.len());
+            let Some(content) = message.get(start..end) else { break };
 >>>
 
 === a-mark-split-between-two-reads-is-taken-for-text

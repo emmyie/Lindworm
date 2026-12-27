@@ -517,3 +517,21 @@ fn bodies_inside_of_each_other_fall_together() {
     assert!(world.place[outer].position.y < fx!(-4));
     assert_close(world.place[inner].position.y, fx!(0), fx!(0.001));
 }
+
+/// Each place is inside of the one around it, so they are written from the outside in.
+#[test]
+fn bodies_three_deep_move_as_one() {
+    let mut world = World::empty(0);
+    fixed(&mut world, "Floor", vec2!(0, -1), BOX);
+    // The innermost one is the oldest, so its ID comes first.
+    let inner = loose(&mut world, "Inner", vec2!(3, 0), BOX);
+    let middle = loose(&mut world, "Middle", vec2!(3, 0), BOX);
+    let outer = loose(&mut world, "Outer", vec2!(0, 0), BOX);
+    world.objects.get_mut(inner).unwrap().parent = Some(middle);
+    world.objects.get_mut(middle).unwrap().parent = Some(outer);
+    run(&mut world, 60);
+    // The outer one lies on the floor, and the two others fall beside it.
+    assert_close(world.place[outer].position.y, fx!(0), fx!(0.05));
+    assert!(world.place[middle].position.y < fx!(-4));
+    assert_close(world.place[inner].position.y, fx!(0), fx!(0.001));
+}

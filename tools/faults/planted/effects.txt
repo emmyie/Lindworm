@@ -223,12 +223,12 @@ A transition only looks at how long it takes to open, and not at whether it is a
 test: -p lindworm-world --test effects a_transition_can_open_at_once
 @ crates/lindworm-world/src/transition.rs
 <<<
-        if self.time <= closes + stays {
-            return self.time.min(closes);
+        if time <= closes + stays {
+            return time.min(closes) as u32;
         }
-        let opened = self.time - closes - stays;
+        let opened = time - closes - stays;
 ---
-        let opened = self.time.saturating_sub(closes + stays);
+        let opened = time.saturating_sub(closes + stays);
 >>>
 
 === a-pause-menu-lets-the-game-run-on-behind-the-dark

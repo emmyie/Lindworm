@@ -54,3 +54,13 @@ test: -p lindworm-player --lib paint::tests::movement_between_ticks_is_smooth
 ---
             item.angle = from.angle + (item.angle - from.angle) * part;
 >>>
+
+=== an-area-of-sound-is-twice-as-large
+The whole size of an area of sound counts to each side of it
+test: -p lindworm-world --test sounds areas_change_what_is_heard_while_the_view_is_inside
+@ crates/lindworm-world/src/acoustics.rs
+<<<
+            way <= size.saturating_mul(scale).raw().unsigned_abs() / 2
+---
+            way <= size.saturating_mul(scale).raw().unsigned_abs()
+>>>
