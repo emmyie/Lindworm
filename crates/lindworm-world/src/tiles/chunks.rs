@@ -32,7 +32,7 @@ type Field = Square<Block>;
 /// 16 x 16 of them are a block, and 16 x 16 blocks are a field. Copies share all of them. After
 /// a copy, the first change of a chunk only has to copy that one, the block and the field around
 /// it, and the short list of fields.
-#[derive(Clone, PartialEq, Eq, Default, Debug)]
+#[derive(Clone, Eq, Default, Debug)]
 pub struct Chunks {
     /// By row and column, and sorted by them. None of the squares is empty, so that equal maps
     /// are always stored in the same way.
@@ -40,6 +40,16 @@ pub struct Chunks {
     count: u32,
     /// The lowest row and column with a chunk, and the highest ones.
     edges: Option<[Key; 2]>,
+}
+
+/// The derived comparison would walk every cell of both maps even where they share all of
+/// their chunks, which is the common case between two frames. What is shared takes no time.
+impl PartialEq for Chunks {
+    fn eq(&self, other: &Self) -> bool {
+        self.count == other.count
+            && self.edges == other.edges
+            && (Arc::ptr_eq(&self.fields, &other.fields) || self.fields == other.fields)
+    }
 }
 
 impl<T: Clone> Square<T> {
