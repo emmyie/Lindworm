@@ -126,3 +126,13 @@ fn random_runs_come_out_the_same_from_a_file() {
     let run = kept_run::<World>(&file, &scenes().actions).unwrap();
     assert_eq!(play(&run), play(&recording));
 }
+
+#[test]
+fn a_wrong_field_is_named() {
+    let text = SCENES.replace("speed 6", "sped 6");
+    let scene = Scene::parse(&text).unwrap();
+    let problems = lindworm::testing::problems::<World>(&scene);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].starts_with("main: Walker.walker.sped: "), "{problems:?}");
+    assert_eq!(lindworm::testing::problems::<World>(&scenes()), Vec::<String>::new());
+}

@@ -92,8 +92,33 @@ pub fn kept_run<W: Project>(text: &str, actions: &Actions) -> Result<Recording<W
     Ok(recording)
 }
 
+/// What the game cannot use in its scenes and tables, one line each. The editor shows the
+/// same next to what they are about.
+pub fn problems<W: Project>(scenes: &Scene) -> Vec<String> {
+    let issues = lindworm_world::check::<W>(scenes);
+    issues.iter().map(|issue| describe(issue, scenes)).collect()
+}
+
+/// Prints [`problems`], so that a wrong field does not stay silent.
+fn warn<W: Project>(scenes: &Scene) {
+    for problem in problems::<W>(scenes) {
+        eprintln!("{problem}");
+    }
+}
+
+/// The same, for a game that `cargo run` started. A game that was exported stays quiet.
+#[doc(hidden)]
+pub fn warn_in_cargo<W: Project>(scenes: &Scene) {
+    if std::env::var_os("CARGO_MANIFEST_DIR").is_some() {
+        warn::<W>(scenes);
+    }
+}
+
 /// Such as `cave: Guard.walker.speed: it has no such field`.
 fn describe(issue: &Issue, all: &Scene) -> String {
+    if let Some([table, row]) = &issue.row {
+        return format!("{table}, {row}, {}: {}", issue.field, issue.problem);
+    }
     let scene = if issue.scene.is_empty() { Some(all) } else { all.other(&issue.scene) };
     let object = scene.and_then(|scene| scene.get(issue.object));
     let name = object.map_or("", |object| &object.name);
@@ -150,8 +175,10 @@ pub struct Trial<W> {
 }
 
 impl<W: Project> Trial<W> {
-    /// A game before its first tick, like that of [`Sim::new`](crate::Sim::new).
+    /// A game before its first tick, like that of [`Sim::new`](crate::Sim::new). What it
+    /// cannot use in the scenes is printed.
     pub fn new(seed: u64, scenes: &Scene) -> Trial<W> {
+        warn::<W>(scenes);
         Trial { world: W::new(seed, scenes), tick: 0 }
     }
 

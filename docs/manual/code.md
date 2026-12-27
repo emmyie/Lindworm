@@ -780,7 +780,7 @@ mod tests {
 | `sim.step(&[pad])` | Plays one tick with what is pressed. With [several players](players.md#bots-tests-and-ais), it is `sim.step(&pads)`. |
 | `sim.game()` | The [world](#the-world), to look at |
 | `Pad::new(buttons, mouse)` | What is pressed. `sim.game().press(&buttons, place)` points the mouse at a place in the world instead, and `sim.game().act(&["jump"], &[], place)` does [actions](input.md). |
-| `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. |
+| `Trial::<World>::new(seed, &scenes)` | A game whose `trial.world` the test can change, to try one rule. `trial.step(pad)` plays a tick, and `trial.wait(60)` a second without keys. It cannot be recorded. It prints what it cannot use in the scenes, such as a misspelled field, as `cargo run` does. |
 | `broken_check(sim.game())` | The first of your [checks](#checks) that does not hold. A `Trial` asks them after every tick, and fails. |
 | `explore::<World>(seed, &scenes, ticks)` | [Plays with random keys](#find-mistakes-with-random-play), to find what crashes the rules or breaks a check |
 | `shorten::<World>(&run)` | Makes a failing `RunFile` as short as it can |

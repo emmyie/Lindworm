@@ -54,7 +54,7 @@ macro_rules! run {
     ($world:ty, $scene:literal) => {
         $crate::play::<$world>(
             env!("CARGO_PKG_NAME"),
-            $crate::start_scene!($scene),
+            $crate::start_scene!($scene).inspect($crate::testing::warn_in_cargo::<$world>),
             $crate::pictures!(),
             $crate::sounds!(),
             $crate::fonts!(),
