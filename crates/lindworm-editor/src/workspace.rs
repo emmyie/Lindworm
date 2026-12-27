@@ -468,6 +468,7 @@ impl Workspace {
             }
         }
         self.look_at_browse();
+        self.bring_scene();
         let keys = &mut self.keys;
         self.run.update(elapsed, self.view.game_window, || {
             let input = input(keys);
@@ -782,6 +783,14 @@ impl Workspace {
             self.know_actions();
         } else if !self.builder.is_behind() {
             self.know_actions();
+            // Writing all scenes takes long in a large project, so that it is only done when
+            // the game can take them, and not for every step of a drag.
+            self.run.expect_scene();
+        }
+    }
+
+    fn bring_scene(&mut self) {
+        if self.run.wants_scene() {
             let scene = self.scene_to_play(self.run.chosen_before());
             self.run.change_scene(scene, &self.document.all().actions);
         }

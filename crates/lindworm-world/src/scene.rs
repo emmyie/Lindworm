@@ -478,15 +478,21 @@ impl Scene {
 
     /// Everything, so that a world can start from it.
     pub fn write(&self) -> String {
+        self.write_as(self.level.as_deref(), &self.chosen)
+    }
+
+    /// The same, but with another level open and other things chosen, without a copy of
+    /// the scene.
+    pub fn write_as(&self, level: Option<&str>, chosen: &Chosen) -> String {
         let mut text = format!("{HEADER}\n");
-        if let Some(level) = &self.level {
+        if let Some(level) = level {
             text.push_str(&format!("\nlevel {}\n", escape(level)));
         }
         for line in self.game.lines() {
             text.push_str(&format!("\n{GAME} {line}\n"));
         }
         text.push_str(&self.actions.write_all());
-        for line in self.chosen.lines(&self.game) {
+        for line in chosen.lines(&self.game) {
             text.push_str(&format!("\n{line}\n"));
         }
         for sheet in &self.sheets {

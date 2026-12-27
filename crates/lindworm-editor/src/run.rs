@@ -142,6 +142,9 @@ pub struct Run {
 
     /// The run must be repeated, because its scene or its program changed.
     must_repeat: bool,
+    /// The scene changed, and [`Run::change_scene`] brings it once the game can take it.
+    /// Until then the run stands still.
+    awaits_scene: bool,
     must_show: bool,
     open_questions: u32,
     last_answer: Instant,
@@ -206,6 +209,7 @@ impl Run {
             window: None,
             is_slow: false,
             must_repeat: false,
+            awaits_scene: false,
             must_show: false,
             open_questions: 0,
             last_answer: Instant::now(),
@@ -274,7 +278,7 @@ impl Run {
     /// Whether the game has nothing left to do.
     #[cfg(test)]
     pub fn is_settled(&self) -> bool {
-        let is_up_to_date = self.phase == Phase::Stopped || !self.must_repeat;
+        let is_up_to_date = self.phase == Phase::Stopped || !self.must_repeat && !self.awaits_scene;
         self.is_ready && self.open_questions == 0 && is_up_to_date
     }
 
@@ -458,6 +462,7 @@ impl Run {
         self.is_watching = false;
         self.window = None;
         self.must_repeat = true;
+        self.awaits_scene = false;
         self.must_show = false;
         self.clock = Duration::ZERO;
         self.failure = None;
@@ -478,6 +483,7 @@ impl Run {
             self.failure = None;
         }
         self.phase = Phase::Stopped;
+        self.awaits_scene = false;
         self.is_watching = false;
         self.watched = None;
         self.traces = None;
@@ -631,6 +637,7 @@ impl Run {
 
     /// Repeats the run with a changed scene. `actions` are those that are in it.
     pub fn change_scene(&mut self, scene: String, actions: &Actions) {
+        self.awaits_scene = false;
         if self.phase != Phase::Stopped && self.scene != scene {
             self.scene = scene;
             if !actions.reads_like(&self.actions) {
@@ -640,6 +647,16 @@ impl Run {
             self.is_after_loss = false;
             self.must_repeat = true;
         }
+    }
+
+    /// The scene of the run is not the one of the editor anymore.
+    pub fn expect_scene(&mut self) {
+        self.awaits_scene = true;
+    }
+
+    /// Whether the scene should be brought now.
+    pub fn wants_scene(&self) -> bool {
+        self.awaits_scene && self.open_questions == 0
     }
 
     fn translate_inputs(&mut self, actions: &Actions) {
@@ -740,9 +757,9 @@ impl Run {
             return;
         }
         self.tell_window(window);
-        if self.must_repeat {
+        if self.must_repeat || self.awaits_scene {
             // One at a time, because every step of a drag changes the scene.
-            if self.open_questions == 0 {
+            if self.open_questions == 0 && !self.awaits_scene {
                 self.repeat();
             }
         } else if self.phase == Phase::Running {

@@ -237,13 +237,13 @@ impl Workspace {
     /// Everything a run starts from. `chosen` is what the player chose before it, as in
     /// [`Chosen::lines`].
     pub fn scene_to_play(&self, chosen: &[String]) -> String {
-        let level = self.played_level.clone().filter(|level| self.document.get(level).is_some());
-        let all = self.document.all().clone();
+        let level = self.played_level.as_deref().filter(|level| self.document.get(level).is_some());
+        let all = self.document.all();
         let mut chosen = Chosen::from_lines(chosen, &all.game);
         if !self.view.language.is_empty() {
             chosen.settings.language.clone_from(&self.view.language);
         }
-        Scene { level, chosen, ..all }.write()
+        all.write_as(level, &chosen)
     }
 
     /// Which scene the button that plays a single one is about.
