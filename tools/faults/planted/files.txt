@@ -15,7 +15,7 @@ Writing forgets which scene a copy is of
 test: -p lindworm-world --test scenes scenes_travel_as_one_text
 @ crates/lindworm-world/src/scene.rs
 <<<
-        writeln!(text, "  from {}", escape(from))?;
+        writeln!(text, "  from {}", escaped(from))?;
 ---
         let _ = from;
 >>>
