@@ -12,6 +12,7 @@ png = "0.18.1"
 
 [dependencies]
 lindworm-app.workspace = true
+lindworm-crew.workspace = true
 lindworm-document.workspace = true
 lindworm-draw.workspace = true
 lindworm-link.workspace = true

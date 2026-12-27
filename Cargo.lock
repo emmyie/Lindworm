@@ -984,6 +984,7 @@ name = "lindworm-editor"
 version = "0.2.0"
 dependencies = [
  "lindworm-app",
+ "lindworm-crew",
  "lindworm-document",
  "lindworm-draw",
  "lindworm-link",

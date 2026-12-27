@@ -5,6 +5,7 @@
 //! process, see `run`.
 
 mod actions;
+mod advice;
 mod app;
 mod assets;
 mod browse;

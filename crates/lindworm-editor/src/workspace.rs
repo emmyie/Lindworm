@@ -14,6 +14,7 @@ use lindworm_plugin::{Event, Message};
 use lindworm_world::{Cells, ENGINE_VERSION, Form, Part, Scene, SceneObject, TICKS_PER_SECOND};
 
 use crate::actions::{self, Request};
+use crate::advice::{Advice, Dismissed, advice_for};
 use crate::browse::Browse;
 use crate::code::mentions::CodeMentions;
 use crate::code::{OpenCode, find, line_and_column};
@@ -128,6 +129,12 @@ pub struct Notice {
     pub since: Instant,
 }
 
+/// How many of the last ticks of a run are looked at for advice.
+const ADVICE_TICKS: u32 = 120;
+
+/// The revision of the document, and how far the run was measured.
+type Advised = (u64, Option<u32>);
+
 pub struct Workspace {
     pub folder: Folder,
     pub document: Document,
@@ -172,6 +179,10 @@ pub struct Workspace {
     pub files_version: u64,
     /// The findings as they were made last.
     pub found: RefCell<Option<Found>>,
+    /// The advice that the maker put aside.
+    pub dismissed: Dismissed,
+    /// The advice as it was made last, with what it was made of.
+    advised: RefCell<Option<(Advised, Vec<Advice>)>>,
     pub pictures: PictureFiles,
     pub sounds: SoundFiles,
     pub stats: Stats,
@@ -254,6 +265,8 @@ impl Workspace {
             checked_scenes: BTreeMap::new(),
             files_version: 0,
             found: RefCell::default(),
+            dismissed: Dismissed::open(folder.working_folder().join("advice")),
+            advised: RefCell::default(),
             pictures: PictureFiles::default(),
             sounds: SoundFiles::default(),
             stats: Stats::default(),
@@ -663,6 +676,36 @@ impl Workspace {
         self.staged.0 = self.document.revision();
         self.measure_texts();
         self.show_changes_in_game();
+    }
+
+    /// What would make the game run faster. See [`crate::advice`].
+    pub fn advice(&self) -> Vec<Advice> {
+        let measured = self.run.speed().total_of_last(ADVICE_TICKS);
+        let tick_ms = measured.map(|(average, ..)| average);
+        // A second of a run changes little.
+        let of = (self.document.revision(), measured.map(|(_, tick, _)| tick / 60));
+        if let Some((known, advice)) = &*self.advised.borrow()
+            && *known == of
+        {
+            return advice.clone();
+        }
+        let advice = advice_for(self.document.all(), tick_ms, &self.dismissed);
+        *self.advised.borrow_mut() = Some((of, advice.clone()));
+        advice
+    }
+
+    /// Changes the setting that an advice is about.
+    pub fn follow_advice(&mut self, advice: &Advice) {
+        let Some((setting, value)) = advice.change else { return };
+        let mut game = self.document.all().game.clone();
+        if game.set(setting, value).is_ok() {
+            self.change_game(advice.title, game, false);
+        }
+    }
+
+    pub fn dismiss_advice(&mut self, advice: &Advice) {
+        self.dismissed.add(advice.id);
+        *self.advised.borrow_mut() = None;
     }
 
     /// Follows changes of the document.

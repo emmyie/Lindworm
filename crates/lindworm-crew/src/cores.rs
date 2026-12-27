@@ -35,6 +35,12 @@ pub fn limit_cores(count: u32) {
     LIMIT.store(count, Ordering::Relaxed);
 }
 
+/// How many real cores the computer has, however many the game asks for.
+pub fn cores_of_computer() -> u32 {
+    let _ = cores();
+    CORES.load(Ordering::Relaxed)
+}
+
 /// Uses this many cores from now on, but at least one. Runs stay the same with any number.
 pub fn use_cores(count: u32) {
     CORES.store(count.max(1), Ordering::Relaxed);

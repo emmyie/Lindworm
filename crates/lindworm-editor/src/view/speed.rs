@@ -1,6 +1,6 @@
 //! How long the rules of the run took, over all its ticks.
 
-use lindworm_ui::{Id, Rect, Style, Ui};
+use lindworm_ui::{Button, Id, Rect, Style, Ui};
 
 use super::bottom::show_empty;
 use super::timeline::{Axis, LABELS, PIECE, Rows, show_over_time};
@@ -10,11 +10,48 @@ use crate::workspace::Workspace;
 const ROW: f32 = 28.0;
 /// Of the columns to the right of the graphs.
 const COLUMN: f32 = 62.0;
+const ADVICE: f32 = 28.0;
 
-pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, area: Rect) {
+pub fn show(workspace: &mut Workspace, ui: &mut Ui, header: Rect, mut area: Rect) {
+    show_advice(workspace, ui, &mut area);
     let promise = "Here you see how long each rule took, and when it was slow.";
     let rows = Rows { promise, right: 2.0 * COLUMN + 28.0, show: show_rules };
     show_over_time(workspace, ui, header, area, &rows);
+}
+
+/// What would make the game run faster, one line each, with what to do about it.
+fn show_advice(workspace: &mut Workspace, ui: &mut Ui, area: &mut Rect) {
+    let (mut followed, mut dismissed) = (None, None);
+    for advice in workspace.advice() {
+        let row = area.cut_top(ADVICE);
+        ui.fill(Rect { height: 1.0, top: row.bottom() - 1.0, ..row }, ui.theme.line);
+        let mut inside = row.inset(16.0, 0.0);
+        let button = inside.cut_right(COLUMN + 12.0).middle(COLUMN + 12.0, 22.0);
+        if ui.button(button, Button::Plain, None, "Not for me") {
+            dismissed = Some(advice.clone());
+        }
+        if advice.change.is_some() {
+            inside.cut_right(4.0);
+            let button = inside.cut_right(COLUMN).middle(COLUMN, 22.0);
+            if ui.button(button, Button::Raised, None, "Do it") {
+                followed = Some(advice.clone());
+            }
+        }
+        inside.cut_right(8.0);
+        let width = ui.text_width(advice.title, Style::Small);
+        ui.text(inside.cut_left(width + 12.0), advice.title, Style::Small, ui.theme.text);
+        ui.text(inside, &advice.why, Style::Small, ui.theme.muted);
+        // The rest of the line is often too long for the panel.
+        if ui.hovers(inside) {
+            ui.tip(inside, &advice.why);
+        }
+    }
+    if let Some(advice) = followed {
+        workspace.follow_advice(&advice);
+    }
+    if let Some(advice) = dismissed {
+        workspace.dismiss_advice(&advice);
+    }
 }
 
 /// A row for all rules together, and one for each of them. The slowest one comes first.

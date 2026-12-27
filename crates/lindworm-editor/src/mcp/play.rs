@@ -16,6 +16,7 @@ use super::overview::{read_scene, with_level};
 use super::states::compare_states;
 use super::tools::{count, read};
 use super::values::{Asked, End, Wanted};
+use crate::advice::{Dismissed, advice_for, tell};
 use crate::project::{Folder, RUNS, manual};
 use crate::runs::{Player, Runs, SavedRun, code_stamp};
 
@@ -193,6 +194,13 @@ fn find_bot<'a>(bots: &'a [String], wanted: &str) -> Result<&'a str, String> {
     ))
 }
 
+/// The advice for the game that was just played, and measured.
+fn advise(folder: &Folder, scene: &Scene, game: &Game) -> String {
+    let dismissed = Dismissed::open(folder.working_folder().join("advice"));
+    let tick_ms = game.speed.total_of_last(120).map(|(average, ..)| average);
+    tell(&advice_for(scene, tick_ms, &dismissed))
+}
+
 pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
     let arguments: Arguments = read(arguments)?;
     let Arguments { inputs: rows, run, until, seed, games, level, .. } = arguments;
@@ -300,7 +308,7 @@ pub fn play(folder: &Folder, arguments: Value) -> Result<String, String> {
         played.hints.push(shortened);
     }
     let end = played.read_end(&mut game, &asked);
-    let took = times.then(|| game.speed.tell());
+    let took = times.then(|| game.speed.tell() + &advise(folder, &scene, &game));
     let (name, saved) = save(&mut game, &mut played, seed, note);
     // The game was played. What came out of it is told even if it cannot be kept.
     let saved_as = match name {
