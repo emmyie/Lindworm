@@ -59,7 +59,7 @@ These rules apply to the rules of every game, and to the crates they are built o
 
 | Rule | Check |
 |---|---|
-| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, apart from `lindworm-crew`, which only knows threads and nothing of the state. Clippy denies the rest, apart from the [gaps](#what-clippy-misses). Three modules with lists may use `usize` for indexing. In a new game, `cargo clippy` denies floats, hash maps and clocks. |
+| No floats, hash maps, clocks or `usize` | The rules crates of the engine are `no_std`, apart from `lindworm-crew`, which only knows threads and nothing of the state. Clippy denies the rest, apart from the [gaps](#what-clippy-misses). Modules that turn places into indices may use `usize` for that, each with the reason given where it is allowed. In a new game, `cargo clippy` denies floats, hash maps and clocks. |
 | No statics, no addresses as numbers, and nothing that asks for the platform | A search through the rules crates of the engine, in the checks of every pull request. |
 | Math and random numbers | Exact expected values, including edge cases, plus published PCG32 reference output. |
 | Same result everywhere | A bot plays the arena on Linux, on Windows and as WebAssembly. Every tick is compared with stored hashes, and a failure names the first tick and the part of the state. On Linux and Windows, it also plays a release build. |
