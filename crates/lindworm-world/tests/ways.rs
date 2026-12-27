@@ -650,3 +650,52 @@ fn a_push_to_the_body_of_a_walker_wears_off() {
     let speed = land.world.body[id].velocity.x;
     assert!(speed > fx!(2.9), "on its way again, not {speed:?}");
 }
+
+/// Someone who runs after an object with a body can not get to its middle. Against it, it
+/// is as near as it gets, and does not give up.
+#[test]
+fn a_walker_that_pushes_against_its_goal_does_not_give_up() {
+    let mut land = Land::new(Grid::Square, 20, 10, BTreeSet::new());
+    let world = &mut land.world;
+    let size = vec2!(1.5, 1.5);
+    let [walker, goal] = [("Walker", vec2!(5, 5)), ("Goal", vec2!(9, 5))].map(|(name, at)| {
+        let id = world.objects.add(name);
+        world.place.set(id, Place::at(at));
+        let collider = Collider { form: Form::Round, size, ..Collider::default() };
+        world.collider.set(id, collider);
+        world.body.set(id, Body { gravity: Fx::ZERO, weight: fx!(100), ..Body::default() });
+        id
+    });
+    world.body[walker].weight = Fx::ONE;
+    let chases = Pathfinder { to: Some(goal), ..Pathfinder::default() };
+    world.pathfinder.set(walker, chases);
+    for _ in 0..600 {
+        run(&mut land.world, 1);
+        // It stands firm, as with its back to a wall.
+        land.world.place[goal].position = vec2!(9, 5);
+        land.world.body[goal].velocity = Vec2::ZERO;
+        assert!(!land.world.pathfinder[walker].is_stuck(), "at {}", land.world.tick);
+    }
+}
+
+/// Also a small move of the object that it goes to is followed, after it was there.
+#[test]
+fn a_walker_follows_its_goal_within_a_cell() {
+    let mut land = Land::new(Grid::Square, 20, 10, BTreeSet::new());
+    let world = &mut land.world;
+    let [walker, goal] =
+        [("Walker", vec2!(5.5, 5.5)), ("Goal", vec2!(9.2, 5.2))].map(|(name, at)| {
+            let id = world.objects.add(name);
+            world.place.set(id, Place::at(at));
+            id
+        });
+    world.pathfinder.set(walker, Pathfinder { to: Some(goal), ..Pathfinder::default() });
+    run(&mut land.world, 120);
+    assert!(land.world.pathfinder[walker].is_there());
+    for to in [vec2!(9.8, 5.7), vec2!(9.3, 5.9)] {
+        land.world.place[goal].position = to;
+        run(&mut land.world, 60);
+        let at = land.world.place[walker].position;
+        assert!(at.is_within(fx!(0.15), to), "at {at:?}, the goal at {to:?}");
+    }
+}

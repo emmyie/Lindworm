@@ -166,6 +166,17 @@ hash_fields!(Walk {
     is_alone
 });
 
+impl Walk {
+    /// A corner of the way ahead. The very last one is where the goal is now.
+    fn corner_at(&self, number: u32) -> Option<Vec2> {
+        let is_last = self.next >= self.route.len() && number + 1 == self.near.len();
+        match is_last && self.end == End::Goal {
+            true => Some(self.aim),
+            false => self.near.get(number),
+        }
+    }
+}
+
 impl Pathfinder {
     /// Sends it to a place. Asking for the same place again changes nothing.
     pub fn go_to(&mut self, place: Vec2) {
@@ -229,6 +240,8 @@ struct Mover {
     radius: Fx,
     walker: Pathfinder,
     goal: Option<Vec2>,
+    /// Half the width of the object that it runs after, or 0.
+    goal_radius: Fx,
     shape: Shape,
     kind: u32,
     velocity: Vec2,
@@ -345,6 +358,7 @@ fn gather(routing: &Routing) -> Vec<Mover> {
                     .map(|_| routing.objects.place(routing.place, to).position),
                 None => walker.walk.sent,
             };
+            let goal_radius = walker.to.map_or(Fx::ZERO, |to| radius_of_goal(routing, to));
             let at = place.position;
             let body = routing.body.get(id);
             let velocity = body.map_or(Vec2::ZERO, |body| body.velocity);
@@ -362,6 +376,7 @@ fn gather(routing: &Routing) -> Vec<Mover> {
                 radius,
                 walker,
                 goal,
+                goal_radius,
                 shape,
                 kind: 0,
                 velocity,
@@ -371,6 +386,24 @@ fn gather(routing: &Routing) -> Vec<Mover> {
             }
         })
         .collect()
+}
+
+impl Mover {
+    /// Against the object that it runs after, it is as near as it gets. It goes on pushing
+    /// then, and does not give up.
+    fn is_against_goal(&self) -> bool {
+        let touches = self.radius + self.goal_radius + Fx::ratio(1, 4);
+        let is_near = |goal| self.at.is_within(touches, goal);
+        self.goal_radius > Fx::ZERO && self.goal.is_some_and(is_near)
+    }
+}
+
+fn radius_of_goal(routing: &Routing, to: EntityId) -> Fx {
+    if routing.objects.get(to).is_none() {
+        return Fx::ZERO;
+    }
+    let place = routing.objects.place(routing.place, to);
+    Shape::of(Fx::ZERO, routing.collider.get(to), &place).width * Fx::ratio(1, 2)
 }
 
 /// Those who rest lose what they had of speed once, and not again, so that rules can push
@@ -505,6 +538,17 @@ fn note(ways: &Ways, mover: &mut Mover, tick: u32) {
     if walk.phase == Phase::Resting {
         walk.phase = Phase::Walking;
     }
+    // A goal that moves within its cell is walked to where it is now.
+    let moves_a_little = goal != walk.aim && view.node(goal) == view.node(walk.aim);
+    if walk.end == End::Goal && moves_a_little {
+        walk.aim = goal;
+        let stops_at = mover.walker.stops_at.max(Fx::ratio(1, 20));
+        if walk.phase == Phase::There && !mover.at.is_within(stops_at, goal) {
+            walk.phase = Phase::Walking;
+            walk.near = Path::new([goal]);
+            (walk.next, walk.corner) = (walk.route.len(), 0);
+        }
+    }
     let is_new = walk.route.is_empty() && walk.phase == Phase::Walking;
     let has_moved = view.node(goal) != view.node(walk.aim)
         && tick.saturating_sub(walk.asked) >= AGAIN
@@ -568,6 +612,9 @@ fn step_all(ways: &Ways, movers: Vec<Mover>, tick: u32) -> Vec<(EntityId, Pathfi
                     .and_then(|view| step(view, mover, &mut walker, movers, around, tick))
                     .map_or(Order::Nothing, Order::Speed),
             };
+            if mover.is_against_goal() {
+                walker.walk.stalled = 0;
+            }
             (mover.id, walker, order)
         })
         .collect::<Vec<_>>()
@@ -608,7 +655,7 @@ fn around_to(view: View, at: Vec2, to: Vec2, radius: Fx) -> Option<Vec<Vec2>> {
 /// It can not see its next corner: a crowd pushed it, or something was built in the way. It
 /// takes the way around if that is short, and asks for another way if not.
 fn lose_sight(view: View, at: Vec2, radius: Fx, walk: &mut Walk, tick: u32) {
-    let target = walk.near.get(walk.corner).unwrap_or(at);
+    let target = walk.corner_at(walk.corner).unwrap_or(at);
     let corners = around_to(view, at, target, radius);
     let mut last = at;
     let mut length = Fx::ZERO;
@@ -679,16 +726,16 @@ fn step(
     }
     let has_arrived = walk.end != End::NoWay && at.is_within(stops_at, walk.aim);
     let near_count = walk.near.len();
-    let get = |near: &Path, number: u32| near.get(number).unwrap_or(at);
+    let get = |walk: &Walk, number: u32| walk.corner_at(number).unwrap_or(at);
     // It walks right up to a corner that it can not see past, or it would rub against the wall
     // behind it. Unless it slides, or something keeps it from getting there, such as a crowd.
     let is_exact = is_sure && walk.stalled < 8 && walk.corner + 1 < near_count;
     let near = if is_exact { reach.min(Fx::ratio(1, 64)) } else { reach };
-    if walk.corner < near_count && at.is_within(near, get(&walk.near, walk.corner)) {
+    if walk.corner < near_count && at.is_within(near, get(walk, walk.corner)) {
         walk.corner += 1;
         walk.best = Fx::MAX;
     }
-    if walk.corner + 1 < near_count && sees(view, at, get(&walk.near, walk.corner + 1), radius) {
+    if walk.corner + 1 < near_count && sees(view, at, get(walk, walk.corner + 1), radius) {
         walk.corner += 1;
         walk.best = Fx::MAX;
     }
@@ -706,10 +753,10 @@ fn step(
         return Some(Vec2::ZERO);
     }
     let looks = tick.wrapping_add(mover.id.index()) % 8 == 0;
-    if looks && !walk.asks && !sees(view, at, get(&walk.near, walk.corner), radius) {
+    if looks && !walk.asks && !sees(view, at, get(walk, walk.corner), radius) {
         lose_sight(view, at, radius, walk, tick);
     }
-    let target = get(&walk.near, walk.corner);
+    let target = get(walk, walk.corner);
     let way = target - at;
     let far = way.length();
     let most = speed * STEP;
