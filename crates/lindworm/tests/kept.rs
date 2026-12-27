@@ -135,4 +135,8 @@ fn a_wrong_field_is_named() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].starts_with("main: Walker.walker.sped: "), "{problems:?}");
     assert_eq!(lindworm::testing::problems::<World>(&scenes()), Vec::<String>::new());
+    // A problem with all of a table has no row and no field to name.
+    let table = Scene::parse("lindworm-scene 1\n\ntable ghosts\n").unwrap();
+    let problems = lindworm::testing::problems::<World>(&table);
+    assert_eq!(problems, ["ghosts: the game has no such table"]);
 }

@@ -117,7 +117,11 @@ pub fn warn_in_cargo<W: Project>(scenes: &Scene) {
 /// Such as `cave: Guard.walker.speed: it has no such field`.
 fn describe(issue: &Issue, all: &Scene) -> String {
     if let Some([table, row]) = &issue.row {
-        return format!("{table}, {row}, {}: {}", issue.field, issue.problem);
+        // A problem with all of a table or of a row names no more than that.
+        let place = [table, row, &issue.field];
+        let place: Vec<&str> =
+            place.into_iter().map(String::as_str).filter(|part| !part.is_empty()).collect();
+        return format!("{}: {}", place.join(", "), issue.problem);
     }
     let scene = if issue.scene.is_empty() { Some(all) } else { all.other(&issue.scene) };
     let object = scene.and_then(|scene| scene.get(issue.object));
