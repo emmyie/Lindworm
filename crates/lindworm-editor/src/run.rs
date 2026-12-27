@@ -913,21 +913,14 @@ impl Run {
                 self.speed.replace(times);
             }
             FromGame::Traces(traces) => {
-                self.can_extend = self.has_new_traces();
+                self.can_extend = self.has_new_traces(traces.goes_on);
                 self.traces = Some(traces);
             }
-            FromGame::MoreTraces(more) => {
-                let is_new = self.has_new_traces() && self.can_extend;
-                let known = self.traces.as_mut().filter(|_| is_new);
-                if !known.is_some_and(|known| known.append(more)) {
-                    // Such as an object that lost a component. All of it is needed.
-                    self.can_extend = false;
-                    self.must_trace = true;
-                }
-            }
+            FromGame::MoreTraces(more) => self.add_traces(|known| known.append(more)),
+            FromGame::EarlierTraces(earlier) => self.add_traces(|known| known.prepend(earlier)),
             // They were about the run before it changed.
             FromGame::TracesDropped => {
-                self.has_new_traces();
+                self.has_new_traces(false);
                 self.must_trace = true;
             }
             FromGame::Moment(moment) => self.receive_moment(*moment),
@@ -944,11 +937,25 @@ impl Run {
     }
 
     /// Counts an answer. Returns whether it is about the run as it is now.
-    fn has_new_traces(&mut self) -> bool {
-        self.open_traces = self.open_traces.saturating_sub(1);
+    /// Whether an answer about graphs is about the run as it is now. One that `goes_on` is
+    /// followed by the rest of the same answer.
+    fn has_new_traces(&mut self, goes_on: bool) -> bool {
         let is_new = self.old_traces == 0;
-        self.old_traces = self.old_traces.saturating_sub(1);
+        if !goes_on {
+            self.open_traces = self.open_traces.saturating_sub(1);
+            self.old_traces = self.old_traces.saturating_sub(1);
+        }
         is_new
+    }
+
+    /// Adds more ticks to the graphs, if they fit.
+    fn add_traces(&mut self, add: impl FnOnce(&mut Traces) -> bool) {
+        let is_new = self.has_new_traces(false) && self.can_extend;
+        if !self.traces.as_mut().filter(|_| is_new).is_some_and(add) {
+            // Such as an object that lost a component. All of it is needed.
+            self.can_extend = false;
+            self.must_trace = true;
+        }
     }
 
     fn receive_moment(&mut self, mut moment: Moment) {
@@ -1319,10 +1326,28 @@ mod tests {
     }
 
     #[test]
+    fn the_older_ticks_of_long_graphs_come_after_the_newest() {
+        let traces = |first: u32, ticks: u32, goes_on: bool| {
+            let path = (first..first + ticks).map(|tick| Some([f64::from(tick), 0.0])).collect();
+            Traces { object: 7, first, path, fields: Vec::new(), goes_on }
+        };
+        let mut run = Run::new(Path::new("."));
+        (run.phase, run.watched) = (Phase::Frozen, Some(7));
+        run.moment = Some(Moment { tick: 9, end: 9, ..Moment::default() });
+        run.ask_for_traces();
+        run.receive_message(FromGame::Traces(traces(4, 6, true)));
+        assert_eq!((run.open_traces, run.traced_up_to()), (1, None), "the rest is to come");
+        run.receive_message(FromGame::EarlierTraces(traces(0, 4, false)));
+        assert_eq!((run.open_traces, run.must_trace), (0, false));
+        let all = run.traces().expect("there are graphs");
+        assert_eq!((all.first, all.path.len(), all.goes_on), (0, 10, false));
+    }
+
+    #[test]
     fn a_step_only_adds_a_tick_to_the_graphs() {
         let traces = |first: u32, ticks: usize| {
             let path = (0..ticks).map(|tick| Some([f64::from(first) + tick as f64, 0.0])).collect();
-            Traces { object: 7, first, path, fields: Vec::new() }
+            Traces { object: 7, first, path, fields: Vec::new(), goes_on: false }
         };
         let mut run = Run::new(Path::new("."));
         (run.phase, run.watched) = (Phase::Frozen, Some(7));

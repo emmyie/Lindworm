@@ -17,7 +17,6 @@ use crate::describe::{exact_point, settings, soundscape, wish};
 use crate::framing::{self, Piece, Splitter};
 use crate::listed::{Listed, Listing};
 use crate::maps::Maps;
-use crate::message::LONGEST_TRACE;
 use crate::process::VERSION;
 use crate::{
     BrokenCheck, CrashInfo, FieldTrace, FromGame, Hashes, Inputs, IssueInfo, Moment, Named, Rows,
@@ -221,6 +220,20 @@ struct Host<W: Project> {
     sent: (u32, u64),
 }
 
+/// How many of the newest ticks of a run show first in the graphs. The older ones follow.
+const NEWEST_TRACE: u32 = 20_000;
+
+/// Which ticks an answer about graphs is about.
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    /// The newest ones. Older ones follow.
+    Newest,
+    /// Those before [`Asked::Newest`].
+    Earlier,
+    /// Only those that came after an earlier answer.
+    More,
+}
+
 /// The graphs of one object, as far as they are made. They end at the tick that was
 /// the last one when they were asked for.
 struct Tracing<W: Project> {
@@ -229,8 +242,7 @@ struct Tracing<W: Project> {
     first: u32,
     last: u32,
     object: EntityId,
-    /// Only what came after an earlier answer was asked for.
-    is_more: bool,
+    asked: Asked,
     fields: Vec<(String, String)>,
     path: Vec<Option<[f64; 2]>>,
     /// Of `x` and `y` for each field. A field with one number has only `x`.
@@ -651,21 +663,11 @@ impl<W: Project> Host<W> {
         after: Option<u32>,
     ) -> Tracing<W> {
         let last = self.history.last_tick();
-        let wanted = after.map_or(0, |after| after.saturating_add(1).min(last));
-        let first = last.saturating_sub(LONGEST_TRACE).max(wanted);
-        let numbers = vec![Default::default(); fields.len()];
-        let mut tracing = Tracing {
-            sim: self.history.walk_from(first),
-            first,
-            last,
-            object,
-            is_more: after.is_some(),
-            fields,
-            path: Vec::new(),
-            numbers,
+        let (first, asked) = match after {
+            Some(after) => (after.saturating_add(1).min(last), Asked::More),
+            None => (last.saturating_sub(NEWEST_TRACE), Asked::Newest),
         };
-        tracing.read();
-        tracing
+        Tracing::new(&self.history, object, fields, [first, last], asked)
     }
 
     /// Goes on with unfinished graphs, and sends them when they are done. It stops
@@ -674,25 +676,27 @@ impl<W: Project> Host<W> {
         &mut self,
         mut asked: impl FnMut() -> Option<ToGame>,
     ) -> io::Result<Option<ToGame>> {
-        let Some(mut tracing) = self.tracing.take() else { return Ok(None) };
-        let history = &self.history;
-        let message = look_back(self.history.repeated(), || {
-            while tracing.sim.tick() < tracing.last {
-                if let Some(message) = asked() {
-                    return Some(message);
+        while let Some(mut tracing) = self.tracing.take() {
+            let history = &self.history;
+            let message = look_back(self.history.repeated(), || {
+                while tracing.sim.tick() < tracing.last {
+                    if let Some(message) = asked() {
+                        return Some(message);
+                    }
+                    history.walk_on(&mut tracing.sim);
+                    tracing.read();
                 }
-                history.walk_on(&mut tracing.sim);
-                tracing.read();
+                None
+            })?;
+            if message.is_some() {
+                self.tracing = Some(tracing);
+                return Ok(message);
             }
-            None
-        })?;
-        if message.is_some() {
-            self.tracing = Some(tracing);
-        } else {
             self.tell_strays()?;
+            self.tracing = tracing.earlier(&self.history);
             send(&tracing.answer())?;
         }
-        Ok(message)
+        Ok(None)
     }
 
     /// Gives up unfinished graphs, because the run changes. The editor takes them for
@@ -707,6 +711,27 @@ impl<W: Project> Host<W> {
 }
 
 impl<W: Project> Tracing<W> {
+    fn new(
+        history: &History<W>,
+        object: EntityId,
+        fields: Vec<(String, String)>,
+        [first, last]: [u32; 2],
+        asked: Asked,
+    ) -> Tracing<W> {
+        let numbers = vec![Default::default(); fields.len()];
+        let sim = history.walk_from(first);
+        let path = Vec::new();
+        let mut tracing = Tracing { sim, first, last, object, asked, fields, path, numbers };
+        tracing.read();
+        tracing
+    }
+
+    /// The ticks before the newest ones, if there are any.
+    fn earlier(&self, history: &History<W>) -> Option<Tracing<W>> {
+        let ticks = [0, self.first.checked_sub(1).filter(|_| self.asked == Asked::Newest)?];
+        Some(Tracing::new(history, self.object, self.fields.clone(), ticks, Asked::Earlier))
+    }
+
     /// Notes the tick of `sim`, if the graphs reach that far back.
     fn read(&mut self) {
         if self.sim.tick() < self.first {
@@ -730,7 +755,9 @@ impl<W: Project> Tracing<W> {
 
     fn answer(self) -> FromGame {
         let object = self.object.to_bits();
-        let mut traces = Traces { object, first: self.first, path: self.path, fields: Vec::new() };
+        let goes_on = self.asked == Asked::Newest && self.first > 0;
+        let (first, path) = (self.first, self.path);
+        let mut traces = Traces { object, first, path, fields: Vec::new(), goes_on };
         for ((component, field), [x, y]) in self.fields.into_iter().zip(self.numbers) {
             let trace = |axis: &str, values| FieldTrace {
                 component: component.clone(),
@@ -744,7 +771,11 @@ impl<W: Project> Tracing<W> {
                 traces.fields.push(trace("", x));
             }
         }
-        if self.is_more { FromGame::MoreTraces(traces) } else { FromGame::Traces(traces) }
+        match self.asked {
+            Asked::Newest => FromGame::Traces(traces),
+            Asked::Earlier => FromGame::EarlierTraces(traces),
+            Asked::More => FromGame::MoreTraces(traces),
+        }
     }
 }
 

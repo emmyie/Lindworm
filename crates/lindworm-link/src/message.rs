@@ -1,3 +1,4 @@
+use std::mem;
 use std::sync::Arc;
 
 use lindworm_world::{Cells, Grid, PadBits, Quarters};
@@ -159,6 +160,8 @@ pub enum FromGame {
     Traces(Traces),
     /// The answer to [`ToGame::Trace`] with `after`.
     MoreTraces(Traces),
+    /// The ticks before those of a [`FromGame::Traces`] that goes on.
+    EarlierTraces(Traces),
     Values(Vec<Watched>),
     History {
         rows: Rows,
@@ -373,10 +376,9 @@ pub struct Traces {
     /// Where it was in the world.
     pub path: Vec<Option<[f64; 2]>>,
     pub fields: Vec<FieldTrace>,
+    /// The older ticks of the same question follow, in [`FromGame::EarlierTraces`].
+    pub goes_on: bool,
 }
-
-/// Ticks of a longer run are left out of [`Traces`], beginning with the first.
-pub(crate) const LONGEST_TRACE: u32 = 20_000;
 
 impl Traces {
     /// The last tick that it is about.
@@ -388,25 +390,38 @@ impl Traces {
     /// returns false.
     #[must_use]
     pub fn append(&mut self, next: Traces) -> bool {
+        let fits = self.is_followed_by(&next);
+        if fits {
+            self.path.extend(next.path);
+            for (known, next) in self.fields.iter_mut().zip(next.fields) {
+                known.values.extend(next.values);
+            }
+        }
+        fits
+    }
+
+    /// Adds the ticks before these. If they do not fit to these, nothing changes, and it
+    /// returns false.
+    #[must_use]
+    pub fn prepend(&mut self, earlier: Traces) -> bool {
+        if !earlier.is_followed_by(self) {
+            return false;
+        }
+        let newer = mem::replace(self, earlier);
+        // Those that were added last tell whether more follows.
+        self.goes_on = newer.goes_on && self.goes_on;
+        self.append(newer)
+    }
+
+    /// Whether the ticks of `next` come right after these, of the same object and fields.
+    fn is_followed_by(&self, next: &Traces) -> bool {
         let is_same = |(one, other): (&FieldTrace, &FieldTrace)| {
             (&one.component, &one.field, &one.axis) == (&other.component, &other.field, &other.axis)
         };
-        let fits = self.object == next.object
+        self.object == next.object
             && self.last() + 1 == next.first
             && self.fields.len() == next.fields.len()
-            && self.fields.iter().zip(&next.fields).all(is_same);
-        if !fits {
-            return false;
-        }
-        self.path.extend(next.path);
-        let too_many = self.path.len().saturating_sub(LONGEST_TRACE as usize + 1);
-        self.path.drain(..too_many);
-        for (known, next) in self.fields.iter_mut().zip(next.fields) {
-            known.values.extend(next.values);
-            known.values.drain(..too_many);
-        }
-        self.first += too_many as u32;
-        true
+            && self.fields.iter().zip(&next.fields).all(is_same)
     }
 }
 
@@ -889,25 +904,27 @@ mod tests {
     }
 
     #[test]
-    fn long_graphs_lose_their_first_ticks() {
+    fn graphs_grow_at_both_ends() {
         let traces = |first: u32, ticks: u32| {
             let values: Vec<Option<f32>> =
                 (first..first + ticks).map(|tick| Some(tick as f32)).collect();
             let field = FieldTrace { values: values.clone(), ..FieldTrace::default() };
             let path = values.iter().map(|tick| Some([f64::from((*tick)?), 0.0])).collect();
-            Traces { object: 1, first, path, fields: vec![field] }
+            Traces { object: 1, first, path, fields: vec![field], goes_on: false }
         };
-        let mut known = traces(5, LONGEST_TRACE);
-        assert!(known.append(traces(LONGEST_TRACE + 5, 3)));
-        assert_eq!(known, traces(7, LONGEST_TRACE + 1));
-        assert_eq!(known.last(), LONGEST_TRACE + 7);
+        let mut known = traces(30_000, 20_001);
+        assert!(known.append(traces(50_001, 3)));
+        assert!(known.prepend(traces(0, 30_000)));
+        assert_eq!(known, traces(0, 50_004));
 
-        for wrong in [traces(LONGEST_TRACE + 9, 1), traces(LONGEST_TRACE + 7, 1)] {
+        for wrong in [traces(50_005, 1), traces(50_003, 1)] {
             assert!(!known.append(wrong), "a tick is missing or there twice");
         }
-        let mut other = traces(LONGEST_TRACE + 8, 1);
+        let mut other = traces(50_004, 1);
         other.fields[0].axis = "x".to_owned();
         assert!(!known.append(other), "the field has another kind of value now");
-        assert_eq!(known, traces(7, LONGEST_TRACE + 1), "nothing changed");
+        let mut known_late = traces(10, 5);
+        assert!(!known_late.prepend(traces(0, 9)), "a tick is missing");
+        assert_eq!((known, known_late), (traces(0, 50_004), traces(10, 5)), "nothing changed");
     }
 }

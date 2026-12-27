@@ -197,6 +197,7 @@ fn main() {
     Game::start().tells_everything_before_its_end();
     Game::start().says_why_it_ends_outside_of_a_tick();
     Game::start().answers_while_graphs_are_made();
+    Game::start().traces_a_long_run_in_two_parts();
     Game::start().does_not_pretend_to_work_while_it_hangs();
     a_message_that_cannot_be_read_ends_it();
     println!("the link works");
@@ -795,6 +796,25 @@ impl Game {
             FromGame::Traces(traces) | FromGame::MoreTraces(traces) => traces,
             other => panic!("expected traces, got {other:?}"),
         }
+    }
+
+    /// The newest ticks show first. A run can be of any length.
+    fn traces_a_long_run_in_two_parts(mut self) {
+        let inputs = vec![holding(&[]); 25_000];
+        let run = ToGame::Run { seed: 1, scene: SCENE.to_owned(), inputs, show: u32::MAX };
+        self.process.send(run);
+        assert!(matches!(self.next(), FromGame::Started { .. }));
+        assert!(matches!(self.next(), FromGame::Repeated { .. }));
+        let hero = self.moment().objects[0].id;
+        let fields = vec![("place".to_owned(), "position".to_owned())];
+        self.process.send(ToGame::Trace { object: hero, fields, after: None });
+        let mut traces = self.traces();
+        let expected = (5_000, 20_001, true);
+        assert_eq!((traces.first, traces.path.len(), traces.goes_on), expected);
+        let FromGame::EarlierTraces(earlier) = self.next() else { panic!("no older ticks") };
+        assert!(traces.prepend(earlier));
+        assert_eq!((traces.first, traces.path.len(), traces.goes_on), (0, 25_001, false));
+        assert_eq!(traces.path[0], traces.path[25_000], "nothing was pressed");
     }
 
     /// Graphs are made between the messages, and are as if nothing else had come.
