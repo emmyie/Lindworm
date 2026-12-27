@@ -732,8 +732,9 @@ impl Picture {
                 rank.in_overlay(height(item.object))
             });
         } else {
-            // Objects with the same order keep the order of their ids.
-            items.sort_by_key(|(order, item)| (*order, item.object));
+            // Objects with the same order keep the order of their ids. An item is large, so only
+            // the keys are sorted, and then each item moves once.
+            items.sort_by_cached_key(|(order, item)| (*order, item.object));
         }
         let mut items: Vec<Item> = items.into_iter().map(|(_, item)| item).collect();
         let is_clear = matches!(shown, Shown::Overlays(_));
