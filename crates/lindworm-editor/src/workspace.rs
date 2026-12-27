@@ -546,7 +546,11 @@ impl Workspace {
     pub fn update_safety_copy(&mut self) {
         if !self.view.dialogs.has_rescue() {
             let unsaved = self.unsaved();
-            self.safety.write(unsaved);
+            if let Err(error) = self.safety.write(unsaved) {
+                self.complain(format!(
+                    "The safety copy of your unsaved work cannot be written: {error}"
+                ));
+            }
         }
     }
 
