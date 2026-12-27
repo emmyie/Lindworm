@@ -205,6 +205,78 @@ fn a_rope_pulls_a_load_up_when_it_gets_shorter() {
     assert_close(height(&world, load), fx!(179) * fx!(0.02) - fx!(5), fx!(0.1));
 }
 
+/// A rope bridge ten units wide, a little longer than that, and a box on it.
+fn bridge(world: &mut World, weight: Fx, turned: i32) -> EntityId {
+    let post = object(world, vec2!(-5, 0) * Fx::int(turned));
+    let across = vec2!(10, 0) * Fx::int(turned);
+    let line = Rope { there: across, length: fx!(10.5), solid: true, ..Rope::default() };
+    world.rope.set(post, Rope { weight, ..line });
+    post
+}
+
+fn crate_at(world: &mut World, position: Vec2, weight: Fx) -> EntityId {
+    let id = body(world, position, weight);
+    world.collider[id].size = vec2!(1, 1);
+    id
+}
+
+#[test]
+fn a_solid_rope_lies_on_a_floor_and_bends_around_corners() {
+    let mut world = World::empty(0);
+    // A table with nothing else around that moves.
+    let table = object(&mut world, vec2!(0, -3));
+    world.collider.set(table, Collider { size: vec2!(2, 1), ..Collider::default() });
+    let rope = object(&mut world, vec2!(-2, 0));
+    let line = Rope { there: vec2!(4, 0), loose: true, solid: true, ..Rope::default() };
+    world.rope.set(rope, Rope { drag: fx!(2), ..line });
+    let other = object(&mut world, vec2!(0, -1));
+    world.rope.set(other, Rope { there: vec2!(0, 2), loose: true, solid: true, ..Rope::default() });
+    run(&mut world, 900);
+    let points = world.rope_points(rope).unwrap();
+    // No point is inside of the table, which reaches from -1 to 1 and up to -2.5.
+    let inside = |point: &&Vec2| point.x.abs() < fx!(0.95) && point.y < fx!(-2.45);
+    assert_eq!(points.iter().find(inside), None);
+    assert!(points.iter().any(|point| point.y < fx!(-2.3)), "it lies on it: {points:?}");
+}
+
+#[test]
+fn a_solid_rope_carries_what_is_far_heavier() {
+    for (weight, from) in [(fx!(1), fx!(1)), (fx!(50), fx!(1)), (fx!(10), fx!(20))] {
+        let mut world = World::empty(0);
+        bridge(&mut world, fx!(1), 1);
+        let load = crate_at(&mut world, Vec2::new(Fx::ZERO, from), weight);
+        for _ in 0..600 {
+            run(&mut world, 1);
+            assert!(height(&world, load) > fx!(-1.6), "{weight} from {from}");
+        }
+        assert!(world.ground_under(load).is_some(), "{weight} from {from}");
+        // What touches it stays awake, as the rope is computed all the time.
+        assert!(!world.touches.is_asleep(load));
+    }
+}
+
+#[test]
+fn what_stands_on_a_solid_rope_does_not_wander_off() {
+    for turned in [1, -1] {
+        let mut world = World::empty(0);
+        bridge(&mut world, fx!(10), turned);
+        let load = crate_at(&mut world, vec2!(0, 1), fx!(1));
+        run(&mut world, 3600);
+        assert_close(world.place[load].position.x, Fx::ZERO, fx!(0.15));
+    }
+}
+
+#[test]
+fn what_is_on_a_solid_rope_falls_once_it_is_cut() {
+    let mut world = World::empty(0);
+    let rope = bridge(&mut world, fx!(5), 1);
+    let load = crate_at(&mut world, vec2!(0, 1), fx!(1));
+    run(&mut world, 120);
+    world.cut_rope(rope, vec2!(3, -1));
+    run(&mut world, 240);
+    assert!(height(&world, load) < fx!(-4), "{}", height(&world, load));
+}
+
 const BRIDGE: &str = "lindworm-scene 1
 
 object 00000001 Post
@@ -247,6 +319,22 @@ object 00000005 Ball
     form Round
   body
     weight 6
+
+object 00000006 Catwalk
+  place
+    position -9 -3
+  rope
+    there 8 0
+    length 8.5
+    solid true
+
+object 00000007 Barrel
+  place
+    position -5 0
+  collider
+    form Round
+  body
+    weight 4
 ";
 
 /// The hash is the same number on every platform, as this also runs in WebAssembly.
@@ -259,7 +347,7 @@ fn runs_with_ropes_repeat_exactly() {
         history.push(&[Pad::default()]).unwrap();
     }
     let end = history.at(400);
-    assert_eq!(end.hash(), 0x7991_41e3_f4ff_6e3d, "{:#x}", end.hash());
+    assert_eq!(end.hash(), 0x3079_e128_3fc6_a5f6, "{:#x}", end.hash());
     check_rollback(history.recording(), 8).unwrap();
     check_independent(history.recording()).unwrap();
 }

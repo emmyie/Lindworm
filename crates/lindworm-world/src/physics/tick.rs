@@ -115,6 +115,8 @@ pub struct Tick {
     pub bodies: Vec<(EntityId, u32)>,
     /// The movers of bodies, and of everything else that moves.
     pub movers: Table<u32>,
+    /// The parts of the points of solid ropes, until the parts are gathered.
+    links: Vec<(Area, Part)>,
 }
 
 pub fn advance(mut moving: Moving) {
@@ -136,9 +138,10 @@ pub fn advance(mut moving: Moving) {
     tick.lay_down();
 
     let (mut tick, holds, found) = loop {
-        tick = tick.find_bodies().gather();
-        let holds = tick.hang();
+        tick = tick.find_bodies();
         tick.string(moving.resting);
+        tick = tick.gather();
+        let holds = tick.hang();
         let (now, found, hit) = tick.find_overlaps(&holds);
         tick = now;
         if hit.is_empty() {
@@ -154,6 +157,7 @@ pub fn advance(mut moving: Moving) {
     };
     tick.spread();
     let mut tick = tick.find_pairs(&holds, found);
+    tick.brace_links();
     tick.solve(holds);
 
     let is_calm = sleep::count_calm(&mut tick, moving.resting);
@@ -204,7 +208,8 @@ fn looked_up(world: World, marks: &Marks) -> (World, Vec<Vec<Own>>) {
 impl Tick {
     fn new(world: World, touches: Touches, mut known: Known) -> Tick {
         let Memory { moving, solver, areas, bodies, movers } = take(&mut known.memory);
-        Tick { world, touches, known, drives: Vec::new(), moving, solver, areas, bodies, movers }
+        let (drives, links) = (Vec::new(), Vec::new());
+        Tick { world, touches, known, drives, moving, solver, areas, bodies, movers, links }
     }
 
     /// The mover that an object is a part of: its own, or that of the closest
@@ -401,7 +406,12 @@ impl Tick {
             }
         }
         formed.iter().flat_map(|formed| &formed.near).for_each(|place| _ = near.add(*place));
-        let mut moving = formed.into_iter().flat_map(|formed| formed.parts).peekable();
+        let links = take(&mut tick.links);
+        for (area, _) in links.iter().filter(|_| !is_all_near) {
+            tick.known.places_near(area, |place| _ = near.add(place));
+        }
+        let formed = formed.into_iter().flat_map(|formed| formed.parts);
+        let mut moving = by_object(formed, links).peekable();
         let Tick { known, areas, solver, .. } = &mut tick;
         areas.clear();
         let mut add = |(area, part): (Area, Part)| {
@@ -512,8 +522,52 @@ impl Tick {
         };
         let ropes = self.world.rope.iter().filter(|(id, rope)| is_near(*id, rope.to));
         let lines = ropes.filter_map(|(id, rope)| self.line(id, rope));
-        let lines: Vec<Line> = lines.collect();
+        let mut lines: Vec<Line> = lines.collect();
+        let mut parts = Vec::new();
+        for line in lines.iter_mut().filter(|line| line.is_solid) {
+            self.link(line, &mut parts);
+        }
         self.solver.ropes.extend(lines);
+        self.links = parts;
+    }
+
+    /// Makes movers for the points of a solid rope, with the parts that other things meet.
+    fn link(&mut self, line: &mut Line, parts: &mut Vec<(Area, Part)>) {
+        let Some(rope) = self.world.rope.get(line.object) else { return };
+        let radius = (Fine::from(rope.width) * Fine::ratio(1, 2)).max(Fine::ratio(1, 8));
+        let mut points = line.loose_points();
+        if line.cord.is_odd {
+            points.reverse();
+        }
+        for (point, is_met) in points {
+            let number = self.solver.movers.push(line.mover(point));
+            line.links[point] = number;
+            if is_met {
+                let part = Part::link(line.object, number, radius, point + 1);
+                parts.push((part.area(&self.solver.movers[number]), part));
+            }
+        }
+    }
+
+    /// A point of a solid rope that something heavy may touch is as hard to push as an eighth
+    /// of that thing, or it would sink through the rope. The point is not pulled down any more
+    /// for it, so the rope does not hang lower.
+    fn brace_links(&mut self) {
+        let Solver { movers, parts, pairs, .. } = &mut self.solver;
+        for pair in pairs.iter().filter(|pair| pair.is_solid) {
+            let [a, b] = pair.parts.map(|part| &parts[part]);
+            let (point, other) = match (a.link, b.link) {
+                (0, 0) => continue,
+                (0, _) => (b.mover, a.mover),
+                _ => (a.mover, b.mover),
+            };
+            let braced = movers[other].lightness.times(Fine::ratio(8, 1));
+            let point = &mut movers[point];
+            if braced > Fine::ZERO && braced < point.lightness {
+                point.gravity = point.gravity.times(braced.over(point.lightness));
+                point.lightness = braced;
+            }
+        }
     }
 
     /// A rope as it goes into this tick. The first tick with one lays it out from end to end.
@@ -525,20 +579,26 @@ impl Tick {
         let Tied { start, near, far, target, seal } = tied;
         // What it was tied to is gone, so that end hangs free.
         let is_loose = rope.loose || (rope.to.is_some() && target.is_none());
+        let of = |long| Of {
+            long,
+            is_solid: rope.solid,
+            weight: rope.weight,
+            gravity: rope.gravity,
+            drag: rope.drag,
+        };
         let mut cord = before.cloned().unwrap_or_else(|| {
             let apart = (Fine2::from(far) - Fine2::from(near)).length().to_fx();
             let long = if rope.length > Fx::ZERO { rope.length } else { apart.max(fx!(0.5)) };
-            Cord::new(start, near.into(), far.into(), long, is_loose)
+            Cord::new(start, near.into(), far.into(), &of(long), is_loose)
         });
         cord.loose = is_loose;
+        cord.is_odd = !cord.is_odd;
         let long = if rope.length > Fx::ZERO { rope.length } else { cord.long };
-        cord.resize(long);
+        cord.resize(long, rope.solid);
         let end = |of: EntityId, at: Vec2| {
             let mover = self.mover_of(of);
             End::On { mover, arm: self.solver.movers[mover].inner(at.into()) }
         };
-        // What it was tied to is gone, so that end hangs free.
-        let is_loose = rope.loose || (rope.to.is_some() && target.is_none());
         let far_end = match target {
             _ if is_loose => End::Free,
             Some(to) => end(to, far),
@@ -547,11 +607,11 @@ impl Tick {
         let ends = [end(object, near), far_end];
         if cord.seal != seal {
             (cord.seal, cord.calm) = (seal, 0);
-        } else if cord.calm >= sleep::PATIENCE && ends.map(End::mover) == [0, 0] {
+        } else if cord.calm >= sleep::PATIENCE && ends.map(End::mover) == [0, 0] && !rope.solid {
+            // A solid one is always computed, because anything may land on it.
             return None;
         }
-        let of = Of { long, weight: rope.weight, gravity: rope.gravity, drag: rope.drag };
-        Some(Line::new(object, cord, ends, &of))
+        Some(Line::new(object, cord, ends, &of(long)))
     }
 
     /// Tears the piece of each rope that had to hold the most, if that is more than it can
@@ -693,6 +753,21 @@ impl Tick {
             self.known.look_again_at(id);
         }
     }
+}
+
+/// Both in one go, with all parts of one object together, which putting pairs in order needs.
+/// Each is in the order of its objects already.
+fn by_object(
+    colliders: impl Iterator<Item = (Area, Part)>,
+    links: Vec<(Area, Part)>,
+) -> impl Iterator<Item = (Area, Part)> {
+    let mut colliders = colliders.peekable();
+    let mut links = links.into_iter().peekable();
+    core::iter::from_fn(move || match (colliders.peek(), links.peek()) {
+        (Some((_, one)), Some((_, link))) if link.object < one.object => links.next(),
+        (Some(_), _) => colliders.next(),
+        (None, _) => links.next(),
+    })
 }
 
 /// The parts of some colliders.

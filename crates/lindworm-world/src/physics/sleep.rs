@@ -338,9 +338,11 @@ pub fn groups(tick: &Tick) -> (List<Option<u32>>, u32) {
     let mut swinging = Vec::new();
     for line in solver.ropes.iter() {
         join(line.movers());
-        // What hangs on a rope that still moves goes on moving too.
-        if line.cord.calm < PATIENCE {
+        // What hangs on a rope that still moves goes on moving too, and so does all that
+        // touches a solid one, which is computed all the time.
+        if line.cord.calm < PATIENCE || line.is_solid {
             swinging.extend(line.movers());
+            swinging.extend(line.links.iter().copied().filter(|mover| *mover != 0));
         }
     }
     for (id, index) in bodies {

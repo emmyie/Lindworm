@@ -132,6 +132,8 @@ pub struct Part {
     pub convex: Option<Convex>,
     /// The body that it belongs to, if that sleeps.
     pub sleeper: Option<EntityId>,
+    /// For a point of a solid rope, its number from 1 on. Otherwise 0.
+    pub link: u32,
 }
 
 /// Two parts that could meet during the tick.
@@ -399,6 +401,9 @@ impl Contact {
         let movers = parts.map(|part| part.mover);
         let [a, b] = movers.map(|mover| &live[mover]);
         let Meeting { point, away, gap, key } = *meeting;
+        // All points of a rope have the same shape, so their number is what tells them apart.
+        let link = parts[0].link.wrapping_add(parts[1].link);
+        let key = key.wrapping_add(link.wrapping_mul(0x9E37_79B9));
         let arms = [point - a.position(), point - b.position()];
         let weight = |way| Fine::ONE.over(a.give(arms[0], way) + b.give(arms[1], way));
         let before = grips.iter().find(|grip| grip.key == key);

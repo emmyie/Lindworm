@@ -93,10 +93,34 @@ fn part(
         tile: None,
         convex,
         sleeper: None,
+        link: 0,
     })
 }
 
 impl Part {
+    /// A point of a solid rope: a small circle around a mover of its own.
+    pub fn link(object: EntityId, mover: u32, radius: Fine, number: u32) -> Part {
+        let half = Fine2::new(radius, radius).widened();
+        Part {
+            object,
+            mover,
+            offset: Fine2::ZERO,
+            reach: half.length(),
+            turn: 0,
+            half,
+            is_round: true,
+            is_solid: true,
+            is_platform: false,
+            is_plain: true,
+            // The same as that of a collider that says nothing about friction.
+            grip: Fine::ratio(1, 2).root(),
+            tile: None,
+            convex: None,
+            sleeper: None,
+            link: number,
+        }
+    }
+
     /// Around all places where it can be in this tick, if it belongs to this mover.
     pub fn area(&self, mover: &Mover) -> Area {
         let solid = self.solid_of(mover);
@@ -138,6 +162,7 @@ impl<'a> Tiling<'a> {
             tile: None,
             convex: None,
             sleeper,
+            link: 0,
         };
         let (position, along) = (map.place.position.into(), map.along());
         Tiling { map, around, position, along, reach: half.length(), model }

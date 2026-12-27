@@ -14,10 +14,16 @@ use super::list::List;
 use super::live::Live;
 use super::matrix::Matrix;
 use super::sleep::CALM;
-use super::solver::{FASTEST, STEP, STEPS_PER_SECOND};
+use super::solver::{FASTEST, Mover, STEP, STEPS_PER_SECOND};
 
 /// Pieces are never longer than this. Shorter ones bend more smoothly and cost more time.
 const PIECE: Fx = Fx::ratio(1, 4);
+
+/// The pieces of a solid rope are shorter, so that what lies on it does not feel its points.
+const SOLID_PIECE: Fx = Fx::ratio(1, 8);
+
+/// A point of a solid rope is at least this heavy, or what stands on it would sink through.
+const SOLID_HEFT: Fx = Fx::ratio(1, 32);
 
 /// How often the pulls are worked out in one go, if a piece is still off by more than
 /// [`ENOUGH`]. A rope with a usual load needs one.
@@ -49,11 +55,12 @@ pub struct Cord {
     pub calm: u8,
     /// Sums up what it hung on when it came to rest.
     pub seal: u64,
+    pub is_odd: bool,
 }
 
 impl StateHash for Cord {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Cord { start, long, points, speeds, tensions, torn, loose, calm, seal } = self;
+        let Cord { start, long, points, speeds, tensions, torn, loose, calm, seal, is_odd } = self;
         start.hash_into(hasher);
         long.hash_into(hasher);
         points.hash_into(hasher);
@@ -63,22 +70,25 @@ impl StateHash for Cord {
         loose.hash_into(hasher);
         calm.hash_into(hasher);
         seal.hash_into(hasher);
+        is_odd.hash_into(hasher);
     }
 }
 
 /// How many pieces a rope of this length has.
-fn pieces(long: Fx) -> u32 {
-    let pieces = long.raw().max(0).unsigned_abs().div_ceil(PIECE.raw().unsigned_abs());
+fn pieces(long: Fx, is_solid: bool) -> u32 {
+    let piece = if is_solid { SOLID_PIECE } else { PIECE };
+    let pieces = long.raw().max(0).unsigned_abs().div_ceil(piece.raw().unsigned_abs());
     u32::try_from(pieces).unwrap_or(u32::MAX).max(2)
 }
 
 impl Cord {
     /// A rope that lies straight from one end to the other. One with a loose end lies from
     /// `from` toward `toward`, as long as it is.
-    pub fn new(start: Fine2, from: Fine2, toward: Fine2, long: Fx, is_loose: bool) -> Cord {
+    pub fn new(start: Fine2, from: Fine2, toward: Fine2, of: &Of, is_loose: bool) -> Cord {
+        let long = of.long;
         let apart = toward - from;
         let far = apart.length();
-        let count = pieces(long);
+        let count = pieces(long, of.is_solid);
         let step = if is_loose {
             let way = if far == Fine::ZERO { Fine2::UP } else { apart * Fine::ONE.over(far) };
             way * Fine::from(long)
@@ -97,6 +107,7 @@ impl Cord {
             loose: is_loose,
             calm: 0,
             seal: 0,
+            is_odd: false,
         }
     }
 
@@ -109,6 +120,12 @@ impl Cord {
         let middle = |piece: u32| (self.points[piece] + self.points[piece + 1]) * Fine::ratio(1, 2);
         let closest = (0..self.count()).min_by_key(|piece| (middle(*piece) - near).length());
         closest.is_some_and(|piece| self.tear(piece))
+    }
+
+    /// Whether no piece holds this point any more. The one on the object always is held.
+    pub fn is_gone(&self, point: u32) -> bool {
+        let is_torn = |piece: u32| self.torn.binary_search(&piece).is_ok();
+        point > 0 && is_torn(point - 1) && (point == self.count() || is_torn(point))
     }
 
     /// A rope tears once. What is then on neither end is gone.
@@ -124,8 +141,8 @@ impl Cord {
 
     /// Adds or takes away pieces next to the end on the object, as a winch does, until there
     /// are as many as this length needs.
-    pub fn resize(&mut self, long: Fx) {
-        let wanted = pieces(long);
+    pub fn resize(&mut self, long: Fx, is_solid: bool) {
+        let wanted = pieces(long, is_solid);
         while self.count() < wanted {
             let between = (self.points[0] + self.points[1]) * Fine::ratio(1, 2);
             self.points.insert(1, between);
@@ -169,6 +186,9 @@ pub struct Line {
     pub object: EntityId,
     pub cord: Cord,
     pub ends: [End; 2],
+    pub is_solid: bool,
+    /// The mover of each point of a solid rope, which other things can meet. 0 for none.
+    pub links: List<u32>,
     /// The mass of each point between the ends, and the length of each piece.
     heft: Fine,
     length: Fine,
@@ -180,8 +200,8 @@ pub struct Line {
     pulls: List<Fine>,
     /// The pushes that each piece needed in the small steps of this tick.
     pub loads: List<Fine>,
-    /// What the ends on bodies were given in this small step, as weight times how far.
-    given: [Fine2; 2],
+    /// What the points on movers were given in this small step, as weight times how far.
+    given: List<Fine2>,
     chain: Chain,
     change: Change,
     nodes: List<Node>,
@@ -191,6 +211,7 @@ pub struct Line {
 /// What a line needs to know of the component.
 pub struct Of {
     pub long: Fx,
+    pub is_solid: bool,
     pub weight: Fx,
     pub gravity: Fx,
     pub drag: Fx,
@@ -201,10 +222,14 @@ impl Line {
         let count = cord.count();
         let count_of = Fine::ratio(count.into(), 1);
         let loads = (0..count).map(|_| Fine::ZERO).collect();
+        let heft = Fine::from(of.weight.max(Fx::ratio(1, 100))).over(count_of);
+        let least = if of.is_solid { Fine::from(SOLID_HEFT) } else { Fine::ZERO };
         Line {
             object,
             ends,
-            heft: Fine::from(of.weight.max(Fx::ratio(1, 100))).over(count_of),
+            is_solid: of.is_solid,
+            links: (0..=count).map(|_| 0).collect(),
+            heft: heft.max(least),
             length: Fine::from(of.long).over(count_of),
             gravity: of.gravity.into(),
             drag: of.drag.into(),
@@ -212,7 +237,7 @@ impl Line {
             free: cord.points.clone(),
             pulls: (0..count).map(|_| Fine::ZERO).collect(),
             loads,
-            given: [Fine2::ZERO; 2],
+            given: (0..=count).map(|_| Fine2::ZERO).collect(),
             chain: Chain::default(),
             change: Change::default(),
             nodes: List::new(),
@@ -221,7 +246,32 @@ impl Line {
         }
     }
 
-    /// The movers that it pushes.
+    /// The points of a solid rope that need a mover, each with whether things can meet it.
+    pub fn loose_points(&self) -> Vec<(u32, bool)> {
+        let last = self.cord.count();
+        let is_held = |point| self.on(point).is_some();
+        let free = (0..=last).filter(|point| !is_held(*point) && !self.cord.is_gone(*point));
+        let met = |point| {
+            // Next to an end, it is inside of what the end is on.
+            (point, !(point == 1 || point + 1 == last && is_held(last)))
+        };
+        free.map(met).collect()
+    }
+
+    /// The mover of a point that is on nothing, for a solid rope.
+    pub fn mover(&self, point: u32) -> Mover {
+        Mover {
+            position: self.cord.points[point],
+            velocity: self.cord.speeds[point],
+            lightness: Fine::ONE.over(self.heft),
+            gravity: self.gravity,
+            drag: self.drag,
+            along: Fine2::RIGHT,
+            ..Mover::default()
+        }
+    }
+
+    /// The movers at its ends, which it may share with other ropes.
     pub fn movers(&self) -> [u32; 2] {
         self.ends.map(End::mover)
     }
@@ -236,22 +286,40 @@ impl Line {
         [0, 1].into_iter().find(|end| self.at_end(*end) == point)
     }
 
-    /// Where an end that is on something is, and how fast, and the way to it from the middle.
-    fn anchor(&self, end: u32, live: &List<Live>) -> Option<(Fine2, Fine2, Fine2)> {
-        let End::On { mover, arm } = self.end(end) else { return None };
-        let arm = arm.turned(live[mover].along());
-        Some((live[mover].position() + arm, live[mover].speed_at(arm), arm))
-    }
-
     fn end(&self, end: u32) -> End {
         let [near, far] = self.ends;
         if end == 0 { near } else { far }
+    }
+
+    /// The mover that a point is on, with the way to it from the middle of the mover as that
+    /// is turned: an end on something, or a point of a solid rope.
+    fn on(&self, point: u32) -> Option<(u32, Fine2)> {
+        match self.end_at(point).map(|end| self.end(end)) {
+            Some(End::On { mover, arm }) => Some((mover, arm)),
+            _ => Some((self.links[point], Fine2::ZERO)).filter(|(mover, _)| *mover != 0),
+        }
+    }
+
+    /// Where a point that is on a mover is, and how fast, and the way to it from the middle.
+    fn anchor(&self, point: u32, live: &List<Live>) -> Option<(Fine2, Fine2, Fine2)> {
+        let (mover, arm) = self.on(point)?;
+        let arm = arm.turned(live[mover].along());
+        Some((live[mover].position() + arm, live[mover].speed_at(arm), arm))
     }
 
     /// Both ends on one mover would only push it against itself.
     fn is_on_one(&self) -> bool {
         let [a, b] = self.movers();
         a == b
+    }
+
+    /// Takes the points that are on movers along with them.
+    fn follow_movers(&mut self, live: &List<Live>) {
+        for point in 0..self.next.count() {
+            if let Some((at, speed, _)) = self.anchor(point, live) {
+                self.next[point] = at + speed * STEP;
+            }
+        }
     }
 
     /// Lets the points fall for one small step, as far as nothing holds them.
@@ -264,14 +332,9 @@ impl Line {
             self.free[at] = self.cord.points[at] + *speed * STEP;
             self.next[at] = self.free[at];
         }
-        for end in 0..2 {
-            if let Some((at, speed, _)) = self.anchor(end, live) {
-                let point = self.at_end(end);
-                self.next[point] = at + speed * STEP;
-            }
-        }
+        self.follow_movers(live);
         self.pulls.iter_mut().for_each(|pull| *pull = Fine::ZERO);
-        self.given = [Fine2::ZERO; 2];
+        self.given.iter_mut().for_each(|given| *given = Fine2::ZERO);
     }
 
     fn is_torn(&self, piece: u32) -> bool {
@@ -311,19 +374,17 @@ impl Line {
             let after = if at < last { toward(at) } else { Fine2::ZERO };
             let before = at.checked_sub(1).map_or(Fine2::ZERO, toward);
             let pulled = after - before;
-            let end = self.end_at(at);
-            let held = end.and_then(|end| Some((end, self.anchor(end, live)?)));
-            let node = match held {
-                Some((end, (_, _, arm))) => {
-                    let End::On { mover, .. } = self.end(end) else { continue };
-                    let mover = &live[mover];
-                    let is_pushed = mover.lightness() > Fine::ZERO && !self.is_on_one();
+            let node = match self.on(at) {
+                Some((number, arm)) => {
+                    let mover = &live[number];
+                    let is_end = self.end_at(at).is_some() && self.links[at] == 0;
+                    let is_pushed = mover.lightness() > Fine::ZERO && !(is_end && self.is_on_one());
                     let gives = is_pushed.then(|| {
-                        let across = arm.left();
+                        let across = arm.turned(mover.along()).left();
                         let turned = Matrix::outer(across, across).times(mover.turn_lightness());
                         (Matrix::even(mover.lightness()) + turned).inverse()
                     });
-                    Node { heft: gives, owed: pulled - *self.given_to(end) }
+                    Node { heft: gives, owed: pulled - self.given[at] }
                 }
                 None => {
                     let owed = pulled - (self.next[at] - self.free[at]) * self.heft;
@@ -334,20 +395,10 @@ impl Line {
         }
     }
 
-    fn given_to(&mut self, end: u32) -> &mut Fine2 {
-        let [near, far] = &mut self.given;
-        if end == 0 { near } else { far }
-    }
-
-    /// Pulls the points and what the ends are on, until no piece is longer than it should be.
+    /// Pulls the points and what they are on, until no piece is longer than it should be.
     pub fn pull(&mut self, live: &List<Live>) {
         for repeat in 0..REPEATS {
-            for end in 0..2 {
-                if let Some((at, speed, _)) = self.anchor(end, live) {
-                    let point = self.at_end(end);
-                    self.next[point] = at + speed * STEP;
-                }
-            }
+            self.follow_movers(live);
             let worst = self.measure();
             if repeat > 0 && worst < self.length * ENOUGH {
                 break;
@@ -365,16 +416,15 @@ impl Line {
         for at in 0..self.change.moved.count() {
             let moved = self.change.moved[at];
             let moved = part.map_or(moved, |part| moved * part);
-            match self.end_at(at).map(|end| (end, self.end(end))) {
-                Some((end, End::On { mover, arm })) => {
-                    if let Some(heft) = self.nodes[at].heft {
-                        let push = heft.of(moved);
-                        *self.given_to(end) += push;
-                        let arm = arm.turned(live[mover].along());
-                        live[mover].nudge(arm, push * STEPS_PER_SECOND);
-                    }
-                }
-                _ => self.next[at] += moved,
+            let Some((mover, arm)) = self.on(at) else {
+                self.next[at] += moved;
+                continue;
+            };
+            if let Some(heft) = self.nodes[at].heft {
+                let push = heft.of(moved);
+                self.given[at] += push;
+                let arm = arm.turned(live[mover].along());
+                live[mover].nudge(arm, push * STEPS_PER_SECOND);
             }
         }
         for (pull, pulled) in self.pulls.iter_mut().zip(self.change.pulled.iter()) {
@@ -385,15 +435,13 @@ impl Line {
 
     /// Moves the points to where they are after the small step.
     pub fn finish(&mut self, live: &List<Live>) {
-        for (at, point) in (0..).zip(self.cord.points.iter_mut()) {
-            self.cord.speeds[at] = (self.next[at] - *point) * STEPS_PER_SECOND;
-            *point = self.next[at];
-        }
-        for end in 0..2 {
-            if let Some((at, speed, _)) = self.anchor(end, live) {
-                let point = self.at_end(end);
-                (self.cord.points[point], self.cord.speeds[point]) = (at, speed);
-            }
+        for at in 0..self.cord.points.count() {
+            let held = self.anchor(at, live).map(|(to, speed, _)| (to, speed));
+            let moved = || {
+                let speed = (self.next[at] - self.cord.points[at]) * STEPS_PER_SECOND;
+                (self.next[at], speed)
+            };
+            (self.cord.points[at], self.cord.speeds[at]) = held.unwrap_or_else(moved);
         }
         self.gather_the_gone();
         let tensions = self.cord.tensions.iter_mut().zip(self.loads.iter_mut());
@@ -409,8 +457,7 @@ impl Line {
         let last = self.cord.count();
         for at in 1..=last {
             let is_anchored = at == last && matches!(self.ends[1], End::On { .. });
-            let is_gone = self.is_torn(at - 1) && (at == last || self.is_torn(at));
-            if is_gone && !is_anchored {
+            if self.cord.is_gone(at) && !is_anchored {
                 self.cord.points[at] = self.cord.points[at - 1];
                 self.cord.speeds[at] = Fine2::ZERO;
             }

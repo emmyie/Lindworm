@@ -66,7 +66,7 @@ impl Tick {
         let pair = [one.min(other), one.max(other)];
         let [a, b] = pair.map(|part| &self.solver.parts[part]);
         let is_same = a.object == b.object || a.mover == b.mover && a.mover != 0;
-        if is_same || self.known.is_known([a, b]) {
+        if is_same || self.known.is_known([a, b]) || self.goes_through([a, b]) {
             return;
         }
         let is_plain = a.is_plain && b.is_plain;
@@ -74,6 +74,15 @@ impl Tick {
             found.pairs.push(pair);
             found.near_sleepers.extend(self.gets_to_sleeper(pair).map(|sleeper| (pair, sleeper)));
         }
+    }
+
+    /// A rope goes through other ropes, and through what its far end is tied to.
+    fn goes_through(&self, [a, b]: [&Part; 2]) -> bool {
+        let tied = |link: &Part, other: &Part| {
+            let rope = || self.world.rope.get(link.object);
+            link.link > 0 && rope().is_some_and(|rope| rope.to == Some(other.object))
+        };
+        a.link > 0 && b.link > 0 || tied(a, b) || tied(b, a)
     }
 
     /// Takes a closer look at all that overlaps, and at the tiles close to it.

@@ -337,6 +337,7 @@ A rope from a point of the object to a point of another one, or of the backgroun
 | At | 0, 0 | The point of the object that the rope is tied to, seen from its middle |
 | There | 0, 3 | Where the far end is: seen from the middle of **To**, or else from where the object is at the start |
 | Loose | off | The far end hangs free. **There** then only says which way the rope lies at the start. |
+| Solid | off | Things touch it: it lies on floors, bends around corners and can carry somebody |
 | Length | 0 | How long it is, from 0 to 50 units. At 0, as long as the way between its ends at the start. |
 | Weight | 1 | What the whole rope weighs, from 0.1 to 20 |
 | Gravity | 20 | How fast it falls |

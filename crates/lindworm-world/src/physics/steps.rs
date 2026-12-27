@@ -53,6 +53,8 @@ enum Task {
     Push,
     /// Lets the points of the ropes fall.
     DropRopes,
+    /// Pulls the solid ropes, in turns with the contacts that push against them.
+    PullLinks,
     PullRopes,
     /// Puts the points of the ropes where they are after the step.
     MoveRopes,
@@ -339,7 +341,16 @@ impl Work for Steps {
                 pin.weigh(live);
             }),
             Task::DropRopes => ropes(&mut |line| line.start(live)),
-            Task::PullRopes => ropes(&mut |line| line.pull(live)),
+            Task::PullLinks => ropes(&mut |line| {
+                if line.is_solid {
+                    line.pull(live);
+                }
+            }),
+            Task::PullRopes => ropes(&mut |line| {
+                if !line.is_solid {
+                    line.pull(live);
+                }
+            }),
             Task::MoveRopes => ropes(&mut |line| line.finish(live)),
             Task::PushAgain => contacts(&mut |contact| contact.push_again(live)),
             Task::Push => contacts(&mut |contact| contact.push(live, true)),
@@ -392,6 +403,7 @@ impl Plan {
             for _ in 0..ROUNDS {
                 plan.add_colors(Task::PushPins, pins);
                 plan.add_colors(Task::Push, pairs);
+                plan.add_colors(Task::PullLinks, ropes);
             }
             // Once is enough for a rope, which goes on by itself until it is exact.
             plan.add_colors(Task::PullRopes, ropes);

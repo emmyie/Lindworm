@@ -155,7 +155,14 @@ This needs a **Length** to start from, not 0.
 
 Setting `world.rope[id].torn = false` puts a torn rope back as it was at the start.
 
-A rope only holds what its two ends are on. Nothing else is in its way: it goes through walls and floors.
+**Solid.** Without it, nothing is in the way of a rope: it goes through walls and floors. Turn **Solid** on, and it lies on floors, bends around corners and can carry somebody.
+
+Try it, for a rope bridge: add a floor on each side of a gap, add an empty object with a Rope at the edge of the left one, set **There** to the way to the right edge, such as `10, 0`, set **Length** to a bit more than that, such as `10.5`, and turn **Solid** on. Put a box with a Body above the middle, and start the game. The bridge sags under the box and carries it.
+
+- What stands on a solid rope touches it, so that `world.ground_under` finds it and a player can jump off.
+- It carries things that are far heavier than itself. More **Weight** makes it swing more slowly, not stronger.
+- A solid rope goes through other ropes, and through the object in **To**.
+- It takes about five times as much time as one that is not solid, and is computed even while it lies still. A bridge of 10 units is about half a millisecond in each tick.
 
 ## Touches
 

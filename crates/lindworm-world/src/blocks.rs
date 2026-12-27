@@ -298,6 +298,9 @@ pub struct Rope {
     pub there: Vec2,
     /// The far end hangs free. `there` then only says where the rope lies at the start.
     pub loose: bool,
+    /// Things touch it: it lies on floors, bends around corners and can carry somebody. That
+    /// takes more time, and each of its points then weighs at least 1/32.
+    pub solid: bool,
     /// How long it is. At 0, as long as the way between its ends at the start.
     #[range(0..=50)]
     pub length: Fx,
