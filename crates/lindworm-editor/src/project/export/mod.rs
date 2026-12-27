@@ -71,6 +71,8 @@ impl Platform {
 
 struct Running {
     platform: Platform,
+    /// Whether it is for development, so that the two kinds are told apart.
+    development: bool,
     since: Instant,
     step: String,
     remote: Remote,
@@ -82,7 +84,8 @@ pub struct Exporter {
     running: Option<Running>,
     /// With whether each of them is for development.
     waiting: Vec<(Platform, bool)>,
-    failed: Vec<(Platform, String)>,
+    /// With whether each was for development.
+    failed: Vec<(Platform, bool, String)>,
     /// Makes exports for whoever works on the game, in which F3 shows how long it takes.
     /// They go to a folder of their own, so that none of them is handed to players.
     pub development: bool,
@@ -101,13 +104,24 @@ impl Exporter {
     /// If the game cannot start without the editor.
     pub fn start(&mut self, platform: Platform) -> Result<(), String> {
         make_independent(&self.folder)?;
-        self.failed.retain(|(other, _)| *other != platform);
-        if self.is_running(platform) || self.is_waiting(platform) {
+        let development = self.development;
+        self.failed.retain(|(other, kind, _)| *other != platform || *kind != development);
+        // Asking for the other kind while one runs queues it, instead of doing nothing.
+        if self.asked(platform, development) {
             return Ok(());
         }
-        self.waiting.push((platform, self.development));
+        self.waiting.push((platform, development));
         self.start_next();
         Ok(())
+    }
+
+    /// Whether this kind of export for the platform was already asked for, running or waiting.
+    fn asked(&self, platform: Platform, development: bool) -> bool {
+        let running = self.running.as_ref().is_some_and(|running| {
+            running.platform == platform && running.development == development
+        });
+        running
+            || self.waiting.iter().any(|(other, kind)| *other == platform && *kind == development)
     }
 
     fn start_next(&mut self) {
@@ -119,7 +133,7 @@ impl Exporter {
         let remote = job::start(move |job| export(&folder, (platform, development), job));
         let step = "Starting".to_owned();
         let since = Instant::now();
-        self.running = Some(Running { platform, since, step, remote });
+        self.running = Some(Running { platform, development, since, step, remote });
     }
 
     pub fn stop(&mut self, platform: Platform) {
@@ -135,8 +149,10 @@ impl Exporter {
             match message {
                 Message::Step(step) => running.step = step,
                 Message::Done(result) => {
-                    let platform = running.platform;
-                    self.failed.extend(result.clone().err().map(|problem| (platform, problem)));
+                    let (platform, development) = (running.platform, running.development);
+                    self.failed.extend(
+                        result.clone().err().map(|problem| (platform, development, problem)),
+                    );
                     self.running = None;
                     self.start_next();
                     return Some((platform, result));
@@ -144,10 +160,6 @@ impl Exporter {
             }
         }
         None
-    }
-
-    pub fn is_running(&self, platform: Platform) -> bool {
-        self.running.as_ref().is_some_and(|running| running.platform == platform)
     }
 
     pub fn is_waiting(&self, platform: Platform) -> bool {
@@ -160,11 +172,15 @@ impl Exporter {
         Some((running.platform, &running.step, running.since.elapsed()))
     }
 
-    pub fn problem(&self, platform: Platform) -> Option<&str> {
-        self.failed.iter().find(|(other, _)| *other == platform).map(|(_, text)| text.as_str())
+    /// What went wrong with this kind of export for the platform, if it did.
+    pub fn problem(&self, platform: Platform, development: bool) -> Option<&str> {
+        self.failed
+            .iter()
+            .find(|(other, kind, _)| *other == platform && *kind == development)
+            .map(|(_, _, text)| text.as_str())
     }
 
-    /// The exported game, and when it was made.
+    /// The exported game, and when it was made, of the kind that `development` is set to.
     pub fn exported(&self, platform: Platform) -> Option<(PathBuf, SystemTime)> {
         let path = goal(&self.folder, (platform, self.development));
         let changed = fs::metadata(&path).and_then(|data| data.modified()).ok()?;
@@ -379,6 +395,24 @@ mod tests {
             files.push(file(new));
             assert_ne!(file_stamp(&files), before, "{new}");
         }
+    }
+
+    #[test]
+    fn the_two_kinds_of_an_export_are_told_apart() {
+        let root = std::env::temp_dir().join(format!("lindworm-kinds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = Folder::create(&root, "Night garden").unwrap();
+        let mut exporter = Exporter::new(folder);
+        // One kind waiting must not answer for the other, where asking again did nothing.
+        exporter.waiting.push((Platform::Linux, false));
+        assert!(exporter.asked(Platform::Linux, false));
+        assert!(!exporter.asked(Platform::Linux, true));
+        // And a failure of one kind is not shown for the other.
+        exporter.failed.push((Platform::Linux, true, "dev broke".to_owned()));
+        exporter.failed.push((Platform::Linux, false, "normal broke".to_owned()));
+        assert_eq!(exporter.problem(Platform::Linux, true), Some("dev broke"));
+        assert_eq!(exporter.problem(Platform::Linux, false), Some("normal broke"));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

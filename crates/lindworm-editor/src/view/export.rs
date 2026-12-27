@@ -28,8 +28,10 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> bool {
     let about = ui.wrap(ABOUT, Style::Body, WIDTH - 40.0);
     let mut height = 40.0 + about.len() as f32 * 19.0 + 12.0 + 36.0 + 46.0 + 32.0;
     let mut rows = Vec::new();
+    let development = workspace.exporter.development;
     for platform in Platform::all() {
-        let problem = workspace.exporter.problem(*platform).unwrap_or_default().to_owned();
+        let problem =
+            workspace.exporter.problem(*platform, development).unwrap_or_default().to_owned();
         let mut lines = ui.wrap(&problem, Style::Small, WIDTH - 40.0 - 66.0);
         lines.truncate(MOST_LINES);
         let more = if lines.is_empty() { 0.0 } else { lines.len() as f32 * LINE + 10.0 };
@@ -125,7 +127,7 @@ fn show_platform(
         (format!("{step}, {} s", time.as_secs()), ui.theme.warning)
     } else if exporter.is_waiting(platform) {
         ("Waiting".to_owned(), ui.theme.warning)
-    } else if exporter.problem(platform).is_some() {
+    } else if exporter.problem(platform, exporter.development).is_some() {
         ("It did not work:".to_owned(), ui.theme.bad)
     } else if let Some((_, time)) = exported {
         (format!("Exported {}", time_since(time)), ui.theme.good)
