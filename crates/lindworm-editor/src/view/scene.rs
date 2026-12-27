@@ -881,6 +881,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
     let mut sketch = Sketch::new(&mut canvas, scenery, point);
 
     let stage = &workspace.stage;
+    let selected: HashSet<u32> = workspace.selection.iter().copied().collect();
     if workspace.view.colliders {
         for (figure, is_platform) in stage.colliders() {
             let color = ui.theme.good.opacity(if is_platform { OPEN } else { 1.0 });
@@ -896,7 +897,7 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
         sketch.outline(stage.bounds(camera), false, 1.0, color);
     }
     for &area in pick::areas(workspace).iter().filter(|id| !stage.is_hidden(**id)) {
-        let is_selected = workspace.selection.contains(&area);
+        let is_selected = selected.contains(&area);
         let color = if is_selected { ui.accent } else { ui.theme.muted.opacity(0.5) };
         if stage.sized(area) == Sized::Acoustics {
             sketch.outline(stage.bounds(area), false, 1.0, color);
@@ -907,11 +908,12 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
         sketch.outline(screen, false, 1.0, color);
     }
     for &id in pick::joints(workspace).iter().filter(|id| !stage.is_hidden(**id)) {
-        let is_selected = workspace.selection.contains(&id);
+        let is_selected = selected.contains(&id);
         let color = if is_selected { ui.accent } else { ui.theme.muted };
         draw_joints(&mut sketch, workspace, ui, id, color);
     }
-    for id in &workspace.selection {
+    let decorated = pick::decorated(workspace);
+    for id in workspace.selection.iter().filter(|id| decorated.contains(id)) {
         if let Some(reach) = workspace.reach_of(*id).filter(|_| !stage.is_hidden(*id)) {
             let bounds = Bounds { angle: 0.0, half: [reach.into(); 2], ..stage.bounds(*id) };
             sketch.outline(bounds, true, 1.0, ui.theme.muted.opacity(0.7));
@@ -940,7 +942,12 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
         let color = ui.accent.opacity(0.55);
         outline_object(workspace, &mut sketch, hovered, 1.0, color);
     }
-    for id in &workspace.selection {
+    // Outlines outside of the view are left out, so that everything in a large scene can be
+    // selected.
+    let half = [area.width, area.height].map(|side| f64::from(side / 2.0 * point));
+    let margin = f64::from(16.0 * point);
+    let is_near = |id: &&u32| is_in_view(stage.bounds(**id), view.camera, half, margin);
+    for id in workspace.selection.iter().filter(is_near) {
         outline_object(workspace, &mut sketch, *id, 1.5, ui.accent);
         // The collider of a sprite would not be seen otherwise.
         if let Some(figure) = drawing::edited(workspace, *id).and_then(|(part, _)| {
@@ -977,6 +984,12 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
         _ => {}
     }
     canvas
+}
+
+/// Whether any of a box can be in the view, which goes `half` to each side of the camera.
+fn is_in_view(bounds: Bounds, camera: At, half: At, margin: f64) -> bool {
+    let reach = bounds.half[0].hypot(bounds.half[1]) + margin;
+    (0..2).all(|axis| (bounds.center[axis] - camera[axis]).abs() <= half[axis] + reach)
 }
 
 /// A form while it is drawn.

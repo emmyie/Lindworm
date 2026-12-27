@@ -78,6 +78,9 @@ pub struct Lists {
     /// Those with sound effects.
     pub areas: OnceCell<Vec<u32>>,
     pub joints: OnceCell<Vec<u32>>,
+    /// Those with a reach, an area, a ground line or a place where particles appear, which
+    /// show while they are selected.
+    pub decorated: OnceCell<HashSet<u32>>,
     pub maps: OnceCell<Vec<u32>>,
 }
 

@@ -1,6 +1,6 @@
 //! Which object of the scene is at a place.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lindworm_link::{Drawn, DrawnLook, Scenery};
 use lindworm_world::SceneObject;
@@ -75,7 +75,8 @@ pub fn named_at(workspace: &Workspace, at: At) -> Vec<u32> {
 /// before anything small.
 pub fn grabbed_at(workspace: &Workspace, at: At) -> Option<u32> {
     let hits = all_hits(workspace, at);
-    let is_selected = |id: &u32| workspace.selection.contains(id);
+    let selected: HashSet<u32> = workspace.selection.iter().copied().collect();
+    let is_selected = |id: &u32| selected.contains(id);
     // A selected mark or frame, or a small selected object, is what was pointed at.
     let pointed = hits.iter().find(|hit| !hit.is_background && is_selected(&hit.object));
     if let Some(hit) = pointed {
@@ -127,7 +128,7 @@ fn all_hits(workspace: &Workspace, at: At) -> Vec<Hit> {
     let scenery = &workspace.stage.scenery;
     let items = scenery.items.iter().rev();
     let items = items.map(|item| (item, paint::bounds(scenery, item)));
-    hits(workspace, items, &marks(workspace), &frames_at(workspace, at), at)
+    hits(workspace, items, &marks(workspace), &frames_at(workspace, at), at).collect()
 }
 
 /// How far a mark reaches in the scene.
@@ -136,19 +137,20 @@ fn reach_of_marks(workspace: &Workspace) -> f64 {
 }
 
 /// Small things that are drawn, then marks, then frames of cameras, then
-/// backgrounds, which maps always are, and last what repeats without end. Locked objects are left out. `items` come from the
-/// front to the back.
-fn hits<'a>(
-    workspace: &Workspace,
-    items: impl Iterator<Item = (&'a Drawn, Bounds)>,
-    marks: &[Mark],
-    frames: &[u32],
+/// backgrounds, which maps always are, and last what repeats without end. Locked objects are
+/// left out. `items` come from the front to the back. The marks are only looked through as far
+/// as the hits are taken, because many of them can be at one place.
+fn hits<'a, 'w, I: Iterator<Item = (&'a Drawn, Bounds)>>(
+    workspace: &'w Workspace,
+    items: I,
+    marks: &'w [Mark],
+    frames: &'w [u32],
     at: At,
-) -> Vec<Hit> {
+) -> impl Iterator<Item = Hit> + use<'a, 'w, I> {
     let (stage, scenery) = (&workspace.stage, &workspace.stage.scenery);
     let zoom = workspace.view.scene.zoom();
     let reach = reach_of_marks(workspace);
-    let is_near = |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
+    let is_near = move |(_, [x, y]): &&Mark| (x - at[0]).hypot(y - at[1]) < reach;
     // Next to a mark, small things are not made larger, so that it stays in reach.
     let by_mark = marks.iter().any(|mark| is_near(&mark));
     let mut drawn = Vec::new();
@@ -184,14 +186,9 @@ fn hits<'a>(
     let front = pointed.map(|object| Hit { object, is_background: false });
     let back = backgrounds.into_iter().chain(everywhere);
     let back = back.map(|object| Hit { object, is_background: true });
-    let mut found: Vec<Hit> = Vec::new();
-    for hit in front.chain(back) {
-        let is_known = found.iter().any(|other| other.object == hit.object);
-        if !is_known && !workspace.is_locked(hit.object) {
-            found.push(hit);
-        }
-    }
-    found
+    let mut known = HashSet::new();
+    let all = front.chain(back);
+    all.filter(move |hit| known.insert(hit.object) && !workspace.is_locked(hit.object))
 }
 
 /// Whether a list that scrolls does not show the item at this point.
@@ -307,7 +304,7 @@ impl<'a> Squares<'a> {
         let mut places: Vec<usize> = square.items.iter().chain(&self.large).copied().collect();
         places.sort_unstable();
         let items = places.into_iter().map(|place| self.items[place]);
-        hits(self.workspace, items, &square.marks, &[], at).first().map(|hit| hit.object)
+        hits(self.workspace, items, &square.marks, &[], at).next().map(|hit| hit.object)
     }
 }
 
@@ -352,6 +349,15 @@ fn is_frame(sized: Sized) -> bool {
     matches!(sized, Sized::Camera | Sized::Acoustics)
 }
 
+/// The objects that can show more than an outline while they are selected.
+pub fn decorated(workspace: &Workspace) -> &HashSet<u32> {
+    let find = || {
+        let components = ["sound", "camera", "drawing", "particles"];
+        components.into_iter().flat_map(|name| objects_with(workspace, name)).collect()
+    };
+    workspace.stage.lists.decorated.get_or_init(find)
+}
+
 /// The objects with a hinge or a rail.
 pub fn joints(workspace: &Workspace) -> &[u32] {
     let find = || {
@@ -386,6 +392,9 @@ pub fn objects_with<'a>(
 
 #[cfg(test)]
 mod tests {
+    use lindworm_document::Change;
+    use lindworm_world::Scene;
+
     use super::*;
     use crate::actions::part;
     use crate::trial::Bench;
@@ -393,6 +402,24 @@ mod tests {
     fn update(workspace: &mut Workspace) {
         workspace.select(None);
         workspace.update(std::time::Duration::ZERO, |_| lindworm_link::Inputs::default());
+    }
+
+    #[test]
+    fn many_objects_at_one_place_are_picked_quickly() {
+        let mut bench = Bench::empty("stacked", "Stacked");
+        let workspace = &mut bench.workspace;
+        let mut text = String::from("lindworm-scene 1\n");
+        for number in 0..20_000 {
+            text += &format!("\nobject {:08x} Spawn\n  place\n", number + 1000);
+        }
+        let objects = Scene::parse(&text).unwrap().objects.into_iter().enumerate().collect();
+        workspace.document.apply("Add", [Change::Insert(objects)]);
+        update(workspace);
+        // Comparing each mark with all others, and each of those with all before it, took hours.
+        let marks = marks(workspace);
+        let squares = Squares::new(workspace, &marks);
+        assert!(marks.iter().all(|(_, place)| squares.top_at(*place).is_some()));
+        assert_eq!(objects_at(workspace, [0.0; 2]).len(), 20_000);
     }
 
     /// A box with its middle at a place. It is a background from 4 units on.
@@ -469,7 +496,7 @@ mod tests {
             let scenery = &workspace.stage.scenery;
             let items = scenery.items.iter().rev();
             let items = items.map(|item| (item, paint::bounds(scenery, item)));
-            let top = hits(workspace, items, &marks, &[], *place).first().map(|hit| hit.object);
+            let top = hits(workspace, items, &marks, &[], *place).next().map(|hit| hit.object);
             assert_eq!(squares.top_at(*place), top);
             covered += u32::from(top != Some(*id));
         }

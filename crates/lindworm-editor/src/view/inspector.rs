@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use lindworm_draw::Color;
@@ -51,6 +52,40 @@ pub struct InspectorState {
     pub counted: CountedMap,
     /// How far down each component was drawn the last time.
     tops: HashMap<String, f32>,
+    compared: RefCell<Compared>,
+}
+
+/// Which fields have the same value in all selected objects, and which any of them sets itself.
+/// Going through many objects takes long, so that it is only done again once the scene or the
+/// selection changes.
+#[derive(Default)]
+struct Compared {
+    /// The revision of the document, the scene that is open and the selection.
+    of: (u64, String, Vec<u32>),
+    /// By component, field and default.
+    found: HashMap<[String; 3], [bool; 2]>,
+}
+
+impl Compared {
+    /// Whether all have the same value, and whether any sets it.
+    fn of_field(&mut self, workspace: &Workspace, component: &str, field: &FieldInfo) -> [bool; 2] {
+        let (revision, scene) = (workspace.document.revision(), workspace.document.name());
+        if (self.of.0, &*self.of.1, &self.of.2) != (revision, scene, &workspace.selection) {
+            self.of = (revision, scene.to_owned(), workspace.selection.clone());
+            self.found.clear();
+        }
+        let key = [component, &field.name, &field.default].map(str::to_owned);
+        *self.found.entry(key).or_insert_with(|| compare(workspace, component, field))
+    }
+}
+
+fn compare(workspace: &Workspace, component: &str, field: &FieldInfo) -> [bool; 2] {
+    let mut own = workspace.selected().filter_map(|object| object.part(component));
+    let is_set = own.any(|part| part.field(&field.name).is_some());
+    let mut objects = workspace.selected_whole();
+    let Some(first) = objects.next() else { return [false, is_set] };
+    let value = value_of(&first, component, field);
+    [objects.all(|object| value_of(&object, component, field) == value), is_set]
 }
 
 /// How many tiles the map that was shown last has, so that a large one is not read in
@@ -806,22 +841,15 @@ fn shared_value<'a>(
     component: &str,
     field: &'a FieldInfo,
 ) -> (Option<Cow<'a, str>>, bool) {
-    let mut own = workspace.selected().filter_map(|object| object.part(component));
-    let is_set = own.any(|part| part.field(&field.name).is_some());
-    let mut shared = None;
-    for object in workspace.selected_whole() {
-        // The cells of a large map are many megabytes, and are not copied.
-        let value = match object {
-            Cow::Borrowed(object) => Cow::Borrowed(value_of(object, component, field)),
-            Cow::Owned(object) => Cow::Owned(value_of(&object, component, field).to_owned()),
-        };
-        match &shared {
-            None => shared = Some(value),
-            Some(other) if *other != value => return (None, is_set),
-            Some(_) => {}
-        }
-    }
-    (shared, is_set)
+    let compared = &workspace.view.inspector.compared;
+    let [is_same, is_set] = compared.borrow_mut().of_field(workspace, component, field);
+    let first = workspace.selected_whole().next().filter(|_| is_same);
+    // The cells of a large map are many megabytes, and are not copied.
+    let value = first.map(|object| match object {
+        Cow::Borrowed(object) => Cow::Borrowed(value_of(object, component, field)),
+        Cow::Owned(object) => Cow::Owned(value_of(&object, component, field).to_owned()),
+    });
+    (value, is_set)
 }
 
 /// What the button says that takes an own value away from the selected objects.
@@ -1894,6 +1922,28 @@ mod tests {
         };
         assert_eq!(new(true), ["enemy", "enemy", "enemy, wall"]);
         assert_eq!(new(false), ["", "", "wall"]);
+    }
+
+    /// The comparison of all selected objects is remembered, which must not outlive a change.
+    #[test]
+    fn what_several_objects_share_follows_the_scene_and_the_selection() {
+        let mut bench = Bench::empty("shared", "Shared");
+        let workspace = &mut bench.workspace;
+        let ids = [0, 1].map(|_| {
+            let shape = crate::actions::part("shape", &[("color", "ff0000")]);
+            workspace.add_object("Box", None, [0.0; 2], vec![shape])
+        });
+        workspace.selection = ids.to_vec();
+        let color = FieldInfo { name: "color".to_owned(), ..field(FieldKind::Color, None) };
+        let shared = |workspace: &Workspace| owned_value(workspace, "shape", &color);
+        assert_eq!(shared(workspace).as_deref(), Some("ff0000"));
+        workspace.set_fields("shape", "color", vec![(ids[1], "00ff00".to_owned())], None);
+        assert_eq!(shared(workspace), None);
+        workspace.selection = vec![ids[1]];
+        assert_eq!(shared(workspace).as_deref(), Some("00ff00"));
+        workspace.undo().unwrap();
+        workspace.selection = ids.to_vec();
+        assert_eq!(shared(workspace).as_deref(), Some("ff0000"));
     }
 
     /// The opacity of a copy can be the one that its scene gives it.
