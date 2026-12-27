@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::calls::Calls;
 use super::edits::given;
+use crate::brush::has_room;
 use crate::layout::{self, Layout};
 use crate::motions::{Motion, set_motion};
 
@@ -96,8 +97,8 @@ impl Painting {
         let mut paints = Vec::new();
         // A `size` of billions of cells can ask for more than the computer has.
         let cells = u64::from(width.unsigned_abs()) * u64::from(height.unsigned_abs());
-        let room = usize::try_from(cells).ok().filter(|cells| paints.try_reserve(*cells).is_ok());
-        if room.is_none() {
+        let room = usize::try_from(cells).ok().filter(|_| has_room(cells));
+        if room.is_none_or(|cells| paints.try_reserve(cells).is_err()) {
             return Err(format!("there is not enough memory for {cells} cells"));
         }
         for (row, y) in pattern.iter().cycle().zip((0..height).rev()) {

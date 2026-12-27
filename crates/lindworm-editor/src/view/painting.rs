@@ -16,7 +16,7 @@ use super::picture::{cell, draw_cuts, frame_at, frame_of, place_picture};
 use super::tile_cells;
 use crate::assets::Asset;
 use crate::behind::{self, Behind, Watch};
-use crate::brush::{Brush, Stamp, Way, alike, all_between, corners, count_between, line};
+use crate::brush::{Brush, Stamp, Way, alike, all_between, corners, count_between, has_room, line};
 use crate::outline::At;
 use crate::stage::{self, Bounds, Side, decimal};
 use crate::workspace::{Tool, Workspace};
@@ -86,6 +86,14 @@ impl Stroke {
     }
 }
 
+/// Why cells cannot be painted.
+enum Refused {
+    /// The picture has no tiles for the kind of this name.
+    NoTiles(String),
+    /// There is not enough memory for so many cells.
+    NoRoom(u64),
+}
+
 /// One change of the cells of a map by the mouse.
 struct Step {
     way: Way,
@@ -119,7 +127,7 @@ impl Step {
         cells: &mut Cells,
         sheet: Option<&Sheet>,
         watch: &Watch,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Refused> {
         let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
         let mut go_on = |done: u64, all: u64| watch.go_on(done as usize, all as usize);
         let brush = self.brush.as_ref();
@@ -140,13 +148,28 @@ impl Step {
                 let area = corners(self.from, self.to);
                 // The tiles of a stamp in a rectangle begin at its lower left corner.
                 let what = (brush, area[0], grid);
+                // Only the cells with a tile can be emptied, however large the rectangle is.
+                if brush.is_none() {
+                    let there = cells.within(area[0], area[1]).map(|(cell, _)| cell);
+                    let there: Vec<Cell> = there.collect();
+                    return put(cells, sheet, what, there, &mut go_on);
+                }
+                let count = count_between(area);
+                if !has_room(count) {
+                    return Err(Refused::NoRoom(count));
+                }
                 put(cells, sheet, what, all_between(area), &mut go_on)
             }
             Way::Fill => {
                 let none = Sheet::new("");
-                let mut found = |done| watch.go_on(done, 0);
+                let mut too_many = None;
+                let mut found = |done| {
+                    // Room for as many again, before the search goes on to find them.
+                    too_many = (!has_room(2 * done as u64)).then_some(done as u64);
+                    too_many.is_none() && watch.go_on(done, 0)
+                };
                 let Some(found) = alike(cells, sheet.unwrap_or(&none), self.to, &mut found) else {
-                    return Ok(false);
+                    return too_many.map_or(Ok(false), |count| Err(Refused::NoRoom(count)));
                 };
                 put(cells, sheet, what, found, &mut go_on)
             }
@@ -162,19 +185,20 @@ fn put(
     (brush, origin, grid): (Option<&Brush>, Cell, Grid),
     at: impl IntoIterator<Item = Cell>,
     go_on: &mut dyn FnMut(u64, u64) -> bool,
-) -> Result<bool, String> {
+) -> Result<bool, Refused> {
     let at = at.into_iter().filter(|cell| Cells::is_possible(*cell));
     let one = match brush {
         // Each cell has another tile of it.
         Some(stamp @ Brush::Stamp(_)) => {
-            return paint_while(cells, sheet, &stamp.paint(grid, origin, at), go_on);
+            let painted = stamp.paint(grid, origin, at);
+            return paint_while(cells, sheet, &painted, go_on).map_err(Refused::NoTiles);
         }
         Some(Brush::Kind(name)) => Paint::Kind(name.clone()),
         None => Paint::Nothing,
     };
     // All share it, which saves memory in large areas.
     let painted: Vec<(Cell, &Paint)> = at.map(|cell| (cell, &one)).collect();
-    paint_while(cells, sheet, &painted, go_on)
+    paint_while(cells, sheet, &painted, go_on).map_err(Refused::NoTiles)
 }
 
 /// Paint that takes longer than a frame.
@@ -183,7 +207,7 @@ pub struct Painting {
     /// The revision of the document that it began with.
     revision: u64,
     gesture: u64,
-    work: Behind<Result<Cells, String>>,
+    work: Behind<Result<Cells, Refused>>,
 }
 
 impl PaintState {
@@ -373,8 +397,8 @@ fn follow(workspace: &mut Workspace, to: Cell, is_first: bool) {
         return paint_behind(workspace, stroke, step);
     }
     // A large rectangle is only shown as an outline until the button is let go of.
-    if !is_large && let Err(kind) = step.paint(&mut stroke.now, sheet.as_ref(), &Watch::default()) {
-        return complain_about(workspace, &kind);
+    if !is_large && let Err(why) = step.paint(&mut stroke.now, sheet.as_ref(), &Watch::default()) {
+        return complain_about(workspace, &why);
     }
     stroke.last = to;
     let is_changed =
@@ -386,8 +410,11 @@ fn follow(workspace: &mut Workspace, to: Cell, is_first: bool) {
     workspace.view.painting.stroke = Some(stroke);
 }
 
-fn complain_about(workspace: &mut Workspace, kind: &str) {
-    workspace.complain(format!("The picture has no tiles for \u{201c}{kind}\u{201d}."));
+fn complain_about(workspace: &mut Workspace, why: &Refused) {
+    workspace.complain(match why {
+        Refused::NoTiles(kind) => format!("The picture has no tiles for \u{201c}{kind}\u{201d}."),
+        Refused::NoRoom(cells) => format!("There is not enough memory for {cells} cells."),
+    });
 }
 
 /// Changes the document and what is shown, all of a stroke as one change.
@@ -418,7 +445,7 @@ fn paint_behind(workspace: &mut Workspace, stroke: Stroke, step: Step) {
     let work = behind::start(move |watch| match step.paint(&mut cells, sheet.as_ref(), watch) {
         Ok(true) => Some(Ok(cells)),
         Ok(false) => None,
-        Err(kind) => Some(Err(kind)),
+        Err(why) => Some(Err(why)),
     });
     let (map, gesture, revision) = (stroke.map, stroke.gesture, workspace.document.revision());
     let painting = Painting { map, revision, gesture, work };
@@ -453,12 +480,12 @@ pub fn show_behind(workspace: &mut Workspace, ui: &mut Ui, painting: Painting) -
 fn take_over(
     workspace: &mut Workspace,
     painting: &Painting,
-    result: Option<Result<Cells, String>>,
+    result: Option<Result<Cells, Refused>>,
 ) {
     match result {
         // Only if the thread of the work broke down.
         None => workspace.complain("Painting failed."),
-        Some(Err(kind)) => complain_about(workspace, &kind),
+        Some(Err(why)) => complain_about(workspace, &why),
         // Such as a file that another program wrote meanwhile.
         Some(Ok(_)) if workspace.document.revision() != painting.revision => {
             workspace.complain("The scene changed meanwhile, so nothing was painted.");
@@ -492,8 +519,10 @@ fn finish(workspace: &mut Workspace) {
     let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
     let single = stroke.now.get(stroke.from).filter(|_| stroke.from == stroke.last);
     let kind = single.and_then(|tile| sheet?.kind_of(tile.number));
+    let count = count_between(corners(stroke.from, stroke.last));
     let brush = match kind {
         Some(kind) => Brush::Kind(kind.name.clone()),
+        None if !has_room(count) => return complain_about(workspace, &Refused::NoRoom(count)),
         None => Brush::Stamp(Stamp::of_map(&stroke.now, grid, stroke.from, stroke.last)),
     };
     let is_empty = matches!(&brush, Brush::Stamp(stamp) if stamp.is_empty());
@@ -898,6 +927,30 @@ mod tests {
         painter.frame(|input| input.mouse = end);
         painter.frame(|input| (input.mouse, input.escape) = (end, true));
         assert!(painter.bench.workspace.view.dialogs.are_closed());
+        assert_eq!(painter.painted(), 0);
+    }
+
+    #[test]
+    fn what_memory_cannot_hold_is_refused_and_still_erased() {
+        // Cells so small that a drag across the window goes over billions of them.
+        let mut painter = Painter::new("paint-too-much", "0.00002");
+        painter.press([0.0, 0.0], false, false);
+        painter.release([0.0, 0.0]);
+        choose_way(&mut painter.bench.workspace, Way::Rectangle);
+        let drag = |painter: &mut Painter, right| {
+            // The window of the painting before is gone only after a frame.
+            painter.frame(|_| {});
+            painter.press([-200.0, -150.0], right, false);
+            painter.drag([200.0, 150.0], right);
+            painter.release([200.0, 150.0]);
+            painter.wait();
+        };
+        drag(&mut painter, false);
+        let said = painter.bench.workspace.notice.as_ref().map(|notice| notice.text.clone());
+        assert!(said.is_some_and(|said| said.starts_with("There is not enough memory")));
+        assert_eq!(painter.painted(), 1, "the one from before is all");
+        // Emptying only has to do with the cells that have a tile.
+        drag(&mut painter, true);
         assert_eq!(painter.painted(), 0);
     }
 
