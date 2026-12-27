@@ -178,7 +178,7 @@ To let something in a menu move, grow or fade, add a [Tween](effects.md#move-tur
 | `menu_back` | Closes | Escape, B on a controller |
 | `menu_last_page`, `menu_next_page` | Turn to the page of tabs before or after | LB and RB on a controller |
 
-They are ordinary [actions](input.md), which you can change on the page **Input**. Without them, only the arrow keys, Enter, Space and Escape work, and pages do not turn by themselves. A game gets the last two when you add **Tabs**.
+They are ordinary [actions](input.md), which you can change on the page **Input**. Without them, only the arrow keys, Enter, Space and Escape work, and pages do not turn by themselves. A game gets the last two when you add **Tabs**. They go from tab to tab in the order in which the tabs are read, and leave out those that cannot be clicked: hidden ones, and those that are **Off**.
 
 ## Let a bot press buttons
 

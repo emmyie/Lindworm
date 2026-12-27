@@ -661,22 +661,84 @@ fn only_one_page_is_there_at_a_time() {
     assert_eq!(player.world.click("In picture"), None);
 }
 
-#[test]
-fn the_actions_for_pages_turn_them_around() {
-    let text = "lindworm-actions 1
+const THREE_TABS: &str = "lindworm-scene 1
 
-button menu_next_page
-  PadRightBumper
+object 00000001 Menu
+  place
+  overlay
+    height 10
 
-button menu_last_page
-  PadLeftBumper
+object 00000002 A tab
+  in 00000001
+  place
+    position -4 4
+  shape
+  button
+    does ShowPage
+    page 00000006
+
+object 00000003 B tab
+  in 00000001
+  place
+    position 0 4
+  shape
+  button
+    does ShowPage
+    page 00000007
+
+object 00000004 C tab
+  in 00000001
+  place
+    position 4 4
+  shape
+  button
+    does ShowPage
+    page 00000008
+
+object 00000005 Pages
+  in 00000001
+  pages
+
+object 00000006 A page
+  in 00000005
+
+object 00000007 B page
+  in 00000005
+
+object 00000008 C page
+  in 00000005
+
+object 00000009 In A
+  in 00000006
+  place
+  shape
+  button
+
+object 0000000a In B
+  in 00000007
+  place
+  shape
+  button
+
+object 0000000b In C
+  in 00000008
+  place
+  shape
+  button
 ";
+
+#[test]
+fn pages_turn_in_the_order_of_their_tabs_and_not_to_a_locked_one() {
+    let text = "lindworm-actions 1\n\nbutton menu_next_page\n  E\n\nbutton menu_last_page\n  Q\n";
     let actions = Actions::parse(text).unwrap();
-    let scene = Scene { actions, ..scenes(&[("menu", TABS)]) };
-    let (mut world, issues) = World::load(1, &scene);
-    assert_eq!(issues, []);
-    world.add_scene("menu", Vec2::ZERO);
+    let scene = Scene { actions, ..scenes(&[("menu", THREE_TABS)]) };
+    let (world, _) = World::load(1, &scene);
     let mut player = Player { world, tick: 0, pad: Pad::default() };
+    // What was there before leaves places behind, which new objects take in the other order.
+    let gone: Vec<EntityId> = (0..20).map(|_| player.world.objects.add("gone")).collect();
+    gone.iter().rev().for_each(|id| player.world.objects.remove(*id));
+    player.wait(1);
+    player.world.add_scene("menu", Vec2::ZERO);
     player.wait(1);
     let turn = |player: &mut Player, action: &str| {
         let pad = player.world.act(&[action], &[], Vec2::ZERO);
@@ -684,12 +746,16 @@ button menu_last_page
         player.step(Pad::default());
         player.chosen().to_owned()
     };
-    assert_eq!(player.chosen(), "Sound tab");
-    // What is chosen is on the new page, and after the last page comes the first.
-    assert_eq!(turn(&mut player, "menu_next_page"), "In sound");
-    assert_eq!(turn(&mut player, "menu_next_page"), "In picture");
-    assert_eq!(turn(&mut player, "menu_last_page"), "In sound");
-    assert_eq!(player.world.click("In picture"), None, "it is not there");
+    assert_eq!(player.chosen(), "A tab");
+    assert_eq!(turn(&mut player, "menu_next_page"), "In B");
+    assert_eq!(turn(&mut player, "menu_next_page"), "In C");
+    assert_eq!(turn(&mut player, "menu_next_page"), "In A");
+    assert_eq!(turn(&mut player, "menu_last_page"), "In C");
+    assert_eq!(turn(&mut player, "menu_next_page"), "In A");
+    // What cannot be clicked cannot be turned to.
+    let second = player.find("B tab");
+    player.world.button[second].off = true;
+    assert_eq!(turn(&mut player, "menu_next_page"), "In C");
 }
 
 #[test]
