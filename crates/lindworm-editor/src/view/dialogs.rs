@@ -4,6 +4,7 @@ use lindworm_draw::Color;
 use lindworm_ui::{Button, Icon, Id, Key, Rect, Style, Ui};
 
 use super::input::{self, NewKey};
+use super::painting::{self, Painting};
 use super::search::{self, Search};
 use super::{export, files, shortcuts};
 use crate::actions::{Action, Request};
@@ -77,6 +78,8 @@ pub enum Dialog {
         is_new: bool,
     },
     Export,
+    /// A large area is painted.
+    Painting(Painting),
     /// What a map of another program held that was not taken over.
     Imported {
         title: String,
@@ -253,6 +256,7 @@ pub fn show(workspace: &mut Workspace, ui: &mut Ui) -> Option<Request> {
         Dialog::Shortcuts { is_new } => shortcuts::show(ui, &workspace.commands, is_new)
             .then_some(Dialog::Shortcuts { is_new: false }),
         Dialog::Export => export::show(workspace, ui).then_some(Dialog::Export),
+        Dialog::Painting(work) => painting::show_behind(workspace, ui, work).map(Dialog::Painting),
         Dialog::Imported { title, notes } => {
             tell_notes(ui, &title, &notes).then_some(Dialog::Imported { title, notes })
         }

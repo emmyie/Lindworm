@@ -8,6 +8,7 @@ mod actions;
 mod advice;
 mod app;
 mod assets;
+mod behind;
 mod browse;
 mod brush;
 mod checks;

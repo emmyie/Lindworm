@@ -1,6 +1,7 @@
 use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::borrow::Borrow;
 
 use lindworm_sim::{StateHash, StateHasher};
 
@@ -159,13 +160,41 @@ pub fn paint(
     sheet: Option<&Sheet>,
     painted: &[(Cell, Paint)],
 ) -> Result<(), String> {
+    paint_while(cells, sheet, painted, &mut |_, _| true).map(|_| ())
+}
+
+/// How many cells [`paint_while`] handles between two questions.
+const BETWEEN_QUESTIONS: u64 = 1 << 16;
+
+/// Like [`paint`], for so many cells that it takes a while: `go_on` is told now and then
+/// how far it is, from nothing to the second number, and says whether to go on. Returns
+/// whether all of them were painted. If not, `cells` are left half done.
+///
+/// # Errors
+///
+/// As [`paint`].
+pub fn paint_while<P: Borrow<Paint>>(
+    cells: &mut Cells,
+    sheet: Option<&Sheet>,
+    painted: &[(Cell, P)],
+    go_on: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<bool, String> {
+    // Placing them, finding those around them, and letting tiles fit take turns.
+    let count = painted.len() as u64;
+    let mut asks = |turn: u64, done: u64, of: u64| {
+        let done_in_turn = done * count / of.max(1);
+        !done.is_multiple_of(BETWEEN_QUESTIONS) || go_on(turn * count + done_in_turn, 3 * count)
+    };
     let mut placed = Vec::new();
     // Any tile of the kind will do in these cells, until all of them are there.
     let mut fresh = Vec::new();
     // Tiles that were placed by themselves stay as they are.
     let mut exact = Vec::new();
-    for (cell, paint) in painted {
-        let tile = match paint {
+    for ((cell, paint), done) in painted.iter().zip(0..) {
+        if !asks(0, done, count) {
+            return Ok(false);
+        }
+        let tile = match paint.borrow() {
             Paint::Nothing => None,
             Paint::Tile(tile) => {
                 exact.push(*cell);
@@ -188,24 +217,34 @@ pub fn paint(
     for (cell, tile) in placed {
         cells.set(cell, tile);
     }
-    let Some(sheet) = sheet.filter(|sheet| !sheet.kinds.is_empty()) else { return Ok(()) };
-    let grid = sheet.grid;
-    let around = |(cell, _): &(Cell, Paint)| {
-        let cell = *cell;
-        grid.places().map(move |steps| grid.beside(cell, steps))
-    };
-    let mut fitted: Vec<Cell> = painted.iter().flat_map(around).collect();
-    fitted.extend(painted.iter().map(|(cell, _)| *cell));
-    for list in [&mut fitted, &mut fresh, &mut exact] {
+    let Some(sheet) = sheet.filter(|sheet| !sheet.kinds.is_empty()) else { return Ok(true) };
+    for list in [&mut fresh, &mut exact] {
         list.sort();
         list.dedup();
     }
-    fitted.retain(|cell| exact.binary_search(cell).is_err());
-    // This changes tiles, but never their kinds, so the order does not matter.
-    for cell in fitted {
-        fit(cells, sheet, cell, fresh.binary_search(&cell).is_ok());
+    // Those that were painted and all around them, each once. A map takes little room for it.
+    let grid = sheet.grid;
+    let mut fitted = Cells::default();
+    for ((cell, _), done) in painted.iter().zip(0..) {
+        if !asks(1, done, count) {
+            return Ok(false);
+        }
+        let around = grid.places().map(|steps| grid.beside(*cell, steps));
+        for cell in around.chain([*cell]) {
+            fitted.set(cell, Some(Tile::new(0)));
+        }
     }
-    Ok(())
+    // This changes tiles, but never their kinds, so the order does not matter.
+    let fitted_count = fitted.len() as u64;
+    for ((cell, _), done) in fitted.iter().zip(0..) {
+        if !asks(2, done, fitted_count) {
+            return Ok(false);
+        }
+        if exact.binary_search(&cell).is_err() {
+            fit(cells, sheet, cell, fresh.binary_search(&cell).is_ok());
+        }
+    }
+    Ok(true)
 }
 
 /// Exchanges a tile of a kind if another one fits better, or in any case if it is
@@ -252,6 +291,30 @@ mod tests {
 
     fn numbers(cells: &Cells, y: i32) -> Vec<Option<i32>> {
         (0..4).map(|x| cells.get(Cell::new(x, y)).map(|tile| tile.number)).collect()
+    }
+
+    #[test]
+    fn painting_many_cells_tells_how_far_it_is_and_can_be_stopped() {
+        let sheet = sheet();
+        let area = (0..300).flat_map(|y| (0..300).map(move |x| (Cell::new(x, y), "wall".into())));
+        let painted: Vec<(Cell, Paint)> = area.collect();
+        let mut at_once = Cells::default();
+        paint(&mut at_once, Some(&sheet), &painted).unwrap();
+
+        let (mut cells, mut told) = (Cells::default(), Vec::new());
+        let mut hear = |done, all| {
+            told.push((done, all));
+            true
+        };
+        assert_eq!(paint_while(&mut cells, Some(&sheet), &painted, &mut hear), Ok(true));
+        assert_eq!(cells, at_once);
+        assert!(told.len() > 3 && told.is_sorted(), "{told:?}");
+        assert!(told.iter().all(|(done, all)| done <= all && *all == 270_000), "{told:?}");
+
+        let mut half = Cells::default();
+        let mut stop = |done, _| done == 0;
+        assert_eq!(paint_while(&mut half, Some(&sheet), &painted, &mut stop), Ok(false));
+        assert_ne!(half, at_once);
     }
 
     #[test]

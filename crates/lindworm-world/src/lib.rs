@@ -111,7 +111,7 @@ pub use sound::{Going, Heard, Play, Sound, SoundFile, Sounds, Soundscape};
 pub use sprite::{Animation, Frames, PictureFile, Sprite};
 pub use tiles::{
     Cell, CellRow, CellSide, Cells, CellsWriter, Edge, Grid, Joints, Mapped, Paint, Quarters, Tile,
-    TileForm, TileKind, Tiles, edges, paint,
+    TileForm, TileKind, Tiles, edges, paint, paint_while,
 };
 pub use timer::{Lifetime, Timer};
 pub use trail::{Bend, Ribbon, Trail};

@@ -8,18 +8,24 @@ use lindworm_draw::Color;
 use lindworm_link::{FrameInfo, number};
 use lindworm_player::TileLook;
 use lindworm_ui::{Button, Icon, Id, Rect, Style, Ui};
-use lindworm_world::{Cell, Cells, CellsWriter, EntityId, Grid, Paint, Sheet};
+use lindworm_world::{Cell, Cells, CellsWriter, EntityId, Grid, Paint, Sheet, paint_while};
 
+use super::dialogs::{Dialog, buttons, dialog};
 use super::paint::{OPEN, Sketch};
 use super::picture::{cell, draw_cuts, frame_at, frame_of, place_picture};
 use super::tile_cells;
 use crate::assets::Asset;
-use crate::brush::{
-    Brush, MOST_AT_ONCE, Stamp, Way, alike, all_between, corners, count_between, line,
-};
+use crate::behind::{self, Behind, Watch};
+use crate::brush::{Brush, Stamp, Way, alike, all_between, corners, count_between, line};
 use crate::outline::At;
 use crate::stage::{self, Bounds, Side, decimal};
 use crate::workspace::{Tool, Workspace};
+
+/// Up to this many cells are painted while the mouse moves. More of them are painted on
+/// a thread of their own, with a window that tells how far it is.
+const WHILE_MOVING: u64 = 100_000;
+/// A stamp with more tiles than this is only shown as an outline before it is put down.
+const LARGEST_SHOWN: u64 = 10_000;
 
 #[derive(Default)]
 pub struct PaintState {
@@ -62,10 +68,120 @@ impl Stroke {
         matches!(self.does, Does::Pick | Does::Empty | Does::Paint(Way::Rectangle))
     }
 
-    /// Whether its area up to `to` has more cells than can be handled at once.
-    fn is_too_large(&self, to: Cell) -> bool {
-        self.is_area() && count_between(corners(self.from, to)) > MOST_AT_ONCE as u64
+    /// What it does to the cells up to `to`. `brush` is what it paints with.
+    fn step(&self, brush: Option<&Brush>, to: Cell, is_first: bool) -> Option<Step> {
+        let (way, brush) = match self.does {
+            Does::Pick => return None,
+            Does::Empty => (Way::Rectangle, None),
+            Does::Paint(Way::Eraser) => (Way::Eraser, None),
+            Does::Paint(way) => (way, Some(brush?.clone())),
+        };
+        // The bucket fills once, where it was put down.
+        if way == Way::Fill && !is_first {
+            return None;
+        }
+        Some(Step { way, brush, from: self.from, last: self.last, to })
     }
+}
+
+/// One change of the cells of a map by the mouse.
+struct Step {
+    way: Way,
+    /// Nothing empties the cells.
+    brush: Option<Brush>,
+    /// Where the stroke began, where it was last, and where it is now.
+    from: Cell,
+    last: Cell,
+    to: Cell,
+}
+
+impl Step {
+    /// How many cells it may reach, without going through them.
+    fn size(&self, cells: &Cells, grid: Grid) -> u64 {
+        let length = || u64::from(grid.distance(self.last, self.to).unsigned_abs()) + 1;
+        match self.way {
+            Way::Rectangle => count_between(corners(self.from, self.to)),
+            Way::Eraser => length(),
+            Way::Brush => {
+                let block = self.brush.as_ref().map_or(1, |brush| brush.count());
+                length().saturating_mul(block)
+            }
+            Way::Fill => cells.room().map_or(0, count_between),
+        }
+    }
+
+    /// Paints `cells`. Returns whether all of it was done, which it is not once `watch`
+    /// says to stop.
+    fn paint(
+        &self,
+        cells: &mut Cells,
+        sheet: Option<&Sheet>,
+        watch: &Watch,
+    ) -> Result<bool, String> {
+        let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
+        let mut go_on = |done: u64, all: u64| watch.go_on(done as usize, all as usize);
+        let brush = self.brush.as_ref();
+        // The tiles of a stamp continue where the stroke began.
+        let origin = brush.map(|brush| brush.origin(grid, self.from));
+        let what = (brush, origin.unwrap_or(self.from), grid);
+        match self.way {
+            Way::Eraser => put(cells, sheet, what, line(grid, self.last, self.to), &mut go_on),
+            Way::Brush => {
+                let reach = |cell| brush.into_iter().flat_map(move |it| it.reach(grid, cell));
+                let line = line(grid, self.last, self.to);
+                let mut reached: Vec<Cell> = line.into_iter().flat_map(reach).collect();
+                reached.sort();
+                reached.dedup();
+                put(cells, sheet, what, reached, &mut go_on)
+            }
+            Way::Rectangle => {
+                let area = corners(self.from, self.to);
+                // The tiles of a stamp in a rectangle begin at its lower left corner.
+                let what = (brush, area[0], grid);
+                put(cells, sheet, what, all_between(area), &mut go_on)
+            }
+            Way::Fill => {
+                let none = Sheet::new("");
+                let mut found = |done| watch.go_on(done, 0);
+                let Some(found) = alike(cells, sheet.unwrap_or(&none), self.to, &mut found) else {
+                    return Ok(false);
+                };
+                put(cells, sheet, what, found, &mut go_on)
+            }
+        }
+    }
+}
+
+/// Puts into each of these cells what the brush has there, or empties them without one.
+/// Cells beyond the largest possible map are left out.
+fn put(
+    cells: &mut Cells,
+    sheet: Option<&Sheet>,
+    (brush, origin, grid): (Option<&Brush>, Cell, Grid),
+    at: impl IntoIterator<Item = Cell>,
+    go_on: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<bool, String> {
+    let at = at.into_iter().filter(|cell| Cells::is_possible(*cell));
+    let one = match brush {
+        // Each cell has another tile of it.
+        Some(stamp @ Brush::Stamp(_)) => {
+            return paint_while(cells, sheet, &stamp.paint(grid, origin, at), go_on);
+        }
+        Some(Brush::Kind(name)) => Paint::Kind(name.clone()),
+        None => Paint::Nothing,
+    };
+    // All share it, which saves memory in large areas.
+    let painted: Vec<(Cell, &Paint)> = at.map(|cell| (cell, &one)).collect();
+    paint_while(cells, sheet, &painted, go_on)
+}
+
+/// Paint that takes longer than a frame.
+pub struct Painting {
+    map: u32,
+    /// The revision of the document that it began with.
+    revision: u64,
+    gesture: u64,
+    work: Behind<Result<Cells, String>>,
 }
 
 /// The map that is painted, if exactly one is selected.
@@ -227,115 +343,122 @@ fn what_to_do(workspace: &Workspace, ui: &Ui) -> Does {
 fn follow(workspace: &mut Workspace, to: Cell, is_first: bool) {
     let Some(mut stroke) = workspace.view.painting.stroke.take() else { return };
     let has_moved = to != stroke.last || is_first;
-    if stroke.is_too_large(to) {
-        // Nothing is collected for it, which could freeze the editor.
-        if has_moved {
-            workspace.document.give_up(stroke.gesture);
-            workspace.complain(format!("A rectangle has no more than {MOST_AT_ONCE} cells."));
-        }
+    let brush = workspace.view.painting.brush.as_ref();
+    let Some(step) = stroke.step(brush, to, is_first).filter(|_| has_moved) else {
         stroke.last = to;
         workspace.view.painting.stroke = Some(stroke);
         return;
-    }
-    let painted = match stroke.does {
-        Does::Empty if has_moved => {
-            let sheet = workspace.stage.map(stroke.map).and_then(|(_, _, sheet)| sheet.cloned());
-            let area = all_between(corners(stroke.from, to));
-            let nothing: Vec<_> = area.map(|cell| (cell, Paint::Nothing)).collect();
-            stroke.now = stroke.before.clone();
-            paint_cells(&mut stroke.now, sheet.as_ref(), &nothing)
-        }
-        Does::Paint(way) if has_moved => {
-            let sheet = workspace.stage.map(stroke.map).and_then(|(_, _, sheet)| sheet.cloned());
-            let brush = workspace.view.painting.brush.as_ref();
-            let paints = paints(way, brush, &stroke, sheet.as_ref(), to, is_first);
-            if way == Way::Rectangle {
-                stroke.now = stroke.before.clone();
-            }
-            if way == Way::Fill && paints.len() >= MOST_AT_ONCE {
-                workspace.say(format!("The bucket stopped after {MOST_AT_ONCE} cells."));
-            }
-            paint_cells(&mut stroke.now, sheet.as_ref(), &paints)
-        }
-        _ => Ok(()),
     };
-    stroke.last = to;
-    if let Err(kind) = painted {
-        workspace.complain(format!("The picture has no tiles for \u{201c}{kind}\u{201d}."));
-        return;
+    let Some((_, tiles, sheet)) = workspace.stage.map(stroke.map) else { return };
+    let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
+    let is_large = step.size(&tiles.cells, grid) > WHILE_MOVING;
+    let sheet = sheet.cloned();
+    if step.way == Way::Rectangle {
+        stroke.now = stroke.before.clone();
     }
+    if is_large && !stroke.is_area() {
+        // The stroke ends with this.
+        return paint_behind(workspace, stroke, step);
+    }
+    // A large rectangle is only shown as an outline until the button is let go of.
+    if !is_large && let Err(kind) = step.paint(&mut stroke.now, sheet.as_ref(), &Watch::default()) {
+        return complain_about(workspace, &kind);
+    }
+    stroke.last = to;
     let is_changed =
         workspace.stage.map(stroke.map).is_some_and(|(_, tiles, _)| tiles.cells != stroke.now);
-    if is_changed && has_moved && stroke.does != Does::Pick {
-        let writer = &mut workspace.view.painting.writer;
-        let text = writer.write(&stroke.now);
-        // The inspector would otherwise read it all again only to count the tiles.
-        workspace.view.inspector.counted.keep(text.clone(), writer.tiles());
-        let change = stage::set(stroke.map, "tiles", "cells", text);
-        let name = format!("Paint {}", workspace.selection_name());
-        let before = workspace.document.revision();
-        workspace.document.apply_during(stroke.gesture, &name, vec![change]);
-        workspace.show_painted(before, stroke.map, &stroke.now);
+    if is_changed {
+        write_map(workspace, stroke.map, stroke.gesture, &stroke.now);
     }
     workspace.view.painting.stroke = Some(stroke);
 }
 
-/// Cells beyond the largest possible map are left out.
-fn paint_cells(
-    cells: &mut Cells,
-    sheet: Option<&Sheet>,
-    paints: &[(Cell, Paint)],
-) -> Result<(), String> {
-    let possible: Vec<(Cell, Paint)> =
-        paints.iter().filter(|(cell, _)| Cells::is_possible(*cell)).cloned().collect();
-    lindworm_world::paint(cells, sheet, &possible)
+fn complain_about(workspace: &mut Workspace, kind: &str) {
+    workspace.complain(format!("The picture has no tiles for \u{201c}{kind}\u{201d}."));
 }
 
-/// What a stroke puts where, now that the mouse is over `to`.
-fn paints(
-    way: Way,
-    brush: Option<&Brush>,
-    stroke: &Stroke,
-    sheet: Option<&Sheet>,
-    to: Cell,
-    is_first: bool,
-) -> Vec<(Cell, Paint)> {
-    let grid = sheet.map_or(Grid::Square, |sheet| sheet.grid);
-    if way == Way::Eraser {
-        return line(grid, stroke.last, to)
-            .into_iter()
-            .map(|cell| (cell, Paint::Nothing))
-            .collect();
+/// Changes the document and what is shown, all of a stroke as one change.
+fn write_map(workspace: &mut Workspace, map: u32, gesture: u64, cells: &Cells) {
+    let writer = &mut workspace.view.painting.writer;
+    let text = writer.write(cells);
+    // The inspector would otherwise read it all again only to count the tiles.
+    workspace.view.inspector.counted.keep(text.clone(), writer.tiles());
+    let change = stage::set(map, "tiles", "cells", text);
+    let name = format!("Paint {}", workspace.selection_name());
+    let before = workspace.document.revision();
+    workspace.document.apply_during(gesture, &name, vec![change]);
+    workspace.show_painted(before, map, cells);
+}
+
+/// Paints on a thread of its own, while a window tells how far it is.
+fn paint_behind(workspace: &mut Workspace, stroke: Stroke, step: Step) {
+    let Some((_, _, sheet)) = workspace.stage.map(stroke.map) else { return };
+    let (sheet, mut cells) = (sheet.cloned(), stroke.now);
+    let work = behind::start(move |watch| match step.paint(&mut cells, sheet.as_ref(), watch) {
+        Ok(true) => Some(Ok(cells)),
+        Ok(false) => None,
+        Err(kind) => Some(Err(kind)),
+    });
+    let (map, gesture, revision) = (stroke.map, stroke.gesture, workspace.document.revision());
+    let painting = Painting { map, revision, gesture, work };
+    workspace.view.dialogs.open(Dialog::Painting(painting));
+}
+
+/// Tells how far the painting is, until it is done or stopped.
+pub fn show_behind(workspace: &mut Workspace, ui: &mut Ui, painting: Painting) -> Option<Painting> {
+    let result = painting.work.result();
+    let (done, all) = painting.work.so_far();
+    let text = match all {
+        0 => format!("Looking for the cells. {done} found so far."),
+        _ => format!("{} % painted.", done * 100 / all),
+    };
+    let is_stopped = dialog(ui, "Painting", [360.0, 130.0], |ui, mut area| {
+        ui.paragraph(&mut area, &text, Style::Body, ui.theme.muted);
+        buttons(ui, area, &["Stop"]).is_some()
+    });
+    // Dropping the work stops it. That counts also if it was just done.
+    if is_stopped || ui.input.escape {
+        return None;
     }
-    let Some(brush) = brush else { return Vec::new() };
-    // The tiles of a stamp continue where the stroke began.
-    let origin = brush.origin(grid, stroke.from);
-    match way {
-        Way::Brush => {
-            let mut cells: Vec<Cell> = line(grid, stroke.last, to)
-                .into_iter()
-                .flat_map(|cell| brush.reach(grid, cell))
-                .collect();
-            cells.sort();
-            cells.dedup();
-            brush.paint(grid, origin, cells)
+    match result {
+        Some(result) => {
+            take_over(workspace, &painting, result);
+            None
         }
-        Way::Rectangle => {
-            let area = corners(stroke.from, to);
-            brush.paint(grid, area[0], all_between(area))
+        None => Some(painting),
+    }
+}
+
+fn take_over(
+    workspace: &mut Workspace,
+    painting: &Painting,
+    result: Option<Result<Cells, String>>,
+) {
+    match result {
+        // Only if the thread of the work broke down.
+        None => workspace.complain("Painting failed."),
+        Some(Err(kind)) => complain_about(workspace, &kind),
+        // Such as a file that another program wrote meanwhile.
+        Some(Ok(_)) if workspace.document.revision() != painting.revision => {
+            workspace.complain("The scene changed meanwhile, so nothing was painted.");
         }
-        Way::Fill if is_first => {
-            let none = Sheet::new("");
-            brush.paint(grid, origin, alike(&stroke.now, sheet.unwrap_or(&none), to))
-        }
-        Way::Fill | Way::Eraser => Vec::new(),
+        Some(Ok(cells)) => write_map(workspace, painting.map, painting.gesture, &cells),
     }
 }
 
 /// The button was let go of.
 fn finish(workspace: &mut Workspace) {
     let Some(stroke) = workspace.view.painting.stroke.take() else { return };
-    if stroke.does != Does::Pick || stroke.is_too_large(stroke.last) {
+    if stroke.does != Does::Pick {
+        // A large rectangle was only shown as an outline, and is painted now.
+        let brush = workspace.view.painting.brush.as_ref();
+        let step = stroke.step(brush, stroke.last, true);
+        let area = step.filter(|step| step.way == Way::Rectangle);
+        if let Some(step) =
+            area.filter(|step| count_between(corners(step.from, step.to)) > WHILE_MOVING)
+        {
+            paint_behind(workspace, stroke, step);
+        }
         return;
     }
     let sheet = workspace.stage.map(stroke.map).and_then(|(_, _, sheet)| sheet);
@@ -371,8 +494,7 @@ pub fn draw(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, at: Option<At>)
     };
     if let Some(stroke) = &painting.stroke {
         if stroke.is_area() {
-            let is_bad = stroke.does == Does::Empty || stroke.is_too_large(stroke.last);
-            let color = if is_bad { ui.theme.bad } else { ui.accent };
+            let color = if stroke.does == Does::Empty { ui.theme.bad } else { ui.accent };
             show(corners(stroke.from, stroke.last), color);
         }
         return;
@@ -389,6 +511,10 @@ pub fn draw(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, at: Option<At>)
         return show([cell, cell], ui.theme.muted);
     };
     let origin = brush.origin(grid, cell);
+    // The tiles of a huge stamp would take too long to show.
+    if painting.way != Way::Fill && brush.count() > LARGEST_SHOWN {
+        return show(brush.corners(grid, cell), ui.accent);
+    }
     let cells: BTreeSet<Cell> = match painting.way {
         Way::Fill => [cell].into(),
         _ => brush.reach(grid, cell).collect(),
@@ -400,8 +526,8 @@ pub fn draw(sketch: &mut Sketch, workspace: &Workspace, ui: &Ui, at: Option<At>)
     }
     // The tiles as they would be, over those that are there.
     let mut after = tiles.cells.clone();
-    let paints = brush.paint(grid, origin, cells.iter().copied());
-    if paint_cells(&mut after, sheet, &paints).is_err() {
+    let what = (Some(brush), origin, grid);
+    if put(&mut after, sheet, what, cells.iter().copied(), &mut |_, _| true).is_err() {
         return;
     }
     let plain = Sheet::new(&tiles.picture.0);
@@ -685,6 +811,16 @@ mod tests {
             actions::perform(&mut self.bench.workspace, &mut self.ui, action);
         }
 
+        /// Frames until nothing is painted behind the window any more.
+        fn wait(&mut self) {
+            let start = std::time::Instant::now();
+            while !self.bench.workspace.view.dialogs.are_closed() {
+                assert!(start.elapsed() < Duration::from_secs(60), "it takes too long");
+                self.frame(|_| {});
+                std::thread::yield_now();
+            }
+        }
+
         fn painted(&self) -> usize {
             let workspace = &self.bench.workspace;
             let id = workspace.document.scene().objects[0].id;
@@ -710,6 +846,32 @@ mod tests {
         let entity = painter.bench.workspace.stage.map(map).unwrap().1;
         let cells: Vec<Cell> = entity.cells.iter().map(|(cell, _)| cell).collect();
         assert_eq!(cells, [Cell::new(1, 1)]);
+    }
+
+    #[test]
+    fn a_huge_rectangle_is_painted_behind_the_window_and_can_be_stopped() {
+        let mut painter = Painter::new("paint-huge", "0.01");
+        choose_way(&mut painter.bench.workspace, Way::Rectangle);
+        let paint = |painter: &mut Painter| {
+            painter.press([-200.0, -150.0], false, false);
+            painter.drag([200.0, 150.0], false);
+            assert_eq!(painter.painted(), 0, "only its outline shows meanwhile");
+        };
+        paint(&mut painter);
+        painter.release([200.0, 150.0]);
+        painter.wait();
+        let count = painter.painted();
+        assert!(count > WHILE_MOVING as usize, "{count}");
+        painter.perform(Action::Undo);
+        painter.bench.workspace.update_stage();
+        assert_eq!(painter.painted(), 0, "all of it is one change");
+
+        paint(&mut painter);
+        let end = painter.at([200.0, 150.0]);
+        painter.frame(|input| input.mouse = end);
+        painter.frame(|input| (input.mouse, input.escape) = (end, true));
+        assert!(painter.bench.workspace.view.dialogs.are_closed());
+        assert_eq!(painter.painted(), 0);
     }
 
     #[test]
@@ -800,20 +962,5 @@ mod tests {
             painter.release([120.0, 120.0]);
             assert_eq!(painter.painted(), 0);
         }
-    }
-
-    #[test]
-    fn a_rectangle_has_a_largest_size() {
-        // So small that a part of the view has more cells than allowed.
-        let mut painter = Painter::new("paint-huge", "0.02");
-        painter.press([-200.0, -150.0], false, true);
-        painter.drag([-190.0, -140.0], false);
-        assert!(painter.painted() > 0);
-        painter.drag([200.0, 150.0], false);
-        assert_eq!(painter.painted(), 0);
-        let notice = painter.bench.workspace.notice.as_ref().expect("it says why");
-        assert!(notice.text.contains("100000 cells"), "{}", notice.text);
-        painter.release([200.0, 150.0]);
-        assert_eq!(painter.painted(), 0);
     }
 }

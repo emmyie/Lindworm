@@ -1,12 +1,8 @@
 //! What tiles are painted with, and which cells of a map that reaches.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use lindworm_world::{Cell, Cells, Fx, Grid, Paint, Sheet, Tile, Vec2};
-
-/// The most cells that the bucket or a rectangle changes at once. An area without edges
-/// would go on forever.
-pub const MOST_AT_ONCE: usize = 100_000;
 
 /// What the mouse does with a map.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -170,6 +166,19 @@ impl Brush {
         }
     }
 
+    /// How many tiles it has.
+    pub fn count(&self) -> u64 {
+        let ([width, height], _) = self.block();
+        u64::from(width.unsigned_abs()) * u64::from(height.unsigned_abs())
+    }
+
+    /// The lower left and the upper right of the cells that a click reaches.
+    pub fn corners(&self, grid: Grid, at: Cell) -> [Cell; 2] {
+        let (([width, height], from), origin) = (self.block(), self.origin(grid, at));
+        let far = grid.moved(origin, from, from.beside(width - 1, height - 1));
+        corners(origin, far)
+    }
+
     /// Where its first tile comes with a click, so that its middle is under the mouse.
     pub fn origin(&self, grid: Grid, at: Cell) -> Cell {
         let ([width, height], from) = self.block();
@@ -253,9 +262,15 @@ fn straight(grid: Grid, from: Cell, to: Cell) -> Vec<Cell> {
 }
 
 /// The cells around `start` that have the same in them, as far as the map goes. All
-/// tiles of a kind count as the same.
-pub fn alike(cells: &Cells, sheet: &Sheet, start: Cell) -> Vec<Cell> {
-    let Some([low, high]) = cells.bounds() else { return Vec::new() };
+/// tiles of a kind count as the same. `go_on` is told now and then how many were found,
+/// and says whether to go on. There is nothing if it said no.
+pub fn alike(
+    cells: &Cells,
+    sheet: &Sheet,
+    start: Cell,
+    go_on: &mut dyn FnMut(usize) -> bool,
+) -> Option<Vec<Cell>> {
+    let Some([low, high]) = cells.bounds() else { return Some(Vec::new()) };
     let content = |cell: Cell| {
         let number = cells.get(cell)?.number;
         let kind = sheet.kind_of(number).map(|kind| kind.name.as_str());
@@ -264,18 +279,31 @@ pub fn alike(cells: &Cells, sheet: &Sheet, start: Cell) -> Vec<Cell> {
     let is_inside =
         |cell: Cell| (low.x..=high.x).contains(&cell.x) && (low.y..=high.y).contains(&cell.y);
     let wanted = content(start);
-    let mut found = BTreeSet::new();
-    let mut open = vec![start];
-    while let Some(cell) = open.pop() {
-        if !is_inside(cell) || content(cell) != wanted || found.len() >= MOST_AT_ONCE {
-            continue;
+    let is_wanted = |cell: Cell| is_inside(cell) && content(cell) == wanted;
+    // A map as a set of cells, which takes little room also for millions of them.
+    let mut seen = Cells::default();
+    let mut see = |cell: Cell| {
+        let is_new = seen.get(cell).is_none() && is_wanted(cell);
+        if is_new {
+            seen.set(cell, Some(Tile::new(0)));
         }
-        if found.insert(cell) {
-            open.extend(sheet.grid.neighbors(cell));
+        is_new
+    };
+    let mut found: Vec<Cell> = Some(start).filter(|start| see(*start)).into_iter().collect();
+    // Those after this one still have to look at their neighbors.
+    let mut next = 0;
+    while let Some(&cell) = found.get(next) {
+        if next.is_multiple_of(LOOKED_BETWEEN) && !go_on(found.len()) {
+            return None;
         }
+        next += 1;
+        found.extend(sheet.grid.neighbors(cell).filter(|cell| see(*cell)));
     }
-    found.into_iter().collect()
+    Some(found)
 }
+
+/// How many cells [`alike`] looks at between two questions.
+const LOOKED_BETWEEN: usize = 1 << 16;
 
 #[cfg(test)]
 mod tests {
@@ -425,11 +453,14 @@ mod tests {
         let sheet = Sheet::new("land.png");
         let area = [Cell::new(0, 0), Cell::new(4, 2)];
         let mut cells = painted(&Brush::Stamp(stamp(&["11211", "1.2.1", "11211"])), area[0], area);
-        assert_eq!(alike(&cells, &sheet, Cell::new(0, 0)).len(), 5);
-        assert_eq!(alike(&cells, &sheet, Cell::new(1, 1)), [Cell::new(1, 1)]);
-        assert_eq!(alike(&cells, &sheet, Cell::new(9, 9)), []);
+        let find = |cells: &Cells, x, y| alike(cells, &sheet, Cell::new(x, y), &mut |_| true);
+        assert_eq!(find(&cells, 0, 0).map(|found| found.len()), Some(5));
+        assert_eq!(find(&cells, 1, 1), Some(Vec::from([Cell::new(1, 1)])));
+        assert_eq!(find(&cells, 9, 9), Some(Vec::new()));
         cells.set(Cell::new(0, 1), None);
-        assert_eq!(alike(&cells, &sheet, Cell::new(0, 1)).len(), 2);
-        assert_eq!(alike(&Cells::default(), &sheet, Cell::new(0, 0)), []);
+        assert_eq!(find(&cells, 0, 1).map(|found| found.len()), Some(2));
+        assert_eq!(find(&Cells::default(), 0, 0), Some(Vec::new()));
+        let mut stop = |_| false;
+        assert_eq!(alike(&cells, &sheet, Cell::new(0, 0), &mut stop), None);
     }
 }

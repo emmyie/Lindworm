@@ -15,7 +15,7 @@ pub(crate) use cells::Reader;
 pub use cells::{Cell, Cells, CellsWriter, Tile};
 pub use form::{Edge, TileForm, edges};
 pub use grid::{CellRow, CellSide, Grid, Quarters};
-pub use kind::{Joints, Paint, TileKind, kind_of, paint};
+pub use kind::{Joints, Paint, TileKind, kind_of, paint, paint_while};
 pub use reach::{cell_route, cells_in_reach};
 
 use crate::physics::fine::{Fine, Fine2};
