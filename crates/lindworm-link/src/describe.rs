@@ -4,9 +4,9 @@ use lindworm_world::{
 };
 
 use crate::{
-    BendInfo, ComponentInfo, Dot, Drawn, DrawnLook, FieldInfo, FieldKind, FrameInfo, Going, Heard,
-    MapInfo, Mark, MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape, SwapInfo, Swarm,
-    WishInfo, Words,
+    BendInfo, ComponentInfo, Dot, Drawn, DrawnLook, Effects, FieldInfo, FieldKind, FrameInfo,
+    Going, Heard, MapInfo, Mark, MarkForm, PointerInfo, Scenery, SettingsInfo, Soundscape,
+    SwapInfo, Swarm, WishInfo, Words,
 };
 
 /// The components of a game, with the default value of every field.
@@ -315,7 +315,23 @@ pub fn soundscape(sounds: &lindworm_world::Soundscape) -> Soundscape {
         age: going.age,
         heard: heard(&going.heard),
     });
-    Soundscape { played: sounds.played.iter().map(heard).collect(), going: going.collect() }
+    let effects = sounds.effects.iter().map(|(group, effects)| (group.clone(), heard_as(effects)));
+    Soundscape {
+        played: sounds.played.iter().map(heard).collect(),
+        going: going.collect(),
+        effects: effects.collect(),
+    }
+}
+
+fn heard_as(effects: &lindworm_world::Effects) -> Effects {
+    let lindworm_world::Effects { dull, hall, hall_size, echo, echo_after } = *effects;
+    Effects {
+        dull: number(dull),
+        hall: number(hall),
+        hall_size: number(hall_size),
+        echo: number(echo),
+        echo_after: number(echo_after),
+    }
 }
 
 /// A sound gets quieter with its distance, and is silent where its reach ends. There
@@ -330,6 +346,7 @@ fn heard(sound: &lindworm_world::Heard) -> Heard {
     };
     Heard {
         file: sound.file.clone(),
+        group: sound.group.clone(),
         volume: number(sound.volume) * nearness,
         pan,
         pitch: number(sound.pitch),

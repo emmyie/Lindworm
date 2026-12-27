@@ -814,7 +814,7 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
         // Next to small objects there is no room for more than corners.
         let has_room = bounds.half.iter().all(|half| half * zoom > 14.0) && !has_free_size;
         let has_sides = match sized {
-            Sized::Shape | Sized::Collider => has_room,
+            Sized::Shape | Sized::Collider | Sized::Acoustics => has_room,
             // Its lines can be longer or shorter, and are as high as their letters.
             Sized::Text => side[0] != 0.0 && bounds.half[0] * zoom > 14.0,
             _ => false,
@@ -825,7 +825,7 @@ fn handles(workspace: &Workspace) -> Option<(u32, Bounds, Vec<PlacedHandle>)> {
             found.push((Handle::Side(side), at));
         }
     }
-    if sized != Sized::Camera {
+    if !matches!(sized, Sized::Camera | Sized::Acoustics) {
         let above = bounds.outer([0.0, outside[1] + TURN_HANDLE / zoom]);
         found.push((Handle::Turn, above));
     }
@@ -893,6 +893,13 @@ fn draw(workspace: &Workspace, ui: &Ui, area: Rect, at: At, is_over: bool) -> Ca
     for &camera in pick::cameras(workspace).iter().filter(|id| !stage.is_hidden(**id)) {
         let color = cameras::frame_color(workspace, ui, camera);
         sketch.outline(stage.bounds(camera), false, 1.0, color);
+    }
+    for &area in pick::areas(workspace).iter().filter(|id| !stage.is_hidden(**id)) {
+        let is_selected = workspace.selection.contains(&area);
+        let color = if is_selected { ui.accent } else { ui.theme.muted.opacity(0.5) };
+        if stage.sized(area) == Sized::Acoustics {
+            sketch.outline(stage.bounds(area), false, 1.0, color);
+        }
     }
     if let Some(screen) = stage.screen() {
         let color = ui.theme.muted.opacity(0.9);

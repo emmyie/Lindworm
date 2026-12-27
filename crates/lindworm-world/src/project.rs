@@ -21,6 +21,7 @@ use crate::tween::{TweenPart, Tweening, tween_all};
 use crate::view::{Cameras, view_with_mouse};
 use crate::ways::{Routing, move_walkers};
 use crate::writing::write_on;
+use crate::{Acoustics, Follower, Hinge, Pathfinder, Rail, Rope, Track};
 use crate::{
     AnyRows, AnyTable, Backdrop, Bar, Body, Button, Camera, Chosen, Collider, DebugDrawing,
     Drawing, Entry, GameSettings, Hit, Keys, Line, Log, Mapped, Moving, Objects, Overlay, Pad,
@@ -28,7 +29,6 @@ use crate::{
     Sheet, Slider, Sound, Sounds, Soundscape, Sprite, Stack, Text, Tiles, Touch, Touches, Trail,
     Transition, Tween,
 };
-use crate::{Follower, Hinge, Pathfinder, Rail, Rope, Track};
 
 pub const TICKS_PER_SECOND: u32 = 60;
 
@@ -51,6 +51,7 @@ pub struct Blocks<'a> {
     pub hinge: &'a Table<Hinge>,
     pub rail: &'a Table<Rail>,
     pub rope: &'a Table<Rope>,
+    pub acoustics: &'a Table<Acoustics>,
     pub touches: &'a Touches,
     #[doc(hidden)]
     pub index: &'a Index,
@@ -549,7 +550,8 @@ pub fn begin_tick(
 
 /// The components that came after 0.1.7 and are not for menus. They are only a part of the hash
 /// while something uses them.
-pub const EFFECT_TABLES: [&str; 13] = [
+pub const EFFECT_TABLES: [&str; 14] = [
+    "acoustics",
     "rail",
     "rope",
     "particles",
@@ -813,6 +815,7 @@ macro_rules! project {
             hinge: $crate::Hinge,
             rail: $crate::Rail,
             rope: $crate::Rope,
+            acoustics: $crate::Acoustics,
             camera: $crate::Camera,
             sound: $crate::Sound,
             lifetime: $crate::Lifetime,
@@ -1538,6 +1541,7 @@ macro_rules! __world {
                     hinge: &self.hinge,
                     rail: &self.rail,
                     rope: &self.rope,
+                    acoustics: &self.acoustics,
                     touches: &self.touches,
                     index: &self.__index,
                     text: &self.text,

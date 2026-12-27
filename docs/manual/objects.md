@@ -390,6 +390,20 @@ Plays a WAV or OGG file. [Sound and music](sound.md) explains the details.
 | Group | nothing | Sounds of a group get louder and quieter together. With nothing, it is `effects`, or `music` for music. |
 | Age | 0 | How many ticks ago it started. You only see this while the game runs. |
 
+### Acoustics
+
+Changes how sounds are heard while the middle of the view is inside of its area: muffled, in a large room, or with an echo. [Sound and music](sound.md#muffled-hall-and-echo) shows how.
+
+| Field | Starts at | Meaning |
+|---|---|---|
+| Size | 8, 6 | How large the area is, around the object. With 0 by 0, it is everywhere. It does not turn with the object. |
+| Dull | 0 | Muffled, as behind a wall or under water, from 0 to 1 |
+| Hall | 0 | How much of a large room is heard around each sound, from 0 to 1 |
+| Hall size | 0.5 | How large that room is, which is how long it rings on, from 0 to 1 |
+| Echo | 0 | How loud each sound comes back, from 0 to 1 |
+| Echo after | 0.3 | After how many seconds it comes back, from 0.05 to 2 |
+| Group | nothing | Which group of sounds it changes. With nothing, it is `effects`. `all` is every sound. |
+
 ### Particles
 
 Throws many small things, such as sparks, smoke, fire or rain. [Effects](effects.md) shows how to begin, and which values to change for what.

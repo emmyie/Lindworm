@@ -52,7 +52,7 @@ pub fn objects_at(workspace: &Workspace, at: At) -> Vec<u32> {
 pub fn objects_inside(workspace: &Workspace, area: Bounds) -> Vec<u32> {
     let stage = &workspace.stage;
     let is_inside = |id: &u32| {
-        stage.sized(*id) != Sized::Camera
+        !is_frame(stage.sized(*id))
             && is_in_reach(workspace, *id)
             && stage.bounds(*id).corners().iter().all(|at| area.contains(*at, 0.0))
     };
@@ -99,7 +99,7 @@ pub fn grabbed_at(workspace: &Workspace, at: At) -> Option<u32> {
         return hits.first().map(|hit| hit.object);
     };
     let sized = workspace.stage.sized(selected);
-    let is_camera = sized == Sized::Camera;
+    let is_camera = is_frame(sized);
     let is_floor =
         sized == Sized::Tiles || is_background(workspace, workspace.stage.bounds(selected).half);
     let top = hits.first().filter(|hit| {
@@ -202,12 +202,15 @@ fn is_cut_off(scenery: &Scenery, item: &Drawn, at: At) -> bool {
     })
 }
 
-/// The cameras whose frame goes through a point, the closest first. Inside of its
-/// frame, a camera leaves the mouse to what it shows.
+/// The cameras and areas of sound whose frame goes through a point, the closest first.
+/// Inside of its frame, a camera leaves the mouse to what it shows.
 fn frames_at(workspace: &Workspace, at: At) -> Vec<u32> {
     let reach = FRAME_REACH / workspace.view.scene.zoom();
-    let cameras = cameras(workspace).iter().copied().filter(|id| !workspace.stage.is_hidden(*id));
-    let mut found: Vec<(u32, f64)> = cameras
+    let areas =
+        areas(workspace).iter().filter(|id| workspace.stage.sized(**id) == Sized::Acoustics);
+    let frames = cameras(workspace).iter().chain(areas).copied();
+    let shown = frames.filter(|id| !workspace.stage.is_hidden(*id));
+    let mut found: Vec<(u32, f64)> = shown
         .map(|id| (id, to_edge(workspace.stage.bounds(id), at)))
         .filter(|(_, distance)| *distance <= reach)
         .collect();
@@ -321,7 +324,7 @@ fn mark_place(workspace: &Workspace, id: u32) -> At {
     }
     let [x, y] = bounds.corners()[0];
     match stage.sized(id) {
-        Sized::Camera => [x + 10.0 * point, y + 16.0 * point],
+        Sized::Camera | Sized::Acoustics => [x + 10.0 * point, y + 16.0 * point],
         Sized::Contents if stage.is_stack(id) => [x - 12.0 * point, y - 8.0 * point],
         _ => bounds.center,
     }
@@ -336,6 +339,17 @@ fn marked_objects(workspace: &Workspace) -> &[u32] {
 pub fn cameras(workspace: &Workspace) -> &[u32] {
     let find = || objects_with(workspace, "camera").collect();
     workspace.stage.lists.cameras.get_or_init(find)
+}
+
+/// The objects with sound effects.
+pub fn areas(workspace: &Workspace) -> &[u32] {
+    let find = || objects_with(workspace, "acoustics").collect();
+    workspace.stage.lists.areas.get_or_init(find)
+}
+
+/// Whether something is only a frame around other things.
+fn is_frame(sized: Sized) -> bool {
+    matches!(sized, Sized::Camera | Sized::Acoustics)
 }
 
 /// The objects with a hinge or a rail.
@@ -354,7 +368,7 @@ pub fn joints(workspace: &Workspace) -> &[u32] {
 fn has_mark(workspace: &Workspace, id: u32) -> bool {
     let stage = &workspace.stage;
     let is_unseen = match stage.sized(id) {
-        Sized::Nothing | Sized::Camera | Sized::Collider => true,
+        Sized::Nothing | Sized::Camera | Sized::Acoustics | Sized::Collider => true,
         Sized::Contents => !stage.is_drawn(id),
         _ => false,
     };

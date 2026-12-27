@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 
 use lindworm_sim::{EntityId, Fx, Rng, StateHash, StateHasher, Table, Vec2, hash_fields};
 
+use crate::acoustics::{self, Effects};
 use crate::blocks::distance;
 use crate::rebuild::Rebuild;
 use crate::view::{Cameras, View};
@@ -136,17 +137,23 @@ pub struct Sounds {
     groups: Vec<Group>,
     /// Which one it was last of several files.
     picks: Vec<Pick>,
+    /// The groups that rules changed the sound of.
+    effects: Vec<(String, Effects)>,
 }
 
 impl StateHash for Sounds {
     fn hash_into(&self, hasher: &mut StateHasher) {
-        let Sounds { played, music, groups, picks } = self;
+        let Sounds { played, music, groups, picks, effects } = self;
         played.hash_into(hasher);
         music.hash_into(hasher);
         groups.hash_into(hasher);
-        // These came with 0.2.0. The hashes that games have stored before stay the same.
+        // These came later. The hashes that games have stored before stay the same.
         if !picks.is_empty() {
             picks.hash_into(hasher);
+        }
+        for (group, effects) in effects {
+            group.hash_into(hasher);
+            effects.hash_into(hasher);
         }
     }
 }
@@ -162,9 +169,10 @@ hash_fields!(Pick { files, last, count });
 
 impl Rebuild for Sounds {
     fn rebuilt(&self) -> Sounds {
-        let Sounds { played, music, groups, picks } = self;
+        let Sounds { played, music, groups, picks, effects } = self;
         let (played, music) = (played.clone(), music.clone());
-        Sounds { played, music, groups: groups.clone(), picks: picks.clone() }
+        let (groups, picks, effects) = (groups.clone(), picks.clone(), effects.clone());
+        Sounds { played, music, groups, picks, effects }
     }
 }
 
@@ -277,6 +285,27 @@ impl Sounds {
         self.groups.iter().map(|group| (group.name.clone(), group.volume)).collect()
     }
 
+    /// Changes how all sounds of a group are heard, until it is set again: muffled, in a
+    /// large room or with an echo. The group `all` is every sound. Areas with the
+    /// component [`Acoustics`](crate::Acoustics) come on top: of each effect, the most
+    /// counts. `Effects::default()` takes it away again.
+    pub fn set_effects(&mut self, group: &str, effects: Effects) {
+        self.effects.retain(|(known, _)| known != group);
+        if !effects.is_plain() {
+            self.effects.push((group.to_owned(), effects));
+        }
+    }
+
+    /// What was set with [`Sounds::set_effects`] for a group.
+    pub fn effects(&self, group: &str) -> Effects {
+        let known = self.effects.iter().find(|(known, _)| known == group);
+        known.map_or_else(Effects::default, |(_, effects)| *effects)
+    }
+
+    pub(crate) fn all_effects(&self) -> &[(String, Effects)] {
+        &self.effects
+    }
+
     pub(crate) fn begin_tick(&mut self) {
         self.played.clear();
         if let Some(music) = &mut self.music {
@@ -319,6 +348,9 @@ pub struct Soundscape {
     pub played: Vec<Heard>,
     /// What goes on until it is no longer in this list.
     pub going: Vec<Going>,
+    /// What happens to the sounds of each group that something happens to. The group `all`
+    /// is every sound.
+    pub effects: Vec<(String, Effects)>,
 }
 
 /// A sound that goes on.
@@ -335,6 +367,8 @@ pub struct Going {
 pub struct Heard {
     /// A file in the folder `sounds`.
     pub file: String,
+    /// Which sounds it belongs to.
+    pub group: String,
     pub volume: Fx,
     pub pitch: Fx,
     /// Where it comes from, seen from the middle of the view, and how far away it can
@@ -366,7 +400,7 @@ impl Soundscape {
             let heard = heard(blocks, &views, music, None, Rng::new(0, 0));
             going.push(Going { object: None, age: music.age, heard });
         }
-        Soundscape { played: played.collect(), going }
+        Soundscape { played: played.collect(), going, effects: acoustics::wanted(blocks, &views) }
     }
 }
 
@@ -407,6 +441,7 @@ fn heard(
     };
     Heard {
         file,
+        group: sound.group().to_owned(),
         volume: sound.volume.saturating_mul(group),
         pitch: sound.pitch.saturating_mul(Fx::ONE + varied),
         place: place.map(from_view),

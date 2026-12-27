@@ -89,7 +89,7 @@ The editor adds the `update` function of a new component by itself. A component 
 | `world.is_resting(id)` | Whether an object [rests, far from the players](objects.md#far-from-the-players) |
 | `world.passed(id)` | How many ticks went by since rules last saw it: 1, or more after a rest |
 | `world.think_together(ids, …)` | Lets many objects [decide at once](#think-about-many-things-at-once), on all cores |
-| `world.sounds` | Plays [sounds and music](sound.md#from-a-rule) |
+| `world.sounds` | Plays [sounds and music](sound.md#from-a-rule), and says [how they are heard](sound.md#muffled-hall-and-echo) |
 | `world.settings` | What the [player chose](#let-the-player-choose-settings), such as a full screen |
 | `world.game_settings()` | The [settings of the game](files.md#gamesettings), such as its title and version. They never change while it runs. |
 | `world.saved` | [Progress](#save-progress) that stays when the game is closed |

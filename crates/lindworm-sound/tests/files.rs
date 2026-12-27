@@ -50,7 +50,7 @@ fn it_can_start_anywhere_and_repeat() {
     for first in [1, 100, 5000, 11_111, 23_999] {
         // Half a sample, so that rounding does not matter.
         let age = (first as f32 + 0.5) / RATE as f32;
-        let frames = play(TONE, Start { age, repeats: true, fade: 0.0 }, 48_000);
+        let frames = play(TONE, Start { age, repeats: true, ..Start::default() }, 48_000);
         let end = 24_000 - first;
         assert!(end < 100 || error(&frames[..end], first) < 0.05, "{first}");
         assert!(error(&frames[end..end + 24_000], 0) < 0.05, "{first}: the second time");

@@ -81,12 +81,13 @@ pub mod testing;
 /// What the code of a component usually needs. Import all of it.
 pub mod prelude {
     pub use lindworm_world::{
-        Align, Angle, Animation, AtEnd, Backdrop, Bar, Body, Button, Camera, Cell, Choice,
-        Collider, Color, Component, Drawing, Ease, EntityId, Entry, Follower, FontFile, Form,
-        Frames, Fx, Hinge, Hit, Layer, Layers, Lifetime, Line, NewLand, Others, Overlay, Pad, Pads,
-        Pages, Paint, Particles, Patch, Path, Pathfinder, Picker, Pin, Place, Play, Plays, Pointer,
-        Points, Project, PushButton, Route, RouteEnd, Row, RowOf, Rows, STEP, SceneFile, Seeded,
-        Shape, Slider, Sound, SoundFile, Sprite, Stack, Text, Tile, Tiles, Timer, Touch, Track,
-        Trail, Transition, Tween, Vec2, Vertical, fx, vec2, with_values,
+        Acoustics, Align, Angle, Animation, AtEnd, Backdrop, Bar, Body, Button, Camera, Cell,
+        Choice, Collider, Color, Component, Drawing, Ease, Effects, EntityId, Entry, Far, Follower,
+        FontFile, Form, Frames, Fx, Hinge, Hit, Layer, Layers, Lifetime, Line, NewLand, Others,
+        Overlay, Pad, Pads, Pages, Paint, Particles, Patch, Path, Pathfinder, Picker, Pin, Place,
+        Play, Plays, Pointer, Points, Project, PushButton, Rail, Rope, Route, RouteEnd, Row, RowOf,
+        Rows, STEP, SceneFile, Seeded, Shape, Slider, Sound, SoundFile, Sprite, Stack, Text, Tile,
+        Tiles, Timer, Touch, Track, Trail, Transition, Tween, Vec2, Vertical, fx, vec2,
+        with_values,
     };
 }

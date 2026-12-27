@@ -13,6 +13,7 @@ extern crate alloc;
 // The derives refer to this crate by the name that games use for it.
 extern crate self as lindworm;
 
+mod acoustics;
 mod actions;
 mod blocks;
 mod camera;
@@ -61,6 +62,7 @@ mod view;
 mod ways;
 mod writing;
 
+pub use acoustics::{Acoustics, Effects};
 pub use actions::{Action, ActionKind, Actions, Binding, Key, Stick, Translation, is_action_name};
 pub use blocks::{Body, Collider, Hinge, Place, Rail, Rope, Shape};
 pub use camera::Camera;

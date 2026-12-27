@@ -705,6 +705,19 @@ pub struct Soundscape {
     pub played: Vec<Heard>,
     /// What goes on until it is no longer in this list.
     pub going: Vec<Going>,
+    /// What happens to the sounds of each group that something happens to. The group `all`
+    /// is every sound.
+    pub effects: Vec<(String, Effects)>,
+}
+
+/// See [`lindworm_world::Effects`].
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Effects {
+    pub dull: f32,
+    pub hall: f32,
+    pub hall_size: f32,
+    pub echo: f32,
+    pub echo_after: f32,
 }
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -719,6 +732,8 @@ pub struct Going {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Heard {
     pub file: String,
+    /// Which sounds it belongs to.
+    pub group: String,
     pub volume: f32,
     /// From -1, which is left, to 1.
     pub pan: f32,

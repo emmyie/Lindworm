@@ -260,9 +260,15 @@ pub mod tests {
         assert_eq!(workspace.findings()[0].goal, Goal::File(Asset::Sound, "song.ogg".to_owned()));
 
         // The code puts this one together, and only plays it.
-        let heard = |file: &str| Heard { file: file.to_owned(), volume: 1.0, pan: 0.0, pitch: 1.0 };
+        let heard = |file: &str| Heard {
+            file: file.to_owned(),
+            group: "effects".to_owned(),
+            volume: 1.0,
+            pan: 0.0,
+            pitch: 1.0,
+        };
         let played = vec![heard("step3.wav"), heard("bell.wav"), heard("big/bell.wav")];
-        let now = Soundscape { played, going: Vec::new() };
+        let now = Soundscape { played, going: Vec::new(), effects: Vec::new() };
         workspace.sounds.note_missing(&now);
         let found: Vec<String> = texts(workspace);
         assert_eq!(found[3..], ["There is no sound step3.wav. The game wanted to play it."]);

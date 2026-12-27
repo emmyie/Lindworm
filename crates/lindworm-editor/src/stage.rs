@@ -75,6 +75,8 @@ pub struct Lists {
     /// Those that would be invisible without a mark.
     pub marked: OnceCell<Vec<u32>>,
     pub cameras: OnceCell<Vec<u32>>,
+    /// Those with sound effects.
+    pub areas: OnceCell<Vec<u32>>,
     pub joints: OnceCell<Vec<u32>>,
     pub maps: OnceCell<Vec<u32>>,
 }
@@ -118,6 +120,8 @@ pub enum Sized {
     Collider,
     Text,
     Camera,
+    /// The area of sound effects, which is a frame as that of a camera.
+    Acoustics,
     /// Its points are moved one by one.
     Line,
     /// Painted, and not resized. It can be moved and turned.
@@ -356,6 +360,8 @@ impl Stage {
             Sized::Line
         } else if world.camera.has(entity) {
             Sized::Camera
+        } else if world.acoustics.get(entity).is_some_and(|area| point(area.size) != [0.0; 2]) {
+            Sized::Acoustics
         } else if world.stack.has(entity) {
             Sized::Contents
         } else {
@@ -400,6 +406,8 @@ impl Stage {
         }
         let size = self.size(entity).unwrap_or([0.0; 2]);
         let scale = point(place.scale);
+        // The area of sound effects does not turn.
+        let angle = if self.sized_entity(entity) == Sized::Acoustics { 0.0 } else { angle };
         let half = [0, 1].map(|axis| (size[axis] * scale[axis]).abs() / 2.0);
         Bounds { center: point(place.position), angle, half }
     }
@@ -651,8 +659,11 @@ impl Stage {
     /// something looks.
     fn contents(&self, id: u32) -> impl Iterator<Item = Bounds> {
         let inside = self.contents.get(&id).into_iter().flatten().copied();
-        let sized = inside
-            .filter(|entity| !matches!(self.sized_entity(*entity), Sized::Camera | Sized::Nothing));
+        let is_part = |entity: &EntityId| {
+            let sized = self.sized_entity(*entity);
+            !matches!(sized, Sized::Camera | Sized::Acoustics | Sized::Nothing)
+        };
+        let sized = inside.filter(is_part);
         sized.map(|entity| self.entity_bounds(entity))
     }
 
@@ -687,6 +698,7 @@ impl Stage {
                 let height = number(world.camera.get(entity)?.height);
                 Some([height * f64::from(lindworm_player::NORMAL_RATIO), height])
             }
+            Sized::Acoustics => Some(point(world.acoustics.get(entity)?.size)),
             Sized::Collider | Sized::Line | Sized::Tiles | Sized::Contents | Sized::Nothing => None,
         }
     }
@@ -1034,6 +1046,7 @@ impl Stage {
             Sized::Collider => changes.push(set(id, "collider", "size", vector(size))),
             Sized::Text => changes.extend(self.resize_text(id, bounds, size[0])),
             Sized::Camera => changes.push(set(id, "camera", "height", decimal(size[1], 2))),
+            Sized::Acoustics => changes.push(set(id, "acoustics", "size", vector(size))),
             Sized::Line | Sized::Tiles | Sized::Contents | Sized::Nothing => {}
         }
         changes

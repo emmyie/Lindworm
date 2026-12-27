@@ -235,6 +235,16 @@ fn describe_sounds(text: &mut String, sounds: &Soundscape) {
     if !heard.is_empty() {
         let _ = writeln!(text, "Heard: {}", heard.join(", "));
     }
+    let effects = sounds.effects.iter().map(|(group, effects)| {
+        let amounts = [("dull", effects.dull), ("hall", effects.hall), ("echo", effects.echo)];
+        let on = amounts.into_iter().filter(|(_, amount)| *amount > 0.0);
+        let on: Vec<String> = on.map(|(name, at)| format!("{name} {}", decimal(at, 2))).collect();
+        format!("{group} ({})", on.join(", "))
+    });
+    let effects: Vec<String> = effects.collect();
+    if !effects.is_empty() {
+        let _ = writeln!(text, "Sound effects: {}", effects.join(", "));
+    }
 }
 
 /// All objects with the names of their components.

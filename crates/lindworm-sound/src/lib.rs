@@ -4,9 +4,11 @@
 #![forbid(unsafe_code)]
 
 mod clip;
+mod effects;
 mod mixer;
 mod vorbis;
 mod wav;
 
 pub use clip::Clip;
+pub use effects::{Effects, Hall};
 pub use mixer::{Mixer, RATE, Start, Tone};
