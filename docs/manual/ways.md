@@ -73,6 +73,8 @@ pub fn march(world: &mut World) {
 
 Without a **Body**, a walker is moved directly, and nothing stops or pushes it.
 
+To throw one back, such as after a hit, give it a **Grip** below 1 and add to the velocity of its body: `world.body[id].velocity += direction * fx!(9)`. With its **Speed** at 0 for a moment, it only slides, and then goes on.
+
 ## Games seen from the side
 
 Where gravity pulls on the body of a walker, as in a platformer, it walks on floors, falls from

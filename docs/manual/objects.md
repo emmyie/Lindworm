@@ -484,7 +484,7 @@ Walks to a place or to another object, around the walls, and in a game seen from
 | To | nothing | The object to go to, wherever it goes. Without one, it goes where a rule sends it. |
 | Speed | 3 | In units per second |
 | Stops at | 0.1 | How near it has to come to be there |
-| Grip | 1 | How quickly it gets up to speed. At 1 at once, lower like on ice. |
+| Grip | 1 | How quickly it gets up to speed. At 1 at once, lower like on ice. Below 1, a push to its body shows and wears off. |
 | Width | 0 | How wide it is, to find ways and to keep away from others. 0 takes the width of its collider. |
 | Others | Avoids | What it does about others who walk: it steers around them (**Avoids**), walks through them (**Passes**), or does not step aside, so that bodies push each other (**Shoves**) |
 | Turns | off | It turns toward where it walks |

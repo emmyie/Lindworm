@@ -63,7 +63,8 @@ pub struct Pathfinder {
     #[default(0.1)]
     #[range(0..=5)]
     pub stops_at: Fx,
-    /// How quickly it gets up to speed. At 1 at once.
+    /// How quickly it gets up to speed. At 1 at once. Below 1, a push to its body shows,
+    /// and wears off.
     #[default(1)]
     #[range(0..=1)]
     pub grip: Fx,
@@ -231,6 +232,7 @@ struct Mover {
     shape: Shape,
     kind: u32,
     velocity: Vec2,
+    has_body: bool,
     /// What it can jump with, if it is in a game that is seen from the side: half its width,
     /// its height and the gravity on it.
     leaping: Option<[Fx; 3]>,
@@ -354,7 +356,19 @@ fn gather(routing: &Routing) -> Vec<Mover> {
             let [wide, tall] = size.unwrap_or([radius + radius, radius + radius]);
             let leaping = (gravity > Fx::ZERO).then(|| [wide * Fx::ratio(1, 2), tall, gravity]);
             let walker = walker.clone();
-            Mover { id, at, radius, walker, goal, shape, kind: 0, velocity, leaping, jumper: None }
+            Mover {
+                id,
+                at,
+                radius,
+                walker,
+                goal,
+                shape,
+                kind: 0,
+                velocity,
+                has_body: body.is_some(),
+                leaping,
+                jumper: None,
+            }
         })
         .collect()
 }
@@ -721,8 +735,11 @@ fn step(
         wanted = Vec2::new(direction.x * speed, direction.y * speed);
     }
     let grip = walker.grip.clamp(Fx::ZERO, Fx::ONE);
-    let change = wanted - walk.pace;
-    walk.pace += Vec2::new(change.x * grip, change.y * grip);
+    // A body goes on from how fast it really is, so that a push by a rule or by what it
+    // ran into shows, and wears off.
+    let from = if mover.has_body { mover.velocity } else { walk.pace };
+    let change = wanted - from;
+    walk.pace = from + Vec2::new(change.x * grip, change.y * grip);
     if far < walk.best.saturating_sub(reach * Fx::ratio(1, 4)) {
         (walk.best, walk.stalled) = (far, 0);
     } else {

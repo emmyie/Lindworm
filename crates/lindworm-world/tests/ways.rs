@@ -628,3 +628,25 @@ fn a_walker_goes_past_corners_without_touching_them() {
     assert_eq!(touched, [0; 2], "ticks in which they touched the wall");
     assert!(ids.iter().all(|id| land.world.body[*id].spin == Fx::ZERO));
 }
+
+/// A rule that pushes a walker, such as a hit, shows, and the walker finds back to its
+/// speed. Without a body, there is nothing to push.
+#[test]
+fn a_push_to_the_body_of_a_walker_wears_off() {
+    let mut land = Land::new(Grid::Square, 20, 10, BTreeSet::new());
+    let world = &mut land.world;
+    let id = world.objects.add("Walker");
+    world.place.set(id, Place::at(vec2!(5, 5)));
+    world.body.set(id, Body { gravity: Fx::ZERO, ..Body::default() });
+    let grip = fx!(0.1);
+    world.pathfinder.set(id, Pathfinder { grip, ..Pathfinder::default() });
+    world.pathfinder[id].go_to(vec2!(15, 5));
+    run(&mut land.world, 60);
+    let before = land.world.place[id].position.x;
+    land.world.body[id].velocity.x -= fx!(20);
+    run(&mut land.world, 5);
+    assert!(land.world.place[id].position.x < before - fx!(0.5), "thrown back");
+    run(&mut land.world, 90);
+    let speed = land.world.body[id].velocity.x;
+    assert!(speed > fx!(2.9), "on its way again, not {speed:?}");
+}
