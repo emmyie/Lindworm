@@ -38,7 +38,7 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [Changing the level and starting again](../tools/faults/planted/levels.txt) | 8 | A new level keeps the touches of the old one |
 | [Lifts, platforms, layers, and what is on a line](../tools/faults/planted/lifts.txt) | 14 | Whoever stands on a lift is always a tick behind |
 | [What is hidden, in front, far away or moving](../tools/faults/planted/looks.txt) | 28 | A trail is gone at once with its object |
-| [The index that makes `near` fast](../tools/faults/planted/near.txt) | 32 | The index does not ask for changed places |
+| [The index that makes `near` fast](../tools/faults/planted/near.txt) | 33 | The index does not ask for changed places |
 | [Numbers, vectors and angles](../tools/faults/planted/numbers.txt) | 20 | A product is rounded down and not to the nearest |
 | [What happens first](../tools/faults/planted/order.txt) | 13 | The free places for new objects are taken from the other end |
 | [Pictures and sounds](../tools/faults/planted/outside.txt) | 6 | The mouse of the rules shakes with the picture |
@@ -52,7 +52,7 @@ How would anybody notice if the tests themselves were bad? By breaking the engin
 | [Ways around walls, and walkers that get past each other](../tools/faults/planted/ways.txt) | 8 | A wide walker squeezes through a narrow door |
 | [Ropes, and the motors, limits and breaking of hinges and rails](../tools/faults/planted/joints.txt) | 6 | The force of a motor has no limit |
 | [What rests far from all players, and levels loaded in regions](../tools/faults/planted/resting.txt) | 5 | A new object rests because the one that had its place did |
-| **All** | **353** | |
+| **All** | **354** | |
 
 The tests notice all of them.
 

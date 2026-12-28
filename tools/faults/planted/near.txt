@@ -11,6 +11,17 @@ test: -p lindworm-world --lib physics::near::tests::it_sees_every_kind_of_change
         let row = self.rows.get_mut(id.index as usize)?.as_mut()?;
 >>>
 
+=== a-text-is-written-on-with-a-count-that-was-not-noted
+A text changes unnoticed, and the count kept of its letters is not its own
+test: -p lindworm-world --lib writing::tests::kept_counts_write_on_the_same_as_reading_everything
+@ crates/lindworm-sim/src/storage.rs
+<<<
+        let row = self.rows.get_mut(id.index as usize)?.as_mut()?;
+        self.watched.note(id.index);
+---
+        let row = self.rows.get_mut(id.index as usize)?.as_mut()?;
+>>>
+
 === a-value-that-is-set-is-not-noted
 A value that is set is not noted
 test: -p lindworm-world --lib physics::near::tests::it_finds_what_is_inside_of_something_that_is_gone

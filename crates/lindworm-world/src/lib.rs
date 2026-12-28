@@ -150,6 +150,7 @@ pub mod __private {
     pub use crate::transition::begin_transition;
     pub use crate::tween::{TweenPart, Tweening};
     pub use crate::ways::{Routing, Ways, route, route_of};
+    pub use crate::writing::Tally;
     pub use alloc::format;
     pub use alloc::string::String;
     pub use alloc::sync::Arc;

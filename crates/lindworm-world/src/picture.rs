@@ -528,6 +528,7 @@ fn reach_of(text: &Text, words: &str) -> Vec2 {
 
 impl Writing {
     fn new(
+        id: EntityId,
         text: &Text,
         words: &str,
         place: &Place,
@@ -541,6 +542,10 @@ impl Writing {
             Piece::Picture(name, number) => Some(Frame::of_mark(name, *number, blocks, shared)),
             _ => None,
         };
+        // How many letters the text has. It is kept from one tick to the next, so it is
+        // worked out again only where the text may have changed since.
+        let all = blocks.tally.kept(blocks.text, id).unwrap_or_else(|| letters(&text.text));
+        let is_over = text.speed <= Fx::ZERO || text.shown >= all;
         Writing {
             text: words.into(),
             font,
@@ -553,18 +558,29 @@ impl Writing {
                 text.shadow.y.saturating_mul(scale),
             ),
             shadow_color: text.shadow_color,
-            shown: (!text.is_over()).then(|| same_part(text, words)),
+            shown: (!is_over).then(|| same_part(text, words, all)),
             pictures: pieces(words).iter().filter_map(picture).collect(),
             shrinks: text.shrinks,
         }
     }
 }
 
+/// Whether two strings are the same one in memory, and not only the same letters.
+fn same_string(one: &str, other: &str) -> bool {
+    one.len() == other.len() && one.as_ptr() == other.as_ptr()
+}
+
 /// How many letters of the translated words are there when a text appears letter by letter.
 /// It takes as long as in the language of the game, which is the one that rules wait for.
-fn same_part(text: &Text, words: &str) -> u32 {
-    let [all, new] = [text.text.as_str(), words].map(|words| letters(words).floor().max(1) as u64);
-    (u64::from(text.letters_shown()) * new / all) as u32
+/// `all` is how many letters the text of the game has, already worked out by the caller.
+fn same_part(text: &Text, words: &str, all: Fx) -> u32 {
+    // The same words are the same string, and need no count of their own.
+    let new = if same_string(words, &text.text) { all } else { letters(words) };
+    // As in [`Text::letters_shown`], with the count that is already worked out.
+    let shown = if text.speed <= Fx::ZERO { all } else { text.shown.min(all) };
+    let shown = u64::from(shown.floor().max(0) as u32);
+    let [all, new] = [all, new].map(|count| count.floor().max(1) as u64);
+    (shown * new / all) as u32
 }
 
 /// How much wider lines get. They follow the smaller side, so that they have the same
@@ -745,7 +761,7 @@ impl Picture {
                 continue;
             }
             let size = Vec2::new(text.width, text.size);
-            let writing = Writing::new(text, &words, &place, blocks, &mut shared);
+            let writing = Writing::new(id, text, &words, &place, blocks, &mut shared);
             let look = Look::Text(Box::new(writing));
             let item = item(id, &place, size, text.color, look);
             items.push((text.order, Item { glow: text.glow, ..item }));
@@ -930,9 +946,46 @@ mod tests {
     use alloc::borrow::ToOwned;
     use alloc::format;
 
+    use lindworm_sim::fx;
+
     use super::*;
     use crate::sprite::sheet_of;
     use crate::{Game, Project, Scene};
+
+    /// The way `same_part` worked before the count was given: every string is read again.
+    fn same_part_reading_everything(text: &Text, words: &str) -> u32 {
+        let [all, new] =
+            [text.text.as_str(), words].map(|words| letters(words).floor().max(1) as u64);
+        (u64::from(text.letters_shown()) * new / all) as u32
+    }
+
+    #[test]
+    fn the_part_of_the_words_is_the_same_with_a_count_given() {
+        for speed in [fx!(-1), Fx::ZERO, fx!(1), fx!(30), Fx::MAX] {
+            for shown in [Fx::MIN, fx!(-1), Fx::ZERO, fx!(0.5), fx!(1), fx!(5), Fx::MAX] {
+                for words in ["", "a", "abc", "{#ff5555}a{#}", "ö"] {
+                    let text = Text { text: words.to_owned(), speed, shown, ..Text::default() };
+                    let all = letters(&text.text);
+                    // The count that is given is the one the text has, and the words are
+                    // another string, the same one in memory, and the text itself.
+                    let other = words.to_owned();
+                    for asked in [words, text.text.as_str(), other.as_str()] {
+                        assert_eq!(
+                            same_part(&text, asked, all),
+                            same_part_reading_everything(&text, asked),
+                            "speed {speed:?} shown {shown:?} words {words:?}"
+                        );
+                    }
+                    // Whether the text is over is the same question as is_over asks.
+                    assert_eq!(
+                        text.speed <= Fx::ZERO || text.shown >= all,
+                        text.is_over(),
+                        "speed {speed:?} shown {shown:?} words {words:?}"
+                    );
+                }
+            }
+        }
+    }
 
     lindworm::project! {
         components {}
