@@ -100,9 +100,9 @@ Moving tiles always take the tile next to them as their next frame
 test: -p lindworm-world --test looks moving_tiles_show_their_frames_in_turn
 @ crates/lindworm-world/src/sheet.rs
 <<<
-            let by = (passed % i128::from(frames.max(1))) as i32 * step;
+            let by = (passed % i128::from(frames.max(1))) * i128::from(step);
 ---
-            let by = (passed % i128::from(frames.max(1))) as i32 * step.min(1);
+            let by = (passed % i128::from(frames.max(1))) * i128::from(step.min(1));
 >>>
 
 === the-same-sound-twice-in-a-row

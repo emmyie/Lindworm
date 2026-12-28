@@ -15,7 +15,7 @@ The number of cells that a walker needs is rounded down
 test: -p lindworm-world --test ways a_wide_walker_takes_the_wide_door
 @ crates/lindworm-world/src/ways/mod.rs
 <<<
-    let cells = -(-wide).saturating_div(narrowest).floor();
+    let cells = wide.saturating_mul(-Fx::ONE).saturating_div(narrowest).floor().saturating_neg();
 ---
     let cells = wide.saturating_div(narrowest).floor();
 >>>
