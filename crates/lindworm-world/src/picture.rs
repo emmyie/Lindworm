@@ -12,14 +12,14 @@ use crate::drawing::{Layer, Moved, Ranking, backdrop_around};
 use crate::interface::{Area, Showing, is_dim, overlay_around, player_of_overlay};
 use crate::particles::{Left, Spot};
 use crate::physics::fine::{Fine, Fine2};
-use crate::sprite::sheet_of;
+use crate::sprite::SheetLookup;
 use crate::tiles::box_of;
 use crate::tween::tint;
 use crate::view::{Cameras, View, own_view};
 use crate::writing::letters;
 use crate::{
     Align, Blocks, Cells, Color, Dot, Form, Grid, Ground, Mark, Outline, Overlay, Particles, Piece,
-    Place, Points, Quarters, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
+    Place, Points, Quarters, Ribbon, Sheet, Sprite, Text, Tiles, Trail, Vertical, pieces,
 };
 
 /// How many cells a tile can stick out of its own cell. Only the program that draws it knows how
@@ -246,14 +246,22 @@ impl Item {
 /// What many items of a picture have in common, such as the name of a file. Each of these is kept
 /// once and handed out again, so that making a picture does not ask for memory for every item
 /// of it.
-#[derive(Default)]
-struct Shared {
+struct Shared<'a> {
     names: BTreeSet<Arc<str>>,
     /// Of the forms with straight sides, by the form and how it is mirrored.
     corners: BTreeMap<(u8, bool, bool), Arc<[Vec2]>>,
+    sheets: SheetLookup<'a>,
 }
 
-impl Shared {
+impl<'a> Shared<'a> {
+    fn new(sheets: &'a [Sheet]) -> Shared<'a> {
+        Shared {
+            names: BTreeSet::new(),
+            corners: BTreeMap::new(),
+            sheets: SheetLookup::new(sheets),
+        }
+    }
+
     fn name(&mut self, name: &str) -> Arc<str> {
         if let Some(known) = self.names.get(name) {
             return known.clone();
@@ -296,7 +304,7 @@ impl Shared {
 
 impl Frame {
     fn new(sprite: &Sprite, blocks: &Blocks, is_mirrored: bool, shared: &mut Shared) -> Frame {
-        let sheet = sheet_of(blocks.sheets, &sprite.picture);
+        let sheet = shared.sheets.get(&sprite.picture);
         let smooth = sheet.and_then(|sheet| sheet.smooth);
         Frame {
             picture: shared.name(&sprite.picture.0),
@@ -321,7 +329,7 @@ impl Painted {
     fn new(id: EntityId, tiles: &Tiles, blocks: &Blocks, shared: &mut Shared) -> Painted {
         let (place, size) = tiles.grid(&blocks.objects.place(blocks.place, id));
         let sprite = Sprite { picture: tiles.picture.clone(), ..Sprite::default() };
-        let sheet = sheet_of(blocks.sheets, &tiles.picture);
+        let sheet = shared.sheets.get(&tiles.picture);
         let is_sorted = blocks.drawing.get(id).is_some_and(|drawing| drawing.by_height);
         // A backdrop is nothing to walk around in, and its rows could not repeat.
         let layer = Layer::around(id, blocks.objects, blocks.place, blocks.backdrop);
@@ -435,7 +443,7 @@ impl Swarm {
     pub fn of(blocks: &Blocks, id: EntityId) -> Option<Swarm> {
         let (spot, around) = Spot::of(id, blocks.objects, blocks.place, blocks.overlay);
         let particles = blocks.particles.get(id)?;
-        Some(Swarm::new(particles, (&spot, &around), None, blocks, &mut Shared::default()))
+        Some(Swarm::new(particles, (&spot, &around), None, blocks, &mut Shared::new(blocks.sheets)))
     }
 
     /// `at` is where the object is, and the place of the menu that it belongs to. It has no
@@ -671,7 +679,7 @@ impl Picture {
         let place_of = |id| blocks.objects.place(blocks.place, id);
         let ranking = Ranking::of(blocks);
         let is_shown = |id: EntityId| shown.has(blocks, view, id);
-        let mut shared = Shared::default();
+        let mut shared = Shared::new(blocks.sheets);
         let mut items: Vec<(i32, Item)> = Vec::new();
         for (id, shape) in blocks.shape.iter().filter(|(id, _)| !shown.leaves_out(*id)) {
             let place = place_of(id);
@@ -915,4 +923,80 @@ fn item(object: EntityId, place: &Place, size: Vec2, color: Color, look: Look) -
 /// [`Fx::MIN`].
 pub(crate) fn length(value: Fx) -> Fx {
     value.max(-Fx::MAX).abs()
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::borrow::ToOwned;
+    use alloc::format;
+
+    use super::*;
+    use crate::sprite::sheet_of;
+    use crate::{Game, Project, Scene};
+
+    lindworm::project! {
+        components {}
+        systems {}
+    }
+
+    fn linear_frame(sprite: &Sprite, blocks: &Blocks, shared: &mut Shared) -> Frame {
+        let sheet = sheet_of(blocks.sheets, &sprite.picture);
+        let smooth = sheet.and_then(|sheet| sheet.smooth);
+        Frame {
+            picture: shared.name(&sprite.picture.0),
+            columns: sheet.map_or(1, |sheet| sheet.columns),
+            rows: sheet.map_or(1, |sheet| sheet.rows),
+            number: sprite.frame,
+            flip: sprite.flip,
+            smooth: smooth.unwrap_or(blocks.game.smooth_pictures),
+            sharp_when_small: sheet.is_some_and(|sheet| sheet.sharp_when_small),
+            edge: sheet.map_or(0, |sheet| sheet.edge),
+            edge_size: sheet.map_or(Fx::ZERO, |sheet| sheet.edge_size),
+        }
+    }
+
+    #[test]
+    fn frames_match_linear_lookup() {
+        let sheets: Vec<_> = (0..12)
+            .map(|number| Sheet {
+                columns: number % 4 + 1,
+                rows: 2,
+                smooth: Some(true),
+                sharp_when_small: true,
+                edge: 3,
+                edge_size: Fx::ONE,
+                ..Sheet::new(&format!("sheet-{number}.png"))
+            })
+            .chain([Sheet { columns: 4, ..Sheet::new("sheet-0.png") }])
+            .collect();
+        let mut world = World::new(0, &Scene { sheets, ..Scene::default() });
+        for number in 0..24 {
+            let id = world.objects.add("Thing");
+            world.place.set(id, Place::default());
+            let name = if number % 5 == 0 {
+                "missing.png".to_owned()
+            } else {
+                format!("sheet-{}.png", number % 12)
+            };
+            world.sprite.set(
+                id,
+                Sprite { picture: name.as_str().into(), frame: number, ..Sprite::default() },
+            );
+        }
+        let blocks = world.blocks();
+        let picture = Picture::new(&blocks);
+        let frames: BTreeMap<_, _> = picture
+            .items
+            .iter()
+            .filter_map(|item| match &item.look {
+                Look::Sprite(frame) => Some((item.object, frame)),
+                _ => None,
+            })
+            .collect();
+        let mut shared = Shared::new(blocks.sheets);
+        for (id, sprite) in blocks.sprite.iter() {
+            let expected = linear_frame(sprite, &blocks, &mut shared);
+            assert_eq!(frames.get(&id).copied(), Some(&expected));
+        }
+    }
 }

@@ -1,6 +1,7 @@
 use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 use core::ops::RangeInclusive;
 
@@ -298,9 +299,10 @@ pub struct Animated<'a> {
 
 /// Runs at the end of every tick.
 pub fn animate(world: Animated) {
+    let mut lookup = SheetLookup::new(world.sheets);
     for (id, animation) in world.animations.iter_mut() {
         if let Some(sprite) = world.sprites.get_mut(id) {
-            let clip = animation.clip(sheet_of(world.sheets, &sprite.picture));
+            let clip = animation.clip(lookup.get(&sprite.picture));
             sprite.frame = animation.frame(&clip);
             animation.advance(&clip);
         }
@@ -309,11 +311,12 @@ pub fn animate(world: Animated) {
 
 /// Shows the first frames of new objects, before their first tick.
 pub fn begin_animations(world: Animated, sheets: &[Sheet], new: &[EntityId]) {
+    let mut lookup = SheetLookup::new(sheets);
     for id in new.iter().copied() {
         if let (Some(animation), Some(sprite)) =
             (world.animations.get(id), world.sprites.get_mut(id))
         {
-            sprite.frame = animation.frame(&animation.clip(sheet_of(sheets, &sprite.picture)));
+            sprite.frame = animation.frame(&animation.clip(lookup.get(&sprite.picture)));
         }
     }
 }
@@ -321,6 +324,55 @@ pub fn begin_animations(world: Animated, sheets: &[Sheet], new: &[EntityId]) {
 /// How this picture is cut into frames, if it is.
 pub fn sheet_of<'a>(sheets: &'a [Sheet], picture: &PictureFile) -> Option<&'a Sheet> {
     sheets.iter().find(|sheet| sheet.picture == picture.0)
+}
+
+/// Looks up sheets in one operation, indexing them only when linear lookups add up.
+pub(crate) struct SheetLookup<'a> {
+    sheets: &'a [Sheet],
+    index: Option<Vec<u32>>,
+    linear: u32,
+}
+
+impl<'a> SheetLookup<'a> {
+    const LINEAR: u32 = 8;
+
+    pub(crate) fn new(sheets: &'a [Sheet]) -> SheetLookup<'a> {
+        SheetLookup { sheets, index: None, linear: 0 }
+    }
+
+    #[expect(clippy::disallowed_types, reason = "checks a sheet position before indexing")]
+    fn sheet(&self, at: u32) -> Option<&'a Sheet> {
+        let at = usize::try_from(at).ok()?;
+        self.sheets.get(at)
+    }
+
+    pub(crate) fn get(&mut self, picture: &PictureFile) -> Option<&'a Sheet> {
+        // A short list is cheaper to scan than to index. A list too long for u32 positions stays
+        // linear, which keeps its behavior unchanged on 64-bit targets.
+        if self.index.is_none()
+            && self.linear >= Self::LINEAR
+            && let Some(count) =
+                u32::try_from(self.sheets.len()).ok().filter(|count| *count > Self::LINEAR)
+        {
+            let mut index: Vec<u32> = (0..count).collect();
+            // The original position breaks ties and keeps the first sheet first.
+            index.sort_by(|one, other| {
+                let one_picture = self.sheet(*one).map(|sheet| sheet.picture.as_str());
+                let other_picture = self.sheet(*other).map(|sheet| sheet.picture.as_str());
+                one_picture.cmp(&other_picture).then_with(|| one.cmp(other))
+            });
+            self.index = Some(index);
+        }
+        if let Some(index) = &self.index {
+            let at = index.partition_point(|at| {
+                self.sheet(*at).is_some_and(|sheet| sheet.picture.as_str() < picture.0.as_str())
+            });
+            let sheet = index.get(at).and_then(|at| self.sheet(*at))?;
+            return (sheet.picture.as_str() == picture.0.as_str()).then_some(sheet);
+        }
+        self.linear = self.linear.saturating_add(1);
+        sheet_of(self.sheets, picture)
+    }
 }
 
 #[cfg(test)]
@@ -393,5 +445,107 @@ mod tests {
             count += u32::from(animation.reaches(3));
         }
         assert_eq!((count, animation.is_over()), (1, true));
+    }
+
+    fn sheet(name: &str, columns: i32) -> Sheet {
+        Sheet { columns, ..Sheet::new(name) }
+    }
+
+    #[test]
+    fn lookup_keeps_the_first_duplicate() {
+        let sheets: Vec<_> = [sheet("same.png", 1), sheet("other.png", 2), sheet("same.png", 3)]
+            .into_iter()
+            .chain((0..9).map(|number| sheet(&format!("sheet-{number}.png"), number)))
+            .collect();
+        let (same, other) = (PictureFile::from("same.png"), PictureFile::from("other.png"));
+        let mut lookup = SheetLookup::new(&sheets);
+        for _ in 0..SheetLookup::LINEAR + 2 {
+            assert_eq!(lookup.get(&same).map(|sheet| sheet.columns), Some(1));
+            assert_eq!(lookup.get(&other).map(|sheet| sheet.columns), Some(2));
+        }
+        assert!(lookup.index.is_some());
+    }
+
+    #[test]
+    fn lookup_keeps_missing_sheets_missing() {
+        let sheets = [sheet("one.png", 1), sheet("two.png", 2)];
+        let missing = PictureFile::from("missing.png");
+        let mut lookup = SheetLookup::new(&sheets);
+        for _ in 0..SheetLookup::LINEAR + 2 {
+            assert_eq!(lookup.get(&missing), None);
+        }
+        assert!(lookup.index.is_none());
+    }
+
+    #[test]
+    fn lookup_handles_distinct_pictures_in_any_order() {
+        let sheets: Vec<_> =
+            (0..32).map(|number| sheet(&format!("sheet-{number}.png"), number)).collect();
+        let mut lookup = SheetLookup::new(&sheets);
+        for number in (0..32).chain((0..32).rev()) {
+            let picture = PictureFile::from(format!("sheet-{number}.png").as_str());
+            assert_eq!(lookup.get(&picture), sheet_of(&sheets, &picture));
+        }
+        assert_eq!(lookup.get(&PictureFile::from("missing.png")), None);
+        assert!(lookup.index.is_some());
+        assert!(lookup.sheet(u32::MAX).is_none());
+    }
+
+    fn advance_linearly(
+        sprites: &mut Table<Sprite>,
+        animations: &mut Table<Animation>,
+        sheets: &[Sheet],
+    ) {
+        for (id, animation) in animations.iter_mut() {
+            if let Some(sprite) = sprites.get_mut(id) {
+                let clip = animation.clip(sheet_of(sheets, &sprite.picture));
+                sprite.frame = animation.frame(&clip);
+                animation.advance(&clip);
+            }
+        }
+    }
+
+    #[test]
+    fn animation_matches_linear_lookup() {
+        let sheets: Vec<_> = (0..12)
+            .map(|number| sheet(&format!("sheet-{number}.png"), number % 4 + 1))
+            .chain([sheet("sheet-0.png", 4)])
+            .collect();
+        let mut pool = lindworm_sim::Pool::new();
+        let mut sprites = Table::new();
+        let mut animations = Table::new();
+        let mut expected_sprites = Table::new();
+        let mut expected_animations = Table::new();
+        for number in 0..24 {
+            let id = pool.add(());
+            let name = if number % 5 == 0 {
+                "missing.png".to_owned()
+            } else {
+                format!("sheet-{}.png", number % 12)
+            };
+            for (sprites, animations) in
+                [(&mut sprites, &mut animations), (&mut expected_sprites, &mut expected_animations)]
+            {
+                sprites.set(id, Sprite { picture: name.as_str().into(), ..Sprite::default() });
+                animations.set(id, Animation::default());
+            }
+        }
+        for _ in 0..3 {
+            animate(Animated {
+                sprites: &mut sprites,
+                animations: &mut animations,
+                sheets: &sheets,
+            });
+            advance_linearly(&mut expected_sprites, &mut expected_animations, &sheets);
+            for (id, sprite) in sprites.iter() {
+                let animation = animations.get(id).unwrap();
+                let expected = expected_animations.get(id).unwrap();
+                assert_eq!(sprite.frame, expected_sprites.get(id).unwrap().frame);
+                assert_eq!(
+                    (animation.time, animation.rest, animation.over, animation.shown),
+                    (expected.time, expected.rest, expected.over, expected.shown)
+                );
+            }
+        }
     }
 }
