@@ -169,10 +169,15 @@ impl Interface<'_> {
     /// The middle of what has the size of [`Interface::size_of`], as measured from the place
     /// of the object. Without a shape of its own, a stack can lie to one side of that.
     fn middle_of(&self, id: EntityId) -> Vec2 {
-        let middle = match (self.own_size(id), self.stack.get(id), self.shown_page(id)) {
-            (Some(_), ..) | (_, None, None) => return Vec2::ZERO,
-            (_, Some(stack), _) => stack.middle,
-            (_, _, Some(page)) => {
+        // What has a shape or a sprite of its own fills its place, so the questions about
+        // stacks and pages are only asked when there is none.
+        if self.own_size(id).is_some() {
+            return Vec2::ZERO;
+        }
+        let middle = match (self.stack.get(id), self.shown_page(id)) {
+            (None, None) => return Vec2::ZERO,
+            (Some(stack), _) => stack.middle,
+            (None, Some(page)) => {
                 let position = self.position_of(page).unwrap_or_default();
                 layout::plus(position, self.middle_of(page))
             }
