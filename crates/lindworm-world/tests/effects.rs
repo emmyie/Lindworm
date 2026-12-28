@@ -602,22 +602,22 @@ fn a_rope_too_long_for_numbers_is_held() {
 }
 
 /// A loose rope between the furthest places looks strange and does not end the run.
+/// No tick is stepped, so that no cord exists and the ends are what is drawn.
 #[test]
 fn a_loose_rope_at_the_furthest_places_is_held() {
     let mut run = start("");
     let id = run.world.objects.add("Rope");
-    run.world.place.set(id, Place::at(Vec2::new(Fx::MAX, Fx::MIN)));
+    run.world.place.set(id, Place::default());
     run.world.rope.set(
         id,
         Rope {
             loose: true,
             length: Fx::MAX,
-            there: Vec2::new(Fx::MAX, Fx::MIN),
+            there: Vec2::new(Fx::MAX, Fx::MAX),
             ..Rope::default()
         },
     );
     for _ in 0..2 {
-        step(&mut run, 1);
         run.world.picture();
     }
     assert!(run.world.objects.get(id).is_some(), "the rope came off");

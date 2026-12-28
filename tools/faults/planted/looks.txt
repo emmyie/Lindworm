@@ -273,9 +273,9 @@ A camera with a delay too large overflows every tick
 test: -p lindworm-world --test effects no_value_is_too_large
 @ crates/lindworm-world/src/camera.rs
 <<<
-STEP / (self.delay.max(Fx::ZERO).saturating_add(STEP))
+            if is_new { Fx::ONE } else { STEP / (self.delay.max(Fx::ZERO).saturating_add(STEP)) };
 ---
-STEP / (self.delay.max(Fx::ZERO) + STEP)
+            if is_new { Fx::ONE } else { STEP / (self.delay.max(Fx::ZERO) + STEP) };
 >>>
 
 === a-loose-rope-at-the-furthest-places-panics
