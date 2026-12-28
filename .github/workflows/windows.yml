@@ -1,6 +1,7 @@
-# Runs the tests and exports the arena on Windows. That takes several times as long as
-# on Linux, so no pull request waits for it. The Release workflow runs it after every
-# merge, and releases nothing before it has passed.
+# Runs the tests and exports the arena on Windows, in parts as on Linux, because
+# that takes several times as long as on Linux, so no pull request waits for it.
+# The Release workflow runs it after every merge, and releases nothing before it
+# has passed.
 name: Windows
 
 on:
@@ -30,9 +31,24 @@ env:
 
 jobs:
   test:
-    name: Test (Windows)
+    name: Test ${{ matrix.part }} (Windows)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: engine
+            run: cargo test --workspace --exclude lindworm-editor --locked
+          - part: editor
+            run: "cargo test -p lindworm-editor --locked -- --skip mcp::"
+          - part: tools for AI
+            run: "cargo test -p lindworm-editor --locked -- mcp::"
+          # Players get a release build, which must not come to another state.
+          - part: arena
+            run: |
+              cargo test --manifest-path games/arena/Cargo.toml --locked
+              cargo test --manifest-path games/arena/Cargo.toml --release --locked
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,10 +57,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --workspace --locked
-      - run: cargo test --manifest-path games/arena/Cargo.toml --locked
-      # Players get a release build, which must not come to another state.
-      - run: cargo test --manifest-path games/arena/Cargo.toml --release --locked
+      - run: ${{ matrix.run }}
 
   export:
     name: Export (Windows)
