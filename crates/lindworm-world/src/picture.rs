@@ -18,8 +18,8 @@ use crate::tween::tint;
 use crate::view::{Cameras, View, own_view};
 use crate::writing::letters;
 use crate::{
-    Align, Blocks, Cells, Color, Dot, Entry, Form, Grid, Ground, Mark, Outline, Overlay, Particles,
-    Piece, Place, Points, Quarters, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
+    Align, Blocks, Cells, Color, Dot, Form, Grid, Ground, Mark, Outline, Overlay, Particles, Piece,
+    Place, Points, Quarters, Ribbon, Sprite, Text, Tiles, Trail, Vertical, pieces,
 };
 
 /// How many cells a tile can stick out of its own cell. Only the program that draws it knows how
@@ -470,11 +470,28 @@ fn is_among(number: u32, part: Fx) -> bool {
     i64::from(place) < part.raw()
 }
 
+/// The texts that show what a player typed, rather than a word of the game.
+fn typed_texts(blocks: &Blocks) -> BTreeSet<EntityId> {
+    let mut ids = BTreeSet::new();
+    for (_, entry) in blocks.entry.iter() {
+        if !entry.text.is_empty()
+            && let Some(id) = entry.value_text
+        {
+            ids.insert(id);
+        }
+    }
+    ids
+}
+
 /// What a text says in the language of the player.
-fn words_of<'a>(id: EntityId, text: &'a Text, blocks: &'a Blocks) -> Cow<'a, str> {
+fn words_of<'a>(
+    id: EntityId,
+    text: &'a Text,
+    blocks: &'a Blocks,
+    typed: &BTreeSet<EntityId>,
+) -> Cow<'a, str> {
     // What a player types is not a word of the game, even if it says the same.
-    let is_typed = |entry: &Entry| entry.value_text == Some(id) && !entry.text.is_empty();
-    match blocks.entry.iter().any(|(_, entry)| is_typed(entry)) {
+    match typed.contains(&id) {
         true => Cow::Borrowed(text.text.as_str()),
         false => blocks.scenes.in_language(&text.text, &blocks.settings.language),
     }
@@ -712,9 +729,10 @@ impl Picture {
             }
             items.push(item(Look::Tiles(Box::new(painted))));
         }
+        let typed = typed_texts(blocks);
         for (id, text) in blocks.text.iter().filter(|(id, _)| !shown.leaves_out(*id)) {
             let place = place_of(id);
-            let words = words_of(id, text, blocks);
+            let words = words_of(id, text, blocks, &typed);
             if !sight.has_around(id, &place, reach_of(text, &words)) || !is_shown(id) {
                 continue;
             }

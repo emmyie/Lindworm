@@ -2,7 +2,10 @@
 
 extern crate lindworm_world as lindworm;
 
-use lindworm::{Button, Look, Pad, Project, Scene, Sim, StateHash, StateHasher, Vec2, with_values};
+use lindworm::{
+    Button, EntityId, Entry, Look, Pad, Picture, Project, Scene, Sim, StateHash, StateHasher, Vec2,
+    vec2, with_values,
+};
 
 /// Counts, and says something new as soon as all letters are there.
 fn count(world: &mut World) {
@@ -114,6 +117,32 @@ fn shown(sim: &Sim<World>) -> Vec<String> {
     texts.collect()
 }
 
+fn text_words(pictures: Vec<Picture>, id: EntityId) -> Option<String> {
+    let item =
+        pictures.into_iter().flat_map(|picture| picture.items).find(|item| item.object == id)?;
+    let Look::Text(text) = item.look else { panic!("the object is not a text") };
+    Some(text.text.as_ref().to_owned())
+}
+
+/// Checks the optimized lookup against the direct scan for every text in these pictures.
+fn check_text_words(world: &World, pictures: Vec<Picture>) {
+    for item in pictures.into_iter().flat_map(|picture| picture.items) {
+        let Look::Text(writing) = item.look else { continue };
+        let id = item.object;
+        let text = &world.text[id];
+        let typed = world
+            .entry
+            .iter()
+            .any(|(_, entry)| entry.value_text == Some(id) && !entry.text.is_empty());
+        let expected = if typed {
+            text.text.clone()
+        } else {
+            world.blocks().scenes.in_language(&text.text, &world.settings.language).into_owned()
+        };
+        assert_eq!(writing.text.as_ref(), expected.as_str(), "text {id:?}");
+    }
+}
+
 #[test]
 fn everything_is_shown_in_the_language_of_the_player() {
     let mut sim = Sim::<World>::new(1, &scene("nl"));
@@ -124,6 +153,48 @@ fn everything_is_shown_in_the_language_of_the_player() {
     // Four of 8 letters are there, which are 7 of 14.
     let words = ["2e golf", "Kijk go", "Taal", "< Nederlands >", "Language"];
     assert_eq!(shown(&sim), words, "what the player typed stays as it is");
+}
+
+#[test]
+fn text_entry_lookup_preserves_typed_empty_duplicate_and_offscreen_texts() {
+    let (mut world, issues) = World::load(1, &scene("nl"));
+    assert_eq!(issues, []);
+    let written = world.objects.find("Written").unwrap();
+    let warning = world.objects.find("Warning").unwrap();
+    let name = world.objects.find("Name").unwrap();
+    world.text[written].text = "Language".into();
+
+    let duplicate = world.objects.add("Duplicate");
+    world.entry.set(
+        duplicate,
+        Entry { text: "duplicate".into(), value_text: Some(written), ..Entry::default() },
+    );
+    let empty = world.objects.add("Empty");
+    world.entry.set(empty, Entry { value_text: Some(warning), ..Entry::default() });
+
+    // Duplicate nonempty entries still leave the typed words alone, and an empty entry does not.
+    let pictures = vec![world.picture()];
+    check_text_words(&world, pictures.clone());
+    assert_eq!(text_words(pictures.clone(), written).as_deref(), Some("Language"));
+    assert_eq!(text_words(pictures, warning).as_deref(), Some("Kijk goed uit!"));
+
+    world.entry[name].text.clear();
+    assert_eq!(text_words(vec![world.picture()], written).as_deref(), Some("Language"));
+    world.entry[duplicate].text.clear();
+    let pictures = vec![world.picture()];
+    check_text_words(&world, pictures.clone());
+    assert_eq!(text_words(pictures, written).as_deref(), Some("Taal"));
+
+    // Looking up entries does not make an off-screen text visible or change a visible one.
+    world.entry[name].text = "typed".into();
+    world.place[written].position = vec2!(1000, 0);
+    let pictures = world.pictures_in(0);
+    check_text_words(&world, pictures.clone());
+    assert_eq!(text_words(pictures, written), None);
+    world.place[written].position = Vec2::ZERO;
+    let pictures = world.pictures_in(0);
+    check_text_words(&world, pictures.clone());
+    assert_eq!(text_words(pictures, written).as_deref(), Some("Language"));
 }
 
 #[test]
